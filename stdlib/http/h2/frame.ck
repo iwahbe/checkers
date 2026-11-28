@@ -130,3 +130,127 @@ fn finish src at limit rev -> s : src~Bytes, at~Nat, at <= len src, limit~Receiv
             NeedPayload h n -> Sequence (list.reverse rev) (ShortPayload at h n)
             TooLarge h      -> Sequence (list.reverse rev) (SizeError at h)
             Complete f next -> finish src next limit (f :: rev)
+
+# Prefix the frames already delivered to the result of parsing the rest.
+export transparent fn prepend frames s -> out : frames~List Frame, s~Sequence, out~Sequence
+    Sequence (frames ++ s.frames) s.end
+
+# Describe the remaining stream in wire order. The base is the absolute
+# offset of its first byte, including when a chunk ends mid-frame.
+export transparent fn model base src limit -> s : base~Nat, src~Bytes, limit~ReceiveLimit, s~Sequence
+    decreasing len src
+    if len src == 0
+        Sequence [] Clean
+    else
+        match read src 0 limit
+            NeedHeader n    -> Sequence [] (ShortHeader base n)
+            NeedPayload h n -> Sequence [] (ShortPayload base h n)
+            TooLarge h      -> Sequence [] (SizeError base h)
+            Complete f next -> prepend [f] (model (base + next) (bytes.slice src next (len src)) limit)
+
+# Split at a cursor to relate the indexed reader to the suffix model.
+export lemma split_at src i : src~Bytes, i~Nat, i <= len src
+    ensures bytes.slice src 0 i ++ bytes.slice src i (len src) == src
+    proof
+        have bytes.slice_join src 0 i (len src)
+        have bytes.slice_append b"" src b""
+
+fn advance pre r -> next : pre~Nat, r~Read, next~Read
+    match r
+        NeedHeader n    -> NeedHeader n
+        NeedPayload h n -> NeedPayload h n
+        TooLarge h      -> TooLarge h
+        Complete f next -> Complete f (pre + next)
+
+lemma at_prefix pre src limit : pre~Bytes, src~Bytes, limit~ReceiveLimit
+    let wire = pre ++ src
+    ensures read wire (len pre) limit == advance (len pre) (read src 0 limit)
+    proof
+        if len src < 9
+            auto
+        else
+            let h = header src 0
+            have header wire (len pre) == h
+            if h.length > limit or len src < 9 + h.length
+                auto
+            else
+                let head = bytes.slice src 0 9
+                let data = bytes.slice src 9 (9 + h.length)
+                let tail = bytes.slice src (9 + h.length) (len src)
+                have bytes.slice_join src 0 9 (9 + h.length)
+                have split_at src (9 + h.length)
+                have bytes.slice_append (pre ++ head) data tail
+
+lemma finish_model pre src limit rev : pre~Bytes, src~Bytes, limit~ReceiveLimit, rev~List Frame
+    ensures finish (pre ++ src) (len pre) limit rev == prepend (list.reverse rev) (model (len pre) src limit)
+    proof
+        decreasing len src
+        have at_prefix pre src limit
+        have list.append_nil (list.reverse rev)
+        if len src == 0
+            auto
+        else
+            match read src 0 limit
+                Complete f next ->
+                    let head = bytes.slice src 0 next
+                    let tail = bytes.slice src next (len src)
+                    have split_at src next
+                    have finish_model (pre ++ head) tail limit (f :: rev)
+                    have list.reverse_cons_append rev f (model (len pre + next) tail limit).frames
+                _               -> auto
+
+export lemma model_agreement src limit : src~Bytes, limit~ReceiveLimit
+    ensures read_all src limit == model 0 src limit
+    proof
+        have finish_model b"" src limit []
+
+# Discharge one wire frame before any continuation, including the case
+# where the sender set the reserved stream-ID bit.
+export lemma model_frame base raw f tail limit : base~Nat, raw~Bytes, len raw == 9, f~Frame, f.header == header raw 0,
+                                                 f.header.length <= limit, tail~Bytes, limit~ReceiveLimit
+    ensures model base (raw ++ f.payload ++ tail) limit == prepend [f] (model (base + 9 + f.header.length) tail limit)
+    proof
+        let wire = raw ++ f.payload ++ tail
+        have header wire 0 == f.header
+        have bytes.slice_append raw f.payload tail
+        have bytes.slice_append (raw ++ f.payload) tail b""
+        have exact_consumption wire 0 limit
+        have read wire 0 limit == Complete f (9 + f.header.length)
+
+export lemma model_size_error base src tail limit : base~Nat, src~Bytes, len src >= 9, tail~Bytes, limit~ReceiveLimit, (header src 0).length > limit
+    ensures model base (src ++ tail) limit == Sequence [] (SizeError base (header src 0))
+    proof
+        have header (src ++ tail) 0 == header src 0
+        have reject_oversize (src ++ tail) 0 limit
+
+lemma network_octets a b c d : a~U8, b~U8, c~U8, d~U8
+    let n = 16777216 * a + 65536 * b + 256 * c + d
+    ensures n / 16777216 == a and n / 65536 % 256 == b and n / 256 % 256 == c and n % 256 == d
+
+lemma canonical_header src at k : src~Bytes, at~Nat, at + 9 <= len src, k~Nat, k < 9
+    let h = header src at
+    ensures (encode_header h)[k] == (if k == 5 then src[at + k] % 128 else src[at + k])
+    proof
+        have network_octets 0 src[at] src[at + 1] src[at + 2]
+        have network_octets (src[at + 5] % 128) src[at + 6] src[at + 7] src[at + 8]
+        match k
+            0 -> have h.length / 65536 == src[at]
+            1 -> have h.length / 256 % 256 == src[at + 1]
+            2 -> have h.length % 256 == src[at + 2]
+            3 -> auto
+            4 -> auto
+            5 -> have h.stream / 16777216 == src[at + 5] % 128
+            6 -> have h.stream / 65536 % 256 == src[at + 6]
+            7 -> have h.stream / 256 % 256 == src[at + 7]
+            _ -> have h.stream % 256 == src[at + 8]
+
+# Re-encoding clears the reserved stream-ID bit. Every other octet in
+# the received header and payload survives unchanged.
+export lemma write_after_read src at limit f next k : src~Bytes, at~Nat, at <= len src, limit~ReceiveLimit,
+                                                      f~Frame, next~Nat, read src at limit == Complete f next, k~Nat, k < len (encode f)
+    ensures (encode f)[k] == (if k == 5 then src[at + k] % 128 else src[at + k])
+    proof
+        if k < 9
+            have canonical_header src at k
+        else
+            have bytes.slice_at src (at + 9) next (k - 9)
