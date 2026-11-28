@@ -79,7 +79,14 @@ impl Elab {
             .filter(|c| c.module == self.cur)
             .map(|c| (c.name.clone(), c.members.iter().filter(|m| !matches!(m, ast::ClassMember::Type { .. })).map(|m| m.name().name.clone()).collect()))
             .collect();
-        let plan = super::order::plan(m, &dicts, &classes);
+        // A default's copy at an instance after the default (#338): which
+        // of its references are at the class's parameter is known there.
+        let after: Vec<(usize, usize)> = self
+            .default_copies
+            .iter()
+            .filter_map(|(k, c)| self.default_decls.iter().find(|(_, key)| **key == c.key).map(|(j, _)| (*k, *j)))
+            .collect();
+        let plan = super::order::plan(m, &dicts, &classes, &after);
         for chain in &plan.cycles {
             let name = |k: usize| decl_name(&m.decls[k]).map(|n| n.name.clone()).unwrap_or_default();
             let span = decl_name(&m.decls[chain[0]]).map(|n| n.span).unwrap_or(m.decls[chain[0]].span);
@@ -2486,7 +2493,8 @@ impl Elab {
                     let diags_before = self.diags.len();
                     // An instance's function without a signature of its own
                     // has the class's, asked about where the class declares it.
-                    if !self.member_heads.contains_key(&k) || self.inst_refines.contains_key(&k) {
+                    // A class's default (#338) has its class's function's.
+                    if (!self.member_heads.contains_key(&k) || self.inst_refines.contains_key(&k)) && !self.default_decls.contains_key(&k) {
                         let explicit = params.iter().map(|p| p.name.clone()).collect();
                         self.sig_vacuity = Some((VacuityKind::Pre { params: explicit, lemma: false }, name.name.clone(), name.span));
                     }

@@ -428,14 +428,14 @@ impl Elab {
                     v.errors.push(
                         Diagnostic::error(
                             "E0301",
-                            format!("the default `{}` uses `instance {inst}` itself, so it can't be shown to terminate there", copy.name),
+                            format!(
+                                "the default `{}` calls the class's function at a type whose dictionary needs `instance {inst}` itself, so it can't be shown to terminate there",
+                                copy.name
+                            ),
                             copy.header,
                         )
-                        .with_label(format!("takes the default `{}`", copy.name))
-                        .with_help(format!(
-                            "in the default, call the class's functions at its parameter by their bare names, which are the instance's own; or give `{}` in the instance",
-                            copy.name
-                        )),
+                        .with_label(format!("its dictionary holds the default `{}`", copy.name))
+                        .with_help(format!("give `{}` in the instance", copy.name)),
                     );
                     continue;
                 }

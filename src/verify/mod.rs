@@ -1525,7 +1525,7 @@ fn headline(o: &Obligation) -> (String, String, String) {
             "make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition".into(),
         ),
         ObKind::Post { func, .. } => (
-            format!("cannot prove `{}`, the postcondition of `{func}`", o.text),
+            format!("cannot prove `{}`, the postcondition of {}", o.text, crate::elab::shown_fn(func)),
             "promised here".into(),
             "make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`".into(),
         ),

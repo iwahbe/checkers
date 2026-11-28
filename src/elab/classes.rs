@@ -35,6 +35,27 @@ pub enum Origin {
     InstMember(usize),
 }
 
+/// A copied default's reference to a class's function (#338): the index
+/// into `Elab::default_refs` follows.
+pub const DEFAULT_REF: &str = "$default_ref#";
+
+/// The name of a class's default as checked in its class (#338), from the
+/// class's and the function's: one no program can write.
+pub fn default_fn_name(class: &str, f: &str) -> String {
+    format!("{DEFAULT_FN}{class}.{f}")
+}
+
+const DEFAULT_FN: &str = "default ";
+
+/// A function as a message names it: `f`, or a class's default as "the
+/// default of `C.f`" (#338).
+pub fn shown_fn(name: &str) -> String {
+    match name.strip_prefix(DEFAULT_FN) {
+        Some(f) => format!("the default of `{f}`"),
+        None => format!("`{name}`"),
+    }
+}
+
 /// What names a class's default (#338): its module, class and function.
 pub fn default_key(module: &str, class: &str, f: &str) -> String {
     format!("{module}.{class}.{f}")
@@ -878,7 +899,8 @@ impl Rewrite<'_> {
                 None => e.kind.clone(),
             },
             ExprKind::Field(x, f) => {
-                if let ExprKind::Var(q) = &x.kind {
+                // A module's qualifier, or a class's name (`C.f`).
+                if let ExprKind::Var(q) | ExprKind::Con(q) = &x.kind {
                     if !bound.contains(q) {
                         if let Some(r) = (self.qualified)(q, &f.name, e.span) {
                             return r;
@@ -1580,17 +1602,43 @@ impl Elab {
                     // compiles it as its own (`desugar_instance`).
                     if let Some(dflt) = default {
                         let bound: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+                        // Where it names the class's functions, `f` or
+                        // `C.f`: at an instance, those at the class's
+                        // parameter are the instance's own.
+                        let methods: Vec<String> = members.iter().filter_map(|m| match m {
+                            ClassMember::Fn { name, .. } => Some(name.name.clone()),
+                            _ => None,
+                        }).collect();
+                        let refs = std::cell::RefCell::new(Vec::new());
+                        let by_name = |n: &str, s: Span| {
+                            if methods.iter().any(|m| m == n) {
+                                refs.borrow_mut().push((s, n.to_string()));
+                            }
+                            None
+                        };
+                        let by_class = |c: &str, n: &str, s: Span| {
+                            if c == name.name && methods.iter().any(|m| m == n) {
+                                refs.borrow_mut().push((s, n.to_string()));
+                            }
+                            None
+                        };
+                        let nocon = |_: &str, _: Span| None;
+                        Rewrite { var: &by_name, con: &nocon, qualified: &by_class }.block(&dflt.body, &bound);
+                        if let Some(e) = &dflt.decreasing {
+                            Rewrite { var: &by_name, con: &nocon, qualified: &by_class }.expr(e, &bound);
+                        }
+                        self.default_ref_spans.insert(default_key(&self.cur, &name.name, &f.name), refs.into_inner());
                         let at = self.synthetic_span(f.span);
                         self.default_decls.insert(decls.len(), default_key(&self.cur, &name.name, &f.name));
                         decls.push(Decl {
                             export: Export::No,
                             kind: DeclKind::Fn {
                                 partial: false,
-                                name: ident(&format!("default {}.{}", name.name, f.name), at),
+                                name: ident(&default_fn_name(&name.name, &f.name), at),
                                 params: params.clone(),
                                 result: result.clone(),
                                 constraints: cs,
-                                decreasing: None,
+                                decreasing: dflt.decreasing.as_ref().map(|e| arw.expr(e, &bound)),
                                 body: arw.block(&dflt.body, &bound),
                             },
                             span: mspan.to(dflt.body.span),
@@ -2325,11 +2373,56 @@ impl Elab {
                     let given = given.or_else(|| {
                         let dflt = default.as_ref()?;
                         let module = foreign.clone().unwrap_or_else(|| self.cur.clone());
+                        // The class's functions it names (`f`, `C.f`): each
+                        // the instance's own where the class's check found it
+                        // at the class's parameter, else the class's.
+                        let dkey = match class_tid {
+                            Some(t) => default_key(&self.class_defs[&t].module, &self.class_defs[&t].name, &name.name),
+                            None => default_key(&self.cur, key, &name.name),
+                        };
+                        let refs = self.default_ref_spans.get(&dkey).cloned().unwrap_or_default();
+                        // Through the dictionary, the class's function by
+                        // its symbol (another module's needn't be imported).
+                        let through = |f: &str, e: &Expr| -> Expr {
+                            let sym = class_tid.and_then(|t| self.modules.get(&self.class_defs[&t].module)).and_then(|mi| mi.values.get(f).copied());
+                            match sym {
+                                Some(s) => var(&Self::sym_name(s), e.span),
+                                None => e.clone(),
+                            }
+                        };
+                        let base = self.default_refs.len();
+                        let marked = std::cell::RefCell::new(Vec::new());
+                        let mark = |e: &Expr| -> Option<Expr> {
+                            let (_, f) = refs.iter().find(|(s, _)| *s == e.span)?;
+                            let mut m = marked.borrow_mut();
+                            m.push((through(f, e), gen(f), e.span));
+                            Some(var(&format!("{DEFAULT_REF}{}", base + m.len() - 1), e.span))
+                        };
+                        let by_name = |n: &str, s: Span| mark(&var(n, s));
+                        let by_field = |c: &str, n: &str, s: Span| {
+                            let x = if c.starts_with(|ch: char| ch.is_uppercase()) || c.starts_with('$') { con(c, s) } else { var(c, s) };
+                            let field = Expr { kind: ExprKind::Field(Box::new(x), ident(n, s)), span: s };
+                            mark(&field)
+                        };
+                        let nocon = |_: &str, _: Span| None;
+                        let mrw = Rewrite { var: &by_name, con: &nocon, qualified: &by_field };
+                        let in_body: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+                        let body = mrw.block(&dflt.body, &in_body);
+                        let decreasing = dflt.decreasing.as_ref().map(|e| mrw.expr(e, &in_body));
+                        let marked = marked.into_inner();
                         let mut spans = HashMap::new();
                         let mut at = |sp: Span| self.copied_span(&module, sp, header, &mut spans);
                         let ps: Vec<Ident> = params.iter().map(|p| Ident { name: p.name.clone(), span: at(p.span) }).collect();
-                        let body = map_block_spans(&dflt.body, &mut at);
-                        let decreasing = dflt.decreasing.as_ref().map(|e| map_expr_spans(e, &mut at));
+                        let body = map_block_spans(&body, &mut at);
+                        let decreasing = decreasing.as_ref().map(|e| map_expr_spans(e, &mut at));
+                        let entries: Vec<(String, Span, Expr, Expr)> = marked
+                            .into_iter()
+                            .map(|(orig, own, sp)| {
+                                let s = at(sp);
+                                (dkey.clone(), sp, var(&own, s), map_expr_spans(&orig, &mut at))
+                            })
+                            .collect();
+                        self.default_refs.extend(entries);
                         let own_name = self.synthetic_span(header);
                         Some((ps, None, decreasing, body, header, own_name, dflt.transparent))
                     });
@@ -3270,8 +3363,12 @@ impl Elab {
         // A known type's dictionary is its instance's (coherence); one in
         // scope is used for types that aren't all known.
         let concrete = shapes.iter().all(|s| matches!(s, Shape::Known(..)));
-        for (l, c, ts) in req.given.iter().filter(|_| !concrete) {
+        for (k, (l, c, ts)) in req.given.iter().enumerate().filter(|_| !concrete) {
             if *c == class && ts.len() == tys.len() && ts.iter().zip(&shown).all(|(t, s)| format!("{:?}", quote(&self.g, req.lvl, &self.force(t))) == *s) {
+                // The use's own dictionary, not one its instance's context needs.
+                if outer.len() == 1 && req.class == class {
+                    self.note_own_ref(req, class, k);
+                }
                 return Ok(Tm::Var(req.lvl - l - 1));
             }
         }
@@ -3926,6 +4023,28 @@ impl Elab {
 }
 
 impl Elab {
+    /// In a class's default, checked in the class (#338): a use of the
+    /// class's function whose dictionary is the default's own clause (the
+    /// first of `class` in scope, `C a`) is at the class's parameter, so at
+    /// an instance it is the instance's own function.
+    fn note_own_ref(&mut self, req: &InstReq, class: TyId, k: usize) {
+        let Some(key) = req.owner.and_then(|d| self.default_defs.get(&d)) else { return };
+        let Some(c) = self.class_defs.get(&class) else { return };
+        if !key.starts_with(&format!("{}.{}.", c.module, c.name)) || req.given.iter().position(|(_, g, _)| *g == class) != Some(k) {
+            return;
+        }
+        self.own_refs.insert((key.clone(), req.span));
+    }
+
+    /// A copied default's reference to a class's function (#338), by its
+    /// name: the instance's own function where the class's check found it
+    /// at the class's parameter, else the class's through the dictionary.
+    pub fn default_ref(&self, n: &str) -> Option<Expr> {
+        let k: usize = n.strip_prefix(DEFAULT_REF)?.parse().ok()?;
+        let (key, span, own, through) = self.default_refs.get(k)?;
+        Some(if self.own_refs.contains(&(key.clone(), *span)) { own.clone() } else { through.clone() })
+    }
+
     /// A default an instance takes from another module's class, sealed
     /// there (#338), that `t` calls: directly, or as a class's function at
     /// a known instance.
@@ -3964,9 +4083,8 @@ impl Elab {
             if self.failed_defaults.contains(&key) {
                 continue;
             }
-            for (_, d) in ds.into_iter().filter(|(_, d)| d.is_error()) {
-                self.err(d);
-            }
+            // Filed already (`err` keeps each once), so pushed as they are.
+            self.diags.extend(ds.into_iter().filter(|(_, d)| d.is_error()));
         }
         if self.copy_defs.is_empty() {
             return;

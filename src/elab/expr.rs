@@ -80,6 +80,12 @@ impl Elab {
     }
 
     pub fn check(&mut self, cx: &mut Cx, e: &Expr, expected: &Val, tail: bool) -> Tm {
+        // A copied default's reference to a class's function (#338).
+        if let ExprKind::Var(n) = &e.kind {
+            if let Some(r) = self.default_ref(n) {
+                return self.check(cx, &r, expected, tail);
+            }
+        }
         let covered = std::mem::take(&mut self.alias_covered);
         // A value the function returns: its postconditions must hold of it (§7.1).
         let returned = tail
@@ -426,6 +432,11 @@ impl Elab {
     }
 
     pub fn infer(&mut self, cx: &mut Cx, e: &Expr) -> (Tm, Val) {
+        if let ExprKind::Var(n) = &e.kind {
+            if let Some(r) = self.default_ref(n) {
+                return self.infer(cx, &r);
+            }
+        }
         match &e.kind {
             ExprKind::When(w) => {
                 let t = self.elab_when(cx, w);

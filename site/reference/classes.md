@@ -102,7 +102,7 @@ check not (is_polygon Line)
 
 A default is checked once, in the class, as generic code with the class as a constraint: it may call the class's functions, which at each instance are that instance's, written there or defaults. Its postconditions are proved there from the class's signatures alone, so they hold at every instance and aren't proved again at one.
 
-An instance compiles each default it takes as if it were written there: inside it, the class's functions are the instance's own. Termination is checked at each instance: a default recursing on a smaller value is ordinary recursion there (its first line may be `decreasing e`, as for any function), and defaults that call each other in a cycle, at an instance that takes them all, are E0301 at the instance, naming the functions to give. An override can't call the default it replaces.
+An instance compiles each default it takes as if it were written there: a call of the class's function at the class's parameter, written `f` or `C.f`, is the instance's own function, and one at another type goes through that type's instance. Termination is checked at each instance: a default recursing on a smaller value is ordinary recursion there (its first line may be `decreasing e`, as for any function), and defaults that call each other in a cycle, at an instance that takes them all, are E0301 at the instance, naming the functions to give. An override can't call the default it replaces.
 
 Outside the class's module, a default is sealed, as an instance's function is ([Sealed instance functions](#sealed-instance-functions)): another module's proofs, including the instance's own module's, know it by the class's signature. `transparent fn` in the class shows its body wherever an instance takes it.
 
