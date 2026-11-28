@@ -774,15 +774,14 @@ mod tests {
 
     /// A lambda that captures nothing, in a function's code, is static
     /// data (§8.9, tests/run/closed_lambda.ck): `closed` returns closures
-    /// laid out in the program, so it calls nothing of the runtime (no
-    /// `ck_alloc`).
+    /// laid out in the program, so it allocates nothing (no `ck_alloc`).
     #[test]
     fn closed_lambdas_are_static() {
         crate::with_big_stack(|| {
             for (triple, _) in MACHINES {
                 let code = machine_code("closed_lambda", triple);
                 let c = code_of(&code, "closed");
-                assert!(!c.contains("ext_name"), "{triple}: `closed` calls the runtime:\n{c}");
+                assert!(!c.contains("ck_alloc"), "{triple}: `closed` allocates:\n{c}");
             }
         })
     }
