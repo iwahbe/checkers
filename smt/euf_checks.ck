@@ -49,18 +49,26 @@ fn upto n -> r : n~Nat, r~List Nat
 # false, the explanation's steps, then the empty clause by unit propagation
 # along all of them.
 fn refute c goal -> r : c~Context, goal~Term, r~Option Refutation
+    match explanation c goal None
+        Some e -> Some (refutation (term.facts c) e)
+        None   -> None
+
+# The explanation of the goal `(= a b)` from the facts, with `fuel` for it
+# if given (else `explain`'s own).
+fn explanation c goal fuel -> r : c~Context, goal~Term, fuel~Option Nat, r~Option euf.Explanation
     match goal
         App (Prim Eq) [x, y] ->
-            let fs = term.facts c
-            let g = given euf.empty fs 0
+            let g = given euf.empty (term.facts c) 0
             let (g1, a) = euf.add g x
             let (g2, b) = euf.add g1 y
-            match euf.explain g2 a b
-                Some e ->
-                    let steps = fact_steps fs e.given ++ [NotGoal] ++ e.steps
-                    Some (Refutation (steps ++ [Resolve [] (upto (list.length steps))]))
-                None   -> None
+            match fuel
+                Some n -> euf.explain_within g2 a b n
+                None   -> euf.explain g2 a b
         _                    -> None
+
+fn refutation fs e -> r : fs~List Term, e~euf.Explanation, r~Refutation
+    let steps = fact_steps fs e.given ++ [NotGoal] ++ e.steps
+    Refutation (steps ++ [Resolve [] (upto (list.length steps))])
 
 fn proved src -> r : src~Bytes, r~Bool
     match query src
@@ -115,3 +123,21 @@ check proved (euf b"(assert (= a b))" b"(= (g (g (g (g (g a))))) (g (g (g (g (g 
 # Congruence on the facts' own terms makes `c = d`, and from it
 # `(f c d) = (f d c)`.
 check proved (euf b"(assert (= c (g a)))(assert (= d (g b)))(assert (= b a))" b"(= (f c d) (f d c))")
+
+# Out of fuel: explaining a chain of three links with fuel 2 stops short.
+# The explanation says so, and the refutation built from it is refused.
+fn short_of src fuel -> r : src~Bytes, fuel~Nat, r~(Bool, Bool)
+    match query src
+        Some q ->
+            match explanation q.context q.goal (Some fuel)
+                Some e -> (e.complete, cert.checks q.context q.goal (refutation (term.facts q.context) e))
+                None   -> (True, True)
+        None   -> (True, True)
+
+let THREE = euf b"(assert (= a b))(assert (= b c))(assert (= c d))" b"(= a d)"
+check short_of THREE 2 == (False, False)
+# With enough fuel, the same goal: complete, and accepted.
+check short_of THREE 100 == (True, True)
+# Inside a congruence: fuel for the chain but not for the arguments.
+check short_of (euf b"(assert (= a b))" b"(= (g (g a)) (g (g b)))") 3 == (False, False)
+check short_of (euf b"(assert (= a b))" b"(= (g (g a)) (g (g b)))") 100 == (True, True)

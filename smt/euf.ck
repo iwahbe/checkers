@@ -311,12 +311,19 @@ fn union g a b why -> r : g~Egraph, a~Nat, b~Nat, why~Why, r~(Egraph, List (Nat,
 # `a`'s class `ra` (terms `ma`) joins `b`'s class `rb` (terms `mb`).
 fn join g a b ra rb ma mb why -> r : g~Egraph, a~Nat, b~Nat, ra~Nat, rb~Nat, ma~List Nat, mb~List Nat, why~Why,
                                      r~(Egraph, List (Nat, Nat, Why))
-    let forest = put (reroot g.forest a (g.count + 1)) a (Edge b why)
+    # If rerooting runs out of fuel (only if the forest has a cycle), the
+    # old edge from `a` is lost: explanations through it come out short, so
+    # the e-graph says it is incomplete.
+    let (turned_around, rerooted) = match reroot g.forest a (g.count + 1)
+        Some f -> (f, True)
+        None   -> (g.forest, False)
+    let forest = put turned_around a (Edge b why)
     let root = relabel g.root ma rb
     let ua = get_or g.uses ra []
     let ub = get_or g.uses rb []
     let members = put g.members rb (ma ++ mb)
-    let g1 = Egraph g.count g.nodes g.apps g.leaves root members (put g.uses rb (ua ++ ub)) g.sigs forest g.complete
+    let uses = put g.uses rb (ua ++ ub)
+    let g1 = Egraph g.count g.nodes g.apps g.leaves root members uses g.sigs forest (g.complete and rerooted)
     enter g1 ua
 
 fn relabel root ks r -> out : root~NatMap Nat, ks~List Nat, r~Nat, out~NatMap Nat
@@ -325,17 +332,19 @@ fn relabel root ks r -> out : root~NatMap Nat, ks~List Nat, r~Nat, out~NatMap Na
         k :: rest -> relabel (put root k r) rest r
 
 # The proof forest with `k` the root of its tree: the edges on the path
-# from `k` to the old root turned around.
-fn reroot forest k fuel -> r : forest~NatMap Edge, k~Nat, fuel~Nat, r~NatMap Edge
+# from `k` to the old root turned around. `None` if the path is longer than
+# `fuel`.
+fn reroot forest k fuel -> r : forest~NatMap Edge, k~Nat, fuel~Nat, r~Option (NatMap Edge)
     decreasing fuel
-    if fuel == 0
-        forest
-    else
-        match get forest k
-            Some e ->
-                let up = reroot forest e.to (fuel - 1)
-                remove (put up e.to (Edge k e.why)) k
-            None   -> forest
+    match get forest k
+        Some e ->
+            if fuel == 0
+                None
+            else
+                match reroot forest e.to (fuel - 1)
+                    Some up -> Some (remove (put up e.to (Edge k e.why)) k)
+                    None    -> None
+        None   -> Some forest
 
 fn remove m k -> r : m~NatMap v, k~Nat, r~NatMap v
     decreasing k
@@ -353,30 +362,45 @@ fn remove m k -> r : m~NatMap v, k~Nat, r~NatMap v
 
 # Why two terms are equal: the equalities given it rests on (`given`, as
 # they were given), and steps whose clauses, in order, derive the equality
-# by unit propagation from those.
+# by unit propagation from those. `complete` is false if explaining ran
+# out of fuel or the proof forest had no path: then the steps may stop
+# short of the equality, and `cert.checks` refuses what is built on them.
 export record Explanation
     given~List Term
     steps~List Step
+    complete~Bool
 
-# `k` and the terms above it in the proof forest, `k` first.
-fn ancestors forest k fuel -> r : forest~NatMap Edge, k~Nat, fuel~Nat, r~List Nat
+# What was gathered so far, cut short.
+fn short given steps -> r : given~List Term, steps~List Step, r~Explanation
+    Explanation given steps False
+
+# `k` and the terms above it in the proof forest, `k` first, and whether
+# they reach a root within `fuel`.
+fn ancestors forest k fuel -> r : forest~NatMap Edge, k~Nat, fuel~Nat, r~(List Nat, Bool)
     decreasing fuel
-    if fuel == 0
-        [k]
+    match get forest k
+        Some e ->
+            if fuel == 0
+                ([k], False)
+            else
+                let (up, reached) = ancestors forest e.to (fuel - 1)
+                (k :: up, reached)
+        None   -> ([k], True)
+
+# The edges from `k` up to `top`, as links `(from, to, why)`, and whether
+# they reach it within `fuel`.
+fn up_to forest k top fuel -> r : forest~NatMap Edge, k~Nat, top~Nat, fuel~Nat, r~(List (Nat, Nat, Why), Bool)
+    decreasing fuel
+    if k == top
+        ([], True)
+    else if fuel == 0
+        ([], False)
     else
         match get forest k
-            Some e -> k :: ancestors forest e.to (fuel - 1)
-            None   -> [k]
-
-# The edges from `k` up to `top`, as links `(from, to, why)`.
-fn up_to forest k top fuel -> r : forest~NatMap Edge, k~Nat, top~Nat, fuel~Nat, r~List (Nat, Nat, Why)
-    decreasing fuel
-    if fuel == 0 or k == top
-        []
-    else
-        match get forest k
-            Some e -> (k, e.to, e.why) :: up_to forest e.to top (fuel - 1)
-            None   -> []
+            Some e ->
+                let (links, reached) = up_to forest e.to top (fuel - 1)
+                ((k, e.to, e.why) :: links, reached)
+            None   -> ([], False)
 
 fn first_in xs ys -> r : xs~List Nat, ys~List Nat, r~Option Nat
     match xs
@@ -388,20 +412,32 @@ fn turned links -> r : links~List (Nat, Nat, Why), r~List (Nat, Nat, Why)
         []                  -> []
         (a, b, why) :: rest -> turned rest ++ [(b, a, why)]
 
-# The links of the path from `a` to `b` in the proof forest, in order.
-fn path g a b -> r : g~Egraph, a~Nat, b~Nat, r~List (Nat, Nat, Why)
+# The links of the path from `a` to `b` in the proof forest, in order, and
+# whether it was found whole.
+fn path g a b -> r : g~Egraph, a~Nat, b~Nat, r~(List (Nat, Nat, Why), Bool)
     let n = g.count + 1
-    match first_in (ancestors g.forest b n) (ancestors g.forest a n)
-        Some top -> up_to g.forest a top n ++ turned (up_to g.forest b top n)
-        None     -> []
+    let (above_b, b_root) = ancestors g.forest b n
+    let (above_a, a_root) = ancestors g.forest a n
+    match first_in above_b above_a
+        Some top ->
+            let (from_a, a_ok) = up_to g.forest a top n
+            let (from_b, b_ok) = up_to g.forest b top n
+            (from_a ++ turned from_b, a_root and b_root and a_ok and b_ok)
+        None     -> ([], False)
 
 # Why `a` and `b` are equal, if they are in one class.
 export fn explain g a b -> r : g~Egraph, a~Nat, b~Nat, r~Option Explanation, (r != None) == equal g a b
+    explain_within g a b (g.count * g.count + 1)
+
+# `explain`, with `fuel` for the explanation's own recursion (`explain`
+# gives `count² + 1`): for the `check`s of running out.
+export fn explain_within g a b fuel -> r : g~Egraph, a~Nat, b~Nat, fuel~Nat, r~Option Explanation,
+                                           (r != None) == equal g a b
     if find g a != find g b
         None
     else
-        let e = explained g a b (g.count * g.count + 1)
-        Some (Explanation (dedup e.given []) e.steps)
+        let e = explained g a b fuel
+        Some (Explanation (dedup e.given []) e.steps e.complete)
 
 fn dedup ts seen -> r : ts~List Term, seen~List Term, r~List Term
     match ts
@@ -411,36 +447,40 @@ fn dedup ts seen -> r : ts~List Term, seen~List Term, r~List Term
 fn explained g a b fuel -> r : g~Egraph, a~Nat, b~Nat, fuel~Nat, r~Explanation
     decreasing fuel
     let ta = term_of g a
-    if a == b or fuel == 0
-        Explanation [] [Refl ta]
+    if a == b
+        Explanation [] [Refl ta] True
+    else if fuel == 0
+        short [] []
     else
-        chain g ta (path g a b) [] [] (fuel - 1)
+        let (links, whole) = path g a b
+        let e = chain g ta links [] [] True (fuel - 1)
+        Explanation e.given e.steps (e.complete and whole)
 
 # The links in order, each deriving `(= u v)`; after the first, `Trans`
 # joins `(= first u)` and `(= u v)` into `(= first v)`.
-fn chain g first links given steps fuel -> r : g~Egraph, first~Term, links~List (Nat, Nat, Why), given~List Term,
-                                               steps~List Step, fuel~Nat, r~Explanation
+fn chain g first links given steps ok fuel -> r : g~Egraph, first~Term, links~List (Nat, Nat, Why), given~List Term,
+                                                  steps~List Step, ok~Bool, fuel~Nat, r~Explanation
     decreasing fuel
     match links
-        []                  -> Explanation given steps
+        []                  -> Explanation given steps ok
         (u, v, why) :: rest ->
             if fuel == 0
-                Explanation given steps
+                short given steps
             else
                 let tu = term_of g u
                 let tv = term_of g v
                 let one = link g u v tu tv why (fuel - 1)
                 let joined = if tu == first then [] else [Trans first tu tv]
-                chain g first rest (given ++ one.given) (steps ++ one.steps ++ joined) (fuel - 1)
+                chain g first rest (given ++ one.given) (steps ++ one.steps ++ joined) (ok and one.complete) (fuel - 1)
 
 # Steps deriving `(= tu tv)` for one link.
 fn link g u v tu tv why fuel -> r : g~Egraph, u~Nat, v~Nat, tu~Term, tv~Term, why~Why, fuel~Nat, r~Explanation
     decreasing fuel
     match why
-        Given atom    -> if atom == cert.eq tu tv then Explanation [atom] [] else Explanation [atom] [Symm tv tu]
+        Given atom    -> if atom == cert.eq tu tv then Explanation [atom] [] True else Explanation [atom] [Symm tv tu] True
         Congruent _ _ ->
             if fuel == 0
-                Explanation [] []
+                short [] []
             else
                 congruence g u v tu tv (fuel - 1)
 
@@ -453,24 +493,24 @@ fn congruence g u v tu tv fuel -> r : g~Egraph, u~Nat, v~Nat, tu~Term, tv~Term, 
             match (nu.app, nv.app, tu, tv)
                 (Some (h, ks), Some (_, ls), App _ xs, App _ ys) ->
                     if fuel == 0
-                        Explanation [] []
+                        short [] []
                     else
-                        let args = arguments g ks ls [] [] (fuel - 1)
-                        Explanation args.given (args.steps ++ [Cong h xs ys])
-                _                                                -> Explanation [] []
-        _                  -> Explanation [] []
+                        let args = arguments g ks ls [] [] True (fuel - 1)
+                        Explanation args.given (args.steps ++ [Cong h xs ys]) args.complete
+                _                                                -> short [] []
+        _                  -> short [] []
 
 # The steps deriving the equality of each pair of arguments that differ.
-fn arguments g ks ls given steps fuel -> r : g~Egraph, ks~List Nat, ls~List Nat, given~List Term, steps~List Step,
-                                             fuel~Nat, r~Explanation
+fn arguments g ks ls given steps ok fuel -> r : g~Egraph, ks~List Nat, ls~List Nat, given~List Term, steps~List Step,
+                                                ok~Bool, fuel~Nat, r~Explanation
     decreasing fuel
     match (ks, ls)
         (k :: kr, l :: lr) ->
             if fuel == 0
-                Explanation given steps
+                short given steps
             else if k == l
-                arguments g kr lr given steps (fuel - 1)
+                arguments g kr lr given steps ok (fuel - 1)
             else
                 let e = explained g k l (fuel - 1)
-                arguments g kr lr (given ++ e.given) (steps ++ e.steps) (fuel - 1)
-        _                  -> Explanation given steps
+                arguments g kr lr (given ++ e.given) (steps ++ e.steps) (ok and e.complete) (fuel - 1)
+        _                  -> Explanation given steps ok
