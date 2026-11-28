@@ -6,6 +6,7 @@ use crate::core::quote;
 use crate::diag::Diagnostic;
 use crate::elab::{Elab, ObKind, Obligation, Probe, ProbeKind, Vacuity, VacuityKind, WeakenRole};
 use crate::source::Span;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone)]
@@ -311,10 +312,15 @@ pub fn tool_identity() -> String {
 
 /// A 128-bit digest, as hex: two different 64-bit hashes of `s`.
 pub fn digest(s: &str) -> String {
+    format!("{:032x}", digest128(s))
+}
+
+/// `digest`, as a number.
+fn digest128(s: &str) -> u128 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     s.hash(&mut h);
-    format!("{:016x}{:016x}", fnv(s), h.finish())
+    (fnv(s) as u128) << 64 | h.finish() as u128
 }
 
 /// `digest` of bytes.
@@ -411,12 +417,15 @@ fn ask(module: &str, query: &str) -> Answer {
 fn ask_out(module: &str, query: &str) -> String {
     ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // The same query asked twice in this process: Z3's answer depends only
-    // on the text, so it is reused (#639).
-    static MEMO: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> = std::sync::Mutex::new(None);
+    // on the text, so it is reused (#639). Kept by the text's digest, as
+    // known values are (§8.9): the texts of every query a process asks
+    // would take far more memory than the answers (#768).
+    static MEMO: std::sync::Mutex<Option<std::collections::HashMap<u128, String>>> = std::sync::Mutex::new(None);
+    let key = digest128(query);
     let memo = |out: &str| {
-        MEMO.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(query.to_string(), out.to_string());
+        MEMO.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(key, out.to_string());
     };
-    if let Some(out) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(query)).cloned() {
+    if let Some(out) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&key)).cloned() {
         REUSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return out;
     }
@@ -538,74 +547,125 @@ fn answer(out: String) -> Answer {
 }
 
 /// Solve the queries on a few worker threads (each Z3 context is heavy).
-fn ask_all(module: &str, texts: &[Option<String>]) -> Vec<Option<Answer>> {
+fn ask_all<T: AsRef<str> + Sync>(module: &str, texts: &[Option<T>]) -> Vec<Option<Answer>> {
     ask_all_out(module, texts).into_iter().map(|o| o.map(answer)).collect()
 }
 
 /// `ask_all`, with each query handed to the workers as `produce` makes it,
 /// so they solve while the next is made (on this thread: the elaborator
 /// isn't `Send`). Answers depend only on the queries' texts, as in
-/// `ask_all_out`: a text asked again waits for the first.
-fn ask_produced(module: &str, n: usize, mut produce: impl FnMut(usize) -> Option<String>) -> Vec<Option<Answer>> {
+/// `ask_all_out`: a text asked again waits for the first. Each answer is
+/// also given to `answered`, on this thread, as soon as it is in, so the
+/// caller can let go of what only an unanswered query needs; and no more
+/// queries wait for a worker than keep the workers busy, so the texts held
+/// at once don't grow with the number of queries.
+fn ask_produced(
+    module: &str,
+    n: usize,
+    produce: impl FnMut(usize) -> Option<String>,
+    mut answered: impl FnMut(usize, &Answer),
+) -> Vec<Option<Answer>> {
+    let mut answers: Vec<Option<Answer>> = (0..n).map(|_| None).collect();
+    ask_produced_out(module, n, produce, |i, out| {
+        let a = answer(out);
+        answered(i, &a);
+        answers[i] = Some(a);
+    });
+    answers
+}
+
+/// `ask_produced`, giving Z3's output for each query to `answered` (and
+/// keeping nothing of it).
+fn ask_produced_out(module: &str, n: usize, mut produce: impl FnMut(usize) -> Option<String>, mut answered: impl FnMut(usize, String)) {
     if n == 0 {
-        return Vec::new();
+        return;
     }
     let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(8).min(n);
-    let results: Vec<std::sync::Mutex<Option<String>>> = (0..n).map(|_| std::sync::Mutex::new(None)).collect();
-    // The queries made so far, and whether all are.
-    let queue: std::sync::Mutex<(std::collections::VecDeque<(usize, String)>, bool)> = std::sync::Mutex::new((Default::default(), false));
+    let waiting_max = 2 * workers;
+    // The queries made and not yet taken, whether all are made, and the
+    // answers not yet handed back.
+    struct Shared {
+        queue: std::collections::VecDeque<(usize, String)>,
+        all: bool,
+        done: Vec<(usize, String)>,
+    }
+    let shared = std::sync::Mutex::new(Shared { queue: Default::default(), all: false, done: Vec::new() });
+    // Signalled when a query is queued (for the workers), and when one is
+    // taken or answered (for this thread).
     let ready = std::sync::Condvar::new();
+    let taken = std::sync::Condvar::new();
     let mut again: Vec<(usize, String)> = Vec::new();
+    let mut take = |done: Vec<(usize, String)>| {
+        for (i, out) in done {
+            answered(i, out);
+        }
+    };
     std::thread::scope(|s| {
         for _ in 0..workers {
             // Z3 recurses deeply on large terms: give it a big stack.
             let worker = std::thread::Builder::new().stack_size(512 << 20);
             let spawned = worker.spawn_scoped(s, || loop {
                 let next = {
-                    let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut q = shared.lock().unwrap_or_else(|e| e.into_inner());
                     loop {
-                        if let Some(job) = q.0.pop_front() {
+                        if let Some(job) = q.queue.pop_front() {
                             break Some(job);
                         }
-                        if q.1 {
+                        if q.all {
                             break None;
                         }
                         q = ready.wait(q).unwrap_or_else(|e| e.into_inner());
                     }
                 };
+                taken.notify_one();
                 let Some((i, t)) = next else { break };
                 let a = ask_out(module, &t);
-                *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(a);
+                drop(t);
+                shared.lock().unwrap_or_else(|e| e.into_inner()).done.push((i, a));
+                taken.notify_one();
             });
             if spawned.is_err() {
                 break;
             }
         }
+        // The texts queued, by digest: not the texts themselves, which
+        // would hold every query at once.
         let mut seen = std::collections::HashSet::new();
         for i in 0..n {
             let Some(t) = produce(i) else { continue };
-            if !seen.insert(t.clone()) {
+            if !seen.insert(digest128(&t)) {
                 again.push((i, t));
                 continue;
             }
-            queue.lock().unwrap_or_else(|e| e.into_inner()).0.push_back((i, t));
+            let done = {
+                let mut q = shared.lock().unwrap_or_else(|e| e.into_inner());
+                while q.queue.len() >= waiting_max {
+                    q = taken.wait(q).unwrap_or_else(|e| e.into_inner());
+                }
+                q.queue.push_back((i, t));
+                std::mem::take(&mut q.done)
+            };
             ready.notify_one();
+            take(done);
         }
-        queue.lock().unwrap_or_else(|e| e.into_inner()).1 = true;
+        shared.lock().unwrap_or_else(|e| e.into_inner()).all = true;
         ready.notify_all();
     });
+    let done = std::mem::take(&mut shared.into_inner().unwrap_or_else(|e| e.into_inner()).done);
+    take(done);
     for (i, t) in again {
-        *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(ask_out(module, &t));
+        let out = ask_out(module, &t);
+        drop(t);
+        take(vec![(i, out)]);
     }
-    results.into_iter().map(|m| m.into_inner().unwrap_or_else(|e| e.into_inner()).map(answer)).collect()
 }
 
 /// Z3's output for each query, solved on a few worker threads.
-fn ask_all_out(module: &str, texts: &[Option<String>]) -> Vec<Option<String>> {
+fn ask_all_out<T: AsRef<str> + Sync>(module: &str, texts: &[Option<T>]) -> Vec<Option<String>> {
     // A query asked again in the same batch waits for the first: in
     // parallel, whether its answer were reused would depend on timing.
     let mut seen = std::collections::HashSet::new();
-    let again: Vec<bool> = texts.iter().map(|t| t.as_ref().is_some_and(|t| !seen.insert(t.as_str()))).collect();
+    let again: Vec<bool> = texts.iter().map(|t| t.as_ref().is_some_and(|t| !seen.insert(t.as_ref()))).collect();
     // Most retry tiers have nothing left to solve. Don't start workers
     // for them, or more workers than there are distinct queries.
     if seen.is_empty() {
@@ -622,7 +682,7 @@ fn ask_all_out(module: &str, texts: &[Option<String>]) -> Vec<Option<String>> {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(t) = texts.get(i) else { break };
                 if let (Some(t), false) = (t, again[i]) {
-                    let a = ask_out(module, t);
+                    let a = ask_out(module, t.as_ref());
                     *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(a);
                 }
             });
@@ -633,7 +693,7 @@ fn ask_all_out(module: &str, texts: &[Option<String>]) -> Vec<Option<String>> {
     });
     for (i, t) in texts.iter().enumerate() {
         if let (Some(t), true) = (t, again[i]) {
-            *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(ask_out(module, t));
+            *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(ask_out(module, t.as_ref()));
         }
     }
     results.into_iter().map(|m| m.into_inner().unwrap_or_else(|e| e.into_inner())).collect()
@@ -677,9 +737,7 @@ fn ends_everywhere(e: &Elab, obs: &[&Obligation]) {
     let all: Vec<&Obligation> = cands.iter().flat_map(|(_, v)| v.iter()).collect();
     let user = &all[0].module;
     let defs = smt::Defs::default();
-    let texts: Vec<Option<String>> =
-        all.iter().map(|o| smt::Builder::new(e, user).sharing(&defs).query(o).ok().map(|q| q.text)).collect();
-    let answers = ask_all(user, &texts);
+    let answers = ask_produced(user, all.len(), |k| smt::Builder::new(e, user).sharing(&defs).query(all[k]).ok().map(|q| q.text), |_, _| {});
     let mut k = 0;
     let mut set = e.ends_everywhere.lock().unwrap_or_else(|e| e.into_inner());
     for (d, v) in &cands {
@@ -933,7 +991,7 @@ fn solve(
     // Translate on this thread (the elaborator isn't `Send`), solve in
     // parallel: each query's first ask (step 1) as soon as it is made.
     let defs = smt::Defs::default();
-    let mut queries: Vec<Result<smt::Query, smt::Outside>> = Vec::with_capacity(obs.len());
+    let queries: RefCell<Vec<Result<smt::Query, smt::Outside>>> = RefCell::new(Vec::with_capacity(obs.len()));
     // The postconditions of calls in reflected bodies (#343) are given last:
     // most goals need none of them, and their axioms make Z3 search more in
     // every query. Steps 1 to 6 ask the query without them (the full query
@@ -946,18 +1004,38 @@ fn solve(
     // 1. Everything, with a small work limit (#639): most goals need little
     //    work, and this query's answer is final either way: `unsat` is a
     //    proof, `sat` a real counterexample.
-    let firsts = ask_produced(user, obs.len(), |k| {
-        let q = smt::Builder::new(e, user).sharing(&defs).with_body_posts().query(obs[k]);
-        let first = q.as_ref().ok().map(|q| with_limit(lean_of(q), FIRST_RLIMIT));
-        queries.push(q);
-        first
-    });
-    if std::env::var_os("CHECKERS_SMT_DUMP").is_some() {
-        for (o, q) in obs.iter().zip(&queries) {
-            eprintln!(";; ── {:?} at {:?}\n{}", o.kind, o.span, q.as_ref().map_or(";; outside the fragment", |q| q.text.as_str()));
-        }
-    }
-    let bodies: Vec<bool> = queries.iter().map(|q| q.as_ref().is_ok_and(|q| q.without_bodies.is_some())).collect();
+    // Whether each query has postconditions of calls in reflected bodies.
+    let bodies: RefCell<Vec<bool>> = RefCell::new(Vec::with_capacity(obs.len()));
+    let dump = std::env::var_os("CHECKERS_SMT_DUMP").is_some();
+    let firsts = ask_produced(
+        user,
+        obs.len(),
+        |k| {
+            let q = smt::Builder::new(e, user).sharing(&defs).with_body_posts().query(obs[k]);
+            if dump {
+                let o = obs[k];
+                eprintln!(";; ── {:?} at {:?}\n{}", o.kind, o.span, q.as_ref().map_or(";; outside the fragment", |q| q.text.as_str()));
+            }
+            let first = q.as_ref().ok().map(|q| with_limit(lean_of(q), FIRST_RLIMIT));
+            bodies.borrow_mut().push(q.as_ref().is_ok_and(|q| q.without_bodies.is_some()));
+            queries.borrow_mut().push(q);
+            first
+        },
+        // An answer that is final (below) needs none of the query's texts:
+        // let go of them now, so that a module's queries aren't all held
+        // until the last is answered. The others are kept for the steps
+        // after, at their size.
+        |k, a| {
+            if let Ok(q) = &mut queries.borrow_mut()[k] {
+                if matches!(a, Answer::Unsat) || matches!(a, Answer::Sat(_)) && !bodies.borrow()[k] {
+                    q.forget_texts();
+                } else {
+                    q.fit_texts();
+                }
+            }
+        },
+    );
+    let (queries, bodies) = (queries.into_inner(), bodies.into_inner());
     // Left for the full query.
     let mut with_bodies = vec![false; obs.len()];
     let mut answers: Vec<Option<Answer>> = firsts
@@ -981,9 +1059,12 @@ fn solve(
     if queries.iter().zip(&answers).all(|(q, a)| q.is_err() || a.is_some()) {
         return (defs, queries, answers, proven);
     }
-    let texts: Vec<Option<String>> = queries.iter().map(|q| q.as_ref().ok().map(|q| q.text.clone())).collect();
-    let fallbacks: Vec<Option<String>> = queries.iter().map(|q| q.as_ref().ok().and_then(|q| q.without_axioms.clone())).collect();
-    let lean: Vec<Option<String>> = queries.iter().map(|q| q.as_ref().ok().map(|q| lean_of(q).to_string())).collect();
+    // The texts of the queries not answered yet (the others' are gone).
+    let open = |k: usize| answers[k].is_none();
+    let texts: Vec<Option<&str>> = queries.iter().enumerate().map(|(k, q)| q.as_ref().ok().filter(|_| open(k)).map(|q| q.text.as_str())).collect();
+    let fallbacks: Vec<Option<&str>> =
+        queries.iter().enumerate().map(|(k, q)| q.as_ref().ok().filter(|_| open(k)).and_then(|q| q.without_axioms.as_deref())).collect();
+    let lean: Vec<Option<&str>> = queries.iter().enumerate().map(|(k, q)| q.as_ref().ok().filter(|_| open(k)).map(lean_of)).collect();
     // Z3 gave up: weaker queries, weakest first. `unsat` from a weaker query
     // is still a proof (§7.2).
     // 2. Definitions uninterpreted: fast when the facts in scope suffice.
@@ -1034,10 +1115,10 @@ fn solve(
     }
     // 6. Everything, with the full work limit: the query whose
     //    counterexample is real.
-    let rest: Vec<Option<String>> = lean
+    let rest: Vec<Option<&str>> = lean
         .iter()
         .enumerate()
-        .map(|(k, t)| if proven[k] || answers[k].is_some() || with_bodies[k] { None } else { t.clone() })
+        .map(|(k, t)| if proven[k] || answers[k].is_some() || with_bodies[k] { None } else { *t })
         .collect();
     for (k, a) in ask_all(user, &rest).into_iter().enumerate() {
         if proven[k] {
@@ -1081,10 +1162,10 @@ fn solve(
     }
     // 7. Z3 gave up on everything: a counterexample without the axioms, with
     //    the full work limit, is better than nothing (§7.2).
-    let retry: Vec<Option<String>> = answers
+    let retry: Vec<Option<&str>> = answers
         .iter()
         .zip(&fallbacks)
-        .map(|(a, f)| if matches!(a, Some(Answer::Unknown(_))) { f.clone() } else { None })
+        .map(|(a, f)| if matches!(a, Some(Answer::Unknown(_))) { *f } else { None })
         .collect();
     if retry.iter().any(|r| r.is_some()) {
         for (a, r) in answers.iter_mut().zip(ask_all(user, &retry)) {
@@ -1332,22 +1413,24 @@ fn vacuous(e: &Elab, user: &str) -> Vec<Diagnostic> {
     // The conditions with a type error are left out (§7.3): each check's
     // others, by index. Nothing is asked without one.
     let mut conds: Vec<Vec<usize>> = Vec::new();
-    let texts: Vec<Option<String>> = checks
-        .iter()
-        .map(|c| {
+    let dump = std::env::var_os("CHECKERS_SMT_DUMP").is_some();
+    let mut outs: Vec<Option<String>> = vec![None; checks.len()];
+    ask_produced_out(
+        user,
+        checks.len(),
+        |k| {
+            let c = checks[k];
             let q = smt::Builder::new(e, user).sharing(&defs).named_facts().query(&c.ob);
             let ill_typed = q.as_ref().map_or(&[][..], |q| &q.ill_typed[..]);
             conds.push((0..c.conds.len()).filter(|k| c.conds[*k].is_some() && !ill_typed.contains(k)).collect());
-            let q = q.ok().filter(|_| !conds.last().is_some_and(|ks| ks.is_empty()))?;
-            Some(with_limit(&q.facts_only.unwrap_or(q.text), VACUITY_RLIMIT))
-        })
-        .collect();
-    if std::env::var_os("CHECKERS_SMT_DUMP").is_some() {
-        for (c, t) in checks.iter().zip(&texts) {
-            eprintln!(";; ── can `{}`'s conditions hold, at {:?}\n{}", c.name, c.at, t.as_deref().unwrap_or(";; outside the fragment"));
-        }
-    }
-    let outs = ask_all_out(user, &texts);
+            let t = q.ok().filter(|_| !conds.last().is_some_and(|ks| ks.is_empty())).map(|q| with_limit(&q.facts_only.unwrap_or(q.text), VACUITY_RLIMIT));
+            if dump {
+                eprintln!(";; ── can `{}`'s conditions hold, at {:?}\n{}", c.name, c.at, t.as_deref().unwrap_or(";; outside the fragment"));
+            }
+            t
+        },
+        |k, out| outs[k] = Some(out),
+    );
     let mut out: Vec<Diagnostic> = Vec::new();
     // A type whose conditions can't hold: its constructors aren't reported too.
     let mut reported: Vec<Span> = Vec::new();
@@ -1435,16 +1518,16 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
         return Vec::new();
     }
     let defs = smt::Defs::default();
-    let texts: Vec<Option<String>> =
-        probes
-        .iter()
-        .map(|p| {
+    let answers = ask_produced(
+        user,
+        probes.len(),
+        |k| {
             // Marked, so a cached answer is never taken for an obligation's.
-            let q = smt::Builder::new(e, user).sharing(&defs).query(&p.ob).ok().map(|q| q.facts_only.unwrap_or(q.text));
+            let q = smt::Builder::new(e, user).sharing(&defs).query(&probes[k].ob).ok().map(|q| q.facts_only.unwrap_or(q.text));
             q.map(|t| with_limit(&t, PROBE_RLIMIT) + ";; reachable?\n")
-        })
-        .collect();
-    let answers = ask_all(user, &texts);
+        },
+        |_, _| {},
+    );
     // A branch reached along several paths (an arm under several cases)
     // never runs only if no path reaches it.
     let mut groups: Vec<(Span, ProbeKind, bool, &Probe)> = Vec::new();
@@ -1574,7 +1657,7 @@ fn headline(o: &Obligation) -> (String, String, String) {
             "make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition".into(),
         ),
         ObKind::Post { func, .. } => (
-            format!("cannot prove `{}`, the postcondition of `{func}`", o.text),
+            format!("cannot prove `{}`, the postcondition of {}", o.text, crate::elab::shown_fn(func)),
             "promised here".into(),
             "make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`".into(),
         ),
@@ -1841,6 +1924,13 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     let lvl = o.ctx.len();
     crate::elab::collect_sealed(&quote(&e.g, lvl, &o.goal), &e.g, &o.module, &mut sealed);
     let names: Vec<crate::core::Name> = o.ctx.iter().map(|l| l.name.clone()).collect();
+    // A class's default another module seals (#338).
+    let hidden_default = sealed.is_empty().then(|| e.hidden_default_in(&quote(&e.g, lvl, &o.goal))).flatten().map(|c| {
+        format!(
+            "`{}` at `{}` is the default of class `{}`, sealed in `{}`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`",
+            c.name, c.at, c.class, c.module
+        )
+    });
     let sealed_note = sealed.first().map(|s| {
         let info = &e.g.defs[s.def.0 as usize];
         let (subject, plural, hidden) = e.sealed_subject(&o.module, s, &names);
@@ -1854,6 +1944,7 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
             format!("{subject} is {how} `{}`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`", info.module)
         }
     });
+    let sealed_note = sealed_note.or(hidden_default);
     match model.filter(|m| !m.is_empty()) {
         // One cown named twice needs no counterexample.
         Some(_) if matches!(&o.kind, ObKind::DistinctCowns { held, unlike, .. } if held.is_some() || unlike.is_some()) => {}
@@ -2370,8 +2461,8 @@ mod tests {
     /// when the worker count is smaller than the batch.
     #[test]
     fn sparse_query_batches_keep_their_results() {
-        assert!(super::ask_produced("test", 0, |_| unreachable!()).is_empty());
-        assert_eq!(super::ask_all_out("test", &[None, None]), [None, None]);
+        assert!(super::ask_produced("test", 0, |_| unreachable!(), |_, _| unreachable!()).is_empty());
+        assert_eq!(super::ask_all_out::<String>("test", &[None, None]), [None, None]);
         let query = super::options(super::FIRST_RLIMIT) + "(assert false)\n(check-sat)\n";
         let results = super::ask_all_out("test", &[None, Some(query.clone()), None, Some(query)]);
         assert_eq!(results, [None, Some("unsat\n".into()), None, Some("unsat\n".into())]);

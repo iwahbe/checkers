@@ -80,6 +80,12 @@ impl Elab {
     }
 
     pub fn check(&mut self, cx: &mut Cx, e: &Expr, expected: &Val, tail: bool) -> Tm {
+        // A copied default's reference to a class's function (#338).
+        if let ExprKind::Var(n) = &e.kind {
+            if let Some(r) = self.default_ref(n) {
+                return self.check(cx, &r, expected, tail);
+            }
+        }
         let covered = std::mem::take(&mut self.alias_covered);
         // A value the function returns: its postconditions must hold of it (§7.1).
         let returned = tail
@@ -426,6 +432,11 @@ impl Elab {
     }
 
     pub fn infer(&mut self, cx: &mut Cx, e: &Expr) -> (Tm, Val) {
+        if let ExprKind::Var(n) = &e.kind {
+            if let Some(r) = self.default_ref(n) {
+                return self.infer(cx, &r);
+            }
+        }
         match &e.kind {
             ExprKind::When(w) => {
                 let t = self.elab_when(cx, w);
@@ -2522,7 +2533,13 @@ impl Elab {
 
     /// Whether `d`'s body can be read for its promises (#102).
     pub fn body_visible(&self, d: DefId) -> bool {
-        *self.g.defs[d.0 as usize].module == *self.cur || self.transparent.contains(&d)
+        (*self.g.defs[d.0 as usize].module == *self.cur && !self.hidden_copy(d)) || self.transparent.contains(&d)
+    }
+
+    /// A default an instance takes from another module's class, not
+    /// `transparent` (#338): known by its signature in its own module too.
+    pub fn hidden_copy(&self, d: DefId) -> bool {
+        self.copy_defs.get(&d).is_some_and(|c| c.hidden)
     }
 
     // ── operators ───────────────────────────────────────────────────────────

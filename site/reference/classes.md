@@ -7,11 +7,11 @@ A class names functions and lemmas that a type may provide: an order (`Ord`), ad
 ```text
 class  ::= 'class' Uname lname { lname } NL INDENT { member } DEDENT
 member ::= 'type' Uname [ '=' type ] NL
-         | 'fn' lname { lname } '->' lname ':' constraints NL
+         | [ 'transparent' ] 'fn' lname { lname } '->' lname ':' constraints NL [ INDENT block DEDENT ]
          | 'lemma' lname { lname } [ ':' constraints ] NL INDENT 'ensures' expr NL DEDENT
 ```
 
-A class has a type parameter, or several ([Classes of several types](#classes-of-several-types)), and lists its members: types that each instance gives ([A class's types](#a-classs-types)), functions, each with a signature giving the type of every parameter and of the result (E0362), and lemmas, each with a statement. Members have no bodies. A lemma that follows from the members isn't part of the class: write it outside, as an ordinary lemma with the class as a constraint.
+A class has a type parameter, or several ([Classes of several types](#classes-of-several-types)), and lists its members: types that each instance gives ([A class's types](#a-classs-types)), functions, each with a signature giving the type of every parameter and of the result (E0362), and lemmas, each with a statement. A function may have a body, its default ([Defaults](#defaults)); a lemma has no proof (E0121), since each instance proves it. A lemma that follows from the members isn't part of the class: write it outside, as an ordinary lemma with the class as a constraint.
 
 ```checkers
 class Size a
@@ -31,7 +31,7 @@ member   ::= 'type' Uname '=' type NL
            | 'lemma' lname { lname } [ NL INDENT 'proof' NL INDENT block DEDENT DEDENT ]
 ```
 
-An instance gives each of the class's functions a body for one type (E0364 if one is missing, E0363 for one the class doesn't have, E0365 if its parameters don't match the class's), and may give each lemma a `proof`; without one, Z3 proves it, as for any lemma. A proof by induction may start with `decreasing e`, as any lemma's may ([Termination](termination.md#lemmas)). A function's signature is the class's, at the instance's type, unless it writes its own ([A signature of its own](#a-signature-of-its-own)). After `:`, the constraints are what the instance needs of its type's parameters.
+An instance gives each of the class's functions a body for one type, or takes the class's default ([Defaults](#defaults); E0364 if one without a default is missing, E0363 for one the class doesn't have, E0365 if its parameters don't match the class's), and may give each lemma a `proof`; without one, Z3 proves it, as for any lemma. A proof by induction may start with `decreasing e`, as any lemma's may ([Termination](termination.md#lemmas)). A function's signature is the class's, at the instance's type, unless it writes its own ([A signature of its own](#a-signature-of-its-own)). After `:`, the constraints are what the instance needs of its type's parameters.
 
 ```checkers
 record Version
@@ -67,6 +67,44 @@ instance Size (List a) : Size a
 check size [True, False] == 2
 check size [[True], [], [False, True]] == 3
 ```
+
+### Defaults
+
+A class's function may have a body: its default. An instance that leaves the function out takes it; one that writes the function overrides it. So a class can grow a function without breaking its instances, when the function can be written from the others.
+
+```checkers
+class Shape s
+    fn sides x -> n : x~s, n~Nat
+    fn is_polygon x -> b : x~s, b~Bool
+        sides x >= 3
+
+enum Square
+    Square
+
+enum Line
+    Line
+
+# Takes `is_polygon`: a square has 4 sides.
+instance Shape Square
+    fn sides x
+        4
+
+# Overrides it.
+instance Shape Line
+    fn sides x
+        1
+    fn is_polygon x
+        False
+
+check is_polygon Square
+check not (is_polygon Line)
+```
+
+A default is checked once, in the class, as generic code with the class as a constraint: it may call the class's functions, which at each instance are that instance's, written there or defaults. Its postconditions are proved there from the class's signatures alone, so they hold at every instance and aren't proved again at one.
+
+An instance compiles each default it takes as if it were written there: a call of the class's function at the class's parameter, written `f` or `C.f`, is the instance's own function, and one at another type goes through that type's instance. Termination is checked at each instance: a default recursing on a smaller value is ordinary recursion there (its first line may be `decreasing e`, as for any function), and defaults that call each other in a cycle, at an instance that takes them all, are E0301 at the instance, naming the functions to give. An override can't call the default it replaces.
+
+Outside the class's module, a default is sealed, as an instance's function is ([Sealed instance functions](#sealed-instance-functions)): another module's proofs, including the instance's own module's, know it by the class's signature. `transparent fn` in the class shows its body wherever an instance takes it.
 
 ### A signature of its own
 

@@ -807,6 +807,28 @@ pub struct Query {
     pub array_vars: Vec<String>,
 }
 
+impl Query {
+    /// Let go of the texts once the query's answer is final: nothing asks
+    /// Z3 about it again, and a diagnostic needs only the rest.
+    pub fn forget_texts(&mut self) {
+        self.text = String::new();
+        self.no_tables = None;
+        self.without_axioms = None;
+        self.without_bodies = None;
+        self.facts_only = None;
+        self.focused = None;
+        self.premised = None;
+    }
+
+    /// Give back the room the texts were built with beyond their length.
+    pub fn fit_texts(&mut self) {
+        self.text.shrink_to_fit();
+        for t in [&mut self.no_tables, &mut self.without_axioms, &mut self.without_bodies, &mut self.facts_only, &mut self.focused, &mut self.premised].into_iter().flatten() {
+            t.shrink_to_fit();
+        }
+    }
+}
+
 /// What defining an instance added to a builder, so another builder for the
 /// same module can reuse the translation (M12: the definitions are the same
 /// for every obligation; translating them was most of a cached check).
@@ -3404,7 +3426,7 @@ impl<'a> Builder<'a> {
         // `opaque` covers `partial` functions and builtins.
         info.body.is_some()
             && !info.opaque
-            && (*info.module == *self.user || self.e.transparent.contains(&d))
+            && ((*info.module == *self.user && !self.e.hidden_copy(d)) || self.e.transparent.contains(&d))
             && !self.large_constant(d)
     }
 
@@ -3475,7 +3497,7 @@ impl<'a> Builder<'a> {
 
     fn table_fresh(&mut self, d: DefId, rs: &Sort) -> Tx<Option<(String, Sort)>> {
         let info = &self.e.g.defs[d.0 as usize];
-        if matches!(info.ty, Tm::Pi(..)) || info.opaque || !(*info.module == *self.user || self.e.transparent.contains(&d)) {
+        if matches!(info.ty, Tm::Pi(..)) || info.opaque || !((*info.module == *self.user && !self.e.hidden_copy(d)) || self.e.transparent.contains(&d)) {
             return Ok(None);
         }
         let Some(body) = info.body.clone() else { return Ok(None) };
