@@ -59,7 +59,10 @@ replaces 1:68-1:70
   zero_add           function        
 == line 5, column 14
 replaces 5:14-5:14
-  all                function        export fn all p xs -> r : p~(x~a -> Bool, contains xs x), xs~List a, r~Bool  (documented)
+  all                function        export transparent fn all p xs -> r : p~(x~a -> Bool, contains xs x), xs~List a, r~Bool  (documented)
+  all_any            lemma           export lemma all_any p xs : p~(x~a -> Bool, contains xs x), xs~List a  (documented)
+  any                function        export transparent fn any p xs -> r : p~(x~a -> Bool, contains xs x), xs~List a, r~Bool  (documented)
+  any_all            lemma           export lemma any_all p xs : p~(x~a -> Bool, contains xs x), xs~List a  (documented)
   append_assoc       lemma           export lemma append_assoc xs ys zs : xs~List a, ys~List a, zs~List a  (documented)
   append_nil         lemma           export lemma append_nil xs : xs~List a  (documented)
   bag_append         lemma           export lemma bag_append xs ys : xs~List a, ys~List a  (documented)
@@ -67,8 +70,11 @@ replaces 5:14-5:14
   contains_append    lemma           export lemma contains_append xs ys y : xs~List a, ys~List a, y~a  (documented)
   contains_reverse   lemma           export lemma contains_reverse xs y : xs~List a, y~a  (documented)
   count              function        export transparent fn count x xs -> n : x~a, xs~List a, n~Nat  (documented)
-  drop               function        export fn drop n xs -> ys : n~Nat, xs~List a, ys~List a,  (documented)
+  drop               function        export transparent fn drop n xs -> ys : n~Nat, xs~List a, ys~List a,  (documented)
+  drop_append        lemma           export lemma drop_append xs ys : xs~List a, ys~List a  (documented)
+  drop_append_within lemma           export lemma drop_append_within n xs ys : n~Nat, xs~List a, ys~List a, n <= length xs  (documented)
   head               function        export transparent fn head xs -> r : xs~List a, r~Option a  (documented)
+  head_drop          lemma           export lemma head_drop i xs : i~Nat, xs~List a  (documented)
   join               function        export transparent fn join sep parts -> s : sep~String, parts~List String, s~String  (documented)
   keys               function        export transparent fn keys pairs -> ks : pairs~List (k, v), ks~List k  (documented)
   keys_append        lemma           export lemma keys_append xs ys : xs~List (k, v), ys~List (k, v)  (documented)
@@ -93,7 +99,7 @@ replaces 5:14-5:14
   sorted             function        export transparent fn sorted xs -> r : Ord a, xs~List a, r~Bool  (documented)
   sorted_as          function        export transparent fn sorted_as key xs -> r : Ord k, key~(a -> k), xs~List a, r~Bool  (documented)
   sorted_by          function        export transparent fn sorted_by le xs -> r : le~(a -> a -> Bool), xs~List a, r~Bool  (documented)
-  take               function        export fn take n xs -> ys : n~Nat, xs~List a, ys~List a,  (documented)
+  take               function        export transparent fn take n xs -> ys : n~Nat, xs~List a, ys~List a,  (documented)
   take_drop          lemma           export lemma take_drop n xs : n~Nat, xs~List a  (documented)
   unique             function        export transparent fn unique xs -> r : xs~List a, r~Bool  (documented)
   unique_cons        lemma           export lemma unique_cons x xs : x~a, xs~List a, not (contains xs x), unique xs  (documented)

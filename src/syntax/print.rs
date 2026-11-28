@@ -133,7 +133,7 @@ fn decl(d: &Decl) -> String {
             s + ")"
         }
         DeclKind::Instance { class, tys, context, members } => {
-            let mut s = format!("(instance {}", class.name);
+            let mut s = format!("(instance {}", expr(class, 1));
             for ty in tys {
                 s += &format!(" {}", expr(ty, 1));
             }
@@ -222,6 +222,7 @@ fn block(b: &Block, depth: usize) -> String {
             Stmt::Let(p, e) => format!("(let {} {})", pat(p), expr(e, depth + 1)),
             Stmt::Have(e) => format!("(have {})", expr(e, depth + 1)),
             Stmt::HaveType(x, t) => format!("(have-type {} {})", x.name, expr(t, depth + 1)),
+            Stmt::GhostLet(x, e) => format!("(ghost-let {} {})", x.name, expr(e, depth + 1)),
             Stmt::Expr(e) => expr(e, depth + 1),
 
         });
@@ -300,6 +301,7 @@ pub fn expr(e: &Expr, depth: usize) -> String {
             s + ")"
         }
         ExprKind::Neg(x) => format!("(neg {})", expr(x, depth)),
+        ExprKind::Own(x) => format!("(own {})", expr(x, depth)),
         ExprKind::OpRef(op) => format!("({})", op.as_str()),
         ExprKind::SectionL(op, x) => format!("(section {} {} _)", op.as_str(), expr(x, depth)),
         ExprKind::SectionR(op, x) => format!("(section {} _ {})", op.as_str(), expr(x, depth)),

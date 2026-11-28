@@ -23,6 +23,18 @@ A constraint list follows `:` in a function's or lemma's signature, a constructo
 | `name: e` | a named predicate, used by name ([Proofs](proofs.md#forall)) |
 | `C t` | a class constraint ([Classes](classes.md)) |
 
+A name may be given several typings, and they combine: `x~Int, x~Nat` is an `Int` that is also a `Nat`, as `x~Int, x >= 0` is. Each typing's refinement is checked as the first's is, in any order. They must share a base type (E0372 for `x~Int, x~Bool`), and a refinement inside a type doesn't combine: `xs~List Int, xs~List Nat` is E0372 too.
+
+```checkers
+fn positive x -> r : x~Int, x~(n~Int, n > 0), r~Int, r~Nat
+    x
+```
+
+```checkers,compile_fail,E0372
+fn both x : x~Int, x~Bool
+    x
+```
+
 In a function's signature, a predicate that mentions only parameters is a **precondition**; one that mentions the result is a **postcondition**. Each predicate may rely on those before it: a call in a later predicate must meet its callee's preconditions given the earlier ones.
 
 ```checkers
@@ -187,7 +199,7 @@ fn small i -> r : i~Int, i < 3, r~Int
 check under small 3 == 0
 ```
 
-Here `under` may call `f` only below `n`, and so `small`, which needs an argument below 3, may be passed with `n` = 3. Applied to `f` alone, `under small` asks more: without `n`, `f` must accept every `Int`. `list.map` and `list.all` promise this way that they call their function only with elements of the list: `f~(x~a -> b, contains xs x)`.
+Here `under` may call `f` only below `n`, and so `small`, which needs an argument below 3, may be passed with `n` = 3. Applied to `f` alone, `under small` asks more: without `n`, `f` must accept every `Int`. `list.map`, `list.all` and `list.any` promise this way that they call their function only with elements of the list: `f~(x~a -> b, contains xs x)`.
 
 **Partial application.** Applying a function to some of its arguments gives a function of the rest, whose preconditions and postconditions are the original's with the given arguments filled in. So `at_least 5`, for `fn at_least k x : x >= k, …`, can be passed wherever a function on numbers of at least 5 is expected.
 
@@ -274,7 +286,7 @@ Proofs are always ghost: a lemma, a `have`, and every predicate are erased.
 
 ### `own`
 
-An `own` variable has multiplicity 1: it is used exactly once on every path. Values that hold resources (open files, child processes) are always used so, whether written `own` or not ([Capabilities and resources](effects.md#resources)). `own` is written on a parameter whose type is a type parameter, `v~own a`, so that a generic function may be given a resource: without it, the function might copy or drop its argument, so passing it a resource is an error. On a type that is a resource already it is redundant (W010); on one that can never be a resource it is an error (E0358). On a function type, `f~own (Unit -> a)`, it promises the function is called exactly once, so it may be given a closure that uses a resource ([One-shot closures](effects.md#one-shot-closures)). On a function type's parameter, `(v~own a -> b)`, it says the function takes its argument once, so it may be given a function that takes a resource; a parameter whose type is a resource is taken once anyway. `ghost` and `comptime` can't be written inside a type, nor `own` anywhere there but on a function type's parameter (E0123).
+An `own` variable has multiplicity 1: it is used exactly once on every path. Values that hold resources (open files, child processes) are always used so, whether written `own` or not ([Capabilities and resources](effects.md#resources)). `own` is written on a parameter whose type is a type parameter, `v~own a`, so that a generic function may be given a resource: without it, the function might copy or drop its argument, so passing it a resource is an error. On a type that is a resource already it is redundant (W010); on one that can never be a resource it is an error (E0358). On a function type, `f~own (Unit -> a)`, it is the type `own (Unit -> a)` of a function called exactly once, so it may be given a closure that uses a resource ([One-shot closures](effects.md#one-shot-closures)); `own (…)` may be written on a function type anywhere a type is, as in `Option (own (Unit -> a))`. On a function type's parameter, `(v~own a -> b)`, it says the function takes its argument once, so it may be given a function that takes a resource; a parameter whose type is a resource is taken once anyway. `ghost` and `comptime` can't be written inside a type, nor `own` there but on a function type or a function type's parameter (E0123).
 
 Every other variable has the default multiplicity: any number of times, including none.
 

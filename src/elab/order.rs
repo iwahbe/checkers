@@ -1,4 +1,4 @@
-//! The order declarations are checked in (D65): by what they use, not by
+//! The order declarations are checked in (#557): by what they use, not by
 //! where they are in the file.
 //!
 //! Each declaration has a *head* (a type's constructors, a constant's value,
@@ -6,8 +6,10 @@
 //! *body*. A head needs the heads of the names it mentions; where it
 //! mentions a function inside a type (`f~format_type ps`) or in a constant's
 //! value, it needs that function's body too, since the type or value may
-//! have to be computed. A body needs the heads of what it mentions. Bodies
-//! never wait for bodies, so recursion is free. A head that needs itself
+//! have to be computed. A body needs the heads of what it mentions, and
+//! comes after the bodies of the functions it calls where recursion allows
+//! (a soft edge), so their values can be known in it. Bodies never wait
+//! for bodies otherwise, so recursion is free. A head that needs itself
 //! (through any chain) is an error, except among types, which may be
 //! mutually recursive.
 
@@ -28,9 +30,11 @@ pub struct Plan {
     pub cycles: Vec<Vec<usize>>,
 }
 
-/// `dicts`: the declarations building instances' dictionaries (D136), which
+/// `dicts`: the declarations building instances' dictionaries (#615), which
 /// every function and lemma may need, since instances aren't named.
-pub fn plan(m: &ast::Module, dicts: &[usize]) -> Plan {
+/// `classes`: this module's classes and their functions' and lemmas' names,
+/// so that `C.f` needs `f` as `f` does.
+pub fn plan(m: &ast::Module, dicts: &[usize], classes: &[(String, Vec<String>)]) -> Plan {
     // Module-level names → declaration index (constructors → their type).
     let mut names: HashMap<&str, usize> = HashMap::new();
     for (k, d) in m.decls.iter().enumerate() {
@@ -53,21 +57,24 @@ pub fn plan(m: &ast::Module, dicts: &[usize]) -> Plan {
             DeclKind::Check { .. } | DeclKind::Class { .. } | DeclKind::Instance { .. } => {}
         }
     }
-    // A function whose result type isn't written: its type is known only
-    // once its body is checked.
-    let inferred = |k: usize| match &m.decls[k].kind {
-        DeclKind::Fn { result, constraints, .. } => match result {
-            None => true,
-            Some(r) => !constraints.iter().any(|c| matches!(c, Constraint::Typed { name, .. } if name.name == r.name)),
-        },
-        _ => false,
-    };
+    // `C.f`: a class's function or lemma, by its class's name (#268).
+    let mut qualified: Vec<(String, usize)> = Vec::new();
+    for (c, fs) in classes {
+        for f in fs {
+            if let Some(&k) = names.get(f.as_str()) {
+                qualified.push((format!("{c}.{f}"), k));
+            }
+        }
+    }
+    names.extend(qualified.iter().map(|(n, k)| (n.as_str(), *k)));
     let is_type = |k: usize| matches!(m.decls[k].kind, DeclKind::Enum { .. } | DeclKind::Record { .. } | DeclKind::Alias { .. });
     let has_body = |k: usize| matches!(m.decls[k].kind, DeclKind::Fn { .. } | DeclKind::Lemma { .. });
 
     let mut edges: HashMap<Node, HashSet<Node>> = HashMap::new();
-    // Soft edges only order checking: a body that uses a function with an
-    // inferred result comes after that function's body, where possible.
+    // Soft edges only order checking: a body that uses a function comes
+    // after that function's body, where possible: its result's type may be
+    // inferred there, and its values can be known in the body (§8.9: a
+    // module's functions are proved in dependency order, on demand).
     let mut soft: HashMap<Node, HashSet<Node>> = HashMap::new();
     let mut need = |from: Node, refs: &Refs, computed: bool| {
         let e = edges.entry(from).or_default();
@@ -76,7 +83,7 @@ pub fn plan(m: &ast::Module, dicts: &[usize]) -> Plan {
             e.insert(Node::Head(k));
             if (computed || *in_type) && has_body(k) {
                 e.insert(Node::Body(k));
-            } else if matches!(from, Node::Body(u) if u != k) && inferred(k) {
+            } else if matches!(from, Node::Body(u) if u != k) && has_body(k) {
                 soft.entry(from).or_default().insert(Node::Body(k));
             }
         }
@@ -148,7 +155,7 @@ pub fn plan(m: &ast::Module, dicts: &[usize]) -> Plan {
             DeclKind::Check { .. } | DeclKind::Class { .. } | DeclKind::Instance { .. } => {}
         }
     }
-    // Any function or lemma may use an instance (D136), except a builtin,
+    // Any function or lemma may use an instance (#615), except a builtin,
     // whose body is in the runtime: the prelude's `valid_utf8`, which
     // `String`'s field uses, comes before `String`'s own instances (#170).
     let builtin = |k: usize| matches!(&m.decls[k].kind, DeclKind::Fn { body, .. } if super::decls::is_builtin(body));
@@ -306,7 +313,7 @@ fn tarjan(nodes: &[Node], edges: &HashMap<Node, HashSet<Node>>) -> Vec<Vec<Node>
 
 /// Strongly connected components (Tarjan's algorithm), dependencies first:
 /// `edges[v]` are the nodes `v` depends on.
-pub(super) fn sccs(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
+pub(crate) fn sccs(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     struct St<'a> {
         edges: &'a [Vec<usize>],
         index: Vec<Option<usize>>,
@@ -355,56 +362,128 @@ pub(super) fn sccs(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     s.out
 }
 
-/// Names a part of a declaration mentions, and whether inside a type.
+/// Names a part of a declaration mentions, and whether inside a type; and
+/// the locals in scope while finding them.
 #[derive(Default)]
-struct Refs(Vec<(String, bool)>);
+struct Refs(Vec<(String, bool)>, Bound);
+
+/// The locals in scope: a stack, and how many of each name it holds, so
+/// that a name is looked up, and a scope entered and left, without going
+/// through every local around it.
+#[derive(Default)]
+struct Bound {
+    stack: Vec<String>,
+    count: HashMap<String, usize>,
+}
+
+impl Bound {
+    fn push(&mut self, x: String) {
+        *self.count.entry(x.clone()).or_default() += 1;
+        self.stack.push(x);
+    }
+    fn contains(&self, x: &str) -> bool {
+        self.count.contains_key(x)
+    }
+    /// Leave the scopes entered since `stack` was `mark` long.
+    fn reset(&mut self, mark: usize) {
+        for x in self.stack.drain(mark..) {
+            if let Some(c) = self.count.get_mut(&x) {
+                *c -= 1;
+                if *c == 0 {
+                    self.count.remove(&x);
+                }
+            }
+        }
+    }
+}
 
 impl Refs {
     fn constraints(&mut self, cs: &[Constraint], bound: &[String]) {
-        let bound: Vec<String> = bound.iter().cloned().chain(cs.iter().filter_map(|c| match c {
-            Constraint::Typed { name, .. } => Some(name.name.clone()),
-            Constraint::Pred(_) | Constraint::Named(..) => None,
-        })).collect();
-        for c in cs {
-            match c {
-                Constraint::Typed { ty, .. } => self.expr(ty, &bound, true),
-                Constraint::Pred(e) | Constraint::Named(_, e) => self.expr(e, &bound, false),
-            }
-        }
+        self.under(bound, |s| s.walk_constraints(cs));
     }
 
     fn block(&mut self, b: &Block, bound: &[String]) {
-        let mut bound = bound.to_vec();
-        for s in &b.stmts {
-            match s {
-                Stmt::Let(p, e) => {
-                    self.expr(e, &bound, false);
-                    p.binds(&mut bound);
-                }
-                Stmt::Have(e) | Stmt::Expr(e) => self.expr(e, &bound, false),
-                // `x` is a local: only the type refers to declarations.
-                Stmt::HaveType(_, t) => self.expr(t, &bound, false),
-            }
-        }
-        self.expr(&b.result, &bound, false);
+        self.under(bound, |s| s.walk_block(b));
     }
 
     fn expr(&mut self, e: &Expr, bound: &[String], in_type: bool) {
-        let go = |s: &mut Self, x: &Expr| s.expr(x, bound, in_type);
+        self.under(bound, |s| s.walk(e, in_type));
+    }
+
+    /// `f` with `names` bound as well as what is.
+    fn under(&mut self, names: &[String], f: impl FnOnce(&mut Self)) {
+        let mark = self.1.stack.len();
+        for x in names {
+            self.1.push(x.clone());
+        }
+        f(self);
+        self.1.reset(mark);
+    }
+
+    /// Binds what `p` binds.
+    fn bind_pat(&mut self, p: &Pattern) {
+        let mut names = Vec::new();
+        p.binds(&mut names);
+        for x in names {
+            self.1.push(x);
+        }
+    }
+
+    fn walk_constraints(&mut self, cs: &[Constraint]) {
+        let mark = self.1.stack.len();
+        for c in cs {
+            if let Constraint::Typed { name, .. } = c {
+                self.1.push(name.name.clone());
+            }
+        }
+        for c in cs {
+            match c {
+                Constraint::Typed { ty, .. } => self.walk(ty, true),
+                Constraint::Pred(e) | Constraint::Named(_, e) => self.walk(e, false),
+            }
+        }
+        self.1.reset(mark);
+    }
+
+    fn walk_block(&mut self, b: &Block) {
+        let mark = self.1.stack.len();
+        for s in &b.stmts {
+            match s {
+                Stmt::Let(p, e) => {
+                    self.walk(e, false);
+                    self.bind_pat(p);
+                }
+                Stmt::Have(e) | Stmt::Expr(e) => self.walk(e, false),
+                // `x` is a local: only the type refers to declarations.
+                Stmt::HaveType(_, t) => self.walk(t, false),
+                Stmt::GhostLet(x, e) => {
+                    self.walk(e, false);
+                    self.1.push(x.name.clone());
+                }
+            }
+        }
+        self.walk(&b.result, false);
+        self.1.reset(mark);
+    }
+
+    fn walk(&mut self, e: &Expr, in_type: bool) {
+        let go = |s: &mut Self, x: &Expr| s.walk(x, in_type);
+        let mark = self.1.stack.len();
         match &e.kind {
             ExprKind::When(w) => {
                 for (_, e) in &w.binds {
-                    self.expr(e, bound, in_type);
+                    self.walk(e, in_type);
                 }
-                if !bound.contains(&w.sched.name) {
+                if !self.1.contains(&w.sched.name) {
                     self.0.push((w.sched.name.clone(), in_type));
                 }
-                let mut bound = bound.to_vec();
-                bound.extend(w.binds.iter().map(|(x, _)| x.name.clone()));
-                self.block(&w.body, &bound);
+                for (x, _) in &w.binds {
+                    self.1.push(x.name.clone());
+                }
+                self.walk_block(&w.body);
             }
             ExprKind::Var(n) | ExprKind::Con(n) => {
-                if !bound.iter().any(|b| b == n) {
+                if !self.1.contains(n) {
                     self.0.push((n.clone(), in_type));
                 }
             }
@@ -413,20 +492,25 @@ impl Refs {
                 go(self, a);
                 go(self, b);
             }
-            ExprKind::Neg(a) | ExprKind::SectionL(_, a) | ExprKind::SectionR(_, a) | ExprKind::Try(a) => go(self, a),
+            ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::SectionL(_, a) | ExprKind::SectionR(_, a) | ExprKind::Try(a) => go(self, a),
             ExprKind::Refine(r) => {
-                let mut b = bound.to_vec();
-                b.extend(r.binders());
+                for x in r.binders() {
+                    self.1.push(x);
+                }
                 for t in r.types() {
-                    self.expr(t, &b, in_type);
+                    self.walk(t, in_type);
                 }
                 for p in &r.preds {
-                    self.expr(p, &b, false);
+                    self.walk(p, false);
                 }
             }
-            // `m.f` names another module's `f`; `x.field` a field.
-            ExprKind::Field(a, _) => {
-                if !matches!(&a.kind, ExprKind::Var(n) if !bound.iter().any(|b| b == n)) {
+            // `m.f` names another module's `f`; `x.field` a field; `C.f`
+            // a class's function or lemma (and needs `C` too).
+            ExprKind::Field(a, f) => {
+                if let ExprKind::Con(c) = &a.kind {
+                    self.0.push((format!("{c}.{}", f.name), in_type));
+                }
+                if !matches!(&a.kind, ExprKind::Var(n) if !self.1.contains(n)) {
                     go(self, a);
                 }
             }
@@ -438,35 +522,36 @@ impl Refs {
             ExprKind::Match(s, arms) => {
                 go(self, s);
                 for a in arms {
-                    let mut b = bound.to_vec();
-                    a.pat.binds(&mut b);
+                    self.bind_pat(&a.pat);
                     self.pat_refs(&a.pat, in_type);
                     if let Some(g) = &a.guard {
-                        self.expr(g, &b, in_type);
+                        self.walk(g, in_type);
                     }
-                    self.expr(&a.body, &b, in_type);
+                    self.walk(&a.body, in_type);
+                    self.1.reset(mark);
                 }
             }
             ExprKind::Lambda(ps, body) => {
-                let mut b = bound.to_vec();
                 for p in ps {
-                    p.binds(&mut b);
+                    self.bind_pat(p);
                     self.pat_refs(p, in_type);
                 }
-                self.expr(body, &b, in_type);
+                self.walk(body, in_type);
             }
             ExprKind::Forall(vs, cs) => {
-                let mut b = bound.to_vec();
-                b.extend(vs.iter().map(|v| v.name.clone()));
-                self.constraints(cs, &b);
+                for v in vs {
+                    self.1.push(v.name.clone());
+                }
+                self.walk_constraints(cs);
             }
-            ExprKind::Block(b) => self.block(b, bound),
+            ExprKind::Block(b) => self.walk_block(b),
             ExprKind::Template(t, ps) => {
                 go(self, t);
                 ps.iter().flat_map(|p| p.exprs()).for_each(|x| go(self, x));
             }
             _ => {}
         }
+        self.1.reset(mark);
     }
 
     /// Constructors named in a pattern.

@@ -2,17 +2,22 @@
 //!
 //! Pipeline: lex (with layout) → parse → naming lints → elaborate and
 //! type-check (with the embedded standard library) → termination and usage →
-//! run `check`s (D40). `run` then erases and interprets the program (§13).
+//! run `check`s (#532). `run` then erases and interprets the program (§13).
 
 pub mod core;
 pub mod diag;
 pub mod doc;
 pub mod elab;
 pub mod json;
+pub mod known;
+pub mod known_cache;
 pub mod lint;
 pub mod literate;
 pub mod native;
 pub mod overlay;
+pub mod pmap;
+pub mod pvec;
+pub mod range;
 pub mod source;
 pub mod stage;
 pub mod syntax;
@@ -29,16 +34,17 @@ pub struct Checked {
     pub diags: Vec<Diagnostic>,
     /// Diagnostics in standard-library modules (compiler bugs), already rendered.
     pub internal: Vec<String>,
-    /// Diagnostics in imported program modules (D53), with their files.
+    /// Diagnostics in imported program modules (#548), with their files.
     pub others: Vec<(String, SourceFile, Vec<Diagnostic>)>,
     /// Proof obligations in this file, and how many the prover discharged.
     pub obligations: usize,
     pub proved: usize,
-    /// The trust ledger (§7.4), rendered.
-    pub ledger: String,
     /// Staged definitions (§8.9), for `checkers stage`.
     pub staged: String,
-    /// The modules verified before, by name (D143), once looked up.
+    /// Terms the prover left out for a type error it found in their sorts
+    /// (§7.3): 0 in a program without type errors, or checkers has a bug.
+    pub ill_sorted: usize,
+    /// The modules verified before, by name (#628), once looked up.
     remembered: Option<std::collections::HashMap<String, (String, verify::Remembered)>>,
 }
 
@@ -93,10 +99,10 @@ pub fn parse_only(name: &str, text: &str) -> Checked {
     let file = SourceFile::new(name, text);
     let (module, mut diags) = syntax::parse_module(text);
     diags.extend(lint::naming(&module));
-    Checked { file, module, diags, internal: Vec::new(), others: Vec::new(), obligations: 0, proved: 0, ledger: String::new(), staged: String::new(), remembered: None }
+    Checked { file, module, diags, internal: Vec::new(), others: Vec::new(), obligations: 0, proved: 0, staged: String::new(), ill_sorted: 0, remembered: None }
 }
 
-/// The directory `import a.b` looks in for `a/b.ck` (D53): the program's own.
+/// The directory `import a.b` looks in for `a/b.ck` (#548): the program's own.
 pub fn dir_of(name: &str) -> std::path::PathBuf {
     std::path::Path::new(name).parent().map(|p| p.to_path_buf()).unwrap_or_default()
 }
@@ -123,6 +129,7 @@ pub fn check_in(name: &str, text: &str, dir: &std::path::Path) -> Checked {
         prove(&mut c, e, user);
         phase_time(name, "proofs", t);
         stage_module(&mut c, e, user);
+        c.ill_sorted = e.ill_sorted.get();
     }
     c
 }
@@ -135,7 +142,7 @@ fn phase_time(name: &str, phase: &str, t: std::time::Instant) {
     }
 }
 
-/// `ckc check --json` (§15.5, D120): check `name` like `check_in`, writing
+/// `ckc check --json` (§15.5, #601): check `name` like `check_in`, writing
 /// JSON lines to `out` as each phase ends: syntax, names and types; `check`s;
 /// proofs. Every phase ends with a `done` line, also when an earlier phase's
 /// errors mean it does nothing. Returns whether there were errors.
@@ -150,7 +157,7 @@ pub fn check_json(name: &str, text: &str, dir: &std::path::Path, out: &mut dyn F
     // waiting by it.
     match &e {
         Some((e, user)) => {
-            // The doc comments' code is indexed as code (D148 f): their
+            // The doc comments' code is indexed as code (#642 f): their
             // lines' comment tokens give way to its tokens.
             let samples = literate::links_and_samples(&c.file.text, &c.module, e, user).1;
             // Each code line's start: its comment marker (`#`, and `#!`
@@ -200,10 +207,10 @@ pub fn check_json(name: &str, text: &str, dir: &std::path::Path, out: &mut dyn F
     c.errors() > 0
 }
 
-/// `ckc index` (D161): the index of every module of the package `name`'s
+/// `ckc index` (#648): the index of every module of the package `name`'s
 /// module is in, as `check --json` gives one file's: its names and tokens,
 /// then `done`. The package is the directory its module's name is relative
-/// to (`a/b.ck` is `a.b`, D53), and every `.ck` file under it. Names and
+/// to (`a/b.ck` is `a.b`, #548), and every `.ck` file under it. Names and
 /// types only: nothing is run or proved.
 pub fn index_json(name: &str, text: &str, out: &mut dyn FnMut(String)) {
     let main = overlay::absolute(std::path::Path::new(name));
@@ -250,7 +257,7 @@ pub fn index_json(name: &str, text: &str, out: &mut dyn FnMut(String)) {
     }
     let first = names.first().cloned().unwrap_or_default();
     emit_index_all(&e, &first, out);
-    // The code in their doc comments, as `check --json` indexes it (D148 f).
+    // The code in their doc comments, as `check --json` indexes it (#642 f).
     for n in &names {
         let (Some(f), Some(p)) = (e.sources.get(n), e.paths.get(n)) else { continue };
         let (module, _) = syntax::parse_module(&f.text);
@@ -261,7 +268,7 @@ pub fn index_json(name: &str, text: &str, out: &mut dyn FnMut(String)) {
     out(r#"{"kind":"done","phase":"index"}"#.to_string());
 }
 
-/// `ckc complete` (§15.5, D142): what can be written at byte column `col`
+/// `ckc complete` (§15.5, #626): what can be written at byte column `col`
 /// of line `line` (from 0) of `name`, as JSON lines: the span the
 /// completion replaces, then each candidate in order, then `done`. The
 /// names and types phase runs, with a cursor token there; nothing else.
@@ -303,7 +310,7 @@ pub fn complete_json(name: &str, text: &str, dir: &std::path::Path, line: usize,
 /// keyword, comment, string and number in it.
 /// The description of the declaration whose name starts at byte `at`: the
 /// run of `#` comment lines directly above its line, without the `#` and one
-/// space (D128).
+/// space (#617).
 pub(crate) fn doc_comment(text: &str, at: usize) -> Option<String> {
     let start = text[..at.min(text.len())].rfind('\n').map_or(0, |i| i + 1);
     let mut lines = Vec::new();
@@ -347,7 +354,7 @@ fn emit_names(e: &elab::Elab, user: &str, main: &std::path::Path, out: &mut dyn 
         let (el, ec) = f.line_byte(span.end);
         Some(format!(r#""start":[{sl},{sc}],"end":[{el},{ec}]"#))
     };
-    // The names doc comments' links name (D161): occurrences too.
+    // The names doc comments' links name (#648): occurrences too.
     let mut modules: Vec<String> = match &e.index_all {
         Some(all) => all.iter().cloned().collect(),
         None => vec![user.to_string()],
@@ -481,12 +488,13 @@ fn stage_module(c: &mut Checked, e: &elab::Elab, user: &str) {
         return;
     }
     let (staged, errs) = stage::stage_program(&e.g);
-    for (d, why) in errs {
+    for (d, at, why) in errs {
         let info = &e.g.defs[d.0 as usize];
         if *info.module != *user {
             continue;
         }
-        let span = e.fn_meta.get(&d).map(|m| m.span).unwrap_or_default();
+        // At the call that failed, else at the function's name.
+        let span = at.or_else(|| e.fn_meta.get(&d).map(|m| m.span)).unwrap_or_default();
         let dg = diag::Diagnostic::error("E0273", format!("compile-time evaluation failed in `{}`", info.name), span).with_note(why);
         route(c, e, user, user, dg);
     }
@@ -501,44 +509,6 @@ fn stage_module(c: &mut Checked, e: &elab::Elab, user: &str) {
         c.staged += &stage::show_def(&e.g, name, t, &names);
         c.staged += "\n";
     }
-    trusted_builtins(c, e, user, &staged);
-}
-
-/// Add the builtins the program relies on to the trust ledger: those reachable
-/// from `main`, or from every function of the program if it has none (§16.3).
-fn trusted_builtins(c: &mut Checked, e: &elab::Elab, user: &str, staged: &stage::Staged) {
-    let mut progs: Vec<String> = e.user_modules.iter().filter(|m| e.package_of(m) == ".").cloned().collect();
-    progs.push(user.to_string());
-    let main = e.g.defs.iter().position(|d| *d.module == *user && &*d.name == "main");
-    let roots: Vec<u32> = match main {
-        Some(m) => vec![m as u32],
-        None => (0..e.g.defs.len() as u32)
-            .filter(|d| progs.iter().any(|m| **m == *e.g.defs[*d as usize].module) && e.fn_meta.contains_key(&core::DefId(*d)))
-            .collect(),
-    };
-    let mut p = native::lower::Program::new(&e.g, Some(staged));
-    native::lower::Lowerer::new(&e.g, Some(staged), &mut p).add_defs(&roots);
-    let mut lines: Vec<(String, String)> = Vec::new();
-    for (d, shape) in &p.defs {
-        if !matches!(shape, native::lower::DefShape::Builtin { .. }) {
-            continue;
-        }
-        let info = &e.g.defs[*d as usize];
-        let at = match (e.sources.get(&*info.module), e.fn_meta.get(&core::DefId(*d))) {
-            (Some(f), Some(m)) => {
-                let (line, col) = f.line_col(m.span.start);
-                format!("{}:{line}:{col}", f.name)
-            }
-            _ => info.module.to_string(),
-        };
-        let full = format!("{}.{}", info.module, info.name);
-        lines.push((full.clone(), format!("{at}  {:<8} {full}\n", "builtin")));
-    }
-    lines.sort();
-    let text: String = lines.into_iter().map(|l| l.1).collect();
-    // Before the solver line.
-    let k = c.ledger.find("solver: ").unwrap_or(c.ledger.len());
-    c.ledger.insert_str(k, &text);
 }
 
 /// Check and prove the standard library itself (its lemmas and postconditions).
@@ -554,6 +524,7 @@ pub fn check_stdlib() -> String {
         if let Some(f) = e.sources.get(m) {
             let mut d = d.clone();
             d.span = e.real_span(m, d.span);
+            e.name_globals(m, &mut d);
             out += &d.render(f);
         }
     }
@@ -561,9 +532,10 @@ pub fn check_stdlib() -> String {
         return out;
     }
     for m in &modules {
-        let mut v = verify::verify(&e, m);
+        let mut v = verify::proofs(&e, m);
         for d in &mut v.diags {
             d.span = e.real_span(m, d.span);
+            e.name_globals(m, d);
         }
         if let Some(f) = e.sources.get(m) {
             out += &diag::render_all(f, &v.diags);
@@ -573,7 +545,7 @@ pub fn check_stdlib() -> String {
 }
 
 /// The modules whose code is checked: the standard-library modules the
-/// program loads and its dependencies' (D109), sorted; then its own imported
+/// program loads and its dependencies' (#594), sorted; then its own imported
 /// modules, and this one.
 fn program_modules(e: &elab::Elab, user: &str) -> Vec<String> {
     let mut v = std_modules(e);
@@ -581,7 +553,7 @@ fn program_modules(e: &elab::Elab, user: &str) -> Vec<String> {
     deps.sort();
     v.extend(deps);
     v.extend(e.user_modules.iter().filter(|m| e.package_of(m) == ".").cloned());
-    // A standard-library file checked by itself is among them already (D145).
+    // A standard-library file checked by itself is among them already (#629).
     if !v.iter().any(|m| m == user) {
         v.push(user.to_string());
     }
@@ -598,10 +570,11 @@ fn std_modules(e: &elab::Elab) -> Vec<String> {
 /// File a diagnostic of module `m` where it belongs.
 fn route(c: &mut Checked, e: &elab::Elab, user: &str, m: &str, mut d: Diagnostic) {
     d.span = e.real_span(m, d.span);
+    e.name_globals(m, &mut d);
     if m == user {
         c.diags.push(d);
     } else if e.sources.contains_key(m) {
-        // Imported program modules and standard-library modules alike (D104).
+        // Imported program modules and standard-library modules alike (#603).
         match c.others.iter_mut().find(|o| o.0 == m) {
             Some(o) => o.2.push(d),
             None => {
@@ -614,67 +587,13 @@ fn route(c: &mut Checked, e: &elab::Elab, user: &str, m: &str, mut d: Diagnostic
     }
 }
 
-/// Discharge the proof obligations (§7.2) not set aside by errors (D122).
-/// Each module's key (D143): its text, its imports' keys, its name, the
-/// standard library's text (all of it: its modules give one another, and
-/// every module, the well-known types), the Z3 release and the `ckc`
-/// executable. None for a module without its text.
-fn module_keys(e: &elab::Elab) -> std::collections::HashMap<String, String> {
-    use std::collections::HashMap;
-    let exe = std::env::current_exe()
-        .and_then(std::fs::metadata)
-        .map(|m| format!("{} {:?}", m.len(), m.modified().ok()))
-        .unwrap_or_default();
-    let mut std_text = String::new();
-    for m in std_modules(e) {
-        if let Some(f) = e.sources.get(&m) {
-            std_text += &format!("module {m} {}\n{}\n", f.text.len(), f.text);
-        }
-    }
-    let tool = format!("ckc {} {exe} z3 {} std {}", env!("CARGO_PKG_VERSION"), verify::z3_version().unwrap_or_default(), verify::digest(&std_text));
-    fn key(e: &elab::Elab, m: &str, tool: &str, keys: &mut HashMap<String, Option<String>>) -> Option<String> {
-        if let Some(k) = keys.get(m) {
-            return k.clone();
-        }
-        keys.insert(m.to_string(), None); // a cycle has no key
-        let text = &e.sources.get(m)?.text;
-        let mut deps: Vec<String> = e.module_deps.get(m).cloned().unwrap_or_default();
-        deps.retain(|d| !d.starts_with("std."));
-        deps.sort();
-        deps.dedup();
-        let mut input = format!("{tool}\nmodule {m}\n");
-        for d in &deps {
-            input += &format!("import {d} {}\n", key(e, d, tool, keys)?);
-        }
-        input += text;
-        let k = verify::digest(&input);
-        keys.insert(m.to_string(), Some(k.clone()));
-        Some(k)
-    }
-    let mut keys = HashMap::new();
-    let names: Vec<String> = e.modules.keys().cloned().collect();
-    for m in &names {
-        key(e, m, &tool, &mut keys);
-    }
-    keys.into_iter().filter_map(|(m, k)| k.map(|k| (m, k))).collect()
-}
-
-/// The program's modules verified before (D143), with their keys.
-/// Modules this process has verified, by key: a doc comment's code block
-/// imports the module it is in, and the standard library, all just verified
-/// (D148 k).
-static VERIFIED: std::sync::Mutex<Option<std::collections::HashMap<String, verify::Remembered>>> = std::sync::Mutex::new(None);
-
 fn remembered<'a>(c: &'a mut Checked, e: &elab::Elab, user: &str) -> &'a std::collections::HashMap<String, (String, verify::Remembered)> {
     if c.remembered.is_none() {
         let mut found = std::collections::HashMap::new();
-        let keys = module_keys(e);
-        let memo = VERIFIED.lock().unwrap_or_else(|p| p.into_inner());
+        let keys = verify::module_keys(e);
         for m in program_modules(e, user) {
             if let Some(k) = keys.get(&m) {
-                let r = memo.as_ref().and_then(|x| x.get(k).cloned());
-                let r = if r.is_some() || verify::modules_dir().is_none() { r } else { verify::remembered(k) };
-                if let Some(r) = r {
+                if let Some(r) = verify::recall(k) {
                     found.insert(m, (k.clone(), r));
                 }
             }
@@ -686,8 +605,7 @@ fn remembered<'a>(c: &'a mut Checked, e: &elab::Elab, user: &str) -> &'a std::co
 
 fn prove(c: &mut Checked, e: &elab::Elab, user: &str) {
     let known = remembered(c, e, user).clone();
-    let keys = module_keys(e);
-    let mut ledger = String::new();
+    let keys = verify::module_keys(e);
     let (mut asked, mut reused) = (0, 0);
     let mut fresh: Vec<(String, verify::Verified)> = Vec::new();
     let all = program_modules(e, user);
@@ -695,63 +613,40 @@ fn prove(c: &mut Checked, e: &elab::Elab, user: &str) {
         let m = m.clone();
         // Verified before, with nothing it depends on changed: what it gave then.
         let v = match known.get(&m) {
-            Some((_, r)) => verify::Verified {
-                diags: r.warnings.clone(),
-                ledger: r.ledger.clone(),
-                z3_version: r.z3_version.clone(),
-                proved: r.proved,
-                asked: 0,
-                reused: 0,
-            },
+            Some((_, r)) => verify::Verified { diags: r.warnings.clone(), proved: r.proved, asked: 0, reused: 0 },
             None => {
-                let v = verify::verify(e, &m);
+                let v = verify::proofs(e, &m);
                 let warnings = v.diags.iter().filter(|d| d.code == "W022").cloned().collect();
-                fresh.push((m.clone(), verify::Verified { diags: warnings, ledger: v.ledger.clone(), z3_version: v.z3_version.clone(), proved: v.proved, asked: 0, reused: 0 }));
+                fresh.push((m.clone(), verify::Verified { diags: warnings, proved: v.proved, asked: 0, reused: 0 }));
                 v
             }
         };
-        // The standard library and dependencies are summarized (D110, D111).
-        let own = e.package_of(&m) == ".";
-        if own {
+        // The program's own modules: not the standard library's or dependencies'.
+        if e.package_of(&m) == "." {
             c.proved += v.proved;
         }
         asked += v.asked;
         reused += v.reused;
-        let mut v = v;
-        for l in &mut v.ledger {
-            l.span = e.real_span(&m, l.span);
-        }
-        if let Some(f) = e.sources.get(&m) {
-            ledger += &if own { verify::ledger_text(f, &v) } else { verify::ledger_summary(f, &v) };
-        }
         for d in v.diags {
             route(c, e, user, &m, d);
         }
     }
-    // One solver line at the end.
-    let solver: Vec<&str> = ledger.lines().filter(|l| l.starts_with("solver: ")).collect();
-    let last = solver.last().map(|s| s.to_string());
-    let mut out: String = ledger.lines().filter(|l| !l.starts_with("solver: ")).map(|l| format!("{l}\n")).collect();
-    if let Some(s) = last {
-        out += &s;
-        out.push('\n');
+    // What the caches gave (#591, #628), on standard error.
+    if std::env::var_os("CHECKERS_CACHE_STATS").is_some() {
+        eprintln!("cache: {reused} of {asked} Z3 answers reused");
+        if verify::modules_dir().is_some() {
+            eprintln!("cache: {} of {} modules verified before", known.len(), all.len());
+        }
     }
-    if reused > 0 {
-        out += &format!("cache: {reused} of {asked} Z3 answers reused\n");
-    }
-    if !known.is_empty() && verify::modules_dir().is_some() {
-        out += &format!("cache: {} of {} modules verified before\n", known.len(), all.len());
-    }
-    c.ledger = out;
-    // Remembered only from a check with no errors at all (D143 c).
+    // Remembered only from a check with no errors at all (#628 c).
     if c.errors() == 0 {
         for (m, v) in &fresh {
             if let Some(k) = keys.get(m) {
                 if verify::modules_dir().is_some() {
                     verify::remember(k, v);
                 }
-                let r = verify::Remembered { ledger: v.ledger.clone(), proved: v.proved, z3_version: v.z3_version.clone(), warnings: v.diags.clone() };
-                VERIFIED.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(Default::default).insert(k.clone(), r);
+                let r = verify::Remembered { proved: v.proved, warnings: v.diags.clone() };
+                verify::VERIFIED.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(Default::default).insert(k.clone(), r);
             }
         }
     }
@@ -760,7 +655,7 @@ fn prove(c: &mut Checked, e: &elab::Elab, user: &str) {
 /// Parse, lint and type-check; also returns the elaborator and the module name.
 fn elaborate(name: &str, text: &str, dir: &std::path::Path) -> (Checked, Option<(elab::Elab, String)>) {
     let mut c = parse_only(name, text);
-    // Every declaration the parser recovered is checked (D122).
+    // Every declaration the parser recovered is checked (#599).
     let stem = std::path::Path::new(name).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let mut e = elab::check_module(&stem, &c.file, &c.module, Some(dir));
     let user = c.module.name.as_ref().map(|q| q.dotted()).unwrap_or(stem);
@@ -769,7 +664,7 @@ fn elaborate(name: &str, text: &str, dir: &std::path::Path) -> (Checked, Option<
     }
     let syntax: Vec<(String, source::Span)> = c.diags.iter().filter(|d| d.is_error()).map(|d| (user.clone(), d.span)).collect();
     e.set_aside_broken(&syntax);
-    // Unused code (D144): only when everything resolved, or a name that
+    // Unused code (#633): only when everything resolved, or a name that
     // failed to would look unused.
     if c.errors() == 0 {
         let mut own: Vec<String> = e.user_modules.iter().filter(|m| e.package_of(m) == ".").cloned().collect();
@@ -821,7 +716,7 @@ fn remap_json(l: &str, from: &str, to: &str, file: &SourceFile, s: &literate::Sa
     Some(done)
 }
 
-/// The index of a doc comment's code block, at its place in `file` (D148 f).
+/// The index of a doc comment's code block, at its place in `file` (#642 f).
 fn emit_sample_index(file: &SourceFile, s: &literate::Sample, dir: &std::path::Path, main: &std::path::Path, out: &mut dyn FnMut(String)) {
     let name = format!("{}.ck", s.name);
     let marker = std::path::PathBuf::from(format!("/\u{1}doc/{name}"));
@@ -837,7 +732,7 @@ fn emit_sample_index(file: &SourceFile, s: &literate::Sample, dir: &std::path::P
     emit_index(&e, &user, &marker, &mut remap);
 }
 
-/// Completion in a doc comment (D148 f): in a code block, as in code; after
+/// Completion in a doc comment (#642 f): in a code block, as in code; after
 /// `[` in its text, the names a link can name. `false` if `at` is in none.
 fn complete_in_doc(name: &str, file: &SourceFile, dir: &std::path::Path, main: &std::path::Path, at: usize, out: &mut dyn FnMut(String)) -> bool {
     let (module, _) = syntax::parse_module(&file.text);
@@ -885,26 +780,29 @@ fn complete_in_doc(name: &str, file: &SourceFile, dir: &std::path::Path, main: &
     false
 }
 
-/// The doc comments' links and code (D148 e): W030–W033.
+/// The doc comments' links and code (#642 e): W030–W033.
 fn doc_comments(c: &mut Checked, e: &elab::Elab, user: &str, dir: &std::path::Path) {
     let (diags, samples) = literate::links_and_samples(&c.file.text, &c.module, e, user);
     c.diags.extend(diags);
-    // A sample is a module of the program its module is in (D148 d).
+    // A sample is a module of the program its module is in (#642 d).
     let root = e.base_dir.clone().unwrap_or_else(|| dir.to_path_buf());
     for s in &samples {
-        c.diags.extend(literate::sample_diagnostics(s, &root));
+        c.diags.extend(literate::sample_diagnostics(s, &root, user));
     }
 }
 
-/// Evaluate the module's `check` declarations (D40).
+/// Evaluate the module's `check` declarations (#532).
 fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
-    // A module verified before has passed its `check`s (D143).
+    // From here on native code runs the program's code: its runtime errors
+    // never name another package's private functions (§6 rule 9).
+    e.hide_private(user);
+    // A module verified before has passed its `check`s (#628).
     let known: std::collections::HashSet<String> = remembered(c, e, user).keys().cloned().collect();
     let mods: Vec<String> = program_modules(e, user).into_iter().filter(|m| !known.contains(m)).collect();
     if !e.checks.iter().any(|(m, _, _)| mods.contains(m)) {
         return;
     }
-    // Native code (D80): one in-memory module for all of this program's checks.
+    // Native code (#555): one in-memory module for all of this program's checks.
     let mut ev = native::eval::Evaluator::new(&e.g);
     for (m, span, t) in &e.checks {
         if !mods.contains(m) {
@@ -949,19 +847,14 @@ pub struct Ran {
     pub code: u8,
 }
 
-/// Proof failures (D48): the only errors `run --unverified` tolerates.
-fn is_proof_failure(d: &Diagnostic) -> bool {
-    matches!(d.code, "E0450" | "E0451" | "E0240")
-}
-
-/// Check and prove `text`, then call its exported `main` with `args` (D43,
+/// Check and prove `text`, then call its exported `main` with `args` (#535,
 /// §13.4), as native code (§14). The program writes to this process's
 /// standard streams, so the report is printed to standard error before it
 /// runs; the returned report is empty. Imported modules are looked up in
 /// `dir`; `threads`: threads for behaviours and `par` (1: the deterministic
-/// FIFO scheduler, D67).
-pub fn run(name: &str, text: &str, dir: &std::path::Path, args: &[String], unverified: bool, threads: usize) -> Ran {
-    let (e, main, staged, report) = match ready_to_run(name, text, dir, unverified) {
+/// FIFO scheduler, #566).
+pub fn run(name: &str, text: &str, dir: &std::path::Path, args: &[String], threads: usize) -> Ran {
+    let (e, main, staged, report) = match ready_to_run(name, text, dir, false) {
         Ok(r) => r,
         Err(ran) => return ran,
     };
@@ -971,15 +864,15 @@ pub fn run(name: &str, text: &str, dir: &std::path::Path, args: &[String], unver
 }
 
 /// `checkers build`: check and prove, then write an executable.
-pub fn build(name: &str, text: &str, dir: &std::path::Path, out: &std::path::Path, unverified: bool, release: bool) -> Ran {
-    let (e, main, staged, mut report) = match ready_to_run(name, text, dir, unverified) {
+pub fn build(name: &str, text: &str, dir: &std::path::Path, out: &std::path::Path, release: bool) -> Ran {
+    let (e, main, staged, mut report) = match ready_to_run(name, text, dir, release) {
         Ok(r) => r,
         Err(ran) => return ran,
     };
     // A release build relies on no `admit` anywhere in the program, its
-    // dependencies or the standard library (§7.4, D116); axioms stay allowed.
+    // dependencies or the standard library (§7.4, #604); axioms stay allowed.
     if release && !e.admits.is_empty() {
-        let mut admits: Vec<&elab::Trusted> = e.admits.iter().collect();
+        let mut admits: Vec<&elab::Admit> = e.admits.iter().collect();
         admits.sort_by(|a, b| (a.module.as_str(), a.span.start).cmp(&(b.module.as_str(), b.span.start)));
         for a in &admits {
             let d = Diagnostic::error("E0455", "a release build can't rely on an `admit`", a.span)
@@ -1004,31 +897,71 @@ pub fn build(name: &str, text: &str, dir: &std::path::Path, out: &std::path::Pat
 }
 
 /// Check, prove and stage a program for running: the elaborated program,
-/// `main`, the staged code, and the report so far.
-fn ready_to_run(
-    name: &str,
-    text: &str,
-    dir: &std::path::Path,
-    unverified: bool,
-) -> Result<(elab::Elab, core::DefId, stage::Staged, String), Ran> {
+/// `main`, the staged code, and the report so far (warnings). A program
+/// with any error doesn't run (§7.4).
+fn ready_to_run(name: &str, text: &str, dir: &std::path::Path, release: bool) -> Result<(elab::Elab, core::DefId, stage::Staged, String), Ran> {
     let (mut c, e) = elaborate(name, text, dir);
-    let Some((e, user)) = e else { return Err(Ran { report: c.report(), code: 2 }) };
+    let Some((mut e, user)) = e else { return Err(Ran { report: c.report(), code: 2 }) };
     run_checks(&mut c, &e, &user);
     prove(&mut c, &e, &user);
-    let mut report = if c.all_diags().next().is_none() && c.internal.is_empty() { String::new() } else { c.report() };
-    let blocking = c.internal.len() + c.all_diags().filter(|d| d.is_error() && !(unverified && is_proof_failure(d))).count();
-    if blocking > 0 {
+    let report = if c.all_diags().next().is_none() && c.internal.is_empty() { String::new() } else { c.report() };
+    if c.errors() > 0 || !c.internal.is_empty() {
         return Err(Ran { report, code: 2 });
     }
-    if c.errors() > 0 {
-        report += &format!("running with {} unproven obligation(s) (--unverified)\n", c.errors());
-    }
-    let exported = e.modules.get(&user).is_some_and(|m| m.exported_values.contains("main"));
+    // Constants known at compile time, of every type, are compiled as their
+    // values, static data (§8.9): those the program reaches from `main`, in
+    // a development build within a work limit when only code generation
+    // wants them.
     let main = e.g.defs.iter().position(|d| *d.module == user && &*d.name == "main");
+    let mut seen: std::collections::HashSet<core::DefId> = main.map(|m| core::DefId(m as u32)).into_iter().collect();
+    let mut todo: Vec<core::DefId> = seen.iter().copied().collect();
+    while let Some(d) = todo.pop() {
+        let Some(body) = &e.g.defs[d.0 as usize].body else { continue };
+        let mut ds = Vec::new();
+        core::defs_in(body, &mut ds);
+        for x in ds {
+            if (x.0 as usize) < e.g.defs.len() && seen.insert(x) {
+                todo.push(x);
+            }
+        }
+    }
+    let mut consts: Vec<core::DefId> = seen
+        .into_iter()
+        .filter(|d| {
+            let info = &e.g.defs[d.0 as usize];
+            // A value, not a function's code (a lambda, a closure that is
+            // static data already) nor a type; a function too if computed
+            // (`add 1`).
+            matches!(&info.body, Some(b) if !matches!(b, core::Tm::Lam(..))) && !info.opaque && info.comptime.is_empty() && !core::is_type_former(&info.ty)
+        })
+        .collect();
+    consts.sort();
+    let work = if release { u64::MAX } else { elab::CODEGEN_WORK };
+    let mut ev = None;
+    for d in consts {
+        let ty = e.g.defs[d.0 as usize].ty.clone();
+        if let Some(v) = e.known_term_in(&core::Tm::Def(d), Some(&ty), work, &mut ev) {
+            e.g.known.borrow_mut().insert(d, v);
+        }
+    }
+    drop(ev);
+    let exported = e.modules.get(&user).is_some_and(|m| m.exported_values.contains("main"));
     let (Some(main), true) = (main, exported) else {
         return Err(Ran { report: format!("{report}error: `{}` has no exported `main` function\n", c.file.name), code: 2 });
     };
+    // Computing constants and staging are compile-time evaluation: they
+    // keep their checks (§13.3).
     let (staged, _) = stage::stage_program(&e.g);
+    // Every obligation is proved. Unless a fact the proofs use may be an
+    // `admit`'s, assumed (§13.3), native code relies on them: the bounds
+    // signatures give, and no checks of guarded operations.
+    if e.admits.is_empty() {
+        e.g.bounds = std::mem::take(&mut e.bounds);
+        e.g.proved = true;
+        // So calls on static data in native code are computed when
+        // compiling too (§8.9), with the limit constants have.
+        e.g.fold_work.set(Some(if release { u64::MAX } else { elab::CODEGEN_WORK }));
+    }
     Ok((e, core::DefId(main as u32), staged, report))
 }
 

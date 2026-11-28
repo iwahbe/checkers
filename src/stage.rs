@@ -1,4 +1,4 @@
-//! Staging (§8.9, D59–D62): evaluate the compile-time stage away.
+//! Staging (§8.9, #541, #549, #558, #560): evaluate the compile-time stage away.
 //!
 //! A partial evaluator over core terms. A function with `comptime`
 //! parameters is a compile-time function: each call is expanded with those
@@ -6,10 +6,11 @@
 //! known computations run at compile time (in the interpreter). What is left
 //! is runtime code with no compile-time calls in it. Runtime arguments of an
 //! expanded call are `let`-bound first, so they are evaluated exactly once,
-//! in order (D41).
+//! in order (#536).
 
 use crate::core::{defs_in, CaseTm, ConId, DefId, Globals, Lit, Mult, Prim, Tm};
 use crate::native::eval::Evaluator;
+use crate::source::Span;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -42,6 +43,10 @@ impl R {
 
 pub type Res<T> = Result<T, String>;
 
+/// Why staging a function failed, and the call in its own body that failed,
+/// when there is one.
+pub type Failure = (DefId, Option<Span>, String);
+
 /// Runtime arguments `let`-bound before an expansion: name, value, multiplicity.
 type Lets = Vec<(crate::core::Name, Tm, Mult)>;
 
@@ -53,7 +58,7 @@ pub fn needs_staging(g: &Globals, t: &Tm) -> bool {
 }
 
 /// A staged program: new bodies for the functions that call compile-time
-/// functions, and the functions staging generated (D64), numbered after the
+/// functions, and the functions staging generated (#570), numbered after the
 /// program's own definitions.
 #[derive(Default)]
 pub struct Staged {
@@ -64,11 +69,12 @@ pub struct Staged {
 /// Stage every function that calls a compile-time function. Failures are
 /// returned per function; those functions keep their unstaged bodies (run
 /// time computes the same values from them).
-pub fn stage_program(g: &Globals) -> (Staged, Vec<(DefId, String)>) {
+pub fn stage_program(g: &Globals) -> (Staged, Vec<Failure>) {
     let mut s = Stager {
         g,
         ev: None,
         depth: 0,
+        failed_at: None,
         active: Vec::new(),
         wanted: HashSet::new(),
         spec_ids: HashMap::new(),
@@ -83,11 +89,12 @@ pub fn stage_program(g: &Globals) -> (Staged, Vec<(DefId, String)>) {
         }
         let d = DefId(k as u32);
         s.depth = 0;
+        s.failed_at = None;
         match s.pe(body, &[], 0) {
             Ok(r) => {
                 out.bodies.insert(d, r.tm());
             }
-            Err(why) => errs.push((d, why)),
+            Err(why) => errs.push((d, s.failed_at.take(), why)),
         }
     }
     out.extra = s.specs.into_iter().map(|(n, b)| (n, b.unwrap_or(Tm::Error))).collect();
@@ -96,10 +103,13 @@ pub fn stage_program(g: &Globals) -> (Staged, Vec<(DefId, String)>) {
 
 struct Stager<'g> {
     g: &'g Globals,
-    /// Runs compile-time computations as native code (D80); made on first use.
+    /// Runs compile-time computations as native code (#555); made on first use.
     ev: Option<Evaluator<'g>>,
     /// Nesting of compile-time expansions, against runaway recursion.
     depth: usize,
+    /// The innermost call of the function's own body (not of an expansion)
+    /// that failed: where the failure is reported.
+    failed_at: Option<Span>,
     /// Expansions in progress, by function and compile-time arguments.
     active: Vec<String>,
     /// Expansions that reached themselves again: they become functions.
@@ -120,7 +130,7 @@ impl<'g> Stager<'g> {
                 Ent::Dyn(l) => R::D(Tm::Var(lvl - 1 - l)),
                 Ent::Ty(s, at) => R::D(shift(s, lvl - at, 0)),
             },
-            Tm::Lit(_) | Tm::Def(_) | Tm::Con(_) => R::S(t.clone()),
+            Tm::Lit(_) | Tm::Known(_) | Tm::Def(_) | Tm::Con(_) => R::S(t.clone()),
             Tm::TyCon(_) | Tm::Univ(_) | Tm::Pi(..) | Tm::TupleTy(_) | Tm::TyConApp(..) | Tm::Meta(_) => {
                 R::D(resid(t, env, lvl, 0))
             }
@@ -186,15 +196,15 @@ impl<'g> Stager<'g> {
                 },
                 R::D(d) => R::D(Tm::Proj(Rc::new(d), *i, *rest)),
             },
-            Tm::Field(x, c, i) => match self.pe(x, env, lvl)? {
+            Tm::Field(x, c, i, at) => match self.pe(x, env, lvl)? {
                 R::S(s) => match self.whnf(&s).map(|v| self.boxed(v, *c)) {
                     Some(Tm::ConApp(c2, args)) if c2 == *c => {
                         let np = self.g.arity_ty(self.g.cons[c.0 as usize].ty);
                         R::S(args[np + i].clone())
                     }
-                    _ => R::S(Tm::Field(Rc::new(s), *c, *i)),
+                    _ => R::S(Tm::Field(Rc::new(s), *c, *i, *at)),
                 },
-                R::D(d) => R::D(Tm::Field(Rc::new(d), *c, *i)),
+                R::D(d) => R::D(Tm::Field(Rc::new(d), *c, *i, *at)),
             },
             Tm::PrimApp(p, args) => {
                 // `Sub` carries its operand type as a third argument.
@@ -257,10 +267,10 @@ impl<'g> Stager<'g> {
             return (args.len() >= np).then(|| Tm::TyConApp(ty, args[..np].iter().map(|a| (***a).clone()).collect()));
         }
         let Tm::Def(d) = h else { return None };
-        let empty = Rc::new(Vec::new());
+        let empty = crate::core::Env::new();
         let mut ty = crate::core::eval(g, &empty, &g.defs.get(d.0 as usize)?.ty);
         for a in args {
-            let crate::core::Val::Pi(_, _, _, _, c) = crate::core::force(g, ty) else { return None };
+            let crate::core::Val::Pi(_, _, _, _, c, _) = crate::core::force(g, ty) else { return None };
             ty = crate::core::apply_closure(g, &c, crate::core::eval(g, &empty, a));
         }
         Some(crate::core::quote(g, 0, &ty))
@@ -288,18 +298,32 @@ impl<'g> Stager<'g> {
         Tm::ConApp(c, args)
     }
 
-    /// A known value in constructor or literal form, if it has one.
+    /// A known value in constructor or literal form, if it has one. A
+    /// known value's node is taken apart one level: its parts stay nodes,
+    /// so a `match` on it takes the same stack at any depth.
     fn whnf(&mut self, s: &Tm) -> Option<Tm> {
         match s {
             Tm::Lit(_) | Tm::ConApp(..) | Tm::Tuple(_) => Some(s.clone()),
+            // An array or a function has no constructor form.
+            Tm::Known(k) if matches!(k.node(), crate::known::Node::Array(..) | crate::known::Node::Closure(_) | crate::known::Node::Pap(_)) => None,
+            Tm::Known(k) => Some(crate::core::quote(self.g, 0, &crate::core::known_open(self.g, k))),
             _ => self.compute(s),
         }
     }
 
     fn app(&mut self, t: &Tm, env: &[Ent], lvl: usize) -> Res<R> {
+        let own = self.depth == 0;
+        let r = self.app_spine(t, env, lvl);
+        if let (true, Err(_), None, Tm::App(.., at)) = (own, &r, self.failed_at, t) {
+            self.failed_at = at.span();
+        }
+        r
+    }
+
+    fn app_spine(&mut self, t: &Tm, env: &[Ent], lvl: usize) -> Res<R> {
         let mut spine = Vec::new();
         let mut h = t;
-        while let Tm::App(f, a, i, m) = h {
+        while let Tm::App(f, a, i, m, _) = h {
             spine.push((a.clone(), *i, *m));
             h = f;
         }
@@ -327,7 +351,7 @@ impl<'g> Stager<'g> {
             }
             let mut out = (**b).clone();
             for (a, i, am) in args {
-                out = Tm::App(Rc::new(out), Rc::new(a), i, am);
+                out = Tm::App(Rc::new(out), Rc::new(a), i, am, crate::core::Pos::NONE);
             }
             let ident: Vec<Ent> = (0..=lvl).map(Ent::Dyn).collect();
             let inner = self.pe(&out, &ident, lvl + 1)?.tm();
@@ -347,7 +371,7 @@ impl<'g> Stager<'g> {
         let partial = matches!(h, Tm::Def(d) if { let i = &self.g.defs[d.0 as usize]; i.opaque && i.body.is_some() });
         let mut out = head.tm();
         for (a, i, m) in args {
-            out = Tm::App(Rc::new(out), Rc::new(a), i, m);
+            out = Tm::App(Rc::new(out), Rc::new(a), i, m, crate::core::Pos::NONE);
         }
         // Everything known, and the callee ends (not `partial`): compute it.
         if all && !partial && closed(&out, 0) {
@@ -410,7 +434,7 @@ impl<'g> Stager<'g> {
         }
         let mut binders = Vec::new();
         let mut ty = &info.ty;
-        while let Tm::Pi(x, m, _, _, b) = ty {
+        while let Tm::Pi(x, m, _, _, b, _) = ty {
             binders.push((x.clone(), *m));
             ty = b;
         }
@@ -424,16 +448,20 @@ impl<'g> Stager<'g> {
         }
         let names: Vec<crate::core::Name> = binders.iter().map(|b| b.0.clone()).collect();
         let (ents, lets, l) = self.bind_args(spine, env, lvl, &comptime, &name, &names)?;
-        // The expansion's identity: the function and its compile-time arguments.
-        let shown: Vec<String> = comptime
-            .iter()
-            .map(|&k| match &ents[k] {
-                Ent::Stat(s) => crate::core::show(self.g, &[], s),
-                _ => "?".into(),
-            })
-            .collect();
+        // The expansion's identity: the function and its compile-time
+        // arguments (a known value by its hash).
         let key = format!("{}|{}", d.0, comptime.iter().map(|&k| format!("{:?}", stat_of(&ents[k]))).collect::<Vec<_>>().join("|"));
-        let spec_name = format!("{name}[{}]", shown.join(", "));
+        // The name of the function it becomes, if it becomes one.
+        let spec_name = |g: &Globals| {
+            let shown: Vec<String> = comptime
+                .iter()
+                .map(|&k| match &ents[k] {
+                    Ent::Stat(s) => crate::core::show(g, &[], s),
+                    _ => "?".into(),
+                })
+                .collect();
+            format!("{name}[{}]", shown.join(", "))
+        };
         // Runtime arguments, in order: what a generated function takes.
         let runtime: Vec<usize> = (0..ar).filter(|k| !comptime.contains(k) && binders[*k].1 != Mult::Zero).collect();
         let call = |me: &mut Self, idx: usize| {
@@ -444,16 +472,19 @@ impl<'g> Stager<'g> {
                     Ent::Dyn(j) => Tm::Var(l - 1 - j),
                     Ent::Ty(s, at) => shift(s, l - at, 0),
                 };
-                t = Tm::App(Rc::new(t), Rc::new(a), crate::core::Icit::Expl, binders[k].1);
+                t = Tm::App(Rc::new(t), Rc::new(a), crate::core::Icit::Expl, binders[k].1, crate::core::Pos::NONE);
             }
             t
         };
         let done = self.spec_ids.get(&key).is_some_and(|i| self.specs[*i].1.is_some());
         let r = if done || self.active.contains(&key) {
             // The same expansion again, inside itself (recursion on runtime
-            // values): call the function it becomes (D64).
+            // values): call the function it becomes (#570).
             self.wanted.insert(key.clone());
-            let idx = self.spec_id(&key, &spec_name);
+            let idx = {
+                let g = self.g;
+                self.spec_id(&key, || spec_name(g))
+            };
             R::D(call(self, idx))
         } else {
             self.active.push(key.clone());
@@ -461,7 +492,10 @@ impl<'g> Stager<'g> {
             let r = if self.wanted.contains(&key) {
                 // It recursed: generate one runtime function for these
                 // compile-time arguments, with the runtime ones as parameters.
-                let idx = self.spec_id(&key, &spec_name);
+                let idx = {
+                let g = self.g;
+                self.spec_id(&key, || spec_name(g))
+            };
                 if self.specs[idx].1.is_none() {
                     let mut benv = Vec::new();
                     let mut j = 0;
@@ -506,17 +540,17 @@ impl<'g> Stager<'g> {
                 Ent::Dyn(k) => Tm::Var(l - 1 - k),
                 Ent::Ty(s, at) => shift(s, l - at, 0),
             };
-            out = Tm::App(Rc::new(out), Rc::new(a), *i, *m);
+            out = Tm::App(Rc::new(out), Rc::new(a), *i, *m, crate::core::Pos::NONE);
         }
         let ident: Vec<Ent> = (0..l).map(Ent::Dyn).collect();
         self.pe(&out, &ident, l)
     }
 
-    fn spec_id(&mut self, key: &str, name: &str) -> usize {
+    fn spec_id(&mut self, key: &str, name: impl FnOnce() -> String) -> usize {
         if let Some(i) = self.spec_ids.get(key) {
             return *i;
         }
-        self.specs.push((name.to_string(), None));
+        self.specs.push((name(), None));
         self.spec_ids.insert(key.to_string(), self.specs.len() - 1);
         self.specs.len() - 1
     }
@@ -625,7 +659,7 @@ fn lit_eq(a: &Lit, b: &Lit) -> bool {
 fn arity(ty: &Tm) -> usize {
     let mut n = 0;
     let mut t = ty;
-    while let Tm::Pi(_, _, _, _, b) = t {
+    while let Tm::Pi(_, _, _, _, b, _) = t {
         n += 1;
         t = b;
     }
@@ -636,9 +670,9 @@ fn arity(ty: &Tm) -> usize {
 /// arguments are all known is closed.
 fn erase_types(t: &Tm) -> Tm {
     match t {
-        Tm::App(f, a, i, m) => {
+        Tm::App(f, a, i, m, at) => {
             let a = if *m == Mult::Zero { Tm::Univ(0) } else { (**a).clone() };
-            Tm::App(Rc::new(erase_types(f)), Rc::new(a), *i, *m)
+            Tm::App(Rc::new(erase_types(f)), Rc::new(a), *i, *m, *at)
         }
         _ => t.clone(),
     }
@@ -797,7 +831,7 @@ fn defs_to_vars(t: &Tm, base: usize, n: usize, depth: usize) -> Tm {
 }
 
 /// A static tuple's components, flattened: a last component that is a tuple
-/// of two or more is its components (D174).
+/// of two or more is its components (#673).
 fn flat_tuple(mut xs: Vec<Tm>) -> Vec<Tm> {
     while xs.len() >= 2 {
         match xs.last() {

@@ -1,4 +1,4 @@
-//! Closure conversion (D72, §14): erased code (`native::ir::Ir`,
+//! Closure conversion (#569, §14): erased code (`native::ir::Ir`,
 //! curried and de Bruijn-indexed) becomes first-order functions over
 //! numbered variables. Every lambda becomes a function taking its closure
 //! (the environment) and its arguments; saturated calls of known functions
@@ -7,6 +7,7 @@
 
 use crate::core::{ConId, DefId, Globals, Mult, Tm};
 use crate::native::ir::{Compiler, Ir, Lit as RtLit, Op};
+use crate::range::Range;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -16,13 +17,12 @@ pub type V = u32;
 pub enum E {
     Var(V),
     Int(i64),
-    /// A number too big for a word: its decimal digits.
-    BigLit(String),
     Str(Arc<str>),
     Bytes(Arc<[u8]>),
     /// A value made only of literals, constructors and tuples: static data,
-    /// built when the program is compiled rather than each time it runs.
-    Static(Arc<Static>),
+    /// laid out when the program is compiled rather than built each time it
+    /// runs. A node of the graph.
+    Static(Arc<Static>, u32),
     Erased,
     Unit,
     /// The value of a definition: its global closure, or a constant.
@@ -35,7 +35,7 @@ pub enum E {
     /// Apply a function value.
     Apply { f: Box<E>, args: Vec<E>, tail: bool },
     MkClo { f: u32, captured: Vec<V> },
-    /// `reuse`: memory of a value being dropped, to build in place (D74).
+    /// `reuse`: memory of a value being dropped, to build in place (#567).
     Con { con: u32, fields: Vec<E>, reuse: Option<V> },
     Tuple(Vec<E>),
     /// An operation that borrows its (atomic) arguments; `drops` are
@@ -65,54 +65,422 @@ pub enum E {
     LetMulti(Vec<V>, Box<E>, Box<E>),
 }
 
-/// A value known when the program is compiled (`E::Static`).
-pub enum Static {
-    /// An integer, a constructor without fields, `()` or an erased value.
+/// A lambda's code as a known closure holds it (§8.9): closed, the values
+/// it captured its first parameters, then its own. Its closure is this
+/// code given the captured values (`known::Node::Pap`), or the code alone
+/// if it captured none.
+pub struct LamCode {
+    /// `\c1 … cm x1 … xn -> body`.
+    pub ir: Arc<Ir>,
+    /// How many of its parameters are captured values (`m`).
+    pub captured: usize,
+    /// The code written exactly: equal texts, equal code.
+    text: String,
+    hash: u128,
+}
+
+impl LamCode {
+    /// `ir` refers to definitions only, never to a program's copies,
+    /// except in static data of that program's own code
+    /// (`Lowerer::reported`).
+    pub fn new(ir: Arc<Ir>, captured: usize) -> LamCode {
+        let (text, hash) = code_text(&ir, captured);
+        LamCode { ir, captured, text, hash }
+    }
+
+    pub fn hash(&self) -> u128 {
+        self.hash
+    }
+}
+
+/// Code as a lambda's code is written (`LamCode`), the first `captured` of
+/// its parameters the values it captured: the text, and its hash.
+pub fn code_text(ir: &Ir, captured: usize) -> (String, u128) {
+    use crate::native::ir::Named;
+    use std::fmt::Write;
+    let mut text = format!("{captured} ");
+    crate::native::ir::write_text(
+        ir,
+        &mut |n, out| {
+            match n {
+                Named::Def(d) => write!(out, "g{}", d.0).unwrap(),
+                Named::Con(c) => write!(out, "{}", c.0).unwrap(),
+                Named::Static(v, id) => write!(out, "#{:x}", v.hash_of(id)).unwrap(),
+                Named::Owner(o) => write!(out, "{:?}", o.map(|d| d.0)).unwrap(),
+            }
+            Some(())
+        },
+        &mut text,
+    )
+    .expect("every part named");
+    let hash = crate::known::hash128(|s: &mut dyn std::hash::Hasher| s.write(text.as_bytes()));
+    (text, hash)
+}
+
+/// Code with each value in it that is known when compiling written as
+/// static data reads back (`Static::ir`): a constructor of literals written
+/// in code and the same value computed when compiling are one code. A
+/// call's head is kept.
+pub fn canonical(g: &Globals, ir: &Ir) -> Ir {
+    let value = match ir {
+        Ir::Con(_, xs) | Ir::Tuple(xs) => !xs.is_empty(),
+        Ir::Lit(RtLit::Num(n)) => !checkers_rt::word::fits(*n),
+        Ir::Lit(_) | Ir::Global(_) | Ir::ConFn(_) => true,
+        _ => false,
+    };
+    if value && crate::native::fold::is_static(g, ir) {
+        let mut s = Static::default();
+        if let Some(id) = s.add_ir(ir) {
+            return Static::ir(&Arc::new(s), id);
+        }
+    }
+    match ir {
+        Ir::Call(h, args) => {
+            let h = if matches!(**h, Ir::Global(_) | Ir::ConFn(_)) { h.clone() } else { Arc::new(canonical(g, h)) };
+            Ir::Call(h, args.iter().map(|a| Arc::new(canonical(g, a))).collect())
+        }
+        _ => ir.map_subterms(|x, _| canonical(g, x)),
+    }
+}
+
+impl PartialEq for LamCode {
+    fn eq(&self, other: &LamCode) -> bool {
+        self.hash == other.hash && self.text == other.text
+    }
+}
+
+impl Eq for LamCode {}
+
+impl std::hash::Hash for LamCode {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_u128(self.hash)
+    }
+}
+
+impl std::fmt::Debug for LamCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "LamCode#{:032x}", self.hash)
+    }
+}
+
+/// Static data (`E::Static`, `Ir::Static`): values known when the program
+/// is compiled, as a graph of the words and objects they are at run time,
+/// each node's parts before it and equal nodes one (§8.9, §14). Code
+/// generation lays a value out as immortal objects; every walk over one is
+/// a loop over the table or an explicit stack, never recursion, so a value
+/// of any depth takes the same stack.
+#[derive(Clone, Default)]
+pub struct Static {
+    nodes: Vec<SNode>,
+    /// Each node's hash, of its value: equal values in different graphs
+    /// hash alike (code generation lays out each value once).
+    hashes: Vec<u128>,
+    ids: crate::known::FxMap<SNode, u32>,
+}
+
+/// A node of static data.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum SNode {
+    /// An immediate: a small integer, a constructor without fields, `()`
+    /// or an erased value.
     Word(u64),
-    Str(Arc<str>),
+    /// An integer past a word's 63 bits (a `K_BIG` object).
+    Big(num_bigint::BigInt),
+    /// Bytes, or a string's bytes (a `K_BYTES` object).
     Bytes(Arc<[u8]>),
-    Con(u32, Vec<Arc<Static>>),
-    Tuple(Vec<Arc<Static>>),
+    /// A constructor (`K_CON`, its tag) or a tuple (`K_TUPLE`): its fields.
+    Obj { kind: u64, tag: u64, fields: Box<[u32]> },
+    /// An array (`K_ARRAY`) laid out by `layout`, a word per element or
+    /// packed (each element then a number or `Bool`'s word).
+    Array { layout: u8, elems: Box<[u32]> },
+    /// A definition's function as a value: its global closure.
+    Global(u32),
+    /// A constructor's function as a value: its wrapper's global closure.
+    ConFn(u32),
+    /// A function of the program without free variables (a closed
+    /// lambda), as a value: its global closure.
+    Code(u32),
+    /// A lambda's code known when compiling (`LamCode`), as a value: in
+    /// erased code only, until closure conversion makes it a function
+    /// (`Code`).
+    Lam(Arc<LamCode>),
+}
+
+impl SNode {
+    /// The nodes it points to (or packs).
+    pub fn parts(&self) -> &[u32] {
+        match self {
+            SNode::Obj { fields, .. } => fields,
+            SNode::Array { elems, .. } => elems,
+            _ => &[],
+        }
+    }
 }
 
 impl Static {
-    /// `e` as static data, if it is a literal or built from them.
-    fn of(e: &E) -> Option<Arc<Static>> {
-        use checkers_rt::word as w;
-        Some(Arc::new(match e {
-            E::Int(n) => Static::Word(w::mk_int(*n)),
-            E::Str(s) => Static::Str(s.clone()),
-            E::Bytes(b) => Static::Bytes(b.clone()),
-            E::Erased => Static::Word(w::ERASED),
-            E::Unit => Static::Word(w::UNIT),
-            E::Con { con, fields, reuse: None } if fields.is_empty() => Static::Word(w::nullary(*con)),
-            E::Static(x) => return Some(x.clone()),
-            _ => return None,
-        }))
+    pub fn node(&self, id: u32) -> &SNode {
+        &self.nodes[id as usize]
     }
 
-    /// A constructor or tuple whose fields are all static, as one value.
-    fn fold(e: E) -> E {
+    /// The definitions whose functions the value at `id` holds, or whose
+    /// code a lambda's it holds refers to; `None` if it holds a function
+    /// of the program's first-order code.
+    pub fn globals(&self, id: u32) -> Option<Vec<u32>> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut todo = vec![id];
+        while let Some(n) = todo.pop() {
+            if !seen.insert(n) {
+                continue;
+            }
+            match self.node(n) {
+                SNode::Global(d) => out.push(*d),
+                SNode::Lam(code) => {
+                    let mut gs = Vec::new();
+                    crate::native::ir::globals_in(&code.ir, &mut gs);
+                    out.extend(gs.iter().map(|d| d.0));
+                }
+                SNode::Code(_) => return None,
+                node => todo.extend_from_slice(node.parts()),
+            }
+        }
+        Some(out)
+    }
+
+    pub fn hash_of(&self, id: u32) -> u128 {
+        self.hashes[id as usize]
+    }
+
+    /// Add a node whose fields are nodes already here; an equal node
+    /// already here is that one.
+    pub fn add(&mut self, n: SNode) -> u32 {
+        if let Some(&id) = self.ids.get(&n) {
+            return id;
+        }
+        let hash = crate::known::hash128(|s: &mut dyn std::hash::Hasher| match &n {
+            SNode::Obj { kind, tag, fields } => {
+                s.write_u8(0);
+                s.write_u64(*kind);
+                s.write_u64(*tag);
+                for f in fields.iter() {
+                    s.write(&self.hashes[*f as usize].to_le_bytes());
+                }
+            }
+            SNode::Word(x) => {
+                s.write_u8(1);
+                s.write_u64(*x);
+            }
+            SNode::Global(d) => {
+                s.write_u8(5);
+                s.write_u32(*d);
+            }
+            SNode::ConFn(c) => {
+                s.write_u8(6);
+                s.write_u32(*c);
+            }
+            SNode::Code(f) => {
+                s.write_u8(7);
+                s.write_u32(*f);
+            }
+            SNode::Lam(code) => {
+                s.write_u8(8);
+                s.write(&code.hash().to_le_bytes());
+            }
+            SNode::Array { layout, elems } => {
+                s.write_u8(4);
+                s.write_u8(*layout);
+                s.write_usize(elems.len());
+                for f in elems.iter() {
+                    s.write(&self.hashes[*f as usize].to_le_bytes());
+                }
+            }
+            SNode::Big(b) => {
+                s.write_u8(2);
+                s.write(&b.to_signed_bytes_le());
+            }
+            SNode::Bytes(b) => {
+                s.write_u8(3);
+                s.write_usize(b.len());
+                s.write(b);
+            }
+        });
+        let id = self.nodes.len() as u32;
+        self.nodes.push(n.clone());
+        self.hashes.push(hash);
+        self.ids.insert(n, id);
+        id
+    }
+
+    /// The node of a word or a literal `e`, if it is one; or of a function
+    /// value whose closure is static (`functions`: whether a definition's
+    /// value is its function).
+    fn leaf(&mut self, e: &E, functions: &dyn Fn(u32) -> bool) -> Option<u32> {
+        use checkers_rt::word as w;
+        Some(match e {
+            E::Global(d) if functions(*d) => self.add(SNode::Global(*d)),
+            E::ConFn(c) => self.add(SNode::ConFn(*c)),
+            E::Int(n) => self.add(SNode::Word(w::mk_int(*n))),
+            E::Str(s) => self.add(SNode::Bytes(Arc::from(s.as_bytes()))),
+            E::Bytes(b) => self.add(SNode::Bytes(b.clone())),
+            E::Erased => self.add(SNode::Word(w::ERASED)),
+            E::Unit => self.add(SNode::Word(w::UNIT)),
+            E::Con { con, fields, reuse: None } if fields.is_empty() => self.add(SNode::Word(w::nullary(*con))),
+            _ => return None,
+        })
+    }
+
+    /// Copy node `id` of `from`, and the nodes it reaches, here: its id here.
+    pub fn import(&mut self, from: &Static, id: u32) -> u32 {
+        let mut map: crate::known::FxMap<u32, u32> = Default::default();
+        for x in from.reachable(id) {
+            let n = match from.node(x) {
+                SNode::Obj { kind, tag, fields } => SNode::Obj { kind: *kind, tag: *tag, fields: fields.iter().map(|f| map[f]).collect() },
+                SNode::Array { layout, elems } => SNode::Array { layout: *layout, elems: elems.iter().map(|f| map[f]).collect() },
+                n => n.clone(),
+            };
+            map.insert(x, self.add(n));
+        }
+        map[&id]
+    }
+
+    /// The nodes `id` reaches, itself included, parts first (in the
+    /// table's order).
+    pub fn reachable(&self, id: u32) -> Vec<u32> {
+        let mut seen = vec![false; id as usize + 1];
+        let mut todo = vec![id];
+        seen[id as usize] = true;
+        while let Some(x) = todo.pop() {
+            for &f in self.node(x).parts() {
+                if !seen[f as usize] {
+                    seen[f as usize] = true;
+                    todo.push(f);
+                }
+            }
+        }
+        (0..=id).filter(|x| seen[*x as usize]).collect()
+    }
+
+    /// A constructor or tuple whose fields are all words, literals or
+    /// static data, as one value: static data too. The largest field's
+    /// graph is grown, so a long list written out is built in linear time.
+    pub fn fold(e: E, functions: &dyn Fn(u32) -> bool) -> E {
         let fields = match &e {
             E::Con { fields, reuse: None, .. } | E::Tuple(fields) if !fields.is_empty() => fields,
             _ => return e,
         };
-        let Some(xs) = fields.iter().map(Static::of).collect::<Option<Vec<_>>>() else { return e };
-        E::Static(Arc::new(match e {
-            E::Con { con, .. } => Static::Con(con, xs),
-            _ => {
-                // `(a, (b, c))` is `(a, b, c)` (D174).
-                let mut xs = xs;
-                if let Some(Static::Tuple(ys)) = xs.last().map(|l| &**l) {
-                    if ys.len() >= 2 {
-                        let ys = ys.clone();
-                        xs.pop();
-                        xs.extend(ys);
-                    }
+        if !fields.iter().all(|f| matches!(f, E::Static(..)) || Static::default().leaf(f, functions).is_some()) {
+            return e;
+        }
+        let (con, mut fields) = match e {
+            E::Con { con, fields, .. } => (Some(con), fields),
+            E::Tuple(xs) => (None, xs),
+            _ => unreachable!(),
+        };
+        // The graph to grow: the largest field's.
+        let big = fields.iter().enumerate().filter_map(|(k, f)| if let E::Static(g, _) = f { Some((g.nodes.len(), k)) } else { None }).max().map(|(_, k)| k);
+        let mut graph = match big {
+            Some(k) => match std::mem::replace(&mut fields[k], E::Unit) {
+                E::Static(g, id) => {
+                    fields[k] = E::Static(Arc::new(Static::default()), id);
+                    Arc::try_unwrap(g).unwrap_or_else(|g| (*g).clone())
                 }
-                Static::Tuple(xs)
+                _ => unreachable!(),
+            },
+            None => Static::default(),
+        };
+        let ids: Vec<u32> = fields
+            .iter()
+            .enumerate()
+            .map(|(k, f)| match f {
+                E::Static(_, id) if Some(k) == big => *id,
+                E::Static(g, id) => graph.import(g, *id),
+                f => graph.leaf(f, functions).expect("a literal"),
+            })
+            .collect();
+        let id = match con {
+            Some(c) => graph.add(SNode::Obj { kind: checkers_rt::word::K_CON, tag: c as u64, fields: ids.into() }),
+            None => graph.tuple(ids),
+        };
+        E::Static(Arc::new(graph), id)
+    }
+
+    /// Static code (`fold::is_static`) as a node here, as lowering lays it
+    /// out.
+    fn add_ir(&mut self, ir: &Ir) -> Option<u32> {
+        use checkers_rt::word as w;
+        Some(match ir {
+            Ir::Lit(RtLit::Num(n)) if w::fits(*n) => self.add(SNode::Word(w::mk_int(*n as i64))),
+            Ir::Lit(RtLit::Num(n)) => self.add(SNode::Big(num_bigint::BigInt::from(*n))),
+            Ir::Lit(RtLit::Big(n)) => self.add(SNode::Big(n.parse().ok()?)),
+            Ir::Lit(RtLit::Str(t)) => self.add(SNode::Bytes(Arc::from(t.as_bytes()))),
+            Ir::Lit(RtLit::Bytes(b)) => self.add(SNode::Bytes(b.clone())),
+            Ir::Erased => self.add(SNode::Word(w::ERASED)),
+            Ir::Tuple(xs) if xs.is_empty() => self.add(SNode::Word(w::UNIT)),
+            Ir::Con(c, xs) if xs.is_empty() => self.add(SNode::Word(w::nullary(c.0))),
+            Ir::Con(c, xs) => {
+                let fields = xs.iter().map(|x| self.add_ir(x)).collect::<Option<Box<[u32]>>>()?;
+                self.add(SNode::Obj { kind: w::K_CON, tag: c.0 as u64, fields })
             }
-        }))
+            Ir::Tuple(xs) => {
+                let ids = xs.iter().map(|x| self.add_ir(x)).collect::<Option<Vec<u32>>>()?;
+                self.tuple(ids)
+            }
+            Ir::Static(v, id) => self.import(v, *id),
+            Ir::Global(d) => self.add(SNode::Global(d.0)),
+            Ir::ConFn(c) => self.add(SNode::ConFn(c.0)),
+            Ir::At(_, x) => self.add_ir(x)?,
+            _ => return None,
+        })
+    }
+
+    /// A tuple of nodes: `(a, (b, c))` is `(a, b, c)` (#673).
+    pub fn tuple(&mut self, mut ids: Vec<u32>) -> u32 {
+        use checkers_rt::word as w;
+        if let Some(&last) = ids.last() {
+            if let SNode::Obj { kind, fields, .. } = self.node(last) {
+                if *kind == w::K_TUPLE && fields.len() >= 2 {
+                    let rest = fields.clone();
+                    ids.pop();
+                    ids.extend(rest.iter().copied());
+                }
+            }
+        }
+        self.add(SNode::Obj { kind: w::K_TUPLE, tag: 0, fields: ids.into() })
+    }
+
+    /// Node `id` as erased code (`Ir`): its word, or the static data.
+    pub fn ir(this: &Arc<Static>, id: u32) -> Ir {
+        use checkers_rt::word as w;
+        match this.node(id) {
+            SNode::Word(x) if *x == w::ERASED => Ir::Erased,
+            SNode::Word(x) if *x == w::UNIT => Ir::Tuple(Vec::new()),
+            SNode::Word(x) if w::is_int(*x) => Ir::Lit(RtLit::Num(w::int_of(*x) as i128)),
+            SNode::Word(x) if *x & 7 == 2 => Ir::Con(ConId((*x >> 3) as u32), Vec::new()),
+            _ => Ir::Static(this.clone(), id),
+        }
+    }
+
+    /// A static constructor taken apart one level: its constructor and its
+    /// fields as code.
+    pub fn open_con(this: &Arc<Static>, id: u32) -> Option<(ConId, Vec<Arc<Ir>>)> {
+        match this.node(id) {
+            SNode::Obj { kind, tag, fields } if *kind == checkers_rt::word::K_CON => {
+                Some((ConId(*tag as u32), fields.iter().map(|f| Arc::new(Static::ir(this, *f))).collect()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Node `id` as code: its word, or the static data.
+    pub fn expr(this: &Arc<Static>, id: u32) -> E {
+        use checkers_rt::word as w;
+        match this.node(id) {
+            SNode::Word(x) if *x == w::ERASED => E::Erased,
+            SNode::Word(x) if *x == w::UNIT => E::Unit,
+            SNode::Word(x) if w::is_int(*x) => E::Int(w::int_of(*x)),
+            SNode::Word(x) if *x & 7 == 2 => E::Con { con: (*x >> 3) as u32, fields: Vec::new(), reuse: None },
+            _ => E::Static(this.clone(), id),
+        }
     }
 }
 
@@ -123,12 +491,20 @@ pub enum BOp {
     Builtin(&'static str),
     Field(usize),
     Proj(usize),
-    /// A tuple's component `i` and the rest after it (D174).
+    /// A tuple's component `i` and the rest after it (#673).
     ProjRest(usize),
     /// `[cell, i, x]`: store `x` (one more reference) in field `i` (an
     /// integer word) of a new constructor cell whose field `i` is empty;
     /// `()`. Only the code `tailrec` writes fills a cell this way.
     SetField,
+    /// `[s, acc]`: the accumulator of `f.acc` for `f xs ++ s` (§14) with
+    /// the piece `s` in front (`ck_concat_push`): for a list, `s ++ acc`;
+    /// for a string, bytes or array, a list of the pieces, `s :: acc`. Only
+    /// the code `tailrec` writes accumulates this way.
+    ConcatPush,
+    /// `[x, acc]`: `x ++` what `ConcatPush` accumulated in `acc`
+    /// (`ck_concat_all`), each element copied once.
+    ConcatAll,
 }
 
 #[derive(Clone)]
@@ -166,6 +542,9 @@ pub struct Func {
     pub nvars: u32,
     /// How many words it returns: 1, or a value's parts (`unbox`).
     pub rets: usize,
+    /// Constant bounds of variables, true wherever they are bound: its
+    /// parameters' from its signature (`Globals::bounds`).
+    pub bounds: HashMap<V, Range>,
 }
 
 /// How a definition is called.
@@ -199,22 +578,64 @@ pub struct Program {
     pub debug: Option<u32>,
     /// Which definitions are recursive, for `inline`.
     pub recursive: HashMap<u32, bool>,
+    /// Each definition's code after `inline`, as far as computed.
+    pub inlined: HashMap<u32, Arc<Ir>>,
+    /// Definitions given a function and not lowered yet.
+    pub wanted: Vec<u32>,
     /// Functions' copies specialized to known instances' dictionaries
     /// (`spec`), numbered after the definitions.
     pub specs: std::cell::RefCell<crate::native::spec::Specs>,
     /// Functions whose results are returned as their parts (`unbox`): the
     /// function returning them, and their layout.
     pub workers: HashMap<u32, (u32, crate::native::unbox::Shape)>,
+    /// Functions' borrowed parameters (`rc::infer_borrowed`).
+    pub borrowed: HashMap<u32, Vec<bool>>,
+    /// Where a closure of a function with borrowed parameters enters: a
+    /// function taking them owned, which calls it and drops them after.
+    pub entries: HashMap<u32, u32>,
+    /// The most words a function returns (`unbox`): what the machine the
+    /// code is compiled for returns in registers. This machine's, unless
+    /// set before reference counting.
+    pub max_parts: usize,
+    /// Whether its code is folded (§8.9, `fold`): a program's, not code
+    /// compiled to run when compiling.
+    pub fold: bool,
+    /// Operations on static data alone left to run unkept, which the
+    /// check reports as compiler bugs (`CHECKERS_RESIDUAL_CHECK=1`).
+    pub residual: Vec<String>,
+    /// Whether each lambda's function keeps its source (`lambdas`): for
+    /// code whose values are read back (compile-time evaluation, §8.9).
+    pub keep_lambdas: bool,
+    /// Each lambda's function and its source, where kept.
+    pub lambdas: HashMap<u32, LamSource>,
+    /// The function made for each lambda's code known when compiling,
+    /// with the values it captured put in (`SNode::Lam`): by the hash of
+    /// its static data.
+    pub lam_fns: HashMap<u128, u32>,
+    /// The function of each closed lambda (`lambda`): by its code, as
+    /// `LamCode` writes it, and the definition whose code it is.
+    pub closed_fns: HashMap<u128, u32>,
+}
+
+/// Where a lambda's function came from (`Program::lambdas`): its code, and
+/// the variables around it it captures, in the order its closure holds
+/// them (as indices outside it).
+#[derive(Clone)]
+pub struct LamSource {
+    pub ir: Arc<Ir>,
+    pub captured: Vec<usize>,
 }
 
 /// Code with no definition (a `check`, a value staging computes).
 pub const NO_OWNER: u32 = u32::MAX;
 
 /// Adds to a `Program`.
-pub struct Lowerer<'a, 'g> {
+pub struct Lowerer<'a, 'g: 'a> {
     g: &'g Globals,
     staged: Option<&'a crate::stage::Staged>,
     p: &'a mut Program,
+    /// Folds the program's code (`Program::fold`), made when first needed.
+    folder: Option<crate::native::fold::Folder<'a>>,
     // Per function being lowered:
     next: u32,
     owner: u32,
@@ -227,7 +648,7 @@ pub const MAX_ARITY: usize = 64;
 /// The arity of code: how many lambdas it starts with, up to `MAX_ARITY`.
 /// Further lambdas stay in the body, so a wider function is curried: it
 /// returns a closure that takes the next parameters.
-fn lams(ir: &Ir) -> (usize, &Ir) {
+pub(crate) fn lams(ir: &Ir) -> (usize, &Ir) {
     let mut n = 0;
     let mut b = ir;
     while let (true, Ir::Lam(_, x)) = (n < MAX_ARITY, b) {
@@ -245,7 +666,7 @@ impl Program {
         }
         let base = names.len() as u32;
         Program {
-            specs: std::cell::RefCell::new(crate::native::spec::Specs::new(base)),
+            specs: std::cell::RefCell::new(crate::native::spec::Specs::new(base, g.hidden.borrow().iter().map(|d| d.0).collect())),
             funcs: Vec::new(),
             rc_done: 0,
             code: HashMap::new(),
@@ -255,7 +676,18 @@ impl Program {
             main: NO_OWNER,
             debug: None,
             recursive: HashMap::new(),
+            inlined: HashMap::new(),
+            wanted: Vec::new(),
             workers: HashMap::new(),
+            borrowed: HashMap::new(),
+            entries: HashMap::new(),
+            max_parts: crate::native::host_return_words(),
+            fold: false,
+            residual: Vec::new(),
+            keep_lambdas: false,
+            lambdas: HashMap::new(),
+            lam_fns: HashMap::new(),
+            closed_fns: HashMap::new(),
         }
     }
 }
@@ -264,7 +696,7 @@ impl Program {
 pub fn type_params(g: &Globals, d: DefId) -> usize {
     let mut n = 0;
     let mut ty = &g.defs[d.0 as usize].ty;
-    while let Tm::Pi(_, Mult::Zero, crate::core::Icit::Impl, _, b) = ty {
+    while let Tm::Pi(_, Mult::Zero, crate::core::Icit::Impl, _, b, _) = ty {
         n += 1;
         ty = b;
     }
@@ -282,14 +714,14 @@ pub fn debug_table(g: &Globals) -> Option<Tm> {
     if insts.is_empty() {
         return None;
     }
-    let erased = |f: Tm| Tm::App(Rc::new(f), Rc::new(Tm::Univ(0)), Icit::Impl, Mult::Zero);
+    let erased = |f: Tm| Tm::App(Rc::new(f), Rc::new(Tm::Univ(0)), Icit::Impl, Mult::Zero, crate::core::Pos::NONE);
     let mut list = erased(Tm::Con(nil));
     for (_, d) in insts.iter().rev() {
         // Its type parameters come from the runtime, which knows them from
         // the value's type's descriptor (#170).
         let f = Tm::Def(*d);
         let c = erased(Tm::Con(cons));
-        list = Tm::App(Rc::new(Tm::App(Rc::new(c), Rc::new(f), Icit::Expl, Mult::Many)), Rc::new(list), Icit::Expl, Mult::Many);
+        list = Tm::App(Rc::new(Tm::App(Rc::new(c), Rc::new(f), Icit::Expl, Mult::Many, crate::core::Pos::NONE)), Rc::new(list), Icit::Expl, Mult::Many, crate::core::Pos::NONE);
     }
     Some(list)
 }
@@ -297,6 +729,8 @@ pub fn debug_table(g: &Globals) -> Option<Tm> {
 /// The whole program reachable from `main`.
 pub fn lower(g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId) -> Program {
     let mut p = Program::new(g, staged);
+    p.fold = !crate::native::fold::off();
+    p.specs.borrow_mut().for_values = true;
     Lowerer::new(g, staged, &mut p).add_defs(&[main.0]);
     p.main = main.0;
     if let Some(ir) = show_table(g) {
@@ -307,16 +741,29 @@ pub fn lower(g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId) ->
 
 impl<'a, 'g> Lowerer<'a, 'g> {
     pub fn new(g: &'g Globals, staged: Option<&'a crate::stage::Staged>, p: &'a mut Program) -> Self {
-        Lowerer { g, staged, p, next: 0, owner: 0 }
+        Lowerer { g, staged, p, folder: None, next: 0, owner: 0 }
     }
 
     /// Lower `roots` and every definition they reach that isn't lowered yet.
     pub fn add_defs(&mut self, roots: &[u32]) {
+        self.erase(roots);
+        // A function is made for each root, and for each definition the
+        // code made so far refers to once small functions are inlined:
+        // one inlined at every call needs none of its own.
+        for d in roots {
+            self.shape(*d);
+        }
+        self.lower_wanted();
+    }
+
+    /// Erase `roots` (definitions or copies) and every definition they
+    /// reach that isn't erased yet; their functions are made when code
+    /// refers to them.
+    fn erase(&mut self, roots: &[u32]) {
         let g = self.g;
         let staged = self.staged;
         let ndefs = g.defs.len() + staged.map_or(0, |s| s.extra.len());
         // Compile every new reachable definition.
-        let mut new: Vec<u32> = Vec::new();
         let mut referenced = BTreeSet::new();
         let mut todo: Vec<u32> = roots.to_vec();
         while let Some(d) = todo.pop() {
@@ -325,10 +772,18 @@ impl<'a, 'g> Lowerer<'a, 'g> {
             }
             // A specialized copy (`spec`): its body, compiled as code of
             // the function it copies.
-            let copy = self.p.specs.borrow().copy(d).map(|c| (c.of, c.body.clone(), c.depth));
+            let copy = self.p.specs.borrow().copy(d).map(|c| (c.owner, c.body.clone(), c.depth));
             let (owner, body, depth) = match copy {
-                Some(c) => (c.0, Some(c.1), c.2),
-                None if (d as usize) < ndefs => (DefId(d), crate::native::ir::body_of(g, staged, DefId(d)), 0),
+                // One made where a call is folded: erased code already.
+                Some((_, crate::native::spec::Body::Folded { code, .. }, _)) => {
+                    let mut gs = Vec::new();
+                    globals_in(&code, &mut gs);
+                    todo.extend(gs.iter().map(|x| x.0));
+                    self.p.code.insert(d, code);
+                    continue;
+                }
+                Some((owner, crate::native::spec::Body::Term(body), depth)) => (owner, Some(body), depth),
+                None if (d as usize) < ndefs => (Some(DefId(d)), crate::native::ir::body_of(g, staged, DefId(d)), 0),
                 None => continue,
             };
             let Some(body) = body else {
@@ -336,29 +791,11 @@ impl<'a, 'g> Lowerer<'a, 'g> {
                 continue;
             };
             let spec = crate::native::spec::SpecCx { table: &self.p.specs, staged, depth };
-            let c = Compiler { g, owner: Some(owner), spec: Some(spec) }.compile(&body);
+            let c = Compiler::specializing(g, owner, spec).compile(&body);
             let mut gs = Vec::new();
             globals_in(&c, &mut gs);
             todo.extend(gs.iter().map(|x| x.0));
             self.p.code.insert(d, c);
-            new.push(d);
-        }
-        new.sort_unstable();
-        // Shapes first, so calls can be direct.
-        for d in &new {
-            let (n, _) = lams(&self.p.code[d]);
-            let func = self.p.funcs.len() as u32;
-            let owner = self.p.specs.borrow().origin(*d);
-            self.p.funcs.push(Func {
-                name: self.p.names[owner as usize].clone(),
-                owner,
-                kind: if n > 0 { FnKind::Global } else { FnKind::Caf },
-                params: Vec::new(),
-                body: E::Erased,
-                nvars: 0,
-                rets: 1,
-            });
-            self.p.defs.insert(*d, if n > 0 { DefShape::Fn { func, arity: n } } else { DefShape::Caf { func } });
         }
         // Builtins (and anything else without a body).
         for d in referenced {
@@ -370,12 +807,12 @@ impl<'a, 'g> Lowerer<'a, 'g> {
             let shape = match checkers_rt::builtins::symbol(&full) {
                 Some(sym) => {
                     // Kept: what isn't erased, and for `std.array`'s builtins,
-                    // the type parameters, as layouts (D133).
+                    // the type parameters, as layouts (#624).
                     let types = checkers_rt::builtins::keeps_types(&full);
                     let mut keep = Vec::new();
-                    let mut v = crate::core::eval(g, &std::rc::Rc::new(Vec::new()), &info.ty);
+                    let mut v = crate::core::eval(g, &crate::core::Env::new(), &info.ty);
                     let mut k = 0;
-                    while let crate::core::Val::Pi(_, m, _, dom, c) = crate::core::force(g, v.clone()) {
+                    while let crate::core::Val::Pi(_, m, _, dom, c, _) = crate::core::force(g, v.clone()) {
                         let is_type = matches!(crate::core::force(g, (*dom).clone()), crate::core::Val::Univ(_));
                         keep.push(m != Mult::Zero || types && is_type);
                         v = crate::core::apply_closure(g, &c, crate::core::Val::var(k));
@@ -388,28 +825,78 @@ impl<'a, 'g> Lowerer<'a, 'g> {
             };
             self.p.defs.insert(d, shape);
         }
-        for d in &new {
-            let origin = self.p.specs.borrow().origin(*d);
-            let ir = self.inline(&self.p.code[d].clone(), Some(DefId(origin)));
-            let (DefShape::Fn { func, .. } | DefShape::Caf { func }) = self.p.defs[d].clone() else { continue };
-            self.owner = self.p.specs.borrow().origin(*d);
+    }
+
+    /// The shape of definition `d`. One with code gets its function here,
+    /// the first time something refers to it, and is lowered by
+    /// `lower_wanted`.
+    fn shape(&mut self, d: u32) -> Option<DefShape> {
+        if let Some(s) = self.p.defs.get(&d) {
+            return Some(s.clone());
+        }
+        let (n, _) = lams(self.p.code.get(&d)?);
+        let func = self.p.funcs.len() as u32;
+        let (origin, owner) = {
+            let specs = self.p.specs.borrow();
+            (specs.origin(d), specs.owner(d).map_or(NO_OWNER, |o| o.0))
+        };
+        self.p.funcs.push(Func {
+            name: self.p.names[origin as usize].clone(),
+            owner,
+            kind: if n > 0 { FnKind::Global } else { FnKind::Caf },
+            params: Vec::new(),
+            body: E::Erased,
+            nvars: 0,
+            rets: 1,
+            bounds: HashMap::new(),
+        });
+        let shape = if n > 0 { DefShape::Fn { func, arity: n } } else { DefShape::Caf { func } };
+        self.p.defs.insert(d, shape.clone());
+        self.p.wanted.push(d);
+        Some(shape)
+    }
+
+    /// Lower each definition given a function by `shape` and not lowered
+    /// yet, and those they refer to.
+    fn lower_wanted(&mut self) {
+        while let Some(d) = self.p.wanted.pop() {
+            let ir = self.inline_def(d);
+            let (DefShape::Fn { func, .. } | DefShape::Caf { func }) = self.p.defs[&d].clone() else { continue };
+            self.owner = self.p.specs.borrow().owner(d).map_or(NO_OWNER, |o| o.0);
             self.next = 0;
             let (n, body) = lams(&ir);
             let params: Vec<V> = (0..n).map(|_| self.fresh()).collect();
+            let bounds = self.param_bounds(d, &params);
             let mut ctx: Vec<V> = params.clone();
             let body = self.expr(body, &mut ctx, true);
             let f = &mut self.p.funcs[func as usize];
             f.params = params;
             f.body = body;
             f.nvars = self.next;
+            f.bounds = bounds;
         }
+    }
+
+    /// The bounds of the parameters of definition `d`'s code (or of the
+    /// function a copy copies, at the parameters the copy takes) that its
+    /// signature gives.
+    fn param_bounds(&self, d: u32, params: &[V]) -> HashMap<V, Range> {
+        let specs = self.p.specs.borrow();
+        let (of, binders): (u32, Vec<Option<usize>>) = match specs.copy(d) {
+            Some(c) => (c.of.0, c.binders.clone()),
+            None => (d, (0..params.len()).map(Some).collect()),
+        };
+        let Some(b) = self.g.bounds.get(&DefId(of)) else { return HashMap::new() };
+        // The last of `b` is the result's.
+        let b = &b[..b.len() - 1];
+        params.iter().zip(binders).filter_map(|(v, j)| Some((*v, (*b.get(j?)?)?))).collect()
     }
 
     /// A closed term as a function of no arguments (a `Caf` computed
     /// afresh each time it runs): its index.
     pub fn add_closed(&mut self, t: &Tm) -> u32 {
         let spec = crate::native::spec::SpecCx { table: &self.p.specs, staged: self.staged, depth: 0 };
-        let ir = Compiler { g: self.g, owner: None, spec: Some(spec) }.compile(t);
+        let ir = Compiler::specializing(self.g, None, spec).compile(t);
         self.add_closed_ir(&ir)
     }
 
@@ -420,7 +907,7 @@ impl<'a, 'g> Lowerer<'a, 'g> {
         let roots: Vec<u32> = gs.iter().map(|x| x.0).collect();
         self.add_defs(&roots);
         let func = self.p.funcs.len() as u32;
-        self.p.funcs.push(Func { name: "check".into(), owner: NO_OWNER, kind: FnKind::Caf, params: Vec::new(), body: E::Erased, nvars: 0, rets: 1 });
+        self.p.funcs.push(Func { name: "check".into(), owner: NO_OWNER, kind: FnKind::Caf, params: Vec::new(), body: E::Erased, nvars: 0, rets: 1, bounds: HashMap::new() });
         self.owner = NO_OWNER;
         self.next = 0;
         let mut ctx = Vec::new();
@@ -429,6 +916,7 @@ impl<'a, 'g> Lowerer<'a, 'g> {
         let f = &mut self.p.funcs[func as usize];
         f.body = body;
         f.nvars = self.next;
+        self.lower_wanted();
         func
     }
 }
@@ -454,18 +942,94 @@ pub fn show_table(g: &Globals) -> Option<Ir> {
 }
 
 impl Lowerer<'_, '_> {
-    /// `ir`, the code of `owner`, with `match`es on small functions' results
-    /// resolved (`inline`).
+    /// `ir`, the code of `owner`, with small functions inlined (`inline`).
     fn inline(&mut self, ir: &Ir, owner: Option<DefId>) -> Ir {
+        let ir = self.inliner(|i| i.program(ir, owner));
+        self.float_in(&ir)
+    }
+
+    /// Definition `d`'s code, with small functions inlined (`inline`).
+    fn inline_def(&mut self, d: u32) -> Ir {
+        let ir = self.inliner(|i| i.definition(d)).expect("a definition with code");
+        let ir = self.fold(d, ir);
+        self.float_in(&ir)
+    }
+
+    /// Definition `d`'s code folded (§8.9), if the program's code is; with
+    /// `CHECKERS_RESIDUAL_CHECK=1`, each operation on static data alone it
+    /// leaves to run and didn't keep reported in `Program::residual`.
+    fn fold(&mut self, d: u32, ir: Arc<Ir>) -> Arc<Ir> {
+        if !self.p.fold {
+            if crate::native::fold::checking() {
+                self.check_residual(d, &ir, &[]);
+            }
+            return ir;
+        }
+        let (g, staged) = (self.g, self.staged);
+        let folder = self.folder.get_or_insert_with(|| crate::native::fold::Folder::new(g, staged));
+        // A call passing static data that folding found gets its copy
+        // (`spec::specialize_folded`), whose code is added here and folded
+        // when it is lowered in turn.
+        let (here, depth) = {
+            let specs = self.p.specs.borrow();
+            (specs.origin(d), specs.copy(d).map_or(0, |c| c.depth))
+        };
+        let mut made = Vec::new();
+        let out = {
+            let (code, specs) = (&self.p.code, &self.p.specs);
+            let mut copy = |h: u32, args: &[Arc<Ir>]| {
+                let r = crate::native::spec::specialize_folded(g, specs, code, here, depth, h, args, &|a| crate::native::fold::is_static(g, a), &crate::native::fold::key);
+                made.extend(r.as_ref().map(|(c, _)| c.0));
+                r
+            };
+            folder.fold_def(&ir, specs, &mut copy)
+        };
+        if !made.is_empty() {
+            self.erase(&made);
+        }
+        let folder = self.folder.as_mut().expect("made above");
+        let kept = std::mem::take(&mut folder.kept);
+        let name = self.p.names[self.p.specs.borrow().origin(d) as usize].clone();
+        if std::env::var_os("CHECKERS_NATIVE_DUMP").is_some() {
+            for (node, why) in &kept {
+                eprintln!("kept in {name}: {}: {}", crate::native::fold::describe(g, Some(&self.p.specs.borrow()), node), why.why());
+            }
+        }
+        if crate::native::fold::checking() {
+            self.check_residual(d, &out, &kept);
+        }
+        out
+    }
+
+    fn check_residual(&mut self, d: u32, ir: &Ir, kept: &[(Arc<Ir>, crate::native::fold::Kept)]) {
+        let name = self.p.names[self.p.specs.borrow().origin(d) as usize].clone();
+        let mut found = Vec::new();
+        crate::native::fold::residuals(self.g, ir, kept, &mut found);
+        let what: Vec<String> = found.iter().map(|node| crate::native::fold::describe(self.g, Some(&self.p.specs.borrow()), node)).collect();
+        for w in what {
+            self.p.residual.push(format!("internal error: `{name}` leaves {w} to run, though every value it needs is known when compiling"));
+        }
+    }
+
+    fn inliner<T>(&mut self, f: impl FnOnce(&mut crate::native::inline::Inliner) -> T) -> T {
         let p = &mut *self.p;
         let specs = p.specs.borrow();
-        let origin = |d: u32| specs.origin(d);
-        let ir = crate::native::inline::Inliner { code: &p.code, recursive: &mut p.recursive, origin: &origin }.program(ir, owner);
-        let defs = &p.defs;
+        let owner = |d: u32| specs.owner(d);
+        f(&mut crate::native::inline::Inliner { code: &p.code, recursive: &mut p.recursive, done: &mut p.inlined, owner: &owner })
+    }
+
+    fn float_in(&self, ir: &Ir) -> Ir {
+        let defs = &self.p.defs;
         let pure_call = |d: DefId, n: usize| {
             matches!(defs.get(&d.0), Some(DefShape::Builtin { sym, keep, .. }) if keep.len() == n && checkers_rt::builtins::PURE.contains(sym))
         };
-        crate::native::inline::float_in(&ir, &pure_call)
+        crate::native::inline::float_in(ir, &pure_call)
+    }
+
+    /// Whether definition `d`'s value is its function, whose closure is
+    /// static data (a function or a builtin, not a constant).
+    fn is_function(&self, d: u32) -> bool {
+        matches!(self.p.defs.get(&d), Some(DefShape::Fn { .. } | DefShape::Builtin { .. }))
     }
 
     fn fresh(&mut self) -> V {
@@ -476,7 +1040,7 @@ impl Lowerer<'_, '_> {
     /// A wrapper function (builtin or constructor) of `arity` parameters.
     fn wrapper(&mut self, name: &str, owner: u32, kind: FnKind, arity: usize) -> u32 {
         let params: Vec<V> = (0..arity as u32).collect();
-        self.p.funcs.push(Func { name: name.to_string(), owner, kind, params, body: E::Erased, nvars: arity as u32, rets: 1 });
+        self.p.funcs.push(Func { name: name.to_string(), owner, kind, params, body: E::Erased, nvars: arity as u32, rets: 1, bounds: HashMap::new() });
         (self.p.funcs.len() - 1) as u32
     }
 
@@ -508,7 +1072,7 @@ impl Lowerer<'_, '_> {
     /// bound to a variable first (`binds`, outermost first).
     fn atom(&mut self, e: E, binds: &mut Vec<(V, E)>) -> E {
         match e {
-            E::Var(_) | E::Int(_) | E::Str(_) | E::Bytes(_) | E::Static(_) | E::Erased | E::Unit => e,
+            E::Var(_) | E::Int(_) | E::Str(_) | E::Bytes(_) | E::Static(..) | E::Erased | E::Unit => e,
             other => {
                 let v = self.fresh();
                 binds.push((v, other));
@@ -527,11 +1091,18 @@ impl Lowerer<'_, '_> {
         Self::wrap(binds, E::Borrow { op, args, drops: Vec::new() })
     }
 
+    fn big(n: num_bigint::BigInt) -> E {
+        let mut g = Static::default();
+        let id = g.add(SNode::Big(n));
+        E::Static(Arc::new(g), id)
+    }
+
     fn lit(v: &RtLit) -> E {
         match v {
             RtLit::Num(n) if checkers_rt::word::fits(*n) => E::Int(*n as i64),
-            RtLit::Num(n) => E::BigLit(n.to_string()),
-            RtLit::Big(n) => E::BigLit(n.to_string()),
+            // Past a word: a static `K_BIG` object (§14).
+            RtLit::Num(n) => Self::big(num_bigint::BigInt::from(*n)),
+            RtLit::Big(n) => Self::big(n.parse().expect("a number's digits")),
             RtLit::Str(s) => E::Str(s.clone()),
             RtLit::Bytes(b) => E::Bytes(b.clone()),
         }
@@ -540,9 +1111,29 @@ impl Lowerer<'_, '_> {
     fn expr(&mut self, ir: &Ir, ctx: &mut Vec<V>, tail: bool) -> E {
         match ir {
             Ir::Var(i) => E::Var(ctx[ctx.len() - 1 - i]),
-            Ir::Global(d) => E::Global(d.0),
+            Ir::Global(d) => {
+                self.shape(d.0);
+                E::Global(d.0)
+            }
             Ir::Erased => E::Erased,
             Ir::Lit(v) => Self::lit(v),
+            Ir::Static(v, id) => {
+                let (v, id) = self.reported_static(v, *id);
+                let (v, id) = &self.lambdas_of(&v, id);
+                // The functions it holds are compiled.
+                for x in v.reachable(*id) {
+                    match v.node(x) {
+                        SNode::Global(d) => {
+                            self.shape(*d);
+                        }
+                        SNode::ConFn(c) => {
+                            self.con_wrap(*c);
+                        }
+                        _ => {}
+                    }
+                }
+                Static::expr(v, *id)
+            }
             Ir::Fail(m) => E::Fail(m),
             Ir::At(o, x) => {
                 let o = o.map_or(NO_OWNER, |d| d.0);
@@ -579,7 +1170,8 @@ impl Lowerer<'_, '_> {
                 if xs.is_empty() {
                     return E::Unit;
                 }
-                Static::fold(E::Tuple(xs.iter().map(|x| self.expr(x, ctx, false)).collect()))
+                let e = E::Tuple(xs.iter().map(|x| self.expr(x, ctx, false)).collect());
+                Static::fold(e, &|d| self.is_function(d))
             }
             Ir::Proj(x, i, rest) => {
                 let xe = self.expr(x, ctx, false);
@@ -589,7 +1181,10 @@ impl Lowerer<'_, '_> {
                 let xe = self.expr(x, ctx, false);
                 self.borrow(BOp::Field(*i), vec![xe])
             }
-            Ir::Con(c, xs) => Static::fold(E::Con { con: c.0, fields: xs.iter().map(|x| self.expr(x, ctx, false)).collect(), reuse: None }),
+            Ir::Con(c, xs) => {
+                let e = E::Con { con: c.0, fields: xs.iter().map(|x| self.expr(x, ctx, false)).collect(), reuse: None };
+                Static::fold(e, &|d| self.is_function(d))
+            }
             Ir::Prim(op, args, nat) => {
                 let es: Vec<E> = args.iter().map(|a| self.expr(a, ctx, false)).collect();
                 match op {
@@ -629,8 +1224,33 @@ impl Lowerer<'_, '_> {
         }
     }
 
+    /// The closure of function `f` of a lambda that captures nothing: a
+    /// known value, static data laid out in the program, never allocated
+    /// (§8.9).
+    fn closed_closure(f: u32) -> E {
+        let mut g = Static::default();
+        let id = g.add(SNode::Code(f));
+        E::Static(Arc::new(g), id)
+    }
+
     /// A lambda chain at an expression: a new function, and its closure.
     fn lambda(&mut self, ir: &Ir, ctx: &[V]) -> E {
+        // A closed lambda is one function for its code, wherever it is
+        // (§8.9: equal values are one object).
+        let closed = {
+            let mut free = BTreeSet::new();
+            crate::native::ir::free_vars(ir, &mut free);
+            free.is_empty().then(|| {
+                let (_, code) = code_text(&canonical(self.g, ir), 0);
+                crate::known::hash128(|s: &mut dyn std::hash::Hasher| {
+                    s.write_u32(self.owner);
+                    s.write(&code.to_le_bytes());
+                })
+            })
+        };
+        if let Some(f) = closed.and_then(|k| self.p.closed_fns.get(&k)) {
+            return Self::closed_closure(*f);
+        }
         let (n, body) = lams(ir);
         // Lower the body in a fresh numbering, mapping the enclosing
         // variables it uses to captured ones.
@@ -658,6 +1278,12 @@ impl Lowerer<'_, '_> {
         // The same outer variable may appear twice in the context (never in
         // practice): keep the first.
         let f = self.p.funcs.len() as u32;
+        if self.p.keep_lambdas {
+            if let Ir::Lam(o, b) = ir {
+                let ks = inner_outer.iter().enumerate().filter(|(_, iv)| captured_inner.contains(iv)).map(|(k, _)| outer.len() - 1 - k).collect();
+                self.p.lambdas.insert(f, LamSource { ir: Arc::new(Ir::Lam(*o, b.clone())), captured: ks });
+            }
+        }
         let owner = self.owner;
         let name = format!("lambda{f}");
         self.p.funcs.push(Func {
@@ -668,8 +1294,163 @@ impl Lowerer<'_, '_> {
             body: b,
             nvars,
             rets: 1,
+            bounds: HashMap::new(),
         });
+        if let Some(k) = closed {
+            self.p.closed_fns.insert(k, f);
+        }
+        if captured_outer.is_empty() {
+            return Self::closed_closure(f);
+        }
         E::MkClo { f, captured: captured_outer }
+    }
+
+    /// The definition a runtime error in the code being lowered names.
+    fn owner_def(&self) -> Option<DefId> {
+        (self.owner != NO_OWNER).then_some(DefId(self.owner))
+    }
+
+    /// Whether no runtime error names definition `d` (`spec::report`).
+    fn hides(&self, d: DefId) -> bool {
+        self.p.specs.borrow().hidden(d)
+    }
+
+    /// The function to call for `d` in the code being lowered
+    /// (`spec::report`), erased if it isn't yet.
+    fn report(&mut self, d: DefId) -> DefId {
+        let spec = crate::native::spec::SpecCx { table: &self.p.specs, staged: self.staged, depth: 0 };
+        let r = crate::native::spec::report(self.g, spec, self.owner_def(), d);
+        self.erase(&[r.0]);
+        r
+    }
+
+    /// Whether code refers to a definition no runtime error names, or is
+    /// one's (`hides`).
+    fn mentions_hidden(&self, ir: &Ir) -> bool {
+        match ir {
+            Ir::Global(d) => self.hides(*d),
+            Ir::Lam(Some(o), _) | Ir::At(Some(o), _) if self.hides(*o) => true,
+            Ir::Static(v, id) => v.reachable(*id).iter().any(|x| self.node_hides(v.node(*x))),
+            _ => ir.subterms().into_iter().any(|(x, _)| self.mentions_hidden(x)),
+        }
+    }
+
+    fn node_hides(&self, n: &SNode) -> bool {
+        match n {
+            SNode::Global(d) => self.hides(DefId(*d)),
+            SNode::Lam(code) => self.mentions_hidden(&code.ir),
+            _ => false,
+        }
+    }
+
+    /// Code known when compiling (a lambda's in static data, §8.9), made
+    /// code of the definition being lowered as `ir::Compiler` makes code
+    /// (`spec::report`): each function no runtime error names is called
+    /// through its copy for that definition, and code of such a function is
+    /// that definition's.
+    fn reported(&mut self, ir: &Ir) -> Ir {
+        match ir {
+            Ir::Global(d) => Ir::Global(self.report(*d)),
+            Ir::Lam(Some(o), b) if self.hides(*o) => Ir::Lam(self.owner_def(), Arc::new(self.reported(b))),
+            Ir::At(Some(o), b) if self.hides(*o) => Ir::At(self.owner_def(), Arc::new(self.reported(b))),
+            Ir::Static(v, id) => {
+                let (v, id) = self.reported_static(v, *id);
+                Ir::Static(v, id)
+            }
+            _ => ir.map_subterms(|x, _| self.reported(x)),
+        }
+    }
+
+    /// Static data with the functions and lambdas' code it holds made
+    /// code of the definition being lowered (`reported`).
+    fn reported_static(&mut self, v: &Arc<Static>, id: u32) -> (Arc<Static>, u32) {
+        let nodes = v.reachable(id);
+        if !nodes.iter().any(|x| self.node_hides(v.node(*x))) {
+            return (v.clone(), id);
+        }
+        let mut out = Static::default();
+        let mut at: crate::known::FxMap<u32, u32> = Default::default();
+        for &x in &nodes {
+            let n = match v.node(x) {
+                SNode::Global(d) => SNode::Global(self.report(DefId(*d)).0),
+                SNode::Lam(code) if self.mentions_hidden(&code.ir) => SNode::Lam(Arc::new(LamCode::new(Arc::new(self.reported(&code.ir)), code.captured))),
+                SNode::Obj { kind, tag, fields } => SNode::Obj { kind: *kind, tag: *tag, fields: fields.iter().map(|f| at[f]).collect() },
+                SNode::Array { layout, elems } => SNode::Array { layout: *layout, elems: elems.iter().map(|f| at[f]).collect() },
+                n => n.clone(),
+            };
+            at.insert(x, out.add(n));
+        }
+        (Arc::new(out), at[&id])
+    }
+
+    /// Static data with the lambdas' code it holds (`SNode::Lam`) made
+    /// functions (`SNode::Code`): a lambda's code given exactly the values
+    /// it captured is a function with them put in, which takes no
+    /// environment, so its closure is static data too.
+    fn lambdas_of(&mut self, v: &Arc<Static>, id: u32) -> (Arc<Static>, u32) {
+        let nodes = v.reachable(id);
+        if !nodes.iter().any(|x| matches!(v.node(*x), SNode::Lam(_))) {
+            return (v.clone(), id);
+        }
+        let mut out = Static::default();
+        let mut at: crate::known::FxMap<u32, u32> = Default::default();
+        // A lambda's code alone, only where something holds it so.
+        let get = |me: &mut Self, out: &mut Static, at: &mut crate::known::FxMap<u32, u32>, x: u32| -> u32 {
+            if let Some(y) = at.get(&x) {
+                return *y;
+            }
+            let SNode::Lam(code) = v.node(x) else { unreachable!("a node made before its holders") };
+            let f = me.lam_fn(v.hash_of(x), code, &[]);
+            let y = out.add(SNode::Code(f));
+            at.insert(x, y);
+            y
+        };
+        for &x in &nodes {
+            let n = match v.node(x) {
+                SNode::Lam(_) => continue,
+                SNode::Obj { kind, fields, .. } if *kind == checkers_rt::word::K_PAP => match v.node(fields[0]) {
+                    SNode::Lam(code) if code.captured > 0 && fields.len() - 1 == code.captured => {
+                        let caps: Vec<Arc<Ir>> = fields[1..].iter().map(|c| Arc::new(Static::ir(v, *c))).collect();
+                        SNode::Code(self.lam_fn(v.hash_of(x), code, &caps))
+                    }
+                    _ => SNode::Obj { kind: *kind, tag: 0, fields: fields.iter().map(|f| get(self, &mut out, &mut at, *f)).collect() },
+                },
+                SNode::Obj { kind, tag, fields } => SNode::Obj { kind: *kind, tag: *tag, fields: fields.iter().map(|f| get(self, &mut out, &mut at, *f)).collect() },
+                SNode::Array { layout, elems } => SNode::Array { layout: *layout, elems: elems.iter().map(|f| get(self, &mut out, &mut at, *f)).collect() },
+                n => n.clone(),
+            };
+            let y = out.add(n);
+            at.insert(x, y);
+        }
+        let root = get(self, &mut out, &mut at, id);
+        (Arc::new(out), root)
+    }
+
+    /// The function of a lambda's code known when compiling, with the
+    /// values it captured (`caps`, closed code) put in: closed, so its
+    /// closure is static. One per program for each such value (`key`, its
+    /// static data's hash).
+    fn lam_fn(&mut self, key: u128, code: &LamCode, caps: &[Arc<Ir>]) -> u32 {
+        if let Some(f) = self.p.lam_fns.get(&key) {
+            return *f;
+        }
+        let ir = crate::native::ir::apply_closed(&code.ir, caps);
+        let o = match &ir {
+            Ir::Lam(o, _) => o.map_or(NO_OWNER, |d| d.0),
+            _ => self.owner,
+        };
+        // Inlined and folded as its definition's code is, so that it is the
+        // function of the same lambda written in a function's code.
+        let ir = self.inliner(|i| i.program(&ir, (o != NO_OWNER).then_some(DefId(o))));
+        let ir = if o == NO_OWNER { Arc::new(ir) } else { self.fold(o, Arc::new(ir)) };
+        let ir = self.float_in(&ir);
+        let saved = std::mem::replace(&mut self.owner, o);
+        let e = self.lambda(&ir, &[]);
+        self.owner = saved;
+        let E::Static(v, id) = e else { unreachable!("closed code captures nothing") };
+        let SNode::Code(f) = *v.node(id) else { unreachable!("a lambda's closure") };
+        self.p.lam_fns.insert(key, f);
+        f
     }
 
     /// A `par` component: a closure taking `()`.
@@ -680,7 +1461,7 @@ impl Lowerer<'_, '_> {
 
     fn call(&mut self, h: &Ir, args: &[Arc<Ir>], ctx: &mut Vec<V>, tail: bool) -> E {
         if let Ir::Global(d) = h {
-            match self.p.defs.get(&d.0).cloned() {
+            match self.shape(d.0) {
                 Some(DefShape::Fn { func, arity }) if args.len() >= arity => {
                     let es: Vec<E> = args[..arity].iter().map(|a| self.expr(a, ctx, false)).collect();
                     let rest: Vec<E> = args[arity..].iter().map(|a| self.expr(a, ctx, false)).collect();
@@ -691,7 +1472,7 @@ impl Lowerer<'_, '_> {
                     return E::Apply { f: Box::new(inner), args: rest, tail };
                 }
                 // A builtin that may update an argument in place is called
-                // through its wrapper, which owns its arguments (D133).
+                // through its wrapper, which owns its arguments (#624).
                 Some(DefShape::Builtin { sym, keep, wrap }) if args.len() >= keep.len() && checkers_rt::builtins::OWNING.contains(&sym) => {
                     let es: Vec<E> = args.iter().map(|a| self.expr(a, ctx, false)).collect();
                     let (now, rest) = es.split_at(keep.len());

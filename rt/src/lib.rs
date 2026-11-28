@@ -1,9 +1,9 @@
 //! The Checkers runtime (M8, SPEC §14).
 //!
-//! Native code represents every value as one 64-bit word (D73) and calls
+//! Native code represents every value as one 64-bit word (#573) and calls
 //! this library for everything it doesn't do inline: allocation and freeing
-//! (D74), big integers, builtins, `format`, behaviours and the scheduler,
-//! and runtime errors with the interpreter's messages (D76). `num` and the
+//! (#567), big integers, builtins, `format`, behaviours and the scheduler,
+//! and runtime errors with the interpreter's messages (#568). `num` and the
 //! scheduler are also used by the interpreter.
 
 pub mod apply;
@@ -11,6 +11,7 @@ pub mod array;
 pub mod behav;
 pub mod blocking;
 pub mod builtins;
+pub mod confine;
 pub mod desc;
 pub mod entry;
 pub mod fiber;
@@ -18,6 +19,7 @@ pub mod io;
 pub mod num;
 pub mod obj;
 pub mod ops;
+pub mod overflow;
 pub mod poll;
 pub mod prog;
 pub mod sched;
@@ -29,6 +31,7 @@ pub use prog::{bug, fatal};
 pub fn symbols() -> Vec<(&'static str, *const u8)> {
     let mut v: Vec<(&'static str, *const u8)> = vec![
         ("ck_alloc", word::ck_alloc as *const u8),
+        ("ck_tick", prog::ck_tick as *const u8),
         ("ck_free", word::ck_free as *const u8),
         ("ck_dup", word::ck_dup as *const u8),
         ("ck_drop", word::ck_drop as *const u8),
@@ -44,6 +47,8 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
         ("ck_ne", ops::ck_ne as *const u8),
         ("ck_concat", ops::ck_concat as *const u8),
         ("ck_concat_own", ops::ck_concat_own as *const u8),
+        ("ck_concat_all", ops::ck_concat_all as *const u8),
+        ("ck_concat_push", ops::ck_concat_push as *const u8),
         ("ck_len", ops::ck_len as *const u8),
         ("ck_index", ops::ck_index as *const u8),
         ("ck_big_lit", ops::ck_big_lit as *const u8),

@@ -1,4 +1,4 @@
-//! `ckc doc FILE`: a module's documentation as JSON lines (§15.6, D131), for
+//! `ckc doc FILE`: a module's documentation as JSON lines (§15.6, #623), for
 //! `checkers doc`. From the syntax tree alone, so a module with type errors
 //! still has documentation:
 //!
@@ -9,10 +9,10 @@
 //! - `{"kind":"decl","what":…,"name":…,"line":…,"signature":…,"doc":…,"items":[…]}`
 //!   for each exported declaration, in order: what it is (`fn`, `lemma`,
 //!   `type`, `enum`, `record`, `let`), its signature as written, its
-//!   description (D128), and for an enum or record that isn't abstract, its
+//!   description (#617), and for an enum or record that isn't abstract, its
 //!   constructors or fields (`{"name":…,"signature":…,"doc":…}`);
 //! - `{"kind":"private","name":…}` for each declaration not exported, so a
-//!   link to it is told apart from one to nothing (W031, D148 c).
+//!   link to it is told apart from one to nothing (W031, #642 c).
 
 use crate::json;
 use crate::syntax::ast::{Decl, DeclKind, Export, Module};
@@ -20,7 +20,8 @@ use crate::syntax::ast::{Decl, DeclKind, Export, Module};
 /// The source from `start` up to the line where `body` starts (all of it
 /// without a body), without the comment lines that end it.
 fn header(text: &str, start: usize, end: usize, body: Option<usize>) -> String {
-    let stop = match body {
+    // A body where the declaration ends isn't written (a class's function).
+    let stop = match body.filter(|&b| b < end) {
         Some(b) => {
             let b = b.min(text.len());
             match text.get(start..b).and_then(|h| h.rfind('\n')) {
@@ -165,7 +166,7 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str) -> Vec<String> {
         ));
     }
     out.extend(module.decls.iter().filter_map(|d| decl(text, d, &line_of)));
-    // The names not exported: a link to one is W031, not W030 (D148 c).
+    // The names not exported: a link to one is W031, not W030 (#642 c).
     for d in module.decls.iter().filter(|d| d.export == Export::No) {
         let name = match &d.kind {
             DeclKind::Fn { name, .. }

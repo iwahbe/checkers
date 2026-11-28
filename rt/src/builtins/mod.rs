@@ -1,12 +1,13 @@
 //! The standard library's `__builtin` functions for native code, one file
-//! per module. Runtime errors are reported as D76 describes.
+//! per module. Runtime errors are reported as #568 describes.
 
 use crate::num::Decimal;
 use crate::obj::*;
 use crate::prog::*;
 use crate::word::*;
 use std::io::Write;
-use std::path::{Component, Path, PathBuf};
+use crate::confine::{Place, Root};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 macro_rules! builtin {
@@ -33,7 +34,9 @@ pub mod future;
 pub mod array;
 pub mod env;
 pub mod proc;
+pub mod time;
 pub mod prelude;
+pub mod hint;
 
 /// A builtin: its standard-library name (`std.terminal.print_line`), its
 /// symbol, and its function. Each takes its kept (non-erased) arguments as
@@ -55,17 +58,19 @@ pub const MODULES: &[&[Builtin]] = &[
     array::TABLE,
     env::TABLE,
     proc::TABLE,
+    time::TABLE,
     prelude::TABLE,
+    hint::TABLE,
 ];
 
 /// Builtins that get their type parameters' words: `std.array`'s, as
-/// element layouts (D133); `debug`, as its type's descriptor (#170).
+/// element layouts (#624); `debug`, as its type's descriptor (#170).
 pub fn keeps_types(name: &str) -> bool {
     name.starts_with("std.array.") || name == "std.string.debug"
 }
 
 /// Builtins called through their wrapper function, which owns its
-/// arguments, so they can update an unshared argument in place (D133):
+/// arguments, so they can update an unshared argument in place (#624):
 /// setting an element, and moving a slice forward (`Seq`'s `uncons`).
 pub const OWNING: &[&str] = &["ckb_array_set", "ckb_array_rest", "ckb_string_rest"];
 
@@ -120,12 +125,15 @@ pub(crate) fn b(w: W) -> &'static [u8] {
     blob(w)
 }
 
+/// A number a precondition bounds by a length, so it fits in a word.
 pub(crate) fn n(w: W) -> usize {
     to_usize(w).unwrap_or_else(|| bug("a number out of range"))
 }
 
-/// How many elements to make. A count no machine word holds becomes the
-/// largest one: allocating that many is out of memory (D184).
+/// A count or position that no precondition bounds. One no machine word
+/// holds becomes the largest one: making that many elements is out of memory
+/// (#667), reading that many bytes reads what there is, and no byte string
+/// has that position (#661).
 pub(crate) fn count(w: W) -> usize {
     to_usize(w).unwrap_or(usize::MAX)
 }
@@ -134,46 +142,49 @@ pub(crate) fn ch(w: W) -> char {
     u32::try_from(n(w)).ok().and_then(char::from_u32).unwrap_or_else(|| bug("not a Unicode scalar value"))
 }
 
-/// The operating system's message, without Rust's " (os error N)" suffix.
+/// The operating system's message as an `IoError`.
 pub(crate) fn describe_io(e: &std::io::Error) -> W {
+    new_obj(Obj::IoErr(io_message(e)))
+}
+
+/// The operating system's message, without Rust's " (os error N)" suffix.
+pub(crate) fn io_message(e: &std::io::Error) -> String {
     let s = e.to_string();
-    let s = match s.find(" (os error") {
+    match s.find(" (os error") {
         Some(k) => s[..k].to_string(),
         None => s,
-    };
-    new_obj(Obj::IoErr(s))
+    }
+}
+
+/// A line read from a stream (`crate::io::read_line_bytes`), as
+/// `Result (Option Bytes) IoError`.
+pub(crate) fn line_result(r: std::io::Result<Option<Vec<u8>>>) -> W {
+    match r {
+        Ok(Some(l)) => ok(some(new_bytes(&l))),
+        Ok(None) => ok(none()),
+        Err(e) => err(describe_io(&e)),
+    }
 }
 
 pub(crate) fn io_err(m: &str) -> W {
     new_obj(Obj::IoErr(m.to_string()))
 }
 
-/// Resolve a path against an `Fs` capability (§13.4).
-pub(crate) fn path(fs: W, p: &str) -> Result<PathBuf, W> {
-    let root = match obj(fs) {
-        Some(Obj::Fs(d)) => Some(d.clone()),
-        _ if fs == CAP_FS => None,
-        _ => return Err(io_err("not a file system capability")),
-    };
-    match root {
-        None => Ok(PathBuf::from(p)),
-        Some(dir) => {
-            let rel = Path::new(p);
-            let escapes = rel.is_absolute()
-                || rel.components().any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)));
-            if escapes {
-                Err(io_err("Permission denied (outside the directory this capability allows)"))
-            } else {
-                Ok(dir.join(rel))
-            }
-        }
+/// Where a path leads under an `Fs` capability (§13.4): a confined one's
+/// paths are resolved beneath its directory when they are opened
+/// (`crate::confine`).
+pub(crate) fn path(fs: W, p: &str) -> Result<Place, W> {
+    match obj(fs) {
+        Some(Obj::Fs(root)) => Ok(Place::Beneath(root.clone(), p.to_string())),
+        _ if fs == CAP_FS => Ok(Place::Path(PathBuf::from(p))),
+        _ => Err(io_err("not a file system capability")),
     }
 }
 
 pub(crate) fn file_result(r: std::io::Result<std::fs::File>, write: bool) -> W {
     match r {
         Ok(f) => {
-            // Their system calls don't hold a behaviour's thread (D113).
+            // Their system calls don't hold a behaviour's thread (#607).
             let st = if write {
                 FileState::Write(Box::new(std::io::BufWriter::with_capacity(1 << 16, crate::fiber::BlockingWrite(f))))
             } else {

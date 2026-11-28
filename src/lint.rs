@@ -1,4 +1,4 @@
-//! Naming-convention warnings (§9.7, D21).
+//! Naming-convention warnings (§9.7, #514).
 //!
 //! W001  UpperCamelCase      enum / record / type names, constructors
 //! W002  lower_snake_case    functions, lemmas, parameters, variables, fields, modules, aliases
@@ -217,7 +217,7 @@ impl Linter {
                 }
             }
             DeclKind::Const { name, value } => {
-                // An exported `main` is the program's entry (D181).
+                // An exported `main` is the program's entry (#668).
                 if name.name != "main" || d.export == Export::No {
                     self.screaming(name);
                 }
@@ -286,7 +286,7 @@ impl Linter {
                     self.pat(p);
                     self.expr(e);
                 }
-                Stmt::Have(e) | Stmt::Expr(e) | Stmt::HaveType(_, e) => self.expr(e),
+                Stmt::Have(e) | Stmt::Expr(e) | Stmt::HaveType(_, e) | Stmt::GhostLet(_, e) => self.expr(e),
 
             }
         }
@@ -321,7 +321,7 @@ impl Linter {
                 self.expr(a);
                 self.expr(b);
             }
-            ExprKind::Neg(x) | ExprKind::SectionL(_, x) | ExprKind::SectionR(_, x) | ExprKind::Try(x) => self.expr(x),
+            ExprKind::Neg(x) | ExprKind::Own(x) | ExprKind::SectionL(_, x) | ExprKind::SectionR(_, x) | ExprKind::Try(x) => self.expr(x),
             ExprKind::Field(x, _) => self.expr(x),
             ExprKind::Forall(vs, cs) => {
                 vs.iter().for_each(|v| self.snake(v, "variable"));
