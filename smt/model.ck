@@ -1691,7 +1691,8 @@ export fn without_lambda c goal -> r : c~Context, goal~Term, r~Bool
 # there: the definition would have no value at some arguments however much
 # fuel it had, and the theorem's hypothesis, that every call finishes with
 # some fuel, could not hold. (A store there in a fact or the goal needs no
-# refusal: it has no value, so `refutes` is false.)
+# refusal: one evaluation reaches has no value, and one it never reaches
+# doesn't change a definite answer.)
 export fn refutes c goal m -> r : c~Context, goal~Term, m~Model, r~Bool
     let n = normal_arrays (term.signature c) m
     term.fact_ok c goal and term.axioms c == [] and defs_run c and without_lambda c goal and defs_store_normal c m
@@ -1699,9 +1700,10 @@ export fn refutes c goal m -> r : c~Context, goal~Term, m~Model, r~Bool
 
 # Whether no definition of `c` stores into an array whose index sort the
 # normal forms can't store at: `Opaque` for `m`'s domains (a datatype, an
-# uninterpreted sort with an `Unsized` domain or one listing `LISTED` or
-# more elements, …). The store is looked for in the body, at the sort of
-# the array stored into, whether or not a call reaches it.
+# uninterpreted sort with an `Unsized` domain or one of more than `LISTED`
+# elements, …). The store is looked for in the body, at the sort of the
+# array stored into, whether or not a call reaches it. Where that sort
+# can't be computed (never, in a term of the context), it is refused.
 export fn defs_store_normal c m -> r : c~Context, m~Model, r~Bool
     defs_stores_normal (term.signature c) m.domain (term.defs c)
 
@@ -1721,7 +1723,7 @@ fn stores_normal sig dom senv t -> r : sig~Sig, dom~(Nat -> List Sort -> Domain)
             binds_stores_normal sig dom senv binds
                 and match term.sorts_of sig senv (term.bind_terms binds)
                     Ok ss -> stores_normal sig dom (list.reverse ss ++ senv) body
-                    Err _ -> True
+                    Err _ -> False
         Lam _ x body   -> stores_normal sig dom (x :: senv) body
 
 fn store_normal sig dom senv h args -> r : sig~Sig, dom~(Nat -> List Sort -> Domain), senv~List Sort, h~Head,
@@ -1730,7 +1732,7 @@ fn store_normal sig dom senv h args -> r : sig~Sig, dom~(Nat -> List Sort -> Dom
         (Prim Store, a :: _) ->
             match term.sort_of sig senv a
                 Ok (Arr ix _) -> index_kind sig dom ix != Opaque
-                _             -> True
+                _             -> False
         _                    -> True
 
 fn all_stores_normal sig dom senv ts -> r : sig~Sig, dom~(Nat -> List Sort -> Domain), senv~List Sort, ts~List Term, r~Bool
@@ -3919,12 +3921,8 @@ lemma read_value_bytes v rest : v~Value, rest~List Nat
                 have list.append_assoc (nat_bytes k) (nat_bytes (list.length fs) ++ values_bytes fs) rest
                 let tail = values_bytes fs ++ rest
                 let after = nat_bytes (list.length fs) ++ tail
-                have value_bytes v == 3 :: ((nat_bytes k ++ nat_bytes (list.length fs)) ++ values_bytes fs)
                 have list.append_assoc (nat_bytes k) (nat_bytes (list.length fs)) (values_bytes fs)
-                have (nat_bytes k ++ (nat_bytes (list.length fs) ++ values_bytes fs)) ++ rest == nat_bytes k ++ after
-                have value_bytes v ++ rest == 3 :: (nat_bytes k ++ after)
                 have read_nat_bytes k after
-                have read_nat (nat_bytes k ++ after) == Some (k, after)
                 have read_nat_bytes (list.length fs) tail
                 have read_values_bytes fs rest
             Element n        -> have read_nat_bytes n rest
@@ -3951,7 +3949,6 @@ lemma read_stores_bytes st rest : st~List (Value, Value), rest~List Nat
                 have list.append_assoc (value_bytes j) (value_bytes x) (stores_bytes more)
                 have list.append_assoc (value_bytes j) (value_bytes x ++ stores_bytes more) rest
                 have list.append_assoc (value_bytes x) (stores_bytes more) rest
-                have stores_bytes st ++ rest == value_bytes j ++ (value_bytes x ++ after)
                 have read_value_bytes j (value_bytes x ++ after)
                 have read_value_bytes x after
                 have read_stores_bytes more rest
@@ -3966,76 +3963,70 @@ lemma read_form_bytes f : f~Form
         have read_nat_bytes (list.length f.stores) after
         have read_stores_bytes f.stores []
 
-# Whether every one of `bs` is a byte.
-fn bytes_ok bs -> r : bs~List Nat, r~Bool
-    match bs
-        []        -> True
-        d :: rest -> d < 256 and bytes_ok rest
-
-lemma bytes_ok_append xs ys : xs~List Nat, ys~List Nat, bytes_ok xs, bytes_ok ys
-    ensures bytes_ok (xs ++ ys)
+lemma bytes_small_append xs ys : xs~List Nat, ys~List Nat, list.all (\d -> d < 256) xs, list.all (\d -> d < 256) ys
+    ensures list.all (\d -> d < 256) (xs ++ ys)
     proof
         match xs
             []        -> auto
-            _ :: rest -> have bytes_ok_append rest ys
+            _ :: rest -> have bytes_small_append rest ys
 
-lemma nat_bytes_ok n : n~Nat
-    ensures bytes_ok (nat_bytes n)
+lemma nat_bytes_small n : n~Nat
+    ensures list.all (\d -> d < 256) (nat_bytes n)
     proof
         decreasing n
-        if n < 128 then auto else have nat_bytes_ok (n / 128)
+        if n < 128 then auto else have nat_bytes_small (n / 128)
 
-lemma value_bytes_ok v : v~Value
-    ensures bytes_ok (value_bytes v)
+lemma value_bytes_small v : v~Value
+    ensures list.all (\d -> d < 256) (value_bytes v)
     proof
         decreasing value_size v
         match v
             Truth _          -> auto
-            Integer n        -> if n >= 0 then have nat_bytes_ok n else have nat_bytes_ok (0 - n)
+            Integer n        -> if n >= 0 then have nat_bytes_small n else have nat_bytes_small (0 - n)
             Sequence xs      ->
-                have nat_bytes_ok (list.length xs)
-                have values_bytes_ok xs
-                have bytes_ok_append (nat_bytes (list.length xs)) (values_bytes xs)
+                have nat_bytes_small (list.length xs)
+                have values_bytes_small xs
+                have bytes_small_append (nat_bytes (list.length xs)) (values_bytes xs)
             Constructed k fs ->
-                have nat_bytes_ok k
-                have nat_bytes_ok (list.length fs)
-                have values_bytes_ok fs
-                have bytes_ok_append (nat_bytes k) (nat_bytes (list.length fs))
-                have bytes_ok_append (nat_bytes k ++ nat_bytes (list.length fs)) (values_bytes fs)
-            Element n        -> have nat_bytes_ok n
-            ArrayElem k      -> have nat_bytes_ok k
+                have nat_bytes_small k
+                have nat_bytes_small (list.length fs)
+                have values_bytes_small fs
+                have bytes_small_append (nat_bytes k) (nat_bytes (list.length fs))
+                have bytes_small_append (nat_bytes k ++ nat_bytes (list.length fs)) (values_bytes fs)
+            Element n        -> have nat_bytes_small n
+            ArrayElem k      -> have nat_bytes_small k
 
-lemma values_bytes_ok vs : vs~List Value
-    ensures bytes_ok (values_bytes vs)
+lemma values_bytes_small vs : vs~List Value
+    ensures list.all (\d -> d < 256) (values_bytes vs)
     proof
         decreasing values_size vs
         match vs
             []        -> auto
             v :: more ->
-                have value_bytes_ok v
-                have values_bytes_ok more
-                have bytes_ok_append (value_bytes v) (values_bytes more)
+                have value_bytes_small v
+                have values_bytes_small more
+                have bytes_small_append (value_bytes v) (values_bytes more)
 
-lemma stores_bytes_ok st : st~List (Value, Value)
-    ensures bytes_ok (stores_bytes st)
+lemma stores_bytes_small st : st~List (Value, Value)
+    ensures list.all (\d -> d < 256) (stores_bytes st)
     proof
         match st
             []             -> auto
             (j, x) :: more ->
-                have value_bytes_ok j
-                have value_bytes_ok x
-                have stores_bytes_ok more
-                have bytes_ok_append (value_bytes j) (value_bytes x)
-                have bytes_ok_append (value_bytes j ++ value_bytes x) (stores_bytes more)
+                have value_bytes_small j
+                have value_bytes_small x
+                have stores_bytes_small more
+                have bytes_small_append (value_bytes j) (value_bytes x)
+                have bytes_small_append (value_bytes j ++ value_bytes x) (stores_bytes more)
 
-lemma form_bytes_ok f : f~Form
-    ensures bytes_ok (form_bytes f)
+lemma form_bytes_small f : f~Form
+    ensures list.all (\d -> d < 256) (form_bytes f)
     proof
-        have value_bytes_ok f.base
-        have nat_bytes_ok (list.length f.stores)
-        have stores_bytes_ok f.stores
-        have bytes_ok_append (value_bytes f.base) (nat_bytes (list.length f.stores))
-        have bytes_ok_append (value_bytes f.base ++ nat_bytes (list.length f.stores)) (stores_bytes f.stores)
+        have value_bytes_small f.base
+        have nat_bytes_small (list.length f.stores)
+        have stores_bytes_small f.stores
+        have bytes_small_append (value_bytes f.base) (nat_bytes (list.length f.stores))
+        have bytes_small_append (value_bytes f.base ++ nat_bytes (list.length f.stores)) (stores_bytes f.stores)
 
 lemma digits_acc n acc : n~Nat, acc~List Nat
     ensures digits_of n acc == digits_of n [] ++ acc
@@ -4048,7 +4039,7 @@ lemma digits_acc n acc : n~Nat, acc~List Nat
             have digits_acc (n / 256) [n % 256]
             have list.append_assoc (digits_of (n / 256) []) [n % 256] acc
 
-lemma digits_number ds acc : ds~List Nat, acc~Nat, bytes_ok ds, acc > 0
+lemma digits_number ds acc : ds~List Nat, acc~Nat, list.all (\d -> d < 256) ds, acc > 0
     ensures digits_of (number_of ds acc) [] == digits_of acc [] ++ ds
     proof
         match ds
@@ -4056,18 +4047,14 @@ lemma digits_number ds acc : ds~List Nat, acc~Nat, bytes_ok ds, acc > 0
             d :: rest ->
                 have digits_number rest (acc * 256 + d)
                 have digits_acc acc [d]
-                have d < 256
-                have (acc * 256 + d) / 256 == acc
                 have (acc * 256 + d) % 256 == d
-                have digits_of (acc * 256 + d) [] == digits_of acc [d]
                 have list.append_assoc (digits_of acc []) [d] rest
 
 lemma decode_code f : f~Form
     ensures decode (code f) == Some f
     proof
-        have form_bytes_ok f
+        have form_bytes_small f
         have digits_number (form_bytes f) 1
-        have digits_of 1 [] == [1]
         have read_form_bytes f
 
 # An array number written in a form is less than the form's number.
@@ -4096,17 +4083,8 @@ lemma number_nat_bytes k acc : k~Nat, acc~Nat, acc >= 1
             let a = acc * 256 + 128 + k % 128
             let q = k / 128
             have number_nat_bytes q a
-            have k == 128 * q + k % 128
-            have q >= 1
-            have q * a >= q * (acc * 256)
-            have q * (acc * 256) >= acc * 128 * q + acc * 128
-            have acc * 128 > acc * (k % 128)
-            have k * acc == acc * 128 * q + acc * (k % 128)
             have nat_bytes k == (128 + k % 128) :: nat_bytes q
             have number_of ((128 + k % 128) :: nat_bytes q) acc == number_of (nat_bytes q) (acc * 256 + (128 + k % 128))
-            have acc * 256 + (128 + k % 128) == a
-            have number_of (nat_bytes k) acc == number_of (nat_bytes q) a
-            have number_of (nat_bytes q) a > q * a
 
 # Whether every array number written in `v` is less than `b`.
 fn arrays_below v b -> r : v~Value, b~Nat, r~Bool
@@ -4144,10 +4122,8 @@ lemma inner_below v es acc : v~Value, es~List Nat, acc~Nat, acc >= 1
             ArrayElem k      ->
                 have value_bytes v == 5 :: nat_bytes k
                 have number_append (5 :: nat_bytes k) es acc
-                have number_of (5 :: nat_bytes k) acc == number_of (nat_bytes k) (acc * 256 + 5)
                 have number_nat_bytes k (acc * 256 + 5)
                 have number_at_least es (number_of (nat_bytes k) (acc * 256 + 5))
-                have k * (acc * 256 + 5) >= k
             _                -> auto
 
 lemma all_inner_below vs es acc : vs~List Value, es~List Nat, acc~Nat, acc >= 1
@@ -4178,7 +4154,6 @@ lemma stores_inner_below st es acc : st~List (Value, Value), es~List Nat, acc~Na
                 have list.append_assoc (value_bytes j) (value_bytes x) (stores_bytes rest)
                 have list.append_assoc (value_bytes j) (value_bytes x ++ stores_bytes rest) es
                 have list.append_assoc (value_bytes x) (stores_bytes rest) es
-                have stores_bytes st ++ es == value_bytes j ++ (value_bytes x ++ after)
                 have inner_below j (value_bytes x ++ after) acc
                 let aj = number_of (value_bytes j) acc
                 have number_append (value_bytes j) (value_bytes x ++ after) acc
@@ -4194,7 +4169,6 @@ lemma form_below f : f~Form
     proof
         let n = nat_bytes (list.length f.stores)
         let st = stores_bytes f.stores
-        have code f == number_of (form_bytes f) 1
         have list.append_assoc (value_bytes f.base) n st
         have inner_below f.base (n ++ st) 1
         have number_append (value_bytes f.base ++ n) st 1
@@ -4334,21 +4308,8 @@ lemma sorted_sort st : st~List (Value, Value)
 
 # At a listed index sort.
 
-# Whether every one of `es` is after `p`.
-fn vals_after p es -> r : p~Value, es~List Value, r~Bool
-    match es
-        []        -> True
-        e :: rest -> before p e and vals_after p rest
-
-# Whether each of `es` is before the next.
-fn sorted_values es -> r : es~List Value, r~Bool
-    match es
-        []             -> True
-        [_]            -> True
-        e :: f :: rest -> before e f and sorted_values (f :: rest)
-
-lemma sorted_values_after e rest : e~Value, rest~List Value, sorted_values (e :: rest)
-    ensures vals_after e rest and sorted_values rest
+lemma sorted_after e rest : e~Value, rest~List Value, list.sorted_by before (e :: rest)
+    ensures list.all (\x -> before e x) rest and list.sorted_by before rest
     proof
         match rest
             []        -> auto
@@ -4357,10 +4318,10 @@ lemma sorted_values_after e rest : e~Value, rest~List Value, sorted_values (e ::
                     []     -> auto
                     g :: _ ->
                         have before_transitive e f g
-                        have sorted_values_after e (g :: list.drop 1 more)
-                        have sorted_values_after f more
+                        have sorted_after e (g :: list.drop 1 more)
+                        have sorted_after f more
 
-lemma after_absent p es : p~Value, es~List Value, vals_after p es
+lemma after_absent p es : p~Value, es~List Value, list.all (\x -> before p x) es
     ensures not (list.contains es p)
     proof
         match es
@@ -4378,34 +4339,34 @@ lemma listed_absent es st base a j : es~List Value, st~List (Value, Value), base
             _ :: rest -> have listed_absent rest st base a j
 
 lemma listed_read es st base a j : es~List Value, st~List (Value, Value), base~Value, a~Value, j~Value,
-                                   sorted_values es, list.contains es j
+                                   list.sorted_by before es, list.contains es j
     ensures read_stores_at (listed_stores es st base a) a j == read_stores_at st base j
     proof
         match es
             []        -> auto
             e :: rest ->
-                have sorted_values_after e rest
+                have sorted_after e rest
                 if e == j
                     have after_absent e rest
                     have listed_absent rest st base a j
                 else
                     have listed_read rest st base a j
 
-lemma listed_after p es st base a : p~Value, es~List Value, st~List (Value, Value), base~Value, a~Value, vals_after p es
+lemma listed_after p es st base a : p~Value, es~List Value, st~List (Value, Value), base~Value, a~Value, list.all (\x -> before p x) es
     ensures all_after p (listed_stores es st base a)
     proof
         match es
             []        -> auto
             _ :: rest -> have listed_after p rest st base a
 
-lemma listed_canonical es st base a : es~List Value, st~List (Value, Value), base~Value, a~Value, sorted_values es
+lemma listed_canonical es st base a : es~List Value, st~List (Value, Value), base~Value, a~Value, list.sorted_by before es
     ensures sorted_stores (listed_stores es st base a) and no_store_of a (listed_stores es st base a)
         and all_listed es (listed_stores es st base a)
     proof
         match es
             []        -> auto
             e :: rest ->
-                have sorted_values_after e rest
+                have sorted_after e rest
                 have listed_canonical rest st base a
                 have listed_after e rest st base a
                 have after_sorted e (read_stores_at st base e) (listed_stores rest st base a)
@@ -4419,13 +4380,13 @@ lemma all_listed_grow e es st : e~Value, es~List Value, st~List (Value, Value), 
             _ :: rest -> have all_listed_grow e es rest
 
 lemma elements_sorted k count : k~Nat, count~Nat
-    ensures sorted_values (elements_from k count)
+    ensures list.sorted_by before (elements_from k count)
     proof
         decreasing count
         if count <= 1 then auto else have elements_sorted (k + 1) (count - 1)
 
 lemma listed_sorted sig dom i es : sig~Sig, dom~(Nat -> List Sort -> Domain), i~Sort, es~List Value, index_kind sig dom i == Listed es
-    ensures sorted_values es
+    ensures list.sorted_by before es
     proof
         match i
             Unin u args ->
@@ -4453,7 +4414,7 @@ lemma normalize_ok sig dom i base stores f j : sig~Sig, dom~(Nat -> List Sort ->
                 match es
                     first :: others ->
                         let a = read_stores_at stores base first
-                        have sorted_values_after first others
+                        have sorted_after first others
                         have listed_canonical others stores base a
                         have after_absent first others
                         have listed_absent others stores base a first
@@ -4630,7 +4591,7 @@ lemma normal_sum_read sig dom ix w a b l i : sig~Sig, dom~(Nat -> List Sort -> D
                                              indexed sig dom ix i
     ensures match (normal_select l i, normal_select a i, normal_select b i)
         (Some (Integer p), Some (Integer q), Some (Integer r)) -> p == q + r
-        _                                                      -> True
+        _                                                      -> False
     proof
         match (decode a, decode b)
             (Some f, Some g) ->
@@ -4644,9 +4605,6 @@ lemma normal_sum_read sig dom ix w a b l i : sig~Sig, dom~(Nat -> List Sort -> D
                                 match normalize sig dom ix (Integer (x + y)) st
                                     Some h ->
                                         have decode_code h
-                                        have l == code h
-                                        have normal_select l i == Some (read_stores_at h.stores h.base i)
-                                        have normal_select a i == Some (read_stores_at f.stores f.base i)
                                         have normal_select b i == Some (read_stores_at g.stores g.base i)
                                         have normalize_ok sig dom ix (Integer (x + y)) st h i
                                         have list.contains_append (list.keys f.stores) (list.keys g.stores) i
@@ -4654,17 +4612,11 @@ lemma normal_sum_read sig dom ix w a b l i : sig~Sig, dom~(Nat -> List Sort -> D
                                             have sums_read f.stores g.stores f.base g.base is st i x y
                                         else
                                             have sums_elsewhere f.stores g.stores f.base g.base is st i x y
-                                            have not (list.contains (list.keys f.stores) i)
-                                            have not (list.contains (list.keys g.stores) i)
                                             have read_absent f.stores f.base i
                                             have read_absent g.stores g.base i
-                                            have read_stores_at st (Integer (x + y)) i == Integer (x + y)
-                                            have read_stores_at h.stores h.base i == Integer (x + y)
-                                            have f.base == Integer x and g.base == Integer y
-                                    None   -> have numbered (normalize sig dom ix (Integer (x + y)) st) == None
+                                    None   -> auto
                             None    ->
-                                have index_of (Arr ix w) == Some ix
-                                have normal_sum sig dom (Arr ix w) a b == None
+                                auto
                     _                      -> auto
             _                -> auto
 
@@ -4677,14 +4629,11 @@ lemma normal_store_read sig dom ix w k j x l i : sig~Sig, dom~(Nat -> List Sort 
     proof
         match decode k
             Some f ->
-                have index_of (Arr ix w) == Some ix
-                have normal_store sig dom (Arr ix w) k j x == numbered (normalize sig dom ix f.base ((j, x) :: f.stores))
                 match normalize sig dom ix f.base ((j, x) :: f.stores)
                     Some h ->
                         have decode_code h
-                        have l == code h
                         have normalize_ok sig dom ix f.base ((j, x) :: f.stores) h i
-                    None   -> have numbered (normalize sig dom ix f.base ((j, x) :: f.stores)) == None
+                    None   -> auto
             None   -> auto
 
 # `normal_value` asks of the arrays in a value only that they are below
@@ -4940,14 +4889,12 @@ lemma normal_store_in sig dom ix w k j x l b : sig~Sig, dom~(Nat -> List Sort ->
                 have normal_below sig dom w x b
                 have below_more x b c
                 have normal_rebound sig dom w x b c
-                have index_of (Arr ix w) == Some ix
-                have normal_store sig dom (Arr ix w) k j x == numbered (normalize sig dom ix f.base ((j, x) :: f.stores))
                 match normalize sig dom ix f.base ((j, x) :: f.stores)
                     Some h ->
                         have normalize_normal sig dom ix w f.base ((j, x) :: f.stores) h c
                         have normalize_ok sig dom ix f.base ((j, x) :: f.stores) h j
                         have form_normal_in sig dom ix w h c
-                    None   -> have numbered (normalize sig dom ix f.base ((j, x) :: f.stores)) == None
+                    None   -> auto
             None   -> auto
 
 lemma keys_normal sig dom ix w st c : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, w~Sort, st~List (Value, Value),
@@ -5007,8 +4954,8 @@ lemma normal_sum_in sig dom ix a b l : sig~Sig, dom~(Nat -> List Sort -> Domain)
                                         have normalize_normal sig dom ix Int (Integer (x + y)) st h c
                                         have normalize_ok sig dom ix (Integer (x + y)) st h (Integer 0)
                                         have form_normal_in sig dom ix Int h c
-                                    None   -> have numbered (normalize sig dom ix (Integer (x + y)) st) == None
-                            None    -> have normal_sum sig dom (Arr ix Int) a b == None
+                                    None   -> auto
+                            None    -> auto
                     _                      -> auto
             _                -> auto
 
@@ -5129,7 +5076,6 @@ lemma normal_differ_differs sig dom ix w a b : sig~Sig, dom~(Nat -> List Sort ->
         have index_of (Arr ix w) == Some ix
         match (decode a, decode b)
             (Some f, Some g) ->
-                have normal_select a d == Some (read_stores_at f.stores f.base d)
                 have normal_select b d == Some (read_stores_at g.stores g.base d)
                 have canonical sig dom ix f.base f.stores
                 have canonical sig dom ix g.base g.stores
@@ -5140,13 +5086,8 @@ lemma normal_differ_differs sig dom ix w a b : sig~Sig, dom~(Nat -> List Sort ->
                             have listed_nonempty sig dom ix es
                             match es
                                 first :: others ->
-                                    have d == first
-                                    have sorted_values_after first others
+                                    have sorted_after first others
                                     have after_absent first others
-                                    have index_kind sig dom ix == Listed (first :: others)
-                                    have list.drop 1 (first :: others) == others
-                                    have f.stores == [] or all_listed others f.stores
-                                    have g.stores == [] or all_listed others g.stores
                                     have listed_first_base others f.stores f.base first
                                     have listed_first_base others g.stores g.base first
                         Unbounded ->
@@ -5156,15 +5097,12 @@ lemma normal_differ_differs sig dom ix w a b : sig~Sig, dom~(Nat -> List Sort ->
                             match fresh sig ix used
                                 Some v ->
                                     have normal_differ sig dom (Arr ix w) a b == or_any (fresh sig ix used)
-                                    have d == v
                                     have list.contains_append (list.keys f.stores) (list.keys g.stores) v
                                     have read_absent f.stores f.base v
                                     have read_absent g.stores g.base v
                         Opaque    -> auto
                 else if f.stores == g.stores
-                    have f == g
                     have one_number sig dom (Arr ix w) a b
                 else
-                    have d == first_difference f.stores g.stores f.base (list.keys f.stores ++ list.keys g.stores)
                     have diff_key_differs f.stores g.stores f.base
                     have first_difference_finds f.stores g.stores f.base (list.keys f.stores ++ list.keys g.stores) (diff_key f.stores g.stores)
