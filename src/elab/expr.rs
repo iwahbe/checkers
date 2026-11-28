@@ -348,7 +348,10 @@ impl Elab {
                     }
                     _ => None,
                 };
-                if matches!(e.kind, ExprKind::App(..)) && (dict || self.has_refined(cx, expected) || matches!(self.force(expected), Val::Univ(_))) {
+                // A call's result type is solved with the expected type
+                // before its arguments are checked (`presolve_result`), unless
+                // the expected type is itself still unknown.
+                if matches!(e.kind, ExprKind::App(..)) && (dict || !matches!(self.force(expected), Val::Neutral(Head::Meta(_), _))) {
                     self.app_expected = Some(unrefined.clone().unwrap_or_else(|| expected.clone()));
                 }
                 // A lambda as a branch of an `if` or `match` whose type is
