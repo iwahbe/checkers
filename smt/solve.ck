@@ -78,9 +78,13 @@ export fn verdict a -> v : a~Answer c goal, v~Verdict
         Invalid _     -> Refuted
         Unknown why _ -> GaveUp why
 
+# The answer, the work it took, and how many clauses the search learned
+# from conflicts (none when unit propagation alone refuted the goal, or it
+# gave up first).
 export record Outcome c goal lim : c~ghost Context, goal~ghost Term, lim~ghost Limits
     answer~Answer c goal
     work~Nat, work <= lim.work
+    learned~Nat
 
 # A pure function of its arguments: the same answer whatever else was solved.
 export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome c goal lim
@@ -89,27 +93,27 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
     # What making the clauses used.
     let spent = lim.work - made.left
     if not made.done
-        Outcome (Unknown OutOfWork None) spent
+        Outcome (Unknown OutOfWork None) spent 0
     else
         let numbered = numbered_clauses made.inputs made.left
         if not numbered.done
-            Outcome (Unknown OutOfWork None) (lim.work - numbered.left)
+            Outcome (Unknown OutOfWork None) (lim.work - numbered.left) 0
         else
             let found = cdcl.search_clauses numbered.atoms.count numbered.clauses numbered.left
             let work = lim.work - found.left
             match found.ended
-                Refuted derived ->
+                Refuted derived learned ->
                     let refutation = refutation_of made.inputs (array.from_list (list.reverse numbered.atoms.terms)) derived
                     if cert.checks c goal refutation
-                        Outcome (Valid refutation) work
+                        Outcome (Valid refutation) work learned
                     else
                         # The checker refused what the search found: the
                         # goal isn't a closed `Bool` term of `c` (never so
                         # for a query's, `smtlib.query_goal_boolean`), or
                         # the search has a bug. Never an answer.
-                        Outcome (Unknown (Unsupported "a refutation `cert.checks` rejects") None) work
-                Satisfied _     -> Outcome (Unknown Incomplete None) work
-                _               -> Outcome (Unknown OutOfWork None) work
+                        Outcome (Unknown (Unsupported "a refutation `cert.checks` rejects") None) work learned
+                Satisfied _             -> Outcome (Unknown Incomplete None) work 0
+                _                       -> Outcome (Unknown OutOfWork None) work 0
 
 # The clauses `solve` searches for `goal` under `p`: over atoms numbered
 # from 0, atom `v` true the literal `2 v` and false `2 v + 1` (`smt.cdcl`'s);
@@ -127,17 +131,6 @@ export fn clauses_of p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Op
     else
         let numbered = numbered_clauses made.inputs made.left
         if numbered.done then Some (Clauses numbered.atoms.count numbered.clauses) else None
-
-# How many of `refutation`'s steps add a clause that isn't empty: the
-# clauses the search learned, each a `Resolve` step.
-export fn learned refutation -> n : refutation~Refutation, n~Nat
-    nonempty refutation.steps
-
-fn nonempty steps -> n : steps~List Step, n~Nat
-    match steps
-        []                         -> 0
-        Resolve (_ :: _) _ :: rest -> 1 + nonempty rest
-        _ :: rest                  -> nonempty rest
 
 # ── The clauses ──────────────────────────────────────────────────────────────
 

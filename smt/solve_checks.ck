@@ -8,7 +8,7 @@ module solve_checks
 import std.list
 import smtlib (Query)
 import term (Term, Context, App, Boolean)
-import solve (Limits, Valid, Proved, GaveUp, Incomplete, OutOfWork)
+import solve (Limits, Proved, GaveUp, Incomplete, OutOfWork)
 
 fn query src -> q : src~Bytes, q~Option Query
     match smtlib.parse src
@@ -28,11 +28,9 @@ fn goal src -> t : src~Bytes, t~Term
 fn solved src work -> v : src~Bytes, work~Nat, v~solve.Verdict
     solve.verdict (solve.solve (solve.prepare (context src)) (goal src) (Limits work)).answer
 
-# How many clauses the refutation learned (`solve.learned`).
+# How many clauses the search learned from conflicts.
 fn learned src work -> n : src~Bytes, work~Nat, n~Nat
-    match (solve.solve (solve.prepare (context src)) (goal src) (Limits work)).answer
-        Valid r -> solve.learned r
-        _       -> 0
+    (solve.solve (solve.prepare (context src)) (goal src) (Limits work)).learned
 
 # Every clause of two variables but `(or (not p) (not q))`, and the goal
 # `(and p q)`: unit propagation alone assigns nothing, so the refutation
@@ -55,3 +53,9 @@ check solved b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(asser
 
 # Out of work before the search ends.
 check solved THREE 40 == GaveUp OutOfWork
+
+# Refuted by unit propagation alone: no decision, nothing learned.
+let UNIT = b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(assert (and p q))(assert (not q))(check-sat)"
+
+check solved UNIT 1000 == Proved
+check learned UNIT 1000 == 0

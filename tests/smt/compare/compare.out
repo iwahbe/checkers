@@ -3,11 +3,11 @@ Compared 7 queries in tests/smt/compare/corpus with `tests/smt/compare/fake-z3 -
 
 | Ours | Z3's | Verdict | Queries |
 |---|---|---|---|
-| `Unknown` (the Boolean structure is satisfiable) | `rejected` | no answer from Z3 | 1 |
-| `Unknown` (the Boolean structure is satisfiable) | `sat` | gap | 2 |
-| `Unknown` (the Boolean structure is satisfiable), a `forall` without `:pattern` | `sat` | gap | 1 |
-| `Unknown` (the Boolean structure is satisfiable) | `unknown` | gap | 1 |
-| `Unknown` (the Boolean structure is satisfiable) | `unsat` | gap | 1 |
+| `Unknown` (the Boolean structure has a satisfying assignment, atoms as unknowns (not a model)) | `rejected` | no answer from Z3 | 1 |
+| `Unknown` (the Boolean structure has a satisfying assignment, atoms as unknowns (not a model)) | `sat` | gap | 2 |
+| `Unknown` (the Boolean structure has a satisfying assignment, atoms as unknowns (not a model)), a `forall` without `:pattern` | `sat` | gap | 1 |
+| `Unknown` (the Boolean structure has a satisfying assignment, atoms as unknowns (not a model)) | `unknown` | gap | 1 |
+| `Unknown` (the Boolean structure has a satisfying assignment, atoms as unknowns (not a model)) | `unsat` | gap | 1 |
 | doesn't read | `sat` | gap | 1 |
 
 Bug rows: 0 queries.
@@ -24,19 +24,19 @@ Rows changed since tests/smt/compare/baseline: 8.
 -- stderr
 -- exit 0
 -- changed
-m/agree	unknown(no-solver)/unsat	unknown(satisfiable)/unsat
-m/core	-	unknown(satisfiable)/sat
-m/differs	-	unknown(satisfiable)/unknown
+m/agree	unknown(no-solver)/unsat	unknown(incomplete)/unsat
+m/core	-	unknown(incomplete)/sat
+m/differs	-	unknown(incomplete)/unknown
 m/gone	unknown(no-solver)/sat	-
-m/model	valid/sat	unknown(satisfiable)/sat
-m/rejected	-	unknown(satisfiable)/rejected
-m/unpatterned	unknown(no-solver)/sat/unpatterned	unknown(satisfiable)/sat/unpatterned
+m/model	valid/sat	unknown(incomplete)/sat
+m/rejected	-	unknown(incomplete)/rejected
+m/unpatterned	unknown(no-solver)/sat/unpatterned	unknown(incomplete)/sat/unpatterned
 m/unreadable	-	unreadable/sat
 -- saved
-m/agree	unknown(satisfiable)/unsat
-m/core	unknown(satisfiable)/sat
-m/differs	unknown(satisfiable)/unknown
-m/model	unknown(satisfiable)/sat
-m/rejected	unknown(satisfiable)/rejected
-m/unpatterned	unknown(satisfiable)/sat/unpatterned
+m/agree	unknown(incomplete)/unsat
+m/core	unknown(incomplete)/sat
+m/differs	unknown(incomplete)/unknown
+m/model	unknown(incomplete)/sat
+m/rejected	unknown(incomplete)/rejected
+m/unpatterned	unknown(incomplete)/sat/unpatterned
 m/unreadable	unreadable/sat

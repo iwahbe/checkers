@@ -40,10 +40,12 @@ export record Derived
 
 # How the search ended: every clause satisfied at once (`values`, the value
 # of each variable); a refutation (`derived`, every clause derived in the
-# order derived, the last one empty); or out of work.
+# order derived, the last one empty, and `learned`, how many conflicts it
+# analysed: each gave a learned clause, and none means unit propagation
+# alone refuted the clauses); or out of work.
 export enum Ended
-    Satisfied values : values~List Bool
-    Refuted derived  : derived~List Derived
+    Satisfied values        : values~List Bool
+    Refuted derived learned : derived~List Derived, learned~Nat
     OutOfWork
 
 export record Searched
@@ -110,12 +112,13 @@ record Db
     watches~Array (List Nat)
     derived~List Derived
 
-# How much activity a conflict adds, conflicts since the last restart, and
-# restarts so far.
+# How much activity a conflict adds, conflicts since the last restart,
+# restarts so far, and conflicts so far.
 record Stats
     bump~Nat
     conflicts~Nat
     restarts~Nat
+    learned~Nat
 
 record State
     vars~Vars
@@ -545,7 +548,7 @@ fn search st budget -> r : st~State, budget~Nat, r~Searched, r.left <= budget
                 if p.state.trail.level == 0
                     let cl = array.to_list (clause_at p.state.db c)
                     let empty = Derived p.state.db.count [] (reasons_of p.state.vars cl ++ [c])
-                    Searched (Refuted (list.reverse (empty :: p.state.db.derived))) p.left
+                    Searched (Refuted (list.reverse (empty :: p.state.db.derived)) p.state.stats.learned) p.left
                 else
                     let analysed = analyze p.state c p.left
                     if analysed.left == 0 or analysed.learned.lits == []
@@ -578,7 +581,8 @@ fn learn st learned -> r : st~State, learned~Learned, r~State
                     let more = bump_all acts learned.bumped bump
                     Vars vals levels reasons phases (if big then array.map (\a -> a / 2) more else more) seen
             let restarts = if restart then st.stats.restarts + 1 else st.stats.restarts
-            let stats = Stats (if big then bump / 2 else bump + bump / 16 + 1) (if restart then 0 else conflicts) restarts
+            let more_bump = if big then bump / 2 else bump + bump / 16 + 1
+            let stats = Stats more_bump (if restart then 0 else conflicts) restarts (st.stats.learned + 1)
             State bumped tr db stats
     let c = counted.db.count
     let added = derive (backjump counted learned.back) learned.lits learned.hints
@@ -631,7 +635,7 @@ fn start_units st c budget -> r : st~State, c~Nat, budget~Nat, r~Searched, r.lef
     else if c < st.db.count
         let cl = clause_at st.db c
         if len cl == 0
-            Searched (Refuted (list.reverse (Derived st.db.count [] [c] :: st.db.derived))) (budget - 1)
+            Searched (Refuted (list.reverse (Derived st.db.count [] [c] :: st.db.derived)) 0) (budget - 1)
         else if len cl == 1
             let l = cl[0]
             let vl = value st.vars l
@@ -639,7 +643,7 @@ fn start_units st c budget -> r : st~State, c~Nat, budget~Nat, r~Searched, r.lef
                 start_units (assign st l c) (c + 1) (budget - 1)
             else if vl == FALSE
                 let empty = Derived st.db.count [] [reason_of st.vars l, c]
-                Searched (Refuted (list.reverse (empty :: st.db.derived))) (budget - 1)
+                Searched (Refuted (list.reverse (empty :: st.db.derived)) 0) (budget - 1)
             else
                 start_units st (c + 1) (budget - 1)
         else
@@ -654,4 +658,4 @@ export fn search_clauses vars given budget -> r : vars~Nat, given~List (List Nat
     let vs = (Vars (array.repeat vars UNSET) (array.repeat vars 0) (array.repeat vars NONE) (array.repeat vars False)
               (array.repeat vars 0) (array.repeat vars False))
     let db = add_given (Db (array.from_list []) 0 (array.repeat (2 * vars) []) []) given
-    start_units (add_once (State vs (Trail [] 0 [] 0 []) db (Stats 1 0 0)) given 0) 0 budget
+    start_units (add_once (State vs (Trail [] 0 [] 0 []) db (Stats 1 0 0 0)) given 0) 0 budget
