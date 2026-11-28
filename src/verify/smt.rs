@@ -807,6 +807,28 @@ pub struct Query {
     pub array_vars: Vec<String>,
 }
 
+impl Query {
+    /// Let go of the texts once the query's answer is final: nothing asks
+    /// Z3 about it again, and a diagnostic needs only the rest.
+    pub fn forget_texts(&mut self) {
+        self.text = String::new();
+        self.no_tables = None;
+        self.without_axioms = None;
+        self.without_bodies = None;
+        self.facts_only = None;
+        self.focused = None;
+        self.premised = None;
+    }
+
+    /// Give back the room the texts were built with beyond their length.
+    pub fn fit_texts(&mut self) {
+        self.text.shrink_to_fit();
+        for t in [&mut self.no_tables, &mut self.without_axioms, &mut self.without_bodies, &mut self.facts_only, &mut self.focused, &mut self.premised].into_iter().flatten() {
+            t.shrink_to_fit();
+        }
+    }
+}
+
 /// What defining an instance added to a builder, so another builder for the
 /// same module can reuse the translation (M12: the definitions are the same
 /// for every obligation; translating them was most of a cached check).
@@ -1362,7 +1384,7 @@ impl<'a> Builder<'a> {
                             };
                             venv.push(v);
                         }
-                        let v = crate::core::force(&self.e.g, crate::core::eval(&self.e.g, &crate::core::Env::from(venv), t));
+                        let v = self.force_type(crate::core::eval(&self.e.g, &crate::core::Env::from(venv), t));
                         match &v {
                             Val::Neutral(crate::core::Head::Var(l), sp) if sp.len() == 1 && *l < n => {
                                 let crate::core::Elim::Field(c, i) = sp[0] else { return out("a class's type at a dictionary it can't name") };
@@ -1397,15 +1419,13 @@ impl<'a> Builder<'a> {
                         let mut fv = std::collections::BTreeSet::new();
                         crate::core::free_vars(t, 0, &mut fv);
                         if fv.is_empty() && !self.e.alias_preds.contains_key(d) {
-                            let v = crate::core::eval(&self.e.g, &crate::core::Env::new(), t);
-                            if let Some(u) = crate::core::unfold(&self.e.g, &v) {
-                                let u = crate::core::force_meta(&self.e.g, u);
-                                let stuck = matches!(&u, Val::Neutral(crate::core::Head::Def(d2), _) if d2 == d)
-                                    || matches!(&u, Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, crate::core::Elim::Case(..))));
-                                if !stuck {
-                                    let tm = quote(&self.e.g, env.len(), &u);
-                                    return self.sort_of(env, &tm);
-                                }
+                            let g = &self.e.g;
+                            let u = self.force_type(crate::core::eval(g, &crate::core::Env::new(), t));
+                            let stuck = matches!(&u, Val::Neutral(crate::core::Head::Def(d2), _) if d2 == d)
+                                || matches!(&u, Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, crate::core::Elim::Case(..))));
+                            if !stuck {
+                                let tm = quote(g, env.len(), &u);
+                                return self.sort_of(env, &tm);
                             }
                         }
                         // A type alias: unfold it.
@@ -2000,7 +2020,7 @@ impl<'a> Builder<'a> {
                     if s == Sort::Str {
                         self.string_vars.push(name.clone());
                     }
-                    if let Val::TyCon(id, args) = crate::core::force(&self.e.g, l.ty.clone()) {
+                    if let Val::TyCon(id, args) = self.force_type(l.ty.clone()) {
                         let byte = checkers_rt::array::Layout::U8 as u8;
                         if Some(id) == self.e.g.well_known.array
                             && args.first().is_none_or(|a| crate::core::layout_of(&self.e.g, a) != Ok(byte))
@@ -2747,6 +2767,17 @@ impl<'a> Builder<'a> {
                 // A type (an instance's class parameter by its name, #161).
                 if self.is_type(ty) {
                     env2.push(Ent::Ty(self.sort_of(env, v)?));
+                } else if let Ok(s @ Sort::Fun(..)) = self.sort_of(env, ty) {
+                    // A function value (§7.3): known if it is closed, so a
+                    // call of it is its body, as a lambda applied where it is
+                    // written; else Z3's `lambda`, over the locals it uses.
+                    match self.known_fun(env, v) {
+                        Some(k) => env2.push(Ent::Known(k)),
+                        None => {
+                            let vt = self.fun_value(env, v, &s)?;
+                            env2.push(Ent::Term(vt, s));
+                        }
+                    }
                 } else {
                     let (vt, vs) = self.term(env, v)?;
                     env2.push(Ent::Term(vt, vs));
@@ -2906,12 +2937,13 @@ impl<'a> Builder<'a> {
             Tm::Var(i) => match self.resolve(env, *i)? {
                 Ent::Known(k) => {
                     let f = self.known.get(&k).cloned().ok_or_else(|| Outside("an unknown function".into()))?;
-                    self.apply_known(env, &f, &args)
+                    self.apply_known(env, &[], &f, &args)
                 }
                 Ent::Term(ft, s @ Sort::Fun(..)) => self.select(env, &ft, &s, &args),
                 _ => out("an application of a non-function"),
             },
-            Tm::Lam(..) => self.apply_known(env, h, &args),
+            // A lambda applied where it is written, under the locals it may use.
+            Tm::Lam(..) => self.apply_known(env, env, h, &args),
             // A function from a value built here (a known instance's
             // dictionary, `Seq.size` at `Seq (Array Int)`): that function
             // applied, without building the value.
@@ -3374,13 +3406,27 @@ impl<'a> Builder<'a> {
         self.term(&ienv, &app).map(Some)
     }
 
+    /// Type `v` computed as the type checker computes it (§8.9): a proved
+    /// type function to completion, however many steps it takes, and the
+    /// functions of the module whose obligation this is unfolding, their
+    /// bodies visible here as they were while it was checked (§6).
+    fn force_type(&self, v: Val) -> Val {
+        let g = &self.e.g;
+        crate::core::with_module_open(g, &self.user, || {
+            let saved = g.fuel.replace(crate::core::DEFAULT_FUEL);
+            let u = crate::core::force(g, v);
+            g.fuel.set(saved);
+            u
+        })
+    }
+
     /// Should `d`'s definition be visible to the solver (#506)?
     fn reflected(&self, d: DefId) -> bool {
         let info = &self.e.g.defs[d.0 as usize];
         // `opaque` covers `partial` functions and builtins.
         info.body.is_some()
             && !info.opaque
-            && (*info.module == *self.user || self.e.transparent.contains(&d))
+            && ((*info.module == *self.user && !self.e.hidden_copy(d)) || self.e.transparent.contains(&d))
             && !self.large_constant(d)
     }
 
@@ -3451,7 +3497,7 @@ impl<'a> Builder<'a> {
 
     fn table_fresh(&mut self, d: DefId, rs: &Sort) -> Tx<Option<(String, Sort)>> {
         let info = &self.e.g.defs[d.0 as usize];
-        if matches!(info.ty, Tm::Pi(..)) || info.opaque || !(*info.module == *self.user || self.e.transparent.contains(&d)) {
+        if matches!(info.ty, Tm::Pi(..)) || info.opaque || !((*info.module == *self.user && !self.e.hidden_copy(d)) || self.e.transparent.contains(&d)) {
             return Ok(None);
         }
         let Some(body) = info.body.clone() else { return Ok(None) };
@@ -4297,12 +4343,14 @@ impl<'a> Builder<'a> {
         Some(key)
     }
 
-    /// Apply a closed function term to arguments under `env`.
-    fn apply_known(&mut self, env: &[Ent], f: &Tm, args: &[(Tm, Mult)]) -> Tx<(String, Sort)> {
+    /// Apply a function term over `scope` (empty for a closed one) to
+    /// arguments under `env`.
+    fn apply_known(&mut self, env: &[Ent], scope: &[Ent], f: &Tm, args: &[(Tm, Mult)]) -> Tx<(String, Sort)> {
         match f {
             Tm::Lam(..) => {
-                // The body sees only its parameters (the lambda is closed).
-                let mut inner = Vec::new();
+                // The body sees its scope and its parameters.
+                let mut inner = scope.to_vec();
+                let base = inner.len();
                 let mut body = f;
                 let mut taken = 0;
                 for (a, m) in args {
@@ -4322,7 +4370,7 @@ impl<'a> Builder<'a> {
                         inner.push(Ent::Term(at, s));
                     }
                     if let Tm::Lam(_, _, _, b) = body {
-                        if taken == inner.len() - 1 {
+                        if base + taken == inner.len() - 1 {
                             body = b;
                             taken += 1;
                         }
@@ -4333,7 +4381,7 @@ impl<'a> Builder<'a> {
                 }
                 // A lambda returning a function (a dictionary's polymorphic
                 // field, M25): apply what it returns to the other arguments.
-                let n = inner.len();
+                let n = args.len();
                 let mut body = crate::stage::shift(body, n - taken, 0);
                 for (j, (_, m)) in args.iter().enumerate().skip(taken) {
                     let i = if *m == Mult::Zero { crate::core::Icit::Impl } else { crate::core::Icit::Expl };

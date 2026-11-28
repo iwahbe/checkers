@@ -84,29 +84,62 @@ impl LamCode {
     /// except in static data of that program's own code
     /// (`Lowerer::reported`).
     pub fn new(ir: Arc<Ir>, captured: usize) -> LamCode {
-        use crate::native::ir::Named;
-        use std::fmt::Write;
-        let mut text = format!("{captured} ");
-        crate::native::ir::write_text(
-            &ir,
-            &mut |n, out| {
-                match n {
-                    Named::Def(d) => write!(out, "g{}", d.0).unwrap(),
-                    Named::Con(c) => write!(out, "{}", c.0).unwrap(),
-                    Named::Static(v, id) => write!(out, "#{:x}", v.hash_of(id)).unwrap(),
-                    Named::Owner(o) => write!(out, "{:?}", o.map(|d| d.0)).unwrap(),
-                }
-                Some(())
-            },
-            &mut text,
-        )
-        .expect("every part named");
-        let hash = crate::known::hash128(|s: &mut dyn std::hash::Hasher| s.write(text.as_bytes()));
+        let (text, hash) = code_text(&ir, captured);
         LamCode { ir, captured, text, hash }
     }
 
     pub fn hash(&self) -> u128 {
         self.hash
+    }
+}
+
+/// Code as a lambda's code is written (`LamCode`), the first `captured` of
+/// its parameters the values it captured: the text, and its hash.
+pub fn code_text(ir: &Ir, captured: usize) -> (String, u128) {
+    use crate::native::ir::Named;
+    use std::fmt::Write;
+    let mut text = format!("{captured} ");
+    crate::native::ir::write_text(
+        ir,
+        &mut |n, out| {
+            match n {
+                Named::Def(d) => write!(out, "g{}", d.0).unwrap(),
+                Named::Con(c) => write!(out, "{}", c.0).unwrap(),
+                Named::Static(v, id) => write!(out, "#{:x}", v.hash_of(id)).unwrap(),
+                Named::Owner(o) => write!(out, "{:?}", o.map(|d| d.0)).unwrap(),
+            }
+            Some(())
+        },
+        &mut text,
+    )
+    .expect("every part named");
+    let hash = crate::known::hash128(|s: &mut dyn std::hash::Hasher| s.write(text.as_bytes()));
+    (text, hash)
+}
+
+/// Code with each value in it that is known when compiling written as
+/// static data reads back (`Static::ir`): a constructor of literals written
+/// in code and the same value computed when compiling are one code. A
+/// call's head is kept.
+pub fn canonical(g: &Globals, ir: &Ir) -> Ir {
+    let value = match ir {
+        Ir::Con(_, xs) | Ir::Tuple(xs) => !xs.is_empty(),
+        Ir::Lit(RtLit::Num(n)) => !checkers_rt::word::fits(*n),
+        Ir::Lit(_) | Ir::Global(_) | Ir::ConFn(_) => true,
+        _ => false,
+    };
+    if value && crate::native::fold::is_static(g, ir) {
+        let mut s = Static::default();
+        if let Some(id) = s.add_ir(ir) {
+            return Static::ir(&Arc::new(s), id);
+        }
+    }
+    match ir {
+        Ir::Call(h, args) => {
+            let h = if matches!(**h, Ir::Global(_) | Ir::ConFn(_)) { h.clone() } else { Arc::new(canonical(g, h)) };
+            Ir::Call(h, args.iter().map(|a| Arc::new(canonical(g, a))).collect())
+        }
+        _ => ir.map_subterms(|x, _| canonical(g, x)),
     }
 }
 
@@ -286,7 +319,6 @@ impl Static {
         Some(match e {
             E::Global(d) if functions(*d) => self.add(SNode::Global(*d)),
             E::ConFn(c) => self.add(SNode::ConFn(*c)),
-            E::MkClo { f, captured } if captured.is_empty() => self.add(SNode::Code(*f)),
             E::Int(n) => self.add(SNode::Word(w::mk_int(*n))),
             E::Str(s) => self.add(SNode::Bytes(Arc::from(s.as_bytes()))),
             E::Bytes(b) => self.add(SNode::Bytes(b.clone())),
@@ -370,6 +402,35 @@ impl Static {
             None => graph.tuple(ids),
         };
         E::Static(Arc::new(graph), id)
+    }
+
+    /// Static code (`fold::is_static`) as a node here, as lowering lays it
+    /// out.
+    fn add_ir(&mut self, ir: &Ir) -> Option<u32> {
+        use checkers_rt::word as w;
+        Some(match ir {
+            Ir::Lit(RtLit::Num(n)) if w::fits(*n) => self.add(SNode::Word(w::mk_int(*n as i64))),
+            Ir::Lit(RtLit::Num(n)) => self.add(SNode::Big(num_bigint::BigInt::from(*n))),
+            Ir::Lit(RtLit::Big(n)) => self.add(SNode::Big(n.parse().ok()?)),
+            Ir::Lit(RtLit::Str(t)) => self.add(SNode::Bytes(Arc::from(t.as_bytes()))),
+            Ir::Lit(RtLit::Bytes(b)) => self.add(SNode::Bytes(b.clone())),
+            Ir::Erased => self.add(SNode::Word(w::ERASED)),
+            Ir::Tuple(xs) if xs.is_empty() => self.add(SNode::Word(w::UNIT)),
+            Ir::Con(c, xs) if xs.is_empty() => self.add(SNode::Word(w::nullary(c.0))),
+            Ir::Con(c, xs) => {
+                let fields = xs.iter().map(|x| self.add_ir(x)).collect::<Option<Box<[u32]>>>()?;
+                self.add(SNode::Obj { kind: w::K_CON, tag: c.0 as u64, fields })
+            }
+            Ir::Tuple(xs) => {
+                let ids = xs.iter().map(|x| self.add_ir(x)).collect::<Option<Vec<u32>>>()?;
+                self.tuple(ids)
+            }
+            Ir::Static(v, id) => self.import(v, *id),
+            Ir::Global(d) => self.add(SNode::Global(d.0)),
+            Ir::ConFn(c) => self.add(SNode::ConFn(c.0)),
+            Ir::At(_, x) => self.add_ir(x)?,
+            _ => return None,
+        })
     }
 
     /// A tuple of nodes: `(a, (b, c))` is `(a, b, c)` (#673).
@@ -551,6 +612,9 @@ pub struct Program {
     /// with the values it captured put in (`SNode::Lam`): by the hash of
     /// its static data.
     pub lam_fns: HashMap<u128, u32>,
+    /// The function of each closed lambda (`lambda`): by its code, as
+    /// `LamCode` writes it, and the definition whose code it is.
+    pub closed_fns: HashMap<u128, u32>,
 }
 
 /// Where a lambda's function came from (`Program::lambdas`): its code, and
@@ -623,6 +687,7 @@ impl Program {
             keep_lambdas: false,
             lambdas: HashMap::new(),
             lam_fns: HashMap::new(),
+            closed_fns: HashMap::new(),
         }
     }
 }
@@ -1159,8 +1224,33 @@ impl Lowerer<'_, '_> {
         }
     }
 
+    /// The closure of function `f` of a lambda that captures nothing: a
+    /// known value, static data laid out in the program, never allocated
+    /// (§8.9).
+    fn closed_closure(f: u32) -> E {
+        let mut g = Static::default();
+        let id = g.add(SNode::Code(f));
+        E::Static(Arc::new(g), id)
+    }
+
     /// A lambda chain at an expression: a new function, and its closure.
     fn lambda(&mut self, ir: &Ir, ctx: &[V]) -> E {
+        // A closed lambda is one function for its code, wherever it is
+        // (§8.9: equal values are one object).
+        let closed = {
+            let mut free = BTreeSet::new();
+            crate::native::ir::free_vars(ir, &mut free);
+            free.is_empty().then(|| {
+                let (_, code) = code_text(&canonical(self.g, ir), 0);
+                crate::known::hash128(|s: &mut dyn std::hash::Hasher| {
+                    s.write_u32(self.owner);
+                    s.write(&code.to_le_bytes());
+                })
+            })
+        };
+        if let Some(f) = closed.and_then(|k| self.p.closed_fns.get(&k)) {
+            return Self::closed_closure(*f);
+        }
         let (n, body) = lams(ir);
         // Lower the body in a fresh numbering, mapping the enclosing
         // variables it uses to captured ones.
@@ -1206,6 +1296,12 @@ impl Lowerer<'_, '_> {
             rets: 1,
             bounds: HashMap::new(),
         });
+        if let Some(k) = closed {
+            self.p.closed_fns.insert(k, f);
+        }
+        if captured_outer.is_empty() {
+            return Self::closed_closure(f);
+        }
         E::MkClo { f, captured: captured_outer }
     }
 
@@ -1343,11 +1439,16 @@ impl Lowerer<'_, '_> {
             Ir::Lam(o, _) => o.map_or(NO_OWNER, |d| d.0),
             _ => self.owner,
         };
+        // Inlined and folded as its definition's code is, so that it is the
+        // function of the same lambda written in a function's code.
+        let ir = self.inliner(|i| i.program(&ir, (o != NO_OWNER).then_some(DefId(o))));
+        let ir = if o == NO_OWNER { Arc::new(ir) } else { self.fold(o, Arc::new(ir)) };
+        let ir = self.float_in(&ir);
         let saved = std::mem::replace(&mut self.owner, o);
         let e = self.lambda(&ir, &[]);
         self.owner = saved;
-        let E::MkClo { f, captured } = e else { unreachable!("a lambda's closure") };
-        debug_assert!(captured.is_empty(), "closed code captures nothing");
+        let E::Static(v, id) = e else { unreachable!("closed code captures nothing") };
+        let SNode::Code(f) = *v.node(id) else { unreachable!("a lambda's closure") };
         self.p.lam_fns.insert(key, f);
         f
     }

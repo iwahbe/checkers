@@ -79,7 +79,14 @@ impl Elab {
             .filter(|c| c.module == self.cur)
             .map(|c| (c.name.clone(), c.members.iter().filter(|m| !matches!(m, ast::ClassMember::Type { .. })).map(|m| m.name().name.clone()).collect()))
             .collect();
-        let plan = super::order::plan(m, &dicts, &classes);
+        // A default's copy at an instance after the default (#338): which
+        // of its references are at the class's parameter is known there.
+        let after: Vec<(usize, usize)> = self
+            .default_copies
+            .iter()
+            .filter_map(|(k, c)| self.default_decls.iter().find(|(_, key)| **key == c.key).map(|(j, _)| (*k, *j)))
+            .collect();
+        let plan = super::order::plan(m, &dicts, &classes, &after);
         for chain in &plan.cycles {
             let name = |k: usize| decl_name(&m.decls[k]).map(|n| n.name.clone()).unwrap_or_default();
             let span = decl_name(&m.decls[chain[0]]).map(|n| n.span).unwrap_or(m.decls[chain[0]].span);
@@ -137,6 +144,7 @@ impl Elab {
             self.settle_type_fn(d);
         }
         self.check_termination();
+        self.settle_default_copies();
         // A transparent function's private helpers are visible to the prover
         // too, or its body would say nothing (#537): close the set over calls.
         // An exported function it calls is not a helper: its signature is its
@@ -2485,7 +2493,8 @@ impl Elab {
                     let diags_before = self.diags.len();
                     // An instance's function without a signature of its own
                     // has the class's, asked about where the class declares it.
-                    if !self.member_heads.contains_key(&k) || self.inst_refines.contains_key(&k) {
+                    // A class's default (#338) has its class's function's.
+                    if (!self.member_heads.contains_key(&k) || self.inst_refines.contains_key(&k)) && !self.default_decls.contains_key(&k) {
                         let explicit = params.iter().map(|p| p.name.clone()).collect();
                         self.sig_vacuity = Some((VacuityKind::Pre { params: explicit, lemma: false }, name.name.clone(), name.span));
                     }
@@ -2676,6 +2685,7 @@ impl Elab {
                     continue;
                 }
             }
+            let diags_before = self.diags.len();
             match &d.kind {
                 DeclKind::Fn { body, decreasing, .. } => {
                     let Some(Sym::Def(did)) = id else { continue };
@@ -2721,6 +2731,17 @@ impl Elab {
                     crate::usage::check_fn(self, *did, &full);
                     self.g.defs[did.0 as usize].body = Some(full);
                     self.cur_fn = None;
+                    // A class's default (#338): what its check in the class
+                    // reports, a copy at an instance would repeat.
+                    if let Some(key) = self.default_decls.get(&k) {
+                        if self.diags[diags_before..].iter().any(|(_, d)| d.is_error()) {
+                            self.failed_defaults.insert(key.clone());
+                        }
+                    }
+                    if let Some(c) = self.default_copies.get(&k) {
+                        let ds = self.diags.split_off(diags_before);
+                        self.copy_diags.push((c.key.clone(), ds));
+                    }
                 }
                 DeclKind::Lemma { name, lets, ensures, proof, .. } => {
                     let Some(Sym::Def(did)) = id else { continue };

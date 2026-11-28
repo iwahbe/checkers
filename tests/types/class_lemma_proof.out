@@ -1,0 +1,14 @@
+error[E0121]: a class's lemma `nonneg` can't have a proof
+  --> class_lemma_proof.ck:10:9
+   |
+10 |         proof
+   |         ^^^^^ a proof in the class
+   = help: each instance proves it, or Z3 does; to prove something once from the class's functions and lemmas, write a lemma outside the class with the class as a constraint
+
+error[E0201]: type mismatch: expected `Int`, found `Bool`
+  --> class_lemma_proof.ck:15:9
+   |
+15 |         x > 0
+   |         ^^^^^ this expression has type `Bool`
+
+class_lemma_proof.ck: 2 errors, 0 warnings
