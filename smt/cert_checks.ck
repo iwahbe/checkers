@@ -1,17 +1,17 @@
 # cert_checks.ck — `check`s of `smt.cert`: refutations `checks` accepts,
 # each changed in one way it must reject (a hint that leaves two literals
 # open, a clause number past those added, a last clause that isn't empty,
-# an atom that isn't a closed `Bool`, a structure clause that isn't one),
-# and what `smt.solve` finds by unit propagation. Every `ckc check` of this
-# file runs them.
+# an atom that isn't a closed `Bool`, a structure clause that isn't one, a
+# chain of equalities that doesn't connect), and what `smt.solve` finds by
+# unit propagation. Every `ckc check` of this file runs them.
 
 module cert_checks
 
 import std.list
 import smtlib (Query)
-import term (Sort, Term, Context, Var, App, Prim, Num, Boolean, Fun, Eq)
-import cert (Refutation, Lit, Fact, NotGoal, Structure, Resolve)
-import model (Model, Value, Truth, ArrayElem, Countable)
+import term (Sort, Term, Context, Var, App, Prim, Num, Boolean, Fun, Con, Eq)
+import cert (Refutation, Lit, Fact, NotGoal, Structure, Resolve, Refl, Symm, Trans, Cong)
+import model (Model, Value, Truth, Element, ArrayElem, Countable)
 import solve (Limits, Proved, GaveUp, Incomplete)
 
 fn query src -> q : src~Bytes, q~Option Query
@@ -65,6 +65,125 @@ check not (checks AND [Resolve [Lit True (App (Num 1) [])] []])
 check not (checks AND [Structure (App (Prim term.Not) [Var 0]) 0, Resolve [] [0]])
 # A fact that isn't there.
 check not (checks AND [Fact 1, NotGoal, Structure PQ 2, Resolve [] [0, 2, 1]])
+
+# ── Equality ─────────────────────────────────────────────────────────────────
+
+# `f` is the 0th function, `a`, `b`, `c` the 1st to 3rd, all of sort `U`.
+let EUF = b"(set-logic ALL)(declare-sort U 0)(declare-fun f (U U) U)(declare-const a U)(declare-const b U)(declare-const c U)"
+let A = App (Fun 1) []
+let B = App (Fun 2) []
+let C = App (Fun 3) []
+
+fn euf facts goal -> src : facts~Bytes, goal~Bytes, src~Bytes
+    EUF ++ facts ++ b"(assert (not " ++ goal ++ b"))(check-sat)"
+
+# Transitivity. Facts: `(= a b)`, `(= b c)`. Goal: `(= a c)`.
+let CHAIN = euf b"(assert (= a b))(assert (= b c))" b"(= a c)"
+let CHAINED = [Fact 0, Fact 1, NotGoal, Trans A B C, Resolve [] [0, 1, 3, 2]]
+
+check checks CHAIN CHAINED
+# A wrong chain: `a = c`, `c = b` gives `a = b`, which isn't the goal.
+check not (checks CHAIN [Fact 0, Fact 1, NotGoal, Trans A C B, Resolve [] [0, 1, 3, 2]])
+# Transitivity's middle term must be the one the facts share.
+check not (checks CHAIN [Fact 0, Fact 1, NotGoal, Trans A C C, Resolve [] [0, 1, 3, 2]])
+# The same chain with the first fact the other way round: symmetry first.
+let FLIPPED = euf b"(assert (= b a))(assert (= b c))" b"(= a c)"
+check checks FLIPPED [Fact 0, Fact 1, NotGoal, Symm B A, Trans A B C, Resolve [] [0, 3, 1, 4, 2]]
+check not (checks FLIPPED CHAINED)
+# Reflexivity: `(= a a)` follows from nothing.
+check checks (euf b"" b"(= a a)") [NotGoal, Refl A, Resolve [] [1, 0]]
+# An atom that isn't a closed `Bool`: `a` and `1` have different sorts.
+check not (checks CHAIN [Symm A (App (Num 1) []), Resolve [] [0]])
+
+# Congruence under a function of two arguments: `(= a b)` gives
+# `(= (f a c) (f b c))`; the shared argument `c` needs no literal.
+let FAC = App (Fun 0) [A, C]
+let FBC = App (Fun 0) [B, C]
+let UNDER_F = euf b"(assert (= a b))" b"(= (f a c) (f b c))"
+let UNDER_F_STEPS = [Fact 0, NotGoal, Cong (Fun 0) [A, C] [B, C], Resolve [] [0, 2, 1]]
+
+check checks UNDER_F UNDER_F_STEPS
+check cert.step_clause (context UNDER_F) (goal UNDER_F) (Cong (Fun 0) [A, C] [B, C])
+    == Some [Lit False (cert.eq A B), Lit True (cert.eq FAC FBC)]
+# Arguments of different numbers: no clause.
+check not (checks UNDER_F [Fact 0, NotGoal, Cong (Fun 0) [A, C] [B], Resolve [] [0, 2, 1]])
+check cert.step_clause (context UNDER_F) (goal UNDER_F) (Cong (Fun 0) [A, C] [B]) == None
+# Congruence needs the arguments equal: `(= a b)` says nothing of `(f a a)`
+# and `(f b c)`.
+check not (checks (euf b"(assert (= a b))" b"(= (f a a) (f b c))")
+           [Fact 0, NotGoal, Cong (Fun 0) [A, A] [B, C], Resolve [] [0, 2, 1]])
+
+# Congruence through a constructor: `(= a b)` gives `(= (mk a c) (mk b c))`.
+let PAIR = b"(set-logic ALL)(declare-sort U 0)(declare-datatypes ((P 0)) (((mk (fst U) (snd U)))))(declare-const a U)(declare-const b U)(declare-const c U)(assert (= a b))(assert (not (= (mk a c) (mk b c))))(check-sat)"
+let MK = Con 0 0 []
+let PA = App (Fun 0) []
+let PB = App (Fun 1) []
+let PC = App (Fun 2) []
+
+check checks PAIR [Fact 0, NotGoal, Cong MK [PA, PC] [PB, PC], Resolve [] [0, 2, 1]]
+
+# The premises of `checks_sound` can be met for the chain: with `a`, `b`
+# and `c` the same element, the facts hold and every term used has a value.
+fn all_one -> m : m~Model
+    let funs = \f vs -> if f == 0 then None else if vs == [] then Some (Element 0) else None
+    model.without_arrays funs (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check model.holds_all (context CHAIN) all_one (term.facts (context CHAIN))
+check list.all (\t -> model.has_value (context CHAIN) all_one t) (cert.terms (context CHAIN) (goal CHAIN) (Refutation CHAINED))
+check model.holds (context CHAIN) all_one (goal CHAIN)
+
+# With every function `Element 0` (`f` included), the premises are met for
+# the congruence too: the facts hold, every term used has a value, and so
+# the goal holds.
+fn all_zero -> m : m~Model
+    let funs = \_ _ -> Some (Element 0)
+    model.without_arrays funs (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check model.holds_all (context UNDER_F) all_zero (term.facts (context UNDER_F))
+let UNDER_F_TERMS = cert.terms (context UNDER_F) (goal UNDER_F) (Refutation UNDER_F_STEPS)
+check list.all (\t -> model.has_value (context UNDER_F) all_zero t) UNDER_F_TERMS
+check model.holds (context UNDER_F) all_zero (goal UNDER_F)
+
+# Congruence under a built-in operation, `ite`: `(= a b)` gives
+# `(= (ite p a c) (ite p b c))`; `p` is the 4th function. In a model with
+# `p` true and the rest `Element 0`, the premises are met and the goal
+# holds.
+let UNDER_ITE = b"(set-logic ALL)(declare-sort U 0)(declare-fun f (U U) U)(declare-const a U)(declare-const b U)(declare-const c U)(declare-const p Bool)(assert (= a b))(assert (not (= (ite p a c) (ite p b c))))(check-sat)"
+let P_ITE = App (Fun 4) []
+let UNDER_ITE_STEPS = [Fact 0, NotGoal, Cong (Prim term.Ite) [P_ITE, A, C] [P_ITE, B, C], Resolve [] [0, 2, 1]]
+
+fn p_true -> m : m~Model
+    let funs = \f _ -> if f == 4 then Some (Truth True) else Some (Element 0)
+    model.without_arrays funs (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check checks UNDER_ITE UNDER_ITE_STEPS
+check model.holds_all (context UNDER_ITE) p_true (term.facts (context UNDER_ITE))
+let UNDER_ITE_TERMS = cert.terms (context UNDER_ITE) (goal UNDER_ITE) (Refutation UNDER_ITE_STEPS)
+check list.all (\t -> model.has_value (context UNDER_ITE) p_true t) UNDER_ITE_TERMS
+check model.holds (context UNDER_ITE) p_true (goal UNDER_ITE)
+# Conditions that differ need their own literal: `(= a b)` says nothing
+# of `(ite p a c)` against `(ite (not p) b c)`.
+check not (checks UNDER_ITE [Fact 0, NotGoal, Cong (Prim term.Ite) [P_ITE, A, C] [App (Prim term.Not) [P_ITE], B, C],
+                             Resolve [] [0, 2, 1]])
+
+# A model where `f` answers nothing: the congruence's conclusion has no
+# value, so `defined` fails there and `checks_sound` says nothing of it;
+# nor is the goal false in it.
+check model.holds_all (context UNDER_F) all_one (term.facts (context UNDER_F))
+check not (model.has_value (context UNDER_F) all_one (cert.eq FAC FBC))
+check list.contains (cert.terms (context UNDER_F) (goal UNDER_F) (Refutation UNDER_F_STEPS)) (cert.eq FAC FBC)
+check not (model.fails (context UNDER_F) all_one (goal UNDER_F))
+
+# A model where the shared argument `c` has no value: the conclusion has
+# none either (`congruent` is over results, errors included), and `defined`
+# fails again.
+fn no_c -> m : m~Model
+    let funs = \f vs -> if f == 3 then None else if vs == [] then Some (Element 0) else Some (Element 1)
+    model.without_arrays funs (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check not (model.has_value (context UNDER_F) no_c C)
+check not (model.has_value (context UNDER_F) no_c (cert.eq FAC FBC))
+check not (model.fails (context UNDER_F) no_c (goal UNDER_F))
 
 fn solved src -> v : src~Bytes, v~solve.Verdict
     let out = solve.solve (solve.prepare (context src)) (goal src) (Limits 1000)
