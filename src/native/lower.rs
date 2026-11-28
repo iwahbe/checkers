@@ -319,7 +319,6 @@ impl Static {
         Some(match e {
             E::Global(d) if functions(*d) => self.add(SNode::Global(*d)),
             E::ConFn(c) => self.add(SNode::ConFn(*c)),
-            E::MkClo { f, captured } if captured.is_empty() => self.add(SNode::Code(*f)),
             E::Int(n) => self.add(SNode::Word(w::mk_int(*n))),
             E::Str(s) => self.add(SNode::Bytes(Arc::from(s.as_bytes()))),
             E::Bytes(b) => self.add(SNode::Bytes(b.clone())),
@@ -1225,6 +1224,15 @@ impl Lowerer<'_, '_> {
         }
     }
 
+    /// The closure of function `f` of a lambda that captures nothing: a
+    /// known value, static data laid out in the program, never allocated
+    /// (§8.9).
+    fn closed_closure(f: u32) -> E {
+        let mut g = Static::default();
+        let id = g.add(SNode::Code(f));
+        E::Static(Arc::new(g), id)
+    }
+
     /// A lambda chain at an expression: a new function, and its closure.
     fn lambda(&mut self, ir: &Ir, ctx: &[V]) -> E {
         // A closed lambda is one function for its code, wherever it is
@@ -1241,7 +1249,7 @@ impl Lowerer<'_, '_> {
             })
         };
         if let Some(f) = closed.and_then(|k| self.p.closed_fns.get(&k)) {
-            return E::MkClo { f: *f, captured: Vec::new() };
+            return Self::closed_closure(*f);
         }
         let (n, body) = lams(ir);
         // Lower the body in a fresh numbering, mapping the enclosing
@@ -1290,6 +1298,9 @@ impl Lowerer<'_, '_> {
         });
         if let Some(k) = closed {
             self.p.closed_fns.insert(k, f);
+        }
+        if captured_outer.is_empty() {
+            return Self::closed_closure(f);
         }
         E::MkClo { f, captured: captured_outer }
     }
@@ -1436,8 +1447,8 @@ impl Lowerer<'_, '_> {
         let saved = std::mem::replace(&mut self.owner, o);
         let e = self.lambda(&ir, &[]);
         self.owner = saved;
-        let E::MkClo { f, captured } = e else { unreachable!("a lambda's closure") };
-        debug_assert!(captured.is_empty(), "closed code captures nothing");
+        let E::Static(v, id) = e else { unreachable!("closed code captures nothing") };
+        let SNode::Code(f) = *v.node(id) else { unreachable!("a lambda's closure") };
         self.p.lam_fns.insert(key, f);
         f
     }
