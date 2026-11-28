@@ -1,0 +1,29 @@
+error[E0401]: this is `(fs1~Fs) -> own (Int -> Unit)`: what it gives is to be called exactly once, but `twice` takes `Fs -> Int -> Unit`, whose result it may call any number of times
+  --> oneshot_nested.ck:13:11
+   |
+13 |     twice open_later fs
+   |           ^^^^^^^^^^ what it gives must be called exactly once
+   = help: if `twice` calls it at most once, declare that parameter `g~Fs -> own (Int -> Unit)`
+
+error[E0401]: this is `Option (own (Int -> Unit))`, which holds a function to call exactly once, but `many` takes `Option (Int -> Unit)`, whose function it may call any number of times
+  --> oneshot_nested.ck:16:10
+   |
+16 |     many (maybe fs)
+   |          ^^^^^^^^^^ the function it holds must be called exactly once
+   = help: if `many` calls it at most once, declare that parameter `o~Option (own (Int -> Unit))`
+
+error[E0401]: `k` is `own (Int -> Unit)`, a function to call exactly once, but `branch_first_plain` may call it more than once
+  --> oneshot_nested.ck:20:9
+   |
+20 |     let k = g fs
+   |         ^
+   = help: a function of type `own (…)` is used up by its call
+
+error[E0401]: `k` is `own (Nat -> Unit)`, a function to call exactly once, but `lambda_second_twice` may call it more than once
+  --> oneshot_nested.ck:39:9
+   |
+39 |     let k = j 1
+   |         ^
+   = help: a function of type `own (…)` is used up by its call
+
+oneshot_nested.ck: 4 errors, 0 warnings

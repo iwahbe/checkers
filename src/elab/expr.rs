@@ -159,7 +159,9 @@ impl Elab {
             return Tm::Lam(x.clone(), *m, Icit::Impl, Rc::new(t));
         }
         match (&e.kind, &exp) {
-            (ExprKind::Lambda(pats, body), Val::Pi(_, m, Icit::Expl, a, c, once)) => {
+            // A branch whose type is inferred: its lambda's type is too,
+            // below, from what it holds (§8.4).
+            (ExprKind::Lambda(pats, body), Val::Pi(_, m, Icit::Expl, a, c, once)) if self.join_of(expected).is_none() => {
                 let map_sub = self.map_elem_sub.take();
                 let p = &pats[0];
                 let (name, simple) = match &p.kind {
@@ -222,17 +224,12 @@ impl Elab {
                 // A closure that holds what must be used exactly once, where
                 // a function that may be called any number of times is
                 // expected (§8.4).
-                if !*once {
-                    if let Some(x) = self.holds_once(cx, &lam, 0) {
-                        let q = quote(&self.g, cx.lvl(), &exp);
-                        let ty = match q {
-                            Tm::Pi(x, m, i, a, b, _) => self.eval(cx, &Tm::Pi(x, m, i, a, b, true)),
-                            _ => exp.clone(),
-                        };
-                        if !self.join_once(cx, expected, &ty) {
-                            self.once_into_many(cx, &exp, Some(&x), &lam, e.span, tail);
-                        }
-                    }
+                if !*once && self.holds_once(cx, &lam, 0).is_some() {
+                    let given = match quote(&self.g, cx.lvl(), &exp) {
+                        Tm::Pi(x, m, i, a, b, _) => self.eval(cx, &Tm::Pi(x, m, i, a, b, true)),
+                        _ => exp.clone(),
+                    };
+                    self.once_into_many(cx, &exp, &given, &lam, e.span, tail);
                 }
                 lam
             }
@@ -348,7 +345,15 @@ impl Elab {
                 if matches!(e.kind, ExprKind::App(..)) && (dict || self.has_refined(cx, expected) || matches!(self.force(expected), Val::Univ(_))) {
                     self.app_expected = Some(unrefined.clone().unwrap_or_else(|| expected.clone()));
                 }
+                // A lambda as a branch of an `if` or `match` whose type is
+                // inferred: its type says, at each arrow, whether it holds
+                // what must be used exactly once (§8.4); its parameters'
+                // types are the earlier branches'.
+                if matches!(e.kind, ExprKind::Lambda(..)) && self.join_of(expected).is_some() {
+                    self.lam_doms = Some(exp.clone());
+                }
                 let (t, ty) = self.infer(cx, e);
+                self.lam_doms = None;
                 self.app_expected = None;
                 // A branch of an `if` or `match` whose type is inferred
                 // (#616): its range joins the others'; the branches share
@@ -369,10 +374,8 @@ impl Elab {
                 }
                 // A function used exactly once, where one that may be called
                 // any number of times is expected (§8.4).
-                if let (Val::Pi(.., true), Val::Pi(.., false)) = (self.force(&ty), self.force(expected)) {
-                    if !self.join_once(cx, expected, &ty) {
-                        self.once_into_many(cx, expected, None, &t, e.span, tail);
-                    }
+                if self.once_lost(cx.lvl(), &ty, expected) && !self.join_once(cx, expected, &ty) {
+                    self.once_into_many(cx, expected, &ty, &t, e.span, tail);
                 }
                 // A refinement inside a type argument is never gained (#554).
                 // An instance's function with a signature of its own, in its
@@ -626,6 +629,14 @@ impl Elab {
                 // value that isn't a variable (`(\a b -> …) 1 "two"`), a
                 // type depending on `a` couldn't be solved.
                 let tys: Vec<Val> = pats.iter().map(|_| self.fresh_meta_val(cx)).collect();
+                // The types an earlier branch gave them (`join_once`).
+                if let Some(mut cur) = self.lam_doms.take() {
+                    for (k, a) in tys.iter().enumerate() {
+                        let Val::Pi(_, _, Icit::Expl, dom, c, _) = self.force(&cur) else { break };
+                        let _ = unify(&self.g, start + k, a, &dom);
+                        cur = apply_closure(&self.g, &c, Val::var(start + k));
+                    }
+                }
                 for (p, a) in pats.iter().zip(tys) {
                     let name = match &p.kind {
                         ast::PatKind::Var(n) => n.clone(),
@@ -1197,12 +1208,17 @@ impl Elab {
     }
 
     /// A branch of an `if` or `match` whose type is inferred (`expected`,
-    /// an unknown the branches share, #616) is `ty`, a function used exactly
-    /// once, where an earlier branch made it one that may be called any
-    /// number of times: the branches share `ty` (§8.4).
+    /// an unknown the branches share, #616) is `ty`, which has a function
+    /// to call exactly once where an earlier branch made the type one that
+    /// may be called any number of times: the branches share a type with
+    /// `own` wherever either has it (§8.4).
     fn join_once(&mut self, cx: &Cx, expected: &Val, ty: &Val) -> bool {
         match expected {
-            Val::Neutral(Head::Meta(m), sp) if self.join_of(expected).is_some() => crate::core::resolve_meta(&self.g, cx.lvl(), *m, sp, ty),
+            Val::Neutral(Head::Meta(m), sp) if self.join_of(expected).is_some() => {
+                let joined = self.or_once(cx.lvl(), expected, ty);
+                let joined = self.eval(cx, &joined);
+                crate::core::resolve_meta(&self.g, cx.lvl(), *m, sp, &joined)
+            }
             _ => false,
         }
     }

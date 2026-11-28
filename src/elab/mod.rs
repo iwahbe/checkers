@@ -1007,6 +1007,9 @@ pub struct Elab {
     /// Checking a function's body, outside the lambdas and behaviours in
     /// it: an expression in a tail position there is its result.
     pub fn_result: bool,
+    /// A lambda about to be inferred as a branch of an `if` or `match`:
+    /// the function type an earlier branch gave, for its parameters' types.
+    pub lam_doms: Option<Val>,
     /// Resources named in the body being checked whose types are shown
     /// once it is (`own (_ -> Unit)` is `own (Unit -> Unit)` by then).
     pub resources_to_show: Vec<(DefId, String, Span, Cx, Val)>,
@@ -1210,6 +1213,7 @@ impl Elab {
             arg_dest: None,
             own_tyvars: Vec::new(),
             fn_result: false,
+            lam_doms: None,
             resources_to_show: Vec::new(),
             own_generic: HashSet::new(),
             pending_insts: Vec::new(),
@@ -2304,16 +2308,38 @@ impl Elab {
     /// `expected`, a function type that may be called any number of times,
     /// is: E0401. `held`: what the closure holds, if it is one made here.
     /// `tail`: it is the function's result.
-    pub fn once_into_many(&mut self, cx: &Cx, expected: &Val, held: Option<&str>, t: &Tm, span: Span, tail: bool) {
+    pub fn once_into_many(&mut self, cx: &Cx, expected: &Val, given: &Val, t: &Tm, span: Span, tail: bool) {
         let shown = self.show_val(cx, expected);
+        // A closure made here: what it holds.
+        let held = if matches!(t, Tm::Lam(..)) { self.holds_once(cx, t, 0) } else { None };
+        // The type it needs: what was expected, `own` wherever it is.
         let once = {
-            let q = once_fn(&quote(&self.g, cx.lvl(), &self.force(expected)));
+            let q = self.or_once(cx.lvl(), expected, given);
             let v = self.eval(cx, &q);
             self.show_val(cx, &v)
         };
-        let what = match held {
-            Some(x) => format!("this closure uses `{x}`, so it must be called exactly once"),
-            None => format!("this is `{once}`: a function to call exactly once"),
+        // Where it is `own`: itself, a function's result, or a part.
+        let (what, may, label) = match (held.as_deref(), self.force(given)) {
+            (Some(x), _) => (
+                format!("this closure uses `{x}`, so it must be called exactly once"),
+                "which it may call any number of times",
+                "it must be called exactly once",
+            ),
+            (None, Val::Pi(_, _, _, _, _, true)) => (
+                format!("this is `{}`: a function to call exactly once", self.show_val(cx, given)),
+                "which it may call any number of times",
+                "it must be called exactly once",
+            ),
+            (None, Val::Pi(..)) => (
+                format!("this is `{}`: what it gives is to be called exactly once", self.show_val(cx, given)),
+                "whose result it may call any number of times",
+                "what it gives must be called exactly once",
+            ),
+            (None, _) => (
+                format!("this is `{}`, which holds a function to call exactly once", self.show_val(cx, given)),
+                "whose function it may call any number of times",
+                "the function it holds must be called exactly once",
+            ),
         };
         let dest = self.arg_dest.clone().filter(|(s, ..)| *s == span);
         let fname = self.cur_fn.and_then(|f| self.fn_meta.get(&f)).map(|m| (m.name.clone(), m.result.clone()));
@@ -2322,12 +2348,12 @@ impl Elab {
                 let p = param.unwrap_or_else(|| "f".into());
                 if field {
                     (
-                        format!("`{callee}`'s field `{p}` is `{shown}`, which may be called any number of times"),
+                        format!("`{callee}`'s field `{p}` is `{shown}`, {}", may.replace("it may call", "may be called")),
                         format!("declare the field `{p}~{once}`; then a `{callee}` holds a resource, used exactly once"),
                     )
                 } else {
                     (
-                        format!("`{callee}` takes `{shown}`, which it may call any number of times"),
+                        format!("`{callee}` takes `{shown}`, {may}"),
                         format!("if `{callee}` calls it at most once, declare that parameter `{p}~{once}`"),
                     )
                 }
@@ -2335,13 +2361,13 @@ impl Elab {
             (None, true, Some((f, r))) => {
                 let r = r.unwrap_or_else(|| "r".into());
                 (
-                    format!("`{f}` returns `{shown}`, which its caller may call any number of times"),
+                    format!("`{f}` returns `{shown}`, {}", may.replace("it may", "its caller may")),
                     format!("declare the result `{r}~{once}`, so that the caller calls it exactly once"),
                 )
             }
-            _ => (format!("a `{shown}` is expected here, which may be called any number of times"), format!("give it the type `{once}`")),
+            _ => (format!("a `{shown}` is expected here, {}", may.replace("it may call", "may be called")), format!("give it the type `{once}`")),
         };
-        self.err(Diagnostic::error("E0401", format!("{what}, but {place}"), span).with_label("it must be called exactly once").with_help(help));
+        self.err(Diagnostic::error("E0401", format!("{what}, but {place}"), span).with_label(label).with_help(help));
         // What was given is reported here, not again by the usage check.
         if let Some(f) = self.cur_fn {
             let mut fv = std::collections::BTreeSet::new();
@@ -2351,6 +2377,61 @@ impl Elab {
                     self.part_reported.insert((f, cx.locals[l].name.to_string()));
                 }
             }
+        }
+    }
+
+    /// Is `given` a function to call exactly once (`own (a -> b)`, §8.4)
+    /// somewhere `expected` has one that may be called any number of
+    /// times: itself, a function's result (`a -> own (b -> c)`), or a type
+    /// argument (`Option (own (a -> b))`)? A parameter's own type is
+    /// compared by its multiplicity, which unification checks.
+    pub fn once_lost(&self, lvl: usize, given: &Val, expected: &Val) -> bool {
+        let mut work = vec![(given.clone(), expected.clone(), lvl)];
+        while let Some((g, e, l)) = work.pop() {
+            match (self.force(&g), self.force(&e)) {
+                (Val::Pi(_, _, _, _, c1, o1), Val::Pi(_, _, _, _, c2, o2)) => {
+                    if o1 && !o2 {
+                        return true;
+                    }
+                    let v = Val::var(l);
+                    work.push((apply_closure(&self.g, &c1, v.clone()), apply_closure(&self.g, &c2, v), l + 1));
+                }
+                (Val::TyCon(a, x1), Val::TyCon(b, x2)) if a == b && x1.len() == x2.len() => {
+                    work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (x.clone(), y.clone(), l)));
+                }
+                (Val::TupleTy(x1), Val::TupleTy(x2)) if x1.len() == x2.len() => {
+                    work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (x.clone(), y.clone(), l)));
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// `a`, a function to call exactly once wherever `b` is one (the two
+    /// types are the same otherwise), quoted at `lvl`.
+    pub fn or_once(&self, lvl: usize, a: &Val, b: &Val) -> Tm {
+        // Nothing to add here: `a` as written (`Nat`, not `Int`).
+        if !self.once_lost(lvl, b, a) {
+            return quote(&self.g, lvl, a);
+        }
+        match (self.force(a), self.force(b)) {
+            (Val::Pi(x, m, i, d, c1, o1), Val::Pi(_, _, _, _, c2, o2)) => {
+                let v = Val::var(lvl);
+                let cod = self.or_once(lvl + 1, &apply_closure(&self.g, &c1, v.clone()), &apply_closure(&self.g, &c2, v));
+                // Its parameter's name is shown only where the result mentions it.
+                let mut fv = std::collections::BTreeSet::new();
+                crate::core::free_vars(&cod, 0, &mut fv);
+                let x = if fv.contains(&0) || m != Mult::Many { x } else { Rc::from("_") };
+                Tm::Pi(x, m, i, Rc::new(quote(&self.g, lvl, &d)), Rc::new(cod), o1 || o2)
+            }
+            (Val::TyCon(id, x1), Val::TyCon(id2, x2)) if id == id2 && x1.len() == x2.len() => {
+                Tm::TyConApp(id, x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once(lvl, x, y)).collect())
+            }
+            (Val::TupleTy(x1), Val::TupleTy(x2)) if x1.len() == x2.len() => {
+                Tm::TupleTy(x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once(lvl, x, y)).collect())
+            }
+            _ => quote(&self.g, lvl, a),
         }
     }
 
