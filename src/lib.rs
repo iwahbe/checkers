@@ -488,12 +488,13 @@ fn stage_module(c: &mut Checked, e: &elab::Elab, user: &str) {
         return;
     }
     let (staged, errs) = stage::stage_program(&e.g);
-    for (d, why) in errs {
+    for (d, at, why) in errs {
         let info = &e.g.defs[d.0 as usize];
         if *info.module != *user {
             continue;
         }
-        let span = e.fn_meta.get(&d).map(|m| m.span).unwrap_or_default();
+        // At the call that failed, else at the function's name.
+        let span = at.or_else(|| e.fn_meta.get(&d).map(|m| m.span)).unwrap_or_default();
         let dg = diag::Diagnostic::error("E0273", format!("compile-time evaluation failed in `{}`", info.name), span).with_note(why);
         route(c, e, user, user, dg);
     }
@@ -792,6 +793,9 @@ fn doc_comments(c: &mut Checked, e: &elab::Elab, user: &str, dir: &std::path::Pa
 
 /// Evaluate the module's `check` declarations (#532).
 fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
+    // From here on native code runs the program's code: its runtime errors
+    // never name another package's private functions (§6 rule 9).
+    e.hide_private(user);
     // A module verified before has passed its `check`s (#628).
     let known: std::collections::HashSet<String> = remembered(c, e, user).keys().cloned().collect();
     let mods: Vec<String> = program_modules(e, user).into_iter().filter(|m| !known.contains(m)).collect();

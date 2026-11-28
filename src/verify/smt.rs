@@ -505,24 +505,76 @@ fn cond_copies(x: &Sx, index: &HashMap<&str, usize>, clean: &[bool], names: &mut
     }
 }
 
-/// `binder` (`lam` or `all` followed by a mark) is named by height: one
-/// more than the greatest of the binders inside it, and 0 if there are none,
-/// so a term is spelled the same wherever it occurs in a query, whatever it is
-/// inside. The binders of the lambdas and `forall`s around it are still marks,
-/// so none is captured: a binder's height is greater than those inside it.
+/// The binder `text` opens (`lam` or `all` followed by `mark`) named by
+/// height: one more than the greatest of the binders inside it that one of
+/// its own variables occurs under, and 0 if there are none. Its name depends
+/// only on where its variables are, so a term is spelled the same wherever it
+/// occurs in a query, whatever it is inside (#412), and whatever terms Z3
+/// puts for the variables of a definition or an axiom it is in (#713): Z3
+/// tells lambdas apart by their binders' names, and a term put for a variable
+/// never mentions the binder's own. None is captured: a variable's binder is
+/// higher than every binder it occurs under. The binders of the lambdas and
+/// `forall`s around it are still marks.
 fn name_binders(text: &str, mark: &str) -> String {
+    let own = [format!("|lam{mark}."), format!("|all{mark}.")];
+    // The height of the binder a binding list's first variable names.
+    let height_of = |sym: &str| -> Option<usize> {
+        let rest = sym.strip_prefix("|lam").or_else(|| sym.strip_prefix("|all"))?;
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        (digits > 0 && rest[digits..].starts_with('.')).then(|| rest[..digits].parse().ok())?
+    };
+    let b = text.as_bytes();
+    // One entry per open parenthesis: the height of the binder it opens.
+    let mut open: Vec<Option<usize>> = Vec::new();
+    // The parenthesis that opens a binder whose variables aren't read yet.
+    let mut pending: Option<usize> = None;
+    let mut after_open = false;
     let mut height = 0;
-    for prefix in ["|lam", "|all"] {
-        let mut rest = text;
-        while let Some(k) = rest.find(prefix) {
-            rest = &rest[k + prefix.len()..];
-            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-            if digits > 0 && rest[digits..].starts_with('.') {
-                height = height.max(rest[..digits].parse::<usize>().unwrap_or(0) + 1);
+    let mut i = 0;
+    while i < b.len() {
+        let start = i;
+        match b[i] {
+            b'(' => {
+                open.push(None);
+                after_open = true;
+                i += 1;
+                continue;
+            }
+            b')' => {
+                open.pop();
+                i += 1;
+            }
+            c if c.is_ascii_whitespace() => {
+                i += 1;
+                continue;
+            }
+            b'|' => {
+                i += 1 + b[i + 1..].iter().position(|&c| c == b'|').map_or(b.len() - i - 1, |k| k + 1);
+                let sym = &text[start..i];
+                if let Some(p) = pending.take() {
+                    open[p] = height_of(sym);
+                } else if own.iter().any(|o| sym.starts_with(o.as_str())) {
+                    if let Some(h) = open.iter().flatten().max() {
+                        height = height.max(h + 1);
+                    }
+                }
+            }
+            b'"' => {
+                // A string literal (`""` inside is two of these).
+                i += 1 + b[i + 1..].iter().position(|&c| c == b'"').map_or(b.len() - i - 1, |k| k + 1);
+            }
+            _ => {
+                while i < b.len() && !b[i].is_ascii_whitespace() && !matches!(b[i], b'(' | b')' | b'|' | b'"') {
+                    i += 1;
+                }
+                if after_open && matches!(&text[start..i], "lambda" | "forall" | "exists") {
+                    pending = Some(open.len() - 1);
+                }
             }
         }
+        after_open = false;
     }
-    text.replace(&format!("|lam{mark}."), &format!("|lam{height}.")).replace(&format!("|all{mark}."), &format!("|all{height}."))
+    text.replace(&own[0], &format!("|lam{height}.")).replace(&own[1], &format!("|all{height}."))
 }
 
 /// A `lambda`, `forall` or `exists`.
@@ -743,6 +795,10 @@ pub struct Query {
     /// Some facts in scope are `forall`s, not given to the solver (#632):
     /// a model may break them.
     pub foralls: bool,
+    /// Some array's elements are refined at every index, not given to the
+    /// solver (`with_elements`): a model's elements may not be values of
+    /// their type.
+    pub elements: bool,
     /// (SMT name, display name) of the locals, for a counterexample.
     pub shown: Vec<(String, String)>,
     /// The SMT names of `String` locals (shown as text, not bytes).
@@ -876,6 +932,15 @@ pub struct Builder<'a> {
     /// Give `forall` facts to Z3, quantified: only to check a counterexample
     /// against them, never to prove (#632).
     foralls: bool,
+    /// Give each array's elements their type's refinement at every index,
+    /// quantified: only to make a counterexample's elements values of their
+    /// type, never to prove (#692): quantifiers make Z3 search more.
+    elements: bool,
+    /// Some array's elements had such a fact, left out.
+    elements_left: bool,
+    /// Arrays (locals, by SMT name) given a length, whose elements' facts
+    /// are then given at each index, without a quantifier (`with_lengths`).
+    lengths: HashMap<String, usize>,
     /// Name each fact of the obligation, `|fact.k|` for its `k`th, and ask
     /// for the unsat core: which of them contradict each other.
     named: bool,
@@ -928,6 +993,9 @@ impl<'a> Builder<'a> {
             real_values: Vec::new(),
             based: BTreeSet::new(),
             foralls: false,
+            elements: false,
+            elements_left: false,
+            lengths: HashMap::new(),
             named: false,
         }
     }
@@ -944,6 +1012,24 @@ impl<'a> Builder<'a> {
     /// against (#632 keeps them out of proofs).
     pub fn with_foralls(mut self) -> Builder<'a> {
         self.foralls = true;
+        self
+    }
+
+    /// Give each array's elements their type's refinement at every index
+    /// (`type_terms`), so a model's elements are values of their type: a
+    /// counterexample (#692).
+    pub fn with_elements(mut self) -> Builder<'a> {
+        self.elements = true;
+        self
+    }
+
+    /// `with_elements`, but the arrays in `lengths` have those lengths and
+    /// their elements' facts are given at each index: no quantifier, so Z3
+    /// finds a counterexample of that shape where the quantified facts are
+    /// too much for it.
+    pub fn with_lengths(mut self, lengths: HashMap<String, usize>) -> Builder<'a> {
+        self.elements = true;
+        self.lengths = lengths;
         self
     }
 
@@ -1381,7 +1467,7 @@ impl<'a> Builder<'a> {
             Tm::Univ(_) => out("a universe"),
             // A class's type read from a dictionary in scope (`$d.$Unit`, as
             // its functions' fields have it): the sort of `C.Name t`.
-            Tm::Field(x, c, i) if self.e.g.is_type_field(*c, *i) => match &**x {
+            Tm::Field(x, c, i, _) if self.e.g.is_type_field(*c, *i) => match &**x {
                 Tm::Var(l) => match self.resolve(env, *l)? {
                     Ent::Term(_, Sort::Data(_, sargs)) if !sargs.is_empty() => Ok(self.dict_field_sort(*c, *i, &sargs)),
                     _ => out("a class's type at a dictionary it can't name"),
@@ -1945,7 +2031,7 @@ impl<'a> Builder<'a> {
         let g = &self.e.g;
         let d = g.defs.iter().position(|d| &*d.module == "std.prelude" && &*d.name == "valid_utf8")?;
         let env = vec![Ent::Term(t.to_string(), Sort::Seq(Box::new(Sort::Int)))];
-        let tm = Tm::App(Rc::new(Tm::Def(DefId(d as u32))), Rc::new(Tm::Var(0)), crate::core::Icit::Expl, Mult::Many);
+        let tm = Tm::App(Rc::new(Tm::Def(DefId(d as u32))), Rc::new(Tm::Var(0)), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
         match self.term(&env, &tm) {
             Ok((ft, Sort::Bool)) => Some(ft),
             _ => None,
@@ -2160,6 +2246,39 @@ impl<'a> Builder<'a> {
                         let ts = self.field_terms(env, &shape, x, *id, sargs, inside);
                         inside.pop();
                         add(&mut out, ts);
+                    }
+                }
+            }
+            // An array's elements have the element type's refinement at
+            // every index (§7.3), not only where the goal indexes it: an
+            // element a reflected body reaches (`xs[i]` in generic code at
+            // `U8`) is one too. A quantified fact, instantiated where Z3 has
+            // an element, given only for a counterexample (`with_elements`).
+            // Not as a guard (`domain_terms`), where it would be an
+            // existential, nor in a definition's axiom, whose terms are its
+            // bound variables.
+            (Tm::TyConApp(id, targs), Sort::Seq(es))
+                if Some(*id) == self.e.g.well_known.array && inside.is_some() && !self.in_def && pattern_term(x) =>
+            {
+                if let (Some(ety), Some(&n)) = (targs.first(), self.lengths.get(x)) {
+                    out.push(format!("(= (seq.len {x}) {n})"));
+                    let mut inside = inside;
+                    for k in 0..n {
+                        let ts = self.type_terms(env, ety, &format!("(seq.nth {x} {k})"), es, inside.as_deref_mut(), true);
+                        add(&mut out, ts);
+                    }
+                } else if let Some(ety) = targs.first() {
+                    // Its own index, for an array of arrays.
+                    let k = format!("|@k{}|", x.matches("|@k").count());
+                    let at = format!("(seq.nth {x} {k})");
+                    let ts = self.type_terms(env, ety, &at, es, inside, true);
+                    if !ts.is_empty() {
+                        if self.elements {
+                            let body = if ts.len() == 1 { ts[0].clone() } else { format!("(and {})", ts.join(" ")) };
+                            out.push(format!("(forall (({k} Int)) (! (=> (and (<= 0 {k}) (< {k} (seq.len {x}))) {body}) :pattern ({at})))"));
+                        } else {
+                            self.elements_left = true;
+                        }
                     }
                 }
             }
@@ -2574,7 +2693,7 @@ impl<'a> Builder<'a> {
                     _ => out("a projection from a non-tuple"),
                 }
             }
-            Tm::Field(x, c, i) => {
+            Tm::Field(x, c, i, _) => {
                 // A field of a value built here (a known instance's
                 // dictionary): the value given for it.
                 if !matches!(self.e.g.cons[c.0 as usize].fields[*i].3, Tm::Pi(..)) {
@@ -2700,7 +2819,7 @@ impl<'a> Builder<'a> {
             Tm::App(..) => {
                 let mut args = Vec::new();
                 let mut h = x;
-                while let Tm::App(f, a, _, _) = h {
+                while let Tm::App(f, a, _, _, _) = h {
                     args.push(a);
                     h = f;
                 }
@@ -2773,7 +2892,7 @@ impl<'a> Builder<'a> {
     fn app(&mut self, env: &[Ent], t: &Tm) -> Tx<(String, Sort)> {
         let mut args: Vec<(Tm, Mult)> = Vec::new();
         let mut h = t;
-        while let Tm::App(f, a, _, m) = h {
+        while let Tm::App(f, a, _, m, _) = h {
             args.push(((**a).clone(), *m));
             h = f;
         }
@@ -2796,11 +2915,11 @@ impl<'a> Builder<'a> {
             // A function from a value built here (a known instance's
             // dictionary, `Seq.size` at `Seq (Array Int)`): that function
             // applied, without building the value.
-            Tm::Field(x, c, i) if self.built_field(x, *c, *i).is_some() => {
+            Tm::Field(x, c, i, _) if self.built_field(x, *c, *i).is_some() => {
                 let mut app = self.built_field(x, *c, *i).unwrap();
                 for (a, m) in args {
                     let icit = if m == Mult::Zero { crate::core::Icit::Impl } else { crate::core::Icit::Expl };
-                    app = Tm::App(Rc::new(app), Rc::new(a), icit, m);
+                    app = Tm::App(Rc::new(app), Rc::new(a), icit, m, crate::core::Pos::NONE);
                 }
                 self.term(env, &app)
             }
@@ -3040,7 +3159,7 @@ impl<'a> Builder<'a> {
             let mut app = crate::stage::shift(&body, rest, 0);
             for k in 0..rest {
                 inner.push(Ent::Term(names[used + k].clone(), ps[used + k].clone()));
-                app = Tm::App(Rc::new(app), Rc::new(Tm::Var(rest - 1 - k)), crate::core::Icit::Expl, Mult::Many);
+                app = Tm::App(Rc::new(app), Rc::new(Tm::Var(rest - 1 - k)), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
             }
             body = app;
         } else if matches!(body, Tm::Lam(..)) {
@@ -3092,7 +3211,7 @@ impl<'a> Builder<'a> {
             while let Tm::App(f, ..) = r {
                 r = f;
             }
-            if let Tm::Field(x, _, _) = r {
+            if let Tm::Field(x, _, _, _) = r {
                 if let Tm::Var(j) = **x {
                     if j < k {
                         return Some(k - 1 - j);
@@ -3249,7 +3368,7 @@ impl<'a> Builder<'a> {
         ienv.extend(rest);
         let mut app = crate::stage::shift(&field, n, 0);
         for j in 0..n {
-            app = Tm::App(Rc::new(app), Rc::new(Tm::Var(n - 1 - j)), crate::core::Icit::Expl, Mult::Many);
+            app = Tm::App(Rc::new(app), Rc::new(Tm::Var(n - 1 - j)), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
         }
         let _ = args;
         self.term(&ienv, &app).map(Some)
@@ -4218,7 +4337,7 @@ impl<'a> Builder<'a> {
                 let mut body = crate::stage::shift(body, n - taken, 0);
                 for (j, (_, m)) in args.iter().enumerate().skip(taken) {
                     let i = if *m == Mult::Zero { crate::core::Icit::Impl } else { crate::core::Icit::Expl };
-                    body = Tm::App(Rc::new(body), Rc::new(Tm::Var(n - 1 - j)), i, *m);
+                    body = Tm::App(Rc::new(body), Rc::new(Tm::Var(n - 1 - j)), i, *m, crate::core::Pos::NONE);
                 }
                 self.term(&inner, &body)
             }
@@ -4243,7 +4362,7 @@ impl<'a> Builder<'a> {
                 }
                 let mut app = f.clone();
                 for (t, m) in tms {
-                    app = Tm::App(Rc::new(app), Rc::new(t), crate::core::Icit::Expl, m);
+                    app = Tm::App(Rc::new(app), Rc::new(t), crate::core::Icit::Expl, m, crate::core::Pos::NONE);
                 }
                 self.term(&inner, &app)
             }
@@ -4776,6 +4895,7 @@ impl<'a> Builder<'a> {
             dropped,
             ill_typed,
             foralls,
+            elements: self.elements_left,
             shown: self.shown,
             string_vars: self.string_vars,
             array_vars: self.array_vars,
@@ -4789,7 +4909,7 @@ impl<'a> Builder<'a> {
 fn dict_over_vars(t: &Tm) -> Option<(Tm, usize)> {
     let mut apps = Vec::new();
     let mut h = t;
-    while let Tm::App(f, _, i, m) = h {
+    while let Tm::App(f, _, i, m, _) = h {
         apps.push((*i, *m));
         h = f;
     }
@@ -4800,7 +4920,7 @@ fn dict_over_vars(t: &Tm) -> Option<(Tm, usize)> {
     let n = apps.len();
     let mut out_ = h.clone();
     for (j, (i, m)) in apps.into_iter().enumerate() {
-        out_ = Tm::App(Rc::new(out_), Rc::new(Tm::Var(n - 1 - j)), i, m);
+        out_ = Tm::App(Rc::new(out_), Rc::new(Tm::Var(n - 1 - j)), i, m, crate::core::Pos::NONE);
     }
     Some((out_, n))
 }
@@ -4812,6 +4932,28 @@ fn closed(t: &Tm, depth: usize) -> bool {
         Tm::Meta(_) | Tm::Error => false,
         _ => t.all_sub(|x, n| closed(x, depth + n)),
     }
+}
+
+/// Whether `t` can be a quantifier's pattern: applications of the program's
+/// own symbols (`|…|`: functions, constructors, selectors, locals) and
+/// `select` only. Z3 refuses interpreted operators there (`not`, `ite`,
+/// arithmetic), as a call's result over `a - b` would have.
+fn pattern_term(t: &str) -> bool {
+    let mut quoted = false;
+    let b = t.as_bytes();
+    for (i, &c) in b.iter().enumerate() {
+        match c {
+            b'|' => quoted = !quoted,
+            b'(' if !quoted => {
+                let rest = &t[i + 1..];
+                if !(rest.starts_with('|') || rest.starts_with("select ")) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
 }
 
 fn smt_bytes(b: &[u8]) -> String {
@@ -4911,7 +5053,7 @@ fn tm_size(t: &Tm, cap: usize) -> usize {
                 stack.push(a);
                 stack.push(b);
             }
-            Tm::Lam(_, _, _, b) | Tm::Proj(b, _, _) | Tm::Field(b, _, _) => stack.push(b),
+            Tm::Lam(_, _, _, b) | Tm::Proj(b, _, _) | Tm::Field(b, _, _, _) => stack.push(b),
             Tm::Let(_, _, a, b, c) => {
                 stack.push(a);
                 stack.push(b);

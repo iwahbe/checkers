@@ -49,8 +49,8 @@ struct U<'a> {
     reported: bool,
     /// Binder level → a function it was passed to whose parameter isn't `own` (#545).
     /// The function each `own` binder is passed to as a parameter that isn't
-    /// `own`, with its module.
-    copied_by: std::collections::HashMap<usize, (String, String)>,
+    /// `own`, with its module and the call's span.
+    copied_by: std::collections::HashMap<usize, (String, String, Option<Span>)>,
     /// Whether a definition's result may hold one of its arguments: asked
     /// at each call `carried` looks through.
     result_holds: std::cell::RefCell<std::collections::HashMap<DefId, bool>>,
@@ -147,9 +147,11 @@ impl U<'_> {
                     let d = Diagnostic::error("E0401", format!("{what}, but `{fname}` may {verb} it more than once"), span);
                     match self.copied_by.get(&lvl) {
                         // A cown can't hold a resource (#643 k).
-                        Some((_, module)) if self.cown_target(lvl).is_some() => {
+                        Some((_, module, _)) if self.cown_target(lvl).is_some() => {
                             let what = self.cown_target(lvl).unwrap_or_default();
                             let short = module.trim_start_matches("std.");
+                            // At the call that puts it there.
+                            let span = self.copied_at(lvl).unwrap_or(span);
                             Diagnostic::error(
                                 "E0405",
                                 format!("`{name}` holds a resource (`{ty}`), which can't be put in {what}"),
@@ -160,7 +162,7 @@ impl U<'_> {
                             ))
                             .with_help("keep the resource with one owner, passing it on through calls, `fork` and `join`; a cown may hold the rest of the state")
                         }
-                        Some((callee, _)) => d
+                        Some((callee, ..)) => d
                             .with_note(format!("`{name}` is passed to `{callee}`, whose parameter is not `own`, so `{callee}` may copy or drop it"))
                             .with_help(format!("mark that parameter of `{callee}` with `own` (as in `x~own a`) so it can take a resource")),
                         None if func => d.with_help("a function of type `own (…)` is used up by its call"),
@@ -216,7 +218,7 @@ impl U<'_> {
                 ),
                 span,
             )
-            .with_notes(self.copied_by.get(&lvl).map(|(callee, _)| {
+            .with_notes(self.copied_by.get(&lvl).map(|(callee, ..)| {
                 format!("`{name}` is passed to `{callee}`, whose parameter is not `own`, so `{callee}` may copy or drop it")
             }))
             .with_help(format!("the closure's type takes `{name}` as `own`, since its type may be a resource: use it exactly once")),
@@ -229,15 +231,25 @@ impl U<'_> {
             _ if self.cown_target(lvl).is_some() => Diagnostic::error(
                 "E0405",
                 format!("`{name}` is `own`, so it may be a resource, which can't be put in {}", self.cown_target(lvl).unwrap_or_default()),
-                span,
+                self.copied_at(lvl).unwrap_or(span),
             )
             .with_help("remove `own`: a cown holds only values that aren't resources"),
-            _ => Diagnostic::error(
-                "E0401",
-                format!("`{name}` is `own`, so it must be used exactly once, but `{fname}` may use it more than once"),
-                span,
-            )
-            .with_help("`own` promises a single use, so the argument may be a resource; remove `own` if the value must be used twice"),
+            _ => match self.copied_by.get(&lvl).cloned() {
+                // At the call that passes it where it may be copied or dropped.
+                Some((callee, _, at)) => Diagnostic::error(
+                    "E0401",
+                    format!("`{name}` is `own`, so it must be used exactly once, but `{fname}` passes it to `{callee}`, which may use it any number of times"),
+                    at.unwrap_or(span),
+                )
+                .with_note(format!("the parameter of `{callee}` is not `own`, so `{callee}` may copy or drop what it is given"))
+                .with_help(format!("mark that parameter of `{callee}` with `own` (as in `x~own a`)")),
+                None => Diagnostic::error(
+                    "E0401",
+                    format!("`{name}` is `own`, so it must be used exactly once, but `{fname}` may use it more than once"),
+                    span,
+                )
+                .with_help("`own` promises a single use, so the argument may be a resource; remove `own` if the value must be used twice"),
+            },
         };
         self.e.err(d);
         self.reported = true;
@@ -266,10 +278,16 @@ impl U<'_> {
         c
     }
 
+    /// The call that passes a binder to a parameter that isn't `own`, if
+    /// it came from the source.
+    fn copied_at(&self, lvl: usize) -> Option<Span> {
+        self.copied_by.get(&lvl).and_then(|c| c.2)
+    }
+
     /// What a binder passed to `cown.new` or `actor.new` would be put in: a
     /// cown can't hold a resource (#643 k).
     fn cown_target(&self, lvl: usize) -> Option<String> {
-        match self.copied_by.get(&lvl).map(|(c, m)| (c.as_str(), m.as_str())) {
+        match self.copied_by.get(&lvl).map(|(c, m, _)| (c.as_str(), m.as_str())) {
             Some(("new", "std.cown")) => Some("a cown".into()),
             Some(("new", "std.actor")) => Some("an actor's state".into()),
             _ => None,
@@ -284,7 +302,7 @@ impl U<'_> {
             }
             // An unsolved meta (an error was reported) uses nothing.
             Tm::App(..) if head_is_meta(t) => self.zero(),
-            Tm::App(..) => self.app(t),
+            Tm::App(..) => self.app(t, None),
             Tm::Lam(x, m, _, b) => {
                 let m = &if *m == Mult::One && self.e.lam_own_moot(x) { Mult::Many } else { *m };
                 // A closure that holds what must be used exactly once is
@@ -335,7 +353,7 @@ impl U<'_> {
                 }
                 c
             }
-            Tm::Proj(x, _, _) | Tm::Field(x, _, _) => self.go(x),
+            Tm::Proj(x, _, _) | Tm::Field(x, _, _, _) => self.go(x),
             Tm::Case(s, c) => {
                 let mut cs = self.go(s);
                 let scrut = match &**s {
@@ -380,7 +398,7 @@ impl U<'_> {
             }
             Tm::Var(_) | Tm::Lit(_) | Tm::Known(_) | Tm::Def(_) | Tm::Con(_) | Tm::Univ(_) | Tm::TyCon(_) | Tm::Error => {}
             Tm::Tuple(v) | Tm::ConApp(_, v) => v.iter().for_each(|x| self.carried_into(x, depth, out)),
-            Tm::Proj(x, _, _) | Tm::Field(x, _, _) => self.carried_into(x, depth, out),
+            Tm::Proj(x, _, _) | Tm::Field(x, _, _, _) => self.carried_into(x, depth, out),
             // A call with effects is the call (§7.1).
             Tm::PrimApp(Prim::Effect(_), v) => v.iter().for_each(|x| self.carried_into(x, depth, out)),
             Tm::Let(_, _, _, v, b) => {
@@ -392,7 +410,7 @@ impl U<'_> {
                 let mut head = t;
                 let mut args = Vec::new();
                 let mut n = 0;
-                while let Tm::App(f, a, _, m) = head {
+                while let Tm::App(f, a, _, m, _) = head {
                     if *m != Mult::Zero {
                         args.push(&**a);
                     }
@@ -444,10 +462,18 @@ impl U<'_> {
         }
     }
 
-    /// An application.
-    fn app(&mut self, t: &Tm) -> Counts {
-        let Tm::App(f, a, _, m) = t else { return self.go(t) };
-        let mut c = self.go(f);
+    /// An application. `whole`: the span of the call `t` is the function
+    /// of, if it is one.
+    fn app(&mut self, t: &Tm, whole: Option<Span>) -> Counts {
+        let Tm::App(f, a, _, m, at) = t else { return self.go(t) };
+        // The whole call, for a message about passing `a` (`cown.new f s`,
+        // not `cown.new f`).
+        let call = whole.or(at.span());
+        let mut c = match &**f {
+            // The rest of this call.
+            Tm::App(..) if !head_is_meta(f) => self.app(f, call),
+            _ => self.go(f),
+        };
         // A constructor stores its argument: one use, like a saturated `ConApp`.
         let m = if *m != Mult::Zero && head_is_con(f) { Mult::One } else { *m };
         let used = self.go(a);
@@ -458,7 +484,7 @@ impl U<'_> {
         if m == Mult::Many {
             if let Some(callee) = head_def(f).map(|d| {
                 let d = &self.e.g.defs[d.0 as usize];
-                (d.name.to_string(), d.module.to_string())
+                (d.name.to_string(), d.module.to_string(), call)
             }) {
                 for (lvl, c) in &used {
                     if *c != Count::Zero && self.binders[*lvl].mult == Mult::One && carried.contains(lvl) {

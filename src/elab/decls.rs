@@ -121,6 +121,10 @@ impl Elab {
                 super::order::Node::Body(k) => {
                     let one: HashMap<usize, Sig> = sigs.remove(&k).map(|s| (k, s)).into_iter().collect();
                     self.phase_bodies(m, &mask, one, false);
+                    // A type function, proved, computes types to completion.
+                    if let Some(Sym::Def(d)) = ids[k] {
+                        self.settle_type_fn(d);
+                    }
                 }
             }
         }
@@ -128,6 +132,10 @@ impl Elab {
         self.phase_positivity(m, &ids);
         self.phase_bodies(m, &ids, HashMap::new(), true);
         self.retry_late();
+        // Those that couldn't be proved before the module's end.
+        for d in self.module_fns.clone() {
+            self.settle_type_fn(d);
+        }
         self.check_termination();
         // A transparent function's private helpers are visible to the prover
         // too, or its body would say nothing (#537): close the set over calls.
@@ -565,6 +573,7 @@ impl Elab {
             body: None,
             opaque: false,
             sealed: false,
+            free: false,
             comptime: Vec::new(),
         });
         DefId(self.g.defs.len() as u32 - 1)
@@ -792,7 +801,7 @@ impl Elab {
             self.report_main(wrong, at, None);
             return value;
         }
-        let arg = |t: Tm, k: usize| Tm::App(Rc::new(t), Rc::new(Tm::Var(1 - k)), Icit::Expl, mults[k]);
+        let arg = |t: Tm, k: usize| Tm::App(Rc::new(t), Rc::new(Tm::Var(1 - k)), Icit::Expl, mults[k], crate::core::Pos::NONE);
         let body = arg(arg(value, 0), 1);
         params.iter().zip(&mults).rev().fold(body, |b, ((x, _), m)| Tm::Lam(x.clone(), *m, Icit::Expl, Rc::new(b)))
     }
@@ -1217,6 +1226,7 @@ impl Elab {
             let info = &mut self.g.defs[did.0 as usize];
             info.body = Some(body);
             info.ty = ty;
+            info.free = true;
             self.solve_deferred();
         }
     }
@@ -1971,6 +1981,9 @@ impl Elab {
             let tyt = quote(&self.g, 0, &ty);
             let t = crate::core::zonk_metas(&self.g, 0, &t);
             let info = &mut self.g.defs[did.0 as usize];
+            // A constant can't need its own value (#557): a type one
+            // unfolds as an alias does.
+            info.free = crate::core::is_type_former(&tyt);
             info.ty = tyt;
             info.body = Some(t);
         }
@@ -3079,7 +3092,7 @@ fn mult_params(t: &Tm, mults: &[Mult]) -> Tm {
 fn pred_subject(p: &Tm) -> Vec<(DefId, usize, usize, usize)> {
     let mut h = p;
     let mut expl = Vec::new();
-    while let Tm::App(f, a, i, _) = h {
+    while let Tm::App(f, a, i, _, _) = h {
         if *i == Icit::Expl {
             expl.push(&**a);
         }

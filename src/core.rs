@@ -10,6 +10,47 @@ use num_bigint::BigInt;
 use num_traits::{Euclid, Zero};
 use std::rc::Rc;
 
+use crate::source::Span;
+
+/// Where in the source a call or field read came from, for diagnostics
+/// after type checking. It never takes part in comparing, hashing, showing
+/// (`Debug`) or caching terms: two terms that differ only in positions are
+/// the same term, and a cache key never changes when code moves.
+#[derive(Clone, Copy, Default)]
+pub struct Pos(Span);
+
+impl Pos {
+    /// A term the compiler made, with no source of its own.
+    pub const NONE: Pos = Pos(Span { start: 0, end: 0 });
+
+    pub fn new(span: Span) -> Pos {
+        Pos(span)
+    }
+
+    /// The source span, if the term came from the source.
+    pub fn span(self) -> Option<Span> {
+        (self.0 != Span::default()).then_some(self.0)
+    }
+}
+
+impl PartialEq for Pos {
+    fn eq(&self, _: &Pos) -> bool {
+        true
+    }
+}
+
+impl Eq for Pos {}
+
+impl std::hash::Hash for Pos {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
+impl std::fmt::Debug for Pos {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("_")
+    }
+}
+
 pub type Name = Rc<str>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -134,7 +175,9 @@ pub enum Tm {
     Pi(Name, Mult, Icit, Rc<Tm>, Rc<Tm>, bool),
     Lam(Name, Mult, Icit, Rc<Tm>),
     /// The `Mult` is the multiplicity of the function's parameter (for usage checking).
-    App(Rc<Tm>, Rc<Tm>, Icit, Mult),
+    /// The `Pos` is the source expression the call came from, for
+    /// diagnostics after type checking; none for a call the compiler made.
+    App(Rc<Tm>, Rc<Tm>, Icit, Mult, Pos),
     Let(Name, Mult, Rc<Tm>, Rc<Tm>, Rc<Tm>),
     Lit(Lit),
     TupleTy(Vec<Tm>),
@@ -144,7 +187,8 @@ pub enum Tm {
     /// `(x, r)` binds `r` to `(b, c)` (#673).
     Proj(Rc<Tm>, usize, bool),
     /// Record projection: field `index` (counting fields only, not type parameters).
-    Field(Rc<Tm>, ConId, usize),
+    /// The `Pos` is the source expression, as `App`'s.
+    Field(Rc<Tm>, ConId, usize, Pos),
     TyConApp(TyId, Vec<Tm>),
     /// Saturated constructor: type parameters, then fields.
     ConApp(ConId, Vec<Tm>),
@@ -175,10 +219,10 @@ impl Tm {
             Tm::Var(_) | Tm::Def(_) | Tm::TyCon(_) | Tm::Con(_) | Tm::Meta(_) | Tm::Univ(_) | Tm::Lit(_) | Tm::Known(_) | Tm::Error => false,
             Tm::Pi(_, _, _, a, b, _) => f(a, 0) || f(b, 1),
             Tm::Lam(_, _, _, b) => f(b, 1),
-            Tm::App(a, b, _, _) => f(a, 0) || f(b, 0),
+            Tm::App(a, b, _, _, _) => f(a, 0) || f(b, 0),
             Tm::Let(_, _, a, b, c) => f(a, 0) || f(b, 0) || f(c, 1),
             Tm::TupleTy(v) | Tm::Tuple(v) | Tm::TyConApp(_, v) | Tm::ConApp(_, v) | Tm::PrimApp(_, v) => v.iter().any(|x| f(x, 0)),
-            Tm::Proj(a, _, _) | Tm::Field(a, _, _) => f(a, 0),
+            Tm::Proj(a, _, _) | Tm::Field(a, _, _, _) => f(a, 0),
             Tm::Case(s, c) => {
                 f(s, 0)
                     || c.branches.iter().any(|(_, n, b)| f(b, *n))
@@ -208,7 +252,7 @@ impl Tm {
             Tm::Var(_) | Tm::Def(_) | Tm::TyCon(_) | Tm::Con(_) | Tm::Meta(_) | Tm::Univ(_) | Tm::Lit(_) | Tm::Known(_) | Tm::Error => self.clone(),
             Tm::Pi(x, m, i, a, b, o) => Tm::Pi(x.clone(), *m, *i, Rc::new(f(a, 0)), Rc::new(f(b, 1)), *o),
             Tm::Lam(x, m, i, b) => Tm::Lam(x.clone(), *m, *i, Rc::new(f(b, 1))),
-            Tm::App(a, b, i, m) => Tm::App(Rc::new(f(a, 0)), Rc::new(f(b, 0)), *i, *m),
+            Tm::App(a, b, i, m, s) => Tm::App(Rc::new(f(a, 0)), Rc::new(f(b, 0)), *i, *m, *s),
             Tm::Let(x, m, a, b, c) => Tm::Let(x.clone(), *m, Rc::new(f(a, 0)), Rc::new(f(b, 0)), Rc::new(f(c, 1))),
             Tm::TupleTy(v) => Tm::TupleTy(v.iter().map(|x| f(x, 0)).collect()),
             Tm::Tuple(v) => Tm::Tuple(v.iter().map(|x| f(x, 0)).collect()),
@@ -216,7 +260,7 @@ impl Tm {
             Tm::ConApp(c, v) => Tm::ConApp(*c, v.iter().map(|x| f(x, 0)).collect()),
             Tm::PrimApp(p, v) => Tm::PrimApp(p.clone(), v.iter().map(|x| f(x, 0)).collect()),
             Tm::Proj(x, i, r) => Tm::Proj(Rc::new(f(x, 0)), *i, *r),
-            Tm::Field(x, c, i) => Tm::Field(Rc::new(f(x, 0)), *c, *i),
+            Tm::Field(x, c, i, s) => Tm::Field(Rc::new(f(x, 0)), *c, *i, *s),
             Tm::Case(s, c) => Tm::Case(
                 Rc::new(f(s, 0)),
                 Rc::new(CaseTm {
@@ -325,6 +369,14 @@ pub struct DefInfo {
     pub opaque: bool,
     /// Sealed by its module (#537): does not unfold outside it.
     pub sealed: bool,
+    /// Unfolds without spending fuel, so a type it computes is computed to
+    /// completion (§8.9): it can't recurse (an alias, whose cycles are
+    /// errors, #557; a constant; one the compiler makes), or it is a
+    /// function returning a type that is proved, its termination too
+    /// (`Elab::settle_type_fn`). Any other function may recurse without end
+    /// (#711), so it takes fuel, as the type checker's evaluation of a
+    /// function not proved does.
+    pub free: bool,
     /// Binder positions (over the whole Π-type) that are `comptime` (#541).
     /// A function with any is a compile-time function: staging inlines it.
     pub comptime: Vec<usize>,
@@ -402,6 +454,12 @@ pub struct Globals {
     /// known. Neither the type checker, staging nor folding computes a call
     /// of one.
     pub run_time_only: RefCell<std::collections::HashSet<DefId>>,
+    /// The definitions private to another package than the program's (§6
+    /// rule 9), which no runtime error names: native code reports one in
+    /// such a function's code as in the function the program can refer to
+    /// that led to it (`native::spec::report`). Set once the program is
+    /// checked (`Elab::hide_private`); empty before.
+    pub hidden: RefCell<std::collections::HashSet<DefId>>,
     /// Every obligation of the program is proved, and none of its facts is
     /// assumed by an `admit` (§13.3): native code compiled from here relies
     /// on the proofs, with no run-time checks of guarded operations. False
@@ -502,6 +560,7 @@ impl Globals {
             bounds: HashMap::new(),
             known: RefCell::new(HashMap::new()),
             run_time_only: RefCell::new(std::collections::HashSet::new()),
+            hidden: RefCell::new(std::collections::HashSet::new()),
             ids: RefCell::new(Env::new()),
             proved: false,
             fold_work: std::cell::Cell::new(None),
@@ -551,7 +610,7 @@ impl Globals {
         }
         let Tm::Lam(_, _, Icit::Impl, b) = b else { return None };
         match &**b {
-            Tm::Field(x, c, i) if n > 0 && matches!(**x, Tm::Var(0)) && self.is_type_field(*c, *i) => Some((*c, *i, n)),
+            Tm::Field(x, c, i, _) if n > 0 && matches!(**x, Tm::Var(0)) && self.is_type_field(*c, *i) => Some((*c, *i, n)),
             _ => None,
         }
     }
@@ -670,7 +729,7 @@ pub fn eval(g: &Globals, env: &Env, t: &Tm) -> Val {
             Val::Pi(x.clone(), *m, *i, Rc::new(eval(g, env, a)), Closure { env: env.clone(), body: b.clone() }, *o)
         }
         Tm::Lam(x, m, i, b) => Val::Lam(x.clone(), *m, *i, Closure { env: env.clone(), body: b.clone() }),
-        Tm::App(f, a, i, _) => {
+        Tm::App(f, a, i, _, _) => {
             let fv = eval(g, env, f);
             let av = eval(g, env, a);
             app(g, fv, av, *i)
@@ -683,7 +742,7 @@ pub fn eval(g: &Globals, env: &Env, t: &Tm) -> Val {
         Tm::TupleTy(ts) => Val::TupleTy(ts.iter().map(|t| eval(g, env, t)).collect()),
         Tm::Tuple(ts) => Val::Tuple(ts.iter().map(|t| eval(g, env, t)).collect()),
         Tm::Proj(t, i, rest) => proj(g, eval(g, env, t), *i, *rest),
-        Tm::Field(t, c, i) => field(g, eval(g, env, t), *c, *i),
+        Tm::Field(t, c, i, _) => field(g, eval(g, env, t), *c, *i),
         Tm::TyConApp(t, args) => Val::TyCon(*t, args.iter().map(|a| eval(g, env, a)).collect()),
         Tm::ConApp(c, args) => Val::Con(*c, args.iter().map(|a| eval(g, env, a)).collect()),
         Tm::PrimApp(p, args) => prim(g, p, args.iter().map(|a| eval(g, env, a)).collect()),
@@ -768,10 +827,11 @@ pub fn unfold(g: &Globals, v: &Val) -> Option<Val> {
     if info.opaque || info.sealed {
         return None;
     }
-    // Fuel bounds unfolding of functions. A type alias can't recurse
-    // (cycles are errors, #557), so unfolding it always terminates and costs
-    // none: running out of fuel must not stop `U8` from being `Nat`.
-    if !is_type_former(&info.ty) {
+    // Fuel bounds unfolding of functions. A definition that can't recurse,
+    // or a type function proved to end, costs none: running out of fuel
+    // must not stop `U8` from being `Nat`, nor a type from computing. A type
+    // function not proved may never end (#711): it takes fuel.
+    if !info.free {
         if g.fuel.get() == 0 {
             return None;
         }
@@ -1437,9 +1497,9 @@ pub fn quote(g: &Globals, l: usize, v: &Val) -> Tm {
             };
             for e in sp.iter() {
                 t = match e {
-                    Elim::App(a, i) => Tm::App(Rc::new(t), Rc::new(quote(g, l, a)), *i, Mult::Many),
+                    Elim::App(a, i) => Tm::App(Rc::new(t), Rc::new(quote(g, l, a)), *i, Mult::Many, Pos::NONE),
                     Elim::Proj(i, r) => Tm::Proj(Rc::new(t), *i, *r),
-                    Elim::Field(c, i) => Tm::Field(Rc::new(t), *c, *i),
+                    Elim::Field(c, i) => Tm::Field(Rc::new(t), *c, *i, Pos::NONE),
                     Elim::Case(c, env) => Tm::Case(Rc::new(t), quote_case(g, l, c, env)),
                 };
             }
@@ -1548,9 +1608,9 @@ fn rename(g: &Globals, m: MetaId, p: &PartialRenaming, v: &Val) -> Result<Tm, Un
         let mut t = t;
         for e in sp.iter() {
             t = match e {
-                Elim::App(a, i) => Tm::App(Rc::new(t), Rc::new(rename(g, m, p, a)?), *i, Mult::Many),
+                Elim::App(a, i) => Tm::App(Rc::new(t), Rc::new(rename(g, m, p, a)?), *i, Mult::Many, Pos::NONE),
                 Elim::Proj(i, r) => Tm::Proj(Rc::new(t), *i, *r),
-                Elim::Field(c, i) => Tm::Field(Rc::new(t), *c, *i),
+                Elim::Field(c, i) => Tm::Field(Rc::new(t), *c, *i, Pos::NONE),
                 Elim::Case(c, env) => Tm::Case(Rc::new(t), rename_case(g, m, p, c, env)?),
             };
         }
@@ -1635,7 +1695,7 @@ fn prune(g: &Globals, m2: MetaId, sp: &[Elim], p: &PartialRenaming) -> Option<(M
     let mut t = Tm::Meta(m3);
     for (k, (kept, i, _)) in keep.iter().enumerate() {
         if *kept {
-            t = Tm::App(Rc::new(t), Rc::new(Tm::Var(n - 1 - k)), *i, Mult::Many);
+            t = Tm::App(Rc::new(t), Rc::new(Tm::Var(n - 1 - k)), *i, Mult::Many, Pos::NONE);
         }
     }
     for (k, (_, i, _)) in keep.iter().enumerate().rev() {
@@ -2373,7 +2433,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
         Tm::App(..) => {
             let mut args = Vec::new();
             let mut h = t;
-            while let Tm::App(f, a, i, _) = h {
+            while let Tm::App(f, a, i, _, _) = h {
                 if *i == Icit::Expl {
                     args.push(a.clone());
                 }
@@ -2430,7 +2490,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             format!("({})", ts.iter().map(|x| show_prec(g, ns, x, 0)).collect::<Vec<_>>().join(", "))
         }
         Tm::Proj(x, i, _) => format!("{}.{i}", show_prec(g, ns, x, 2)),
-        Tm::Field(x, c, i) => {
+        Tm::Field(x, c, i, _) => {
             let f = &g.cons[c.0 as usize].fields[*i].0;
             format!("{}.{f}", show_prec(g, ns, x, 2))
         }
@@ -2620,9 +2680,9 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
             Some(new.into_iter().zip(v).map(|(n, o)| n.unwrap_or_else(|| o.clone())).collect())
         };
         match t {
-            Tm::App(f, a, i, m) => {
+            Tm::App(f, a, i, m, s) => {
                 let (nf, na) = (rc(f, 0), rc(a, 0));
-                (nf.is_some() || na.is_some()).then(|| Tm::App(keep(nf, f), keep(na, a), *i, *m))
+                (nf.is_some() || na.is_some()).then(|| Tm::App(keep(nf, f), keep(na, a), *i, *m, *s))
             }
             Tm::Pi(x, m, i, a, b, o) => {
                 let (na, nb) = (rc(a, 0), rc(b, 1));
@@ -2639,7 +2699,7 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
             Tm::Tuple(v) => many(v).map(Tm::Tuple),
             Tm::PrimApp(p, v) => many(v).map(|v| Tm::PrimApp(p.clone(), v)),
             Tm::Proj(x, i, r) => rc(x, 0).map(|nx| Tm::Proj(nx, *i, *r)),
-            Tm::Field(x, c, i) => rc(x, 0).map(|nx| Tm::Field(nx, *c, *i)),
+            Tm::Field(x, c, i, s) => rc(x, 0).map(|nx| Tm::Field(nx, *c, *i, *s)),
             Tm::Case(sc, c) => {
                 let ns = rc(sc, 0);
                 let nb: Vec<Option<Tm>> = c.branches.iter().map(|(_, n, b)| go(g, l + n, b)).collect();
@@ -2668,7 +2728,7 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
 fn fix_mults(g: &Globals, t: &Tm) -> Tm {
     let mut args = Vec::new();
     let mut h = t;
-    while let Tm::App(f, a, i, _) = h {
+    while let Tm::App(f, a, i, _, _) = h {
         args.push((fix_mults(g, a), *i));
         h = f;
     }
@@ -2685,7 +2745,7 @@ fn fix_mults(g: &Globals, t: &Tm) -> Tm {
             }
             _ => Mult::Many,
         };
-        out = Tm::App(Rc::new(out), Rc::new(a), i, m);
+        out = Tm::App(Rc::new(out), Rc::new(a), i, m, Pos::NONE);
     }
     out
 }
