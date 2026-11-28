@@ -422,6 +422,23 @@ impl Elab {
             // the class's function at the instance's own type.
             if let Some(c) = inner.iter().find(|c| self.dict_defs.contains(&c.callee) && !self.dict_defs.contains(&c.caller)) {
                 let inst = self.g.defs[c.callee.0 as usize].name.to_string();
+                // A default it takes (#338) passes the instance's
+                // dictionary on: reported at the instance.
+                if let Some(copy) = self.copy_defs.get(&c.caller) {
+                    v.errors.push(
+                        Diagnostic::error(
+                            "E0301",
+                            format!("the default `{}` uses `instance {inst}` itself, so it can't be shown to terminate there", copy.name),
+                            copy.header,
+                        )
+                        .with_label(format!("takes the default `{}`", copy.name))
+                        .with_help(format!(
+                            "in the default, call the class's functions at its parameter by their bare names, which are the instance's own; or give `{}` in the instance",
+                            copy.name
+                        )),
+                    );
+                    continue;
+                }
                 let caller = self.fn_meta.get(&c.caller).map(|m| m.name.clone()).unwrap_or_default();
                 let own = caller.rsplit('.').next().unwrap_or("").to_string();
                 v.errors.push(
@@ -467,6 +484,50 @@ impl Elab {
                 continue;
             }
             let bad = prefer.first().copied();
+            // Through defaults an instance takes (#338): reported at the
+            // instance, naming the functions to give there.
+            if let (Some(c), Some(copy)) = (bad, members.iter().find_map(|d| self.copy_defs.get(d))) {
+                let short = |d: DefId| match self.copy_defs.get(&d) {
+                    Some(c) => c.name.clone(),
+                    None => self.fn_meta.get(&d).map(|m| m.name.rsplit('.').next().unwrap_or("").to_string()).unwrap_or_default(),
+                };
+                let at = in_cycle.iter().position(|x| std::ptr::eq(*x, c)).unwrap_or(0);
+                let turn: Vec<&CallRec> = in_cycle[at..].iter().chain(&in_cycle[..at]).copied().collect();
+                let mut route: Vec<String> = turn.iter().map(|x| format!("`{}`", short(x.caller))).collect();
+                route.push(format!("`{}`", short(c.caller)));
+                route.dedup();
+                let mut names: Vec<String> = members.iter().map(|d| format!("`{}`", short(*d))).collect();
+                names.sort();
+                let mut defaults: Vec<String> = members.iter().filter(|d| self.copy_defs.contains_key(d)).map(|d| format!("`{}`", short(*d))).collect();
+                defaults.sort();
+                let both = |xs: &[String], conj: &str| match xs.split_last() {
+                    Some((last, rest)) if !rest.is_empty() => format!("{} {conj} {last}", rest.join(", ")),
+                    _ => xs.join(""),
+                };
+                let kind = if defaults.len() == 1 { "the default" } else { "the defaults" };
+                let (msg, note) = if members.len() == 1 {
+                    (
+                        format!("cannot show that {} terminates at `instance {}`: no argument gets structurally smaller where it calls itself", names[0], copy.inst),
+                        None,
+                    )
+                } else {
+                    (
+                        format!("cannot show that {} terminate at `instance {}`: they call each other, and no argument gets structurally smaller", both(&names, "and"), copy.inst),
+                        Some(format!("the cycle: {}", route.join(" → "))),
+                    )
+                };
+                let mut d = Diagnostic::error("E0301", msg, copy.header).with_label(format!("takes {kind} {}", both(&defaults, "and")));
+                if let Some(note) = note {
+                    d = d.with_note(note);
+                }
+                let help = if members.len() == 1 {
+                    format!("give {} in the instance, or make the class's default recurse on a part of a parameter it matched on", defaults[0])
+                } else {
+                    format!("give {} in the instance", both(&defaults, "or"))
+                };
+                v.errors.push(d.with_help(help));
+                continue;
+            }
             if let Some(c) = bad {
                 let k = members.iter().position(|d| *d == c.caller).unwrap();
                 let name = metas[k].name.clone();

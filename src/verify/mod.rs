@@ -1792,6 +1792,13 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     let lvl = o.ctx.len();
     crate::elab::collect_sealed(&quote(&e.g, lvl, &o.goal), &e.g, &o.module, &mut sealed);
     let names: Vec<crate::core::Name> = o.ctx.iter().map(|l| l.name.clone()).collect();
+    // A class's default another module seals (#338).
+    let hidden_default = sealed.is_empty().then(|| e.hidden_default_in(&quote(&e.g, lvl, &o.goal))).flatten().map(|c| {
+        format!(
+            "`{}` at `{}` is the default of class `{}`, sealed in `{}`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`",
+            c.name, c.at, c.class, c.module
+        )
+    });
     let sealed_note = sealed.first().map(|s| {
         let info = &e.g.defs[s.def.0 as usize];
         let (subject, plural, hidden) = e.sealed_subject(&o.module, s, &names);
@@ -1805,6 +1812,7 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
             format!("{subject} is {how} `{}`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`", info.module)
         }
     });
+    let sealed_note = sealed_note.or(hidden_default);
     match model.filter(|m| !m.is_empty()) {
         // One cown named twice needs no counterexample.
         Some(_) if matches!(&o.kind, ObKind::DistinctCowns { held, unlike, .. } if held.is_some() || unlike.is_some()) => {}

@@ -28,7 +28,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0102` | an indented block where none can start |
 | `E0103` | an import after a declaration |
 | `E0104` | `export abstract` on something other than an `enum` or `record` |
-| `E0105` | `export transparent` on something other than a `fn` |
+| `E0105` | `export transparent` on something other than a `fn`, or `transparent` on a class's function without a default |
 | `E0106` | a type alias whose first constraint isn't a typing such as `n~Nat` |
 | `E0108` | a multi-line `if` without `else` |
 | `E0109` | chained comparisons, `a < b < c` |
@@ -36,7 +36,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0112` | `when` without `using` and a scheduler |
 | `E0115` | `par` without a tuple of two or more |
 | `E0120` | `export` on an instance |
-| `E0121` | a class member with a body, or an instance's lemma with a statement |
+| `E0121` | a class's lemma with a proof, or an instance's lemma with a statement |
 | `E0122` | a keyword where a name belongs |
 | `E0123` | `ghost`, `comptime`, or `own` other than on a function type's parameter, written inside a type |
 | `E0124` | a class's type with parameters (`type Elem b`) |
@@ -129,7 +129,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0361` | a standard-library builtin the runtime doesn't implement |
 | `E0362` | a class function without a type for each parameter and its result |
 | `E0363` | an instance member the class doesn't have |
-| `E0364` | an instance missing one of the class's functions, or a type the class gives no default for |
+| `E0364` | an instance missing one of the class's functions or types that the class gives no default for |
 | `E0365` | an instance member with other parameters than the class's, or a signature of its own whose types aren't the class's, up to refinement |
 | `E0366` | `main`'s signature isn't `args~List String, sys~System, code~ExitCode` |
 | `E0367` | a recursive type has no values: every constructor needs a value of the type |

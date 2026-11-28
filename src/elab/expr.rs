@@ -2522,7 +2522,13 @@ impl Elab {
 
     /// Whether `d`'s body can be read for its promises (#102).
     pub fn body_visible(&self, d: DefId) -> bool {
-        *self.g.defs[d.0 as usize].module == *self.cur || self.transparent.contains(&d)
+        (*self.g.defs[d.0 as usize].module == *self.cur && !self.hidden_copy(d)) || self.transparent.contains(&d)
+    }
+
+    /// A default an instance takes from another module's class, not
+    /// `transparent` (#338): known by its signature in its own module too.
+    pub fn hidden_copy(&self, d: DefId) -> bool {
+        self.copy_defs.get(&d).is_some_and(|c| c.hidden)
     }
 
     // ── operators ───────────────────────────────────────────────────────────

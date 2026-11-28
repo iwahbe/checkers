@@ -27,10 +27,39 @@ pub enum Origin {
     /// A class's function, reading field `field` of the dictionary.
     ClassMethod,
     ClassLemma,
+    /// A class's function's default (#338), checked once as generic code.
+    ClassDefault,
     /// The function building instance `inst`'s dictionary.
     InstDict(usize),
     /// A function or lemma of instance `inst`.
     InstMember(usize),
+}
+
+/// What names a class's default (#338): its module, class and function.
+pub fn default_key(module: &str, class: &str, f: &str) -> String {
+    format!("{module}.{class}.{f}")
+}
+
+/// A default an instance takes (#338): compiled as the instance's own
+/// function, from the class's body.
+#[derive(Clone, Debug)]
+pub struct DefaultCopy {
+    /// The default's `default_key`.
+    pub key: String,
+    /// The instance, as written after `instance` (`Shape Square`).
+    pub inst: String,
+    /// The class's name and module, and the instance's types as written
+    /// (`Square`).
+    pub class: String,
+    pub module: String,
+    pub at: String,
+    /// The instance's header, where what the default does there is reported.
+    pub header: Span,
+    /// The function's name in the class.
+    pub name: String,
+    /// The class is another module's, and the default isn't `transparent`:
+    /// the prover knows it by its signature, also in the instance's module.
+    pub hidden: bool,
 }
 
 /// A class, as declared: what its instances must supply.
@@ -448,6 +477,112 @@ fn respan(e: &Expr, s: Span) -> Expr {
         k => k.clone(),
     };
     Expr { kind, span: s }
+}
+
+/// `e` with each span replaced by `at`'s (#338: a default's body, copied
+/// into an instance).
+fn map_expr_spans(e: &Expr, at: &mut dyn FnMut(Span) -> Span) -> Expr {
+    let id = |i: &Ident, at: &mut dyn FnMut(Span) -> Span| Ident { name: i.name.clone(), span: at(i.span) };
+    let span = at(e.span);
+    let kind = match &e.kind {
+        ExprKind::Tuple(xs) => ExprKind::Tuple(xs.iter().map(|x| map_expr_spans(x, at)).collect()),
+        ExprKind::List(xs) => ExprKind::List(xs.iter().map(|x| map_expr_spans(x, at)).collect()),
+        ExprKind::Par(xs) => ExprKind::Par(xs.iter().map(|x| map_expr_spans(x, at)).collect()),
+        ExprKind::App(a, b) => ExprKind::App(Box::new(map_expr_spans(a, at)), Box::new(map_expr_spans(b, at))),
+        ExprKind::Binary(op, a, b) => ExprKind::Binary(*op, Box::new(map_expr_spans(a, at)), Box::new(map_expr_spans(b, at))),
+        ExprKind::Arrow(a, b) => ExprKind::Arrow(Box::new(map_expr_spans(a, at)), Box::new(map_expr_spans(b, at))),
+        ExprKind::Index(a, b) => ExprKind::Index(Box::new(map_expr_spans(a, at)), Box::new(map_expr_spans(b, at))),
+        ExprKind::Neg(a) => ExprKind::Neg(Box::new(map_expr_spans(a, at))),
+        ExprKind::Own(a) => ExprKind::Own(Box::new(map_expr_spans(a, at))),
+        ExprKind::Try(a) => ExprKind::Try(Box::new(map_expr_spans(a, at))),
+        ExprKind::SectionL(op, a) => ExprKind::SectionL(*op, Box::new(map_expr_spans(a, at))),
+        ExprKind::SectionR(op, a) => ExprKind::SectionR(*op, Box::new(map_expr_spans(a, at))),
+        ExprKind::Field(a, f) => ExprKind::Field(Box::new(map_expr_spans(a, at)), id(f, at)),
+        ExprKind::If(a, b, c) => ExprKind::If(Box::new(map_expr_spans(a, at)), Box::new(map_expr_spans(b, at)), Box::new(map_expr_spans(c, at))),
+        ExprKind::Lambda(ps, b) => ExprKind::Lambda(ps.iter().map(|p| map_pat_spans(p, at)).collect(), Box::new(map_expr_spans(b, at))),
+        ExprKind::Match(x, arms) => ExprKind::Match(
+            Box::new(map_expr_spans(x, at)),
+            arms.iter()
+                .map(|a| ast::Arm {
+                    pat: map_pat_spans(&a.pat, at),
+                    guard: a.guard.as_ref().map(|g| map_expr_spans(g, at)),
+                    body: map_expr_spans(&a.body, at),
+                    span: at(a.span),
+                })
+                .collect(),
+        ),
+        ExprKind::Refine(r) => ExprKind::Refine(Box::new(ast::RefineTy {
+            param: r.param.as_ref().map(|i| id(i, at)),
+            own: r.own,
+            dom: map_expr_spans(&r.dom, at),
+            arrow: r.arrow.as_ref().map(|(n, t)| (n.as_ref().map(|i| id(i, at)), map_expr_spans(t, at))),
+            preds: r.preds.iter().map(|p| map_expr_spans(p, at)).collect(),
+        })),
+        ExprKind::Forall(vs, cs) => ExprKind::Forall(
+            vs.iter().map(|v| id(v, at)).collect(),
+            cs.iter()
+                .map(|c| match c {
+                    Constraint::Typed { name, mult, ty } => Constraint::Typed { name: id(name, at), mult: *mult, ty: map_expr_spans(ty, at) },
+                    Constraint::Pred(e) => Constraint::Pred(map_expr_spans(e, at)),
+                    Constraint::Named(n, e) => Constraint::Named(id(n, at), map_expr_spans(e, at)),
+                })
+                .collect(),
+        ),
+        ExprKind::When(w) => ExprKind::When(ast::When {
+            binds: w.binds.iter().map(|(n, e)| (id(n, at), map_expr_spans(e, at))).collect(),
+            sched: id(&w.sched, at),
+            body: map_block_spans(&w.body, at),
+            span: at(w.span),
+        }),
+        ExprKind::Block(b) => ExprKind::Block(map_block_spans(b, at)),
+        ExprKind::Template(t, ps) => ExprKind::Template(
+            Box::new(map_expr_spans(t, at)),
+            ps.iter()
+                .map(|p| match p {
+                    ast::TemplatePiece::Text(t, sp) => ast::TemplatePiece::Text(t.clone(), at(*sp)),
+                    ast::TemplatePiece::Hole { value, options, span } => ast::TemplatePiece::Hole {
+                        value: value.as_ref().map(|v| map_expr_spans(v, at)),
+                        options: options.iter().map(|o| map_expr_spans(o, at)).collect(),
+                        span: at(*span),
+                    },
+                })
+                .collect(),
+        ),
+        k => k.clone(),
+    };
+    Expr { kind, span }
+}
+
+fn map_pat_spans(p: &Pattern, at: &mut dyn FnMut(Span) -> Span) -> Pattern {
+    let span = at(p.span);
+    let kind = match &p.kind {
+        PatKind::Con(c, ps) => PatKind::Con(Ident { name: c.name.clone(), span: at(c.span) }, ps.iter().map(|q| map_pat_spans(q, at)).collect()),
+        PatKind::Tuple(ps) => PatKind::Tuple(ps.iter().map(|q| map_pat_spans(q, at)).collect()),
+        PatKind::List(ps) => PatKind::List(ps.iter().map(|q| map_pat_spans(q, at)).collect()),
+        PatKind::Or(ps) => PatKind::Or(ps.iter().map(|q| map_pat_spans(q, at)).collect()),
+        PatKind::Cons(a, b) => PatKind::Cons(Box::new(map_pat_spans(a, at)), Box::new(map_pat_spans(b, at))),
+        PatKind::Record(c, fs) => PatKind::Record(
+            Ident { name: c.name.clone(), span: at(c.span) },
+            fs.iter().map(|(f, q)| (Ident { name: f.name.clone(), span: at(f.span) }, map_pat_spans(q, at))).collect(),
+        ),
+        k => k.clone(),
+    };
+    Pattern { kind, span }
+}
+
+fn map_block_spans(b: &Block, at: &mut dyn FnMut(Span) -> Span) -> Block {
+    let stmts = b
+        .stmts
+        .iter()
+        .map(|s| match s {
+            Stmt::Let(p, e) => Stmt::Let(map_pat_spans(p, at), map_expr_spans(e, at)),
+            Stmt::Have(e) => Stmt::Have(map_expr_spans(e, at)),
+            Stmt::HaveType(x, t) => Stmt::HaveType(Ident { name: x.name.clone(), span: at(x.span) }, map_expr_spans(t, at)),
+            Stmt::Expr(e) => Stmt::Expr(map_expr_spans(e, at)),
+            Stmt::GhostLet(x, e) => Stmt::GhostLet(Ident { name: x.name.clone(), span: at(x.span) }, map_expr_spans(e, at)),
+        })
+        .collect();
+    Block { stmts, result: Box::new(map_expr_spans(&b.result, at)), span: at(b.span) }
 }
 
 /// A template's pieces with `f` applied to each expression in them, and
@@ -1044,6 +1179,11 @@ impl Elab {
             Some(var(&Self::sym_name(sym), s))
         };
         let rw = Rewrite { var: &v, con: &k, qualified: &q };
+        // A default's body (#338) keeps the class's functions by name: at
+        // an instance they are its own.
+        let methods = c.methods();
+        let bv = |n: &str, s: Span| -> Option<Expr> { if methods.iter().any(|m| m == n) { None } else { v(n, s) } };
+        let brw = Rewrite { var: &bv, con: &k, qualified: &q };
         c.members
             .iter()
             .map(|m| match m {
@@ -1059,14 +1199,20 @@ impl Elab {
                         span: *span,
                     }
                 }
-                ClassMember::Fn { name, params, result, constraints, span } => {
+                ClassMember::Fn { name, params, result, constraints, default, span } => {
                     let mut bound: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+                    let in_body = bound.clone();
                     bound.extend(result.iter().map(|r| r.name.clone()));
                     ClassMember::Fn {
                         name: name.clone(),
                         params: params.clone(),
                         result: result.clone(),
                         constraints: rw.constraints(constraints, &bound),
+                        default: default.as_ref().map(|d| ast::ClassDefault {
+                            transparent: d.transparent,
+                            decreasing: d.decreasing.as_ref().map(|e| brw.expr(e, &in_body)),
+                            body: brw.block(&d.body, &in_body),
+                        }),
                         span: *span,
                     }
                 }
@@ -1090,6 +1236,21 @@ impl Elab {
         let start = SYNTHETIC + self.synthetic.len() as u32;
         self.synthetic.insert((self.cur.clone(), start), at);
         Span { start, end: start + 1 }
+    }
+
+    /// A span of a class's default (#338), in module `module`, copied into
+    /// an instance: one of its own (each copy's are distinct, as the
+    /// checker keys facts by span), shown at the instance's `header` with
+    /// the default's text. `memo`: the copy's spans so far.
+    fn copied_span(&mut self, module: &str, sp: Span, header: Span, memo: &mut HashMap<Span, Span>) -> Span {
+        if let Some(s) = memo.get(&sp) {
+            return *s;
+        }
+        let s = self.synthetic_span(header);
+        let text = self.text_in(module, self.real_span(module, sp));
+        self.text_override.insert((self.cur.clone(), s.start, s.end), text);
+        memo.insert(sp, s);
+        s
     }
 
     /// The real span of `span` in module `m`: a synthetic one's anchor.
@@ -1138,6 +1299,8 @@ impl Elab {
         self.member_heads.clear();
         self.inst_refines.clear();
         self.transparent_members.clear();
+        self.default_decls.clear();
+        self.default_copies.clear();
         let has = m.decls.iter().any(|d| matches!(d.kind, DeclKind::Class { .. } | DeclKind::Instance { .. }));
         if !has {
             return (m.clone(), vec![Origin::Written; m.decls.len()]);
@@ -1253,7 +1416,7 @@ impl Elab {
                         span: mspan,
                     });
                 }
-                ClassMember::Fn { name: f, params, result, constraints, .. } => {
+                ClassMember::Fn { name: f, params, result, constraints, default, .. } => {
                     // The dictionary's field: the function's type, without refinements' predicates.
                     let typed = |n: &str| {
                         constraints.iter().find_map(|c| match c {
@@ -1403,13 +1566,37 @@ impl Elab {
                             name: f.clone(),
                             params: params.clone(),
                             result: result.clone(),
-                            constraints: cs,
+                            constraints: cs.clone(),
                             decreasing: None,
                             body: block(call),
                         },
                         span: mspan,
                     });
                     origins.push(Origin::ClassMethod);
+                    // Its default (#338), checked once here as generic code
+                    // with the class's clause: the class's functions it calls
+                    // go through the dictionary. Its name can't be written,
+                    // so nothing calls it; each instance that takes it
+                    // compiles it as its own (`desugar_instance`).
+                    if let Some(dflt) = default {
+                        let bound: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+                        let at = self.synthetic_span(f.span);
+                        self.default_decls.insert(decls.len(), default_key(&self.cur, &name.name, &f.name));
+                        decls.push(Decl {
+                            export: Export::No,
+                            kind: DeclKind::Fn {
+                                partial: false,
+                                name: ident(&format!("default {}.{}", name.name, f.name), at),
+                                params: params.clone(),
+                                result: result.clone(),
+                                constraints: cs,
+                                decreasing: None,
+                                body: arw.block(&dflt.body, &bound),
+                            },
+                            span: mspan.to(dflt.body.span),
+                        });
+                        origins.push(Origin::ClassDefault);
+                    }
                 }
                 ClassMember::Lemma { name: l, params, constraints, lets, ensures, .. } => {
                     let mut cs = vec![Constraint::Pred(clause.clone())];
@@ -2015,6 +2202,12 @@ impl Elab {
                 rename.insert(name.name.clone(), gen(&name.name));
             }
         }
+        // A default it takes (#338) is its own function too.
+        for cm in &cmembers {
+            if let ClassMember::Fn { name, default: Some(_), .. } = cm {
+                rename.entry(name.name.clone()).or_insert_with(|| gen(&name.name));
+            }
+        }
         let cnames: Vec<String> = cmembers.iter().map(|m| m.name().name.clone()).collect();
         let kind_of = |m: &ClassMember| match m {
             ClassMember::Type { .. } => "type",
@@ -2117,12 +2310,28 @@ impl Elab {
             }
             match cm {
                 ClassMember::Type { .. } => continue,
-                ClassMember::Fn { name, params, result, constraints, .. } => {
+                ClassMember::Fn { name, params, result, constraints, default, .. } => {
                     let given = members.iter().find_map(|m| match m {
                         InstMember::Fn { transparent, name: n, params, sig, decreasing, body, span } if n.name == name.name => {
-                            Some((params, sig, decreasing, body, *span, n.span, *transparent))
+                            Some((params.clone(), sig.clone(), decreasing.clone(), body.clone(), *span, n.span, *transparent))
                         }
                         _ => None,
+                    });
+                    // Not given: the class's default (#338), compiled here
+                    // as if written in the instance, with the class's names
+                    // for the parameters and the class's signature; what it
+                    // does here is reported at the instance's header.
+                    let copy = given.is_none() && default.is_some();
+                    let given = given.or_else(|| {
+                        let dflt = default.as_ref()?;
+                        let module = foreign.clone().unwrap_or_else(|| self.cur.clone());
+                        let mut spans = HashMap::new();
+                        let mut at = |sp: Span| self.copied_span(&module, sp, header, &mut spans);
+                        let ps: Vec<Ident> = params.iter().map(|p| Ident { name: p.name.clone(), span: at(p.span) }).collect();
+                        let body = map_block_spans(&dflt.body, &mut at);
+                        let decreasing = dflt.decreasing.as_ref().map(|e| map_expr_spans(e, &mut at));
+                        let own_name = self.synthetic_span(header);
+                        Some((ps, None, decreasing, body, header, own_name, dflt.transparent))
                     });
                     let Some((iparams, isig, decreasing, body, span, own_name, transparent)) = given else {
                         self.err(
@@ -2149,10 +2358,10 @@ impl Elab {
                     let pinned = pinned_params(cm, &cparams);
                     let skip: Vec<usize> = (0..params.len()).filter(|k| pinned.contains(&params[*k].name)).collect();
                     let pinned_types: Vec<(String, Expr)> = skip.iter().map(|k| (iparams[*k].name.clone(), subst_ty(&params[*k].name))).collect();
-                    let (all_iparams, named) = pinned_named(iparams, params, &skip, &subst_ty);
+                    let (all_iparams, named) = pinned_named(&iparams, params, &skip, &subst_ty);
                     let all_iparams = &all_iparams;
                     let pinned_cs = self.pinned_constraints(&named);
-                    let (params, iparams) = (&without(params, &skip), &without(iparams, &skip));
+                    let (params, iparams) = (&without(params, &skip), &without(&iparams, &skip));
                     let constraints = &untyped(constraints, &pinned);
                     let mut map: HashMap<String, String> = params.iter().zip(iparams.iter()).map(|(a, b)| (a.name.clone(), b.name.clone())).collect();
                     let mut taken: Vec<String> = all_iparams.iter().map(|p| p.name.clone()).chain(result.iter().map(|r| r.name.clone())).collect();
@@ -2190,7 +2399,7 @@ impl Elab {
                     // the class's, at this instance, is kept to check that it
                     // refines it. A parameter that is the class's (#161) is
                     // the instance's type in it, as in the body.
-                    let (result, cs) = match isig {
+                    let (result, cs) = match &isig {
                         None => (result, cs),
                         Some((iresult, icons)) => {
                             let pinned_names: Vec<String> = pinned_types.iter().map(|(n, _)| n.clone()).collect();
@@ -2231,6 +2440,35 @@ impl Elab {
                             (iresult.clone(), ics)
                         }
                     };
+                    // A default's body names the class's types and
+                    // parameters: here they are the instance's.
+                    let (decreasing, body) = if copy {
+                        let at = |e: &Expr| srw.expr(&trw.expr(e, &bound), &bound);
+                        (decreasing.as_ref().map(at), srw.block(&trw.block(&body, &bound), &bound))
+                    } else {
+                        (decreasing, body)
+                    };
+                    if copy {
+                        let dkey = match class_tid {
+                            Some(t) => default_key(&self.class_defs[&t].module, &self.class_defs[&t].name, &name.name),
+                            None => default_key(&self.cur, key, &name.name),
+                        };
+                        let hidden = foreign.is_some() && !transparent;
+                        let module = foreign.clone().unwrap_or_else(|| self.cur.clone());
+                        self.default_copies.insert(
+                            decls.len(),
+                            DefaultCopy {
+                                key: dkey,
+                                inst: text.clone(),
+                                class: class.name.clone(),
+                                module,
+                                at: tys_text.clone(),
+                                header,
+                                name: name.name.clone(),
+                                hidden,
+                            },
+                        );
+                    }
                     decls.push(Decl {
                         export: Export::No,
                         kind: DeclKind::Fn {
@@ -2240,7 +2478,7 @@ impl Elab {
                             result,
                             constraints: cs,
                             decreasing: decreasing.as_ref().map(|e| rw.expr(e, &bound)),
-                            body: with_types(&rw.block(body, &bound), &pinned_types),
+                            body: with_types(&rw.block(&body, &bound), &pinned_types),
                         },
                         span,
                     });
@@ -2480,7 +2718,15 @@ impl Elab {
                 (Origin::ClassLemma, Some(Sym::Def(d))) => {
                     self.class_lemmas.insert(*d);
                 }
+                (Origin::ClassDefault, Some(Sym::Def(d))) => {
+                    if let Some(key) = self.default_decls.get(&k) {
+                        self.default_defs.insert(*d, key.clone());
+                    }
+                }
                 (Origin::InstMember(_), Some(Sym::Def(d))) => {
+                    if let Some(c) = self.default_copies.get(&k) {
+                        self.copy_defs.insert(*d, c.clone());
+                    }
                     let lemma = matches!(m.decls[k].kind, DeclKind::Lemma { .. });
                     self.def_class.insert(*d, if lemma { "lemma" } else { "function" });
                     if !lemma {
@@ -3676,6 +3922,62 @@ impl Elab {
             of_type: None,
             instance_sig: self.instance_sig,
         });
+    }
+}
+
+impl Elab {
+    /// A default an instance takes from another module's class, sealed
+    /// there (#338), that `t` calls: directly, or as a class's function at
+    /// a known instance.
+    pub fn hidden_default_in(&self, t: &Tm) -> Option<&DefaultCopy> {
+        fn go<'a>(e: &'a Elab, t: &Tm, found: &mut Option<&'a DefaultCopy>) {
+            if found.is_some() {
+                return;
+            }
+            let direct = match t {
+                Tm::Def(d) => Some(*d),
+                Tm::App(..) => crate::native::ir::known_instance(&e.g, t).and_then(|x| match x.spine().0 {
+                    Tm::Def(f) => Some(*f),
+                    _ => None,
+                }),
+                _ => None,
+            };
+            if let Some(c) = direct.and_then(|d| e.copy_defs.get(&d)).filter(|c| c.hidden) {
+                *found = Some(c);
+                return;
+            }
+            t.each_sub(|x, _| go(e, x, found));
+        }
+        let mut found = None;
+        go(self, t, &mut found);
+        found
+    }
+
+    /// The defaults the module's instances take (#338), once its bodies
+    /// and termination are checked. Each was checked once in its class,
+    /// from the class's signatures, so at an instance only its termination
+    /// is proved; what else its copy reports there repeats the class's
+    /// check, unless that check passed (then it is reported, at the
+    /// instance's header). Its warnings are the class's.
+    pub fn settle_default_copies(&mut self) {
+        for (key, ds) in std::mem::take(&mut self.copy_diags) {
+            if self.failed_defaults.contains(&key) {
+                continue;
+            }
+            for (_, d) in ds.into_iter().filter(|(_, d)| d.is_error()) {
+                self.err(d);
+            }
+        }
+        if self.copy_defs.is_empty() {
+            return;
+        }
+        let copy = |o: Option<DefId>| o.is_some_and(|d| self.copy_defs.contains_key(&d));
+        let obligations = std::mem::take(&mut self.obligations);
+        self.obligations = obligations.into_iter().filter(|o| !copy(o.owner) || matches!(o.kind, ObKind::Measure { .. })).collect();
+        let probes = std::mem::take(&mut self.probes);
+        self.probes = probes.into_iter().filter(|p| !copy(p.ob.owner)).collect();
+        let vacuities = std::mem::take(&mut self.vacuities);
+        self.vacuities = vacuities.into_iter().filter(|v| !copy(v.ob.owner)).collect();
     }
 }
 

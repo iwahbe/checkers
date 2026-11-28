@@ -3380,7 +3380,7 @@ impl<'a> Builder<'a> {
         // `opaque` covers `partial` functions and builtins.
         info.body.is_some()
             && !info.opaque
-            && (*info.module == *self.user || self.e.transparent.contains(&d))
+            && ((*info.module == *self.user && !self.e.hidden_copy(d)) || self.e.transparent.contains(&d))
             && !self.large_constant(d)
     }
 
@@ -3451,7 +3451,7 @@ impl<'a> Builder<'a> {
 
     fn table_fresh(&mut self, d: DefId, rs: &Sort) -> Tx<Option<(String, Sort)>> {
         let info = &self.e.g.defs[d.0 as usize];
-        if matches!(info.ty, Tm::Pi(..)) || info.opaque || !(*info.module == *self.user || self.e.transparent.contains(&d)) {
+        if matches!(info.ty, Tm::Pi(..)) || info.opaque || !((*info.module == *self.user && !self.e.hidden_copy(d)) || self.e.transparent.contains(&d)) {
             return Ok(None);
         }
         let Some(body) = info.body.clone() else { return Ok(None) };

@@ -137,6 +137,7 @@ impl Elab {
             self.settle_type_fn(d);
         }
         self.check_termination();
+        self.settle_default_copies();
         // A transparent function's private helpers are visible to the prover
         // too, or its body would say nothing (#537): close the set over calls.
         // An exported function it calls is not a helper: its signature is its
@@ -2676,6 +2677,7 @@ impl Elab {
                     continue;
                 }
             }
+            let diags_before = self.diags.len();
             match &d.kind {
                 DeclKind::Fn { body, decreasing, .. } => {
                     let Some(Sym::Def(did)) = id else { continue };
@@ -2721,6 +2723,17 @@ impl Elab {
                     crate::usage::check_fn(self, *did, &full);
                     self.g.defs[did.0 as usize].body = Some(full);
                     self.cur_fn = None;
+                    // A class's default (#338): what its check in the class
+                    // reports, a copy at an instance would repeat.
+                    if let Some(key) = self.default_decls.get(&k) {
+                        if self.diags[diags_before..].iter().any(|(_, d)| d.is_error()) {
+                            self.failed_defaults.insert(key.clone());
+                        }
+                    }
+                    if let Some(c) = self.default_copies.get(&k) {
+                        let ds = self.diags.split_off(diags_before);
+                        self.copy_diags.push((c.key.clone(), ds));
+                    }
                 }
                 DeclKind::Lemma { name, lets, ensures, proof, .. } => {
                     let Some(Sym::Def(did)) = id else { continue };

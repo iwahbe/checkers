@@ -236,10 +236,16 @@ impl Linter {
                             }
                             self.constraints(constraints);
                         }
-                        ClassMember::Fn { name, params, constraints, .. } => {
+                        ClassMember::Fn { name, params, constraints, default, .. } => {
                             self.snake(name, "function name");
                             params.iter().for_each(|p| self.snake(p, "parameter"));
                             self.constraints(constraints);
+                            if let Some(d) = default {
+                                if let Some(e) = &d.decreasing {
+                                    self.expr(e);
+                                }
+                                self.block(&d.body);
+                            }
                         }
                         ClassMember::Lemma { name, params, constraints, ensures, .. } => {
                             self.snake(name, "lemma name");
