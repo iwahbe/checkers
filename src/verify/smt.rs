@@ -1362,7 +1362,7 @@ impl<'a> Builder<'a> {
                             };
                             venv.push(v);
                         }
-                        let v = crate::core::force(&self.e.g, crate::core::eval(&self.e.g, &crate::core::Env::from(venv), t));
+                        let v = self.force_type(crate::core::eval(&self.e.g, &crate::core::Env::from(venv), t));
                         match &v {
                             Val::Neutral(crate::core::Head::Var(l), sp) if sp.len() == 1 && *l < n => {
                                 let crate::core::Elim::Field(c, i) = sp[0] else { return out("a class's type at a dictionary it can't name") };
@@ -1397,15 +1397,13 @@ impl<'a> Builder<'a> {
                         let mut fv = std::collections::BTreeSet::new();
                         crate::core::free_vars(t, 0, &mut fv);
                         if fv.is_empty() && !self.e.alias_preds.contains_key(d) {
-                            let v = crate::core::eval(&self.e.g, &crate::core::Env::new(), t);
-                            if let Some(u) = crate::core::unfold(&self.e.g, &v) {
-                                let u = crate::core::force_meta(&self.e.g, u);
-                                let stuck = matches!(&u, Val::Neutral(crate::core::Head::Def(d2), _) if d2 == d)
-                                    || matches!(&u, Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, crate::core::Elim::Case(..))));
-                                if !stuck {
-                                    let tm = quote(&self.e.g, env.len(), &u);
-                                    return self.sort_of(env, &tm);
-                                }
+                            let g = &self.e.g;
+                            let u = self.force_type(crate::core::eval(g, &crate::core::Env::new(), t));
+                            let stuck = matches!(&u, Val::Neutral(crate::core::Head::Def(d2), _) if d2 == d)
+                                || matches!(&u, Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, crate::core::Elim::Case(..))));
+                            if !stuck {
+                                let tm = quote(g, env.len(), &u);
+                                return self.sort_of(env, &tm);
                             }
                         }
                         // A type alias: unfold it.
@@ -2000,7 +1998,7 @@ impl<'a> Builder<'a> {
                     if s == Sort::Str {
                         self.string_vars.push(name.clone());
                     }
-                    if let Val::TyCon(id, args) = crate::core::force(&self.e.g, l.ty.clone()) {
+                    if let Val::TyCon(id, args) = self.force_type(l.ty.clone()) {
                         let byte = checkers_rt::array::Layout::U8 as u8;
                         if Some(id) == self.e.g.well_known.array
                             && args.first().is_none_or(|a| crate::core::layout_of(&self.e.g, a) != Ok(byte))
@@ -3384,6 +3382,20 @@ impl<'a> Builder<'a> {
         }
         let _ = args;
         self.term(&ienv, &app).map(Some)
+    }
+
+    /// Type `v` computed as the type checker computes it (§8.9): a proved
+    /// type function to completion, however many steps it takes, and the
+    /// functions of the module whose obligation this is unfolding, their
+    /// bodies visible here as they were while it was checked (§6).
+    fn force_type(&self, v: Val) -> Val {
+        let g = &self.e.g;
+        crate::core::with_module_open(g, &self.user, || {
+            let saved = g.fuel.replace(crate::core::DEFAULT_FUEL);
+            let u = crate::core::force(g, v);
+            g.fuel.set(saved);
+            u
+        })
     }
 
     /// Should `d`'s definition be visible to the solver (#506)?
