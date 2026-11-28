@@ -17,3 +17,13 @@ check frame.read_all PAIR 16384 == frame.Sequence [ZERO, ZERO] frame.Clean
 check frame.read_all (PAIR ++ b"x") 16384 == frame.Sequence [ZERO, ZERO] (frame.ShortHeader 18 8)
 check frame.read_all (PAIR ++ b"\x00\x00\x03\x01\x00\x00\x00\x00\x01a") 16384 == frame.Sequence [ZERO, ZERO] (frame.ShortPayload 18 (Header 3 1 0 1) 2)
 check frame.read_all (PAIR ++ b"\x00\x40\x01\x00\x00\x00\x00\x00\x00") 16384 == frame.Sequence [ZERO, ZERO] (frame.SizeError 18 (Header 16385 0 0 0))
+
+# A caller can advance past one encoded frame, then read the following frame.
+export lemma adjacent pre a b limit : pre~Bytes, a~Frame, b~Frame, limit~frame.ReceiveLimit,
+                                      a.header.length <= limit, b.header.length <= limit
+    let first = frame.encode a
+    let wire = pre ++ first ++ frame.encode b
+    ensures frame.read wire (len pre) limit == Complete a (len pre + len first) and frame.read wire (len pre + len first) limit == Complete b (len wire)
+    proof
+        have frame.read_after_write pre a (frame.encode b) limit
+        have frame.read_after_write (pre ++ first) b b"" limit
