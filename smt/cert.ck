@@ -28,7 +28,7 @@
 module cert
 
 import std.list
-import term (Term, Context, Axiom, Def, Sort, Head, App, Prim, Eq, Bool)
+import term (Term, Context, Axiom, Def, Sort, Head, App, Prim, Eq)
 import term (Connective, ConstOf, NotOf, AndOf, OrOf, ImpliesOf, IteOf, IffOf)
 import model (Model, Value, ArrayElem)
 

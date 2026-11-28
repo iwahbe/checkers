@@ -132,6 +132,40 @@ check model.holds_all (context CHAIN) all_one (term.facts (context CHAIN))
 check list.all (\t -> model.has_value (context CHAIN) all_one t) (cert.terms (context CHAIN) (goal CHAIN) (Refutation CHAINED))
 check model.holds (context CHAIN) all_one (goal CHAIN)
 
+# With every function `Element 0` (`f` included), the premises are met for
+# the congruence too: the facts hold, every term used has a value, and so
+# the goal holds.
+fn all_zero -> m : m~Model
+    let funs = \_ _ -> Some (Element 0)
+    model.without_arrays funs (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check model.holds_all (context UNDER_F) all_zero (term.facts (context UNDER_F))
+let UNDER_F_TERMS = cert.terms (context UNDER_F) (goal UNDER_F) (Refutation UNDER_F_STEPS)
+check list.all (\t -> model.has_value (context UNDER_F) all_zero t) UNDER_F_TERMS
+check model.holds (context UNDER_F) all_zero (goal UNDER_F)
+
+# Congruence under a built-in operation, `ite`: `(= a b)` gives
+# `(= (ite p a c) (ite p b c))`; `p` is the 4th function. In a model with
+# `p` true and the rest `Element 0`, the premises are met and the goal
+# holds.
+let UNDER_ITE = b"(set-logic ALL)(declare-sort U 0)(declare-fun f (U U) U)(declare-const a U)(declare-const b U)(declare-const c U)(declare-const p Bool)(assert (= a b))(assert (not (= (ite p a c) (ite p b c))))(check-sat)"
+let P_ITE = App (Fun 4) []
+let UNDER_ITE_STEPS = [Fact 0, NotGoal, Cong (Prim term.Ite) [P_ITE, A, C] [P_ITE, B, C], Resolve [] [0, 2, 1]]
+
+fn p_true -> m : m~Model
+    let funs = \f _ -> if f == 4 then Some (Truth True) else Some (Element 0)
+    model.without_arrays funs (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check checks UNDER_ITE UNDER_ITE_STEPS
+check model.holds_all (context UNDER_ITE) p_true (term.facts (context UNDER_ITE))
+let UNDER_ITE_TERMS = cert.terms (context UNDER_ITE) (goal UNDER_ITE) (Refutation UNDER_ITE_STEPS)
+check list.all (\t -> model.has_value (context UNDER_ITE) p_true t) UNDER_ITE_TERMS
+check model.holds (context UNDER_ITE) p_true (goal UNDER_ITE)
+# Conditions that differ need their own literal: `(= a b)` says nothing
+# of `(ite p a c)` against `(ite (not p) b c)`.
+check not (checks UNDER_ITE [Fact 0, NotGoal, Cong (Prim term.Ite) [P_ITE, A, C] [App (Prim term.Not) [P_ITE], B, C],
+                             Resolve [] [0, 2, 1]])
+
 # A model where `f` answers nothing: the congruence's conclusion has no
 # value, so `defined` fails there and `checks_sound` says nothing of it;
 # nor is the goal false in it.
