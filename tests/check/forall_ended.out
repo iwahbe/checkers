@@ -1,4 +1,4 @@
-error[E0125]: this clause mentions none of the `forall`'s variables, so the `forall` ends before it, with no conclusion
+error[E0126]: this clause mentions none of the `forall`'s variables, so the `forall` ends before it, with no conclusion
  --> forall_ended.ck:3:51
   |
 3 | lemma guarded b : b~Bool, all: (forall x : x~Int, b, x == x)
