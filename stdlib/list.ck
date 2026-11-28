@@ -278,16 +278,16 @@ export lemma head_drop i xs : i~Nat, xs~List a
                     _ -> have head_drop (i - 1) rest
 
 # The element at position `i` of `map f xs` is `f` of the element at `i`
-# in `xs`.
-export lemma head_drop_map f i xs x : f~(a -> b), i~Nat, xs~List a, x~a, head (drop i xs) == Some x
-    ensures head (drop i (map f xs)) == Some (f x)
+# in `xs`; neither has one when `i` is past the end.
+export lemma head_drop_map f i xs : f~(a -> b), i~Nat, xs~List a
+    ensures head (drop i (map f xs)) == fmap f (head (drop i xs))
     proof
         match xs
             []        -> auto
             _ :: rest ->
                 match i
                     0 -> auto
-                    _ -> have head_drop_map f (i - 1) rest x
+                    _ -> have head_drop_map f (i - 1) rest
 
 # When `x` is the element at position `i`, `drop i xs` is `x` followed by
 # `drop (i + 1) xs`.
