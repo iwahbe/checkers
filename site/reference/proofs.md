@@ -150,7 +150,7 @@ constraint ::= lname ':' expr
 expr       ::= 'forall' lname { lname } ':' constraints
 ```
 
-A precondition may be named, `name: e`, and then a named precondition may state something of all values: `forall x y : x~a, y~a, le x y or le y x`. Its clauses are typings for its variables, then the predicates that follow and mention one of them; the last is its conclusion. A `forall` may appear only in a named precondition or in a lemma's `ensures` (E0289), in a positive place: the whole condition, a side of `and` or `or`, the right side of `implies`, or another `forall`'s conclusion.
+A precondition may be named, `name: e`, and then a named precondition may state something of all values: `forall x y : x~a, y~a, le x y or le y x`. Its clauses are typings for its variables, then the predicates that follow and mention one of them; the last is its conclusion. A predicate that mentions none of them ends the `forall`, so one that comes right after the typings is an error (E0125): write it into the conclusion, `p implies …`, or make it a precondition of its own. A `forall` may appear only in a named precondition or in a lemma's `ensures` (E0289), in a positive place: the whole condition, a side of `and` or `or`, the right side of `implies`, or another `forall`'s conclusion.
 
 - **At a call**, it is an obligation, proved for fresh, arbitrary values of its variables.
 - **In the body**, it is not given to Z3 as it stands. `have name a b` gives what it says of the values `a`, `b`, filled in for its variables left to right (E0290 if the count doesn't match).

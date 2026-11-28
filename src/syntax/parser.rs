@@ -1175,6 +1175,7 @@ impl Parser {
             }
             let (pos, ndiags, indent, last) = (self.pos, self.diags.len(), self.indent, self.last_dedent);
             self.bump(); // ,
+            let from = self.span();
             let c = match self.constraint() {
                 Ok(c) => c,
                 Err(Failed) => {
@@ -1184,6 +1185,21 @@ impl Parser {
                 }
             };
             if constraint_mentions(&c, &names) {
+                clauses.push(c);
+            } else if clauses.iter().all(|c| matches!(c, Constraint::Typed { .. })) {
+                // It ends the `forall` before any clause that could be its
+                // conclusion: say so here, and read on as if it belonged, so
+                // nothing after it is reported for the `forall` it cut short.
+                let these = names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(" or ");
+                self.diags.push(
+                    Diagnostic::error(
+                        "E0125",
+                        "this clause mentions none of the `forall`'s variables, so the `forall` ends before it, with no conclusion",
+                        from.to(self.prev_span()),
+                    )
+                    .with_label(format!("mentions none of {these}"))
+                    .with_help("make it part of the conclusion, `… implies …`, or a precondition of its own"),
+                );
                 clauses.push(c);
             } else {
                 (self.pos, self.indent, self.last_dedent) = (pos, indent, last);
