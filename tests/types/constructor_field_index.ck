@@ -21,3 +21,8 @@ fn keep i b -> r : i~ghost Index, b~Box i, r~Box i
 
 export fn wrap_arg i x -> r : i~Index, x~At i.key, r~Box i
     keep i (Wrap x)
+
+let ZERO = Index 0
+
+export fn sample -> r : r~Box ZERO
+    wrap ZERO Here
