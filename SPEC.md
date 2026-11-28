@@ -1095,7 +1095,7 @@ The prelude declares `Ord` (`le`; `trans`, `total`, `antisym`) and the lemma `re
 
 ### 9.9 Named preconditions and `forall` (#632, M23)
 
-`name: p` names a precondition. `forall x y : x~a, y~a, c1, …, cn` holds of all values of its variables: its clauses are the ones that follow and mention a variable (parenthesize to end it sooner), the last its conclusion. It may appear only in a named precondition or a lemma's `ensures` (E0289), in a positive place: the precondition itself, under `and` or `or`, after `implies`, inside another `forall`'s conclusion (E0289 otherwise).
+`name: p` names a precondition. `forall x y : x~a, y~a, c1, …, cn` holds of all values of its variables: its clauses are the ones that follow and mention a variable (parenthesize to end it sooner), the last its conclusion. A clause that mentions none of them, before any clause but its variables' types, would end it with no conclusion (E0126). It may appear only in a named precondition or a lemma's `ensures` (E0289), in a positive place: the precondition itself, under `and` or `or`, after `implies`, inside another `forall`'s conclusion (E0289 otherwise).
 
 - Its variables range over their types wherever the prover proves or uses it: a `Nat` is non-negative and a refinement's predicates hold.
 - **At a call** it is an obligation, proved with fresh values for its variables, which are known to be in their types. A `forall` precondition of the calling function whose variables have the same representation (`Nat`, `Int` and refinements of `Int` share one) is given at those values where they are in its own variables' types, so a function passes its own hypothesis on: one over `Nat` meets one over a refinement of `Nat`, not the other way round.
