@@ -99,8 +99,9 @@ pub struct KnownCache {
     ty_names: HashMap<u32, String>,
     /// Each item's digest and the items it mentions.
     items: HashMap<Item, (String, Vec<Item>)>,
-    /// A digest of each item and every item it reaches.
-    closures: HashMap<Item, String>,
+    /// A digest of each item and every item it reaches, by the module open
+    /// then (`core::with_module_open`), whose functions count as not sealed.
+    closures: HashMap<(Item, Option<crate::core::Name>), String>,
     /// Static data written already, by graph and node: its digest and the
     /// items it names (the graph kept, so its address isn't reused).
     statics: HashMap<(usize, u32), Written>,
@@ -708,7 +709,8 @@ impl KnownCache {
     /// A digest of `it` and every item it reaches, each by name and digest,
     /// and whether every definition among them is checked (`unchecked`).
     fn closure(&mut self, p: &Program, it: Item) -> (String, bool) {
-        if let Some(c) = self.closures.get(&it) {
+        let open = p.g.open_module.borrow().clone();
+        if let Some(c) = self.closures.get(&(it, open.clone())) {
             return (c.clone(), true);
         }
         let mut todo = vec![it];
@@ -723,7 +725,7 @@ impl KnownCache {
             let (d, deps) = self.item(p, x);
             let name = match x {
                 Item::Def(d) => {
-                    let sealed = p.g.defs.get(d as usize).is_some_and(|i| i.sealed);
+                    let sealed = p.g.defs.get(d as usize).is_some_and(|i| crate::core::sealed_here(p.g, i));
                     format!("def {}{}", self.def_name(p, d), if sealed { " sealed" } else { "" })
                 }
                 Item::Ty(t) => format!("ty {}", self.ty_name(p.g, t)),
@@ -734,7 +736,7 @@ impl KnownCache {
         parts.sort();
         let c = crate::verify::digest(&parts.join("\n"));
         if checked {
-            self.closures.insert(it, c.clone());
+            self.closures.insert((it, open), c.clone());
         }
         (c, checked)
     }
@@ -958,8 +960,9 @@ impl KnownCache {
             }
             Tm::Meta(_) => return None,
             Tm::Univ(u) => tok(out, &format!("u{u}")),
-            Tm::Pi(x, m, i, a, b) => {
-                for s in ["P", &escape(x), mult(*m), icit(*i)] {
+            Tm::Pi(x, m, i, a, b, once) => {
+                // `O`: a function used exactly once (`own (a -> b)`).
+                for s in [if *once { "O" } else { "P" }, &escape(x), mult(*m), icit(*i)] {
                     tok(out, s);
                 }
                 self.write_tm(g, a, out)?;
@@ -971,7 +974,7 @@ impl KnownCache {
                 }
                 self.write_tm(g, b, out)?;
             }
-            Tm::App(f, a, i, m) => {
+            Tm::App(f, a, i, m, _) => {
                 for s in ["A", icit(*i), mult(*m)] {
                     tok(out, s);
                 }
@@ -997,7 +1000,7 @@ impl KnownCache {
                 tok(out, &format!("J{i}{}", if *rest { "r" } else { "" }));
                 self.write_tm(g, x, out)?;
             }
-            Tm::Field(x, c, i) => {
+            Tm::Field(x, c, i, _) => {
                 tok(out, &format!("F{i}"));
                 tok(out, &self.con_name(g, c.0));
                 self.write_tm(g, x, out)?;
@@ -1077,11 +1080,11 @@ impl KnownCache {
             "d" => Tm::Def(def(self, toks.next()?)?),
             "T" => Tm::TyCon(ty(self, toks.next()?)?),
             "C" => Tm::Con(con(self, toks.next()?)?),
-            "P" | "L" => {
+            "P" | "O" | "L" => {
                 let (x, m, i) = (unescape(toks.next()?), mult(toks.next()?)?, icit(toks.next()?)?);
-                if t == "P" {
+                if t != "L" {
                     let a = self.read_tm(g, toks)?;
-                    Tm::Pi(x.into(), m, i, Rc::new(a), Rc::new(self.read_tm(g, toks)?))
+                    Tm::Pi(x.into(), m, i, Rc::new(a), Rc::new(self.read_tm(g, toks)?), t == "O")
                 } else {
                     Tm::Lam(x.into(), m, i, Rc::new(self.read_tm(g, toks)?))
                 }
@@ -1089,7 +1092,7 @@ impl KnownCache {
             "A" => {
                 let (i, m) = (icit(toks.next()?)?, mult(toks.next()?)?);
                 let f = self.read_tm(g, toks)?;
-                Tm::App(Rc::new(f), Rc::new(self.read_tm(g, toks)?), i, m)
+                Tm::App(Rc::new(f), Rc::new(self.read_tm(g, toks)?), i, m, crate::core::Pos::NONE)
             }
             "E" => {
                 let (x, m) = (unescape(toks.next()?), mult(toks.next()?)?);
@@ -1117,7 +1120,7 @@ impl KnownCache {
                     }
                     "F" => {
                         let c = con(self, toks.next()?)?;
-                        Tm::Field(Rc::new(self.read_tm(g, toks)?), c, count(rest)?)
+                        Tm::Field(Rc::new(self.read_tm(g, toks)?), c, count(rest)?, crate::core::Pos::NONE)
                     }
                     "TA" => {
                         let x = ty(self, toks.next()?)?;
@@ -1522,9 +1525,9 @@ fn closed(g: &Globals, v: &Val) -> bool {
                     }
                 }
             }
-            Val::Lam(_, _, _, c) | Val::Pi(_, _, _, _, c) if !body_closed(&c.body) => return false,
+            Val::Lam(_, _, _, c) | Val::Pi(_, _, _, _, c, _) if !body_closed(&c.body) => return false,
             Val::Lam(_, _, _, c) => env(&mut todo, &c.env),
-            Val::Pi(_, _, _, a, c) => {
+            Val::Pi(_, _, _, a, c, _) => {
                 todo.push((*a).clone());
                 env(&mut todo, &c.env);
             }

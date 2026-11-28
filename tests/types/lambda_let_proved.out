@@ -1,0 +1,9 @@
+error[E0450]: cannot prove lemma `by_let_local_wrong`
+  --> lambda_let_proved.ck:50:13
+   |
+50 |     ensures by_let_local n m == n + 1
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^ `by_let_local n m == n + 1`
+   = note: counterexample: n = 0, m = 2
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+lambda_let_proved.ck: 1 error, 0 warnings

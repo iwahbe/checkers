@@ -423,6 +423,7 @@ fn respan(e: &Expr, s: Span) -> Expr {
         ExprKind::Arrow(a, b) => ExprKind::Arrow(go(a), go(b)),
         ExprKind::Index(a, b) => ExprKind::Index(go(a), go(b)),
         ExprKind::Neg(a) => ExprKind::Neg(go(a)),
+        ExprKind::Own(a) => ExprKind::Own(go(a)),
         ExprKind::Try(a) => ExprKind::Try(go(a)),
         ExprKind::SectionL(op, a) => ExprKind::SectionL(*op, go(a)),
         ExprKind::SectionR(op, a) => ExprKind::SectionR(*op, go(a)),
@@ -759,6 +760,7 @@ impl Rewrite<'_> {
             ExprKind::Arrow(a, b) => ExprKind::Arrow(go(a), go(b)),
             ExprKind::Index(a, b) => ExprKind::Index(go(a), go(b)),
             ExprKind::Neg(a) => ExprKind::Neg(go(a)),
+            ExprKind::Own(a) => ExprKind::Own(go(a)),
             ExprKind::SectionL(op, a) => ExprKind::SectionL(*op, go(a)),
             ExprKind::SectionR(op, a) => ExprKind::SectionR(*op, go(a)),
             ExprKind::Try(a) => ExprKind::Try(go(a)),
@@ -2742,7 +2744,7 @@ impl Elab {
                 .unwrap_or(0);
             let mut kind = Tm::Univ(0);
             for _ in 0..arity {
-                kind = Tm::Pi(Rc::from("_"), Mult::Many, Icit::Expl, Rc::new(Tm::Univ(0)), Rc::new(kind));
+                kind = Tm::Pi(Rc::from("_"), Mult::Many, Icit::Expl, Rc::new(Tm::Univ(0)), Rc::new(kind), false);
             }
             kind
         };
@@ -2753,10 +2755,10 @@ impl Elab {
             let d = self.new_def(&format!("{}.{t}", c.name));
             // Under the parameters, parameter `i` is `Var(n - 1 - i)`.
             let dict = Tm::TyConApp(c.tid, (0..n).map(|i| Tm::Var(n - 1 - i)).collect());
-            let mut ty = Tm::Pi(Rc::from("$d"), Mult::Many, Icit::Impl, Rc::new(dict), Rc::new(Tm::Univ(0)));
-            let mut body = Tm::Lam(Rc::from("$d"), Mult::Many, Icit::Impl, Rc::new(Tm::Field(Rc::new(Tm::Var(0)), con, k)));
+            let mut ty = Tm::Pi(Rc::from("$d"), Mult::Many, Icit::Impl, Rc::new(dict), Rc::new(Tm::Univ(0)), false);
+            let mut body = Tm::Lam(Rc::from("$d"), Mult::Many, Icit::Impl, Rc::new(Tm::Field(Rc::new(Tm::Var(0)), con, k, crate::core::Pos::NONE)));
             for (p, kind) in c.params.iter().zip(&kinds).rev() {
-                ty = Tm::Pi(Rc::from(p.as_str()), Mult::Zero, Icit::Expl, Rc::new(kind.clone()), Rc::new(ty));
+                ty = Tm::Pi(Rc::from(p.as_str()), Mult::Zero, Icit::Expl, Rc::new(kind.clone()), Rc::new(ty), false);
                 body = Tm::Lam(Rc::from(p.as_str()), Mult::Zero, Icit::Expl, Rc::new(body));
             }
             let info = &mut self.g.defs[d.0 as usize];
@@ -3097,7 +3099,7 @@ impl Elab {
         let Some(args) = bound.into_iter().collect::<Option<Vec<Val>>>() else { return Err("none".into()) };
         let mut t = Tm::Def(inst.def);
         for a in &args {
-            t = Tm::App(Rc::new(t), Rc::new(quote(&self.g, req.lvl, a)), Icit::Impl, Mult::Zero);
+            t = Tm::App(Rc::new(t), Rc::new(quote(&self.g, req.lvl, a)), Icit::Impl, Mult::Zero, crate::core::Pos::NONE);
         }
         // The dictionary's parameters so far, as values: the variables,
         // then the context's dictionaries.
@@ -3116,7 +3118,7 @@ impl Elab {
                 }
             };
             env.push(eval(&self.g, &lvl_env, &d));
-            t = Tm::App(Rc::new(t), Rc::new(d), Icit::Impl, Mult::Many);
+            t = Tm::App(Rc::new(t), Rc::new(d), Icit::Impl, Mult::Many, crate::core::Pos::NONE);
         }
         // Its head's types' clauses (#385), implied in its context: found
         // the same way, at the types asked for.
@@ -3124,7 +3126,7 @@ impl Elab {
             let Val::TyCon(c, ctys) = self.force(&eval(&self.g, &crate::core::Env::from(env.clone()), &ty)) else { return Err("none".into()) };
             let d = self.find_dict(req, c, &ctys, outer)?;
             env.push(eval(&self.g, &lvl_env, &d));
-            t = Tm::App(Rc::new(t), Rc::new(d), Icit::Impl, Mult::Many);
+            t = Tm::App(Rc::new(t), Rc::new(d), Icit::Impl, Mult::Many, crate::core::Pos::NONE);
         }
         // Its class's types are kept in the dictionary as descriptors, built
         // from the instance's types (#170): a use of the function building it.
@@ -3178,7 +3180,7 @@ impl Elab {
         let cd = self.class_defs.get(&self.g.cons[c.0 as usize].ty)?;
         let (_, _, field) = cd.clauses.iter().find(|(t, k, _)| *t == *i && *k == class)?;
         let base = Val::Neutral(h.clone(), Rc::new(sp[..sp.len() - 1].to_vec()));
-        Some(Tm::Field(Rc::new(quote(&self.g, lvl, &base)), *c, *field))
+        Some(Tm::Field(Rc::new(quote(&self.g, lvl, &base)), *c, *field, crate::core::Pos::NONE))
     }
 
     /// The instances a request still waiting could mean, as written
@@ -3732,7 +3734,7 @@ impl Elab {
         loop {
             let (a, b) = (force_meta(&self.g, mine.clone()), force_meta(&self.g, theirs.clone()));
             match (&a, &b) {
-                (Val::Pi(x, m1, i1, d1, c1), Val::Pi(_, m2, i2, d2, c2)) => {
+                (Val::Pi(x, m1, i1, d1, c1, _), Val::Pi(_, m2, i2, d2, c2, _)) => {
                     let explicit = *i1 == Icit::Expl;
                     if m1 != m2 || i1 != i2 || unify(&self.g, lvl, d1, d2).is_err() {
                         let (span, what) = if explicit {
@@ -3898,7 +3900,7 @@ impl Elab {
         let mut pos = Vec::new();
         let mut dict = None;
         let mut i = 0;
-        while let Val::Pi(_, _, _, d, c) = self.force(&ty) {
+        while let Val::Pi(_, _, _, d, c, _) = self.force(&ty) {
             pos.push(None);
             if dict.is_none() && i == own {
                 if let Val::TyCon(class, tys) = self.force(&d) {
@@ -3931,7 +3933,7 @@ impl Elab {
             n += 1;
         }
         match b.head() {
-            Tm::Field(d, _, _) => match **d {
+            Tm::Field(d, _, _, _) => match **d {
                 Tm::Var(k) if k < n => Some(n - 1 - k),
                 _ => None,
             },
@@ -3979,7 +3981,7 @@ impl Elab {
                     }
                 }
                 (Val::TupleTy(x), Val::TupleTy(y)) if x.len() == y.len() => work.extend(x.iter().zip(y.iter()).map(|(x, y)| (lvl, x.clone(), y.clone(), co))),
-                (Val::Pi(_, _, _, a1, c1), Val::Pi(_, _, _, a2, c2)) => {
+                (Val::Pi(_, _, _, a1, c1, _), Val::Pi(_, _, _, a2, c2, _)) => {
                     work.push((lvl + 1, apply_closure(&self.g, &c1, Val::var(lvl)), apply_closure(&self.g, &c2, Val::var(lvl)), co));
                     work.push((lvl, (*a1).clone(), (*a2).clone(), !co));
                 }
@@ -4207,12 +4209,12 @@ impl Elab {
         let mut ty = eval(&self.g, &crate::core::Env::new(), &self.g.defs[all.0 as usize].ty);
         let mut call = Tm::Def(all);
         let mut expl = vec![Tm::Lam(x, Mult::Many, Icit::Expl, Rc::new(body)), v.clone()].into_iter();
-        while let Val::Pi(_, m, icit, _, c) = self.force(&ty) {
+        while let Val::Pi(_, m, icit, _, c, _) = self.force(&ty) {
             let (a, va) = match icit {
                 Icit::Impl => (quote(&self.g, lvl, &a2[0]), a2[0].clone()),
                 Icit::Expl => (expl.next()?, Val::var(usize::MAX / 2)),
             };
-            call = Tm::App(Rc::new(call), Rc::new(a), icit, m);
+            call = Tm::App(Rc::new(call), Rc::new(a), icit, m, crate::core::Pos::NONE);
             ty = apply_closure(&self.g, &c, va);
         }
         if expl.next().is_some() {
@@ -4246,7 +4248,7 @@ impl Elab {
         let call_args: Option<Vec<(Val, Icit, Mult)>> = call.map(|(cx, t, _)| {
             let mut rev = Vec::new();
             let mut h: &Tm = t;
-            while let Tm::App(g, a, i, m) = h {
+            while let Tm::App(g, a, i, m, _) = h {
                 rev.push((self.eval(cx, a), *i, *m));
                 h = g;
             }
@@ -4259,7 +4261,7 @@ impl Elab {
         let mut args_t: Vec<(Val, Icit, Mult)> = Vec::new();
         let mut params: Vec<(usize, String, Val, Val)> = Vec::new();
         for i in 0..lay.arity {
-            let (Val::Pi(x, m, icit, dt, ct), Val::Pi(_, _, _, db, cb)) = (self.force(&ty_t), self.force(&ty_b)) else { return };
+            let (Val::Pi(x, m, icit, dt, ct, _), Val::Pi(_, _, _, db, cb, _)) = (self.force(&ty_t), self.force(&ty_b)) else { return };
             let (vt, vb) = match (&call_args, lay.pos[i]) {
                 (Some(a), _) => {
                     let Some((v, _, _)) = a.get(i) else { return };
@@ -4288,7 +4290,7 @@ impl Elab {
         let lvl = cx.lvl();
         let mut value = Tm::Def(f);
         for (a, i, m) in &args_t {
-            value = Tm::App(Rc::new(value), Rc::new(quote(&self.g, lvl, a)), *i, *m);
+            value = Tm::App(Rc::new(value), Rc::new(quote(&self.g, lvl, a)), *i, *m, crate::core::Pos::NONE);
         }
         // Without a call: the class's preconditions hold of the arguments.
         if call.is_none() {
@@ -4444,7 +4446,7 @@ impl Elab {
                         next.push(at(Step::Part, x, y, co, lvl));
                     }
                 }
-                (Val::Pi(_, _, _, a1, c1), Val::Pi(_, _, _, a2, c2)) => {
+                (Val::Pi(_, _, _, a1, c1, _), Val::Pi(_, _, _, a2, c2, _)) => {
                     next.push(at(Step::Arg, &a1, &a2, !co, lvl));
                     let (r1, r2) = (apply_closure(&self.g, &c1, Val::var(lvl)), apply_closure(&self.g, &c2, Val::var(lvl)));
                     next.push(at(Step::Res, &r1, &r2, co, lvl + 1));
@@ -4491,7 +4493,7 @@ impl Elab {
         let direct = paths.iter().all(|p| p.as_slice() == [Step::Arg]);
         let (bt, tt) = (self.peel(b), self.peel(t));
         let accepts = match self.force(&bt) {
-            Val::Pi(_, _, _, d, _) => self.show_val(cx, &d),
+            Val::Pi(_, _, _, d, _, _) => self.show_val(cx, &d),
             _ => self.show_val(cx, &bt),
         };
         let example = (!direct).then(|| {
@@ -4512,7 +4514,7 @@ impl Elab {
         let mut ty = eval(&self.g, &crate::core::Env::new(), &self.g.defs[g.0 as usize].ty);
         let (mut j, mut k) = (0, 0);
         let mut found = Vec::new();
-        while let Val::Pi(_, _, icit, d, c) = self.force(&ty) {
+        while let Val::Pi(_, _, icit, d, c, _) = self.force(&ty) {
             // Its own implicit binders (an instance's type variables) are
             // placeholders no context binds.
             let v = match icit {

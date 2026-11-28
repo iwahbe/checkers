@@ -5,3 +5,6 @@ fn deep n -> r : n~Nat, r~Type
 
 fn use x -> r : x~deep 250000, r~Int
     x
+
+fn next x -> r : x~deep 250000, r~Int, r == x + 1
+    x + 1
