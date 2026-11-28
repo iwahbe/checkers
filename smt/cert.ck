@@ -4,10 +4,11 @@
 # numbered from 0 in order, the last of them the empty clause. The clauses
 # are made of literals, closed `Bool` terms of the context taken as true or
 # false. A step adds a fact of the context, the goal taken as false, a
-# clause the Boolean structure of a term gives (`term.structure`), or a
-# clause that unit propagation on clauses before it shows to follow (in
-# the style of LRAT: the step names the clauses, in the order propagation
-# uses them). `checks` checks every step.
+# clause the Boolean structure of a term gives (`term.structure`), an
+# instance of an axiom of equality (reflexivity, symmetry, transitivity,
+# congruence), or a clause that unit propagation on clauses before it shows
+# to follow (in the style of LRAT: the step names the clauses, in the order
+# propagation uses them). `checks` checks every step.
 #
 # `checks_sound` is the theorem the solver rests on (#72, design 1; the
 # statement decided on #84 and #86): if `checks` accepts a refutation, the
@@ -16,17 +17,18 @@
 # array laws hold at their values. Every satisfiable context has such a
 # model, so it says something about every query.
 #
-# **Later steps.** A theory's step (congruence, arithmetic, datatypes,
-# arrays, an axiom's instance) is one more `Step` constructor adding one
-# clause: `checks` checks it, its atoms are among the terms it uses, and
-# its soundness rests on premises `checks_sound` already has (values of the
-# terms used; axioms, definitions and array laws at their values). So
-# adding one changes `checks` and the proof, not the statement.
+# **Later steps.** A theory's step (arithmetic, datatypes, arrays, an
+# axiom's instance) is one more `Step` constructor adding one clause, as
+# the equality steps are: `checks` checks it, its atoms are among the terms
+# it uses, and its soundness rests on premises `checks_sound` already has
+# (values of the terms used; axioms, definitions and array laws at their
+# values). So adding one changes `checks` and the proof, not the
+# statement.
 
 module cert
 
 import std.list
-import term (Term, Context, Axiom, Def, Sort)
+import term (Term, Context, Axiom, Def, Sort, Head, App, Prim, Eq, Bool)
 import term (Connective, ConstOf, NotOf, AndOf, OrOf, ImpliesOf, IteOf, IffOf)
 import model (Model, Value, ArrayElem)
 
@@ -55,6 +57,18 @@ export enum Step
     # that order, starting from the negation of `clause`, ends in a clause
     # with every literal false.
     Resolve clause hints : clause~List Lit, hints~List Nat
+    # `[(= a a)]`.
+    Refl a               : a~Term
+    # `[not (= a b), (= b a)]`.
+    Symm a b             : a~Term, b~Term
+    # `[not (= a b), not (= b c), (= a c)]`.
+    Trans a b c          : a~Term, b~Term, c~Term
+    # Congruence: `[not (= x y)…, (= (h xs…) (h ys…))]`, with one literal
+    # `not (= x y)` for each place where the argument `x` of `xs` and the
+    # argument `y` of `ys` differ, in order. `h` is any head: a function,
+    # a constructor, a tester, a selector, a built-in operation. `xs` and
+    # `ys` must be equally long.
+    Cong h xs ys         : h~Head, xs~List Term, ys~List Term
 
 # The steps; the last one adds the empty clause.
 export record Refutation
@@ -150,6 +164,21 @@ export transparent fn structure_clause t which -> r : t~Term, which~Nat, r~Optio
                 None
         _             -> None
 
+# `(= a b)`.
+export transparent fn eq a b -> t : a~Term, b~Term, t~Term
+    App (Prim Eq) [a, b]
+
+# `not (= x y)` for each place where `xs` and `ys` differ, in order; `None`
+# if they aren't equally long.
+export transparent fn differing xs ys -> r : xs~List Term, ys~List Term, r~Option (List Lit)
+    match (xs, ys)
+        ([], [])           -> Some []
+        (x :: xr, y :: yr) ->
+            match differing xr yr
+                Some ls -> Some (if x == y then ls else no (eq x y) :: ls)
+                None    -> None
+        _                  -> None
+
 # The parts of a connective.
 export transparent fn parts s -> ts : s~Connective, ts~List Term
     match s
@@ -171,6 +200,13 @@ export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, 
         NotGoal           -> Some [no goal]
         Structure t which -> structure_clause t which
         Resolve clause _  -> Some clause
+        Refl a            -> Some [yes (eq a a)]
+        Symm a b          -> Some [no (eq a b), yes (eq b a)]
+        Trans a b d       -> Some [no (eq a b), no (eq b d), yes (eq a d)]
+        Cong h xs ys      ->
+            match differing xs ys
+                Some ls -> Some (ls ++ [yes (eq (App h xs) (App h ys))])
+                None    -> None
 
 # The terms the steps use: the atoms of the clauses they add.
 export transparent fn terms_of c goal steps -> ts : c~Context, goal~Term, steps~List Step, ts~List Term
@@ -533,6 +569,132 @@ lemma defined_back c m xs ys : c~Context, m~Model, xs~List Term, ys~List Term,
         have list.contains_append xs ys t
         have defined t
 
+# ── Equality ─────────────────────────────────────────────────────────────────
+# Each equality step's clause is true where its atoms have values: `(= a b)`
+# compares the values of `a` and `b` (`model.eq_meaning`), so its value
+# gives them values, and one head applied to arguments with the same values
+# and sorts has one value (`model.congruent`).
+
+# The sides of a closed `Bool` equality have one sort.
+lemma eq_sorts c a b : c~Context, a~Term, b~Term, model.boolean c (eq a b)
+    ensures term.sort_of (term.signature c) [] a == term.sort_of (term.signature c) [] b
+    proof
+        let sig = term.signature c
+        have term.sort_of_app sig [] (Prim Eq) [a, b]
+        have term.sorts_of_cons sig [] a [b]
+        have term.sorts_of_cons sig [] b []
+        have term.sorts_of_nil sig []
+        match term.sort_of sig [] a
+            Ok x  ->
+                match term.sort_of sig [] b
+                    Ok y  -> have term.apply_prim sig Eq [x, y]
+                    Err _ -> auto
+            Err _ -> auto
+
+# A true equality's sides have one value; an equality whose sides have one
+# value is true, if it has a value.
+lemma eq_holds c m a b : c~Context, m~Model, a~Term, b~Term, model.boolean c (eq a b)
+    ensures (model.holds c m (eq a b) implies model.eval c m a == model.eval c m b)
+        and (model.has_value c m (eq a b) and model.eval c m a == model.eval c m b implies model.holds c m (eq a b))
+    proof
+        have model.eq_meaning c m a b
+        have model.holds_is c m (eq a b)
+        have model.has_value_def c m (eq a b)
+
+lemma refl_sound c m a : c~Context, m~Model, a~Term, model.booleans c (atoms [yes (eq a a)]),
+                         valued c m (atoms [yes (eq a a)])
+    ensures clause_holds c m [yes (eq a a)]
+    proof
+        have eq_holds c m a a
+
+lemma symm_sound c m a b : c~Context, m~Model, a~Term, b~Term, model.booleans c (atoms [no (eq a b), yes (eq b a)]),
+                           valued c m (atoms [no (eq a b), yes (eq b a)])
+    ensures clause_holds c m [no (eq a b), yes (eq b a)]
+    proof
+        have eq_holds c m a b
+        have eq_holds c m b a
+        have model.two_valued c m (eq a b)
+
+lemma trans_sound c m a b d : c~Context, m~Model, a~Term, b~Term, d~Term,
+                              model.booleans c (atoms [no (eq a b), no (eq b d), yes (eq a d)]),
+                              valued c m (atoms [no (eq a b), no (eq b d), yes (eq a d)])
+    ensures clause_holds c m [no (eq a b), no (eq b d), yes (eq a d)]
+    proof
+        have eq_holds c m a b
+        have eq_holds c m b d
+        have eq_holds c m a d
+        have model.two_valued c m (eq a b)
+        have model.two_valued c m (eq b d)
+
+lemma atoms_append xs ys : xs~List Lit, ys~List Lit
+    ensures atoms (xs ++ ys) == atoms xs ++ atoms ys
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have atoms_append rest ys
+
+lemma booleans_append c xs ys : c~Context, xs~List Term, ys~List Term
+    ensures model.booleans c (xs ++ ys) == (model.booleans c xs and model.booleans c ys)
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have booleans_append c rest ys
+
+lemma valued_append c m xs ys : c~Context, m~Model, xs~List Term, ys~List Term
+    ensures valued c m (xs ++ ys) == (valued c m xs and valued c m ys)
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have valued_append c m rest ys
+
+lemma clause_append c m xs ys : c~Context, m~Model, xs~List Lit, ys~List Lit
+    ensures clause_holds c m (xs ++ ys) == (clause_holds c m xs or clause_holds c m ys)
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have clause_append c m rest ys
+
+# Where no literal of `differing xs ys` is true and each has a value, the
+# arguments in each place have one value and one sort.
+lemma differing_same c m xs ys ls : c~Context, m~Model, xs~List Term, ys~List Term, ls~List Lit, differing xs ys == Some ls,
+                                    model.booleans c (atoms ls), valued c m (atoms ls), not (clause_holds c m ls)
+    ensures model.evals c m xs == model.evals c m ys
+        and term.sorts_of (term.signature c) [] xs == term.sorts_of (term.signature c) [] ys
+    proof
+        let sig = term.signature c
+        match (xs, ys)
+            (x :: xr, y :: yr) ->
+                have term.sorts_of_cons sig [] x xr
+                have term.sorts_of_cons sig [] y yr
+                match differing xr yr
+                    Some rest ->
+                        if x == y
+                            have differing_same c m xr yr rest
+                        else
+                            have eq_sorts c x y
+                            have eq_holds c m x y
+                            have model.two_valued c m (eq x y)
+                            have differing_same c m xr yr rest
+            _                  -> auto
+
+lemma cong_sound c m h xs ys ls : c~Context, m~Model, h~Head, xs~List Term, ys~List Term, ls~List Lit,
+                                  differing xs ys == Some ls,
+                                  model.booleans c (atoms (ls ++ [yes (eq (App h xs) (App h ys))])),
+                                  valued c m (atoms (ls ++ [yes (eq (App h xs) (App h ys))]))
+    ensures clause_holds c m (ls ++ [yes (eq (App h xs) (App h ys))])
+    proof
+        let last = [yes (eq (App h xs) (App h ys))]
+        have atoms_append ls last
+        have booleans_append c (atoms ls) (atoms last)
+        have valued_append c m (atoms ls) (atoms last)
+        have clause_append c m ls last
+        if clause_holds c m ls
+            auto
+        else
+            have differing_same c m xs ys ls
+            have model.congruent c m h xs ys
+            have eq_holds c m (App h xs) (App h ys)
+
 # The clause a right step adds is true, where the goal isn't.
 lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List Lit), s~Step, cl~List Lit,
                                     step_clause c goal s == Some cl, model.booleans c (atoms cl), step_ok c db s cl,
@@ -548,6 +710,13 @@ lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List
             NotGoal              -> have model.two_valued c m goal
             Structure t which    -> have structure_sound c m t which cl
             Resolve clause hints -> have resolve_sound c m db cl hints
+            Refl a               -> have refl_sound c m a
+            Symm a b             -> have symm_sound c m a b
+            Trans a b d          -> have trans_sound c m a b d
+            Cong h xs ys         ->
+                match differing xs ys
+                    Some ls -> have cong_sound c m h xs ys ls
+                    None    -> auto
 
 # Running the steps from true clauses adds only true clauses, where the goal
 # isn't true.
