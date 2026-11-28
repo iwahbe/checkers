@@ -277,6 +277,30 @@ export lemma head_drop i xs : i~Nat, xs~List a
                     0 -> auto
                     _ -> have head_drop (i - 1) rest
 
+# The element at position `i` of `map f xs` is `f` of the element at `i`
+# in `xs`.
+export lemma head_drop_map f i xs x : f~(a -> b), i~Nat, xs~List a, x~a, head (drop i xs) == Some x
+    ensures head (drop i (map f xs)) == Some (f x)
+    proof
+        match xs
+            []        -> auto
+            _ :: rest ->
+                match i
+                    0 -> auto
+                    _ -> have head_drop_map f (i - 1) rest x
+
+# When `x` is the element at position `i`, `drop i xs` is `x` followed by
+# `drop (i + 1) xs`.
+export lemma drop_cons_head i xs x : i~Nat, xs~List a, x~a, head (drop i xs) == Some x
+    ensures drop i xs == x :: drop (i + 1) xs
+    proof
+        match xs
+            []        -> auto
+            _ :: rest ->
+                match i
+                    0 -> auto
+                    _ -> have drop_cons_head (i - 1) rest x
+
 # Moving an element to the front keeps the same elements.
 export lemma perm_middle xs y ys : xs~List a, y~a, ys~List a
     ensures perm (xs ++ (y :: ys)) (y :: (xs ++ ys))
