@@ -11,7 +11,10 @@ under a `let` is one of its own). It answers each with OURS (`smt/main.ck`
 built: `OURS < QUERY`) and with `z3 -in`, prints how many got each pair of
 answers, and exits 1 if OURS answered `unsat` where Z3 did not, or, for a
 propositional query, anything but `unsat` where Z3 answered `unsat`,
-printing those queries.
+printing those queries. For each query OURS refutes it also asks `OURS why`
+how many clauses the refutation learned (none when unit propagation alone
+refutes it; at least one when the search needed a decision), and prints how
+many needed one and the largest refutations.
 """
 
 import random
@@ -103,17 +106,29 @@ def main():
     rng = random.Random(int(sys.argv[3]) if len(sys.argv) == 4 else 0)
     pairs = {}
     bad = []
+    learned = {"propositional": [], "functions": []}
     for i in range(count):
         q = query(rng, i % 2 == 1)
         a = first_line(subprocess.run([ours], input=q.encode(), capture_output=True).stdout)
         z = first_line(subprocess.run(["z3", "-in"], input=q.encode(), capture_output=True).stdout)
         kind = "functions" if i % 2 == 1 else "propositional"
         pairs[(kind, a, z)] = pairs.get((kind, a, z), 0) + 1
+        if a == "unsat":
+            why = first_line(subprocess.run([ours, "why"], input=q.encode(), capture_output=True).stdout)
+            # `valid: N steps, M learned`
+            words = why.split()
+            learned[kind].append((int(words[3]), int(words[1])))
         if (a == "unsat") != (z == "unsat") and (a == "unsat" or kind == "propositional"):
             bad.append(q)
     print("| Queries | Ours | Z3's | Count |\n|---|---|---|---|")
     for (kind, a, z), n in sorted(pairs.items()):
         print(f"| {kind} | `{a}` | `{z}` | {n} |")
+    print("\n| Queries | Ours `unsat` | needing a learned clause | most learned | most steps |\n|---|---|---|---|---|")
+    for kind, xs in learned.items():
+        needing = sum(1 for m, _ in xs if m > 0)
+        most = max((m for m, _ in xs), default=0)
+        steps = max((n for _, n in xs), default=0)
+        print(f"| {kind} | {len(xs)} | {needing} | {most} | {steps} |")
     print(f"\nOurs `unsat` where Z3 is not, or propositional and not `unsat` where Z3 is: {len(bad)}")
     for q in bad:
         print(q)

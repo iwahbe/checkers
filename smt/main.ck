@@ -4,6 +4,9 @@
 # `z3 -in` would (`reply`). `main compare` compares our answers with Z3's
 # on a corpus of queries (`compare`).
 # `main parse` reads a query on standard input and writes it back.
+# `main why` reads a query on standard input and writes our answer with
+# its evidence's size or its reason: `valid: N steps, M learned`, or
+# `unknown: REASON`.
 # `main clauses` reads a query on standard input and writes, in DIMACS
 # form, the clauses `solve` searches (`solve.clauses_of`), for checking the
 # search against another SAT solver.
@@ -34,8 +37,9 @@ import reply
 import compare
 import reserved
 import solve
+import solve (Valid, Invalid, Unknown)
 
-let USAGE = "usage: main [-in] < QUERY\n       main parse < QUERY\n       main clauses < QUERY\n       main roundtrip DIR...\n       main reserved\n       main compare [--z3 PROGRAM] [--baseline FILE] [--changed FILE] [--save FILE] DIR\n       main models [--terminating] [--z3 PROGRAM] DIR...\n       main model [--terminating] QUERY ANSWER"
+let USAGE = "usage: main [-in] < QUERY\n       main parse < QUERY\n       main clauses < QUERY\n       main why < QUERY\n       main roundtrip DIR...\n       main reserved\n       main compare [--z3 PROGRAM] [--baseline FILE] [--changed FILE] [--save FILE] DIR\n       main models [--terminating] [--z3 PROGRAM] DIR...\n       main model [--terminating] QUERY ANSWER"
 
 export fn main args sys -> code : args~List String, sys~System, code~ExitCode
     match args
@@ -43,6 +47,7 @@ export fn main args sys -> code : args~List String, sys~System, code~ExitCode
         ["-in"]                          -> answer_stdin sys.term
         ["parse"]                        -> parse_stdin sys.term
         ["clauses"]                      -> clauses_stdin sys.term
+        ["why"]                          -> why_stdin sys.term
         "compare" :: rest                -> compare.run rest sys.term sys.fs sys.proc sys.clock
         "roundtrip" :: dirs              -> roundtrip dirs sys.term sys.fs
         ["reserved"]                     ->
@@ -100,6 +105,31 @@ fn answer_stdin io -> code : io~Term, code~ExitCode
                 Err e ->
                     let _ = terminal.write_bytes (error_line src e) io
                     Failure 1
+
+# Our answer to the query on standard input, with the size of its
+# refutation or why we gave up. Exit status 1 if it doesn't read.
+fn why_stdin io -> code : io~Term, code~ExitCode
+    match terminal.read_all io
+        Err e  ->
+            let _ = terminal.eprint_line ("error: standard input: " ++ files.describe e) io
+            Failure 2
+        Ok src ->
+            match smtlib.parse src
+                Ok q  ->
+                    let out = solve.solve (solve.prepare q.context) q.goal reply.LIMITS
+                    let _ = terminal.write_bytes (why out.answer) io
+                    Success
+                Err e ->
+                    let _ = terminal.write_bytes (error_line src e) io
+                    Failure 1
+
+fn why a -> r : a~solve.Answer c goal, r~Bytes
+    match a
+        Valid refutation ->
+            let steps = smtlib.numeral (list.length refutation.steps)
+            b"valid: " ++ steps ++ b" steps, " ++ smtlib.numeral (solve.learned refutation) ++ b" learned\n"
+        Invalid _        -> b"invalid\n"
+        Unknown g _      -> b"unknown: " ++ reply.reason g ++ b"\n"
 
 # The clauses `solve` searches for the query on standard input, in DIMACS
 # form: atom `v` is variable `v + 1`. Exit status 1 if the query doesn't

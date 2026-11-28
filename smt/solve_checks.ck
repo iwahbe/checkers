@@ -8,8 +8,7 @@ module solve_checks
 import std.list
 import smtlib (Query)
 import term (Term, Context, App, Boolean)
-import cert (Step, Resolve)
-import solve (Limits, Valid, Proved, GaveUp, Satisfiable, OutOfWork)
+import solve (Limits, Valid, Proved, GaveUp, Incomplete, OutOfWork)
 
 fn query src -> q : src~Bytes, q~Option Query
     match smtlib.parse src
@@ -29,18 +28,11 @@ fn goal src -> t : src~Bytes, t~Term
 fn solved src work -> v : src~Bytes, work~Nat, v~solve.Verdict
     solve.verdict (solve.solve (solve.prepare (context src)) (goal src) (Limits work)).answer
 
-# How many of the refutation's steps add a clause that isn't empty: the
-# clauses the search learned (each `Resolve`).
+# How many clauses the refutation learned (`solve.learned`).
 fn learned src work -> n : src~Bytes, work~Nat, n~Nat
     match (solve.solve (solve.prepare (context src)) (goal src) (Limits work)).answer
-        Valid r -> nonempty r.steps
+        Valid r -> solve.learned r
         _       -> 0
-
-fn nonempty steps -> n : steps~List Step, n~Nat
-    match steps
-        []                         -> 0
-        Resolve (_ :: _) _ :: rest -> 1 + nonempty rest
-        _ :: rest                  -> nonempty rest
 
 # Every clause of two variables but `(or (not p) (not q))`, and the goal
 # `(and p q)`: unit propagation alone assigns nothing, so the refutation
@@ -57,9 +49,9 @@ let THREE = b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(declar
 check solved THREE 1000 == Proved
 check learned THREE 1000 >= 2
 
-# Satisfiable as Booleans: `p` false and `q` true.
+# A satisfying assignment of the Boolean structure: `p` false, `q` true.
 check solved b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(assert (or p q))(assert (not p))(check-sat)" 1000
-      == GaveUp Satisfiable
+      == GaveUp Incomplete
 
 # Out of work before the search ends.
 check solved THREE 40 == GaveUp OutOfWork

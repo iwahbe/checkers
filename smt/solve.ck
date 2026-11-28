@@ -10,8 +10,9 @@
 # their terms gives (`cert.structure_clause`), each atom a Boolean unknown.
 # A refutation it finds is the clauses it used and the clauses it learned,
 # each learned one a `Resolve` step. Where the clauses can all be satisfied
-# it gives up (`Satisfiable`): it never answers `Invalid`, since a model
-# needs the theories (S6e). The search is not proved; its answers are
+# it gives up (`Incomplete`): a satisfying assignment of the Boolean
+# structure is not a model of the query, so it never answers `Invalid`;
+# that needs the theories (S6e). The search is not proved; its answers are
 # checked.
 
 module solve
@@ -37,9 +38,12 @@ export enum GiveUp
     OutOfWork
     # The query needs something it doesn't do, named by `what`.
     Unsupported what : what~String
-    # The facts and the goal taken as false can all be true as Booleans,
-    # each atom an unknown of its own: no refutation without the theories.
-    Satisfiable
+    # Nothing left to try: the search found an assignment of true and false
+    # to the atoms (each an unknown of its own) that satisfies every clause
+    # it has, the Boolean structure of the facts and the goal taken as
+    # false, and it has no theory to rule the assignment out. That is not a
+    # model of the query: an atom's theory may make it impossible.
+    Incomplete
 
 # The work shared by every goal under `c`. Persistent: extending it with
 # `assume` leaves it usable.
@@ -104,7 +108,7 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
                         # for a query's, `smtlib.query_goal_boolean`), or
                         # the search has a bug. Never an answer.
                         Outcome (Unknown (Unsupported "a refutation `cert.checks` rejects") None) work
-                Satisfied _     -> Outcome (Unknown Satisfiable None) work
+                Satisfied _     -> Outcome (Unknown Incomplete None) work
                 _               -> Outcome (Unknown OutOfWork None) work
 
 # The clauses `solve` searches for `goal` under `p`: over atoms numbered
@@ -123,6 +127,17 @@ export fn clauses_of p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Op
     else
         let numbered = numbered_clauses made.inputs made.left
         if numbered.done then Some (Clauses numbered.atoms.count numbered.clauses) else None
+
+# How many of `refutation`'s steps add a clause that isn't empty: the
+# clauses the search learned, each a `Resolve` step.
+export fn learned refutation -> n : refutation~Refutation, n~Nat
+    nonempty refutation.steps
+
+fn nonempty steps -> n : steps~List Step, n~Nat
+    match steps
+        []                         -> 0
+        Resolve (_ :: _) _ :: rest -> 1 + nonempty rest
+        _ :: rest                  -> nonempty rest
 
 # ── The clauses ──────────────────────────────────────────────────────────────
 

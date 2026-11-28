@@ -12,7 +12,7 @@ import smtlib (Query)
 import term (Sort, Term, Context, Var, App, Prim, Num, Boolean, Fun, Eq)
 import cert (Refutation, Lit, Fact, NotGoal, Structure, Resolve)
 import model (Model, Value, Truth, ArrayElem, Countable)
-import solve (Limits, Proved, GaveUp, Satisfiable)
+import solve (Limits, Proved, GaveUp, Incomplete)
 
 fn query src -> q : src~Bytes, q~Option Query
     match smtlib.parse src
@@ -72,7 +72,7 @@ fn solved src -> v : src~Bytes, v~solve.Verdict
 
 check solved AND == Proved
 # Satisfiable: no refutation.
-check solved b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(assert (or p q))(assert (not p))(check-sat)" == GaveUp Satisfiable
+check solved b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(assert (or p q))(assert (not p))(check-sat)" == GaveUp Incomplete
 # Through `let`, `ite`, `=>` and `=` between `Bool`s.
 check solved b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(assert (let ((a p)) (and a q)))(assert (not (let ((a p)) q)))(check-sat)" == Proved
 check solved b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(declare-const r Bool)(assert (=> p q))(assert (= q r))(assert (ite p (not r) false))(assert (not false))(check-sat)" == Proved

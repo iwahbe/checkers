@@ -14,7 +14,7 @@ module reply
 import smtlib (Query, Opt, Atom, SExpr, Node, Leaf, Symbol)
 import term
 import std.string
-import solve (Limits, OutOfWork, Unsupported, Satisfiable, Proved, Refuted, GaveUp)
+import solve (Limits, OutOfWork, Unsupported, Incomplete, Proved, Refuted, GaveUp)
 
 # Why we give up on a query: `smt.solve`'s reason.
 export type Reason = g~solve.GiveUp
@@ -30,14 +30,14 @@ export fn reason why -> r : why~Reason, r~Bytes
     match why
         OutOfWork        -> b"out of work"
         Unsupported what -> b"unsupported: " ++ string.bytes what
-        Satisfiable      -> b"the Boolean structure is satisfiable"
+        Incomplete       -> b"the Boolean structure has a satisfying assignment, atoms as unknowns (not a model)"
 
 # `why` as one word, for files that list rows.
 export fn key why -> r : why~Reason, r~String
     match why
         OutOfWork     -> "out-of-work"
         Unsupported _ -> "unsupported"
-        Satisfiable   -> "satisfiable"
+        Incomplete    -> "incomplete"
 
 # The work `solve` may do on one query (`solve.Limits`' units).
 export let LIMITS = Limits 1000000
