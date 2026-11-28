@@ -749,74 +749,122 @@ impl Parser {
             params.push(self.ident("a type parameter")?);
         }
         self.open_block("list of the class's functions and lemmas")?;
+        // A member that fails to parse is reported and skipped; the class
+        // keeps its other members, so its instances are still checked.
+        let level = self.indent;
         let mut members = Vec::new();
         while !self.at(&Tok::Dedent) && !self.at(&Tok::Eof) {
-            let start = self.span();
-            self.mark(PlaceKind::Members);
-            if self.eat_kw(Kw::Type) {
-                let mname = self.ident("a type name")?;
-                let params = self.names_until_header_end();
-                if let (Some(first), Some(last)) = (params.first(), params.last()) {
-                    self.diags.push(
-                        Diagnostic::error("E0124", format!("a class's type `{}` takes no parameters", mname.name), first.span.to(last.span))
-                            .with_help(format!("write `type {}`; each instance gives it for its own type", mname.name)),
-                    );
-                    return Err(Failed);
+            match self.class_member() {
+                Ok(m) => members.push(m),
+                Err(Failed) => {
+                    self.recover_stmt(level);
+                    if self.indent < level {
+                        self.last_dedent = true;
+                        return Ok(DeclKind::Class { name, params, members });
+                    }
                 }
-                let default = if self.eat(&Tok::Eq) { Some(self.type_expr()?) } else { None };
-                let constraints = self.opt_constraints()?;
-                let span = start.to(self.prev_span());
-                self.end_line()?;
-                members.push(ClassMember::Type { name: mname, default, constraints, span });
-            } else if self.eat_kw(Kw::Fn) {
-                let mname = self.ident("a function name")?;
-                let params = self.names_until_header_end();
-                let result = if self.eat(&Tok::Arrow) { Some(self.ident("a result name after `->`")?) } else { None };
-                let constraints = self.opt_constraints()?;
-                let span = start.to(self.prev_span());
-                if self.at(&Tok::Newline) && *self.peek_at(1) == Tok::Indent {
-                    self.diags.push(
-                        Diagnostic::error("E0121", format!("a class's function `{}` has no body", mname.name), mname.span)
-                            .with_help("each instance gives the body; a class only gives the signature"),
-                    );
-                    return Err(Failed);
-                }
-                self.end_line()?;
-                members.push(ClassMember::Fn { name: mname, params, result, constraints, span });
-            } else if self.eat_kw(Kw::Lemma) {
-                let mname = self.ident("a lemma name")?;
-                let params = self.names_until_header_end();
-                let constraints = self.opt_constraints()?;
-                self.open_block("lemma statement (`ensures …`)")?;
-                let mut lets = Vec::new();
-                while self.eat_kw(Kw::Let) {
-                    let p = self.pattern()?;
-                    self.expect(Tok::Eq, "`=`")?;
-                    let e = self.expr()?;
-                    self.end_line()?;
-                    lets.push((p, e));
-                }
-                self.expect_kw(Kw::Ensures)?;
-                let ensures = self.expr()?;
-                self.end_line()?;
-                if self.at_kw(Kw::Proof) {
-                    self.diags.push(
-                        Diagnostic::error("E0121", format!("a class's lemma `{}` has no proof", mname.name), self.span())
-                            .with_help("each instance proves it; to prove something once from the class's lemmas, write a lemma outside the class"),
-                    );
-                    return Err(Failed);
-                }
-                if !self.eat(&Tok::Dedent) {
-                    return Err(self.error_here("end of lemma"));
-                }
-                let span = start.to(self.prev_span());
-                members.push(ClassMember::Lemma { name: mname, params, constraints, lets, ensures, span });
-            } else {
-                return Err(self.error_here("`type`, `fn` or `lemma`"));
             }
         }
         self.bump(); // dedent
         Ok(DeclKind::Class { name, params, members })
+    }
+
+    /// One member of a class: a type, a function (with its default, #338)
+    /// or a lemma.
+    fn class_member(&mut self) -> PResult<ClassMember> {
+        let start = self.span();
+        self.mark(PlaceKind::Members);
+        if self.eat_kw(Kw::Type) {
+            let mname = self.ident("a type name")?;
+            let params = self.names_until_header_end();
+            // Reported, and the type kept without them.
+            if let (Some(first), Some(last)) = (params.first(), params.last()) {
+                self.diags.push(
+                    Diagnostic::error("E0124", format!("a class's type `{}` takes no parameters", mname.name), first.span.to(last.span))
+                        .with_help(format!("write `type {}`; each instance gives it for its own type", mname.name)),
+                );
+            }
+            let default = if self.eat(&Tok::Eq) { Some(self.type_expr()?) } else { None };
+            let constraints = self.opt_constraints()?;
+            let span = start.to(self.prev_span());
+            self.end_line()?;
+            Ok(ClassMember::Type { name: mname, default, constraints, span })
+        } else if self.at_kw(Kw::Fn) || self.at_kw(Kw::Transparent) {
+            // `transparent`: its default's body is visible to importers.
+            let transparent = self.eat_kw(Kw::Transparent);
+            if transparent && !self.at_kw(Kw::Fn) {
+                self.diags.push(
+                    Diagnostic::error("E0105", "`transparent` applies only to a function", self.span())
+                        .with_help("write `transparent fn …` with a body, its default; a class's types and lemmas are always visible"),
+                );
+                return Err(Failed);
+            }
+            let fn_span = self.span();
+            self.expect_kw(Kw::Fn)?;
+            let mname = self.ident("a function name")?;
+            let params = self.names_until_header_end();
+            let result = if self.eat(&Tok::Arrow) { Some(self.ident("a result name after `->`")?) } else { None };
+            let constraints = self.opt_constraints()?;
+            let span = start.to(self.prev_span());
+            // A body is its default (#338).
+            let default = if self.at(&Tok::Newline) && *self.peek_at(1) == Tok::Indent {
+                self.open_block("function body")?;
+                self.body_start = true;
+                let decreasing = if self.eat_kw(Kw::Decreasing) {
+                    let e = self.expr()?;
+                    self.end_line()?;
+                    Some(e)
+                } else {
+                    None
+                };
+                let body = self.block_rest()?;
+                Some(ClassDefault { transparent, decreasing, body })
+            } else {
+                self.end_line()?;
+                if transparent {
+                    self.diags.push(
+                        Diagnostic::error("E0105", format!("`transparent` on `{}`, which has no default", mname.name), start.to(fn_span))
+                            .with_label("nothing to show importers")
+                            .with_help(format!("give `{}` a body, its default, or remove `transparent`", mname.name)),
+                    );
+                }
+                None
+            };
+            Ok(ClassMember::Fn { name: mname, params, result, constraints, default, span })
+        } else if self.eat_kw(Kw::Lemma) {
+            let mname = self.ident("a lemma name")?;
+            let params = self.names_until_header_end();
+            let constraints = self.opt_constraints()?;
+            self.open_block("lemma statement (`ensures …`)")?;
+            let mut lets = Vec::new();
+            while self.eat_kw(Kw::Let) {
+                let p = self.pattern()?;
+                self.expect(Tok::Eq, "`=`")?;
+                let e = self.expr()?;
+                self.end_line()?;
+                lets.push((p, e));
+            }
+            self.expect_kw(Kw::Ensures)?;
+            let ensures = self.expr()?;
+            self.end_line()?;
+            if self.at_kw(Kw::Proof) {
+                // Reported, and the lemma kept with its statement.
+                self.diags.push(
+                    Diagnostic::error("E0121", format!("a class's lemma `{}` can't have a proof", mname.name), self.span())
+                        .with_label("a proof in the class")
+                        .with_help("each instance proves it, or Z3 does; to prove something once from the class's functions and lemmas, write a lemma outside the class with the class as a constraint"),
+                );
+                self.bump();
+                let _ = self.proof_block()?;
+            }
+            if !self.eat(&Tok::Dedent) {
+                return Err(self.error_here("end of lemma"));
+            }
+            let span = start.to(self.prev_span());
+            Ok(ClassMember::Lemma { name: mname, params, constraints, lets, ensures, span })
+        } else {
+            Err(self.error_here("`type`, `fn` or `lemma`"))
+        }
     }
 
     /// An instance's class: `C`, or `m.C` through its module's qualifier.

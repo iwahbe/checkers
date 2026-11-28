@@ -1,0 +1,9 @@
+error[E0301]: cannot show that `eq` and `ne` terminate at `instance Same One`: they call each other, and no argument gets structurally smaller
+  --> class_default_cycle.ck:14:1
+   |
+14 | instance Same One
+   | ^^^^^^^^^^^^^^^^^ takes the defaults `eq` and `ne`
+   = note: the cycle: `eq` → `ne` → `eq`
+   = help: give `eq` or `ne` in the instance
+
+class_default_cycle.ck: 1 error, 0 warnings

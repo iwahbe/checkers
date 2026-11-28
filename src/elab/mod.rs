@@ -6,6 +6,7 @@
 //! recorded for the prover (M3).
 
 mod classes;
+pub use classes::shown_fn;
 mod cowns;
 mod effects;
 pub mod complete;
@@ -978,6 +979,33 @@ pub struct Elab {
     pub inst_refines: HashMap<usize, classes::InstRefine>,
     /// Instances' functions marked `transparent`, by declaration (#249).
     pub transparent_members: HashSet<usize>,
+    /// Classes' defaults (#338) of the module being desugared, by
+    /// declaration: each one's `default_key`.
+    pub default_decls: HashMap<usize, String>,
+    /// The defaults instances of the module being desugared take, by
+    /// declaration (#338).
+    pub default_copies: HashMap<usize, classes::DefaultCopy>,
+    /// Every class's default, checked as generic code: its `default_key`.
+    pub default_defs: HashMap<DefId, String>,
+    /// Every instance's function that is a default it takes (#338).
+    pub copy_defs: HashMap<DefId, classes::DefaultCopy>,
+    /// Where each default names the class's functions (`f`, `C.f`), by
+    /// `default_key`: the span and the function (#338).
+    pub default_ref_spans: HashMap<String, Vec<(Span, String)>>,
+    /// The references of each default's check, in its class, whose
+    /// dictionary is the class's own clause (at the class's parameter): its
+    /// `default_key` and the reference's span.
+    pub own_refs: HashSet<(String, Span)>,
+    /// Each reference of a copied default to a class's function: its
+    /// default's key, its span in the class, the instance's own function,
+    /// and the class's (through the dictionary).
+    pub default_refs: Vec<(String, Span, ast::Expr, ast::Expr)>,
+    /// The defaults whose check, in their class, reported an error: their
+    /// copies' errors would repeat it.
+    pub failed_defaults: HashSet<String>,
+    /// What checking the module's defaults' copies reported, kept until the
+    /// module's defaults are checked (#338).
+    pub copy_diags: Vec<(String, Vec<(String, Diagnostic)>)>,
     /// Instances' functions with signatures of their own (#225).
     pub refined_inst_fns: HashSet<DefId>,
     /// Calls of classes' functions with preconditions, to check once their
@@ -1216,6 +1244,15 @@ impl Elab {
             member_heads: HashMap::new(),
             inst_refines: HashMap::new(),
             transparent_members: HashSet::new(),
+            default_decls: HashMap::new(),
+            default_copies: HashMap::new(),
+            default_defs: HashMap::new(),
+            copy_defs: HashMap::new(),
+            failed_defaults: HashSet::new(),
+            default_ref_spans: HashMap::new(),
+            own_refs: HashSet::new(),
+            default_refs: Vec::new(),
+            copy_diags: Vec::new(),
             refined_inst_fns: HashSet::new(),
             pending_class_pres: Vec::new(),
             pending_distinct: Vec::new(),
