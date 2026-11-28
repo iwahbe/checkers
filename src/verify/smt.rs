@@ -2747,6 +2747,17 @@ impl<'a> Builder<'a> {
                 // A type (an instance's class parameter by its name, #161).
                 if self.is_type(ty) {
                     env2.push(Ent::Ty(self.sort_of(env, v)?));
+                } else if let Ok(s @ Sort::Fun(..)) = self.sort_of(env, ty) {
+                    // A function value (§7.3): known if it is closed, so a
+                    // call of it is its body, as a lambda applied where it is
+                    // written; else Z3's `lambda`, over the locals it uses.
+                    match self.known_fun(env, v) {
+                        Some(k) => env2.push(Ent::Known(k)),
+                        None => {
+                            let vt = self.fun_value(env, v, &s)?;
+                            env2.push(Ent::Term(vt, s));
+                        }
+                    }
                 } else {
                     let (vt, vs) = self.term(env, v)?;
                     env2.push(Ent::Term(vt, vs));
@@ -2906,12 +2917,13 @@ impl<'a> Builder<'a> {
             Tm::Var(i) => match self.resolve(env, *i)? {
                 Ent::Known(k) => {
                     let f = self.known.get(&k).cloned().ok_or_else(|| Outside("an unknown function".into()))?;
-                    self.apply_known(env, &f, &args)
+                    self.apply_known(env, &[], &f, &args)
                 }
                 Ent::Term(ft, s @ Sort::Fun(..)) => self.select(env, &ft, &s, &args),
                 _ => out("an application of a non-function"),
             },
-            Tm::Lam(..) => self.apply_known(env, h, &args),
+            // A lambda applied where it is written, under the locals it may use.
+            Tm::Lam(..) => self.apply_known(env, env, h, &args),
             // A function from a value built here (a known instance's
             // dictionary, `Seq.size` at `Seq (Array Int)`): that function
             // applied, without building the value.
@@ -4297,12 +4309,14 @@ impl<'a> Builder<'a> {
         Some(key)
     }
 
-    /// Apply a closed function term to arguments under `env`.
-    fn apply_known(&mut self, env: &[Ent], f: &Tm, args: &[(Tm, Mult)]) -> Tx<(String, Sort)> {
+    /// Apply a function term over `scope` (empty for a closed one) to
+    /// arguments under `env`.
+    fn apply_known(&mut self, env: &[Ent], scope: &[Ent], f: &Tm, args: &[(Tm, Mult)]) -> Tx<(String, Sort)> {
         match f {
             Tm::Lam(..) => {
-                // The body sees only its parameters (the lambda is closed).
-                let mut inner = Vec::new();
+                // The body sees its scope and its parameters.
+                let mut inner = scope.to_vec();
+                let base = inner.len();
                 let mut body = f;
                 let mut taken = 0;
                 for (a, m) in args {
@@ -4322,7 +4336,7 @@ impl<'a> Builder<'a> {
                         inner.push(Ent::Term(at, s));
                     }
                     if let Tm::Lam(_, _, _, b) = body {
-                        if taken == inner.len() - 1 {
+                        if base + taken == inner.len() - 1 {
                             body = b;
                             taken += 1;
                         }
@@ -4333,7 +4347,7 @@ impl<'a> Builder<'a> {
                 }
                 // A lambda returning a function (a dictionary's polymorphic
                 // field, M25): apply what it returns to the other arguments.
-                let n = inner.len();
+                let n = args.len();
                 let mut body = crate::stage::shift(body, n - taken, 0);
                 for (j, (_, m)) in args.iter().enumerate().skip(taken) {
                     let i = if *m == Mult::Zero { crate::core::Icit::Impl } else { crate::core::Icit::Expl };
