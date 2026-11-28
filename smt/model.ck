@@ -2486,6 +2486,141 @@ export lemma iff_meaning c m t a b : c~Context, m~Model, t~Term, a~Term, b~Term,
         have iff_structure low AsGiven c m [] [] t a b
         have equal_of (value low AsGiven c m [] [] a) (value low AsGiven c m [] [] b)
 
+# ── Equality and congruence ──────────────────────────────────────────────────
+# What `(= a b)` means at any sort, and that an application's value
+# depends only on its arguments' values and sorts. `smt.cert`'s equality
+# steps rest on these.
+
+# The value of each of `ts`, in order.
+export transparent fn evals c m ts -> rs : c~Context, m~Model, ts~List Term, rs~List (Result Value Unknown)
+    match ts
+        []        -> []
+        t :: rest -> eval c m t :: evals c m rest
+
+# What `(= a b)` means: both sides' values compared, else the first side's
+# error, else the second's.
+export lemma eq_meaning c m a b : c~Context, m~Model, a~Term, b~Term, boolean c (App (Prim Eq) [a, b])
+    ensures eval c m (App (Prim Eq) [a, b])
+        == match (eval c m a, eval c m b)
+            (Ok x, Ok y) -> Ok (Truth (x == y))
+            (Err e, _)   -> Err e
+            (_, Err e)   -> Err e
+    proof
+        let sig = term.signature c
+        have eval_closed c m (App (Prim Eq) [a, b])
+        have eq_value (level AsGiven c m m.fuel) AsGiven c m [] [] a b
+        have term.sort_of_app sig [] (Prim Eq) [a, b]
+        have term.sorts_of_cons sig [] a [b]
+        have term.sorts_of_cons sig [] b []
+        have eval_is c m a
+        have eval_is c m b
+        match (term.sort_of sig [] a, term.sort_of sig [] b)
+            (Ok _, Ok _) ->
+                have closed c a and closed c b
+                match (eval c m a, eval c m b)
+                    (Ok x, Ok y)  -> have equal (Ok x) (Ok y) == Ok (Truth (x == y))
+                    (Err _, _)    -> auto
+                    (Ok x, Err e) -> have equal (Ok x) (Err e) == Err e
+            _            -> auto
+
+# Congruence: one head applied to arguments of the same sorts, whose
+# values (or lack of one) are the same, gives the same value (or the same
+# lack of one).
+export lemma congruent c m h xs ys : c~Context, m~Model, h~Head, xs~List Term, ys~List Term,
+                                     term.sorts_of (term.signature c) [] xs == term.sorts_of (term.signature c) [] ys,
+                                     evals c m xs == evals c m ys
+    ensures eval c m (App h xs) == eval c m (App h ys)
+    proof
+        let sig = term.signature c
+        let low = level AsGiven c m m.fuel
+        have term.sort_of_app sig [] h xs
+        have term.sort_of_app sig [] h ys
+        have eval_is c m (App h xs)
+        have eval_is c m (App h ys)
+        match term.sorts_of sig [] xs
+            Ok ss ->
+                have evals_values c m xs ss
+                have evals_values c m ys ss
+                have app_value low AsGiven c m [] [] h xs
+                have app_value low AsGiven c m [] [] h ys
+                have closed c (App h xs) == closed c (App h ys)
+                have apply_cong low AsGiven c m [] [] (App h xs) (App h ys) h xs ys ss
+            Err _ -> auto
+
+# Closed terms' values are their values at the top level.
+lemma evals_values c m ts ss : c~Context, m~Model, ts~List Term, ss~List Sort,
+                               term.sorts_of (term.signature c) [] ts == Ok ss
+    ensures evals c m ts == values (level AsGiven c m m.fuel) AsGiven c m [] [] ts
+    proof
+        match ts
+            []        -> auto
+            t :: rest ->
+                have term.sorts_of_cons (term.signature c) [] t rest
+                have eval_is c m t
+                match ss
+                    _ :: sr -> have evals_values c m rest sr
+
+lemma conj_cong low mode c m env senv xs ys : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                              senv~List Sort, xs~List Term, ys~List Term,
+                                              values low mode c m env senv xs == values low mode c m env senv ys
+    ensures conj low mode c m env senv xs == conj low mode c m env senv ys
+    proof
+        match (xs, ys)
+            (_ :: xr, _ :: yr) -> have conj_cong low mode c m env senv xr yr
+            _                  -> auto
+
+lemma disj_cong low mode c m env senv xs ys : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                              senv~List Sort, xs~List Term, ys~List Term,
+                                              values low mode c m env senv xs == values low mode c m env senv ys
+    ensures disj low mode c m env senv xs == disj low mode c m env senv ys
+    proof
+        match (xs, ys)
+            (_ :: xr, _ :: yr) -> have disj_cong low mode c m env senv xr yr
+            _                  -> auto
+
+lemma prim_cong low mode c m env senv t1 t2 op xs ys ss : low~Lower, mode~Mode, c~Context, m~Model,
+                                                          env~List (Result Value Unknown), senv~List Sort, t1~Term,
+                                                          t2~Term, op~Op, xs~List Term, ys~List Term, ss~List Sort,
+                                                          values low mode c m env senv xs == values low mode c m env senv ys,
+                                                          term.sorts_of (term.signature c) senv xs == Ok ss,
+                                                          term.sorts_of (term.signature c) senv ys == Ok ss,
+                                                          sort_here c senv t1 == sort_here c senv t2
+    ensures prim low mode c m env senv t1 op xs == prim low mode c m env senv t2 op ys
+    proof
+        let sig = term.signature c
+        match op
+            And -> have conj_cong low mode c m env senv xs ys
+            Or  -> have disj_cong low mode c m env senv xs ys
+            _   ->
+                match (xs, ys)
+                    ([_], [_])                   -> auto
+                    ([a1, a2], [b1, b2])         ->
+                        have term.sorts_of_cons sig senv a1 [a2]
+                        have term.sorts_of_cons sig senv b1 [b2]
+                    ([a1, a2, a3], [b1, b2, b3]) ->
+                        have term.sorts_of_cons sig senv a1 [a2, a3]
+                        have term.sorts_of_cons sig senv b1 [b2, b3]
+                    _                            -> auto
+
+lemma apply_cong low mode c m env senv t1 t2 h xs ys ss : low~Lower, mode~Mode, c~Context, m~Model,
+                                                          env~List (Result Value Unknown), senv~List Sort, t1~Term,
+                                                          t2~Term, h~Head, xs~List Term, ys~List Term, ss~List Sort,
+                                                          values low mode c m env senv xs == values low mode c m env senv ys,
+                                                          term.sorts_of (term.signature c) senv xs == Ok ss,
+                                                          term.sorts_of (term.signature c) senv ys == Ok ss,
+                                                          sort_here c senv t1 == sort_here c senv t2
+    ensures apply low mode c m env senv t1 h xs == apply low mode c m env senv t2 h ys
+    proof
+        match h
+            Prim op   -> have prim_cong low mode c m env senv t1 t2 op xs ys ss
+            Sel _ _ _ ->
+                match (xs, ys)
+                    ([a], [b]) ->
+                        have term.sorts_of_cons (term.signature c) senv a []
+                        have term.sorts_of_cons (term.signature c) senv b []
+                    _          -> auto
+            _         -> auto
+
 # ── The meaning doesn't use fuel ─────────────────────────────────────────────
 # `Model.fuel` bounds how deep `refutes` unfolds definitions. The meaning
 # (`eval`, `holds`, `fails`, `holds_all`, `holds_at`) unfolds none, so its
