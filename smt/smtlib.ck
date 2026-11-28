@@ -462,7 +462,7 @@ fn term_from src sig vars e -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), e
             else if n == b"lambda"
                 lambda_term src sig vars args p
             else if n == b"forall" or n == b"exists"
-                Err (Error hp (b"a quantifier is in the subset `ckc` writes only as a whole assertion, `(assert (forall …))`"))
+                Err (Error hp (b"a quantifier is in the subset `ckc` writes only as a whole assertion, `(assert (forall …))`, or under `=>`s with no variable bound, `(assert (=> g (forall …)))`"))
             else if n == b"!"
                 Err (Error hp b"`!` is in the subset `ckc` writes only around a `forall`'s body, or around an assertion to name it, `(assert (! TERM :named NAME))`")
             else if n == b"as"
@@ -830,8 +830,8 @@ fn body src es opts logic c held broken -> r : src~Bytes, es~List (SExpr src), o
                     let cmd = try named src c t name
                     let (d, h) = try keep src c held cmd np
                     body src rest opts logic d h broken
-                Node [Leaf (Symbol n False) _, Node (Leaf (Symbol f False) _ :: q) fp] p if n == b"assert" and f == b"forall" ->
-                    let a = try axiom_from src (term.signature c) (plain_funs (term.defs c)) q fp
+                Node [Leaf (Symbol n False) _, t] p if n == b"assert" and quantified src t ->
+                    let a = try axiom_of src (term.signature c) (plain_funs (term.defs c)) t
                     let (d, h) = try keep src c held (Assume a None) p
                     body src rest opts logic d h broken
                 Node [Leaf (Symbol n False) _, t] p if n == b"assert" ->
@@ -943,15 +943,36 @@ fn plain_funs ds -> r : ds~List (Nat, Def), r~List Nat
                 Recursive -> plain_funs rest
 
 # The assertion `(assert (! e :named name))`: a fact, or an axiom if `e` is
-# a `forall`.
+# `quantified`.
 fn named src c e name -> r : src~Bytes, c~Context, e~SExpr src, name~Name, r~Result Command (Error src)
+    if quantified src e
+        let a = try axiom_of src (term.signature c) (plain_funs (term.defs c)) e
+        Ok (Assume a (Some name))
+    else
+        let t = try term_of src (term.signature c) [] e Bool b"an assertion"
+        Ok (Assert t (Some name))
+
+# Whether the assertion `e` is an axiom: a `forall`, or `(=> g e')` where
+# `e'` is one.
+fn quantified src e -> r : src~Bytes, e~SExpr src, r~Bool
     match e
-        Node (Leaf (Symbol f False) _ :: q) fp if f == b"forall" ->
-            let a = try axiom_from src (term.signature c) (plain_funs (term.defs c)) q fp
-            Ok (Assume a (Some name))
-        _ ->
-            let t = try term_of src (term.signature c) [] e Bool b"an assertion"
-            Ok (Assert t (Some name))
+        Node (Leaf (Symbol f False) _ :: _) _ if f == b"forall" -> True
+        Node [Leaf (Symbol i False) _, _, b] _ if i == b"=>" -> quantified src b
+        _ -> False
+
+# The axiom an assertion `e` is when it is `quantified`. A premise `g` of
+# `(=> g (forall xs b))` is read where the assertion is, with no variable
+# bound, so it has none of `xs`: the axiom is `forall xs, (=> g b)`, which
+# says the same, and `outside` counts the premises so that `write` puts
+# them back.
+fn axiom_of src sig plain e -> r : src~Bytes, sig~Sig, plain~List Nat, e~SExpr src, r~Result Axiom (Error src)
+    match e
+        Node (Leaf (Symbol f False) _ :: q) fp if f == b"forall" -> axiom_from src sig plain q fp
+        Node [Leaf (Symbol i False) _, g, b] _ if i == b"=>" ->
+            let premise = try term_of src sig [] g Bool b"a premise"
+            let a = try axiom_of src sig plain b
+            Ok (Axiom a.vars (App (Prim Implies) [premise, a.body]) a.patterns (a.outside + 1))
+        _ -> Err (Error (at e) b"expected a `forall`")
 
 # `(forall ((x S) …) (! body :pattern (t …) …))`, or `(forall ((x S) …) body)`
 # without patterns, from what follows `forall`. `plain` are the numbers of
@@ -969,11 +990,11 @@ fn axiom_from src sig plain q p -> r : src~Bytes, sig~Sig, plain~List Nat, q~Lis
                 let env = list.reverse vars
                 let t = try term_of src sig env b Bool b"a `forall`'s body"
                 let ps = try patterns src sig plain env attrs
-                Ok (Axiom vars t ps)
+                Ok (Axiom vars t ps 0)
         [Node vs _, b]  ->
             let vars = try sorted_vars src sig vs
             let t = try term_of src sig (list.reverse vars) b Bool b"a `forall`'s body"
-            Ok (Axiom vars t [])
+            Ok (Axiom vars t [] 0)
         _               ->
             Err (Error p b"expected `(forall ((NAME SORT) …) TERM)`, with `(! TERM :pattern (TERM …))` for patterns")
 
@@ -995,14 +1016,16 @@ fn patterns src sig plain env attrs -> r : src~Bytes, sig~Sig, plain~List Nat, e
         e :: _ ->
             Err (Error (at e) b"expected `:pattern (TERM …)`; other attributes are outside the subset `ckc` writes")
 
-let PATTERN = b"a `:pattern`'s terms are in the subset `ckc` writes only as applications of `select` or of a function, constructor, tester or selector the query declares (not one `define-fun` defines: Z3 expands it), without `let` or `lambda` inside"
+let PATTERN = b"a `:pattern`'s terms are in the subset `ckc` writes only as applications of `select`, of `seq.nth` (not inside another `seq.nth`) or of a function, constructor, tester or selector the query declares (not one `define-fun` defines: Z3 expands it), without `let` or `lambda` inside"
 
-# Whether `t` can be a term of a pattern: an application of `select` or of
-# what the query declares, other than a `define-fun` (`plain`), with no
-# binder inside. Z3 rejects variables and literals there, warns about
-# `not`, `and`, `or`, `=>` and `ite`, and expands a `define-fun`; it takes
-# other built-ins without a word, but `ckc` writes none (measured on the
-# corpus: 2,110 pattern terms apply a declared function, 229 `select`).
+# Whether `t` can be a term of a pattern: an application of `select`, of
+# `seq.nth` (not inside another `seq.nth`) or of what the query declares,
+# other than a `define-fun` (`plain`), with no binder inside. Z3 rejects
+# variables and literals there, warns about `not`, `and`, `or`, `=>` and
+# `ite`, and expands a `define-fun`; it takes other built-ins without a
+# word, but `ckc` writes none: it writes `seq.nth` only for an array's
+# elements, `(seq.nth x k)` with `x` ground (measured on the corpus: 2,110
+# pattern terms apply a declared function, 229 `select`, 30 `seq.nth`).
 fn pattern_term plain t -> r : plain~List Nat, t~Term, r~Bool
     match t
         App h args ->
@@ -1012,9 +1035,32 @@ fn pattern_term plain t -> r : plain~List Nat, t~Term, r~Bool
                 Is _ _      -> True
                 Sel _ _ _   -> True
                 Prim Select -> True
+                Prim SeqNth -> not (indexes_any args)
                 _           -> False
             head and not (applies_any plain args) and not (binds_any args)
         _          -> False
+
+# Whether one of `ts` applies `seq.nth`.
+fn indexes_any ts -> r : ts~List Term, r~Bool
+    match ts
+        []        -> False
+        t :: rest -> indexes t or indexes_any rest
+
+fn indexes t -> r : t~Term, r~Bool
+    match t
+        Var _          -> False
+        App h args     ->
+            let here = match h
+                Prim SeqNth -> True
+                _           -> False
+            here or indexes_any args
+        Let binds body -> indexes_binds binds or indexes body
+        Lam _ _ body   -> indexes body
+
+fn indexes_binds bs -> r : bs~List (Name, Term), r~Bool
+    match bs
+        []             -> False
+        (_, t) :: rest -> indexes t or indexes_binds rest
 
 # Whether one of `ts` has a `let` or `lambda` inside.
 fn binds_any ts -> r : ts~List Term, r~Bool
@@ -1576,15 +1622,27 @@ fn w_command sig c acc -> r : sig~Sig, c~Command, term.command_ok sig c, acc~Lis
         DefineFuns _ ds     ->
             let a = b") (" :: w_def_heads sig ds (b"(define-funs-rec (" :: acc)
             b"))\n" :: w_def_bodies sig ds a
-        Assume ax name      ->
-            let env = list.reverse (list.keys ax.vars)
-            have params_env ax.vars
-            let head = b" " :: w_vars sig ax.vars (b"(forall " :: w_assert name acc)
-            let f = match ax.patterns
-                [] -> b")" :: w_term sig env ax.body head
-                ps -> b"))" :: w_patterns sig env ps (w_term sig env ax.body (b"(! " :: head))
-            w_named name f
+        Assume ax name      -> w_named name (w_axiom sig ax.vars ax.outside ax.body ax.patterns (w_assert name acc))
         Assert t name       -> w_named name (w_term sig [] t (w_assert name acc))
+
+# An axiom over `vars` with patterns `ps`: up to `k` of `body`'s leading
+# `=>` premises outside its `forall`, `(=> g (forall …))`, each only if it
+# has no variable bound (`scoped 0`), then the `forall` of the rest.
+fn w_axiom sig vars k body ps acc -> r : sig~Sig, vars~List (Name, Sort), term.sorts_ok sig 0 (term.var_sorts vars), k~Nat,
+                                         body~Term, ps~List (List Term),
+                                         term.heads_ok sig body, term.scoped (list.length vars) body,
+                                         term.patterns_heads_ok sig ps, term.patterns_scoped (list.length vars) ps,
+                                         acc~List Bytes, r~List Bytes
+    match body
+        App (Prim Implies) [g, rest] if k > 0 and term.scoped 0 g ->
+            b")" :: w_axiom sig vars (k - 1) rest ps (b" " :: w_term sig [] g (b"(=> " :: acc))
+        _ ->
+            let env = list.reverse (list.keys vars)
+            have params_env vars
+            let head = b" " :: w_vars sig vars (b"(forall " :: acc)
+            match ps
+                [] -> b")" :: w_term sig env body head
+                _  -> b"))" :: w_patterns sig env ps (w_term sig env body (b"(! " :: head))
 
 # `(assert `, then `(! ` if the assertion has a name.
 fn w_assert name acc -> r : name~Option Name, acc~List Bytes, r~List Bytes

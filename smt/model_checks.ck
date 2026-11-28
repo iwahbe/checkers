@@ -44,7 +44,7 @@ fn fact src k -> t : src~Bytes, k~Nat, t~Term
 fn axiom src k -> a : src~Bytes, k~Nat, a~Axiom
     match list.head (list.drop k (term.axioms (context src)))
         Some x -> x
-        None   -> Axiom [] (App (Boolean False) []) []
+        None   -> Axiom [] (App (Boolean False) []) [] 0
 
 # A model: the functions `funs`, the arrays' `select` (every number is an
 # array of every array sort), the domains `domain`, with `fuel`; it says
