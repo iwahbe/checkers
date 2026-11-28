@@ -445,7 +445,7 @@ pub fn specialize(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId, args:
     // never evaluated here).
     let mut types = Vec::new();
     let mut ty = g.defs.get(f.0 as usize).map(|i| &i.ty);
-    while let Some(Tm::Pi(_, _, _, dom, cod)) = ty {
+    while let Some(Tm::Pi(_, _, _, dom, cod, _)) = ty {
         let env = (0..types.len()).map(crate::core::Val::var).collect();
         types.push(matches!(crate::core::force_meta(g, crate::core::eval(g, &env, dom)), crate::core::Val::Univ(_)));
         ty = Some(cod);

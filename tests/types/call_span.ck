@@ -16,7 +16,7 @@ fn ignore v -> r : v~a, r~Unit
 fn passed v -> r : v~own a, r~Unit
     ignore (give v)
 
-# Returned, but the result isn't declared `own`.
+# Returned as `a`: no error, since the caller decides whether `a` is a resource.
 fn returned v -> r : v~own a, r~a
     give v
 
