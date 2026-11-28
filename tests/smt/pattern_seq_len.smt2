@@ -1,0 +1,5 @@
+(set-logic ALL)
+(declare-fun p ((Seq Int)) Bool)
+(assert (forall ((s (Seq Int))) (! (p s) :pattern ((seq.len s)))))
+(assert (not (p (as seq.empty (Seq Int)))))
+(check-sat)

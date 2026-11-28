@@ -1,0 +1,8 @@
+(set-logic ALL)
+(declare-const n Int)
+(declare-fun f (Int) Int)
+(assert (! (=> (>= n 0) (forall ((a Int)) (>= (f a) n))) :named given))
+(assert (! (>= n 0) :named fact))
+(assert (not (>= (f 1) 0)))
+(check-sat)
+(get-unsat-core)

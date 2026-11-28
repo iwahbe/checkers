@@ -1,0 +1,5 @@
+(set-logic ALL)
+(declare-const xs (Seq (Seq Int)))
+(assert (forall ((k Int)) (! (>= (seq.nth (seq.nth xs 0) k) 0) :pattern ((seq.nth (seq.nth xs 0) k)))))
+(assert (not (>= (seq.nth (seq.nth xs 0) 1) 0)))
+(check-sat)
