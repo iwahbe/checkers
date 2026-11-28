@@ -21,7 +21,7 @@ import std.array
 import std.list
 import term (Term, Context, ConstOf, Var, App, Let, Lam)
 import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq)
-import cdcl (Satisfied, Refuted, Derived)
+import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit)
 
@@ -78,9 +78,10 @@ export fn verdict a -> v : a~Answer c goal, v~Verdict
         Invalid _     -> Refuted
         Unknown why _ -> GaveUp why
 
-# The answer, the work it took, and how many clauses the search learned
-# from conflicts (none when unit propagation alone refuted the goal, or it
-# gave up first).
+# The answer, the work it took, and, where the search found a refutation
+# (`cert.checks` accepting it or not), how many clauses it learned from
+# conflicts: none when unit propagation alone found it. 0 where it found
+# none.
 export record Outcome c goal lim : c~ghost Context, goal~ghost Term, lim~ghost Limits
     answer~Answer c goal
     work~Nat, work <= lim.work
@@ -102,7 +103,7 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
             let found = cdcl.search_clauses numbered.atoms.count numbered.clauses numbered.left
             let work = lim.work - found.left
             match found.ended
-                Refuted derived learned ->
+                Unsatisfiable derived learned ->
                     let refutation = refutation_of made.inputs (array.from_list (list.reverse numbered.atoms.terms)) derived
                     if cert.checks c goal refutation
                         Outcome (Valid refutation) work learned
@@ -112,14 +113,30 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
                         # for a query's, `smtlib.query_goal_boolean`), or
                         # the search has a bug. Never an answer.
                         Outcome (Unknown (Unsupported "a refutation `cert.checks` rejects") None) work learned
-                Satisfied _             -> Outcome (Unknown Incomplete None) work 0
-                _                       -> Outcome (Unknown OutOfWork None) work 0
+                Satisfied values              ->
+                    if satisfies (array.from_list values) numbered.clauses
+                        Outcome (Unknown Incomplete None) work 0
+                    else
+                        # The search says every clause is satisfied, and
+                        # one isn't: a bug. Never an answer.
+                        Outcome (Unknown (Unsupported "an assignment the search found doesn't satisfy its clauses") None) work 0
+                Failed what                   -> Outcome (Unknown (Unsupported ("the search erred: " ++ what)) None) work 0
+                Exhausted                     -> Outcome (Unknown OutOfWork None) work 0
+
+# Whether every clause has a literal true under `values` (atom `v`'s value
+# is `values[v]`).
+fn satisfies values clauses -> r : values~Array Bool, clauses~List (List Nat), r~Bool
+    match clauses
+        []         -> True
+        cl :: rest -> list.any (\l -> l / 2 < len values and values[l / 2] == (l % 2 == 0)) cl and satisfies values rest
 
 # The clauses `solve` searches for `goal` under `p`: over atoms numbered
 # from 0, atom `v` true the literal `2 v` and false `2 v + 1` (`smt.cdcl`'s);
 # none if `lim` runs out before they are made. For measuring the search
-# against another SAT solver: `solve` refutes the goal exactly when these
-# can't all be satisfied, unless it runs out of work.
+# against another SAT solver: `solve` should refute the goal exactly when
+# these can't all be satisfied, unless it runs out of work. That is
+# measured (`scripts/smt-propositional.py`, `scripts/smt-generate.py`), not
+# proved.
 export record Clauses
     atoms~Nat
     clauses~List (List Nat)
@@ -232,7 +249,7 @@ record Numbered
     done~Bool
 
 fn numbered_clauses inputs budget -> r : inputs~List Input, budget~Nat, r~Numbered, r.left <= budget
-    let size = buckets_for (lits_in inputs 0) 1 64
+    let size = buckets_for (lits_in inputs 0) 1
     number_all (Atoms (array.repeat size []) [] 0) inputs [] budget
 
 fn lits_in inputs n -> r : inputs~List Input, n~Nat, r~Nat
@@ -241,9 +258,9 @@ fn lits_in inputs n -> r : inputs~List Input, n~Nat, r~Nat
         i :: rest -> lits_in rest (n + list.length i.lits)
 
 # The least power of 2 from `size` that is at least `2 n`.
-fn buckets_for n size fuel -> r : n~Nat, size~Nat, fuel~Nat, r~Nat
-    decreasing fuel
-    if size >= 2 * n or fuel == 0 then size else buckets_for n (2 * size) (fuel - 1)
+fn buckets_for n size -> r : n~Nat, size~Nat, size >= 1, r~Nat
+    decreasing if size >= 2 * n then 0 else 2 * n - size
+    if size >= 2 * n then size else buckets_for n (2 * size)
 
 fn number_all atoms inputs done budget -> r : atoms~Atoms, inputs~List Input, done~List (List Nat), budget~Nat,
                                               r~Numbered, r.left <= budget

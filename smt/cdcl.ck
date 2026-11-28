@@ -3,7 +3,8 @@
 # `search` decides whether clauses over variables `0 … n - 1` can all be
 # satisfied: with two watched literals per clause, decisions by activity,
 # conflict analysis to the first unique implication point, learned
-# clauses, and restarts. A literal is a variable taken as true (`2 v`) or
+# clauses, and restarts (each after half as many conflicts again as the
+# last). A literal is a variable taken as true (`2 v`) or
 # as false (`2 v + 1`). Clause `k` is the `k`-th given; the clauses the
 # search derives are numbered after them, in the order derived.
 #
@@ -39,14 +40,17 @@ export record Derived
     hints~List Nat
 
 # How the search ended: every clause satisfied at once (`values`, the value
-# of each variable); a refutation (`derived`, every clause derived in the
+# of each variable); the clauses unsatisfiable, with a refutation (`derived`, every clause derived in the
 # order derived, the last one empty, and `learned`, how many conflicts it
 # analysed: each gave a learned clause, and none means unit propagation
 # alone refuted the clauses); or out of work.
 export enum Ended
-    Satisfied values        : values~List Bool
-    Refuted derived learned : derived~List Derived, learned~Nat
-    OutOfWork
+    Satisfied values              : values~List Bool
+    Unsatisfiable derived learned : derived~List Derived, learned~Nat
+    Exhausted
+    # In a state the search can't be in (`what` says which): a bug, never
+    # an answer.
+    Failed what                   : what~String
 
 export record Searched
     ended~Ended
@@ -113,11 +117,11 @@ record Db
     derived~List Derived
 
 # How much activity a conflict adds, conflicts since the last restart,
-# restarts so far, and conflicts so far.
+# how many conflicts the next restart waits for, and conflicts so far.
 record Stats
     bump~Nat
     conflicts~Nat
-    restarts~Nat
+    interval~Nat
     learned~Nat
 
 record State
@@ -329,12 +333,14 @@ record Analysed
     state~State
     learned~Learned
     left~Nat
+    stuck~Bool
 
 # The marks after resolving, what was learned, and the work left.
 record Resolved
     marks~Marks
     learned~Learned
     left~Nat
+    stuck~Bool
 
 let NOTHING = Learned [] [] 0 []
 
@@ -386,13 +392,13 @@ fn analyze st conflict budget -> r : st~State, conflict~Nat, budget~Nat, r~Analy
                     let m = mark bare tr.level (Marks seen [] 0 [] []) cl (len vals)
                     let cost = list.length cl
                     let done = if cost >= budget
-                        Resolved m NOTHING 0
+                        Resolved m NOTHING 0 False
                     else
                         resolve bare db tr.level m tr.lits [] conflict (budget - cost)
                     match bare
                         Vars vals2 levels2 reasons2 phases2 acts2 _ ->
                             let cleared = clear done.marks.seen done.marks.vars
-                            Analysed (State (Vars vals2 levels2 reasons2 phases2 acts2 cleared) tr db ss) done.learned done.left
+                            Analysed (State (Vars vals2 levels2 reasons2 phases2 acts2 cleared) tr db ss) done.learned done.left done.stuck
 
 fn clear seen vs -> r : seen~Array Bool, vs~List Nat, r~Array Bool
     match vs
@@ -408,10 +414,12 @@ fn resolve vs db level m trail used conflict budget -> r : vs~Vars, db~Db, level
                                                            r.left <= budget
     decreasing budget
     match trail
-        []        -> Resolved m NOTHING budget
+        # The trail ran out before one literal of the conflict's level was
+        # left: never so, as the conflict has one.
+        []        -> Resolved m NOTHING budget True
         p :: rest ->
             if budget == 0
-                Resolved m NOTHING 0
+                Resolved m NOTHING 0 False
             else
                 let v = var_of p
                 if not (is_seen m.seen v)
@@ -419,13 +427,13 @@ fn resolve vs db level m trail used conflict budget -> r : vs~Vars, db~Db, level
                 else if m.open <= 1
                     let lits = neg p :: m.others
                     let hints = m.zeros ++ used ++ [conflict]
-                    Resolved m (Learned (second_highest vs lits) hints (back_level vs m.others 0) m.vars) (budget - 1)
+                    Resolved m (Learned (second_highest vs lits) hints (back_level vs m.others 0) m.vars) (budget - 1) False
                 else
                     let c = get vs.reasons v
                     let reason = array.to_list (clause_at db c)
                     let cost = 1 + list.length reason
                     if cost > budget
-                        Resolved m NOTHING 0
+                        Resolved m NOTHING 0 False
                     else
                         let fewer = match m
                             Marks seen vars open others zeros -> Marks seen vars (open - 1) others zeros
@@ -513,34 +521,10 @@ fn bump_all acts vs by -> r : acts~Array Nat, vs~List Nat, by~Nat, r~Array Nat
 
 # ── The search ───────────────────────────────────────────────────────────────
 
-# Conflicts before the `k`-th restart (from 0): 64 times the `k`-th term of
-# the Luby sequence (1, 1, 2, 1, 1, 2, 4, …).
-fn restart_after k -> r : k~Nat, r~Nat
-    64 * luby (k + 1) 64
-
-# The `i`-th term of the Luby sequence, from 1: `2^(n-1)` if `i` is
-# `2^n - 1`, else the term `2^(n-1) - 1` before, for the least such `2^n - 1`
-# above `i`. `fuel` bounds the recursion.
-fn luby i fuel -> r : i~Nat, fuel~Nat, r~Nat
-    decreasing fuel
-    let size = block i 1 64
-    let half = (size - 1) / 2
-    if fuel == 0 or size <= i
-        (size + 1) / 2
-    else if half < i
-        luby (i - half) (fuel - 1)
-    else
-        1
-
-# The least `2^n - 1` from `size` (one such) that is at least `i`.
-fn block i size fuel -> r : i~Nat, size~Nat, fuel~Nat, r~Nat
-    decreasing fuel
-    if size >= i or fuel == 0 then size else block i (2 * size + 1) (fuel - 1)
-
 fn search st budget -> r : st~State, budget~Nat, r~Searched, r.left <= budget
     decreasing budget
     if budget == 0
-        Searched OutOfWork 0
+        Searched Exhausted 0
     else
         let p = propagate st (budget - 1)
         match p.conflict
@@ -548,20 +532,22 @@ fn search st budget -> r : st~State, budget~Nat, r~Searched, r.left <= budget
                 if p.state.trail.level == 0
                     let cl = array.to_list (clause_at p.state.db c)
                     let empty = Derived p.state.db.count [] (reasons_of p.state.vars cl ++ [c])
-                    Searched (Refuted (list.reverse (empty :: p.state.db.derived)) p.state.stats.learned) p.left
+                    Searched (Unsatisfiable (list.reverse (empty :: p.state.db.derived)) p.state.stats.learned) p.left
                 else
                     let analysed = analyze p.state c p.left
-                    if analysed.left == 0 or analysed.learned.lits == []
-                        Searched OutOfWork 0
+                    if analysed.stuck
+                        Searched (Failed "conflict analysis found no implication point") 0
+                    else if analysed.left == 0 or analysed.learned.lits == []
+                        Searched Exhausted 0
                     else
                         search (learn analysed.state analysed.learned) (analysed.left - 1)
             None   ->
                 if p.left == 0
-                    Searched OutOfWork 0
+                    Searched Exhausted 0
                 else
                     let cost = 1 + len p.state.vars.vals
                     if cost > p.left
-                        Searched OutOfWork 0
+                        Searched Exhausted 0
                     else
                         match choose p.state.vars 0 None
                             None   -> Searched (Satisfied (values p.state.vars 0)) (p.left - cost)
@@ -571,7 +557,7 @@ fn search st budget -> r : st~State, budget~Nat, r~Searched, r.left <= budget
 # 0 after enough conflicts, a restart), and its first literal assigned.
 fn learn st learned -> r : st~State, learned~Learned, r~State
     let conflicts = st.stats.conflicts + 1
-    let restart = conflicts >= restart_after st.stats.restarts
+    let restart = conflicts >= st.stats.interval
     let bump = st.stats.bump
     let big = bump > 1000000000
     let counted = match st
@@ -580,9 +566,9 @@ fn learn st learned -> r : st~State, learned~Learned, r~State
                 Vars vals levels reasons phases acts seen ->
                     let more = bump_all acts learned.bumped bump
                     Vars vals levels reasons phases (if big then array.map (\a -> a / 2) more else more) seen
-            let restarts = if restart then st.stats.restarts + 1 else st.stats.restarts
+            let interval = if restart then st.stats.interval + st.stats.interval / 2 else st.stats.interval
             let more_bump = if big then bump / 2 else bump + bump / 16 + 1
-            let stats = Stats more_bump (if restart then 0 else conflicts) restarts (st.stats.learned + 1)
+            let stats = Stats more_bump (if restart then 0 else conflicts) interval (st.stats.learned + 1)
             State bumped tr db stats
     let c = counted.db.count
     let added = derive (backjump counted learned.back) learned.lits learned.hints
@@ -631,11 +617,11 @@ fn add_once st given k -> r : st~State, given~List (List Nat), k~Nat, r~State
 fn start_units st c budget -> r : st~State, c~Nat, budget~Nat, r~Searched, r.left <= budget
     decreasing budget
     if budget == 0
-        Searched OutOfWork 0
+        Searched Exhausted 0
     else if c < st.db.count
         let cl = clause_at st.db c
         if len cl == 0
-            Searched (Refuted (list.reverse (Derived st.db.count [] [c] :: st.db.derived)) 0) (budget - 1)
+            Searched (Unsatisfiable (list.reverse (Derived st.db.count [] [c] :: st.db.derived)) 0) (budget - 1)
         else if len cl == 1
             let l = cl[0]
             let vl = value st.vars l
@@ -643,7 +629,7 @@ fn start_units st c budget -> r : st~State, c~Nat, budget~Nat, r~Searched, r.lef
                 start_units (assign st l c) (c + 1) (budget - 1)
             else if vl == FALSE
                 let empty = Derived st.db.count [] [reason_of st.vars l, c]
-                Searched (Refuted (list.reverse (empty :: st.db.derived)) 0) (budget - 1)
+                Searched (Unsatisfiable (list.reverse (empty :: st.db.derived)) 0) (budget - 1)
             else
                 start_units st (c + 1) (budget - 1)
         else
@@ -658,4 +644,4 @@ export fn search_clauses vars given budget -> r : vars~Nat, given~List (List Nat
     let vs = (Vars (array.repeat vars UNSET) (array.repeat vars 0) (array.repeat vars NONE) (array.repeat vars False)
               (array.repeat vars 0) (array.repeat vars False))
     let db = add_given (Db (array.from_list []) 0 (array.repeat (2 * vars) []) []) given
-    start_units (add_once (State vs (Trail [] 0 [] 0 []) db (Stats 1 0 0 0)) given 0) 0 budget
+    start_units (add_once (State vs (Trail [] 0 [] 0 []) db (Stats 1 0 64 0)) given 0) 0 budget
