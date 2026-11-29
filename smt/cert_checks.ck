@@ -2,16 +2,18 @@
 # each changed in one way it must reject (a hint that leaves two literals
 # open, a clause number past those added, a last clause that isn't empty,
 # an atom that isn't a closed `Bool`, a structure clause that isn't one, a
-# chain of equalities that doesn't connect, a datatype step at the wrong
-# constructor or sort), and what `smt.solve` finds (more in
-# `solve_checks.ck`). Every `ckc check` of this file runs them.
+# chain of equalities that doesn't connect, a linear combination that
+# doesn't cancel, a datatype step at the wrong constructor or sort), the
+# arithmetic and datatype steps at models, and what `smt.solve` finds (more
+# in `solve_checks.ck`). Every `ckc check` of this file runs them.
 
 module cert_checks
 
 import std.list
 import smtlib (Query)
 import term (Sort, Term, Context, Var, App, Prim, Num, Boolean, Fun, Con, Is, Sel, Eq)
-import cert (Refutation, Lit, Fact, NotGoal, Structure, Resolve, Refl, Symm, Trans, Cong, SelCon, IsCon, Distinct, Inject, Shape)
+import cert (Refutation, Lit, Fact, NotGoal, Structure, Resolve, Refl, Symm, Trans, Cong, Linear, EqLe, EqGe, Split)
+import cert (SelCon, IsCon, Distinct, Inject, Shape)
 import model (Model, Value, Truth, Element, ArrayElem, Countable, Constructed)
 import solve (Limits, Proved, GaveUp, Incomplete)
 
@@ -239,6 +241,157 @@ lemma old_arrays_give_arrays c goal refutation m s a b i j x : c~Context, goal~T
         have old s a b i j x [] [] s (Var 0)
         have model.arrays_split c m s a b i j x [] [] s (Var 0)
 
+# ── Linear arithmetic ────────────────────────────────────────────────────────
+
+# `x` is the 0th function, `y` the 1st.
+let LIA = b"(set-logic ALL)(declare-const x Int)(declare-const y Int)"
+let LIA_ONLY = LIA ++ b"(assert (not false))(check-sat)"
+let X = App (Fun 0) []
+let Y = App (Fun 1) []
+
+fn int n -> t : n~Nat, t~Term
+    App (Num n) []
+
+fn op o a b -> t : o~term.Op, a~Term, b~Term, t~Term
+    App (Prim o) [a, b]
+
+fn yes t -> l : t~Term, l~Lit
+    Lit True t
+
+# A model with `x` and `y` given.
+fn xy vx vy -> m : vx~Int, vy~Int, m~Model
+    let funs = \f _ -> if f == 0 then Some (model.Integer vx) else Some (model.Integer vy)
+    model.without_arrays funs (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+# A term twice in one constraint: `x + x <= 1` and `x >= 1` are `x + x - 1
+# <= 0` and `-x <= -1`; 1 and 2 of them cancel `x` (1 + 1 - 2) and give
+# `0 <= -1`.
+let TWICE = [yes (op term.Le (op term.Add X X) (int 1)), yes (op term.Ge X (int 1))]
+
+check cert.farkas TWICE [1, 2]
+# With 1 and 3, `x` doesn't cancel (1 + 1 - 3), though the bound is
+# negative (1 - 3).
+check not (cert.farkas TWICE [1, 3])
+let TWICE_SRC = LIA ++ b"(assert (<= (+ x x) 1))(assert (>= x 1))(assert (not false))(check-sat)"
+check checks TWICE_SRC [Fact 0, Fact 1, Linear TWICE [1, 2], Resolve [] [0, 1, 2]]
+check not (checks TWICE_SRC [Fact 0, Fact 1, Linear TWICE [1, 3], Resolve [] [0, 1, 2]])
+
+# Two terms with one value in the model but different as terms: `(f a)`
+# and `(f b)` with `a = b`. `farkas` keeps them apart, so they don't cancel.
+let FAB = b"(set-logic ALL)(declare-fun f (Int) Int)(declare-const a Int)(declare-const b Int)(assert (= a b))(assert (<= (f a) 0))(assert (>= (f b) 1))(assert (not false))(check-sat)"
+let FA = App (Fun 0) [App (Fun 1) []]
+let FB = App (Fun 0) [App (Fun 2) []]
+let APART = [yes (op term.Le FA (int 0)), yes (op term.Ge FB (int 1))]
+
+check not (cert.farkas APART [1, 1])
+check not (checks FAB [Fact 1, Fact 2, Linear APART [1, 1], Resolve [] [0, 1, 2]])
+
+# Refused: a combination whose bound isn't negative (`x <= 1`, `x >= 1`
+# give `0 <= 0`); a missing or an extra coefficient; an equality, true or
+# false; a literal that isn't a comparison.
+let EQUAL = [yes (op term.Le X (int 1)), yes (op term.Ge X (int 1))]
+
+check not (cert.farkas EQUAL [1, 1])
+check not (cert.farkas TWICE [1])
+check not (cert.farkas TWICE [1, 2, 3])
+check not (cert.farkas [yes (op Eq X (int 1)), yes (op term.Ge X (int 2))] [1, 1])
+check not (cert.farkas [Lit False (op Eq X (int 1)), yes (op term.Ge X (int 2))] [1, 1])
+check not (cert.farkas [yes (App (Boolean False) []), yes (op term.Ge X (int 2))] [1, 1])
+# `<` is `<= -1` on integers: `x < 1` and `x > 0` can't both hold.
+check cert.farkas [yes (op term.Lt X (int 1)), yes (op term.Gt X (int 0))] [1, 1]
+# A false literal states the opposite comparison, for each of the four:
+# not `x <= 0` and not `x >= 1` can't both hold, nor not `x > 0` and not
+# `x < 1`.
+check cert.farkas [Lit False (op term.Le X (int 0)), Lit False (op term.Ge X (int 1))] [1, 1]
+check cert.farkas [Lit False (op term.Gt X (int 0)), Lit False (op term.Lt X (int 1))] [1, 1]
+# A false literal in a refutation `checks` accepts: `(not (> x 0))` and
+# `(>= x 1)`.
+let NOT_GT = App (Prim term.Not) [op term.Gt X (int 0)]
+let NOT_GT_SRC = LIA ++ b"(assert (not (> x 0)))(assert (>= x 1))(assert (not false))(check-sat)"
+check checks NOT_GT_SRC [Fact 0, Fact 1, Structure NOT_GT 0,
+                         Linear [Lit False (op term.Gt X (int 0)), yes (op term.Ge X (int 1))] [1, 1], Resolve [] [0, 2, 1, 3]]
+# Unary `-`: `-x >= 0` and `x >= 1`.
+check cert.farkas [yes (op term.Ge (App (Prim term.Neg) [X]) (int 0)), yes (op term.Ge X (int 1))] [1, 1]
+# A constant on the right of `*`: `x * 2 <= 1` and `x >= 1`.
+check cert.farkas [yes (op term.Le (op term.Mul X (int 2)) (int 1)), yes (op term.Ge X (int 1))] [1, 2]
+# A product of two terms is one opaque term: the same product cancels, and
+# `x * y` against `y * x` doesn't.
+check cert.farkas [yes (op term.Le (op term.Mul X Y) (int 0)), yes (op term.Ge (op term.Mul X Y) (int 1))] [1, 1]
+check not (cert.farkas [yes (op term.Le (op term.Mul X Y) (int 0)), yes (op term.Ge (op term.Mul Y X) (int 1))] [1, 1])
+# A literal with coefficient 0 is left out of the sum.
+check cert.farkas [yes (op term.Le X (int 0)), yes (op term.Ge Y (int 5)), yes (op term.Ge X (int 1))] [1, 0, 1]
+# No literals: `0 <= 0`, refused.
+check not (cert.farkas [] [])
+
+# `sum_meaning` at a model: `(+ (* 2 x) (- x 1))` is 8 where `x` is 3, and
+# so is its sum.
+let SUM = op term.Add (op term.Mul (int 2) X) (op term.Sub X (int 1))
+
+check model.eval (context LIA_ONLY) (xy 3 0) SUM == Ok (model.Integer 8)
+check cert.sum_value (context LIA_ONLY) (xy 3 0) (cert.sum_of SUM) == Some 8
+
+# `constraints_hold` and `combine_sound` at a model where the literals hold:
+# `x + x <= 2` and `x >= 1` at `x = 1`; each constraint, and their
+# combination, are satisfied.
+let HOLD = [yes (op term.Le (op term.Add X X) (int 2)), yes (op term.Ge X (int 1))]
+
+check list.all (\l -> cert.lit_holds (context LIA_ONLY) (xy 1 0) l) HOLD
+fn held ls ks -> r : ls~List Lit, ks~List Nat, r~Bool
+    match cert.all_constraints ls
+        Some cs ->
+            let combined = match cert.combine cs ks
+                Some s -> cert.satisfied (context LIA_ONLY) (xy 1 0) s
+                None   -> False
+            cert.all_satisfied (context LIA_ONLY) (xy 1 0) cs and combined
+        None    -> False
+
+check held HOLD [1, 2]
+
+# `linear_sound`: the clause of an accepted `Linear` is true at a model; at
+# `x = 1` `x + x <= 1` is false.
+check cert.clause_holds (context LIA_ONLY) (xy 1 0) (cert.negate_all TWICE)
+check model.fails (context LIA_ONLY) (xy 1 0) (op term.Le (op term.Add X X) (int 1))
+
+# `EqLe` and `EqGe`: their clauses, and true at a model where `x = y`.
+check cert.step_clause (context LIA_ONLY) (App (Boolean False) []) (EqLe X Y) == Some [Lit False (op Eq X Y), yes (op term.Le X Y)]
+check cert.step_clause (context LIA_ONLY) (App (Boolean False) []) (EqGe X Y) == Some [Lit False (op Eq X Y), yes (op term.Ge X Y)]
+check model.holds (context LIA_ONLY) (xy 2 2) (op Eq X Y)
+check cert.clause_holds (context LIA_ONLY) (xy 2 2) (cert.eqle_clause X Y)
+check cert.clause_holds (context LIA_ONLY) (xy 2 2) (cert.eqge_clause X Y)
+# `x = y`, so `x <= y`: a refutation of `x = y` with `x > y`.
+let EQ_GT = LIA ++ b"(assert (= x y))(assert (> x y))(assert (not false))(check-sat)"
+check checks EQ_GT [Fact 0, Fact 1, EqLe X Y, Linear [yes (op term.Le X Y), yes (op term.Gt X Y)] [1, 1], Resolve [] [0, 2, 1, 3]]
+# On a declared sort or on `Bool`s, a comparison isn't a closed term, so
+# `EqLe`, `EqGe` and `Split` are refused there: each added to a refutation
+# `checks` accepts (`CHAINED`, `GOOD`) makes it refused.
+check not (checks CHAIN [Fact 0, Fact 1, NotGoal, Trans A B C, EqLe A B, Resolve [] [0, 1, 3, 2]])
+check not (checks CHAIN [Fact 0, Fact 1, NotGoal, Trans A B C, EqGe A B, Resolve [] [0, 1, 3, 2]])
+check not (checks CHAIN [Fact 0, Fact 1, NotGoal, Trans A B C, Split A B, Resolve [] [0, 1, 3, 2]])
+check not (checks AND [Fact 0, NotGoal, Structure PQ 2, EqLe P Q, Resolve [] [0, 2, 1]])
+check not (checks AND [Fact 0, NotGoal, Structure PQ 2, EqGe P Q, Resolve [] [0, 2, 1]])
+check not (checks AND [Fact 0, NotGoal, Structure PQ 2, Split P Q, Resolve [] [0, 2, 1]])
+# On `Int`s, the same step in the same place is accepted.
+check checks NE [Fact 0, Fact 1, Fact 2, Structure NOT_EQ 0, Split X Y, EqLe X Y,
+                 Linear [yes (op term.Lt X Y), yes (op term.Le Y X)] [1, 1],
+                 Linear [yes (op term.Lt Y X), yes (op term.Le X Y)] [1, 1], Resolve [] [0, 3, 1, 2, 6, 7, 4]]
+
+# `Split`: its clause, true at each of three models, by a different
+# disjunct at each.
+let SPLIT = cert.split_clause X Y
+
+check cert.step_clause (context LIA_ONLY) (App (Boolean False) []) (Split X Y) == Some SPLIT
+check cert.clause_holds (context LIA_ONLY) (xy 2 2) SPLIT and model.holds (context LIA_ONLY) (xy 2 2) (op Eq X Y)
+check cert.clause_holds (context LIA_ONLY) (xy 1 2) SPLIT and model.holds (context LIA_ONLY) (xy 1 2) (op term.Lt X Y)
+check cert.clause_holds (context LIA_ONLY) (xy 3 2) SPLIT and model.holds (context LIA_ONLY) (xy 3 2) (op term.Lt Y X)
+# `x != y`, `x <= y` and `y <= x` can't all hold: `Split`, then `Linear`
+# twice (the fact `(not (= x y))` gives `(= x y)` false by its structure).
+let NE = LIA ++ b"(assert (not (= x y)))(assert (<= x y))(assert (<= y x))(assert (not false))(check-sat)"
+let NOT_EQ = App (Prim term.Not) [op Eq X Y]
+
+check checks NE [Fact 0, Fact 1, Fact 2, Structure NOT_EQ 0, Split X Y,
+                 Linear [yes (op term.Lt X Y), yes (op term.Le Y X)] [1, 1],
+                 Linear [yes (op term.Lt Y X), yes (op term.Le X Y)] [1, 1], Resolve [] [0, 3, 1, 2, 5, 6, 4]]
+
 # ── Datatypes ────────────────────────────────────────────────────────────────
 
 # `L` is datatype 0, with a parameter: `nil` is its constructor 0 and `cons`
@@ -246,7 +399,6 @@ lemma old_arrays_give_arrays c goal refutation m s a b i j x : c~Context, goal~T
 # functions.
 let LIST = b"(set-logic ALL)(declare-datatypes ((L 1)) ((par (T) ((nil) (cons (hd T) (tl (L T)))))))(declare-const xs (L Int))(declare-const y Int)(declare-const z Int)"
 let XS = App (Fun 0) []
-let Y = App (Fun 1) []
 let Z = App (Fun 2) []
 let NIL = App (Con 0 0 [term.Int]) []
 let Y_NIL = App (Con 0 1 [term.Int]) [Y, NIL]
