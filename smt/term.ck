@@ -167,7 +167,8 @@ export enum DefKind
 # `outside` is only how the axiom is written: how many of `body`'s leading
 # `=>` premises the text has outside the `forall`, `(=> g (forall xs b))`
 # for `forall xs, (=> g b)`. Such a premise has no variable of `xs`, so the
-# two say the same; nothing but `smtlib.write` reads it.
+# two say the same; only `smtlib`'s reader and writer read it (`axiom_of`,
+# `split`, `w_axiom`, `leaf_fits`, `premise_of`, `w_leaf`).
 export record Axiom
     vars~List (Name, Sort)
     body~Term

@@ -1,8 +1,9 @@
 # smtlib_checks.ck — `check`s of how `smtlib.render` writes an assertion
 # that the reader read as several commands (`split`, `Layout`): back as the
-# one assertion it was, and, where a layout doesn't fit its commands, one
-# assertion per command, which says the same. Every `ckc check` of this
-# file runs them.
+# one assertion it was; and, where a layout isn't one the reader makes of
+# its commands (`grouped`: it doesn't fit them, has no axiom, or would
+# straddle the goal), one assertion per command, which says the same.
+# Every `ckc check` of this file runs them.
 
 module smtlib_checks
 
@@ -45,3 +46,18 @@ check rendered SPLIT (Some [One, One, Under (Both [One, One])]) == Some APART
 check rendered SPLIT (Some [One, One, Both [Both [One, One]]]) == Some APART
 check rendered SPLIT (Some [One, One, Both [One, One, One]]) == Some APART
 check rendered SPLIT (Some []) == Some APART
+
+# A group that would straddle the goal: the fact before it, the axiom after.
+let ACROSS = HEAD ++ b"(assert (>= n 0))\n" ++ TAIL_GOAL ++ b"(assert " ++ AXIOM ++ b")\n(check-sat)\n"
+let TAIL_GOAL = b"(assert (not (>= (f 1) 0)))\n"
+check rendered ACROSS (Some [One, One, Both [One, One]]) == Some ACROSS
+
+# Leaves whose first premises differ aren't under one `=>`.
+let DIFFER = HEAD ++ b"(assert (=> (>= n 0) (>= n 1)))\n(assert (=> (>= n 2) " ++ AXIOM ++ b"))\n" ++ TAIL
+check rendered DIFFER None == Some DIFFER
+check rendered DIFFER (Some [One, One, Under (Both [One, One])]) == Some DIFFER
+
+# A group without an axiom isn't one the reader makes: its facts are written
+# apart, though `(=> (>= n 0) (and (>= n 1) (>= n 2)))` would say the same.
+let FACTS = HEAD ++ b"(assert (=> (>= n 0) (>= n 1)))\n(assert (=> (>= n 0) (>= n 2)))\n" ++ TAIL
+check rendered FACTS (Some [One, One, Under (Both [One, One])]) == Some FACTS

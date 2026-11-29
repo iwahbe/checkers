@@ -221,7 +221,7 @@ export record Opt
 # and the goal is a fact of the whole context.
 #
 # `layout` is how the context's commands are grouped into the text's
-# commands, in order: one `Layout` for each, which `Group`s more than one
+# commands, in order: one `Layout` for each, which covers more than one
 # command where one assertion was read as several (`split`). It carries no
 # meaning either, and only `render` reads it; past its end, each command is
 # its own.
@@ -245,13 +245,13 @@ export enum Layout
     Both parts : parts~List Layout
 
 # How many commands `l` groups.
-export fn leaves l -> n : l~Layout, n~Nat
+fn leaves l -> n : l~Layout, n~Nat
     match l
         One     -> 1
         Under b -> leaves b
         Both ps -> all_leaves ps
 
-export fn all_leaves ls -> n : ls~List Layout, n~Nat
+fn all_leaves ls -> n : ls~List Layout, n~Nat
     match ls
         []        -> 0
         l :: rest -> leaves l + all_leaves rest
@@ -489,8 +489,10 @@ fn term_from src sig vars e -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), e
                 let_term src sig vars args p
             else if n == b"lambda"
                 lambda_term src sig vars args p
-            else if n == b"forall" or n == b"exists"
-                Err (Error hp (b"a quantifier is in the subset `ckc` writes only in an assertion of `forall`s and facts joined by `and` and under `=>`s with no variable bound, such as `(assert (=> g (and A (forall …))))`"))
+            else if n == b"forall"
+                Err (Error hp b"a `forall` is in the subset `ckc` writes only at the top of an assertion, under `=>`s with no variable bound, and as a part of an `and` of two or more parts, such as `(assert (=> g (and A (forall …))))`")
+            else if n == b"exists"
+                Err (Error hp b"`exists` is outside the subset `ckc` writes")
             else if n == b"!"
                 Err (Error hp b"`!` is in the subset `ckc` writes only around a `forall`'s body, or around an assertion to name it, `(assert (! TERM :named NAME))`")
             else if n == b"as"
@@ -960,7 +962,7 @@ fn body src es opts logic c held broken lay -> r : src~Bytes, es~List (SExpr src
                             let (d, h, l) = try keep src c held [Assume a None] One p lay
                             body src rest opts logic d h broken l
                         None   ->
-                            if splits t
+                            if holds_axiom t
                                 let (cmds, shape) = try split src sig plain t []
                                 let (d, h, l) = try keep src c held cmds shape p lay
                                 body src rest opts logic d h broken l
@@ -982,27 +984,20 @@ fn body src es opts logic c held broken lay -> r : src~Bytes, es~List (SExpr src
                 _                                         ->
                     Err (Error (at e) b"expected a command")
 
-# Whether the assertion `e` is read as several commands (`split`): an `and`
-# of two or more parts, alone or under `=>`s, with a `forall` at one of its
-# leaves. (`axiom_of` reads one `forall` under `=>`s.)
-fn splits e -> r : e~SExpr src, r~Bool
-    match e
-        Node (Leaf (Symbol a False) _ :: parts) _ if a == b"and" -> list.length parts >= 2 and axiom_among parts
-        Node [Leaf (Symbol i False) _, _, b] _ if i == b"=>" -> splits b
-        _ -> False
-
-# Whether one of `es`, read as a leaf of `split`, is or holds a `forall`.
-fn axiom_among es -> r : es~List (SExpr src), r~Bool
-    match es
-        []        -> False
-        e :: rest -> axiom_leaf e or axiom_among rest
-
-fn axiom_leaf e -> r : e~SExpr src, r~Bool
+# Whether the assertion `e` is or holds a `forall` at a leaf of `split`:
+# under `=>`s and in `and`s of two or more parts. One that isn't one
+# `forall` under `=>`s (`axiom_of`) is read as several commands (`split`).
+fn holds_axiom e -> r : e~SExpr src, r~Bool
     match e
         Node (Leaf (Symbol f False) _ :: _) _ if f == b"forall" -> True
         Node (Leaf (Symbol a False) _ :: parts) _ if a == b"and" -> list.length parts >= 2 and axiom_among parts
-        Node [Leaf (Symbol i False) _, _, b] _ if i == b"=>" -> axiom_leaf b
+        Node [Leaf (Symbol i False) _, _, b] _ if i == b"=>" -> holds_axiom b
         _ -> False
+
+fn axiom_among es -> r : es~List (SExpr src), r~Bool
+    match es
+        []        -> False
+        e :: rest -> holds_axiom e or axiom_among rest
 
 # The commands the assertion `e` says, read under `premises` (innermost
 # first), and how it is written. `(assert (and A B))` says what `(assert A)`
@@ -1018,10 +1013,10 @@ fn split src sig plain e premises -> r : src~Bytes, sig~Sig, plain~List Nat, e~S
             Ok ([Assume (Axiom a.vars (under premises a.body) a.patterns (a.outside + list.length premises)) None], One)
         None   ->
             match e
-                Node (Leaf (Symbol a False) _ :: parts) _ if a == b"and" and list.length parts >= 2 and axiom_among parts ->
+                Node (Leaf (Symbol a False) _ :: parts) _ if a == b"and" and holds_axiom e ->
                     let (cmds, shapes) = try split_all src sig plain parts premises
                     Ok (cmds, Both shapes)
-                Node [Leaf (Symbol i False) _, g, b] _ if i == b"=>" and axiom_leaf b ->
+                Node [Leaf (Symbol i False) _, g, b] _ if i == b"=>" and holds_axiom e ->
                     let premise = try term_of src sig [] g Bool b"a premise"
                     let (cmds, shape) = try split src sig plain b (premise :: premises)
                     Ok (cmds, Under shape)
@@ -1138,14 +1133,14 @@ fn plain_funs ds -> r : ds~List (Nat, Def), r~List Nat
 # The assertion `(assert (! e :named name))`: an axiom if `e` is one
 # (`axiom_of`), else a fact.
 fn named src c e name -> r : src~Bytes, c~Context, e~SExpr src, name~Name, r~Result Command (Error src)
-    if splits e
-        Err (Error (at e) b"an assertion of facts and `forall`s joined by `and` is in the subset `ckc` writes only without a name: it is read as several assertions")
-    else
-        match axiom_of src (term.signature c) (plain_funs (term.defs c)) e
-            Some r ->
-                let a = try r
-                Ok (Assume a (Some name))
-            None   ->
+    match axiom_of src (term.signature c) (plain_funs (term.defs c)) e
+        Some r ->
+            let a = try r
+            Ok (Assume a (Some name))
+        None   ->
+            if holds_axiom e
+                Err (Error (at e) b"an assertion of facts and `forall`s joined by `and` is in the subset `ckc` writes only without a name: it is read as several assertions")
+            else
                 let t = try term_of src (term.signature c) [] e Bool b"an assertion"
                 Ok (Assert t (Some name))
 
@@ -1906,8 +1901,8 @@ fn w_patterns sig env ps acc -> r : sig~Sig, env~List Name, ps~List (List Term),
         p :: rest -> w_patterns sig env rest (b")" :: w_term_list sig env p (b" :pattern (" :: acc))
 
 # Commands, with the negated goal after the first `k` of them, grouped as
-# `ls` says: a group that `fits` its commands, and ends before the goal, is
-# one assertion; any other command is its own.
+# `ls` says: a group that is `grouped` with its commands, and ends before
+# the goal, is one assertion; any other command is its own.
 fn w_with_goal sig cs ls k g acc -> r : sig~Sig, cs~List Command, term.commands_ok sig cs, ls~List Layout, k~Nat,
                                         k <= list.length cs, g~Term, term.heads_ok sig g, term.scoped 0 g,
                                         acc~List Bytes, r~List Bytes
@@ -1920,7 +1915,7 @@ fn w_with_goal sig cs ls k g acc -> r : sig~Sig, cs~List Command, term.commands_
                 match ls
                     l :: more if grouped l cs and leaves l <= k ->
                         have commands_drop sig (leaves l) cs
-                        let a = b")\n" :: w_group sig l cs 0 (b"(assert " :: acc)
+                        let a = b")\n" :: w_group sig l cs [] (b"(assert " :: acc)
                         w_with_goal sig (list.drop (leaves l) cs) more (k - leaves l) g a
                     _ -> w_with_goal sig rest (list.drop 1 ls) (k - 1) g (w_command sig c acc)
 
@@ -1933,21 +1928,32 @@ fn w_groups sig cs ls acc -> r : sig~Sig, cs~List Command, term.commands_ok sig 
             match ls
                 l :: more if grouped l cs ->
                     have commands_drop sig (leaves l) cs
-                    w_groups sig (list.drop (leaves l) cs) more (b")\n" :: w_group sig l cs 0 (b"(assert " :: acc))
+                    w_groups sig (list.drop (leaves l) cs) more (b")\n" :: w_group sig l cs [] (b"(assert " :: acc))
                 _ -> w_groups sig rest (list.drop 1 ls) (w_command sig c acc)
 
-# Whether `l` groups two or more commands and the first of `cs` are
-# written as it says (`fits`).
-fn grouped l cs -> r : l~Layout, cs~List Command, r~Bool, r implies 1 <= leaves l and leaves l <= list.length cs
+# Whether the first commands of `cs` can be written as `l`, as the reader
+# makes it (`split`): two or more of them, at least one an axiom, and
+# written as `l` says (`fits`).
+fn grouped l cs -> r : l~Layout, cs~List Command, r~Bool,
+                       r implies 1 <= leaves l and leaves l <= list.length cs and fits l cs []
     match l
         One -> False
-        _   -> 1 <= leaves l and leaves l <= list.length cs and fits l cs []
+        _   -> 2 <= leaves l and leaves l <= list.length cs and assumes (list.take (leaves l) cs) and fits l cs []
+
+# Whether one of `cs` is an axiom.
+fn assumes cs -> r : cs~List Command, r~Bool
+    match cs
+        []        -> False
+        c :: rest ->
+            match c
+                Assume _ _ -> True
+                _          -> assumes rest
 
 # Whether the first commands of `cs` can be written as `l`, under the
 # premises `prems` already written outside (outermost first): each command
 # an unnamed fact or axiom that has them, in that order, as its first
-# premises, each of which has no variable bound, and each `and` of two or
-# more parts.
+# premises (an axiom outside its `forall`), each of which has no variable
+# bound, and each `and` of two or more parts.
 fn fits l cs prems -> r : l~Layout, cs~List Command, prems~List Term, r~Bool
     match l
         One     ->
@@ -2007,47 +2013,44 @@ fn past_premises d t -> r : d~Nat, t~Term, r~Term
             _                            -> t
 
 # The commands `l` groups, the first of `cs`, written inside one
-# assertion, with their first `d` premises already written outside. If
-# they don't `fit`, this still writes something; `w_with_goal` only asks
-# when they do.
-fn w_group sig l cs d acc -> r : sig~Sig, l~Layout, cs~List Command, term.commands_ok sig cs, d~Nat, acc~List Bytes,
-                                 r~List Bytes
+# assertion, under the premises `prems` already written outside.
+fn w_group sig l cs prems acc -> r : sig~Sig, l~Layout, cs~List Command, term.commands_ok sig cs, prems~List Term,
+                                     fits l cs prems, acc~List Bytes, r~List Bytes
     match l
         One     ->
             match cs
-                c :: _ -> w_leaf sig c d acc
-                []     -> acc
+                c :: _ -> w_leaf sig c prems acc
         Under b ->
             match cs
                 c :: _ ->
-                    match premise_of c d
-                        Some g if term.scoped 0 g ->
-                            have premise_heads sig c d g
-                            b")" :: w_group sig b cs (d + 1) (b" " :: w_term sig [] g (b"(=> " :: acc))
-                        _ -> w_group sig b cs (d + 1) acc
-                []     -> acc
-        Both ps -> b")" :: w_parts sig ps cs d (b"(and" :: acc)
+                    match premise_of c (list.length prems)
+                        Some g ->
+                            have premise_heads sig c (list.length prems) g
+                            b")" :: w_group sig b cs (prems ++ [g]) (b" " :: w_term sig [] g (b"(=> " :: acc))
+        Both ps -> b")" :: w_parts sig ps cs prems (b"(and" :: acc)
 
-fn w_parts sig ps cs d acc -> r : sig~Sig, ps~List Layout, cs~List Command, term.commands_ok sig cs, d~Nat,
-                                  acc~List Bytes, r~List Bytes
+fn w_parts sig ps cs prems acc -> r : sig~Sig, ps~List Layout, cs~List Command, term.commands_ok sig cs,
+                                      prems~List Term, fits_all ps cs prems, acc~List Bytes, r~List Bytes
     match ps
         []        -> acc
         p :: rest ->
             have commands_drop sig (leaves p) cs
-            w_parts sig rest (list.drop (leaves p) cs) d (w_group sig p cs d (b" " :: acc))
+            w_parts sig rest (list.drop (leaves p) cs) prems (w_group sig p cs prems (b" " :: acc))
 
-# A fact or an axiom, without its first `d` premises, inside an assertion.
-fn w_leaf sig c d acc -> r : sig~Sig, c~Command, term.command_ok sig c, d~Nat, acc~List Bytes, r~List Bytes
+# An unnamed fact or axiom, without the premises `prems` already written
+# outside it, inside an assertion.
+fn w_leaf sig c prems acc -> r : sig~Sig, c~Command, term.command_ok sig c, prems~List Term, leaf_fits c prems,
+                                 acc~List Bytes, r~List Bytes
+    let d = list.length prems
     match c
-        Assert t _ ->
+        Assert t None ->
             have skip_heads sig d t
             have skip_scoped 0 d t
             w_term sig [] (past_premises d t) acc
-        Assume a _ ->
+        Assume a None ->
             have skip_heads sig d a.body
             have skip_scoped (list.length a.vars) d a.body
-            w_axiom sig a.vars (if d <= a.outside then a.outside - d else 0) (past_premises d a.body) a.patterns acc
-        _          -> w_command sig c acc
+            w_axiom sig a.vars (a.outside - d) (past_premises d a.body) a.patterns acc
 
 lemma skip_heads sig d t : sig~Sig, d~Nat, t~Term, term.heads_ok sig t
     ensures term.heads_ok sig (past_premises d t)
