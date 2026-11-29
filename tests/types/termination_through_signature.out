@@ -1,0 +1,25 @@
+error[E0301]: cannot show that `by_post`, `names_it` terminate: no measure found that every recursive call makes smaller
+  --> termination_through_signature.ck:16:41
+   |
+16 | fn names_it x -> r : x~Nat, r~Nat, r == by_post x
+   |                                         ^^^^^^^^^ used in `names_it`'s signature
+   = note: measures tried, none shown smaller here: `x` and `x`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: cannot show that `walk`, `named` terminate: they call each other, and no argument gets structurally smaller around `named` → `walk` → `named`
+  --> termination_through_signature.ck:23:39
+   |
+23 | fn named t -> r : t~Tree, r~Nat, r == walk t
+   |                                       ^^^^ used in `named`'s signature
+   = note: the cycle: `named`'s signature uses `walk` on line 23, then `walk` calls `named` on line 21
+   = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `named`, or mark it `partial`
+
+error[E0450]: cannot prove that `up` terminates: `x` may not get smaller in this call
+  --> termination_through_signature.ck:31:35
+   |
+31 | fn up x -> r : x~Nat, r~Nat, r == down (x + 1)
+   |                                   ^^^^^^^^^^^^ `decreasing x` must be smaller here than on entry to `up`
+   = note: counterexample: x = 0, r = 0
+   = help: make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first
+
+termination_through_signature.ck: 3 errors, 0 warnings
