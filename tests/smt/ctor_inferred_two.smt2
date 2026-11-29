@@ -1,0 +1,6 @@
+(set-logic ALL)
+(declare-datatypes ((Pair 2)) ((par (A B) ((pair (first A) (second B))))))
+(declare-const p (Pair Int Bool))
+(assert (= p (pair 1 true)))
+(assert (not (second p)))
+(check-sat)

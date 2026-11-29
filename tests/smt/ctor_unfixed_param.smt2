@@ -1,0 +1,6 @@
+(set-logic ALL)
+(declare-datatypes ((Tagged 2)) ((par (A B) ((tagged (tag A))))))
+(declare-const t (Tagged Int Bool))
+(assert (= t (tagged 1)))
+(assert (not (= (tag t) 1)))
+(check-sat)

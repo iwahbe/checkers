@@ -498,8 +498,94 @@ fn named_apply src sig vars n hp args -> r : src~Bytes, sig~Sig, vars~List (Name
     else if args == []
         Err (Error hp NO_ARGUMENTS)
     else
-        let h = try head_of src sig n hp (list.length args)
-        apply_to src sig vars h args hp
+        match parametric_ctor sig n (list.length args)
+            Some (d, k) ->
+                let (ts, ss) = try terms_from src sig vars args
+                let h = try inferred src sig n d k ss hp
+                applied src sig h ts ss hp
+            None        ->
+                let h = try head_of src sig n hp (list.length args)
+                apply_to src sig vars h args hp
+
+# The constructor `n` names, given `k` arguments, if it is one of a
+# datatype with parameters: `head_of` would refuse it without `as`.
+fn parametric_ctor sig n k -> r : sig~Sig, n~Name, k~Nat, r~Option (Nat, Nat)
+    if prim_op n k != None or find_fun sig.funs n 0 != None
+        None
+    else
+        match find_ctor sig.datatypes n 0
+            Some (d, c) -> if d < len sig.datatypes and sig.datatypes[d].params != [] then Some (d, c) else None
+            None        -> None
+
+# The head of `(C t…)`, `C` the `k`-th constructor of the `d`-th datatype,
+# which has parameters, written without `as`, where `ss` are the
+# arguments' sorts: the parameters its fields' sorts take at `ss`. SMT-LIB
+# needs `(as C SORT)` only where those don't fix every parameter (2.6,
+# §3.6.4). `applied` checks the head against `ss`, so a wrong match is
+# refused, never another term.
+fn inferred src sig n d k ss p -> r : src~Bytes, sig~Sig, n~Name, d~Nat, k~Nat, ss~List Sort, p~Nat, p < len src,
+                                      r~Result Head (Error src)
+    if d >= len sig.datatypes
+        Err (Error p (b"unknown constructor " ++ shown n))
+    else
+        let dt = sig.datatypes[d]
+        match list.head (list.drop k dt.ctors)
+            None   -> Err (Error p (b"unknown constructor " ++ shown n))
+            Some c ->
+                match match_sorts (term.field_sorts c.fields) ss []
+                    None       -> Err (Error p (shown n ++ b" can't be applied to arguments of sorts " ++ sorts_text sig ss))
+                    Some bound ->
+                        match bound_params (list.length dt.params) 0 bound
+                            Some args -> Ok (Con d k args)
+                            None      ->
+                                Err (Error p (b"write " ++ shown n ++ b" as `(as " ++ n ++ b" SORT)`: its fields don't fix every parameter of its datatype"))
+
+# The parameters `Param i` of the sorts `fs` bind when they are the sorts
+# `ss`, added to `bound`; `None` if `fs` can't be `ss`.
+fn match_sorts fs ss bound -> r : fs~List Sort, ss~List Sort, bound~List (Nat, Sort), r~Option (List (Nat, Sort))
+    match (fs, ss)
+        ([], [])           -> Some bound
+        (f :: fr, s :: sr) ->
+            match match_sort f s bound
+                Some b -> match_sorts fr sr b
+                None   -> None
+        _                  -> None
+
+fn match_sort f s bound -> r : f~Sort, s~Sort, bound~List (Nat, Sort), r~Option (List (Nat, Sort))
+    match (f, s)
+        (Param i, _)            -> match lookup bound i
+            Some t -> if t == s then Some bound else None
+            None   -> Some ((i, s) :: bound)
+        (Bool, Bool)            -> Some bound
+        (Int, Int)              -> Some bound
+        (Seq a, Seq b)          -> match_sort a b bound
+        (Arr i v, Arr j w)      ->
+            match match_sort i j bound
+                Some b -> match_sort v w b
+                None   -> None
+        (Data e fa, Data e2 sa) -> if e == e2 then match_sorts fa sa bound else None
+        (Unin u fa, Unin u2 sa) -> if u == u2 then match_sorts fa sa bound else None
+        _                       -> None
+
+# The sort `bound` gives parameter `i`, if it gives one. Local because
+# `std.list` has no lookup in a list of pairs (#787).
+fn lookup bound i -> r : bound~List (Nat, Sort), i~Nat, r~Option Sort
+    match bound
+        []             -> None
+        (j, s) :: rest -> if j == i then Some s else lookup rest i
+
+# The sorts `bound` gives the parameters from `i` to `n`, if it gives each.
+fn bound_params n i bound -> r : n~Nat, i~Nat, i <= n, bound~List (Nat, Sort), r~Option (List Sort)
+    decreasing n - i
+    if i >= n
+        Some []
+    else
+        match lookup bound i
+            None   -> None
+            Some s ->
+                match bound_params n (i + 1) bound
+                    Some rest -> Some (s :: rest)
+                    None      -> None
 
 # Head `h` (at `hp`) applied to the terms `args` write.
 fn apply_to src sig vars h args hp -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), h~Head, args~List (SExpr src),
@@ -1767,16 +1853,20 @@ export fn shapes es -> r : es~List (SExpr src), r~List Shape
     list.map shape es
 
 # Whether `out` is how `render` writes `inp`, in a query whose declarations
-# are `sig`: the same, except that a constructor of a datatype without
-# parameters, written alone in `inp`, is `(as C D)` in `out`.
+# are `sig`: the same, except that a constructor written without `as` in
+# `inp` is `(as C D)` in `out`, or `(as C (D S …))` if its datatype has
+# parameters (which the reader took from the arguments' sorts). That the
+# sorts are the ones read is for the terms to show: `main roundtrip` also
+# compares the queries read.
 export fn same sig inp out -> r : sig~Sig, inp~Shape, out~Shape, r~Bool
     match (inp, out)
-        (Word a, Word b)                           -> a == b
-        (Numeric a, Numeric b)                     -> a == b
-        (Key a, Key b)                             -> a == b
-        (Word c, Group [Word a, Word c2, Word dn]) -> a == b"as" and c == c2 and bare_ctor sig c dn
-        (Group xs, Group ys)                       -> same_all sig xs ys
-        _                                          -> False
+        (Word a, Word b)                                        -> a == b
+        (Numeric a, Numeric b)                                  -> a == b
+        (Key a, Key b)                                          -> a == b
+        (Word c, Group [Word a, Word c2, Word dn])              -> a == b"as" and c == c2 and bare_ctor sig c dn
+        (Word c, Group [Word a, Word c2, Group (Word dn :: _)]) -> a == b"as" and c == c2 and parametric_of sig c dn
+        (Group xs, Group ys)                                    -> same_all sig xs ys
+        _                                                       -> False
 
 export fn same_all sig xs ys -> r : sig~Sig, xs~List Shape, ys~List Shape, r~Bool
     match (xs, ys)
@@ -1789,6 +1879,13 @@ export fn same_all sig xs ys -> r : sig~Sig, xs~List Shape, ys~List Shape, r~Boo
 fn bare_ctor sig c dn -> r : sig~Sig, c~Name, dn~Name, r~Bool
     match find_ctor sig.datatypes c 0
         Some (d, _) -> d < len sig.datatypes and sig.datatypes[d].name == dn and sig.datatypes[d].params == []
+        None        -> False
+
+# Whether `c` is a constructor of the datatype named `dn`, which has
+# parameters.
+fn parametric_of sig c dn -> r : sig~Sig, c~Name, dn~Name, r~Bool
+    match find_ctor sig.datatypes c 0
+        Some (d, _) -> d < len sig.datatypes and sig.datatypes[d].name == dn and sig.datatypes[d].params != []
         None        -> False
 
 # A shape as text.

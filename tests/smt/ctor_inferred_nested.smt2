@@ -1,0 +1,6 @@
+(set-logic ALL)
+(declare-datatypes ((Stack 1)) ((par (T) ((bottom) (onto (top T) (below (Stack T)))))))
+(declare-const s (Stack Int))
+(assert (= s (onto 1 (as bottom (Stack Int)))))
+(assert (not (= (top s) 1)))
+(check-sat)

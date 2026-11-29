@@ -1,0 +1,6 @@
+(set-logic ALL)
+(declare-datatypes ((Twin 1)) ((par (T) ((twin (left T) (right T))))))
+(declare-const t (Twin Int))
+(assert (= t (twin 1 true)))
+(assert (not (= (left t) 1)))
+(check-sat)

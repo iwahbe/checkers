@@ -1,0 +1,5 @@
+(set-logic ALL)
+(declare-datatypes ((Table 1)) ((par (T) ((table (cells (Array Int T)))))))
+(declare-const t (Table Int))
+(assert (= t (table 1)))
+(check-sat)
