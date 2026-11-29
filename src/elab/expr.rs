@@ -841,16 +841,35 @@ impl Elab {
     /// Record a reference to a definition, of this module or another (for
     /// termination: a total function may refer to no `partial` one, wherever
     /// it is defined; only the module's own take part in its recursion).
+    ///
+    /// Only a `partial` function's compiled code may refer to a `partial`
+    /// definition (§5.3). A function body's references are calls, which
+    /// termination checks (`termination_verdict`); every other reference
+    /// to one, wherever it is (a signature, a type, a proof, a `have`, an
+    /// erased argument, a constant's value, a `check`), is E0302 here.
     fn note_reference(&mut self, d: DefId, span: Span) {
-        if self.in_check {
-            if let Some(f) = self.fn_meta.get(&d).filter(|f| f.partial) {
-                let name = f.name.clone();
-                self.err(
-                    Diagnostic::error("E0302", format!("`{name}` is `partial` (it may not terminate), so a `check` cannot call it"), span)
-                        .with_help("a `check` runs while compiling, so it may call only functions that terminate"),
-                );
-            }
+        let logic = self.in_spec > 0 || self.in_proof > 0 || self.in_erased > 0 || self.in_have > 0;
+        if !logic && !self.in_check && self.cur_fn.is_some() {
+            self.note_call(d, span);
+            return;
         }
+        let Some(f) = self.fn_meta.get(&d).filter(|f| f.partial) else {
+            self.note_call(d, span);
+            return;
+        };
+        let name = f.name.clone();
+        let (what, help) = if self.in_check {
+            ("a `check` cannot call it", "a `check` runs while compiling, so it may call only functions that terminate")
+        } else if logic {
+            ("it cannot be used in a type or proof", "types and proofs may use only functions that terminate")
+        } else {
+            ("a constant's value cannot use it", "a constant's value is computed while compiling, so it may use only functions that terminate")
+        };
+        self.err(Diagnostic::error("E0302", format!("`{name}` is `partial` (it may not terminate), so {what}"), span).with_help(help));
+    }
+
+    /// A reference recorded for termination (`note_reference`).
+    fn note_call(&mut self, d: DefId, span: Span) {
         let Some(caller) = self.cur_fn else { return };
         let (args, conds) = match self.map_elem_sub.take() {
             Some(e) => (vec![Some(e.p)], e.cond.map(|c| (0, c)).into_iter().collect()),
@@ -3097,7 +3116,9 @@ impl Elab {
             }
             Stmt::Have(h) => {
                 let saved = cx.facts.len();
+                self.in_have += 1;
                 self.have(cx, h);
+                self.in_have -= 1;
                 let t = self.block_from(cx, rest, result, expected, tail);
                 cx.facts.truncate(saved);
                 t

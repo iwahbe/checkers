@@ -833,6 +833,8 @@ pub struct Elab {
     /// Inside an argument to a `ghost` parameter, or a type bound `ghost`:
     /// erased, so a `ghost` variable used there isn't used at run time.
     pub in_erased: usize,
+    /// Inside a `have`'s fact: for the prover, never compiled.
+    pub in_have: usize,
     /// Where each `ghost` local of a function is used outside a type, a
     /// specification, a proof or an erased argument, in order: the use a
     /// usage error (E0403) points at.
@@ -1202,6 +1204,7 @@ impl Elab {
             in_spec: 0,
             in_proof: 0,
             in_erased: 0,
+            in_have: 0,
             ghost_uses: HashMap::new(),
             eq_reqs: HashMap::new(),
             desc_reqs: HashMap::new(),

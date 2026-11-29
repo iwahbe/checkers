@@ -218,7 +218,7 @@ All code that may appear in types or proofs must be **total**:
   ```
 
   `list.all` promises it in its signature; `every`, in the same module, shows it in its body. An importer of `every` would need it exported `transparent`, or the promise in its signature.
-- Non-terminating code (server loops, actor bodies) is marked `partial` and lives in the `Div` effect (§8). `partial` code may never appear in a type or proof. A total function may not call a `partial` one, or refer to it (as a function value too), whatever module or package declares it (E0302). Nor may a `check` call it, directly or through the functions it reaches (E0302): a `check` runs at compile time, so it runs only code proved to terminate (§13).
+- Non-terminating code (server loops, actor bodies) is marked `partial` and lives in the `Div` effect (§8). `partial` code may never appear in a type or proof. Only a `partial` function's code may call a `partial` function or refer to it (as a function value too), whatever module or package declares it (E0302): a total function may not, nor may a signature (a `partial` function's own too: its conditions are proof obligations), a type, a lemma, a `have`, an argument to a `ghost` parameter (none of them run: they are for proofs), or a constant's value (computed while compiling, §8.9, and used by total functions). Nor may a `check` call it, directly or through the functions it reaches (E0302): a `check` runs at compile time, so it runs only code proved to terminate (§13).
 
 ---
 
