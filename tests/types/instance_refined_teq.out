@@ -12,7 +12,6 @@ error[E0371]: `h` requires `c == Int`, which class `E` doesn't
 25 |     fn h x y z -> r : x~Int, y~b, z~c, r~c, b == Int, c == Int
    |                                                       ^^^^^^^^ not implied by the class's signature
    = note: class `E` declares `fn h x y z -> r : x~a, y~b, z~c, r~c, b == a`
-   = note: the class's type equations: `b == a`
    = help: a call through class `E` needn't establish it: remove it
 
 instance_refined_teq.ck: 2 errors, 0 warnings

@@ -4285,9 +4285,8 @@ impl Elab {
             let r = e.reduce_assoc(lvl + 1, &quote(&e.g, lvl + 1, &v));
             eval(&e.g, &(0..lvl + 1).map(Val::var).collect::<crate::core::Env>(), &r)
         };
-        let class_teqs: Vec<&super::tyeq::TyEq> = csig.teqs.iter().chain(&csig.given_teqs).collect();
         let givens: Vec<super::tyeq::Given> =
-            class_teqs.iter().map(|q| super::tyeq::Given { a: at(self, &q.lhs), b: at(self, &q.rhs), text: q.text.clone() }).collect();
+            csig.teqs.iter().chain(&csig.given_teqs).map(|q| super::tyeq::Given { a: at(self, &q.lhs), b: at(self, &q.rhs), text: q.text.clone() }).collect();
         for q in &sig.teqs {
             let (l, r) = (at(self, &q.lhs), at(self, &q.rhs));
             if self.exact(lvl + 1, &l, &r) {
@@ -4297,14 +4296,12 @@ impl Elab {
             if self.exact(lvl + 1, &a, &b) {
                 continue;
             }
-            let mut d = Diagnostic::error("E0371", format!("`{member}` requires `{}`, which class `{class}` doesn't", q.text), q.span)
-                .with_label("not implied by the class's signature")
-                .with_note(note.to_string());
-            if !class_teqs.is_empty() {
-                let texts: Vec<String> = class_teqs.iter().map(|q| format!("`{}`", q.text)).collect();
-                d = d.with_note(format!("the class's type equations: {}", texts.join(", ")));
-            }
-            self.err(d.with_help(format!("a call through class `{class}` needn't establish it: remove it")));
+            self.err(
+                Diagnostic::error("E0371", format!("`{member}` requires `{}`, which class `{class}` doesn't", q.text), q.span)
+                    .with_label("not implied by the class's signature")
+                    .with_note(note.to_string())
+                    .with_help(format!("a call through class `{class}` needn't establish it: remove it")),
+            );
         }
     }
 }
