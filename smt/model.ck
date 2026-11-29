@@ -2633,9 +2633,7 @@ export lemma int_meaning c m op a b v : c~Context, m~Model, op~Op, a~Term, b~Ter
         _                                -> False
     proof
         let sig = term.signature c
-        let low = level AsGiven c m m.fuel
         have eval_is c m (App (Prim op) [a, b])
-        have app_value low AsGiven c m [] [] (Prim op) [a, b]
         have term.sort_of_app sig [] (Prim op) [a, b]
         have term.sorts_of_cons sig [] a [b]
         have term.sorts_of_cons sig [] b []
@@ -2644,28 +2642,28 @@ export lemma int_meaning c m op a b v : c~Context, m~Model, op~Op, a~Term, b~Ter
         match (term.sort_of sig [] a, term.sort_of sig [] b)
             (Ok _, Ok _) ->
                 have closed c a and closed c b
-                match (eval c m a, eval c m b)
-                    (Ok (Integer x), Ok (Integer y)) ->
-                        match op
-                            Add -> auto
-                            Sub -> auto
-                            Mul -> auto
-                            Lt  -> auto
-                            Le  -> auto
-                            Gt  -> auto
-                            Ge  -> auto
-                            _   -> auto
-                    _                                ->
-                        match op
-                            Add -> auto
-                            Sub -> auto
-                            Mul -> auto
-                            Lt  -> auto
-                            Le  -> auto
-                            Gt  -> auto
-                            Ge  -> auto
-                            _   -> auto
+                have int2_value (level AsGiven c m m.fuel) AsGiven c m [] [] op a b v
             _            -> auto
+
+# The same at one level of evaluation.
+lemma int2_value low mode c m env senv op a b v : low~Lower, mode~Mode, c~Context, m~Model,
+                                                  env~List (Result Value Unknown), senv~List Sort, op~Op, a~Term, b~Term,
+                                                  v~Value, int_op op 0 0 != None,
+                                                  value low mode c m env senv (App (Prim op) [a, b]) == Ok v
+    ensures match (value low mode c m env senv a, value low mode c m env senv b)
+        (Ok (Integer x), Ok (Integer y)) -> int_op op x y == Some v
+        _                                -> False
+    proof
+        have app_value low mode c m env senv (Prim op) [a, b]
+        match op
+            Add -> auto
+            Sub -> auto
+            Mul -> auto
+            Lt  -> auto
+            Le  -> auto
+            Gt  -> auto
+            Ge  -> auto
+            _   -> auto
 
 # Where unary `-` applied to `a` has a value, `a` is an integer and the
 # value is its negation.
