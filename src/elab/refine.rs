@@ -84,7 +84,8 @@ enum Step {
 pub enum Via {
     Nothing,
     Fn,
-    Ty(TyId),
+    /// A type constructor's parameter: the type, the parameter's index.
+    Ty(TyId, usize),
 }
 
 impl Elab {
@@ -466,7 +467,7 @@ impl Elab {
                 let vs = self.variance(*t1);
                 for (k, (x, y)) in a1.iter().zip(a2.iter()).enumerate().rev() {
                     let v = vs.get(k).copied().unwrap_or(Variance::Inv);
-                    let via = if v == Variance::Co { via } else { Via::Ty(*t1) };
+                    let via = if v == Variance::Co { via } else { Via::Ty(*t1, k) };
                     work.push(pair(x, y, pol.then(v), via, in_result));
                 }
             }
@@ -585,11 +586,17 @@ impl Elab {
             return;
         }
         d = match (g.variance, g.via) {
-            (Variance::Inv, Via::Ty(t)) if Some(t) == self.g.well_known.cown => d
+            (Variance::Inv, Via::Ty(t, _)) if Some(t) == self.g.well_known.cown => d
                 .with_label(format!("{what} has type `{f}`"))
                 .with_note(format!("a cown's contents type must match exactly: `{gf}` and `{ge}` differ, and a behaviour on either side could write a value the other doesn't allow"))
                 .with_help(format!("create the cown with the type `{e}`")),
-            (Variance::Inv, Via::Ty(t)) if self.g.tys[t.0 as usize].is_abstract => d
+            // The value fixes the parameter: a constructor's type equation.
+            (Variance::Inv, Via::Ty(t, k)) if self.param_equation(t, k).is_some() => {
+                let (c, q) = self.param_equation(t, k).unwrap();
+                d.with_label(format!("{what} has type `{f}`"))
+                    .with_note(format!("constructor `{}` of `{}` fixes its parameter with `{}`, so `{gf}` and `{ge}` must match exactly", self.g.cons[c.0 as usize].name, ty(t), q.text))
+            }
+            (Variance::Inv, Via::Ty(t, _)) if self.g.tys[t.0 as usize].is_abstract => d
                 .with_label(format!("{what} has type `{f}`"))
                 .with_note(format!("`{}`'s parameter has no polarity mark, so `{gf}` and `{ge}` must match exactly", ty(t)))
                 .with_help(format!("if `{}` only holds values of its parameter, its module can mark it `+`", ty(t))),
@@ -597,7 +604,7 @@ impl Elab {
                 .with_label(format!("{what} has type `{f}`"))
                 .with_note(format!("`{gf}` and `{ge}` must match exactly here: the type is used both as input and as output"))
                 .with_help(format!("give the value the type `{e}` where it is built")),
-            (Variance::Contra, Via::Ty(t)) => d
+            (Variance::Contra, Via::Ty(t, _)) => d
                 .with_label(format!("{what} has type `{f}`"))
                 .with_note(format!("`{}` is marked `-`: a `{f}` accepts only `{gf}` values, but is used where any `{ge}` may be given to it", ty(t)))
                 .with_help(format!("use a `{e}` here")),

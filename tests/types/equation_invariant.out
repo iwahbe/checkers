@@ -1,0 +1,38 @@
+error[E0262]: type mismatch: expected `F Int`, found `F Nat`
+  --> equation_invariant.ck:15:14
+   |
+15 |     only_int e                                  # error E0262: `FNat` makes an `F Nat`
+   |              ^ this expression has type `F Nat`
+   = note: constructor `FNat` of `F` fixes its parameter with `t == Nat`, so `Nat` and `Int` must match exactly
+
+error[E0262]: type mismatch: expected `F Int`, found `F Nat`
+  --> equation_invariant.ck:18:5
+   |
+18 |     e                                           # error E0262
+   |     ^ this expression has type `F Nat`
+   = note: constructor `FNat` of `F` fixes its parameter with `t == Nat`, so `Nat` and `Int` must match exactly
+
+error[E0262]: type mismatch: expected `G (List Int)`, found `G (List Nat)`
+  --> equation_invariant.ck:25:5
+   |
+25 |     e                                           # error E0262
+   |     ^ this expression has type `G (List Nat)`
+   = note: constructor `GList` of `G` fixes its parameter with `t == List Int`, so `Nat` and `Int` must match exactly
+
+error[E0359]: `H` marks `+t`, but constructor `HNat` fixes `t` with `t == Nat`
+  --> equation_invariant.ck:28:25
+   |
+28 | export abstract enum H +t : t~Type              # error E0359
+   |                         ^ declared `+` here
+   = note: a value of `H` says which type `t` is, so it must match exactly
+   = help: remove the mark
+
+error[E0359]: `K` marks `-t`, but constructor `KNat` fixes `t` with `t == Nat`
+  --> equation_invariant.ck:31:25
+   |
+31 | export abstract enum K -t : t~Type              # error E0359
+   |                         ^ declared `-` here
+   = note: a value of `K` says which type `t` is, so it must match exactly
+   = help: remove the mark
+
+equation_invariant.ck: 5 errors, 0 warnings
