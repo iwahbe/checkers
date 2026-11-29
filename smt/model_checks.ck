@@ -10,7 +10,7 @@ module model_checks
 
 import std.list
 import smtlib (Query)
-import term (Sort, Int, Bool, Arr, Unin, Data, Context, Term, Var, App, Prim, Con, Num, Boolean, And, Axiom, Def, Recursive, ConstArr, Select)
+import term (Sort, Int, Bool, Arr, Unin, Data, Context, Term, Var, App, Prim, Con, Num, Boolean, And, Axiom, Def, Recursive, ConstArr, Select, Div, SeqNth, Sel)
 import model (Value, Truth, Integer, Sequence, Constructed, Element, ArrayElem, Model, Domain, UpTo, Countable, Unsized, Form)
 import model (Unknown, NotGiven, LambdaNotGiven, OutOfFuel, NotTerminating, WrongSort, IllSorted)
 import models
@@ -1091,3 +1091,110 @@ check sorted_value DT F1 == Some (DT_ONE, True)
 check sorted_value DT WRONG_SEL == Some (Integer 7, True)
 check sorted_value DT NTH_OUT == Some (DT_NIL, True)
 check model.eval (context DT) ANSWERS F2 == Err WrongSort
+
+# ── The base completion, with a wrong-sorted answer ──────────────────────────
+
+# `g` is declared `Int -> Int`; the model answers `true` for it everywhere,
+# a value of the wrong sort. In `normal_arrays` that answer is no value
+# (`WrongSort`), so `f`, which reads `g`, has none; in the base completion
+# `g` answers `0` instead, so `f` unfolds, and termination isn't made
+# vacuous by the wrong-sorted answer.
+let WS = b"(set-logic ALL)(declare-fun g (Int) Int)(define-fun f ((x Int)) Int (+ (g x) 1))(assert (= (f 1) 1))(assert (not false))(check-sat)"
+
+let WRONG = model_with (\_ _ -> Some (Truth True)) NO_ARRAYS (\_ _ -> Countable) 10
+
+fn ws_f -> n : n~Nat
+    let (f, _) = def_at WS 0
+    f
+
+check model.eval_unfolding (context WS) (model.normal_arrays (term.signature (context WS)) WRONG) (fact WS 0) == Err WrongSort
+check model.unfolds_within (context WS) WRONG ws_f [Integer 1] 1
+check model.unfolded (context WS) WRONG ws_f [Integer 1] 1 == Ok (Integer 1)
+check model.eval_unfolding (context WS) (model.completed_base (context WS) WRONG) (fact WS 0) == Ok (Truth True)
+# Not at an argument of the wrong sort, and not for a declared function.
+check not (model.unfolds_within (context WS) WRONG ws_f [Truth True] 5)
+check not (model.unfolds_within (context WS) WRONG 0 [Integer 1] 5)
+
+# ── The base completion: kept and replaced answers, levels ──────────────────
+
+# `g` answers `1` at `1`, of its sort, kept; and `true` at `2`, replaced by
+# `0`. `div`, `seq.nth` out of range and a selector at another constructor
+# get no answer from the model, and one from the completion. `inc` calls
+# only `g`, `twice` calls `inc`, and `down` calls itself.
+let K = b"(set-logic ALL)(declare-datatypes ((P 0)) (((pa (pa_x Int)) (pb))))(declare-fun g (Int) Int)(declare-const xs (Seq Int))(define-fun inc ((x Int)) Int (+ (g x) 1))(define-fun twice ((x Int)) Int (+ (inc x) (inc x)))(define-fun-rec down ((n Int)) Int (ite (<= n 0) 0 (down (- n 1))))(assert (= (g 1) 1))(assert (= (g 2) 0))(assert (= (div 5 0) 0))(assert (= (seq.nth xs 5) 0))(assert (= (pa_x pb) 0))(assert (= (twice 1) 4))(assert (= (down 3) 0))(assert (not false))(check-sat)"
+
+fn k_answers f vs -> r : f~Nat, vs~List Value, r~Option Value
+    match (f, vs)
+        (0, [Integer 1]) -> Some (Integer 1)
+        (0, [Integer 2]) -> Some (Truth True)
+        (1, [])          -> Some (Sequence [Integer 1])
+        _                -> None
+
+let KM = model_with k_answers NO_ARRAYS (\_ _ -> Countable) 10
+
+# `K` with `down` marked terminating.
+fn k_marked -> c : c~Context
+    marked K
+
+fn k_normal -> m : m~Model
+    model.normal_arrays (term.signature k_marked) KM
+
+fn k_base -> m : m~Model
+    model.completed_base k_marked KM
+
+fn k_def i -> n : i~Nat, n~Nat
+    let (n, _) = def_at K i
+    n
+
+# The kept answer: the same in `normal_arrays` and the completion.
+check model.eval_unfolding k_marked k_normal (fact K 0) == Ok (Truth True)
+check model.eval_unfolding k_marked k_base (fact K 0) == Ok (Truth True)
+# The replaced one: of the wrong sort in `normal_arrays`, `0` in the
+# completion.
+check model.eval_unfolding k_marked k_normal (fact K 1) == Err WrongSort
+check model.eval_unfolding k_marked k_base (fact K 1) == Ok (Truth True)
+# `div`, `seq.nth` out of range and the selector: not given, then `0`.
+check model.eval_unfolding k_marked k_normal (fact K 2) == Err (NotGiven (Prim Div))
+check model.eval_unfolding k_marked k_base (fact K 2) == Ok (Truth True)
+check model.eval_unfolding k_marked k_normal (fact K 3) == Err (NotGiven (Prim SeqNth))
+check model.eval_unfolding k_marked k_base (fact K 3) == Ok (Truth True)
+check model.eval_unfolding k_marked k_normal (fact K 4) == Err (NotGiven (Sel 0 0 0))
+check model.eval_unfolding k_marked k_base (fact K 4) == Ok (Truth True)
+
+# The refinement, used from here at the term that reads the kept answer,
+# whose premise the first check above shows.
+lemma kept_refines v : v~Value, model.eval_unfolding k_marked k_normal (fact K 0) == Ok v
+    ensures model.eval_unfolding k_marked k_base (fact K 0) == Ok v
+    proof
+        have model.completed_base_refines k_marked KM (fact K 0) v
+
+# What the completion keeps, used from here.
+lemma k_base_keeps s a : s~Sort, a~Nat
+    ensures k_base.fuel == KM.fuel and k_base.domain == KM.domain and k_base.array_in s a == k_normal.array_in s a
+    proof
+        have model.completed_base_is k_marked KM s a 0 (Integer 0) (Integer 0) (Integer 0) (Integer 0) [] [] Int (App (Num 0) [])
+
+# Levels: `inc` calls no definition, so it unfolds at level 0; `twice`
+# calls `inc`, so not at level 0 and at level 1; `down 3` calls itself
+# three times, so not at level 2 and at level 3.
+check model.unfolded k_marked KM (k_def 0) [Integer 1] 0 == Ok (Integer 2)
+check not (model.unfolds_within k_marked KM (k_def 1) [Integer 1] 0)
+check model.unfolded k_marked KM (k_def 1) [Integer 1] 1 == Ok (Integer 4)
+check not (model.unfolds_within k_marked KM (k_def 2) [Integer 3] 2)
+check model.unfolded k_marked KM (k_def 2) [Integer 3] 3 == Ok (Integer 0)
+# Unmarked, `down` isn't run: the evaluator's reason.
+check model.unfolded (context K) KM (k_def 2) [Integer 3] 3 == Err NotTerminating
+# The completion's answers at levels: `twice 2` reads the replaced one.
+check model.unfolded k_marked KM (k_def 1) [Integer 2] 1 == Ok (Integer 2)
+
+# More levels keep the value, used from here: `unfolded`'s value gives
+# `unfolds_within` (transparent), and back.
+lemma twice_more l : l~Nat, 1 <= l, model.unfolded k_marked KM (k_def 1) [Integer 1] 1 == Ok (Integer 4)
+    ensures model.unfolded k_marked KM (k_def 1) [Integer 1] l == Ok (Integer 4)
+    proof
+        have model.unfolds_within_more k_marked KM (k_def 1) [Integer 1] 1 l
+
+lemma down_more l : l~Nat, 3 <= l, model.unfolded k_marked KM (k_def 2) [Integer 3] 3 == Ok (Integer 0)
+    ensures model.unfolds_within k_marked KM (k_def 2) [Integer 3] l
+    proof
+        have model.unfolds_within_more k_marked KM (k_def 2) [Integer 3] 3 l
