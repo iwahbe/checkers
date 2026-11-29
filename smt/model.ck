@@ -135,8 +135,10 @@
 # `and_meaning` and the rest); monotonicity (`monotone`), and `not fails`
 # for partial models from it (`cert.not_refuted`); and that a value `eval`
 # gives is of its term's sort in every model (`eval_of_sort`, and
-# `eval_constructed` at a datatype). The `Invalid` theorem is still owed;
-# for it, so far, a definite answer of unfolding is the answer at more fuel
+# `eval_constructed` at a datatype), and what a constructor's
+# application, a tester and a selector mean (`con_meaning`, `is_meaning`,
+# `sel_meaning`). The `Invalid` theorem is still owed; for it, so far, a
+# definite answer of unfolding is the answer at more fuel
 # (`unfolding_more_fuel`).
 #
 # `before` is a strict total order on values (`before_irreflexive`,
