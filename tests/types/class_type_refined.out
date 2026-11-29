@@ -3,6 +3,7 @@ error[E0450]: cannot prove that `x` is a `U8` (`x >= 0`)
    |
 30 |         Some x -> Some x
    |                        ^ this must be a `U8`
+   = note: `x >= 0` comes from `Nat`, which `U8` refines
    = note: counterexample: xs = array.from_list [-1]
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `U8`
 

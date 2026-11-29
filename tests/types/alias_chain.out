@@ -1,58 +1,96 @@
 error[E0450]: cannot prove `r < 10`, the postcondition of `by_post`
-  --> alias_chain.ck:16:17
+  --> alias_chain.ck:19:17
    |
-16 | fn by_post x -> r : x~Int, x > 3, r~Mid
+19 | fn by_post x -> r : x~Int, x > 3, r~Mid
    |                 ^ promised here
-   = note: for the value returned on line 17: `x`
+   = note: `r < 10` comes from `Small`, which `Mid` refines
+   = note: for the value returned on line 20: `x`
    = note: facts in scope: `x > 3`
    = note: counterexample: x = 10
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0450]: cannot prove `m < 10`, required to call `takes`
-  --> alias_chain.ck:23:5
+  --> alias_chain.ck:26:5
    |
-23 |     takes x
+26 |     takes x
    |     ^^^^^^^ `takes` requires `m < 10`
+   = note: `m < 10` comes from `Small`, which `Mid` refines
    = note: facts in scope: `x > 3`
    = note: counterexample: x = 10
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
 error[E0450]: cannot prove that `x` is a `Mid` (`x < 10`)
-  --> alias_chain.ck:26:10
+  --> alias_chain.ck:29:10
    |
-26 |     Some x
+29 |     Some x
    |          ^ this must be a `Mid`
+   = note: `x < 10` comes from `Small`, which `Mid` refines
    = note: facts in scope: `x > 3`
    = note: counterexample: x = 10
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `Mid`
 
 error[E0450]: cannot prove that every `(n~Int, n > 3)` is a `Mid`
-  --> alias_chain.ck:29:5
+  --> alias_chain.ck:32:5
    |
-29 |     xs
+32 |     xs
    |     ^^ `xs` holds `(n~Int, n > 3)` values where `Mid` values are expected
    = note: it needs `n < 10`
+   = note: `n < 10` comes from `Small`, which `Mid` refines
    = note: counterexample: n = 10
    = help: give the values the type `Mid` where they are built, so that each is checked there
 
-error[E0450]: cannot prove `b <= 9`, the postcondition of `by_params`
-  --> alias_chain.ck:31:19
+error[E0450]: cannot prove `r < 10`, the postcondition of `by_depth`
+  --> alias_chain.ck:34:18
    |
-31 | fn by_params x -> b : x~Int, x > 3, b~Above 3 9
+34 | fn by_depth x -> r : x~Int, x > 3, r~Tiny
+   |                  ^ promised here
+   = note: `r < 10` comes from `Small`, which `Mid` refines
+   = note: `Tiny` refines `Mid`
+   = note: for the value returned on line 35: `x`
+   = note: facts in scope: `x > 3`
+   = note: counterexample: x = 10
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0450]: cannot prove `r < 6`, the postcondition of `by_depth`
+  --> alias_chain.ck:34:18
+   |
+34 | fn by_depth x -> r : x~Int, x > 3, r~Tiny
+   |                  ^ promised here
+   = note: for the value returned on line 35: `x`
+   = note: facts in scope: `x > 3`
+   = note: counterexample: x = 6
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0450]: cannot prove `value < 10`, required to build `Held`
+  --> alias_chain.ck:41:5
+   |
+41 |     Held x
+   |     ^^^^^^ `Held` requires `value < 10`
+   = note: `value < 10` comes from `Small`, which `Mid` refines
+   = note: facts in scope: `x > 3`
+   = note: counterexample: x = 10
+   = help: check the value before building it, e.g. with an `if`
+
+error[E0450]: cannot prove `b <= 9`, the postcondition of `by_params`
+  --> alias_chain.ck:43:19
+   |
+43 | fn by_params x -> b : x~Int, x > 3, b~Above 3 9
    |                   ^ promised here
-   = note: for the value returned on line 32: `x`
+   = note: `b <= 9` comes from `Upto 9`, which `Above 3 9` refines
+   = note: for the value returned on line 44: `x`
    = note: facts in scope: `x > 3`
    = note: counterexample: x = 10
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0450]: cannot prove `r >= 0`, the postcondition of `byte`
-  --> alias_chain.ck:34:14
+  --> alias_chain.ck:46:14
    |
-34 | fn byte x -> r : x~Int, x < 5, r~U8
+46 | fn byte x -> r : x~Int, x < 5, r~U8
    |              ^ promised here
-   = note: for the value returned on line 35: `x`
+   = note: `r >= 0` comes from `Nat`, which `U8` refines
+   = note: for the value returned on line 47: `x`
    = note: facts in scope: `x < 5`
    = note: counterexample: x = -1
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
-alias_chain.ck: 6 errors, 0 warnings
+alias_chain.ck: 9 errors, 0 warnings
