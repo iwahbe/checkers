@@ -845,7 +845,7 @@ impl Elab {
                 let name = f.name.clone();
                 self.err(
                     Diagnostic::error("E0302", format!("`{name}` is `partial` (it may not terminate), so a `check` cannot call it"), span)
-                        .with_help(format!("a `check` runs while compiling, so it may call only functions that terminate: call `{name}` from `main` instead")),
+                        .with_help("a `check` runs while compiling, so it may call only functions that terminate"),
                 );
             }
         }
