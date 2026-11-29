@@ -10,7 +10,7 @@ module model_checks
 
 import std.list
 import smtlib (Query)
-import term (Sort, Int, Bool, Arr, Unin, Data, Context, Term, Var, App, Prim, Num, Boolean, And, Axiom, Def, Recursive, ConstArr, Select)
+import term (Sort, Int, Bool, Arr, Unin, Data, Context, Term, Var, App, Prim, Con, Num, Boolean, And, Axiom, Def, Recursive, ConstArr, Select)
 import model (Value, Truth, Integer, Sequence, Constructed, Element, ArrayElem, Model, Domain, UpTo, Countable, Unsized, Form)
 import model (Unknown, NotGiven, LambdaNotGiven, OutOfFuel, NotTerminating, WrongSort, IllSorted)
 import models
@@ -977,6 +977,22 @@ lemma constructed c m t d args v : c~Context, m~Model, t~Term, d~Nat, args~List 
         _                -> False
     proof
         have model.eval_constructed c m t d args v
+
+# A constructor application's value has each argument's value as its
+# field: `con_meaning` and `evals_nth`, as `smt.cert`'s `SelCon` uses them.
+lemma field_value c m d k args xs w j x : c~Context, m~Model, d~Nat, k~Nat, args~List Sort, xs~List Term, w~Value, j~Nat,
+                                          x~Term, model.eval c m (App (Con d k args) xs) == Ok w,
+                                          list.head (list.drop j xs) == Some x
+    ensures match w
+        Constructed _ vs ->
+            match list.head (list.drop j vs)
+                Some v -> model.eval c m x == Ok v
+                None   -> False
+        _                -> False
+    proof
+        have model.con_meaning c m d k args xs w
+        match w
+            Constructed _ vs -> have model.evals_nth c m xs vs j x
 
 # A model whose answers the premise rests on: a function's value (`f 1`), a
 # sequence's (`xs`), a selector at another constructor's value

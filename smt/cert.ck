@@ -74,23 +74,34 @@ export enum Step
     # `ys` must be equally long.
     Cong h xs ys         : h~Head, xs~List Term, ys~List Term
     # ── Datatypes ──
+    # Each clause is fixed by the shape of the terms the step names: the
+    # applications must be of constructors (and for `Distinct` and
+    # `Inject`, of one datatype number `d`). That the clause's atoms are
+    # well-sorted (one datatype at one sort's arguments, a constructor or
+    # field the datatype has) is `run`'s `model.booleans`, as for every
+    # step.
+    #
     # `[(= (sel_j t) x_j)]`: `t` is `(C x_0 … x_{n-1})`, an application of
-    # constructor `k` of datatype `d`, `sel_j` its `j`-th selector (`Sel d k j`),
-    # `j < n`.
+    # constructor `k` of datatype `d`, `sel_j` selector `Sel d k j`, and
+    # `x_j` its `j`-th argument.
     SelCon t j           : t~Term, j~Nat
     # `[((_ is D) t)]` if `D` is `t`'s constructor, else
     # `[not ((_ is D) t)]`: `t` an application of constructor `k` of datatype
-    # `d`, `D` its constructor `l` (`Is d l`).
+    # `d`, `D` the tester `Is d l`.
     IsCon t l            : t~Term, l~Nat
-    # `[not (= t u)]`: `t` and `u` apply different constructors of one
-    # datatype.
+    # `[not (= t u)]`: `t` and `u` apply constructors `k` and `l` of datatype
+    # `d`, `k` not `l`.
     Distinct t u         : t~Term, u~Term
     # `[not (= t u), (= x_j y_j)]`: `t` is `(C x…)` and `u` is `(C y…)`, one
-    # constructor, `j` one of its fields.
+    # constructor of datatype `d`, and `x_j`, `y_j` their `j`-th arguments.
     Inject t u j         : t~Term, u~Term, j~Nat
     # `[not ((_ is C) x), (= x (C (sel_0 x) … (sel_{n-1} x)))]`, `C` constructor
-    # `k` of `x`'s datatype; only the second literal when `C` is its datatype's
-    # only constructor.
+    # `k` of `x`'s datatype, of `n` fields; only the second literal when `C`
+    # is its datatype's only constructor. Its atoms put the selections
+    # `(sel_i x)` among the terms a refutation uses, so where `x`'s value is
+    # another constructor's, `checks_sound`'s `defined` asks the model for
+    # `wrong_sel`'s answers there (`checks_sound_everywhere`: a total model
+    # gives them).
     Shape x k            : x~Term, k~Nat
 
 # The steps; the last one adds the empty clause.
@@ -215,13 +226,13 @@ export transparent fn parts s -> ts : s~Connective, ts~List Term
 
 # `[(sel_j x), …, (sel_{n-1} x)]`, `sel_i` selector `i` of constructor `k`
 # of datatype `d` (`Sel d k i`).
-export transparent fn selections d k j n x -> r : d~Nat, k~Nat, j~Nat, n~Nat, j <= n, x~Term, r~List Term
+fn selections d k j n x -> r : d~Nat, k~Nat, j~Nat, n~Nat, j <= n, x~Term, r~List Term
     decreasing n - j
     if j < n then App (Sel d k j) [x] :: selections d k (j + 1) n x else []
 
 # `Shape x k`'s clause, if `x` is a closed term of a datatype `d` that has
 # a constructor `k`.
-export transparent fn shape_clause sig x k -> r : sig~Sig, x~Term, k~Nat, r~Option (List Lit)
+fn shape_clause sig x k -> r : sig~Sig, x~Term, k~Nat, r~Option (List Lit)
     match term.sort_of sig [] x
         Ok (Data d args) ->
             match term.ctor sig d k
@@ -770,17 +781,6 @@ lemma cong_sound c m h xs ys ls : c~Context, m~Model, h~Head, xs~List Term, ys~L
 # field (`model.sel_meaning`), and a datatype's value is built by one of its
 # constructors with exactly its fields (`model.eval_constructed`).
 
-# Where `xs`' values are `vs`: the `j`-th of `xs` has the `j`-th of `vs`.
-lemma evals_nth c m xs vs j x : c~Context, m~Model, xs~List Term, vs~List Value, j~Nat, x~Term,
-                                model.evals c m xs == list.map (\v -> Ok v) vs, list.head (list.drop j xs) == Some x
-    ensures match list.head (list.drop j vs)
-        Some v -> model.eval c m x == Ok v
-        None   -> False
-    proof
-        match (xs, vs)
-            (_ :: xr, _ :: vr) -> if j == 0 then auto else have evals_nth c m xr vr (j - 1) x
-            _                  -> auto
-
 lemma selcon_sound c m d k args xs j x : c~Context, m~Model, d~Nat, k~Nat, args~List Sort, xs~List Term, j~Nat, x~Term,
                                          list.head (list.drop j xs) == Some x,
                                          model.booleans c (atoms [yes (eq (App (Sel d k j) [App (Con d k args) xs]) x)]),
@@ -799,7 +799,7 @@ lemma selcon_sound c m d k args xs j x : c~Context, m~Model, d~Nat, k~Nat, args~
                     Ok tv ->
                         have model.con_meaning c m d k args xs tv
                         match tv
-                            Constructed _ vs -> have evals_nth c m xs vs j x
+                            Constructed _ vs -> have model.evals_nth c m xs vs j x
 
 lemma iscon_sound c m d k args xs l : c~Context, m~Model, d~Nat, k~Nat, args~List Sort, xs~List Term, l~Nat,
                                       model.booleans c [App (Is d l) [App (Con d k args) xs]],
@@ -842,7 +842,6 @@ lemma inject_sound c m d k a xs b ys j x y : c~Context, m~Model, d~Nat, k~Nat, a
     proof
         let t = App (Con d k a) xs
         let u = App (Con d k b) ys
-        have eq_holds c m t u
         have eq_holds c m x y
         have model.two_valued c m (eq t u)
         if model.holds c m (eq t u)
@@ -854,8 +853,8 @@ lemma inject_sound c m d k a xs b ys j x y : c~Context, m~Model, d~Nat, k~Nat, a
                     have model.con_meaning c m d k b ys tv
                     match tv
                         Constructed _ vs ->
-                            have evals_nth c m xs vs j x
-                            have evals_nth c m ys vs j y
+                            have model.evals_nth c m xs vs j x
+                            have model.evals_nth c m ys vs j y
         else
             auto
 
