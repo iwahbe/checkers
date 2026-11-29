@@ -725,6 +725,11 @@ impl Elab {
             ExprKind::Par(items) => {
                 let tuple = mk(ExprKind::Tuple(items.clone()), e.span);
                 let (t, ty) = self.infer(cx, &tuple);
+                if let Tm::Tuple(ts) = &t {
+                    for (c, it) in ts.iter().zip(items) {
+                        self.check_par_component(cx, c, it.span);
+                    }
+                }
                 (Tm::PrimApp(Prim::Par, vec![t]), ty)
             }
             ExprKind::Auto | ExprKind::Admit => match self.proof_goal.clone() {

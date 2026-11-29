@@ -200,6 +200,80 @@ impl Elab {
         effects.then_some(Effects { given: local.is_none().then_some(given) })
     }
 
+    /// A component of `par`, `t` over `cx`, written at `span`: it must be
+    /// pure (§8.6), so it may mention no value that holds a capability, a
+    /// `Sched`, a file or a process handle, itself or through the locals it
+    /// mentions (a closure that captured one), and no `partial` function,
+    /// itself or through the locals it mentions (E0409, E0302). As for calls
+    /// with effects (§7.1), a function parameter called is taken as pure.
+    pub(super) fn check_par_component(&mut self, cx: &Cx, t: &Tm, span: Span) {
+        let lvl = cx.lvl();
+        let t = crate::core::zonk_metas(&self.g, lvl, t);
+        let mut free = std::collections::BTreeSet::new();
+        free_vars(&t, 0, &mut free);
+        // The locals it mentions, outermost first.
+        let mentioned: Vec<usize> = free.iter().rev().filter_map(|&i| lvl.checked_sub(1 + i)).collect();
+        let name = |l: usize| cx.locals[l].name.to_string();
+
+        // A capability.
+        let capability = mentioned.iter().find_map(|&l| {
+            if self.holds_effect(lvl, &cx.ty_of(l)) {
+                return Some((l, None));
+            }
+            let refers = self.local_refers(cx, l);
+            refers.iter().find(|&&h| self.holds_effect(lvl, &cx.ty_of(h))).map(|&h| (l, Some(h)))
+        });
+        if let Some((l, through)) = capability {
+            let (held, label) = match through {
+                None => (name(l), format!("uses `{}`", name(l))),
+                Some(h) => (name(h), format!("uses `{}`, which uses `{}`", name(l), name(h))),
+            };
+            self.err(
+                Diagnostic::error("E0409", format!("a `par` component must be pure, but this one uses `{held}`, a capability"), span)
+                    .with_label(label)
+                    .with_help("the components of `par` run in parallel, in no fixed order; run work with effects in parallel with `future.fork` and `future.join`"),
+            );
+        }
+
+        // A `partial` function: in `t`, or in the terms that defined the
+        // locals it mentions, and theirs (a loop, however long the chain).
+        let partial = |e: &Elab, t: &Tm| {
+            let mut defs = Vec::new();
+            crate::core::defs_in(t, &mut defs);
+            defs.into_iter().find_map(|d| e.fn_meta.get(&d).filter(|m| m.partial).map(|m| m.name.clone()))
+        };
+        let found = partial(self, &t).map(|f| (f, None)).or_else(|| {
+            mentioned.iter().find_map(|&l| {
+                let mut todo = vec![l];
+                let mut seen = std::collections::BTreeSet::new();
+                while let Some(m) = todo.pop() {
+                    let local = &cx.locals[m];
+                    if local.bound || !seen.insert(m) {
+                        continue;
+                    }
+                    let def = match &local.def {
+                        Some(d) => crate::core::zonk_metas(&self.g, m, d),
+                        None => quote(&self.g, m, &cx.env[m]),
+                    };
+                    if let Some(f) = partial(self, &def) {
+                        return Some((f, Some(l)));
+                    }
+                    let mut free = std::collections::BTreeSet::new();
+                    free_vars(&def, 0, &mut free);
+                    todo.extend(free.into_iter().filter_map(|i| m.checked_sub(1 + i)));
+                }
+                None
+            })
+        });
+        if let Some((f, through)) = found {
+            let mut d = Diagnostic::error("E0302", format!("`{f}` is `partial` (it may not terminate), so a `par` component cannot call it"), span);
+            if let Some(l) = through {
+                d = d.with_label(format!("through `{}`", name(l)));
+            }
+            self.err(d.with_help(format!("the components of `par` must be pure; call `{f}` outside `par`")));
+        }
+    }
+
     /// `t`, a call with all its arguments, of type `ty`: wrapped in
     /// `Prim::Effect` if it has effects, with what it says of new cowns.
     pub(super) fn mark_effects(&mut self, cx: &mut Cx, t: Tm, ty: &Val) -> Tm {

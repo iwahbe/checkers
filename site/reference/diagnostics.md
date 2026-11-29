@@ -109,7 +109,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | Code | Meaning |
 |---|---|
 | `E0301` | no measure shows the recursion ends |
-| `E0302` | a function that isn't `partial` calls a `partial` one |
+| `E0302` | a function that isn't `partial`, a `check` or a `par` component calls a `partial` one |
 | `E0303` | a function with `decreasing` used as a value in its own recursion |
 
 ## Declarations
@@ -153,6 +153,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0406` | reading a field would drop a resource in another field |
 | `E0407` | indexing an array of resources |
 | `E0408` | a `match` guard that uses a resource |
+| `E0409` | a `par` component that uses a capability |
 
 ## Proofs
 
