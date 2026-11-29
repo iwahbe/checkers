@@ -104,7 +104,7 @@ array_init/4a6bd08b1c9bb40c	unknown(incomplete)/sat
 array_init/592e6033decbe690	unknown(incomplete)/unsat
 array_init/7d20285eb0b9cbf5	unknown(incomplete)/unsat
 array_init/9222a62313aba9e0	valid/unsat
-array_init/ac351cc4c0bf9e65	unreadable/sat
+array_init/ac351cc4c0bf9e65	unknown(incomplete)/sat
 array_init/baa8105872e8d89a	unknown(incomplete)/sat
 array_init/c87b1593d136e38b	valid/unsat
 array_init/f00ab1b00d4af0b2	valid/unsat
@@ -154,7 +154,7 @@ array_loops/ea90eedcfe6d9295	unknown(incomplete)/sat
 array_loops/f8404ca73e319fb0	unknown(incomplete)/unsat
 array_loops/fdfc15b1161e28ab	unknown(incomplete)/sat
 array_order/0051d70a4eaacaac	unknown(incomplete)/unsat
-array_order/04c1f2e5308f5287	unreadable/unknown
+array_order/04c1f2e5308f5287	unknown(incomplete)/unknown
 array_order/0623f7e9aea8fda6	unknown(incomplete)/unsat
 array_order/1096774b26d0b630	unknown(incomplete)/unsat
 array_order/19cad9fab72ff0cf	unknown(incomplete)/unknown
@@ -198,7 +198,7 @@ array_slices/bfa1052214f20344	unknown(incomplete)/unsat
 array_slices/d46688dac349f4b6	unknown(incomplete)/unsat
 arrays/0d0249bbf9f3a684	unknown(incomplete)/sat
 arrays/157f7b8c6a386af6	valid/unsat
-arrays/209de12f091cc757	unreadable/sat
+arrays/209de12f091cc757	unknown(incomplete)/sat
 arrays/24afde4a194463db	unknown(incomplete)/unsat
 arrays/38f77d62ab0fe0d4	unknown(incomplete)/sat
 arrays/4a6bd08b1c9bb40c	unknown(incomplete)/sat
@@ -3049,10 +3049,10 @@ echo/faf1327b556eeb20	unknown(incomplete)/sat
 effect_calls/011e19cf08e9b56f	unknown(incomplete)/unsat
 effect_calls/0de99e6e2f308688	unknown(incomplete)/sat
 effect_calls/16577b57eb565987	unknown(incomplete)/sat
-effect_calls/230d786a17a47dd3	unreadable/sat
+effect_calls/230d786a17a47dd3	unknown(incomplete)/sat
 effect_calls/360c10bb6317a70a	unknown(incomplete)/sat
 effect_calls/42b3ee4637b7828f	unknown(incomplete)/sat
-effect_calls/48617dcc52e80fab	unreadable/sat
+effect_calls/48617dcc52e80fab	unknown(incomplete)/sat
 effect_calls/6e9e64c81cb0cb81	unknown(incomplete)/unsat
 effect_calls/80d4dfc3871319fb	unknown(incomplete)/unsat
 effect_calls/827e3a2c4afe675e	unknown(incomplete)/unsat
@@ -3361,16 +3361,16 @@ generic_counterexample/8809c6b1d1a50ea0	unknown(incomplete)/unsat
 generic_counterexample/909c262df6ac799c	unknown(incomplete)/unsat
 generic_counterexample/a297aafb150904e8	unknown(incomplete)/unsat
 generic_counterexample/a6cabc6d5f505895	unknown(incomplete)/unsat
-generic_counterexample/c1b8fc4d91cef761	unreadable/unsat
+generic_counterexample/c1b8fc4d91cef761	unknown(incomplete)/unsat
 generic_counterexample/c4b801a8b476c87e	unknown(incomplete)/sat
 generic_counterexample/c76c4919f2528370	unknown(incomplete)/sat
 generic_counterexample/ce4dbd349a185037	unknown(incomplete)/unsat
-generic_counterexample/e38513e4e99ede44	unreadable/unsat
+generic_counterexample/e38513e4e99ede44	unknown(incomplete)/unsat
 generic_no_counterexample/0457e64b33f5a0c4	unknown(incomplete)/unsat
-generic_no_counterexample/089bfab6eca75af8	unreadable/unsat
+generic_no_counterexample/089bfab6eca75af8	unknown(incomplete)/unsat
 generic_no_counterexample/1a8b302649a1d5e5	unknown(incomplete)/unsat
 generic_no_counterexample/1dec34b0b3c37ad3	unknown(incomplete)/sat
-generic_no_counterexample/8379204f036a8375	unreadable/unknown
+generic_no_counterexample/8379204f036a8375	unknown(incomplete)/unknown
 generic_no_counterexample/84ce2d5a8ac3e9fc	unknown(incomplete)/unsat
 generic_no_counterexample/8c625a5c425ca5b2	unknown(incomplete)/unsat
 generic_no_counterexample/97087d5d747bbd01	unknown(incomplete)/unsat
@@ -3551,7 +3551,7 @@ joins/2c12db0d5c2b97f3	unknown(incomplete)/unsat
 joins/2ef68b1b93431564	unknown(incomplete)/unsat
 joins/3254340e15d51bfe	unknown(incomplete)/unsat
 joins/32956964b6fecfae	unknown(incomplete)/sat
-joins/34b27e0d4bd1bbfb	unreadable/unsat
+joins/34b27e0d4bd1bbfb	unknown(incomplete)/unsat/unpatterned
 joins/3da4649245fd55bc	unknown(incomplete)/unsat
 joins/43e5f52ef2a02cc4	unknown(incomplete)/unsat
 joins/5535fe7b1d6eb4b1	unknown(incomplete)/unsat
@@ -3567,8 +3567,8 @@ joins/c46a67820251f111	unknown(incomplete)/unsat
 joins/d76ca2f1c741a276	unknown(incomplete)/unsat
 joins/da5a69ba8eb1f8fe	unknown(incomplete)/unsat
 joins/e232cfc67f9621be	unknown(incomplete)/unsat
-joins/e81aa5b0163733dc	unreadable/sat
-joins/ea5d6b3cfe9c1989	unreadable/sat
+joins/e81aa5b0163733dc	unknown(incomplete)/sat/unpatterned
+joins/ea5d6b3cfe9c1989	unknown(incomplete)/sat/unpatterned
 joins/f74d861e1ecbbf36	valid/unsat
 joins/f8b96e7779f4286f	unknown(incomplete)/unsat/unpatterned
 json/04e6d81f6f75361e	unknown(incomplete)/sat
@@ -4498,7 +4498,7 @@ own_known_cycle/6d6768c69bda85fb	unknown(incomplete)/sat
 own_known_cycle/a28a8cf2f8d966e6	unknown(incomplete)/sat
 own_known_cycle/c08dc09ecc136328	unknown(incomplete)/unknown
 own_known_cycle/e18aacad937da79a	unknown(incomplete)/sat
-own_known_error/0b648cee46e41818	unreadable/sat
+own_known_error/0b648cee46e41818	unknown(incomplete)/sat
 own_known_error/1bdd6361e9376255	unknown(incomplete)/sat
 own_known_error/221f767f7f5edaa4	unknown(incomplete)/sat
 own_known_error/90f2e8280fc9b8db	unknown(incomplete)/sat
@@ -4741,7 +4741,7 @@ processes/9cbfd44be883be5c	unknown(incomplete)/sat
 processes/9ee7f1fa8f38427e	unknown(incomplete)/unsat
 processes/e0ae8eac505a5251	unknown(incomplete)/sat
 processes/e79b606e7f55e1f7	unknown(incomplete)/sat
-prove/065c317a3037e1c3	unreadable/sat
+prove/065c317a3037e1c3	unknown(incomplete)/sat
 prove/0734acd94d245c0b	unknown(incomplete)/sat
 prove/0877826c7cb2d513	unknown(incomplete)/sat
 prove/10939caf286a20bd	unknown(incomplete)/unsat
@@ -4819,7 +4819,7 @@ ranges/e476956cc593e356	unknown(incomplete)/unsat
 ranges/e9dcbcccb99bd5cc	unknown(incomplete)/unsat
 recovery/83661a33df3a2c47	unknown(incomplete)/sat
 recursion_by_pattern/09b724269e04cf9f	unknown(incomplete)/unsat
-recursion_by_pattern/0dfa3b5c47f2979c	unreadable/sat
+recursion_by_pattern/0dfa3b5c47f2979c	unknown(incomplete)/sat
 recursion_by_pattern/143e5557d8530974	unknown(incomplete)/sat
 recursion_by_pattern/17f13baa41a42ff7	unknown(incomplete)/sat
 recursion_by_pattern/1e0677c03835ac04	unknown(incomplete)/unsat
@@ -4891,7 +4891,7 @@ refined_deep_nested/0fc879374fd1646b	unknown(incomplete)/unsat
 refined_deep_nested/2744e0f96ffa2ac2	unknown(incomplete)/sat
 refined_fn_class_param/75713e8979b67b9a	unknown(incomplete)/unsat
 refined_fn_class_param/84a656c19cf55550	unknown(incomplete)/sat
-refined_fn_class_param/bbced715a28df279	unreadable/sat
+refined_fn_class_param/bbced715a28df279	unknown(incomplete)/sat
 refined_fn_class_param/ee380372449951f3	valid/unsat
 refined_fn_gain/f9c44113fdc8966a	unknown(incomplete)/sat
 refined_fn_generic_pre/36125b0534e0efc8	unknown(incomplete)/unsat
@@ -5029,7 +5029,7 @@ seq_patterns/dfc60fe4fb0ca720	unknown(incomplete)/unsat
 seq_patterns/e24c174dd3a8b1fe	unknown(incomplete)/sat
 seq_patterns/ed34457ce3cd2c1b	unknown(incomplete)/sat
 seq_patterns_errors/73ac83b72827ae0d	unknown(incomplete)/sat
-seq_patterns_errors/832e6773a7ec447a	unreadable/sat
+seq_patterns_errors/832e6773a7ec447a	unknown(incomplete)/sat
 seq_patterns_errors/834ff2a6eae09e60	unknown(incomplete)/sat
 seq_patterns_errors/dffcfa3e8995c3aa	unknown(incomplete)/sat
 shared_closures/291f4aee6537a186	unknown(incomplete)/unsat
@@ -5055,7 +5055,7 @@ slices/6e94d16338dd490a	unknown(incomplete)/unsat
 slices/7d93f31a17746b9a	unknown(incomplete)/sat
 slices/7e36f070e40249d9	unknown(incomplete)/unsat
 slices/9d6be940d40be96a	unknown(incomplete)/unsat
-slices/b57450d2fe702a95	unreadable/sat
+slices/b57450d2fe702a95	unknown(incomplete)/sat
 slices/d8ca1647e9f59276	unknown(incomplete)/unsat
 slices/eb1d7d7bea0a8e3d	unknown(incomplete)/unsat
 slices/f7681354f556eae0	valid/unsat
@@ -8247,7 +8247,7 @@ string_record/8e695329aae89f9c	valid/unsat
 string_record/bf4b3ac20141249a	unknown(incomplete)/sat
 string_record/c79b798a80f0ed49	unknown(incomplete)/sat
 string_record/e322be44e0b0d9bc	valid/unsat
-string_record/ff842c3772bd645f	unreadable/sat
+string_record/ff842c3772bd645f	unknown(incomplete)/sat
 string_seq/197dd80c3f7890b1	unknown(incomplete)/sat
 string_seq/2f45329763d8c798	unknown(incomplete)/unsat
 string_seq/30284c092f309da4	unknown(incomplete)/sat
