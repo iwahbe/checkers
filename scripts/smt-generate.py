@@ -3,19 +3,24 @@
 
     scripts/smt-generate.py OURS COUNT [SEED]
 
-Writes COUNT random queries in the subset `ckc` writes, a third of each
+Writes COUNT random queries in the subset `ckc` writes, a quarter of each
 kind: propositional (Boolean constants under `and`, `or`, `not`, `=>`, `ite`
 and `=`); also with `let` and with uninterpreted functions and integer
-comparisons as atoms (an atom under a `let` is one of its own); and
-equalities (`equality`: a declared sort, constants, functions of one and two
+comparisons as atoms (an atom under a `let` is one of its own); equalities
+(`equality`: a declared sort, constants, functions of one and two
 arguments and a predicate over it, atoms that are equalities between its
-terms or the predicate, for the equality check, #751). It answers each with
+terms or the predicate, for the equality check, #751); and datatypes
+(`datatypes`: a list with a parameter and a pair, their constructors,
+selectors and testers, atoms that are equalities and testers, for the
+datatype steps, #799). It answers each with
 OURS (`smt/main.ck`
 built: `OURS < QUERY`) and with `z3 -in`, prints how many got each pair of
 answers, and exits 1 if OURS answered `unsat` where Z3 did not, or, for a
 propositional or an equality query, anything but `unsat` where Z3 answered
 `unsat` (an equality query applies no function to a `Bool`, so the
-equality check decides it), printing those queries, or if `OURS why` doesn't say `valid: …` of a query
+equality check decides it), printing those queries. A datatype query
+Z3 answers `unsat` and OURS doesn't is counted, not an error: the datatype
+steps leave acyclicity out (`x` is never `(cons a x)`), or if `OURS why` doesn't say `valid: …` of a query
 OURS answers `unsat`. For each query OURS refutes it also asks `OURS why`
 how many clauses the refutation learned (none when unit propagation alone
 refutes it; at least one when the search needed a decision), and prints how
@@ -86,6 +91,62 @@ def equality_query(rng):
     return "\n".join(lines) + "\n"
 
 
+def datatype_query(rng):
+    """Equalities and testers over a list of a declared sort `U` and a pair."""
+    lines = [
+        "(set-logic ALL)",
+        "(declare-sort U 0)",
+        "(declare-datatypes ((L 1) (P 0)) ((par (T) ((nil) (cons (hd T) (tl (L T))))) ((mk (fst U) (snd U)))))",
+    ]
+    es = [f"e{i}" for i in range(rng.randint(2, 4))]
+    ls = [f"l{i}" for i in range(rng.randint(1, 3))]
+    ps = [f"p{i}" for i in range(rng.randint(1, 2))]
+    lines += [f"(declare-const {n} U)" for n in es]
+    lines += [f"(declare-const {n} (L U))" for n in ls]
+    lines += [f"(declare-const {n} P)" for n in ps]
+
+    def elem(depth):
+        k = rng.random()
+        if depth == 0 or k < 0.5:
+            return rng.choice(es)
+        if k < 0.75:
+            return f"(hd {lst(depth - 1)})"
+        return f"({rng.choice(['fst', 'snd'])} {pair(depth - 1)})"
+
+    def lst(depth):
+        k = rng.random()
+        if depth == 0 or k < 0.4:
+            return rng.choice(ls)
+        if k < 0.55:
+            return "(as nil (L U))"
+        if k < 0.85:
+            return f"(cons {elem(depth - 1)} {lst(depth - 1)})"
+        return f"(tl {lst(depth - 1)})"
+
+    def pair(depth):
+        if depth == 0 or rng.random() < 0.5:
+            return rng.choice(ps)
+        return f"(mk {elem(depth - 1)} {elem(depth - 1)})"
+
+    atoms = []
+    for _ in range(rng.randint(3, 8)):
+        k = rng.random()
+        if k < 0.35:
+            atoms.append(f"(= {lst(2)} {lst(2)})")
+        elif k < 0.6:
+            atoms.append(f"(= {elem(2)} {elem(2)})")
+        elif k < 0.75:
+            atoms.append(f"(= {pair(2)} {pair(2)})")
+        else:
+            atoms.append(f"({rng.choice(['is-nil', 'is-cons'])} {lst(2)})")
+    facts = [formula(rng, atoms, rng.randint(0, 2), False) for _ in range(rng.randint(1, 6))]
+    for fct in facts:
+        lines.append(f"(assert {fct})")
+    lines.append(f"(assert (not {formula(rng, atoms, rng.randint(0, 2), False)}))")
+    lines.append("(check-sat)")
+    return "\n".join(lines) + "\n"
+
+
 def query(rng, with_functions):
     lines = ["(set-logic ALL)"]
     cnf = rng.random() < 0.5
@@ -140,10 +201,15 @@ def main():
     rng = random.Random(int(sys.argv[3]) if len(sys.argv) == 4 else 0)
     pairs = {}
     bad = []
-    learned = {"propositional": [], "functions": [], "equality": []}
+    learned = {"propositional": [], "functions": [], "equality": [], "datatypes": []}
     for i in range(count):
-        kind = ["propositional", "functions", "equality"][i % 3]
-        q = equality_query(rng) if kind == "equality" else query(rng, kind == "functions")
+        kind = ["propositional", "functions", "equality", "datatypes"][i % 4]
+        if kind == "equality":
+            q = equality_query(rng)
+        elif kind == "datatypes":
+            q = datatype_query(rng)
+        else:
+            q = query(rng, kind == "functions")
         a = first_line(subprocess.run([ours], input=q.encode(), capture_output=True).stdout)
         z = first_line(subprocess.run(["z3", "-in"], input=q.encode(), capture_output=True).stdout)
         pairs[(kind, a, z)] = pairs.get((kind, a, z), 0) + 1
