@@ -163,10 +163,16 @@ export enum DefKind
 # an instance is a consequence, so a proof that uses one is sound. It must
 # not be dropped, and a problem holding one is never answered `Invalid`
 # unless the model is shown to satisfy it.
+#
+# `outside` is only how the axiom is written: how many of `body`'s leading
+# `=>` premises the text has outside the `forall`, `(=> g (forall xs b))`
+# for `forall xs, (=> g b)`. Such a premise has no variable of `xs`, so the
+# two say the same; nothing but `smtlib.write` reads it.
 export record Axiom
     vars~List (Name, Sort)
     body~Term
     patterns~List (List Term)
+    outside~Nat
 
 # One step of building a problem, as SMT-LIB writes it.
 #

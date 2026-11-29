@@ -1605,7 +1605,7 @@ export fn holds_at c m a vs -> r : c~Context, m~Model, a~Axiom, vs~List Value, r
 # values.
 export fn definition_axiom n d -> a : n~Nat, d~Def, a~Axiom
     let k = list.length d.params
-    Axiom d.params (App (Prim Eq) [App (Fun n) (params_from k), d.body]) []
+    Axiom d.params (App (Prim Eq) [App (Fun n) (params_from k), d.body]) [] 0
 
 # `Var (k - 1)`, …, `Var 0`: the parameters of a binder list of `k`, in
 # order (the last one bound is `Var 0`).

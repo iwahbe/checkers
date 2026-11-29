@@ -1,0 +1,5 @@
+(set-logic ALL)
+(declare-fun f (Int) Int)
+(assert (forall ((a Int)) (=> (>= a 0) (forall ((b Int)) (>= (f b) a)))))
+(assert (not (>= (f 1) 0)))
+(check-sat)
