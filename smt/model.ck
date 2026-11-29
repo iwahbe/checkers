@@ -2589,6 +2589,25 @@ export transparent fn evals c m ts -> rs : c~Context, m~Model, ts~List Term, rs~
         []        -> []
         t :: rest -> eval c m t :: evals c m rest
 
+# Where `xs`' values are `vs`: the `j`-th of `xs` has the `j`-th of `vs`.
+# (With `con_meaning`: a constructor application's arguments are its
+# fields, as `smt.cert`'s `SelCon` and `Inject` need.)
+export lemma evals_nth c m xs vs j x : c~Context, m~Model, xs~List Term, vs~List Value, j~Nat, x~Term,
+                                       evals c m xs == list.map (\v -> Ok v) vs, list.head (list.drop j xs) == Some x
+    ensures match list.head (list.drop j vs)
+        Some v -> eval c m x == Ok v
+        None   -> False
+    proof
+        match (xs, vs)
+            (y :: xr, v :: vr) ->
+                have evals c m (y :: xr) == eval c m y :: evals c m xr
+                if j == 0
+                    have list.drop 0 xs == xs and list.drop 0 vs == vs
+                    have eval c m y == Ok v
+                else
+                    have evals_nth c m xr vr (j - 1) x
+            _                  -> auto
+
 # What `(= a b)` means: both sides' values compared, else the first side's
 # error, else the second's.
 export lemma eq_meaning c m a b : c~Context, m~Model, a~Term, b~Term, boolean c (App (Prim Eq) [a, b])
