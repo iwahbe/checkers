@@ -18,10 +18,38 @@ export transparent fn map f xs -> ys : f~(x~a -> b, contains xs x), xs~List a, y
 
 # Whether `p` holds for every element (`True` for an empty list). `p` is
 # called only with elements of `xs`, so it may assume `contains xs x`.
-export fn all p xs -> r : p~(x~a -> Bool, contains xs x), xs~List a, r~Bool
+export transparent fn all p xs -> r : p~(x~a -> Bool, contains xs x), xs~List a, r~Bool
     match xs
         []        -> True
         x :: rest -> p x and all p rest
+
+# Whether `p` holds for some element (`False` for an empty list). `p` is
+# called only with elements of `xs`, so it may assume `contains xs x`:
+#
+# ```
+# check any (\x -> x > 2) [1, 2, 3]
+# check not (any (\x -> x > 2) [])
+# ```
+export transparent fn any p xs -> r : p~(x~a -> Bool, contains xs x), xs~List a, r~Bool
+    match xs
+        []        -> False
+        x :: rest -> p x or any p rest
+
+# `p` holds for some element exactly when it doesn't fail for every one.
+export lemma any_all p xs : p~(x~a -> Bool, contains xs x), xs~List a
+    ensures any p xs == not (all (\x -> not (p x)) xs)
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have any_all p rest
+
+# `p` holds for every element exactly when it fails for none.
+export lemma all_any p xs : p~(x~a -> Bool, contains xs x), xs~List a
+    ensures all p xs == not (any (\x -> not (p x)) xs)
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have all_any p rest
 
 # The elements in reverse order.
 export transparent fn reverse xs -> ys : xs~List a, ys~List a
@@ -72,17 +100,17 @@ export transparent fn max_of xs -> m : xs~List Nat, m~Nat
             if x > m then x else m
 
 # The first `n` elements, or all of `xs` if it is shorter.
-export fn take n xs -> ys : n~Nat, xs~List a, ys~List a,
-                            length ys <= length xs, n <= length xs implies length ys == n,
-                            length xs <= n implies ys == xs
+export transparent fn take n xs -> ys : n~Nat, xs~List a, ys~List a,
+                                        length ys <= length xs, n <= length xs implies length ys == n,
+                                        length xs <= n implies ys == xs
     match xs
         []        -> []
         x :: rest -> if n == 0 then [] else x :: take (n - 1) rest
 
 # All but the first `n` elements; empty if `xs` is shorter.
-export fn drop n xs -> ys : n~Nat, xs~List a, ys~List a,
-                            length ys <= length xs, n <= length xs implies length ys + n == length xs,
-                            length xs <= n implies ys == []
+export transparent fn drop n xs -> ys : n~Nat, xs~List a, ys~List a,
+                                        length ys <= length xs, n <= length xs implies length ys + n == length xs,
+                                        length xs <= n implies ys == []
     match xs
         []        -> []
         _ :: rest -> if n == 0 then xs else drop (n - 1) rest
@@ -97,6 +125,23 @@ export lemma take_drop n xs : n~Nat, xs~List a
                 match n
                     0 -> auto
                     _ -> have take_drop (n - 1) rest
+
+# Dropping at most `length xs` elements from `xs ++ ys` drops them from `xs`.
+export lemma drop_append_within n xs ys : n~Nat, xs~List a, ys~List a, n <= length xs
+    ensures drop n (xs ++ ys) == drop n xs ++ ys
+    proof
+        match xs
+            []        -> auto
+            _ :: rest ->
+                match n
+                    0 -> auto
+                    _ -> have drop_append_within (n - 1) rest ys
+
+# Dropping all of `xs` from `xs ++ ys` leaves `ys`.
+export lemma drop_append xs ys : xs~List a, ys~List a
+    ensures drop (length xs) (xs ++ ys) == ys
+    proof
+        have drop_append_within (length xs) xs ys
 
 # The elements of `xs ++ ys` are those of `xs` and those of `ys`.
 export lemma bag_append xs ys : xs~List a, ys~List a
@@ -220,6 +265,41 @@ export transparent fn head xs -> r : xs~List a, r~Option a
     match xs
         []     -> None
         x :: _ -> Some x
+
+# `drop i xs` has a first element exactly when `i` is a position in `xs`.
+export lemma head_drop i xs : i~Nat, xs~List a
+    ensures (head (drop i xs) != None) == (i < length xs)
+    proof
+        match xs
+            []        -> auto
+            _ :: rest ->
+                match i
+                    0 -> auto
+                    _ -> have head_drop (i - 1) rest
+
+# The element at position `i` of `map f xs` is `f` of the element at `i`
+# in `xs`; neither has one when `i` is past the end.
+export lemma head_drop_map f i xs : f~(a -> b), i~Nat, xs~List a
+    ensures head (drop i (map f xs)) == fmap f (head (drop i xs))
+    proof
+        match xs
+            []        -> auto
+            _ :: rest ->
+                match i
+                    0 -> auto
+                    _ -> have head_drop_map f (i - 1) rest
+
+# When `x` is the element at position `i`, `drop i xs` is `x` followed by
+# `drop (i + 1) xs`.
+export lemma drop_cons_head i xs x : i~Nat, xs~List a, x~a, head (drop i xs) == Some x
+    ensures drop i xs == x :: drop (i + 1) xs
+    proof
+        match xs
+            []        -> auto
+            _ :: rest ->
+                match i
+                    0 -> auto
+                    _ -> have drop_cons_head (i - 1) rest x
 
 # Moving an element to the front keeps the same elements.
 export lemma perm_middle xs y ys : xs~List a, y~a, ys~List a

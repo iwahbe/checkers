@@ -23,4 +23,3 @@ lemma down n : n~Nat
     proof
         decreasing n
         have up n
-

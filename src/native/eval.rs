@@ -1,5 +1,5 @@
-//! Compile-time evaluation as native code (D80, §14): `check` declarations
-//! (D40) and the values staging computes (§8.9).
+//! Compile-time evaluation as native code (#555, §14): `check` declarations
+//! (#532) and the values staging computes (§8.9).
 //!
 //! One in-memory module per program: each closed term becomes a function
 //! of no arguments added to it, together with the definitions it needs
@@ -9,50 +9,120 @@
 use super::codegen::Gen;
 use super::lower::{Lowerer, Program};
 use crate::core::{ConId, Globals, Lit, Tm};
+use crate::known::{Builder, Node};
 use checkers_rt::word::{self as w, W};
 use cranelift_jit::JITModule;
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub struct Evaluator<'g> {
     g: &'g Globals,
+    /// The staged definitions it may run (`for_folding`).
+    staged: Option<&'g crate::stage::Staged>,
     gen: Gen<'g, JITModule>,
+    /// This program's descriptor and `Debug` instances: its own, as other
+    /// programs are evaluated at the same time on other threads. Each call
+    /// into the runtime is made `within` it.
+    prog: &'static checkers_rt::prog::Prog,
+    /// Each lambda function's code, closed (`lam_code`), once asked for.
+    lam_codes: std::cell::RefCell<HashMap<u32, Option<Arc<super::lower::LamCode>>>>,
 }
 
 impl<'g> Evaluator<'g> {
     pub fn new(g: &'g Globals) -> Evaluator<'g> {
-        let module = super::jit_module();
-        let mut gen = Gen::new(module, Program::new(g, None), g);
-        gen.define_new();
-        gen.m.finalize_definitions().expect("finish native code");
-        let invoke = gen.m.get_finalized_function(gen.invoke);
-        let invoke: checkers_rt::prog::Invoke = unsafe { std::mem::transmute(invoke) };
-        checkers_rt::prog::install(&super::descriptor(g, &gen.p), invoke);
-        let mut ev = Evaluator { g, gen };
+        let mut ev = Self::plain(g);
         // The hand-written `Debug` instances (#126), for values shown here.
         if let Some(ir) = super::lower::show_table(g) {
             if let Ok(fs) = ev.eval_ir(&ir) {
-                checkers_rt::prog::set_debug(fs);
+                ev.within(|| checkers_rt::prog::set_debug(fs));
             }
         }
         ev
     }
 
+    /// An evaluator for values that are only read back, never shown: no
+    /// `Debug` instances compiled (values known at compile time, §8.9).
+    pub fn plain(g: &'g Globals) -> Evaluator<'g> {
+        let module = super::jit_module();
+        let mut gen = Gen::importing_invoke(module, Program::new(g, None), g);
+        gen.probe = true;
+        gen.p.keep_lambdas = true;
+        let invoke = super::shared_invoke();
+        let prog = checkers_rt::prog::make(&super::descriptor(g, &gen.p), invoke);
+        Evaluator { g, staged: None, gen, prog, lam_codes: Default::default() }
+    }
+
+    /// An evaluator for a program's own code as native code compiles it
+    /// (`fold`, §8.9): its staged definitions, and the copies the program
+    /// makes (`mirror`), with the same numbers; it makes none of its own.
+    pub fn for_folding(g: &'g Globals, staged: Option<&'g crate::stage::Staged>) -> Evaluator<'g> {
+        let module = super::jit_module();
+        let mut gen = Gen::importing_invoke(module, Program::new(g, staged), g);
+        gen.probe = true;
+        // A folded operation's value may be a lambda's closure.
+        gen.p.keep_lambdas = true;
+        let invoke = super::shared_invoke();
+        let prog = checkers_rt::prog::make(&super::descriptor(g, &gen.p), invoke);
+        gen.p.specs.borrow_mut().frozen = true;
+        let mut ev = Evaluator { g, staged, gen, prog, lam_codes: Default::default() };
+        // The program's hand-written `Debug` instances (#126), as when it
+        // runs: a value shown when compiling is shown as it would be then.
+        if let Some(ir) = super::lower::show_table(g) {
+            if let Ok(fs) = ev.eval_ir(&ir) {
+                ev.within(|| checkers_rt::prog::set_debug(fs));
+            }
+        }
+        ev
+    }
+
+    /// `f`, with this program's runtime: for reading its values.
+    pub fn within_program<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.within(f)
+    }
+
+    /// Take on the copies `specs` has made since the last call.
+    pub fn mirror(&mut self, specs: &super::spec::Specs) {
+        self.gen.p.specs.borrow_mut().mirror(specs);
+    }
+
+    /// Closed code's value, stopping after `work` function entries and
+    /// loop iterations: an owned word, or the runtime error.
+    pub fn eval_ir_limited(&mut self, ir: &super::ir::Ir, work: u64) -> Result<W, String> {
+        self.run(ir, work)
+    }
+
+    /// `f`, calling into the runtime for this program.
+    fn within<R>(&self, f: impl FnOnce() -> R) -> R {
+        checkers_rt::prog::within(self.prog, f)
+    }
+
     /// The value of a closed term: an owned word, or the runtime error.
     pub fn eval(&mut self, t: &Tm) -> Result<W, String> {
+        self.eval_limited(t, u64::MAX)
+    }
+
+    /// `eval`, stopping with a runtime error after `work` function entries
+    /// and loop iterations (`checkers_rt::prog::eval_limited`).
+    pub fn eval_limited(&mut self, t: &Tm, work: u64) -> Result<W, String> {
         let spec = super::spec::SpecCx { table: &self.gen.p.specs, staged: None, depth: 0 };
-        let ir = super::ir::Compiler { g: self.g, owner: None, spec: Some(spec) }.compile(t);
-        self.eval_ir(&ir)
+        let ir = super::ir::Compiler::specializing(self.g, None, spec).compile(t);
+        self.run(&ir, work)
     }
 
     /// The value of closed code: an owned word, or the runtime error.
     pub fn eval_ir(&mut self, ir: &super::ir::Ir) -> Result<W, String> {
-        let f = Lowerer::new(self.g, None, &mut self.gen.p).add_closed_ir(ir);
+        self.run(ir, u64::MAX)
+    }
+
+    fn run(&mut self, ir: &super::ir::Ir, work: u64) -> Result<W, String> {
+        let f = Lowerer::new(self.g, self.staged, &mut self.gen.p).add_closed_ir(ir);
         super::rc_new(self.g, &mut self.gen.p);
         self.gen.define_new();
         self.gen.m.finalize_definitions().map_err(|e| format!("compiling: {e}"))?;
         let code = self.gen.m.get_finalized_function(self.gen.func_id(f)) as u64;
-        let invoke = checkers_rt::prog::prog().invoke;
-        checkers_rt::prog::eval_trapped(move || invoke(code, w::ERASED, std::ptr::null(), 0))
+        let invoke = self.prog.invoke;
+        self.within(|| checkers_rt::prog::eval_limited(work, move || invoke(code, w::ERASED, std::ptr::null(), 0)))
     }
 
     pub fn is_false(&self, v: W) -> bool {
@@ -62,45 +132,79 @@ impl<'g> Evaluator<'g> {
     /// In the derived form `debug` has (#126), whatever a type's own
     /// `Debug` says: what a failed `check` shows.
     pub fn show(&self, v: W) -> String {
-        checkers_rt::ops::show_derived(v, 0)
+        self.within(|| checkers_rt::ops::show_derived(v, 0))
     }
 
     /// `v` shown as a value of type `ty` where the type tells more than the
     /// value does: a `Char` as `c'a'`, not its code. Elsewhere as `show`.
     pub fn show_as(&self, v: W, ty: Option<&Tm>) -> String {
         match ty {
-            Some(ty) => self.show_typed(v, ty, 0),
+            Some(ty) => self.within(|| self.show_typed(v, ty, 0)),
             None => self.show(v),
         }
     }
 
+    /// What is left to write is a list on the heap, not the stack: a long
+    /// value takes no more stack than a short one (§13.3).
     fn show_typed(&self, v: W, ty: &Tm, p: u8) -> String {
+        let mut out = String::new();
+        let mut todo = vec![Shown::Val(v, p, Rc::new(ty.clone()))];
+        while let Some(next) = todo.pop() {
+            match next {
+                Shown::Text(t) => out.push_str(t),
+                Shown::Derived(v) => out.push_str(&checkers_rt::ops::show_derived(v, 1)),
+                Shown::List(l, elem, first) => {
+                    if w::con_of(l) == self.g.well_known.cons.map(|c| c.0) && !w::is_nullary(l) {
+                        if !first {
+                            out.push_str(", ");
+                        }
+                        todo.push(Shown::List(w::field(l, 1), elem.clone(), false));
+                        todo.push(Shown::Val(w::field(l, 0), 0, elem));
+                    }
+                }
+                Shown::Val(v, p, ty) => self.show_step(v, &ty, p, &mut out, &mut todo),
+            }
+        }
+        out
+    }
+
+    /// Write `v`, a value of type `ty`, onto `out`, leaving its parts in `todo`.
+    fn show_step(&self, v: W, ty: &Tm, p: u8, out: &mut String, todo: &mut Vec<Shown>) {
         let g = self.g;
         // What this function doesn't handle itself: by the type's descriptor.
-        let rt = || self.show_by_descriptor(v, ty, p);
+        let rt = |out: &mut String| out.push_str(&self.show_by_descriptor(v, ty, p));
         match ty {
             Tm::Def(d) => {
                 let info = &g.defs[d.0 as usize];
                 if info.module.as_ref() == "std.prelude" && info.name.as_ref() == "Char" && checkers_rt::obj::is_num(v) {
                     let n = checkers_rt::obj::num_of(v);
-                    let c = n.to_string().parse::<u32>().ok().and_then(char::from_u32);
-                    return c.map(char_literal).unwrap_or_else(rt);
+                    match n.to_string().parse::<u32>().ok().and_then(char::from_u32) {
+                        Some(c) => out.push_str(&char_literal(c)),
+                        None => rt(out),
+                    }
+                    return;
                 }
                 // An alias: the type it names.
                 match unfolded(g, ty) {
-                    Some(t) => self.show_typed(v, &t, p),
-                    None => rt(),
+                    Some(t) => todo.push(Shown::Val(v, p, Rc::new(t))),
+                    None => rt(out),
                 }
             }
             Tm::TupleTy(ts) if w::is_ptr(v) && w::kind(v) == w::K_TUPLE && w::nfields(v) == ts.len() => {
-                let items: Vec<String> = ts.iter().enumerate().map(|(i, t)| self.show_typed(w::slot(v, i), t, 0)).collect();
-                format!("({})", items.join(", "))
+                out.push('(');
+                todo.push(Shown::Text(")"));
+                for (i, t) in ts.iter().enumerate().rev() {
+                    todo.push(Shown::Val(w::slot(v, i), 0, Rc::new(t.clone())));
+                    if i > 0 {
+                        todo.push(Shown::Text(", "));
+                    }
+                }
             }
             // A string as a string literal, as a `Char` is written `c'a'`:
             // a failed `check` may be in a module that doesn't load
             // `std.string`, whose `Debug String` writes it the same way.
             Tm::TyConApp(id, _) if Some(*id) == g.well_known.string && w::is_ptr(v) && w::kind(v) == w::K_BYTES => {
-                string_literal(w::str_of(v))
+                out.push_str(&string_literal(w::str_of(v)))
             }
             Tm::TyConApp(id, args) => {
                 // Stored as its one kept field (#170): the value is that field.
@@ -108,53 +212,60 @@ impl<'g> Evaluator<'g> {
                     let ci = &g.cons[c.0 as usize];
                     let (_, m, icit, fty) = &ci.fields[k];
                     if *icit != crate::core::Icit::Expl || *m == crate::core::Mult::Zero {
-                        return ci.name.to_string();
+                        out.push_str(&ci.name);
+                        return;
                     }
-                    let shown = match subst_params(g, fty, args, k) {
-                        Some(t) => self.show_typed(v, &t, 1),
-                        None => checkers_rt::ops::show_derived(v, 1),
-                    };
-                    return if p > 0 { format!("({} {shown})", ci.name) } else { format!("{} {shown}", ci.name) };
+                    if p > 0 {
+                        out.push('(');
+                        todo.push(Shown::Text(")"));
+                    }
+                    out.push_str(&ci.name);
+                    out.push(' ');
+                    match subst_params(g, fty, args, k) {
+                        Some(t) => todo.push(Shown::Val(v, 1, Rc::new(t))),
+                        None => out.push_str(&checkers_rt::ops::show_derived(v, 1)),
+                    }
+                    return;
                 }
-                let Some(c) = w::con_of(v) else { return rt() };
+                let Some(c) = w::con_of(v) else { return rt(out) };
                 let wk = &g.well_known;
                 if Some(*id) == wk.list && (Some(ConId(c)) == wk.nil || Some(ConId(c)) == wk.cons) {
-                    let Some(elem) = args.first() else { return rt() };
-                    let mut items = Vec::new();
-                    let mut l = v;
-                    while w::con_of(l) == wk.cons.map(|c| c.0) && !w::is_nullary(l) {
-                        items.push(self.show_typed(w::field(l, 0), elem, 0));
-                        l = w::field(l, 1);
-                    }
-                    return format!("[{}]", items.join(", "));
+                    let Some(elem) = args.first() else { return rt(out) };
+                    out.push('[');
+                    todo.push(Shown::Text("]"));
+                    todo.push(Shown::List(v, Rc::new(elem.clone()), true));
+                    return;
                 }
                 let ci = &g.cons[c as usize];
                 if ci.ty != *id || (!w::is_nullary(v) && w::nfields(v) != ci.fields.len()) {
-                    return rt();
+                    return rt(out);
                 }
                 // A field's type is in the context of the type's parameters
                 // and the earlier fields; only closed ones are used.
-                let mut shown = Vec::new();
+                let mut parts = Vec::new();
                 for (i, (_, m, icit, fty)) in ci.fields.iter().enumerate() {
                     if *icit != crate::core::Icit::Expl || *m == crate::core::Mult::Zero {
                         continue;
                     }
                     let fv = w::field(v, i);
-                    let fty = subst_params(g, fty, args, i);
-                    shown.push(match fty {
-                        Some(t) => self.show_typed(fv, &t, 1),
-                        None => checkers_rt::ops::show_derived(fv, 1),
+                    parts.push(Shown::Text(" "));
+                    parts.push(match subst_params(g, fty, args, i) {
+                        Some(t) => Shown::Val(fv, 1, Rc::new(t)),
+                        None => Shown::Derived(fv),
                     });
                 }
-                if shown.is_empty() {
-                    ci.name.to_string()
-                } else if p > 0 {
-                    format!("({} {})", ci.name, shown.join(" "))
-                } else {
-                    format!("{} {}", ci.name, shown.join(" "))
+                if parts.is_empty() {
+                    out.push_str(&ci.name);
+                    return;
                 }
+                if p > 0 {
+                    out.push('(');
+                    todo.push(Shown::Text(")"));
+                }
+                out.push_str(&ci.name);
+                todo.extend(parts.into_iter().rev());
             }
-            _ => rt(),
+            _ => rt(out),
         }
     }
 
@@ -167,100 +278,405 @@ impl<'g> Evaluator<'g> {
                 _ => checkers_rt::desc::Ty::Unknown,
             }
         }
-        let tv = crate::core::eval(self.g, &Rc::new(Vec::new()), ty);
+        let tv = crate::core::eval(self.g, &crate::core::Env::new(), ty);
         checkers_rt::ops::show_typed_derived(v, &rt_ty(&crate::core::desc_of(self.g, &tv)), p)
     }
 
     pub fn release(&self, v: W) {
-        w::drop_w(v)
+        self.within(|| w::drop_w(v))
+    }
+
+    /// The code of each definition's and constructor's function as a value
+    /// (a global closure's), and of each lambda's function, by its address:
+    /// what a known closure is.
+    fn codes(&self) -> HashMap<u64, Whose> {
+        use crate::known::Code;
+        let p = &self.gen.p;
+        let mut out = HashMap::new();
+        let mut add = |f: u32, c: Whose| {
+            for f in [f, p.entries.get(&f).copied().unwrap_or(f)] {
+                if (f as usize) < p.funcs.len() {
+                    out.insert(self.gen.m.get_finalized_function(self.gen.func_id(f)) as u64, c.clone());
+                }
+            }
+        };
+        for (d, shape) in &p.defs {
+            match shape {
+                super::lower::DefShape::Fn { func, .. } => add(*func, Whose::Known(Code::Def(crate::core::DefId(*d)))),
+                super::lower::DefShape::Builtin { wrap, .. } => add(*wrap, Whose::Known(Code::Def(crate::core::DefId(*d)))),
+                _ => {}
+            }
+        }
+        for (c, f) in &p.con_wraps {
+            add(*f, Whose::Known(Code::Con(ConId(*c))));
+        }
+        for f in p.lambdas.keys() {
+            add(*f, Whose::Lambda(*f));
+        }
+        out
+    }
+
+    /// The code closure `v` (a `K_CLO`) runs, where a value can name it:
+    /// a definition's or a constructor's, capturing nothing, or a lambda's
+    /// (`lam_code`), the closure holding the values it captured after its
+    /// code's address. `codes` is `codes()`, made since the closure was.
+    fn closure_code(&self, codes: &HashMap<u64, Whose>, v: W) -> Option<crate::known::Code> {
+        match codes.get(&w::slot(v, 0))? {
+            Whose::Known(c) if w::nfields(v) == 0 => Some(c.clone()),
+            Whose::Known(_) => None,
+            Whose::Lambda(f) => {
+                let lam = self.lam_code(*f)?;
+                (lam.captured == w::nfields(v)).then_some(crate::known::Code::Lam(lam))
+            }
+        }
+    }
+
+    /// Reads closures' code (`closure_code`) for values this evaluator
+    /// made: the code of each function compiled so far, gathered when the
+    /// first closure is read.
+    pub fn closure_reader(&self) -> impl FnMut(W) -> Option<crate::known::Code> + '_ {
+        let mut codes = None;
+        move |v| {
+            let codes = codes.get_or_insert_with(|| self.codes());
+            self.closure_code(codes, v)
+        }
+    }
+
+    /// The code of lambda function `f`, closed (`LamCode`), if it has a
+    /// form every program can compile: each variable it uses is one its
+    /// closure holds, and it refers to definitions only (a copy, `spec`,
+    /// is this program's: a call of one made where a call was folded is
+    /// the call it replaced, and another's code, compiled from its body, is
+    /// put in its place), so equal closures read back alike whichever
+    /// program made them.
+    fn lam_code(&self, f: u32) -> Option<Arc<super::lower::LamCode>> {
+        use super::ir::Ir;
+        if let Some(c) = self.lam_codes.borrow().get(&f) {
+            return c.clone();
+        }
+        let p = &self.gen.p;
+        let r = (|| {
+            let src = p.lambdas.get(&f)?;
+            let Ir::Lam(o, _) = &*src.ir else { return None };
+            let mut free = std::collections::BTreeSet::new();
+            super::ir::free_vars(&src.ir, &mut free);
+            if !free.iter().all(|x| src.captured.contains(x)) {
+                return None;
+            }
+            let m = src.captured.len();
+            let body = super::ir::rename(&src.ir, &|x| m - 1 - src.captured.iter().position(|c| *c == x).expect("a captured variable"));
+            let ir = (0..m).fold(body, |b, _| Ir::Lam(*o, Arc::new(b)));
+            let specs = p.specs.borrow();
+            // A copy made where a call was folded is this program's: the
+            // call it replaced is put back.
+            let ir = super::spec::unfolded(&ir, &specs);
+            let mut gs = Vec::new();
+            super::ir::globals_in(&ir, &mut gs);
+            if gs.iter().any(|d| specs.copy(d.0).is_none() && d.0 as usize >= self.g.defs.len()) {
+                return None;
+            }
+            let ir = super::ir::map_globals(&ir, &|d| {
+                specs.copy(d.0).map(|c| match &c.body {
+                    super::spec::Body::Term(t) => super::ir::Compiler::new(self.g, c.owner).go_pub(t),
+                    super::spec::Body::Folded { .. } => unreachable!("put back above"),
+                })
+            });
+            if !first_order_free(&ir) {
+                return None;
+            }
+            Some(Arc::new(super::lower::LamCode::new(Arc::new(ir), m)))
+        })();
+        self.lam_codes.borrow_mut().insert(f, r.clone());
+        r
     }
 
     /// A value of type `ty` (a closed type) as a term, where it has one
     /// (staging, §8.9). The type tells what the value alone doesn't: a
-    /// type stored as its one kept field (#170) is that field.
+    /// type stored as its one kept field (#170) is that field, a string is
+    /// its bytes.
     pub fn reify_as(&self, v: W, ty: &Tm) -> Option<Tm> {
-        let g = self.g;
-        match ty {
-            Tm::Def(_) => match unfolded(g, ty) {
-                Some(t) => self.reify_as(v, &t),
-                None => self.reify(v),
-            },
-            Tm::TupleTy(ts) if w::is_ptr(v) && w::kind(v) == w::K_TUPLE && w::nfields(v) == ts.len() => {
-                (0..ts.len()).map(|i| self.reify_as(w::slot(v, i), &ts[i])).collect::<Option<Vec<_>>>().map(Tm::Tuple)
-            }
-            // A string is stored as its bytes (#170).
-            Tm::TyConApp(id, _) if Some(*id) == g.well_known.string && w::is_ptr(v) && w::kind(v) == w::K_BYTES => {
-                Some(Tm::Lit(Lit::Str(Rc::from(w::str_of(v)))))
-            }
-            Tm::TyConApp(id, args) => {
-                let np = g.arity_ty(*id);
-                if let Some((c, k)) = unboxed_con(g, *id) {
-                    let ci = &g.cons[c.0 as usize];
-                    let mut out: Vec<Tm> = (0..np).map(|_| Tm::Univ(0)).collect();
-                    for j in 0..ci.fields.len() {
-                        out.push(if j != k {
-                            Tm::Tuple(vec![])
-                        } else if g.is_dict_type_field(c, k) {
-                            return None;
-                        } else {
-                            match subst_params(g, &ci.fields[k].3, args, k) {
-                                Some(t) => self.reify_as(v, &t)?,
-                                None => self.reify(v)?,
-                            }
-                        });
-                    }
-                    return Some(Tm::ConApp(c, out));
-                }
-                let Some(c) = w::con_of(v) else { return self.reify(v) };
-                let ci = &g.cons[c as usize];
-                if ci.ty != *id || (!w::is_nullary(v) && w::nfields(v) != ci.fields.len()) {
-                    return self.reify(v);
-                }
-                let mut out: Vec<Tm> = (0..np).map(|_| Tm::Univ(0)).collect();
-                if !w::is_nullary(v) {
-                    for (i, f) in ci.fields.iter().enumerate() {
-                        let fv = w::field(v, i);
-                        out.push(match subst_params(g, &f.3, args, i) {
-                            Some(t) => self.reify_as(fv, &t)?,
-                            None => self.reify(fv)?,
-                        });
-                    }
-                }
-                Some(Tm::ConApp(ConId(c), out))
-            }
-            _ => self.reify(v),
-        }
+        self.reify_typed(v, Some(ty))
     }
 
     /// A value as a term, where it has one (staging, §8.9).
     pub fn reify(&self, v: W) -> Option<Tm> {
-        let g = self.g;
+        self.reify_typed(v, None)
+    }
+
+    /// A literal, `()`, or a known value (`Tm::Known`): a graph built by a
+    /// depth-first walk with a stack of its own, so a value of any depth
+    /// takes the same stack, and each object and type it is read at once.
+    fn reify_typed(&self, v: W, ty: Option<&Tm>) -> Option<Tm> {
+        let mut r = Reifier { ev: self, b: Builder::default(), types: Vec::new(), type_ids: HashMap::new(), field_types: HashMap::new(), done: Default::default(), held: Vec::new(), codes: None };
+        let t = ty.map(|t| r.intern(t.clone()));
+        let root = r.run((v, t));
+        for x in std::mem::take(&mut r.held) {
+            self.release(x);
+        }
+        let root = root?;
+        let k = Arc::new(r.b.finish());
+        Some(match k.node(root) {
+            Node::Unit | Node::Erased => Tm::Tuple(vec![]),
+            Node::Con(..) | Node::Tuple(_) | Node::Array(..) | Node::Closure(_) | Node::Pap(_) => Tm::Known(crate::known::Value::new(k, root)),
+            _ => Tm::Lit(k.lit(root)?),
+        })
+    }
+}
+
+/// A word, and the type it is read at (an index into `Reifier::types`), if
+/// one is known.
+type Key = (W, Option<usize>);
+
+/// What a word read at a type is made of: a node at once, or parts to read
+/// first and how to make its node from theirs.
+enum Step {
+    Leaf(Node),
+    Parts(Make, Vec<Key>),
+}
+
+enum Make {
+    /// The same value at another type (an alias, unfolded).
+    Same,
+    Con(ConId),
+    /// A type stored as its field `k` of `n`: its constructor, the others
+    /// erased.
+    Kept(ConId, usize, usize),
+    Tuple,
+    /// An array laid out by this layout's code.
+    Array(u8),
+    Pap,
+    /// A lambda's closure: its code given the values it captured.
+    Lam(Arc<super::lower::LamCode>),
+}
+
+/// Whose code a function's address is: a definition's or a constructor's
+/// (a known closure's code), or lambda function `f`'s.
+#[derive(Clone)]
+enum Whose {
+    Known(crate::known::Code),
+    Lambda(u32),
+}
+
+/// Whether code's static data holds no function of a program's
+/// first-order code (`SNode::Code`), which another program can't name.
+fn first_order_free(ir: &super::ir::Ir) -> bool {
+    match ir {
+        super::ir::Ir::Static(v, id) => v.reachable(*id).iter().all(|x| !matches!(v.node(*x), super::lower::SNode::Code(_))),
+        _ => ir.subterms().iter().all(|(x, _)| first_order_free(x)),
+    }
+}
+
+struct Reifier<'a, 'g> {
+    ev: &'a Evaluator<'g>,
+    b: Builder,
+    /// Types met, by index; `type_ids` finds one by its `Debug` form.
+    types: Vec<Tm>,
+    type_ids: HashMap<String, usize>,
+    /// A field's type at a type: by constructor, the type's index, field.
+    field_types: HashMap<(ConId, usize, usize), Option<usize>>,
+    /// The node of each word read at each type.
+    done: crate::known::FxMap<Key, u32>,
+    /// Elements read from arrays (new references), released at the end:
+    /// alive until then, so no word read stands for two values.
+    held: Vec<W>,
+    /// Whose code each code address is (`Evaluator::codes`), once needed.
+    codes: Option<HashMap<u64, Whose>>,
+}
+
+impl Reifier<'_, '_> {
+    fn intern(&mut self, t: Tm) -> usize {
+        let key = format!("{t:?}");
+        if let Some(&i) = self.type_ids.get(&key) {
+            return i;
+        }
+        self.types.push(t);
+        self.type_ids.insert(key, self.types.len() - 1);
+        self.types.len() - 1
+    }
+
+    /// Field `k` of constructor `c`'s type at type `t`, if it is closed.
+    fn field_type(&mut self, c: ConId, t: usize, k: usize) -> Option<usize> {
+        if let Some(r) = self.field_types.get(&(c, t, k)) {
+            return *r;
+        }
+        let g = self.ev.g;
+        let r = match &self.types[t] {
+            Tm::TyConApp(_, args) => subst_params(g, &g.cons[c.0 as usize].fields[k].3, args, k).map(|ft| self.intern(ft)),
+            _ => None,
+        };
+        self.field_types.insert((c, t, k), r);
+        r
+    }
+
+    /// The graph's node of `root`: a depth-first walk, its stack a vector.
+    fn run(&mut self, root: Key) -> Option<u32> {
+        struct Frame {
+            key: Key,
+            make: Make,
+            parts: Vec<Key>,
+            next: usize,
+        }
+        let mut stack: Vec<Frame> = Vec::new();
+        let visit = |me: &mut Self, key: Key, stack: &mut Vec<Frame>| -> Option<()> {
+            if me.done.contains_key(&key) {
+                return Some(());
+            }
+            match me.step(key)? {
+                Step::Leaf(n) => {
+                    let id = me.b.add(n);
+                    me.done.insert(key, id);
+                }
+                Step::Parts(make, parts) => stack.push(Frame { key, make, parts, next: 0 }),
+            }
+            Some(())
+        };
+        visit(self, root, &mut stack)?;
+        while let Some(top) = stack.last_mut() {
+            if top.next < top.parts.len() {
+                let key = top.parts[top.next];
+                top.next += 1;
+                visit(self, key, &mut stack)?;
+                continue;
+            }
+            let f = stack.pop().expect("a frame");
+            let ids: Vec<u32> = f.parts.iter().map(|k| self.done[k]).collect();
+            let id = match f.make {
+                Make::Same => ids[0],
+                Make::Con(c) => self.b.add(Node::Con(c, ids.into())),
+                Make::Kept(c, k, n) => {
+                    let unit = self.b.add(Node::Unit);
+                    let fields: Vec<u32> = (0..n).map(|j| if j == k { ids[0] } else { unit }).collect();
+                    self.b.add(Node::Con(c, fields.into()))
+                }
+                Make::Tuple if ids.is_empty() => self.b.add(Node::Unit),
+                Make::Tuple => self.b.add(Node::Tuple(ids.into())),
+                Make::Array(l) => self.b.add(Node::Array(l, ids.into())),
+                Make::Pap => self.b.add(Node::Pap(ids.into())),
+                Make::Lam(code) => {
+                    let clo = self.b.add(Node::Closure(crate::known::Code::Lam(code)));
+                    let parts: Vec<u32> = std::iter::once(clo).chain(ids).collect();
+                    self.b.add(Node::Pap(parts.into()))
+                }
+            };
+            self.done.insert(f.key, id);
+        }
+        self.done.get(&root).copied()
+    }
+
+    /// What `v` read at type `t` is made of; `None` if it has no term.
+    fn step(&mut self, (v, t): Key) -> Option<Step> {
+        let g = self.ev.g;
+        if let Some(t) = t {
+            match self.types[t].clone() {
+                Tm::Def(_) => {
+                    return Some(match unfolded(g, &self.types[t]) {
+                        Some(u) => Step::Parts(Make::Same, vec![(v, Some(self.intern(u)))]),
+                        None => Step::Parts(Make::Same, vec![(v, None)]),
+                    });
+                }
+                Tm::TupleTy(ts) if w::is_ptr(v) && w::kind(v) == w::K_TUPLE && w::nfields(v) == ts.len() => {
+                    let parts = ts.into_iter().enumerate().map(|(i, ft)| (w::slot(v, i), Some(self.intern(ft)))).collect();
+                    return Some(Step::Parts(Make::Tuple, parts));
+                }
+                // A string is stored as its bytes (#170).
+                Tm::TyConApp(id, _) if Some(id) == g.well_known.string && w::is_ptr(v) && w::kind(v) == w::K_BYTES => {
+                    return Some(Step::Leaf(Node::Str(Box::from(w::str_of(v)))));
+                }
+                Tm::TyConApp(id, args) if Some(id) == g.well_known.array && w::is_ptr(v) && w::kind(v) == checkers_rt::array::K_ARRAY && args.len() == 1 => {
+                    let elem = self.intern(args[0].clone());
+                    return Some(self.array(v, Some(elem)));
+                }
+                Tm::TyConApp(id, _) => {
+                    if let Some((c, k)) = unboxed_con(g, id) {
+                        if g.is_dict_type_field(c, k) {
+                            return None;
+                        }
+                        let n = g.cons[c.0 as usize].fields.len();
+                        let ft = self.field_type(c, t, k);
+                        return Some(Step::Parts(Make::Kept(c, k, n), vec![(v, ft)]));
+                    }
+                    if let Some(c) = w::con_of(v) {
+                        let ci = &g.cons[c as usize];
+                        if ci.ty == id && (w::is_nullary(v) || w::nfields(v) == ci.fields.len()) {
+                            let c = ConId(c);
+                            if w::is_nullary(v) {
+                                return Some(Step::Leaf(Node::Con(c, Box::new([]))));
+                            }
+                            let parts = (0..w::nfields(v)).map(|i| (w::field(v, i), self.field_type(c, t, i))).collect();
+                            return Some(Step::Parts(Make::Con(c), parts));
+                        }
+                    }
+                }
+                _ => {}
+            }
+            // What the type doesn't tell: by the value.
+            return Some(Step::Parts(Make::Same, vec![(v, None)]));
+        }
         if checkers_rt::obj::is_num(v) {
             let n = checkers_rt::obj::num_of(v);
-            return Some(Tm::Lit(Lit::int(n.to_string().parse().ok()?)));
+            let lit = Lit::int(n.to_string().parse().ok()?);
+            return Some(Step::Leaf(match lit {
+                Lit::Num(n) => Node::Int(n),
+                Lit::Big(n) => Node::Big((*n).clone()),
+                _ => unreachable!("a number"),
+            }));
         }
-        if v == w::ERASED || v == w::UNIT {
-            return Some(Tm::Tuple(vec![]));
+        if v == w::ERASED {
+            return Some(Step::Leaf(Node::Erased));
+        }
+        if v == w::UNIT {
+            return Some(Step::Leaf(Node::Unit));
         }
         if let Some(c) = w::con_of(v) {
-            let np = g.arity_ty(g.cons[c as usize].ty);
-            let mut args: Vec<Tm> = (0..np).map(|_| Tm::Univ(0)).collect();
-            if !w::is_nullary(v) {
-                for i in 0..w::nfields(v) {
-                    args.push(self.reify(w::field(v, i))?);
-                }
+            let c = ConId(c);
+            if w::is_nullary(v) {
+                return Some(Step::Leaf(Node::Con(c, Box::new([]))));
             }
-            return Some(Tm::ConApp(ConId(c), args));
+            return Some(Step::Parts(Make::Con(c), (0..w::nfields(v)).map(|i| (w::field(v, i), None)).collect()));
         }
         if !w::is_ptr(v) {
             return None;
         }
         match w::kind(v) {
-            w::K_BYTES => Some(Tm::Lit(Lit::Bytes(Rc::from(w::blob(v))))),
-            w::K_TUPLE => (0..w::nfields(v)).map(|i| self.reify(w::slot(v, i))).collect::<Option<Vec<_>>>().map(Tm::Tuple),
+            w::K_BYTES => Some(Step::Leaf(Node::Bytes(Box::from(w::blob(v))))),
+            w::K_TUPLE => Some(Step::Parts(Make::Tuple, (0..w::nfields(v)).map(|i| (w::slot(v, i), None)).collect())),
+            checkers_rt::array::K_ARRAY => Some(self.array(v, None)),
+            // A definition's or a constructor's function, with no free
+            // variables, by its code; a lambda's closure, by its code and
+            // the values it captured.
+            w::K_CLO => {
+                let codes = self.codes.get_or_insert_with(|| self.ev.codes());
+                match self.ev.closure_code(codes, v)? {
+                    crate::known::Code::Lam(lam) if lam.captured > 0 => {
+                        Some(Step::Parts(Make::Lam(lam), (0..w::nfields(v)).map(|i| (w::slot(v, i + 1), None)).collect()))
+                    }
+                    c => Some(Step::Leaf(Node::Closure(c))),
+                }
+            }
+            // Its function, then the arguments it holds.
+            w::K_PAP => Some(Step::Parts(Make::Pap, (0..=w::nfields(v)).map(|i| (w::slot(v, i), None)).collect())),
             _ => None,
         }
     }
+
+    /// An array's elements (`K_ARRAY`), each read at type `elem`.
+    fn array(&mut self, v: W, elem: Option<usize>) -> Step {
+        let items = self.ev.within(|| checkers_rt::array::items(v));
+        let parts = items.iter().map(|x| (*x, elem)).collect();
+        self.held.extend(items);
+        Step::Parts(Make::Array(checkers_rt::array::layout(v) as u8), parts)
+    }
+}
+
+/// What showing a value (`Evaluator::show_typed`) has left to write.
+enum Shown {
+    /// A value of the type, in argument position if the number is not 0.
+    Val(W, u8, Rc<Tm>),
+    /// A value shown by the runtime, in argument position.
+    Derived(W),
+    Text(&'static str),
+    /// A list's elements from this cell on; `first`: none written yet.
+    List(W, Rc<Tm>, bool),
 }
 
 /// The constructor of type `id` and its one kept field, if the type is
@@ -273,7 +689,7 @@ fn unboxed_con(g: &Globals, id: crate::core::TyId) -> Option<(ConId, usize)> {
 
 /// The type an alias names, as a closed term, if `ty` unfolds.
 fn unfolded(g: &Globals, ty: &Tm) -> Option<Tm> {
-    let v = crate::core::eval(g, &Rc::new(Vec::new()), ty);
+    let v = crate::core::eval(g, &crate::core::Env::new(), ty);
     let u = crate::core::unfold(g, &v)?;
     Some(crate::core::quote(g, 0, &crate::core::force(g, u)))
 }
@@ -320,10 +736,58 @@ fn subst_params(g: &Globals, t: &Tm, args: &[Tm], earlier: usize) -> Option<Tm> 
     if free.iter().any(|&k| k < earlier) {
         return None;
     }
-    let empty = Rc::new(Vec::new());
+    let empty = crate::core::Env::new();
     let mut env: Vec<crate::core::Val> = args.iter().map(|a| crate::core::eval(g, &empty, a)).collect();
     let np = env.len();
     env.extend((0..earlier).map(|k| crate::core::Val::var(np + k)));
-    let v = crate::core::eval(g, &Rc::new(env), t);
+    let v = crate::core::eval(g, &crate::core::Env::from(env), t);
     Some(crate::core::quote(g, np + earlier, &v))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Barrier};
+
+    /// A thread that makes the evaluator for program `src`, reaches `made`,
+    /// then at `go` evaluates the program's own `check`s: the ones false.
+    fn checks_of(src: &'static str, made: Arc<Barrier>, go: Arc<Barrier>) -> std::thread::JoinHandle<Vec<String>> {
+        std::thread::Builder::new()
+            .stack_size(1 << 30)
+            .spawn(move || {
+                let (c, e) = crate::elaborate("prog.ck", src, std::path::Path::new(""));
+                assert_eq!(c.errors(), 0, "{}", c.report());
+                let (e, user) = e.unwrap();
+                let mut ev = super::Evaluator::new(&e.g);
+                made.wait();
+                go.wait();
+                let mut out = Vec::new();
+                for (_, span, t) in e.checks.iter().filter(|(m, _, _)| *m == user) {
+                    let v = ev.eval(t).unwrap();
+                    if ev.is_false(v) {
+                        out.push(format!("{user}: the check at {}..{} is false", span.start, span.end));
+                    }
+                    ev.release(v);
+                }
+                out
+            })
+            .unwrap()
+    }
+
+    /// Two programs checked at the same time in one process (the unit
+    /// tests, a language server): the second's evaluator is made while the
+    /// first's is in use, and each still shows values with its own
+    /// constructors and `Debug` instances.
+    #[test]
+    fn each_program_evaluates_with_its_own_descriptor() {
+        const A: &str = "module a\n\nimport std.string (debug)\n\nrecord Apple\n    n~Int\n\ncheck debug (Apple 1) == \"Apple 1\"\n\ncheck debug \"ab\" == \"\\\"ab\\\"\"\n";
+        const B: &str = "module b\n\nimport std.string (debug)\n\nrecord Berry\n    n~Int\n\nrecord Cherry\n    n~Int\n\ncheck debug (Berry 1) == \"Berry 1\" and debug (Cherry 2) == \"Cherry 2\"\n\ncheck debug \"ab\" == \"\\\"ab\\\"\"\n";
+        let (a_made, b_made, go) = (Arc::new(Barrier::new(2)), Arc::new(Barrier::new(2)), Arc::new(Barrier::new(2)));
+        // `a` makes its evaluator, then `b` its own, then both evaluate.
+        let a = checks_of(A, a_made.clone(), go.clone());
+        a_made.wait();
+        let b = checks_of(B, b_made.clone(), go);
+        b_made.wait();
+        let (a, b) = (a.join().unwrap(), b.join().unwrap());
+        assert!(a.is_empty() && b.is_empty(), "{a:?} {b:?}");
+    }
 }

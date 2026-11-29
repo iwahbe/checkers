@@ -1,4 +1,4 @@
-# A cown can't hold a resource (D156 k): its handle can be shared, so
+# A cown can't hold a resource (#643 k): its handle can be shared, so
 # nothing would make sure what it holds is closed. Neither can an actor's
 # state, which is a cown's. A resource stays with one owner.
 module cown_resource
@@ -25,5 +25,10 @@ fn state f s -> a : f~File, s~Sched, a~Actor (Option File)
 
 # Plain state is fine; the resource is used by its one owner.
 fn counts f s -> c : f~File, s~Sched, c~Cown Nat
-    files.close f
+    close f
     cown.new 0 s
+
+# Close `f`, whatever closing gives.
+fn close f : f~File
+    let _ = files.close f
+    ()

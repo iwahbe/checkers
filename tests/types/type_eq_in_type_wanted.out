@@ -1,0 +1,19 @@
+error[E0294]: `Packed` needs `Seq.Elem s == U8`, but here `s` is `String`, whose `Seq.Elem` is `Char`
+  --> type_eq_in_type_wanted.ck:10:19
+   |
+10 | fn chars -> r : r~Packed String
+   |                   ^^^^^^^^^^^^^
+
+error[E0294]: `Packed` needs `Seq.Elem s == U8`, but here `s` is `String`, whose `Seq.Elem` is `Char`
+  --> type_eq_in_type_wanted.ck:11:5
+   |
+11 |     Packed "ab"
+   |     ^^^^^^^^^^^
+
+error[E0294]: `Packed` needs `Seq.Elem s == U8`, but here `s` is `String`, whose `Seq.Elem` is `Char`
+  --> type_eq_in_type_wanted.ck:14:5
+   |
+14 |     (Packed x).bytes
+   |     ^^^^^^^^^^
+
+type_eq_in_type_wanted.ck: 3 errors, 0 warnings

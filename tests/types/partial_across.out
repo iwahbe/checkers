@@ -1,0 +1,43 @@
+error[E0302]: `down` is `partial` (it may not terminate), so `qualified` cannot call it
+  --> partial_across.ck:13:5
+   |
+13 |     loop.down n
+   |     ^^^^^^^^^
+   = help: mark `qualified` as `partial fn` too
+
+error[E0302]: `down` is `partial` (it may not terminate), so `by_name` cannot call it
+  --> partial_across.ck:16:5
+   |
+16 |     down n
+   |     ^^^^
+   = help: mark `by_name` as `partial fn` too
+
+error[E0302]: `down` is `partial` (it may not terminate), so `by_alias` cannot call it
+  --> partial_across.ck:19:5
+   |
+19 |     l.down n
+   |     ^^^^^^
+   = help: mark `by_alias` as `partial fn` too
+
+error[E0302]: `down` is `partial` (it may not terminate), so `as_value` cannot call it
+  --> partial_across.ck:22:14
+   |
+22 |     list.map loop.down xs
+   |              ^^^^^^^^^
+   = help: mark `as_value` as `partial fn` too
+
+error[E0302]: `down` is `partial` (it may not terminate), so `Step Int.step` cannot call it
+  --> partial_across.ck:29:9
+   |
+29 |         loop.down x
+   |         ^^^^^^^^^
+   = help: mark `Step Int.step` as `partial fn` too
+
+error[E0302]: `down` is `partial` (it may not terminate), so a `check` cannot call it
+  --> partial_across.ck:34:7
+   |
+34 | check loop.down 1 == 0
+   |       ^^^^^^^^^
+   = help: a `check` runs while compiling, so it may call only functions that terminate
+
+partial_across.ck: 6 errors, 0 warnings

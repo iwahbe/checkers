@@ -1,4 +1,4 @@
-//! Blocking operations free the thread (M16, D113, SPEC §13.8): checks that
+//! Blocking operations free the thread (M16, #607, SPEC §13.8): checks that
 //! need a program's input to arrive after it has printed something.
 
 use std::io::{BufRead, BufReader, Write};
@@ -67,4 +67,19 @@ fn readers_of_pipes_hold_no_thread() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+#[test]
+fn sleepers_hold_no_thread() {
+    // Four behaviours sleep for a second each on one thread; the program
+    // says how long they took together (tests/parking/sleepers.ck).
+    let child = ckc()
+        .args(["run", "--threads", "1", "tests/parking/sleepers.ck"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run ckc");
+    watchdog(child.id(), Duration::from_secs(60));
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "awake\n", "{}", String::from_utf8_lossy(&out.stderr));
 }

@@ -5,6 +5,7 @@ use crate::core::{CaseTm, DefId, Mult, Prim, Tm};
 use crate::diag::Diagnostic;
 use crate::source::Span;
 use crate::elab::Elab;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Count {
@@ -32,16 +33,13 @@ impl Count {
 struct Binder {
     name: String,
     mult: Mult,
-    /// Where it is bound, if the elaborator recorded it (D172 d).
+    /// Where it is bound, if the elaborator recorded it (#672 d).
     span: Option<Span>,
     /// A lambda's parameter: `own` comes from the function type it is
     /// checked against, not from anything written.
     lambda: bool,
     /// A lambda parameter's resource type, when known (`File`).
     resource: Option<String>,
-    /// Bound to a closure that uses this resource (or `own` value): the
-    /// closure must be called exactly once (D171).
-    oneshot: Option<String>,
 }
 
 struct U<'a> {
@@ -49,25 +47,40 @@ struct U<'a> {
     did: DefId,
     binders: Vec<Binder>,
     reported: bool,
-    /// Binder level → a function it was passed to whose parameter isn't `own` (D45).
+    /// Binder level → a function it was passed to whose parameter isn't `own` (#545).
     /// The function each `own` binder is passed to as a parameter that isn't
-    /// `own`, with its module.
-    copied_by: std::collections::HashMap<usize, (String, String)>,
-    /// The `own` binders a closure captures.
-    captured: std::collections::BTreeSet<usize>,
+    /// `own`, with its module and the call's span.
+    copied_by: std::collections::HashMap<usize, (String, String, Option<Span>)>,
+    /// Whether a definition's result may hold one of its arguments: asked
+    /// at each call `carried` looks through.
+    result_holds: std::cell::RefCell<std::collections::HashMap<DefId, bool>>,
 }
 
-type Counts = Vec<Count>;
+/// Each binder's uses, by level: only the binders used at all, so that a
+/// term's counts take room for the variables it mentions, not for every
+/// binder in scope.
+type Counts = BTreeMap<usize, Count>;
 
 fn add(a: &mut Counts, b: &Counts) {
-    for (x, y) in a.iter_mut().zip(b) {
+    for (l, y) in b {
+        let x = a.entry(*l).or_insert(Count::Zero);
         *x = x.add(*y);
     }
 }
 
+/// The uses of the binder at `lvl`.
+fn count(c: &Counts, lvl: usize) -> Count {
+    c.get(&lvl).copied().unwrap_or(Count::Zero)
+}
+
+/// Each use made `m` times.
+fn scaled(c: Counts, m: Mult) -> Counts {
+    c.into_iter().map(|(l, x)| (l, x.scale(m))).filter(|(_, x)| *x != Count::Zero).collect()
+}
+
 impl U<'_> {
     fn zero(&self) -> Counts {
-        vec![Count::Zero; self.binders.len()]
+        Counts::new()
     }
 
     fn report(&mut self, lvl: usize, c: Count, mixed: bool) {
@@ -94,67 +107,51 @@ impl U<'_> {
         };
         let fname = meta.name.clone();
         let name = b.name.clone();
-        if let Some(used) = b.oneshot.clone() {
-            let d = match (mixed, c) {
-                (true, _) => Diagnostic::error(
-                    "E0402",
-                    format!("`{name}` uses `{used}`, a resource, so it must be called exactly once, but `{fname}` calls it on some paths and not on others"),
-                    span,
-                ),
-                (false, Count::Zero) => Diagnostic::error(
-                    "E0401",
-                    format!("`{name}` uses `{used}`, a resource, so it must be called exactly once, but `{fname}` never calls it"),
-                    span,
-                )
-                .with_help(format!("call `{name}`, or pass it on to a parameter declared `own`")),
-                _ => {
-                    let d = Diagnostic::error(
-                        "E0401",
-                        format!("`{name}` uses `{used}`, a resource, so it must be called exactly once, but `{fname}` may call it more than once"),
-                        span,
-                    );
-                    match self.copied_by.get(&lvl) {
-                        Some((callee, _)) => d
-                            .with_note(format!("`{name}` is passed to `{callee}`, whose parameter is not `own`, so `{callee}` may call it any number of times"))
-                            .with_help(format!("mark that parameter of `{callee}` with `own` (as in `f~own (Unit -> a)`)")),
-                        None => d.with_help("a closure that uses a resource is used up by its call"),
-                    }
-                }
-            };
-            self.e.err(d);
-            self.reported = true;
-            return;
-        }
         if let (Some((_, ty)), Mult::One) = (&resource, b.mult) {
+            // A function used exactly once (`own (Unit -> Unit)`, §8.4): a
+            // closure that holds a resource.
+            let func = crate::core::plain(ty).starts_with("own (");
+            let generic = self.e.own_generic.contains(&(self.did, name.clone()));
+            let (held, what, verb, verbs) = if func {
+                (format!("`{name}` is `{ty}`"), format!("`{name}` is `{ty}`, a function to call exactly once"), "call", "calls")
+            } else if generic {
+                (
+                    format!("`{name}` (`{ty}`) may hold a resource"),
+                    format!("`{name}` (`{ty}`) may hold a resource, since an `own` parameter's type may be one, so it must be used exactly once"),
+                    "use",
+                    "uses",
+                )
+            } else {
+                (format!("`{name}` holds a resource (`{ty}`)"), format!("`{name}` holds a resource (`{ty}`), so it must be used exactly once"), "use", "uses")
+            };
             let d = match (mixed, c) {
-                (true, _) => Diagnostic::error(
-                    "E0402",
-                    format!("`{name}` holds a resource (`{ty}`), but `{fname}` uses it on some paths and not on others"),
-                    span,
-                )
-                .with_help("a resource must be used exactly once on every path, e.g. closed in every branch"),
-                (false, Count::Zero) => Diagnostic::error(
-                    "E0401",
-                    format!("`{name}` holds a resource (`{ty}`), so it must be used exactly once, but `{fname}` never uses it"),
-                    span,
-                )
-                .with_help(if ty.starts_with("Future ") {
-                    "join it: a future of a resource is one too, joined exactly once"
-                } else {
-                    "close it, or pass it on"
-                }),
+                (true, _) => {
+                    Diagnostic::error("E0402", format!("{held}, but `{fname}` {verbs} it on some paths and not on others"), span).with_help(if func {
+                        "call it exactly once on every path"
+                    } else {
+                        "a resource must be used exactly once on every path, e.g. closed in every branch"
+                    })
+                }
+                (false, Count::Zero) => Diagnostic::error("E0401", format!("{what}, but `{fname}` never {verbs} it"), span).with_help(
+                    if func {
+                        "call it, or pass it on"
+                    } else if crate::core::plain(ty).contains("own (") {
+                        "call the function it holds, or pass it on"
+                    } else if crate::core::plain(ty).starts_with("Future ") {
+                        "join it: a future of a resource is one too, joined exactly once"
+                    } else {
+                        "close it, or pass it on"
+                    },
+                ),
                 _ => {
-                    let d = Diagnostic::error(
-                        "E0401",
-                        format!("`{name}` holds a resource (`{ty}`), so it must be used exactly once, but `{fname}` may use it more than once"),
-                        span,
-                    );
-                    let closure = self.captured.contains(&lvl) && self.cown_target(lvl).is_none();
-                    match self.copied_by.get(&lvl).filter(|_| !closure) {
-                        // A cown can't hold a resource (D156 k).
-                        Some((_, module)) if self.cown_target(lvl).is_some() => {
+                    let d = Diagnostic::error("E0401", format!("{what}, but `{fname}` may {verb} it more than once"), span);
+                    match self.copied_by.get(&lvl) {
+                        // A cown can't hold a resource (#643 k).
+                        Some((_, module, _)) if self.cown_target(lvl).is_some() => {
                             let what = self.cown_target(lvl).unwrap_or_default();
                             let short = module.trim_start_matches("std.");
+                            // At the call that puts it there.
+                            let span = self.copied_at(lvl).unwrap_or(span);
                             Diagnostic::error(
                                 "E0405",
                                 format!("`{name}` holds a resource (`{ty}`), which can't be put in {what}"),
@@ -165,27 +162,15 @@ impl U<'_> {
                             ))
                             .with_help("keep the resource with one owner, passing it on through calls, `fork` and `join`; a cown may hold the rest of the state")
                         }
-                        Some((callee, _)) => d
+                        Some((callee, ..)) => d
                             .with_note(format!("`{name}` is passed to `{callee}`, whose parameter is not `own`, so `{callee}` may copy or drop it"))
                             .with_help(format!("mark that parameter of `{callee}` with `own` (as in `x~own a`) so it can take a resource")),
-                        None if self.captured.contains(&lvl) && self.copied_by.contains_key(&lvl) => {
-                            let callee = self.copied_by.get(&lvl).map(|c| c.0.clone()).unwrap_or_default();
-                            Diagnostic::error(
-                                "E0401",
-                                format!("`{name}` holds a resource (`{ty}`), and a closure that uses it may be called more than once, or never"),
-                                span,
-                            )
-                            .with_note(format!("a closure using `{name}` is passed to `{callee}`, whose parameter is not `own`, so `{callee}` may call it any number of times"))
-                            .with_help(format!("mark that parameter of `{callee}` with `own` (as in `f~own (Unit -> a)`)"))
+                        None if func => d.with_help("a function of type `own (…)` is used up by its call"),
+                        None if generic => d.with_help("a value built from an `own` value is used up by its use, as the `own` value is"),
+                        None if crate::core::plain(ty).contains("own (") => {
+                            d.with_help("a value holding a function of type `own (…)` is used up by its use, as the function is by its call")
                         }
-                        None if self.captured.contains(&lvl) => Diagnostic::error(
-                            "E0401",
-                            format!("`{name}` holds a resource (`{ty}`), and a closure that uses it may be called more than once, or never"),
-                            span,
-                        )
-                        .with_note("a closure that uses a resource must be called exactly once: called where it is made, bound with `let` and called once, or passed to a parameter declared `own`")
-                        .with_help(format!("pass the closure to an `own` parameter (`f~own (Unit -> a)`), or make `{name}` a parameter of the closure")),
-                        None if ty.starts_with("Future ") => {
+                        None if crate::core::plain(ty).starts_with("Future ") => {
                             d.with_help("join it once: a future of a resource is one too, joined exactly once")
                         }
                         None => d.with_help("a resource can't be copied: each operation on it gives back the one to use next, `let (x, f) = op f`"),
@@ -205,12 +190,20 @@ impl U<'_> {
             )
             .with_label("the guard runs before the body, so it can't use the resource")
             .with_help(format!("test `{name}` inside the arm's body instead, with `if` or another `match`")),
-            (Mult::Zero, _, _) => Diagnostic::error(
-                "E0403",
-                format!("`{name}` is `ghost`: it may only appear in types and constraints, but `{fname}` uses it at runtime"),
-                span,
-            )
-            .with_help("remove `ghost` if the value is needed at runtime"),
+            (Mult::Zero, _, _) => {
+                // Where it is used at run time, if the elaborator saw it.
+                let used = self.e.ghost_uses.get(&(self.did, name.clone())).and_then(|v| v.first().copied());
+                let d = Diagnostic::error(
+                    "E0403",
+                    format!("`{name}` is `ghost`: it may only appear in types and constraints, but `{fname}` uses it at runtime"),
+                    used.unwrap_or(span),
+                );
+                match used {
+                    Some(_) => d.with_label("used at runtime here"),
+                    None => d,
+                }
+                .with_help("remove `ghost` if the value is needed at runtime")
+            }
             (_, true, _) => Diagnostic::error(
                 "E0402",
                 format!("`{name}` is `own`, but `{fname}` uses it on some paths and not on others"),
@@ -225,7 +218,7 @@ impl U<'_> {
                 ),
                 span,
             )
-            .with_notes(self.copied_by.get(&lvl).map(|(callee, _)| {
+            .with_notes(self.copied_by.get(&lvl).map(|(callee, ..)| {
                 format!("`{name}` is passed to `{callee}`, whose parameter is not `own`, so `{callee}` may copy or drop it")
             }))
             .with_help(format!("the closure's type takes `{name}` as `own`, since its type may be a resource: use it exactly once")),
@@ -238,15 +231,25 @@ impl U<'_> {
             _ if self.cown_target(lvl).is_some() => Diagnostic::error(
                 "E0405",
                 format!("`{name}` is `own`, so it may be a resource, which can't be put in {}", self.cown_target(lvl).unwrap_or_default()),
-                span,
+                self.copied_at(lvl).unwrap_or(span),
             )
             .with_help("remove `own`: a cown holds only values that aren't resources"),
-            _ => Diagnostic::error(
-                "E0401",
-                format!("`{name}` is `own`, so it must be used exactly once, but `{fname}` may use it more than once"),
-                span,
-            )
-            .with_help("`own` promises a single use, so the argument may be a resource; remove `own` if the value must be used twice"),
+            _ => match self.copied_by.get(&lvl).cloned() {
+                // At the call that passes it where it may be copied or dropped.
+                Some((callee, _, at)) => Diagnostic::error(
+                    "E0401",
+                    format!("`{name}` is `own`, so it must be used exactly once, but `{fname}` passes it to `{callee}`, which may use it any number of times"),
+                    at.unwrap_or(span),
+                )
+                .with_note(format!("the parameter of `{callee}` is not `own`, so `{callee}` may copy or drop what it is given"))
+                .with_help(format!("mark that parameter of `{callee}` with `own` (as in `x~own a`)")),
+                None => Diagnostic::error(
+                    "E0401",
+                    format!("`{name}` is `own`, so it must be used exactly once, but `{fname}` may use it more than once"),
+                    span,
+                )
+                .with_help("`own` promises a single use, so the argument may be a resource; remove `own` if the value must be used twice"),
+            },
         };
         self.e.err(d);
         self.reported = true;
@@ -255,7 +258,7 @@ impl U<'_> {
     /// Check a binder's own usage when it goes out of scope.
     fn close(&mut self, counts: &Counts) {
         let lvl = self.binders.len() - 1;
-        let c = counts[lvl];
+        let c = count(counts, lvl);
         match self.binders[lvl].mult {
             Mult::One if c != Count::One => self.report(lvl, c, false),
             Mult::Zero if c != Count::Zero => self.report(lvl, c, false),
@@ -266,19 +269,25 @@ impl U<'_> {
     fn under(&mut self, name: &crate::core::Name, mult: Mult, body: &Tm, lambda: bool) -> Counts {
         let span = self.e.binder_span(name);
         let resource = if lambda { self.e.lam_resource(name) } else { None };
-        self.binders.push(Binder { name: name.to_string(), mult, span, lambda, resource, oneshot: None });
+        self.binders.push(Binder { name: name.to_string(), mult, span, lambda, resource });
         let c = self.go(body);
         self.close(&c);
         self.binders.pop();
         let mut c = c;
-        c.pop();
+        c.remove(&self.binders.len());
         c
     }
 
+    /// The call that passes a binder to a parameter that isn't `own`, if
+    /// it came from the source.
+    fn copied_at(&self, lvl: usize) -> Option<Span> {
+        self.copied_by.get(&lvl).and_then(|c| c.2)
+    }
+
     /// What a binder passed to `cown.new` or `actor.new` would be put in: a
-    /// cown can't hold a resource (D156 k).
+    /// cown can't hold a resource (#643 k).
     fn cown_target(&self, lvl: usize) -> Option<String> {
-        match self.copied_by.get(&lvl).map(|(c, m)| (c.as_str(), m.as_str())) {
+        match self.copied_by.get(&lvl).map(|(c, m, _)| (c.as_str(), m.as_str())) {
             Some(("new", "std.cown")) => Some("a cown".into()),
             Some(("new", "std.actor")) => Some("an actor's state".into()),
             _ => None,
@@ -288,24 +297,19 @@ impl U<'_> {
     fn go(&mut self, t: &Tm) -> Counts {
         match t {
             Tm::Var(i) => {
-                let mut c = self.zero();
                 let lvl = self.binders.len() - 1 - i;
-                c[lvl] = Count::One;
-                c
+                Counts::from([(lvl, Count::One)])
             }
             // An unsolved meta (an error was reported) uses nothing.
             Tm::App(..) if head_is_meta(t) => self.zero(),
-            Tm::App(..) => self.app(t, false),
+            Tm::App(..) => self.app(t, None),
             Tm::Lam(x, m, _, b) => {
                 let m = &if *m == Mult::One && self.e.lam_own_moot(x) { Mult::Many } else { *m };
-                // A closure may run any number of times.
-                let c = self.under(x, *m, b, true);
-                for (lvl, n) in c.iter().enumerate() {
-                    if *n != Count::Zero && self.binders[lvl].mult == Mult::One {
-                        self.captured.insert(lvl);
-                    }
-                }
-                c.into_iter().map(|c| c.scale(Mult::Many)).collect()
+                // A closure that holds what must be used exactly once is
+                // itself, by its type (§8.4): what it captures is used once,
+                // when it is. One that holds nothing of the kind may run any
+                // number of times, which changes nothing for what it uses.
+                self.under(x, *m, b, true)
             }
             Tm::Let(x, m, _, v, b) => {
                 // A tuple pattern binds each component (`$c0`, `$c1`, …) by
@@ -313,20 +317,7 @@ impl U<'_> {
                 // at the first.
                 let rest_of_tuple = x.starts_with("$c") && matches!(&**v, Tm::Proj(t, i, _) if *i > 0 && matches!(**t, Tm::Var(_)));
                 let scale = if *m == Mult::Zero || rest_of_tuple { Mult::Zero } else { Mult::One };
-                // A closure that uses a resource, bound by `let`: the
-                // variable is used once instead (D171).
-                if let (Some(used), false) = (self.oneshot_use(v), *m == Mult::Zero) {
-                    let mut c = self.go_once(v);
-                    self.binders.push(Binder { name: x.to_string(), mult: Mult::One, span: self.e.binder_span(x), lambda: false, resource: None, oneshot: Some(used) });
-                    let cb = self.go(b);
-                    self.close(&cb);
-                    self.binders.pop();
-                    let mut cb = cb;
-                    cb.pop();
-                    add(&mut c, &cb);
-                    return c;
-                }
-                let mut c: Counts = self.go(v).into_iter().map(|c| c.scale(scale)).collect();
+                let mut c = scaled(self.go(v), scale);
                 let cb = self.under(x, *m, b, false);
                 add(&mut c, &cb);
                 c
@@ -347,7 +338,7 @@ impl U<'_> {
                     std::iter::repeat_n(Mult::Zero, np).chain(ci.fields.iter().map(|f| f.1)).collect();
                 let mut c = self.zero();
                 for (x, m) in v.iter().zip(mults) {
-                    let cx: Counts = self.go(x).into_iter().map(|c| c.scale(if m == Mult::Zero { Mult::Zero } else { Mult::One })).collect();
+                    let cx = scaled(self.go(x), if m == Mult::Zero { Mult::Zero } else { Mult::One });
                     add(&mut c, &cx);
                 }
                 c
@@ -357,16 +348,12 @@ impl U<'_> {
                 // The type `Nat` subtraction and indexing carry is erased.
                 let n = if matches!(p, Prim::Sub | Prim::Index) { 2 } else { v.len() };
                 for x in v.iter().take(n) {
-                    // Behaviour bodies run once: a resource may move into them.
-                    let cx = match (p, x) {
-                        (Prim::When, Tm::Lam(..)) => self.lam_once(x),
-                        _ => self.go(x),
-                    };
+                    let cx = self.go(x);
                     add(&mut c, &cx);
                 }
                 c
             }
-            Tm::Proj(x, _, _) | Tm::Field(x, _, _) => self.go(x),
+            Tm::Proj(x, _, _) | Tm::Field(x, _, _, _) => self.go(x),
             Tm::Case(s, c) => {
                 let mut cs = self.go(s);
                 let scrut = match &**s {
@@ -409,28 +396,47 @@ impl U<'_> {
                     out.insert(l);
                 }
             }
-            Tm::Var(_) | Tm::Lit(_) | Tm::Def(_) | Tm::Con(_) | Tm::Univ(_) | Tm::TyCon(_) | Tm::Error => {}
+            Tm::Var(_) | Tm::Lit(_) | Tm::Known(_) | Tm::Def(_) | Tm::Con(_) | Tm::Univ(_) | Tm::TyCon(_) | Tm::Error => {}
             Tm::Tuple(v) | Tm::ConApp(_, v) => v.iter().for_each(|x| self.carried_into(x, depth, out)),
-            Tm::Proj(x, _, _) | Tm::Field(x, _, _) => self.carried_into(x, depth, out),
+            Tm::Proj(x, _, _) | Tm::Field(x, _, _, _) => self.carried_into(x, depth, out),
+            // A call with effects is the call (§7.1).
+            Tm::PrimApp(Prim::Effect(_), v) => v.iter().for_each(|x| self.carried_into(x, depth, out)),
             Tm::Let(_, _, _, v, b) => {
                 self.carried_into(v, depth, out);
                 self.carried_into(b, depth + 1, out);
             }
             Tm::App(..) => {
-                let (head, args) = t.spine();
-                let n = args.len();
+                // Erased arguments (types, `ghost` values) carry nothing.
+                let mut head = t;
+                let mut args = Vec::new();
+                let mut n = 0;
+                while let Tm::App(f, a, _, m, _) = head {
+                    if *m != Mult::Zero {
+                        args.push(&**a);
+                    }
+                    n += 1;
+                    head = f;
+                }
                 match head {
                     // A constructor stores its arguments.
                     Tm::Con(_) => args.into_iter().for_each(|x| self.carried_into(x, depth, out)),
-                    // A saturated call carries its arguments only if its result may hold a resource.
+                    // A partial application holds its arguments; a saturated
+                    // call carries them only if its result may hold one.
                     Tm::Def(d) => {
                         let ty = &self.e.g.defs[d.0 as usize].ty;
-                        let (arity, result) = pi_arity(ty);
-                        if n < arity || self.e.type_linear(result) {
-                            all(t, depth, out);
+                        // A result that is a function adds to the Π-type's
+                        // binders: a definition's own are its parameters.
+                        let arity = self.e.fn_meta.get(d).map_or_else(|| pi_arity(ty).0, |m| m.n_binders());
+                        let result = pi_peel(ty, arity);
+                        let holds = || *self.result_holds.borrow_mut().entry(*d).or_insert_with(|| self.e.may_hold_linear(&self.e.eval_open(result)));
+                        if n < arity || holds() {
+                            args.into_iter().for_each(|x| all(x, depth, out));
                         }
                     }
-                    _ => all(t, depth, out),
+                    _ => {
+                        all(head, depth, out);
+                        args.into_iter().for_each(|x| all(x, depth, out));
+                    }
                 }
             }
             // Numbers, truth values, strings: nothing is carried.
@@ -456,21 +462,21 @@ impl U<'_> {
         }
     }
 
-    /// An application. `once`: it is in a place that calls the closure it
-    /// makes, if it is a partial application, exactly once.
-    fn app(&mut self, t: &Tm, once: bool) -> Counts {
-        let Tm::App(f, a, _, m) = t else { return self.go(t) };
-        // A lambda called where it is made runs once (D171).
+    /// An application. `whole`: the span of the call `t` is the function
+    /// of, if it is one.
+    fn app(&mut self, t: &Tm, whole: Option<Span>) -> Counts {
+        let Tm::App(f, a, _, m, at) = t else { return self.go(t) };
+        // The whole call, for a message about passing `a` (`cown.new f s`,
+        // not `cown.new f`).
+        let call = whole.or(at.span());
         let mut c = match &**f {
-            Tm::Lam(..) => self.lam_once(f),
-            // The rest of this call: what it partly applies is decided at the top.
-            Tm::App(..) => self.app(f, true),
+            // The rest of this call.
+            Tm::App(..) if !head_is_meta(f) => self.app(f, call),
             _ => self.go(f),
         };
         // A constructor stores its argument: one use, like a saturated `ConApp`.
         let m = if *m != Mult::Zero && head_is_con(f) { Mult::One } else { *m };
-        // A lambda passed to an `own` parameter is called once (D171).
-        let used = if m == Mult::One { self.go_once(a) } else { self.go(a) };
+        let used = self.go(a);
         // Arguments are evaluated once, before the call: only what can be
         // part of the argument's value is used as often as the parameter
         // allows; a use inside it (`f` in `g (close f)`) happens once.
@@ -478,11 +484,11 @@ impl U<'_> {
         if m == Mult::Many {
             if let Some(callee) = head_def(f).map(|d| {
                 let d = &self.e.g.defs[d.0 as usize];
-                (d.name.to_string(), d.module.to_string())
+                (d.name.to_string(), d.module.to_string(), call)
             }) {
-                for (lvl, c) in used.iter().enumerate() {
-                    if *c != Count::Zero && self.binders[lvl].mult == Mult::One && carried.contains(&lvl) {
-                        self.copied_by.entry(lvl).or_insert_with(|| callee.clone());
+                for (lvl, c) in &used {
+                    if *c != Count::Zero && self.binders[*lvl].mult == Mult::One && carried.contains(lvl) {
+                        self.copied_by.entry(*lvl).or_insert_with(|| callee.clone());
                     }
                 }
             }
@@ -491,81 +497,11 @@ impl U<'_> {
         // even what it only computes from (`a` in `wrap s a`).
         let ca: Counts = used
             .into_iter()
-            .enumerate()
-            .map(|(lvl, x)| if m == Mult::Zero || carried.contains(&lvl) { x.scale(m) } else { x })
+            .map(|(lvl, x)| (lvl, if m == Mult::Zero || carried.contains(&lvl) { x.scale(m) } else { x }))
+            .filter(|(_, x)| *x != Count::Zero)
             .collect();
         add(&mut c, &ca);
-        // A partial application holding a resource is a closure that
-        // uses it: unless this is a place that calls it once, it may
-        // be called any number of times (D171).
-        if !once && self.partial_use(t).is_some() {
-            for (lvl, x) in c.iter_mut().enumerate() {
-                if *x != Count::Zero && self.binders[lvl].mult == Mult::One {
-                    *x = Count::Many;
-                    self.captured.insert(lvl);
-                }
-            }
-        }
         c
-    }
-
-    /// `t` where what it makes is called exactly once: a lambda, or a
-    /// partial application, holding a resource (D171).
-    fn go_once(&mut self, t: &Tm) -> Counts {
-        match t {
-            Tm::Lam(..) => self.lam_once(t),
-            Tm::App(..) if !head_is_meta(t) => self.app(t, true),
-            _ => self.go(t),
-        }
-    }
-
-    /// If `t` partly applies a function to an argument that holds a
-    /// resource (`close_with file` for a function of two parameters), the
-    /// name of one such argument.
-    fn partial_use(&self, t: &Tm) -> Option<String> {
-        let d = head_def(t)?;
-        let meta = self.e.fn_meta.get(&d)?;
-        let args = t.spine().1;
-        if args.len() >= meta.n_binders() {
-            return None;
-        }
-        args.into_iter()
-            .flat_map(|a| self.carried(a))
-            .find(|l| self.binders[*l].mult == Mult::One)
-            .map(|l| self.binders[l].name.clone())
-    }
-
-    /// If `t` is a closure that uses a resource or an `own` value, the
-    /// name of one it uses: such a closure must be called exactly once (D171).
-    fn oneshot_use(&self, t: &Tm) -> Option<String> {
-        if matches!(t, Tm::App(..)) {
-            return self.partial_use(t);
-        }
-        if !matches!(t, Tm::Lam(..)) {
-            return None;
-        }
-        let mut fv = std::collections::BTreeSet::new();
-        crate::core::free_vars(t, 0, &mut fv);
-        fv.into_iter()
-            .filter_map(|i| self.binders.len().checked_sub(1 + i))
-            .find(|l| self.binders[*l].mult == Mult::One)
-            .map(|l| self.binders[l].name.clone())
-    }
-
-    fn lam_once(&mut self, t: &Tm) -> Counts {
-        match t {
-            Tm::Lam(x, m, _, b) => {
-                let m = &if *m == Mult::One && self.e.lam_own_moot(x) { Mult::Many } else { *m };
-                self.binders.push(Binder { name: x.to_string(), mult: *m, span: self.e.binder_span(x), lambda: true, resource: self.e.lam_resource(x), oneshot: None });
-                let c = self.lam_once(b);
-                self.close(&c);
-                self.binders.pop();
-                let mut c = c;
-                c.pop();
-                c
-            }
-            other => self.go(other),
-        }
     }
 
     fn case(&mut self, c: &CaseTm, scrut: Option<usize>) -> Counts {
@@ -578,10 +514,14 @@ impl U<'_> {
             }
             let start = self.binders.len();
             // Variables whose type, refined in this arm, holds no resource
-            // (D173): used any number of times here, as if exactly once.
+            // (#664): used any number of times here, as if exactly once.
             let moot: Vec<usize> = match scrut {
-                Some(s) => (0..start)
-                    .filter(|l| self.binders[*l].mult == Mult::One && self.e.moot_in_arm.contains(&(self.did, s, *con, *l)))
+                Some(s) => self
+                    .e
+                    .moot_in_arm
+                    .range((self.did, s, *con, 0)..(self.did, s, *con, start))
+                    .map(|k| k.3)
+                    .filter(|l| self.binders[*l].mult == Mult::One)
                     .collect(),
                 None => Vec::new(),
             };
@@ -589,11 +529,11 @@ impl U<'_> {
                 self.binders[*l].mult = Mult::Many;
             }
             for k in 0..*n {
-                self.binders.push(Binder { name: format!("$field{k}"), mult: Mult::Many, span: None, lambda: false, resource: None, oneshot: None });
+                self.binders.push(Binder { name: format!("$field{k}"), mult: Mult::Many, span: None, lambda: false, resource: None });
             }
             let mut r = self.go(body);
             self.binders.truncate(start);
-            r.truncate(start);
+            r.split_off(&start);
             for l in &moot {
                 self.binders[*l].mult = Mult::One;
             }
@@ -615,14 +555,17 @@ impl U<'_> {
         if results.is_empty() {
             return out;
         }
-        for lvl in 0..out.len() {
+        // Only a binder some arm uses, or holds no resource in, can count
+        // as other than unused.
+        let used: BTreeSet<usize> = results.iter().flat_map(|r| r.keys()).chain(moots.iter().flatten()).copied().collect();
+        for lvl in used {
             let mult = self.binders[lvl].mult;
-            // An arm where it holds no resource doesn't constrain it (D173);
+            // An arm where it holds no resource doesn't constrain it (#664);
             // if none does, it counts as used once.
             let all: Vec<Count> =
-                results.iter().zip(&moots).filter(|(_, m)| !m.contains(&lvl)).map(|(r, _)| r[lvl]).collect();
+                results.iter().zip(&moots).filter(|(_, m)| !m.contains(&lvl)).map(|(r, _)| count(r, lvl)).collect();
             let Some(first) = all.first().copied() else {
-                out[lvl] = Count::One;
+                out.insert(lvl, Count::One);
                 continue;
             };
             if mult == Mult::One && all.iter().any(|x| *x != first) && !self.reported {
@@ -632,11 +575,14 @@ impl U<'_> {
                     self.report(lvl, Count::One, true);
                 }
             }
-            out[lvl] = all.iter().copied().fold(Count::Zero, |a, b| match (a, b) {
+            let k = all.iter().copied().fold(Count::Zero, |a, b| match (a, b) {
                 (Count::Many, _) | (_, Count::Many) => Count::Many,
                 (Count::One, _) | (_, Count::One) => Count::One,
                 _ => Count::Zero,
             });
+            if k != Count::Zero {
+                out.insert(lvl, k);
+            }
         }
         out
     }
@@ -652,11 +598,22 @@ fn head_def(t: &Tm) -> Option<DefId> {
 /// The number of parameters of a function type, and its result.
 fn pi_arity(mut t: &Tm) -> (usize, &Tm) {
     let mut n = 0;
-    while let Tm::Pi(_, _, _, _, b) = t {
+    while let Tm::Pi(_, _, _, _, b, _) = t {
         t = b;
         n += 1;
     }
     (n, t)
+}
+
+/// A Π-type after `n` of its parameters.
+fn pi_peel(mut t: &Tm, n: usize) -> &Tm {
+    for _ in 0..n {
+        match t {
+            Tm::Pi(_, _, _, _, b, _) => t = b,
+            _ => break,
+        }
+    }
+    t
 }
 
 fn head_is_con(t: &Tm) -> bool {
@@ -665,21 +622,21 @@ fn head_is_con(t: &Tm) -> bool {
 
 /// Check the body (a λ over the function's parameters) of `did`.
 pub fn check_fn(e: &mut Elab, did: DefId, body: &Tm) {
-    let mut u = U { e, did, binders: Vec::new(), reported: false, copied_by: Default::default(), captured: Default::default() };
+    let mut u = U { e, did, binders: Vec::new(), reported: false, copied_by: Default::default(), result_holds: Default::default() };
     // The function's own parameters; a lambda after them is a closure it
-    // returns, which may be called any number of times (D171).
+    // returns, which may be called any number of times (#658).
     let limit = u.e.fn_meta.get(&did).map_or(usize::MAX, |m| m.n_binders());
     let mut t = body;
     let mut n = 0;
     while let (Tm::Lam(x, m, _, b), true) = (t, n < limit) {
-        u.binders.push(Binder { name: x.to_string(), mult: *m, span: u.e.binder_span(x), lambda: false, resource: None, oneshot: None });
+        u.binders.push(Binder { name: x.to_string(), mult: *m, span: u.e.binder_span(x), lambda: false, resource: None });
         t = b;
         n += 1;
     }
     let c = u.go(t);
     for lvl in (0..n).rev() {
         let mult = u.binders[lvl].mult;
-        let k = c[lvl];
+        let k = count(&c, lvl);
         let bad = match mult {
             Mult::One => k != Count::One,
             Mult::Zero => k != Count::Zero,

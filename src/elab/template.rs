@@ -101,7 +101,7 @@ impl Elab {
         let Some(Sym::Ty(class)) = self.modules.get("std.string").and_then(|m| m.types.get("Template")).copied() else { return };
         let mut ty = self.force(ft);
         let mut lvl = 0;
-        while let Val::Pi(_, _, _, _, c) = ty {
+        while let Val::Pi(_, _, _, _, c, _) = ty {
             ty = self.force(&apply_closure(&self.g, &c, Val::var(lvl)));
             lvl += 1;
         }
@@ -196,7 +196,7 @@ impl Elab {
         let mult = self.named_mult(cx, name, &ty0, ts, Mult::Many);
         let v = self.eval(cx, &t0);
         let tyt = quote(&self.g, cx.lvl(), &ty0);
-        cx.define(name, ty0, v, mult);
+        cx.define_by(name, ty0, v, mult, t0.clone());
         let mut st = var(name, ts);
         for p in pieces {
             match p {

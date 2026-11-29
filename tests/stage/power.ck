@@ -4,6 +4,7 @@ module power
 # `if` on a compile-time value picks its branch, and recursion unrolls.
 
 import std.terminal (Term)
+import std.files (IoError)
 
 fn power n x -> y : n~comptime Nat, x~Int, y~Int
     decreasing n
@@ -12,7 +13,7 @@ fn power n x -> y : n~comptime Nat, x~Int, y~Int
 fn cube x -> y : x~Int, y~Int
     power 3 x
 
-# A runtime argument is computed once, before the expansion (D41).
+# A runtime argument is computed once, before the expansion (#536).
 fn square_of_sum a b -> y : a~Int, b~Int, y~Int
     power 2 (a + b)
 
@@ -25,10 +26,10 @@ fn from_let x -> y : x~Int, y~Int
 partial fn read_and_square term -> y : term~Term, y~Int
     power 2 (line_value (terminal.read_line term))
 
-fn line_value l -> n : l~Option String, n~Int
+fn line_value l -> n : l~Result (Option Bytes) IoError, n~Int
     match l
-        None   -> 0
-        Some _ -> 7
+        Ok (Some _) -> 7
+        _           -> 0
 
 check cube 2 == 8
 check square_of_sum 1 2 == 9

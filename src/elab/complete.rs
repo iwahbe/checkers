@@ -1,4 +1,4 @@
-//! What the checker knows at the cursor, for completion (D142 b): recorded
+//! What the checker knows at the cursor, for completion (#626 b): recorded
 //! where it meets the cursor's name (`syntax::lexer::CURSOR`), as Lean's
 //! elaborator records a `CompletionInfo`.
 
@@ -57,13 +57,13 @@ impl Elab {
             if name.is_empty() || name.starts_with('$') || name == "_" || locals.iter().any(|x| x.name == name) {
                 continue;
             }
-            let ty = self.show_val(cx, &l.ty);
+            let ty = self.named_in(&self.cur, &self.show_val(cx, &l.ty));
             // An auto-bound type parameter's kind may not be known yet.
             let unknown = matches!(self.force(&l.ty), Val::Neutral(crate::core::Head::Meta(_), _));
             let is_type = self.is_type_like(&l.ty) || (unknown && l.mult == Mult::Zero);
             locals.push(CompLocal { name, ty, param: l.param.is_some(), is_type, span: l.span });
         }
-        let expected = expected.map(|e| self.show_written(cx, e)).filter(|s| !s.contains('_') && !s.contains('?'));
+        let expected = expected.map(|e| self.named_in(&self.cur, &self.show_written(cx, e))).filter(|s| !s.contains('_') && !s.contains('?'));
         let info = self.completion.get_or_insert_with(CompInfo::default);
         info.locals = locals;
         if info.expected.is_none() {
@@ -77,7 +77,7 @@ impl Elab {
         loop {
             match t {
                 Val::Univ(_) => return true,
-                Val::Pi(_, _, _, _, c) => t = self.force(&apply_closure(&self.g, &c, Val::Error)),
+                Val::Pi(_, _, _, _, c, _) => t = self.force(&apply_closure(&self.g, &c, Val::Error)),
                 _ => return false,
             }
         }
@@ -85,12 +85,9 @@ impl Elab {
 
     /// At the cursor after `x.`: what `x` is.
     pub fn note_member(&mut self, cx: &mut Cx, x: &Expr) -> (Tm, Val) {
-        let member = match &x.kind {
-            ExprKind::Con(c) => match self.resolve(c, true) {
-                Some(Sym::Ty(t)) if self.class_defs.contains_key(&t) => Some(Member::Class(t)),
-                _ => None,
-            },
-            ExprKind::Var(q) if cx.lookup(q).is_none() => self.qualifier(q).map(Member::Module),
+        let member = match (&x.kind, self.class_named(x, Some(cx))) {
+            (_, Some(t)) => Some(Member::Class(t)),
+            (ExprKind::Var(q), None) if cx.lookup(q).is_none() => self.qualifier(q).map(Member::Module),
             _ => None,
         };
         let member = match member {
@@ -139,7 +136,7 @@ pub struct Candidate {
     pub fits: bool,
 }
 
-/// The keywords that can stand at a place (D142 c), from the grammar (§9.2).
+/// The keywords that can stand at a place (#626 c), from the grammar (§9.2).
 pub fn keywords(p: &Place) -> Vec<&'static str> {
     const DECLS: [&str; 10] = ["fn", "partial", "enum", "record", "type", "lemma", "let", "class", "instance", "check"];
     let mut k: Vec<&'static str> = Vec::new();
@@ -186,7 +183,7 @@ pub fn keywords(p: &Place) -> Vec<&'static str> {
 use crate::syntax::parser::{Place, PlaceKind};
 
 impl Elab {
-    /// The candidates at `place` in module `module` (D142 a): keywords, then
+    /// The candidates at `place` in module `module` (#626 a): keywords, then
     /// names, in the order they are offered.
     pub fn candidates(&self, place: &Place, module: &str) -> Vec<Candidate> {
         let info = self.completion.clone().unwrap_or_default();
@@ -403,7 +400,7 @@ impl Elab {
     fn result_shown(&self, ty: &Tm) -> Option<String> {
         let mut names: Vec<Name> = Vec::new();
         let mut t = ty;
-        while let Tm::Pi(x, _, _, _, b) = t {
+        while let Tm::Pi(x, _, _, _, b, _) = t {
             names.push(x.clone());
             t = b;
         }
@@ -411,7 +408,7 @@ impl Elab {
         (!s.contains('#')).then_some(s)
     }
 
-    /// The description of what a name refers to (D128).
+    /// The description of what a name refers to (#617).
     fn doc_of(&self, u: &index::Use) -> Option<String> {
         let (m, span) = self.def_of(u)?;
         let f = self.sources.get(&m)?;

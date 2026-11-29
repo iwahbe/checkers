@@ -1,10 +1,10 @@
-# lsp.ck — `checkers lsp`, the language server (SPEC §15.5, D120). It
+# lsp.ck — `checkers lsp`, the language server (SPEC §15.5, #601). It
 # speaks LSP over standard input and output and runs `ckc check --json` on
 # every change, with the open documents as an overlay; a newer change of the
 # same document kills its check in progress. Diagnostics are published after
 # each of the check's phases (types, `check`s, proofs); hover, go to
 # definition, references, highlighting and the outline come from the index
-# of the document's latest check, waiting for it if needed (D127).
+# of the document's latest check, waiting for it if needed (#622).
 
 module lsp
 
@@ -46,7 +46,7 @@ record Span
 
 # A name or token of the index (§15.5): its place, its role, where it is
 # defined, what hovering shows ("" for keywords, comments and so on), and the
-# description of what it refers to ("" when there is none, D128).
+# description of what it refers to ("" when there is none, #617).
 record Entry
     at~Span
     role~String
@@ -64,11 +64,13 @@ record Diag
 
 # What the checks share: each root's latest check and diagnostics (a check's
 # proof diagnostics stay until its root's next check gets that far, so they
-# don't flicker), the index of each file, and the requests waiting for one.
+# don't flicker), the index of each file, the requests waiting for one, and
+# whether `shutdown` has been answered (then checks publish nothing).
 record Shared
     roots~List Root
     index~List Entry
     pending~List Pending
+    shutdown~Bool
 
 # One checked file (a root): its latest check (only its results are shown),
 # whether the index has the file as that check saw it, the diagnostics
@@ -203,9 +205,11 @@ record Acc
 partial fn pump out acc g docs c -> r : out~File, acc~Acc, g~Nat, docs~List Doc, c~Caps, r~(Acc, File)
     let (line, out) = files.read_line out
     match line
-        None   -> (acc, out)
-        Some l ->
-            match json.parse (string.bytes l)
+        # The compiler's output can't be read any further: as at its end.
+        Err _       -> (acc, out)
+        Ok None     -> (acc, out)
+        Ok (Some l) ->
+            match json.parse l
                 Err _ -> pump out acc g docs c
                 Ok j  ->
                     let kind = str_or "kind" j
@@ -254,14 +258,14 @@ partial fn of_path path ds -> r : path~String, ds~List Diag, r~List Diag
         []        -> []
         d :: rest -> if d.at.path == path then d :: of_path path rest else of_path path rest
 
-# After a phase of check `g` of `root`, if it is still the root's latest:
-# publish the diagnostics, or take the index and answer the requests
-# waiting for it.
+# After a phase of check `g` of `root`, if it is still the root's latest and
+# `shutdown` hasn't been answered: publish the diagnostics, or take the index
+# and answer the requests waiting for it.
 partial fn publish phase acc g root docs c : phase~String, acc~Acc, g~Nat, root~String, docs~List Doc, c~Caps
     let sched = c.sched
     when sh = c.shared, turn = c.out using sched
         let before = root_in root sh.roots
-        if before.gen != g
+        if sh.shutdown or before.gen != g
             (sh, turn)
         else if phase == "index"
             # It covers the root's file only.
@@ -269,8 +273,8 @@ partial fn publish phase acc g root docs c : phase~String, acc~Acc, g~Nat, root~
             let roots = Root root g True before.showing before.proofs :: other_roots root sh.roots
             let o = terminal.stdout c.term
             let (_, o) = answer_all (of_root root sh.pending) index o
-            files.close o
-            (Shared roots index (not_of_root root sh.pending), turn)
+            let _ = files.close o
+            (Shared roots index (not_of_root root sh.pending) sh.shutdown, turn)
         else
             # Until this check's proofs are known, its root's last ones stay.
             let proofs = if phase == "proofs" then of_phase "proofs" acc.diags else before.proofs
@@ -279,24 +283,25 @@ partial fn publish phase acc g root docs c : phase~String, acc~Acc, g~Nat, root~
             let touched = paths_of showing (paths_of before.showing [])
             let o = terminal.stdout c.term
             let (_, o) = send_all touched (all_showing roots) docs c o
-            files.close o
-            (Shared roots sh.index sh.pending, turn)
+            let _ = files.close o
+            (Shared roots sh.index sh.pending sh.shutdown, turn)
     ()
 
 # A check `g` of `root` ended without its index (the compiler failed): if it
-# is the root's latest, answer the requests waiting for it with what there is.
+# is the root's latest and `shutdown` hasn't been answered, answer the
+# requests waiting for it with what there is.
 partial fn settle g root c : g~Nat, root~String, c~Caps
     let sched = c.sched
     when sh = c.shared, turn = c.out using sched
         let before = root_in root sh.roots
-        if before.gen != g or before.indexed
+        if sh.shutdown or before.gen != g or before.indexed
             (sh, turn)
         else
             let roots = Root root g True before.showing before.proofs :: other_roots root sh.roots
             let o = terminal.stdout c.term
             let (_, o) = answer_all (of_root root sh.pending) sh.index o
-            files.close o
-            (Shared roots sh.index (not_of_root root sh.pending), turn)
+            let _ = files.close o
+            (Shared roots sh.index (not_of_root root sh.pending) sh.shutdown, turn)
     ()
 
 partial fn answer_all ps index o -> r : ps~List Pending, index~List Entry, o~File, r~((), File)
@@ -379,9 +384,10 @@ partial fn overlay docs -> j : docs~List Doc, j~Json
 
 partial fn feed input o -> r : input~Bytes, o~File, r~()
     let (_, o) = files.write_bytes input o
-    files.close o
+    let _ = files.close o
+    ()
 
-# Start a check of `doc`, killing its check in progress (D127 e).
+# Start a check of `doc`, killing its check in progress (#622 e).
 partial fn start doc st c -> r : doc~Doc, st~Server, c~Caps, r~Server
     match killer_of doc.path st.killers
         Some k -> proc.kill k
@@ -393,7 +399,7 @@ partial fn start doc st c -> r : doc~Doc, st~Server, c~Caps, r~Server
     when sh = c.shared using sched
         let before = root_in path sh.roots
         let roots = Root path g False before.showing before.proofs :: other_roots path sh.roots
-        Shared roots sh.index sh.pending
+        Shared roots sh.index sh.pending sh.shutdown
     let args = c.flags ++ ["check", "--json", "--overlay", "-", doc.path]
     let docs = st.docs
     match proc.spawn c.ckc args (Streams Pipe Pipe Discard) c.proc
@@ -427,7 +433,7 @@ partial fn kill_all ks : ks~List (String, Killer)
 # One phase of a check: read it, publish it, and go on in a new behaviour, so
 # the publication (on other cowns) needn't wait for the rest of the output.
 # Each behaviour owns the child and its output, and hands them to the next;
-# the last closes and waits for them (D156 k: a cown can't hold them).
+# the last closes and waits for them (#643 k: a cown can't hold them).
 partial fn step o ch acc g root docs c : o~File, ch~Child, acc~Acc, g~Nat, root~String, docs~List Doc, c~Caps
     let sched = c.sched
     let _ = future.fork sched $ \_ ->
@@ -436,7 +442,7 @@ partial fn step o ch acc g root docs c : o~File, ch~Child, acc~Acc, g~Nat, root~
             publish (phase_name acc2.phases) acc2 g root docs c
             step o2 ch acc2 g root docs c
         else
-            files.close o2
+            let _ = files.close o2
             let code = proc.wait ch
             # 137: killed by a newer check.
             match code
@@ -495,7 +501,7 @@ partial fn definition w es docs c -> j : w~Where, es~List Entry, docs~List Doc, 
                 None   -> Null
         None   -> Null
 
-# Where the type of the name at the position is declared (D160).
+# Where the type of the name at the position is declared (#653).
 partial fn type_definition w es docs c -> j : w~Where, es~List Entry, docs~List Doc, c~Caps, j~Json
     match name_at w.doc.path w.line w.col es
         Some e ->
@@ -515,20 +521,20 @@ partial fn occurrences w es -> r : w~Where, es~List Entry, r~List Span
             spans_in w.doc.path all
         None   -> []
 
-# The other places of the name at the position, in this file (D160).
+# The other places of the name at the position, in this file (#653).
 partial fn highlights w es c -> j : w~Where, es~List Entry, c~Caps, j~Json
     match occurrences w es
         []  -> Null
         all -> Arr (list.map (\s -> rpc.obj [("range", range_of w.doc.text s c.utf8)]) all)
 
-# Whether renaming the name at the position can rename every use (D160):
+# Whether renaming the name at the position can rename every use (#653):
 # its range, to edit in place, or why not.
 partial fn prepare_rename w es c -> r : w~Where, es~List Entry, c~Caps, r~Result Json String
     match name_at w.doc.path w.line w.col es
         None   -> Err "there is no name here to rename"
         Some e ->
             # A name in a doc comment's code is indexed apart from the
-            # package (D148 f): what it names decides.
+            # package (#642 f): what it names decides.
             if e.renamable or renamable_def e.def es
                 Ok (range_of w.doc.text e.at c.utf8)
             else
@@ -571,13 +577,13 @@ partial fn word_bytes b i : b~Bytes, i~Nat
 # Reply to request `id`, about the file at `path`, with `f` of the index,
 # from a behaviour on the shared cown (which holds the index) and the
 # output: at once if the index has the file's latest check, else when it
-# does (D127 c).
+# does (#622 c).
 partial fn answer id path f c : id~Json, path~String, f~(List Entry -> Json), c~Caps
     answer_or id path (\es -> Ok (f es)) c
 
 # The reply to request `id`: its result, or an error with a message the
 # editor shows (`RequestFailed`).
-fn respond id r -> j : id~Json, r~Result Json String, j~Json
+partial fn respond id r -> j : id~Json, r~Result Json String, j~Json
     match r
         Ok j    -> rpc.response id j
         Err msg -> rpc.error_response id (0 - 32803) msg
@@ -589,19 +595,48 @@ partial fn answer_or id path f c : id~Json, path~String, f~(List Entry -> Result
         if (root_in path sh.roots).indexed
             let o = terminal.stdout c.term
             let (_, o) = rpc.write (respond id (f sh.index)) o
-            files.close o
+            let _ = files.close o
             (sh, turn)
         else
-            (Shared sh.roots sh.index (Pending id path f :: sh.pending), turn)
+            (Shared sh.roots sh.index (Pending id path f :: sh.pending) sh.shutdown, turn)
     ()
 
-# Tell the user something went wrong (`window/showMessage`).
+# Tell the user something went wrong (`window/showMessage`), unless
+# `shutdown` has been answered.
 partial fn show_error message c : message~String, c~Caps
     let params = rpc.obj [("type", rpc.num 1), ("message", Str ("checkers: " ++ message))]
-    reply (rpc.notification "window/showMessage" params) c
+    let sched = c.sched
+    when sh = c.shared, turn = c.out using sched
+        if sh.shutdown
+            (sh, turn)
+        else
+            let o = terminal.stdout c.term
+            let (_, o) = rpc.write (rpc.notification "window/showMessage" params) o
+            let _ = files.close o
+            (sh, turn)
+    ()
+
+# Answer `shutdown` (request `id`): first the requests still waiting for an
+# index, with what there is; after it, the server sends nothing but replies
+# to the requests before it (the checks are killed, and any phase already
+# read publishes nothing), so the client hears nothing after the answer.
+partial fn shut_down id c : id~Option Json, c~Caps
+    let sched = c.sched
+    when sh = c.shared, turn = c.out using sched
+        let o = terminal.stdout c.term
+        let (_, o) = answer_all (list.reverse sh.pending) sh.index o
+        let o =
+            match id
+                Some i ->
+                    let (_, o) = rpc.write (rpc.response i Null) o
+                    o
+                None   -> o
+        let _ = files.close o
+        (Shared sh.roots sh.index [] True, turn)
+    ()
 
 # The uses of the name under the cursor in the open files' indexes, and its
-# definition if `declaration` (D127 f).
+# definition if `declaration` (#622 f).
 partial fn references w es declaration docs c -> j : w~Where, es~List Entry, declaration~Bool, docs~List Doc,
                                                      c~Caps, j~Json
     match name_at w.doc.path w.line w.col es
@@ -628,11 +663,11 @@ partial fn reply msg c : msg~Json, c~Caps
     when turn = c.out using sched
         let o = terminal.stdout c.term
         let (_, o) = rpc.write msg o
-        files.close o
+        let _ = files.close o
         turn
     ()
 
-# ── The package's index (D161) ──────────────────────────────────────────────
+# ── The package's index (#648) ──────────────────────────────────────────────
 
 # Reply to request `id` with `f` of the index of every module of `w`'s
 # package (`ckc index`, with the open documents as an overlay), read in a
@@ -648,7 +683,7 @@ partial fn with_package id w docs c f : id~Json, w~Where, docs~List Doc, c~Caps,
             let sched = c.sched
             let _ = future.fork sched $ \_ ->
                 let (es, o2) = read_entries out []
-                files.close o2
+                let _ = files.close o2
                 let _ = proc.wait child
                 reply (respond id (f es)) c
             ()
@@ -657,9 +692,11 @@ partial fn with_package id w docs c f : id~Json, w~Where, docs~List Doc, c~Caps,
 partial fn read_entries out acc -> r : out~File, acc~List Entry, r~(List Entry, File)
     let (line, out) = files.read_line out
     match line
-        None   -> (acc, out)
-        Some l ->
-            match json.parse (string.bytes l)
+        # The compiler's output can't be read any further: as at its end.
+        Err _       -> (acc, out)
+        Ok None     -> (acc, out)
+        Ok (Some l) ->
+            match json.parse l
                 Ok j if str_or "kind" j == "name" ->
                     match entry_of j
                         Some e -> read_entries out (e :: acc)
@@ -682,7 +719,7 @@ partial fn paths_in ss acc -> r : ss~List Span, acc~List String, r~List String
         []        -> list.reverse acc
         s :: rest -> paths_in rest (if list.contains acc s.path then acc else s.path :: acc)
 
-# Rename the name at `w` at each of its places in the package (D161): one
+# Rename the name at `w` at each of its places in the package (#648): one
 # file's edits per path. The new name must be spelled as the old one is (a
 # lower-case or a capitalised name, §9.1), not be a keyword, and not be a
 # name any of those files has already.
@@ -722,7 +759,7 @@ partial fn edits_by paths places new docs c -> r : paths~List String, places~Lis
             let edits = list.map (\s -> rpc.obj [("range", range_of text s c.utf8), ("newText", Str new)]) (spans_in p places)
             (tx.uri_of p, Arr edits) :: edits_by rest places new docs c
 
-# ── Completion (D142) ────────────────────────────────────────────────────────
+# ── Completion (#626) ────────────────────────────────────────────────────────
 
 # Completion at `w`: `ckc complete` on the document, with the open documents
 # as an overlay, its output read in a behaviour of its own; it neither waits
@@ -739,7 +776,7 @@ partial fn complete id w docs c : id~Json, w~Where, docs~List Doc, c~Caps
             let text = w.doc.text
             let _ = future.fork sched $ \_ ->
                 let (items, o2) = read_items out text c None [] 0
-                files.close o2
+                let _ = files.close o2
                 let _ = proc.wait child
                 let list = rpc.obj [("isIncomplete", Bool False), ("items", Arr items)]
                 reply (rpc.response id list) c
@@ -750,9 +787,11 @@ partial fn read_items out text c range acc n -> r : out~File, text~Bytes, c~Caps
                                                     n~Nat, r~(List Json, File)
     let (line, out) = files.read_line out
     match line
-        None   -> (list.reverse acc, out)
-        Some l ->
-            match json.parse (string.bytes l)
+        # The compiler's output can't be read any further: as at its end.
+        Err _       -> (list.reverse acc, out)
+        Ok None     -> (list.reverse acc, out)
+        Ok (Some l) ->
+            match json.parse l
                 Err _ -> read_items out text c range acc n
                 Ok j  ->
                     let kind = str_or "kind" j
@@ -945,7 +984,7 @@ partial fn formatting doc c -> j : doc~Doc, c~Caps, j~Json
                     ("end", rpc.obj [("line", rpc.num (lines + 1)), ("character", rpc.num 0)])]
                 Arr [rpc.obj [("range", whole), ("newText", Str (as_string out))]]
 
-# A new line's indentation (D158): typed after a line break, the edit that
+# A new line's indentation (#644): typed after a line break, the edit that
 # gives line `line` the indentation the lines before it call for.
 partial fn on_type doc line -> j : doc~Doc, line~Nat, j~Json
     let text = doc.text
@@ -1051,11 +1090,15 @@ partial fn handle m st c -> r : m~Json, st~Server, c~Caps, r~(Server, Option Exi
     let keep = (st, None)
     if method == "exit"
         (st, Some (if st.shutdown then Success else Failure 1))
+    else if st.shutdown
+        # After `shutdown`, a request is an error and a notification is ignored.
+        match id
+            Some i -> reply (rpc.error_response i (0 - 32600) "the server is shutting down") c
+            None   -> ()
+        keep
     else if method == "shutdown"
         kill_all st.killers
-        match id
-            Some i -> reply (rpc.response i Null) c
-            None   -> ()
+        shut_down id c
         (Server st.docs st.gen [] True, None)
     else if method == "textDocument/didOpen" or method == "textDocument/didChange"
         let d = if method == "textDocument/didOpen" then opened params else changed params
@@ -1167,12 +1210,12 @@ partial fn begin input c -> r : input~File, c~Caps, r~(ExitCode, File)
 
 # `checkers lsp`: serve on standard input and output, running `ckc` (with
 # `flags`, a package's) for checks. `main` is a behaviour on its own fiber
-# (D123), so the checks' behaviours run while this loop waits for input.
+# (#610), so the checks' behaviours run while this loop waits for input.
 export partial fn run ckc flags term fs p sched -> code : ckc~String, flags~List String, term~Term, fs~Fs, p~Proc,
                                                           sched~Sched, code~ExitCode
     let out = cown.new () sched
-    let shared = cown.new (Shared [] [] []) sched
+    let shared = cown.new (Shared [] [] [] False) sched
     let c = Caps fs p sched term out shared ckc flags False
     let (code, rest) = begin (terminal.stdin term) c
-    files.close rest
+    let _ = files.close rest
     code
