@@ -1,0 +1,5 @@
+$ checkers check tests/tool/known_facts.ck
+-- stdout
+-- stderr
+tests/tool/known_facts.ck: 0 errors, 0 warnings; 4 obligations proved
+-- exit 0

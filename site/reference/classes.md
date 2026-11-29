@@ -7,11 +7,11 @@ A class names functions and lemmas that a type may provide: an order (`Ord`), ad
 ```text
 class  ::= 'class' Uname lname { lname } NL INDENT { member } DEDENT
 member ::= 'type' Uname [ '=' type ] NL
-         | 'fn' lname { lname } '->' lname ':' constraints NL
+         | [ 'transparent' ] 'fn' lname { lname } '->' lname ':' constraints NL [ INDENT block DEDENT ]
          | 'lemma' lname { lname } [ ':' constraints ] NL INDENT 'ensures' expr NL DEDENT
 ```
 
-A class has a type parameter, or several ([Classes of several types](#classes-of-several-types)), and lists its members: types that each instance gives ([A class's types](#a-classs-types)), functions, each with a signature giving the type of every parameter and of the result (E0362), and lemmas, each with a statement. Members have no bodies. A lemma that follows from the members isn't part of the class: write it outside, as an ordinary lemma with the class as a constraint.
+A class has a type parameter, or several ([Classes of several types](#classes-of-several-types)), and lists its members: types that each instance gives ([A class's types](#a-classs-types)), functions, each with a signature giving the type of every parameter and of the result (E0362), and lemmas, each with a statement. A function may have a body, its default ([Defaults](#defaults)); a lemma has no proof (E0121), since each instance proves it. A lemma that follows from the members isn't part of the class: write it outside, as an ordinary lemma with the class as a constraint.
 
 ```checkers
 class Size a
@@ -31,7 +31,7 @@ member   ::= 'type' Uname '=' type NL
            | 'lemma' lname { lname } [ NL INDENT 'proof' NL INDENT block DEDENT DEDENT ]
 ```
 
-An instance gives each of the class's functions a body for one type (E0364 if one is missing, E0363 for one the class doesn't have, E0365 if its parameters don't match the class's), and may give each lemma a `proof`; without one, Z3 proves it, as for any lemma. A proof by induction may start with `decreasing e`, as any lemma's may ([Termination](termination.md#lemmas)). A function's signature is the class's, at the instance's type, unless it writes its own ([A signature of its own](#a-signature-of-its-own)). After `:`, the constraints are what the instance needs of its type's parameters.
+An instance gives each of the class's functions a body for one type, or takes the class's default ([Defaults](#defaults); E0364 if one without a default is missing, E0363 for one the class doesn't have, E0365 if its parameters don't match the class's), and may give each lemma a `proof`; without one, Z3 proves it, as for any lemma. A proof by induction may start with `decreasing e`, as any lemma's may ([Termination](termination.md#lemmas)). A function's signature is the class's, at the instance's type, unless it writes its own ([A signature of its own](#a-signature-of-its-own)). After `:`, the constraints are what the instance needs of its type's parameters.
 
 ```checkers
 record Version
@@ -68,6 +68,44 @@ check size [True, False] == 2
 check size [[True], [], [False, True]] == 3
 ```
 
+### Defaults
+
+A class's function may have a body: its default. An instance that leaves the function out takes it; one that writes the function overrides it. So a class can grow a function without breaking its instances, when the function can be written from the others.
+
+```checkers
+class Shape s
+    fn sides x -> n : x~s, n~Nat
+    fn is_polygon x -> b : x~s, b~Bool
+        sides x >= 3
+
+enum Square
+    Square
+
+enum Line
+    Line
+
+# Takes `is_polygon`: a square has 4 sides.
+instance Shape Square
+    fn sides x
+        4
+
+# Overrides it.
+instance Shape Line
+    fn sides x
+        1
+    fn is_polygon x
+        False
+
+check is_polygon Square
+check not (is_polygon Line)
+```
+
+A default is checked once, in the class, as generic code with the class as a constraint: it may call the class's functions, which at each instance are that instance's, written there or defaults. Its postconditions are proved there from the class's signatures alone, so they hold at every instance and aren't proved again at one.
+
+An instance compiles each default it takes as if it were written there: a call of the class's function at the class's parameter, written `f` or `C.f`, is the instance's own function, and one at another type goes through that type's instance. Termination is checked at each instance: a default recursing on a smaller value is ordinary recursion there (its first line may be `decreasing e`, as for any function), and defaults that call each other in a cycle, at an instance that takes them all, are E0301 at the instance, naming the functions to give. An override can't call the default it replaces.
+
+Outside the class's module, a default is sealed, as an instance's function is ([Sealed instance functions](#sealed-instance-functions)): another module's proofs, including the instance's own module's, know it by the class's signature. `transparent fn` in the class shows its body wherever an instance takes it.
+
 ### A signature of its own
 
 An instance's function may write a signature, to promise more than the class does, or to require less. Where the instance is known, a call relies on that signature; generic code still sees only the class's.
@@ -92,9 +130,10 @@ Its parameters are the class's, in order, each `own` or `ghost` as in the class,
 It must refine the class's signature, which the prover checks (E0371 otherwise, with the class's signature as a note):
 
 - the class's preconditions imply each of the instance's: a call through the class doesn't establish more;
-- where the class's preconditions hold, the instance's postconditions imply each of the class's, a refinement of the result's type included.
+- where the class's preconditions hold, the instance's postconditions imply each of the class's, a refinement of the result's type included;
+- refinements inside the types are compared the same way, at any depth: a parameter's type in the class implies the instance's, and the result's type in the instance implies the class's. Where only one side has a refinement, it can't be proved: `r~Option Int` for the class's `r~Option Nat` is E0371, as is `xs~List Nat` for the class's `xs~List Int`.
 
-The body is checked against the instance's signature. A call at a known instance (the instance for the argument's type, not a constraint of the calling function) checks the instance's preconditions and assumes its postconditions; the class's function as a value has the class's signature. Lemmas keep the class's statements.
+The body is checked against the instance's signature. A call at a known instance (the instance for the argument's type, not a constraint of the calling function) checks the instance's preconditions and assumes its postconditions. The call's type is the instance's result type: where the instance promises an `Int` and the class a `Nat`, the call is an `Int`, and is checked to be a `Nat` only where one is needed. Where the instance isn't known until a later use tells the argument's type (a lambda's parameter), the call has the class's result type, which the class promises only where its own preconditions hold; a refinement of it must then follow from the instance's signature at the call (E0450 otherwise). The class's function as a value or partially applied has the instance's signature too, as a refined function type: at lists, `Count.count` passed where a function returning a `Nat` is expected is accepted, and a partial application needs only the instance's preconditions, and its results have the instance's result type. Through a constraint of the calling function, it has the class's signature. Lemmas keep the class's statements.
 
 ### Sealed instance functions
 
@@ -138,7 +177,7 @@ check larger 3 7 == 7
 
 At each call, once the types are known, the instance is found: a constraint of the calling function for that type, or the instance for the type's constructor, whose own constraints are found the same way. E0284 if there is none; E0285 if the type isn't known there.
 
-At a refinement alias such as `Nat`, the instance is the one for the type the alias stands for (`Int`'s). Every value of the class's type that instance gives must then be of the alias (E0456 otherwise): at a call, from what is known there: the instance's own signature at the call's arguments, and its body where that is visible (in the instance's module, or if it is `transparent`); where the dictionary is passed on to generic code, for every argument. A function the class's function is given, taking the class's type, must only be given values of the alias. So `larger` of two `Nat`s is a `Nat` (`Ord`'s functions return `Bool`s), while a class's function returning its type at `Nat` needs `Int`'s instance to promise a non-negative result.
+At a refinement alias such as `Nat`, the instance is the one for the type the alias stands for (`Int`'s). Every value of the class's type that instance gives must then be of the alias (E0456 otherwise): at a call, from what is known there: the instance's own signature at the call's arguments, and its body where that is visible (in the instance's module, or if it is `transparent`); where the class's function is used as a value, where it is finally used: against the function type expected there (`list.map make [1, 2]` at `List Nat`), or at each call of a local defined as it (`let f = make`, then `f 5`); where the dictionary is passed on to generic code, for every argument. A function the class's function is given, taking the class's type, must only be given values of the alias, and one taking a function that returns the class's type must only be given functions returning values of the alias: the instance's signature says so for that parameter, with an alias (`f~(Nat -> Bool)`) or an inline refinement (`f~(x~Int -> Bool, x >= 0)`, `f~((x~Int -> y~Int, y >= 0) -> Bool)`). So `larger` of two `Nat`s is a `Nat` (`Ord`'s functions return `Bool`s), while a class's function returning its type at `Nat` needs `Int`'s instance to promise a non-negative result. Values of the class's type under a recursive type or in a function's result are promised by the type in the instance's signature (`r~Tree Nat` for `Tree t`, `r~(x~Int -> y~Int, y >= 0)` for `Int -> t`), or for a list by `list.all` (`list.all (\x -> x >= 0) r` for `List t`).
 
 **At run time**, each class constraint is an argument: a record of the instance's functions. Lemmas are erased. **To the prover**, a class's function at a type parameter is an unknown function, about which it knows the class's lemmas, brought in with `have` (`have total x y`, or `have Ord.total x y`); at a known type it is the instance's function, known by its signature outside the instance's module, and by its body inside it or where it is marked `transparent` ([Sealed instance functions](#sealed-instance-functions)).
 
@@ -186,7 +225,7 @@ check doubled (Some 5) == Some 10
 
 ## A class's types
 
-A class may let each instance choose a type. `type Name` declares one; inside the class, its members use it by its bare name, anywhere a type may appear, a precondition included. `type Name = T` gives it a default, used by every instance that doesn't give its own; a default can't mention the class's parameter (E0288), so it is the same type wherever it applies. A class's type takes no parameters of its own (E0124).
+A class may let each instance choose a type. `type Name` declares one; inside the class, its members use it by its bare name, anywhere a type may appear, a precondition included. `type Name = T` gives it a default, used by every instance that doesn't give its own. A default may use the class's parameter, which is then each instance's type: with `type Items = List a`, an instance for `Int` that doesn't give `Items` has `List Int`. Generic code doesn't see a default, since an instance may give another type. A class's type takes no parameters of its own (E0124).
 
 ```checkers
 import std.string (debug)

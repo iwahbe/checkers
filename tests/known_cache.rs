@@ -1,0 +1,379 @@
+//! Known values are kept across builds in `.checkers/` beside the checked
+//! file (SPEC §8.9): computed once, reused while nothing they can run has
+//! changed, computed again when something has.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// `ckc run` on `p.ck` in `dir`, with the cache on: its output, and the
+/// known values it computed rather than reused.
+fn run(dir: &Path) -> (String, Vec<String>) {
+    let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
+        .args(["run", "p.ck"])
+        .current_dir(dir)
+        .env_remove("CHECKERS_NO_CACHE")
+        .env("CHECKERS_KNOWN_TRACE", "1")
+        .output()
+        .expect("run ckc");
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(out.status.success(), "{stderr}");
+    let computed = stderr.lines().filter_map(|l| l.strip_prefix("known value computed: ")).map(str::to_string).collect();
+    (String::from_utf8_lossy(&out.stdout).into_owned(), computed)
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("checkers-known-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A constant whose value native code computes when compiling (a list,
+/// which the type checker's own evaluation doesn't give), and a function
+/// it never runs.
+fn program(element: &str, other: &str) -> String {
+    format!(
+        "module p
+
+import std.system (System, ExitCode)
+import std.terminal
+import std.string (debug)
+
+fn build n -> r : n~Nat, r~List Nat
+    decreasing n
+    if n == 0 then [] else {element} :: build (n - 1)
+
+fn other x -> r : x~Nat, r~Nat
+    {other}
+
+let LIST = build 3
+
+export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+    terminal.print_line (debug LIST) sys.term
+    terminal.print_line (debug (other (len args))) sys.term
+    Success
+"
+    )
+}
+
+#[test]
+fn known_values_are_kept_across_builds() {
+    let dir = scratch("kept");
+    std::fs::write(dir.join("p.ck"), program("7", "x + 1")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "[7, 7, 7]\n1\n");
+    assert!(computed.iter().any(|c| c == "LIST"), "the first build computes `LIST`: {computed:?}");
+
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "[7, 7, 7]\n1\n");
+    assert!(computed.is_empty(), "the next build reuses every value, but computed {computed:?}");
+
+    // A function the value doesn't run: still reused.
+    std::fs::write(dir.join("p.ck"), program("7", "x + 2")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "[7, 7, 7]\n2\n");
+    assert!(computed.is_empty(), "an edit elsewhere keeps it, but computed {computed:?}");
+
+    // The function that computes it: computed again, with its new value.
+    std::fs::write(dir.join("p.ck"), program("8", "x + 2")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "[8, 8, 8]\n2\n");
+    // Folding computes again only what uses the new value: `debug LIST`.
+    let (folded, checker): (Vec<_>, Vec<_>) = computed.iter().partition(|c| c.ends_with(", folded"));
+    assert_eq!(checker, ["LIST"], "an edit of `build` computes `LIST` again, and only it");
+    assert!(folded.iter().all(|c| c.contains("`debug`")), "an edit of `build` folds again only what uses `LIST`: {folded:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A call folding computes in a function's body (not a constant), and a
+/// function it never runs.
+fn folding(element: &str, other: &str) -> String {
+    format!(
+        "module p
+
+import std.system (System, ExitCode)
+import std.terminal
+import std.string (debug)
+
+fn build n -> r : n~Nat, r~List Nat
+    decreasing n
+    if n == 0 then [] else {element} :: build (n - 1)
+
+fn other x -> r : x~Nat, r~Nat
+    {other}
+
+export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+    terminal.print_line (debug (build 3)) sys.term
+    terminal.print_line (debug (other (len args))) sys.term
+    Success
+"
+    )
+}
+
+#[test]
+fn folded_values_are_kept_across_builds() {
+    let dir = scratch("folded");
+    let folded = |computed: &[String]| computed.iter().filter(|c| c.ends_with(", folded")).cloned().collect::<Vec<_>>();
+    std::fs::write(dir.join("p.ck"), folding("7", "x + 1")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "[7, 7, 7]\n1\n");
+    let first = folded(&computed);
+    assert!(first.iter().any(|c| c.contains("`build`")), "the first build folds the call of `build`: {computed:?}");
+
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "[7, 7, 7]\n1\n");
+    assert!(computed.is_empty(), "the next build reuses every value, but computed {computed:?}");
+
+    // A function the call doesn't run: still reused.
+    std::fs::write(dir.join("p.ck"), folding("7", "x + 2")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "[7, 7, 7]\n2\n");
+    assert!(computed.is_empty(), "an edit elsewhere keeps it, but computed {computed:?}");
+
+    // The function it runs: computed again, with its new value, and
+    // nothing else is.
+    std::fs::write(dir.join("p.ck"), folding("8", "x + 2")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "[8, 8, 8]\n2\n");
+    assert_eq!(folded(&computed), first, "an edit of `build` computes again what runs it, and only that");
+    assert_eq!(folded(&computed).len(), computed.len(), "an edit of `build` computes no other value: {computed:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A type the type checker's own evaluation computes from a `comptime`
+/// argument, long enough to be kept (more than a thousand unfoldings),
+/// and a function it never runs.
+fn computed_type(base: &str, other: &str) -> String {
+    let text = "a".repeat(1500);
+    format!(
+        "module p
+
+import std.system (System, ExitCode)
+import std.terminal
+import std.string
+
+fn walk src i -> t : src~Bytes, i~Nat, i <= len src, t~Type
+    decreasing len src - i
+    if i == len src
+        {base}
+    else if src[i] == '{{'
+        String
+    else
+        walk src (i + 1)
+
+fn pick s x -> y : s~comptime String, x~walk (string.bytes s) 0, y~walk (string.bytes s) 0
+    x
+
+fn other x -> r : x~Nat, r~Nat
+    {other}
+
+export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+    terminal.print_line (pick \"{text}{{\" \"kept\") sys.term
+    terminal.print_line (string.debug (other (len args))) sys.term
+    Success
+"
+    )
+}
+
+#[test]
+fn computed_types_are_kept_across_builds() {
+    let dir = scratch("types");
+    let walk = |computed: &[String]| computed.iter().filter(|c| c.starts_with("walk ")).cloned().collect::<Vec<_>>();
+    std::fs::write(dir.join("p.ck"), computed_type("Int", "x + 1")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "kept\n1\n");
+    let first = walk(&computed);
+    assert!(!first.is_empty(), "the first build computes the type: {computed:?}");
+
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "kept\n1\n");
+    assert!(computed.is_empty(), "the next build reuses every value, but computed {computed:?}");
+
+    // A function the type doesn't run: still reused.
+    std::fs::write(dir.join("p.ck"), computed_type("Int", "x + 2")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "kept\n2\n");
+    assert!(computed.is_empty(), "an edit elsewhere keeps it, but computed {computed:?}");
+
+    // The function that computes it: computed again, and nothing else is.
+    std::fs::write(dir.join("p.ck"), computed_type("Nat", "x + 2")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "kept\n2\n");
+    assert_eq!(computed, first, "an edit of `walk` computes the type again, and only it");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Calls and field reads carry their source positions, which take no part
+/// in a known value's key: moving every position (a comment before the
+/// module) computes nothing again, whether the type checker's, native
+/// code's or folding's.
+#[test]
+fn moved_positions_keep_known_values() {
+    let dir = scratch("moved");
+    let text = |prefix: &str| format!("{prefix}{}", program("7", "x + 1"));
+    std::fs::write(dir.join("p.ck"), text("")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "[7, 7, 7]\n1\n");
+    assert!(computed.iter().any(|c| c == "LIST"), "the first build computes `LIST`: {computed:?}");
+
+    std::fs::write(dir.join("p.ck"), text("# Every position moves.\n\n")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "[7, 7, 7]\n1\n");
+    assert!(computed.is_empty(), "moved positions keep every value, but computed {computed:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A constant whose value is a lambda's closure: its code (a lambda in
+/// `adder`'s body) and the value it captured. And a function it never runs.
+fn closure(body: &str, other: &str) -> String {
+    format!(
+        "module p
+
+import std.system (System, ExitCode)
+import std.terminal
+import std.string (debug)
+import std.hint (blackbox)
+
+fn adder n -> f : n~Int, f~(Int -> Int)
+    let m = n * n
+    \\x -> {body}
+
+fn other x -> r : x~Nat, r~Nat
+    {other}
+
+let BY_TWO = adder 2
+
+export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+    terminal.print_line (debug (BY_TWO (blackbox 3))) sys.term
+    terminal.print_line (debug (other (len args))) sys.term
+    Success
+"
+    )
+}
+
+#[test]
+fn closures_are_kept_across_builds() {
+    let dir = scratch("closure");
+    std::fs::write(dir.join("p.ck"), closure("x + m", "x + 1")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "7\n1\n");
+    assert!(computed.iter().any(|c| c == "BY_TWO"), "the first build computes `BY_TWO`: {computed:?}");
+
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "7\n1\n");
+    assert!(computed.is_empty(), "the next build reuses every value, but computed {computed:?}");
+
+    // A function the closure doesn't run: still reused.
+    std::fs::write(dir.join("p.ck"), closure("x + m", "x + 2")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "7\n2\n");
+    assert!(computed.is_empty(), "an edit elsewhere keeps it, but computed {computed:?}");
+
+    // The function whose lambda it is: computed again, with its new code.
+    std::fs::write(dir.join("p.ck"), closure("x * m", "x + 2")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "12\n2\n");
+    assert_eq!(computed, ["BY_TWO"], "an edit of `adder` computes `BY_TWO` again, and only it");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Calls folding computes whose values are functions: a lambda's closure
+/// with the value it captured (`adder 2`), and a function given an
+/// argument (`plus 2`). And a function neither runs.
+fn folded_functions(body: &str, other: &str) -> String {
+    format!(
+        "module p
+
+import std.system (System, ExitCode)
+import std.terminal
+import std.string (debug)
+import std.hint (blackbox)
+
+fn adder n -> f : n~Int, f~(Int -> Int)
+    \\x -> {body}
+
+fn plus a b -> c : a~Int, b~Int, c~Int
+    a + b
+
+fn twice f -> g : f~(Int -> Int), g~(Int -> Int)
+    f
+
+fn pick b -> f : b~Bool, f~(Int -> Int)
+    if b then adder 2 else twice (plus 2)
+
+fn other x -> r : x~Nat, r~Nat
+    {other}
+
+export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+    terminal.print_line (debug ((pick (blackbox True)) 3)) sys.term
+    terminal.print_line (debug ((pick (blackbox False)) 3)) sys.term
+    terminal.print_line (debug (other (len args))) sys.term
+    Success
+"
+    )
+}
+
+#[test]
+fn folded_functions_are_kept_across_builds() {
+    let dir = scratch("folded-functions");
+    let folded = |computed: &[String]| computed.iter().filter(|c| c.ends_with(", folded")).cloned().collect::<Vec<_>>();
+    std::fs::write(dir.join("p.ck"), folded_functions("x + n", "x + 1")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "5\n5\n1\n");
+    let first = folded(&computed);
+    for f in ["`adder`", "`plus`"] {
+        assert!(first.iter().any(|c| c.contains(f)), "the first build folds the call of {f}: {computed:?}");
+    }
+
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "5\n5\n1\n");
+    assert!(computed.is_empty(), "the next build reuses every value, but computed {computed:?}");
+
+    // A function the calls don't run: still reused.
+    std::fs::write(dir.join("p.ck"), folded_functions("x + n", "x + 2")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "5\n5\n2\n");
+    assert!(computed.is_empty(), "an edit elsewhere keeps them, but computed {computed:?}");
+
+    // The function whose lambda it is: computed again, with its new code.
+    std::fs::write(dir.join("p.ck"), folded_functions("x * n", "x + 2")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "6\n5\n2\n");
+    let again = folded(&computed);
+    assert!(again.len() == 1 && again[0].contains("`adder`"), "an edit of `adder` computes its call again, and only it: {computed:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A type computed by a function of the module itself, past the steps a
+/// value is kept after, in a signature whose obligation needs its sort:
+/// the prover computes it with the module's functions unfolding, as the
+/// type checker did, so it reuses the value the type checker kept rather
+/// than computing it again.
+#[test]
+fn the_prover_reuses_its_modules_computed_types() {
+    let dir = scratch("prover");
+    let text = "module p
+
+fn deep n -> r : n~Nat, r~Type
+    if n == 0 then Int else deep (n - 1)
+
+fn next x -> r : x~deep 2000, r~Int, r == x + 1
+    x + 1
+";
+    std::fs::write(dir.join("p.ck"), text).unwrap();
+    let check = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
+            .args(["check", "p.ck"])
+            .current_dir(&dir)
+            .env_remove("CHECKERS_NO_CACHE")
+            .env("CHECKERS_KNOWN_TRACE", "1")
+            .output()
+            .expect("run ckc");
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{stderr}{}", String::from_utf8_lossy(&out.stdout));
+        stderr.lines().filter_map(|l| l.strip_prefix("known value computed: ")).map(str::to_string).collect::<Vec<_>>()
+    };
+    assert_eq!(check(), ["deep 2000"], "the first build computes the type once");
+    assert!(check().is_empty(), "the next build reuses it");
+    let _ = std::fs::remove_dir_all(&dir);
+}

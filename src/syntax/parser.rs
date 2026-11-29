@@ -10,7 +10,7 @@ pub fn parse(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>) {
     (m, diags)
 }
 
-/// `parse`, and the kind of place the cursor token (D142) is in, if any.
+/// `parse`, and the kind of place the cursor token (#626) is in, if any.
 pub fn parse_with_place(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>, Option<Place>) {
     let mut p = Parser {
         toks: tokens,
@@ -25,12 +25,13 @@ pub fn parse_with_place(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>, Option<
         in_type: 0,
         keyword_params: Vec::new(),
         templates: false,
+        brackets: 0,
     };
     let m = p.module();
     (m, p.diags, p.place)
 }
 
-/// The kind of place the cursor is in (D142 c): what can be written there.
+/// The kind of place the cursor is in (#626 c): what can be written there.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaceKind {
     /// The start of a declaration; `first`: none before it (so `import` too).
@@ -88,7 +89,7 @@ struct Parser {
     indent: usize,
     /// Parsing a match guard: `->` ends the guard instead of forming a function type.
     no_arrow: bool,
-    /// Where the cursor token is (D142), once the parser has met it.
+    /// Where the cursor token is (#626), once the parser has met it.
     place: Option<Place>,
     /// Inside `proof` blocks.
     in_proof: usize,
@@ -101,6 +102,9 @@ struct Parser {
     keyword_params: Vec<String>,
     /// A template was parsed (#132).
     templates: bool,
+    /// How many brackets the parser is inside: lines continue there
+    /// (§9.1), so no block can start.
+    brackets: usize,
 }
 
 impl Parser {
@@ -123,8 +127,15 @@ impl Parser {
         self.toks[self.pos].span
     }
 
+    /// The last token before this one that isn't layout: where the construct
+    /// just parsed ends. A `DEDENT` sits at the next line's first token, so a
+    /// block ending in one would otherwise take in the comments after it.
     fn prev_span(&self) -> Span {
-        self.toks[self.pos.saturating_sub(1)].span
+        let mut k = self.pos.saturating_sub(1);
+        while k > 0 && matches!(self.toks[k].tok, Tok::Newline | Tok::Indent | Tok::Dedent) {
+            k -= 1;
+        }
+        self.toks[k].span
     }
 
     fn bump(&mut self) -> Token {
@@ -145,7 +156,7 @@ impl Parser {
         self.peek() == t
     }
 
-    /// At the cursor token (D142): note the kind of place, the first time.
+    /// At the cursor token (#626): note the kind of place, the first time.
     /// Parsing then goes on as for a name.
     fn mark(&mut self, kind: PlaceKind) {
         if self.place.is_none() && matches!(self.peek(), Tok::LName(n) if n == super::lexer::CURSOR) {
@@ -361,7 +372,7 @@ impl Parser {
 
     fn import(&mut self) -> PResult<Import> {
         let start = self.bump().span; // import
-        // The path, noting the parts before the cursor (D142).
+        // The path, noting the parts before the cursor (#626).
         self.mark(PlaceKind::Import(Vec::new()));
         let first = self.ident("a module name")?;
         let mut span = first.span;
@@ -561,12 +572,13 @@ impl Parser {
         let result = result_name.clone();
         // A header without a body yet (being written) is still checked.
         if !self.open_body("function body") {
-            let span = self.prev_span();
+            // At the header's end: no body is written.
+            let span = Span::empty_at(self.prev_span().end);
             let result = Box::new(Expr { kind: ExprKind::Error, span });
             let body = Block { stmts: Vec::new(), result, span };
             return Ok(DeclKind::Fn { partial, name, params, result: result_name, constraints, decreasing: None, body });
         }
-        // A body that fails to parse keeps the header (D122): uses of the
+        // A body that fails to parse keeps the header (#599): uses of the
         // function still see its signature.
         let start = self.span();
         self.body_start = true;
@@ -678,7 +690,7 @@ impl Parser {
         let constraints = self.opt_constraints()?;
         if !self.open_body("lemma body (`ensures …`)") {
             // A header being written: checked, with nothing to prove yet.
-            let ensures = Expr { kind: ExprKind::Error, span: self.prev_span() };
+            let ensures = Expr { kind: ExprKind::Error, span: Span::empty_at(self.prev_span().end) };
             return Ok(DeclKind::Lemma { name, params, constraints, decreasing: None, lets: Vec::new(), ensures, proof: None });
         }
         let mut lets = Vec::new();
@@ -737,79 +749,140 @@ impl Parser {
             params.push(self.ident("a type parameter")?);
         }
         self.open_block("list of the class's functions and lemmas")?;
+        // A member that fails to parse is reported and skipped; the class
+        // keeps its other members, so its instances are still checked.
+        let level = self.indent;
         let mut members = Vec::new();
         while !self.at(&Tok::Dedent) && !self.at(&Tok::Eof) {
-            let start = self.span();
-            self.mark(PlaceKind::Members);
-            if self.eat_kw(Kw::Type) {
-                let mname = self.ident("a type name")?;
-                let params = self.names_until_header_end();
-                if let (Some(first), Some(last)) = (params.first(), params.last()) {
-                    self.diags.push(
-                        Diagnostic::error("E0124", format!("a class's type `{}` takes no parameters", mname.name), first.span.to(last.span))
-                            .with_help(format!("write `type {}`; each instance gives it for its own type", mname.name)),
-                    );
-                    return Err(Failed);
+            match self.class_member() {
+                Ok(m) => members.push(m),
+                Err(Failed) => {
+                    self.recover_stmt(level);
+                    if self.indent < level {
+                        self.last_dedent = true;
+                        return Ok(DeclKind::Class { name, params, members });
+                    }
                 }
-                let default = if self.eat(&Tok::Eq) { Some(self.type_expr()?) } else { None };
-                let constraints = self.opt_constraints()?;
-                let span = start.to(self.prev_span());
-                self.end_line()?;
-                members.push(ClassMember::Type { name: mname, default, constraints, span });
-            } else if self.eat_kw(Kw::Fn) {
-                let mname = self.ident("a function name")?;
-                let params = self.names_until_header_end();
-                let result = if self.eat(&Tok::Arrow) { Some(self.ident("a result name after `->`")?) } else { None };
-                let constraints = self.opt_constraints()?;
-                let span = start.to(self.prev_span());
-                if self.at(&Tok::Newline) && *self.peek_at(1) == Tok::Indent {
-                    self.diags.push(
-                        Diagnostic::error("E0121", format!("a class's function `{}` has no body", mname.name), mname.span)
-                            .with_help("each instance gives the body; a class only gives the signature"),
-                    );
-                    return Err(Failed);
-                }
-                self.end_line()?;
-                members.push(ClassMember::Fn { name: mname, params, result, constraints, span });
-            } else if self.eat_kw(Kw::Lemma) {
-                let mname = self.ident("a lemma name")?;
-                let params = self.names_until_header_end();
-                let constraints = self.opt_constraints()?;
-                self.open_block("lemma statement (`ensures …`)")?;
-                let mut lets = Vec::new();
-                while self.eat_kw(Kw::Let) {
-                    let p = self.pattern()?;
-                    self.expect(Tok::Eq, "`=`")?;
-                    let e = self.expr()?;
-                    self.end_line()?;
-                    lets.push((p, e));
-                }
-                self.expect_kw(Kw::Ensures)?;
-                let ensures = self.expr()?;
-                self.end_line()?;
-                if self.at_kw(Kw::Proof) {
-                    self.diags.push(
-                        Diagnostic::error("E0121", format!("a class's lemma `{}` has no proof", mname.name), self.span())
-                            .with_help("each instance proves it; to prove something once from the class's lemmas, write a lemma outside the class"),
-                    );
-                    return Err(Failed);
-                }
-                if !self.eat(&Tok::Dedent) {
-                    return Err(self.error_here("end of lemma"));
-                }
-                let span = start.to(self.prev_span());
-                members.push(ClassMember::Lemma { name: mname, params, constraints, lets, ensures, span });
-            } else {
-                return Err(self.error_here("`type`, `fn` or `lemma`"));
             }
         }
         self.bump(); // dedent
         Ok(DeclKind::Class { name, params, members })
     }
 
+    /// One member of a class: a type, a function (with its default, #338)
+    /// or a lemma.
+    fn class_member(&mut self) -> PResult<ClassMember> {
+        let start = self.span();
+        self.mark(PlaceKind::Members);
+        if self.eat_kw(Kw::Type) {
+            let mname = self.ident("a type name")?;
+            let params = self.names_until_header_end();
+            // Reported, and the type kept without them.
+            if let (Some(first), Some(last)) = (params.first(), params.last()) {
+                self.diags.push(
+                    Diagnostic::error("E0124", format!("a class's type `{}` takes no parameters", mname.name), first.span.to(last.span))
+                        .with_help(format!("write `type {}`; each instance gives it for its own type", mname.name)),
+                );
+            }
+            let default = if self.eat(&Tok::Eq) { Some(self.type_expr()?) } else { None };
+            let constraints = self.opt_constraints()?;
+            let span = start.to(self.prev_span());
+            self.end_line()?;
+            Ok(ClassMember::Type { name: mname, default, constraints, span })
+        } else if self.at_kw(Kw::Fn) || self.at_kw(Kw::Transparent) {
+            // `transparent`: its default's body is visible to importers.
+            let transparent = self.eat_kw(Kw::Transparent);
+            if transparent && !self.at_kw(Kw::Fn) {
+                self.diags.push(
+                    Diagnostic::error("E0105", "`transparent` applies only to a function", self.span())
+                        .with_help("write `transparent fn …` with a body, its default; a class's types and lemmas are always visible"),
+                );
+                return Err(Failed);
+            }
+            let fn_span = self.span();
+            self.expect_kw(Kw::Fn)?;
+            let mname = self.ident("a function name")?;
+            let params = self.names_until_header_end();
+            let result = if self.eat(&Tok::Arrow) { Some(self.ident("a result name after `->`")?) } else { None };
+            let constraints = self.opt_constraints()?;
+            let span = start.to(self.prev_span());
+            // A body is its default (#338).
+            let default = if self.at(&Tok::Newline) && *self.peek_at(1) == Tok::Indent {
+                self.open_block("function body")?;
+                self.body_start = true;
+                let decreasing = if self.eat_kw(Kw::Decreasing) {
+                    let e = self.expr()?;
+                    self.end_line()?;
+                    Some(e)
+                } else {
+                    None
+                };
+                let body = self.block_rest()?;
+                Some(ClassDefault { transparent, decreasing, body })
+            } else {
+                self.end_line()?;
+                if transparent {
+                    self.diags.push(
+                        Diagnostic::error("E0105", format!("`transparent` on `{}`, which has no default", mname.name), start.to(fn_span))
+                            .with_label("nothing to show importers")
+                            .with_help(format!("give `{}` a body, its default, or remove `transparent`", mname.name)),
+                    );
+                }
+                None
+            };
+            Ok(ClassMember::Fn { name: mname, params, result, constraints, default, span })
+        } else if self.eat_kw(Kw::Lemma) {
+            let mname = self.ident("a lemma name")?;
+            let params = self.names_until_header_end();
+            let constraints = self.opt_constraints()?;
+            self.open_block("lemma statement (`ensures …`)")?;
+            let mut lets = Vec::new();
+            while self.eat_kw(Kw::Let) {
+                let p = self.pattern()?;
+                self.expect(Tok::Eq, "`=`")?;
+                let e = self.expr()?;
+                self.end_line()?;
+                lets.push((p, e));
+            }
+            self.expect_kw(Kw::Ensures)?;
+            let ensures = self.expr()?;
+            self.end_line()?;
+            if self.at_kw(Kw::Proof) {
+                // Reported, and the lemma kept with its statement.
+                self.diags.push(
+                    Diagnostic::error("E0121", format!("a class's lemma `{}` can't have a proof", mname.name), self.span())
+                        .with_label("a proof in the class")
+                        .with_help("each instance proves it, or Z3 does; to prove something once from the class's functions and lemmas, write a lemma outside the class with the class as a constraint"),
+                );
+                self.bump();
+                let _ = self.proof_block()?;
+            }
+            if !self.eat(&Tok::Dedent) {
+                return Err(self.error_here("end of lemma"));
+            }
+            let span = start.to(self.prev_span());
+            Ok(ClassMember::Lemma { name: mname, params, constraints, lets, ensures, span })
+        } else {
+            Err(self.error_here("`type`, `fn` or `lemma`"))
+        }
+    }
+
+    /// An instance's class: `C`, or `m.C` through its module's qualifier.
+    fn instance_class(&mut self) -> PResult<Expr> {
+        let name = self.ident("a class name")?;
+        if !(self.at(&Tok::Op(Op::Dot)) && !self.tok().space_before) {
+            return Ok(Expr { kind: ExprKind::Con(name.name), span: name.span });
+        }
+        self.bump();
+        let class = self.ident("a class name after `.`")?;
+        let span = name.span.to(class.span);
+        let q = Expr { kind: ExprKind::Var(name.name), span: name.span };
+        Ok(Expr { kind: ExprKind::Field(Box::new(q), class), span })
+    }
+
     fn instance_decl(&mut self) -> PResult<DeclKind> {
         self.bump(); // instance
-        let class = self.ident("a class name")?;
+        let class = self.instance_class()?;
         let mut tys = vec![self.postfix()?];
         while !self.at(&Tok::Colon) && !self.at(&Tok::Newline) && !self.at(&Tok::Eof) {
             tys.push(self.postfix()?);
@@ -923,7 +996,7 @@ impl Parser {
 
     /// The rest of a block, after its INDENT. A statement that fails to
     /// parse becomes a hole (`ExprKind::Error`, bound if it was a `let`) and
-    /// parsing goes on at the block's next statement (D142 e): the rest of
+    /// parsing goes on at the block's next statement (#626 e): the rest of
     /// the body is still checked.
     fn block_rest(&mut self) -> PResult<Block> {
         let start = self.span();
@@ -937,7 +1010,7 @@ impl Parser {
                 Err(Failed) => {
                     let at = self.span();
                     let hole = Span { start: at.start, end: at.start };
-                    // The cursor (D142) was in the statement that failed: the
+                    // The cursor (#626) was in the statement that failed: the
                     // hole is the cursor's name, so the checker still sees
                     // what is in scope there.
                     let mut cursor = (!had_place && self.place.is_some())
@@ -1026,7 +1099,7 @@ impl Parser {
                 let hspan = self.bump().span;
                 self.mark(PlaceKind::Have);
                 if self.at_ident() && *self.peek_at(1) == Tok::Tilde {
-                    // `have x~T` (D170).
+                    // `have x~T` (#660).
                     let name = self.ident("a name")?;
                     self.bump(); // ~
                     self.mark(PlaceKind::Type { start: true, field: false });
@@ -1041,7 +1114,7 @@ impl Parser {
                 let e = self.expr()?;
                 self.end_line()?;
                 stmts.push(Stmt::Have(e));
-                // A proof block may end with `have`: the goal is then closed by an implicit `auto` (D13).
+                // A proof block may end with `have`: the goal is then closed by an implicit `auto` (#507).
                 if self.at(&Tok::Dedent) {
                     self.bump();
                     let span = start.to(self.prev_span());
@@ -1052,7 +1125,7 @@ impl Parser {
             let e = self.expr()?;
             self.end_line()?;
             if !self.at(&Tok::Dedent) {
-                // A `Unit` statement (D35); the type checker rejects other types.
+                // A `Unit` statement (#527); the type checker rejects other types.
                 stmts.push(Stmt::Expr(e));
                 return Ok(None);
             }
@@ -1062,7 +1135,7 @@ impl Parser {
         }
     }
 
-    /// `when x = c, … using sched` NL INDENT block DEDENT (D30)
+    /// `when x = c, … using sched` NL INDENT block DEDENT (#529)
     fn when_expr(&mut self) -> PResult<When> {
         let start = self.bump().span; // when
         let mut binds = Vec::new();
@@ -1100,10 +1173,43 @@ impl Parser {
         Ok(Expr { kind: ExprKind::Block(b), span })
     }
 
+    /// Parse with `f` inside one more bracket.
+    fn bracketed<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+        self.brackets += 1;
+        let r = f(self);
+        self.brackets -= 1;
+        r
+    }
+
+    /// A block form (`what`, at `span`) inside brackets: lines continue
+    /// there (§9.1), so its block can't start. E0125.
+    fn block_in_brackets(&mut self, what: &str, span: Span, help: &str) -> Failed {
+        self.diags.push(
+            Diagnostic::error("E0125", format!("{what} can't be inside brackets"), span)
+                .with_label("inside brackets lines continue, so no block can start here")
+                .with_help(help),
+        );
+        Failed
+    }
+
     // ── expressions ─────────────────────────────────────────────────────────
 
     pub fn expr(&mut self) -> PResult<Expr> {
         let start = self.span();
+        if self.brackets > 0 {
+            let help = match self.peek() {
+                Tok::Kw(Kw::Match) => Some(("a `match`", "bind it on a line before this one, `let x = match …`, and use `x` here")),
+                Tok::Kw(Kw::When) => Some(("a `when`", "write the `when` on a line of its own")),
+                Tok::Kw(Kw::Let) => Some((
+                    "a `let`",
+                    "bind what needs it on a line before this one: a lambda as `let f = \\x ->` and its block, then use `f` here",
+                )),
+                _ => None,
+            };
+            if let Some((what, help)) = help {
+                return Err(self.block_in_brackets(what, start, help));
+            }
+        }
         match self.peek() {
             Tok::Kw(Kw::When) => {
                 let w = self.when_expr()?;
@@ -1155,7 +1261,7 @@ impl Parser {
         }
     }
 
-    /// `forall x y : c, …` (D137): its clauses are those that follow and
+    /// `forall x y : c, …` (#632): its clauses are those that follow and
     /// mention one of its variables (parenthesize to end it sooner).
     fn forall(&mut self) -> PResult<Expr> {
         let start = self.bump().span; // forall
@@ -1175,6 +1281,7 @@ impl Parser {
             }
             let (pos, ndiags, indent, last) = (self.pos, self.diags.len(), self.indent, self.last_dedent);
             self.bump(); // ,
+            let from = self.span();
             let c = match self.constraint() {
                 Ok(c) => c,
                 Err(Failed) => {
@@ -1184,6 +1291,21 @@ impl Parser {
                 }
             };
             if constraint_mentions(&c, &names) {
+                clauses.push(c);
+            } else if clauses.iter().all(|c| matches!(c, Constraint::Typed { .. })) {
+                // It ends the `forall` before any clause that could be its
+                // conclusion: say so here, and read on as if it belonged, so
+                // nothing after it is reported for the `forall` it cut short.
+                let these = names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(" or ");
+                self.diags.push(
+                    Diagnostic::error(
+                        "E0126",
+                        "this clause mentions none of the `forall`'s variables, so the `forall` ends before it, with no conclusion",
+                        from.to(self.prev_span()),
+                    )
+                    .with_label(format!("mentions none of {these}"))
+                    .with_help("make it part of the conclusion, `… implies …`, or a precondition of its own"),
+                );
                 clauses.push(c);
             } else {
                 (self.pos, self.indent, self.last_dedent) = (pos, indent, last);
@@ -1228,6 +1350,13 @@ impl Parser {
             let e = self.expr()?;
             let span = start.to(e.span);
             return Ok(Expr { kind: ExprKind::If(Box::new(cond), Box::new(t), Box::new(e)), span });
+        }
+        if self.brackets > 0 {
+            return Err(self.block_in_brackets(
+                "a multi-line `if`",
+                start,
+                "write `if … then … else …`, or bind it on a line before this one, `let x = if …`, and use `x` here",
+            ));
         }
         let t = self.block_expr("`if` branch (or write `then` on the same line)")?;
         self.mark(PlaceKind::Else);
@@ -1330,6 +1459,13 @@ impl Parser {
     }
 
     fn unary(&mut self) -> PResult<Expr> {
+        // `own (a -> b)`: a function used exactly once (§8.4).
+        if self.at_kw(Kw::Own) {
+            let start = self.bump().span;
+            let e = self.app()?;
+            let span = start.to(e.span);
+            return Ok(Expr { kind: ExprKind::Own(Box::new(e)), span });
+        }
         if self.at(&Tok::Op(Op::Sub)) || self.at(&Tok::Neg) {
             let start = self.bump().span;
             let e = self.app()?;
@@ -1381,7 +1517,7 @@ impl Parser {
     }
 
     fn postfix(&mut self) -> PResult<Expr> {
-        // A sign glued to an argument negates it: `f -x` is `f (-x)` (D169).
+        // A sign glued to an argument negates it: `f -x` is `f (-x)` (#657).
         if self.at(&Tok::Neg) {
             let start = self.bump().span;
             let e = self.postfix()?;
@@ -1407,7 +1543,7 @@ impl Parser {
                 e = Expr { kind: ExprKind::Template(Box::new(e), pieces), span };
             } else if glued && self.at(&Tok::LBracket) {
                 self.bump();
-                let i = self.expr()?;
+                let i = self.bracketed(Self::expr)?;
                 let end = self.expect(Tok::RBracket, "`]`")?.span;
                 let span = e.span.to(end);
                 e = Expr { kind: ExprKind::Index(Box::new(e), Box::new(i)), span };
@@ -1481,6 +1617,8 @@ impl Parser {
             in_type: 0,
             keyword_params: Vec::new(),
             templates: false,
+            // A hole is inside its `{…}`.
+            brackets: 1,
         };
         let r = f(&mut p).ok().filter(|_| {
             if p.pos == last {
@@ -1552,12 +1690,12 @@ impl Parser {
                     }
                 };
             }
-            Tok::LParen => return self.paren(),
+            Tok::LParen => return self.bracketed(Self::paren),
             Tok::LBracket => {
                 self.bump();
                 let mut items = Vec::new();
                 if !self.at(&Tok::RBracket) {
-                    self.commas(&mut items, Self::expr)?;
+                    self.bracketed(|p| p.commas(&mut items, Self::expr))?;
                 }
                 let end = self.expect(Tok::RBracket, "`,` or `]`")?.span;
                 return Ok(Expr { kind: ExprKind::List(items), span: start.to(end) });
@@ -1569,7 +1707,7 @@ impl Parser {
 
     fn paren(&mut self) -> PResult<Expr> {
         let start = self.bump().span; // (
-        // `(x~T, …)` or `(x~A -> …)`: a refinement written in a type (D82).
+        // `(x~T, …)` or `(x~A -> …)`: a refinement written in a type (#576).
         if self.at_ident() && *self.peek_at(1) == Tok::Tilde {
             let param = self.ident("a name")?;
             self.bump(); // ~
@@ -1580,7 +1718,7 @@ impl Parser {
             self.no_arrow = saved;
             let dom = dom?;
             let arrow = if self.eat(&Tok::Arrow) { Some(self.refine_result()?) } else { None };
-            // Only a function's parameter may be `own` (D172 b).
+            // Only a function's parameter may be `own` (#672 b).
             if mult != Mult::Many && !(mult == Mult::Own && arrow.is_some()) {
                 self.refine_mult_error(mult, mult_span, arrow.is_some());
             }
@@ -1659,7 +1797,7 @@ impl Parser {
 
     /// E0123: `ghost`, `own` or `comptime` where a type can't carry it: on
     /// a refinement, a function type's result, or (`ghost`, `comptime`) its
-    /// parameter. They were ignored before (D172 b).
+    /// parameter. They were ignored before (#672 b).
     fn refine_mult_error(&mut self, mult: Mult, span: Span, is_param: bool) {
         let word = match mult {
             Mult::Ghost => "ghost",
@@ -1842,7 +1980,7 @@ fn expr_mentions(e: &Expr, names: &[String]) -> bool {
         ExprKind::Var(n) => names.contains(n),
         ExprKind::Tuple(xs) | ExprKind::List(xs) | ExprKind::Par(xs) => xs.iter().any(go),
         ExprKind::App(a, b) | ExprKind::Binary(_, a, b) | ExprKind::Arrow(a, b) | ExprKind::Index(a, b) => go(a) || go(b),
-        ExprKind::Neg(a) | ExprKind::SectionL(_, a) | ExprKind::SectionR(_, a) | ExprKind::Field(a, _) | ExprKind::Try(a) => go(a),
+        ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::SectionL(_, a) | ExprKind::SectionR(_, a) | ExprKind::Field(a, _) | ExprKind::Try(a) => go(a),
         ExprKind::If(a, b, c) => go(a) || go(b) || go(c),
         ExprKind::Match(a, arms) => go(a) || arms.iter().any(|arm| go(&arm.body) || arm.guard.as_ref().is_some_and(go)),
         ExprKind::Lambda(_, b) => go(b),

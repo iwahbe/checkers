@@ -60,7 +60,9 @@ fn both a b fs -> r : a~String, b~String, fs~Fs, r~Result (Bytes, Bytes) IoError
 
 Two uses of one authority are independent to the prover: the compiler gives each use a token of its own, so no two calls receive the same argument and neither can be proved equal to the other. When the program runs, the calls happen in program order. The cost is that nothing can be proved about the order of effects through an authority (that a read after a write returns what was written).
 
-**Attenuation.** An authority can be narrowed: `files.within dir fs` is an `Fs` that reaches only `dir` (absolute paths and `..` are refused). Passing a narrowed capability bounds what a function can do.
+A closure that captured an authority may also be called any number of times, passed to `list.map`, returned or stored; each call is independent to the prover, like each use of the authority. Only a closure that holds a resource must be called exactly once ([One-shot closures](#one-shot-closures)).
+
+**Attenuation.** An authority can be narrowed: `files.within dir fs` is an `Fs` that reaches only `dir` (absolute paths and `..` are refused, and so is a symbolic link that leads out of it). Passing a narrowed capability bounds what a function can do.
 
 **Calls for their effect.** A call that returns `Unit` may stand alone as a line of a block, as `terminal.print_line` does above ([Blocks](expressions.md#blocks)).
 
@@ -87,7 +89,7 @@ The rules, each with its error:
 | used exactly once: not zero times, not twice | E0401 |
 | used on every path, or on none (an `if` that closes a file in one branch only) | E0402 |
 | never dropped by `_`, or by a field left out of a record pattern | E0404 |
-| used by a closure only if the closure is called exactly once ([One-shot closures](#one-shot-closures)) | E0401 |
+| used by a closure only if the closure is called exactly once: the closure is a resource too ([One-shot closures](#one-shot-closures)) | E0401 |
 | not put in a cown | E0405 |
 | a field of a value holding a resource isn't read with `.f` if another field holds one: that would drop it (take it apart with `match`) | E0406 |
 | an array of resources isn't indexed: that would drop the other elements (use a `List`, taken apart with `match`) | E0407 |
@@ -100,13 +102,13 @@ A `try` that returns early ([Expressions](expressions.md#try)) is a path like an
 An operation on a resource consumes it and returns a fresh one with its result, `(result, resource)`, the resource last. A `let` takes the pair apart, binding the result and rebinding the resource under its old name:
 
 ```checkers
-import std.files (File)
+import std.files (File, IoError)
 import std.files
 
 # The first line of a file and the file closed.
-fn first_line f -> r : f~File, r~Option String
+fn first_line f -> r : f~File, r~Result (Option Bytes) IoError
     let (line, f) = files.read_line f
-    files.close f
+    let _ = files.close f
     line
 ```
 
@@ -114,33 +116,34 @@ The new `f` hides the one used up by the call, so the old one can't be used agai
 
 ### One-shot closures
 
-A closure (a lambda, or a function applied to some of its arguments) that uses a resource holds it, so it must be called exactly once, or the resource would be used twice or never. Such a closure may be:
+A closure (a lambda, or a function applied to some of its arguments) that uses a resource holds it, so it is a resource itself: it must be called exactly once, or the resource would be used twice or never. Its type says so, `own (a -> b)`: `let k = \_ -> files.close f` gives `k` the type `own (Unit -> Result Unit IoError)`. Everything above holds of it, and of a value that holds one (`Some k`, a record with a field of type `own (Unit -> Unit)`). Such a closure may be:
 
 - called where it is made: `(\_ -> files.close f) ()`;
-- bound with `let` and called once: the variable is then used exactly once, like a resource;
-- passed to a parameter declared `own` on a function type, `k~own (Unit -> a)`, which promises a single call ([Types](types.md#own)).
+- bound with `let` and called once;
+- passed to a parameter of type `own (Unit -> a)`, written `k~own (Unit -> a)`, which promises a single call ([Types](types.md#own)), or to a generic parameter declared `own`;
+- returned from a function whose result is `own (Unit -> a)`, so that its caller calls it once.
 
-Anywhere else (passed to a parameter that isn't `own`, returned, called twice or never) is E0401. The function given to `future.fork` is one-shot, so work scheduled with it can take a resource along ([Concurrency](concurrency.md#futures)).
+Where a function type without `own` is expected (a parameter `k~(Unit -> a)`, a result, a field), it is E0401, reported at the closure: that function might call it any number of times. The function given to `future.fork` is one-shot, so work scheduled with it can take a resource along ([Concurrency](concurrency.md#futures)).
 
 ```checkers
-import std.files (File)
+import std.files (File, IoError)
 import std.files
 
-fn run k -> r : k~own (Unit -> Unit), r~Unit
+fn run k -> r : k~own (Unit -> a), r~a
     k ()
 
-fn close_later f -> r : f~File, r~Unit
+fn close_later f -> r : f~File, r~Result Unit IoError
     run (\_ -> files.close f)
 ```
 
 ```checkers,compile_fail,E0401
-import std.files (File)
+import std.files (File, IoError)
 import std.files
 
-fn many k -> r : k~(Unit -> Unit), r~Unit
+fn many k -> r : k~(Unit -> a), r~a
     k ()
 
-fn close_twice f -> r : f~File, r~Unit
+fn close_twice f -> r : f~File, r~Result Unit IoError
     many (\_ -> files.close f)
 ```
 
@@ -159,15 +162,15 @@ fn keep x -> r : x~own a, r~a
 
 | Operation | Gives |
 |---|---|
-| `files.read_line f` | the next line without its `\n` (bytes that aren't UTF-8 become U+FFFD), or `None` at the end |
+| `files.read_line f` | the next line's bytes without its `\n`: `Ok None` only at the end, and an error if reading fails |
 | `files.read_some n f` | at most `n` bytes, at least one unless at the end |
 | `files.read_exactly n f` | `n` bytes, fewer only at the end |
 | `files.read_rest f` | everything to the end |
 | `files.write_line s f`, `files.write_bytes b f` | writes |
 | `files.flush f` | writes out what is buffered |
-| `files.close f` | consumes the file |
+| `files.close f` | consumes the file; one open for writing has what is buffered written out first, and an error doing that or closing it is the result |
 
-`files.read path fs` and `files.write path bytes fs` read or write a whole file in one call, without a resource. `terminal.print_line`, `eprint_line`, `write` and `read_line` are shorthands on `Term`.
+`files.read path fs` and `files.write path bytes fs` read or write a whole file in one call, without a resource. `terminal.print_line`, `eprint_line`, `write` and `read_line` are shorthands on `Term`, which is not threaded: `terminal.read_line term` gives `Result (Option Bytes) IoError`, the same line, end and error as `files.read_line`.
 
 ## Processes
 
@@ -189,7 +192,7 @@ fn listing p -> r : p~Proc, r~Result Bytes IoError
     match proc.spawn "ls" [] (Streams Discard Pipe Inherit) p
         Ok (Spawned child () out ()) ->
             let (text, out) = files.read_rest out
-            files.close out
+            let _ = files.close out
             let _ = proc.wait child
             text
         Err e                        -> Err e

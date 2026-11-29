@@ -1,4 +1,4 @@
-//! Classes and instances (D136). A class is desugared, before its module is
+//! Classes and instances (#615). A class is desugared, before its module is
 //! checked, into declarations the rest of the checker already knows:
 //!
 //! - a record of its functions (the *dictionary*), which only instances may
@@ -15,6 +15,7 @@
 //! the instance for `t`'s type (or a dictionary in scope).
 
 use super::*;
+use crate::syntax::token::Op;
 use crate::syntax::ast::{Block, ClassMember, Constraint, Decl, DeclKind, Export, Expr, ExprKind, Ident, InstMember, PatKind, Pattern, Stmt};
 
 /// Where a declaration of a desugared module came from.
@@ -26,10 +27,60 @@ pub enum Origin {
     /// A class's function, reading field `field` of the dictionary.
     ClassMethod,
     ClassLemma,
+    /// A class's function's default (#338), checked once as generic code.
+    ClassDefault,
     /// The function building instance `inst`'s dictionary.
     InstDict(usize),
     /// A function or lemma of instance `inst`.
     InstMember(usize),
+}
+
+/// A copied default's reference to a class's function (#338): the index
+/// into `Elab::default_refs` follows.
+pub const DEFAULT_REF: &str = "$default_ref#";
+
+/// The name of a class's default as checked in its class (#338), from the
+/// class's and the function's: one no program can write.
+pub fn default_fn_name(class: &str, f: &str) -> String {
+    format!("{DEFAULT_FN}{class}.{f}")
+}
+
+const DEFAULT_FN: &str = "default ";
+
+/// A function as a message names it: `f`, or a class's default as "the
+/// default of `C.f`" (#338).
+pub fn shown_fn(name: &str) -> String {
+    match name.strip_prefix(DEFAULT_FN) {
+        Some(f) => format!("the default of `{f}`"),
+        None => format!("`{name}`"),
+    }
+}
+
+/// What names a class's default (#338): its module, class and function.
+pub fn default_key(module: &str, class: &str, f: &str) -> String {
+    format!("{module}.{class}.{f}")
+}
+
+/// A default an instance takes (#338): compiled as the instance's own
+/// function, from the class's body.
+#[derive(Clone, Debug)]
+pub struct DefaultCopy {
+    /// The default's `default_key`.
+    pub key: String,
+    /// The instance, as written after `instance` (`Shape Square`).
+    pub inst: String,
+    /// The class's name and module, and the instance's types as written
+    /// (`Square`).
+    pub class: String,
+    pub module: String,
+    pub at: String,
+    /// The instance's header, where what the default does there is reported.
+    pub header: Span,
+    /// The function's name in the class.
+    pub name: String,
+    /// The class is another module's, and the default isn't `transparent`:
+    /// the prover knows it by its signature, also in the instance's module.
+    pub hidden: bool,
 }
 
 /// A class, as declared: what its instances must supply.
@@ -79,8 +130,8 @@ fn shadowed_param<'m>(m: &'m ClassMember, cparams: &[String]) -> Option<&'m Iden
 
 /// The class's parameters a function or lemma takes explicitly: a
 /// parameter with the name of one, of type `ghost Type`, is that type
-/// (#161). It isn't in the dictionary; an instance's member doesn't take
-/// it, and has the instance's type by that name.
+/// (#161). The dictionary doesn't hold it: its field, and an instance's
+/// member, take it as a `ghost` parameter, the instance's type there.
 fn pinned_params(m: &ClassMember, cparams: &[String]) -> Vec<String> {
     let (params, cs) = match m {
         ClassMember::Fn { params, constraints, .. } | ClassMember::Lemma { params, constraints, .. } => (params, constraints),
@@ -161,6 +212,90 @@ fn type_preds(constraints: &[Constraint]) -> (Option<&Ident>, Vec<&Expr>) {
         .collect();
     (binder, preds)
 }
+
+/// The base types of a class's type (#360): the types of its predicates'
+/// value other than the type itself (`u~Int`, `u~Nat`), which combine as a
+/// parameter's typings do.
+fn type_bases<'a>(name: &str, constraints: &'a [Constraint]) -> Vec<&'a Expr> {
+    constraints
+        .iter()
+        .filter_map(|c| match c {
+            Constraint::Typed { ty, .. } if !matches!(&ty.kind, ExprKind::Con(n) if n == name) => Some(ty),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The names `e` mentions.
+fn vars_in(e: &Expr) -> Vec<String> {
+    let out = std::cell::RefCell::new(Vec::new());
+    let see = |n: &str, _: Span| {
+        out.borrow_mut().push(n.to_string());
+        None
+    };
+    let none = |_: &str, _: Span| None;
+    let nq = |_: &str, _: &str, _: Span| None;
+    Rewrite { var: &see, con: &none, qualified: &nq }.expr(e, &[]);
+    out.into_inner()
+}
+
+/// A class's type whose base types reach it again, through the class's
+/// other types' base types (E0370): the type, and the path.
+fn base_cycle(members: &[ClassMember], cparams: &[String]) -> Option<(String, Vec<String>, Span)> {
+    let tnames = type_names(members);
+    let edges: Vec<(String, Vec<String>, Span)> = members
+        .iter()
+        .filter_map(|m| match m {
+            ClassMember::Type { name, constraints, .. } => {
+                let bs = type_bases(&name.name, constraints);
+                let span = bs.first().map(|b| b.span)?;
+                let mut to: Vec<String> = Vec::new();
+                for b in bs {
+                    for n in vars_and_cons_in(b) {
+                        if tnames.contains(&n) && !cparams.contains(&n) && !to.contains(&n) {
+                            to.push(n);
+                        }
+                    }
+                }
+                Some((name.name.clone(), to, span))
+            }
+            _ => None,
+        })
+        .collect();
+    for (start, _, span) in &edges {
+        // Depth-first from `start`, back to it.
+        let mut stack = vec![(start.clone(), vec![start.clone()])];
+        let mut seen: Vec<String> = Vec::new();
+        while let Some((n, path)) = stack.pop() {
+            let Some((_, to, _)) = edges.iter().find(|(m, _, _)| *m == n) else { continue };
+            for t in to {
+                if t == start {
+                    return Some((start.clone(), path.clone(), *span));
+                }
+                if !seen.contains(t) {
+                    seen.push(t.clone());
+                    let mut p = path.clone();
+                    p.push(t.clone());
+                    stack.push((t.clone(), p));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The names (variables and constructors) `e` mentions.
+fn vars_and_cons_in(e: &Expr) -> Vec<String> {
+    let out = std::cell::RefCell::new(Vec::new());
+    let see = |n: &str, _: Span| {
+        out.borrow_mut().push(n.to_string());
+        None
+    };
+    let nq = |_: &str, _: &str, _: Span| None;
+    Rewrite { var: &see, con: &see, qualified: &nq }.expr(e, &[]);
+    out.into_inner()
+}
+
 
 /// An instance's dictionary's field holding a dictionary for one of its
 /// class's types (#176): found as an implicit argument is.
@@ -274,7 +409,7 @@ pub struct InstReq {
     /// The types it is for, one for each of the class's parameters.
     pub tys: Vec<Val>,
     pub lvl: usize,
-    pub names: Vec<Name>,
+    pub names: Names,
     pub span: Span,
     pub owner: Option<DefId>,
     pub in_spec: bool,
@@ -287,17 +422,22 @@ pub struct InstReq {
     pub fallback: Option<SigInst>,
     /// Where it is asked for, for a check of the instance found through a
     /// refinement alias (#226).
-    pub cx: Option<Rc<Cx>>,
+    pub cx: Option<Cx>,
+    /// For a type's header's clause (#385): the type.
+    pub of_type: Option<TyId>,
+    /// Asked in the signature of an instance's function or dictionary.
+    pub instance_sig: Option<DefId>,
 }
 
 /// A dictionary found through a refinement alias (#226): the instance of
 /// the type the alias stands for, checked at the end of the module to
 /// give the alias's values wherever it returns the class's type.
+#[derive(Clone)]
 pub struct AliasDict {
     /// The unknown it was found for, if asked for by a use (not by an
     /// instance's context).
     pub meta: Option<MetaId>,
-    pub cx: Rc<Cx>,
+    pub cx: Cx,
     pub span: Span,
     pub owner: Option<DefId>,
     pub class: TyId,
@@ -333,6 +473,7 @@ fn respan(e: &Expr, s: Span) -> Expr {
         ExprKind::Arrow(a, b) => ExprKind::Arrow(go(a), go(b)),
         ExprKind::Index(a, b) => ExprKind::Index(go(a), go(b)),
         ExprKind::Neg(a) => ExprKind::Neg(go(a)),
+        ExprKind::Own(a) => ExprKind::Own(go(a)),
         ExprKind::Try(a) => ExprKind::Try(go(a)),
         ExprKind::SectionL(op, a) => ExprKind::SectionL(*op, go(a)),
         ExprKind::SectionR(op, a) => ExprKind::SectionR(*op, go(a)),
@@ -357,6 +498,112 @@ fn respan(e: &Expr, s: Span) -> Expr {
         k => k.clone(),
     };
     Expr { kind, span: s }
+}
+
+/// `e` with each span replaced by `at`'s (#338: a default's body, copied
+/// into an instance).
+fn map_expr_spans(e: &Expr, at: &mut dyn FnMut(Span) -> Span) -> Expr {
+    let id = |i: &Ident, at: &mut dyn FnMut(Span) -> Span| Ident { name: i.name.clone(), span: at(i.span) };
+    let span = at(e.span);
+    let kind = match &e.kind {
+        ExprKind::Tuple(xs) => ExprKind::Tuple(xs.iter().map(|x| map_expr_spans(x, at)).collect()),
+        ExprKind::List(xs) => ExprKind::List(xs.iter().map(|x| map_expr_spans(x, at)).collect()),
+        ExprKind::Par(xs) => ExprKind::Par(xs.iter().map(|x| map_expr_spans(x, at)).collect()),
+        ExprKind::App(a, b) => ExprKind::App(Box::new(map_expr_spans(a, at)), Box::new(map_expr_spans(b, at))),
+        ExprKind::Binary(op, a, b) => ExprKind::Binary(*op, Box::new(map_expr_spans(a, at)), Box::new(map_expr_spans(b, at))),
+        ExprKind::Arrow(a, b) => ExprKind::Arrow(Box::new(map_expr_spans(a, at)), Box::new(map_expr_spans(b, at))),
+        ExprKind::Index(a, b) => ExprKind::Index(Box::new(map_expr_spans(a, at)), Box::new(map_expr_spans(b, at))),
+        ExprKind::Neg(a) => ExprKind::Neg(Box::new(map_expr_spans(a, at))),
+        ExprKind::Own(a) => ExprKind::Own(Box::new(map_expr_spans(a, at))),
+        ExprKind::Try(a) => ExprKind::Try(Box::new(map_expr_spans(a, at))),
+        ExprKind::SectionL(op, a) => ExprKind::SectionL(*op, Box::new(map_expr_spans(a, at))),
+        ExprKind::SectionR(op, a) => ExprKind::SectionR(*op, Box::new(map_expr_spans(a, at))),
+        ExprKind::Field(a, f) => ExprKind::Field(Box::new(map_expr_spans(a, at)), id(f, at)),
+        ExprKind::If(a, b, c) => ExprKind::If(Box::new(map_expr_spans(a, at)), Box::new(map_expr_spans(b, at)), Box::new(map_expr_spans(c, at))),
+        ExprKind::Lambda(ps, b) => ExprKind::Lambda(ps.iter().map(|p| map_pat_spans(p, at)).collect(), Box::new(map_expr_spans(b, at))),
+        ExprKind::Match(x, arms) => ExprKind::Match(
+            Box::new(map_expr_spans(x, at)),
+            arms.iter()
+                .map(|a| ast::Arm {
+                    pat: map_pat_spans(&a.pat, at),
+                    guard: a.guard.as_ref().map(|g| map_expr_spans(g, at)),
+                    body: map_expr_spans(&a.body, at),
+                    span: at(a.span),
+                })
+                .collect(),
+        ),
+        ExprKind::Refine(r) => ExprKind::Refine(Box::new(ast::RefineTy {
+            param: r.param.as_ref().map(|i| id(i, at)),
+            own: r.own,
+            dom: map_expr_spans(&r.dom, at),
+            arrow: r.arrow.as_ref().map(|(n, t)| (n.as_ref().map(|i| id(i, at)), map_expr_spans(t, at))),
+            preds: r.preds.iter().map(|p| map_expr_spans(p, at)).collect(),
+        })),
+        ExprKind::Forall(vs, cs) => ExprKind::Forall(
+            vs.iter().map(|v| id(v, at)).collect(),
+            cs.iter()
+                .map(|c| match c {
+                    Constraint::Typed { name, mult, ty } => Constraint::Typed { name: id(name, at), mult: *mult, ty: map_expr_spans(ty, at) },
+                    Constraint::Pred(e) => Constraint::Pred(map_expr_spans(e, at)),
+                    Constraint::Named(n, e) => Constraint::Named(id(n, at), map_expr_spans(e, at)),
+                })
+                .collect(),
+        ),
+        ExprKind::When(w) => ExprKind::When(ast::When {
+            binds: w.binds.iter().map(|(n, e)| (id(n, at), map_expr_spans(e, at))).collect(),
+            sched: id(&w.sched, at),
+            body: map_block_spans(&w.body, at),
+            span: at(w.span),
+        }),
+        ExprKind::Block(b) => ExprKind::Block(map_block_spans(b, at)),
+        ExprKind::Template(t, ps) => ExprKind::Template(
+            Box::new(map_expr_spans(t, at)),
+            ps.iter()
+                .map(|p| match p {
+                    ast::TemplatePiece::Text(t, sp) => ast::TemplatePiece::Text(t.clone(), at(*sp)),
+                    ast::TemplatePiece::Hole { value, options, span } => ast::TemplatePiece::Hole {
+                        value: value.as_ref().map(|v| map_expr_spans(v, at)),
+                        options: options.iter().map(|o| map_expr_spans(o, at)).collect(),
+                        span: at(*span),
+                    },
+                })
+                .collect(),
+        ),
+        k => k.clone(),
+    };
+    Expr { kind, span }
+}
+
+fn map_pat_spans(p: &Pattern, at: &mut dyn FnMut(Span) -> Span) -> Pattern {
+    let span = at(p.span);
+    let kind = match &p.kind {
+        PatKind::Con(c, ps) => PatKind::Con(Ident { name: c.name.clone(), span: at(c.span) }, ps.iter().map(|q| map_pat_spans(q, at)).collect()),
+        PatKind::Tuple(ps) => PatKind::Tuple(ps.iter().map(|q| map_pat_spans(q, at)).collect()),
+        PatKind::List(ps) => PatKind::List(ps.iter().map(|q| map_pat_spans(q, at)).collect()),
+        PatKind::Or(ps) => PatKind::Or(ps.iter().map(|q| map_pat_spans(q, at)).collect()),
+        PatKind::Cons(a, b) => PatKind::Cons(Box::new(map_pat_spans(a, at)), Box::new(map_pat_spans(b, at))),
+        PatKind::Record(c, fs) => PatKind::Record(
+            Ident { name: c.name.clone(), span: at(c.span) },
+            fs.iter().map(|(f, q)| (Ident { name: f.name.clone(), span: at(f.span) }, map_pat_spans(q, at))).collect(),
+        ),
+        k => k.clone(),
+    };
+    Pattern { kind, span }
+}
+
+fn map_block_spans(b: &Block, at: &mut dyn FnMut(Span) -> Span) -> Block {
+    let stmts = b
+        .stmts
+        .iter()
+        .map(|s| match s {
+            Stmt::Let(p, e) => Stmt::Let(map_pat_spans(p, at), map_expr_spans(e, at)),
+            Stmt::Have(e) => Stmt::Have(map_expr_spans(e, at)),
+            Stmt::HaveType(x, t) => Stmt::HaveType(Ident { name: x.name.clone(), span: at(x.span) }, map_expr_spans(t, at)),
+            Stmt::Expr(e) => Stmt::Expr(map_expr_spans(e, at)),
+            Stmt::GhostLet(x, e) => Stmt::GhostLet(Ident { name: x.name.clone(), span: at(x.span) }, map_expr_spans(e, at)),
+        })
+        .collect();
+    Block { stmts, result: Box::new(map_expr_spans(&b.result, at)), span: at(b.span) }
 }
 
 /// A template's pieces with `f` applied to each expression in them, and
@@ -497,6 +744,48 @@ fn app(f: Expr, a: Expr) -> Expr {
     Expr { kind: ExprKind::App(Box::new(f), Box::new(a)), span }
 }
 
+/// An instance's member's parameters, each one that is the class's
+/// (#161) with the instance's type for it: one written `_` is named, by the
+/// class's name for it unless another parameter has that name, so that its
+/// type can be given.
+fn pinned_named(iparams: &[Ident], params: &[Ident], skip: &[usize], subst_ty: &dyn Fn(&str) -> Expr) -> (Vec<Ident>, Vec<(Ident, Expr)>) {
+    let mut all = iparams.to_vec();
+    let mut pinned = Vec::new();
+    for &k in skip {
+        if all[k].name == "_" {
+            let base = params[k].name.clone();
+            let mut name = base.clone();
+            let mut n = 1;
+            while all.iter().any(|p| p.name == name) {
+                name = format!("{base}{n}");
+                n += 1;
+            }
+            all[k].name = name;
+        }
+        pinned.push((all[k].clone(), subst_ty(&params[k].name)));
+    }
+    (all, pinned)
+}
+
+impl Elab {
+    /// An instance's member's parameters that are the class's (#161):
+    /// each `name~ghost Type` and `name == T`, `T` the instance's type for
+    /// it. A use passes the instance's type there, as its own body does.
+    fn pinned_constraints(&mut self, pinned: &[(Ident, Expr)]) -> Vec<Constraint> {
+        let mut out = Vec::new();
+        for (p, ty) in pinned {
+            let n = &p.name;
+            let s = self.synthetic_span(p.span);
+            out.push(Constraint::Typed { name: ident(n, s), mult: ast::Mult::Ghost, ty: con("Type", s) });
+            let text = format!("{n} == {}", self.src_text(ty.span));
+            self.text_override.insert((self.cur.clone(), s.start, s.end), text);
+            let eq = Expr { kind: ExprKind::Binary(Op::EqEq, Box::new(var(n, s)), Box::new(respan(ty, s))), span: s };
+            out.push(Constraint::Pred(eq));
+        }
+        out
+    }
+}
+
 /// `blk` with `let name = ty` first, for each of a class's parameters an
 /// instance's member names (#161): there, it is the instance's type.
 fn with_types(blk: &Block, types: &[(String, Expr)]) -> Block {
@@ -504,9 +793,10 @@ fn with_types(blk: &Block, types: &[(String, Expr)]) -> Block {
         .iter()
         .filter(|(n, _)| n != "_")
         // Elaborated as a type: `Ascii` is the type, not its record's constructor.
+        // `ghost`, as the class's parameter is.
         .map(|(n, ty)| {
             let as_type = ast::RefineTy { param: None, own: false, dom: ty.clone(), arrow: None, preds: Vec::new() };
-            Stmt::Let(Pattern { kind: PatKind::Var(n.clone()), span: ty.span }, Expr { kind: ExprKind::Refine(Box::new(as_type)), span: ty.span })
+            Stmt::GhostLet(ident(n, ty.span), Expr { kind: ExprKind::Refine(Box::new(as_type)), span: ty.span })
         })
         .collect();
     if stmts.is_empty() {
@@ -548,6 +838,48 @@ fn pat_binds(p: &Pattern, out: &mut Vec<String>) {
 /// A rewrite of the free names of an expression: `Var`s, `Con`s and
 /// qualified names (`m.x`), respecting what lambdas, `match`, `let` and
 /// `forall` bind.
+/// A default's text (`text`, from `start`) at an instance: each of the
+/// class's parameters replaced by the instance's type (`heads`),
+/// parenthesized where it is applied or an argument (`List (Box b)`).
+fn default_text(text: &str, start: u32, e: &Expr, heads: &HashMap<String, String>) -> String {
+    fn walk(e: &Expr, arg: bool, heads: &HashMap<String, String>, out: &mut Vec<(Span, String)>) {
+        match &e.kind {
+            ExprKind::Var(n) => {
+                if let Some(h) = heads.get(n) {
+                    let simple = !h.contains(char::is_whitespace) || h.starts_with('(') && h.ends_with(')');
+                    out.push((e.span, if arg && !simple { format!("({h})") } else { h.clone() }));
+                }
+            }
+            ExprKind::App(f, x) => {
+                walk(f, true, heads, out);
+                walk(x, true, heads, out);
+            }
+            ExprKind::Arrow(a, b) => {
+                walk(a, true, heads, out);
+                walk(b, false, heads, out);
+            }
+            ExprKind::Tuple(xs) | ExprKind::List(xs) | ExprKind::Par(xs) => xs.iter().for_each(|x| walk(x, false, heads, out)),
+            _ => {}
+        }
+    }
+    let mut subs = Vec::new();
+    walk(e, false, heads, &mut subs);
+    subs.sort_by_key(|(s, _)| s.start);
+    let mut out = String::new();
+    let mut at = 0;
+    for (s, h) in subs {
+        let (a, b) = ((s.start - start) as usize, (s.end - start) as usize);
+        if a < at || b > text.len() {
+            continue;
+        }
+        out.push_str(&text[at..a]);
+        out.push_str(&h);
+        at = b;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
 struct Rewrite<'a> {
     var: &'a dyn Fn(&str, Span) -> Option<Expr>,
     con: &'a dyn Fn(&str, Span) -> Option<Expr>,
@@ -567,7 +899,8 @@ impl Rewrite<'_> {
                 None => e.kind.clone(),
             },
             ExprKind::Field(x, f) => {
-                if let ExprKind::Var(q) = &x.kind {
+                // A module's qualifier, or a class's name (`C.f`).
+                if let ExprKind::Var(q) | ExprKind::Con(q) = &x.kind {
                     if !bound.contains(q) {
                         if let Some(r) = (self.qualified)(q, &f.name, e.span) {
                             return r;
@@ -584,6 +917,7 @@ impl Rewrite<'_> {
             ExprKind::Arrow(a, b) => ExprKind::Arrow(go(a), go(b)),
             ExprKind::Index(a, b) => ExprKind::Index(go(a), go(b)),
             ExprKind::Neg(a) => ExprKind::Neg(go(a)),
+            ExprKind::Own(a) => ExprKind::Own(go(a)),
             ExprKind::SectionL(op, a) => ExprKind::SectionL(*op, go(a)),
             ExprKind::SectionR(op, a) => ExprKind::SectionR(*op, go(a)),
             ExprKind::Try(a) => ExprKind::Try(go(a)),
@@ -669,6 +1003,11 @@ impl Rewrite<'_> {
                 Stmt::Have(e) => Stmt::Have(self.expr(e, &b)),
                 Stmt::HaveType(x, t) => Stmt::HaveType(x.clone(), self.expr(t, &b)),
                 Stmt::Expr(e) => Stmt::Expr(self.expr(e, &b)),
+                Stmt::GhostLet(x, e) => {
+                    let e = self.expr(e, &b);
+                    b.push(x.name.clone());
+                    Stmt::GhostLet(x.clone(), e)
+                }
             });
         }
         Block { stmts, result: Box::new(self.expr(&blk.result, &b)), span: blk.span }
@@ -762,14 +1101,43 @@ impl Elab {
         while let ExprKind::App(g, _) = &f.kind {
             f = g;
         }
-        let ExprKind::Con(n) = &f.kind else { return None };
-        match self.resolve(n, true) {
+        self.class_named(f, None)
+    }
+
+    /// The class `e` names: `C`, or `m.C` through an import's qualifier
+    /// `m`, as `m.T` names a type. In an expression (`cx`), a local named
+    /// `m` hides the qualifier.
+    pub fn class_named(&self, e: &Expr, cx: Option<&Cx>) -> Option<TyId> {
+        let sym = match &e.kind {
+            ExprKind::Con(n) => self.resolve(n, true),
+            ExprKind::Field(q, n) => match &q.kind {
+                ExprKind::Var(q) if cx.is_none_or(|cx| cx.lookup(q).is_none()) => self.resolve_qualified(&self.qualifier(q)?, &n.name, true),
+                _ => None,
+            },
+            _ => None,
+        };
+        match sym {
             Some(Sym::Ty(t)) if self.class_defs.contains_key(&t) => Some(t),
             _ => None,
         }
     }
 
-    /// The symbol a generated name stands for: `$sym#D12` (a definition),
+    /// Index a use of the class `tid` written as `e` (`C` or `m.C`).
+    pub fn index_class(&mut self, e: &Expr, tid: TyId) {
+        match &e.kind {
+            ExprKind::Field(x, n) => {
+                if let ExprKind::Var(q) = &x.kind {
+                    if let Some(m) = self.qualifier(q) {
+                        self.index_module(x.span, &m);
+                    }
+                }
+                self.index_sym(n.span, Sym::Ty(tid));
+            }
+            _ => self.index_sym(e.span, Sym::Ty(tid)),
+        }
+    }
+
+    /// The symbol a generated name stands for: `$sym##506` (a definition),
     /// `$sym#T3` (a type), `$sym#C4` (a constructor), or `$mk#mod.Name`
     /// (the constructor of class `Name`'s dictionary).
     pub fn generated_sym(&self, name: &str) -> Option<Sym> {
@@ -833,6 +1201,11 @@ impl Elab {
             Some(var(&Self::sym_name(sym), s))
         };
         let rw = Rewrite { var: &v, con: &k, qualified: &q };
+        // A default's body (#338) keeps the class's functions by name: at
+        // an instance they are its own.
+        let methods = c.methods();
+        let bv = |n: &str, s: Span| -> Option<Expr> { if methods.iter().any(|m| m == n) { None } else { v(n, s) } };
+        let brw = Rewrite { var: &bv, con: &k, qualified: &q };
         c.members
             .iter()
             .map(|m| match m {
@@ -848,14 +1221,20 @@ impl Elab {
                         span: *span,
                     }
                 }
-                ClassMember::Fn { name, params, result, constraints, span } => {
+                ClassMember::Fn { name, params, result, constraints, default, span } => {
                     let mut bound: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+                    let in_body = bound.clone();
                     bound.extend(result.iter().map(|r| r.name.clone()));
                     ClassMember::Fn {
                         name: name.clone(),
                         params: params.clone(),
                         result: result.clone(),
                         constraints: rw.constraints(constraints, &bound),
+                        default: default.as_ref().map(|d| ast::ClassDefault {
+                            transparent: d.transparent,
+                            decreasing: d.decreasing.as_ref().map(|e| brw.expr(e, &in_body)),
+                            body: brw.block(&d.body, &in_body),
+                        }),
                         span: *span,
                     }
                 }
@@ -873,12 +1252,27 @@ impl Elab {
             .collect()
     }
 
-    /// A span of its own, for a text override, shown at `at` (D136): past
+    /// A span of its own, for a text override, shown at `at` (#615): past
     /// the end of the file, so it never collides with real code.
     fn synthetic_span(&mut self, at: Span) -> Span {
         let start = SYNTHETIC + self.synthetic.len() as u32;
         self.synthetic.insert((self.cur.clone(), start), at);
         Span { start, end: start + 1 }
+    }
+
+    /// A span of a class's default (#338), in module `module`, copied into
+    /// an instance: one of its own (each copy's are distinct, as the
+    /// checker keys facts by span), shown at the instance's `header` with
+    /// the default's text. `memo`: the copy's spans so far.
+    fn copied_span(&mut self, module: &str, sp: Span, header: Span, memo: &mut HashMap<Span, Span>) -> Span {
+        if let Some(s) = memo.get(&sp) {
+            return *s;
+        }
+        let s = self.synthetic_span(header);
+        let text = self.text_in(module, self.real_span(module, sp));
+        self.text_override.insert((self.cur.clone(), s.start, s.end), text);
+        memo.insert(sp, s);
+        s
     }
 
     /// The real span of `span` in module `m`: a synthetic one's anchor.
@@ -891,11 +1285,12 @@ impl Elab {
 
     /// Source text of `span` in module `m`.
     fn text_in(&self, m: &str, span: Span) -> String {
-        self.sources
-            .get(m)
-            .and_then(|f| f.text.get(span.start as usize..span.end as usize))
-            .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
-            .unwrap_or_default()
+        self.sources.get(m).map(|f| crate::elab::source_text(&f.text, span, false)).unwrap_or_default()
+    }
+
+    /// The text of a predicate in another module, a block keeping its lines.
+    fn expr_text_in(&self, m: &str, e: &Expr) -> String {
+        self.sources.get(m).map(|f| crate::elab::source_text(&f.text, e.span, crate::elab::has_block(e))).unwrap_or_default()
     }
 
     /// A class's constraints for an instance member in another module:
@@ -909,24 +1304,25 @@ impl Elab {
                 // A distinct span for each, within the member's.
                 let _ = k;
                 let s = self.synthetic_span(at);
-                let oe = match o {
-                    Constraint::Typed { ty, .. } => ty.span,
-                    Constraint::Pred(e) | Constraint::Named(_, e) => e.span,
+                let text = match o {
+                    Constraint::Typed { ty, .. } => self.text_in(m, ty.span),
+                    Constraint::Pred(e) | Constraint::Named(_, e) => self.expr_text_in(m, e),
                 };
-                let text = self.text_in(m, oe);
                 self.text_override.insert((self.cur.clone(), s.start, s.end), text);
                 respan_constraints(std::slice::from_ref(c), s).remove(0)
             })
             .collect()
     }
 
-    /// Desugar the module's classes and instances (D136). Returns the new
+    /// Desugar the module's classes and instances (#615). Returns the new
     /// module and where each of its declarations came from.
     pub fn desugar_classes(&mut self, m: &ast::Module) -> (ast::Module, Vec<Origin>) {
         // What another module's instances left is about its declarations.
         self.member_heads.clear();
         self.inst_refines.clear();
         self.transparent_members.clear();
+        self.default_decls.clear();
+        self.default_copies.clear();
         let has = m.decls.iter().any(|d| matches!(d.kind, DeclKind::Class { .. } | DeclKind::Instance { .. }));
         if !has {
             return (m.clone(), vec![Origin::Written; m.decls.len()]);
@@ -1032,15 +1428,8 @@ impl Elab {
                 continue;
             }
             match mem {
-                ClassMember::Type { name: t, default, constraints: tcs, .. } => {
+                ClassMember::Type { name: t, constraints: tcs, .. } => {
                     self.class_type_constraints(t, tcs, local, &frw, &mut clause_fields);
-                    let mentioned = default.as_ref().and_then(|e| params.iter().find(|p| super::decls::mentions_free(e, &p.name)).map(|p| (e, p)));
-                    if let Some((e, param)) = mentioned {
-                        self.err(
-                            Diagnostic::error("E0288", format!("the default of `{}` can't mention the class's parameter `{}`", t.name, param.name), e.span)
-                                .with_help(format!("a default is the same type at every instance; an instance that needs `{}` gives `type {} = …` itself", param.name, t.name)),
-                        );
-                    }
                     type_fields.push(ast::Field {
                         name: ident(&assoc_field_name(&t.name), t.span),
                         mult: ast::Mult::Ghost,
@@ -1049,7 +1438,7 @@ impl Elab {
                         span: mspan,
                     });
                 }
-                ClassMember::Fn { name: f, params, result, constraints, .. } => {
+                ClassMember::Fn { name: f, params, result, constraints, default, .. } => {
                     // The dictionary's field: the function's type, without refinements' predicates.
                     let typed = |n: &str| {
                         constraints.iter().find_map(|c| match c {
@@ -1057,15 +1446,19 @@ impl Elab {
                             _ => None,
                         })
                     };
+                    // A class's parameter it takes explicitly (#161) is a
+                    // `ghost` parameter of the field too (`None` here): the
+                    // instance's function takes it, as the class's does.
                     let pinned = pinned_params(mem, &pnames);
                     let mut missing = Vec::new();
-                    let mut tys = Vec::new();
+                    let mut tys: Vec<Option<Expr>> = Vec::new();
                     for p in params {
                         if pinned.contains(&p.name) {
+                            tys.push(None);
                             continue;
                         }
                         match typed(&p.name) {
-                            Some(t) => tys.push(t),
+                            Some(t) => tys.push(Some(t)),
                             None => missing.push(p.name.clone()),
                         }
                     }
@@ -1085,10 +1478,9 @@ impl Elab {
                         continue;
                     }
                     let rty = rty.unwrap();
-                    // Each parameter's `own` or `ghost` (D156 i): the field's type takes it the same way.
+                    // Each parameter's `own` or `ghost` (#643 i): the field's type takes it the same way.
                     let mults: Vec<Mult> = params
                         .iter()
-                        .filter(|p| !pinned.contains(&p.name))
                         .map(|p| {
                             let m = constraints.iter().find_map(|c| match c {
                                 Constraint::Typed { name, mult, .. } if name.name == p.name => Some(*mult),
@@ -1103,7 +1495,7 @@ impl Elab {
                     // Its own type variables make the field polymorphic: an
                     // implicit, erased parameter of type `Type` each (M25).
                     let mut own = Vec::new();
-                    let refs: Vec<&Expr> = tys.iter().chain(std::iter::once(&rty)).collect();
+                    let refs: Vec<&Expr> = tys.iter().flatten().chain(std::iter::once(&rty)).collect();
                     method_vars(&refs, &pnames, &mut own);
                     let ren: HashMap<String, String> = own.iter().map(|v| (v.clone(), format!("'{v}"))).collect();
                     let to_q = |n: &str, s: Span| ren.get(n).map(|m| var(m, s));
@@ -1111,9 +1503,28 @@ impl Elab {
                     let nq = |_: &str, _: &str, _: Span| None;
                     let qrw = Rewrite { var: &to_q, con: &none, qualified: &nq };
                     let mut fty = qrw.expr(&frw.expr(&rty, &[]), &[]);
-                    for t in tys.into_iter().rev() {
-                        let span = t.span;
-                        fty = Expr { kind: ExprKind::Arrow(Box::new(qrw.expr(&frw.expr(&t, &[]), &[])), Box::new(fty)), span };
+                    for (t, p) in tys.into_iter().zip(params).rev() {
+                        fty = match t {
+                            Some(t) => {
+                                let span = t.span;
+                                Expr { kind: ExprKind::Arrow(Box::new(qrw.expr(&frw.expr(&t, &[]), &[])), Box::new(fty)), span }
+                            }
+                            // Named apart from the class's parameter, which
+                            // the rest of the type means by its name.
+                            None => {
+                                let span = p.span;
+                                Expr {
+                                    kind: ExprKind::Refine(Box::new(ast::RefineTy {
+                                        param: Some(ident(&format!("${}", p.name), span)),
+                                        own: false,
+                                        dom: con("Type", span),
+                                        arrow: Some((None, fty)),
+                                        preds: Vec::new(),
+                                    })),
+                                    span,
+                                }
+                            }
+                        };
                     }
                     // Its own class clauses (`Seq s`): implicit parameters
                     // of the field, the dictionaries each call passes, so
@@ -1157,7 +1568,7 @@ impl Elab {
                     // header, which is then its whole text, for hover).
                     let at_end = Span { start: mspan.end, end: mspan.end };
                     let mut call = Expr { kind: ExprKind::Field(Box::new(var("$d0", at_end)), Ident { name: f.name.clone(), span: at_end }), span: at_end };
-                    for p in params.iter().filter(|p| !pinned.contains(&p.name)) {
+                    for p in params {
                         call = app(call, var(&p.name, at_end));
                     }
                     // `std.string`'s `Debug` (#126): every type has an
@@ -1177,13 +1588,63 @@ impl Elab {
                             name: f.clone(),
                             params: params.clone(),
                             result: result.clone(),
-                            constraints: cs,
+                            constraints: cs.clone(),
                             decreasing: None,
                             body: block(call),
                         },
                         span: mspan,
                     });
                     origins.push(Origin::ClassMethod);
+                    // Its default (#338), checked once here as generic code
+                    // with the class's clause: the class's functions it calls
+                    // go through the dictionary. Its name can't be written,
+                    // so nothing calls it; each instance that takes it
+                    // compiles it as its own (`desugar_instance`).
+                    if let Some(dflt) = default {
+                        let bound: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+                        // Where it names the class's functions, `f` or
+                        // `C.f`: at an instance, those at the class's
+                        // parameter are the instance's own.
+                        let methods: Vec<String> = members.iter().filter_map(|m| match m {
+                            ClassMember::Fn { name, .. } => Some(name.name.clone()),
+                            _ => None,
+                        }).collect();
+                        let refs = std::cell::RefCell::new(Vec::new());
+                        let by_name = |n: &str, s: Span| {
+                            if methods.iter().any(|m| m == n) {
+                                refs.borrow_mut().push((s, n.to_string()));
+                            }
+                            None
+                        };
+                        let by_class = |c: &str, n: &str, s: Span| {
+                            if c == name.name && methods.iter().any(|m| m == n) {
+                                refs.borrow_mut().push((s, n.to_string()));
+                            }
+                            None
+                        };
+                        let nocon = |_: &str, _: Span| None;
+                        Rewrite { var: &by_name, con: &nocon, qualified: &by_class }.block(&dflt.body, &bound);
+                        if let Some(e) = &dflt.decreasing {
+                            Rewrite { var: &by_name, con: &nocon, qualified: &by_class }.expr(e, &bound);
+                        }
+                        self.default_ref_spans.insert(default_key(&self.cur, &name.name, &f.name), refs.into_inner());
+                        let at = self.synthetic_span(f.span);
+                        self.default_decls.insert(decls.len(), default_key(&self.cur, &name.name, &f.name));
+                        decls.push(Decl {
+                            export: Export::No,
+                            kind: DeclKind::Fn {
+                                partial: false,
+                                name: ident(&default_fn_name(&name.name, &f.name), at),
+                                params: params.clone(),
+                                result: result.clone(),
+                                constraints: cs,
+                                decreasing: dflt.decreasing.as_ref().map(|e| arw.expr(e, &bound)),
+                                body: arw.block(&dflt.body, &bound),
+                            },
+                            span: mspan.to(dflt.body.span),
+                        });
+                        origins.push(Origin::ClassDefault);
+                    }
                 }
                 ClassMember::Lemma { name: l, params, constraints, lets, ensures, .. } => {
                     let mut cs = vec![Constraint::Pred(clause.clone())];
@@ -1226,8 +1687,24 @@ impl Elab {
                     })
                     .collect();
                 let pinned = pinned_params(mem, &pnames);
+                // A parameter a type equation fixes from the others counts
+                // as mentioned (#209): `Seq.Elem s == t` finds `t` from `s`.
+                let mut known: Vec<String> = tys.iter().flat_map(|t| vars_in(t)).chain(pinned.iter().cloned()).collect();
+                let teqs: Vec<(&Expr, &Expr)> = cs.iter().filter_map(|c| match c {
+                    Constraint::Pred(e) => self.teq_sides(cs, e),
+                    _ => None,
+                }).collect();
+                for _ in 0..teqs.len() {
+                    for (a, b) in &teqs {
+                        for (x, y) in [(a, b), (b, a)] {
+                            if vars_in(y).iter().all(|v| known.contains(v)) {
+                                known.extend(vars_in(x));
+                            }
+                        }
+                    }
+                }
                 for p in params {
-                    if !pinned.contains(&p.name) && !tys.iter().any(|t| super::decls::mentions_free(t, &p.name)) {
+                    if !pinned.contains(&p.name) && !known.contains(&p.name) && !tys.iter().any(|t| super::decls::mentions_free(t, &p.name)) {
                         let ps: Vec<&str> = params.iter().map(|q| q.name.as_str()).collect();
                         self.err(
                             Diagnostic::error("E0368", format!("{what} `{}` doesn't mention the class's parameter `{}`", mname.name, p.name), mname.span)
@@ -1296,25 +1773,21 @@ impl Elab {
         frw: &Rewrite,
         clause_fields: &mut Vec<ast::Field>,
     ) {
-        let mut binders = 0;
+        let mut first: Option<&Ident> = None;
         for c in cs {
             match c {
-                Constraint::Typed { name, ty, .. } => {
-                    binders += 1;
-                    let own = matches!(&ty.kind, ExprKind::Con(n) if *n == t.name);
-                    if binders > 1 {
+                Constraint::Typed { name, .. } => {
+                    if first.is_some_and(|f| f.name != name.name) {
                         self.err(
                             Diagnostic::error("E0370", format!("the predicates on `{}` name one value of it", t.name), name.span)
                                 .with_label("a second name")
                                 .with_help(format!("each predicate is about any one value of `{}`: use the first name", t.name)),
                         );
-                    } else if !own {
-                        self.err(
-                            Diagnostic::error("E0370", format!("`{}` in the predicates on `{}` must have type `{}`", name.name, t.name, t.name), ty.span)
-                                .with_label(format!("expected `{}`", t.name))
-                                .with_help(format!("write `{}~{}`", name.name, t.name)),
-                        );
+                        continue;
                     }
+                    // `u~Unit` names a value; any other type is a base type
+                    // (#360), and several combine (checked once elaborated).
+                    first = Some(name);
                 }
                 Constraint::Pred(e) if is_clause_shape(e) => {
                     let ExprKind::App(f, _) = &e.kind else { continue };
@@ -1367,7 +1840,7 @@ impl Elab {
         }
         match &f.kind {
             ExprKind::Con(n) if args > 0 => local.contains_key(n) || self.class_clause(e).is_some(),
-            _ => false,
+            _ => args > 0 && self.class_clause(e).is_some(),
         }
     }
 
@@ -1509,7 +1982,7 @@ impl Elab {
                     None if !self.local_names.contains_key(n) => {
                         let mut e = Diagnostic::error("E0204", format!("unknown name `{n}`"), h.span).with_label("not found");
                         if let Some(m) = self.private_in_imports(n) {
-                            e = e.with_help(Self::private_help(&m, n));
+                            e = self.private_help(e, &self.cur, &m, n);
                         }
                         self.err(e);
                         return None;
@@ -1569,11 +2042,71 @@ impl Elab {
         Some((head_ty, Some(name)))
     }
 
+    /// An instance's class as written (`C`, or `m.C` through its module's
+    /// qualifier): the name it is resolved by, and its name as declared,
+    /// for messages. `m.C` is resolved once, as in any other use.
+    fn instance_class(&mut self, e: &Expr) -> (String, Ident) {
+        match &e.kind {
+            ExprKind::Field(x, n) => {
+                if let ExprKind::Var(q) = &x.kind {
+                    if let Some(m) = self.qualifier(q) {
+                        self.index_module(x.span, &m);
+                    }
+                }
+                (self.context_class(e).unwrap_or_default(), n.clone())
+            }
+            ExprKind::Con(n) => (n.clone(), Ident { name: n.clone(), span: e.span }),
+            _ => unreachable!("the parser gives an instance's class as `C` or `m.C`"),
+        }
+    }
+
+    /// An instance's class that isn't one: `C`, or `m.C`, reported as any
+    /// qualified name is when `m` or its export `C` isn't found.
+    fn not_a_class(&mut self, written: &Expr, class: &Ident) {
+        if let ExprKind::Field(x, n) = &written.kind {
+            if let ExprKind::Var(q) = &x.kind {
+                match self.qualifier(q) {
+                    None => {
+                        self.err(Diagnostic::error("E0204", format!("unknown name `{q}`"), x.span).with_label("not found"));
+                        return;
+                    }
+                    Some(m) if self.resolve_qualified(&m, &n.name, true).is_none() => {
+                        let mut d = Diagnostic::error("E0206", format!("module `{m}` has no export named `{}`", n.name), n.span);
+                        if self.declares_privately(&m, &n.name) {
+                            d = self.private_help(d, &self.cur, &m, &n.name);
+                        }
+                        self.err(d);
+                        return;
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        let shown = self.src_text(written.span).trim().to_string();
+        self.err(
+            Diagnostic::error("E0280", format!("`{shown}` is not a class"), class.span)
+                .with_help("an instance is of a class declared with `class`"),
+        );
+    }
+
+    /// A class named in an instance's header or context: the name it is
+    /// resolved by, `C` as written (of this module, or imported), or the
+    /// class `m.C` names.
+    fn context_class(&self, e: &Expr) -> Option<String> {
+        match &e.kind {
+            ExprKind::Con(n) => Some(n.clone()),
+            ExprKind::Field(x, _) if matches!(x.kind, ExprKind::Var(_)) => {
+                Some(self.class_named(e, None).map_or_else(|| self.src_text(e.span).trim().to_string(), |t| Self::sym_name(Sym::Ty(t))))
+            }
+            _ => None,
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn desugar_instance(
         &mut self,
         d: &Decl,
-        class: &Ident,
+        written: &Expr,
         tys: &[Expr],
         context: &[Expr],
         members: &[InstMember],
@@ -1581,23 +2114,22 @@ impl Elab {
         decls: &mut Vec<Decl>,
         origins: &mut Vec<Origin>,
     ) {
+        let (key, class) = self.instance_class(written);
+        let (key, class) = (key.as_str(), &class);
         let (first, last) = (tys[0].span, tys[tys.len() - 1].span);
         let tys_span = Span { start: first.start, end: last.end };
         let tys_text = self.src_text(tys_span).trim().to_string();
         let text = format!("{} {tys_text}", class.name);
         // The class: declared here, or imported.
-        let (cparams, cmembers, class_tid) = match local.get(&class.name) {
+        let (cparams, cmembers, class_tid) = match local.get(key) {
             Some((p, ms, _)) => (p.clone(), ms.clone(), None),
-            None => match self.resolve(&class.name, true) {
+            None => match self.resolve(key, true) {
                 Some(Sym::Ty(t)) if self.class_defs.contains_key(&t) => {
                     let c = self.class_defs[&t].clone();
                     (c.params.clone(), self.members_for_instance(&c), Some(t))
                 }
                 _ => {
-                    self.err(
-                        Diagnostic::error("E0280", format!("`{}` is not a class", class.name), class.span)
-                            .with_help("an instance is of a class declared with `class`"),
-                    );
+                    self.not_a_class(written, class);
                     return;
                 }
             },
@@ -1652,8 +2184,8 @@ impl Elab {
                 f = g;
             }
             cargs.reverse();
-            let good = match &f.kind {
-                ExprKind::Con(cn) if !cargs.is_empty() => {
+            let good = match self.context_class(f) {
+                Some(cn) if !cargs.is_empty() => {
                     let vs: Option<Vec<String>> = cargs
                         .iter()
                         .map(|a| match &a.kind {
@@ -1663,7 +2195,7 @@ impl Elab {
                         .collect();
                     match vs {
                         Some(vs) => {
-                            ctx.push((cn.clone(), vs));
+                            ctx.push((cn, vs));
                             true
                         }
                         None => false,
@@ -1688,7 +2220,7 @@ impl Elab {
         // (one elsewhere is found when it is registered): at each position,
         // the same type constructor, or a variable in either (#145).
         let overlaps = |p: &PendingInst| {
-            p.class_name == class.name
+            p.class_name == key
                 && p.head_names.len() == head_names.len()
                 && p.head_names.iter().zip(&head_names).all(|(a, b)| a.is_none() || b.is_none() || a == b)
         };
@@ -1716,6 +2248,12 @@ impl Elab {
         for m in members {
             if let InstMember::Fn { name, .. } | InstMember::Lemma { name, .. } = m {
                 rename.insert(name.name.clone(), gen(&name.name));
+            }
+        }
+        // A default it takes (#338) is its own function too.
+        for cm in &cmembers {
+            if let ClassMember::Fn { name, default: Some(_), .. } = cm {
+                rename.entry(name.name.clone()).or_insert_with(|| gen(&name.name));
             }
         }
         let cnames: Vec<String> = cmembers.iter().map(|m| m.name().name.clone()).collect();
@@ -1760,15 +2298,30 @@ impl Elab {
             let given = given.map(|(t, _)| t);
             let t = match (given, default) {
                 (Some(t), _) => t,
-                (None, Some(dflt)) => match foreign.as_deref() {
-                    Some(m) => {
-                        let at = self.synthetic_span(header);
-                        let text = self.text_in(m, dflt.span);
+                (None, Some(dflt)) => {
+                    let module = foreign.clone().unwrap_or_else(|| self.cur.clone());
+                    let mut t = match foreign.as_deref() {
+                        Some(m) => {
+                            let at = self.synthetic_span(header);
+                            let text = self.text_in(m, dflt.span);
+                            self.text_override.insert((self.cur.clone(), at.start, at.end), text);
+                            respan(dflt, at)
+                        }
+                        None => dflt.clone(),
+                    };
+                    // The class's parameters are this instance's types,
+                    // and the default is shown with them (`List Int`).
+                    if cparams.iter().any(|p| super::decls::mentions_free(dflt, p)) {
+                        let heads: HashMap<String, String> = cparams.iter().cloned().zip(tys.iter().map(|t| self.src_text(t.span))).collect();
+                        let text = default_text(&self.text_in(&module, dflt.span), dflt.span.start, dflt, &heads);
+                        let sub = |n: &str, _s: Span| cparams.iter().position(|p| p == n).map(|k| tys[k].clone());
+                        t = Rewrite { var: &sub, con: &|_, _| None, qualified: &|_, _, _| None }.expr(&t, &[]);
+                        let at = self.synthetic_span(if foreign.is_some() { header } else { dflt.span });
                         self.text_override.insert((self.cur.clone(), at.start, at.end), text);
-                        respan(dflt, at)
+                        t.span = at;
                     }
-                    None => dflt.clone(),
-                },
+                    t
+                }
                 (None, None) => {
                     self.err(
                         Diagnostic::error("E0364", format!("`instance {text}` doesn't give `{}`", tn.name), d.span)
@@ -1805,12 +2358,73 @@ impl Elab {
             }
             match cm {
                 ClassMember::Type { .. } => continue,
-                ClassMember::Fn { name, params, result, constraints, .. } => {
+                ClassMember::Fn { name, params, result, constraints, default, .. } => {
                     let given = members.iter().find_map(|m| match m {
                         InstMember::Fn { transparent, name: n, params, sig, decreasing, body, span } if n.name == name.name => {
-                            Some((params, sig, decreasing, body, *span, n.span, *transparent))
+                            Some((params.clone(), sig.clone(), decreasing.clone(), body.clone(), *span, n.span, *transparent))
                         }
                         _ => None,
+                    });
+                    // Not given: the class's default (#338), compiled here
+                    // as if written in the instance, with the class's names
+                    // for the parameters and the class's signature; what it
+                    // does here is reported at the instance's header.
+                    let copy = given.is_none() && default.is_some();
+                    let given = given.or_else(|| {
+                        let dflt = default.as_ref()?;
+                        let module = foreign.clone().unwrap_or_else(|| self.cur.clone());
+                        // The class's functions it names (`f`, `C.f`): each
+                        // the instance's own where the class's check found it
+                        // at the class's parameter, else the class's.
+                        let dkey = match class_tid {
+                            Some(t) => default_key(&self.class_defs[&t].module, &self.class_defs[&t].name, &name.name),
+                            None => default_key(&self.cur, key, &name.name),
+                        };
+                        let refs = self.default_ref_spans.get(&dkey).cloned().unwrap_or_default();
+                        // Through the dictionary, the class's function by
+                        // its symbol (another module's needn't be imported).
+                        let through = |f: &str, e: &Expr| -> Expr {
+                            let sym = class_tid.and_then(|t| self.modules.get(&self.class_defs[&t].module)).and_then(|mi| mi.values.get(f).copied());
+                            match sym {
+                                Some(s) => var(&Self::sym_name(s), e.span),
+                                None => e.clone(),
+                            }
+                        };
+                        let base = self.default_refs.len();
+                        let marked = std::cell::RefCell::new(Vec::new());
+                        let mark = |e: &Expr| -> Option<Expr> {
+                            let (_, f) = refs.iter().find(|(s, _)| *s == e.span)?;
+                            let mut m = marked.borrow_mut();
+                            m.push((through(f, e), gen(f), e.span));
+                            Some(var(&format!("{DEFAULT_REF}{}", base + m.len() - 1), e.span))
+                        };
+                        let by_name = |n: &str, s: Span| mark(&var(n, s));
+                        let by_field = |c: &str, n: &str, s: Span| {
+                            let x = if c.starts_with(|ch: char| ch.is_uppercase()) || c.starts_with('$') { con(c, s) } else { var(c, s) };
+                            let field = Expr { kind: ExprKind::Field(Box::new(x), ident(n, s)), span: s };
+                            mark(&field)
+                        };
+                        let nocon = |_: &str, _: Span| None;
+                        let mrw = Rewrite { var: &by_name, con: &nocon, qualified: &by_field };
+                        let in_body: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+                        let body = mrw.block(&dflt.body, &in_body);
+                        let decreasing = dflt.decreasing.as_ref().map(|e| mrw.expr(e, &in_body));
+                        let marked = marked.into_inner();
+                        let mut spans = HashMap::new();
+                        let mut at = |sp: Span| self.copied_span(&module, sp, header, &mut spans);
+                        let ps: Vec<Ident> = params.iter().map(|p| Ident { name: p.name.clone(), span: at(p.span) }).collect();
+                        let body = map_block_spans(&body, &mut at);
+                        let decreasing = decreasing.as_ref().map(|e| map_expr_spans(e, &mut at));
+                        let entries: Vec<(String, Span, Expr, Expr)> = marked
+                            .into_iter()
+                            .map(|(orig, own, sp)| {
+                                let s = at(sp);
+                                (dkey.clone(), sp, var(&own, s), map_expr_spans(&orig, &mut at))
+                            })
+                            .collect();
+                        self.default_refs.extend(entries);
+                        let own_name = self.synthetic_span(header);
+                        Some((ps, None, decreasing, body, header, own_name, dflt.transparent))
                     });
                     let Some((iparams, isig, decreasing, body, span, own_name, transparent)) = given else {
                         self.err(
@@ -1830,20 +2444,25 @@ impl Elab {
                         bad = true;
                         continue;
                     }
-                    // The class's parameters it takes explicitly (#161): not
-                    // the instance's, which has their types by those names.
+                    // The class's parameters it takes explicitly (#161): the
+                    // instance's function takes them too, each the instance's
+                    // type, which its body has by that name. Its own
+                    // signature is over the rest.
                     let pinned = pinned_params(cm, &cparams);
                     let skip: Vec<usize> = (0..params.len()).filter(|k| pinned.contains(&params[*k].name)).collect();
                     let pinned_types: Vec<(String, Expr)> = skip.iter().map(|k| (iparams[*k].name.clone(), subst_ty(&params[*k].name))).collect();
-                    let (params, iparams) = (&without(params, &skip), &without(iparams, &skip));
+                    let (all_iparams, named) = pinned_named(&iparams, params, &skip, &subst_ty);
+                    let all_iparams = &all_iparams;
+                    let pinned_cs = self.pinned_constraints(&named);
+                    let (params, iparams) = (&without(params, &skip), &without(&iparams, &skip));
                     let constraints = &untyped(constraints, &pinned);
                     let mut map: HashMap<String, String> = params.iter().zip(iparams.iter()).map(|(a, b)| (a.name.clone(), b.name.clone())).collect();
-                    let mut taken: Vec<String> = iparams.iter().map(|p| p.name.clone()).chain(result.iter().map(|r| r.name.clone())).collect();
+                    let mut taken: Vec<String> = all_iparams.iter().map(|p| p.name.clone()).chain(result.iter().map(|r| r.name.clone())).collect();
                     taken.extend(head_vars.iter().cloned());
                     // The class's name for the result, if the instance names
                     // a parameter so (`fn debug s` for `-> s`), is another.
                     let result = match result {
-                        Some(r) if iparams.iter().any(|p| p.name == r.name) => {
+                        Some(r) if all_iparams.iter().any(|p| p.name == r.name) => {
                             let mut k = 1;
                             let fresh = loop {
                                 let n = format!("{}{k}", r.name);
@@ -1862,7 +2481,8 @@ impl Elab {
                     let mut cs = ctx_preds.clone();
                     let theirs = at_instance(constraints, &map, &|c| trw.constraints(&srw.constraints(c, &[]), &[]));
                     cs.extend(self.shown_here(foreign.as_deref(), constraints, theirs, span));
-                    let mut bound: Vec<String> = iparams.iter().map(|p| p.name.clone()).collect();
+                    cs.extend(pinned_cs.iter().cloned());
+                    let mut bound: Vec<String> = all_iparams.iter().map(|p| p.name.clone()).collect();
                     bound.extend(result.iter().map(|r| r.name.clone()));
                     let gname = gen(&name.name);
                     member_list.push((name.name.clone(), decls.len()));
@@ -1872,7 +2492,7 @@ impl Elab {
                     // the class's, at this instance, is kept to check that it
                     // refines it. A parameter that is the class's (#161) is
                     // the instance's type in it, as in the body.
-                    let (result, cs) = match isig {
+                    let (result, cs) = match &isig {
                         None => (result, cs),
                         Some((iresult, icons)) => {
                             let pinned_names: Vec<String> = pinned_types.iter().map(|(n, _)| n.clone()).collect();
@@ -1900,6 +2520,7 @@ impl Elab {
                             let mut ics = ctx_preds.clone();
                             // The class's types are the instance's (#133).
                             ics.extend(trw.constraints(&prw.constraints(&own, &[]), &[]));
+                            ics.extend(pinned_cs.iter().cloned());
                             let text = match foreign.as_deref() {
                                 Some(m) => self.text_in(m, cm.span()),
                                 None => self.src_text(cm.span()),
@@ -1912,21 +2533,50 @@ impl Elab {
                             (iresult.clone(), ics)
                         }
                     };
+                    // A default's body names the class's types and
+                    // parameters: here they are the instance's.
+                    let (decreasing, body) = if copy {
+                        let at = |e: &Expr| srw.expr(&trw.expr(e, &bound), &bound);
+                        (decreasing.as_ref().map(at), srw.block(&trw.block(&body, &bound), &bound))
+                    } else {
+                        (decreasing, body)
+                    };
+                    if copy {
+                        let dkey = match class_tid {
+                            Some(t) => default_key(&self.class_defs[&t].module, &self.class_defs[&t].name, &name.name),
+                            None => default_key(&self.cur, key, &name.name),
+                        };
+                        let hidden = foreign.is_some() && !transparent;
+                        let module = foreign.clone().unwrap_or_else(|| self.cur.clone());
+                        self.default_copies.insert(
+                            decls.len(),
+                            DefaultCopy {
+                                key: dkey,
+                                inst: text.clone(),
+                                class: class.name.clone(),
+                                module,
+                                at: tys_text.clone(),
+                                header,
+                                name: name.name.clone(),
+                                hidden,
+                            },
+                        );
+                    }
                     decls.push(Decl {
                         export: Export::No,
                         kind: DeclKind::Fn {
                             partial: false,
                             name: ident(&gname, own_name),
-                            params: iparams.clone(),
+                            params: all_iparams.clone(),
                             result,
                             constraints: cs,
                             decreasing: decreasing.as_ref().map(|e| rw.expr(e, &bound)),
-                            body: with_types(&rw.block(body, &bound), &pinned_types),
+                            body: with_types(&rw.block(&body, &bound), &pinned_types),
                         },
                         span,
                     });
                     origins.push(Origin::InstMember(inst_ix));
-                    self.member_heads.insert(decls.len() - 1, (class.name.clone(), heads.clone()));
+                    self.member_heads.insert(decls.len() - 1, (key.to_string(), heads.clone()));
                     if transparent {
                         self.transparent_members.insert(decls.len() - 1);
                     }
@@ -1957,12 +2607,16 @@ impl Elab {
                         bad = true;
                         continue;
                     }
+                    // The class's parameters it takes explicitly (#161), as
+                    // for a function: taken, each the instance's type.
                     let pinned = pinned_params(cm, &cparams);
                     let skip: Vec<usize> = (0..params.len()).filter(|k| pinned.contains(&params[*k].name)).collect();
                     let pinned_types: Vec<(String, Expr)> = skip.iter().map(|k| (iparams[*k].name.clone(), subst_ty(&params[*k].name))).collect();
+                    let (all_iparams, named) = pinned_named(&iparams, params, &skip, &subst_ty);
+                    let pinned_cs = self.pinned_constraints(&named);
                     let (params, iparams) = (&without(params, &skip), without(&iparams, &skip));
                     let constraints = &untyped(constraints, &pinned);
-                    let mut taken: Vec<String> = iparams.iter().map(|p| p.name.clone()).collect();
+                    let mut taken: Vec<String> = all_iparams.iter().map(|p| p.name.clone()).collect();
                     taken.extend(head_vars.iter().cloned());
                     let hyg = hygiene(constraints, &cparams, &taken);
                     let constraints = &rename_vars(constraints, &hyg);
@@ -1977,7 +2631,8 @@ impl Elab {
                     let mut cs = ctx_preds.clone();
                     let theirs = at_instance(constraints, &map, &|c| trw.constraints(&srw.constraints(c, &[]), &[]));
                     cs.extend(self.shown_here(foreign.as_deref(), constraints, theirs, span));
-                    let mut bound: Vec<String> = iparams.iter().map(|p| p.name.clone()).collect();
+                    cs.extend(pinned_cs);
+                    let mut bound: Vec<String> = all_iparams.iter().map(|p| p.name.clone()).collect();
                     let mut ls = Vec::new();
                     for (p, e) in lets {
                         ls.push((p.clone(), brw.expr(&trw.expr(&srw.expr(&prw.expr(e, &[]), &[]), &[]), &[])));
@@ -1986,7 +2641,7 @@ impl Elab {
                     let mut ens = brw.expr(&trw.expr(&srw.expr(&prw.expr(ensures, &[]), &[]), &[]), &[]);
                     if let Some(m) = foreign.as_deref() {
                         let at = self.synthetic_span(span);
-                        let text = self.text_in(m, ensures.span);
+                        let text = self.expr_text_in(m, ensures);
                         self.text_override.insert((self.cur.clone(), at.start, at.end), text);
                         ens = respan(&ens, at);
                     }
@@ -1996,7 +2651,7 @@ impl Elab {
                         export: Export::No,
                         kind: DeclKind::Lemma {
                             name: ident(&gname, name_span),
-                            params: iparams.clone(),
+                            params: all_iparams,
                             constraints: cs,
                             decreasing: decreasing.as_ref().map(|e| rw.expr(e, &bound)),
                             lets: ls,
@@ -2006,7 +2661,7 @@ impl Elab {
                         span,
                     });
                     origins.push(Origin::InstMember(inst_ix));
-                    self.member_heads.insert(decls.len() - 1, (class.name.clone(), heads.clone()));
+                    self.member_heads.insert(decls.len() - 1, (key.to_string(), heads.clone()));
                 }
             }
         }
@@ -2021,12 +2676,28 @@ impl Elab {
             let at = &given_types.iter().find(|(n, _, _)| *n == tn.name).map(|(_, _, s)| *s).unwrap_or(header);
             let (Some(binder), preds) = type_preds(tcs) else { continue };
             let module = foreign.clone().unwrap_or_else(|| self.cur.clone());
+            // Its base type (#360): the instance's type must be it, up to
+            // refinement, with its refinement; a lemma of no statement of
+            // its own, checked first. Where it fails, the predicates aren't.
+            // At this instance: its types for the class's parameters, its
+            // types for the class's types.
+            let bases: Vec<Expr> = type_bases(&tn.name, tcs).into_iter().map(|b| respan(&trw.expr(&srw.expr(b, &[]), &[]), *at)).collect();
+            let mut checks: Vec<(String, Expr)> = Vec::new();
+            if !bases.is_empty() {
+                checks.push((format!("{text}.{}#base", tn.name), con("True", *at)));
+            }
             for (k, p) in preds.iter().enumerate() {
-                let lname = format!("{text}.{}#{k}", tn.name);
+                checks.push((format!("{text}.{}#{k}", tn.name), (*p).clone()));
+            }
+            for (lname, p) in checks {
+                let p = &p;
                 self.class_type_checks.insert(lname.clone(), (format!("{}.{}", class.name, tn.name), self.src_text(ty.span)));
+                if !bases.is_empty() {
+                    self.class_type_bases_at.insert(lname.clone(), (bases.clone(), binder.name.clone(), lname.ends_with("#base")));
+                }
                 // The class's predicate, shown at the instance's type.
                 let s = self.synthetic_span(*at);
-                let ptext = self.text_in(&module, p.span);
+                let ptext = if lname.ends_with("#base") { self.src_text(ty.span) } else { self.expr_text_in(&module, p) };
                 self.text_override.insert((self.cur.clone(), s.start, s.end), ptext);
                 let ens = respan(&trw.expr(&srw.expr(p, std::slice::from_ref(&binder.name)), std::slice::from_ref(&binder.name)), s);
                 let mut cs = ctx_preds.clone();
@@ -2045,7 +2716,7 @@ impl Elab {
                     span: *at,
                 });
                 origins.push(Origin::InstMember(inst_ix));
-                self.member_heads.insert(decls.len() - 1, (class.name.clone(), heads.clone()));
+                self.member_heads.insert(decls.len() - 1, (key.to_string(), heads.clone()));
             }
         }
         if bad {
@@ -2059,7 +2730,7 @@ impl Elab {
                 let c = &self.class_defs[&t];
                 format!("$mk#{}.{}", c.module, c.name)
             }
-            None => format!("$mk#{}.{}", self.cur, class.name),
+            None => format!("$mk#{}.{}", self.cur, key),
         };
         let mut body = con(&mk, sp);
         // Its types, each elaborated as a type (`()` is the unit type).
@@ -2079,7 +2750,7 @@ impl Elab {
             }
         }
         let mut cs = ctx_preds.clone();
-        let dict_ty = tys.iter().fold(con(&class.name, sp), |f, t| app(f, t.clone()));
+        let dict_ty = tys.iter().fold(con(key, sp), |f, t| app(f, t.clone()));
         cs.push(Constraint::Typed { name: ident("$dict", sp), mult: ast::Mult::Many, ty: dict_ty });
         decls.push(Decl {
             export: Export::No,
@@ -2097,7 +2768,7 @@ impl Elab {
         origins.push(Origin::InstDict(inst_ix));
         self.pending_insts.push(PendingInst {
             class: class_tid,
-            class_name: class.name.clone(),
+            class_name: key.to_string(),
             heads,
             head_names,
             vars,
@@ -2140,7 +2811,15 @@ impl Elab {
                 (Origin::ClassLemma, Some(Sym::Def(d))) => {
                     self.class_lemmas.insert(*d);
                 }
+                (Origin::ClassDefault, Some(Sym::Def(d))) => {
+                    if let Some(key) = self.default_decls.get(&k) {
+                        self.default_defs.insert(*d, key.clone());
+                    }
+                }
                 (Origin::InstMember(_), Some(Sym::Def(d))) => {
+                    if let Some(c) = self.default_copies.get(&k) {
+                        self.copy_defs.insert(*d, c.clone());
+                    }
                     let lemma = matches!(m.decls[k].kind, DeclKind::Lemma { .. });
                     self.def_class.insert(*d, if lemma { "lemma" } else { "function" });
                     if !lemma {
@@ -2176,7 +2855,7 @@ impl Elab {
             let nq = |_: &str, _: &str, _: Span| None;
             let arw = Rewrite { var: &none, con: &to_assoc, qualified: &nq };
             for (k, m) in c.members.iter().filter(|m| matches!(m, ClassMember::Type { .. })).enumerate() {
-                let ClassMember::Type { constraints, .. } = m else { continue };
+                let ClassMember::Type { name: member, constraints, .. } = m else { continue };
                 let (Some(binder), preds) = type_preds(constraints) else { continue };
                 if preds.is_empty() {
                     continue;
@@ -2190,7 +2869,7 @@ impl Elab {
                     let l = cx.bind(n, kv, Mult::Zero);
                     pvals.push(Val::var(l));
                 }
-                let d = cx.bind("$d", Val::TyCon(c.tid, pvals), Mult::Many);
+                let d = cx.bind("$d", Val::TyCon(c.tid, pvals.into()), Mult::Many);
                 // `C.Name a`, as written (its field of the dictionary in scope).
                 let tname = &tnames[k];
                 let ty = match self.assoc_defs.get(&(c.tid, tname.clone())) {
@@ -2205,19 +2884,175 @@ impl Elab {
                 };
                 cx.bind(&binder.name, ty, Mult::Many);
                 let mut out = Vec::new();
-                self.in_class_type_pred = true;
                 for p in preds {
+                    // Without a base type, an operator on its values is
+                    // E0210: both ways to say it (#360).
+                    let text = self.src_text(p.span);
+                    let via_fn = super::rename_words(&text, &[(binder.name.clone(), format!("code {} {}", c.params.join(" "), binder.name))]);
+                    self.in_class_type_pred = Some(format!(
+                        "`{t}` has no operations of its own: give it a base type, as in `type {t} : {u}~Int, {text}`, or reach its values through one of the class's functions, as in `{via_fn}`",
+                        t = member.name,
+                        u = binder.name,
+                    ));
                     let e = arw.expr(p, std::slice::from_ref(&binder.name));
                     out.push(self.elab_pred(&mut cx, &e, false));
+                    self.solve_deferred();
                 }
-                self.solve_deferred();
-                self.in_class_type_pred = false;
+                self.in_class_type_pred = None;
                 for p in &mut out {
                     p.tm = crate::core::zonk_metas(&self.g, cx.lvl(), &p.tm);
                 }
+                // Whether they can all hold (E0457).
+                let mut all = cx.clone();
+                for p in &out {
+                    let v = self.eval(&all, &p.tm);
+                    all.assume(v);
+                }
+                let conds = out.iter().map(|p| Some(p.text.clone())).collect();
+                let kind = VacuityKind::ClassType { subject: binder.name.clone() };
+                self.ask_vacuity(&all, kind, &format!("{cname}.{}", member.name), member.span, conds, None);
                 self.class_type_preds.insert((con, k), out);
             }
         }
+    }
+
+    /// Its types' base types (#360), elaborated over the class's parameters
+    /// and a dictionary (its other types are read from it). Typings of the
+    /// one value combine, as a parameter's do: they must agree (E0372). A
+    /// base type that reaches its own type is E0370.
+    /// This module's classes' types' base types, once the classes'
+    /// parameters are bound.
+    pub fn register_module_type_bases(&mut self) {
+        let mut defs: Vec<ClassDef> = self.class_defs.values().filter(|c| c.module == self.cur).cloned().collect();
+        defs.sort_by_key(|c| c.span.start);
+        for c in defs {
+            self.register_type_bases(&c);
+        }
+    }
+
+    fn register_type_bases(&mut self, c: &ClassDef) {
+        let Some(&con) = self.g.tys[c.tid.0 as usize].ctors.first() else { return };
+        if let Some((t, path, span)) = base_cycle(&c.members, &c.params) {
+            let through = if path.len() > 1 { format!(", through `{}`", path[1..].join("`, `")) } else { String::new() };
+            self.err(
+                Diagnostic::error("E0370", format!("the base type of `{t}` mentions `{t}` itself{through}"), span)
+                    .with_label("no type can be a refinement of a type built from itself")
+                    .with_help(format!("give `{t}` a base type that doesn't mention it")),
+            );
+            return;
+        }
+        let tnames = c.types();
+        let params = self.g.tys[c.tid.0 as usize].params.clone();
+        let none = |_: &str, _: Span| None;
+        let nq = |_: &str, _: &str, _: Span| None;
+        let to_field = |n: &str, s: Span| if tnames.iter().any(|t| t == n) { Some(var(&assoc_field_name(n), s)) } else { None };
+        let rw = Rewrite { var: &none, con: &to_field, qualified: &nq };
+        for (k, m) in c.members.iter().filter(|m| matches!(m, ClassMember::Type { .. })).enumerate() {
+            let ClassMember::Type { name, constraints, .. } = m else { continue };
+            let bs = type_bases(&name.name, constraints);
+            if bs.is_empty() {
+                continue;
+            }
+            // The class's parameters, a dictionary, and its types read from it.
+            let mut cx = Cx::default();
+            let mut pvals = Vec::new();
+            for (n, kind) in &params {
+                let kv = self.eval(&cx, kind);
+                let l = cx.bind(n, kv, Mult::Zero);
+                pvals.push(Val::var(l));
+            }
+            let d = cx.bind("$d", Val::TyCon(c.tid, pvals.clone().into()), Mult::Zero);
+            for tn in &tnames {
+                let Some(&acc) = self.assoc_defs.get(&(c.tid, tn.clone())) else { continue };
+                let mut v = Val::Neutral(Head::Def(acc), Rc::new(Vec::new()));
+                for p in &pvals {
+                    v = crate::core::app(&self.g, v, p.clone(), Icit::Expl);
+                }
+                v = crate::core::app(&self.g, v, Val::var(d), Icit::Impl);
+                cx.define(&assoc_field_name(tn), Val::Univ(0), v, Mult::Zero);
+            }
+            let n = params.len() + 1;
+            let mut first: Option<(Val, &Expr)> = None;
+            let mut tms = Vec::new();
+            for b in bs {
+                let t = self.elab_type(&mut cx, &rw.expr(b, &[]));
+                if matches!(t, Tm::Error) {
+                    continue;
+                }
+                let v = self.eval(&cx, &t);
+                match &first {
+                    Some((f, fe)) if unify(&self.g, cx.lvl(), f, &v).is_err() => {
+                        let u = &name.name;
+                        let (a, bt) = (self.src_text(fe.span), self.src_text(b.span));
+                        self.err(
+                            Diagnostic::error("E0372", format!("the value of `{u}` is given two types that don't agree: `{a}` and `{bt}`"), b.span)
+                                .with_label(format!("it already has the type `{a}`"))
+                                .with_help("each typing may refine the base type, as `u~Int, u~Nat` does, but they must have one base type"),
+                        );
+                        continue;
+                    }
+                    Some(_) => {}
+                    None => first = Some((v.clone(), b)),
+                }
+                tms.push(quote(&self.g, n, &v));
+            }
+            if !tms.is_empty() {
+                self.g.type_bases.insert((con, k), tms);
+            }
+        }
+    }
+
+    /// At an instance, whether its type for a class's type with a base type
+    /// (#360) is the base, up to refinement (E0201 if not, reported by the
+    /// base's own check, `own`); there, each of the base's predicates must
+    /// hold of every value of it, `x`, a local of `cx` (E0450).
+    #[allow(clippy::too_many_arguments)]
+    pub fn class_type_base_holds(&mut self, cx: &Cx, lemma: &str, bases: &[Expr], x: &str, own: bool, span: Span) -> bool {
+        let Some(l) = cx.locals.iter().rposition(|loc| loc.name.as_ref() == x) else { return false };
+        // The base types at this instance: its types for the class's
+        // parameters and for its types.
+        let mut bcx = cx.clone();
+        let n = self.diags.len();
+        let tys: Vec<Val> = bases.iter().map(|b| {
+            let t = self.elab_type(&mut bcx, b);
+            self.eval(&bcx, &t)
+        }).collect();
+        // Its errors are the class's, reported there.
+        self.diags.truncate(n);
+        let Some(base) = tys.first().cloned() else { return false };
+        let t = cx.locals[l].ty.clone();
+        let (name, given) = self.class_type_checks.get(lemma).cloned().unwrap_or_default();
+        let short = name.rsplit('.').next().unwrap_or(&name).to_string();
+        // Its values must be the base's: a refinement inside it (`List U8`)
+        // may not be dropped (`List Int`).
+        let fits = unify(&self.g, cx.lvl(), &base, &t).is_ok() && (!own || self.refined_mismatch(cx, &base, &t, span).is_none());
+        if !fits {
+            if own {
+                let b = self.show_written(cx, &base);
+                self.err(
+                    Diagnostic::error("E0201", format!("`{name}` must be `{b}`, or a refinement of it, but `{given}` is not"), span)
+                        .with_label(format!("`{short}` is `{given}` here"))
+                        .with_help(format!("give `{short}` the type `{b}`, or a refinement of it")),
+                );
+            }
+            return false;
+        }
+        if !own {
+            return true;
+        }
+        // Each base type's own refinement (`Nat`'s `n >= 0`), at the value.
+        for base in &tys {
+        let peeled = self.peel(base);
+        if let Some((alias, args)) = self.refined_alias(&peeled) {
+            for (a, p, mut env) in self.alias_chain(alias, args) {
+                let text = super::rename_words(&p.text, &self.alias_names(cx, a, &env, x));
+                env.push(Val::var(l));
+                let goal = self.inst_pred(&p, env);
+                self.oblige(cx, span, ObKind::ClassType { name: name.clone(), given: given.clone() }, text, goal, None);
+            }
+        }
+        }
+        true
     }
 
     /// A class's types (#133): for each, `C.Name`, the definition
@@ -2242,7 +3077,7 @@ impl Elab {
                 .unwrap_or(0);
             let mut kind = Tm::Univ(0);
             for _ in 0..arity {
-                kind = Tm::Pi(Rc::from("_"), Mult::Many, Icit::Expl, Rc::new(Tm::Univ(0)), Rc::new(kind));
+                kind = Tm::Pi(Rc::from("_"), Mult::Many, Icit::Expl, Rc::new(Tm::Univ(0)), Rc::new(kind), false);
             }
             kind
         };
@@ -2253,15 +3088,16 @@ impl Elab {
             let d = self.new_def(&format!("{}.{t}", c.name));
             // Under the parameters, parameter `i` is `Var(n - 1 - i)`.
             let dict = Tm::TyConApp(c.tid, (0..n).map(|i| Tm::Var(n - 1 - i)).collect());
-            let mut ty = Tm::Pi(Rc::from("$d"), Mult::Many, Icit::Impl, Rc::new(dict), Rc::new(Tm::Univ(0)));
-            let mut body = Tm::Lam(Rc::from("$d"), Mult::Many, Icit::Impl, Rc::new(Tm::Field(Rc::new(Tm::Var(0)), con, k)));
+            let mut ty = Tm::Pi(Rc::from("$d"), Mult::Many, Icit::Impl, Rc::new(dict), Rc::new(Tm::Univ(0)), false);
+            let mut body = Tm::Lam(Rc::from("$d"), Mult::Many, Icit::Impl, Rc::new(Tm::Field(Rc::new(Tm::Var(0)), con, k, crate::core::Pos::NONE)));
             for (p, kind) in c.params.iter().zip(&kinds).rev() {
-                ty = Tm::Pi(Rc::from(p.as_str()), Mult::Zero, Icit::Expl, Rc::new(kind.clone()), Rc::new(ty));
+                ty = Tm::Pi(Rc::from(p.as_str()), Mult::Zero, Icit::Expl, Rc::new(kind.clone()), Rc::new(ty), false);
                 body = Tm::Lam(Rc::from(p.as_str()), Mult::Zero, Icit::Expl, Rc::new(body));
             }
             let info = &mut self.g.defs[d.0 as usize];
             info.ty = ty;
             info.body = Some(body);
+            info.free = true;
             self.transparent.insert(d);
             self.assoc_defs.insert((c.tid, t.clone()), d);
         }
@@ -2323,7 +3159,7 @@ impl Elab {
             pats.push(InstPat::Head(key, vs));
         }
         let Some(InstPat::Head(key, _)) = pats.first().cloned() else { return };
-        // Rust's orphan rule (D136 b, RFC 2451), by package: the class is
+        // Rust's orphan rule (#615 b, RFC 2451), by package: the class is
         // this package's, or one of the types is, with no bare variable
         // before it (#145).
         let pkg = self.package_of(&self.cur);
@@ -2435,7 +3271,7 @@ impl Elab {
             .collect();
         for d in members.values() {
             self.inst_member_of.insert(*d, def);
-            // Using the dictionary may rely on the lemmas (termination, D136).
+            // Using the dictionary may rely on the lemmas (termination, #615).
             if self.def_class.get(d) == Some(&"lemma") {
                 self.calls.push(CallRec { caller: def, callee: *d, args: Vec::new(), same: Vec::new(), span: p.span, conds: Vec::new() });
             }
@@ -2459,15 +3295,19 @@ impl Elab {
     /// What is known of `ty`: its type constructor and arguments.
     fn shape(&self, lvl: usize, ty: &Val) -> Shape {
         match self.force(ty) {
-            Val::TyCon(t, args) => Shape::Known(HeadKey::Ty(t), args),
+            // Without its header's dictionaries (#385): an instance's head
+            // names its parameters only.
+            Val::TyCon(t, args) => {
+                let ti = &self.g.tys[t.0 as usize];
+                Shape::Known(HeadKey::Ty(t), args[..args.len().min(ti.params.len() - ti.dicts)].to_vec())
+            }
             // A type constructor not applied to its last argument (`List`
             // for `Functor`, M25): `\y -> T … y`.
             Val::Lam(_, _, _, c) => {
                 let y = Val::var(lvl + 1000);
                 match self.force(&apply_closure(&self.g, &c, y)) {
-                    Val::TyCon(t, mut args) if args.last().is_some_and(|a| matches!(a, Val::Neutral(Head::Var(v), sp) if *v == lvl + 1000 && sp.is_empty())) => {
-                        args.pop();
-                        Shape::Known(HeadKey::Ty(t), args)
+                    Val::TyCon(t, args) if args.last().is_some_and(|a| matches!(a, Val::Neutral(Head::Var(v), sp) if *v == lvl + 1000 && sp.is_empty())) => {
+                        Shape::Known(HeadKey::Ty(t), args[..args.len() - 1].to_vec())
                     }
                     _ => Shape::Other,
                 }
@@ -2478,8 +3318,8 @@ impl Elab {
                 match xs.len() {
                     0 => Shape::Known(HeadKey::Unit, Vec::new()),
                     1 => Shape::Other,
-                    2 => Shape::Known(HeadKey::Pair, xs),
-                    _ => Shape::Known(HeadKey::Pair, vec![xs[0].clone(), Val::TupleTy(xs[1..].to_vec())]),
+                    2 => Shape::Known(HeadKey::Pair, xs.to_vec()),
+                    _ => Shape::Known(HeadKey::Pair, vec![xs[0].clone(), Val::TupleTy(xs[1..].into())]),
                 }
             }
             Val::Neutral(Head::Meta(_), _) => Shape::Unknown,
@@ -2491,10 +3331,25 @@ impl Elab {
     /// scope, or an instance's, with its context found the same way. An
     /// instance is chosen once the types are known wherever it names a type
     /// constructor (#145); until then the request waits.
-    fn find_dict(&mut self, req: &InstReq, class: TyId, tys: &[Val], depth: usize) -> Result<Tm, String> {
-        if depth > 32 {
-            return Err("instances nested too deeply".into());
+    ///
+    /// However deeply the types nest: an instance's context is at parts of
+    /// the types asked, so finding it ends. A type's header clause can ask
+    /// for more (`record T a : C (T (List a))`): a request that needs one
+    /// of the requests being found (`outer`) again, or one that grows from
+    /// it (the earlier one's types embed in its), never ends, and has no
+    /// dictionary.
+    fn find_dict(&mut self, req: &InstReq, class: TyId, tys: &[Val], outer: &mut Vec<(TyId, Vec<Tm>)>) -> Result<Tm, String> {
+        let key: Vec<Tm> = tys.iter().map(|t| quote(&self.g, req.lvl, &self.force(t))).collect();
+        if outer.iter().any(|(c, k)| *c == class && k.len() == key.len() && k.iter().zip(&key).all(|(a, b)| embeds(a, b))) {
+            return Err("none".into());
         }
+        outer.push((class, key));
+        let r = self.find_dict_in(req, class, tys, outer);
+        outer.pop();
+        r
+    }
+
+    fn find_dict_in(&mut self, req: &InstReq, class: TyId, tys: &[Val], outer: &mut Vec<(TyId, Vec<Tm>)>) -> Result<Tm, String> {
         let asked: Vec<Val> = tys.iter().map(|t| force_meta(&self.g, t.clone())).collect();
         let tys: Vec<Val> = tys.iter().map(|t| self.force(t)).collect();
         let shown: Vec<String> = tys.iter().map(|t| format!("{:?}", quote(&self.g, req.lvl, t))).collect();
@@ -2502,8 +3357,12 @@ impl Elab {
         // A known type's dictionary is its instance's (coherence); one in
         // scope is used for types that aren't all known.
         let concrete = shapes.iter().all(|s| matches!(s, Shape::Known(..)));
-        for (l, c, ts) in req.given.iter().filter(|_| !concrete) {
+        for (k, (l, c, ts)) in req.given.iter().enumerate().filter(|_| !concrete) {
             if *c == class && ts.len() == tys.len() && ts.iter().zip(&shown).all(|(t, s)| format!("{:?}", quote(&self.g, req.lvl, &self.force(t))) == *s) {
+                // The use's own dictionary, not one its instance's context needs.
+                if outer.len() == 1 && req.class == class {
+                    self.note_own_ref(req, class, k);
+                }
                 return Ok(Tm::Var(req.lvl - l - 1));
             }
         }
@@ -2556,6 +3415,10 @@ impl Elab {
             None if undecided => return Err("unknown".into()),
             None => return Err("none".into()),
         };
+        // What this module's proofs may now depend on (#272).
+        if inst.module != self.cur {
+            self.instance_deps.entry(self.cur.clone()).or_default().insert(inst.module.clone());
+        }
         // The instance's variables, from the types.
         let mut bound: Vec<Option<Val>> = vec![None; inst.n_vars];
         for ((p, s), ty) in inst.pats.iter().zip(&shapes).zip(&tys) {
@@ -2573,11 +3436,15 @@ impl Elab {
         let Some(args) = bound.into_iter().collect::<Option<Vec<Val>>>() else { return Err("none".into()) };
         let mut t = Tm::Def(inst.def);
         for a in &args {
-            t = Tm::App(Rc::new(t), Rc::new(quote(&self.g, req.lvl, a)), Icit::Impl, Mult::Zero);
+            t = Tm::App(Rc::new(t), Rc::new(quote(&self.g, req.lvl, a)), Icit::Impl, Mult::Zero, crate::core::Pos::NONE);
         }
+        // The dictionary's parameters so far, as values: the variables,
+        // then the context's dictionaries.
+        let lvl_env = self.g.id_env(req.lvl);
+        let mut env = args.clone();
         for (c, vs) in &inst.context {
             let ctys: Vec<Val> = vs.iter().map(|v| args[*v].clone()).collect();
-            let d = match self.find_dict(req, *c, &ctys, depth + 1) {
+            let d = match self.find_dict(req, *c, &ctys, outer) {
                 Ok(d) => d,
                 Err(e) => {
                     // The innermost missing one is what to report.
@@ -2587,7 +3454,16 @@ impl Elab {
                     return Err(e);
                 }
             };
-            t = Tm::App(Rc::new(t), Rc::new(d), Icit::Impl, Mult::Many);
+            env.push(eval(&self.g, &lvl_env, &d));
+            t = Tm::App(Rc::new(t), Rc::new(d), Icit::Impl, Mult::Many, crate::core::Pos::NONE);
+        }
+        // Its head's types' clauses (#385), implied in its context: found
+        // the same way, at the types asked for.
+        for ty in self.inst_implied.get(&inst.def).cloned().unwrap_or_default() {
+            let Val::TyCon(c, ctys) = self.force(&eval(&self.g, &crate::core::Env::from(env.clone()), &ty)) else { return Err("none".into()) };
+            let d = self.find_dict(req, c, &ctys, outer)?;
+            env.push(eval(&self.g, &lvl_env, &d));
+            t = Tm::App(Rc::new(t), Rc::new(d), Icit::Impl, Mult::Many, crate::core::Pos::NONE);
         }
         // Its class's types are kept in the dictionary as descriptors, built
         // from the instance's types (#170): a use of the function building it.
@@ -2600,8 +3476,9 @@ impl Elab {
         if let (false, Some(cx)) = (req.in_spec, &req.cx) {
             for (k, (p, a)) in inst.pats.iter().zip(&asked).enumerate() {
                 if matches!(p, InstPat::Head(..)) && self.refined_alias(a).is_some() {
-                    let meta = match (depth, force_meta(&self.g, req.meta.clone())) {
-                        (0, Val::Neutral(Head::Meta(m), _)) => Some(m),
+                    let meta = match (outer.len(), force_meta(&self.g, req.meta.clone())) {
+                        // The request itself, not one in an instance's context.
+                        (1, Val::Neutral(Head::Meta(m), _)) => Some(m),
                         _ => None,
                     };
                     self.alias_dicts.push(AliasDict {
@@ -2619,7 +3496,7 @@ impl Elab {
                 }
             }
         }
-        // Using an instance of this module: a call, for termination (D136).
+        // Using an instance of this module: a call, for termination (#615).
         if inst.module == self.cur && !req.in_spec {
             if let Some(caller) = req.owner {
                 self.calls.push(CallRec { caller, callee: inst.def, args: Vec::new(), same: Vec::new(), span: req.span, conds: Vec::new() });
@@ -2640,7 +3517,7 @@ impl Elab {
         let cd = self.class_defs.get(&self.g.cons[c.0 as usize].ty)?;
         let (_, _, field) = cd.clauses.iter().find(|(t, k, _)| *t == *i && *k == class)?;
         let base = Val::Neutral(h.clone(), Rc::new(sp[..sp.len() - 1].to_vec()));
-        Some(Tm::Field(Rc::new(quote(&self.g, lvl, &base)), *c, *field))
+        Some(Tm::Field(Rc::new(quote(&self.g, lvl, &base)), *c, *field, crate::core::Pos::NONE))
     }
 
     /// The instances a request still waiting could mean, as written
@@ -2688,7 +3565,7 @@ impl Elab {
             .tys
             .iter()
             .map(|t| {
-                let s = show(&self.g, &r.names, &quote(&self.g, r.lvl, t));
+                let s = crate::core::show_marked(&self.g, &r.names.to_vec(), &quote(&self.g, r.lvl, t));
                 if s.contains(' ') {
                     format!("({s})")
                 } else {
@@ -2753,27 +3630,88 @@ impl Elab {
         for ((key, vars), ty) in f.heads.iter().zip(&r.tys) {
             let mut args = Vec::new();
             for v in vars {
-                let Some(l) = r.names.iter().rposition(|n| **n == **v) else { return false };
+                let Some(l) = r.names.level_of(v) else { return false };
                 args.push(Val::var(l));
             }
             let head = match key {
                 None => args.remove(0),
-                Some(HeadKey::Ty(t)) if self.g.arity_ty(*t) == args.len() => Val::TyCon(*t, args),
-                Some(HeadKey::Unit) => Val::TupleTy(Vec::new()),
-                Some(HeadKey::Pair) if args.len() == 2 => Val::TupleTy(args),
+                Some(HeadKey::Ty(t)) if self.g.arity_ty(*t) == args.len() => Val::TyCon(*t, args.into()),
+                Some(HeadKey::Unit) => Val::TupleTy(Rc::new([])),
+                Some(HeadKey::Pair) if args.len() == 2 => Val::TupleTy(args.into()),
                 _ => return false,
             };
             if unify(&self.g, r.lvl, ty, &head).is_err() {
                 return false;
             }
         }
-        match self.find_dict(r, r.class, &r.tys, 0) {
+        match self.find_dict(r, r.class, &r.tys, &mut Vec::new()) {
             Ok(t) => {
-                let env = Rc::new((0..r.lvl).map(Val::var).collect::<Vec<_>>());
-                let v = eval(&self.g, &env, &t);
+                let v = eval(&self.g, &self.g.id_env(r.lvl), &t);
                 unify(&self.g, r.lvl, &r.meta, &v).is_ok()
             }
             Err(_) => false,
+        }
+    }
+
+    /// Whether the type `e` writes may have a type with class clauses in
+    /// its header (#385): one named, or one in an alias named.
+    pub fn names_type_with_clauses(&self, e: &Expr) -> bool {
+        let names = std::cell::RefCell::new(Vec::new());
+        let none = |_: &str, _: Span| None;
+        let con = |n: &str, _: Span| {
+            names.borrow_mut().push(self.resolve(n, true));
+            None
+        };
+        let qualified = |m: &str, n: &str, _: Span| {
+            names.borrow_mut().push(self.resolve_qualified(m, n, true));
+            None
+        };
+        Rewrite { var: &none, con: &con, qualified: &qualified }.expr(e, &[]);
+        let mut seen = HashSet::new();
+        names.into_inner().into_iter().flatten().any(|s| self.sym_has_clauses(s, &mut seen))
+    }
+
+    fn sym_has_clauses(&self, s: Sym, seen: &mut HashSet<DefId>) -> bool {
+        match s {
+            Sym::Ty(t) => self.g.tys[t.0 as usize].dicts > 0,
+            Sym::Def(d) if self.alias_subject.contains_key(&d) && seen.insert(d) => {
+                self.g.defs[d.0 as usize].body.as_ref().is_some_and(|b| self.tm_has_clauses(b, seen))
+            }
+            _ => false,
+        }
+    }
+
+    fn tm_has_clauses(&self, t: &Tm, seen: &mut HashSet<DefId>) -> bool {
+        match t {
+            Tm::TyCon(id) | Tm::TyConApp(id, _) if self.g.tys[id.0 as usize].dicts > 0 => true,
+            Tm::Def(d) => self.sym_has_clauses(Sym::Def(*d), seen),
+            _ => t.any_sub(|x, _| self.tm_has_clauses(x, seen)),
+        }
+    }
+
+    /// A type's header's dictionary asked for in a signature (#385), at level
+    /// `lvl`: its type, if it is an implied clause there, one that mentions
+    /// the signature's names (and no unknowns, nor names bound inside the
+    /// type) and that nothing finds: neither a dictionary in scope nor an
+    /// instance. Else the dictionary is wanted as anywhere.
+    pub fn implied_clause(&mut self, r: &InstReq, lvl: usize) -> Option<Tm> {
+        if !matches!(self.force(&r.meta), Val::Neutral(Head::Meta(_), _)) {
+            return None;
+        }
+        let tys: Vec<Val> = r.tys.iter().map(|t| self.force(t)).collect();
+        let ty = zonk_metas(&self.g, r.lvl, &quote(&self.g, r.lvl, &Val::TyCon(r.class, tys.into())));
+        if has_meta(&ty) {
+            return None;
+        }
+        let mut free = std::collections::BTreeSet::new();
+        free_vars(&ty, 0, &mut free);
+        let inside = r.lvl.checked_sub(lvl)?;
+        if free.is_empty() || free.iter().any(|i| *i < inside) {
+            return None;
+        }
+        match self.find_dict(r, r.class, &r.tys, &mut Vec::new()) {
+            Err(why) if why != "unknown" => Some(rename_free(&ty, 0, &|i| i - inside)),
+            _ => None,
         }
     }
 
@@ -2804,13 +3742,12 @@ impl Elab {
                 continue;
             }
             self.ctx_missing = None;
-            match self.find_dict(&r, r.class, &r.tys, 0) {
+            match self.find_dict(&r, r.class, &r.tys, &mut Vec::new()) {
                 Ok(t) => {
                     if self.assoc_cycle(&r, &t) {
                         continue;
                     }
-                    let env = Rc::new((0..r.lvl).map(Val::var).collect::<Vec<_>>());
-                    let v = eval(&self.g, &env, &t);
+                    let v = eval(&self.g, &self.g.id_env(r.lvl), &t);
                     let _ = unify(&self.g, r.lvl, &r.meta, &v);
                 }
                 Err(why) if why == "unknown" && !last => self.inst_reqs.push(r),
@@ -2818,8 +3755,17 @@ impl Elab {
                 // its arguments don't tell is the instance's own (#146).
                 Err(why) if why == "unknown" && self.use_fallback(&r) => {}
                 Err(why) => {
-                    // An unknown type in a reported mismatch: that error's (D141 c).
-                    if why == "unknown" && r.tys.iter().any(|t| self.unknowns(r.lvl, t).iter().any(|m| self.blamed.contains(m))) {
+                    // An unknown type in a reported mismatch, or compared with
+                    // an error, or a type with an error in it: that error's
+                    // (#627 c).
+                    let follows = r.tys.iter().any(|t| {
+                        (why == "unknown" && self.unknowns(r.lvl, t).iter().any(|m| self.follows_error(m)))
+                            || (self.reported_error() && has_error(&zonk_metas(&self.g, r.lvl, &quote(&self.g, r.lvl, t))))
+                    });
+                    if follows {
+                        if let Val::Neutral(Head::Meta(m), _) = force_meta(&self.g, r.meta.clone()) {
+                            self.blamed.insert(m);
+                        }
                         continue;
                     }
                     // An instance chosen whose context isn't there: that is
@@ -2835,18 +3781,20 @@ impl Elab {
                             // `\y -> List y` is `List`.
                             Val::Lam(_, _, _, c) => match self.force(&apply_closure(&self.g, &c, Val::var(r.lvl))) {
                                 Val::TyCon(t, args) if args.len() == 1 => self.g.tys[t.0 as usize].name.to_string(),
-                                _ => show(&self.g, &r.names, &quote(&self.g, r.lvl, t)),
+                                _ => crate::core::show_marked(&self.g, &r.names.to_vec(), &quote(&self.g, r.lvl, t)),
                             },
-                            _ => show(&self.g, &r.names, &quote(&self.g, r.lvl, t)),
+                            _ => crate::core::show_marked(&self.g, &r.names.to_vec(), &quote(&self.g, r.lvl, t)),
                         })
                         .collect();
                     let args: Vec<String> = shown.iter().map(|s| if s.contains(' ') { format!("({s})") } else { s.clone() }).collect();
                     let clause = format!("{cname} {}", args.join(" "));
                     let several = tys.len() > 1;
                     let param = tys.iter().zip(&shown).find(|(t, _)| matches!(self.force(t), Val::Neutral(Head::Var(_), _)));
-                    let needs = match &via {
-                        Some(text) => format!("needs `{clause}`, for `instance {text}`"),
-                        None => format!("needs `{clause}`"),
+                    let needs = match (&via, r.of_type) {
+                        (Some(text), _) => format!("needs `{clause}`, for `instance {text}`"),
+                        // A type's header's (#385).
+                        (None, Some(t)) => format!("`{}` needs `{clause}`", self.g.tys[t.0 as usize].name),
+                        (None, None) => format!("needs `{clause}`"),
                     };
                     let could = if why == "unknown" { self.undecided(&r) } else { Vec::new() };
                     let d = if why == "unknown" {
@@ -2857,7 +3805,7 @@ impl Elab {
                     } else if let Some((_, p)) = param {
                         // In an instance, its members have the class's
                         // signatures: the clause goes in its context.
-                        let help = match r.owner.and_then(|o| self.instance_header(o)) {
+                        let help = match r.owner.or(r.instance_sig).and_then(|o| self.instance_header(o)) {
                             Some(h) if h.contains(" : ") => format!("add `{clause}` to the instance's context: `{h}, {clause}`"),
                             Some(h) => format!("add `{clause}` to the instance's context: `{h} : {clause}`"),
                             None => format!("add `{clause}` to the function's signature"),
@@ -2879,6 +3827,11 @@ impl Elab {
                             .with_help(format!("declare `instance {cname} …` for this type, {where_}"))
                     };
                     self.err(d);
+                    // What follows from the dictionary not being found
+                    // follows from this error (#627 c).
+                    if let Val::Neutral(Head::Meta(m), _) = force_meta(&self.g, r.meta.clone()) {
+                        self.blamed.insert(m);
+                    }
                 }
             }
         }
@@ -2886,11 +3839,11 @@ impl Elab {
 
     /// A comparison just made waits for a dictionary (#133): remember it,
     /// to make again once the dictionary is found.
-    pub fn note_postponed(&mut self, lvl: usize, expected: &Val, actual: &Val, span: Span, names: &[Name]) {
+    pub fn note_postponed(&mut self, lvl: usize, expected: &Val, actual: &Val, span: Span, names: Names) {
         let any = !self.g.postponed.borrow().is_empty();
         if any {
             self.g.postponed.borrow_mut().clear();
-            self.waiting.push((lvl, expected.clone(), actual.clone(), span, names.to_vec()));
+            self.waiting.push((lvl, expected.clone(), actual.clone(), span, names, true));
         }
     }
 
@@ -2924,7 +3877,7 @@ impl Elab {
     pub fn reduce_assoc(&self, lvl: usize, t: &Tm) -> Tm {
         if let (Tm::Def(d), args) = t.spine() {
             if self.g.assoc_def(*d).is_some_and(|(_, _, n)| args.len() == n + 1) {
-                let env = Rc::new((0..lvl).map(Val::var).collect::<Vec<_>>());
+                let env = (0..lvl).map(Val::var).collect::<crate::core::Env>();
                 let v = force(&self.g, eval(&self.g, &env, t));
                 let stuck = matches!(&v, Val::Neutral(_, sp) if matches!(sp.last(), Some(Elim::Field(..))));
                 if !stuck {
@@ -2945,10 +3898,14 @@ impl Elab {
         let strays: Vec<(usize, Val, Val)> = self.g.postponed.borrow_mut().drain(..).collect();
         for (l, a, b) in strays {
             let names = (0..l).map(|k| Name::from(format!("#{k}"))).collect();
-            self.waiting.push((l, a, b, self.name_span, names));
+            self.waiting.push((l, a, b, self.name_span, names, false));
         }
-        for (l, a, b, span, names) in std::mem::take(&mut self.waiting) {
-            let r = unify(&self.g, l, &a, &b);
+        for (l, a, b, span, names, directed) in std::mem::take(&mut self.waiting) {
+            let mut r = unify(&self.g, l, &a, &b);
+            // Modulo the type equations in scope (#209).
+            if r.is_err() && !self.givens.is_empty() {
+                r = unify(&self.g, l, &self.rep_deep(l, &a), &self.rep_deep(l, &b));
+            }
             let again = {
                 let mut p = self.g.postponed.borrow_mut();
                 let again = !p.is_empty();
@@ -2958,7 +3915,20 @@ impl Elab {
             match r {
                 Ok(()) if again => {
                     if !last {
-                        self.waiting.push((l, a, b, span, names));
+                        self.waiting.push((l, a, b, span, names, directed));
+                    }
+                }
+                // Expected and found: which way a value may go between a
+                // class's type with a base type and others (#360), now
+                // that its dictionary is known.
+                Ok(()) if directed && (self.based_inside(&a, l) || self.based_inside(&b, l)) => {
+                    let mut cx = Cx::default();
+                    for n in names.to_vec() {
+                        cx.bind(&n, Val::Error, Mult::Zero);
+                    }
+                    match self.refined_mismatch(&cx, &a, &b, span) {
+                        Some(g) => self.report_gained(&cx, &a, &b, &g, span, "this expression"),
+                        None => self.check_based(&cx, &a, Some(&b), span),
                     }
                 }
                 Ok(()) => {}
@@ -2966,27 +3936,48 @@ impl Elab {
                 // own, in its members' signatures): compared again at the
                 // end of the module.
                 Err(_) if self.on_pending_dict(&quote(&self.g, l, &a)) || self.on_pending_dict(&quote(&self.g, l, &b)) => {
-                    self.waiting_late.push((l, a, b, span, names));
+                    self.waiting_late.push((l, a, b, span, names, directed));
                 }
                 Err(_) => {
-                    let e = show(&self.g, &names, &self.reduce_assoc(l, &quote(&self.g, l, &a)));
-                    let f = show(&self.g, &names, &self.reduce_assoc(l, &quote(&self.g, l, &b)));
+                    let e = crate::core::show_marked(&self.g, &names.to_vec(), &self.reduce_assoc(l, &quote(&self.g, l, &a)));
+                    let f = crate::core::show_marked(&self.g, &names.to_vec(), &self.reduce_assoc(l, &quote(&self.g, l, &b)));
                     self.err(Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{f}`"), span));
                 }
             }
         }
     }
 
-    /// A class's dictionary is built only by its instances (D136).
+    /// A class's dictionary is built only by its instances (#615).
     pub fn check_dict_con(&mut self, c: ConId, span: Span) {
         let tid = self.g.cons[c.0 as usize].ty;
         if self.class_defs.contains_key(&tid) && !self.cur_fn.is_some_and(|d| self.dict_defs.contains(&d)) {
-            let name = self.class_defs[&tid].name.clone();
-            self.err(
-                Diagnostic::error("E0287", format!("a dictionary of class `{name}` is built only by an instance"), span)
-                    .with_help(format!("declare `instance {name} …`; its functions' bodies and lemmas' proofs are checked there")),
-            );
+            self.dict_built_error(tid, span);
         }
+    }
+
+    /// A name used as a value, `C` or `m.C`: a class there is its
+    /// dictionary, which only its instances build (E0287). Whether it was
+    /// a class, reported.
+    pub fn class_as_value(&mut self, s: Sym, type_pos: bool, span: Span) -> bool {
+        match s {
+            Sym::Con(c) => {
+                self.check_dict_con(c, span);
+                false
+            }
+            Sym::Ty(t) if !type_pos && self.class_defs.contains_key(&t) => {
+                self.dict_built_error(t, span);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn dict_built_error(&mut self, tid: TyId, span: Span) {
+        let name = self.class_defs[&tid].name.clone();
+        self.err(
+            Diagnostic::error("E0287", format!("a dictionary of class `{name}` is built only by an instance"), span)
+                .with_help(format!("declare `instance {name} …`; its functions' bodies and lemmas' proofs are checked there")),
+        );
     }
 
     /// An implicit parameter being given a meta: if it is a dictionary,
@@ -2996,18 +3987,20 @@ impl Elab {
         if !self.class_defs.contains_key(&tid) || tys.is_empty() {
             return;
         }
+        // A dictionary is a clause's parameter, λ-bound: only instances
+        // build dictionaries, so no `let` or pattern defines one.
         let mut given = Vec::new();
-        for (l, loc) in cx.locals.iter().enumerate() {
-            if let Val::TyCon(c, a) = self.force(&loc.ty) {
+        for l in cx.bound() {
+            if let Val::TyCon(c, a) = self.force(&cx.locals[l].ty) {
                 if self.class_defs.contains_key(&c) && !a.is_empty() {
-                    given.push((l, c, a));
+                    given.push((l, c, a.to_vec()));
                 }
             }
         }
         self.inst_reqs.push(InstReq {
             meta: meta.clone(),
             class: tid,
-            tys,
+            tys: tys.to_vec(),
             lvl: cx.lvl(),
             names: cx.names(),
             span,
@@ -3016,8 +4009,87 @@ impl Elab {
             given,
             assoc: None,
             fallback: self.sig_inst.clone().filter(|f| f.class == tid),
-            cx: (self.in_spec == 0).then(|| Rc::new(cx.clone())),
+            cx: (self.in_spec == 0).then(|| cx.clone()),
+            of_type: None,
+            instance_sig: self.instance_sig,
         });
+    }
+}
+
+impl Elab {
+    /// In a class's default, checked in the class (#338): a use of the
+    /// class's function whose dictionary is the default's own clause (the
+    /// first of `class` in scope, `C a`) is at the class's parameter, so at
+    /// an instance it is the instance's own function.
+    fn note_own_ref(&mut self, req: &InstReq, class: TyId, k: usize) {
+        let Some(key) = req.owner.and_then(|d| self.default_defs.get(&d)) else { return };
+        let Some(c) = self.class_defs.get(&class) else { return };
+        if !key.starts_with(&format!("{}.{}.", c.module, c.name)) || req.given.iter().position(|(_, g, _)| *g == class) != Some(k) {
+            return;
+        }
+        self.own_refs.insert((key.clone(), req.span));
+    }
+
+    /// A copied default's reference to a class's function (#338), by its
+    /// name: the instance's own function where the class's check found it
+    /// at the class's parameter, else the class's through the dictionary.
+    pub fn default_ref(&self, n: &str) -> Option<Expr> {
+        let k: usize = n.strip_prefix(DEFAULT_REF)?.parse().ok()?;
+        let (key, span, own, through) = self.default_refs.get(k)?;
+        Some(if self.own_refs.contains(&(key.clone(), *span)) { own.clone() } else { through.clone() })
+    }
+
+    /// A default an instance takes from another module's class, sealed
+    /// there (#338), that `t` calls: directly, or as a class's function at
+    /// a known instance.
+    pub fn hidden_default_in(&self, t: &Tm) -> Option<&DefaultCopy> {
+        fn go<'a>(e: &'a Elab, t: &Tm, found: &mut Option<&'a DefaultCopy>) {
+            if found.is_some() {
+                return;
+            }
+            let direct = match t {
+                Tm::Def(d) => Some(*d),
+                Tm::App(..) => crate::native::ir::known_instance(&e.g, t).and_then(|x| match x.spine().0 {
+                    Tm::Def(f) => Some(*f),
+                    _ => None,
+                }),
+                _ => None,
+            };
+            if let Some(c) = direct.and_then(|d| e.copy_defs.get(&d)).filter(|c| c.hidden) {
+                *found = Some(c);
+                return;
+            }
+            t.each_sub(|x, _| go(e, x, found));
+        }
+        let mut found = None;
+        go(self, t, &mut found);
+        found
+    }
+
+    /// The defaults the module's instances take (#338), once its bodies
+    /// and termination are checked. Each was checked once in its class,
+    /// from the class's signatures, so at an instance only its termination
+    /// is proved; what else its copy reports there repeats the class's
+    /// check, unless that check passed (then it is reported, at the
+    /// instance's header). Its warnings are the class's.
+    pub fn settle_default_copies(&mut self) {
+        for (key, ds) in std::mem::take(&mut self.copy_diags) {
+            if self.failed_defaults.contains(&key) {
+                continue;
+            }
+            // Filed already (`err` keeps each once), so pushed as they are.
+            self.diags.extend(ds.into_iter().filter(|(_, d)| d.is_error()));
+        }
+        if self.copy_defs.is_empty() {
+            return;
+        }
+        let copy = |o: Option<DefId>| o.is_some_and(|d| self.copy_defs.contains_key(&d));
+        let obligations = std::mem::take(&mut self.obligations);
+        self.obligations = obligations.into_iter().filter(|o| !copy(o.owner) || matches!(o.kind, ObKind::Measure { .. })).collect();
+        let probes = std::mem::take(&mut self.probes);
+        self.probes = probes.into_iter().filter(|p| !copy(p.ob.owner)).collect();
+        let vacuities = std::mem::take(&mut self.vacuities);
+        self.vacuities = vacuities.into_iter().filter(|v| !copy(v.ob.owner)).collect();
     }
 }
 
@@ -3076,7 +4148,7 @@ impl Elab {
         loop {
             let (a, b) = (force_meta(&self.g, mine.clone()), force_meta(&self.g, theirs.clone()));
             match (&a, &b) {
-                (Val::Pi(x, m1, i1, d1, c1), Val::Pi(_, m2, i2, d2, c2)) => {
+                (Val::Pi(x, m1, i1, d1, c1, _), Val::Pi(_, m2, i2, d2, c2, _)) => {
                     let explicit = *i1 == Icit::Expl;
                     if m1 != m2 || i1 != i2 || unify(&self.g, lvl, d1, d2).is_err() {
                         let (span, what) = if explicit {
@@ -3133,7 +4205,8 @@ impl Elab {
         env.push(Val::var(rlvl));
         let pres = |s: &super::decls::Sig| s.preds.iter().filter(|p| !p.is_post).cloned().collect::<Vec<_>>();
         let posts = |s: &super::decls::Sig| s.preds.iter().filter(|p| p.is_post).cloned().collect::<Vec<_>>();
-        let kind = |pre: bool| ObKind::Refines { class: class.clone(), member: member.clone(), pre, declared: declared.clone() };
+        let kind_at = |pre: bool, at: Option<(String, String, String)>| ObKind::Refines { class: class.clone(), member: member.clone(), pre, declared: declared.clone(), at };
+        let kind = |pre: bool| kind_at(pre, None);
         let saved = self.cur_fn.take();
         for p in pres(&csig) {
             let v = self.inst_pred(&p, env.clone());
@@ -3145,11 +4218,28 @@ impl Elab {
             let span = if p.span.start < p.span.end { p.span } else { header };
             self.oblige(&cx, span, kind(true), p.text.clone(), goal, None);
         }
+        // Refinements inside its parameters' types (a refinement at the
+        // top is a precondition, above): every value of the class's type
+        // is one of the instance's (§7.5).
+        for (i, ((x, _, icit, ity), (_, _, _, cty))) in sig.binders.iter().zip(&csig.binders).enumerate() {
+            if *icit != Icit::Expl || i > rlvl {
+                continue;
+            }
+            let benv = crate::core::Env::from(env[..i].to_vec());
+            let (iv, cv) = (eval(&self.g, &benv, ity), eval(&self.g, &benv, cty));
+            let at = (x.to_string(), self.show_val(&cx, &iv), self.show_val(&cx, &cv));
+            let k = kind_at(true, Some(at.clone()));
+            let span = type_span(x);
+            if let Some(g) = self.refined_implies_inside(&cx, &iv, &cv, span, k) {
+                self.inside_gained(&g, &at, true, &class, &member, span, &note);
+            }
+        }
         // Its result, of the instance's type: with the instance's
         // preconditions (which hold) and postconditions, the class's
         // postconditions hold.
         let rty = self.eval(&cx, &sig.result);
-        cx.bind(&rname, rty, Mult::Zero);
+        let crty = self.eval(&cx, &csig.result);
+        cx.bind(&rname, rty.clone(), Mult::Zero);
         for p in pres(sig).iter().chain(posts(sig).iter()) {
             let v = self.inst_pred(p, env.clone());
             cx.assume(v);
@@ -3158,30 +4248,75 @@ impl Elab {
             let goal = self.inst_pred(&p, env.clone());
             self.oblige(&cx, header, kind(false), p.text.clone(), goal, None);
         }
+        // And the refinements inside its type: every value of the
+        // instance's result type is one of the class's.
+        let at = (rname.clone(), self.show_val(&cx, &rty), self.show_val(&cx, &crty));
+        let k = kind_at(false, Some(at.clone()));
+        let span = result.as_ref().map_or(header, |r| type_span(&r.name));
+        if let Some(g) = self.refined_implies_inside(&cx, &crty, &rty, span, k) {
+            self.inside_gained(&g, &at, false, &class, &member, span, &note);
+        }
         self.cur_fn = saved;
         None
+    }
+}
+
+impl Elab {
+    /// E0371 for a refinement inside an instance's signature's type that
+    /// its class's type doesn't imply, and no proof could give: it would be
+    /// gained (an unrefined type where the class's is refined, or the
+    /// reverse for a parameter). `at`: the parameter (`pre`) or result, its
+    /// type in the instance and in the class.
+    #[allow(clippy::too_many_arguments)]
+    fn inside_gained(&mut self, g: &super::refine::Gained, at: &(String, String, String), pre: bool, class: &str, member: &str, span: Span, note: &str) {
+        let (x, mine, theirs) = at;
+        let (e, f) = (self.show_val(&g.cx, &g.expected), self.show_val(&g.cx, &g.found));
+        let (msg, why, help) = if pre {
+            (
+                format!("`{member}` requires more of `{x}` than class `{class}` does"),
+                format!("a call through class `{class}` may pass any `{theirs}`, whose `{f}` values aren't known to be `{e}`"),
+                format!("give `{x}` the class's type `{theirs}`, or a type it implies, and check its values in the body"),
+            )
+        } else {
+            (
+                format!("`{member}`'s result `{x}` doesn't promise what class `{class}`'s does"),
+                format!("its `{f}` values aren't known to be `{e}`, as class `{class}` promises"),
+                format!("give `{x}` the class's type `{theirs}`, or a type implying it"),
+            )
+        };
+        self.err(
+            Diagnostic::error("E0371", msg, span)
+                .with_label(format!("`{mine}` here, `{theirs}` in the class"))
+                .with_note(note.to_string())
+                .with_note(format!("{why}: a refinement inside a type is never gained from an existing value"))
+                .with_help(help),
+        );
     }
 }
 
 /// A class's function's binders, for a check at a refinement alias (#226):
 /// its class, which binder is its dictionary, which of the class's types
 /// each binder is (if one), and their number.
-struct MethodLayout {
-    class: TyId,
-    dict: usize,
+pub(super) struct MethodLayout {
+    pub class: TyId,
+    pub dict: usize,
     pos: Vec<Option<usize>>,
-    arity: usize,
+    pub arity: usize,
 }
 
 impl Elab {
-    fn method_layout(&self, f: DefId) -> Option<MethodLayout> {
-        let mut ty = eval(&self.g, &Rc::new(Vec::new()), &self.g.defs[f.0 as usize].ty);
+    pub(super) fn method_layout(&self, f: DefId) -> Option<MethodLayout> {
+        // Its dictionary is the binder its body reads the function from
+        // (`$d.make …`): a clause of the function's own (`Seq s`) may be
+        // bound before it, as when the class's type is a parameter.
+        let own = self.method_dict(f)?;
+        let mut ty = eval(&self.g, &crate::core::Env::new(), &self.g.defs[f.0 as usize].ty);
         let mut pos = Vec::new();
         let mut dict = None;
         let mut i = 0;
-        while let Val::Pi(_, _, _, d, c) = self.force(&ty) {
+        while let Val::Pi(_, _, _, d, c, _) = self.force(&ty) {
             pos.push(None);
-            if dict.is_none() {
+            if dict.is_none() && i == own {
                 if let Val::TyCon(class, tys) = self.force(&d) {
                     if self.class_defs.contains_key(&class) {
                         dict = Some((i, class));
@@ -3202,14 +4337,30 @@ impl Elab {
         Some(MethodLayout { class, dict, pos, arity: i })
     }
 
+    /// Which binder of class function `f` is its class's dictionary: the
+    /// one its body (`$d.f x …`, under a lambda per binder) reads.
+    fn method_dict(&self, f: DefId) -> Option<usize> {
+        let mut b = self.g.defs[f.0 as usize].body.as_ref()?;
+        let mut n = 0;
+        while let Tm::Lam(_, _, _, body) = b {
+            b = body;
+            n += 1;
+        }
+        match b.head() {
+            Tm::Field(d, _, _, _) => match **d {
+                Tm::Var(k) if k < n => Some(n - 1 - k),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// `t` without the refinement aliases at its head: the type the alias
     /// stands for (`Int` for `Small`, through `Nat`).
     fn alias_base(&self, t: &Val) -> Val {
+        // However many aliases: unfolding them ends (see `peel`).
         let mut v = force_meta(&self.g, t.clone());
-        for _ in 0..64 {
-            if self.refined_alias(&v).is_none() {
-                break;
-            }
+        while self.refined_alias(&v).is_some() {
             match unfold(&self.g, &v) {
                 Some(u) => v = force_meta(&self.g, u),
                 None => break,
@@ -3221,115 +4372,270 @@ impl Elab {
     /// Whether `t` has a refinement alias where `b`, the same type at the
     /// alias's base, doesn't, at a place a value is produced (`co`) or
     /// consumed: a type of a value given to the caller is produced where
-    /// it is covariant.
-    fn alias_differs(&self, lvl: usize, t: &Val, b: &Val, co: bool, depth: usize) -> bool {
-        if depth > 16 {
-            return false;
-        }
-        let (pt, pb) = (self.peel(t), self.peel(b));
-        if co {
-            if let Some((d, _)) = self.refined_alias(&pt) {
-                if self.refined_alias(&pb).is_none_or(|(e, _)| e != d) {
-                    return true;
+    /// it is covariant. However deep: a worklist.
+    fn alias_differs(&self, lvl: usize, t: &Val, b: &Val, co: bool) -> bool {
+        let mut work = vec![(lvl, t.clone(), b.clone(), co)];
+        while let Some((lvl, t, b, co)) = work.pop() {
+            let (pt, pb) = (self.peel(&t), self.peel(&b));
+            if co && self.refined_alias(&pt).is_some() && !self.same_refinement(lvl, &pt, &pb) {
+                return true;
+            }
+            match (self.force(&pt), self.force(&pb)) {
+                (Val::TyCon(t1, a1), Val::TyCon(t2, a2)) if t1 == t2 && a1.len() == a2.len() => {
+                    let vs = self.variance(t1);
+                    for (k, (x, y)) in a1.iter().zip(a2.iter()).enumerate() {
+                        match vs.get(k) {
+                            Some(super::refine::Variance::Co) => work.push((lvl, x.clone(), y.clone(), co)),
+                            Some(super::refine::Variance::Contra) => work.push((lvl, x.clone(), y.clone(), !co)),
+                            _ => {
+                                work.push((lvl, x.clone(), y.clone(), co));
+                                work.push((lvl, x.clone(), y.clone(), !co));
+                            }
+                        }
+                    }
                 }
+                (Val::TupleTy(x), Val::TupleTy(y)) if x.len() == y.len() => work.extend(x.iter().zip(y.iter()).map(|(x, y)| (lvl, x.clone(), y.clone(), co))),
+                (Val::Pi(_, _, _, a1, c1, _), Val::Pi(_, _, _, a2, c2, _)) => {
+                    work.push((lvl + 1, apply_closure(&self.g, &c1, Val::var(lvl)), apply_closure(&self.g, &c2, Val::var(lvl)), co));
+                    work.push((lvl, (*a1).clone(), (*a2).clone(), !co));
+                }
+                _ => {}
             }
         }
-        match (self.force(&pt), self.force(&pb)) {
-            (Val::TyCon(t1, a1), Val::TyCon(t2, a2)) if t1 == t2 && a1.len() == a2.len() => {
-                let vs = self.variance(t1);
-                a1.iter().zip(&a2).enumerate().any(|(k, (x, y))| match vs.get(k) {
-                    Some(super::refine::Variance::Co) => self.alias_differs(lvl, x, y, co, depth + 1),
-                    Some(super::refine::Variance::Contra) => self.alias_differs(lvl, x, y, !co, depth + 1),
-                    _ => self.alias_differs(lvl, x, y, co, depth + 1) || self.alias_differs(lvl, x, y, !co, depth + 1),
-                })
-            }
-            (Val::TupleTy(x), Val::TupleTy(y)) if x.len() == y.len() => x.iter().zip(&y).any(|(x, y)| self.alias_differs(lvl, x, y, co, depth + 1)),
-            (Val::Pi(_, _, _, a1, c1), Val::Pi(_, _, _, a2, c2)) => {
-                self.alias_differs(lvl, &a1, &a2, !co, depth + 1)
-                    || self.alias_differs(lvl + 1, &apply_closure(&self.g, &c1, Val::var(lvl)), &apply_closure(&self.g, &c2, Val::var(lvl)), co, depth + 1)
-            }
-            _ => false,
-        }
+        false
     }
 
     /// The conditions for value `v` (a term at `env`'s level) of type `t`
-    /// to be of it where `b`, the same type at the alias's base, isn't:
-    /// each a goal (under `match`es reaching the part, other cases
-    /// trivially true), the predicate as written, and the alias. `None`
-    /// where such a part can't be reached by a finite walk (under a
-    /// recursive type, or a function's result).
-    #[allow(clippy::type_complexity)]
-    fn alias_goals(&self, env: &[Val], v: &Tm, t: &Val, b: &Val, seen: &mut Vec<TyId>) -> Option<Vec<(Tm, String, DefId)>> {
+    /// to be of it where `b`, the same type at the alias's base, isn't. A
+    /// part a finite walk reaches gives goals about the value (under
+    /// `match`es reaching it, other cases trivially true); one under a
+    /// recursive type, or a function, is an `AliasGoal::Part`, checked by
+    /// the instance's own type for it (`ti`, the instance's type for `v`
+    /// where known) or, for a list, by `list.all`. `Err(t)` where the walk
+    /// came back to the type `t` it is inside, which makes that a part.
+    #[allow(clippy::too_many_arguments)]
+    fn alias_goals(&self, env: &[Val], outer: usize, v: &Tm, t: &Val, b: &Val, ti: Option<&Val>, seen: &mut Vec<TyId>) -> Result<Vec<AliasGoal>, TyId> {
         let lvl = env.len();
-        if !self.alias_differs(lvl, t, b, true, 0) {
-            return Some(Vec::new());
+        if !self.alias_differs(lvl, t, b, true) {
+            return Ok(Vec::new());
         }
         let (pt, pb) = (self.peel(t), self.peel(b));
         if let Some((d, args)) = self.refined_alias(&pt) {
-            if self.refined_alias(&pb).is_none_or(|(e, _)| e != d) {
-                let vv = eval(&self.g, &Rc::new(env.to_vec()), v);
-                return Some(
-                    self.alias_chain(d, args)
-                        .into_iter()
-                        .map(|(_, p, mut e)| {
-                            e.push(vv.clone());
-                            (quote(&self.g, lvl, &self.inst_pred(&p, e)), p.text.clone(), d)
-                        })
-                        .collect(),
-                );
+            if !self.same_refinement(lvl, &pt, &pb) {
+                let vv = eval(&self.g, &crate::core::Env::from(env.to_vec()), v);
+                // The predicates at this use's arguments where they are
+                // closed values: `n < 7` for `Below 7`, not `n < k`; a base
+                // alias's about this alias's subject.
+                let closed = args.iter().all(|a| !mentions_from(&quote(&self.g, lvl, a), lvl));
+                let subject = self.alias_subject.get(&d).map_or_else(|| "x".to_string(), |x| x.to_string());
+                return Ok(self
+                    .alias_chain(d, args)
+                    .into_iter()
+                    .map(|(a, p, mut e)| {
+                        let names = if closed { self.alias_names(&Cx::default(), a, &e, &subject) } else { self.alias_names(&Cx::default(), a, &[], &subject) };
+                        e.push(vv.clone());
+                        AliasGoal::Value(quote(&self.g, lvl, &self.inst_pred(&p, e)), rename_words(&p.text, &names), d)
+                    })
+                    .collect());
             }
         }
+        let part = |seen: &mut Vec<TyId>| self.alias_part(env, outer, v, t, b, ti, seen);
+        let ti = ti.map(|x| self.force(&self.peel(x)));
         let tru = quote(&self.g, lvl, &self.g.bool_val(true));
         match (self.force(&pt), self.force(&pb)) {
             (Val::TupleTy(x), Val::TupleTy(y)) => {
                 let (x, y) = (crate::core::flat_parts(&self.g, &x, true), crate::core::flat_parts(&self.g, &y, true));
                 if x.len() != y.len() {
-                    return None;
+                    return Ok(vec![part(seen)]);
                 }
+                let z = match &ti {
+                    Some(Val::TupleTy(z)) => Some(crate::core::flat_parts(&self.g, z, true)).filter(|z| z.len() == x.len()),
+                    _ => None,
+                };
                 let mut out = Vec::new();
                 for (i, (a, c)) in x.iter().zip(&y).enumerate() {
-                    out.extend(self.alias_goals(env, &Tm::Proj(Rc::new(v.clone()), i, false), a, c, seen)?);
+                    out.extend(self.alias_goals(env, outer, &Tm::Proj(Rc::new(v.clone()), i, false), a, c, z.as_ref().map(|z| &z[i]), seen)?);
                 }
-                Some(out)
+                Ok(out)
             }
             (Val::TyCon(t1, a1), Val::TyCon(t2, a2)) if t1 == t2 && a1.len() == a2.len() => {
-                if seen.contains(&t1) || seen.len() > 4 {
-                    return None;
+                if Some(t1) == self.g.well_known.list {
+                    return Ok(vec![part(seen)]);
                 }
+                if seen.contains(&t1) {
+                    return Err(t1);
+                }
+                if seen.len() > 4 {
+                    return Ok(vec![part(seen)]);
+                }
+                let ai = match &ti {
+                    Some(Val::TyCon(t3, a3)) if *t3 == t1 && a3.len() == a1.len() => Some(a3.clone()),
+                    _ => None,
+                };
                 seen.push(t1);
                 let mut out = Vec::new();
-                for c in self.g.tys[t1.0 as usize].ctors.clone() {
+                let mut recursive = false;
+                'ctors: for c in self.g.tys[t1.0 as usize].ctors.clone() {
                     let fields = self.g.cons[c.0 as usize].fields.clone();
                     let n = fields.len();
-                    let mut et = a1.clone();
-                    let mut eb = a2.clone();
+                    let mut et = a1.to_vec();
+                    let mut eb = a2.to_vec();
+                    let mut ei = ai.as_deref().map(<[Val]>::to_vec);
                     let mut inner = env.to_vec();
                     let mut parts = Vec::new();
                     for (i, (_, _, _, fty)) in fields.iter().enumerate() {
-                        let ft = eval(&self.g, &Rc::new(et.clone()), fty);
-                        let fb = eval(&self.g, &Rc::new(eb.clone()), fty);
+                        let ft = eval(&self.g, &crate::core::Env::from(et.clone()), fty);
+                        let fb = eval(&self.g, &crate::core::Env::from(eb.clone()), fty);
+                        let fi = ei.as_ref().map(|e| eval(&self.g, &crate::core::Env::from(e.clone()), fty));
                         let x = Val::var(lvl + i);
                         et.push(x.clone());
                         eb.push(x.clone());
-                        parts.push((ft, fb));
+                        if let Some(e) = &mut ei {
+                            e.push(x.clone());
+                        }
+                        parts.push((ft, fb, fi));
                         inner.push(x);
                     }
-                    for (i, (ft, fb)) in parts.iter().enumerate() {
+                    for (i, (ft, fb, fi)) in parts.iter().enumerate() {
                         let fv = Tm::Var(n - 1 - i);
-                        for (g, text, d) in self.alias_goals(&inner, &fv, ft, fb, seen)? {
-                            let case = Tm::Case(
-                                Rc::new(v.clone()),
-                                Rc::new(CaseTm { branches: vec![(c, n, g)], lits: Vec::new(), default: Some(tru.clone()) }),
-                            );
-                            out.push((case, text, d));
+                        let goals = match self.alias_goals(&inner, outer, &fv, ft, fb, fi.as_ref(), seen) {
+                            Ok(goals) => goals,
+                            Err(r) if r == t1 => {
+                                recursive = true;
+                                break 'ctors;
+                            }
+                            Err(r) => {
+                                seen.pop();
+                                return Err(r);
+                            }
+                        };
+                        let case = |g: Tm| {
+                            Tm::Case(Rc::new(v.clone()), Rc::new(CaseTm { branches: vec![(c, n, g)], lits: Vec::new(), default: Some(tru.clone()) }))
+                        };
+                        for g in goals {
+                            out.push(match g {
+                                AliasGoal::Value(g, text, d) => AliasGoal::Value(case(g), text, d),
+                                AliasGoal::Part { t, b, inst, each, .. } => {
+                                    let each = each.map(|(gs, text)| (gs.into_iter().map(case).collect(), text));
+                                    AliasGoal::Part { t, b, inst, each, inside: true }
+                                }
+                            });
                         }
                     }
                 }
                 seen.pop();
-                Some(out)
+                if recursive {
+                    return Ok(vec![part(seen)]);
+                }
+                Ok(out)
             }
-            _ => None,
+            _ => Ok(vec![part(seen)]),
         }
+    }
+
+    /// `alias_goals` for a call's result (`known_result_obligations`): its
+    /// goals about values a finite walk reaches, each with whether it is
+    /// about a value inside the result. `None` where a part isn't reached
+    /// so (under a recursive type, or a function).
+    #[allow(clippy::type_complexity)]
+    pub(super) fn alias_goals_pub(&self, env: &[Val], v: &Tm, t: &Val, b: &Val) -> Option<Vec<(Tm, String, DefId, bool)>> {
+        let goals = self.alias_goals(env, env.len(), v, t, b, None, &mut Vec::new()).ok()?;
+        let inside = !self.alias_at_top(env.len(), t, b);
+        goals
+            .into_iter()
+            .map(|g| match g {
+                AliasGoal::Value(g, text, d) => Some((g, text, d, inside)),
+                AliasGoal::Part { .. } => None,
+            })
+            .collect()
+    }
+
+    /// Whether `t`, unlike `b`, has a refinement alias at its top: the
+    /// goals `alias_goals` gives are then about the value itself, else
+    /// about values inside it.
+    fn alias_at_top(&self, lvl: usize, t: &Val, b: &Val) -> bool {
+        let (pt, pb) = (self.peel(t), self.peel(b));
+        self.refined_alias(&pt).is_some() && !self.same_refinement(lvl, &pt, &pb)
+    }
+
+    /// `v` of type `t` (`b` at the alias's base) as a part `alias_goals`
+    /// doesn't walk into: the instance's own type `ti` for it, if it and
+    /// `t` say nothing of the values the walk bound; for a list, the goal
+    /// that `list.all` elements satisfy what an element needs.
+    #[allow(clippy::too_many_arguments)]
+    fn alias_part(&self, env: &[Val], outer: usize, v: &Tm, t: &Val, b: &Val, ti: Option<&Val>, seen: &mut Vec<TyId>) -> AliasGoal {
+        let lvl = env.len();
+        let (t_full, b_full) = (t, b);
+        let closed = |x: &Val| !mentions_from(&quote(&self.g, lvl, x), lvl - outer);
+        let (t, b) = if closed(t) && closed(b) { (Some(t.clone()), Some(b.clone())) } else { (None, None) };
+        let inst = ti.filter(|x| t.is_some() && closed(x)).cloned();
+        AliasGoal::Part { each: self.list_all_goal(env, outer, v, t_full, b_full, seen), t, b, inst, inside: lvl > outer || matches!(v, Tm::Proj(..)) }
+    }
+
+    /// For `v`, a list of type `t`: the goal `list.all (\x -> g) v`, with
+    /// `g` what each element needs, and how it is written. None where
+    /// `t` isn't a list, `std.list` isn't loaded, or an element's goals
+    /// can't be written so.
+    fn list_all_goal(&self, env: &[Val], outer: usize, v: &Tm, t: &Val, b: &Val, seen: &mut Vec<TyId>) -> Option<(Vec<Tm>, String)> {
+        let list = self.g.well_known.list?;
+        let (Val::TyCon(l1, a1), Val::TyCon(l2, a2)) = (self.force(&self.peel(t)), self.force(&self.peel(b))) else { return None };
+        if l1 != list || l2 != list || a1.len() != 1 || a2.len() != 1 {
+            return None;
+        }
+        let all = self.g.defs.iter().position(|d| &*d.module == "std.list" && &*d.name == "all").map(|i| DefId(i as u32))?;
+        let lvl = env.len();
+        let mut inner = env.to_vec();
+        inner.push(Val::var(lvl));
+        // What each element needs, as one predicate of it.
+        let mut body: Option<Tm> = None;
+        let mut texts: Vec<String> = Vec::new();
+        let mut subject: Option<Name> = None;
+        let mut direct = true;
+        for g in self.alias_goals(&inner, outer, &Tm::Var(0), &a1[0], &a2[0], None, seen).ok()? {
+            let (gs, text) = match g {
+                AliasGoal::Value(g, text, d) => {
+                    let s = self.alias_subject.get(&d).cloned();
+                    direct &= !matches!(g, Tm::Case(..) | Tm::Proj(..)) && s.is_some() && (subject.is_none() || subject == s);
+                    subject = subject.or(s);
+                    (vec![g], text)
+                }
+                AliasGoal::Part { each: Some((gs, text)), .. } if !text.is_empty() => {
+                    direct &= subject.is_none();
+                    texts.push(format!("{text} x"));
+                    subject = Some(Rc::from("x"));
+                    (gs, String::new())
+                }
+                _ => return None,
+            };
+            if !text.is_empty() {
+                texts.push(text);
+            }
+            for g in gs {
+                body = Some(match body {
+                    None => g,
+                    Some(a) => self.if_tm(a, g, self.bool_lit(false)),
+                });
+            }
+        }
+        let body = body?;
+        let x: Name = subject.clone().unwrap_or_else(|| Rc::from("x"));
+        let text = if direct { format!("list.all (\\{x} -> {})", texts.join(" and ")) } else { String::new() };
+        // `list.all` at the element type at the base, the predicate, `v`.
+        let mut ty = eval(&self.g, &crate::core::Env::new(), &self.g.defs[all.0 as usize].ty);
+        let mut call = Tm::Def(all);
+        let mut expl = vec![Tm::Lam(x, Mult::Many, Icit::Expl, Rc::new(body)), v.clone()].into_iter();
+        while let Val::Pi(_, m, icit, _, c, _) = self.force(&ty) {
+            let (a, va) = match icit {
+                Icit::Impl => (quote(&self.g, lvl, &a2[0]), a2[0].clone()),
+                Icit::Expl => (expl.next()?, Val::var(usize::MAX / 2)),
+            };
+            call = Tm::App(Rc::new(call), Rc::new(a), icit, m, crate::core::Pos::NONE);
+            ty = apply_closure(&self.g, &c, va);
+        }
+        if expl.next().is_some() {
+            return None;
+        }
+        Some((vec![call], text))
     }
 
     /// The obligations of one class's function `f` used at a refinement
@@ -3346,18 +4652,18 @@ impl Elab {
         let base_ty = self.alias_base(alias_ty);
         let mut cx = match call {
             Some((cx, _, _)) => cx.clone(),
-            None => (*ad.cx).clone(),
+            None => ad.cx.clone(),
         };
         let alias_s = self.show_val(&cx, alias_ty);
         let base_s = self.show_val(&cx, &base_ty);
         let span = call.map_or(ad.span, |c| c.2);
-        let fty = eval(&self.g, &Rc::new(Vec::new()), &self.g.defs[f.0 as usize].ty);
+        let fty = eval(&self.g, &crate::core::Env::new(), &self.g.defs[f.0 as usize].ty);
         // The arguments: the call's, or the class's types, the dictionary
         // and a local for each other binder.
         let call_args: Option<Vec<(Val, Icit, Mult)>> = call.map(|(cx, t, _)| {
             let mut rev = Vec::new();
             let mut h: &Tm = t;
-            while let Tm::App(g, a, i, m) = h {
+            while let Tm::App(g, a, i, m, _) = h {
                 rev.push((self.eval(cx, a), *i, *m));
                 h = g;
             }
@@ -3370,7 +4676,7 @@ impl Elab {
         let mut args_t: Vec<(Val, Icit, Mult)> = Vec::new();
         let mut params: Vec<(usize, String, Val, Val)> = Vec::new();
         for i in 0..lay.arity {
-            let (Val::Pi(x, m, icit, dt, ct), Val::Pi(_, _, _, db, cb)) = (self.force(&ty_t), self.force(&ty_b)) else { return };
+            let (Val::Pi(x, m, icit, dt, ct, _), Val::Pi(_, _, _, db, cb, _)) = (self.force(&ty_t), self.force(&ty_b)) else { return };
             let (vt, vb) = match (&call_args, lay.pos[i]) {
                 (Some(a), _) => {
                     let Some((v, _, _)) = a.get(i) else { return };
@@ -3399,7 +4705,7 @@ impl Elab {
         let lvl = cx.lvl();
         let mut value = Tm::Def(f);
         for (a, i, m) in &args_t {
-            value = Tm::App(Rc::new(value), Rc::new(quote(&self.g, lvl, a)), *i, *m);
+            value = Tm::App(Rc::new(value), Rc::new(quote(&self.g, lvl, a)), *i, *m, crate::core::Pos::NONE);
         }
         // Without a call: the class's preconditions hold of the arguments.
         if call.is_none() {
@@ -3414,7 +4720,18 @@ impl Elab {
             }
         }
         let call_text = call.map(|(_, _, s)| self.src_text(s));
-        let kind = |param: Option<String>, inside: bool| ObKind::AtAlias {
+        // The instance that runs: the class at its types, the alias's base
+        // in the alias's place (`Conv Bool Int`).
+        let inst_s = std::iter::once(cname.clone())
+            .chain(ad.tys.iter().enumerate().map(|(k, t)| {
+                let t = if k == ad.pos { base_ty.clone() } else { t.clone() };
+                let s = self.show_val(&cx, &t);
+                if s.contains(' ') && !(s.starts_with('(') && s.ends_with(')')) { format!("({s})") } else { s }
+            }))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let kind = |param: Option<super::AliasParam>, inside: bool, whole: Option<(String, String)>| ObKind::AtAlias {
+            inst: inst_s.clone(),
             class: cname.clone(),
             alias: alias_s.clone(),
             base: base_s.clone(),
@@ -3422,18 +4739,27 @@ impl Elab {
             call: call_text.clone(),
             param,
             inside,
+            whole,
         };
         let falsity = quote(&self.g, lvl, &self.g.bool_val(false));
         let saved = self.cur_fn;
         self.cur_fn = ad.owner;
+        // The instance's own types for its parameters and result, from its
+        // signature, at these arguments.
+        let (inst_params, inst_result) = self.inst_param_types(ad.members.get(&member).copied(), &args_t);
         // Its result.
         let env = cx.env.to_vec();
-        match self.alias_goals(&env, &value, &ty_t, &ty_b, &mut Vec::new()) {
-            Some(goals) => {
-                for (g, text, d) in goals {
+        let top = self.alias_at_top(lvl, &ty_t, &ty_b);
+        let goals = match self.alias_goals(&env, lvl, &value, &ty_t, &ty_b, inst_result.as_ref(), &mut Vec::new()) {
+            Ok(goals) => goals,
+            Err(_) => vec![AliasGoal::Part { t: None, b: None, inst: None, each: None, inside: false }],
+        };
+        for goal in goals {
+            match goal {
+                AliasGoal::Value(g, text, d) => {
                     // The result itself is shown as the call; a value inside
-                    // it by the alias's own name.
-                    let inside = matches!(g, Tm::Case(..));
+                    // it (a tuple's part, `Some`'s) by the alias's own name.
+                    let inside = !top;
                     let text = match (&call_text, inside) {
                         (Some(c), false) => {
                             let subject = self.alias_subject.get(&d).map(|s| s.to_string()).unwrap_or_default();
@@ -3442,68 +4768,191 @@ impl Elab {
                         _ => text,
                     };
                     let goal = self.eval(&cx, &g);
-                    self.oblige(&cx, span, kind(None, inside), text, goal, None);
+                    self.oblige(&cx, span, kind(None, inside, None), text, goal, None);
+                }
+                AliasGoal::Part { t, b, inst, each, inside } => {
+                    let whole = t.as_ref().zip(b.as_ref()).map(|(t, b)| (self.show_val(&cx, t), self.show_val(&cx, b)));
+                    // The instance's signature gives it a type that implies
+                    // the class's at the alias (#579): `List Nat`, `Tree Small`,
+                    // `(x~Int -> y~Int, y >= 0)` for `Int -> Nat`.
+                    if let (Some(t), Some(i)) = (&t, &inst) {
+                        let n = self.obligations.len();
+                        if self.refined_implies(&cx, t, i, span, kind(None, inside, whole.clone())) {
+                            continue;
+                        }
+                        self.obligations.truncate(n);
+                    }
+                    // A list: `list.all` of its elements, from what the
+                    // prover knows of it (the instance's postconditions).
+                    if let Some((gs, text)) = each {
+                        for g in gs {
+                            let goal = self.eval(&cx, &g);
+                            self.oblige(&cx, span, kind(None, inside, whole.clone()), text.clone(), goal, None);
+                        }
+                        continue;
+                    }
+                    let goal = self.eval(&cx, &falsity);
+                    self.oblige(&cx, span, kind(None, inside, whole), String::new(), goal, None);
                 }
             }
-            None => {
-                let goal = self.eval(&cx, &falsity);
-                self.oblige(&cx, span, kind(None, true), format!("every value of `{alias_s}` in its result"), goal, None);
-            }
         }
-        // Its function parameters: called by the instance only with
-        // values of the alias. The instance's own types for them, where
-        // its function has a signature of its own (#225).
-        let inst_fn = ad.members.get(&member).copied();
-        let mut inst_params: Vec<Val> = Vec::new();
-        if let Some(g) = inst_fn {
-            let mut ty = eval(&self.g, &Rc::new(Vec::new()), &self.g.defs[g.0 as usize].ty);
-            let mut k = 0;
-            while let Val::Pi(_, _, icit, d, c) = self.force(&ty) {
-                if icit == Icit::Expl {
-                    inst_params.push((*d).clone());
-                }
-                ty = apply_closure(&self.g, &c, Val::var(usize::MAX / 4 + k));
-                k += 1;
-            }
-        }
-        let class_expl: Vec<usize> = (0..lay.arity).filter(|i| params.iter().any(|p| p.0 == *i)).collect();
+        // Its function parameters: the instance calls them with values it
+        // gives, and hands them functions giving such values. The class's
+        // type for each at the alias must imply the instance's own (its
+        // signature's, #225, else the class's at the base), as a refined
+        // function type does (#579): at any depth, refinements written as
+        // aliases or inline.
         for (i, x, dt, db) in params {
-            if !self.alias_differs(lvl, &dt, &db, false, 0) {
+            if !self.alias_differs(lvl, &dt, &db, false) {
                 continue;
             }
-            // The instance's type for the same parameter, among its explicit ones.
-            let nth = class_expl.iter().position(|j| *j == i);
-            let idom = nth.and_then(|n| inst_params.get(n + (inst_params.len().saturating_sub(class_expl.len()))).cloned());
-            let mut ok = false;
-            if let (Val::Pi(y, _, _, at, _), Val::Pi(_, _, _, ab, _)) = (self.force(&self.peel(&dt)), self.force(&self.peel(&db))) {
-                let pt = self.peel(&at);
-                let head = self.refined_alias(&pt).filter(|(d, _)| self.refined_alias(&self.peel(&ab)).is_none_or(|(e, _)| e != *d));
-                let rest_same = !self.alias_differs(lvl, &dt, &db, false, 0) || head.is_some();
-                if let (Some((d, args)), true) = (head, rest_same) {
-                    // The instance's domain for it, if it is in this context.
-                    let dom = idom
-                        .and_then(|t| match self.force(&self.peel(&t)) {
-                            Val::Pi(_, _, _, a, _) => Some((*a).clone()),
-                            _ => None,
-                        })
-                        .filter(|a| !mentions_dangling(&quote(&self.g, lvl, a), lvl));
-                    let dom = dom.unwrap_or((*ab).clone());
-                    let mut cx2 = cx.clone();
-                    let l = cx2.bind(&y, dom, Mult::Zero);
-                    for (_, p, mut e) in self.alias_chain(d, args) {
-                        e.push(Val::var(l));
-                        let goal = self.inst_pred(&p, e);
-                        self.oblige(&cx2, span, kind(Some(x.clone()), false), p.text.clone(), goal, None);
-                    }
-                    ok = true;
-                }
-            }
-            if !ok {
+            let param = Some(self.alias_param(&cx, &x, &dt, &db, &alias_s));
+            let idom = inst_params.get(&i).cloned().unwrap_or(db);
+            if !self.refined_implies(&cx, &idom, &dt, span, kind(param.clone(), false, None)) {
                 let goal = self.eval(&cx, &falsity);
-                self.oblige(&cx, span, kind(Some(x.clone()), false), format!("every value it gives `{x}` is a `{alias_s}`"), goal, None);
+                self.oblige(&cx, span, kind(param, false, None), format!("every value it gives `{x}` is a `{alias_s}`"), goal, None);
             }
         }
         self.cur_fn = saved;
+    }
+
+    /// The places in `t` where it has a refinement alias that `b`, the same
+    /// type at the alias's base, doesn't, at which a value is produced
+    /// (`co`), as `alias_differs` finds them: each as the steps reaching it.
+    /// However deep (a worklist), in order; a message names at most five.
+    fn alias_paths(&self, lvl: usize, t: &Val, b: &Val, co: bool) -> Vec<Vec<Step>> {
+        let mut out = Vec::new();
+        let mut work = vec![(lvl, t.clone(), b.clone(), co, Vec::new())];
+        while let Some((lvl, t, b, co, path)) = work.pop() {
+            if out.len() > 4 {
+                break;
+            }
+            let (pt, pb) = (self.peel(&t), self.peel(&b));
+            if co {
+                if let Some((d, _)) = self.refined_alias(&pt) {
+                    if self.refined_alias(&pb).is_none_or(|(e, _)| e != d) {
+                        out.push(path);
+                        continue;
+                    }
+                }
+            }
+            let at = |step: Step, x: &Val, y: &Val, co: bool, lvl: usize| {
+                let mut p = path.clone();
+                p.push(step);
+                (lvl, x.clone(), y.clone(), co, p)
+            };
+            let mut next = Vec::new();
+            match (self.force(&pt), self.force(&pb)) {
+                (Val::TyCon(t1, a1), Val::TyCon(t2, a2)) if t1 == t2 && a1.len() == a2.len() => {
+                    let vs = self.variance(t1);
+                    for (k, (x, y)) in a1.iter().zip(a2.iter()).enumerate() {
+                        match vs.get(k) {
+                            Some(super::refine::Variance::Co) => next.push(at(Step::Part, x, y, co, lvl)),
+                            Some(super::refine::Variance::Contra) => next.push(at(Step::Other, x, y, !co, lvl)),
+                            _ => {
+                                next.push(at(Step::Other, x, y, co, lvl));
+                                next.push(at(Step::Other, x, y, !co, lvl));
+                            }
+                        }
+                    }
+                }
+                (Val::TupleTy(x), Val::TupleTy(y)) if x.len() == y.len() => {
+                    for (x, y) in x.iter().zip(y.iter()) {
+                        next.push(at(Step::Part, x, y, co, lvl));
+                    }
+                }
+                (Val::Pi(_, _, _, a1, c1, _), Val::Pi(_, _, _, a2, c2, _)) => {
+                    next.push(at(Step::Arg, &a1, &a2, !co, lvl));
+                    let (r1, r2) = (apply_closure(&self.g, &c1, Val::var(lvl)), apply_closure(&self.g, &c2, Val::var(lvl)));
+                    next.push(at(Step::Res, &r1, &r2, co, lvl + 1));
+                }
+                _ => {}
+            }
+            work.extend(next.into_iter().rev());
+        }
+        out
+    }
+
+    /// Function parameter `x` of type `t` at the alias (`b` at its base),
+    /// as a message about the values of the alias the instance gives it
+    /// says it (#254): where it gives them (its argument, a function's
+    /// results, …), from the places `t` has the alias.
+    fn alias_param(&self, cx: &Cx, x: &str, t: &Val, b: &Val, alias: &str) -> super::AliasParam {
+        let lvl = cx.lvl();
+        let paths = self.alias_paths(lvl, t, b, false);
+        let a = format!("`{alias}`");
+        let mut gives: Vec<String> = Vec::new();
+        let mut only: Vec<String> = Vec::new();
+        for p in &paths {
+            // A function of several arguments gives its results after the
+            // last: `Int -> Int -> t` is a function whose results are `t`s.
+            let mut p = p.clone();
+            p.dedup_by(|x, y| *x == Step::Res && *y == Step::Res);
+            let (g, o) = match p.split_first() {
+                Some((Step::Arg, rest)) => (given_one(rest, &a), given_all(rest, &a, false)),
+                _ => (None, None),
+            };
+            let g = g.unwrap_or_else(|| format!("a value that isn't a {a}"));
+            let o = o.unwrap_or_else(|| format!("{a}s"));
+            if !gives.contains(&g) {
+                gives.push(g);
+            }
+            if !only.contains(&o) {
+                only.push(o);
+            }
+        }
+        if gives.is_empty() {
+            gives.push(format!("a value that isn't a {a}"));
+            only.push(format!("{a}s"));
+        }
+        let direct = paths.iter().all(|p| p.as_slice() == [Step::Arg]);
+        let (bt, tt) = (self.peel(b), self.peel(t));
+        let accepts = match self.force(&bt) {
+            Val::Pi(_, _, _, d, _, _) => self.show_val(cx, &d),
+            _ => self.show_val(cx, &bt),
+        };
+        let example = (!direct).then(|| {
+            let s = self.show_val(cx, &tt);
+            if s.contains(' ') { format!("({s})") } else { s }
+        });
+        super::AliasParam { name: x.to_string(), gives: gives.join(" or "), only: only.join(" and "), accepts, example }
+    }
+
+    /// The types an instance's function `g` gives its explicit parameters,
+    /// by the class's binder each is (its explicit ones, in order), and its
+    /// result, at the class's arguments `args`: where `g`'s signature says
+    /// them in terms of `args` alone. None where the two don't line up.
+    fn inst_param_types(&self, g: Option<DefId>, args: &[(Val, Icit, Mult)]) -> (HashMap<usize, Val>, Option<Val>) {
+        let mut out = HashMap::new();
+        let Some(g) = g else { return (out, None) };
+        let class_expl: Vec<usize> = (0..args.len()).filter(|i| args[*i].1 == Icit::Expl).collect();
+        let mut ty = eval(&self.g, &crate::core::Env::new(), &self.g.defs[g.0 as usize].ty);
+        let (mut j, mut k) = (0, 0);
+        let mut found = Vec::new();
+        while let Val::Pi(_, _, icit, d, c, _) = self.force(&ty) {
+            // Its own implicit binders (an instance's type variables) are
+            // placeholders no context binds.
+            let v = match icit {
+                Icit::Expl => {
+                    let Some(i) = class_expl.get(j) else { return (out, None) };
+                    found.push((*i, (*d).clone()));
+                    j += 1;
+                    args[*i].0.clone()
+                }
+                _ => Val::var(PLACEHOLDER + k),
+            };
+            ty = apply_closure(&self.g, &c, v);
+            k += 1;
+        }
+        if j != class_expl.len() {
+            return (out, None);
+        }
+        for (i, d) in found {
+            if !mentions_placeholder(&self.g, &d) {
+                out.insert(i, d);
+            }
+        }
+        (out, Some(ty).filter(|t| !mentions_placeholder(&self.g, t)))
     }
 
     /// The dictionaries found through a refinement alias in this module
@@ -3513,20 +4962,36 @@ impl Elab {
     pub(super) fn alias_dict_obligations(&mut self) {
         let dicts = std::mem::take(&mut self.alias_dicts);
         let calls = std::mem::take(&mut self.class_calls);
+        let uses = std::mem::take(&mut self.class_value_uses);
+        let local_calls = std::mem::take(&mut self.class_local_calls);
         if dicts.is_empty() {
             return;
         }
-        // The calls whose dictionary is a request's.
-        let mut direct: HashMap<MetaId, (DefId, PendingPre)> = HashMap::new();
-        for c in calls {
-            let (h, spine) = c.call.spine();
-            let Tm::Def(f) = h else { continue };
-            let Some(lay) = self.method_layout(*f) else { continue };
-            if spine.len() < lay.arity {
-                continue;
+        // The calls whose dictionary is a request's: one, or each call of
+        // a local defined as the class's function (#252).
+        let mut direct: HashMap<MetaId, Vec<(DefId, PendingPre)>> = HashMap::new();
+        let calls = calls.into_iter().filter_map(|c| match c.call.spine() {
+            (Tm::Def(f), spine) => {
+                let lay = self.method_layout(*f)?;
+                match spine.get(lay.dict).map(|d| d.head()) {
+                    Some(Tm::Meta(m)) if spine.len() >= lay.arity => Some((*m, c)),
+                    _ => None,
+                }
             }
-            if let Tm::Meta(m) = spine[lay.dict].head() {
-                direct.insert(*m, (*f, c));
+            _ => None,
+        });
+        for (m, c) in calls.collect::<Vec<_>>().into_iter().chain(local_calls) {
+            if let Tm::Def(f) = c.call.head() {
+                direct.entry(m).or_default().push((*f, c));
+            }
+        }
+        // Its uses as a value: those not compared with an expected type
+        // are checked at any arguments, where they are.
+        let mut values: HashMap<MetaId, Vec<(DefId, Span)>> = HashMap::new();
+        for (m, f, span, _) in &uses {
+            let at = values.entry(*m).or_default();
+            if !uses.iter().any(|(n, _, s, checked)| n == m && s == span && *checked) && !at.contains(&(*f, *span)) {
+                at.push((*f, *span));
             }
         }
         let mut done = HashSet::new();
@@ -3537,38 +5002,146 @@ impl Elab {
             if !done.insert(key) {
                 continue;
             }
-            match ad.meta.and_then(|m| direct.get(&m)) {
-                Some((f, c)) => {
+            // Each call, and each use as a value (#252).
+            let cs = ad.meta.and_then(|m| direct.get(&m));
+            let used = ad.meta.is_some_and(|m| uses.iter().any(|u| u.0 == m));
+            if cs.is_some() || used {
+                for (f, c) in cs.into_iter().flatten() {
                     let (f, cx) = (*f, c.cx.clone());
                     let call = crate::core::zonk_metas(&self.g, cx.lvl(), &c.call);
-                    let span = c.span;
-                    self.alias_method_obligations(&ad, f, Some((&cx, &call, span)));
+                    self.alias_method_obligations(&ad, f, Some((&cx, &call, c.span)));
                 }
-                None => {
-                    let fs: Vec<DefId> = {
-                        let mut fs: Vec<DefId> =
-                            self.class_methods.iter().copied().filter(|f| self.method_layout(*f).is_some_and(|l| l.class == ad.class)).collect();
-                        fs.sort();
-                        fs
-                    };
-                    for f in fs {
-                        self.alias_method_obligations(&ad, f, None);
-                    }
+                for (f, span) in ad.meta.and_then(|m| values.get(&m)).into_iter().flatten() {
+                    let at = AliasDict { span: *span, ..ad.clone() };
+                    self.alias_method_obligations(&at, *f, None);
                 }
+                continue;
+            }
+            let mut fs: Vec<DefId> =
+                self.class_methods.iter().copied().filter(|f| self.method_layout(*f).is_some_and(|l| l.class == ad.class)).collect();
+            fs.sort();
+            for f in fs {
+                self.alias_method_obligations(&ad, f, None);
             }
         }
         self.in_spec = saved_spec;
     }
 }
 
-/// Whether `t`, a term at level `lvl`, mentions a variable bound outside
-/// any context (a placeholder for an instance's own binders).
-fn mentions_dangling(t: &Tm, lvl: usize) -> bool {
-    fn go(t: &Tm, depth: usize, lvl: usize) -> bool {
+/// One condition for a value of a type with a refinement alias inside to be
+/// of it, where the same type at the alias's base isn't (`alias_goals`).
+enum AliasGoal {
+    /// A goal about the value (under `match`es reaching the part), the
+    /// predicate as written, and the alias.
+    Value(Tm, String, DefId),
+    /// A part a finite walk doesn't reach (a recursive type, a function),
+    /// inside the value or the value itself: its type at the alias and at
+    /// the base (if they say nothing of values the walk bound), the
+    /// instance's own type for it (likewise), and for a list, the goals
+    /// that `list.all` its elements are of the alias, and how written.
+    Part { t: Option<Val>, b: Option<Val>, inst: Option<Val>, each: Option<(Vec<Tm>, String)>, inside: bool },
+}
+
+/// Whether `t` mentions one of the `n` innermost variables it is under.
+fn mentions_from(t: &Tm, n: usize) -> bool {
+    fn go(t: &Tm, depth: usize, n: usize) -> bool {
         match t {
-            Tm::Var(i) => *i >= depth + lvl,
-            _ => t.any_sub(|x, n| go(x, depth + n, lvl)),
+            Tm::Var(i) => *i >= depth && *i < depth + n,
+            _ => t.any_sub(|x, k| go(x, depth + k, n)),
         }
     }
-    go(t, 0, lvl)
+    go(t, 0, n)
+}
+
+/// The first level of the placeholders standing for an instance function's
+/// own binders, which no context binds.
+const PLACEHOLDER: usize = usize::MAX / 4;
+
+/// Whether `v` mentions a placeholder (`PLACEHOLDER` and above). Quoted
+/// above every level, so that none underflows.
+fn mentions_placeholder(g: &Globals, v: &Val) -> bool {
+    const TOP: usize = usize::MAX / 2;
+    fn go(t: &Tm, depth: usize) -> bool {
+        match t {
+            Tm::Var(i) if *i >= depth => TOP - 1 - (i - depth) >= PLACEHOLDER,
+            _ => t.any_sub(|x, n| go(x, depth + n)),
+        }
+    }
+    go(&quote(g, TOP, v), 0)
+}
+
+/// A step into a type, to a place a refinement alias is (#254): a
+/// function's argument or result, a part of a value (a covariant type
+/// argument, a tuple's component), or anything else.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Step {
+    Arg,
+    Res,
+    Part,
+    Other,
+}
+
+/// What a value given at `path` is, one of them, where it isn't of alias
+/// `a` (`a function whose results aren't `Nat`s`). None for a place this
+/// can't say.
+fn given_one(path: &[Step], a: &str) -> Option<String> {
+    match path {
+        [] => Some(format!("a value that isn't a {a}")),
+        [Step::Res, rest @ ..] => Some(format!("a function whose results {}", given_pred(rest, a, true)?)),
+        [Step::Part, rest @ ..] => Some(format!("a value with parts that {}", given_pred(rest, a, true)?)),
+        [Step::Arg, Step::Arg, rest @ ..] => Some(format!("a function that calls its function argument with {}", given_all(rest, a, true)?)),
+        _ => None,
+    }
+}
+
+/// The values given at `path`, all of them: those that aren't of alias `a`
+/// (`neg`), or those that are.
+fn given_all(path: &[Step], a: &str, neg: bool) -> Option<String> {
+    match path {
+        [] if neg => Some(format!("values that aren't {a}s")),
+        [] => Some(format!("{a}s")),
+        [Step::Res, rest @ ..] => Some(format!("functions whose results {}", given_pred(rest, a, neg)?)),
+        [Step::Part, rest @ ..] => Some(format!("values with parts that {}", given_pred(rest, a, neg)?)),
+        [Step::Arg, Step::Arg, rest @ ..] => Some(format!("functions that call their function arguments with {}", given_all(rest, a, neg)?)),
+        _ => None,
+    }
+}
+
+/// What the values at `path` are, said of several: `aren't `Nat`s`, `are
+/// functions whose results …`.
+fn given_pred(path: &[Step], a: &str, neg: bool) -> Option<String> {
+    match path {
+        [] if neg => Some(format!("aren't {a}s")),
+        [] => Some(format!("are {a}s")),
+        [Step::Part, rest @ ..] => Some(format!("have parts that {}", given_pred(rest, a, neg)?)),
+        _ => Some(format!("are {}", given_all(path, a, neg)?)),
+    }
+}
+
+/// A term with an error in it: one already reported.
+fn has_error(t: &Tm) -> bool {
+    matches!(t, Tm::Error) || t.any_sub(|x, _| has_error(x))
+}
+
+/// Whether `s` embeds in `t` (homeomorphic embedding): `t` is `s` with
+/// more around or inside it (`T Int` embeds in `T (List Int)`). Every
+/// endless sequence of types has one that embeds in a later one. Each pair
+/// of parts is decided once.
+fn embeds(s: &Tm, t: &Tm) -> bool {
+    fn go(s: &Tm, t: &Tm, memo: &mut HashMap<(usize, usize), bool>) -> bool {
+        let key = (s as *const Tm as usize, t as *const Tm as usize);
+        if let Some(b) = memo.get(&key) {
+            return *b;
+        }
+        let r = tm_eq(s, t)
+            || match (s, t) {
+                (Tm::TyConApp(a, xs), Tm::TyConApp(b, ys)) => a == b && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| go(x, y, memo)),
+                (Tm::TupleTy(xs), Tm::TupleTy(ys)) => xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| go(x, y, memo)),
+                _ => false,
+            }
+            || t.any_sub(|c, k| k == 0 && go(s, c, memo));
+        memo.insert(key, r);
+        r
+    }
+    go(s, t, &mut HashMap::new())
 }

@@ -1,4 +1,4 @@
-//! Arrays (D133, SPEC §14): `Array a`, its elements stored by layout.
+//! Arrays (#624, SPEC §14): `Array a`, its elements stored by layout.
 //!
 //! An array of `U8` is a bytes object (`K_BYTES`), so `Bytes` is unchanged.
 //! Any other array is a `K_ARRAY` object: its layout in the header's tag,
@@ -7,7 +7,11 @@
 //! pointer to its first element and the array whose elements they are,
 //! which it holds a reference to: slicing takes constant time. Reading goes by the header; code that creates
 //! an array is given the layout of its element type (a type argument's
-//! word, `layout_word`).
+//! word, `layout_word`). An array (not a slice) may have room for more
+//! elements than it has: the header's field count is then its elements'
+//! memory in words (`room`), which `++` appending in place fills, and
+//! grows by doubling, so a string built a piece at a time is copied a
+//! number of times logarithmic in its length.
 
 use crate::num::Num;
 use crate::obj::*;
@@ -151,8 +155,29 @@ pub fn size(a: W) -> usize {
     if is_slice(a) {
         HDR + 24
     } else {
-        HDR + 16 + (len(a) * layout(a).width()).div_ceil(8) * 8
+        HDR + 16 + room(a)
     }
+}
+
+/// The bytes an array (not a slice) has for its elements: its room if
+/// the header records one, else what its length needs.
+#[inline]
+pub fn room(a: W) -> usize {
+    match nfields(a) {
+        0 => (len(a) * layout(a).width()).next_multiple_of(8),
+        words => 8 * words,
+    }
+}
+
+/// The most room the header records, in words; an array with more has
+/// exactly what its length needs.
+const MAX_ROOM: usize = 0xff_ffff;
+
+/// `a`'s header with room for `bytes` (a multiple of 8).
+fn set_room(a: W, bytes: usize) {
+    let words = if bytes / 8 <= MAX_ROOM { bytes / 8 } else { 0 };
+    let h = unsafe { &mut *(a as *mut Hdr) };
+    h.info = (h.info & !(0xff_ffff << 8)) | ((words as u64) << 8);
 }
 
 /// The references an array or bytes object holds, for freeing: a slice's
@@ -167,7 +192,7 @@ pub fn held(a: W) -> impl Iterator<Item = W> {
 }
 
 /// A new array of `n` elements laid out as `l`, its elements unset. A size
-/// no machine word holds is one no machine has: out of memory (D184).
+/// no machine word holds is one no machine has: out of memory (#667).
 fn alloc_array(l: Layout, n: usize) -> W {
     let bytes = n.checked_mul(l.width()).and_then(|b| b.checked_next_multiple_of(8)).and_then(|b| b.checked_add(HDR + 16));
     let Some(size) = bytes else { crate::fatal("out of memory") };
@@ -233,12 +258,39 @@ pub fn from_items(l: Layout, items: Vec<W>) -> W {
 }
 
 /// A new array of `n` copies of `x` (borrowed), laid out as `l` (or with
-/// one word per element, if `l` can't hold `x`): one allocation.
+/// one word per element, if `l` can't hold `x`): one allocation, `x`
+/// decoded once and the elements filled as a block (#729). For `Words`,
+/// `x`'s reference count is raised by `n` at once.
 pub fn repeat(l: Layout, n: usize, x: W) -> W {
     let l = if l.holds(x) { l } else { Words };
     let a = alloc_array(l, n);
-    for i in 0..n {
-        put(a, l, i, dup(x));
+    if n == 0 {
+        return a;
+    }
+    let v = match l {
+        Words => 0,
+        Bool => (x == bool_w(true)) as i128,
+        _ => match num_of(x) {
+            Num::S(v) => v,
+            Num::B(_) => unreachable!("a packed layout holds only fixed-width numbers"),
+        },
+    };
+    // A new array's elements start a word after its length: aligned for
+    // every width.
+    let p = data(a);
+    unsafe {
+        match l {
+            Words => {
+                if is_ptr(x) {
+                    hdr(x).rc.fetch_add(n as i64, std::sync::atomic::Ordering::Relaxed);
+                }
+                std::slice::from_raw_parts_mut(p as *mut W, n).fill(x);
+            }
+            U8 | I8 | Bool => std::ptr::write_bytes(p, v as u8, n),
+            U16 => std::slice::from_raw_parts_mut(p as *mut u16, n).fill(v as u16),
+            U32 | I32 => std::slice::from_raw_parts_mut(p as *mut u32, n).fill(v as u32),
+            U64 | I64 => std::slice::from_raw_parts_mut(p as *mut u64, n).fill(v as u64),
+        }
     }
     a
 }
@@ -303,8 +355,17 @@ pub fn advance(a: W, i: usize) -> W {
     slice(a, i, n)
 }
 
-/// `a ++ b` (both borrowed): the narrowest layout holding both.
+/// `a ++ b` (both borrowed): the narrowest layout holding both, or the
+/// other side itself if one is empty.
 pub fn concat(a: W, b: W) -> W {
+    // Arrays don't change once others can see them: an empty side gives
+    // the other.
+    if len(b) == 0 {
+        return dup(a);
+    }
+    if len(a) == 0 {
+        return dup(b);
+    }
     let (la, lb) = (layout(a), layout(b));
     if la == lb && la != Words {
         let w = la.width();
@@ -321,31 +382,116 @@ pub fn concat(a: W, b: W) -> W {
     from_items(la.join(lb), v)
 }
 
+/// `parts[0] ++ parts[1] ++ …` (each borrowed): one new array, each element
+/// copied once, laid out to hold them all. An empty part adds nothing; with
+/// one part not empty, the result is that part.
+pub fn concat_all(parts: &[W]) -> W {
+    let full: Vec<W> = parts.iter().copied().filter(|p| len(*p) > 0).collect();
+    match full[..] {
+        [] => return dup(parts[0]),
+        [p] => return dup(p),
+        _ => {}
+    }
+    let l = full.iter().map(|p| layout(*p)).reduce(Layout::join).unwrap();
+    let n = full.iter().map(|p| len(*p)).sum();
+    if l != Words && full.iter().all(|p| layout(*p) == l) {
+        let (w, r) = (l.width(), alloc_array(l, n));
+        let mut at = 0;
+        for &p in &full {
+            unsafe { std::ptr::copy_nonoverlapping(data(p), data(r).add(at * w), len(p) * w) };
+            at += len(p);
+        }
+        return r;
+    }
+    let mut items = full.iter().flat_map(|p| (0..len(*p)).map(move |i| get(*p, i)));
+    build(l, n, |_| items.next().unwrap())
+}
+
+/// The room, in bytes, for elements needing `need` (a multiple of 8) after
+/// an array with room `have`: as it is if they fit, else doubled, so
+/// appending a piece at a time copies the elements a logarithmic number of
+/// times; past what the header records, just what is needed.
+fn grown(need: usize, have: usize) -> usize {
+    if need <= have { have } else { doubled(need, have) }
+}
+
+/// `need` bytes or twice `have`, whichever is more, as long as the header
+/// can record it.
+fn doubled(need: usize, have: usize) -> usize {
+    let grown = need.max(have.saturating_mul(2));
+    if grown / 8 <= MAX_ROOM { grown } else { need }
+}
+
+/// `a ++ b` in a new array of layout `l` (packed, both's) with `bytes` of
+/// room (at least what they need, a multiple of 8).
+fn grown_copy(a: W, b: W, l: Layout, bytes: usize) -> W {
+    let (n, m, w) = (len(a), len(b), l.width());
+    let Some(size) = bytes.checked_add(HDR + 16) else { crate::fatal("out of memory") };
+    let r = if l == U8 { alloc_obj(info(K_BYTES, 0, 0), size) } else { alloc_obj(info(K_ARRAY, 0, l as u64), size) };
+    set_slot(r, 0, (n + m) as u64);
+    set_slot(r, 1, 0);
+    set_room(r, bytes);
+    unsafe {
+        std::ptr::copy_nonoverlapping(data(a), data(r), n * w);
+        std::ptr::copy_nonoverlapping(data(b), data(r).add(n * w), m * w);
+    }
+    r
+}
+
 /// `a ++ b`, `a` owned and `b` borrowed: when `a` is the only reference to
 /// its storage (not a slice, not `b`) and `b` has its layout, `b`'s elements
 /// are written after `a`'s in place, its memory grown if they don't fit;
 /// otherwise a new array, and `a` dropped.
+/// `a ++ b`, `a` owned and `b` borrowed, when both are bytes (strings) and
+/// `b`'s bytes fit in the memory `a` already has and no one else holds:
+/// written after `a`'s. `None` (and nothing done) otherwise. Appending a
+/// few bytes to a string being built is the common case of `++`.
+#[inline]
+pub fn append_in_room(a: W, b: W) -> Option<W> {
+    if !(is_kind(a, K_BYTES) && is_kind(b, K_BYTES)) || a == b || is_slice(a) || !unique(a) {
+        return None;
+    }
+    let (n, m) = (len(a), len(b));
+    if n + m > room(a) {
+        return None;
+    }
+    unsafe { std::ptr::copy_nonoverlapping(data(b), data(a).add(n), m) };
+    set_slot(a, 0, (n + m) as u64);
+    Some(a)
+}
+
+#[inline]
 pub fn concat_own(a: W, b: W) -> W {
+    let (n, m) = (len(a), len(b));
+    if m == 0 {
+        return a;
+    }
+    if n == 0 {
+        drop_w(a);
+        return dup(b);
+    }
     let l = layout(a);
-    if l != layout(b) || a == b || !unique(a) || is_slice(a) {
-        let r = concat(a, b);
+    let w = l.width();
+    let have = room(a);
+    let Some(need) = (n + m).checked_mul(w).and_then(|b| b.checked_next_multiple_of(8)) else { crate::fatal("out of memory") };
+    if l != layout(b) || a == b || is_slice(a) || !unique(a) {
+        // Others see `a`: a copy, which is a step of growth as much as
+        // `realloc` is, so it doubles the room too: a string built from a
+        // shared one (a literal, a character) grows as one of its own does.
+        let r = if l == layout(b) && l != Words { grown_copy(a, b, l, doubled(need, have)) } else { concat(a, b) };
         drop_w(a);
         return r;
     }
-    let w = l.width();
-    let (n, m) = (len(a), len(b));
-    let old = size(a);
-    let Some(new) = (n + m).checked_mul(w).and_then(|b| b.checked_next_multiple_of(8)).and_then(|b| b.checked_add(HDR + 16)) else {
-        crate::fatal("out of memory")
-    };
-    let a = if new > old {
-        // The old layout is the one it was allocated with: its size is
-        // computed from its length, like `size`.
-        let p = unsafe { std::alloc::realloc(a as *mut u8, std::alloc::Layout::from_size_align(old, 8).unwrap(), new) };
+    let a = if need > have {
+        let new = grown(need, have);
+        let Some(size) = new.checked_add(HDR + 16) else { crate::fatal("out of memory") };
+        let p = unsafe { std::alloc::realloc(a as *mut u8, std::alloc::Layout::from_size_align_unchecked(HDR + 16 + have, 8), size) };
         if p.is_null() {
             crate::fatal("out of memory");
         }
-        p as W
+        let a = p as W;
+        set_room(a, new);
+        a
     } else {
         a
     };
@@ -391,25 +537,19 @@ pub fn reverse(a: W) -> W {
     from_items(layout(a), v)
 }
 
-pub fn equal(a: W, b: W, eq: &dyn Fn(W, W) -> Result<bool, &'static str>) -> Result<bool, &'static str> {
+/// Whether arrays `a` and `b` are equal, where that needs no look at their
+/// elements one by one: of different lengths, or stored alike in bytes.
+/// `None`: compared element by element (`ops::equal`).
+pub fn equal_flat(a: W, b: W) -> Option<bool> {
     let (n, la, lb) = (len(a), layout(a), layout(b));
     if n != len(b) {
-        return Ok(false);
+        return Some(false);
     }
     if la == lb && la != Words {
         let w = la.width();
-        return Ok(unsafe { std::slice::from_raw_parts(data(a), n * w) == std::slice::from_raw_parts(data(b), n * w) });
+        return Some(unsafe { std::slice::from_raw_parts(data(a), n * w) == std::slice::from_raw_parts(data(b), n * w) });
     }
-    for i in 0..n {
-        let (x, y) = (get(a, i), get(b, i));
-        let e = eq(x, y);
-        drop_w(x);
-        drop_w(y);
-        if !e? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    None
 }
 
 /// A type argument's word for an element type: its layout.
@@ -445,6 +585,22 @@ mod tests {
         assert_eq!(U32.join(I32), I64);
         assert_eq!(U64.join(I8), Words);
         assert_eq!(Bool.join(U8), Words);
+    }
+
+    #[test]
+    fn shared_copy_grows() {
+        // `a ++ b` with `a` shared copies it, with room for twice `a`, so
+        // appending to the copy is in place.
+        let (a, b, c) = (new_bytes(b"q"), new_bytes(b"r"), new_bytes(b"stuvwxyz"));
+        let keep = dup(a);
+        let r = concat_own(a, b);
+        assert_eq!((len(r), room(r)), (2, 16));
+        let s = concat_own(r, c);
+        assert_eq!((s, len(s), room(s), blob(s)), (r, 10, 16, &b"qrstuvwxyz"[..]));
+        assert_eq!(blob(keep), b"q");
+        for x in [s, keep, b, c] {
+            drop_w(x);
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 module past_errors
 
 # A syntax error, and still a proof failure and a false `check` in the other
-# declarations (D122): each in its phase.
+# declarations (#599): each in its phase.
 
 fn broken x -> r : x~Nat, r~Nat
     x + + 1
@@ -9,4 +9,7 @@ fn broken x -> r : x~Nat, r~Nat
 fn unproven x -> r : x~Nat, r~Nat, r > 5
     x
 
-check unproven 1 == 2
+fn proven x -> r : x~Nat, r~Nat
+    x
+
+check proven 1 == 2

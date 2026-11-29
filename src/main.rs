@@ -1,29 +1,81 @@
-//! `ckc`, the compiler's command-line driver (D96).
+//! `ckc`, the compiler's command-line driver (#587).
 
+use std::alloc::{GlobalAlloc, Layout};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
 
 #[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static GLOBAL: Heap = Heap;
+
+/// mimalloc, counting the bytes in use and their peak when
+/// `CHECKERS_PEAK_HEAP=1` asks for it (printed at exit). Unlike the
+/// process's peak resident memory, the peak is exact and the same in every
+/// run: it holds neither the allocator's free pages nor Z3's memory nor the
+/// program's code, so a test can tell how memory grows with a program from
+/// small programs (`tests/scaling.rs`).
+struct Heap;
+
+static COUNTING: AtomicBool = AtomicBool::new(false);
+// Signed: a block allocated before counting starts may be freed after.
+static IN_USE: AtomicIsize = AtomicIsize::new(0);
+static PEAK: AtomicIsize = AtomicIsize::new(0);
+
+impl Heap {
+    fn grew(n: usize) {
+        if COUNTING.load(Relaxed) {
+            let n = n as isize;
+            let now = IN_USE.fetch_add(n, Relaxed) + n;
+            PEAK.fetch_max(now, Relaxed);
+        }
+    }
+    fn shrank(n: usize) {
+        if COUNTING.load(Relaxed) {
+            IN_USE.fetch_sub(n as isize, Relaxed);
+        }
+    }
+}
+
+// SAFETY: each call is mimalloc's; the counts don't touch the memory.
+unsafe impl GlobalAlloc for Heap {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        Heap::grew(layout.size());
+        unsafe { mimalloc::MiMalloc.alloc(layout) }
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        Heap::grew(layout.size());
+        unsafe { mimalloc::MiMalloc.alloc_zeroed(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        Heap::shrank(layout.size());
+        unsafe { mimalloc::MiMalloc.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // Both blocks are held while the contents move.
+        Heap::grew(new_size);
+        Heap::shrank(layout.size());
+        unsafe { mimalloc::MiMalloc.realloc(ptr, layout, new_size) }
+    }
+}
 
 const USAGE: &str = "\
 ckc — the Checkers compiler (usually run through `checkers`, the build tool)
 
 USAGE:
-    ckc run [--unverified] [--threads N] [--overlay MAP] <FILE.ck> [ARG]...
+    ckc run [--threads N] [--overlay MAP] <FILE.ck> [ARG]...
                                                check and prove, then run `main` with ARGs
                                                (N worker threads, default: cores; 1 is deterministic)
-    ckc build [--unverified | --release] <FILE.ck> -o <PROGRAM>
+    ckc build [--release] <FILE.ck> -o <PROGRAM>
                                                check and prove, then write an executable
                                                (its threads: CHECKERS_THREADS, default: cores);
                                                --release refuses any `admit` the program relies on
-    ckc trust <FILE.ck>                        print the trust ledger (what Z3, admits and checks vouch for)
     ckc check [--deny-warnings] <FILE.ck>...   type-check and run `check`s; report diagnostics
     ckc check --json [--overlay MAP] <FILE.ck> the same as JSON lines, phase by phase, for tools (§15.5);
                                                MAP is a JSON object from paths to unsaved text
                                                (`-`: read it from standard input)
 
-    check, run, build, trust and stage reuse Z3's answers from `.checkers/` beside the
-    file; --no-cache (before the file) or CHECKERS_NO_CACHE=1 turns that off.
+    check, run, build and stage reuse Z3's answers from `.checkers/` beside the
+    file; --no-cache (before the file) or CHECKERS_NO_CACHE=1 turns that off, and
+    CHECKERS_CACHE_STATS=1 prints how many were reused, on standard error.
 
     Before the file, packages (`checkers` passes these from checkers.json):
       --package NAME=DIR    a dependency, importable as `NAME.module`
@@ -40,26 +92,36 @@ USAGE:
 ";
 
 fn main() -> ExitCode {
+    let peak_heap = std::env::var_os("CHECKERS_PEAK_HEAP").is_some();
+    // Counted from here: what was allocated before isn't freed after.
+    COUNTING.store(peak_heap, Relaxed);
     // The elaborator recurses deeply, so everything runs on a big stack.
     let code = checkers::with_big_stack(|| {
         let args: Vec<String> = std::env::args().skip(1).collect();
         cli(&args)
     });
+    if peak_heap {
+        eprintln!("peak heap: {} bytes", PEAK.load(Relaxed));
+    }
     ExitCode::from(code)
 }
 
 static NO_CACHE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Cache Z3's answers beside `path`'s module root (D100), unless
+/// Cache Z3's answers beside `path`'s module root (#591), unless
 /// `--no-cache` or `CHECKERS_NO_CACHE` says not to.
 fn use_cache(path: &str) {
     let off = NO_CACHE.load(std::sync::atomic::Ordering::Relaxed) || std::env::var_os("CHECKERS_NO_CACHE").is_some();
     checkers::verify::set_cache((!off).then(|| checkers::dir_of(path).join(".checkers")));
+    // The standard library's proofs, kept apart, with `--no-cache` too: for
+    // the golden tests only, which share one directory between all their
+    // processes. Not described to users.
+    checkers::verify::set_std_cache(std::env::var_os("CHECKERS_STD_CACHE").filter(|d| !d.is_empty()).map(Into::into));
 }
 
 fn cli(args: &[String]) -> u8 {
     // Options before the file (after it, arguments are the program's):
-    // `--no-cache`, and the packages of this build (D111).
+    // `--no-cache`, and the packages of this build (#608).
     let first_file = args.iter().position(|a| a.ends_with(".ck")).unwrap_or(args.len());
     let mut kept: Vec<String> = Vec::new();
     let mut pkgs = checkers::elab::stdlib::Packages::default();
@@ -123,7 +185,6 @@ fn cli(args: &[String]) -> u8 {
     let code = match args.first().map(String::as_str) {
         Some("run") => return run(&args[1..]),
         Some("build") => return build(&args[1..]),
-        Some("trust") => return trust(&args[1..]),
         Some("stage") => return stage(&args[1..]),
         Some("check") => check(&args[1..]),
         Some("complete") => complete(&args[1..]),
@@ -152,10 +213,6 @@ fn cli(args: &[String]) -> u8 {
     }
 }
 
-fn trust(args: &[String]) -> u8 {
-    checked("trust", args, |c| &c.ledger)
-}
-
 fn stage(args: &[String]) -> u8 {
     checked("stage", args, |c| &c.staged)
 }
@@ -178,15 +235,10 @@ fn checked(command: &str, args: &[String], shown: impl Fn(&checkers::Checked) ->
 }
 
 fn run(args: &[String]) -> u8 {
-    let mut unverified = false;
     let mut threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let mut args = args;
     loop {
         match args.first().map(String::as_str) {
-            Some("--unverified") => {
-                unverified = true;
-                args = &args[1..];
-            }
             // Before the file only: what follows it is the program's.
             Some("--overlay") => {
                 if take_overlay(&args[..args.len().min(2)]).is_err() {
@@ -204,6 +256,10 @@ fn run(args: &[String]) -> u8 {
                 }
                 args = &args[2..];
             }
+            Some(o) if o.starts_with("--") => {
+                eprintln!("error: `run` has no option `{o}`\n\n{USAGE}");
+                return 2;
+            }
             _ => break,
         }
     }
@@ -216,24 +272,26 @@ fn run(args: &[String]) -> u8 {
         Err(_) => return 2,
     };
     use_cache(path);
-    let ran = checkers::run(path, &text, &checkers::dir_of(path), &args[1..], unverified, threads);
+    let ran = checkers::run(path, &text, &checkers::dir_of(path), &args[1..], threads);
     eprint!("{}", ran.report);
     ran.code
 }
 
 fn build(args: &[String]) -> u8 {
-    let mut unverified = false;
     let mut release = false;
     let mut out: Option<String> = None;
     let mut file: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--unverified" => unverified = true,
             "--release" => release = true,
             "-o" => {
                 i += 1;
                 out = args.get(i).cloned();
+            }
+            o if o.starts_with("--") => {
+                eprintln!("error: `build` has no option `{o}`\n\n{USAGE}");
+                return 2;
             }
             f => file = Some(f.to_string()),
         }
@@ -243,16 +301,12 @@ fn build(args: &[String]) -> u8 {
         eprintln!("error: `build` needs a file and `-o PROGRAM`\n\n{USAGE}");
         return 2;
     };
-    if release && unverified {
-        eprintln!("error: `--release` builds only proven programs, so it can't be used with `--unverified`");
-        return 2;
-    }
     let text = match read(&path) {
         Ok(t) => t,
         Err(_) => return 2,
     };
     use_cache(&path);
-    let ran = checkers::build(&path, &text, &checkers::dir_of(&path), std::path::Path::new(&out), unverified, release);
+    let ran = checkers::build(&path, &text, &checkers::dir_of(&path), std::path::Path::new(&out), release);
     eprint!("{}", ran.report);
     ran.code
 }
@@ -297,7 +351,7 @@ fn take_overlay(args: &[String]) -> Result<Vec<&String>, ExitCode> {
     Ok(rest)
 }
 
-/// `ckc complete [--overlay MAP] FILE LINE COL` (D142).
+/// `ckc complete [--overlay MAP] FILE LINE COL` (#626).
 fn complete(args: &[String]) -> ExitCode {
     let rest = match take_overlay(args) {
         Ok(r) => r,
@@ -325,7 +379,7 @@ fn complete(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// `ckc index [--overlay MAP] FILE` (D161).
+/// `ckc index [--overlay MAP] FILE` (#648).
 fn index(args: &[String]) -> ExitCode {
     let rest = match take_overlay(args) {
         Ok(r) => r,
@@ -431,7 +485,7 @@ fn doc(args: &[String]) -> ExitCode {
 }
 
 /// `ckc doc --std`: every standard-library module's documentation, one
-/// after another (for links to it from pages outside it, D148 c).
+/// after another (for links to it from pages outside it, #642 c).
 fn doc_std() -> ExitCode {
     let dir = match checkers::elab::stdlib::dir() {
         Ok(d) => d,

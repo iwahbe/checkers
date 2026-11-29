@@ -22,7 +22,7 @@ path = "tests/golden.rs"
 harness = false
 
 [features]
-# Z3 is built from source and linked statically (D46). Turn it off to link a
+# Z3 is built from source and linked statically (#542). Turn it off to link a
 # libz3 that is already installed instead: faster to build, for development.
 default = ["static-z3"]
 static-z3 = ["z3-sys/vendored"]
@@ -41,10 +41,10 @@ cranelift-object = "0.137.1"
 cranelift-native = "0.137.1"
 target-lexicon = "0.13.5"
 
-# `wait4` for a child's peak memory in tests/scaling.rs; already a dependency
-# of the runtime (rt/).
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-libc = "0.2"
+# Code generation for other machines than this one, in unit tests: what
+# each returns in registers (src/native/mod.rs).
+[dev-dependencies]
+cranelift-codegen = { version = "0.137.1", features = ["x86", "arm64"] }
 
 # Z3, built from source (`static-z3`), is optimized in development builds
 # too: a debug Z3 is ~15 times slower, which can push a test's query past
@@ -58,6 +58,10 @@ debug = false
 # debug build's check time (11/15/2026).
 [profile.dev.package.cranelift-codegen]
 opt-level = 3
+# Cranelift's internal debug assertions are off: one of them walks each
+# block's dominators, n² for a function n blocks deep (a chain of n `+`).
+# Its IR verifier still runs, and every other crate keeps its assertions.
+debug-assertions = false
 [profile.dev.package.cranelift-frontend]
 opt-level = 3
 [profile.dev.package.cranelift-bforest]

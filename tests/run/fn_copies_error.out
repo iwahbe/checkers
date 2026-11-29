@@ -1,0 +1,5 @@
+-- stdout
+before
+-- stderr
+runtime error in `less`: `-` on `Nat` would go below zero (10 - 12)
+-- exit 70

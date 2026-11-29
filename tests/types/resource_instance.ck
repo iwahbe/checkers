@@ -1,4 +1,4 @@
-# A resource type may have instances (D156 i): a class function takes a
+# A resource type may have instances (#643 i): a class function takes a
 # resource exactly once, as any function does.
 module resource_instance
 
@@ -9,9 +9,9 @@ class Sink a
 
 instance Sink File
     fn sink f
-        files.close f
+        close f
 
-# Generic code takes a resource only as `own` (D39): so does a class's
+# Generic code takes a resource only as `own` (#533): so does a class's
 # function that generic code passes it to.
 fn drain x : x~own a, Sink a
     Sink.sink x
@@ -26,7 +26,7 @@ class Named a
 
 instance Named File
     fn name f
-        files.close f
+        close f
         "file"
 
 class Pair a
@@ -43,3 +43,8 @@ class Forget a
 instance Forget File
     fn forget f
         ()
+
+# Close `f`, whatever closing gives.
+fn close f : f~File
+    let _ = files.close f
+    ()
