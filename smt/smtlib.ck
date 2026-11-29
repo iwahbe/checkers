@@ -1853,16 +1853,20 @@ export fn shapes es -> r : es~List (SExpr src), r~List Shape
     list.map shape es
 
 # Whether `out` is how `render` writes `inp`, in a query whose declarations
-# are `sig`: the same, except that a constructor of a datatype without
-# parameters, written alone in `inp`, is `(as C D)` in `out`.
+# are `sig`: the same, except that a constructor written without `as` in
+# `inp` is `(as C D)` in `out`, or `(as C (D S …))` if its datatype has
+# parameters (which the reader took from the arguments' sorts). That the
+# sorts are the ones read is for the terms to show: `main roundtrip` also
+# compares the queries read.
 export fn same sig inp out -> r : sig~Sig, inp~Shape, out~Shape, r~Bool
     match (inp, out)
-        (Word a, Word b)                           -> a == b
-        (Numeric a, Numeric b)                     -> a == b
-        (Key a, Key b)                             -> a == b
-        (Word c, Group [Word a, Word c2, Word dn]) -> a == b"as" and c == c2 and bare_ctor sig c dn
-        (Group xs, Group ys)                       -> same_all sig xs ys
-        _                                          -> False
+        (Word a, Word b)                                        -> a == b
+        (Numeric a, Numeric b)                                  -> a == b
+        (Key a, Key b)                                          -> a == b
+        (Word c, Group [Word a, Word c2, Word dn])              -> a == b"as" and c == c2 and bare_ctor sig c dn
+        (Word c, Group [Word a, Word c2, Group (Word dn :: _)]) -> a == b"as" and c == c2 and parametric_of sig c dn
+        (Group xs, Group ys)                                    -> same_all sig xs ys
+        _                                                       -> False
 
 export fn same_all sig xs ys -> r : sig~Sig, xs~List Shape, ys~List Shape, r~Bool
     match (xs, ys)
@@ -1875,6 +1879,13 @@ export fn same_all sig xs ys -> r : sig~Sig, xs~List Shape, ys~List Shape, r~Boo
 fn bare_ctor sig c dn -> r : sig~Sig, c~Name, dn~Name, r~Bool
     match find_ctor sig.datatypes c 0
         Some (d, _) -> d < len sig.datatypes and sig.datatypes[d].name == dn and sig.datatypes[d].params == []
+        None        -> False
+
+# Whether `c` is a constructor of the datatype named `dn`, which has
+# parameters.
+fn parametric_of sig c dn -> r : sig~Sig, c~Name, dn~Name, r~Bool
+    match find_ctor sig.datatypes c 0
+        Some (d, _) -> d < len sig.datatypes and sig.datatypes[d].name == dn and sig.datatypes[d].params != []
         None        -> False
 
 # A shape as text.
