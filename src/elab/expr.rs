@@ -160,7 +160,9 @@ impl Elab {
             let v = Val::var(cx.lvl());
             cx.bind(x, (**a).clone(), *m);
             let body_ty = apply_closure(&self.g, c, v);
+            self.poly_use = matches!(e.kind, ExprKind::Var(_) | ExprKind::Con(_) | ExprKind::Field(..));
             let t = self.check(cx, e, &body_ty, tail);
+            self.poly_use = false;
             cx.pop();
             return Tm::Lam(x.clone(), *m, Icit::Impl, Rc::new(t));
         }
@@ -443,14 +445,15 @@ impl Elab {
         // Only a name is an application's head: an expression around one
         // (`(if c then f else g) x`) uses it as a value.
         let named = matches!(e.kind, ExprKind::Var(_) | ExprKind::Con(_) | ExprKind::Field(..));
+        let poly = std::mem::take(&mut self.poly_use);
         let head = std::mem::take(&mut self.in_app_head);
         self.in_app_head = head && named;
         let (t, ty) = self.infer_expr(cx, e);
         self.in_app_head = head;
         // A function's or constructor's type equations at a use of its name
         // as a value, whatever its arity (§9.3); an application's head is
-        // asked them at the application.
-        if named && !head {
+        // asked them at the application, a polymorphic value at its calls.
+        if named && !head && !poly {
             self.want_use_teqs(cx, &t, e.span);
         }
         (t, ty)

@@ -329,8 +329,8 @@ impl Elab {
         }
         let n = spec.n_binders;
         let given = args.len().min(n);
-        let teqs: Vec<TyEq> = spec.teqs.iter().filter(|q| !about_missing(q, n + 1, given)).cloned().collect();
         let names = spec.binder_names.clone();
+        let teqs: Vec<TyEq> = spec.teqs.iter().filter(|q| !about_missing(q, &names[given.min(names.len())..])).cloned().collect();
         let mut env: Vec<Val> = args[..given].iter().map(|a| self.eval(cx, a)).collect();
         env.extend((given..n).map(missing));
         env.push(self.eval(cx, call)); // the result slot; equations don't mention it
@@ -369,7 +369,9 @@ impl Elab {
             return;
         }
         let given = args.len().min(arity);
-        let teqs: Vec<TyEq> = self.con_teqs.get(&c).into_iter().flatten().filter(|q| !about_missing(q, arity, given)).cloned().collect();
+        let fields = &self.g.cons[c.0 as usize].fields;
+        let later: Vec<Name> = fields[given - np..].iter().map(|f| f.0.clone()).collect();
+        let teqs: Vec<TyEq> = self.con_teqs.get(&c).into_iter().flatten().filter(|q| !about_missing(q, &later)).cloned().collect();
         let mut env: Vec<Val> = args[..given].iter().map(|a| self.eval(cx, a)).collect();
         env.extend((given..arity).map(missing));
         let con = self.g.cons[c.0 as usize].name.to_string();
@@ -658,13 +660,11 @@ fn has_meta(t: &Tm) -> bool {
     matches!(t, Tm::Meta(_)) || t.any_sub(|x, _| has_meta(x))
 }
 
-/// Does equation `q`, over `total` binders, mention one from `given` on
-/// (an argument a partial application doesn't give)?
-fn about_missing(q: &TyEq, total: usize, given: usize) -> bool {
-    let mut free = std::collections::BTreeSet::new();
-    crate::core::free_vars(&q.lhs, 0, &mut free);
-    crate::core::free_vars(&q.rhs, 0, &mut free);
-    free.iter().any(|i| *i < total && total - 1 - i >= given)
+/// Does equation `q` name one of the binders `later` (arguments a partial
+/// application doesn't give)? By name, as its message shows them: its terms
+/// may apply a dictionary to every binder, those it doesn't depend on too.
+fn about_missing(q: &TyEq, later: &[Name]) -> bool {
+    later.iter().any(|n| super::rename_words(&q.text, &[(n.to_string(), "\u{0}".into())]).contains('\u{0}'))
 }
 
 /// A stand-in for an argument not given: no wanted equation mentions it.
