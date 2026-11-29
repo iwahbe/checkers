@@ -1280,9 +1280,12 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
     // A combination whose measure is the same expression at a call as in
     // the caller (`len src` passed `src`) can't be smaller there: not asked.
     let mut doomed: Vec<Option<Span>> = Vec::new();
+    // Every call each combination is the same at.
+    let mut sames: Vec<Vec<Span>> = Vec::new();
     for combo in &combos {
         let mut v = Vec::new();
         let mut same_at = None;
+        let mut same = Vec::new();
         for c in &gr.calls {
             let (mine, theirs) = (&combo[idx(c.caller)], &combo[idx(c.callee)]);
             if mine.0.len() != theirs.0.len() {
@@ -1294,8 +1297,9 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             let there: crate::core::Env = crate::core::Env::from(c.args.clone());
             let a: Vec<Tm> = theirs.0.iter().map(|t| quote(&e.g, lvl, &eval(&e.g, &there, t))).collect();
             let b: Vec<Tm> = mine.0.iter().map(|t| quote(&e.g, lvl, &eval(&e.g, &here, t))).collect();
-            if same_at.is_none() && c.caller == c.callee && a.iter().zip(&b).all(|(x, y)| format!("{x:?}") == format!("{y:?}")) {
-                same_at = Some(c.ob.span);
+            if c.caller == c.callee && a.iter().zip(&b).all(|(x, y)| format!("{x:?}") == format!("{y:?}")) {
+                same_at = same_at.or(Some(c.ob.span));
+                same.push(c.ob.span);
             }
             // Each part a natural number here, and the callee's below.
             let k = a.len();
@@ -1323,6 +1327,7 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
         }
         obs.push(v);
         doomed.push(same_at);
+        sames.push(same);
     }
     // Ask about the single measures, then the pairs, each first with a
     // small work limit (a measure that holds is usually quick to show,
@@ -1401,7 +1406,10 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             let fewest = (0..obs.len())
                 .filter(|ci| doomed[*ci].is_none() && !obs[*ci].is_empty())
                 .min_by_key(|ci| unproved[*ci].len());
-            let Some(at) = fewest.and_then(|ci| pick(&unproved[ci])).or_else(|| gr.prefer.first().and_then(|p| {
+            // Every measure fails at one call passing its parameters on
+            // unchanged: that call.
+            let same = sames.first().and_then(|ss| ss.iter().copied().find(|s| sames.iter().all(|o| o.contains(s))));
+            let Some(at) = fewest.and_then(|ci| pick(&unproved[ci])).or(same).or_else(|| gr.prefer.first().and_then(|p| {
                 gr.calls.iter().map(|c| c.ob.span).find(|s| inside(*s, *p) || inside(*p, *s))
             })).or(first_call)
             else {
@@ -1413,8 +1421,9 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             let shown: Vec<String> = tried
                 .iter()
                 .take(8)
-                .map(|(m, f)| match f {
-                    Some(sp) if *sp != at => format!("{m} (not shown smaller at line {})", line(*sp)),
+                .enumerate()
+                .map(|(ci, (m, f))| match f {
+                    Some(sp) if *sp != at && !sames[ci].contains(&at) => format!("{m} (not shown smaller at line {})", line(*sp)),
                     _ => m.clone(),
                 })
                 .collect();
