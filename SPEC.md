@@ -265,7 +265,7 @@ Elaboration produces obligations `Γ ⊢ φ` with `φ : Bool`. Sources, each rep
 |---|---|---|
 | precondition | every call of a function with predicates over its parameters (including refinement-alias parameter types such as `b~U8`) | the predicates, with the arguments substituted |
 | postcondition | the end of a function body | the predicates mentioning the result, with the body substituted |
-| constructor invariant (#505) | every constructor application | the constructor's predicates, including refinement-alias field types |
+| constructor invariant (#505) | every constructor application | the constructor's predicates, including refinement-alias field types; a constructor used as a value or applied to only some of its fields is a function whose preconditions are its predicates (#816): those about the fields given are owed there, the others where it is passed or called |
 | type parameter condition (#136) | every application of a type whose parameters have predicates (`Ordered 5 1` for `record Ordered lo hi : lo~Nat, hi~Nat, lo <= hi`), wherever it is written: a parameter, the result, a field | the type's predicates, with the arguments substituted |
 | weakened refinement (#575) | a value whose refinement is replaced by a weaker one in a covariant position (`List (n~Int, n >= 6)` as `List (n~Int, n >= 5)`) | for any `n`: the found predicates imply the expected ones |
 | call of a function-typed value (#580) | `f a` where `f`'s type has preconditions | the preconditions at `a`; afterwards its postconditions at `a` and `f a` are facts |
