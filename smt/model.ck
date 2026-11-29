@@ -81,9 +81,12 @@
 # evaluates in `normal_arrays sig m`: the given model with its arrays
 # replaced by normal forms (a constant and the stores that differ from it,
 # in order), each array the number `code` gives its normal form. Only those
-# numbers are arrays there, so every array `refutes` sees is one, and two
-# arrays are meant to be the same element exactly when they are the same
-# function (not proved here: S6 owes it, below).
+# numbers are arrays there, so every array `refutes` sees is one; two
+# different arrays of a sort of the context differ at some index
+# (`normal_extensional`), and the laws hold at every point
+# (`arrays_ok_at`: `normal_arrays_ok`). That the model answers every read
+# and build (`arrays_total_at`) is not proved: it is false for a store at
+# an `Opaque` index sort and for a `lambda`, and is owed elsewhere (S6).
 # Every constant array has a normal form; stores have one at `Bool`, at a
 # domain the model lists, and at sorts this module can show unbounded
 # (`Int`, sequences, a countable domain, arrays of those), not at a
@@ -134,9 +137,14 @@
 # `before_transitive`, `before_total`). Every sort of a context without
 # parameters has a value (`value_of_sort`): `value_of` gives one, from the
 # kept witnesses, in every model whose arrays include the constant arrays
-# its `konst` names. S6 also owes this, which this module is written to and
-# states only in comments: two normal forms are equal exactly when they
-# are the same function (so `normal_arrays` satisfies `arrays_ok`).
+# its `konst` names, and the normal forms' constants are arrays of
+# `normal_arrays` (`normal_constants`), so every closed sort has a value
+# there (`normal_sort_value`). Two different normal forms of a sort of the
+# context differ at the index `differ` gives (`normal_extensional`), and
+# `normal_arrays` satisfies the array laws at every point
+# (`arrays_ok_at`: `normal_arrays_ok`). That it answers every read and
+# build (`arrays_total_at`) is still owed (S6, where the index sort isn't
+# `Opaque`; a `lambda` it never names).
 #
 # **Every interpretation is a `Model`** (#85). `checks_sound` says "for
 # every `Model` …"; that means "in every interpretation of the context"
@@ -822,18 +830,22 @@ fn read_stores n bs -> r : n~Nat, bs~List Nat, r~Option (List (Value, Value), Li
 #   unbounded; stores anywhere;
 # - `Opaque`, a datatype or any other sort: only constant arrays are named.
 #
-# Two normal forms are meant to be equal exactly when the arrays are the
-# same function (not proved here; S6 owes it): if their bases differ, they differ at the first listed element, at an
-# index stored in neither (`fresh`), or, for constant arrays, anywhere (no
-# sort is empty); if their bases agree, at a stored index.
+# Two normal forms are equal exactly when the arrays are the same function
+# (`normal_extensional`, for two different normal forms of one closed array
+# sort of the context): if their bases differ, they differ at the first
+# listed element, at an index stored in neither (`fresh`), or, at an
+# `Opaque` sort where a normal form has no stores, anywhere (no sort is
+# empty); if their bases agree, at a stored index.
 #
 # "No sort is empty" and "`(Seq e)` is unbounded" rest on every sort of a
 # context having a value: `value_of_sort` proves that `value_of` gives one,
-# in a model whose arrays include the constant arrays `konst` names. That
-# the normal forms' `konst` (below) names arrays of `normal_arrays` is part
-# of what S6 owes about normal forms. `fresh` and `normal_differ` find their
-# index by computing it, and a sort `value_of` gave none for would make
-# them answer `Truth False`.
+# in a model whose arrays include the constant arrays `konst` names; the
+# normal forms' `konst` (below) names arrays of `normal_arrays`
+# (`normal_constants`). `fresh` and `normal_differ` find their index by
+# computing it. For two different normal forms it is of the index sort
+# (`normal_extensional`); otherwise `normal_differ` is `Truth False` (equal
+# or undecodable numbers), and `fresh` is `None` at a sort that isn't
+# unbounded.
 
 # How normal forms are made at an index sort.
 enum Kind
@@ -1683,9 +1695,9 @@ export fn without_lambda c goal -> r : c~Context, goal~Term, r~Bool
 # recursive definition marked terminating does terminate, the
 # interpretation `m` describes, with each definition its unique solution,
 # satisfies every assertion of `c` and `not goal`. Its arrays are
-# `normal_arrays`' normal forms, meant to be the same element exactly when
-# they are the same function, so that it satisfies `arrays_ok` (owed by
-# S6; `check`ed at points in `model_checks`). A `lambda` is refused because
+# `normal_arrays`' normal forms, which satisfy the array laws at every
+# point (`arrays_ok_at`: `normal_arrays_ok`; also `check`ed at points in
+# `model_checks`); that they answer every read and build is owed (S6). A `lambda` is refused because
 # `normal_arrays` does not name one's array. A definition's store at an
 # `Opaque` index sort is refused because the normal forms have no store
 # there: the definition would have no value at some arguments however much
@@ -3964,7 +3976,7 @@ export lemma definitions_ok c : c~Context
         have definition_axiom_ok c n d
 
 # ── `before` is a strict total order ─────────────────────────────────────────
-# What normal forms rest on (#308's reading, owed by S6): `before` never
+# What normal forms rest on (#308's reading): `before` never
 # holds of a value and itself, chains, and orders every two different
 # values. `before` is private, and so are these: they are for this
 # module's proofs about normal forms.
@@ -5241,3 +5253,343 @@ lemma normal_differ_differs sig dom ix w a b : sig~Sig, dom~(Nat -> List Sort ->
                 else
                     have diff_key_differs f.stores g.stores f.base
                     have first_difference_finds f.stores g.stores f.base (list.keys f.stores ++ list.keys g.stores) (diff_key f.stores g.stores)
+
+# A value of a sort in the normal forms' model, whose arrays number less
+# than `b`, is one for `normal_value` at `b`; and back.
+lemma sort_carries c m s v b : c~Context, m~Model, s~Sort, v~Value, b~Nat,
+                               of_sort c (normal_arrays (term.signature c) m) s v, arrays_below v b
+    ensures normal_value (term.signature c) m.domain s v b
+    proof
+        decreasing value_size v
+        match (s, v)
+            (Seq e, Sequence xs)            -> have all_sort_carries c m e xs b
+            (Data d args, Constructed k fs) ->
+                match term.ctor (term.signature c) d k
+                    Some k_ctor -> have fields_carry c m (list.map (term.instantiate args) (term.field_sorts k_ctor.fields)) fs b
+                    None        -> auto
+            (Arr _ _, ArrayElem k)          -> auto
+            (Unin _ _, Element _)           -> auto
+            _                               -> auto
+
+lemma all_sort_carries c m s vs b : c~Context, m~Model, s~Sort, vs~List Value, b~Nat,
+                                    all_of_sort c (normal_arrays (term.signature c) m) s vs, all_arrays_below vs b
+    ensures normal_values (term.signature c) m.domain s vs b
+    proof
+        decreasing values_size vs
+        match vs
+            []        -> auto
+            v :: rest ->
+                have sort_carries c m s v b
+                have all_sort_carries c m s rest b
+
+lemma fields_carry c m ss vs b : c~Context, m~Model, ss~List Sort, vs~List Value, b~Nat,
+                                 fields_of_sort c (normal_arrays (term.signature c) m) ss vs, all_arrays_below vs b
+    ensures normal_fields (term.signature c) m.domain ss vs b
+    proof
+        decreasing values_size vs
+        match (ss, vs)
+            (s :: sr, v :: vr) ->
+                have sort_carries c m s v b
+                have fields_carry c m sr vr b
+            _                  -> auto
+
+lemma normal_sorted c m s v b : c~Context, m~Model, s~Sort, v~Value, b~Nat,
+                                normal_value (term.signature c) m.domain s v b
+    ensures of_sort c (normal_arrays (term.signature c) m) s v
+    proof
+        decreasing value_size v
+        match (s, v)
+            (Seq e, Sequence xs)            -> have all_normal_sorted c m e xs b
+            (Data d args, Constructed k fs) ->
+                match term.ctor (term.signature c) d k
+                    Some k_ctor -> have fields_normal_sorted c m (list.map (term.instantiate args) (term.field_sorts k_ctor.fields)) fs b
+                    None        -> auto
+            (Arr _ _, ArrayElem k)          -> auto
+            (Unin _ _, Element _)           -> auto
+            _                               -> auto
+
+lemma all_normal_sorted c m s vs b : c~Context, m~Model, s~Sort, vs~List Value, b~Nat,
+                                     normal_values (term.signature c) m.domain s vs b
+    ensures all_of_sort c (normal_arrays (term.signature c) m) s vs
+    proof
+        decreasing values_size vs
+        match vs
+            []        -> auto
+            v :: rest ->
+                have normal_sorted c m s v b
+                have all_normal_sorted c m s rest b
+
+lemma fields_normal_sorted c m ss vs b : c~Context, m~Model, ss~List Sort, vs~List Value, b~Nat,
+                                         normal_fields (term.signature c) m.domain ss vs b
+    ensures fields_of_sort c (normal_arrays (term.signature c) m) ss vs
+    proof
+        decreasing values_size vs
+        match (ss, vs)
+            (s :: sr, v :: vr) ->
+                have normal_sorted c m s v b
+                have fields_normal_sorted c m sr vr b
+            _                  -> auto
+
+# The constant arrays `normal_arrays` names are arrays of it: the instance
+# of `value_of_sort`'s `constants` for the normal forms. With it, every
+# sort of the context has a value there.
+export lemma normal_constants c m i w v : c~Context, m~Model, i~Sort, w~Sort, v~Value,
+                                          term.sort_ok (term.signature c) 0 (Arr i w),
+                                          of_sort c (normal_arrays (term.signature c) m) w v
+    ensures konst_in (normal_arrays (term.signature c) m) (Arr i w) ((normal_arrays (term.signature c) m).const (Arr i w) v)
+    proof
+        let sig = term.signature c
+        let k = code (Form v [])
+        have normal_const_is sig m.domain i w v
+        have form_below (Form v [])
+        have sort_carries c m w v k
+        have const_normal_in sig m.domain i w v
+
+# The same, for the constants `value_of` takes inside the normal forms.
+lemma constant_constants c m i w v : c~Context, m~Model, i~Sort, w~Sort, v~Value,
+                                     term.sort_ok (term.signature c) 0 (Arr i w),
+                                     of_sort c (normal_arrays (term.signature c) m) w v
+    ensures konst_in (normal_arrays (term.signature c) m) (Arr i w) (constant_number (Arr i w) v)
+    proof
+        have normal_constants c m i w v
+        have normal_const_is (term.signature c) m.domain i w v
+
+lemma normal_constants_all c m : c~Context, m~Model
+    ensures forall i w v : i~Sort, w~Sort, v~Value,
+                           term.sort_ok (term.signature c) 0 (Arr i w) and of_sort c (normal_arrays (term.signature c) m) w v
+                           implies konst_in (normal_arrays (term.signature c) m) (Arr i w) (constant_number (Arr i w) v)
+    proof
+        have constant_constants c m i w v
+
+# Every sort of the context has a value in the normal forms' model: the
+# one `value_of` gives with the normal forms' constants.
+lemma normal_value_of c m s : c~Context, m~Model, s~Sort, term.sort_ok (term.signature c) 0 s
+    ensures sort_value c (normal_arrays (term.signature c) m) s (value_of (term.signature c) constant_number s)
+    proof
+        have normal_constants_all c m
+        have value_of_sort c (normal_arrays (term.signature c) m) constant_number s
+
+# Every closed sort of the context has a value in the normal forms' model:
+# the one `value_of` gives with its constant arrays.
+export lemma normal_sort_value c m s : c~Context, m~Model, s~Sort, term.sort_ok (term.signature c) 0 s
+    ensures sort_value c (normal_arrays (term.signature c) m) s (value_of (term.signature c) (normal_arrays (term.signature c) m).const s)
+    proof
+        have normal_const_values c m
+        have value_of_sort c (normal_arrays (term.signature c) m) (normal_arrays (term.signature c) m).const s
+
+lemma normal_const_values c m : c~Context, m~Model
+    ensures forall i w v : i~Sort, w~Sort, v~Value,
+                           term.sort_ok (term.signature c) 0 (Arr i w) and of_sort c (normal_arrays (term.signature c) m) w v
+                           implies konst_in (normal_arrays (term.signature c) m) (Arr i w) ((normal_arrays (term.signature c) m).const (Arr i w) v)
+    proof
+        have normal_constants c m i w v
+
+# What `normal_arrays` keeps of `m`, and which numbers are its arrays: the
+# normal forms (`normal_in`).
+export lemma normal_arrays_is sig m s k f vs i d j args x : sig~Sig, m~Model, s~Sort, k~Nat, f~Nat, vs~List Value,
+                                                            i~Int, d~Nat, j~Nat, args~List Sort, x~Value
+    ensures (normal_arrays sig m).domain == m.domain and (normal_arrays sig m).fuel == m.fuel
+        and (normal_arrays sig m).funs f vs == m.funs f vs
+        and (normal_arrays sig m).div_zero i == m.div_zero i and (normal_arrays sig m).mod_zero i == m.mod_zero i
+        and (normal_arrays sig m).nth_out s vs i == m.nth_out s vs i
+        and (normal_arrays sig m).wrong_sel d k j args x == m.wrong_sel d k j args x
+        and (normal_arrays sig m).array_in s k == normal_in sig m.domain s k
+
+lemma repeat_sorted c m e n d : c~Context, m~Model, e~Sort, n~Nat, d~Value, of_sort c m e d
+    ensures all_of_sort c m e (repeat n d)
+    proof
+        decreasing n
+        if n == 0 then auto else have repeat_sorted c m e (n - 1) d
+
+# At an unbounded index sort of the context, `fresh` gives a value of it.
+lemma fresh_sorted c m s used : c~Context, m~Model, s~Sort, used~List Value, term.sort_ok (term.signature c) 0 s,
+                                unbounded (term.signature c) m.domain s
+    ensures match fresh (term.signature c) s used
+        Some v -> of_sort c (normal_arrays (term.signature c) m) s v
+        None   -> True
+    proof
+        let sig = term.signature c
+        let n = normal_arrays sig m
+        match s
+            Unin _ _ -> auto
+            Seq e    ->
+                have normal_value_of c m e
+                match value_of sig constant_number e
+                    Some d -> have repeat_sorted c n e (1 + max_length used) d
+            Arr i w  ->
+                have fresh_sorted c m w (bases used)
+                match fresh sig w (bases used)
+                    Some b ->
+                        have normal_constants c m i w b
+                        have normal_const_is sig m.domain i w b
+                    None   -> auto
+            _        -> auto
+
+lemma first_difference_in sa sb base is j : sa~List (Value, Value), sb~List (Value, Value), base~Value, is~List Value,
+                                            j~Value, list.contains is j,
+                                            read_stores_at sa base j != read_stores_at sb base j
+    ensures list.contains is (first_difference sa sb base is)
+    proof
+        match is
+            []        -> auto
+            k :: rest ->
+                if read_stores_at sa base k != read_stores_at sb base k
+                    auto
+                else
+                    have first_difference_in sa sb base rest j
+
+lemma contains_normal sig dom s xs v b : sig~Sig, dom~(Nat -> List Sort -> Domain), s~Sort, xs~List Value, v~Value,
+                                         b~Nat, normal_values sig dom s xs b, list.contains xs v
+    ensures normal_value sig dom s v b
+    proof
+        match xs
+            []        -> auto
+            x :: rest -> if x == v then auto else have contains_normal sig dom s rest v b
+
+# The index `normal_differ` gives two different normal forms is of the
+# index sort.
+lemma differ_sorted c m ix w a b : c~Context, m~Model, ix~Sort, w~Sort, a~Nat, b~Nat,
+                                   term.sort_ok (term.signature c) 0 (Arr ix w),
+                                   normal_in (term.signature c) m.domain (Arr ix w) a,
+                                   normal_in (term.signature c) m.domain (Arr ix w) b, a != b
+    ensures of_sort c (normal_arrays (term.signature c) m) ix (normal_differ (term.signature c) m.domain (Arr ix w) a b)
+    proof
+        let sig = term.signature c
+        let dom = m.domain
+        let n = normal_arrays sig m
+        let d = normal_differ sig dom (Arr ix w) a b
+        have index_of (Arr ix w) == Some ix
+        have normal_value_of c m ix
+        have sort_value_def c n ix (value_of sig constant_number ix)
+        match (decode a, decode b)
+            (Some f, Some g) ->
+                if f.base != g.base
+                    match index_kind sig dom ix
+                        Listed es ->
+                            have listed_values_normal sig dom ix es 0
+                            have listed_nonempty sig dom ix es
+                            match es
+                                first :: _ -> have normal_sorted c m ix first 0
+                        Unbounded ->
+                            let used = list.keys f.stores ++ list.keys g.stores
+                            have kind_unbounded sig dom ix
+                            have fresh_new sig dom ix used
+                            have fresh_sorted c m ix used
+                            have normal_differ sig dom (Arr ix w) a b == or_any (fresh sig ix used)
+                        Opaque    -> auto
+                else if f.stores == g.stores
+                    have one_number sig dom (Arr ix w) a b
+                else
+                    let is = list.keys f.stores ++ list.keys g.stores
+                    let c2 = a + b
+                    have canonical sig dom ix f.base f.stores
+                    have canonical sig dom ix g.base g.stores
+                    have diff_key_differs f.stores g.stores f.base
+                    have first_difference_in f.stores g.stores f.base is (diff_key f.stores g.stores)
+                    have normal_parts sig dom ix w a f c2
+                    have normal_parts sig dom ix w b g c2
+                    have keys_normal sig dom ix w f.stores c2
+                    have keys_normal sig dom ix w g.stores c2
+                    have values_append_normal sig dom ix (list.keys f.stores) (list.keys g.stores) c2
+                    have contains_normal sig dom ix is (first_difference f.stores g.stores f.base is) c2
+                    have normal_sorted c m ix (first_difference f.stores g.stores f.base is) c2
+
+# Extensionality in the normal forms: two different arrays of an array
+# sort of the context differ at the index `differ` gives, which is of the
+# index sort. At every index kind: at an `Opaque` one a normal form has no
+# stores, so different numbers have different constants, read at every
+# index.
+export lemma normal_extensional c m s a b : c~Context, m~Model, s~Sort, a~Nat, b~Nat
+    ensures ext_law c (normal_arrays (term.signature c) m) s a b
+    proof
+        let sig = term.signature c
+        let n = normal_arrays sig m
+        match s
+            Arr ix w ->
+                if array_sort c s and a != b and n.array_in s a and n.array_in s b
+                    let i = n.differ s a b
+                    have differ_sorted c m ix w a b
+                    have normal_differ_differs sig m.domain ix w a b
+                else
+                    auto
+            _        -> auto
+
+lemma normal_const_law c m s x i : c~Context, m~Model, s~Sort, x~Value, i~Value
+    ensures const_law c (normal_arrays (term.signature c) m) s x i
+    proof
+        let sig = term.signature c
+        let n = normal_arrays sig m
+        match s
+            Arr ix w ->
+                if index_and_value c n s i x
+                    let k = code (Form x [])
+                    have normal_constants c m ix w x
+                    have normal_const_is sig m.domain ix w x
+                    have decode_code (Form x [])
+                else
+                    auto
+            _        -> auto
+
+lemma normal_store_law c m s k j x i : c~Context, m~Model, s~Sort, k~Nat, j~Value, x~Value, i~Value
+    ensures store_law c (normal_arrays (term.signature c) m) s k j x i
+    proof
+        let sig = term.signature c
+        let n = normal_arrays sig m
+        match s
+            Arr ix w ->
+                if sorted_at c n s k j x and index_and_value c n s i x
+                    match normal_store sig m.domain s k j x
+                        Some l ->
+                            # Any number above the arrays in `j` and `x` will do as
+                            # their bound: a form holding both gives one (`form_below`).
+                            let f = Form j [(x, x)]
+                            have form_below f
+                            have sort_carries c m ix j (code f)
+                            have sort_carries c m w x (code f)
+                            have normal_store_in sig m.domain ix w k j x l (code f)
+                            have index_indexed c n ix i
+                            have normal_store_read sig m.domain ix w k j x l i
+                        None   -> auto
+                else
+                    auto
+            _        -> auto
+
+lemma normal_sum_law c m s a b i : c~Context, m~Model, s~Sort, a~Nat, b~Nat, i~Value
+    ensures sum_law c (normal_arrays (term.signature c) m) s a b i
+    proof
+        let sig = term.signature c
+        let n = normal_arrays sig m
+        match s
+            Arr ix Int ->
+                if sorted_at c n s a i (Integer 0) and n.array_in s b
+                    match normal_sum sig m.domain s a b
+                        Some l ->
+                            have index_indexed c n ix i
+                            have normal_sum_read sig m.domain ix Int a b l i
+                        None   -> auto
+                else
+                    auto
+            _          -> auto
+
+lemma normal_lambda_law c m s env senv xs body i : c~Context, m~Model, s~Sort, env~List Value, senv~List Sort, xs~Sort,
+                                                   body~Term, i~Value
+    ensures lambda_law c (normal_arrays (term.signature c) m) s env senv xs body i
+    proof
+        auto
+
+# The normal forms satisfy the array laws at every point (`arrays_ok_at`):
+# `const`, `store` and `map +` read back what they built, and
+# extensionality holds. `lambda`'s law holds vacuously (`normal_arrays`
+# names no `lambda`), and so does `store`'s where `store` answers `None`
+# (at an `Opaque` index sort). That every read and build answers
+# (`arrays_total_at`) is not stated here.
+export lemma normal_arrays_ok c m : c~Context, m~Model
+    ensures forall s a b i j x env senv xs body : s~Sort, a~Nat, b~Nat, i~Value, j~Value, x~Value, env~List Value,
+                                                  senv~List Sort, xs~Sort, body~Term,
+                                                  arrays_ok_at c (normal_arrays (term.signature c) m) s a b i j x env senv xs body
+    proof
+        have normal_const_law c m s x i
+        have normal_store_law c m s a j x i
+        have normal_sum_law c m s a b i
+        have normal_lambda_law c m s env senv xs body i
+        have normal_extensional c m s a b

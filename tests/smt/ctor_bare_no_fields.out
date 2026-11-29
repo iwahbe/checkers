@@ -1,0 +1,4 @@
+-- stdout
+(error "line 4 column 14: write `bottom` as `(as bottom SORT)`: its datatype has parameters")
+-- stderr
+-- exit 1
