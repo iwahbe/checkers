@@ -5,7 +5,7 @@ module type_eq_every_use
 # partly applied.
 
 enum Is t : t~Type
-    IsInt : t == Int
+    IsInt    : t == Int
     IsPair x : x~Int, t == Int
 
 enum Same a b : a~Type, b~Type, a == b
@@ -23,8 +23,11 @@ fn apply f x -> r : f~(x~a -> b), x~a, r~b
 fn by_con -> w : w~Is Bool
     IsInt
 
-fn by_type -> w : w~Same Int Bool
-    Refl
+fn coerce w x -> y : w~Same a b, x~a, y~b
+    x
+
+fn by_type s -> n : s~String, n~Int
+    coerce Refl s
 
 fn by_fn -> r : r~List Bool
     nothing
@@ -38,8 +41,8 @@ fn by_fn_partly -> r : r~List Bool
 fn good_con -> w : w~Is Int
     IsInt
 
-fn good_type -> w : w~Same Int Int
-    Refl
+fn good_type n -> m : n~Int, m~Int
+    coerce Refl n
 
 fn good_fn -> r : r~List Int
     nothing
