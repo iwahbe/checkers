@@ -1,4 +1,9 @@
 -- stdout
-(error "line 4 column 24: a quantifier is in the subset `ckc` writes only as a whole assertion, `(assert (forall …))`, or under `=>`s with no variable bound, `(assert (=> g (forall …)))`")
+(set-logic ALL)
+(declare-const n Int)
+(declare-fun f (Int) Int)
+(assert (and (>= n 0) (forall ((a Int)) (! (>= (f a) n) :pattern ((f a))))))
+(assert (not (>= (f 1) 0)))
+(check-sat)
 -- stderr
--- exit 1
+-- exit 0

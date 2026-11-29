@@ -1,0 +1,4 @@
+-- stdout
+(error "line 5 column 23: a quantifier is in the subset `ckc` writes only in an assertion of `forall`s and facts joined by `and` and under `=>`s with no variable bound, such as `(assert (=> g (and A (forall …))))`")
+-- stderr
+-- exit 1

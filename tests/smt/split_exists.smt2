@@ -1,0 +1,7 @@
+(set-logic ALL)
+(declare-const n Int)
+(declare-const x Bool)
+(declare-fun f (Int) Int)
+(assert (and (>= n 0) (exists ((a Int)) (> (f a) n))))
+(assert (not (>= (f 1) 0)))
+(check-sat)
