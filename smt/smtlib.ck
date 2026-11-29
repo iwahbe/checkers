@@ -219,6 +219,12 @@ export record Opt
 # Only `render` reads it, to write the goal back where it was. It carries no
 # meaning: the assertions are a conjunction, so their order doesn't matter,
 # and the goal is a fact of the whole context.
+#
+# `layout` is how the context's commands are grouped into the text's
+# commands, in order: one `Layout` for each, which `Group`s more than one
+# command where one assertion was read as several (`split`). It carries no
+# meaning either, and only `render` reads it; past its end, each command is
+# its own.
 export record Query
     options~List Opt
     logic~Name
@@ -227,6 +233,28 @@ export record Query
     goal_at~Nat, goal_at <= list.length (term.commands context)
     core~Bool
     values~Option (List Term), values_ok context values
+    layout~List Layout
+
+# How the commands of one assertion of the text were written. `One`: a
+# command as it is. `Under body`: `(=> g …)`, `g` the first premise of each
+# command of `body` that isn't already written outside it. `Both parts`:
+# `(and …)` of the parts, two or more, each its own commands, in order.
+export enum Layout
+    One
+    Under body : body~Layout
+    Both parts : parts~List Layout
+
+# How many commands `l` groups.
+export fn leaves l -> n : l~Layout, n~Nat
+    match l
+        One     -> 1
+        Under b -> leaves b
+        Both ps -> all_leaves ps
+
+export fn all_leaves ls -> n : ls~List Layout, n~Nat
+    match ls
+        []        -> 0
+        l :: rest -> leaves l + all_leaves rest
 
 export fn values_ok c vs -> r : c~Context, vs~Option (List Term), r~Bool
     match vs
@@ -462,7 +490,7 @@ fn term_from src sig vars e -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), e
             else if n == b"lambda"
                 lambda_term src sig vars args p
             else if n == b"forall" or n == b"exists"
-                Err (Error hp (b"a quantifier is in the subset `ckc` writes only as a whole assertion, `(assert (forall …))`, or under `=>`s with no variable bound, `(assert (=> g (forall …)))`"))
+                Err (Error hp (b"a quantifier is in the subset `ckc` writes only in an assertion of `forall`s and facts joined by `and` and under `=>`s with no variable bound, such as `(assert (=> g (and A (forall …))))`"))
             else if n == b"!"
                 Err (Error hp b"`!` is in the subset `ckc` writes only around a `forall`'s body, or around an assertion to name it, `(assert (! TERM :named NAME))`")
             else if n == b"as"
@@ -837,6 +865,7 @@ record Held src : src~Bytes
     goal~Term
     at~Nat, at < len src
     after~List (Command, (p~Nat, p < len src))
+    lay~List Layout
 
 # `g` if `t` is `(not g)`.
 fn negated t -> r : t~Term, r~Option Term
@@ -844,24 +873,28 @@ fn negated t -> r : t~Term, r~Option Term
         App (Prim Not) [g] -> Some g
         _                  -> None
 
-# An assertion `cmd` at `p` that isn't the goal: added to `c`, or, if a goal
-# is held, held after it.
-fn keep src c held cmd p -> r : src~Bytes, c~Context, held~Option (Held src), cmd~Command, p~Nat, p < len src,
-                                r~Result (Context, Option (Held src)) (Error src)
+# The commands `cmds` of an assertion at `p` that isn't the goal, written
+# as `l`: added to `c`, or, if a goal is held, held after it. `lay` is the
+# layout of what `c` has, last first.
+fn keep src c held cmds l p lay -> r : src~Bytes, c~Context, held~Option (Held src), cmds~List Command, l~Layout,
+                                       p~Nat, p < len src, lay~List Layout,
+                                       r~Result (Context, Option (Held src), List Layout) (Error src)
     match held
         None   ->
-            let d = try add_command src c cmd p
-            Ok (d, None)
-        Some h -> Ok (c, Some (Held h.goal h.at ((cmd, p) :: h.after)))
+            let d = try add_commands src c (list.map (\x -> (x, p)) cmds)
+            Ok (d, None, l :: lay)
+        Some h -> Ok (c, Some (Held h.goal h.at (list.reverse (list.map (\x -> (x, p)) cmds) ++ h.after) (l :: h.lay)), lay)
 
 # `c` with the held goal and the assertions after it added as facts: they
-# turned out not to be the goal.
-fn flush src c held -> r : src~Bytes, c~Context, held~Option (Held src), r~Result Context (Error src)
+# turned out not to be the goal. And the layout, last first.
+fn flush src c held lay -> r : src~Bytes, c~Context, held~Option (Held src), lay~List Layout,
+                               r~Result (Context, List Layout) (Error src)
     match held
-        None   -> Ok c
+        None   -> Ok (c, lay)
         Some h ->
             let d = try add_command src c (Assert (App (Prim Not) [h.goal]) None) h.at
-            add_commands src d (list.reverse h.after)
+            let e = try add_commands src d (list.reverse h.after)
+            Ok (e, h.lay ++ (One :: lay))
 
 # Read a query.
 export fn parse src -> r : src~Bytes, r~Result Query (Error src)
@@ -880,7 +913,7 @@ fn setup src es acc -> r : src~Bytes, es~List (SExpr src), acc~List Opt, r~Resul
                 setup src rest (Opt k v :: acc)
         Node [Leaf (Symbol c False) _, Leaf (Symbol l _) lp] _ :: rest if c == b"set-logic" ->
             if l == b"ALL"
-                body src rest (list.reverse acc) l term.empty None None
+                body src rest (list.reverse acc) l term.empty None None []
             else
                 Err (Error lp b"only `(set-logic ALL)` is in the subset `ckc` writes")
         e :: _ ->
@@ -901,63 +934,135 @@ fn option_ok k v -> r : k~Bytes, v~Atom, r~Bool
 # The commands up to `(check-sat)`. The last `(assert (not …))` is held
 # back with the assertions after it: if only assertions follow it up to
 # `(check-sat)`, it is the negated goal. `broken` is where a declaration
-# followed the last one held back.
-fn body src es opts logic c held broken -> r : src~Bytes, es~List (SExpr src), opts~List Opt, logic~Name,
-                                               c~Context, held~Option (Held src),
-                                               broken~Option (p~Nat, p < len src), r~Result Query (Error src)
+# followed the last one held back. `lay` is the layout of `c`'s commands,
+# last first.
+fn body src es opts logic c held broken lay -> r : src~Bytes, es~List (SExpr src), opts~List Opt, logic~Name,
+                                                   c~Context, held~Option (Held src),
+                                                   broken~Option (p~Nat, p < len src), lay~List Layout,
+                                                   r~Result Query (Error src)
     match es
         []        -> Err (Error (len src) b"expected `(check-sat)`")
         e :: rest ->
             match e
                 Node [Leaf (Symbol n False) _] p if n == b"check-sat" ->
-                    finish src rest opts logic c held broken p
+                    finish src rest opts logic c held broken p lay
                 Node [Leaf (Symbol n False) _, Node [Leaf (Symbol bang False) _, t, Leaf (Keyword k) _, Leaf (Symbol name _) np] _] _ if n == b"assert" and bang == b"!" and k == b"named" ->
                     let _ = try name_free src (term.signature c) name np
                     let cmd = try named src c t name
-                    let (d, h) = try keep src c held cmd np
-                    body src rest opts logic d h broken
+                    let (d, h, l) = try keep src c held [cmd] One np lay
+                    body src rest opts logic d h broken l
                 Node [Leaf (Symbol n False) _, t] p if n == b"assert" ->
-                    match axiom_of src (term.signature c) (plain_funs (term.defs c)) t
+                    let sig = term.signature c
+                    let plain = plain_funs (term.defs c)
+                    match axiom_of src sig plain t
                         Some r ->
                             let a = try r
-                            let (d, h) = try keep src c held (Assume a None) p
-                            body src rest opts logic d h broken
+                            let (d, h, l) = try keep src c held [Assume a None] One p lay
+                            body src rest opts logic d h broken l
                         None   ->
-                            let tm = try term_of src (term.signature c) [] t Bool b"an assertion"
-                            match negated tm
-                                Some g ->
-                                    let d = try flush src c held
-                                    body src rest opts logic d (Some (Held g p [])) None
-                                None   ->
-                                    let (d, h) = try keep src c held (Assert tm None) p
-                                    body src rest opts logic d h broken
+                            if splits t
+                                let (cmds, shape) = try split src sig plain t []
+                                let (d, h, l) = try keep src c held cmds shape p lay
+                                body src rest opts logic d h broken l
+                            else
+                                let tm = try term_of src sig [] t Bool b"an assertion"
+                                match negated tm
+                                    Some g ->
+                                        let (d, l) = try flush src c held lay
+                                        body src rest opts logic d (Some (Held g p [] [])) None l
+                                    None   ->
+                                        let (d, h, l) = try keep src c held [Assert tm None] One p lay
+                                        body src rest opts logic d h broken l
                 Node (Leaf (Symbol n False) hp :: args) p ->
-                    let d = try flush src c held
+                    let (d, l) = try flush src c held lay
                     let cmd = try declaration src (term.signature d) n hp args p
                     let _ = try unnamed src (term.names d) (declared cmd) p
                     let d2 = try add_command src d cmd p
-                    body src rest opts logic d2 None (if held == None then broken else Some p)
+                    body src rest opts logic d2 None (if held == None then broken else Some p) (One :: l)
                 _                                         ->
                     Err (Error (at e) b"expected a command")
+
+# Whether the assertion `e` is read as several commands (`split`): an `and`
+# of two or more parts, alone or under `=>`s, with a `forall` at one of its
+# leaves. (`axiom_of` reads one `forall` under `=>`s.)
+fn splits e -> r : e~SExpr src, r~Bool
+    match e
+        Node (Leaf (Symbol a False) _ :: parts) _ if a == b"and" -> list.length parts >= 2 and axiom_among parts
+        Node [Leaf (Symbol i False) _, _, b] _ if i == b"=>" -> splits b
+        _ -> False
+
+# Whether one of `es`, read as a leaf of `split`, is or holds a `forall`.
+fn axiom_among es -> r : es~List (SExpr src), r~Bool
+    match es
+        []        -> False
+        e :: rest -> axiom_leaf e or axiom_among rest
+
+fn axiom_leaf e -> r : e~SExpr src, r~Bool
+    match e
+        Node (Leaf (Symbol f False) _ :: _) _ if f == b"forall" -> True
+        Node (Leaf (Symbol a False) _ :: parts) _ if a == b"and" -> list.length parts >= 2 and axiom_among parts
+        Node [Leaf (Symbol i False) _, _, b] _ if i == b"=>" -> axiom_leaf b
+        _ -> False
+
+# The commands the assertion `e` says, read under `premises` (innermost
+# first), and how it is written. `(assert (and A B))` says what `(assert A)`
+# and `(assert B)` say, and `(=> g (and A B))` what `(=> g A)` and
+# `(=> g B)` say: each leaf is a command, a fact or an axiom (`axiom_of`),
+# under the premises above it, which are read with no variable bound. A
+# leaf is never the negated goal: it is a fact, whatever it is.
+fn split src sig plain e premises -> r : src~Bytes, sig~Sig, plain~List Nat, e~SExpr src, premises~List Term,
+                                         r~Result (List Command, Layout) (Error src)
+    match axiom_of src sig plain e
+        Some r ->
+            let a = try r
+            Ok ([Assume (Axiom a.vars (under premises a.body) a.patterns (a.outside + list.length premises)) None], One)
+        None   ->
+            match e
+                Node (Leaf (Symbol a False) _ :: parts) _ if a == b"and" and list.length parts >= 2 and axiom_among parts ->
+                    let (cmds, shapes) = try split_all src sig plain parts premises
+                    Ok (cmds, Both shapes)
+                Node [Leaf (Symbol i False) _, g, b] _ if i == b"=>" and axiom_leaf b ->
+                    let premise = try term_of src sig [] g Bool b"a premise"
+                    let (cmds, shape) = try split src sig plain b (premise :: premises)
+                    Ok (cmds, Under shape)
+                _ ->
+                    let t = try term_of src sig [] e Bool b"an assertion"
+                    Ok ([Assert (under premises t) None], One)
+
+fn split_all src sig plain es premises -> r : src~Bytes, sig~Sig, plain~List Nat, es~List (SExpr src),
+                                              premises~List Term, r~Result (List Command, List Layout) (Error src)
+    match es
+        []        -> Ok ([], [])
+        e :: rest ->
+            let (cmds, shape) = try split src sig plain e premises
+            let (more, shapes) = try split_all src sig plain rest premises
+            Ok (cmds ++ more, shape :: shapes)
+
+# `t` under `premises`, innermost first: `(=> p_n … (=> p_1 t))`.
+fn under premises t -> r : premises~List Term, t~Term, r~Term
+    match premises
+        []        -> t
+        g :: rest -> under rest (App (Prim Implies) [g, t])
 
 # `(check-sat)` at `p`: the goal held back is the goal, and the assertions
 # after it are facts; then `(get-unsat-core)` and `(get-value …)` may follow,
 # in that order.
-fn finish src rest opts logic c held broken p -> r : src~Bytes, rest~List (SExpr src), opts~List Opt, logic~Name,
-                                                     c~Context, held~Option (Held src),
-                                                     broken~Option (q~Nat, q < len src), p~Nat, p < len src,
-                                                     r~Result Query (Error src)
+fn finish src rest opts logic c held broken p lay -> r : src~Bytes, rest~List (SExpr src), opts~List Opt, logic~Name,
+                                                         c~Context, held~Option (Held src),
+                                                         broken~Option (q~Nat, q < len src), p~Nat, p < len src,
+                                                         lay~List Layout, r~Result Query (Error src)
     match held
         Some h ->
             let k = list.length (term.commands c)
             let d = try add_commands src c (list.reverse h.after)
+            let layout = list.reverse (h.lay ++ lay)
             let _ = try binders_free src (term.signature d) (term.names d) (term_binders h.goal) h.at
             match term.check_fact d h.goal
                 Err pr -> Err (Error h.at (b"the goal: " ++ problem_message (term.signature d) pr))
                 Ok ()  ->
                     let (core, more) = unsat_core rest
                     match more
-                        []     -> Ok (Query opts logic d h.goal k core None)
+                        []     -> Ok (Query opts logic d h.goal k core None layout)
                         Node [Leaf (Symbol n False) _, Node [] tp] _ :: _ if n == b"get-value" ->
                             Err (Error tp b"`(get-value …)` needs at least one term")
                         Node [Leaf (Symbol n False) _, Node ts tp] _ :: after if n == b"get-value" ->
@@ -965,7 +1070,7 @@ fn finish src rest opts logic c held broken p -> r : src~Bytes, rest~List (SExpr
                             let _ = try binders_free src (term.signature d) (term.names d) (terms_binders vs) tp
                             match (term.check_terms d vs, after)
                                 (Err pr, _) -> Err (Error tp (problem_message (term.signature d) pr))
-                                (Ok (), []) -> Ok (Query opts logic d h.goal k core (Some vs))
+                                (Ok (), []) -> Ok (Query opts logic d h.goal k core (Some vs) layout)
                                 (_, e :: _) -> Err (Error (at e) AFTER_CHECK_SAT)
                         e :: _ -> Err (Error (at e) AFTER_CHECK_SAT)
         None   ->
@@ -1033,13 +1138,16 @@ fn plain_funs ds -> r : ds~List (Nat, Def), r~List Nat
 # The assertion `(assert (! e :named name))`: an axiom if `e` is one
 # (`axiom_of`), else a fact.
 fn named src c e name -> r : src~Bytes, c~Context, e~SExpr src, name~Name, r~Result Command (Error src)
-    match axiom_of src (term.signature c) (plain_funs (term.defs c)) e
-        Some r ->
-            let a = try r
-            Ok (Assume a (Some name))
-        None   ->
-            let t = try term_of src (term.signature c) [] e Bool b"an assertion"
-            Ok (Assert t (Some name))
+    if splits e
+        Err (Error (at e) b"an assertion of facts and `forall`s joined by `and` is in the subset `ckc` writes only without a name: it is read as several assertions")
+    else
+        match axiom_of src (term.signature c) (plain_funs (term.defs c)) e
+            Some r ->
+                let a = try r
+                Ok (Assume a (Some name))
+            None   ->
+                let t = try term_of src (term.signature c) [] e Bool b"an assertion"
+                Ok (Assert t (Some name))
 
 # The axiom the assertion `e` is, if it is one: a `forall`, or `(=> g e')`
 # where `e'` is one; `None` if it is neither. A premise `g` of
@@ -1797,19 +1905,191 @@ fn w_patterns sig env ps acc -> r : sig~Sig, env~List Name, ps~List (List Term),
         []        -> acc
         p :: rest -> w_patterns sig env rest (b")" :: w_term_list sig env p (b" :pattern (" :: acc))
 
-# Commands, with the negated goal after the first `k` of them.
-fn w_with_goal sig cs k g acc -> r : sig~Sig, cs~List Command, term.commands_ok sig cs, k~Nat, k <= list.length cs,
-                                     g~Term, term.heads_ok sig g, term.scoped 0 g, acc~List Bytes, r~List Bytes
+# Commands, with the negated goal after the first `k` of them, grouped as
+# `ls` says: a group that `fits` its commands, and ends before the goal, is
+# one assertion; any other command is its own.
+fn w_with_goal sig cs ls k g acc -> r : sig~Sig, cs~List Command, term.commands_ok sig cs, ls~List Layout, k~Nat,
+                                        k <= list.length cs, g~Term, term.heads_ok sig g, term.scoped 0 g,
+                                        acc~List Bytes, r~List Bytes
+    decreasing list.length cs
     if k == 0
-        w_commands sig cs (b"))\n" :: w_term sig [] g (b"(assert (not " :: acc))
+        w_groups sig cs ls (b"))\n" :: w_term sig [] g (b"(assert (not " :: acc))
     else
         match cs
-            c :: rest -> w_with_goal sig rest (k - 1) g (w_command sig c acc)
+            c :: rest ->
+                match ls
+                    l :: more if grouped l cs and leaves l <= k ->
+                        have commands_drop sig (leaves l) cs
+                        let a = b")\n" :: w_group sig l cs 0 (b"(assert " :: acc)
+                        w_with_goal sig (list.drop (leaves l) cs) more (k - leaves l) g a
+                    _ -> w_with_goal sig rest (list.drop 1 ls) (k - 1) g (w_command sig c acc)
 
-fn w_commands sig cs acc -> r : sig~Sig, cs~List Command, term.commands_ok sig cs, acc~List Bytes, r~List Bytes
+fn w_groups sig cs ls acc -> r : sig~Sig, cs~List Command, term.commands_ok sig cs, ls~List Layout, acc~List Bytes,
+                                 r~List Bytes
+    decreasing list.length cs
     match cs
         []        -> acc
-        c :: rest -> w_commands sig rest (w_command sig c acc)
+        c :: rest ->
+            match ls
+                l :: more if grouped l cs ->
+                    have commands_drop sig (leaves l) cs
+                    w_groups sig (list.drop (leaves l) cs) more (b")\n" :: w_group sig l cs 0 (b"(assert " :: acc))
+                _ -> w_groups sig rest (list.drop 1 ls) (w_command sig c acc)
+
+# Whether `l` groups two or more commands and the first of `cs` are
+# written as it says (`fits`).
+fn grouped l cs -> r : l~Layout, cs~List Command, r~Bool, r implies 1 <= leaves l and leaves l <= list.length cs
+    match l
+        One -> False
+        _   -> 1 <= leaves l and leaves l <= list.length cs and fits l cs []
+
+# Whether the first commands of `cs` can be written as `l`, under the
+# premises `prems` already written outside (outermost first): each command
+# an unnamed fact or axiom that has them, in that order, as its first
+# premises, each of which has no variable bound, and each `and` of two or
+# more parts.
+fn fits l cs prems -> r : l~Layout, cs~List Command, prems~List Term, r~Bool
+    match l
+        One     ->
+            match cs
+                c :: _ -> leaf_fits c prems
+                []     -> False
+        Under b ->
+            match cs
+                c :: _ ->
+                    match premise_of c (list.length prems)
+                        Some g -> term.scoped 0 g and fits b cs (prems ++ [g])
+                        None   -> False
+                []     -> False
+        Both ps -> list.length ps >= 2 and fits_all ps cs prems
+
+fn fits_all ps cs prems -> r : ps~List Layout, cs~List Command, prems~List Term, r~Bool
+    match ps
+        []        -> True
+        p :: rest -> fits p cs prems and fits_all rest (list.drop (leaves p) cs) prems
+
+fn leaf_fits c prems -> r : c~Command, prems~List Term, r~Bool
+    match c
+        Assert t None -> starts prems t
+        Assume a None -> list.length prems <= a.outside and starts prems a.body
+        _             -> False
+
+# Whether `prems` are the first premises of `t`, in order.
+fn starts prems t -> r : prems~List Term, t~Term, r~Bool
+    match prems
+        []      -> True
+        g :: pr ->
+            match t
+                App (Prim Implies) [h, rest] -> h == g and starts pr rest
+                _                            -> False
+
+# The premise of command `c` after its first `d`, if it has one: of an
+# axiom, only those written outside its `forall`.
+fn premise_of c d -> r : c~Command, d~Nat, r~Option Term
+    match c
+        Assert t _ -> premise_at d t
+        Assume a _ -> if d < a.outside then premise_at d a.body else None
+        _          -> None
+
+fn premise_at d t -> r : d~Nat, t~Term, r~Option Term
+    match t
+        App (Prim Implies) [g, rest] -> if d == 0 then Some g else premise_at (d - 1) rest
+        _                            -> None
+
+# `t` without its first `d` premises (as many as it has).
+fn past_premises d t -> r : d~Nat, t~Term, r~Term
+    decreasing d
+    if d == 0
+        t
+    else
+        match t
+            App (Prim Implies) [_, rest] -> past_premises (d - 1) rest
+            _                            -> t
+
+# The commands `l` groups, the first of `cs`, written inside one
+# assertion, with their first `d` premises already written outside. If
+# they don't `fit`, this still writes something; `w_with_goal` only asks
+# when they do.
+fn w_group sig l cs d acc -> r : sig~Sig, l~Layout, cs~List Command, term.commands_ok sig cs, d~Nat, acc~List Bytes,
+                                 r~List Bytes
+    match l
+        One     ->
+            match cs
+                c :: _ -> w_leaf sig c d acc
+                []     -> acc
+        Under b ->
+            match cs
+                c :: _ ->
+                    match premise_of c d
+                        Some g if term.scoped 0 g ->
+                            have premise_heads sig c d g
+                            b")" :: w_group sig b cs (d + 1) (b" " :: w_term sig [] g (b"(=> " :: acc))
+                        _ -> w_group sig b cs (d + 1) acc
+                []     -> acc
+        Both ps -> b")" :: w_parts sig ps cs d (b"(and" :: acc)
+
+fn w_parts sig ps cs d acc -> r : sig~Sig, ps~List Layout, cs~List Command, term.commands_ok sig cs, d~Nat,
+                                  acc~List Bytes, r~List Bytes
+    match ps
+        []        -> acc
+        p :: rest ->
+            have commands_drop sig (leaves p) cs
+            w_parts sig rest (list.drop (leaves p) cs) d (w_group sig p cs d (b" " :: acc))
+
+# A fact or an axiom, without its first `d` premises, inside an assertion.
+fn w_leaf sig c d acc -> r : sig~Sig, c~Command, term.command_ok sig c, d~Nat, acc~List Bytes, r~List Bytes
+    match c
+        Assert t _ ->
+            have skip_heads sig d t
+            have skip_scoped 0 d t
+            w_term sig [] (past_premises d t) acc
+        Assume a _ ->
+            have skip_heads sig d a.body
+            have skip_scoped (list.length a.vars) d a.body
+            w_axiom sig a.vars (if d <= a.outside then a.outside - d else 0) (past_premises d a.body) a.patterns acc
+        _          -> w_command sig c acc
+
+lemma skip_heads sig d t : sig~Sig, d~Nat, t~Term, term.heads_ok sig t
+    ensures term.heads_ok sig (past_premises d t)
+    proof
+        if d == 0
+            auto
+        else
+            match t
+                App (Prim Implies) [_, rest] -> have skip_heads sig (d - 1) rest
+                _                            -> auto
+
+lemma skip_scoped n d t : n~Nat, d~Nat, t~Term, term.scoped n t
+    ensures term.scoped n (past_premises d t)
+    proof
+        if d == 0
+            auto
+        else
+            match t
+                App (Prim Implies) [_, rest] -> have skip_scoped n (d - 1) rest
+                _                            -> auto
+
+lemma premise_at_heads sig d t g : sig~Sig, d~Nat, t~Term, term.heads_ok sig t, premise_at d t == Some g
+    ensures term.heads_ok sig g
+    proof
+        match t
+            App (Prim Implies) [_, rest] -> if d == 0 then auto else have premise_at_heads sig (d - 1) rest g
+            _                            -> auto
+
+lemma premise_heads sig c d g : sig~Sig, c~Command, term.command_ok sig c, d~Nat, premise_of c d == Some g
+    ensures term.heads_ok sig g
+    proof
+        match c
+            Assert t _ -> have premise_at_heads sig d t g
+            Assume a _ -> have premise_at_heads sig d a.body g
+            _          -> auto
+
+lemma commands_drop sig n cs : sig~Sig, n~Nat, cs~List Command, term.commands_ok sig cs
+    ensures term.commands_ok sig (list.drop n cs)
+    proof
+        match cs
+            []        -> auto
+            _ :: rest -> if n == 0 then auto else have commands_drop sig (n - 1) rest
 
 fn w_options os acc -> r : os~List Opt, acc~List Bytes, r~List Bytes
     match os
@@ -1822,7 +2102,7 @@ export fn render q -> r : q~Query, r~Bytes
     have term.commands_well_formed q.context
     have term.fact_heads q.context q.goal
     let start = b")\n" :: w_name q.logic (b"(set-logic " :: w_options q.options [])
-    let sat = b"(check-sat)\n" :: w_with_goal sig (term.commands q.context) q.goal_at q.goal start
+    let sat = b"(check-sat)\n" :: w_with_goal sig (term.commands q.context) q.layout q.goal_at q.goal start
     let b = if q.core then b"(get-unsat-core)\n" :: sat else sat
     match q.values
         None    -> text b
