@@ -26,8 +26,9 @@ import term (Term, Context, ConstOf, Var, App, Let, Lam)
 import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq)
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
-import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong)
+import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, Linear, EqLe, EqGe)
 import euf
+import lia
 
 # How much work `solve` may do, in its own units (#72, design 5): here, one
 # unit per term looked at, per clause made, per literal numbered, and in the
@@ -142,40 +143,39 @@ fn rounds p goal lim inputs theory budget round -> r : p~Prepared c, goal~Term, 
                     # one isn't: a bug. Never an answer.
                     Outcome (Unknown (Unsupported "an assignment the search found doesn't satisfy its clauses") None) work 0 round
                 else
-                    let checked = equality c atoms vals found.left
-                    match checked.found
-                        Consistent      ->
-                            if checked.complete
-                                Outcome (Unknown Incomplete None) (lim.work - checked.left) 0 round
-                            else
-                                Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - checked.left) 0 round
-                        Short           ->
-                            Outcome (Unknown (Unsupported "an explanation of an equality ran out of fuel") None) (lim.work - checked.left) 0 round
-                        NoWork          -> Outcome (Unknown OutOfWork None) (lim.work - checked.left) 0 round
-                        Conflicts steps ->
+                    let checks = theories c atoms vals found.left
+                    match checks.verdict
+                        Stopped why          -> Outcome (Unknown why None) (lim.work - checks.left) 0 round
+                        Steps steps conflict ->
                             # Comparing each step with those before it:
                             # charged as `steps` times all the steps.
                             let cost = list.length steps * (list.length theory + list.length steps)
-                            if cost + 1 > checked.left
+                            if cost + 1 > checks.left
                                 Outcome (Unknown OutOfWork None) lim.work 0 round
                             else
                                 let fresh = new_steps steps theory []
-                                if fresh == []
+                                if fresh == [] and conflict
                                     # Not expected: the clauses of a conflict
                                     # rule out the assignment by unit
                                     # propagation, so a search that already
                                     # had them can't have found it. A bug if
                                     # it happens; never an answer.
-                                    Outcome (Unknown (Unsupported "the equality check found only clauses the search already had") None) (lim.work - checked.left) 0 round
+                                    Outcome (Unknown (Unsupported "the theory checks found only clauses the search already had") None) (lim.work - checks.left) 0 round
+                                else if fresh == []
+                                    if checks.complete
+                                        Outcome (Unknown Incomplete None) (lim.work - checks.left) 0 round
+                                    else
+                                        Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - checks.left) 0 round
                                 else
                                     match step_inputs c goal fresh
                                         Some more ->
-                                            rounds p goal lim (inputs ++ more) (theory ++ fresh) (checked.left - cost - 1) (round + 1)
+                                            rounds p goal lim (inputs ++ more) (theory ++ fresh) (checks.left - cost - 1) (round + 1)
                                         None      ->
-                                            # Not expected: equality makes
-                                            # its steps from the e-graph's
-                                            # terms, closed and of one sort.
-                                            Outcome (Unknown (Unsupported "a step the equality check made has no clause") None) (lim.work - checked.left) 0 round
+                                            # Not expected: the checks make
+                                            # their steps from the assignment's
+                                            # atoms and the e-graph's terms,
+                                            # closed and of their sorts.
+                                            Outcome (Unknown (Unsupported "a step a theory check made has no clause") None) (lim.work - checks.left) 0 round
             Failed what                   -> Outcome (Unknown (Unsupported ("the search erred: " ++ what)) None) work 0 round
             Exhausted                     -> Outcome (Unknown OutOfWork None) work 0 round
 
@@ -607,6 +607,102 @@ fn step_inputs c goal steps -> r : c~Context, goal~Term, steps~List Step, r~Opti
             match (cert.step_clause c goal s, step_inputs c goal rest)
                 (Some cl, Some more) -> Some (Input cl s :: more)
                 _                    -> None
+
+# ── The theory checks ───────────────────────────────────────────────────────
+# Equality, then arithmetic, on one assignment: the steps they add (the
+# clauses that rule the assignment out, and those arithmetic asks for on
+# demand), whether some of them is a conflict, or why the checks stopped.
+
+enum Theory
+    # `steps` to add; `conflict` if some of them rules the assignment out.
+    Steps steps conflict : steps~List Step, conflict~Bool
+    Stopped why          : why~GiveUp
+
+record Checks
+    verdict~Theory
+    # Whether the e-graph's closure finished (`euf.complete`).
+    complete~Bool
+    left~Nat
+
+fn theories c atoms values budget -> r : c~Context, atoms~Array Term, values~Array Bool, budget~Nat, r~Checks,
+                                         r.left <= budget
+    let checked = equality c atoms values budget
+    match checked.found
+        Short  -> Checks (Stopped (Unsupported "an explanation of an equality ran out of fuel")) checked.complete checked.left
+        NoWork -> Checks (Stopped OutOfWork) checked.complete 0
+        _      ->
+            let from_equality = match checked.found
+                Conflicts steps -> steps
+                _               -> []
+            let a = arithmetic c atoms values checked.left
+            match a.stop
+                Some why -> Checks (Stopped why) checked.complete a.left
+                None     ->
+                    Checks (Steps (from_equality ++ a.steps) (from_equality != [] or a.conflict)) checked.complete a.left
+
+# ── Arithmetic ───────────────────────────────────────────────────────────────
+# The assignment's integer comparisons, given to `lia.refute`: a conflict it
+# finds is a `Linear` step. Each integer equality the assignment has true
+# gives `EqLe` and `EqGe` (the comparisons it implies), each it has false
+# `Split` (trichotomy, for the search to choose a side); `theory`'s
+# comparison in `rounds` adds each once. Opaque terms (`cert.sum_of`) are
+# compared as terms.
+
+record Arith
+    steps~List Step
+    conflict~Bool
+    stop~Option GiveUp
+    left~Nat
+
+# One unit per atom, then `lia.refute`'s work.
+fn arithmetic c atoms values budget -> r : c~Context, atoms~Array Term, values~Array Bool, budget~Nat, r~Arith,
+                                           r.left <= budget
+    if len atoms > budget
+        Arith [] False (Some OutOfWork) 0
+    else
+        let steps = integer_equalities c atoms values 0 []
+        let found = lia.refute (comparisons atoms values 0 []) (budget - len atoms)
+        match found.found
+            Conflict ls ks -> Arith (steps ++ [Linear ls ks]) True None found.left
+            Feasible       -> Arith steps False None found.left
+            NoWork         -> Arith [] False (Some OutOfWork) 0
+            Refused        ->
+                # Not expected: `lia` checks its conflicts with
+                # `cert.farkas`. A bug if it happens; never an answer.
+                Arith [] False (Some (Unsupported "a combination of comparisons `cert.farkas` refuses")) found.left
+
+fn value_of values v -> r : values~Array Bool, v~Nat, r~Bool
+    v < len values and values[v]
+
+# The comparisons among `atoms`, with their values, in order.
+fn comparisons atoms values v acc -> r : atoms~Array Term, values~Array Bool, v~Nat, v <= len atoms, acc~List Lit,
+                                         r~List Lit
+    decreasing len atoms - v
+    if v < len atoms
+        let t = atoms[v]
+        let more = match cert.constraints (Lit True t)
+            Some _ -> Lit (value_of values v) t :: acc
+            None   -> acc
+        comparisons atoms values (v + 1) more
+    else
+        list.reverse acc
+
+# For each integer equality among `atoms`: `EqLe` and `EqGe` if it is true,
+# `Split` if it is false.
+fn integer_equalities c atoms values v acc -> r : c~Context, atoms~Array Term, values~Array Bool, v~Nat, v <= len atoms,
+                                                  acc~List Step, r~List Step
+    decreasing len atoms - v
+    if v < len atoms
+        let more = match atoms[v]
+            App (Prim Eq) [a, b] ->
+                if term.sort_of (term.signature c) [] a == Ok term.Int
+                    if value_of values v then EqGe a b :: EqLe a b :: acc else cert.Split a b :: acc
+                else
+                    acc
+            _                         -> acc
+        integer_equalities c atoms values (v + 1) more
+    else
+        list.reverse acc
 
 # ── The refutation ───────────────────────────────────────────────────────────
 
