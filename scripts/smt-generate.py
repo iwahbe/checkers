@@ -3,19 +3,25 @@
 
     scripts/smt-generate.py OURS COUNT [SEED]
 
-Writes COUNT random queries in the subset `ckc` writes, a third of each
+Writes COUNT random queries in the subset `ckc` writes, a fifth of each
 kind: propositional (Boolean constants under `and`, `or`, `not`, `=>`, `ite`
 and `=`); also with `let` and with uninterpreted functions and integer
 comparisons as atoms (an atom under a `let` is one of its own); and
 equalities (`equality`: a declared sort, constants, functions of one and two
 arguments and a predicate over it, atoms that are equalities between its
-terms or the predicate, for the equality check, #751). It answers each with
-OURS (`smt/main.ck`
-built: `OURS < QUERY`) and with `z3 -in`, prints how many got each pair of
-answers, and exits 1 if OURS answered `unsat` where Z3 did not, or, for a
-propositional or an equality query, anything but `unsat` where Z3 answered
-`unsat` (an equality query applies no function to a `Bool`, so the
-equality check decides it), printing those queries, or if `OURS why` doesn't say `valid: …` of a query
+terms or the predicate, for the equality check, #751); difference
+constraints (`difference`: integer constants, atoms `x - y <= c`, `x < c`,
+`x = y`, `x = c` and the like, for arithmetic, #798); and linear
+constraints (`linear`: sums of integer constants times numerals, compared
+with numerals and with each other). It answers each with OURS
+(`smt/main.ck` built: `OURS < QUERY`) and with `z3 -in`, prints how many
+got each pair of answers, and exits 1 if OURS answered `unsat` where Z3 did
+not, or, for a propositional, an equality or a difference query, anything
+but `unsat` where Z3 answered `unsat` (an equality query applies no
+function to a `Bool`, so the equality check decides it; a set of
+difference constraints with a rational solution has an integer one, so
+arithmetic decides it; a linear query may have only a rational solution),
+printing those queries, or if `OURS why` doesn't say `valid: …` of a query
 OURS answers `unsat`. For each query OURS refutes it also asks `OURS why`
 how many clauses the refutation learned (none when unit propagation alone
 refutes it; at least one when the search needed a decision), and prints how
@@ -86,6 +92,67 @@ def equality_query(rng):
     return "\n".join(lines) + "\n"
 
 
+def difference_query(rng):
+    """Difference constraints between integer constants, under `and`, `or`,
+    `not`, `=>`."""
+    names = [f"x{i}" for i in range(rng.randint(2, 5))]
+    lines = ["(set-logic ALL)"] + [f"(declare-const {n} Int)" for n in names]
+    atoms = []
+    for _ in range(rng.randint(3, 8)):
+        a, b = rng.sample(names, 2)
+        c = rng.randint(-5, 5)
+        lit = f"(- {-c})" if c < 0 else str(c)
+        k = rng.random()
+        if k < 0.3:
+            atoms.append(f"({rng.choice(['<=', '<', '>=', '>'])} (- {a} {b}) {lit})")
+        elif k < 0.5:
+            atoms.append(f"({rng.choice(['<=', '<', '>=', '>'])} {a} {b})")
+        elif k < 0.7:
+            atoms.append(f"({rng.choice(['<=', '<', '>=', '>'])} {a} {lit})")
+        elif k < 0.85:
+            atoms.append(f"(= {a} {b})")
+        else:
+            atoms.append(f"(= {a} {lit})")
+    facts = [formula(rng, atoms, rng.randint(0, 2), False) for _ in range(rng.randint(1, 6))]
+    for fct in facts:
+        lines.append(f"(assert {fct})")
+    lines.append(f"(assert (not {formula(rng, atoms, rng.randint(0, 2), False)}))")
+    lines.append("(check-sat)")
+    return "\n".join(lines) + "\n"
+
+
+def linear_query(rng):
+    """Linear constraints: sums of integer constants times numerals."""
+    names = [f"x{i}" for i in range(rng.randint(2, 4))]
+    lines = ["(set-logic ALL)"] + [f"(declare-const {n} Int)" for n in names]
+
+    def num(c):
+        return f"(- {-c})" if c < 0 else str(c)
+
+    def side():
+        parts = []
+        for n in rng.sample(names, rng.randint(1, len(names))):
+            k = rng.randint(-4, 4) or 1
+            parts.append(n if k == 1 else f"(* {num(k)} {n})")
+        if rng.random() < 0.3:
+            parts.append(num(rng.randint(-6, 6)))
+        t = parts[0]
+        for p in parts[1:]:
+            t = f"(+ {t} {p})"
+        return t
+
+    atoms = []
+    for _ in range(rng.randint(2, 6)):
+        rhs = num(rng.randint(-10, 10)) if rng.random() < 0.6 else side()
+        atoms.append(f"({rng.choice(['<=', '<', '>=', '>', '='])} {side()} {rhs})")
+    facts = [formula(rng, atoms, rng.randint(0, 2), False) for _ in range(rng.randint(1, 5))]
+    for fct in facts:
+        lines.append(f"(assert {fct})")
+    lines.append(f"(assert (not {formula(rng, atoms, rng.randint(0, 2), False)}))")
+    lines.append("(check-sat)")
+    return "\n".join(lines) + "\n"
+
+
 def query(rng, with_functions):
     lines = ["(set-logic ALL)"]
     cnf = rng.random() < 0.5
@@ -140,10 +207,18 @@ def main():
     rng = random.Random(int(sys.argv[3]) if len(sys.argv) == 4 else 0)
     pairs = {}
     bad = []
-    learned = {"propositional": [], "functions": [], "equality": []}
+    kinds = ["propositional", "functions", "equality", "difference", "linear"]
+    learned = {k: [] for k in kinds}
     for i in range(count):
-        kind = ["propositional", "functions", "equality"][i % 3]
-        q = equality_query(rng) if kind == "equality" else query(rng, kind == "functions")
+        kind = kinds[i % len(kinds)]
+        if kind == "equality":
+            q = equality_query(rng)
+        elif kind == "difference":
+            q = difference_query(rng)
+        elif kind == "linear":
+            q = linear_query(rng)
+        else:
+            q = query(rng, kind == "functions")
         a = first_line(subprocess.run([ours], input=q.encode(), capture_output=True).stdout)
         z = first_line(subprocess.run(["z3", "-in"], input=q.encode(), capture_output=True).stdout)
         pairs[(kind, a, z)] = pairs.get((kind, a, z), 0) + 1
@@ -155,7 +230,7 @@ def main():
                 learned[kind].append((int(words[3]), int(words[1])))
             else:
                 bad.append(q + f"; `{ours} why` says: {why}\n")
-        if (a == "unsat") != (z == "unsat") and (a == "unsat" or kind in ("propositional", "equality")):
+        if (a == "unsat") != (z == "unsat") and (a == "unsat" or kind in ("propositional", "equality", "difference")):
             bad.append(q)
     print("| Queries | Ours | Z3's | Count |\n|---|---|---|---|")
     for (kind, a, z), n in sorted(pairs.items()):
@@ -166,7 +241,7 @@ def main():
         most = max((m for m, _ in xs), default=0)
         steps = max((n for _, n in xs), default=0)
         print(f"| {kind} | {len(xs)} | {needing} | {most} | {steps} |")
-    print(f"\nOurs `unsat` where Z3 is not, or propositional or equality and not `unsat` where Z3 is: {len(bad)}")
+    print(f"\nOurs `unsat` where Z3 is not, or propositional, equality or difference and not `unsat` where Z3 is: {len(bad)}")
     for q in bad:
         print(q)
     sys.exit(1 if bad else 0)

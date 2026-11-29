@@ -9,13 +9,15 @@
 # facts, the goal taken as false, and the clauses the Boolean structure of
 # their terms gives (`cert.structure_clause`), each atom a Boolean unknown.
 # An assignment it finds is checked against equality and congruence
-# (`smt.euf`, #751); one equality rules out gives the clauses that rule it
-# out, equality's axioms as `Refl`, `Symm`, `Trans` and `Cong` steps, and
-# the search runs again with them (theory clauses on demand). A refutation
+# (`smt.euf`, #751) and linear integer arithmetic (`smt.lia`, #798); one
+# they rule out gives the clauses that rule it out (equality's axioms as
+# `Refl`, `Symm`, `Trans` and `Cong` steps, arithmetic's as `Linear`,
+# `EqLe`, `EqGe` and `Split`), and the search runs again with them (theory
+# clauses on demand). A refutation
 # it finds is the clauses it used and the clauses it learned, each learned
 # one a `Resolve` step. Where an assignment survives the check it gives up
 # (`Incomplete`): that is not a model of the query, so it never answers
-# `Invalid`; that needs the other theories (S6d, S6e). The search is not
+# `Invalid`; that needs the other theories. The search is not
 # proved; its answers are checked.
 
 module solve
@@ -46,9 +48,11 @@ export enum GiveUp
     # Nothing left to try: the search found an assignment of true and false
     # to the atoms that satisfies every clause it has (the Boolean
     # structure of the facts and the goal taken as false, and the clauses
-    # equality added), and that equality and congruence don't rule out.
-    # That is not a model of the query: another theory (arithmetic,
-    # datatypes, arrays, quantifiers) may make it impossible.
+    # the theories added), and that equality, congruence and linear
+    # arithmetic don't rule out. That is not a model of the query: integer
+    # reasoning beyond `<`, another theory (datatypes, arrays, quantifiers)
+    # or an opaque term (`ite`, a recursive function) may make it
+    # impossible.
     Incomplete
 
 # The work shared by every goal under `c`. Persistent: extending it with
@@ -108,9 +112,9 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
         rounds p goal lim made.inputs [] made.left 1
 
 # The search over `inputs`, and, while what it finds is an assignment that
-# equality rules out, again with the clauses that rule it out added
-# (`equality`, `step_inputs`): equality's axioms, which `cert.checks`
-# checks like any other step. `theory` are the steps added so far. Every
+# the theories rule out (or arithmetic asks for a clause), again with the
+# clauses added (`theories`, `step_inputs`): theory steps, which
+# `cert.checks` checks like any other step. `theory` are the steps added so far. Every
 # round spends work, so the rounds end.
 fn rounds p goal lim inputs theory budget round -> r : p~Prepared c, goal~Term, lim~Limits, inputs~List Input,
                                                        theory~List Step,
@@ -397,8 +401,8 @@ fn mix h x -> r : h~Nat, x~Nat, r~Nat
 # `Bool`s is a connective (`term.IffOf`), not an equality here.
 #
 # What isn't a conflict here, and stays `Incomplete`: two different
-# numerals, constructors or other values in one class (arithmetic and
-# datatypes are their own theories), and anything under a `let` or a
+# numerals, constructors or other values in one class (arithmetic, below,
+# rules out two numerals; datatypes are their own theory), and anything under a `let` or a
 # `lambda` (a leaf of the e-graph).
 
 enum Found
@@ -645,8 +649,9 @@ fn theories c atoms values budget -> r : c~Context, atoms~Array Term, values~Arr
 # finds is a `Linear` step. Each integer equality the assignment has true
 # gives `EqLe` and `EqGe` (the comparisons it implies), each it has false
 # `Split` (trichotomy, for the search to choose a side); `theory`'s
-# comparison in `rounds` adds each once. Opaque terms (`cert.sum_of`) are
-# compared as terms.
+# comparison in `rounds` adds each once. Opaque terms (`cert.sum_of`'s:
+# applications, `ite`, `div`, `mod`, a product of two variables) are
+# compared as terms, but for the equalities the e-graph gives (below).
 
 record Arith
     steps~List Step
@@ -654,8 +659,9 @@ record Arith
     stop~Option GiveUp
     left~Nat
 
-# Four units per atom (the e-graph, as `equality` charges it), then
-# `lia.refute`'s work, and the explanations a conflict uses.
+# Four units per atom (the e-graph of the equalities assigned true, built
+# again as `equality` builds and charges it), then `lia.refute`'s work, and
+# the explanations a conflict uses.
 fn arithmetic c atoms values budget -> r : c~Context, atoms~Array Term, values~Array Bool, budget~Nat, r~Arith,
                                            r.left <= budget
     if 4 * len atoms > budget
