@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Random queries for the solver package (#72), answered by it and by Z3.
+
+    scripts/smt-generate.py OURS COUNT [SEED]
+
+Writes COUNT random queries in the subset `ckc` writes, half of them
+propositional (Boolean constants under `and`, `or`, `not`, `=>`, `ite` and
+`=`) and half also with `let` and with uninterpreted functions and integer
+comparisons as atoms, which the Boolean search takes as unknowns (an atom
+under a `let` is one of its own). It answers each with OURS (`smt/main.ck`
+built: `OURS < QUERY`) and with `z3 -in`, prints how many got each pair of
+answers, and exits 1 if OURS answered `unsat` where Z3 did not, or, for a
+propositional query, anything but `unsat` where Z3 answered `unsat`,
+printing those queries, or if `OURS why` doesn't say `valid: …` of a query
+OURS answers `unsat`. For each query OURS refutes it also asks `OURS why`
+how many clauses the refutation learned (none when unit propagation alone
+refutes it; at least one when the search needed a decision), and prints how
+many needed one and the largest refutations.
+"""
+
+import random
+import subprocess
+import sys
+
+
+def formula(rng, atoms, depth, lets):
+    """A random Boolean formula over `atoms`, with `let`s if `lets`."""
+    if depth == 0 or rng.random() < 0.25:
+        a = rng.choice(atoms)
+        return a if rng.random() < 0.6 else f"(not {a})"
+    k = rng.random()
+    sub = lambda: formula(rng, atoms, depth - 1, lets)
+    if k < 0.25:
+        return "(and " + " ".join(sub() for _ in range(rng.randint(2, 3))) + ")"
+    if k < 0.5:
+        return "(or " + " ".join(sub() for _ in range(rng.randint(2, 3))) + ")"
+    if k < 0.6:
+        return f"(not {sub()})"
+    if k < 0.7:
+        return f"(=> {sub()} {sub()})"
+    if k < 0.8:
+        return f"(ite {sub()} {sub()} {sub()})"
+    if k < 0.9:
+        return f"(= {sub()} {sub()})"
+    if k < 0.95 or not lets:
+        return rng.choice(["true", "false"])
+    b = sub()
+    return f"(let ((|b| {b})) {formula(rng, atoms + ['|b|'], depth - 1, lets)})"
+
+
+def clause(rng, atoms):
+    lits = [rng.choice(atoms) for _ in range(3)]
+    return "(or " + " ".join(a if rng.random() < 0.5 else f"(not {a})" for a in lits) + ")"
+
+
+def query(rng, with_functions):
+    lines = ["(set-logic ALL)"]
+    cnf = rng.random() < 0.5
+    # Larger for clauses, so the search needs many decisions.
+    nb = rng.randint(5, 40) if cnf else rng.randint(2, 9)
+    atoms = [f"p{i}" for i in range(nb)]
+    for a in atoms:
+        lines.append(f"(declare-const {a} Bool)")
+    if with_functions:
+        lines += [
+            "(declare-const x Int)",
+            "(declare-const y Int)",
+            "(declare-fun f (Int) Int)",
+            "(declare-fun g (Int Int) Int)",
+            "(declare-fun q (Int) Bool)",
+        ]
+        ints = ["x", "y", "(f x)", "(f y)", "(g x y)", "(f (f x))", "(g y x)", "(ite p0 x y)"]
+        for _ in range(rng.randint(2, 6)):
+            k = rng.random()
+            a, b = rng.choice(ints), rng.choice(ints)
+            if k < 0.4:
+                atoms.append(f"(q {a})")
+            elif k < 0.7:
+                atoms.append(f"(= {a} {b})")
+            else:
+                atoms.append(f"(< {a} {b})")
+    facts = []
+    if cnf:
+        # Random 3-clauses near the threshold where half are satisfiable.
+        for _ in range(int(len(atoms) * rng.uniform(3.8, 4.8))):
+            facts.append(clause(rng, atoms))
+    else:
+        for _ in range(rng.randint(1, 6)):
+            facts.append(formula(rng, atoms, rng.randint(1, 4), with_functions))
+    for f in facts:
+        lines.append(f"(assert {f})")
+    goal = formula(rng, atoms, rng.randint(0, 3), with_functions)
+    lines.append(f"(assert (not {goal}))")
+    lines.append("(check-sat)")
+    return "\n".join(lines) + "\n"
+
+
+def first_line(out):
+    return out.decode(errors="replace").strip().split("\n")[0] if out.strip() else "(nothing)"
+
+
+def main():
+    if len(sys.argv) not in (3, 4):
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
+    ours, count = sys.argv[1], int(sys.argv[2])
+    rng = random.Random(int(sys.argv[3]) if len(sys.argv) == 4 else 0)
+    pairs = {}
+    bad = []
+    learned = {"propositional": [], "functions": []}
+    for i in range(count):
+        q = query(rng, i % 2 == 1)
+        a = first_line(subprocess.run([ours], input=q.encode(), capture_output=True).stdout)
+        z = first_line(subprocess.run(["z3", "-in"], input=q.encode(), capture_output=True).stdout)
+        kind = "functions" if i % 2 == 1 else "propositional"
+        pairs[(kind, a, z)] = pairs.get((kind, a, z), 0) + 1
+        if a == "unsat":
+            why = first_line(subprocess.run([ours, "why"], input=q.encode(), capture_output=True).stdout)
+            # `valid: N steps, M learned`; anything else disagrees with `unsat`.
+            words = why.split()
+            if len(words) == 5 and words[0] == "valid:" and words[1].isdigit() and words[3].isdigit():
+                learned[kind].append((int(words[3]), int(words[1])))
+            else:
+                bad.append(q + f"; `{ours} why` says: {why}\n")
+        if (a == "unsat") != (z == "unsat") and (a == "unsat" or kind == "propositional"):
+            bad.append(q)
+    print("| Queries | Ours | Z3's | Count |\n|---|---|---|---|")
+    for (kind, a, z), n in sorted(pairs.items()):
+        print(f"| {kind} | `{a}` | `{z}` | {n} |")
+    print("\n| Queries | Ours `unsat` | needing a learned clause | most learned | most steps |\n|---|---|---|---|---|")
+    for kind, xs in learned.items():
+        needing = sum(1 for m, _ in xs if m > 0)
+        most = max((m for m, _ in xs), default=0)
+        steps = max((n for _, n in xs), default=0)
+        print(f"| {kind} | {len(xs)} | {needing} | {most} | {steps} |")
+    print(f"\nOurs `unsat` where Z3 is not, or propositional and not `unsat` where Z3 is: {len(bad)}")
+    for q in bad:
+        print(q)
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

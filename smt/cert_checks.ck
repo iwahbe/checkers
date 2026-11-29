@@ -2,8 +2,8 @@
 # each changed in one way it must reject (a hint that leaves two literals
 # open, a clause number past those added, a last clause that isn't empty,
 # an atom that isn't a closed `Bool`, a structure clause that isn't one, a
-# chain of equalities that doesn't connect), and what `smt.solve` finds by
-# unit propagation. Every `ckc check` of this file runs them.
+# chain of equalities that doesn't connect), and what `smt.solve` finds
+# (more in `solve_checks.ck`). Every `ckc check` of this file runs them.
 
 module cert_checks
 

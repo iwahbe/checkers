@@ -1,0 +1,8 @@
+(set-logic ALL)
+(declare-const p Bool)
+(declare-const q Bool)
+(assert (or p q))
+(assert (or p (not q)))
+(assert (or (not p) q))
+(assert (not (and p q)))
+(check-sat)

@@ -30,7 +30,7 @@ export fn reason why -> r : why~Reason, r~Bytes
     match why
         OutOfWork        -> b"out of work"
         Unsupported what -> b"unsupported: " ++ string.bytes what
-        Incomplete       -> b"no refutation by unit propagation"
+        Incomplete       -> b"the Boolean structure has a satisfying assignment, atoms as unknowns (not a model)"
 
 # `why` as one word, for files that list rows.
 export fn key why -> r : why~Reason, r~String
@@ -40,7 +40,7 @@ export fn key why -> r : why~Reason, r~String
         Incomplete    -> "incomplete"
 
 # The work `solve` may do on one query (`solve.Limits`' units).
-let LIMITS = Limits 1000000
+export let LIMITS = Limits 1000000
 
 # Our answer to `q`, and the work it took.
 export fn solved q -> r : q~Query, r~(Answer, Nat)

@@ -4,6 +4,12 @@
 # `z3 -in` would (`reply`). `main compare` compares our answers with Z3's
 # on a corpus of queries (`compare`).
 # `main parse` reads a query on standard input and writes it back.
+# `main why` reads a query on standard input and writes our answer with
+# its evidence's size or its reason: `valid: N steps, M learned` (`M` clauses learned from conflicts), or
+# `unknown: REASON`.
+# `main clauses` reads a query on standard input and writes, in DIMACS
+# form, the clauses `solve` searches (`solve.clauses_of`), for checking the
+# search against another SAT solver.
 # `main reserved` lists the spellings Z3 gives a meaning of its own, which
 # no query may introduce (`reserved`; smt/reserved.txt).
 # `main roundtrip DIR…` reads each query (`*.smt2`) in each DIR, writes it
@@ -30,14 +36,18 @@ import models
 import reply
 import compare
 import reserved
+import solve
+import solve (Valid, Invalid, Unknown)
 
-let USAGE = "usage: main [-in] < QUERY\n       main parse < QUERY\n       main roundtrip DIR...\n       main reserved\n       main compare [--z3 PROGRAM] [--baseline FILE] [--changed FILE] [--save FILE] DIR\n       main models [--terminating] [--z3 PROGRAM] DIR...\n       main model [--terminating] QUERY ANSWER"
+let USAGE = "usage: main [-in] < QUERY\n       main parse < QUERY\n       main clauses < QUERY\n       main why < QUERY\n       main roundtrip DIR...\n       main reserved\n       main compare [--z3 PROGRAM] [--baseline FILE] [--changed FILE] [--save FILE] DIR\n       main models [--terminating] [--z3 PROGRAM] DIR...\n       main model [--terminating] QUERY ANSWER"
 
 export fn main args sys -> code : args~List String, sys~System, code~ExitCode
     match args
         []                               -> answer_stdin sys.term
         ["-in"]                          -> answer_stdin sys.term
         ["parse"]                        -> parse_stdin sys.term
+        ["clauses"]                      -> clauses_stdin sys.term
+        ["why"]                          -> why_stdin sys.term
         "compare" :: rest                -> compare.run rest sys.term sys.fs sys.proc sys.clock
         "roundtrip" :: dirs              -> roundtrip dirs sys.term sys.fs
         ["reserved"]                     ->
@@ -95,6 +105,60 @@ fn answer_stdin io -> code : io~Term, code~ExitCode
                 Err e ->
                     let _ = terminal.write_bytes (error_line src e) io
                     Failure 1
+
+# Our answer to the query on standard input, with the size of its
+# refutation or why we gave up. Exit status 1 if it doesn't read.
+fn why_stdin io -> code : io~Term, code~ExitCode
+    match terminal.read_all io
+        Err e  ->
+            let _ = terminal.eprint_line ("error: standard input: " ++ files.describe e) io
+            Failure 2
+        Ok src ->
+            match smtlib.parse src
+                Ok q  ->
+                    let out = solve.solve (solve.prepare q.context) q.goal reply.LIMITS
+                    let _ = terminal.write_bytes (why out.answer out.learned) io
+                    Success
+                Err e ->
+                    let _ = terminal.write_bytes (error_line src e) io
+                    Failure 1
+
+fn why a learned -> r : a~solve.Answer c goal, learned~Nat, r~Bytes
+    match a
+        Valid refutation ->
+            let steps = smtlib.numeral (list.length refutation.steps)
+            b"valid: " ++ steps ++ b" steps, " ++ smtlib.numeral learned ++ b" learned\n"
+        Invalid _        -> b"invalid\n"
+        Unknown g _      -> b"unknown: " ++ reply.reason g ++ b"\n"
+
+# The clauses `solve` searches for the query on standard input, in DIMACS
+# form: atom `v` is variable `v + 1`. Exit status 1 if the query doesn't
+# read or the clauses take more work than `solve` may do.
+fn clauses_stdin io -> code : io~Term, code~ExitCode
+    match terminal.read_all io
+        Err e  ->
+            let _ = terminal.eprint_line ("error: standard input: " ++ files.describe e) io
+            Failure 2
+        Ok src ->
+            match smtlib.parse src
+                Ok q  ->
+                    match solve.clauses_of (solve.prepare q.context) q.goal reply.LIMITS
+                        Some cs ->
+                            let _ = terminal.write_bytes (dimacs cs) io
+                            Success
+                        None    ->
+                            let _ = terminal.eprint_line "error: out of work making the clauses" io
+                            Failure 1
+                Err e ->
+                    let _ = terminal.write_bytes (error_line src e) io
+                    Failure 1
+
+fn dimacs cs -> r : cs~solve.Clauses, r~Bytes
+    let header = b"p cnf " ++ smtlib.numeral cs.atoms ++ b" " ++ smtlib.numeral (list.length cs.clauses) ++ b"\n"
+    header ++ bytes.concat (list.map dimacs_clause cs.clauses)
+
+fn dimacs_clause cl -> r : cl~List Nat, r~Bytes
+    bytes.concat (list.map (\l -> (if l % 2 == 0 then b"" else b"-") ++ smtlib.numeral (l / 2 + 1) ++ b" ") cl) ++ b"0\n"
 
 # How many queries were read, and how many came back the same.
 record Tally

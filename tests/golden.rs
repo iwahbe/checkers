@@ -53,6 +53,10 @@
 //!                         too, checks with no errors and no warnings.
 //! tests/smt/NAME.smt2  → NAME.out is what `smt/main.ck parse` writes for it: the
 //!                         query written back, or the error reading it (line and column).
+//! tests/smt/why/NAME.smt2 → NAME.out is what `smt/main.ck why` writes for it: our
+//!                         answer with its refutation's size, or why we gave up.
+//! tests/smt/clauses/NAME.smt2 → NAME.out is what `smt/main.ck clauses` writes for it:
+//!                         the clauses `solve` searches, as DIMACS.
 //! tests/smt/models/corpus/ → tests/smt/models/models.out is what `smt/main.ck models
 //!                         --terminating` writes for it: every file accounted for.
 //! tests/smt/model/NAME.smt2 → NAME.out is what `smt/main.ck model NAME.smt2 NAME.z3`
@@ -935,7 +939,9 @@ fn golden() {
 
 /// The solver package (#72): its modules check clean; its command builds;
 /// `main parse` gives each `tests/smt/*.smt2` case's output; `main` answers
-/// each `tests/smt/answer/*.smt2`; `main compare` gives `tests/smt/compare/compare.out`;
+/// each `tests/smt/answer/*.smt2`; `main why` each `tests/smt/why/*.smt2`;
+/// `main clauses` each `tests/smt/clauses/*.smt2`;
+/// `main compare` gives `tests/smt/compare/compare.out`;
 /// `main reserved` lists `smt/reserved.txt`.
 fn smt_package(pool: &Pool, root: &'static Path, update: bool) {
     let pkg = root.join("smt");
@@ -982,6 +988,19 @@ fn smt_package(pool: &Pool, root: &'static Path, update: bool) {
         for path in files_with(&root.join("tests").join("smt").join("answer"), "smt2") {
             count += 1;
             let actual = shown(&run_with(&exe.0, &[], &fs::read(&path).unwrap(), root));
+            compare(root, &path.with_extension("out"), &actual, update, &mut failures);
+        }
+        // `main why` gives each `tests/smt/why/*.smt2`'s answer with the
+        // size of its refutation or the reason it gave up.
+        for path in files_with(&root.join("tests").join("smt").join("why"), "smt2") {
+            count += 1;
+            let actual = shown(&run_with(&exe.0, &["why"], &fs::read(&path).unwrap(), root));
+            compare(root, &path.with_extension("out"), &actual, update, &mut failures);
+        }
+        // `main clauses` gives each `tests/smt/clauses/*.smt2`'s clauses as DIMACS.
+        for path in files_with(&root.join("tests").join("smt").join("clauses"), "smt2") {
+            count += 1;
+            let actual = shown(&run_with(&exe.0, &["clauses"], &fs::read(&path).unwrap(), root));
             compare(root, &path.with_extension("out"), &actual, update, &mut failures);
         }
         // `main compare` on a small corpus, with a stand-in for `z3`.
