@@ -2789,7 +2789,9 @@ impl Elab {
                     let mut cx = Cx::default();
                     let b = self.bool_ty();
                     self.last_eq_ty = None;
+                    self.in_check = true;
                     let t = self.check(&mut cx, expr, &b, false);
+                    self.in_check = false;
                     self.solve_deferred();
                     if let (Tm::PrimApp(Prim::Eq, _), Some(ty)) = (&t, self.last_eq_ty.take()) {
                         let ty = quote(&self.g, 0, &ty);

@@ -348,7 +348,10 @@ impl Elab {
                     }
                     _ => None,
                 };
-                if matches!(e.kind, ExprKind::App(..)) && (dict || self.has_refined(cx, expected) || matches!(self.force(expected), Val::Univ(_))) {
+                // A call's result type is solved with the expected type
+                // before its arguments are checked (`presolve_result`), unless
+                // the expected type is itself still unknown.
+                if matches!(e.kind, ExprKind::App(..)) && (dict || !matches!(self.force(expected), Val::Neutral(Head::Meta(_), _))) {
                     self.app_expected = Some(unrefined.clone().unwrap_or_else(|| expected.clone()));
                 }
                 // A lambda as a branch of an `if` or `match` whose type is
@@ -837,6 +840,15 @@ impl Elab {
 
     /// Record a reference to a definition of this module (for termination).
     fn note_reference(&mut self, d: DefId, span: Span) {
+        if self.in_check {
+            if let Some(f) = self.fn_meta.get(&d).filter(|f| f.partial) {
+                let name = f.name.clone();
+                self.err(
+                    Diagnostic::error("E0302", format!("`{name}` is `partial` (it may not terminate), so a `check` cannot call it"), span)
+                        .with_help("a `check` runs while compiling, so it may call only functions that terminate"),
+                );
+            }
+        }
         let Some(caller) = self.cur_fn else { return };
         if self.g.defs[d.0 as usize].module.as_ref() != self.cur {
             return;
