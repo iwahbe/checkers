@@ -830,19 +830,21 @@ fn body src es opts logic c held broken -> r : src~Bytes, es~List (SExpr src), o
                     let cmd = try named src c t name
                     let (d, h) = try keep src c held cmd np
                     body src rest opts logic d h broken
-                Node [Leaf (Symbol n False) _, t] p if n == b"assert" and quantified src t ->
-                    let a = try axiom_of src (term.signature c) (plain_funs (term.defs c)) t
-                    let (d, h) = try keep src c held (Assume a None) p
-                    body src rest opts logic d h broken
                 Node [Leaf (Symbol n False) _, t] p if n == b"assert" ->
-                    let tm = try term_of src (term.signature c) [] t Bool b"an assertion"
-                    match negated tm
-                        Some g ->
-                            let d = try flush src c held
-                            body src rest opts logic d (Some (Held g p [])) None
-                        None   ->
-                            let (d, h) = try keep src c held (Assert tm None) p
+                    match axiom_of src (term.signature c) (plain_funs (term.defs c)) t
+                        Some r ->
+                            let a = try r
+                            let (d, h) = try keep src c held (Assume a None) p
                             body src rest opts logic d h broken
+                        None   ->
+                            let tm = try term_of src (term.signature c) [] t Bool b"an assertion"
+                            match negated tm
+                                Some g ->
+                                    let d = try flush src c held
+                                    body src rest opts logic d (Some (Held g p [])) None
+                                None   ->
+                                    let (d, h) = try keep src c held (Assert tm None) p
+                                    body src rest opts logic d h broken
                 Node (Leaf (Symbol n False) hp :: args) p ->
                     let d = try flush src c held
                     let cmd = try declaration src (term.signature d) n hp args p
@@ -942,37 +944,37 @@ fn plain_funs ds -> r : ds~List (Nat, Def), r~List Nat
                 Plain     -> n :: plain_funs rest
                 Recursive -> plain_funs rest
 
-# The assertion `(assert (! e :named name))`: a fact, or an axiom if `e` is
-# `quantified`.
+# The assertion `(assert (! e :named name))`: an axiom if `e` is one
+# (`axiom_of`), else a fact.
 fn named src c e name -> r : src~Bytes, c~Context, e~SExpr src, name~Name, r~Result Command (Error src)
-    if quantified src e
-        let a = try axiom_of src (term.signature c) (plain_funs (term.defs c)) e
-        Ok (Assume a (Some name))
-    else
-        let t = try term_of src (term.signature c) [] e Bool b"an assertion"
-        Ok (Assert t (Some name))
+    match axiom_of src (term.signature c) (plain_funs (term.defs c)) e
+        Some r ->
+            let a = try r
+            Ok (Assume a (Some name))
+        None   ->
+            let t = try term_of src (term.signature c) [] e Bool b"an assertion"
+            Ok (Assert t (Some name))
 
-# Whether the assertion `e` is an axiom: a `forall`, or `(=> g e')` where
-# `e'` is one.
-fn quantified src e -> r : src~Bytes, e~SExpr src, r~Bool
-    match e
-        Node (Leaf (Symbol f False) _ :: _) _ if f == b"forall" -> True
-        Node [Leaf (Symbol i False) _, _, b] _ if i == b"=>" -> quantified src b
-        _ -> False
-
-# The axiom an assertion `e` is when it is `quantified`. A premise `g` of
+# The axiom the assertion `e` is, if it is one: a `forall`, or `(=> g e')`
+# where `e'` is one; `None` if it is neither. A premise `g` of
 # `(=> g (forall xs b))` is read where the assertion is, with no variable
 # bound, so it has none of `xs`: the axiom is `forall xs, (=> g b)`, which
 # says the same, and `outside` counts the premises so that `write` puts
 # them back.
-fn axiom_of src sig plain e -> r : src~Bytes, sig~Sig, plain~List Nat, e~SExpr src, r~Result Axiom (Error src)
+fn axiom_of src sig plain e -> r : src~Bytes, sig~Sig, plain~List Nat, e~SExpr src, r~Option (Result Axiom (Error src))
     match e
-        Node (Leaf (Symbol f False) _ :: q) fp if f == b"forall" -> axiom_from src sig plain q fp
+        Node (Leaf (Symbol f False) _ :: q) fp if f == b"forall" -> Some (axiom_from src sig plain q fp)
         Node [Leaf (Symbol i False) _, g, b] _ if i == b"=>" ->
-            let premise = try term_of src sig [] g Bool b"a premise"
-            let a = try axiom_of src sig plain b
-            Ok (Axiom a.vars (App (Prim Implies) [premise, a.body]) a.patterns (a.outside + 1))
-        _ -> Err (Error (at e) b"expected a `forall`")
+            match axiom_of src sig plain b
+                None   -> None
+                Some r ->
+                    match term_of src sig [] g Bool b"a premise"
+                        Err x      -> Some (Err x)
+                        Ok premise ->
+                            match r
+                                Err x -> Some (Err x)
+                                Ok a  -> Some (Ok (Axiom a.vars (App (Prim Implies) [premise, a.body]) a.patterns (a.outside + 1)))
+        _ -> None
 
 # `(forall ((x S) …) (! body :pattern (t …) …))`, or `(forall ((x S) …) body)`
 # without patterns, from what follows `forall`. `plain` are the numbers of
@@ -1016,16 +1018,16 @@ fn patterns src sig plain env attrs -> r : src~Bytes, sig~Sig, plain~List Nat, e
         e :: _ ->
             Err (Error (at e) b"expected `:pattern (TERM …)`; other attributes are outside the subset `ckc` writes")
 
-let PATTERN = b"a `:pattern`'s terms are in the subset `ckc` writes only as applications of `select`, of `seq.nth` (not inside another `seq.nth`) or of a function, constructor, tester or selector the query declares (not one `define-fun` defines: Z3 expands it), without `let` or `lambda` inside"
+let PATTERN = b"a `:pattern`'s terms are in the subset `ckc` writes only as applications of `select`, `seq.nth` or a function, constructor, tester or selector the query declares (not one `define-fun` defines: Z3 expands it), without `let` or `lambda` inside"
 
-# Whether `t` can be a term of a pattern: an application of `select`, of
-# `seq.nth` (not inside another `seq.nth`) or of what the query declares,
-# other than a `define-fun` (`plain`), with no binder inside. Z3 rejects
+# Whether `t` can be a term of a pattern: an application of `select`,
+# `seq.nth` or what the query declares, other than a `define-fun`
+# (`plain`), with no `define-fun` applied and no binder inside. Z3 rejects
 # variables and literals there, warns about `not`, `and`, `or`, `=>` and
 # `ite`, and expands a `define-fun`; it takes other built-ins without a
-# word, but `ckc` writes none: it writes `seq.nth` only for an array's
-# elements, `(seq.nth x k)` with `x` ground (measured on the corpus: 2,110
-# pattern terms apply a declared function, 229 `select`, 30 `seq.nth`).
+# word, but `ckc` writes none: it writes `seq.nth` for an array's elements,
+# `(seq.nth x k)` (measured on the corpus: 2,110 pattern terms apply a
+# declared function, 229 `select`, 30 `seq.nth`).
 fn pattern_term plain t -> r : plain~List Nat, t~Term, r~Bool
     match t
         App h args ->
@@ -1035,32 +1037,10 @@ fn pattern_term plain t -> r : plain~List Nat, t~Term, r~Bool
                 Is _ _      -> True
                 Sel _ _ _   -> True
                 Prim Select -> True
-                Prim SeqNth -> not (indexes_any args)
+                Prim SeqNth -> True
                 _           -> False
             head and not (applies_any plain args) and not (binds_any args)
         _          -> False
-
-# Whether one of `ts` applies `seq.nth`.
-fn indexes_any ts -> r : ts~List Term, r~Bool
-    match ts
-        []        -> False
-        t :: rest -> indexes t or indexes_any rest
-
-fn indexes t -> r : t~Term, r~Bool
-    match t
-        Var _          -> False
-        App h args     ->
-            let here = match h
-                Prim SeqNth -> True
-                _           -> False
-            here or indexes_any args
-        Let binds body -> indexes_binds binds or indexes body
-        Lam _ _ body   -> indexes body
-
-fn indexes_binds bs -> r : bs~List (Name, Term), r~Bool
-    match bs
-        []             -> False
-        (_, t) :: rest -> indexes t or indexes_binds rest
 
 # Whether one of `ts` has a `let` or `lambda` inside.
 fn binds_any ts -> r : ts~List Term, r~Bool
