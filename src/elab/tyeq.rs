@@ -144,10 +144,32 @@ impl Elab {
     }
 
     /// Does `v` have no stuck part: no type parameter, no class's type at a
-    /// dictionary in scope, nothing unknown?
+    /// dictionary in scope, nothing unknown, no call that doesn't unfold (a
+    /// sealed or `partial` definition's)?
     fn ground(&self, v: &Val) -> bool {
         let t = quote(&self.g, 1 << 20, v);
-        crate::core::max_var(&t).is_none() && !has_meta(&t)
+        if crate::core::max_var(&t).is_some() || has_meta(&t) {
+            return false;
+        }
+        // Every part, however deep, as far as it unfolds: a worklist. A
+        // function type's result under its binder, a local that is no stuck
+        // part (the binder's own).
+        let mut work = vec![(1usize << 20, v.clone())];
+        while let Some((lvl, v)) = work.pop() {
+            match force(&self.g, v) {
+                Val::Neutral(Head::Var(_), sp) if sp.is_empty() => {}
+                Val::Neutral(..) => return false,
+                Val::TyCon(_, xs) | Val::Con(_, xs) | Val::TupleTy(xs) | Val::Tuple(xs) => {
+                    work.extend(xs.iter().map(|x| (lvl, x.clone())));
+                }
+                Val::Pi(_, _, _, a, c, _) => {
+                    work.push((lvl + 1, apply_closure(&self.g, &c, Val::var(lvl))));
+                    work.push((lvl, (*a).clone()));
+                }
+                _ => {}
+            }
+        }
+        true
     }
 
     /// The classes the equations `givens` make.
@@ -222,10 +244,9 @@ impl Elab {
     pub fn contradiction(&self) -> Option<(String, String)> {
         let cs = self.eq_classes(&self.givens);
         for c in &cs.members {
-            let grounds: Vec<&(Val, String)> = c.iter().filter(|(m, _)| self.ground(m)).collect();
-            for (k, (x, tx)) in grounds.iter().enumerate() {
-                for (y, ty) in &grounds[k + 1..] {
-                    if !self.exact(0, x, y) {
+            for (k, (x, tx)) in c.iter().enumerate() {
+                for (y, ty) in &c[k + 1..] {
+                    if self.apart(x, y) {
                         let (a, b) = if tx == ty { (tx.clone(), tx.clone()) } else { (tx.clone(), ty.clone()) };
                         return Some((a, b));
                     }
@@ -233,6 +254,111 @@ impl Elab {
             }
         }
         None
+    }
+
+    /// Are `a` and `b` known to differ, whatever their unknown parts are? Only
+    /// where both have a known form there and the forms differ: two type
+    /// constructors, a tuple of another length, a function type and a type
+    /// constructor, two literals, two constructors, two refinement aliases.
+    /// A part with no known form (a type parameter, an unknown, a sealed or
+    /// `partial` definition's call, a class's type at a dictionary) may be
+    /// anything, so it differs from nothing. Not equal (`exact`) is weaker:
+    /// a sealed call isn't known equal to `Int`, nor known to differ.
+    pub fn apart(&self, a: &Val, b: &Val) -> bool {
+        // Every part, however deep: a worklist. A function type's result is
+        // compared under its binder at a level no local reaches: a local is
+        // never apart from anything, so the level can't make two apart.
+        let fresh = usize::MAX / 2;
+        let mut work = vec![(fresh, a.clone(), b.clone())];
+        while let Some((lvl, a, b)) = work.pop() {
+            let (pa, pb) = (self.peel(&a), self.peel(&b));
+            let (ra, rb) = (self.refined_alias(&pa), self.refined_alias(&pb));
+            match (ra, rb) {
+                (Some((d1, x1)), Some((d2, x2))) => {
+                    if d1 != d2 || x1.len() != x2.len() {
+                        return true;
+                    }
+                    work.extend(x1.into_iter().zip(x2).map(|(x, y)| (lvl, x, y)));
+                    continue;
+                }
+                // A refinement alias against a type of known form: equal
+                // types are identical, refinements included (§9.3).
+                (Some(_), None) => {
+                    if self.known_form(&force(&self.g, pb)) {
+                        return true;
+                    }
+                    continue;
+                }
+                (None, Some(_)) => {
+                    if self.known_form(&force(&self.g, pa)) {
+                        return true;
+                    }
+                    continue;
+                }
+                (None, None) => {}
+            }
+            if self.based_class_type(&pa) || self.based_class_type(&pb) {
+                continue;
+            }
+            match (force(&self.g, pa), force(&self.g, pb)) {
+                (Val::TyCon(t1, x1), Val::TyCon(t2, x2)) => {
+                    if t1 != t2 || x1.len() != x2.len() {
+                        return true;
+                    }
+                    work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (lvl, x.clone(), y.clone())));
+                }
+                (Val::TupleTy(x1), Val::TupleTy(x2)) | (Val::Tuple(x1), Val::Tuple(x2)) => {
+                    if x1.len() != x2.len() {
+                        return true;
+                    }
+                    work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (lvl, x.clone(), y.clone())));
+                }
+                (Val::Pi(_, _, _, a1, c1, _), Val::Pi(_, _, _, a2, c2, _)) => {
+                    work.push((lvl + 1, apply_closure(&self.g, &c1, Val::var(lvl)), apply_closure(&self.g, &c2, Val::var(lvl))));
+                    work.push((lvl, (*a1).clone(), (*a2).clone()));
+                }
+                (Val::Con(c1, x1), Val::Con(c2, x2)) => {
+                    if c1 != c2 || x1.len() != x2.len() {
+                        return true;
+                    }
+                    work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (lvl, x.clone(), y.clone())));
+                }
+                (Val::Lit(l1), Val::Lit(l2)) => {
+                    if l1 != l2 {
+                        return true;
+                    }
+                }
+                (Val::Univ(u1), Val::Univ(u2)) => {
+                    if u1 != u2 {
+                        return true;
+                    }
+                }
+                (x, y) => {
+                    // Two types of different known forms.
+                    if self.type_form(&x).zip(self.type_form(&y)).is_some_and(|(f, g)| f != g) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// The form of a type whose head is known: 0 a type constructor's, 1 a
+    /// tuple's, 2 a function type's, 3 a universe.
+    fn type_form(&self, v: &Val) -> Option<u8> {
+        match v {
+            Val::TyCon(..) => Some(0),
+            Val::TupleTy(_) => Some(1),
+            Val::Pi(..) => Some(2),
+            Val::Univ(_) => Some(3),
+            _ => None,
+        }
+    }
+
+    /// Is `v` (forced) a type of known form, not a refinement alias?
+    fn known_form(&self, v: &Val) -> bool {
+        self.type_form(v).is_some()
     }
 
     /// `v`, over `lvl` locals, with each type in it that has a

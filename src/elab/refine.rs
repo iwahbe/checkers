@@ -232,11 +232,16 @@ impl Elab {
     /// The variance of each parameter of a type constructor: from its
     /// marks for an abstract type (#511), otherwise covariant where the
     /// parameter is strictly positive and invariant elsewhere.
+    /// A parameter a constructor's type equation mentions is invariant
+    /// whatever its polarity (SPEC §7.5): the value fixes it, as `t == Nat`
+    /// builds only an `F Nat`.
     pub fn variance(&self, t: TyId) -> Vec<Variance> {
         let ti = &self.g.tys[t.0 as usize];
         (0..ti.params.len())
             .map(|j| {
-                if ti.positive.get(j).copied().unwrap_or(false) {
+                if self.param_equation(t, j).is_some() {
+                    Variance::Inv
+                } else if ti.positive.get(j).copied().unwrap_or(false) {
                     Variance::Co
                 } else if ti.negative.get(j).copied().unwrap_or(false) {
                     Variance::Contra

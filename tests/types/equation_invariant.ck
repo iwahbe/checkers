@@ -31,11 +31,11 @@ export abstract enum H +t : t~Type              # error E0359
 export abstract enum K -t : t~Type              # error E0359
     KNat x : x~Int, t == Nat
 
-# Nor can a recursive type nest through one: under `t == a`, `R` would be
-# to the left of the `->` in `f`.
-export enum P t : t~Type
-    PFun a f : a~Type, f~(a -> Nat), t == a
+# Invariant isn't negative: a recursive type may still hold one at itself.
+export enum M t : t~Type
+    MNat x : x~Int, t == Nat
+    MAny x : x~t
 
 export enum R
     Leaf
-    Node p : p~P R                              # error E0354
+    Node m : m~M R
