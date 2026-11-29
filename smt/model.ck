@@ -136,8 +136,12 @@
 # for partial models from it (`cert.not_refuted`); and that a value `eval`
 # gives is of its term's sort in every model (`eval_of_sort`, and
 # `eval_constructed` at a datatype). The `Invalid` theorem is still owed;
-# for it, so far, a definite answer of unfolding is the answer at more fuel
-# (`unfolding_more_fuel`).
+# for it, so far: a definite answer of unfolding is the answer at more fuel
+# (`unfolding_more_fuel`); the base completion (`completed_base`) keeps
+# every definite answer of unfolding in `normal_arrays`, where `refutes`
+# evaluates (`completed_base_refines`); and a definition's body that gives
+# a value within some levels gives the same within more
+# (`unfolds_within_more`).
 #
 # `before` is a strict total order on values (`before_irreflexive`,
 # `before_transitive`, `before_total`). Every sort of a context without
@@ -3293,12 +3297,56 @@ fn bools_refine p q -> b : p~Result Bool Unknown, q~Result Bool Unknown, b~Bool
         Ok x  -> q == Ok x
         Err _ -> True
 
-lemma said_refines c m n q : c~Context, m~Model, n~Model, q~Asked,
-                             said: (forall q2 x : q2~Asked, x~Value, said m q2 == Some x, said n q2 == Some x)
+# The sort an answer to `q` must have where the evaluator reads it: a
+# declared function's result sort, the elements' sort of `seq.nth`, the
+# field's sort of a selector; `None` where no sort is checked (arrays,
+# `div` and `mod`).
+fn query_sort c q -> r : c~Context, q~Asked, r~Option Sort
+    let sig = term.signature c
+    match q
+        FunsAt f _         -> if f < len sig.funs then Some sig.funs[f].result else None
+        NthAt e _ _        -> Some e
+        SelAt d k j args _ ->
+            match term.ctor sig d k
+                Some k_ctor ->
+                    match list.head (list.drop j k_ctor.fields)
+                        Some fd -> Some (term.instantiate args fd.sort)
+                        None    -> None
+                None        -> None
+        _                  -> None
+
+# Whether `x`, `m`'s answer to `q`, is of the sort the evaluator needs it
+# to be: only such an answer can be a value (`given` makes any other
+# `WrongSort`).
+fn said_ok c m q x -> r : c~Context, m~Model, q~Asked, x~Value, r~Bool
+    match query_sort c q
+        Some s -> of_sort c m s x
+        None   -> True
+
+lemma said_refines c m n q : c~Context, m~Model, n~Model, q~Asked, query_sort c q == None,
+                             said: (forall q2 x : q2~Asked, x~Value, said m q2 == Some x, said_ok c m q2 x, said n q2 == Some x)
     ensures opts_refine (said m q) (said n q)
     proof
         match said m q
             Some x -> have said q x
+            None   -> auto
+
+# Where `s` is the sort `q`'s answer must have, `n` gives a value wherever
+# `m` does.
+lemma given_sorted c m n s h q : c~Context, m~Model, n~Model, s~Sort, h~Head, q~Asked, query_sort c q == Some s,
+                                 said: (forall q2 x : q2~Asked, x~Value, said m q2 == Some x, said_ok c m q2 x, said n q2 == Some x),
+                                 arrays: (forall t k : t~Sort, k~Nat, m.array_in t k, n.array_in t k),
+                                 domains: (forall u args k : u~Nat, args~List Sort, k~Nat,
+                                           of_sort c m (Unin u args) (Element k), of_sort c n (Unin u args) (Element k))
+    ensures refines (given c m s h (said m q)) (given c n s h (said n q))
+    proof
+        match said m q
+            Some v ->
+                if of_sort c m s v
+                    have said q v
+                    have of_sort_mono c m n s v
+                else
+                    auto
             None   -> auto
 
 lemma at_mono e1 e2 i : e1~List (Result Value Unknown), e2~List (Result Value Unknown), i~Nat, envs_refine e1 e2
@@ -3341,7 +3389,7 @@ lemma value_mono lm ln mode c m n e1 e2 senv t : lm~Lower, ln~Lower, mode~Mode, 
                                                  e2~List (Result Value Unknown), senv~List Sort, t~Term, envs_refine e1 e2,
                                                  lows: (forall f1 f2 s2 u : f1~List (Result Value Unknown), f2~List (Result Value Unknown), s2~List Sort, u~Term, envs_refine f1 f2,
                                                         mode == Unfolding implies refines (lm.value f1 s2 u) (ln.value f2 s2 u)),
-                                                 said: (forall q x : q~Asked, x~Value, said m q == Some x, said n q == Some x),
+                                                 said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
                                                  arrays: (forall t k : t~Sort, k~Nat, m.array_in t k, n.array_in t k),
                                                  domains: (forall u args k : u~Nat, args~List Sort, k~Nat, of_sort c m (Unin u args) (Element k),
                                                            of_sort c n (Unin u args) (Element k))
@@ -3374,7 +3422,7 @@ lemma values_mono lm ln mode c m n e1 e2 senv ts : lm~Lower, ln~Lower, mode~Mode
                                                    e2~List (Result Value Unknown), senv~List Sort, ts~List Term, envs_refine e1 e2,
                                                    lows: (forall f1 f2 s2 u : f1~List (Result Value Unknown), f2~List (Result Value Unknown), s2~List Sort, u~Term, envs_refine f1 f2,
                                                           mode == Unfolding implies refines (lm.value f1 s2 u) (ln.value f2 s2 u)),
-                                                   said: (forall q x : q~Asked, x~Value, said m q == Some x, said n q == Some x),
+                                                   said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
                                                    arrays: (forall t k : t~Sort, k~Nat, m.array_in t k, n.array_in t k),
                                                    domains: (forall u args k : u~Nat, args~List Sort, k~Nat, of_sort c m (Unin u args) (Element k),
                                                              of_sort c n (Unin u args) (Element k))
@@ -3390,7 +3438,7 @@ lemma bound_mono lm ln mode c m n e1 e2 senv bs : lm~Lower, ln~Lower, mode~Mode,
                                                   e2~List (Result Value Unknown), senv~List Sort, bs~List (term.Name, Term), envs_refine e1 e2,
                                                   lows: (forall f1 f2 s2 u : f1~List (Result Value Unknown), f2~List (Result Value Unknown), s2~List Sort, u~Term, envs_refine f1 f2,
                                                          mode == Unfolding implies refines (lm.value f1 s2 u) (ln.value f2 s2 u)),
-                                                  said: (forall q x : q~Asked, x~Value, said m q == Some x, said n q == Some x),
+                                                  said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
                                                   arrays: (forall t k : t~Sort, k~Nat, m.array_in t k, n.array_in t k),
                                                   domains: (forall u args k : u~Nat, args~List Sort, k~Nat, of_sort c m (Unin u args) (Element k),
                                                             of_sort c n (Unin u args) (Element k))
@@ -3406,7 +3454,7 @@ lemma conj_mono lm ln mode c m n e1 e2 senv ts : lm~Lower, ln~Lower, mode~Mode, 
                                                  e2~List (Result Value Unknown), senv~List Sort, ts~List Term, envs_refine e1 e2,
                                                  lows: (forall f1 f2 s2 u : f1~List (Result Value Unknown), f2~List (Result Value Unknown), s2~List Sort, u~Term, envs_refine f1 f2,
                                                         mode == Unfolding implies refines (lm.value f1 s2 u) (ln.value f2 s2 u)),
-                                                 said: (forall q x : q~Asked, x~Value, said m q == Some x, said n q == Some x),
+                                                 said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
                                                  arrays: (forall t k : t~Sort, k~Nat, m.array_in t k, n.array_in t k),
                                                  domains: (forall u args k : u~Nat, args~List Sort, k~Nat, of_sort c m (Unin u args) (Element k),
                                                            of_sort c n (Unin u args) (Element k))
@@ -3422,7 +3470,7 @@ lemma disj_mono lm ln mode c m n e1 e2 senv ts : lm~Lower, ln~Lower, mode~Mode, 
                                                  e2~List (Result Value Unknown), senv~List Sort, ts~List Term, envs_refine e1 e2,
                                                  lows: (forall f1 f2 s2 u : f1~List (Result Value Unknown), f2~List (Result Value Unknown), s2~List Sort, u~Term, envs_refine f1 f2,
                                                         mode == Unfolding implies refines (lm.value f1 s2 u) (ln.value f2 s2 u)),
-                                                 said: (forall q x : q~Asked, x~Value, said m q == Some x, said n q == Some x),
+                                                 said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
                                                  arrays: (forall t k : t~Sort, k~Nat, m.array_in t k, n.array_in t k),
                                                  domains: (forall u args k : u~Nat, args~List Sort, k~Nat, of_sort c m (Unin u args) (Element k),
                                                            of_sort c n (Unin u args) (Element k))
@@ -3434,11 +3482,35 @@ lemma disj_mono lm ln mode c m n e1 e2 senv ts : lm~Lower, ln~Lower, mode~Mode, 
                 have value_mono lm ln mode c m n e1 e2 senv t
                 have disj_mono lm ln mode c m n e1 e2 senv rest
 
+# The sort of an application of the `f`-th function is its result sort.
+lemma fun_sort_here c senv f args s : c~Context, senv~List Sort, f~Nat, args~List Term, s~Sort,
+                                      sort_here c senv (App (Fun f) args) == Ok s
+    ensures query_sort c (FunsAt f []) == Some s
+    proof
+        let sig = term.signature c
+        have term.sort_of_app sig senv (Fun f) args
+        match term.sorts_of sig senv args
+            Ok found -> have term.apply_fun sig f found
+            Err _    -> auto
+
+# The sort of a selector applied to `a`, of sort `(d sargs)`, is its field's.
+lemma sel_sort_here c senv d k j a sargs e s v : c~Context, senv~List Sort, d~Nat, k~Nat, j~Nat, a~Term, sargs~List Sort,
+                                                 e~Nat, s~Sort, v~Value, sort_here c senv a == Ok (Data e sargs),
+                                                 sort_here c senv (App (Sel d k j) [a]) == Ok s
+    ensures query_sort c (SelAt d k j sargs v) == Some s
+    proof
+        let sig = term.signature c
+        have term.sort_of_app sig senv (Sel d k j) [a]
+        have term.sorts_of_cons sig senv a []
+        have term.sorts_of_nil sig senv
+        have term.apply_sel sig d k j [Data e sargs]
+
 lemma apply_mono lm ln mode c m n e1 e2 senv t h args : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Value Unknown),
                                                         e2~List (Result Value Unknown), senv~List Sort, t~Term, h~Head, args~List Term, envs_refine e1 e2,
+                                                        t == App h args,
                                                         lows: (forall f1 f2 s2 u : f1~List (Result Value Unknown), f2~List (Result Value Unknown), s2~List Sort, u~Term, envs_refine f1 f2,
                                                                mode == Unfolding implies refines (lm.value f1 s2 u) (ln.value f2 s2 u)),
-                                                        said: (forall q x : q~Asked, x~Value, said m q == Some x, said n q == Some x),
+                                                        said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
                                                         arrays: (forall t k : t~Sort, k~Nat, m.array_in t k, n.array_in t k),
                                                         domains: (forall u args k : u~Nat, args~List Sort, k~Nat, of_sort c m (Unin u args) (Element k),
                                                                   of_sort c n (Unin u args) (Element k))
@@ -3464,10 +3536,9 @@ lemma apply_mono lm ln mode c m n e1 e2 senv t h args : lm~Lower, ln~Lower, mode
                             auto
                         else
                             match (sort_here c senv a, sort_here c senv t)
-                                (Ok (Data _ sargs), Ok fs_sort) ->
-                                    let got = m.wrong_sel d k j sargs (Constructed l fs)
-                                    have said_refines c m n (SelAt d k j sargs (Constructed l fs))
-                                    have given_mono c m n fs_sort h got (n.wrong_sel d k j sargs (Constructed l fs))
+                                (Ok (Data e sargs), Ok fs_sort) ->
+                                    have sel_sort_here c senv d k j a sargs e fs_sort (Constructed l fs)
+                                    have given_sorted c m n fs_sort h (SelAt d k j sargs (Constructed l fs))
                                 _                               -> auto
                     _                              -> auto
             Fun f      ->
@@ -3484,8 +3555,8 @@ lemma apply_mono lm ln mode c m n e1 e2 senv t h args : lm~Lower, ln~Lower, mode
                         else
                             auto
                     (_, _, Ok vs, Ok s)       ->
-                        have said_refines c m n (FunsAt f vs)
-                        have given_mono c m n s (Fun f) (m.funs f vs) (n.funs f vs)
+                        have fun_sort_here c senv f args s
+                        have given_sorted c m n s (Fun f) (FunsAt f vs)
                     _                         -> auto
             _          -> auto
 
@@ -3500,7 +3571,7 @@ lemma prim_mono lm ln mode c m n e1 e2 senv t op args : lm~Lower, ln~Lower, mode
                                                         e2~List (Result Value Unknown), senv~List Sort, t~Term, op~Op, args~List Term, envs_refine e1 e2,
                                                         lows: (forall f1 f2 s2 u : f1~List (Result Value Unknown), f2~List (Result Value Unknown), s2~List Sort, u~Term, envs_refine f1 f2,
                                                                mode == Unfolding implies refines (lm.value f1 s2 u) (ln.value f2 s2 u)),
-                                                        said: (forall q x : q~Asked, x~Value, said m q == Some x, said n q == Some x),
+                                                        said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
                                                         arrays: (forall t k : t~Sort, k~Nat, m.array_in t k, n.array_in t k),
                                                         domains: (forall u args k : u~Nat, args~List Sort, k~Nat, of_sort c m (Unin u args) (Element k),
                                                                   of_sort c n (Unin u args) (Element k))
@@ -3560,8 +3631,7 @@ lemma prim_mono lm ln mode c m n e1 e2 senv t op args : lm~Lower, ln~Lower, mode
                 have value_mono lm ln mode c m n e1 e2 senv i
                 match (value lm mode c m e1 senv a, value lm mode c m e1 senv i, sort_here c senv t)
                     (Ok (Sequence xs), Ok (Integer k), Ok s) ->
-                        have said_refines c m n (NthAt s xs k)
-                        have given_mono c m n s (Prim SeqNth) (m.nth_out s xs k) (n.nth_out s xs k)
+                        have given_sorted c m n s (Prim SeqNth) (NthAt s xs k)
                     _                                        -> auto
             (_, [a])           -> have value_mono lm ln mode c m n e1 e2 senv a
             (_, [a, b])        ->
@@ -3597,21 +3667,36 @@ export lemma monotone c m n t v : c~Context, m~Model, n~Model, t~Term, v~Value, 
         have value_mono (level AsGiven c m m.fuel) (level AsGiven c n n.fuel) AsGiven c m n [] [] [] t
         have refines_ok r1 r2 v
 
-# Unfolding at `l` levels answers wherever unfolding at `k <= l` does, and
-# the same, whatever the models' fuel (`p`, `q`).
-lemma levels_more c m p q k l : c~Context, m~Model, p~Nat, q~Nat, k~Nat, l~Nat, k <= l
+# Unfolding at `l` levels in `n` answers wherever unfolding at `k <= l`
+# levels in `m` does, and the same, where `n` answers what `m` does
+# wherever that is of the sort needed, with `m`'s arrays and domains. Used
+# across fuel (`unfolding_more_fuel`), across models at one level
+# (`completed_base_refines`) and in one model (`unfolds_within_more`).
+lemma levels_more c m n k l : c~Context, m~Model, n~Model, k~Nat, l~Nat, k <= l,
+                              said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
+                              arrays: (forall s a : s~Sort, a~Nat, m.array_in s a, n.array_in s a),
+                              domains: (forall u args e : u~Nat, args~List Sort, e~Nat, of_sort c m (Unin u args) (Element e),
+                                        of_sort c n (Unin u args) (Element e))
     ensures forall e1 e2 senv t : e1~List (Result Value Unknown), e2~List (Result Value Unknown), senv~List Sort, t~Term, envs_refine e1 e2
-                                  implies refines ((level Unfolding c (with_fuel m p) k).value e1 senv t) ((level Unfolding c (with_fuel m q) l).value e2 senv t)
+                                  implies refines ((level Unfolding c m k).value e1 senv t) ((level Unfolding c n l).value e2 senv t)
     proof
         if k == 0
             auto
         else
-            have levels_more c m p q (k - 1) (l - 1)
-            have sorts_fuel c m p
-            have sorts_fuel c m q
-            let lm = level Unfolding c (with_fuel m p) (k - 1)
-            let ln = level Unfolding c (with_fuel m q) (l - 1)
-            have value_mono lm ln Unfolding c (with_fuel m p) (with_fuel m q) e1 e2 senv t
+            have levels_more c m n (k - 1) (l - 1)
+            let lm = level Unfolding c m (k - 1)
+            let ln = level Unfolding c n (l - 1)
+            have value_mono lm ln Unfolding c m n e1 e2 senv t
+
+# The same model at two fuels meets `levels_more`' premises.
+lemma fuel_said c m p q : c~Context, m~Model, p~Nat, q~Nat
+    ensures (forall x y : x~Asked, y~Value, said (with_fuel m p) x == Some y, said_ok c (with_fuel m p) x y, said (with_fuel m q) x == Some y)
+        and (forall s a : s~Sort, a~Nat, (with_fuel m p).array_in s a, (with_fuel m q).array_in s a)
+        and (forall u args e : u~Nat, args~List Sort, e~Nat, of_sort c (with_fuel m p) (Unin u args) (Element e),
+             of_sort c (with_fuel m q) (Unin u args) (Element e))
+    proof
+        have sorts_fuel c m p
+        have sorts_fuel c m q
 
 # Fuel monotonicity: a definite answer of unfolding at some fuel is the
 # answer at more fuel.
@@ -3619,7 +3704,8 @@ export lemma unfolding_more_fuel c m t v k l : c~Context, m~Model, t~Term, v~Val
                                                eval_unfolding c (with_fuel m k) t == Ok v
     ensures eval_unfolding c (with_fuel m l) t == Ok v
     proof
-        have levels_more c m k l k l
+        have fuel_said c m k l
+        have levels_more c (with_fuel m k) (with_fuel m l) k l
         have sorts_fuel c m k
         have sorts_fuel c m l
         let lm = level Unfolding c (with_fuel m k) k
@@ -6116,3 +6202,165 @@ export lemma normal_arrays_total c m s a b i j x : c~Context, m~Model, s~Sort, a
         have normal_const_total c m s x
         have normal_store_total c m s a j x
         have normal_sum_total c m s a b
+
+# ── The base completion ──────────────────────────────────────────────────────
+
+# `got` where it is a value of sort `s` in `n`, else `value_of`'s value of
+# `s` with `n`'s constant arrays.
+fn sorted_or c n s got -> r : c~Context, n~Model, s~Sort, got~Option Value, r~Option Value
+    match got
+        Some v -> if of_sort c n s v then Some v else value_of (term.signature c) n.const s
+        None   -> value_of (term.signature c) n.const s
+
+# Whether the `f`-th function is declared (not a definition).
+fn declared sig f -> r : sig~Sig, f~Nat, r~Bool
+    if f < len sig.funs
+        match sig.funs[f].kind
+            Defined -> False
+            _       -> True
+    else
+        False
+
+fn base_fun c n f vs -> r : c~Context, n~Model, f~Nat, vs~List Value, r~Option Value
+    let sig = term.signature c
+    if declared sig f and values_of_sorts c n sig.funs[f].params vs then sorted_or c n sig.funs[f].result (n.funs f vs) else n.funs f vs
+
+fn zero_or r -> n : r~Option Int, n~Int
+    match r
+        Some x -> x
+        None   -> 0
+
+fn base_sel c n d k j args v -> r : c~Context, n~Model, d~Nat, k~Nat, j~Nat, args~List Sort, v~Value, r~Option Value
+    match query_sort c (SelAt d k j args v)
+        Some s -> sorted_or c n s (n.wrong_sel d k j args v)
+        None   -> n.wrong_sel d k j args v
+
+# `normal_arrays` of `m`, with an answer of the sort needed put where `m`
+# gives none or one of another sort, as follows. That this makes it total
+# wherever that needs no fuel is not stated here: it is step (4)'s, in
+# `completed`'s lemma.
+# - each declared function (`Declared` or `Constant`), at arguments of its
+#   parameters' sorts, answers what `m` says where that is a value of its
+#   result sort, else `value_of`'s value of it; elsewhere, and at a
+#   definition, `m.funs` as it is (`refutes` runs every definition as its
+#   body, so it never reads them);
+# - `div_zero n` and `mod_zero n` answer what `m` says, else `0`;
+# - `nth_out e xs i` answers what `m` says where that is of sort `e`, else
+#   `value_of`'s value of `e`;
+# - `wrong_sel d k j args v` answers what `m` says where that is of the
+#   field's sort (field `j` of constructor `k` of `d` at `args`), else
+#   `value_of`'s value of it.
+# The arrays, the domains and the fuel are `normal_arrays`'. `value_of`
+# takes `normal_arrays`' constants.
+export fn completed_base c m -> r : c~Context, m~Model, r~Model
+    let n = normal_arrays (term.signature c) m
+    let funs = \f vs -> base_fun c n f vs
+    let div = \i -> Some (zero_or (n.div_zero i))
+    let md = \i -> Some (zero_or (n.mod_zero i))
+    let nth = \e xs i -> sorted_or c n e (n.nth_out e xs i)
+    let sel = \d k j args v -> base_sel c n d k j args v
+    Model funs n.select n.const n.store n.sum n.lambda n.array_in n.differ div md nth sel n.domain n.fuel
+
+# What the base completion keeps of `normal_arrays`: its arrays (every
+# array field), domains and fuel.
+export lemma completed_base_is c m s k l i j x v env senv xs body : c~Context, m~Model, s~Sort, k~Nat, l~Nat, i~Value,
+                                                                    j~Value, x~Value, v~Value, env~List Value,
+                                                                    senv~List Sort, xs~Sort, body~Term
+    ensures (completed_base c m).domain == m.domain and (completed_base c m).fuel == m.fuel
+        and (completed_base c m).array_in s k == (normal_arrays (term.signature c) m).array_in s k
+        and (completed_base c m).select s k i == (normal_arrays (term.signature c) m).select s k i
+        and (completed_base c m).const s v == (normal_arrays (term.signature c) m).const s v
+        and (completed_base c m).store s k j x == (normal_arrays (term.signature c) m).store s k j x
+        and (completed_base c m).sum s k l == (normal_arrays (term.signature c) m).sum s k l
+        and (completed_base c m).lambda s env senv xs body == None
+        and (completed_base c m).differ s k l == (normal_arrays (term.signature c) m).differ s k l
+
+# The base completion says what `normal_arrays` says wherever that is of
+# the sort the evaluator needs.
+lemma base_said c m q x : c~Context, m~Model, q~Asked, x~Value,
+                          said (normal_arrays (term.signature c) m) q == Some x,
+                          said_ok c (normal_arrays (term.signature c) m) q x
+    ensures said (completed_base c m) q == Some x
+
+# Unfolding's definite answers in `normal_arrays` of `m`, which `refutes`
+# evaluates in, are its answers in the base completion: a value `m` gives
+# is kept wherever it is of the sort needed, and a value that isn't is no
+# answer there (`WrongSort`).
+export lemma completed_base_refines c m t v : c~Context, m~Model, t~Term, v~Value,
+                                              eval_unfolding c (normal_arrays (term.signature c) m) t == Ok v
+    ensures eval_unfolding c (completed_base c m) t == Ok v
+    proof
+        let n = normal_arrays (term.signature c) m
+        let b = completed_base c m
+        have base_said_all c m
+        have base_same c m
+        have levels_more c n b n.fuel n.fuel
+        let lm = level Unfolding c n n.fuel
+        let lb = level Unfolding c b b.fuel
+        have value_mono lm lb Unfolding c n b [] [] [] t
+        have refines_ok (value lm Unfolding c n [] [] t) (value lb Unfolding c b [] [] t) v
+
+lemma base_said_all c m : c~Context, m~Model
+    ensures forall q x : q~Asked, x~Value, said (normal_arrays (term.signature c) m) q == Some x,
+                         said_ok c (normal_arrays (term.signature c) m) q x, said (completed_base c m) q == Some x
+    proof
+        have base_said c m q x
+
+lemma base_same c m : c~Context, m~Model
+    ensures (forall s a : s~Sort, a~Nat, (normal_arrays (term.signature c) m).array_in s a, (completed_base c m).array_in s a)
+        and (forall u args e : u~Nat, args~List Sort, e~Nat, of_sort c (normal_arrays (term.signature c) m) (Unin u args) (Element e),
+             of_sort c (completed_base c m) (Unin u args) (Element e))
+
+# ── Unfolding a definition at its arguments ──────────────────────────────────
+
+# The value of the `f`-th function's body, a definition, at arguments
+# `vs` of its parameters' sorts, run in the base completion within `k`
+# levels, as unfolding runs a call of it (`apply`); `Err NotTerminating`
+# where unfolding doesn't run it (a recursive definition not marked
+# terminating), and `Err IllSorted` if `f` is no definition or `vs` aren't
+# of those sorts. That a call of `f` evaluated at fuel `k + 1` gives this
+# value at level `k` is step (4)'s to state.
+export fn unfolded c m f vs k -> r : c~Context, m~Model, f~Nat, vs~List Value, k~Nat, r~Result Value Unknown
+    match definition (term.defs c) f
+        Some d ->
+            let n = completed_base c m
+            if not (values_of_sorts c n (term.var_sorts d.params) vs)
+                Err IllSorted
+            else if unfolds d
+                value (level Unfolding c n k) Unfolding c n (list.reverse (list.map (\v -> Ok v) vs)) (term.binder_env d.params) d.body
+            else
+                Err NotTerminating
+        None   -> Err IllSorted
+
+# Whether that gives a value.
+export transparent fn unfolds_within c m f vs k -> r : c~Context, m~Model, f~Nat, vs~List Value, k~Nat, r~Bool
+    match unfolded c m f vs k
+        Ok _  -> True
+        Err _ -> False
+
+lemma envs_refine_self e : e~List (Result Value Unknown)
+    ensures envs_refine e e
+    proof
+        match e
+            []        -> auto
+            _ :: rest -> have envs_refine_self rest
+
+# More levels keep the value.
+export lemma unfolds_within_more c m f vs k l : c~Context, m~Model, f~Nat, vs~List Value, k~Nat, l~Nat, k <= l,
+                                                unfolds_within c m f vs k
+    ensures unfolds_within c m f vs l and unfolded c m f vs l == unfolded c m f vs k
+    proof
+        let n = completed_base c m
+        match definition (term.defs c) f
+            Some d ->
+                let env = list.reverse (list.map (\v -> Ok v) vs)
+                have envs_refine_self env
+                have levels_more c n n k l
+                let lk = level Unfolding c n k
+                let ll = level Unfolding c n l
+                let senv = term.binder_env d.params
+                have value_mono lk ll Unfolding c n n env env senv d.body
+                match value lk Unfolding c n env senv d.body
+                    Ok v  -> have refines_ok (value lk Unfolding c n env senv d.body) (value ll Unfolding c n env senv d.body) v
+                    Err _ -> auto
+            None   -> auto
