@@ -17,3 +17,10 @@ class D a
 instance D Int
     fn g x y -> r : x~Int, y~b, r~b, Int == b
         x
+
+class E a
+    fn h x y z -> r : x~a, y~b, z~c, r~c, b == a
+
+instance E Int
+    fn h x y z -> r : x~Int, y~b, z~c, r~c, b == Int, c == Int
+        x
