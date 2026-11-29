@@ -567,8 +567,8 @@ fn match_sort f s bound -> r : f~Sort, s~Sort, bound~List (Nat, Sort), r~Option 
         (Unin u fa, Unin u2 sa) -> if u == u2 then match_sorts fa sa bound else None
         _                       -> None
 
-# The sort `bound` gives parameter `i`, if it gives one. (`std.list` has
-# no lookup in a list of pairs.)
+# The sort `bound` gives parameter `i`, if it gives one. Local because
+# `std.list` has no lookup in a list of pairs (#787).
 fn lookup bound i -> r : bound~List (Nat, Sort), i~Nat, r~Option Sort
     match bound
         []             -> None
