@@ -1,0 +1,9 @@
+error[E0303]: `walk` is called here on a value its condition binds, so its `decreasing` measure can't be checked
+  --> measure_call_in_condition_lambda.ck:10:10
+   |
+10 |     have every n xs
+   |          ^^^^^^^^^^ recursive call inside a condition
+   = note: the signature of `every` calls `walk` here
+   = help: state the condition without calling `walk` inside a lambda or a `match`, or make the recursion structural
+
+measure_call_in_condition_lambda.ck: 1 error, 0 warnings
