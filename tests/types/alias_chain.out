@@ -1,0 +1,58 @@
+error[E0450]: cannot prove `r < 10`, the postcondition of `by_post`
+  --> alias_chain.ck:16:17
+   |
+16 | fn by_post x -> r : x~Int, x > 3, r~Mid
+   |                 ^ promised here
+   = note: for the value returned on line 17: `x`
+   = note: facts in scope: `x > 3`
+   = note: counterexample: x = 10
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0450]: cannot prove `m < 10`, required to call `takes`
+  --> alias_chain.ck:23:5
+   |
+23 |     takes x
+   |     ^^^^^^^ `takes` requires `m < 10`
+   = note: facts in scope: `x > 3`
+   = note: counterexample: x = 10
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove that `x` is a `Mid` (`x < 10`)
+  --> alias_chain.ck:26:10
+   |
+26 |     Some x
+   |          ^ this must be a `Mid`
+   = note: facts in scope: `x > 3`
+   = note: counterexample: x = 10
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Mid`
+
+error[E0450]: cannot prove that every `(n~Int, n > 3)` is a `Mid`
+  --> alias_chain.ck:29:5
+   |
+29 |     xs
+   |     ^^ `xs` holds `(n~Int, n > 3)` values where `Mid` values are expected
+   = note: it needs `n < 10`
+   = note: counterexample: n = 10
+   = help: give the values the type `Mid` where they are built, so that each is checked there
+
+error[E0450]: cannot prove `b <= 9`, the postcondition of `by_params`
+  --> alias_chain.ck:31:19
+   |
+31 | fn by_params x -> b : x~Int, x > 3, b~Above 3 9
+   |                   ^ promised here
+   = note: for the value returned on line 32: `x`
+   = note: facts in scope: `x > 3`
+   = note: counterexample: x = 10
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0450]: cannot prove `r >= 0`, the postcondition of `byte`
+  --> alias_chain.ck:34:14
+   |
+34 | fn byte x -> r : x~Int, x < 5, r~U8
+   |              ^ promised here
+   = note: for the value returned on line 35: `x`
+   = note: facts in scope: `x < 5`
+   = note: counterexample: x = -1
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+alias_chain.ck: 6 errors, 0 warnings

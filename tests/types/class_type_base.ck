@@ -4,7 +4,7 @@ module class_type_base
 # and generic code uses its values as the base's.
 
 class Encoding s
-    type Unit : u~Int, u < 256
+    type Unit : u~Nat, u < 256
     fn one x -> u : x~s, u~Unit
 
 record Utf8
