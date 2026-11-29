@@ -29,6 +29,7 @@ import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq)
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
+import cert (Linear, EqLe, EqGe, Split)
 import euf
 
 # How much work `solve` may do, in its own units (#72, design 5): here, one
@@ -217,6 +218,10 @@ fn step_hash s -> h : s~Step, h~Nat
         Distinct t u      -> mix (mix 11 (hash t 3)) (hash u 3)
         Inject t u j      -> mix (mix (mix 12 (hash t 3)) (hash u 3)) j
         Shape x k         -> mix (mix 13 (hash x 3)) k
+        Linear ls ks      -> mix (mix 14 (list.length ls)) (list.length ks)
+        EqLe a b          -> mix (mix 15 (hash a 3)) (hash b 3)
+        EqGe a b          -> mix (mix 16 (hash a 3)) (hash b 3)
+        Split a b         -> mix (mix 17 (hash a 3)) (hash b 3)
 
 # The steps of `steps` that aren't in `known` or before them in `steps`, in
 # order, and `known` with them added, within `budget`: a unit per step and
@@ -516,7 +521,7 @@ fn is_predicate t -> r : t~Term, r~Bool
         App _ _        -> term.structure t == term.Atom
         _              -> False
 
-record Split
+record Kinds
     equal~List (Term, Term, Term)
     unequal~List (Term, Term, Term)
     holds~List Term
@@ -524,8 +529,8 @@ record Split
 
 # The atoms by kind, with their values: atom `v` is `atoms[v]`, its value
 # `values[v]`.
-fn split c atoms values v acc -> r : c~Context, atoms~Array Term, values~Array Bool, v~Nat, v <= len atoms, acc~Split,
-                                     r~Split
+fn split c atoms values v acc -> r : c~Context, atoms~Array Term, values~Array Bool, v~Nat, v <= len atoms, acc~Kinds,
+                                     r~Kinds
     decreasing len atoms - v
     if v < len atoms
         let t = atoms[v]
@@ -533,12 +538,12 @@ fn split c atoms values v acc -> r : c~Context, atoms~Array Term, values~Array B
         let next = match sides c t
             Some (x, y) ->
                 if b
-                    Split ((x, y, t) :: acc.equal) acc.unequal acc.holds acc.fails
+                    Kinds ((x, y, t) :: acc.equal) acc.unequal acc.holds acc.fails
                 else
-                    Split acc.equal ((x, y, t) :: acc.unequal) acc.holds acc.fails
+                    Kinds acc.equal ((x, y, t) :: acc.unequal) acc.holds acc.fails
             None        ->
                 if is_predicate t
-                    if b then Split acc.equal acc.unequal (t :: acc.holds) acc.fails else Split acc.equal acc.unequal acc.holds (t :: acc.fails)
+                    if b then Kinds acc.equal acc.unequal (t :: acc.holds) acc.fails else Kinds acc.equal acc.unequal acc.holds (t :: acc.fails)
                 else
                     acc
         split c atoms values (v + 1) next
@@ -594,7 +599,7 @@ fn equality c atoms values shapes budget -> r : c~Context, atoms~Array Term, val
     if 4 * len atoms > budget
         Assessed NoWork True [] 0
     else
-        let s = split c atoms values 0 (Split [] [] [] [])
+        let s = split c atoms values 0 (Kinds [] [] [] [])
         let (g1, unequal) = add_sides (merge_all euf.empty s.equal) s.unequal
         # The predicates' terms are added for their congruences; `against`
         # adds their arguments again, and uses the e-graph that gives.
