@@ -2854,7 +2854,7 @@ impl Elab {
                 self.cur_fn = saved;
                 let n = sig.binders.len();
                 let comps = comps.iter().map(|t| quote(&self.g, n, &self.eval(&cx, t))).collect();
-                (comps, self.src_text(e.span))
+                (comps, self.src_text(e.span), e.span)
             });
             // A lemma may conclude a `forall` (#635), positively.
             if let Some(bad) = super::expr::negative_forall(ensures, true) {
@@ -2955,7 +2955,7 @@ impl Elab {
             self.solve_deferred();
             let text = self.src_text(e.span);
             if let Some(spec) = self.specs.get_mut(did) {
-                spec.measure = Some((comps, text));
+                spec.measure = Some((comps, text, e.span));
             }
             self.cur_fn = None;
         }
