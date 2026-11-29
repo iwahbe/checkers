@@ -840,6 +840,15 @@ impl Elab {
 
     /// Record a reference to a definition of this module (for termination).
     fn note_reference(&mut self, d: DefId, span: Span) {
+        if self.in_check {
+            if let Some(f) = self.fn_meta.get(&d).filter(|f| f.partial) {
+                let name = f.name.clone();
+                self.err(
+                    Diagnostic::error("E0302", format!("`{name}` is `partial` (it may not terminate), so a `check` cannot call it"), span)
+                        .with_help(format!("a `check` runs while compiling, so it may call only functions that terminate: call `{name}` from `main` instead")),
+                );
+            }
+        }
         let Some(caller) = self.cur_fn else { return };
         if self.g.defs[d.0 as usize].module.as_ref() != self.cur {
             return;
