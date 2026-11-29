@@ -740,6 +740,8 @@ pub struct Elab {
     pub operand_types: Option<(Val, Val)>,
     pub fn_meta: HashMap<DefId, FnMeta>,
     pub cur_fn: Option<DefId>,
+    /// Elaborating a `check` (§5.3: it may not call `partial` code).
+    pub in_check: bool,
     pub calls: Vec<CallRec>,
     /// Definitions whose bodies are being elaborated in this module (termination groups).
     pub module_fns: Vec<DefId>,
@@ -1146,6 +1148,7 @@ impl Elab {
             operand_types: None,
             fn_meta: HashMap::new(),
             cur_fn: None,
+            in_check: false,
             calls: Vec::new(),
             module_fns: Vec::new(),
             obligations: Vec::new(),
