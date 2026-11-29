@@ -3,17 +3,18 @@
 # open, a clause number past those added, a last clause that isn't empty,
 # an atom that isn't a closed `Bool`, a structure clause that isn't one, a
 # chain of equalities that doesn't connect, a linear combination that
-# doesn't cancel), the arithmetic steps at models, and what `smt.solve`
-# finds (more in `solve_checks.ck`). Every `ckc check` of this file runs
-# them.
+# doesn't cancel, a datatype step at the wrong constructor or sort), the
+# arithmetic and datatype steps at models, and what `smt.solve` finds (more
+# in `solve_checks.ck`). Every `ckc check` of this file runs them.
 
 module cert_checks
 
 import std.list
 import smtlib (Query)
-import term (Sort, Term, Context, Var, App, Prim, Num, Boolean, Fun, Con, Eq)
+import term (Sort, Term, Context, Var, App, Prim, Num, Boolean, Fun, Con, Is, Sel, Eq)
 import cert (Refutation, Lit, Fact, NotGoal, Structure, Resolve, Refl, Symm, Trans, Cong, Linear, EqLe, EqGe, Split)
-import model (Model, Value, Truth, Element, ArrayElem, Countable)
+import cert (SelCon, IsCon, Distinct, Inject, Shape)
+import model (Model, Value, Truth, Element, ArrayElem, Countable, Constructed)
 import solve (Limits, Proved, GaveUp, Incomplete)
 
 fn query src -> q : src~Bytes, q~Option Query
@@ -390,3 +391,180 @@ let NOT_EQ = App (Prim term.Not) [op Eq X Y]
 check checks NE [Fact 0, Fact 1, Fact 2, Structure NOT_EQ 0, Split X Y,
                  Linear [yes (op term.Lt X Y), yes (op term.Le Y X)] [1, 1],
                  Linear [yes (op term.Lt Y X), yes (op term.Le X Y)] [1, 1], Resolve [] [0, 3, 1, 2, 5, 6, 4]]
+
+# ── Datatypes ────────────────────────────────────────────────────────────────
+
+# `L` is datatype 0, with a parameter: `nil` is its constructor 0 and `cons`
+# (`hd`, `tl`) its constructor 1. `xs`, `y`, `z` are the 0th to 2nd
+# functions.
+let LIST = b"(set-logic ALL)(declare-datatypes ((L 1)) ((par (T) ((nil) (cons (hd T) (tl (L T)))))))(declare-const xs (L Int))(declare-const y Int)(declare-const z Int)"
+let XS = App (Fun 0) []
+let Z = App (Fun 2) []
+let NIL = App (Con 0 0 [term.Int]) []
+let Y_NIL = App (Con 0 1 [term.Int]) [Y, NIL]
+let Z_NIL = App (Con 0 1 [term.Int]) [Z, NIL]
+
+fn list_query facts goal -> src : facts~Bytes, goal~Bytes, src~Bytes
+    LIST ++ facts ++ b"(assert (not " ++ goal ++ b"))(check-sat)"
+
+# A selector at its own constructor's application: `(hd (cons y nil))` is
+# `y`.
+let HD = list_query b"" b"(= (hd (cons y (as nil (L Int)))) y)"
+
+check checks HD [NotGoal, SelCon Y_NIL 0, Resolve [] [1, 0]]
+check cert.step_clause (context HD) (goal HD) (SelCon Y_NIL 1)
+    == Some [Lit True (cert.eq (App (Sel 0 1 1) [Y_NIL]) NIL)]
+# A field past the constructor's, and a constructor with no fields.
+check cert.step_clause (context HD) (goal HD) (SelCon Y_NIL 2) == None
+check cert.step_clause (context HD) (goal HD) (SelCon NIL 0) == None
+# A term that isn't a constructor's application.
+check cert.step_clause (context HD) (goal HD) (SelCon XS 0) == None
+
+# A tester at a constructor's application: true at its own, false at
+# another.
+let IS_CONS = list_query b"" b"(is-cons (cons y (as nil (L Int))))"
+let IS_NIL = list_query b"(assert (is-nil (cons y (as nil (L Int)))))" b"false"
+
+check checks IS_CONS [NotGoal, IsCon Y_NIL 1, Resolve [] [1, 0]]
+check checks IS_NIL [Fact 0, IsCon Y_NIL 0, Resolve [] [0, 1]]
+check cert.step_clause (context IS_NIL) (goal IS_NIL) (IsCon Y_NIL 0) == Some [Lit False (App (Is 0 0) [Y_NIL])]
+# The tester's polarity comes from the constructors, not the step: `cons`
+# isn't refuted by its own tester.
+check not (checks IS_CONS [NotGoal, IsCon Y_NIL 0, Resolve [] [1, 0]])
+check cert.step_clause (context IS_CONS) (goal IS_CONS) (IsCon XS 1) == None
+# A tester for a constructor the datatype hasn't: `step_clause` gives a
+# clause and `step_ok` passes it, but its atom isn't a closed `Bool` term,
+# so `run` (its `model.booleans`) refuses the step.
+check cert.step_clause (context IS_CONS) (goal IS_CONS) (IsCon Y_NIL 2) == Some [Lit False (App (Is 0 2) [Y_NIL])]
+check cert.step_ok (context IS_CONS) [] (IsCon Y_NIL 2) [Lit False (App (Is 0 2) [Y_NIL])]
+check not (model.boolean (context IS_CONS) (App (Is 0 2) [Y_NIL]))
+check cert.run (context IS_CONS) (goal IS_CONS) [] [IsCon Y_NIL 2] == None
+check cert.run (context IS_CONS) (goal IS_CONS) [] [IsCon Y_NIL 1] != None
+
+# Different constructors: `nil` isn't `(cons y nil)`.
+let NIL_CONS = list_query b"(assert (= (as nil (L Int)) (cons y (as nil (L Int)))))" b"false"
+
+check checks NIL_CONS [Fact 0, Distinct NIL Y_NIL, Resolve [] [0, 1]]
+# One constructor: no clause.
+check cert.step_clause (context NIL_CONS) (goal NIL_CONS) (Distinct Y_NIL Z_NIL) == None
+check cert.step_clause (context NIL_CONS) (goal NIL_CONS) (Distinct XS NIL) == None
+
+# Applications of one datatype at different sorts, `L Int` and `L Bool`:
+# `step_clause` gives `Distinct`'s and `Inject`'s clauses (it looks only at
+# the datatype's number), and `run` refuses them, their equalities being
+# ill-sorted. Of two datatypes, `L` and `P`: no clause. `y` is the 0th
+# function, `p` the 1st.
+let TWO_SORTS = b"(set-logic ALL)(declare-datatypes ((L 1)) ((par (T) ((nil) (cons (hd T) (tl (L T)))))))(declare-datatypes ((P 0)) (((mk (fst Int)))))(declare-const y Int)(declare-const p Bool)(assert (not false))(check-sat)"
+let INT_NIL = App (Con 0 1 [term.Int]) [App (Fun 0) [], NIL]
+let NIL_BOOL = App (Con 0 0 [term.Bool]) []
+let P_NIL = App (Con 0 1 [term.Bool]) [App (Fun 1) [], NIL_BOOL]
+let MK_Y = App (Con 1 0 []) [App (Fun 0) []]
+
+check query TWO_SORTS != None
+check cert.step_clause (context TWO_SORTS) (goal TWO_SORTS) (Distinct NIL INT_NIL) == Some [Lit False (cert.eq NIL INT_NIL)]
+check cert.run (context TWO_SORTS) (goal TWO_SORTS) [] [Distinct NIL INT_NIL] != None
+check cert.step_clause (context TWO_SORTS) (goal TWO_SORTS) (Distinct NIL P_NIL) == Some [Lit False (cert.eq NIL P_NIL)]
+check cert.run (context TWO_SORTS) (goal TWO_SORTS) [] [Distinct NIL P_NIL] == None
+check cert.step_clause (context TWO_SORTS) (goal TWO_SORTS) (Inject INT_NIL P_NIL 1)
+    == Some [Lit False (cert.eq INT_NIL P_NIL), Lit True (cert.eq NIL NIL_BOOL)]
+check cert.run (context TWO_SORTS) (goal TWO_SORTS) [] [Inject INT_NIL P_NIL 1] == None
+check cert.step_clause (context TWO_SORTS) (goal TWO_SORTS) (Distinct NIL MK_Y) == None
+check cert.step_clause (context TWO_SORTS) (goal TWO_SORTS) (Inject MK_Y INT_NIL 0) == None
+
+# One constructor, so the same fields: `(cons y nil) = (cons z nil)` gives
+# `y = z`.
+let SAME = list_query b"(assert (= (cons y (as nil (L Int))) (cons z (as nil (L Int)))))" b"(= y z)"
+
+check checks SAME [Fact 0, NotGoal, Inject Y_NIL Z_NIL 0, Resolve [] [0, 2, 1]]
+check cert.step_clause (context SAME) (goal SAME) (Inject Y_NIL Z_NIL 1)
+    == Some [Lit False (cert.eq Y_NIL Z_NIL), Lit True (cert.eq NIL NIL)]
+# Two constructors, or a field past the constructor's: no clause.
+check cert.step_clause (context SAME) (goal SAME) (Inject NIL Y_NIL 0) == None
+check cert.step_clause (context SAME) (goal SAME) (Inject Y_NIL Z_NIL 2) == None
+
+# A tester true gives the shape: `(is-cons xs)` gives
+# `(= xs (cons (hd xs) (tl xs)))`.
+let CONS_SHAPE = App (Con 0 1 [term.Int]) [App (Sel 0 1 0) [XS], App (Sel 0 1 1) [XS]]
+let SHAPED = list_query b"(assert (is-cons xs))" b"(= xs (cons (hd xs) (tl xs)))"
+let SHAPED_STEPS = [Fact 0, NotGoal, Shape XS 1, Resolve [] [0, 2, 1]]
+
+check checks SHAPED SHAPED_STEPS
+check cert.step_clause (context SHAPED) (goal SHAPED) (Shape XS 1)
+    == Some [Lit False (App (Is 0 1) [XS]), Lit True (cert.eq XS CONS_SHAPE)]
+check cert.step_clause (context SHAPED) (goal SHAPED) (Shape XS 0)
+    == Some [Lit False (App (Is 0 0) [XS]), Lit True (cert.eq XS NIL)]
+# Not a datatype, and a constructor the datatype hasn't.
+check cert.step_clause (context SHAPED) (goal SHAPED) (Shape Y 0) == None
+check cert.step_clause (context SHAPED) (goal SHAPED) (Shape XS 2) == None
+
+# With one constructor, no tester: `p` is `(mk (fst p) (snd p))`. `P` is
+# datatype 0, `a` the 0th function.
+let ONE = b"(set-logic ALL)(declare-sort U 0)(declare-datatypes ((P 0)) (((mk (fst U) (snd U)))))(declare-const a P)(assert (not (= a (mk (fst a) (snd a)))))(check-sat)"
+let A_P = App (Fun 0) []
+let A_SHAPE = App (Con 0 0 []) [App (Sel 0 0 0) [A_P], App (Sel 0 0 1) [A_P]]
+
+check checks ONE [NotGoal, Shape A_P 0, Resolve [] [1, 0]]
+check cert.step_clause (context ONE) (goal ONE) (Shape A_P 0) == Some [Lit True (cert.eq A_P A_SHAPE)]
+
+# One constructor with a parameter: `b` is `(box (unbox b))`, at `B Int`.
+let BOX = b"(set-logic ALL)(declare-datatypes ((B 1)) ((par (T) ((box (unbox T))))))(declare-const b (B Int))(assert (not (= b (box (unbox b)))))(check-sat)"
+let B_B = App (Fun 0) []
+let B_SHAPE = App (Con 0 0 [term.Int]) [App (Sel 0 0 0) [B_B]]
+
+check checks BOX [NotGoal, Shape B_B 0, Resolve [] [1, 0]]
+check cert.step_clause (context BOX) (goal BOX) (Shape B_B 0) == Some [Lit True (cert.eq B_B B_SHAPE)]
+
+# Each clause is true in a model where its atoms have values. `xs` is
+# `(cons 3 nil)`, or `nil`; `y` is 3 and `z` is `z_value`; a selector at
+# another constructor's value gives 0 (`hd`) or `(cons 0 nil)` (`tl`).
+fn list_model_z xs z_value -> m : xs~Value, z_value~Value, m~Model
+    let funs = \f _ -> if f == 0 then Some xs else if f == 2 then Some z_value else Some (model.Integer 3)
+    let wrong = \_ _ j _ _ -> if j == 0 then Some (model.Integer 0) else Some (Constructed 1 [model.Integer 0, Constructed 0 []])
+    model.without_arrays funs (\_ -> None) (\_ -> None) (\_ _ _ -> None) wrong (\_ _ -> Countable) 10
+
+fn list_model xs -> m : xs~Value, m~Model
+    list_model_z xs (model.Integer 3)
+
+let CONS_3 = list_model (Constructed 1 [model.Integer 3, Constructed 0 []])
+let NIL_M = list_model (Constructed 0 [])
+
+fn holds_with src m s -> r : src~Bytes, m~Model, s~cert.Step, r~Bool
+    match cert.step_clause (context src) (goal src) s
+        Some cl -> cert.valued (context src) m (cert.atoms cl) and cert.clause_holds (context src) m cl
+        None    -> False
+
+check holds_with HD CONS_3 (SelCon Y_NIL 0) and holds_with HD CONS_3 (SelCon Y_NIL 1)
+# `IsCon`, true and false.
+check holds_with IS_CONS CONS_3 (IsCon Y_NIL 1) and holds_with IS_CONS CONS_3 (IsCon Y_NIL 0)
+check holds_with NIL_CONS CONS_3 (Distinct NIL Y_NIL)
+check holds_with SAME CONS_3 (Inject Y_NIL Z_NIL 0) and holds_with SAME CONS_3 (Inject Y_NIL Z_NIL 1)
+# `Inject` where the applications differ (`z` is 4): true by its first
+# literal, the second false.
+let Z_4 = list_model_z (Constructed 0 []) (model.Integer 4)
+
+check holds_with SAME Z_4 (Inject Y_NIL Z_NIL 0)
+check model.fails (context SAME) Z_4 (cert.eq Y_NIL Z_NIL) and model.fails (context SAME) Z_4 (cert.eq Y Z)
+# `Shape` at two constructors: at `xs`' own (the equation true), and at the
+# other (the tester false, the equation false too).
+check holds_with SHAPED CONS_3 (Shape XS 1) and holds_with SHAPED NIL_M (Shape XS 1)
+check not (model.holds (context SHAPED) NIL_M (cert.eq XS CONS_SHAPE))
+check holds_with SHAPED CONS_3 (Shape XS 0) and holds_with SHAPED NIL_M (Shape XS 0)
+# `Shape` at one constructor: `a` is `(mk e0 e1)`.
+let PAIR_M = model.without_arrays (\_ _ -> Some (Constructed 0 [Element 0, Element 1])) (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check holds_with ONE PAIR_M (Shape A_P 0)
+check holds_with BOX (model.without_arrays (\_ _ -> Some (Constructed 0 [model.Integer 7])) (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10) (Shape B_B 0)
+# `Shape` of a subject the model supplies: at `nil`, `(tl xs)` is the
+# model's answer for a selector at another constructor, `(cons 0 nil)`.
+let TL_XS = App (Sel 0 1 1) [XS]
+
+check model.eval (context SHAPED) NIL_M TL_XS == Ok (Constructed 1 [model.Integer 0, Constructed 0 []])
+check holds_with SHAPED NIL_M (Shape TL_XS 1) and holds_with SHAPED NIL_M (Shape TL_XS 0)
+check model.holds (context SHAPED) NIL_M (App (Is 0 1) [TL_XS])
+
+# The premises of `checks_sound` can be met for a refutation with a datatype
+# step: with `xs` `(cons 3 nil)`, the fact holds and every term used has a
+# value, and so the goal holds.
+check model.holds_all (context SHAPED) CONS_3 (term.facts (context SHAPED))
+check list.all (\t -> model.has_value (context SHAPED) CONS_3 t) (cert.terms (context SHAPED) (goal SHAPED) (Refutation SHAPED_STEPS))
+check model.holds (context SHAPED) CONS_3 (goal SHAPED)

@@ -7,10 +7,13 @@
 # clause the Boolean structure of a term gives (`term.structure`), an
 # instance of an axiom of equality (reflexivity, symmetry, transitivity,
 # congruence), a clause of integer arithmetic (comparisons that can't all
-# hold, by a linear combination; equal integers in order; trichotomy), or a
-# clause that unit propagation on clauses before it shows to follow (in the
-# style of LRAT: the step names the clauses, in the order propagation uses
-# them). `checks` checks every step.
+# hold, by a linear combination; equal integers in order; trichotomy), an
+# instance of an axiom of datatypes (a selector or tester at a
+# constructor's application, different constructors differ, one
+# constructor's equal applications have equal fields, a value's shape from
+# its tester), or a clause that unit propagation on clauses before it shows
+# to follow (in the style of LRAT: the step names the clauses, in the order
+# propagation uses them). `checks` checks every step.
 #
 # `checks_sound` is the theorem the solver rests on (#72, design 1; the
 # statement decided on #84 and #86): if `checks` accepts a refutation, the
@@ -32,7 +35,8 @@ module cert
 import std.list
 import term (Term, Context, Axiom, Def, Sort, Head, App, Prim, Eq, Num, Add, Sub, Neg, Mul, Lt, Le, Gt, Ge)
 import term (Connective, ConstOf, NotOf, AndOf, OrOf, ImpliesOf, IteOf, IffOf)
-import model (Model, Value, ArrayElem, Integer, Truth)
+import term (Sig, Con, Is, Sel, Data)
+import model (Model, Value, ArrayElem, Integer, Truth, Constructed)
 
 # ── Refutations ──────────────────────────────────────────────────────────────
 
@@ -82,6 +86,36 @@ export enum Step
     EqGe a b             : a~Term, b~Term
     # Trichotomy on `Int`: `[(= a b), (< a b), (< b a)]`.
     Split a b            : a~Term, b~Term
+    # ── Datatypes ──
+    # Each clause is fixed by the shape of the terms the step names: the
+    # applications must be of constructors (and for `Distinct` and
+    # `Inject`, of one datatype number `d`). That the clause's atoms are
+    # well-sorted (one datatype at one sort's arguments, a constructor or
+    # field the datatype has) is `run`'s `model.booleans`, as for every
+    # step.
+    #
+    # `[(= (sel_j t) x_j)]`: `t` is `(C x_0 … x_{n-1})`, an application of
+    # constructor `k` of datatype `d`, `sel_j` selector `Sel d k j`, and
+    # `x_j` its `j`-th argument.
+    SelCon t j           : t~Term, j~Nat
+    # `[((_ is D) t)]` if `D` is `t`'s constructor, else
+    # `[not ((_ is D) t)]`: `t` an application of constructor `k` of datatype
+    # `d`, `D` the tester `Is d l`.
+    IsCon t l            : t~Term, l~Nat
+    # `[not (= t u)]`: `t` and `u` apply constructors `k` and `l` of datatype
+    # `d`, `k` not `l`.
+    Distinct t u         : t~Term, u~Term
+    # `[not (= t u), (= x_j y_j)]`: `t` is `(C x…)` and `u` is `(C y…)`, one
+    # constructor of datatype `d`, and `x_j`, `y_j` their `j`-th arguments.
+    Inject t u j         : t~Term, u~Term, j~Nat
+    # `[not ((_ is C) x), (= x (C (sel_0 x) … (sel_{n-1} x)))]`, `C` constructor
+    # `k` of `x`'s datatype, of `n` fields; only the second literal when `C`
+    # is its datatype's only constructor. Its atoms put the selections
+    # `(sel_i x)` among the terms a refutation uses, so where `x`'s value is
+    # another constructor's, `checks_sound`'s `defined` asks the model for
+    # `wrong_sel`'s answers there (`checks_sound_everywhere`: a total model
+    # gives them).
+    Shape x k            : x~Term, k~Nat
 
 # The steps; the last one adds the empty clause.
 export record Refutation
@@ -203,6 +237,24 @@ export transparent fn parts s -> ts : s~Connective, ts~List Term
         IffOf a b     -> [a, b]
         _             -> []
 
+# `[(sel_j x), …, (sel_{n-1} x)]`, `sel_i` selector `i` of constructor `k`
+# of datatype `d` (`Sel d k i`).
+fn selections d k j n x -> r : d~Nat, k~Nat, j~Nat, n~Nat, j <= n, x~Term, r~List Term
+    decreasing n - j
+    if j < n then App (Sel d k j) [x] :: selections d k (j + 1) n x else []
+
+# `Shape x k`'s clause, if `x` is a closed term of a datatype `d` that has
+# a constructor `k`.
+fn shape_clause sig x k -> r : sig~Sig, x~Term, k~Nat, r~Option (List Lit)
+    match term.sort_of sig [] x
+        Ok (Data d args) ->
+            match term.ctor sig d k
+                Some con ->
+                    let whole = yes (eq x (App (Con d k args) (selections d k 0 (list.length con.fields) x)))
+                    if list.length sig.datatypes[d].ctors == 1 then Some [whole] else Some [no (App (Is d k) [x]), whole]
+                None     -> None
+        _                -> None
+
 # The clause step `s` adds, if it names one.
 export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, r~Option (List Lit)
     match s
@@ -224,6 +276,32 @@ export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, 
         EqLe a b          -> Some (eqle_clause a b)
         EqGe a b          -> Some (eqge_clause a b)
         Split a b         -> Some (split_clause a b)
+        SelCon t j        ->
+            match t
+                App (Con d k _) xs ->
+                    match list.head (list.drop j xs)
+                        Some x -> Some [yes (eq (App (Sel d k j) [t]) x)]
+                        None   -> None
+                _                  -> None
+        IsCon t l         ->
+            match t
+                App (Con d k _) _ -> Some [Lit (k == l) (App (Is d l) [t])]
+                _                 -> None
+        Distinct t u      ->
+            match (t, u)
+                (App (Con d k _) _, App (Con e l _) _) -> if d == e and k != l then Some [no (eq t u)] else None
+                _                                      -> None
+        Inject t u j      ->
+            match (t, u)
+                (App (Con d k _) xs, App (Con e l _) ys) ->
+                    if d == e and k == l
+                        match (list.head (list.drop j xs), list.head (list.drop j ys))
+                            (Some x, Some y) -> Some [no (eq t u), yes (eq x y)]
+                            _                -> None
+                    else
+                        None
+                _                                        -> None
+        Shape x k         -> shape_clause (term.signature c) x k
 
 # The terms the steps use: the atoms of the clauses they add.
 export transparent fn terms_of c goal steps -> ts : c~Context, goal~Term, steps~List Step, ts~List Term
@@ -712,6 +790,154 @@ lemma cong_sound c m h xs ys ls : c~Context, m~Model, h~Head, xs~List Term, ys~L
             have model.congruent c m h xs ys
             have eq_holds c m (App h xs) (App h ys)
 
+# ── Datatypes ────────────────────────────────────────────────────────────────
+# Each datatype step's clause is true where its atoms have values: a
+# constructor's application is `Constructed` of its arguments' values
+# (`model.con_meaning`), a tester compares constructors
+# (`model.is_meaning`), a selector at its own constructor's value gives the
+# field (`model.sel_meaning`), and a datatype's value is built by one of its
+# constructors with exactly its fields (`model.eval_constructed`).
+
+lemma selcon_sound c m d k args xs j x : c~Context, m~Model, d~Nat, k~Nat, args~List Sort, xs~List Term, j~Nat, x~Term,
+                                         list.head (list.drop j xs) == Some x,
+                                         model.booleans c (atoms [yes (eq (App (Sel d k j) [App (Con d k args) xs]) x)]),
+                                         valued c m (atoms [yes (eq (App (Sel d k j) [App (Con d k args) xs]) x)])
+    ensures clause_holds c m [yes (eq (App (Sel d k j) [App (Con d k args) xs]) x)]
+    proof
+        let t = App (Con d k args) xs
+        let s = App (Sel d k j) [t]
+        have eq_holds c m s x
+        have model.eq_meaning c m s x
+        have model.has_value_def c m (eq s x)
+        match model.eval c m s
+            Ok w ->
+                have model.sel_meaning c m d k j t w
+                match model.eval c m t
+                    Ok tv ->
+                        have model.con_meaning c m d k args xs tv
+                        match tv
+                            Constructed _ vs -> have model.evals_nth c m xs vs j x
+
+lemma iscon_sound c m d k args xs l : c~Context, m~Model, d~Nat, k~Nat, args~List Sort, xs~List Term, l~Nat,
+                                      model.booleans c [App (Is d l) [App (Con d k args) xs]],
+                                      valued c m [App (Is d l) [App (Con d k args) xs]]
+    ensures clause_holds c m [Lit (k == l) (App (Is d l) [App (Con d k args) xs])]
+    proof
+        let t = App (Con d k args) xs
+        let s = App (Is d l) [t]
+        have model.has_value_def c m s
+        have model.holds_is c m s
+        match model.eval c m s
+            Ok w ->
+                have model.is_meaning c m d l t w
+                match model.eval c m t
+                    Ok tv -> have model.con_meaning c m d k args xs tv
+
+lemma distinct_sound c m d k a xs l b ys : c~Context, m~Model, d~Nat, k~Nat, a~List Sort, xs~List Term, l~Nat,
+                                           b~List Sort, ys~List Term, k != l,
+                                           model.booleans c [eq (App (Con d k a) xs) (App (Con d l b) ys)],
+                                           valued c m [eq (App (Con d k a) xs) (App (Con d l b) ys)]
+    ensures clause_holds c m [no (eq (App (Con d k a) xs) (App (Con d l b) ys))]
+    proof
+        let t = App (Con d k a) xs
+        let u = App (Con d l b) ys
+        have model.eq_meaning c m t u
+        have model.has_value_def c m (eq t u)
+        have model.holds_is c m (eq t u)
+        match (model.eval c m t, model.eval c m u)
+            (Ok tv, Ok uv) ->
+                have model.con_meaning c m d k a xs tv
+                have model.con_meaning c m d l b ys uv
+            _              -> auto
+
+lemma inject_sound c m d k a xs b ys j x y : c~Context, m~Model, d~Nat, k~Nat, a~List Sort, xs~List Term, b~List Sort,
+                                             ys~List Term, j~Nat, x~Term, y~Term,
+                                             list.head (list.drop j xs) == Some x, list.head (list.drop j ys) == Some y,
+                                             model.booleans c (atoms [no (eq (App (Con d k a) xs) (App (Con d k b) ys)), yes (eq x y)]),
+                                             valued c m (atoms [no (eq (App (Con d k a) xs) (App (Con d k b) ys)), yes (eq x y)])
+    ensures clause_holds c m [no (eq (App (Con d k a) xs) (App (Con d k b) ys)), yes (eq x y)]
+    proof
+        let t = App (Con d k a) xs
+        let u = App (Con d k b) ys
+        have eq_holds c m x y
+        have model.two_valued c m (eq t u)
+        if model.holds c m (eq t u)
+            have model.eq_meaning c m t u
+            have model.holds_is c m (eq t u)
+            match model.eval c m t
+                Ok tv ->
+                    have model.con_meaning c m d k a xs tv
+                    have model.con_meaning c m d k b ys tv
+                    match tv
+                        Constructed _ vs ->
+                            have model.evals_nth c m xs vs j x
+                            have model.evals_nth c m ys vs j y
+        else
+            auto
+
+# Where `x`'s value is `Constructed k fs` and the selections from `j` have
+# values `vs`, those are the fields from `j`.
+lemma selections_values c m d k j n x fs vs : c~Context, m~Model, d~Nat, k~Nat, j~Nat, n~Nat, x~Term, fs~List Value,
+                                              vs~List Value, model.eval c m x == Ok (Constructed k fs),
+                                              list.length fs == n, j <= n,
+                                              model.evals c m (selections d k j n x) == list.map (\v -> Ok v) vs
+    ensures vs == list.drop j fs
+    proof
+        decreasing n - j
+        if j < n
+            match vs
+                v :: vr ->
+                    have model.sel_meaning c m d k j x v
+                    have list.drop_cons_head j fs v
+                    have selections_values c m d k (j + 1) n x fs vr
+        else
+            have list.head_drop j fs
+
+# The clause of `Shape x k` is true where its atoms have values: `x`'s value
+# is built by some constructor `l` with exactly its fields; if `l` isn't
+# `k`, the tester is false; if it is, the selections give its fields, and
+# the application of `k` to them has `x`'s value. With one constructor, `l`
+# and `k` are both 0.
+lemma shape_sound c m x k cl : c~Context, m~Model, x~Term, k~Nat, cl~List Lit,
+                               shape_clause (term.signature c) x k == Some cl,
+                               model.booleans c (atoms cl), valued c m (atoms cl)
+    ensures clause_holds c m cl
+    proof
+        let sig = term.signature c
+        match term.sort_of sig [] x
+            Ok (Data d args) ->
+                match term.ctor sig d k
+                    Some con ->
+                        let n = list.length con.fields
+                        let r = App (Con d k args) (selections d k 0 n x)
+                        have eq_holds c m x r
+                        have model.eq_meaning c m x r
+                        have model.has_value_def c m (eq x r)
+                        match (model.eval c m x, model.eval c m r)
+                            (Ok xv, Ok rv) ->
+                                have model.eval_constructed c m x d args xv
+                                match xv
+                                    Constructed l fs ->
+                                        if list.length sig.datatypes[d].ctors == 1
+                                            have list.head_drop k sig.datatypes[d].ctors
+                                            have list.head_drop l sig.datatypes[d].ctors
+                                            have model.con_meaning c m d k args (selections d k 0 n x) rv
+                                            match rv
+                                                Constructed _ vs -> have selections_values c m d k 0 n x fs vs
+                                        else
+                                            let s = App (Is d k) [x]
+                                            have model.has_value_def c m s
+                                            have model.holds_is c m s
+                                            match model.eval c m s
+                                                Ok w ->
+                                                    have model.is_meaning c m d k x w
+                                                    if l == k
+                                                        have model.con_meaning c m d k args (selections d k 0 n x) rv
+                                                        match rv
+                                                            Constructed _ vs -> have selections_values c m d k 0 n x fs vs
+                                                    else
+                                                        auto
+
 # The clause a right step adds is true, where the goal isn't.
 lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List Lit), s~Step, cl~List Lit,
                                     step_clause c goal s == Some cl, model.booleans c (atoms cl), step_ok c db s cl,
@@ -738,6 +964,29 @@ lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List
             EqLe a b             -> have eqle_sound c m a b
             EqGe a b             -> have eqge_sound c m a b
             Split a b            -> have split_sound c m a b
+            SelCon t j           ->
+                match t
+                    App (Con d k args) xs ->
+                        match list.head (list.drop j xs)
+                            Some x -> have selcon_sound c m d k args xs j x
+                            None   -> auto
+                    _                     -> auto
+            IsCon t l            ->
+                match t
+                    App (Con d k args) xs -> have iscon_sound c m d k args xs l
+                    _                     -> auto
+            Distinct t u         ->
+                match (t, u)
+                    (App (Con d k a) xs, App (Con _ l b) ys) -> have distinct_sound c m d k a xs l b ys
+                    _                                        -> auto
+            Inject t u j         ->
+                match (t, u)
+                    (App (Con d k a) xs, App (Con _ _ b) ys) ->
+                        match (list.head (list.drop j xs), list.head (list.drop j ys))
+                            (Some x, Some y) -> have inject_sound c m d k a xs b ys j x y
+                            _                -> auto
+                    _                                        -> auto
+            Shape x k            -> have shape_sound c m x k cl
 
 # Running the steps from true clauses adds only true clauses, where the goal
 # isn't true.
