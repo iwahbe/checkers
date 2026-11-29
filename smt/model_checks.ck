@@ -957,3 +957,34 @@ lemma store_where_storable c m s k j x : c~Context, m~Model, s~Sort, k~Nat, j~Va
     ensures model.storable (term.signature c) m.domain s implies model.gives_store c (model.normal_arrays (term.signature c) m) s k j x
     proof
         if model.storable (term.signature c) m.domain s then have model.normal_store_total c m s k j x else auto
+
+# ── The base completion, with a wrong-sorted answer ──────────────────────────
+
+# `g` is declared `Int -> Int`; the model answers `true` for it everywhere,
+# a value of the wrong sort. In `normal_arrays` that answer is no value
+# (`WrongSort`), so `f`, which reads `g`, has none; in the base completion
+# `g` answers `0` instead, so `f` unfolds, and termination isn't made
+# vacuous by the wrong-sorted answer.
+let WS = b"(set-logic ALL)(declare-fun g (Int) Int)(define-fun f ((x Int)) Int (+ (g x) 1))(assert (= (f 1) 1))(assert (not false))(check-sat)"
+
+let WRONG = model_with (\_ _ -> Some (Truth True)) NO_ARRAYS (\_ _ -> Countable) 10
+
+fn ws_f -> n : n~Nat
+    let (f, _) = def_at WS 0
+    f
+
+check model.eval_unfolding (context WS) (model.normal_arrays (term.signature (context WS)) WRONG) (fact WS 0) == Err WrongSort
+check model.unfolds_within (context WS) WRONG ws_f [Integer 1] 1
+check model.unfolded (context WS) WRONG ws_f [Integer 1] 1 == Ok (Integer 1)
+check model.eval_unfolding (context WS) (model.completed_base (context WS) WRONG) (fact WS 0) == Ok (Truth True)
+# Not at an argument of the wrong sort, and not for a declared function.
+check not (model.unfolds_within (context WS) WRONG ws_f [Truth True] 5)
+check not (model.unfolds_within (context WS) WRONG 0 [Integer 1] 5)
+
+# The refinement, used from here: whatever `refutes`' model answers, the
+# base completion answers too.
+lemma ws_refines t v : t~Term, v~Value,
+                       model.eval_unfolding (context WS) (model.normal_arrays (term.signature (context WS)) WRONG) t == Ok v
+    ensures model.eval_unfolding (context WS) (model.completed_base (context WS) WRONG) t == Ok v
+    proof
+        have model.completed_base_refines (context WS) WRONG t v
