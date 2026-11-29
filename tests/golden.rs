@@ -51,7 +51,9 @@
 //!                         blocks compile and run (#642).
 //!
 //! The cases run in parallel, on CHECKERS_GOLDEN_THREADS threads (default: one
-//! per core); failures are reported in the order above.
+//! per core); failures are reported in the order above. Each `ckc` they start
+//! proves its own modules from scratch (CHECKERS_NO_CACHE) and shares the
+//! standard library's proofs with the others (CHECKERS_STD_CACHE, SPEC §7.2).
 //!
 //! `UPDATE_GOLDEN=1 cargo test --test golden` rewrites the .out files.
 
@@ -647,6 +649,15 @@ impl Drop for Removed {
     }
 }
 
+/// A directory removed, with everything in it, when the run is done.
+struct RemovedDir(PathBuf);
+
+impl Drop for RemovedDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 fn golden() {
     let root: &'static Path = Path::new(env!("CARGO_MANIFEST_DIR"));
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
@@ -656,6 +667,15 @@ fn golden() {
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
     let pool = Pool::default();
     let rel = |p: &Path| p.strip_prefix(root).unwrap_or(p).display().to_string();
+
+    // Every `ckc` this run starts proves the standard library's modules once
+    // between them: their verified modules, and Z3's answers to their
+    // queries, are kept in a directory of this run's (inherited before any
+    // is started). Each case's own modules are proved from scratch, as
+    // `CHECKERS_NO_CACHE` says; the standard library's own job, in this
+    // process, proves it from scratch.
+    let std_cache = RemovedDir(std::env::temp_dir().join(format!("checkers-golden-std-{}", std::process::id())));
+    std::env::set_var("CHECKERS_STD_CACHE", &std_cache.0);
 
     // The longest jobs start first: the build of `checkers` (the site waits
     // for it), the stress tests, the standard library.
@@ -883,6 +903,7 @@ fn golden() {
             println!("{f}");
         }
         println!("golden: {} of {count} failed (UPDATE_GOLDEN=1 to accept)", failures.len());
+        drop(std_cache);
         std::process::exit(1);
     }
 }
