@@ -30,3 +30,12 @@ export abstract enum H +t : t~Type              # error E0359
 
 export abstract enum K -t : t~Type              # error E0359
     KNat x : x~Int, t == Nat
+
+# Nor can a recursive type nest through one: under `t == a`, `R` would be
+# to the left of the `->` in `f`.
+export enum P t : t~Type
+    PFun a f : a~Type, f~(a -> Nat), t == a
+
+export enum R
+    Leaf
+    Node p : p~P R                              # error E0354

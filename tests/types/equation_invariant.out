@@ -35,4 +35,11 @@ error[E0359]: `K` marks `-t`, but constructor `KNat` fixes `t` with `t == Nat`
    = note: a value of `K` says which type `t` is, so it must match exactly
    = help: remove the mark
 
-equation_invariant.ck: 5 errors, 0 warnings
+error[E0354]: `R` occurs in field `p` as an argument of `P`, which may use it in a negative position
+  --> equation_invariant.ck:39:1
+   |
+39 | export enum R
+   | ^^^^^^^^^^^^^
+   = help: a recursive type may appear only where it is strictly positive; `P`'s constructor `PFun` fixes that parameter with `t == a`, so nothing is known of how it uses its argument
+
+equation_invariant.ck: 6 errors, 0 warnings

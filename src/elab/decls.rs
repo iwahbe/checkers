@@ -1826,9 +1826,12 @@ impl Elab {
                                 .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `List`; `{f}` could be any type constructor, so nothing is known of how it uses its argument"))
                         } else { match self.unmarked_holder(t, *tid) {
                             // Inside a type constructor that doesn't promise positivity.
-                            Some(h) => {
+                            Some((h, k)) => {
                                 let hi = &self.g.tys[h.0 as usize];
-                                let help = if hi.is_abstract {
+                                let fixed = if hi.is_abstract { None } else { self.param_equation(h, k) };
+                                let help = if let Some((c, q)) = fixed {
+                                    format!("a recursive type may appear only where it is strictly positive; `{}`'s constructor `{}` fixes that parameter with `{}`, so nothing is known of how it uses its argument", hi.name, self.g.cons[c.0 as usize].name, q.text)
+                                } else if hi.is_abstract {
                                     format!("a recursive type may appear only directly or in a parameter marked `+`; `{}`'s module can mark it `+` if `{}` only holds values of it", hi.name, hi.name)
                                 } else {
                                     format!("a recursive type may appear only where it is strictly positive; `{}` uses that parameter to the left of an `->`", hi.name)
@@ -1951,7 +1954,7 @@ impl Elab {
 
     /// The type constructor that holds `me` in a parameter not known to be
     /// strictly positive, if that (rather than an `->`) is why `t` fails.
-    fn unmarked_holder(&self, t: &Tm, me: TyId) -> Option<TyId> {
+    fn unmarked_holder(&self, t: &Tm, me: TyId) -> Option<(TyId, usize)> {
         match t {
             Tm::TyConApp(t2, args) if *t2 != me => {
                 let positive = self.g.tys[t2.0 as usize].positive.clone();
@@ -1959,7 +1962,7 @@ impl Elab {
                     if positive.get(k).copied().unwrap_or(false) {
                         self.unmarked_holder(a, me)
                     } else if occurs_ty(a, me) {
-                        Some(*t2)
+                        Some((*t2, k))
                     } else {
                         None
                     }
