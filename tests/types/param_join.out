@@ -7,16 +7,10 @@ error[E0450]: cannot prove `r <= 4`, the postcondition of `wider`
    = note: counterexample: c = 0, n = 5
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
-error[E0201]: type mismatch: expected `String`, found `Nat`
-  --> param_join.ck:54:5
+error[E0201]: type mismatch: expected `String`, found `(n~Nat, 1 <= n, n <= 4)`
+  --> param_join.ck:54:10
    |
 54 |     pick m "four"
-   |     ^^^^^^^^^^^^^ this expression has type `Nat`
+   |          ^ this expression has type `(n~Nat, 1 <= n, n <= 4)`
 
-error[E0201]: type mismatch: expected `Nat`, found `String`
-  --> param_join.ck:54:12
-   |
-54 |     pick m "four"
-   |            ^^^^^^ this expression has type `String`
-
-param_join.ck: 3 errors, 0 warnings
+param_join.ck: 2 errors, 0 warnings

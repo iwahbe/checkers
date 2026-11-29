@@ -2,8 +2,10 @@
 //! whose query doesn't match exactly is ignored, and `--no-cache` neither
 //! reads nor writes the cache. Verified modules are remembered (#628): a
 //! module is not verified again while nothing it depends on has changed:
-//! its text, its imports, and the modules of the instances it uses. The
-//! counts are read from `CHECKERS_CACHE_STATS=1`'s lines on standard error.
+//! its text, its imports, and the modules of the instances it uses.
+//! `CHECKERS_STD_CACHE` keeps the standard library's apart, with
+//! `--no-cache` too. The counts are read from `CHECKERS_CACHE_STATS=1`'s
+//! lines on standard error.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -114,6 +116,40 @@ fn ckc_status(dir: &Path, args: &[&str]) -> (bool, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_ckc")).args(args).current_dir(dir).output().expect("run ckc");
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     (out.status.success(), text)
+}
+
+/// `CHECKERS_STD_CACHE`: the standard library's modules are remembered,
+/// and Z3's answers to their queries kept, in that directory, even with
+/// `--no-cache`; the program's own modules are proved from scratch.
+#[test]
+fn std_cache_keeps_only_the_standard_library() {
+    let dir = scratch("std");
+    let std_cache = dir.join("std-cache");
+    let check = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
+            .args(["check", "--no-cache", "sort.ck"])
+            .env("CHECKERS_CACHE_STATS", "1")
+            .env("CHECKERS_STD_CACHE", &std_cache)
+            .current_dir(&dir)
+            .output()
+            .expect("run ckc");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    };
+    let first = check();
+    assert!(modules(&first).is_some_and(|(k, _)| k == 0), "nothing remembered yet:\n{first}");
+    assert!(std_cache.join("modules").is_dir() && std_cache.join("z3").is_dir(), "the standard library's proofs kept:\n{first}");
+    let second = check();
+    // Every module but the program's own (`sort`) verified before.
+    let (k, n) = modules(&second).unwrap_or_else(|| panic!("a modules line:\n{second}"));
+    assert!(n > 1 && k == n - 1, "the standard library's modules remembered:\n{second}");
+    // The program's own queries asked again: at most those asked twice in
+    // this run reused.
+    let (reused, asked) = counts(&second);
+    assert!(asked > 0 && reused * 2 < asked, "the program proved from scratch:\n{second}");
+    assert_eq!(proofs(&first), proofs(&second));
+    assert!(!dir.join(".checkers").exists(), "nothing cached beside the program");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

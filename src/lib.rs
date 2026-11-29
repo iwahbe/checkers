@@ -593,7 +593,7 @@ fn remembered<'a>(c: &'a mut Checked, e: &elab::Elab, user: &str) -> &'a std::co
         let keys = verify::module_keys(e);
         for m in program_modules(e, user) {
             if let Some(k) = keys.get(&m) {
-                if let Some(r) = verify::recall(k) {
+                if let Some(r) = verify::recall(&m, k) {
                     found.insert(m, (k.clone(), r));
                 }
             }
@@ -634,7 +634,7 @@ fn prove(c: &mut Checked, e: &elab::Elab, user: &str) {
     // What the caches gave (#591, #628), on standard error.
     if std::env::var_os("CHECKERS_CACHE_STATS").is_some() {
         eprintln!("cache: {reused} of {asked} Z3 answers reused");
-        if verify::modules_dir().is_some() {
+        if verify::remembers_modules() {
             eprintln!("cache: {} of {} modules verified before", known.len(), all.len());
         }
     }
@@ -642,9 +642,7 @@ fn prove(c: &mut Checked, e: &elab::Elab, user: &str) {
     if c.errors() == 0 {
         for (m, v) in &fresh {
             if let Some(k) = keys.get(m) {
-                if verify::modules_dir().is_some() {
-                    verify::remember(k, v);
-                }
+                verify::remember(m, k, v);
                 let r = verify::Remembered { proved: v.proved, warnings: v.diags.clone() };
                 verify::VERIFIED.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(Default::default).insert(k.clone(), r);
             }
@@ -804,8 +802,15 @@ fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
     }
     // Native code (#555): one in-memory module for all of this program's checks.
     let mut ev = native::eval::Evaluator::new(&e.g);
+    let mut runs = elab::settle::Runs::default();
     for (m, span, t) in &e.checks {
         if !mods.contains(m) {
+            continue;
+        }
+        // A `check` runs only proved code (§13): one reaching an obligation
+        // not proved, a measure's too, is set aside, and the proofs phase
+        // reports it; one calling `partial` code is an error (E0302).
+        if !e.may_run(m, *span, t, &mut runs) {
             continue;
         }
         match ev.eval(t) {

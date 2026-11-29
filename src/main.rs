@@ -113,6 +113,10 @@ static NO_CACHE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 fn use_cache(path: &str) {
     let off = NO_CACHE.load(std::sync::atomic::Ordering::Relaxed) || std::env::var_os("CHECKERS_NO_CACHE").is_some();
     checkers::verify::set_cache((!off).then(|| checkers::dir_of(path).join(".checkers")));
+    // The standard library's proofs, kept apart, with `--no-cache` too: for
+    // the golden tests only, which share one directory between all their
+    // processes. Not described to users.
+    checkers::verify::set_std_cache(std::env::var_os("CHECKERS_STD_CACHE").filter(|d| !d.is_empty()).map(Into::into));
 }
 
 fn cli(args: &[String]) -> u8 {

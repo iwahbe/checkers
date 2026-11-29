@@ -30,6 +30,24 @@ pub struct Early {
     pub counts: HashMap<String, usize>,
 }
 
+/// What `Elab::may_run` found, kept between its calls.
+#[derive(Default)]
+pub struct Runs {
+    by: Option<Owners>,
+    /// Definitions found proved, with everything they reach.
+    ran: HashSet<DefId>,
+    /// Definitions with an obligation not proved.
+    unproved: HashSet<DefId>,
+}
+
+/// Obligations by index in `Elab::obligations`: each definition's, and
+/// those of no definition, by module.
+#[derive(Default)]
+struct Owners {
+    owned: HashMap<DefId, Vec<usize>>,
+    loose: HashMap<String, Vec<usize>>,
+}
+
 impl Early {
     /// Was obligation `o`, at index `k`, proved already?
     pub fn proved(&self, k: usize, o: &Obligation) -> bool {
@@ -208,6 +226,97 @@ impl Elab {
         } else {
             self.early.borrow_mut().unsettled = unsettled;
         }
+    }
+
+    /// May `check` `t`, of module `module` at `span`, run (§13)? Only if the
+    /// code it runs is proved: its own obligations, and those of every
+    /// function and constant it reaches, through their bodies, with their
+    /// termination (a measure, written or guessed), none of them `partial`.
+    /// What isn't proved yet is proved now, a definition's at once, and the
+    /// proofs phase takes it as proved; what isn't proved is reported
+    /// there. A module proved already with no errors, or remembered so,
+    /// needs nothing more.
+    pub fn may_run(&self, module: &str, span: Span, t: &Tm, memo: &mut Runs) -> bool {
+        let by = memo.by.get_or_insert_with(|| self.obligations_by_owner());
+        // The `check`'s own obligations.
+        let inside = |s: Span| span.start <= s.start && s.end <= span.end;
+        let own: Vec<usize> = by.loose.get(module).into_iter().flatten().copied().filter(|&k| inside(self.obligations[k].span)).collect();
+        if !self.prove_these(module, own, Vec::new()) {
+            return false;
+        }
+        let mut todo = Vec::new();
+        crate::core::defs_in(t, &mut todo);
+        let mut seen = HashSet::new();
+        while let Some(d) = todo.pop() {
+            if memo.ran.contains(&d) || !seen.insert(d) {
+                continue;
+            }
+            if memo.unproved.contains(&d) || self.fn_meta.get(&d).is_some_and(|f| f.partial) {
+                return false;
+            }
+            let Some(info) = self.g.defs.get(d.0 as usize) else { return false };
+            let Some(b) = &info.body else { continue };
+            crate::core::defs_in(b, &mut todo);
+            if self.early.borrow().settled.contains(&d) || self.proved_already(&info.module) {
+                continue;
+            }
+            // Its obligations, and its group's guessed measure.
+            let early = self.early.borrow();
+            let ks: Vec<usize> = by.owned.get(&d).into_iter().flatten().copied().collect();
+            let gs: Vec<usize> = (0..self.guess_groups.len()).filter(|&g| self.guess_groups[g].members.contains(&d) && !early.guesses.contains(&self.guess_groups[g].members)).collect();
+            drop(early);
+            if !self.prove_these(&info.module, ks, gs) {
+                memo.unproved.insert(d);
+                return false;
+            }
+        }
+        memo.ran.extend(seen);
+        true
+    }
+
+    /// Each obligation by the definition it belongs to: its owner, or the
+    /// declaration it is in (a signature's); the others (a `check`'s) by
+    /// module.
+    fn obligations_by_owner(&self) -> Owners {
+        let mut by = Owners::default();
+        for (k, o) in self.obligations.iter().enumerate() {
+            let decl = || {
+                self.decl_spans.get(&o.module)?.iter().find_map(|(s, sym)| match sym {
+                    Some(Sym::Def(d)) if s.start <= o.span.start && o.span.end <= s.end => Some(*d),
+                    _ => None,
+                })
+            };
+            match o.owner.or_else(decl) {
+                Some(d) => by.owned.entry(d).or_default().push(k),
+                None => by.loose.entry(o.module.clone()).or_default().push(k),
+            }
+        }
+        by
+    }
+
+    /// Prove obligations `ks` and guessed measures `gs` of module `module`
+    /// now, those not proved yet (`prove_now`): whether all are.
+    fn prove_these(&self, module: &str, ks: Vec<usize>, gs: Vec<usize>) -> bool {
+        let early = self.early.borrow();
+        let ks: Vec<usize> = ks.into_iter().filter(|&k| !early.proved(k, &self.obligations[k])).collect();
+        let gs: Vec<&termination::GuessGroup> = gs.into_iter().map(|g| &self.guess_groups[g]).filter(|g| !early.guesses.contains(&g.members)).collect();
+        drop(early);
+        if ks.is_empty() && gs.is_empty() {
+            return true;
+        }
+        let these: Vec<&Obligation> = ks.iter().map(|&k| &self.obligations[k]).collect();
+        let Some(proved) = crate::verify::prove_now(self, module, &these, &gs) else { return false };
+        let mut early = self.early.borrow_mut();
+        early.obs.extend(ks);
+        early.guesses.extend(gs.into_iter().map(|g| g.members.clone()));
+        *early.counts.entry(module.to_string()).or_default() += proved;
+        true
+    }
+
+    /// Was module `m` proved already, or remembered so (#628), with no
+    /// errors?
+    fn proved_already(&self, m: &str) -> bool {
+        crate::verify::proved_before(self, m).is_some_and(|v| !v.diags.iter().any(|d| d.is_error()))
     }
 
     /// Does constant or function `d` use itself?
