@@ -5069,7 +5069,7 @@ smt_facts/0f6018a647194640	valid/unsat
 smt_facts/14bcb77089f06b20	unknown(incomplete)/sat
 smt_facts/1bad7e3978823778	valid/unsat
 smt_facts/41f203a643b07df6	valid/unsat
-smt_facts/578ae08e044d4cb3	unreadable/sat
+smt_facts/578ae08e044d4cb3	unknown(incomplete)/sat
 smt_facts/5cf175215c39cc80	unknown(incomplete)/sat
 smt_facts/6dc7a05d2ed17b0b	valid/unsat
 smt_facts/8024863d5fb7e1c1	unknown(incomplete)/sat
