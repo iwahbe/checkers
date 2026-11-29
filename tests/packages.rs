@@ -272,6 +272,21 @@ fn ckc_package_flags_and_messages() {
     assert_eq!((bad.status.code(), text(&bad.stderr)), (Some(2), "error: `--uses .=…` names `other`, which no `--package` gives\n".to_string()));
 }
 
+/// A total function may not call a dependency's `partial` function, as it
+/// may not call one of its own module (E0302).
+#[test]
+fn a_dependencys_partial_function() {
+    let w = World::new("partial");
+    w.write("lib/loop.ck", "module loop\n\nexport partial fn down n -> r : n~Int, r~Int\n    if n <= 0 then 0 else down (n - 1)\n");
+    w.write("prog/p.ck", "module p\n\nimport lib.loop\n\nfn total n -> r : n~Int, r~Int\n    loop.down n\n");
+    let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "error[E0302]: `down` is `partial` (it may not terminate), so `total` cannot call it\n --> p.ck:6:5\n  |\n6 |     loop.down n\n  |     ^^^^^^^^^\n  = help: mark `total` as `partial fn` too\n\np.ck: 1 error, 0 warnings\n"
+    );
+}
+
 /// A name another package declares without exporting gets a `note:`, not
 /// advice to change that package; within the dependency itself, the `help:`
 /// to export it is still given (SPEC §6).

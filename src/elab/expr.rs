@@ -838,7 +838,9 @@ impl Elab {
         }
     }
 
-    /// Record a reference to a definition of this module (for termination).
+    /// Record a reference to a definition, of this module or another (for
+    /// termination: a total function may refer to no `partial` one, wherever
+    /// it is defined; only the module's own take part in its recursion).
     fn note_reference(&mut self, d: DefId, span: Span) {
         if self.in_check {
             if let Some(f) = self.fn_meta.get(&d).filter(|f| f.partial) {
@@ -850,9 +852,6 @@ impl Elab {
             }
         }
         let Some(caller) = self.cur_fn else { return };
-        if self.g.defs[d.0 as usize].module.as_ref() != self.cur {
-            return;
-        }
         let (args, conds) = match self.map_elem_sub.take() {
             Some(e) => (vec![Some(e.p)], e.cond.map(|c| (0, c)).into_iter().collect()),
             None => (vec![], vec![]),
