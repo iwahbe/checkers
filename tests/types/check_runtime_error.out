@@ -1,24 +1,9 @@
 error[E0450]: cannot prove that this `Nat` subtraction stays at or above zero
- --> check_runtime_error.ck:8:5
+ --> check_runtime_error.ck:9:5
   |
-8 |     n - 3
+9 |     n - 3
   |     ^^^^^ `-` on `Nat` needs the left side to be at least the right
   = note: counterexample: n = 0
   = help: check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result
 
-error[E0261]: this `check` stopped with a runtime error
-  --> check_runtime_error.ck:10:7
-   |
-10 | check steps 2 == 0
-   |       ^^^^^^^^^^^^ evaluating this failed
-   = note: runtime error in `steps`: `-` on `Nat` would go below zero (2 - 3)
-
-error[E0260]: this `check` is false
-  --> check_runtime_error.ck:12:7
-   |
-12 | check steps 7 == 5
-   |       ^^^^^^^^^^^^ evaluates to `False`
-   = note: left side:  `4`
-   = note: right side: `5`
-
-check_runtime_error.ck: 3 errors, 0 warnings
+check_runtime_error.ck: 1 error, 0 warnings

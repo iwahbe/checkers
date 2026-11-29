@@ -9,4 +9,7 @@ fn broken x -> r : x~Nat, r~Nat
 fn unproven x -> r : x~Nat, r~Nat, r > 5
     x
 
-check unproven 1 == 2
+fn proven x -> r : x~Nat, r~Nat
+    x
+
+check proven 1 == 2
