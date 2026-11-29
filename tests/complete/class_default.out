@@ -1,0 +1,30 @@
+== line 7, column 15
+replaces 7:15-7:15
+  x                  parameter       x : s
+  if                 keyword         
+  match              keyword         
+  par                keyword         
+  try                keyword         
+  is_polygon         function        fn is_polygon x -> b : x~s, b~Bool
+  sides              function        fn sides x -> n : x~s, n~Nat
+  Cons               constructor     Cons x xs : x~a, xs~List a  (of `List`)
+  Err                constructor     Err x : x~e  (of `Result`)
+  False              constructor     False  (of `Bool`)
+  Nil                constructor     Nil  (of `List`)
+  None               constructor     None  (of `Option`)
+  Ok                 constructor     Ok x : x~a  (of `Result`)
+  Some               constructor     Some x : x~a  (of `Option`)
+  String             constructor     export record String  (documented)
+  True               constructor     True  (of `Bool`)
+  add                function        fn add x y -> r : x~a, y~a, r~a
+  fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
+  le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
+  len                function        
+  mul                function        fn mul x y -> r : x~a, y~a, r~a
+  neg                function        fn neg x -> r : x~a, r~a
+  not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
+  size               function        fn size xs -> n : xs~s, n~Nat  (documented)
+  sub                function        fn sub x y -> r : x~a, y~a, r~a
+  uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
+  valid_utf8         function        export fn valid_utf8 b -> r : b~Bytes, r~Bool  (documented)
+  zero               function        fn zero -> r : r~a

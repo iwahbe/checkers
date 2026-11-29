@@ -99,8 +99,9 @@ pub struct KnownCache {
     ty_names: HashMap<u32, String>,
     /// Each item's digest and the items it mentions.
     items: HashMap<Item, (String, Vec<Item>)>,
-    /// A digest of each item and every item it reaches.
-    closures: HashMap<Item, String>,
+    /// A digest of each item and every item it reaches, by the module open
+    /// then (`core::with_module_open`), whose functions count as not sealed.
+    closures: HashMap<(Item, Option<crate::core::Name>), String>,
     /// Static data written already, by graph and node: its digest and the
     /// items it names (the graph kept, so its address isn't reused).
     statics: HashMap<(usize, u32), Written>,
@@ -708,7 +709,8 @@ impl KnownCache {
     /// A digest of `it` and every item it reaches, each by name and digest,
     /// and whether every definition among them is checked (`unchecked`).
     fn closure(&mut self, p: &Program, it: Item) -> (String, bool) {
-        if let Some(c) = self.closures.get(&it) {
+        let open = p.g.open_module.borrow().clone();
+        if let Some(c) = self.closures.get(&(it, open.clone())) {
             return (c.clone(), true);
         }
         let mut todo = vec![it];
@@ -723,7 +725,7 @@ impl KnownCache {
             let (d, deps) = self.item(p, x);
             let name = match x {
                 Item::Def(d) => {
-                    let sealed = p.g.defs.get(d as usize).is_some_and(|i| i.sealed);
+                    let sealed = p.g.defs.get(d as usize).is_some_and(|i| crate::core::sealed_here(p.g, i));
                     format!("def {}{}", self.def_name(p, d), if sealed { " sealed" } else { "" })
                 }
                 Item::Ty(t) => format!("ty {}", self.ty_name(p.g, t)),
@@ -734,7 +736,7 @@ impl KnownCache {
         parts.sort();
         let c = crate::verify::digest(&parts.join("\n"));
         if checked {
-            self.closures.insert(it, c.clone());
+            self.closures.insert((it, open), c.clone());
         }
         (c, checked)
     }
