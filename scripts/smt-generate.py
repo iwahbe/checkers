@@ -3,11 +3,14 @@
 
     scripts/smt-generate.py OURS COUNT [SEED]
 
-Writes COUNT random queries in the subset `ckc` writes, half of them
-propositional (Boolean constants under `and`, `or`, `not`, `=>`, `ite` and
-`=`) and half also with `let` and with uninterpreted functions and integer
-comparisons as atoms, which the Boolean search takes as unknowns (an atom
-under a `let` is one of its own). It answers each with OURS (`smt/main.ck`
+Writes COUNT random queries in the subset `ckc` writes, a third of each
+kind: propositional (Boolean constants under `and`, `or`, `not`, `=>`, `ite`
+and `=`); also with `let` and with uninterpreted functions and integer
+comparisons as atoms (an atom under a `let` is one of its own); and
+equalities (`equality`: a declared sort, constants, functions of one and two
+arguments and a predicate over it, atoms that are equalities between its
+terms or the predicate, for the equality check, #751). It answers each with
+OURS (`smt/main.ck`
 built: `OURS < QUERY`) and with `z3 -in`, prints how many got each pair of
 answers, and exits 1 if OURS answered `unsat` where Z3 did not, or, for a
 propositional query, anything but `unsat` where Z3 answered `unsat`,
@@ -51,6 +54,35 @@ def formula(rng, atoms, depth, lets):
 def clause(rng, atoms):
     lits = [rng.choice(atoms) for _ in range(3)]
     return "(or " + " ".join(a if rng.random() < 0.5 else f"(not {a})" for a in lits) + ")"
+
+
+def equality_query(rng):
+    """Equalities between terms of a declared sort `U`, and a predicate."""
+    lines = ["(set-logic ALL)", "(declare-sort U 0)"]
+    names = [f"c{i}" for i in range(rng.randint(2, 5))]
+    for n in names:
+        lines.append(f"(declare-const {n} U)")
+    lines += ["(declare-fun f (U) U)", "(declare-fun g (U U) U)", "(declare-fun q (U) Bool)"]
+
+    def term(depth):
+        if depth == 0 or rng.random() < 0.4:
+            return rng.choice(names)
+        if rng.random() < 0.6:
+            return f"(f {term(depth - 1)})"
+        return f"(g {term(depth - 1)} {term(depth - 1)})"
+
+    atoms = []
+    for _ in range(rng.randint(3, 8)):
+        if rng.random() < 0.75:
+            atoms.append(f"(= {term(2)} {term(2)})")
+        else:
+            atoms.append(f"(q {term(2)})")
+    facts = [formula(rng, atoms, rng.randint(0, 2), False) for _ in range(rng.randint(1, 6))]
+    for fct in facts:
+        lines.append(f"(assert {fct})")
+    lines.append(f"(assert (not {formula(rng, atoms, rng.randint(0, 2), False)}))")
+    lines.append("(check-sat)")
+    return "\n".join(lines) + "\n"
 
 
 def query(rng, with_functions):
@@ -107,12 +139,12 @@ def main():
     rng = random.Random(int(sys.argv[3]) if len(sys.argv) == 4 else 0)
     pairs = {}
     bad = []
-    learned = {"propositional": [], "functions": []}
+    learned = {"propositional": [], "functions": [], "equality": []}
     for i in range(count):
-        q = query(rng, i % 2 == 1)
+        kind = ["propositional", "functions", "equality"][i % 3]
+        q = equality_query(rng) if kind == "equality" else query(rng, kind == "functions")
         a = first_line(subprocess.run([ours], input=q.encode(), capture_output=True).stdout)
         z = first_line(subprocess.run(["z3", "-in"], input=q.encode(), capture_output=True).stdout)
-        kind = "functions" if i % 2 == 1 else "propositional"
         pairs[(kind, a, z)] = pairs.get((kind, a, z), 0) + 1
         if a == "unsat":
             why = first_line(subprocess.run([ours, "why"], input=q.encode(), capture_output=True).stdout)

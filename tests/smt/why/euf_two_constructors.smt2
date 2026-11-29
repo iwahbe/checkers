@@ -1,0 +1,7 @@
+(set-logic ALL)
+(declare-datatypes ((C 0)) (((red) (blue))))
+(declare-const x C)
+(assert (= x red))
+(assert (= x blue))
+(assert (not false))
+(check-sat)

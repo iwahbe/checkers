@@ -1,7 +1,9 @@
 # solve_checks.ck — `check`s of `smt.solve`'s search (`smt.cdcl`): goals
 # whose refutation needs decisions and learned clauses, one that needs
-# several, a satisfiable structure, and the work running out. Every
-# `ckc check` of this file runs them.
+# several, a satisfiable structure, and the work running out; and of the
+# equality check around it (`smt.euf`): transitivity, congruence after a
+# decision, a predicate, `=` between `Bool`s, and what equality alone
+# doesn't refute. Every `ckc check` of this file runs them.
 
 module solve_checks
 
@@ -59,3 +61,32 @@ let UNIT = b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(assert 
 
 check solved UNIT 1000 == Proved
 check learned UNIT 1000 == 0
+
+# ── Equality ─────────────────────────────────────────────────────────────────
+
+let U = b"(set-logic ALL)(declare-sort U 0)(declare-fun f (U) U)(declare-fun p (U) Bool)(declare-const a U)(declare-const b U)(declare-const c U)"
+
+fn euf facts goal -> src : facts~Bytes, goal~Bytes, src~Bytes
+    U ++ facts ++ b"(assert (not " ++ goal ++ b"))(check-sat)"
+
+# Transitivity: the first assignment has `a = b`, `b = c` and `a != c`;
+# equality rules it out, and the second search refutes.
+check solved (euf b"(assert (= a b))(assert (= b c))" b"(= a c)") 10000 == Proved
+# Congruence, after a decision: either disjunct gives `f a = f c`.
+check solved (euf b"(assert (or (= a b) (= a c)))(assert (= b c))" b"(= (f a) (f c))") 10000 == Proved
+# A predicate true at `a` and false at `b`, with `a = b`.
+check solved (euf b"(assert (= a b))(assert (p a))" b"(p b)") 10000 == Proved
+# Satisfiable: `f a = f b` with `a != b`.
+check solved (euf b"(assert (= (f a) (f b)))" b"(= a b)") 10000 == GaveUp Incomplete
+# `=` between `Bool`s stays a connective: `(= (p a) (p b))` and `(p a)`
+# give `(p b)` by the Boolean structure alone.
+check solved (euf b"(assert (= (p a) (p b)))(assert (p a))" b"(p b)") 10000 == Proved
+check learned (euf b"(assert (= (p a) (p b)))(assert (p a))" b"(p b)") 10000 == 0
+# Not conflicts in this step (arithmetic and datatypes are their own
+# theories): two numerals in one class, two constructors in one class.
+check solved b"(set-logic ALL)(declare-const x Int)(assert (= x 1))(assert (= x 2))(assert (not false))(check-sat)" 10000
+      == GaveUp Incomplete
+check solved b"(set-logic ALL)(declare-datatypes ((C 0)) (((red) (blue))))(declare-const x C)(assert (= x red))(assert (= x blue))(assert (not false))(check-sat)" 10000
+      == GaveUp Incomplete
+# The rounds spend work: the transitivity case runs out with too little.
+check solved (euf b"(assert (= a b))(assert (= b c))" b"(= a c)") 30 == GaveUp OutOfWork
