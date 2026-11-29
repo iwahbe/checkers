@@ -76,6 +76,8 @@ export enum Step
     Linear ls ks         : ls~List Lit, ks~List Nat
     # Equal integers are in order: `[not (= a b), (<= a b)]`.
     EqLe a b             : a~Term, b~Term
+    # The same the other way, on the same equality: `[not (= a b), (>= a b)]`.
+    EqGe a b             : a~Term, b~Term
     # Trichotomy on `Int`: `[(= a b), (< a b), (< b a)]`.
     Split a b            : a~Term, b~Term
 
@@ -218,6 +220,7 @@ export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, 
                 None    -> None
         Linear ls ks      -> if farkas ls ks then Some (negate_all ls) else None
         EqLe a b          -> Some (eqle_clause a b)
+        EqGe a b          -> Some (eqge_clause a b)
         Split a b         -> Some (split_clause a b)
 
 # The terms the steps use: the atoms of the clauses they add.
@@ -731,6 +734,7 @@ lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List
                     None    -> auto
             Linear ls ks         -> have linear_sound c m ls ks
             EqLe a b             -> have eqle_sound c m a b
+            EqGe a b             -> have eqge_sound c m a b
             Split a b            -> have split_sound c m a b
 
 # Running the steps from true clauses adds only true clauses, where the goal
@@ -876,6 +880,10 @@ export transparent fn farkas ls ks -> r : ls~List Lit, ks~List Nat, r~Bool
 # `EqLe`'s clause: `[not (= a b), (<= a b)]`.
 export transparent fn eqle_clause a b -> r : a~Term, b~Term, r~List Lit
     [no (eq a b), yes (App (Prim Le) [a, b])]
+
+# `EqGe`'s clause: `[not (= a b), (>= a b)]`.
+export transparent fn eqge_clause a b -> r : a~Term, b~Term, r~List Lit
+    [no (eq a b), yes (App (Prim Ge) [a, b])]
 
 # `Split`'s clause: `[(= a b), (< a b), (< b a)]`.
 export transparent fn split_clause a b -> r : a~Term, b~Term, r~List Lit
@@ -1165,6 +1173,20 @@ lemma eqle_sound c m a b : c~Context, m~Model, a~Term, b~Term, model.booleans c 
         have model.eq_meaning c m a b
         match model.eval c m le
             Ok v -> have model.int_meaning c m Le a b v
+            _    -> auto
+
+# `EqGe`'s clause is true where its atoms have values.
+lemma eqge_sound c m a b : c~Context, m~Model, a~Term, b~Term, model.booleans c (atoms (eqge_clause a b)),
+                           valued c m (atoms (eqge_clause a b))
+    ensures clause_holds c m (eqge_clause a b)
+    proof
+        let ge = App (Prim Ge) [a, b]
+        have model.has_value_def c m ge
+        have model.holds_is c m ge
+        have model.holds_is c m (eq a b)
+        have model.eq_meaning c m a b
+        match model.eval c m ge
+            Ok v -> have model.int_meaning c m Ge a b v
             _    -> auto
 
 # `Split`'s clause is true where its atoms have values.
