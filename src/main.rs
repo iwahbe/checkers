@@ -76,8 +76,6 @@ USAGE:
     check, run, build and stage reuse Z3's answers from `.checkers/` beside the
     file; --no-cache (before the file) or CHECKERS_NO_CACHE=1 turns that off, and
     CHECKERS_CACHE_STATS=1 prints how many were reused, on standard error.
-    CHECKERS_STD_CACHE=DIR keeps the standard library's in DIR instead, even
-    with --no-cache.
 
     Before the file, packages (`checkers` passes these from checkers.json):
       --package NAME=DIR    a dependency, importable as `NAME.module`
@@ -115,8 +113,9 @@ static NO_CACHE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 fn use_cache(path: &str) {
     let off = NO_CACHE.load(std::sync::atomic::Ordering::Relaxed) || std::env::var_os("CHECKERS_NO_CACHE").is_some();
     checkers::verify::set_cache((!off).then(|| checkers::dir_of(path).join(".checkers")));
-    // The standard library's proofs, kept apart (the golden tests share one
-    // for all their processes): kept with `--no-cache` too.
+    // The standard library's proofs, kept apart, with `--no-cache` too: for
+    // the golden tests only, which share one directory between all their
+    // processes. Not described to users.
     checkers::verify::set_std_cache(std::env::var_os("CHECKERS_STD_CACHE").filter(|d| !d.is_empty()).map(Into::into));
 }
 

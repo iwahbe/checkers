@@ -53,7 +53,7 @@
 //! The cases run in parallel, on CHECKERS_GOLDEN_THREADS threads (default: one
 //! per core); failures are reported in the order above. Each `ckc` they start
 //! proves its own modules from scratch (CHECKERS_NO_CACHE) and shares the
-//! standard library's proofs with the others (CHECKERS_STD_CACHE, SPEC §7.2).
+//! standard library's proofs with the others (CHECKERS_STD_CACHE, for the tests only).
 //!
 //! `UPDATE_GOLDEN=1 cargo test --test golden` rewrites the .out files.
 

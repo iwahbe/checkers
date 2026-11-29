@@ -87,8 +87,6 @@ USAGE:
     check, run, build and stage reuse Z3's answers from `.checkers/` beside the
     file; --no-cache (before the file) or CHECKERS_NO_CACHE=1 turns that off, and
     CHECKERS_CACHE_STATS=1 prints how many were reused, on standard error.
-    CHECKERS_STD_CACHE=DIR keeps the standard library's in DIR instead, even
-    with --no-cache.
 
     Before the file, packages (`checkers` passes these from checkers.json):
       --package NAME=DIR    a dependency, importable as `NAME.module`
@@ -139,8 +137,6 @@ USAGE:
     check, run, build and stage reuse Z3's answers from `.checkers/` beside the
     file; --no-cache (before the file) or CHECKERS_NO_CACHE=1 turns that off, and
     CHECKERS_CACHE_STATS=1 prints how many were reused, on standard error.
-    CHECKERS_STD_CACHE=DIR keeps the standard library's in DIR instead, even
-    with --no-cache.
 
     Before the file, packages (`checkers` passes these from checkers.json):
       --package NAME=DIR    a dependency, importable as `NAME.module`
