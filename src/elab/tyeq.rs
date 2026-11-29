@@ -26,6 +26,16 @@ pub struct TyEq {
     pub span: Span,
 }
 
+/// An equation of type `tid`'s header, where a signature's parameter's
+/// type has the type: its arguments over the signature's binders and
+/// result.
+#[derive(Clone, Debug)]
+pub struct TypeTeq {
+    pub tid: TyId,
+    pub args: Vec<Tm>,
+    pub q: TyEq,
+}
+
 /// An equation a use must meet, once its types are known.
 pub struct Wanted {
     pub lvl: usize,
@@ -324,16 +334,23 @@ impl Elab {
     /// are wanted where they are given.
     pub fn want_call_teqs(&mut self, cx: &Cx, d: DefId, call: &Tm, args: &[Rc<Tm>], span: Span) {
         let Some(spec) = self.specs.get(&d) else { return };
-        if spec.teqs.is_empty() {
+        if spec.teqs.is_empty() && spec.ty_teqs.is_empty() {
             return;
         }
         let n = spec.n_binders;
         let given = args.len().min(n);
+        let ty_teqs: Vec<TypeTeq> = spec.ty_teqs.iter().filter(|t| !t.args.iter().any(|a| mentions_from(a, n + 1, given))).cloned().collect();
         let names = spec.binder_names.clone();
         let teqs: Vec<TyEq> = spec.teqs.iter().filter(|q| !about_missing(q, &names[given.min(names.len())..])).cloned().collect();
         let mut env: Vec<Val> = args[..given].iter().map(|a| self.eval(cx, a)).collect();
         env.extend((given..n).map(missing));
         env.push(self.eval(cx, call)); // the result slot; equations don't mention it
+        // Its parameters' types' equations, as if it had written them: an
+        // argument needn't hold a value of the type (`[]`, `None`).
+        for t in ty_teqs {
+            let at: Vec<Val> = t.args.iter().map(|a| self.inst_tm(a, &env)).collect();
+            self.want_type_teq(cx, t.tid, &at, &t.q, span);
+        }
         let callee = self.g.defs[d.0 as usize].name.to_string();
         for q in teqs {
             let params = names
@@ -670,4 +687,11 @@ fn about_missing(q: &TyEq, later: &[Name]) -> bool {
 /// A stand-in for an argument not given: no wanted equation mentions it.
 fn missing(k: usize) -> Val {
     Val::var(usize::MAX / 2 + k)
+}
+
+/// Does `t`, over `total` binders, mention one from `given` on?
+fn mentions_from(t: &Tm, total: usize, given: usize) -> bool {
+    let mut free = std::collections::BTreeSet::new();
+    crate::core::free_vars(t, 0, &mut free);
+    free.iter().any(|i| *i < total && total - 1 - i >= given)
 }

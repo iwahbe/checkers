@@ -32,6 +32,12 @@ fn by_type s -> n : s~String, n~Int
 fn by_fn -> r : r~List Bool
     nothing
 
+fn first ps x -> r : ps~List (Same a b), x~a, r~b
+    x
+
+fn by_param_type s -> n : s~String, n~Int
+    apply (first []) s
+
 fn by_con_value -> w : w~Is Bool
     apply IsPair 1
 
