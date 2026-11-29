@@ -440,6 +440,35 @@ impl Elab {
                 return self.infer(cx, &r);
             }
         }
+        // Only a name is an application's head: an expression around one
+        // (`(if c then f else g) x`) uses it as a value.
+        let named = matches!(e.kind, ExprKind::Var(_) | ExprKind::Con(_) | ExprKind::Field(..));
+        let head = std::mem::take(&mut self.in_app_head);
+        self.in_app_head = head && named;
+        let (t, ty) = self.infer_expr(cx, e);
+        self.in_app_head = head;
+        // A function's or constructor's type equations at a use of its name
+        // as a value, whatever its arity (§9.3); an application's head is
+        // asked them at the application.
+        if named && !head {
+            self.want_use_teqs(cx, &t, e.span);
+        }
+        (t, ty)
+    }
+
+    /// The type equations of the function or constructor `t` (a name, with
+    /// its implicit arguments) is a use of.
+    fn want_use_teqs(&mut self, cx: &Cx, t: &Tm, span: Span) {
+        let (h, args) = t.spine();
+        let args: Vec<Rc<Tm>> = args.into_iter().cloned().collect();
+        match h {
+            Tm::Def(d) => self.want_call_teqs(cx, *d, t, &args, span),
+            Tm::Con(c) => self.want_con_teqs(cx, *c, &args, span),
+            _ => {}
+        }
+    }
+
+    fn infer_expr(&mut self, cx: &mut Cx, e: &Expr) -> (Tm, Val) {
         match &e.kind {
             ExprKind::When(w) => {
                 let t = self.elab_when(cx, w);
@@ -2966,7 +2995,10 @@ impl Elab {
                 }
             }
         }
+        // A record's field: the record isn't the head.
+        let head = std::mem::take(&mut self.in_app_head);
         let (xt, xty) = self.infer(cx, x);
+        self.in_app_head = head;
         // A class's type at an instance not found yet (`q"…".sql`, its
         // type `Template.Result Building`, #132): find the instances the
         // types known so far choose, and look again.

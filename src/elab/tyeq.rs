@@ -318,16 +318,21 @@ impl Elab {
         true
     }
 
-    /// The equations of `d` (a function) or `c` (a constructor) at a use:
-    /// wanted, solved once the use's types are known.
+    /// The equations of `d` (a function) or `c` (a constructor) at a use,
+    /// whatever its arity, as a value or partly applied too: wanted, solved
+    /// once the use's types are known. Those about arguments not given yet
+    /// are wanted where they are given.
     pub fn want_call_teqs(&mut self, cx: &Cx, d: DefId, call: &Tm, args: &[Rc<Tm>], span: Span) {
         let Some(spec) = self.specs.get(&d) else { return };
-        if spec.teqs.is_empty() || args.len() < spec.n_binders {
+        if spec.teqs.is_empty() {
             return;
         }
-        let (teqs, n) = (spec.teqs.clone(), spec.n_binders);
+        let n = spec.n_binders;
+        let given = args.len().min(n);
+        let teqs: Vec<TyEq> = spec.teqs.iter().filter(|q| !about_missing(q, n + 1, given)).cloned().collect();
         let names = spec.binder_names.clone();
-        let mut env: Vec<Val> = args[..n].iter().map(|a| self.eval(cx, a)).collect();
+        let mut env: Vec<Val> = args[..given].iter().map(|a| self.eval(cx, a)).collect();
+        env.extend((given..n).map(missing));
         env.push(self.eval(cx, call)); // the result slot; equations don't mention it
         let callee = self.g.defs[d.0 as usize].name.to_string();
         for q in teqs {
@@ -353,17 +358,20 @@ impl Elab {
     }
 
     pub fn want_con_teqs(&mut self, cx: &Cx, c: ConId, args: &[Rc<Tm>], span: Span) {
-        let tid0 = self.g.cons[c.0 as usize].ty;
-        if !self.con_teqs.contains_key(&c) && !self.ty_teqs.contains_key(&tid0) {
-            return;
-        }
-        let teqs = self.con_teqs.get(&c).cloned().unwrap_or_default();
-        if args.len() < self.g.arity_con(c) {
-            return;
-        }
         let tid = self.g.cons[c.0 as usize].ty;
+        if !self.con_teqs.contains_key(&c) && !self.ty_teqs.contains_key(&tid) {
+            return;
+        }
         let np = self.g.tys[tid.0 as usize].params.len();
-        let env: Vec<Val> = args.iter().map(|a| self.eval(cx, a)).collect();
+        let arity = self.g.arity_con(c);
+        // Its type's parameters are given first, with its name.
+        if args.len() < np {
+            return;
+        }
+        let given = args.len().min(arity);
+        let teqs: Vec<TyEq> = self.con_teqs.get(&c).into_iter().flatten().filter(|q| !about_missing(q, arity, given)).cloned().collect();
+        let mut env: Vec<Val> = args[..given].iter().map(|a| self.eval(cx, a)).collect();
+        env.extend((given..arity).map(missing));
         let con = self.g.cons[c.0 as usize].name.to_string();
         let taken_by = self.arg_of.clone();
         // The type's own equations on its parameters, at the value built.
@@ -648,4 +656,18 @@ fn mentions_level(t: &Tm, lvl: usize, level: usize) -> bool {
 /// Does `t` mention an unknown?
 fn has_meta(t: &Tm) -> bool {
     matches!(t, Tm::Meta(_)) || t.any_sub(|x, _| has_meta(x))
+}
+
+/// Does equation `q`, over `total` binders, mention one from `given` on
+/// (an argument a partial application doesn't give)?
+fn about_missing(q: &TyEq, total: usize, given: usize) -> bool {
+    let mut free = std::collections::BTreeSet::new();
+    crate::core::free_vars(&q.lhs, 0, &mut free);
+    crate::core::free_vars(&q.rhs, 0, &mut free);
+    free.iter().any(|i| *i < total && total - 1 - i >= given)
+}
+
+/// A stand-in for an argument not given: no wanted equation mentions it.
+fn missing(k: usize) -> Val {
+    Val::var(usize::MAX / 2 + k)
 }
