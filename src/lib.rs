@@ -804,8 +804,15 @@ fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
     }
     // Native code (#555): one in-memory module for all of this program's checks.
     let mut ev = native::eval::Evaluator::new(&e.g);
+    let mut runs = elab::settle::Runs::default();
     for (m, span, t) in &e.checks {
         if !mods.contains(m) {
+            continue;
+        }
+        // A `check` runs only proved code (§13): one reaching an obligation
+        // not proved, a measure's too, is set aside, and the proofs phase
+        // reports it; one calling `partial` code is an error (E0302).
+        if !e.may_run(m, *span, t, &mut runs) {
             continue;
         }
         match ev.eval(t) {
