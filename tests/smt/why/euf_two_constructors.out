@@ -1,4 +1,4 @@
 -- stdout
-unknown: the Boolean structure has a satisfying assignment that equality and congruence don't rule out (not a model)
+valid: 7 steps, 0 learned, 3 rounds
 -- stderr
 -- exit 0
