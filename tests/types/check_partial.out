@@ -1,0 +1,15 @@
+error[E0302]: `spin` is `partial` (it may not terminate), so a `check` cannot call it
+ --> check_partial.ck:9:7
+  |
+9 | check spin 0 == 0
+  |       ^^^^
+  = help: a `check` runs while compiling, so it may call only functions that terminate: call `spin` from `main` instead
+
+error[E0302]: `spin` is `partial` (it may not terminate), so a `check` cannot call it
+  --> check_partial.ck:11:16
+   |
+11 | check list.map spin [1] == [0]
+   |                ^^^^
+   = help: a `check` runs while compiling, so it may call only functions that terminate: call `spin` from `main` instead
+
+check_partial.ck: 2 errors, 0 warnings
