@@ -152,6 +152,14 @@ export fn find g k -> r : g~Egraph, k~Nat, r~Nat
 export fn equal g a b -> r : g~Egraph, a~Nat, b~Nat, r~Bool
     find g a == find g b
 
+# How many terms there are: they are numbered from 0 below it.
+export fn size g -> n : g~Egraph, n~Nat
+    g.count
+
+# The terms of the class of the term numbered `k`, by number.
+export fn members g k -> ks : g~Egraph, k~Nat, ks~List Nat
+    get_or g.members (find g k) [k]
+
 # False if some operation ran out of fuel: then some merges congruence
 # calls for may be missing (never a wrong one).
 export fn complete g -> r : g~Egraph, r~Bool
