@@ -958,15 +958,48 @@ lemma store_where_storable c m s k j x : c~Context, m~Model, s~Sort, k~Nat, j~Va
     proof
         if model.storable (term.signature c) m.domain s then have model.normal_store_total c m s k j x else auto
 
-# `eval_of_sort` at an example where its premise holds: a constructor
-# application of a datatype with a parameter, a sequence of one, `seq.nth`
-# of it, and a selector at its own constructor each have a value, and it is
-# of the term's sort.
-let DT = b"(set-logic ALL)(declare-datatypes ((L 1)) ((par (T) ((nil) (cons (hd T) (tl (L T)))))))(assert (= (seq.nth (seq.unit ((as cons (L Int)) 1 (as nil (L Int)))) 0) ((as cons (L Int)) (hd ((as cons (L Int)) 1 (as nil (L Int)))) (as nil (L Int)))))(assert (not false))(check-sat)"
+# `eval_of_sort` and `eval_constructed`, used from outside `smt.model`: a
+# term of a datatype with a value has one of its constructors' values,
+# with that constructor's fields.
+lemma of_its_sort c m t s v : c~Context, m~Model, t~Term, s~Sort, v~Value,
+                              term.sort_of (term.signature c) [] t == Ok s, model.eval c m t == Ok v
+    ensures model.of_sort c m s v
+    proof
+        have model.eval_of_sort c m t s v
 
-# The two sides of `src`'s first fact, an equality.
-fn sides src -> r : src~Bytes, r~(Term, Term)
-    match fact src 0
+lemma constructed c m t d args v : c~Context, m~Model, t~Term, d~Nat, args~List Sort, v~Value,
+                                   term.sort_of (term.signature c) [] t == Ok (Data d args), model.eval c m t == Ok v
+    ensures match v
+        Constructed k fs ->
+            match term.ctor (term.signature c) d k
+                Some con -> list.length fs == list.length con.fields
+                None     -> False
+        _                -> False
+    proof
+        have model.eval_constructed c m t d args v
+
+# A model whose answers the premise rests on: a function's value (`f 1`), a
+# sequence's (`xs`), a selector at another constructor's value
+# (`wrong_sel`) and `seq.nth` out of range (`nth_out`); and one answer of
+# the wrong sort (`f 2`, an `Int` for an `(L Int)`), which `eval` rejects
+# (`WrongSort`), so the lemmas say nothing of it.
+let DT = b"(set-logic ALL)(declare-datatypes ((L 1)) ((par (T) ((nil) (cons (hd T) (tl (L T)))))))(declare-fun f (Int) (L Int))(declare-const xs (Seq (L Int)))(assert (= (f 1) (f 2)))(assert (= (hd (as nil (L Int))) (hd (seq.nth xs 5))))(assert (not false))(check-sat)"
+
+let DT_NIL = Constructed 0 []
+let DT_ONE = Constructed 1 [Integer 1, DT_NIL]
+
+fn answers f args -> r : f~Nat, args~List Value, r~Option Value
+    match (f, args)
+        (0, [Integer 1]) -> Some DT_ONE
+        (0, [Integer 2]) -> Some (Integer 5)
+        (1, [])          -> Some (Sequence [DT_NIL])
+        _                -> None
+
+let ANSWERS = model.without_arrays answers (\_ -> None) (\_ -> None) (\_ _ _ -> Some DT_NIL) (\_ _ _ _ _ -> Some (Integer 7)) (\_ _ -> Countable) 10
+
+# The two sides of `src`'s `k`-th fact, an equality.
+fn sides src k -> r : src~Bytes, k~Nat, r~(Term, Term)
+    match fact src k
         App (Prim Eq) [a, b] -> (a, b)
         _                    -> (App (Boolean False) [], App (Boolean False) [])
 
@@ -975,18 +1008,18 @@ fn first_arg t -> r : t~Term, r~Term
         App _ (a :: _) -> a
         _              -> t
 
-# Whether `t` has a value in `NOTHING`, of its sort in `src`'s context.
-fn of_its_sort src t -> b : src~Bytes, t~Term, b~Bool
+# `t`'s value in `ANSWERS`, and whether it is of `t`'s sort.
+fn sorted_value src t -> r : src~Bytes, t~Term, r~Option (Value, Bool)
     let c = context src
-    match (term.sort_of (term.signature c) [] t, model.eval c NOTHING t)
-        (Ok s, Ok v) -> model.of_sort c NOTHING s v
-        _            -> False
+    match (term.sort_of (term.signature c) [] t, model.eval c ANSWERS t)
+        (Ok s, Ok v) -> Some (v, model.of_sort c ANSWERS s v)
+        _            -> None
 
-let DT_LHS = (\(a, _) -> a) (sides DT)
-let DT_RHS = (\(_, b) -> b) (sides DT)
-check of_its_sort DT DT_LHS
-check of_its_sort DT DT_RHS
-check of_its_sort DT (first_arg DT_LHS)
-check of_its_sort DT (first_arg (first_arg DT_LHS))
-check of_its_sort DT (first_arg DT_RHS)
-check model.eval (context DT) NOTHING DT_LHS == Ok (Constructed 1 [Integer 1, Constructed 0 []])
+let F1 = (\(a, _) -> a) (sides DT 0)
+let F2 = (\(_, b) -> b) (sides DT 0)
+let WRONG_SEL = (\(a, _) -> a) (sides DT 1)
+let NTH_OUT = first_arg ((\(_, b) -> b) (sides DT 1))
+check sorted_value DT F1 == Some (DT_ONE, True)
+check sorted_value DT WRONG_SEL == Some (Integer 7, True)
+check sorted_value DT NTH_OUT == Some (DT_NIL, True)
+check model.eval (context DT) ANSWERS F2 == Err WrongSort

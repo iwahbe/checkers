@@ -133,9 +133,11 @@
 # `cert.checks_sound_everywhere` from it and `total_has_value`), resting on
 # the lemmas below about what each connective means (`two_valued`,
 # `and_meaning` and the rest); monotonicity (`monotone`), and `not fails`
-# for partial models from it (`cert.not_refuted`). The `Invalid` theorem
-# is still owed; for it, so far, a definite answer of unfolding is the
-# answer at more fuel (`unfolding_more_fuel`).
+# for partial models from it (`cert.not_refuted`); and that a value `eval`
+# gives is of its term's sort in every model (`eval_of_sort`, and
+# `eval_constructed` at a datatype). The `Invalid` theorem is still owed;
+# for it, so far, a definite answer of unfolding is the answer at more fuel
+# (`unfolding_more_fuel`).
 #
 # `before` is a strict total order on values (`before_irreflexive`,
 # `before_transitive`, `before_total`). Every sort of a context without
@@ -4007,10 +4009,13 @@ lemma concat_sorted c m e rs ss : c~Context, m~Model, e~Sort, rs~List (Result Va
             (_ :: rr, _ :: sr)                -> have concat_sorted c m e rr sr
             _                                 -> auto
 
-# A term's value, where it has one, is of the term's sort, in any model, if
-# its variables' values are of theirs: every value is built from values of
-# their sorts, or is one the model gave, and what the model gives is checked
-# against the sort it is asked at (`given`, `given_array`).
+# A term's value in mode `AsGiven`, where it has one, is of the term's
+# sort, in any model, if its variables' values are of theirs: every value is
+# built from values of their sorts (the operations' results, by their
+# types: `Truth`, `Integer`, a `Constructed` of its fields, a `Sequence` of
+# its items), is an `Integer` the model gave for a division by zero (an
+# `Int` by `div_zero`'s and `mod_zero`'s types), or is another answer of the
+# model, which `given` and `given_array` check against the sort asked.
 lemma value_sorted low c m env senv t s : low~Lower, c~Context, m~Model, env~List (Result Value Unknown), senv~List Sort,
                                           t~Term, s~Sort, oks_of_sorts c m env senv,
                                           term.sorts_ok (term.signature c) 0 senv,
@@ -4137,13 +4142,56 @@ lemma bound_sorted low c m env senv bs ss : low~Lower, c~Context, m~Model, env~L
                 have bound_sorted low c m env senv rest sr
             _                         -> auto
 
-# A term's value, where it has one, is of the term's sort, in every model.
+# A term's value, where `eval` gives one, is of the term's sort, in every
+# model. About `eval` only (the meaning, mode `AsGiven`), not
+# `eval_unfolding`, which returns a body's value unchecked. "Of its sort"
+# is `of_sort`: at a datatype, built by one of its constructors with fields
+# of their sorts; at an array sort, only an array the model names
+# (`array_in`); at an uninterpreted sort, only an element of the model's
+# domain (`in_domain`).
 export lemma eval_of_sort c m t s v : c~Context, m~Model, t~Term, s~Sort, v~Value,
                                       term.sort_of (term.signature c) [] t == Ok s, eval c m t == Ok v
     ensures of_sort c m s v
     proof
         have value_sorted (level AsGiven c m m.fuel) c m [] [] t s
         have eval c m t == value (level AsGiven c m m.fuel) AsGiven c m [] [] t
+
+# A value of a datatype, where a term of that datatype has one: built by
+# one of its constructors, with exactly that constructor's fields.
+export lemma eval_constructed c m t d args v : c~Context, m~Model, t~Term, d~Nat, args~List Sort, v~Value,
+                                               term.sort_of (term.signature c) [] t == Ok (Data d args),
+                                               eval c m t == Ok v
+    ensures match v
+        Constructed k fs ->
+            match term.ctor (term.signature c) d k
+                Some con -> list.length fs == list.length con.fields
+                None     -> False
+        _                -> False
+    proof
+        have eval_of_sort c m t (Data d args) v
+        match v
+            Constructed k fs ->
+                match term.ctor (term.signature c) d k
+                    Some con ->
+                        have fields_length c m (list.map (term.instantiate args) (term.field_sorts con.fields)) fs
+                        have list.length_map (term.instantiate args) (term.field_sorts con.fields)
+                        have field_sorts_length con.fields
+                    None     -> auto
+            _                -> auto
+
+lemma fields_length c m ss vs : c~Context, m~Model, ss~List Sort, vs~List Value, fields_of_sort c m ss vs
+    ensures list.length vs == list.length ss
+    proof
+        match (ss, vs)
+            (_ :: sr, _ :: vr) -> have fields_length c m sr vr
+            _                  -> auto
+
+lemma field_sorts_length fs : fs~List term.Field
+    ensures list.length (term.field_sorts fs) == list.length fs
+    proof
+        match fs
+            []        -> auto
+            _ :: rest -> have field_sorts_length rest
 
 # What `has_value` is, for other modules (its body is sealed there).
 export lemma has_value_def c m t : c~Context, m~Model, t~Term
