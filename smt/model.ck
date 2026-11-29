@@ -135,8 +135,10 @@
 # `and_meaning` and the rest); monotonicity (`monotone`), and `not fails`
 # for partial models from it (`cert.not_refuted`); and that a value `eval`
 # gives is of its term's sort in every model (`eval_of_sort`, and
-# `eval_constructed` at a datatype). The `Invalid` theorem is still owed;
-# for it, so far: a definite answer of unfolding is the answer at more fuel
+# `eval_constructed` at a datatype), and what a constructor's
+# application, a tester and a selector mean (`con_meaning`, `is_meaning`,
+# `sel_meaning`). The `Invalid` theorem is still owed; for it, so far: a
+# definite answer of unfolding is the answer at more fuel
 # (`unfolding_more_fuel`); the base completion (`completed_base`) keeps
 # every definite answer of unfolding in `normal_arrays`, where `refutes`
 # evaluates (`completed_base_refines`); and a definition's body that gives
@@ -2591,6 +2593,25 @@ export transparent fn evals c m ts -> rs : c~Context, m~Model, ts~List Term, rs~
         []        -> []
         t :: rest -> eval c m t :: evals c m rest
 
+# Where `xs`' values are `vs`: the `j`-th of `xs` has the `j`-th of `vs`.
+# (With `con_meaning`: a constructor application's arguments are its
+# fields, as `smt.cert`'s `SelCon` and `Inject` need.)
+export lemma evals_nth c m xs vs j x : c~Context, m~Model, xs~List Term, vs~List Value, j~Nat, x~Term,
+                                       evals c m xs == list.map (\v -> Ok v) vs, list.head (list.drop j xs) == Some x
+    ensures match list.head (list.drop j vs)
+        Some v -> eval c m x == Ok v
+        None   -> False
+    proof
+        match (xs, vs)
+            (y :: xr, v :: vr) ->
+                have evals c m (y :: xr) == eval c m y :: evals c m xr
+                if j == 0
+                    have list.drop 0 xs == xs and list.drop 0 vs == vs
+                    have eval c m y == Ok v
+                else
+                    have evals_nth c m xr vr (j - 1) x
+            _                  -> auto
+
 # What `(= a b)` means: both sides' values compared, else the first side's
 # error, else the second's.
 export lemma eq_meaning c m a b : c~Context, m~Model, a~Term, b~Term, boolean c (App (Prim Eq) [a, b])
@@ -4376,6 +4397,122 @@ lemma field_sorts_length fs : fs~List term.Field
         match fs
             []        -> auto
             _ :: rest -> have field_sorts_length rest
+
+# ── Constructors, testers and selectors ──────────────────────────────────────
+# What a constructor's application, a tester and a selector mean, read from
+# the value `eval` gives them. `smt.cert`'s datatype steps rest on these and
+# on `eval_constructed`.
+
+# A constructor application's value: `Constructed k` of its arguments'
+# values, every one of which is a value.
+export lemma con_meaning c m d k args xs w : c~Context, m~Model, d~Nat, k~Nat, args~List Sort, xs~List Term, w~Value,
+                                             eval c m (App (Con d k args) xs) == Ok w
+    ensures match w
+        Constructed l vs -> l == k and evals c m xs == list.map (\v -> Ok v) vs
+        _                -> False
+    proof
+        let sig = term.signature c
+        let low = level AsGiven c m m.fuel
+        have eval_is c m (App (Con d k args) xs)
+        have term.sort_of_app sig [] (Con d k args) xs
+        have app_value low AsGiven c m [] [] (Con d k args) xs
+        have con_apply low AsGiven c m [] [] (App (Con d k args) xs) d k args xs
+        match term.sorts_of sig [] xs
+            Ok ss ->
+                have evals_values c m xs ss
+                have closed c (App (Con d k args) xs)
+                match all_known (values low AsGiven c m [] [] xs)
+                    Ok vs -> have all_known_oks (values low AsGiven c m [] [] xs) vs
+            Err _ -> have not (closed c (App (Con d k args) xs))
+
+# A tester's value: whether its argument's value was built by the tester's
+# constructor.
+export lemma is_meaning c m d l a w : c~Context, m~Model, d~Nat, l~Nat, a~Term, w~Value,
+                                      eval c m (App (Is d l) [a]) == Ok w
+    ensures match eval c m a
+        Ok (Constructed k _) -> w == Truth (l == k)
+        _                    -> False
+    proof
+        let sig = term.signature c
+        have eval_is c m (App (Is d l) [a])
+        have eval_is c m a
+        have term.sort_of_app sig [] (Is d l) [a]
+        have term.sorts_of_cons sig [] a []
+        have term.sorts_of_nil sig []
+        have app_value (level AsGiven c m m.fuel) AsGiven c m [] [] (Is d l) [a]
+        have is_apply (level AsGiven c m m.fuel) AsGiven c m [] [] (App (Is d l) [a]) d l a
+        match term.sort_of sig [] a
+            Ok _  ->
+                have closed c a
+                have values (level AsGiven c m m.fuel) AsGiven c m [] [] [a]
+                    == [value (level AsGiven c m m.fuel) AsGiven c m [] [] a]
+            Err _ -> have not (closed c (App (Is d l) [a]))
+
+# A selector's value at its own constructor's value: the field. (At
+# another constructor's, it is `wrong_sel`'s, of which nothing is said.)
+export lemma sel_meaning c m d k j a w : c~Context, m~Model, d~Nat, k~Nat, j~Nat, a~Term, w~Value,
+                                         eval c m (App (Sel d k j) [a]) == Ok w
+    ensures match eval c m a
+        Ok (Constructed l fs) -> l == k implies list.head (list.drop j fs) == Some w
+        _                     -> False
+    proof
+        let sig = term.signature c
+        have eval_is c m (App (Sel d k j) [a])
+        have eval_is c m a
+        have term.sort_of_app sig [] (Sel d k j) [a]
+        have term.sorts_of_cons sig [] a []
+        have term.sorts_of_nil sig []
+        have app_value (level AsGiven c m m.fuel) AsGiven c m [] [] (Sel d k j) [a]
+        have sel_apply (level AsGiven c m m.fuel) AsGiven c m [] [] (App (Sel d k j) [a]) d k j a
+        match term.sort_of sig [] a
+            Ok _  ->
+                have closed c a
+                have values (level AsGiven c m m.fuel) AsGiven c m [] [] [a]
+                    == [value (level AsGiven c m m.fuel) AsGiven c m [] [] a]
+            Err _ -> have not (closed c (App (Sel d k j) [a]))
+
+# One step of evaluating a constructor's application, a tester's and a
+# selector's (at its own constructor's value), for any `low`.
+lemma con_apply low mode c m env senv t d k args xs : low~Lower, mode~Mode, c~Context, m~Model,
+                                                      env~List (Result Value Unknown), senv~List Sort, t~Term, d~Nat,
+                                                      k~Nat, args~List Sort, xs~List Term
+    ensures apply low mode c m env senv t (Con d k args) xs
+        == match all_known (values low mode c m env senv xs)
+            Ok vs -> Ok (Constructed k vs)
+            Err e -> Err e
+
+lemma is_apply low mode c m env senv t d l a : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                               senv~List Sort, t~Term, d~Nat, l~Nat, a~Term
+    ensures apply low mode c m env senv t (Is d l) [a]
+        == match value low mode c m env senv a
+            Ok (Constructed k _) -> Ok (Truth (l == k))
+            Ok _                 -> Err IllSorted
+            Err e                -> Err e
+
+lemma sel_apply low mode c m env senv t d k j a : low~Lower, mode~Mode, c~Context, m~Model,
+                                                  env~List (Result Value Unknown), senv~List Sort, t~Term, d~Nat, k~Nat,
+                                                  j~Nat, a~Term
+    ensures match value low mode c m env senv a
+        Ok (Constructed l fs) ->
+            l == k
+                implies apply low mode c m env senv t (Sel d k j) [a]
+                    == match list.head (list.drop j fs)
+                        Some x -> Ok x
+                        None   -> Err IllSorted
+        Ok _                  -> apply low mode c m env senv t (Sel d k j) [a] == Err IllSorted
+        Err e                 -> apply low mode c m env senv t (Sel d k j) [a] == Err e
+
+# Results `all_known` gives values of: those values.
+lemma all_known_oks rs vs : rs~List (Result Value Unknown), vs~List Value, all_known rs == Ok vs
+    ensures rs == list.map (\v -> Ok v) vs
+    proof
+        match rs
+            []           -> auto
+            Ok v :: rest ->
+                match all_known rest
+                    Ok ws -> have all_known_oks rest ws
+                    Err _ -> auto
+            Err _ :: _   -> auto
 
 # What `has_value` is, for other modules (its body is sealed there).
 export lemma has_value_def c m t : c~Context, m~Model, t~Term
