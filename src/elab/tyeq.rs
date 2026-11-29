@@ -26,6 +26,16 @@ pub struct TyEq {
     pub span: Span,
 }
 
+/// An equation of type `tid`'s header, where a signature's parameter's
+/// type has the type: its arguments over the signature's binders and
+/// result.
+#[derive(Clone, Debug)]
+pub struct TypeTeq {
+    pub tid: TyId,
+    pub args: Vec<Tm>,
+    pub q: TyEq,
+}
+
 /// An equation a use must meet, once its types are known.
 pub struct Wanted {
     pub lvl: usize,
@@ -322,13 +332,19 @@ impl Elab {
     /// wanted, solved once the use's types are known.
     pub fn want_call_teqs(&mut self, cx: &Cx, d: DefId, call: &Tm, args: &[Rc<Tm>], span: Span) {
         let Some(spec) = self.specs.get(&d) else { return };
-        if spec.teqs.is_empty() || args.len() < spec.n_binders {
+        if (spec.teqs.is_empty() && spec.ty_teqs.is_empty()) || args.len() < spec.n_binders {
             return;
         }
-        let (teqs, n) = (spec.teqs.clone(), spec.n_binders);
+        let (teqs, ty_teqs, n) = (spec.teqs.clone(), spec.ty_teqs.clone(), spec.n_binders);
         let names = spec.binder_names.clone();
         let mut env: Vec<Val> = args[..n].iter().map(|a| self.eval(cx, a)).collect();
         env.push(self.eval(cx, call)); // the result slot; equations don't mention it
+        // Its parameters' types' equations, as if it had written them: an
+        // argument needn't hold a value of the type (`[]`, `None`).
+        for t in ty_teqs {
+            let at: Vec<Val> = t.args.iter().map(|a| self.inst_tm(a, &env)).collect();
+            self.want_type_teq(cx, t.tid, &at, &t.q, span);
+        }
         let callee = self.g.defs[d.0 as usize].name.to_string();
         for q in teqs {
             let params = names
