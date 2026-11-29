@@ -268,10 +268,12 @@ fn xy vx vy -> m : vx~Int, vy~Int, m~Model
 let TWICE = [yes (op term.Le (op term.Add X X) (int 1)), yes (op term.Ge X (int 1))]
 
 check cert.farkas TWICE [1, 2]
-check not (cert.farkas TWICE [1, 1])
+# With 1 and 3, `x` doesn't cancel (1 + 1 - 3), though the bound is
+# negative (1 - 3).
+check not (cert.farkas TWICE [1, 3])
 let TWICE_SRC = LIA ++ b"(assert (<= (+ x x) 1))(assert (>= x 1))(assert (not false))(check-sat)"
 check checks TWICE_SRC [Fact 0, Fact 1, Linear TWICE [1, 2], Resolve [] [0, 1, 2]]
-check not (checks TWICE_SRC [Fact 0, Fact 1, Linear TWICE [1, 1], Resolve [] [0, 1, 2]])
+check not (checks TWICE_SRC [Fact 0, Fact 1, Linear TWICE [1, 3], Resolve [] [0, 1, 2]])
 
 # Two terms with one value in the model but different as terms: `(f a)`
 # and `(f b)` with `a = b`. `farkas` keeps them apart, so they don't cancel.
@@ -296,9 +298,29 @@ check not (cert.farkas [Lit False (op Eq X (int 1)), yes (op term.Ge X (int 2))]
 check not (cert.farkas [yes (App (Boolean False) []), yes (op term.Ge X (int 2))] [1, 1])
 # `<` is `<= -1` on integers: `x < 1` and `x > 0` can't both hold.
 check cert.farkas [yes (op term.Lt X (int 1)), yes (op term.Gt X (int 0))] [1, 1]
-# A false literal states the opposite comparison: not `x <= 0` and not
-# `x >= 1` can't both hold.
+# A false literal states the opposite comparison, for each of the four:
+# not `x <= 0` and not `x >= 1` can't both hold, nor not `x > 0` and not
+# `x < 1`.
 check cert.farkas [Lit False (op term.Le X (int 0)), Lit False (op term.Ge X (int 1))] [1, 1]
+check cert.farkas [Lit False (op term.Gt X (int 0)), Lit False (op term.Lt X (int 1))] [1, 1]
+# A false literal in a refutation `checks` accepts: `(not (> x 0))` and
+# `(>= x 1)`.
+let NOT_GT = App (Prim term.Not) [op term.Gt X (int 0)]
+let NOT_GT_SRC = LIA ++ b"(assert (not (> x 0)))(assert (>= x 1))(assert (not false))(check-sat)"
+check checks NOT_GT_SRC [Fact 0, Fact 1, Structure NOT_GT 0,
+                         Linear [Lit False (op term.Gt X (int 0)), yes (op term.Ge X (int 1))] [1, 1], Resolve [] [0, 2, 1, 3]]
+# Unary `-`: `-x >= 0` and `x >= 1`.
+check cert.farkas [yes (op term.Ge (App (Prim term.Neg) [X]) (int 0)), yes (op term.Ge X (int 1))] [1, 1]
+# A constant on the right of `*`: `x * 2 <= 1` and `x >= 1`.
+check cert.farkas [yes (op term.Le (op term.Mul X (int 2)) (int 1)), yes (op term.Ge X (int 1))] [1, 2]
+# A product of two terms is one opaque term: the same product cancels, and
+# `x * y` against `y * x` doesn't.
+check cert.farkas [yes (op term.Le (op term.Mul X Y) (int 0)), yes (op term.Ge (op term.Mul X Y) (int 1))] [1, 1]
+check not (cert.farkas [yes (op term.Le (op term.Mul X Y) (int 0)), yes (op term.Ge (op term.Mul Y X) (int 1))] [1, 1])
+# A literal with coefficient 0 is left out of the sum.
+check cert.farkas [yes (op term.Le X (int 0)), yes (op term.Ge Y (int 5)), yes (op term.Ge X (int 1))] [1, 0, 1]
+# No literals: `0 <= 0`, refused.
+check not (cert.farkas [] [])
 
 # `sum_meaning` at a model: `(+ (* 2 x) (- x 1))` is 8 where `x` is 3, and
 # so is its sum.
@@ -338,9 +360,19 @@ check cert.clause_holds (context LIA_ONLY) (xy 2 2) (cert.eqge_clause X Y)
 # `x = y`, so `x <= y`: a refutation of `x = y` with `x > y`.
 let EQ_GT = LIA ++ b"(assert (= x y))(assert (> x y))(assert (not false))(check-sat)"
 check checks EQ_GT [Fact 0, Fact 1, EqLe X Y, Linear [yes (op term.Le X Y), yes (op term.Gt X Y)] [1, 1], Resolve [] [0, 2, 1, 3]]
-# On a declared sort, `(<= a b)` isn't a closed term: refused.
-check not (checks CHAIN [Fact 0, Fact 1, EqLe A B, NotGoal, Trans A B C, Resolve [] [0, 1, 4, 3]])
-check checks CHAIN [Fact 0, Fact 1, NotGoal, Trans A B C, Resolve [] [0, 1, 3, 2]]
+# On a declared sort or on `Bool`s, a comparison isn't a closed term, so
+# `EqLe`, `EqGe` and `Split` are refused there: each added to a refutation
+# `checks` accepts (`CHAINED`, `GOOD`) makes it refused.
+check not (checks CHAIN [Fact 0, Fact 1, NotGoal, Trans A B C, EqLe A B, Resolve [] [0, 1, 3, 2]])
+check not (checks CHAIN [Fact 0, Fact 1, NotGoal, Trans A B C, EqGe A B, Resolve [] [0, 1, 3, 2]])
+check not (checks CHAIN [Fact 0, Fact 1, NotGoal, Trans A B C, Split A B, Resolve [] [0, 1, 3, 2]])
+check not (checks AND [Fact 0, NotGoal, Structure PQ 2, EqLe P Q, Resolve [] [0, 2, 1]])
+check not (checks AND [Fact 0, NotGoal, Structure PQ 2, EqGe P Q, Resolve [] [0, 2, 1]])
+check not (checks AND [Fact 0, NotGoal, Structure PQ 2, Split P Q, Resolve [] [0, 2, 1]])
+# On `Int`s, the same step in the same place is accepted.
+check checks NE [Fact 0, Fact 1, Fact 2, Structure NOT_EQ 0, Split X Y, EqLe X Y,
+                 Linear [yes (op term.Lt X Y), yes (op term.Le Y X)] [1, 1],
+                 Linear [yes (op term.Lt Y X), yes (op term.Le X Y)] [1, 1], Resolve [] [0, 3, 1, 2, 6, 7, 4]]
 
 # `Split`: its clause, true at each of three models, by a different
 # disjunct at each.

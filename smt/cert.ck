@@ -762,8 +762,8 @@ lemma run_sound c goal m db steps out : c~Context, goal~Term, m~Model, db~List (
 # ── Linear arithmetic ────────────────────────────────────────────────────────
 # Integer comparisons read as linear constraints (S6d, #798). A sum is
 # integer multiples of terms and a constant; a constraint says a sum of
-# multiples is at most a bound. Everything here is the checker's reading:
-# the search finds the coefficients, `farkas` checks them.
+# multiples is at most a bound. Everything here is the checker's side: a
+# `Linear` step names its coefficients, and `farkas` checks them.
 
 # A linear constraint over the integers: the sum of `k * t` for each
 # `(t, k)` of `terms` is at most `bound`. A term may occur more than once.
@@ -773,9 +773,7 @@ export record Constraint
 
 # Each coefficient multiplied by `k`.
 export transparent fn scale k ts -> r : k~Int, ts~List (Term, Int), r~List (Term, Int)
-    match ts
-        []             -> []
-        (t, j) :: rest -> (t, k * j) :: scale k rest
+    list.map (\(t, j) -> (t, k * j)) ts
 
 # `t` as integer multiples of terms and a constant: numerals, `+`, `-`
 # (binary and unary), and `*` with a side whose sum has no terms are taken
@@ -865,9 +863,7 @@ export transparent fn collect ts acc -> r : ts~List (Term, Int), acc~List (Term,
 
 # Whether every coefficient is 0.
 export transparent fn all_zero ts -> r : ts~List (Term, Int), r~Bool
-    match ts
-        []             -> True
-        (_, k) :: rest -> k == 0 and all_zero rest
+    list.all (\(_, k) -> k == 0) ts
 
 # Whether the constraints of `ls`, multiplied by `ks` and added, give
 # `0 <= bound` with `bound < 0`: every term's coefficients add to 0.
@@ -949,7 +945,7 @@ lemma append_value c m xs ys : c~Context, m~Model, xs~List (Term, Int), ys~List 
 
 # An integer's value is its sum's value: each term of `sum_of t` is an
 # integer, and the multiples and the constant add up to `t`'s value.
-export lemma sum_meaning c m t v : c~Context, m~Model, t~Term, v~Int, model.eval c m t == Ok (Integer v)
+lemma sum_meaning c m t v : c~Context, m~Model, t~Term, v~Int, model.eval c m t == Ok (Integer v)
     ensures sum_value c m (sum_of t) == Some v
     proof
         match t
@@ -992,6 +988,7 @@ export lemma sum_meaning c m t v : c~Context, m~Model, t~Term, v~Int, model.eval
                                 have sum_of t == (scale i ys, i * j)
                             ((xs, i), ([], j)) ->
                                 have scale_value c m j xs
+                                have sum_of t == (scale j xs, i * j)
                             _                  -> auto
             _                     -> auto
 
@@ -1008,8 +1005,8 @@ lemma at_most_value c m a b k x y : c~Context, m~Model, a~Term, b~Term, k~Int, x
         have append_value c m xs (scale (-1) ys)
 
 # A true literal satisfies each of its constraints.
-export lemma constraints_hold c m l cs : c~Context, m~Model, l~Lit, cs~List Constraint, model.boolean c l.atom,
-                                         lit_holds c m l, constraints l == Some cs
+lemma constraints_hold c m l cs : c~Context, m~Model, l~Lit, cs~List Constraint, lit_holds c m l,
+                                  constraints l == Some cs
     ensures all_satisfied c m cs
     proof
         have model.holds_is c m l.atom
@@ -1055,8 +1052,8 @@ lemma all_satisfied_append c m xs ys : c~Context, m~Model, xs~List Constraint, y
             _ :: rest -> have all_satisfied_append c m rest ys
 
 # True literals satisfy all their constraints.
-lemma all_constraints_hold c m ls cs : c~Context, m~Model, ls~List Lit, cs~List Constraint,
-                                       model.booleans c (atoms ls), lits_hold c m ls, all_constraints ls == Some cs
+lemma all_constraints_hold c m ls cs : c~Context, m~Model, ls~List Lit, cs~List Constraint, lits_hold c m ls,
+                                       all_constraints ls == Some cs
     ensures all_satisfied c m cs
     proof
         match ls
@@ -1071,8 +1068,8 @@ lemma all_constraints_hold c m ls cs : c~Context, m~Model, ls~List Lit, cs~List 
 
 # Constraints that all hold, multiplied by non-negative coefficients and
 # added, give one that holds.
-export lemma combine_sound c m cs ks s : c~Context, m~Model, cs~List Constraint, ks~List Nat, s~Constraint,
-                                         all_satisfied c m cs, combine cs ks == Some s
+lemma combine_sound c m cs ks s : c~Context, m~Model, cs~List Constraint, ks~List Nat, s~Constraint,
+                                  all_satisfied c m cs, combine cs ks == Some s
     ensures satisfied c m s
     proof
         match (cs, ks)
@@ -1098,8 +1095,8 @@ lemma add_to_value c m acc t k w v : c~Context, m~Model, acc~List (Term, Int), t
                     None   -> auto
 
 # Collecting terms keeps the value of a sum.
-export lemma collect_value c m ts acc v w : c~Context, m~Model, ts~List (Term, Int), acc~List (Term, Int), v~Int, w~Int,
-                                            terms_value c m ts == Some v, terms_value c m acc == Some w
+lemma collect_value c m ts acc v w : c~Context, m~Model, ts~List (Term, Int), acc~List (Term, Int), v~Int, w~Int,
+                                     terms_value c m ts == Some v, terms_value c m acc == Some w
     ensures terms_value c m (collect ts acc) == Some (v + w)
     proof
         match ts
@@ -1112,8 +1109,8 @@ export lemma collect_value c m ts acc v w : c~Context, m~Model, ts~List (Term, I
                     _                        -> auto
 
 # A sum whose coefficients are all 0 is 0.
-export lemma zero_value c m ts v : c~Context, m~Model, ts~List (Term, Int), v~Int, all_zero ts,
-                                   terms_value c m ts == Some v
+lemma zero_value c m ts v : c~Context, m~Model, ts~List (Term, Int), v~Int, all_zero ts,
+                            terms_value c m ts == Some v
     ensures v == 0
     proof
         match ts

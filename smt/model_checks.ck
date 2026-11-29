@@ -117,6 +117,15 @@ check model.eval (context X) X_IS_3 XT == Ok (Integer 3)
 check model.eval (context X) X_IS_3 (App (Prim term.Lt) [XT, App (Num 5) []]) == Ok (Truth True)
 check model.eval (context X) X_IS_3 (App (Prim term.Neg) [XT]) == Ok (Integer (-3))
 check model.eval (context X) NOTHING (App (Num 7) []) == Ok (Integer 7)
+# The other operations `int_meaning` covers, at `x = 3`.
+check model.eval (context X) X_IS_3 (App (Prim term.Sub) [XT, App (Num 5) []]) == Ok (Integer (-2))
+check model.eval (context X) X_IS_3 (App (Prim term.Mul) [XT, XT]) == Ok (Integer 9)
+check model.eval (context X) X_IS_3 (App (Prim term.Le) [XT, App (Num 3) []]) == Ok (Truth True)
+check model.eval (context X) X_IS_3 (App (Prim term.Gt) [XT, App (Num 3) []]) == Ok (Truth False)
+check model.eval (context X) X_IS_3 (App (Prim term.Ge) [XT, App (Num 4) []]) == Ok (Truth False)
+# `(+ true 1)` isn't a term of any sort: it has no value, so `int_meaning`
+# says nothing of it.
+check model.eval (context X) X_IS_3 (App (Prim term.Add) [App (Boolean True) [], App (Num 1) []]) == Err IllSorted
 check model.int_op term.Mul 2 3 == Some (Integer 6)
 check model.int_op term.Ge 2 3 == Some (Truth False)
 check model.int_op term.Div 2 3 == None
