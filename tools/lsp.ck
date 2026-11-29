@@ -583,7 +583,7 @@ partial fn answer id path f c : id~Json, path~String, f~(List Entry -> Json), c~
 
 # The reply to request `id`: its result, or an error with a message the
 # editor shows (`RequestFailed`).
-fn respond id r -> j : id~Json, r~Result Json String, j~Json
+partial fn respond id r -> j : id~Json, r~Result Json String, j~Json
     match r
         Ok j    -> rpc.response id j
         Err msg -> rpc.error_response id (0 - 32803) msg
