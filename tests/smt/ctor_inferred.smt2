@@ -1,0 +1,6 @@
+(set-logic ALL)
+(declare-datatypes ((Box 1)) ((par (T) ((box (value T))))))
+(declare-const b (Box Int))
+(assert (= b (box 1)))
+(assert (not (= (value b) 1)))
+(check-sat)
