@@ -358,3 +358,92 @@ fn a_chain_of_lets_using_a_global_name_checks_in_linear_time_and_memory() {
     let uses = format!("{}x == 0{}", "not (".repeat(8), ")".repeat(8));
     assert_lets_linear("by_global", lets_usage_by("by_global", "Int", &|i| format!("    let a{i} = if {uses} then a{} else a{}\n", i - 1, i - 1)));
 }
+
+/// A function of n `let`s, each calling a function of the same module on
+/// the one before. Each such call may be recursion that a guessed measure
+/// must make smaller, and kept where it was, with the facts there, for when
+/// the module's end knows which calls are. Kept as an obligation, each held
+/// a copy of every local in scope, n²/2 for n calls: 2,000 lets peaked at
+/// 612 MB and 8,000 at 8.7 GB, and took 4.6 times the CPU time (5.6 s and
+/// 1.2 s, release). Kept as the persistent context, and made an obligation
+/// only for a call that is recursion, they peak at 147 MB and 183 MB, and
+/// 8,000 take 1.15 times the time of 2,000.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_chain_of_calls_in_lets_checks_in_linear_time_and_memory() {
+    let step = "fn step y -> r : y~Int, r~Int\n    y\n\n";
+    assert_lets_linear("by_call", lets_usage_in("by_call", step, "x -> r : x~Int, r~Int", &|i| format!("    let a{i} = step a{}\n", i - 1)));
+}
+
+/// The peak heap of `ckc check` on a module of `n` functions, each with a
+/// postcondition to prove about `weight`, a function over an enum of 300
+/// constructors, and the mean size of the module's queries (from
+/// `CHECKERS_SMT_TIME`): every query defines the enum and `weight`, so it is
+/// large, and each function adds little else.
+#[cfg(target_os = "linux")]
+fn obligations_usage(dir: &Path, n: usize) -> (u64, f64) {
+    let name = format!("obligations{n}");
+    let mut s = format!("module {name}\n\nenum Shape\n");
+    for c in 0..300 {
+        s += &format!("    S{c} a b : a~Nat, b~Nat\n");
+    }
+    s += "\nfn weight x -> r : x~Shape, r~Nat\n    match x\n";
+    for c in 0..300 {
+        s += &format!("        S{c} a b -> a + b + {c}\n");
+    }
+    for i in 0..n {
+        s += &format!("\nfn f{i} x -> r : x~Shape, r~Nat, weight x <= r\n    weight x + {i}\n");
+    }
+    std::fs::write(dir.join(format!("{name}.ck")), s).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
+        .args(["check", "--no-cache", &format!("{name}.ck")])
+        .current_dir(dir)
+        .env("CHECKERS_PEAK_HEAP", "1")
+        .env("CHECKERS_SMT_TIME", "1")
+        .output()
+        .expect("run ckc");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{name}: ckc failed:\n{err}{}", String::from_utf8_lossy(&out.stdout));
+    let said = format!("{}{err}", String::from_utf8_lossy(&out.stdout));
+    assert!(said.contains(&format!("; {n} obligations proved")), "{name}: not every obligation proved:\n{said}");
+    let heap = err
+        .lines()
+        .find_map(|l| l.strip_prefix("peak heap: ")?.strip_suffix(" bytes")?.parse().ok())
+        .unwrap_or_else(|| panic!("{name}: no peak heap in\n{err}"));
+    // `smt <ms> ms <bytes> bytes …`, for the module's own queries.
+    let sizes: Vec<f64> = err
+        .lines()
+        .filter(|l| l.starts_with("smt ") && l.contains(&format!("#{name}.")))
+        .filter_map(|l| l.split_whitespace().nth(3)?.parse().ok())
+        .collect();
+    assert!(!sizes.is_empty(), "{name}: no queries timed in\n{err}");
+    (heap, sizes.iter().sum::<f64>() / sizes.len() as f64)
+}
+
+/// An obligation proved holds nothing of its query: the queries of a module
+/// were each kept, in all their variants, until its last was answered, and
+/// so were their texts (to find one asked twice), so the peak heap grew by
+/// several queries' size for each obligation (5.2 times the mean query, 415
+/// KB, from 250 to 1,000 obligations; 0.9 GB for `smt/term.ck`'s 1,057, 3.7
+/// GB for a program of 6,224). Now each query's texts go when its answer is
+/// final, and no more than a few wait for Z3: 0.16 times the mean query per
+/// obligation, the obligations themselves. Each obligation added may add at
+/// most half the mean query to the peak.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_proved_obligation_keeps_nothing_of_its_query() {
+    let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-obligations", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (small, large) = (200, 800);
+    let (heap_small, _) = obligations_usage(&dir, small);
+    let (heap_large, query) = obligations_usage(&dir, large);
+    let _ = std::fs::remove_dir_all(&dir);
+    let per = heap_large.saturating_sub(heap_small) as f64 / (large - small) as f64;
+    assert!(
+        per < query / 2.0,
+        "{small} obligations took a heap of {} KB at peak, {large} took {} KB: {per:.0} bytes per obligation added, {:.2} times the mean query ({query:.0} bytes)",
+        heap_small / 1024,
+        heap_large / 1024,
+        per / query
+    );
+}

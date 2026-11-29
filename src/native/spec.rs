@@ -334,7 +334,7 @@ fn mark(t: &Tm, owner: Option<DefId>, hidden: &dyn Fn(DefId) -> bool) -> Tm {
     match t {
         Tm::Lam(..) => mark_body(t, owner),
         Tm::Def(d) if hidden(*d) => mark_body(t, owner),
-        Tm::App(f, a, i, m) => Tm::App(Rc::new(mark(f, owner, hidden)), Rc::new(mark(a, owner, hidden)), *i, *m),
+        Tm::App(f, a, i, m, at) => Tm::App(Rc::new(mark(f, owner, hidden)), Rc::new(mark(a, owner, hidden)), *i, *m, *at),
         _ => t.clone(),
     }
 }
@@ -376,7 +376,7 @@ pub fn known_fn(g: &Globals, staged: Option<&crate::stage::Staged>, t: &Tm) -> b
     }
     let mut args = Vec::new();
     let mut h = t;
-    while let Tm::App(f, a, _, m) = h {
+    while let Tm::App(f, a, _, m, _) = h {
         args.push((a, *m));
         h = f;
     }
@@ -445,7 +445,7 @@ pub fn specialize(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId, args:
     // never evaluated here).
     let mut types = Vec::new();
     let mut ty = g.defs.get(f.0 as usize).map(|i| &i.ty);
-    while let Some(Tm::Pi(_, _, _, dom, cod)) = ty {
+    while let Some(Tm::Pi(_, _, _, dom, cod, _)) = ty {
         let env = (0..types.len()).map(crate::core::Val::var).collect();
         types.push(matches!(crate::core::force_meta(g, crate::core::eval(g, &env, dom)), crate::core::Val::Univ(_)));
         ty = Some(cod);
@@ -569,7 +569,7 @@ fn settle(g: &Globals, cx: SpecCx, t: &Tm) -> Tm {
         Tm::App(..) => {
             let mut args = Vec::new();
             let mut h = t;
-            while let Tm::App(f, a, i, m) = h {
+            while let Tm::App(f, a, i, m, _) = h {
                 args.push((a, *i, *m));
                 h = f;
             }
@@ -586,7 +586,7 @@ fn settle(g: &Globals, cx: SpecCx, t: &Tm) -> Tm {
                     _ if known_var(a).is_some() => (***a).clone(),
                     _ => settle(g, cx, a),
                 };
-                Tm::App(Rc::new(c), Rc::new(a), *i, *m)
+                Tm::App(Rc::new(c), Rc::new(a), *i, *m, crate::core::Pos::NONE)
             })
         }
         _ if known_var(t).is_some() => t.clone(),
@@ -602,7 +602,7 @@ fn used_as_value(g: &Globals, staged: Option<&crate::stage::Staged>, t: &Tm, v: 
         Tm::App(..) => {
             let mut args = Vec::new();
             let mut h = t;
-            while let Tm::App(f, a, _, m) = h {
+            while let Tm::App(f, a, _, m, _) = h {
                 args.push((a, *m));
                 h = f;
             }
@@ -771,6 +771,53 @@ pub fn specialize_folded(
     };
     let rest = args.iter().enumerate().filter(|(j, _)| *j >= k || put[*j].is_none()).map(|(_, a)| a.clone()).collect();
     Some((DefId(id), rest))
+}
+
+/// `ir` with each call of a copy made where a call was folded
+/// (`Body::Folded`) written as the call it replaced: of the function it
+/// copies, with the static data put into it passed again. Folding makes
+/// such copies in a program's code only, so this is the code every program
+/// compiles alike (a lambda's known code, `eval::lam_code`). A copy given
+/// fewer arguments than it takes is a lambda taking the rest.
+pub fn unfolded(ir: &Ir, specs: &Specs) -> Ir {
+    let folded = |d: DefId| match specs.copy(d.0) {
+        Some(Copy { body: Body::Folded { from, put, code }, .. }) => Some((*from, put, code)),
+        _ => None,
+    };
+    match ir {
+        Ir::Call(h, args) => {
+            let args: Vec<Arc<Ir>> = args.iter().map(|a| Arc::new(unfolded(a, specs))).collect();
+            if let Ir::Global(d) = &**h {
+                if let Some((from, put, _)) = folded(*d) {
+                    let takes = put.iter().filter(|p| p.is_none()).count();
+                    if args.len() >= takes {
+                        let mut given = args[..takes].iter();
+                        let mut all: Vec<Arc<Ir>> = put.iter().map(|p| p.clone().unwrap_or_else(|| given.next().expect("an argument the copy takes").clone())).collect();
+                        all.extend(args[takes..].iter().cloned());
+                        return unfolded(&Ir::Call(Arc::new(Ir::Global(DefId(from))), all), specs);
+                    }
+                }
+            }
+            Ir::Call(Arc::new(unfolded(h, specs)), args)
+        }
+        Ir::Global(d) => match folded(*d) {
+            Some((_, put, code)) => {
+                // `\x1 … xr -> c x1 … xr`, the call then unfolded.
+                let r = put.iter().filter(|p| p.is_none()).count();
+                let mut owners = Vec::new();
+                let mut b = &**code;
+                while let (true, Ir::Lam(o, x)) = (owners.len() < r, b) {
+                    owners.push(*o);
+                    b = x;
+                }
+                let call = Ir::Call(Arc::new(Ir::Global(*d)), (0..r).map(|i| Arc::new(Ir::Var(r - 1 - i))).collect());
+                let body = unfolded(&call, specs);
+                owners.iter().rev().fold(body, |b, o| Ir::Lam(*o, Arc::new(b)))
+            }
+            None => Ir::Global(*d),
+        },
+        _ => ir.map_subterms(|x, _| unfolded(x, specs)),
+    }
 }
 
 /// Erased code of a function of `put.len()` parameters, with the static

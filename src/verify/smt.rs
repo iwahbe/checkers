@@ -795,12 +795,38 @@ pub struct Query {
     /// Some facts in scope are `forall`s, not given to the solver (#632):
     /// a model may break them.
     pub foralls: bool,
+    /// Some array's elements are refined at every index, not given to the
+    /// solver (`with_elements`): a model's elements may not be values of
+    /// their type.
+    pub elements: bool,
     /// (SMT name, display name) of the locals, for a counterexample.
     pub shown: Vec<(String, String)>,
     /// The SMT names of `String` locals (shown as text, not bytes).
     pub string_vars: Vec<String>,
     /// Shown variables that are arrays of anything but `U8` (#624).
     pub array_vars: Vec<String>,
+}
+
+impl Query {
+    /// Let go of the texts once the query's answer is final: nothing asks
+    /// Z3 about it again, and a diagnostic needs only the rest.
+    pub fn forget_texts(&mut self) {
+        self.text = String::new();
+        self.no_tables = None;
+        self.without_axioms = None;
+        self.without_bodies = None;
+        self.facts_only = None;
+        self.focused = None;
+        self.premised = None;
+    }
+
+    /// Give back the room the texts were built with beyond their length.
+    pub fn fit_texts(&mut self) {
+        self.text.shrink_to_fit();
+        for t in [&mut self.no_tables, &mut self.without_axioms, &mut self.without_bodies, &mut self.facts_only, &mut self.focused, &mut self.premised].into_iter().flatten() {
+            t.shrink_to_fit();
+        }
+    }
 }
 
 /// What defining an instance added to a builder, so another builder for the
@@ -928,6 +954,15 @@ pub struct Builder<'a> {
     /// Give `forall` facts to Z3, quantified: only to check a counterexample
     /// against them, never to prove (#632).
     foralls: bool,
+    /// Give each array's elements their type's refinement at every index,
+    /// quantified: only to make a counterexample's elements values of their
+    /// type, never to prove (#692): quantifiers make Z3 search more.
+    elements: bool,
+    /// Some array's elements had such a fact, left out.
+    elements_left: bool,
+    /// Arrays (locals, by SMT name) given a length, whose elements' facts
+    /// are then given at each index, without a quantifier (`with_lengths`).
+    lengths: HashMap<String, usize>,
     /// Name each fact of the obligation, `|fact.k|` for its `k`th, and ask
     /// for the unsat core: which of them contradict each other.
     named: bool,
@@ -980,6 +1015,9 @@ impl<'a> Builder<'a> {
             real_values: Vec::new(),
             based: BTreeSet::new(),
             foralls: false,
+            elements: false,
+            elements_left: false,
+            lengths: HashMap::new(),
             named: false,
         }
     }
@@ -996,6 +1034,24 @@ impl<'a> Builder<'a> {
     /// against (#632 keeps them out of proofs).
     pub fn with_foralls(mut self) -> Builder<'a> {
         self.foralls = true;
+        self
+    }
+
+    /// Give each array's elements their type's refinement at every index
+    /// (`type_terms`), so a model's elements are values of their type: a
+    /// counterexample (#692).
+    pub fn with_elements(mut self) -> Builder<'a> {
+        self.elements = true;
+        self
+    }
+
+    /// `with_elements`, but the arrays in `lengths` have those lengths and
+    /// their elements' facts are given at each index: no quantifier, so Z3
+    /// finds a counterexample of that shape where the quantified facts are
+    /// too much for it.
+    pub fn with_lengths(mut self, lengths: HashMap<String, usize>) -> Builder<'a> {
+        self.elements = true;
+        self.lengths = lengths;
         self
     }
 
@@ -1129,7 +1185,7 @@ impl<'a> Builder<'a> {
         let n = max_var(t).map_or(0, |m| m + 1);
         let mut t = if has_meta(t) { self.zonk(n, t) } else { t.clone() };
         let mut any = false;
-        while let Tm::Pi(_, _, _, a, b) = t {
+        while let Tm::Pi(_, _, _, a, b, _) = t {
             if !matches!(*a, Tm::Univ(_)) {
                 return false;
             }
@@ -1328,7 +1384,7 @@ impl<'a> Builder<'a> {
                             };
                             venv.push(v);
                         }
-                        let v = crate::core::force(&self.e.g, crate::core::eval(&self.e.g, &crate::core::Env::from(venv), t));
+                        let v = self.force_type(crate::core::eval(&self.e.g, &crate::core::Env::from(venv), t));
                         match &v {
                             Val::Neutral(crate::core::Head::Var(l), sp) if sp.len() == 1 && *l < n => {
                                 let crate::core::Elim::Field(c, i) = sp[0] else { return out("a class's type at a dictionary it can't name") };
@@ -1363,15 +1419,13 @@ impl<'a> Builder<'a> {
                         let mut fv = std::collections::BTreeSet::new();
                         crate::core::free_vars(t, 0, &mut fv);
                         if fv.is_empty() && !self.e.alias_preds.contains_key(d) {
-                            let v = crate::core::eval(&self.e.g, &crate::core::Env::new(), t);
-                            if let Some(u) = crate::core::unfold(&self.e.g, &v) {
-                                let u = crate::core::force_meta(&self.e.g, u);
-                                let stuck = matches!(&u, Val::Neutral(crate::core::Head::Def(d2), _) if d2 == d)
-                                    || matches!(&u, Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, crate::core::Elim::Case(..))));
-                                if !stuck {
-                                    let tm = quote(&self.e.g, env.len(), &u);
-                                    return self.sort_of(env, &tm);
-                                }
+                            let g = &self.e.g;
+                            let u = self.force_type(crate::core::eval(g, &crate::core::Env::new(), t));
+                            let stuck = matches!(&u, Val::Neutral(crate::core::Head::Def(d2), _) if d2 == d)
+                                || matches!(&u, Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, crate::core::Elim::Case(..))));
+                            if !stuck {
+                                let tm = quote(g, env.len(), &u);
+                                return self.sort_of(env, &tm);
                             }
                         }
                         // A type alias: unfold it.
@@ -1402,7 +1456,7 @@ impl<'a> Builder<'a> {
                 let mut ps = Vec::new();
                 let mut inner = env.to_vec();
                 let mut t = t.clone();
-                while let Tm::Pi(_, m, _, a, b) = t {
+                while let Tm::Pi(_, m, _, a, b, _) = t {
                     if self.is_type(&a) {
                         // An erased type the rest doesn't mention (a class's
                         // parameter passed explicitly to a dictionary's
@@ -1433,7 +1487,7 @@ impl<'a> Builder<'a> {
             Tm::Univ(_) => out("a universe"),
             // A class's type read from a dictionary in scope (`$d.$Unit`, as
             // its functions' fields have it): the sort of `C.Name t`.
-            Tm::Field(x, c, i) if self.e.g.is_type_field(*c, *i) => match &**x {
+            Tm::Field(x, c, i, _) if self.e.g.is_type_field(*c, *i) => match &**x {
                 Tm::Var(l) => match self.resolve(env, *l)? {
                     Ent::Term(_, Sort::Data(_, sargs)) if !sargs.is_empty() => Ok(self.dict_field_sort(*c, *i, &sargs)),
                     _ => out("a class's type at a dictionary it can't name"),
@@ -1966,7 +2020,7 @@ impl<'a> Builder<'a> {
                     if s == Sort::Str {
                         self.string_vars.push(name.clone());
                     }
-                    if let Val::TyCon(id, args) = crate::core::force(&self.e.g, l.ty.clone()) {
+                    if let Val::TyCon(id, args) = self.force_type(l.ty.clone()) {
                         let byte = checkers_rt::array::Layout::U8 as u8;
                         if Some(id) == self.e.g.well_known.array
                             && args.first().is_none_or(|a| crate::core::layout_of(&self.e.g, a) != Ok(byte))
@@ -1997,7 +2051,7 @@ impl<'a> Builder<'a> {
         let g = &self.e.g;
         let d = g.defs.iter().position(|d| &*d.module == "std.prelude" && &*d.name == "valid_utf8")?;
         let env = vec![Ent::Term(t.to_string(), Sort::Seq(Box::new(Sort::Int)))];
-        let tm = Tm::App(Rc::new(Tm::Def(DefId(d as u32))), Rc::new(Tm::Var(0)), crate::core::Icit::Expl, Mult::Many);
+        let tm = Tm::App(Rc::new(Tm::Def(DefId(d as u32))), Rc::new(Tm::Var(0)), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
         match self.term(&env, &tm) {
             Ok((ft, Sort::Bool)) => Some(ft),
             _ => None,
@@ -2034,7 +2088,7 @@ impl<'a> Builder<'a> {
         let mut t = ty;
         let mut ats = ats.iter();
         for (_, m) in args {
-            let Tm::Pi(_, _, _, dom, cod) = t else { return };
+            let Tm::Pi(_, _, _, dom, cod, _) = t else { return };
             if *m == Mult::Zero {
                 inner.push(Ent::Opaque("type argument".into()));
             } else {
@@ -2074,7 +2128,7 @@ impl<'a> Builder<'a> {
         let mut pres = Vec::new();
         let mut vars = Vec::new();
         let mut t = ty;
-        while let Tm::Pi(_, m, _, dom, cod) = t {
+        while let Tm::Pi(_, m, _, dom, cod, _) = t {
             if m == Mult::Zero {
                 inner.push(Ent::Opaque("type argument".into()));
             } else {
@@ -2215,6 +2269,39 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
+            // An array's elements have the element type's refinement at
+            // every index (§7.3), not only where the goal indexes it: an
+            // element a reflected body reaches (`xs[i]` in generic code at
+            // `U8`) is one too. A quantified fact, instantiated where Z3 has
+            // an element, given only for a counterexample (`with_elements`).
+            // Not as a guard (`domain_terms`), where it would be an
+            // existential, nor in a definition's axiom, whose terms are its
+            // bound variables.
+            (Tm::TyConApp(id, targs), Sort::Seq(es))
+                if Some(*id) == self.e.g.well_known.array && inside.is_some() && !self.in_def && pattern_term(x) =>
+            {
+                if let (Some(ety), Some(&n)) = (targs.first(), self.lengths.get(x)) {
+                    out.push(format!("(= (seq.len {x}) {n})"));
+                    let mut inside = inside;
+                    for k in 0..n {
+                        let ts = self.type_terms(env, ety, &format!("(seq.nth {x} {k})"), es, inside.as_deref_mut(), true);
+                        add(&mut out, ts);
+                    }
+                } else if let Some(ety) = targs.first() {
+                    // Its own index, for an array of arrays.
+                    let k = format!("|@k{}|", x.matches("|@k").count());
+                    let at = format!("(seq.nth {x} {k})");
+                    let ts = self.type_terms(env, ety, &at, es, inside, true);
+                    if !ts.is_empty() {
+                        if self.elements {
+                            let body = if ts.len() == 1 { ts[0].clone() } else { format!("(and {})", ts.join(" ")) };
+                            out.push(format!("(forall (({k} Int)) (! (=> (and (<= 0 {k}) (< {k} (seq.len {x}))) {body}) :pattern ({at})))"));
+                        } else {
+                            self.elements_left = true;
+                        }
+                    }
+                }
+            }
             _ => {}
         }
         out
@@ -2304,7 +2391,7 @@ impl<'a> Builder<'a> {
         let mut v = eval(&self.e.g, &crate::core::Env::new(), ty);
         for (a, _) in args {
             match force(&self.e.g, v) {
-                Val::Pi(_, _, _, _, c) => v = crate::core::apply_closure(&self.e.g, &c, eval(&self.e.g, &vars, a)),
+                Val::Pi(_, _, _, _, c, _) => v = crate::core::apply_closure(&self.e.g, &c, eval(&self.e.g, &vars, a)),
                 _ => return None,
             }
         }
@@ -2476,7 +2563,7 @@ impl<'a> Builder<'a> {
     /// forever on values the program can't build, so it gets no axiom.)
     fn nonneg_fn(&self, d: DefId, stack: &mut Vec<DefId>) -> bool {
         let mut ty = self.e.g.defs[d.0 as usize].ty.clone();
-        while let Tm::Pi(_, _, _, _, b) = ty {
+        while let Tm::Pi(_, _, _, _, b, _) = ty {
             ty = (*b).clone();
         }
         if !self.is_nat_tm(&ty) {
@@ -2626,7 +2713,7 @@ impl<'a> Builder<'a> {
                     _ => out("a projection from a non-tuple"),
                 }
             }
-            Tm::Field(x, c, i) => {
+            Tm::Field(x, c, i, _) => {
                 // A field of a value built here (a known instance's
                 // dictionary): the value given for it.
                 if !matches!(self.e.g.cons[c.0 as usize].fields[*i].3, Tm::Pi(..)) {
@@ -2680,6 +2767,17 @@ impl<'a> Builder<'a> {
                 // A type (an instance's class parameter by its name, #161).
                 if self.is_type(ty) {
                     env2.push(Ent::Ty(self.sort_of(env, v)?));
+                } else if let Ok(s @ Sort::Fun(..)) = self.sort_of(env, ty) {
+                    // A function value (§7.3): known if it is closed, so a
+                    // call of it is its body, as a lambda applied where it is
+                    // written; else Z3's `lambda`, over the locals it uses.
+                    match self.known_fun(env, v) {
+                        Some(k) => env2.push(Ent::Known(k)),
+                        None => {
+                            let vt = self.fun_value(env, v, &s)?;
+                            env2.push(Ent::Term(vt, s));
+                        }
+                    }
                 } else {
                     let (vt, vs) = self.term(env, v)?;
                     env2.push(Ent::Term(vt, vs));
@@ -2752,7 +2850,7 @@ impl<'a> Builder<'a> {
             Tm::App(..) => {
                 let mut args = Vec::new();
                 let mut h = x;
-                while let Tm::App(f, a, _, _) = h {
+                while let Tm::App(f, a, _, _, _) = h {
                     args.push(a);
                     h = f;
                 }
@@ -2825,7 +2923,7 @@ impl<'a> Builder<'a> {
     fn app(&mut self, env: &[Ent], t: &Tm) -> Tx<(String, Sort)> {
         let mut args: Vec<(Tm, Mult)> = Vec::new();
         let mut h = t;
-        while let Tm::App(f, a, _, m) = h {
+        while let Tm::App(f, a, _, m, _) = h {
             args.push(((**a).clone(), *m));
             h = f;
         }
@@ -2839,20 +2937,21 @@ impl<'a> Builder<'a> {
             Tm::Var(i) => match self.resolve(env, *i)? {
                 Ent::Known(k) => {
                     let f = self.known.get(&k).cloned().ok_or_else(|| Outside("an unknown function".into()))?;
-                    self.apply_known(env, &f, &args)
+                    self.apply_known(env, &[], &f, &args)
                 }
                 Ent::Term(ft, s @ Sort::Fun(..)) => self.select(env, &ft, &s, &args),
                 _ => out("an application of a non-function"),
             },
-            Tm::Lam(..) => self.apply_known(env, h, &args),
+            // A lambda applied where it is written, under the locals it may use.
+            Tm::Lam(..) => self.apply_known(env, env, h, &args),
             // A function from a value built here (a known instance's
             // dictionary, `Seq.size` at `Seq (Array Int)`): that function
             // applied, without building the value.
-            Tm::Field(x, c, i) if self.built_field(x, *c, *i).is_some() => {
+            Tm::Field(x, c, i, _) if self.built_field(x, *c, *i).is_some() => {
                 let mut app = self.built_field(x, *c, *i).unwrap();
                 for (a, m) in args {
                     let icit = if m == Mult::Zero { crate::core::Icit::Impl } else { crate::core::Icit::Expl };
-                    app = Tm::App(Rc::new(app), Rc::new(a), icit, m);
+                    app = Tm::App(Rc::new(app), Rc::new(a), icit, m, crate::core::Pos::NONE);
                 }
                 self.term(env, &app)
             }
@@ -2876,7 +2975,7 @@ impl<'a> Builder<'a> {
         let mut inner: Vec<Ent> = (0..lvl).map(|k| Ent::Opaque(format!("@{k}"))).collect();
         let mut out_ = Vec::new();
         let mut t = pi.clone();
-        while let Tm::Pi(_, _, _, a, b) = t {
+        while let Tm::Pi(_, _, _, a, b, _) = t {
             let s = self.sort_of(&inner, &a)?;
             inner.push(Ent::Term(String::new(), s.clone()));
             out_.push(s);
@@ -2895,7 +2994,7 @@ impl<'a> Builder<'a> {
         let mut guards = Vec::new();
         let mut t = pi.clone();
         let mut k = 0;
-        while let Tm::Pi(_, _, _, a, b) = t {
+        while let Tm::Pi(_, _, _, a, b, _) = t {
             let s = self.sort_of(&inner, &a)?;
             if sorts.get(k) != Some(&s) {
                 return Ok(None);
@@ -2945,7 +3044,7 @@ impl<'a> Builder<'a> {
         for f in facts {
             let Tm::PrimApp(Prim::Forall, fa) = quote(&self.e.g, lvl, f) else { continue };
             let [pi] = fa.as_slice() else { continue };
-            let Tm::Pi(_, _, _, dom, body) = pi else { continue };
+            let Tm::Pi(_, _, _, dom, body, _) = pi else { continue };
             // One variable, whose every value in range is an index: a
             // refinement of `Int` would hold of fewer.
             let index = match self.zonk(lvl, dom) {
@@ -2975,7 +3074,7 @@ impl<'a> Builder<'a> {
         let mut guards = Vec::new();
         let mut t = pi.clone();
         let mut k = 0;
-        while let Tm::Pi(_, _, _, a, b) = t {
+        while let Tm::Pi(_, _, _, a, b, _) = t {
             let s = self.sort_of(&inner, &a)?;
             let n = format!("|all{d}.{k}|");
             binds.push(format!("({n} {})", s.render(self.e)));
@@ -3092,7 +3191,7 @@ impl<'a> Builder<'a> {
             let mut app = crate::stage::shift(&body, rest, 0);
             for k in 0..rest {
                 inner.push(Ent::Term(names[used + k].clone(), ps[used + k].clone()));
-                app = Tm::App(Rc::new(app), Rc::new(Tm::Var(rest - 1 - k)), crate::core::Icit::Expl, Mult::Many);
+                app = Tm::App(Rc::new(app), Rc::new(Tm::Var(rest - 1 - k)), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
             }
             body = app;
         } else if matches!(body, Tm::Lam(..)) {
@@ -3144,7 +3243,7 @@ impl<'a> Builder<'a> {
             while let Tm::App(f, ..) = r {
                 r = f;
             }
-            if let Tm::Field(x, _, _) = r {
+            if let Tm::Field(x, _, _, _) = r {
                 if let Tm::Var(j) = **x {
                     if j < k {
                         return Some(k - 1 - j);
@@ -3155,7 +3254,7 @@ impl<'a> Builder<'a> {
         // Without a body: the first dictionary binder.
         let mut t = self.e.g.defs[d.0 as usize].ty.clone();
         let mut k = 0;
-        while let Tm::Pi(_, m, i, a, b) = t {
+        while let Tm::Pi(_, m, i, a, b, _) = t {
             if m == Mult::Many && i == crate::core::Icit::Impl && self.is_dict_ty(&a) {
                 return Some(k);
             }
@@ -3208,7 +3307,7 @@ impl<'a> Builder<'a> {
         let mut dty = self.e.g.defs[dd.0 as usize].ty.clone();
         let stored = self.dict_args.get(key).cloned();
         for (j, a) in dargs.iter().enumerate() {
-            let Tm::Pi(_, _, _, dom, cod) = dty else { return Ok(None) };
+            let Tm::Pi(_, _, _, dom, cod, _) = dty else { return Ok(None) };
             let e = if let Some(e) = stored.as_ref().and_then(|s| s.get(j)) {
                 e.clone()
             } else if self.is_kind(&dom) {
@@ -3230,7 +3329,7 @@ impl<'a> Builder<'a> {
         {
             let mut t = self.e.g.defs[d.0 as usize].ty.clone();
             let mut k = 0;
-            while let Tm::Pi(x, _, _, a, b) = t {
+            while let Tm::Pi(x, _, _, a, b, _) = t {
                 if k >= pos {
                     break;
                 }
@@ -3272,7 +3371,7 @@ impl<'a> Builder<'a> {
             let mut t = self.e.g.defs[d.0 as usize].ty.clone();
             let mut k = 0;
             let mut clauses = 0;
-            while let Tm::Pi(_, m, i, a, b) = t {
+            while let Tm::Pi(_, m, i, a, b, _) = t {
                 if k != pos && m == Mult::Many && i == crate::core::Icit::Impl && self.is_dict_ty(&a) {
                     let Some(e) = inner.get(k) else { break };
                     rest.insert(clauses, e.clone());
@@ -3301,10 +3400,24 @@ impl<'a> Builder<'a> {
         ienv.extend(rest);
         let mut app = crate::stage::shift(&field, n, 0);
         for j in 0..n {
-            app = Tm::App(Rc::new(app), Rc::new(Tm::Var(n - 1 - j)), crate::core::Icit::Expl, Mult::Many);
+            app = Tm::App(Rc::new(app), Rc::new(Tm::Var(n - 1 - j)), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
         }
         let _ = args;
         self.term(&ienv, &app).map(Some)
+    }
+
+    /// Type `v` computed as the type checker computes it (§8.9): a proved
+    /// type function to completion, however many steps it takes, and the
+    /// functions of the module whose obligation this is unfolding, their
+    /// bodies visible here as they were while it was checked (§6).
+    fn force_type(&self, v: Val) -> Val {
+        let g = &self.e.g;
+        crate::core::with_module_open(g, &self.user, || {
+            let saved = g.fuel.replace(crate::core::DEFAULT_FUEL);
+            let u = crate::core::force(g, v);
+            g.fuel.set(saved);
+            u
+        })
     }
 
     /// Should `d`'s definition be visible to the solver (#506)?
@@ -3313,7 +3426,7 @@ impl<'a> Builder<'a> {
         // `opaque` covers `partial` functions and builtins.
         info.body.is_some()
             && !info.opaque
-            && (*info.module == *self.user || self.e.transparent.contains(&d))
+            && ((*info.module == *self.user && !self.e.hidden_copy(d)) || self.e.transparent.contains(&d))
             && !self.large_constant(d)
     }
 
@@ -3384,7 +3497,7 @@ impl<'a> Builder<'a> {
 
     fn table_fresh(&mut self, d: DefId, rs: &Sort) -> Tx<Option<(String, Sort)>> {
         let info = &self.e.g.defs[d.0 as usize];
-        if matches!(info.ty, Tm::Pi(..)) || info.opaque || !(*info.module == *self.user || self.e.transparent.contains(&d)) {
+        if matches!(info.ty, Tm::Pi(..)) || info.opaque || !((*info.module == *self.user && !self.e.hidden_copy(d)) || self.e.transparent.contains(&d)) {
             return Ok(None);
         }
         let Some(body) = info.body.clone() else { return Ok(None) };
@@ -3495,7 +3608,7 @@ impl<'a> Builder<'a> {
         let mut computed = false;
         let mut t = ty;
         let mut k = 0;
-        while let Tm::Pi(_, _, _, a, b) = t.clone() {
+        while let Tm::Pi(_, _, _, a, b, _) = t.clone() {
             let Some((arg, _)) = args.get(k) else {
                 return out(match self.e.hidden_home(&self.user, &qualified) {
                     Some(home) => format!("a partial application of a private function of `{home}`"),
@@ -4031,7 +4144,7 @@ impl<'a> Builder<'a> {
             let r = self.define_shared(&inst);
             // A `Nat` result is non-negative, for every argument.
             let mut ty = self.e.g.defs[inst.def.0 as usize].ty.clone();
-            while let Tm::Pi(_, _, _, _, b) = ty {
+            while let Tm::Pi(_, _, _, _, b, _) = ty {
                 ty = (*b).clone();
             }
             // Z3 applies the definition to values no program can build
@@ -4145,7 +4258,7 @@ impl<'a> Builder<'a> {
         let mut ents = Vec::new();
         let mut parts = Vec::new();
         for a in &dargs {
-            let Tm::Pi(_, _, _, dom, cod) = dty else { return Ok(None) };
+            let Tm::Pi(_, _, _, dom, cod, _) = dty else { return Ok(None) };
             if self.is_kind(&dom) {
                 let Some(e) = self.ty_fun(env, a) else { return Ok(None) };
                 parts.push(match &e {
@@ -4230,12 +4343,14 @@ impl<'a> Builder<'a> {
         Some(key)
     }
 
-    /// Apply a closed function term to arguments under `env`.
-    fn apply_known(&mut self, env: &[Ent], f: &Tm, args: &[(Tm, Mult)]) -> Tx<(String, Sort)> {
+    /// Apply a function term over `scope` (empty for a closed one) to
+    /// arguments under `env`.
+    fn apply_known(&mut self, env: &[Ent], scope: &[Ent], f: &Tm, args: &[(Tm, Mult)]) -> Tx<(String, Sort)> {
         match f {
             Tm::Lam(..) => {
-                // The body sees only its parameters (the lambda is closed).
-                let mut inner = Vec::new();
+                // The body sees its scope and its parameters.
+                let mut inner = scope.to_vec();
+                let base = inner.len();
                 let mut body = f;
                 let mut taken = 0;
                 for (a, m) in args {
@@ -4255,7 +4370,7 @@ impl<'a> Builder<'a> {
                         inner.push(Ent::Term(at, s));
                     }
                     if let Tm::Lam(_, _, _, b) = body {
-                        if taken == inner.len() - 1 {
+                        if base + taken == inner.len() - 1 {
                             body = b;
                             taken += 1;
                         }
@@ -4266,11 +4381,11 @@ impl<'a> Builder<'a> {
                 }
                 // A lambda returning a function (a dictionary's polymorphic
                 // field, M25): apply what it returns to the other arguments.
-                let n = inner.len();
+                let n = args.len();
                 let mut body = crate::stage::shift(body, n - taken, 0);
                 for (j, (_, m)) in args.iter().enumerate().skip(taken) {
                     let i = if *m == Mult::Zero { crate::core::Icit::Impl } else { crate::core::Icit::Expl };
-                    body = Tm::App(Rc::new(body), Rc::new(Tm::Var(n - 1 - j)), i, *m);
+                    body = Tm::App(Rc::new(body), Rc::new(Tm::Var(n - 1 - j)), i, *m, crate::core::Pos::NONE);
                 }
                 self.term(&inner, &body)
             }
@@ -4295,7 +4410,7 @@ impl<'a> Builder<'a> {
                 }
                 let mut app = f.clone();
                 for (t, m) in tms {
-                    app = Tm::App(Rc::new(app), Rc::new(t), crate::core::Icit::Expl, m);
+                    app = Tm::App(Rc::new(app), Rc::new(t), crate::core::Icit::Expl, m, crate::core::Pos::NONE);
                 }
                 self.term(&inner, &app)
             }
@@ -4310,7 +4425,7 @@ impl<'a> Builder<'a> {
         let mut tk = 0;
         let mut fk = 0;
         let mut k = 0;
-        while let Tm::Pi(_, _, _, a, b) = t.clone() {
+        while let Tm::Pi(_, _, _, a, b, _) = t.clone() {
             if self.is_kind(&a) {
                 let e = match inst.tys.get(tk) {
                     Some(Sort::Unin(key, _)) => self.ty_funs.get(key).cloned(),
@@ -4428,7 +4543,7 @@ impl<'a> Builder<'a> {
         // Nat parameters.
         let mut ty = self.e.g.defs[inst.def.0 as usize].ty.clone();
         let mut k = 0;
-        while let Tm::Pi(_, _, _, a, b) = ty {
+        while let Tm::Pi(_, _, _, a, b, _) = ty {
             if self.is_nat_tm(&a) {
                 if let Some(Ent::Term(n, _)) = env.get(k) {
                     conds.push(format!("(>= {n} 0)"));
@@ -4568,7 +4683,7 @@ impl<'a> Builder<'a> {
         let mut out = Vec::new();
         let mut ty = self.e.g.defs[p.def.0 as usize].ty.clone();
         let mut k = 0;
-        while let Tm::Pi(_, m, _, dom, cod) = ty {
+        while let Tm::Pi(_, m, _, dom, cod, _) = ty {
             if let (Mult::One | Mult::Many, Some(Ent::Term(a, s))) = (m, p.env.get(k)) {
                 if !self.is_dict_ty(&dom) && !matches!(*dom, Tm::Pi(..)) {
                     let (a, s) = (a.clone(), s.clone());
@@ -4638,7 +4753,7 @@ impl<'a> Builder<'a> {
                 let names: Vec<String> = (0..sorts.len()).map(|k| format!("|forall.{k}|")).collect();
                 let mut shown_names = Vec::new();
                 let mut pt = &a[0];
-                while let Tm::Pi(x, _, _, _, b) = pt {
+                while let Tm::Pi(x, _, _, _, b, _) = pt {
                     shown_names.push(x.to_string());
                     pt = b;
                 }
@@ -4828,6 +4943,7 @@ impl<'a> Builder<'a> {
             dropped,
             ill_typed,
             foralls,
+            elements: self.elements_left,
             shown: self.shown,
             string_vars: self.string_vars,
             array_vars: self.array_vars,
@@ -4841,7 +4957,7 @@ impl<'a> Builder<'a> {
 fn dict_over_vars(t: &Tm) -> Option<(Tm, usize)> {
     let mut apps = Vec::new();
     let mut h = t;
-    while let Tm::App(f, _, i, m) = h {
+    while let Tm::App(f, _, i, m, _) = h {
         apps.push((*i, *m));
         h = f;
     }
@@ -4852,7 +4968,7 @@ fn dict_over_vars(t: &Tm) -> Option<(Tm, usize)> {
     let n = apps.len();
     let mut out_ = h.clone();
     for (j, (i, m)) in apps.into_iter().enumerate() {
-        out_ = Tm::App(Rc::new(out_), Rc::new(Tm::Var(n - 1 - j)), i, m);
+        out_ = Tm::App(Rc::new(out_), Rc::new(Tm::Var(n - 1 - j)), i, m, crate::core::Pos::NONE);
     }
     Some((out_, n))
 }
@@ -4864,6 +4980,28 @@ fn closed(t: &Tm, depth: usize) -> bool {
         Tm::Meta(_) | Tm::Error => false,
         _ => t.all_sub(|x, n| closed(x, depth + n)),
     }
+}
+
+/// Whether `t` can be a quantifier's pattern: applications of the program's
+/// own symbols (`|…|`: functions, constructors, selectors, locals) and
+/// `select` only. Z3 refuses interpreted operators there (`not`, `ite`,
+/// arithmetic), as a call's result over `a - b` would have.
+fn pattern_term(t: &str) -> bool {
+    let mut quoted = false;
+    let b = t.as_bytes();
+    for (i, &c) in b.iter().enumerate() {
+        match c {
+            b'|' => quoted = !quoted,
+            b'(' if !quoted => {
+                let rest = &t[i + 1..];
+                if !(rest.starts_with('|') || rest.starts_with("select ")) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
 }
 
 fn smt_bytes(b: &[u8]) -> String {
@@ -4959,11 +5097,11 @@ fn tm_size(t: &Tm, cap: usize) -> usize {
             return n;
         }
         match t {
-            Tm::App(a, b, ..) | Tm::Pi(_, _, _, a, b) => {
+            Tm::App(a, b, ..) | Tm::Pi(_, _, _, a, b, _) => {
                 stack.push(a);
                 stack.push(b);
             }
-            Tm::Lam(_, _, _, b) | Tm::Proj(b, _, _) | Tm::Field(b, _, _) => stack.push(b),
+            Tm::Lam(_, _, _, b) | Tm::Proj(b, _, _) | Tm::Field(b, _, _, _) => stack.push(b),
             Tm::Let(_, _, a, b, c) => {
                 stack.push(a);
                 stack.push(b);
