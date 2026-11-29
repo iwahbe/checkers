@@ -1,0 +1,7 @@
+(set-logic ALL)
+(declare-sort U 0)
+(declare-const a U)
+(declare-const b U)
+(assert (= b a))
+(assert (not (= a b)))
+(check-sat)

@@ -54,16 +54,21 @@ fn refute c goal -> r : c~Context, goal~Term, r~Option Refutation
         None   -> None
 
 # The explanation of the goal `(= a b)` from the facts, with `fuel` for it
-# if given (else `explain`'s own).
+# if given (else `explain`'s own), within `WORK`.
 fn explanation c goal fuel -> r : c~Context, goal~Term, fuel~Option Nat, r~Option euf.Explanation
+    explanation_within c goal fuel WORK
+
+let WORK = 100000
+
+fn explanation_within c goal fuel work -> r : c~Context, goal~Term, fuel~Option Nat, work~Nat, r~Option euf.Explanation
     match goal
         App (Prim Eq) [x, y] ->
             let g = given euf.empty (term.facts c) 0
             let (g1, a) = euf.add g x
             let (g2, b) = euf.add g1 y
             match fuel
-                Some n -> euf.explain_within g2 a b n
-                None   -> euf.explain g2 a b
+                Some n -> euf.explain_within g2 a b n work
+                None   -> euf.explain g2 a b work
         _                    -> None
 
 fn refutation fs e -> r : fs~List Term, e~euf.Explanation, r~Refutation
@@ -130,7 +135,7 @@ fn short_of src fuel -> r : src~Bytes, fuel~Nat, r~(Bool, Bool)
     match query src
         Some q ->
             match explanation q.context q.goal (Some fuel)
-                Some e -> (e.complete, cert.checks q.context q.goal (refutation (term.facts q.context) e))
+                Some e -> (e.ended == euf.Whole, cert.checks q.context q.goal (refutation (term.facts q.context) e))
                 None   -> (True, True)
         None   -> (True, True)
 
@@ -141,3 +146,32 @@ check short_of THREE 100 == (True, True)
 # Inside a congruence: fuel for the chain but not for the arguments.
 check short_of (euf b"(assert (= a b))" b"(= (g (g a)) (g (g b)))") 3 == (False, False)
 check short_of (euf b"(assert (= a b))" b"(= (g (g a)) (g (g b)))") 100 == (True, True)
+
+# Within one explanation, a pair is explained once. `c1 = g c0 c0`,
+# `c2 = g c1 c1`, ..., and the same for `d`, with `c0 = d0`: explaining
+# `c4 = d4` explains `c3 = d3` once for both arguments of `g`, so its steps
+# grow with the depth, not twice at each level.
+let DOUBLED = b"(set-logic ALL)(declare-sort U 0)(declare-fun g (U U) U)(declare-const c0 U)(declare-const d0 U)(declare-const c1 U)(declare-const d1 U)(declare-const c2 U)(declare-const d2 U)(declare-const c3 U)(declare-const d3 U)(declare-const c4 U)(declare-const d4 U)(assert (= c0 d0))(assert (= c1 (g c0 c0)))(assert (= d1 (g d0 d0)))(assert (= c2 (g c1 c1)))(assert (= d2 (g d1 d1)))(assert (= c3 (g c2 c2)))(assert (= d3 (g d2 d2)))(assert (= c4 (g c3 c3)))(assert (= d4 (g d3 d3)))(assert (not (= c4 d4)))(check-sat)"
+
+fn steps_of src work -> r : src~Bytes, work~Nat, r~Option (Nat, Bool)
+    match query src
+        Some q ->
+            match explanation_within q.context q.goal None work
+                Some e -> Some (list.length e.steps, e.ended == euf.NoWork)
+                None   -> None
+        None   -> None
+
+fn accepted_within src work -> r : src~Bytes, work~Nat, r~Bool
+    match query src
+        Some q ->
+            match explanation_within q.context q.goal None work
+                Some e -> cert.checks q.context q.goal (refutation (term.facts q.context) e)
+                None   -> False
+        None   -> False
+
+check proved DOUBLED
+check steps_of DOUBLED WORK == Some (16, False)
+# With too little work, it stops: `NoWork`, and the refutation is refused.
+check steps_of DOUBLED 10 == Some (4, True)
+check not (accepted_within DOUBLED 10)
+check accepted_within DOUBLED WORK

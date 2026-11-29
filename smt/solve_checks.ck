@@ -93,5 +93,16 @@ check solved b"(set-logic ALL)(declare-const x Int)(assert (= x 1))(assert (= x 
       == GaveUp Incomplete
 check solved b"(set-logic ALL)(declare-datatypes ((C 0)) (((red) (blue))))(declare-const x C)(assert (= x red))(assert (= x blue))(assert (not false))(check-sat)" 10000
       == GaveUp Incomplete
+# Explanations spend work: `c1 = g c0 c0`, `c2 = g c1 c1`, ..., the same for
+# `d`, with `c0 = d0`, and the goal `c5 = d5`. Each pair is explained once,
+# so the refutation grows with the depth, not twice at each level; with one
+# unit less than it used, the same query runs out.
+let DOUBLED = b"(set-logic ALL)(declare-sort U 0)(declare-fun g (U U) U)(declare-const c0 U)(declare-const d0 U)(declare-const c1 U)(declare-const d1 U)(declare-const c2 U)(declare-const d2 U)(declare-const c3 U)(declare-const d3 U)(declare-const c4 U)(declare-const d4 U)(declare-const c5 U)(declare-const d5 U)(assert (= c0 d0))(assert (= c1 (g c0 c0)))(assert (= d1 (g d0 d0)))(assert (= c2 (g c1 c1)))(assert (= d2 (g d1 d1)))(assert (= c3 (g c2 c2)))(assert (= d3 (g d2 d2)))(assert (= c4 (g c3 c3)))(assert (= d4 (g d3 d3)))(assert (= c5 (g c4 c4)))(assert (= d5 (g d4 d4)))(assert (not (= c5 d5)))(check-sat)"
+
+fn worked src work -> n : src~Bytes, work~Nat, n~Nat
+    (solve.solve (solve.prepare (context src)) (goal src) (Limits work)).work
+
+check solved DOUBLED 100000 == Proved
+check solved DOUBLED (worked DOUBLED 100000 - 1) == GaveUp OutOfWork
 # The rounds spend work: the transitivity case runs out with too little.
 check solved (euf b"(assert (= a b))(assert (= b c))" b"(= a c)") 30 == GaveUp OutOfWork

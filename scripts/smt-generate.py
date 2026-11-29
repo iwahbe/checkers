@@ -13,8 +13,9 @@ terms or the predicate, for the equality check, #751). It answers each with
 OURS (`smt/main.ck`
 built: `OURS < QUERY`) and with `z3 -in`, prints how many got each pair of
 answers, and exits 1 if OURS answered `unsat` where Z3 did not, or, for a
-propositional query, anything but `unsat` where Z3 answered `unsat`,
-printing those queries, or if `OURS why` doesn't say `valid: …` of a query
+propositional or an equality query, anything but `unsat` where Z3 answered
+`unsat` (an equality query applies no function to a `Bool`, so the
+equality check decides it), printing those queries, or if `OURS why` doesn't say `valid: …` of a query
 OURS answers `unsat`. For each query OURS refutes it also asks `OURS why`
 how many clauses the refutation learned (none when unit propagation alone
 refutes it; at least one when the search needed a decision), and prints how
@@ -148,13 +149,13 @@ def main():
         pairs[(kind, a, z)] = pairs.get((kind, a, z), 0) + 1
         if a == "unsat":
             why = first_line(subprocess.run([ours, "why"], input=q.encode(), capture_output=True).stdout)
-            # `valid: N steps, M learned`; anything else disagrees with `unsat`.
+            # `valid: N steps, M learned, R rounds`; anything else disagrees with `unsat`.
             words = why.split()
-            if len(words) == 5 and words[0] == "valid:" and words[1].isdigit() and words[3].isdigit():
+            if len(words) == 7 and words[0] == "valid:" and words[1].isdigit() and words[3].isdigit() and words[5].isdigit() and words[6] in ("round", "rounds"):
                 learned[kind].append((int(words[3]), int(words[1])))
             else:
                 bad.append(q + f"; `{ours} why` says: {why}\n")
-        if (a == "unsat") != (z == "unsat") and (a == "unsat" or kind == "propositional"):
+        if (a == "unsat") != (z == "unsat") and (a == "unsat" or kind in ("propositional", "equality")):
             bad.append(q)
     print("| Queries | Ours | Z3's | Count |\n|---|---|---|---|")
     for (kind, a, z), n in sorted(pairs.items()):
@@ -165,7 +166,7 @@ def main():
         most = max((m for m, _ in xs), default=0)
         steps = max((n for _, n in xs), default=0)
         print(f"| {kind} | {len(xs)} | {needing} | {most} | {steps} |")
-    print(f"\nOurs `unsat` where Z3 is not, or propositional and not `unsat` where Z3 is: {len(bad)}")
+    print(f"\nOurs `unsat` where Z3 is not, or propositional or equality and not `unsat` where Z3 is: {len(bad)}")
     for q in bad:
         print(q)
     sys.exit(1 if bad else 0)

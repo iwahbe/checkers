@@ -1,0 +1,8 @@
+(set-logic ALL)
+(declare-sort U 0)
+(declare-fun f (U) U)
+(declare-const a U)
+(declare-const b U)
+(assert (= a b))
+(assert (not (= (f (f a)) (f (f b)))))
+(check-sat)

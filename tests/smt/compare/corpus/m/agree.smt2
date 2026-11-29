@@ -2,7 +2,7 @@
 (set-option :reproducible-resource-limit 1000)
 (set-logic ALL)
 (declare-const x Int)
-(assert (not (= x x)))
+(assert (not (= (+ x 0) x)))
 (check-sat)
 (get-value (x))
 ; z3 says: unsat
