@@ -171,6 +171,10 @@ fn accepted_within src work -> r : src~Bytes, work~Nat, r~Bool
 
 check proved DOUBLED
 check steps_of DOUBLED WORK == Some (16, False)
+# Twice as deep, twice the steps: linear in the depth.
+let DOUBLED_8 = b"(set-logic ALL)(declare-sort U 0)(declare-fun g (U U) U)(declare-const c0 U)(declare-const d0 U)(declare-const c1 U)(declare-const d1 U)(declare-const c2 U)(declare-const d2 U)(declare-const c3 U)(declare-const d3 U)(declare-const c4 U)(declare-const d4 U)(declare-const c5 U)(declare-const d5 U)(declare-const c6 U)(declare-const d6 U)(declare-const c7 U)(declare-const d7 U)(declare-const c8 U)(declare-const d8 U)(assert (= c0 d0))(assert (= c1 (g c0 c0)))(assert (= d1 (g d0 d0)))(assert (= c2 (g c1 c1)))(assert (= d2 (g d1 d1)))(assert (= c3 (g c2 c2)))(assert (= d3 (g d2 d2)))(assert (= c4 (g c3 c3)))(assert (= d4 (g d3 d3)))(assert (= c5 (g c4 c4)))(assert (= d5 (g d4 d4)))(assert (= c6 (g c5 c5)))(assert (= d6 (g d5 d5)))(assert (= c7 (g c6 c6)))(assert (= d7 (g d6 d6)))(assert (= c8 (g c7 c7)))(assert (= d8 (g d7 d7)))(assert (not (= c8 d8)))(check-sat)"
+
+check steps_of DOUBLED_8 WORK == Some (32, False)
 # With too little work, it stops: `NoWork`, and the refutation is refused.
 check steps_of DOUBLED 10 == Some (4, True)
 check not (accepted_within DOUBLED 10)

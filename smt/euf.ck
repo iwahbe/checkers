@@ -382,10 +382,11 @@ export record Explanation
     ended~Ended
     left~Nat
 
-# Whether an explanation, if there is one, spent no more than `work`.
+# Whether an explanation, if there is one, spent no more than `work`, and
+# made no more steps than the work it spent.
 export transparent fn within r work -> b : r~Option Explanation, work~Nat, b~Bool
     match r
-        Some e -> e.left <= work
+        Some e -> e.left <= work and list.length e.steps <= work - e.left
         None   -> True
 
 # Whether each pair is in one class.
@@ -407,7 +408,7 @@ fn going s -> r : s~State, r~Bool
     s.ended == Whole
 
 # `n` units of work spent; none left, `NoWork`.
-fn charge s n -> r : s~State, n~Nat, r~State, r.left <= s.left
+fn charge s n -> r : s~State, n~Nat, r~State, r.left <= s.left, list.length r.steps + r.left <= list.length s.steps + s.left
     if not (going s)
         s
     else if s.left < n
@@ -416,17 +417,22 @@ fn charge s n -> r : s~State, n~Nat, r~State, r.left <= s.left
         State s.given s.steps s.done s.ended (s.left - n)
 
 # `steps` made, a unit of work each.
-fn made s steps -> r : s~State, steps~List Step, r~State, r.left <= s.left
-    let t = charge s (list.length steps)
-    if going t then State t.given (t.steps ++ steps) t.done t.ended t.left else t
+fn made s steps -> r : s~State, steps~List Step, r~State, r.left <= s.left, list.length r.steps + r.left <= list.length s.steps + s.left
+    if not (going s)
+        s
+    else if s.left < list.length steps
+        State s.given s.steps s.done NoWork 0
+    else
+        have list.length_append s.steps steps
+        State s.given (s.steps ++ steps) s.done s.ended (s.left - list.length steps)
 
-fn resting s atom -> r : s~State, atom~Term, r~State, r.left <= s.left
+fn resting s atom -> r : s~State, atom~Term, r~State, r.left <= s.left, list.length r.steps + r.left <= list.length s.steps + s.left
     State (s.given ++ [atom]) s.steps s.done s.ended s.left
 
-fn cut s -> r : s~State, r~State, r.left <= s.left
+fn cut s -> r : s~State, r~State, r.left <= s.left, list.length r.steps + r.left <= list.length s.steps + s.left
     if going s then State s.given s.steps s.done Short s.left else s
 
-fn derived s a b -> r : s~State, a~Nat, b~Nat, r~State, r.left <= s.left
+fn derived s a b -> r : s~State, a~Nat, b~Nat, r~State, r.left <= s.left, list.length r.steps + r.left <= list.length s.steps + s.left
     if going s then State s.given s.steps ((a, b) :: s.done) s.ended s.left else s
 
 # `k` and the terms above it in the proof forest, `k` first, and whether
@@ -503,7 +509,8 @@ export fn explain_within g a b fuel work -> r : g~Egraph, a~Nat, b~Nat, fuel~Nat
     else
         Some (finished (explained g a b fuel (State [] [] [] Whole work)) work)
 
-fn finished s work -> r : s~State, work~Nat, s.left <= work, r~Explanation, r.left <= work
+fn finished s work -> r : s~State, work~Nat, s.left <= work, list.length s.steps + s.left <= work, r~Explanation,
+                          r.left <= work, list.length r.steps <= work - r.left
     Explanation (dedup s.given []) s.steps s.ended s.left
 
 fn dedup ts seen -> r : ts~List Term, seen~List Term, r~List Term
@@ -511,14 +518,14 @@ fn dedup ts seen -> r : ts~List Term, seen~List Term, r~List Term
         []        -> list.reverse seen
         t :: rest -> if list.contains seen t then dedup rest seen else dedup rest (t :: seen)
 
-fn each g pairs fuel s -> r : g~Egraph, pairs~List (Nat, Nat), fuel~Nat, s~State, r~State, r.left <= s.left
+fn each g pairs fuel s -> r : g~Egraph, pairs~List (Nat, Nat), fuel~Nat, s~State, r~State, r.left <= s.left, list.length r.steps + r.left <= list.length s.steps + s.left
     match pairs
         []             -> s
         (a, b) :: rest -> each g rest fuel (explained g a b fuel s)
 
 # The steps deriving `(= a b)`, after those of `s`: none if they already
 # derive it, `Symm` if they derive `(= b a)`. A unit of work for the pair.
-fn explained g a b fuel s -> r : g~Egraph, a~Nat, b~Nat, fuel~Nat, s~State, r~State, r.left <= s.left
+fn explained g a b fuel s -> r : g~Egraph, a~Nat, b~Nat, fuel~Nat, s~State, r~State, r.left <= s.left, list.length r.steps + r.left <= list.length s.steps + s.left
     decreasing fuel
     let ta = term_of g a
     let tb = term_of g b
@@ -540,7 +547,7 @@ fn explained g a b fuel s -> r : g~Egraph, a~Nat, b~Nat, fuel~Nat, s~State, r~St
 # The links in order, each deriving `(= u v)`; after the first, `Trans`
 # joins `(= first u)` and `(= u v)` into `(= first v)`.
 fn chain g first links fuel s -> r : g~Egraph, first~Term, links~List (Nat, Nat, Why), fuel~Nat, s~State, r~State,
-                                     r.left <= s.left
+                                     r.left <= s.left, list.length r.steps + r.left <= list.length s.steps + s.left
     decreasing fuel
     match links
         []                  -> s
@@ -558,7 +565,7 @@ fn chain g first links fuel s -> r : g~Egraph, first~Term, links~List (Nat, Nat,
 
 # Steps deriving `(= tu tv)` for one link.
 fn link g u v tu tv why fuel s -> r : g~Egraph, u~Nat, v~Nat, tu~Term, tv~Term, why~Why, fuel~Nat, s~State, r~State,
-                                      r.left <= s.left
+                                      r.left <= s.left, list.length r.steps + r.left <= list.length s.steps + s.left
     decreasing fuel
     match why
         Given atom    -> if atom == cert.eq tu tv then resting s atom else made (resting s atom) [Symm tv tu]
@@ -571,7 +578,7 @@ fn link g u v tu tv why fuel s -> r : g~Egraph, u~Nat, v~Nat, tu~Term, tv~Term, 
 # Steps deriving `(= tu tv)` for two applications of one head: each pair
 # of arguments that differ, then `Cong`.
 fn congruence g u v tu tv fuel s -> r : g~Egraph, u~Nat, v~Nat, tu~Term, tv~Term, fuel~Nat, s~State, r~State,
-                                        r.left <= s.left
+                                        r.left <= s.left, list.length r.steps + r.left <= list.length s.steps + s.left
     decreasing fuel
     match (node g u, node g v)
         (Some nu, Some nv) ->
@@ -585,7 +592,7 @@ fn congruence g u v tu tv fuel s -> r : g~Egraph, u~Nat, v~Nat, tu~Term, tv~Term
         _                  -> cut s
 
 # The steps deriving the equality of each pair of arguments that differ.
-fn arguments g ks ls fuel s -> r : g~Egraph, ks~List Nat, ls~List Nat, fuel~Nat, s~State, r~State, r.left <= s.left
+fn arguments g ks ls fuel s -> r : g~Egraph, ks~List Nat, ls~List Nat, fuel~Nat, s~State, r~State, r.left <= s.left, list.length r.steps + r.left <= list.length s.steps + s.left
     decreasing fuel
     match (ks, ls)
         (k :: kr, l :: lr) ->
