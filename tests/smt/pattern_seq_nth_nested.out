@@ -1,4 +1,8 @@
 -- stdout
-(error "line 3 column 73: a `:pattern`'s terms are in the subset `ckc` writes only as applications of `select`, of `seq.nth` (not inside another `seq.nth`) or of a function, constructor, tester or selector the query declares (not one `define-fun` defines: Z3 expands it), without `let` or `lambda` inside")
+(set-logic ALL)
+(declare-const xs (Seq (Seq Int)))
+(assert (forall ((k Int)) (! (>= (seq.nth (seq.nth xs 0) k) 0) :pattern ((seq.nth (seq.nth xs 0) k)))))
+(assert (not (>= (seq.nth (seq.nth xs 0) 1) 0)))
+(check-sat)
 -- stderr
--- exit 1
+-- exit 0
