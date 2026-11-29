@@ -804,8 +804,15 @@ fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
     }
     // Native code (#555): one in-memory module for all of this program's checks.
     let mut ev = native::eval::Evaluator::new(&e.g);
+    let mut ends = elab::settle::Ends::default();
     for (m, span, t) in &e.checks {
         if !mods.contains(m) {
+            continue;
+        }
+        // A `check` runs only code known to end (§5.3): one calling a
+        // function whose measure isn't proved is set aside, and the proofs
+        // phase reports the measure.
+        if !e.ends(t, &mut ends) {
             continue;
         }
         match ev.eval(t) {

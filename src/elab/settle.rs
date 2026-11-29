@@ -30,6 +30,18 @@ pub struct Early {
     pub counts: HashMap<String, usize>,
 }
 
+/// What `Elab::ends` found, kept between its calls.
+#[derive(Default)]
+pub struct Ends {
+    /// Each function's measure obligations, by their index in
+    /// `Elab::obligations`.
+    measures: Option<HashMap<DefId, Vec<usize>>>,
+    /// Definitions found to end, with everything they reach.
+    ended: HashSet<DefId>,
+    /// Functions whose measure isn't proved.
+    endless: HashSet<DefId>,
+}
+
 impl Early {
     /// Was obligation `o`, at index `k`, proved already?
     pub fn proved(&self, k: usize, o: &Obligation) -> bool {
@@ -208,6 +220,68 @@ impl Elab {
         } else {
             self.early.borrow_mut().unsettled = unsettled;
         }
+    }
+
+    /// Does every function closed term `t` reaches, through constants and
+    /// functions' bodies, end (§5.3)? Before native code runs `t` at compile
+    /// time, outside the type checker (whose values need their functions
+    /// proved, `def_proved`): a `check`. A function recursing by a measure,
+    /// written or guessed, ends once its measure is proved: those not
+    /// proved yet are proved now, each module's at once, and the proofs
+    /// phase takes them as proved; one that isn't proved is reported there.
+    /// A module proved already with no errors, or remembered so, ends.
+    pub fn ends(&self, t: &Tm, memo: &mut Ends) -> bool {
+        if memo.measures.is_none() {
+            let mut by: HashMap<DefId, Vec<usize>> = HashMap::new();
+            for (k, o) in self.obligations.iter().enumerate() {
+                if let (ObKind::Measure { .. }, Some(d)) = (&o.kind, o.owner) {
+                    by.entry(d).or_default().push(k);
+                }
+            }
+            memo.measures = Some(by);
+        }
+        let mut todo = Vec::new();
+        crate::core::defs_in(t, &mut todo);
+        let mut seen = HashSet::new();
+        while let Some(d) = todo.pop() {
+            if memo.ended.contains(&d) || !seen.insert(d) {
+                continue;
+            }
+            if memo.endless.contains(&d) {
+                return false;
+            }
+            let Some(info) = self.g.defs.get(d.0 as usize) else { return false };
+            let Some(b) = &info.body else { continue };
+            crate::core::defs_in(b, &mut todo);
+            if self.proved_already(&info.module) {
+                continue;
+            }
+            // Its measures' obligations, and its group's guessed measure.
+            let early = self.early.borrow();
+            let ks: Vec<usize> = memo.measures.as_ref().and_then(|m| m.get(&d)).into_iter().flatten().copied().filter(|&k| !early.proved(k, &self.obligations[k])).collect();
+            let gs: Vec<&termination::GuessGroup> = self.guess_groups.iter().filter(|g| g.members.contains(&d) && !early.guesses.contains(&g.members)).collect();
+            drop(early);
+            if ks.is_empty() && gs.is_empty() {
+                continue;
+            }
+            let these: Vec<&Obligation> = ks.iter().map(|&k| &self.obligations[k]).collect();
+            let Some(proved) = crate::verify::prove_now(self, &info.module, &these, &gs) else {
+                memo.endless.insert(d);
+                return false;
+            };
+            let mut early = self.early.borrow_mut();
+            early.obs.extend(ks);
+            early.guesses.extend(gs.into_iter().map(|g| g.members.clone()));
+            *early.counts.entry(info.module.to_string()).or_default() += proved;
+        }
+        memo.ended.extend(seen);
+        true
+    }
+
+    /// Was module `m` proved already, or remembered so (#628), with no
+    /// errors?
+    fn proved_already(&self, m: &str) -> bool {
+        crate::verify::proved_before(self, m).is_some_and(|v| !v.diags.iter().any(|d| d.is_error()))
     }
 
     /// Does constant or function `d` use itself?

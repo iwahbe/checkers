@@ -720,12 +720,7 @@ pub fn proofs(e: &Elab, user: &str) -> Verified {
 /// known at compile time (§8.9) or in the proofs phase, and a module
 /// verified before builds no queries for either.
 pub fn proved(e: &Elab, user: &str) -> Verified {
-    if let Some(v) = e.module_proofs.borrow().get(user) {
-        return v.clone();
-    }
-    if let Some(r) = module_keys(e).get(user).and_then(|k| recall(k)) {
-        let v = Verified { diags: r.warnings, proved: r.proved, asked: 0, reused: 0 };
-        e.module_proofs.borrow_mut().insert(user.to_string(), v.clone());
+    if let Some(v) = proved_before(e, user) {
         return v;
     }
     e.proving.borrow_mut().insert(user.to_string());
@@ -733,6 +728,18 @@ pub fn proved(e: &Elab, user: &str) -> Verified {
     e.proving.borrow_mut().remove(user);
     e.module_proofs.borrow_mut().insert(user.to_string(), v.clone());
     v
+}
+
+/// Module `user`'s obligations, if proved already in this program or
+/// remembered from a check before (#628): what that gave. Proves nothing.
+pub fn proved_before(e: &Elab, user: &str) -> Option<Verified> {
+    if let Some(v) = e.module_proofs.borrow().get(user) {
+        return Some(v.clone());
+    }
+    let r = module_keys(e).get(user).and_then(|k| recall(k))?;
+    let v = Verified { diags: r.warnings, proved: r.proved, asked: 0, reused: 0 };
+    e.module_proofs.borrow_mut().insert(user.to_string(), v.clone());
+    Some(v)
 }
 
 fn verify(e: &Elab, user: &str) -> Verified {
