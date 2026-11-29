@@ -5,8 +5,9 @@
 # on a corpus of queries (`compare`).
 # `main parse` reads a query on standard input and writes it back.
 # `main why` reads a query on standard input and writes our answer with
-# its evidence's size or its reason: `valid: N steps, M learned` (`M` clauses learned from conflicts), or
-# `unknown: REASON`.
+# its evidence's size or its reason: `valid: N steps, M learned, R rounds`
+# (`M` clauses learned from conflicts in the last of `R` rounds of the
+# search; `1 round` for one), or `unknown: REASON`.
 # `main clauses` reads a query on standard input and writes, in DIMACS
 # form, the clauses `solve` searches (`solve.clauses_of`), for checking the
 # search against another SAT solver.
@@ -117,17 +118,17 @@ fn why_stdin io -> code : io~Term, code~ExitCode
             match smtlib.parse src
                 Ok q  ->
                     let out = solve.solve (solve.prepare q.context) q.goal reply.LIMITS
-                    let _ = terminal.write_bytes (why out.answer out.learned) io
+                    let _ = terminal.write_bytes (why out.answer out.learned out.rounds) io
                     Success
                 Err e ->
                     let _ = terminal.write_bytes (error_line src e) io
                     Failure 1
 
-fn why a learned -> r : a~solve.Answer c goal, learned~Nat, r~Bytes
+fn why a learned rounds -> r : a~solve.Answer c goal, learned~Nat, rounds~Nat, r~Bytes
     match a
         Valid refutation ->
             let steps = smtlib.numeral (list.length refutation.steps)
-            b"valid: " ++ steps ++ b" steps, " ++ smtlib.numeral learned ++ b" learned\n"
+            b"valid: " ++ steps ++ b" steps, " ++ smtlib.numeral learned ++ b" learned, " ++ smtlib.numeral rounds ++ (if rounds == 1 then b" round\n" else b" rounds\n")
         Invalid _        -> b"invalid\n"
         Unknown g _      -> b"unknown: " ++ reply.reason g ++ b"\n"
 

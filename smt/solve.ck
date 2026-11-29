@@ -8,12 +8,15 @@
 # The search is conflict-driven clause learning (`smt.cdcl`, #750) over the
 # facts, the goal taken as false, and the clauses the Boolean structure of
 # their terms gives (`cert.structure_clause`), each atom a Boolean unknown.
-# A refutation it finds is the clauses it used and the clauses it learned,
-# each learned one a `Resolve` step. Where the clauses can all be satisfied
-# it gives up (`Incomplete`): a satisfying assignment of the Boolean
-# structure is not a model of the query, so it never answers `Invalid`;
-# that needs the theories (S6e). The search is not proved; its answers are
-# checked.
+# An assignment it finds is checked against equality and congruence
+# (`smt.euf`, #751); one equality rules out gives the clauses that rule it
+# out, equality's axioms as `Refl`, `Symm`, `Trans` and `Cong` steps, and
+# the search runs again with them (theory clauses on demand). A refutation
+# it finds is the clauses it used and the clauses it learned, each learned
+# one a `Resolve` step. Where an assignment survives the check it gives up
+# (`Incomplete`): that is not a model of the query, so it never answers
+# `Invalid`; that needs the other theories (S6d, S6e). The search is not
+# proved; its answers are checked.
 
 module solve
 
@@ -23,7 +26,8 @@ import term (Term, Context, ConstOf, Var, App, Let, Lam)
 import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq)
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
-import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit)
+import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong)
+import euf
 
 # How much work `solve` may do, in its own units (#72, design 5): here, one
 # unit per term looked at, per clause made, per literal numbered, and in the
@@ -39,10 +43,11 @@ export enum GiveUp
     # The query needs something it doesn't do, named by `what`.
     Unsupported what : what~String
     # Nothing left to try: the search found an assignment of true and false
-    # to the atoms (each an unknown of its own) that satisfies every clause
-    # it has, the Boolean structure of the facts and the goal taken as
-    # false, and it has no theory to rule the assignment out. That is not a
-    # model of the query: an atom's theory may make it impossible.
+    # to the atoms that satisfies every clause it has (the Boolean
+    # structure of the facts and the goal taken as false, and the clauses
+    # equality added), and that equality and congruence don't rule out.
+    # That is not a model of the query: another theory (arithmetic,
+    # datatypes, arrays, quantifiers) may make it impossible.
     Incomplete
 
 # The work shared by every goal under `c`. Persistent: extending it with
@@ -80,12 +85,15 @@ export fn verdict a -> v : a~Answer c goal, v~Verdict
 
 # The answer, the work it took, and, where the search found a refutation
 # (`cert.checks` accepting it or not), how many clauses it learned from
-# conflicts: none when unit propagation alone found it. 0 where it found
-# none.
+# conflicts in its last round (the one that found it): none when unit
+# propagation alone found it. 0 where it found none. `rounds` is the round it
+# ended in: 1 for the first search, one more each time equality added
+# clauses; 0 if the first round's clauses weren't made.
 export record Outcome c goal lim : c~ghost Context, goal~ghost Term, lim~ghost Limits
     answer~Answer c goal
     work~Nat, work <= lim.work
     learned~Nat
+    rounds~Nat
 
 # A pure function of its arguments: the same answer whatever else was solved.
 export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome c goal lim
@@ -94,34 +102,82 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
     # What making the clauses used.
     let spent = lim.work - made.left
     if not made.done
-        Outcome (Unknown OutOfWork None) spent 0
+        Outcome (Unknown OutOfWork None) spent 0 0
     else
-        let numbered = numbered_clauses made.inputs made.left
-        if not numbered.done
-            Outcome (Unknown OutOfWork None) (lim.work - numbered.left) 0
-        else
-            let found = cdcl.search_clauses numbered.atoms.count numbered.clauses numbered.left
-            let work = lim.work - found.left
-            match found.ended
-                Unsatisfiable derived learned ->
-                    let refutation = refutation_of made.inputs (array.from_list (list.reverse numbered.atoms.terms)) derived
-                    if cert.checks c goal refutation
-                        Outcome (Valid refutation) work learned
-                    else
-                        # The checker refused what the search found: the
-                        # goal isn't a closed `Bool` term of `c` (never so
-                        # for a query's, `smtlib.query_goal_boolean`), or
-                        # the search has a bug. Never an answer.
-                        Outcome (Unknown (Unsupported "a refutation `cert.checks` rejects") None) work learned
-                Satisfied values              ->
-                    if satisfies (array.from_list values) numbered.clauses
-                        Outcome (Unknown Incomplete None) work 0
-                    else
-                        # The search says every clause is satisfied, and
-                        # one isn't: a bug. Never an answer.
-                        Outcome (Unknown (Unsupported "an assignment the search found doesn't satisfy its clauses") None) work 0
-                Failed what                   -> Outcome (Unknown (Unsupported ("the search erred: " ++ what)) None) work 0
-                Exhausted                     -> Outcome (Unknown OutOfWork None) work 0
+        rounds p goal lim made.inputs [] made.left 1
+
+# The search over `inputs`, and, while what it finds is an assignment that
+# equality rules out, again with the clauses that rule it out added
+# (`equality`, `step_inputs`): equality's axioms, which `cert.checks`
+# checks like any other step. `theory` are the steps added so far. Every
+# round spends work, so the rounds end.
+fn rounds p goal lim inputs theory budget round -> r : p~Prepared c, goal~Term, lim~Limits, inputs~List Input,
+                                                       theory~List Step,
+                                                       budget~Nat, budget <= lim.work, round~Nat, r~Outcome c goal lim
+    decreasing budget
+    let c = p.context
+    let numbered = numbered_clauses inputs budget
+    if not numbered.done
+        Outcome (Unknown OutOfWork None) (lim.work - numbered.left) 0 round
+    else
+        let found = cdcl.search_clauses numbered.atoms.count numbered.clauses numbered.left
+        let work = lim.work - found.left
+        let atoms = array.from_list (list.reverse numbered.atoms.terms)
+        match found.ended
+            Unsatisfiable derived learned ->
+                let refutation = refutation_of inputs atoms derived
+                if cert.checks c goal refutation
+                    Outcome (Valid refutation) work learned round
+                else
+                    # The checker refused what the search found: the
+                    # goal isn't a closed `Bool` term of `c` (never so
+                    # for a query's, `smtlib.query_goal_boolean`), or
+                    # the search or the equality check has a bug. Never
+                    # an answer.
+                    Outcome (Unknown (Unsupported "a refutation `cert.checks` rejects") None) work learned round
+            Satisfied values              ->
+                let vals = array.from_list values
+                if not (satisfies vals numbered.clauses)
+                    # The search says every clause is satisfied, and
+                    # one isn't: a bug. Never an answer.
+                    Outcome (Unknown (Unsupported "an assignment the search found doesn't satisfy its clauses") None) work 0 round
+                else
+                    let checked = equality c atoms vals found.left
+                    match checked.found
+                        Consistent      ->
+                            if checked.complete
+                                Outcome (Unknown Incomplete None) (lim.work - checked.left) 0 round
+                            else
+                                Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - checked.left) 0 round
+                        Short           ->
+                            Outcome (Unknown (Unsupported "an explanation of an equality ran out of fuel") None) (lim.work - checked.left) 0 round
+                        NoWork          -> Outcome (Unknown OutOfWork None) (lim.work - checked.left) 0 round
+                        Conflicts steps ->
+                            # Comparing each step with those before it:
+                            # charged as `steps` times all the steps.
+                            let cost = list.length steps * (list.length theory + list.length steps)
+                            if cost + 1 > checked.left
+                                Outcome (Unknown OutOfWork None) lim.work 0 round
+                            else
+                                let fresh = new_steps steps theory []
+                                if fresh == []
+                                    # Not expected: the clauses of a conflict
+                                    # rule out the assignment by unit
+                                    # propagation, so a search that already
+                                    # had them can't have found it. A bug if
+                                    # it happens; never an answer.
+                                    Outcome (Unknown (Unsupported "the equality check found only clauses the search already had") None) (lim.work - checked.left) 0 round
+                                else
+                                    match step_inputs c goal fresh
+                                        Some more ->
+                                            rounds p goal lim (inputs ++ more) (theory ++ fresh) (checked.left - cost - 1) (round + 1)
+                                        None      ->
+                                            # Not expected: equality makes
+                                            # its steps from the e-graph's
+                                            # terms, closed and of one sort.
+                                            Outcome (Unknown (Unsupported "a step the equality check made has no clause") None) (lim.work - checked.left) 0 round
+            Failed what                   -> Outcome (Unknown (Unsupported ("the search erred: " ++ what)) None) work 0 round
+            Exhausted                     -> Outcome (Unknown OutOfWork None) work 0 round
 
 # Whether every clause has a literal true under `values` (atom `v`'s value
 # is `values[v]`).
@@ -132,11 +188,12 @@ fn satisfies values clauses -> r : values~Array Bool, clauses~List (List Nat), r
 
 # The clauses `solve` searches for `goal` under `p`: over atoms numbered
 # from 0, atom `v` true the literal `2 v` and false `2 v + 1` (`smt.cdcl`'s);
-# none if `lim` runs out before they are made. For measuring the search
-# against another SAT solver: `solve` should refute the goal exactly when
-# these can't all be satisfied, unless it runs out of work. That is
-# measured (`scripts/smt-propositional.py`, `scripts/smt-generate.py`), not
-# proved.
+# none if `lim` runs out before they are made. These are the first round's
+# clauses, the Boolean structure's, before equality adds any. For measuring
+# the search against another SAT solver: `solve` should refute the goal
+# when these can't all be satisfied, unless it runs out of work, and may
+# refute it when they can (by equality). That is measured
+# (`scripts/smt-propositional.py`, `scripts/smt-generate.py`), not proved.
 export record Clauses
     atoms~Nat
     clauses~List (List Nat)
@@ -328,6 +385,228 @@ fn head_hash h -> r : h~Head, r~Nat
 
 fn mix h x -> r : h~Nat, x~Nat, r~Nat
     (h * 1000003 + x) % 4294967291
+
+# ── Equality ─────────────────────────────────────────────────────────────────
+# An assignment the search found, checked against equality and congruence
+# (`smt.euf`): the equalities assigned true are merged; a conflict is an
+# equality assigned false whose sides are in one class, or two
+# applications of one head, one true and one false, whose arguments are
+# in one class each. Each conflict gives the steps that rule it out: the
+# explanation's `Symm`, `Trans` and `Cong` (and, for two applications,
+# `Cong` of them and the structure of the equality it gives). `=` between
+# `Bool`s is a connective (`term.IffOf`), not an equality here.
+#
+# What isn't a conflict here, and stays `Incomplete`: two different
+# numerals, constructors or other values in one class (arithmetic and
+# datatypes are their own theories), and anything under a `let` or a
+# `lambda` (a leaf of the e-graph).
+
+enum Found
+    Consistent
+    Conflicts steps : steps~List Step
+    # An explanation that ran out of its fuel (`euf.Explanation.complete`).
+    Short
+    NoWork
+
+record Checked
+    found~Found
+    # Whether the e-graph's closure finished (`euf.complete`).
+    complete~Bool
+    left~Nat
+
+# An equality atom's sides, if they aren't `Bool`s.
+fn sides c t -> r : c~Context, t~Term, r~Option (Term, Term)
+    match t
+        App (Prim Eq) [x, y] ->
+            match term.sort_of (term.signature c) [] x
+                Ok s  -> if s == term.Bool then None else Some (x, y)
+                Err _ -> None
+        _                    -> None
+
+# An application that isn't a connective or an equality: a predicate.
+fn is_predicate t -> r : t~Term, r~Bool
+    match t
+        App (Prim _) _ -> False
+        App _ _        -> term.structure t == term.Atom
+        _              -> False
+
+record Split
+    equal~List (Term, Term, Term)
+    unequal~List (Term, Term, Term)
+    holds~List Term
+    fails~List Term
+
+# The atoms by kind, with their values: atom `v` is `atoms[v]`, its value
+# `values[v]`.
+fn split c atoms values v acc -> r : c~Context, atoms~Array Term, values~Array Bool, v~Nat, v <= len atoms, acc~Split,
+                                     r~Split
+    decreasing len atoms - v
+    if v < len atoms
+        let t = atoms[v]
+        let b = v < len values and values[v]
+        let next = match sides c t
+            Some (x, y) ->
+                if b
+                    Split ((x, y, t) :: acc.equal) acc.unequal acc.holds acc.fails
+                else
+                    Split acc.equal ((x, y, t) :: acc.unequal) acc.holds acc.fails
+            None        ->
+                if is_predicate t
+                    if b then Split acc.equal acc.unequal (t :: acc.holds) acc.fails else Split acc.equal acc.unequal acc.holds (t :: acc.fails)
+                else
+                    acc
+        split c atoms values (v + 1) next
+    else
+        acc
+
+# The equalities assigned true merged, in order.
+fn merge_all g eqs -> r : g~euf.Egraph, eqs~List (Term, Term, Term), r~euf.Egraph
+    match eqs
+        []                -> g
+        (x, y, t) :: rest ->
+            let (g1, a) = euf.add g x
+            let (g2, b) = euf.add g1 y
+            merge_all (euf.merge g2 a b (euf.Given t)) rest
+
+# The sides of each equality assigned false added, as numbers.
+fn add_sides g eqs -> r : g~euf.Egraph, eqs~List (Term, Term, Term), r~(euf.Egraph, List (Nat, Nat))
+    match eqs
+        []                -> (g, [])
+        (x, y, _) :: rest ->
+            let (g1, a) = euf.add g x
+            let (g2, b) = euf.add g1 y
+            let (g3, more) = add_sides g2 rest
+            (g3, (a, b) :: more)
+
+fn add_terms g ts -> r : g~euf.Egraph, ts~List Term, r~euf.Egraph
+    match ts
+        []        -> g
+        t :: rest ->
+            let (g1, _) = euf.add g t
+            add_terms g1 rest
+
+# The assignment `values` of `atoms`, checked against equality within
+# `budget`. Charged: four units per atom (looking at it, adding the terms
+# it brings, at most two, and merging at most once), a unit per pair of
+# applications compared, and the explanations' work (`euf.explain`: a
+# unit per pair explained and per step made). Not charged: the e-graph's
+# closure inside `add` and `merge`, which its own fuel bounds (`count² + 1`
+# per call, `count` the terms added). Running out leaves no work
+# (`NoWork`, `left` 0).
+fn equality c atoms values budget -> r : c~Context, atoms~Array Term, values~Array Bool, budget~Nat, r~Checked,
+                                         r.left <= budget
+    if 4 * len atoms > budget
+        Checked NoWork True 0
+    else
+        let s = split c atoms values 0 (Split [] [] [] [])
+        let (g1, unequal) = add_sides (merge_all euf.empty s.equal) s.unequal
+        # The predicates' terms are added for their congruences; `against`
+        # adds their arguments again, and uses the e-graph that gives.
+        let g = add_terms g1 (s.holds ++ s.fails)
+        let left = budget - 4 * len atoms
+        let a = unequal_conflicts g unequal [] left
+        match a.found
+            Conflicts first ->
+                let b = predicate_conflicts g s.holds s.fails first a.left
+                Checked b.found (euf.complete g) b.left
+            _               -> Checked a.found (euf.complete g) a.left
+
+# How an explanation within the work left ended, for `Checked`: its steps,
+# or why there are none.
+fn ending e -> r : e~euf.Explanation, r~Option Found
+    match e.ended
+        Whole  -> None
+        Short  -> Some Short
+        NoWork -> Some NoWork
+
+# The steps for each equality assigned false whose sides `(a, b)` are in
+# one class.
+fn unequal_conflicts g ts steps budget -> r : g~euf.Egraph, ts~List (Nat, Nat), steps~List Step, budget~Nat, r~Checked,
+                                              r.left <= budget
+    match ts
+        []             -> Checked (Conflicts steps) True budget
+        (a, b) :: rest ->
+            match euf.explain g a b budget
+                Some e ->
+                    match ending e
+                        Some NoWork -> Checked NoWork True 0
+                        Some other  -> Checked other True e.left
+                        None        -> unequal_conflicts g rest (steps ++ e.steps) e.left
+                None   -> unequal_conflicts g rest steps budget
+
+# The steps for each pair of applications of one head, one true and one
+# false, with their arguments in one class each.
+fn predicate_conflicts g holds fails steps budget -> r : g~euf.Egraph, holds~List Term, fails~List Term, steps~List Step,
+                                                         budget~Nat, r~Checked, r.left <= budget
+    match holds
+        []        -> Checked (if steps == [] then Consistent else Conflicts steps) True budget
+        t :: rest ->
+            let one = against g t fails steps budget
+            match one.found
+                Conflicts more -> predicate_conflicts g rest fails more one.left
+                _              -> one
+
+fn against g t fails steps budget -> r : g~euf.Egraph, t~Term, fails~List Term, steps~List Step, budget~Nat, r~Checked,
+                                         r.left <= budget
+    match fails
+        []        -> Checked (Conflicts steps) True budget
+        u :: rest ->
+            if budget == 0
+                Checked NoWork True 0
+            else
+                let one = congruence g t u (budget - 1)
+                match one.found
+                    Conflicts more -> against g t rest (steps ++ more) one.left
+                    Consistent     -> against g t rest steps one.left
+                    _              -> one
+
+# If `t` and `u` apply one head to arguments in one class each: the steps
+# deriving `(= t u)` and the structure of that equality between `Bool`s
+# (`Conflicts`), within `budget`; `Consistent` if they don't.
+fn congruence g t u budget -> r : g~euf.Egraph, t~Term, u~Term, budget~Nat, r~Checked, r.left <= budget
+    match (t, u)
+        (App h xs, App k ys) ->
+            if h != k or list.length xs != list.length ys
+                Checked Consistent True budget
+            else
+                let (g1, ks) = euf.add_all g xs
+                let (g2, ls) = euf.add_all g1 ys
+                match euf.explain_all g2 (differing ks ls) budget
+                    Some e ->
+                        match ending e
+                            Some NoWork -> Checked NoWork True 0
+                            Some other  -> Checked other True e.left
+                            None        ->
+                                let p = cert.eq t u
+                                let more = [Cong h xs ys, Structure p 0, Structure p 1, Structure p 2, Structure p 3]
+                                if list.length more > e.left
+                                    Checked NoWork True 0
+                                else
+                                    Checked (Conflicts (e.steps ++ more)) True (e.left - list.length more)
+                    None   -> Checked Consistent True budget
+        _                    -> Checked Consistent True budget
+
+# The pairs of arguments that differ.
+fn differing ks ls -> r : ks~List Nat, ls~List Nat, r~List (Nat, Nat)
+    match (ks, ls)
+        (k :: kr, l :: lr) -> if k == l then differing kr lr else (k, l) :: differing kr lr
+        _                  -> []
+
+# The steps of `steps` that aren't in `old` or before them in `steps`.
+fn new_steps steps old acc -> r : steps~List Step, old~List Step, acc~List Step, r~List Step
+    match steps
+        []        -> list.reverse acc
+        s :: rest -> if list.contains old s or list.contains acc s then new_steps rest old acc else new_steps rest old (s :: acc)
+
+# Each step as an input: its clause and the step; `None` if a step has no
+# clause (`cert.step_clause`).
+fn step_inputs c goal steps -> r : c~Context, goal~Term, steps~List Step, r~Option (List Input)
+    match steps
+        []        -> Some []
+        s :: rest ->
+            match (cert.step_clause c goal s, step_inputs c goal rest)
+                (Some cl, Some more) -> Some (Input cl s :: more)
+                _                    -> None
 
 # ── The refutation ───────────────────────────────────────────────────────────
 
