@@ -2673,22 +2673,41 @@ export lemma neg_meaning c m a v : c~Context, m~Model, a~Term, v~Value, eval c m
         _              -> False
     proof
         let sig = term.signature c
-        let low = level AsGiven c m m.fuel
         have eval_is c m (App (Prim Neg) [a])
-        have app_value low AsGiven c m [] [] (Prim Neg) [a]
         have term.sort_of_app sig [] (Prim Neg) [a]
         have term.sorts_of_cons sig [] a []
         have eval_is c m a
         match term.sort_of sig [] a
-            Ok _  -> have closed c a
+            Ok _  ->
+                have closed c a
+                have neg_value (level AsGiven c m m.fuel) AsGiven c m [] [] a v
             Err _ -> auto
+
+lemma neg_value low mode c m env senv a v : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                            senv~List Sort, a~Term, v~Value,
+                                            value low mode c m env senv (App (Prim Neg) [a]) == Ok v
+    ensures match value low mode c m env senv a
+        Ok (Integer x) -> v == Integer (0 - x)
+        _              -> False
+    proof
+        have app_value low mode c m env senv (Prim Neg) [a]
+        match value low mode c m env senv a
+            Ok (Integer _) -> auto
+            Ok _           -> auto
+            Err _          -> auto
 
 # A numeral's value, where it has one, is its number.
 export lemma num_meaning c m n v : c~Context, m~Model, n~Nat, v~Value, eval c m (App (Num n) []) == Ok v
     ensures v == Integer n
     proof
         have eval_is c m (App (Num n) [])
-        have app_value (level AsGiven c m m.fuel) AsGiven c m [] [] (Num n) []
+        have num_value (level AsGiven c m m.fuel) AsGiven c m [] [] n
+
+lemma num_value low mode c m env senv n : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                          senv~List Sort, n~Nat
+    ensures value low mode c m env senv (App (Num n) []) == Ok (Integer n)
+    proof
+        have app_value low mode c m env senv (Num n) []
 
 # Congruence: one head applied to arguments of the same sorts, whose
 # values (or lack of one) are the same, gives the same value (or the same

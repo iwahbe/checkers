@@ -961,7 +961,6 @@ export lemma sum_meaning c m t v : c~Context, m~Model, t~Term, v~Int, model.eval
                         let (xs, _) = sum_of a
                         let (ys, _) = sum_of b
                         have append_value c m xs ys
-                    _                                -> auto
             App (Prim Sub) [a, b] ->
                 have model.int_meaning c m Sub a b (Integer v)
                 match (model.eval c m a, model.eval c m b)
@@ -972,7 +971,6 @@ export lemma sum_meaning c m t v : c~Context, m~Model, t~Term, v~Int, model.eval
                         let (ys, _) = sum_of b
                         have scale_value c m (-1) ys
                         have append_value c m xs (scale (-1) ys)
-                    _                                -> auto
             App (Prim Neg) [a]    ->
                 have model.neg_meaning c m a (Integer v)
                 match model.eval c m a
@@ -980,7 +978,6 @@ export lemma sum_meaning c m t v : c~Context, m~Model, t~Term, v~Int, model.eval
                         have sum_meaning c m a x
                         let (xs, _) = sum_of a
                         have scale_value c m (-1) xs
-                    _              -> auto
             App (Prim Mul) [a, b] ->
                 have model.int_meaning c m Mul a b (Integer v)
                 match (model.eval c m a, model.eval c m b)
@@ -988,10 +985,29 @@ export lemma sum_meaning c m t v : c~Context, m~Model, t~Term, v~Int, model.eval
                         have sum_meaning c m a x
                         have sum_meaning c m b y
                         match (sum_of a, sum_of b)
-                            (([], i), (ys, _)) -> have scale_value c m i ys
-                            ((xs, _), ([], j)) -> have scale_value c m j xs
+                            (([], i), (ys, j)) ->
+                                have scale_value c m i ys
+                                match terms_value c m ys
+                                    Some w ->
+                                        have sum_of t == (scale i ys, i * j)
+                                        have terms_value c m (scale i ys) == Some (i * w)
+                                        have x == i
+                                        have y == w + j
+                                        have v == x * y
+                                        have i * (w + j) == i * w + i * j
+                                    None   -> auto
+                            ((xs, i), ([], j)) ->
+                                have scale_value c m j xs
+                                match terms_value c m xs
+                                    Some w ->
+                                        have sum_of t == (scale j xs, i * j)
+                                        have terms_value c m (scale j xs) == Some (j * w)
+                                        have x == w + i
+                                        have y == j
+                                        have v == x * y
+                                        have (w + i) * j == j * w + i * j
+                                    None   -> auto
                             _                  -> auto
-                    _                                -> auto
             _                     -> auto
 
 # `a - b <= k` holds exactly when the values do.
@@ -1019,6 +1035,14 @@ export lemma constraints_hold c m l cs : c~Context, m~Model, l~Lit, cs~List Cons
             App (Prim Gt) [a, b] -> have comparison_holds c m Gt a b l.pos
             _                    -> auto
 
+# `x` and `y` compared by `op` (`<=`, `<`, `>=`, else `>`).
+fn compared op x y -> r : op~term.Op, x~Int, y~Int, r~Bool
+    match op
+        Le -> x <= y
+        Lt -> x < y
+        Ge -> x >= y
+        _  -> x > y
+
 # A comparison whose value is `p`: the values of its sides, compared.
 lemma comparison_holds c m op a b p : c~Context, m~Model, op~term.Op, a~Term, b~Term, p~Bool,
                                       op == Le or op == Lt or op == Ge or op == Gt,
@@ -1027,11 +1051,7 @@ lemma comparison_holds c m op a b p : c~Context, m~Model, op~term.Op, a~Term, b~
         (Ok (Integer x), Ok (Integer y)) ->
             satisfied c m (at_most a b 0) == (x <= y) and satisfied c m (at_most b a (-1)) == (y < x)
                 and satisfied c m (at_most a b (-1)) == (x < y) and satisfied c m (at_most b a 0) == (y <= x)
-                and p == (match op
-                          Le -> x <= y
-                          Lt -> x < y
-                          Ge -> x >= y
-                          _ -> x > y)
+                and p == compared op x y
         _                                -> False
     proof
         have model.int_meaning c m op a b (Truth p)
@@ -1041,7 +1061,6 @@ lemma comparison_holds c m op a b p : c~Context, m~Model, op~term.Op, a~Term, b~
                 have at_most_value c m b a (-1) y x
                 have at_most_value c m a b (-1) x y
                 have at_most_value c m b a 0 y x
-            _                                -> auto
 
 lemma all_satisfied_append c m xs ys : c~Context, m~Model, xs~List Constraint, ys~List Constraint
     ensures all_satisfied c m (xs ++ ys) == (all_satisfied c m xs and all_satisfied c m ys)
@@ -1209,7 +1228,6 @@ lemma split_sound c m a b : c~Context, m~Model, a~Term, b~Term, model.booleans c
                         match model.eval c m (App (Prim Lt) [b, a])
                             Ok w -> have model.int_meaning c m Lt b a w
                             _    -> auto
-                    _                                -> auto
             _    -> auto
 
 # ── The statement ────────────────────────────────────────────────────────────
