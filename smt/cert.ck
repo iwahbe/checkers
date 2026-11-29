@@ -987,26 +987,9 @@ export lemma sum_meaning c m t v : c~Context, m~Model, t~Term, v~Int, model.eval
                         match (sum_of a, sum_of b)
                             (([], i), (ys, j)) ->
                                 have scale_value c m i ys
-                                match terms_value c m ys
-                                    Some w ->
-                                        have sum_of t == (scale i ys, i * j)
-                                        have terms_value c m (scale i ys) == Some (i * w)
-                                        have x == i
-                                        have y == w + j
-                                        have v == x * y
-                                        have i * (w + j) == i * w + i * j
-                                    None   -> auto
+                                have sum_of t == (scale i ys, i * j)
                             ((xs, i), ([], j)) ->
                                 have scale_value c m j xs
-                                match terms_value c m xs
-                                    Some w ->
-                                        have sum_of t == (scale j xs, i * j)
-                                        have terms_value c m (scale j xs) == Some (j * w)
-                                        have x == w + i
-                                        have y == j
-                                        have v == x * y
-                                        have (w + i) * j == j * w + i * j
-                                    None   -> auto
                             _                  -> auto
             _                     -> auto
 
@@ -1097,9 +1080,6 @@ export lemma combine_sound c m cs ks s : c~Context, m~Model, cs~List Constraint,
                         have combine_sound c m xs rest more
                         have scale_value c m k x.terms
                         have append_value c m (scale k x.terms) more.terms
-                        match terms_value c m x.terms
-                            Some v -> have k * v <= k * x.bound
-                            None   -> auto
                     None      -> auto
             _                    -> auto
 
