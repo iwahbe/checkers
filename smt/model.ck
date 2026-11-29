@@ -136,8 +136,12 @@
 # for partial models from it (`cert.not_refuted`); and that a value `eval`
 # gives is of its term's sort in every model (`eval_of_sort`, and
 # `eval_constructed` at a datatype). The `Invalid` theorem is still owed;
-# for it, so far, a definite answer of unfolding is the answer at more fuel
-# (`unfolding_more_fuel`).
+# for it, so far: a definite answer of unfolding is the answer at more fuel
+# (`unfolding_more_fuel`); the base completion (`completed_base`) keeps
+# every definite answer of unfolding in `normal_arrays`, where `refutes`
+# evaluates (`completed_base_refines`); and a definition's body that gives
+# a value within some levels gives the same within more
+# (`unfolds_within_more`).
 #
 # `before` is a strict total order on values (`before_irreflexive`,
 # `before_transitive`, `before_total`). Every sort of a context without
@@ -3434,11 +3438,9 @@ lemma apply_mono lm ln mode c m n e1 e2 senv t h args : lm~Lower, ln~Lower, mode
                             auto
                         else
                             match (sort_here c senv a, sort_here c senv t)
-                                (Ok (Data _ sargs), Ok fs_sort) ->
-                                    match sort_here c senv a
-                                        Ok (Data e _) ->
-                                            have sel_sort_here c senv d k j a sargs e fs_sort (Constructed l fs)
-                                            have given_sorted c m n fs_sort h (SelAt d k j sargs (Constructed l fs))
+                                (Ok (Data e sargs), Ok fs_sort) ->
+                                    have sel_sort_here c senv d k j a sargs e fs_sort (Constructed l fs)
+                                    have given_sorted c m n fs_sort h (SelAt d k j sargs (Constructed l fs))
                                 _                               -> auto
                     _                              -> auto
             Fun f      ->
@@ -3567,21 +3569,36 @@ export lemma monotone c m n t v : c~Context, m~Model, n~Model, t~Term, v~Value, 
         have value_mono (level AsGiven c m m.fuel) (level AsGiven c n n.fuel) AsGiven c m n [] [] [] t
         have refines_ok r1 r2 v
 
-# Unfolding at `l` levels answers wherever unfolding at `k <= l` does, and
-# the same, whatever the models' fuel (`p`, `q`).
-lemma levels_more c m p q k l : c~Context, m~Model, p~Nat, q~Nat, k~Nat, l~Nat, k <= l
+# Unfolding at `l` levels in `n` answers wherever unfolding at `k <= l`
+# levels in `m` does, and the same, where `n` answers what `m` does
+# wherever that is of the sort needed, with `m`'s arrays and domains. Used
+# across fuel (`unfolding_more_fuel`), across models at one level
+# (`completed_base_refines`) and in one model (`unfolds_within_more`).
+lemma levels_more c m n k l : c~Context, m~Model, n~Model, k~Nat, l~Nat, k <= l,
+                              said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
+                              arrays: (forall s a : s~Sort, a~Nat, m.array_in s a, n.array_in s a),
+                              domains: (forall u args e : u~Nat, args~List Sort, e~Nat, of_sort c m (Unin u args) (Element e),
+                                        of_sort c n (Unin u args) (Element e))
     ensures forall e1 e2 senv t : e1~List (Result Value Unknown), e2~List (Result Value Unknown), senv~List Sort, t~Term, envs_refine e1 e2
-                                  implies refines ((level Unfolding c (with_fuel m p) k).value e1 senv t) ((level Unfolding c (with_fuel m q) l).value e2 senv t)
+                                  implies refines ((level Unfolding c m k).value e1 senv t) ((level Unfolding c n l).value e2 senv t)
     proof
         if k == 0
             auto
         else
-            have levels_more c m p q (k - 1) (l - 1)
-            have sorts_fuel c m p
-            have sorts_fuel c m q
-            let lm = level Unfolding c (with_fuel m p) (k - 1)
-            let ln = level Unfolding c (with_fuel m q) (l - 1)
-            have value_mono lm ln Unfolding c (with_fuel m p) (with_fuel m q) e1 e2 senv t
+            have levels_more c m n (k - 1) (l - 1)
+            let lm = level Unfolding c m (k - 1)
+            let ln = level Unfolding c n (l - 1)
+            have value_mono lm ln Unfolding c m n e1 e2 senv t
+
+# The same model at two fuels meets `levels_more`' premises.
+lemma fuel_said c m p q : c~Context, m~Model, p~Nat, q~Nat
+    ensures (forall x y : x~Asked, y~Value, said (with_fuel m p) x == Some y, said_ok c (with_fuel m p) x y, said (with_fuel m q) x == Some y)
+        and (forall s a : s~Sort, a~Nat, (with_fuel m p).array_in s a, (with_fuel m q).array_in s a)
+        and (forall u args e : u~Nat, args~List Sort, e~Nat, of_sort c (with_fuel m p) (Unin u args) (Element e),
+             of_sort c (with_fuel m q) (Unin u args) (Element e))
+    proof
+        have sorts_fuel c m p
+        have sorts_fuel c m q
 
 # Fuel monotonicity: a definite answer of unfolding at some fuel is the
 # answer at more fuel.
@@ -3589,7 +3606,8 @@ export lemma unfolding_more_fuel c m t v k l : c~Context, m~Model, t~Term, v~Val
                                                eval_unfolding c (with_fuel m k) t == Ok v
     ensures eval_unfolding c (with_fuel m l) t == Ok v
     proof
-        have levels_more c m k l k l
+        have fuel_said c m k l
+        have levels_more c (with_fuel m k) (with_fuel m l) k l
         have sorts_fuel c m k
         have sorts_fuel c m l
         let lm = level Unfolding c (with_fuel m k) k
@@ -6119,7 +6137,10 @@ fn base_sel c n d k j args v -> r : c~Context, n~Model, d~Nat, k~Nat, j~Nat, arg
         Some s -> sorted_or c n s (n.wrong_sel d k j args v)
         None   -> n.wrong_sel d k j args v
 
-# `normal_arrays` of `m`, made total where that needs no fuel:
+# `normal_arrays` of `m`, with an answer of the sort needed put where `m`
+# gives none or one of another sort, as follows. That this makes it total
+# wherever that needs no fuel is not stated here: it is step (4)'s, in
+# `completed`'s lemma.
 # - each declared function (`Declared` or `Constant`), at arguments of its
 #   parameters' sorts, answers what `m` says where that is a value of its
 #   result sort, else `value_of`'s value of it; elsewhere, and at a
@@ -6163,25 +6184,6 @@ lemma base_said c m q x : c~Context, m~Model, q~Asked, x~Value,
                           said_ok c (normal_arrays (term.signature c) m) q x
     ensures said (completed_base c m) q == Some x
 
-# Unfolding at `k` levels in two models, the second answering what the
-# first does wherever that is of the sort needed, with the same arrays and
-# domains.
-lemma levels_cross c m n k : c~Context, m~Model, n~Model, k~Nat,
-                             said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
-                             arrays: (forall s a : s~Sort, a~Nat, m.array_in s a, n.array_in s a),
-                             domains: (forall u args e : u~Nat, args~List Sort, e~Nat, of_sort c m (Unin u args) (Element e),
-                                       of_sort c n (Unin u args) (Element e))
-    ensures forall e1 e2 senv t : e1~List (Result Value Unknown), e2~List (Result Value Unknown), senv~List Sort, t~Term, envs_refine e1 e2
-                                  implies refines ((level Unfolding c m k).value e1 senv t) ((level Unfolding c n k).value e2 senv t)
-    proof
-        if k == 0
-            auto
-        else
-            have levels_cross c m n (k - 1)
-            let lm = level Unfolding c m (k - 1)
-            let ln = level Unfolding c n (k - 1)
-            have value_mono lm ln Unfolding c m n e1 e2 senv t
-
 # Unfolding's definite answers in `normal_arrays` of `m`, which `refutes`
 # evaluates in, are its answers in the base completion: a value `m` gives
 # is kept wherever it is of the sort needed, and a value that isn't is no
@@ -6194,7 +6196,7 @@ export lemma completed_base_refines c m t v : c~Context, m~Model, t~Term, v~Valu
         let b = completed_base c m
         have base_said_all c m
         have base_same c m
-        have levels_cross c n b n.fuel
+        have levels_more c n b n.fuel n.fuel
         let lm = level Unfolding c n n.fuel
         let lb = level Unfolding c b b.fuel
         have value_mono lm lb Unfolding c n b [] [] [] t
@@ -6213,23 +6215,27 @@ lemma base_same c m : c~Context, m~Model
 
 # ── Unfolding a definition at its arguments ──────────────────────────────────
 
-# The value of the `f`-th function's body, a definition `refutes` runs
-# (`unfolds`), at arguments `vs` of its parameters' sorts, run in the base
-# completion within `k` levels; `Err IllSorted` if `f` is no such
-# definition or `vs` aren't of those sorts. A call of `f` in a term
-# evaluated at fuel `k + 1` runs the body at level `k`.
+# The value of the `f`-th function's body, a definition, at arguments
+# `vs` of its parameters' sorts, run in the base completion within `k`
+# levels, as unfolding runs a call of it (`apply`); `Err NotTerminating`
+# where unfolding doesn't run it (a recursive definition not marked
+# terminating), and `Err IllSorted` if `f` is no definition or `vs` aren't
+# of those sorts. That a call of `f` evaluated at fuel `k + 1` gives this
+# value at level `k` is step (4)'s to state.
 export fn unfolded c m f vs k -> r : c~Context, m~Model, f~Nat, vs~List Value, k~Nat, r~Result Value Unknown
     match definition (term.defs c) f
         Some d ->
             let n = completed_base c m
-            if unfolds d and values_of_sorts c n (term.var_sorts d.params) vs
+            if not (values_of_sorts c n (term.var_sorts d.params) vs)
+                Err IllSorted
+            else if unfolds d
                 value (level Unfolding c n k) Unfolding c n (list.reverse (list.map (\v -> Ok v) vs)) (term.binder_env d.params) d.body
             else
-                Err IllSorted
+                Err NotTerminating
         None   -> Err IllSorted
 
 # Whether that gives a value.
-export fn unfolds_within c m f vs k -> r : c~Context, m~Model, f~Nat, vs~List Value, k~Nat, r~Bool
+export transparent fn unfolds_within c m f vs k -> r : c~Context, m~Model, f~Nat, vs~List Value, k~Nat, r~Bool
     match unfolded c m f vs k
         Ok _  -> True
         Err _ -> False
@@ -6251,7 +6257,7 @@ export lemma unfolds_within_more c m f vs k l : c~Context, m~Model, f~Nat, vs~Li
             Some d ->
                 let env = list.reverse (list.map (\v -> Ok v) vs)
                 have envs_refine_self env
-                have levels_same c n k l
+                have levels_more c n n k l
                 let lk = level Unfolding c n k
                 let ll = level Unfolding c n l
                 let senv = term.binder_env d.params
@@ -6260,17 +6266,3 @@ export lemma unfolds_within_more c m f vs k l : c~Context, m~Model, f~Nat, vs~Li
                     Ok v  -> have refines_ok (value lk Unfolding c n env senv d.body) (value ll Unfolding c n env senv d.body) v
                     Err _ -> auto
             None   -> auto
-
-# `levels_more` in one model: unfolding at `l` levels answers wherever
-# unfolding at `k <= l` does.
-lemma levels_same c m k l : c~Context, m~Model, k~Nat, l~Nat, k <= l
-    ensures forall e1 e2 senv t : e1~List (Result Value Unknown), e2~List (Result Value Unknown), senv~List Sort, t~Term, envs_refine e1 e2
-                                  implies refines ((level Unfolding c m k).value e1 senv t) ((level Unfolding c m l).value e2 senv t)
-    proof
-        if k == 0
-            auto
-        else
-            have levels_same c m (k - 1) (l - 1)
-            let lm = level Unfolding c m (k - 1)
-            let ln = level Unfolding c m (l - 1)
-            have value_mono lm ln Unfolding c m m e1 e2 senv t
