@@ -84,10 +84,13 @@
 # numbers are arrays there, so every array `refutes` sees is one; two
 # different arrays of a sort of the context differ at some index
 # (`normal_extensional`), and the laws hold at every point
-# (`arrays_ok_at`: `normal_arrays_ok`). The model answers every read and
-# build but `lambda`'s at a sort where it can store (`storable`:
-# `normal_arrays_total`); a store at an `Opaque` index sort has no normal
-# form, and a `lambda` none.
+# (`arrays_ok_at`: `normal_arrays_ok`). Reads, constant arrays and `map +`
+# answer at every sort (`normal_select_total`, `normal_const_total`,
+# `normal_sum_total`), stores where it can store (`storable`:
+# `normal_store_total`); a store at an `Opaque` index sort has no normal
+# form (`normal_store_opaque`), and a `lambda` none. So `checks_sound`'s
+# `arrays` premise is met at the points of storable sorts, not at every
+# sort.
 # Every constant array has a normal form; stores have one at `Bool`, at a
 # domain the model lists, and at sorts this module can show unbounded
 # (`Int`, sequences, a countable domain, arrays of those), not at a
@@ -143,10 +146,13 @@
 # there (`normal_sort_value`). Two different normal forms of a sort of the
 # context differ at the index `differ` gives (`normal_extensional`), and
 # `normal_arrays` satisfies the array laws at every point
-# (`arrays_ok_at`: `normal_arrays_ok`). It answers every read and build
-# but `lambda`'s at every storable sort (`normal_arrays_total`): at an
-# `Opaque` index sort there is no normal form of a store, and it names no
-# `lambda`.
+# (`arrays_ok_at`: `normal_arrays_ok`). It answers every read, constant
+# array and `map +` at every sort, and every store at a storable sort
+# (`normal_select_total` and the rest): at an `Opaque` index sort there is
+# no normal form of a store (`normal_store_opaque`), and it names no
+# `lambda`. That meets `checks_sound`'s `arrays` premise pointwise, where
+# the terms reach, not for all sorts: `storable` fails in every context at
+# some sort, such as `(Array (Array Int Bool) Int)`.
 #
 # **Every interpretation is a `Model`** (#85). `checks_sound` says "for
 # every `Model` …"; that means "in every interpretation of the context"
@@ -1699,8 +1705,9 @@ export fn without_lambda c goal -> r : c~Context, goal~Term, r~Bool
 # satisfies every assertion of `c` and `not goal`. Its arrays are
 # `normal_arrays`' normal forms, which satisfy the array laws at every
 # point (`arrays_ok_at`: `normal_arrays_ok`; also `check`ed at points in
-# `model_checks`), and answer every read and build but `lambda`'s at a
-# storable sort (`normal_arrays_total`). A `lambda` is refused because
+# `model_checks`), and answer every read, constant array and `map +`
+# everywhere and every store at a storable sort (`normal_store_total`). A
+# `lambda` is refused because
 # `normal_arrays` does not name one's array. A definition's store at an
 # `Opaque` index sort is refused because the normal forms have no store
 # there: the definition would have no value at some arguments however much
@@ -1753,7 +1760,8 @@ fn store_normal sig dom senv h args -> r : sig~Sig, dom~(Nat -> List Sort -> Dom
 # Whether the normal forms can store into an array of sort `s`: `s` isn't
 # an array sort, or its index sort isn't `Opaque` for `dom` (a datatype,
 # an uninterpreted sort with an `Unsized` domain or one of more than
-# `LISTED` elements, …).
+# `LISTED` elements, …). Other modules test it, they don't prove it: it is
+# sealed, over the private `index_kind`.
 export fn storable sig dom s -> r : sig~Sig, dom~(Nat -> List Sort -> Domain), s~Sort, r~Bool
     match s
         Arr ix _ -> index_kind sig dom ix != Opaque
@@ -5593,8 +5601,9 @@ lemma normal_lambda_law c m s env senv xs body i : c~Context, m~Model, s~Sort, e
 # `const`, `store` and `map +` read back what they built, and
 # extensionality holds. `lambda`'s law holds vacuously (`normal_arrays`
 # names no `lambda`), and so does `store`'s where `store` answers `None`
-# (at an `Opaque` index sort). That every read and build answers, at a
-# storable sort, is `normal_arrays_total`.
+# (at an `Opaque` index sort). That reads and builds answer is
+# `normal_select_total`, `normal_const_total`, `normal_sum_total` and
+# `normal_store_total`.
 export lemma normal_arrays_ok c m : c~Context, m~Model
     ensures forall s a b i j x env senv xs body : s~Sort, a~Nat, b~Nat, i~Value, j~Value, x~Value, env~List Value,
                                                   senv~List Sort, xs~Sort, body~Term,
@@ -5606,18 +5615,33 @@ export lemma normal_arrays_ok c m : c~Context, m~Model
         have normal_lambda_law c m s env senv xs body i
         have normal_extensional c m s a b
 
-# ── The normal forms answer, where they can store ───────────────────────────
+# ── The normal forms answer ──────────────────────────────────────────────────
+# Reads, constant arrays and `map +` at every sort; stores where the normal
+# forms can store (`storable`); `lambda` nowhere. With them `checks_sound`'s
+# `arrays` premise is met pointwise, at the sorts the terms reach, not for
+# every sort: `storable` fails in every context at some sort, such as
+# `(Array (Array Int Bool) Int)`.
 
-# Where the normal forms can store, `normalize` gives a form.
-lemma storable_normalizes sig dom ix w base stores : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, w~Sort,
-                                                     base~Value, stores~List (Value, Value), storable sig dom (Arr ix w)
+# At an index sort that isn't `Opaque`, `normalize` gives a form.
+lemma storable_normalizes sig dom ix base stores : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, base~Value,
+                                                   stores~List (Value, Value), index_kind sig dom ix != Opaque
     ensures normalize sig dom ix base stores != None
     proof
         match index_kind sig dom ix
             Listed es -> have listed_nonempty sig dom ix es
             _         -> auto
 
-lemma normal_select_total c m s k i : c~Context, m~Model, s~Sort, k~Nat, i~Value
+# A store at an `Opaque` index sort has no normal form.
+lemma normal_store_opaque sig dom ix w k j x : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, w~Sort, k~Nat,
+                                               j~Value, x~Value, index_kind sig dom ix == Opaque
+    ensures normal_store sig dom (Arr ix w) k j x == None
+    proof
+        have index_of (Arr ix w) == Some ix
+
+# A read of a normal form, at an index of its sort, is a value of the
+# element sort, at every sort. (The index's sort is `gives_select`'s guard;
+# the proof doesn't need it.)
+export lemma normal_select_total c m s k i : c~Context, m~Model, s~Sort, k~Nat, i~Value
     ensures gives_select c (normal_arrays (term.signature c) m) s k i
     proof
         let sig = term.signature c
@@ -5634,15 +5658,19 @@ lemma normal_select_total c m s k i : c~Context, m~Model, s~Sort, k~Nat, i~Value
                     auto
             _        -> auto
 
-lemma normal_const_total c m s v : c~Context, m~Model, s~Sort, v~Value
+# The constant array of a value of the element sort is an array, at every
+# sort.
+export lemma normal_const_total c m s v : c~Context, m~Model, s~Sort, v~Value
     ensures gives_const c (normal_arrays (term.signature c) m) s v
     proof
         match s
             Arr ix w -> if array_sort c s and of_sort c (normal_arrays (term.signature c) m) w v then have normal_constants c m ix w v else auto
             _        -> auto
 
-lemma normal_store_total c m s k j x : c~Context, m~Model, s~Sort, k~Nat, j~Value, x~Value,
-                                       storable (term.signature c) m.domain s
+# A store of an index and a value of the sorts into an array is an array,
+# where the normal forms can store.
+export lemma normal_store_total c m s k j x : c~Context, m~Model, s~Sort, k~Nat, j~Value, x~Value,
+                                              storable (term.signature c) m.domain s
     ensures gives_store c (normal_arrays (term.signature c) m) s k j x
     proof
         let sig = term.signature c
@@ -5652,7 +5680,7 @@ lemma normal_store_total c m s k j x : c~Context, m~Model, s~Sort, k~Nat, j~Valu
                 if sorted_at c n s k j x
                     match decode k
                         Some f ->
-                            have storable_normalizes sig m.domain ix w f.base ((j, x) :: f.stores)
+                            have storable_normalizes sig m.domain ix f.base ((j, x) :: f.stores)
                             match normalize sig m.domain ix f.base ((j, x) :: f.stores)
                                 Some h ->
                                     let g = Form j [(x, x)]
@@ -5677,7 +5705,23 @@ lemma sums_some sig dom ix sa sb ba bb is c : sig~Sig, dom~(Nat -> List Sort -> 
                 have read_normal sig dom Int sb bb j ix c
                 have sums_some sig dom ix sa sb ba bb rest c
 
-lemma normal_sum_total c m s a b : c~Context, m~Model, s~Sort, a~Nat, b~Nat, storable (term.signature c) m.domain s
+# The sum of two canonical forms normalizes: at an `Opaque` index sort
+# neither has stores, so the sum has none.
+lemma sum_normalizes sig dom ix f g z st : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, f~Form, g~Form, z~Int,
+                                           st~List (Value, Value), canonical sig dom ix f.base f.stores,
+                                           canonical sig dom ix g.base g.stores,
+                                           sums_at f.stores g.stores f.base g.base (list.keys f.stores ++ list.keys g.stores) == Some st
+    ensures normalize sig dom ix (Integer z) st != None
+    proof
+        if index_kind sig dom ix != Opaque
+            have storable_normalizes sig dom ix (Integer z) st
+        else
+            have f.stores == [] and g.stores == []
+            have st == []
+
+# `map +` of two arrays of `Int`s is an array, at every sort: at an
+# `Opaque` index sort both have no stores, so the sum is a constant.
+export lemma normal_sum_total c m s a b : c~Context, m~Model, s~Sort, a~Nat, b~Nat
     ensures gives_sum c (normal_arrays (term.signature c) m) s a b
     proof
         let sig = term.signature c
@@ -5695,7 +5739,9 @@ lemma normal_sum_total c m s a b : c~Context, m~Model, s~Sort, a~Nat, b~Nat, sto
                             have sums_some sig dom ix f.stores g.stores f.base g.base is c2
                             match (f.base, g.base, sums_at f.stores g.stores f.base g.base is)
                                 (Integer x, Integer y, Some st) ->
-                                    have storable_normalizes sig dom ix Int (Integer (x + y)) st
+                                    have canonical sig dom ix f.base f.stores
+                                    have canonical sig dom ix g.base g.stores
+                                    have sum_normalizes sig dom ix f g (x + y) st
                                     have index_of (Arr ix Int) == Some ix
                                     have normal_sum sig dom (Arr ix Int) a b == numbered (normalize sig dom ix (Integer (x + y)) st)
                                     match normalize sig dom ix (Integer (x + y)) st
@@ -5704,11 +5750,9 @@ lemma normal_sum_total c m s a b : c~Context, m~Model, s~Sort, a~Nat, b~Nat, sto
                     auto
             _          -> auto
 
-# The normal forms answer every read and every build of an array, but
-# `lambda`'s, at every point of a storable sort: `select` at a normal
-# form and an index of its sort, the constant array of a value of the
-# element sort, a store of an index and a value of the sorts, and `map +`
-# of two arrays of `Int`s.
+# The four above at once, where the normal forms can store: every read and
+# every build of an array but `lambda`'s. A corollary; at a non-storable
+# sort the three that need no `storable` still hold.
 export lemma normal_arrays_total c m s a b i j x : c~Context, m~Model, s~Sort, a~Nat, b~Nat, i~Value, j~Value, x~Value,
                                                    storable (term.signature c) m.domain s
     ensures arrays_total_but_lambda c (normal_arrays (term.signature c) m) s a b i j x

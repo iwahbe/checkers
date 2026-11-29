@@ -10,7 +10,7 @@ module model_checks
 
 import std.list
 import smtlib (Query)
-import term (Sort, Int, Bool, Arr, Unin, Context, Term, Var, App, Prim, Num, Boolean, And, Axiom, Def, Recursive, ConstArr, Select)
+import term (Sort, Int, Bool, Arr, Unin, Data, Context, Term, Var, App, Prim, Num, Boolean, And, Axiom, Def, Recursive, ConstArr, Select)
 import model (Value, Truth, Integer, Sequence, Constructed, Element, ArrayElem, Model, Domain, UpTo, Countable, Unsized, Form)
 import model (Unknown, NotGiven, LambdaNotGiven, OutOfFuel, NotTerminating, WrongSort, IllSorted)
 import models
@@ -939,3 +939,21 @@ lemma normal_int_value c m : c~Context, m~Model
     ensures model.sort_value c (model.normal_arrays (term.signature c) m) Int (model.value_of (term.signature c) (model.normal_arrays (term.signature c) m).const Int)
     proof
         have model.normal_sort_value c m Int
+
+# ── Where the normal forms can store ─────────────────────────────────────────
+
+# `storable` is sealed: here it is tested, not proved. An index of `Int`
+# or `Bool` is storable; a datatype index, or an array of `Bool`s, isn't.
+let NO_SIG = term.signature (context X)
+
+check model.storable NO_SIG (\_ _ -> Countable) (Arr Int Int)
+check model.storable NO_SIG (\_ _ -> Countable) (Arr Bool Int)
+check not (model.storable NO_SIG (\_ _ -> Countable) (Arr (Data 0 []) Int))
+check not (model.storable NO_SIG (\_ _ -> Countable) (Arr (Arr Int Bool) Int))
+
+# A store is an array wherever `storable` says the normal forms can store:
+# a module that can't prove `storable` branches on it.
+lemma store_where_storable c m s k j x : c~Context, m~Model, s~Sort, k~Nat, j~Value, x~Value
+    ensures model.storable (term.signature c) m.domain s implies model.gives_store c (model.normal_arrays (term.signature c) m) s k j x
+    proof
+        if model.storable (term.signature c) m.domain s then have model.normal_store_total c m s k j x else auto
