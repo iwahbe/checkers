@@ -1,0 +1,27 @@
+error[E0450]: cannot prove `r == 0`, the postcondition of `by_let`
+  --> forall_post_path.ck:16:34
+   |
+16 | fn by_let k -> r : k~Int, r~Int, r == 0
+   |                                  ^^^^^^ promised here
+   = note: for the value returned on line 18: `k + y - 5`
+   = note: facts in scope: `not (k == 0)`
+   = note: counterexample: k = -1
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0450]: `auto` cannot prove `if k == 0 then f k == 0 else False`
+  --> forall_post_path.ck:23:9
+   |
+23 |         auto
+   |         ^^^^ the goal here
+   = note: counterexample: k = -1
+   = help: split into cases with `match`, or add facts with `have`
+
+error[E0450]: `auto` cannot prove `walk k == 0`
+  --> forall_post_path.ck:32:9
+   |
+32 |         auto
+   |         ^^^^ the goal here
+   = note: counterexample: k = 2
+   = help: split into cases with `match`, or add facts with `have`
+
+forall_post_path.ck: 3 errors, 0 warnings

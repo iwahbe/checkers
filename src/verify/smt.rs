@@ -225,6 +225,11 @@ struct PostUse {
     /// <= j))`, `Pair Nat (j~Nat, i <= j)`), assumed too where the
     /// precondition holds.
     parts: Vec<String>,
+    /// Where the call is reached (`Builder::path`): the conditions of the
+    /// arms around it. A callee's `forall` precondition is proved at the
+    /// call but can't be a guard, so its postcondition holds where the call
+    /// is reached.
+    path: Vec<String>,
 }
 
 /// What it takes to reflect only some definitions: the declarations that
@@ -930,6 +935,9 @@ pub struct Builder<'a> {
     def_refs: HashMap<DefId, Vec<DefId>>,
     /// How many lambdas and `forall`s are being translated.
     lam_depth: usize,
+    /// The conditions of the `match` arms (and `if` branches) around the
+    /// term being translated, inside the fact, goal or reflected body.
+    path: Vec<String>,
     /// Placeholders for binders whose bodies are being translated (`binders`).
     binder_marks: usize,
     /// Function values given to a local function as fresh constants (`select`).
@@ -1002,6 +1010,7 @@ impl<'a> Builder<'a> {
             bodies: false,
             def_refs: HashMap::new(),
             lam_depth: 0,
+            path: Vec::new(),
             binder_marks: 0,
             ctx: Vec::new(),
             ctx_src: Vec::new(),
@@ -3794,9 +3803,11 @@ impl<'a> Builder<'a> {
                     let has_pre = spec.is_some_and(|s| s.preds.iter().any(|p| !p.is_post));
                     let nat = has_pre && self.is_nat_tm(&t);
                     let has_post = spec.is_some_and(|s| s.preds.iter().any(|p| p.is_post));
-                    if (has_post || nat) && !self.post_gathered(&app) {
+                    let key = self.post_key(d, &app);
+                    if (has_post || nat) && !self.post_gathered(&key) {
                         post_env.push(Ent::Term(app.clone(), rs.clone()));
-                        self.gather_post(&app, PostUse { def: d, env: post_env, nat, parts: Vec::new() });
+                        let path = self.path.clone();
+                        self.gather_post(&key, PostUse { def: d, env: post_env, nat, parts: Vec::new(), path });
                     }
                 }
                 return Ok((app, rs));
@@ -3823,10 +3834,12 @@ impl<'a> Builder<'a> {
                     let has_post = self.e.specs.get(&d).is_some_and(|s| s.preds.iter().any(|p| p.is_post));
                     // What the result's type says of it: a class's type's
                     // predicates (#176), of the result or of its parts.
-                    let parts = if self.post_gathered(&app) { Vec::new() } else { self.part_terms(&post_env, &t, &app, &rs) };
-                    if (has_post || !parts.is_empty()) && !self.post_gathered(&app) {
+                    let key = self.post_key(d, &app);
+                    let parts = if self.post_gathered(&key) { Vec::new() } else { self.part_terms(&post_env, &t, &app, &rs) };
+                    if (has_post || !parts.is_empty()) && !self.post_gathered(&key) {
                         post_env.push(Ent::Term(app.clone(), rs.clone()));
-                        self.gather_post(&app, PostUse { def: d, env: post_env, nat: false, parts });
+                        let path = self.path.clone();
+                        self.gather_post(&key, PostUse { def: d, env: post_env, nat: false, parts, path });
                     }
                 }
                 return Ok((app, rs));
@@ -3877,7 +3890,8 @@ impl<'a> Builder<'a> {
             }
             let nat = nat && (has_pre || in_body);
             let mut parts = Vec::new();
-            if !self.post_gathered(&app) {
+            let key = self.post_key(d, &app);
+            if !self.post_gathered(&key) {
                 // The result's type at these arguments: a type argument
                 // may be refined too (`Pair Bool (s~Nat, s > 3)` for `Pair a b`).
                 let at = if computed { None } else { self.result_type_at(env.len(), &info_ty, args) };
@@ -3886,9 +3900,10 @@ impl<'a> Builder<'a> {
                     None => self.part_terms(&post_env, &t, &app, &rs),
                 };
             }
-            if (has_post || nat || !parts.is_empty()) && !self.post_gathered(&app) {
+            if (has_post || nat || !parts.is_empty()) && !self.post_gathered(&key) {
                 post_env.push(Ent::Term(app.clone(), rs.clone()));
-                self.gather_post(&app, PostUse { def: d, env: post_env, nat, parts });
+                let path = self.path.clone();
+                self.gather_post(&key, PostUse { def: d, env: post_env, nat, parts, path });
             }
         }
         Ok((app, rs))
@@ -4052,8 +4067,8 @@ impl<'a> Builder<'a> {
                     if matches!(body, Tm::Error) {
                         continue;
                     }
-                    let (bt, bs) = self.term(env, body)?;
                     let cond = if Some(*con) == self.wk().true_con { x.clone() } else { format!("(not {x})") };
+                    let (bt, bs) = self.arm(env, &arms, Some(&cond), body)?;
                     arms.push((Some(cond), bt, bs));
                 }
             }
@@ -4078,8 +4093,9 @@ impl<'a> Builder<'a> {
                             }
                         }
                     }
-                    let (bt, bs) = self.term(&env2, body)?;
-                    arms.push((Some(format!("({} {x})", tester(self.e, *con))), bt, bs));
+                    let cond = format!("({} {x})", tester(self.e, *con));
+                    let (bt, bs) = self.arm(&env2, &arms, Some(&cond), body)?;
+                    arms.push((Some(cond), bt, bs));
                 }
             }
             // A string's one constructor holds its bytes, which it is (#170).
@@ -4090,14 +4106,14 @@ impl<'a> Builder<'a> {
                     }
                     let mut env2 = env.to_vec();
                     env2.extend((0..*n).map(|_| Ent::Term(x.clone(), Sort::Seq(Box::new(Sort::Int)))));
-                    let (bt, bs) = self.term(&env2, body)?;
+                    let (bt, bs) = self.arm(&env2, &arms, None, body)?;
                     arms.push((None, bt, bs));
                 }
             }
             Sort::Tuple(_) => {
                 // A tuple has one constructor.
                 if let Some((_, _, body)) = c.branches.first() {
-                    let (bt, bs) = self.term(env, body)?;
+                    let (bt, bs) = self.arm(env, &arms, None, body)?;
                     arms.push((None, bt, bs));
                 }
             }
@@ -4114,11 +4130,12 @@ impl<'a> Builder<'a> {
                 Lit::Bytes(b) => (smt_bytes(b), Sort::Seq(Box::new(Sort::Int))),
             };
             self.expect(&ss, &ls)?;
-            let (bt, bs) = self.term(env, body)?;
-            arms.push((Some(format!("(= {x} {lt})")), bt, bs));
+            let cond = format!("(= {x} {lt})");
+            let (bt, bs) = self.arm(env, &arms, Some(&cond), body)?;
+            arms.push((Some(cond), bt, bs));
         }
         if let Some(d) = c.default.as_ref().filter(|d| !matches!(d, Tm::Error)) {
-            let (bt, bs) = self.term(env, d)?;
+            let (bt, bs) = self.arm(env, &arms, None, d)?;
             arms.push((None, bt, bs));
         }
         let Some((_, last, sort)) = arms.pop() else { return out("a `match` with no reachable arm") };
@@ -4133,6 +4150,23 @@ impl<'a> Builder<'a> {
             };
         }
         Ok((acc, sort))
+    }
+
+    /// A `match` arm's body, translated where it is reached: after the
+    /// arms before it (`arms`), which fail, at its own condition, if any.
+    /// An arm after one with no condition is never reached.
+    fn arm(&mut self, env: &[Ent], arms: &[(Option<String>, String, Sort)], cond: Option<&str>, body: &Tm) -> Tx<(String, Sort)> {
+        let n = self.path.len();
+        for (c, _, _) in arms {
+            match c {
+                Some(c) => self.path.push(format!("(not {c})")),
+                None => self.path.push("false".into()),
+            }
+        }
+        self.path.extend(cond.map(str::to_string));
+        let r = self.term(env, body);
+        self.path.truncate(n);
+        r
     }
 
     // ── reflected definitions and postconditions ────────────────────────────
@@ -4496,9 +4530,25 @@ impl<'a> Builder<'a> {
         let saved = self.in_def;
         self.in_def = true;
         let saved_posts = std::mem::replace(&mut self.body_posts, self.bodies.then(|| (Vec::new(), HashSet::new())));
+        let saved_path = std::mem::take(&mut self.path);
         let r_body = self.term(&env, &body);
         let guard = self.domain(inst, &env);
-        let posts = std::mem::replace(&mut self.body_posts, saved_posts).map(|p| p.0).unwrap_or_default();
+        let mut posts = std::mem::replace(&mut self.body_posts, saved_posts).map(|p| p.0).unwrap_or_default();
+        self.path = saved_path;
+        // A call whose postcondition holds where it is reached is reached in
+        // the body where the definition's parameters are of their types and
+        // its preconditions hold: the call was proved there.
+        if posts.iter().any(|p| self.forall_pre(p.def)) {
+            let own = self.reached(inst.def, &env);
+            posts.retain_mut(|p| {
+                if !self.forall_pre(p.def) {
+                    return true;
+                }
+                let Some(own) = &own else { return false };
+                p.path.splice(0..0, own.iter().cloned());
+                true
+            });
+        }
         self.in_def = saved;
         let (mut bt, bs) = r_body?;
         self.expect(&bs, &r)?;
@@ -4566,11 +4616,66 @@ impl<'a> Builder<'a> {
         })
     }
 
+    /// Where the body of `def` (its parameters `env`) is reached: its
+    /// parameters are of their types and its preconditions hold. `None` if
+    /// one of them is a `forall`, which can't be a guard, or can't be
+    /// translated.
+    fn reached(&mut self, def: DefId, env: &[Ent]) -> Option<Vec<String>> {
+        let spec = self.e.specs.get(&def).cloned().unwrap_or_default();
+        let mut penv = env.to_vec();
+        penv.push(Ent::Opaque("the result".into()));
+        let mut out = self.arg_domains(&PostUse { def, env: penv.clone(), nat: false, parts: Vec::new(), path: Vec::new() });
+        // Calls in the preconditions are not the body's.
+        let saved = self.body_posts.take();
+        let mut ok = true;
+        for pred in spec.preds.iter().filter(|p| !p.is_post) {
+            match (!has_forall(&pred.tm)).then(|| self.prop(&penv, &pred.tm)) {
+                Some(Ok(t)) => out.push(t),
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        self.body_posts = saved;
+        ok.then_some(out)
+    }
+
     /// Calls' postconditions are gathered here: in the query's goal and
     /// facts, or in the reflected body being translated (`body_posts`),
     /// outside a lambda, whose variables aren't the body's parameters.
     fn gathers_posts(&self) -> bool {
         !self.in_def || (self.body_posts.is_some() && self.lam_depth == 0)
+    }
+
+    /// `d` has a `forall` precondition (#632): proved at each call, but no
+    /// guard of its postcondition, which holds where the call is reached.
+    fn forall_pre(&self, d: DefId) -> bool {
+        self.e.specs.get(&d).is_some_and(|s| s.preds.iter().any(|p| !p.is_post && has_forall(&p.tm)))
+    }
+
+    /// What a call's postcondition is gathered by: the call, and where it
+    /// is reached if that is the postcondition's guard (`forall_pre`).
+    fn post_key(&self, d: DefId, app: &str) -> String {
+        if self.path.is_empty() || !self.forall_pre(d) {
+            return app.to_string();
+        }
+        format!("{app} if {}", self.path.join(" "))
+    }
+
+    /// The guard of a gathered postcondition: the callee's preconditions,
+    /// or where the call is reached if one of them is a `forall`. `None`
+    /// where a precondition can't be translated.
+    fn post_guard(&mut self, p: &PostUse) -> Option<Vec<String>> {
+        let spec = self.e.specs.get(&p.def).cloned().unwrap_or_default();
+        let mut pres = Vec::new();
+        for pred in spec.preds.iter().filter(|x| !x.is_post && !has_forall(&x.tm)) {
+            pres.push(self.prop(&p.env, &pred.tm).ok()?);
+        }
+        if self.forall_pre(p.def) {
+            pres.extend(p.path.iter().cloned());
+        }
+        Some(pres)
     }
 
     /// The postcondition of the call `app` is gathered already.
@@ -4619,16 +4724,8 @@ impl<'a> Builder<'a> {
             }
             let spec = self.e.specs.get(&p.def).cloned().unwrap_or_default();
             let mut pres = self.arg_domains(&p);
-            let mut ok = true;
-            for pred in spec.preds.iter().filter(|x| !x.is_post && !has_forall(&x.tm)) {
-                match self.prop(&p.env, &pred.tm) {
-                    Ok(t) => pres.push(t),
-                    Err(_) => ok = false,
-                }
-            }
-            if !ok {
-                continue;
-            }
+            let Some(guard) = self.post_guard(&p) else { continue };
+            pres.extend(guard);
             let mut goals = Vec::new();
             if p.nat {
                 if let Some(Ent::Term(r, _)) = p.env.last() {
@@ -4703,20 +4800,11 @@ impl<'a> Builder<'a> {
             let posts = std::mem::take(&mut self.posts);
             for p in posts {
                 let spec = self.e.specs.get(&p.def).cloned().unwrap_or_default();
-                // The postcondition holds where the precondition does.
-                let mut pres = Vec::new();
-                let mut ok = true;
-                // A `forall` precondition is proved at the call (#632), and
-                // Z3 can't use it in a guard without instantiating it.
-                for pred in spec.preds.iter().filter(|x| !x.is_post && !has_forall(&x.tm)) {
-                    match self.prop(&p.env, &pred.tm) {
-                        Ok(t) => pres.push(t),
-                        Err(_) => ok = false,
-                    }
-                }
-                if !ok {
-                    continue;
-                }
+                // The postcondition holds where the precondition does: a
+                // `forall` precondition is proved at the call (#632), and Z3
+                // can't use it in a guard without instantiating it, so where
+                // the call is reached instead.
+                let Some(pres) = self.post_guard(&p) else { continue };
                 let mut goals = Vec::new();
                 if p.nat {
                     if let Some(Ent::Term(r, _)) = p.env.last() {
