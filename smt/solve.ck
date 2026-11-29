@@ -654,22 +654,126 @@ record Arith
     stop~Option GiveUp
     left~Nat
 
-# One unit per atom, then `lia.refute`'s work.
+# Four units per atom (the e-graph, as `equality` charges it), then
+# `lia.refute`'s work, and the explanations a conflict uses.
 fn arithmetic c atoms values budget -> r : c~Context, atoms~Array Term, values~Array Bool, budget~Nat, r~Arith,
                                            r.left <= budget
-    if len atoms > budget
+    if 4 * len atoms > budget
         Arith [] False (Some OutOfWork) 0
     else
         let steps = integer_equalities c atoms values 0 []
-        let found = lia.refute (comparisons atoms values 0 []) (budget - len atoms)
+        let lits = comparisons atoms values 0 []
+        let s = split c atoms values 0 (Split [] [] [] [])
+        let (g, pairs) = same_class (merge_all euf.empty s.equal) (opaque_terms lits [])
+        let found = lia.refute (lits ++ pair_lits pairs) (budget - 4 * len atoms)
         match found.found
-            Conflict ls ks -> Arith (steps ++ [Linear ls ks]) True None found.left
+            Conflict ls ks ->
+                let shared = explained g (used_pairs pairs ls) [] found.left
+                match shared.stop
+                    Some why -> Arith [] False (Some why) shared.left
+                    None     -> Arith (steps ++ shared.steps ++ [Linear ls ks]) True None shared.left
             Feasible       -> Arith steps False None found.left
             NoWork         -> Arith [] False (Some OutOfWork) 0
             Refused        ->
                 # Not expected: `lia` checks its conflicts with
                 # `cert.farkas`. A bug if it happens; never an answer.
                 Arith [] False (Some (Unsupported "a combination of comparisons `cert.farkas` refuses")) found.left
+
+# ── Arithmetic: equalities from the e-graph ──────────────────────────────────
+# Arithmetic compares opaque terms as terms; the e-graph may know two of
+# them equal (by the equalities assigned true, and congruence). For each
+# class with more than one, arithmetic is given `t <= u` and `t >= u` as
+# true for the first `t` and each other `u`; a conflict that uses them
+# brings the e-graph's steps deriving `(= t u)`, and `EqLe` and `EqGe`
+# from it, so the next round derives them by unit propagation.
+
+# The opaque terms of the constraints of `ls` (`cert.sum_of`'s), each once,
+# in order.
+fn opaque_terms ls acc -> r : ls~List Lit, acc~List Term, r~List Term
+    match ls
+        []        -> list.reverse acc
+        l :: rest ->
+            match cert.constraints l
+                Some ks -> opaque_terms rest (constraint_terms ks acc)
+                None    -> opaque_terms rest acc
+
+fn constraint_terms ks acc -> r : ks~List cert.Constraint, acc~List Term, r~List Term
+    match ks
+        []        -> acc
+        k :: rest -> constraint_terms rest (new_terms k.terms acc)
+
+fn new_terms ts acc -> r : ts~List (Term, Int), acc~List Term, r~List Term
+    match ts
+        []             -> acc
+        (t, _) :: rest -> new_terms rest (if list.contains acc t then acc else t :: acc)
+
+# The terms added to `g`, and for each class that holds more than one of
+# them, its first term and each other, with their numbers in `g`.
+fn same_class g ts -> r : g~euf.Egraph, ts~List Term, r~(euf.Egraph, List (Term, Nat, Term, Nat))
+    let (g1, ks) = euf.add_all g ts
+    (g1, pairs_of g1 (zipped ts ks) [])
+
+# Each term with its number, in order: written here until `std.list` has
+# a zip (#861).
+fn zipped ts ks -> r : ts~List Term, ks~List Nat, r~List (Term, Nat)
+    match (ts, ks)
+        (t :: tr, k :: kr) -> (t, k) :: zipped tr kr
+        _                  -> []
+
+fn pairs_of g tks firsts -> r : g~euf.Egraph, tks~List (Term, Nat), firsts~List (Term, Nat),
+                                r~List (Term, Nat, Term, Nat)
+    match tks
+        []             -> []
+        (u, l) :: rest ->
+            match first_in_class g l firsts
+                Some (t, k) -> (t, k, u, l) :: pairs_of g rest firsts
+                None        -> pairs_of g rest ((u, l) :: firsts)
+
+fn first_in_class g l firsts -> r : g~euf.Egraph, l~Nat, firsts~List (Term, Nat), r~Option (Term, Nat)
+    match firsts
+        []             -> None
+        (t, k) :: rest -> if euf.equal g k l then Some (t, k) else first_in_class g l rest
+
+fn le a b -> t : a~Term, b~Term, t~Term
+    App (Prim term.Le) [a, b]
+
+fn ge a b -> t : a~Term, b~Term, t~Term
+    App (Prim term.Ge) [a, b]
+
+fn pair_lits pairs -> r : pairs~List (Term, Nat, Term, Nat), r~List Lit
+    match pairs
+        []                   -> []
+        (t, _, u, _) :: rest -> Lit True (le t u) :: Lit True (ge t u) :: pair_lits rest
+
+# The pairs whose comparisons `ls` uses.
+fn used_pairs pairs ls -> r : pairs~List (Term, Nat, Term, Nat), ls~List Lit, r~List (Term, Nat, Term, Nat)
+    match pairs
+        []                   -> []
+        (t, k, u, l) :: rest ->
+            if list.contains ls (Lit True (le t u)) or list.contains ls (Lit True (ge t u))
+                (t, k, u, l) :: used_pairs rest ls
+            else
+                used_pairs rest ls
+
+record Shared
+    steps~List Step
+    stop~Option GiveUp
+    left~Nat
+
+# For each pair, the e-graph's steps deriving `(= t u)`, then `EqLe` and
+# `EqGe`.
+fn explained g pairs steps budget -> r : g~euf.Egraph, pairs~List (Term, Nat, Term, Nat), steps~List Step, budget~Nat,
+                                         r~Shared, r.left <= budget
+    match pairs
+        []                   -> Shared steps None budget
+        (t, k, u, l) :: rest ->
+            match euf.explain g k l budget
+                Some e ->
+                    match e.ended
+                        Whole  -> explained g rest (steps ++ e.steps ++ [EqLe t u, EqGe t u]) e.left
+                        Short  -> Shared [] (Some (Unsupported "an explanation of an equality ran out of fuel")) e.left
+                        NoWork -> Shared [] (Some OutOfWork) 0
+                None   -> Shared [] (Some (Unsupported "two terms the e-graph put in one class have no explanation")) budget
 
 fn value_of values v -> r : values~Array Bool, v~Nat, r~Bool
     v < len values and values[v]
@@ -699,7 +803,7 @@ fn integer_equalities c atoms values v acc -> r : c~Context, atoms~Array Term, v
                     if value_of values v then EqGe a b :: EqLe a b :: acc else cert.Split a b :: acc
                 else
                     acc
-            _                         -> acc
+            _                    -> acc
         integer_equalities c atoms values (v + 1) more
     else
         list.reverse acc
