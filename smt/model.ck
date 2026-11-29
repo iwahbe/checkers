@@ -2613,6 +2613,104 @@ export lemma eq_meaning c m a b : c~Context, m~Model, a~Term, b~Term, boolean c 
                     (Ok x, Err e) -> have equal (Ok x) (Err e) == Err e
             _            -> auto
 
+# The result of `op` at `x` and `y`, if `op` is `+`, `-`, `*`, `<`, `<=`,
+# `>` or `>=`.
+export transparent fn int_op op x y -> r : op~Op, x~Int, y~Int, r~Option Value
+    match op
+        Add -> Some (Integer (x + y))
+        Sub -> Some (Integer (x - y))
+        Mul -> Some (Integer (x * y))
+        Lt  -> Some (Truth (x < y))
+        Le  -> Some (Truth (x <= y))
+        Gt  -> Some (Truth (x > y))
+        Ge  -> Some (Truth (x >= y))
+        _   -> None
+
+# Where one of those operations applied to `a` and `b` has a value, `a` and
+# `b` are integers and the value is the operation's result.
+export lemma int_meaning c m op a b v : c~Context, m~Model, op~Op, a~Term, b~Term, v~Value, int_op op 0 0 != None,
+                                        eval c m (App (Prim op) [a, b]) == Ok v
+    ensures match (eval c m a, eval c m b)
+        (Ok (Integer x), Ok (Integer y)) -> int_op op x y == Some v
+        _                                -> False
+    proof
+        let sig = term.signature c
+        have eval_is c m (App (Prim op) [a, b])
+        have term.sort_of_app sig [] (Prim op) [a, b]
+        have term.sorts_of_cons sig [] a [b]
+        have term.sorts_of_cons sig [] b []
+        have eval_is c m a
+        have eval_is c m b
+        match (term.sort_of sig [] a, term.sort_of sig [] b)
+            (Ok _, Ok _) ->
+                have closed c a and closed c b
+                have int2_value (level AsGiven c m m.fuel) AsGiven c m [] [] op a b v
+            _            -> auto
+
+# The same at one level of evaluation.
+lemma int2_value low mode c m env senv op a b v : low~Lower, mode~Mode, c~Context, m~Model,
+                                                  env~List (Result Value Unknown), senv~List Sort, op~Op, a~Term, b~Term,
+                                                  v~Value, int_op op 0 0 != None,
+                                                  value low mode c m env senv (App (Prim op) [a, b]) == Ok v
+    ensures match (value low mode c m env senv a, value low mode c m env senv b)
+        (Ok (Integer x), Ok (Integer y)) -> int_op op x y == Some v
+        _                                -> False
+    proof
+        have app_value low mode c m env senv (Prim op) [a, b]
+        match op
+            Add -> auto
+            Sub -> auto
+            Mul -> auto
+            Lt  -> auto
+            Le  -> auto
+            Gt  -> auto
+            Ge  -> auto
+            _   -> auto
+
+# Where unary `-` applied to `a` has a value, `a` is an integer and the
+# value is its negation.
+export lemma neg_meaning c m a v : c~Context, m~Model, a~Term, v~Value, eval c m (App (Prim Neg) [a]) == Ok v
+    ensures match eval c m a
+        Ok (Integer x) -> v == Integer (0 - x)
+        _              -> False
+    proof
+        let sig = term.signature c
+        have eval_is c m (App (Prim Neg) [a])
+        have term.sort_of_app sig [] (Prim Neg) [a]
+        have term.sorts_of_cons sig [] a []
+        have eval_is c m a
+        match term.sort_of sig [] a
+            Ok _  ->
+                have closed c a
+                have neg_value (level AsGiven c m m.fuel) AsGiven c m [] [] a v
+            Err _ -> auto
+
+lemma neg_value low mode c m env senv a v : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                            senv~List Sort, a~Term, v~Value,
+                                            value low mode c m env senv (App (Prim Neg) [a]) == Ok v
+    ensures match value low mode c m env senv a
+        Ok (Integer x) -> v == Integer (0 - x)
+        _              -> False
+    proof
+        have app_value low mode c m env senv (Prim Neg) [a]
+        match value low mode c m env senv a
+            Ok (Integer _) -> auto
+            Ok _           -> auto
+            Err _          -> auto
+
+# A numeral's value, where it has one, is its number.
+export lemma num_meaning c m n v : c~Context, m~Model, n~Nat, v~Value, eval c m (App (Num n) []) == Ok v
+    ensures v == Integer n
+    proof
+        have eval_is c m (App (Num n) [])
+        have num_value (level AsGiven c m m.fuel) AsGiven c m [] [] n
+
+lemma num_value low mode c m env senv n : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                          senv~List Sort, n~Nat
+    ensures value low mode c m env senv (App (Num n) []) == Ok (Integer n)
+    proof
+        have app_value low mode c m env senv (Num n) []
+
 # Congruence: one head applied to arguments of the same sorts, whose
 # values (or lack of one) are the same, gives the same value (or the same
 # lack of one).
