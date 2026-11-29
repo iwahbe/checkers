@@ -477,7 +477,7 @@ impl Elab {
         }
     }
 
-    fn inst_tm(&self, t: &Tm, env: &[Val]) -> Val {
+    pub(super) fn inst_tm(&self, t: &Tm, env: &[Val]) -> Val {
         eval(&self.g, &crate::core::Env::from(env.to_vec()), t)
     }
 
