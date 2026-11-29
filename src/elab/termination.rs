@@ -116,7 +116,9 @@ impl Elab {
                             // aren't values here: a use whose measure can't
                             // be compared.
                             let args: Option<Vec<Val>> = (depth == 0).then(|| args.iter().map(|a| self.eval(&cx, a)).collect());
-                            let call = crate::core::show_marked(&self.g, &cx, &app);
+                            // Under a binder its arguments speak of the
+                            // condition's own variables: only its name.
+                            let call = if depth == 0 { crate::core::show_marked(&self.g, &cx, &app) } else { crate::core::show_marked(&self.g, &cx, h) };
                             let via = match &who {
                                 Who::Signature(f) => format!("the signature of {f} calls `{call}` here"),
                                 Who::Type(t) => format!("the type {t} calls `{call}` here"),
