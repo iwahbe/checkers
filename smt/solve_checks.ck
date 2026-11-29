@@ -130,12 +130,15 @@ fn upto i n -> r : i~Nat, n~Nat, i <= n, r~List Nat
 fn work src lim -> n : src~Bytes, lim~Nat, n~Nat
     (solve.solve (solve.prepare (context src)) (goal src) (Limits lim)).work
 
-# 200 applications of one constructor in one class: the work grows with
-# the square of the steps (each compared with those added before it,
-# `fresh_of`), and is charged, so a smaller budget runs out rather than
-# running on: with one unit less than it used, the same query runs out.
+# 200 applications of one constructor in one class: 199 `Inject`s, made
+# again each round and told from new ones by their hash (`fresh_of`), in 3
+# rounds whatever the size. The work grows with the square of the size
+# (5335, 18162, 66316, 252626 and 985286 at 25, 50, 100, 200 and 400), as
+# the search's does for as many clauses of two literals with no datatype
+# at all, and is charged, so a smaller budget runs out rather than running
+# on: with one unit less than it used, the same query runs out.
 let ONE_CLASS = one_class 200
 
 check solved ONE_CLASS 1000000 == Proved
-check work ONE_CLASS 1000000 == 647626
-check solved ONE_CLASS 647625 == GaveUp OutOfWork
+check work ONE_CLASS 1000000 == 252626
+check solved ONE_CLASS 252625 == GaveUp OutOfWork

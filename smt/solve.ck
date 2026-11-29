@@ -108,20 +108,20 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
     if not made.done
         Outcome (Unknown OutOfWork None) spent 0 0
     else
-        rounds p goal lim made.inputs [] [] made.left 1
+        rounds p goal lim made.inputs no_steps [] made.left 1
 
 # The search over `inputs`, and, while what it finds is an assignment that
 # equality rules out, or that calls for datatype steps not yet added, again
 # with those clauses added (`equality`, `datatypes`, `step_inputs`):
 # equality's axioms and datatypes', which `cert.checks` checks like any
-# other step. `theory` are the steps added so far, and `shapes` the
+# other step. `known` are the steps added so far, and `shapes` the
 # `Shape`s the query's terms may call for, found in the first round
 # (`candidates`) and never again. Every round spends work, so the rounds
 # end.
-fn rounds p goal lim inputs theory shapes budget round -> r : p~Prepared c, goal~Term, lim~Limits, inputs~List Input,
-                                                              theory~List Step, shapes~List Candidate,
-                                                              budget~Nat, budget <= lim.work, round~Nat,
-                                                              r~Outcome c goal lim
+fn rounds p goal lim inputs known shapes budget round -> r : p~Prepared c, goal~Term, lim~Limits, inputs~List Input,
+                                                             known~Steps, shapes~List Candidate,
+                                                             budget~Nat, budget <= lim.work, round~Nat,
+                                                             r~Outcome c goal lim
     decreasing (budget, 1)
     let c = p.context
     let numbered = numbered_clauses inputs budget
@@ -157,11 +157,11 @@ fn rounds p goal lim inputs theory shapes budget round -> r : p~Prepared c, goal
                         let checked = equality c atoms vals cands.list cands.left
                         match checked.found
                             Consistent      ->
-                                let f = fresh_of checked.instances theory checked.left
+                                let f = fresh_of checked.instances known [] checked.left
                                 if not f.done
                                     Outcome (Unknown OutOfWork None) lim.work 0 round
                                 else if f.steps != []
-                                    again p goal lim inputs theory cands.list f.steps f.left budget round
+                                    again p goal lim inputs f.known cands.list f.steps f.left budget round
                                 else if checked.complete
                                     Outcome (Unknown Incomplete None) (lim.work - f.left) 0 round
                                 else
@@ -170,7 +170,7 @@ fn rounds p goal lim inputs theory shapes budget round -> r : p~Prepared c, goal
                                 Outcome (Unknown (Unsupported "an explanation of an equality ran out of fuel") None) (lim.work - checked.left) 0 round
                             NoWork          -> Outcome (Unknown OutOfWork None) (lim.work - checked.left) 0 round
                             Conflicts steps ->
-                                let f = fresh_of steps theory checked.left
+                                let f = fresh_of steps known [] checked.left
                                 if not f.done
                                     Outcome (Unknown OutOfWork None) lim.work 0 round
                                 else if f.steps == []
@@ -181,40 +181,85 @@ fn rounds p goal lim inputs theory shapes budget round -> r : p~Prepared c, goal
                                     # it happens; never an answer.
                                     Outcome (Unknown (Unsupported "the equality check found only clauses the search already had") None) (lim.work - f.left) 0 round
                                 else
-                                    let more = fresh_of checked.instances (theory ++ f.steps) f.left
+                                    let more = fresh_of checked.instances f.known [] f.left
                                     if not more.done
                                         Outcome (Unknown OutOfWork None) lim.work 0 round
                                     else
-                                        again p goal lim inputs theory cands.list (f.steps ++ more.steps) more.left budget round
+                                        again p goal lim inputs more.known cands.list (f.steps ++ more.steps) more.left budget round
             Failed what                   -> Outcome (Unknown (Unsupported ("the search erred: " ++ what)) None) work 0 round
             Exhausted                     -> Outcome (Unknown OutOfWork None) work 0 round
 
-# The steps of `steps` that aren't in `old` or before them in `steps`
-# (`new_steps`), within `budget`: comparing each step with those it may
-# repeat is charged as `steps` times all the steps.
+# The steps added so far, in a table by `step_hash`, as `Atoms` keeps the
+# atoms: telling a step made again (the datatype pass makes its steps again
+# each round) from a new one costs the steps in its bucket, not all of them.
+record Steps
+    buckets~Array (List Step)
+    count~Nat
+
+let STEP_BUCKETS = 4093
+
+fn no_steps -> r : r~Steps
+    Steps (array.repeat STEP_BUCKETS []) 0
+
+# A hash of a step: equal steps have equal hashes.
+fn step_hash s -> h : s~Step, h~Nat
+    match s
+        Fact k            -> mix 1 k
+        NotGoal           -> 2
+        Structure t which -> mix (mix 3 (hash t 3)) which
+        Resolve _ hints   -> mix 4 (list.length hints)
+        Refl a            -> mix 5 (hash a 3)
+        Symm a b          -> mix (mix 6 (hash a 3)) (hash b 3)
+        Trans a b d       -> mix (mix (mix 7 (hash a 3)) (hash b 3)) (hash d 3)
+        Cong h xs ys      -> hash_all ys 2 (hash_all xs 2 (mix 8 (head_hash h)))
+        SelCon t j        -> mix (mix 9 (hash t 3)) j
+        IsCon t l         -> mix (mix 10 (hash t 3)) l
+        Distinct t u      -> mix (mix 11 (hash t 3)) (hash u 3)
+        Inject t u j      -> mix (mix (mix 12 (hash t 3)) (hash u 3)) j
+        Shape x k         -> mix (mix 13 (hash x 3)) k
+
+# The steps of `steps` that aren't in `known` or before them in `steps`, in
+# order, and `known` with them added, within `budget`: a unit per step and
+# per step of its bucket it is compared with.
 record Fresh
     steps~List Step
+    known~Steps
     left~Nat
     done~Bool
 
-fn fresh_of steps old budget -> r : steps~List Step, old~List Step, budget~Nat, r~Fresh, r.left <= budget
-    let cost = list.length steps * (list.length old + list.length steps)
-    if cost > budget then Fresh [] 0 False else Fresh (new_steps steps old []) (budget - cost) True
+fn fresh_of steps known acc budget -> r : steps~List Step, known~Steps, acc~List Step, budget~Nat, r~Fresh,
+                                          r.left <= budget
+    match steps
+        []        -> Fresh (list.reverse acc) known budget True
+        s :: rest ->
+            let n = len known.buckets
+            if n == 0
+                Fresh [] known 0 False
+            else
+                let b = step_hash s % n
+                let bucket = known.buckets[b]
+                let cost = 1 + list.length bucket
+                if cost > budget
+                    Fresh [] known 0 False
+                else if list.contains bucket s
+                    fresh_of rest known acc (budget - cost)
+                else
+                    fresh_of rest (Steps (array.set known.buckets b (s :: bucket)) (known.count + 1)) (s :: acc) (budget - cost)
 
 # The next round, with the steps `fresh` added, from the work `left`: a
 # unit for the round.
-fn again p goal lim inputs theory shapes fresh left budget round -> r : p~Prepared c, goal~Term, lim~Limits,
-                                                                        inputs~List Input, theory~List Step,
-                                                                        shapes~List Candidate, fresh~List Step, left~Nat,
-                                                                        budget~Nat, left <= budget, budget <= lim.work,
-                                                                        round~Nat, r~Outcome c goal lim
+fn again p goal lim inputs known shapes fresh left budget round -> r : p~Prepared c, goal~Term, lim~Limits,
+                                                                       inputs~List Input, known~Steps,
+                                                                       shapes~List Candidate, fresh~List Step, left~Nat,
+                                                                       budget~Nat, left <= budget, budget <= lim.work,
+                                                                       round~Nat, r~Outcome c goal lim
     decreasing (budget, 0)
     let c = p.context
     if left == 0
         Outcome (Unknown OutOfWork None) lim.work 0 round
     else
         match step_inputs c goal fresh
-            Some more -> rounds p goal lim (inputs ++ more) (theory ++ fresh) shapes (left - 1) (round + 1)
+            Some more -> rounds p goal lim (inputs ++ more) known shapes (left - 1) (round + 1)
             None      ->
                 # Not expected: equality and datatypes make their steps from
                 # the e-graph's terms, closed and of one sort. A bug if it
@@ -646,12 +691,6 @@ fn differing ks ls -> r : ks~List Nat, ls~List Nat, r~List (Nat, Nat)
     match (ks, ls)
         (k :: kr, l :: lr) -> if k == l then differing kr lr else (k, l) :: differing kr lr
         _                  -> []
-
-# The steps of `steps` that aren't in `old` or before them in `steps`.
-fn new_steps steps old acc -> r : steps~List Step, old~List Step, acc~List Step, r~List Step
-    match steps
-        []        -> list.reverse acc
-        s :: rest -> if list.contains old s or list.contains acc s then new_steps rest old acc else new_steps rest old (s :: acc)
 
 # Each step as an input: its clause and the step; `None` if a step has no
 # clause (`cert.step_clause`).
