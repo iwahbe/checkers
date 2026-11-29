@@ -1,5 +1,7 @@
 module par_pure
 
+import std.cown (Sched)
+import std.future
 import std.list
 import std.terminal (Term)
 
@@ -34,7 +36,16 @@ partial fn by_local n -> p : n~Nat, p~(Nat, Nat)
 partial fn by_function_value xs -> p : xs~List Nat, p~(List Nat, Nat)
     par (list.map spin xs, 1)
 
-# Pure components, and a function parameter called, are accepted.
+# Pure components are accepted: values already computed (a future, a
+# `partial` function's result), and a function parameter called.
+fn by_future sched -> p : sched~Sched, p~(Int, Nat)
+    let later = future.fork sched (\_ -> 1)
+    par (future.join later, 2)
+
+partial fn by_result n -> p : n~Nat, p~(Nat, Nat)
+    let r = spin n
+    par (r, r + 1)
+
 fn pure xs -> p : xs~List Nat, p~(Nat, Nat)
     par (list.length xs, list.length xs + 1)
 

@@ -1,56 +1,56 @@
 error[E0409]: a `par` component must be pure, but this one uses `term`, a capability
-  --> par_pure.ck:12:10
+  --> par_pure.ck:14:10
    |
-12 |     par (say "first" term, say "second" term)
+14 |     par (say "first" term, say "second" term)
    |          ^^^^^^^^^^^^^^^^ uses `term`
    = help: the components of `par` run in parallel, in no fixed order; run work with effects in parallel with `future.fork` and `future.join`
 
 error[E0409]: a `par` component must be pure, but this one uses `term`, a capability
-  --> par_pure.ck:12:28
+  --> par_pure.ck:14:28
    |
-12 |     par (say "first" term, say "second" term)
+14 |     par (say "first" term, say "second" term)
    |                            ^^^^^^^^^^^^^^^^^ uses `term`
    = help: the components of `par` run in parallel, in no fixed order; run work with effects in parallel with `future.fork` and `future.join`
 
 error[E0409]: a `par` component must be pure, but this one uses `term`, a capability
-  --> par_pure.ck:15:10
+  --> par_pure.ck:17:10
    |
-15 |     par (term, 1)
+17 |     par (term, 1)
    |          ^^^^ uses `term`
    = help: the components of `par` run in parallel, in no fixed order; run work with effects in parallel with `future.fork` and `future.join`
 
 error[E0409]: a `par` component must be pure, but this one uses `term`, a capability
-  --> par_pure.ck:19:10
+  --> par_pure.ck:21:10
    |
-19 |     par (out "first", 2)
+21 |     par (out "first", 2)
    |          ^^^^^^^^^^^ uses `out`, which uses `term`
    = help: the components of `par` run in parallel, in no fixed order; run work with effects in parallel with `future.fork` and `future.join`
 
 error[E0409]: a `par` component must be pure, but this one uses `term`, a capability
-  --> par_pure.ck:22:10
+  --> par_pure.ck:24:10
    |
-22 |     par (list.map (\s -> say s term) xs, 2)
+24 |     par (list.map (\s -> say s term) xs, 2)
    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ uses `term`
    = help: the components of `par` run in parallel, in no fixed order; run work with effects in parallel with `future.fork` and `future.join`
 
 error[E0302]: `spin` is `partial` (it may not terminate), so a `par` component cannot call it
-  --> par_pure.ck:28:10
+  --> par_pure.ck:30:10
    |
-28 |     par (spin n, n)
+30 |     par (spin n, n)
    |          ^^^^^^
    = help: the components of `par` must be pure; call `spin` outside `par`
 
 error[E0302]: `spin` is `partial` (it may not terminate), so a `par` component cannot call it
-  --> par_pure.ck:32:13
+  --> par_pure.ck:34:13
    |
-32 |     par (n, k n)
+34 |     par (n, k n)
    |             ^^^ through `k`
    = help: the components of `par` must be pure; call `spin` outside `par`
 
 error[E0302]: `spin` is `partial` (it may not terminate), so a `par` component cannot call it
-  --> par_pure.ck:35:10
+  --> par_pure.ck:37:10
    |
-35 |     par (list.map spin xs, 1)
+37 |     par (list.map spin xs, 1)
    |          ^^^^^^^^^^^^^^^^
    = help: the components of `par` must be pure; call `spin` outside `par`
 

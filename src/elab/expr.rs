@@ -727,7 +727,7 @@ impl Elab {
                 let (t, ty) = self.infer(cx, &tuple);
                 if let Tm::Tuple(ts) = &t {
                     for (c, it) in ts.iter().zip(items) {
-                        self.check_par_component(cx, c, it.span);
+                        self.pending_par.push((cx.clone(), c.clone(), it.span));
                     }
                 }
                 (Tm::PrimApp(Prim::Par, vec![t]), ty)
