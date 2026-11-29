@@ -96,7 +96,8 @@ def datatype_query(rng):
     lines = [
         "(set-logic ALL)",
         "(declare-sort U 0)",
-        "(declare-datatypes ((L 1) (P 0)) ((par (T) ((nil) (cons (hd T) (tl (L T))))) ((mk (fst U) (snd U)))))",
+        "(declare-datatypes ((L 1)) ((par (T) ((nil) (cons (hd T) (tl (L T)))))))",
+        "(declare-datatypes ((P 0)) (((mk (fst U) (snd U)))))",
     ]
     es = [f"e{i}" for i in range(rng.randint(2, 4))]
     ls = [f"l{i}" for i in range(rng.randint(1, 3))]
