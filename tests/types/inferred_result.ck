@@ -2,7 +2,7 @@
 # recursive calls with different arguments add up.
 module inferred_result
 
-partial fn fib x -> n : x~Nat
+fn fib x -> n : x~Nat
     if x == 0 or x == 1 then 1 else fib (x - 1) + fib (x - 2)
 
 # A type parameter it can still be.

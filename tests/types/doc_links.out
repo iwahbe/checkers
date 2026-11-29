@@ -30,7 +30,7 @@ warning[W033]: this example fails, but not with E0201
    |
 33 | # ```checkers,compile_fail,E0201
    |   ^
-   = note: it fails with E0261, E0450
+   = note: it fails with E0450
 
 warning[W032]: this example has error[E0204]: unknown name `thrice`
   --> doc_links.ck:38:9
