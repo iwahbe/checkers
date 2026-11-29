@@ -6,9 +6,11 @@
 # false. A step adds a fact of the context, the goal taken as false, a
 # clause the Boolean structure of a term gives (`term.structure`), an
 # instance of an axiom of equality (reflexivity, symmetry, transitivity,
-# congruence), or a clause that unit propagation on clauses before it shows
-# to follow (in the style of LRAT: the step names the clauses, in the order
-# propagation uses them). `checks` checks every step.
+# congruence), a clause of integer arithmetic (comparisons that can't all
+# hold, by a linear combination; equal integers in order; trichotomy), or a
+# clause that unit propagation on clauses before it shows to follow (in the
+# style of LRAT: the step names the clauses, in the order propagation uses
+# them). `checks` checks every step.
 #
 # `checks_sound` is the theorem the solver rests on (#72, design 1; the
 # statement decided on #84 and #86): if `checks` accepts a refutation, the

@@ -78,6 +78,49 @@ check not (model.holds (context X) NOTHING (fact X 0)) and not (model.fails (con
 # A value of the wrong sort from the model is not taken.
 check not (model.holds (context X) (with_x (Truth True)) (fact X 0))
 
+# ── Integer operations: `int_meaning`, `neg_meaning`, `num_meaning` ─────────
+
+# Where `(+ a b)` is 4 and `a` is 3, `b` is 1.
+lemma add_known c m a b : c~Context, m~Model, a~Term, b~Term,
+                          model.eval c m (App (Prim term.Add) [a, b]) == Ok (Integer 4),
+                          model.eval c m a == Ok (Integer 3)
+    ensures model.eval c m b == Ok (Integer 1)
+    proof
+        have model.int_meaning c m term.Add a b (Integer 4)
+
+# Where `(< a b)` is true, `a`'s value is less than `b`'s.
+lemma less_known c m a b : c~Context, m~Model, a~Term, b~Term,
+                           model.eval c m (App (Prim term.Lt) [a, b]) == Ok (Truth True)
+    ensures match (model.eval c m a, model.eval c m b)
+        (Ok (Integer x), Ok (Integer y)) -> x < y
+        _                                -> False
+    proof
+        have model.int_meaning c m term.Lt a b (Truth True)
+
+# Where `(- a)` is 2, `a` is -2.
+lemma neg_known c m a : c~Context, m~Model, a~Term, model.eval c m (App (Prim term.Neg) [a]) == Ok (Integer 2)
+    ensures model.eval c m a == Ok (Integer (-2))
+    proof
+        have model.neg_meaning c m a (Integer 2)
+
+# A numeral with a value is its number.
+lemma num_known c m v : c~Context, m~Model, v~Value, model.eval c m (App (Num 7) []) == Ok v
+    ensures v == Integer 7
+    proof
+        have model.num_meaning c m 7 v
+
+# Their premises hold in a model: `x` is 3 there (`X` declares `x` first).
+let X_IS_3 = with_x (Integer 3)
+
+check model.eval (context X) X_IS_3 (App (Prim term.Add) [XT, App (Num 1) []]) == Ok (Integer 4)
+check model.eval (context X) X_IS_3 XT == Ok (Integer 3)
+check model.eval (context X) X_IS_3 (App (Prim term.Lt) [XT, App (Num 5) []]) == Ok (Truth True)
+check model.eval (context X) X_IS_3 (App (Prim term.Neg) [XT]) == Ok (Integer (-3))
+check model.eval (context X) NOTHING (App (Num 7) []) == Ok (Integer 7)
+check model.int_op term.Mul 2 3 == Some (Integer 6)
+check model.int_op term.Ge 2 3 == Some (Truth False)
+check model.int_op term.Div 2 3 == None
+
 # ── Terms that aren't the context's ──────────────────────────────────────────
 
 # `(and false 5)` isn't well-sorted, so it has no value, though `false`
