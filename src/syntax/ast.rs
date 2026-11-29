@@ -207,8 +207,19 @@ pub enum ClassMember {
     /// be followed by constraints on it (`: Ord Name`, `: u~Name, u < 256`,
     /// #176).
     Type { name: Ident, default: Option<Expr>, constraints: Vec<Constraint>, span: Span },
-    Fn { name: Ident, params: Vec<Ident>, result: Option<Ident>, constraints: Vec<Constraint>, span: Span },
+    /// `default`: its body, which an instance that leaves the function out
+    /// takes (#338).
+    Fn { name: Ident, params: Vec<Ident>, result: Option<Ident>, constraints: Vec<Constraint>, default: Option<ClassDefault>, span: Span },
     Lemma { name: Ident, params: Vec<Ident>, constraints: Vec<Constraint>, lets: Vec<(Pattern, Expr)>, ensures: Expr, span: Span },
+}
+
+/// A class's function's default (#338): `transparent`, its body is visible
+/// to importers at every instance that takes it.
+#[derive(Clone, Debug)]
+pub struct ClassDefault {
+    pub transparent: bool,
+    pub decreasing: Option<Expr>,
+    pub body: Block,
 }
 
 /// What an instance supplies: a function's body, or a lemma's proof.
@@ -295,6 +306,8 @@ pub enum ExprKind {
     /// `(x~Int -> y~Int, x >= 5, y > x)` written inside a type (#576).
     Refine(Box<RefineTy>),
     Neg(Box<Expr>),
+    /// `own (a -> b)`: a function used exactly once (§8.4).
+    Own(Box<Expr>),
     /// `(+)`
     OpRef(Op),
     /// `(x +)`

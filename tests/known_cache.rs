@@ -203,6 +203,26 @@ fn computed_types_are_kept_across_builds() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Calls and field reads carry their source positions, which take no part
+/// in a known value's key: moving every position (a comment before the
+/// module) computes nothing again, whether the type checker's, native
+/// code's or folding's.
+#[test]
+fn moved_positions_keep_known_values() {
+    let dir = scratch("moved");
+    let text = |prefix: &str| format!("{prefix}{}", program("7", "x + 1"));
+    std::fs::write(dir.join("p.ck"), text("")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "[7, 7, 7]\n1\n");
+    assert!(computed.iter().any(|c| c == "LIST"), "the first build computes `LIST`: {computed:?}");
+
+    std::fs::write(dir.join("p.ck"), text("# Every position moves.\n\n")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "[7, 7, 7]\n1\n");
+    assert!(computed.is_empty(), "moved positions keep every value, but computed {computed:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A constant whose value is a lambda's closure: its code (a lambda in
 /// `adder`'s body) and the value it captured. And a function it never runs.
 fn closure(body: &str, other: &str) -> String {
@@ -321,5 +341,39 @@ fn folded_functions_are_kept_across_builds() {
     assert_eq!(out, "6\n5\n2\n");
     let again = folded(&computed);
     assert!(again.len() == 1 && again[0].contains("`adder`"), "an edit of `adder` computes its call again, and only it: {computed:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A type computed by a function of the module itself, past the steps a
+/// value is kept after, in a signature whose obligation needs its sort:
+/// the prover computes it with the module's functions unfolding, as the
+/// type checker did, so it reuses the value the type checker kept rather
+/// than computing it again.
+#[test]
+fn the_prover_reuses_its_modules_computed_types() {
+    let dir = scratch("prover");
+    let text = "module p
+
+fn deep n -> r : n~Nat, r~Type
+    if n == 0 then Int else deep (n - 1)
+
+fn next x -> r : x~deep 2000, r~Int, r == x + 1
+    x + 1
+";
+    std::fs::write(dir.join("p.ck"), text).unwrap();
+    let check = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
+            .args(["check", "p.ck"])
+            .current_dir(&dir)
+            .env_remove("CHECKERS_NO_CACHE")
+            .env("CHECKERS_KNOWN_TRACE", "1")
+            .output()
+            .expect("run ckc");
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{stderr}{}", String::from_utf8_lossy(&out.stdout));
+        stderr.lines().filter_map(|l| l.strip_prefix("known value computed: ")).map(str::to_string).collect::<Vec<_>>()
+    };
+    assert_eq!(check(), ["deep 2000"], "the first build computes the type once");
+    assert!(check().is_empty(), "the next build reuses it");
     let _ = std::fs::remove_dir_all(&dir);
 }

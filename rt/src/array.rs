@@ -258,12 +258,39 @@ pub fn from_items(l: Layout, items: Vec<W>) -> W {
 }
 
 /// A new array of `n` copies of `x` (borrowed), laid out as `l` (or with
-/// one word per element, if `l` can't hold `x`): one allocation.
+/// one word per element, if `l` can't hold `x`): one allocation, `x`
+/// decoded once and the elements filled as a block (#729). For `Words`,
+/// `x`'s reference count is raised by `n` at once.
 pub fn repeat(l: Layout, n: usize, x: W) -> W {
     let l = if l.holds(x) { l } else { Words };
     let a = alloc_array(l, n);
-    for i in 0..n {
-        put(a, l, i, dup(x));
+    if n == 0 {
+        return a;
+    }
+    let v = match l {
+        Words => 0,
+        Bool => (x == bool_w(true)) as i128,
+        _ => match num_of(x) {
+            Num::S(v) => v,
+            Num::B(_) => unreachable!("a packed layout holds only fixed-width numbers"),
+        },
+    };
+    // A new array's elements start a word after its length: aligned for
+    // every width.
+    let p = data(a);
+    unsafe {
+        match l {
+            Words => {
+                if is_ptr(x) {
+                    hdr(x).rc.fetch_add(n as i64, std::sync::atomic::Ordering::Relaxed);
+                }
+                std::slice::from_raw_parts_mut(p as *mut W, n).fill(x);
+            }
+            U8 | I8 | Bool => std::ptr::write_bytes(p, v as u8, n),
+            U16 => std::slice::from_raw_parts_mut(p as *mut u16, n).fill(v as u16),
+            U32 | I32 => std::slice::from_raw_parts_mut(p as *mut u32, n).fill(v as u32),
+            U64 | I64 => std::slice::from_raw_parts_mut(p as *mut u64, n).fill(v as u64),
+        }
     }
     a
 }

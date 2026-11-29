@@ -586,6 +586,11 @@ impl Elab {
             return b.clone();
         }
         if self.same_type(&pa, &pb) {
+            // Equal but for `own` on a function type: one that may hold a
+            // function to call exactly once holds one (§8.4).
+            if self.val_linear(&pb) && !self.val_linear(&pa) {
+                return b.clone();
+            }
             return a.clone();
         }
         if let (Some(x), Some(y)) = (self.type_range(&pa), self.type_range(&pb)) {
@@ -596,6 +601,9 @@ impl Elab {
                 Val::TyCon(t1, x1.iter().zip(x2.iter()).map(|(x, y)| self.join_types(x, y)).collect())
             }
             (Val::TupleTy(x1), Val::TupleTy(x2)) if x1.len() == x2.len() => Val::TupleTy(x1.iter().zip(x2.iter()).map(|(x, y)| self.join_types(x, y)).collect()),
+            // A function to call exactly once, joined with one that may be
+            // called any number of times (§8.4).
+            (Val::Pi(.., false), fb @ Val::Pi(.., true)) => fb,
             // A number's base is `Nat` or `Int`, not their representation.
             _ if self.type_range(&pa).is_some() => self.arith_base(&pa),
             (fa, _) => fa,
@@ -649,8 +657,8 @@ fn runtime_closed(g: &Globals, t: &Tm) -> Option<Tm> {
         let Tm::App(..) = t else { return t.map_sub(|x, n| erase(g, x, depth + n)) };
         let mut args = Vec::new();
         let mut h = t;
-        while let Tm::App(f, a, i, m) = h {
-            args.push((a, *i, *m));
+        while let Tm::App(f, a, i, m, at) = h {
+            args.push((a, *i, *m, *at));
             h = f;
         }
         args.reverse();
@@ -661,9 +669,9 @@ fn runtime_closed(g: &Globals, t: &Tm) -> Option<Tm> {
             _ => None,
         };
         let mut out = erase(g, h, depth);
-        for (a, i, m) in args {
+        for (a, i, m, at) in args {
             let m = match &ty {
-                Some(Tm::Pi(_, pm, _, _, b)) => {
+                Some(Tm::Pi(_, pm, _, _, b, _)) => {
                     let pm = *pm;
                     ty = Some((**b).clone());
                     pm
@@ -676,7 +684,7 @@ fn runtime_closed(g: &Globals, t: &Tm) -> Option<Tm> {
             let mut free = std::collections::BTreeSet::new();
             crate::core::free_vars(a, depth, &mut free);
             let a = if m == Mult::Zero && (!free.is_empty() || has_meta(a)) { Tm::Univ(0) } else { erase(g, a, depth) };
-            out = Tm::App(Rc::new(out), Rc::new(a), i, m);
+            out = Tm::App(Rc::new(out), Rc::new(a), i, m, at);
         }
         out
     }

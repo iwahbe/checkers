@@ -112,12 +112,19 @@ fn decl(d: &Decl) -> String {
                         s += &cons(constraints, 2);
                         s += ")";
                     }
-                    ClassMember::Fn { name, params, result, constraints, .. } => {
-                        s += &format!("\n{}(fn {} ({})", ind(1), name.name, names(params));
+                    ClassMember::Fn { name, params, result, constraints, default, .. } => {
+                        let t = if default.as_ref().is_some_and(|d| d.transparent) { "transparent " } else { "" };
+                        s += &format!("\n{}({t}fn {} ({})", ind(1), name.name, names(params));
                         if let Some(r) = result {
                             s += &format!(" -> {}", r.name);
                         }
                         s += &cons(constraints, 2);
+                        if let Some(d) = default {
+                            if let Some(e) = &d.decreasing {
+                                s += &format!("\n{}(decreasing {})", ind(2), expr(e, 2));
+                            }
+                            s += &format!("\n{}{}", ind(2), block(&d.body, 2));
+                        }
                         s += ")";
                     }
                     ClassMember::Lemma { name, params, constraints, lets, ensures, .. } => {
@@ -301,6 +308,7 @@ pub fn expr(e: &Expr, depth: usize) -> String {
             s + ")"
         }
         ExprKind::Neg(x) => format!("(neg {})", expr(x, depth)),
+        ExprKind::Own(x) => format!("(own {})", expr(x, depth)),
         ExprKind::OpRef(op) => format!("({})", op.as_str()),
         ExprKind::SectionL(op, x) => format!("(section {} {} _)", op.as_str(), expr(x, depth)),
         ExprKind::SectionR(op, x) => format!("(section {} _ {})", op.as_str(), expr(x, depth)),

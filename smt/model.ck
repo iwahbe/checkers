@@ -1674,6 +1674,8 @@ export fn without_lambda c goal -> r : c~Context, goal~Term, r~Bool
 #   which only the caller sets: `models --terminating` does, on its user's
 #   word); a `define-fun` needs no mark (`unfolds`);
 # - no fact, definition or the goal has a `lambda` in it;
+# - no definition stores into an array whose index sort the normal forms
+#   can't store at (`defs_store_normal`);
 # - each fact holds and the goal fails, in `normal_arrays m`, with each
 #   definition run as its own body.
 #
@@ -1684,11 +1686,65 @@ export fn without_lambda c goal -> r : c~Context, goal~Term, r~Bool
 # `normal_arrays`' normal forms, meant to be the same element exactly when
 # they are the same function, so that it satisfies `arrays_ok` (owed by
 # S6; `check`ed at points in `model_checks`). A `lambda` is refused because
-# `normal_arrays` does not name one's array.
+# `normal_arrays` does not name one's array. A definition's store at an
+# `Opaque` index sort is refused because the normal forms have no store
+# there: the definition would have no value at some arguments however much
+# fuel it had, and the theorem's hypothesis, that every call finishes with
+# some fuel, could not hold. (A store there in a fact or the goal needs no
+# refusal: one evaluation reaches has no value, and one it never reaches
+# doesn't change a definite answer.)
 export fn refutes c goal m -> r : c~Context, goal~Term, m~Model, r~Bool
     let n = normal_arrays (term.signature c) m
-    term.fact_ok c goal and term.axioms c == [] and defs_run c and without_lambda c goal
+    term.fact_ok c goal and term.axioms c == [] and defs_run c and without_lambda c goal and defs_store_normal c m
         and facts_hold_unfolding c n (term.facts c) and eval_unfolding c n goal == Ok (Truth False)
+
+# Whether no definition of `c` stores into an array whose index sort the
+# normal forms can't store at: `Opaque` for `m`'s domains (a datatype, an
+# uninterpreted sort with an `Unsized` domain or one of more than `LISTED`
+# elements, …). The store is looked for in the body, at the sort of the
+# array stored into, whether or not a call reaches it. Where that sort
+# can't be computed (never, in a term of the context), it is refused.
+export fn defs_store_normal c m -> r : c~Context, m~Model, r~Bool
+    defs_stores_normal (term.signature c) m.domain (term.defs c)
+
+fn defs_stores_normal sig dom ds -> r : sig~Sig, dom~(Nat -> List Sort -> Domain), ds~List (Nat, Def), r~Bool
+    match ds
+        []             -> True
+        (_, d) :: rest ->
+            stores_normal sig dom (term.binder_env d.params) d.body and defs_stores_normal sig dom rest
+
+# Whether no store in `t`, whose variables have the sorts `senv`, is into
+# an array whose index sort is `Opaque` for `dom`.
+fn stores_normal sig dom senv t -> r : sig~Sig, dom~(Nat -> List Sort -> Domain), senv~List Sort, t~Term, r~Bool
+    match t
+        Var _          -> True
+        App h args     -> store_normal sig dom senv h args and all_stores_normal sig dom senv args
+        Let binds body ->
+            binds_stores_normal sig dom senv binds
+                and match term.sorts_of sig senv (term.bind_terms binds)
+                    Ok ss -> stores_normal sig dom (list.reverse ss ++ senv) body
+                    Err _ -> False
+        Lam _ x body   -> stores_normal sig dom (x :: senv) body
+
+fn store_normal sig dom senv h args -> r : sig~Sig, dom~(Nat -> List Sort -> Domain), senv~List Sort, h~Head,
+                                           args~List Term, r~Bool
+    match (h, args)
+        (Prim Store, a :: _) ->
+            match term.sort_of sig senv a
+                Ok (Arr ix _) -> index_kind sig dom ix != Opaque
+                _             -> False
+        _                    -> True
+
+fn all_stores_normal sig dom senv ts -> r : sig~Sig, dom~(Nat -> List Sort -> Domain), senv~List Sort, ts~List Term, r~Bool
+    match ts
+        []        -> True
+        t :: rest -> stores_normal sig dom senv t and all_stores_normal sig dom senv rest
+
+fn binds_stores_normal sig dom senv bs -> r : sig~Sig, dom~(Nat -> List Sort -> Domain), senv~List Sort,
+                                              bs~List (Name, Term), r~Bool
+    match bs
+        []             -> True
+        (_, t) :: rest -> stores_normal sig dom senv t and binds_stores_normal sig dom senv rest
 
 fn facts_hold_unfolding c m ts -> r : c~Context, m~Model, ts~List Term, r~Bool
     match ts
@@ -3966,3 +4022,1222 @@ lemma all_before_total xs ys : xs~List Value, ys~List Value, xs != ys
         match (xs, ys)
             (x :: xr, y :: yr) -> if x == y then have all_before_total xr yr else have before_total x y
             _                  -> auto
+
+# ── The normal forms satisfy the array laws ─────────────────────────────────
+
+# `decode` reads back what `code` wrote: the bytes first, then the number.
+
+lemma read_nat_bytes n rest : n~Nat, rest~List Nat
+    ensures read_nat (nat_bytes n ++ rest) == Some (n, rest)
+    proof
+        decreasing n
+        if n < 128
+            auto
+        else
+            have read_nat_bytes (n / 128) rest
+
+lemma read_value_bytes v rest : v~Value, rest~List Nat
+    ensures read_value (value_bytes v ++ rest) == Some (v, rest)
+    proof
+        decreasing value_size v
+        match v
+            Truth _          -> auto
+            Integer n        ->
+                if n >= 0
+                    have read_nat_bytes n rest
+                else
+                    have read_nat_bytes (0 - n) rest
+            Sequence xs      ->
+                have list.append_assoc (nat_bytes (list.length xs)) (values_bytes xs) rest
+                have read_nat_bytes (list.length xs) (values_bytes xs ++ rest)
+                have read_values_bytes xs rest
+            Constructed k fs ->
+                have list.append_assoc (nat_bytes (list.length fs)) (values_bytes fs) rest
+                have list.append_assoc (nat_bytes k) (nat_bytes (list.length fs) ++ values_bytes fs) rest
+                let tail = values_bytes fs ++ rest
+                let after = nat_bytes (list.length fs) ++ tail
+                have list.append_assoc (nat_bytes k) (nat_bytes (list.length fs)) (values_bytes fs)
+                have read_nat_bytes k after
+                have read_nat_bytes (list.length fs) tail
+                have read_values_bytes fs rest
+            Element n        -> have read_nat_bytes n rest
+            ArrayElem k      -> have read_nat_bytes k rest
+
+lemma read_values_bytes vs rest : vs~List Value, rest~List Nat
+    ensures read_values (list.length vs) (values_bytes vs ++ rest) == Some (vs, rest)
+    proof
+        decreasing values_size vs
+        match vs
+            []        -> auto
+            v :: more ->
+                have list.append_assoc (value_bytes v) (values_bytes more) rest
+                have read_value_bytes v (values_bytes more ++ rest)
+                have read_values_bytes more rest
+
+lemma read_stores_bytes st rest : st~List (Value, Value), rest~List Nat
+    ensures read_stores (list.length st) (stores_bytes st ++ rest) == Some (st, rest)
+    proof
+        match st
+            []             -> auto
+            (j, x) :: more ->
+                let after = stores_bytes more ++ rest
+                have list.append_assoc (value_bytes j) (value_bytes x) (stores_bytes more)
+                have list.append_assoc (value_bytes j) (value_bytes x ++ stores_bytes more) rest
+                have list.append_assoc (value_bytes x) (stores_bytes more) rest
+                have read_value_bytes j (value_bytes x ++ after)
+                have read_value_bytes x after
+                have read_stores_bytes more rest
+
+lemma read_form_bytes f : f~Form
+    ensures read_form (form_bytes f) == Some (f, [])
+    proof
+        let after = stores_bytes f.stores
+        have list.append_assoc (value_bytes f.base) (nat_bytes (list.length f.stores)) after
+        have list.append_nil after
+        have read_value_bytes f.base (nat_bytes (list.length f.stores) ++ after)
+        have read_nat_bytes (list.length f.stores) after
+        have read_stores_bytes f.stores []
+
+lemma bytes_small_append xs ys : xs~List Nat, ys~List Nat, list.all (\d -> d < 256) xs, list.all (\d -> d < 256) ys
+    ensures list.all (\d -> d < 256) (xs ++ ys)
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have bytes_small_append rest ys
+
+lemma nat_bytes_small n : n~Nat
+    ensures list.all (\d -> d < 256) (nat_bytes n)
+    proof
+        decreasing n
+        if n < 128 then auto else have nat_bytes_small (n / 128)
+
+lemma value_bytes_small v : v~Value
+    ensures list.all (\d -> d < 256) (value_bytes v)
+    proof
+        decreasing value_size v
+        match v
+            Truth _          -> auto
+            Integer n        -> if n >= 0 then have nat_bytes_small n else have nat_bytes_small (0 - n)
+            Sequence xs      ->
+                have nat_bytes_small (list.length xs)
+                have values_bytes_small xs
+                have bytes_small_append (nat_bytes (list.length xs)) (values_bytes xs)
+            Constructed k fs ->
+                have nat_bytes_small k
+                have nat_bytes_small (list.length fs)
+                have values_bytes_small fs
+                have bytes_small_append (nat_bytes k) (nat_bytes (list.length fs))
+                have bytes_small_append (nat_bytes k ++ nat_bytes (list.length fs)) (values_bytes fs)
+            Element n        -> have nat_bytes_small n
+            ArrayElem k      -> have nat_bytes_small k
+
+lemma values_bytes_small vs : vs~List Value
+    ensures list.all (\d -> d < 256) (values_bytes vs)
+    proof
+        decreasing values_size vs
+        match vs
+            []        -> auto
+            v :: more ->
+                have value_bytes_small v
+                have values_bytes_small more
+                have bytes_small_append (value_bytes v) (values_bytes more)
+
+lemma stores_bytes_small st : st~List (Value, Value)
+    ensures list.all (\d -> d < 256) (stores_bytes st)
+    proof
+        match st
+            []             -> auto
+            (j, x) :: more ->
+                have value_bytes_small j
+                have value_bytes_small x
+                have stores_bytes_small more
+                have bytes_small_append (value_bytes j) (value_bytes x)
+                have bytes_small_append (value_bytes j ++ value_bytes x) (stores_bytes more)
+
+lemma form_bytes_small f : f~Form
+    ensures list.all (\d -> d < 256) (form_bytes f)
+    proof
+        have value_bytes_small f.base
+        have nat_bytes_small (list.length f.stores)
+        have stores_bytes_small f.stores
+        have bytes_small_append (value_bytes f.base) (nat_bytes (list.length f.stores))
+        have bytes_small_append (value_bytes f.base ++ nat_bytes (list.length f.stores)) (stores_bytes f.stores)
+
+lemma digits_acc n acc : n~Nat, acc~List Nat
+    ensures digits_of n acc == digits_of n [] ++ acc
+    proof
+        decreasing n
+        if n == 0
+            auto
+        else
+            have digits_acc (n / 256) (n % 256 :: acc)
+            have digits_acc (n / 256) [n % 256]
+            have list.append_assoc (digits_of (n / 256) []) [n % 256] acc
+
+lemma digits_number ds acc : ds~List Nat, acc~Nat, list.all (\d -> d < 256) ds, acc > 0
+    ensures digits_of (number_of ds acc) [] == digits_of acc [] ++ ds
+    proof
+        match ds
+            []        -> have list.append_nil (digits_of acc [])
+            d :: rest ->
+                have digits_number rest (acc * 256 + d)
+                have digits_acc acc [d]
+                have (acc * 256 + d) % 256 == d
+                have list.append_assoc (digits_of acc []) [d] rest
+
+lemma decode_code f : f~Form
+    ensures decode (code f) == Some f
+    proof
+        have form_bytes_small f
+        have digits_number (form_bytes f) 1
+        have read_form_bytes f
+
+# An array number written in a form is less than the form's number.
+
+lemma number_append ds es acc : ds~List Nat, es~List Nat, acc~Nat
+    ensures number_of (ds ++ es) acc == number_of es (number_of ds acc)
+    proof
+        match ds
+            []        -> auto
+            d :: rest -> have number_append rest es (acc * 256 + d)
+
+lemma number_at_least ds acc : ds~List Nat, acc~Nat
+    ensures number_of ds acc >= acc
+    proof
+        match ds
+            []        -> auto
+            d :: rest -> have number_at_least rest (acc * 256 + d)
+
+lemma number_nat_bytes k acc : k~Nat, acc~Nat, acc >= 1
+    ensures number_of (nat_bytes k) acc > k * acc
+    proof
+        decreasing k
+        if k < 128
+            auto
+        else
+            let a = acc * 256 + 128 + k % 128
+            let q = k / 128
+            have number_nat_bytes q a
+            have nat_bytes k == (128 + k % 128) :: nat_bytes q
+            have number_of ((128 + k % 128) :: nat_bytes q) acc == number_of (nat_bytes q) (acc * 256 + (128 + k % 128))
+
+# Whether every array number written in `v` is less than `b`.
+fn arrays_below v b -> r : v~Value, b~Nat, r~Bool
+    decreasing value_size v
+    match v
+        Sequence xs      -> all_arrays_below xs b
+        Constructed _ fs -> all_arrays_below fs b
+        ArrayElem k      -> k < b
+        _                -> True
+
+fn all_arrays_below vs b -> r : vs~List Value, b~Nat, r~Bool
+    decreasing values_size vs
+    match vs
+        []        -> True
+        v :: rest -> arrays_below v b and all_arrays_below rest b
+
+lemma inner_below v es acc : v~Value, es~List Nat, acc~Nat, acc >= 1
+    ensures arrays_below v (number_of (value_bytes v ++ es) acc)
+    proof
+        decreasing value_size v
+        match v
+            Sequence xs      ->
+                let head = 2 :: nat_bytes (list.length xs)
+                have value_bytes v == head ++ values_bytes xs
+                have list.append_assoc head (values_bytes xs) es
+                have number_append head (values_bytes xs ++ es) acc
+                have number_at_least head acc
+                have all_inner_below xs es (number_of head acc)
+            Constructed k fs ->
+                let head = 3 :: nat_bytes k ++ nat_bytes (list.length fs)
+                have list.append_assoc head (values_bytes fs) es
+                have number_append head (values_bytes fs ++ es) acc
+                have number_at_least head acc
+                have all_inner_below fs es (number_of head acc)
+            ArrayElem k      ->
+                have value_bytes v == 5 :: nat_bytes k
+                have number_append (5 :: nat_bytes k) es acc
+                have number_nat_bytes k (acc * 256 + 5)
+                have number_at_least es (number_of (nat_bytes k) (acc * 256 + 5))
+            _                -> auto
+
+lemma all_inner_below vs es acc : vs~List Value, es~List Nat, acc~Nat, acc >= 1
+    ensures all_arrays_below vs (number_of (values_bytes vs ++ es) acc)
+    proof
+        decreasing values_size vs
+        match vs
+            []        -> auto
+            v :: rest ->
+                have list.append_assoc (value_bytes v) (values_bytes rest) es
+                have inner_below v (values_bytes rest ++ es) acc
+                have number_append (value_bytes v) (values_bytes rest ++ es) acc
+                have number_at_least (value_bytes v) acc
+                have all_inner_below rest es (number_of (value_bytes v) acc)
+
+fn stores_below st b -> r : st~List (Value, Value), b~Nat, r~Bool
+    match st
+        []             -> True
+        (j, x) :: rest -> arrays_below j b and arrays_below x b and stores_below rest b
+
+lemma stores_inner_below st es acc : st~List (Value, Value), es~List Nat, acc~Nat, acc >= 1
+    ensures stores_below st (number_of (stores_bytes st ++ es) acc)
+    proof
+        match st
+            []             -> auto
+            (j, x) :: rest ->
+                let after = stores_bytes rest ++ es
+                have list.append_assoc (value_bytes j) (value_bytes x) (stores_bytes rest)
+                have list.append_assoc (value_bytes j) (value_bytes x ++ stores_bytes rest) es
+                have list.append_assoc (value_bytes x) (stores_bytes rest) es
+                have inner_below j (value_bytes x ++ after) acc
+                let aj = number_of (value_bytes j) acc
+                have number_append (value_bytes j) (value_bytes x ++ after) acc
+                have number_at_least (value_bytes j) acc
+                have inner_below x after aj
+                have number_append (value_bytes x) after aj
+                have number_at_least (value_bytes x) aj
+                have stores_inner_below rest es (number_of (value_bytes x) aj)
+
+# The arrays written in a form number less than it.
+lemma form_below f : f~Form
+    ensures arrays_below f.base (code f) and stores_below f.stores (code f)
+    proof
+        let n = nat_bytes (list.length f.stores)
+        let st = stores_bytes f.stores
+        have list.append_assoc (value_bytes f.base) n st
+        have inner_below f.base (n ++ st) 1
+        have number_append (value_bytes f.base ++ n) st 1
+        have number_at_least (value_bytes f.base ++ n) 1
+        have list.append_nil st
+        have stores_inner_below f.stores [] (number_of (value_bytes f.base ++ n) 1)
+
+# Normalizing stores keeps what they read.
+
+lemma read_insert j x st b i : j~Value, x~Value, st~List (Value, Value), b~Value, i~Value
+    ensures read_stores_at (insert_store j x st) b i == (if i == j then x else read_stores_at st b i)
+    proof
+        match st
+            []             -> auto
+            (k, y) :: rest -> if j == k or before j k then auto else have read_insert j x rest b i
+
+lemma read_sort st b i : st~List (Value, Value), b~Value, i~Value
+    ensures read_stores_at (sort_stores st) b i == read_stores_at st b i
+    proof
+        match st
+            []             -> auto
+            (j, x) :: rest ->
+                have read_insert j x (sort_stores rest) b i
+                have read_sort rest b i
+
+lemma sorted_skip j x k y more : j~Value, x~Value, k~Value, y~Value, more~List (Value, Value),
+                                 sorted_stores ((j, x) :: (k, y) :: more)
+    ensures sorted_stores ((j, x) :: more) and sorted_stores ((k, y) :: more)
+    proof
+        match more
+            []          -> auto
+            (l, _) :: _ -> have before_transitive j k l
+
+# A sorted list has no other store at its first index.
+lemma sorted_head_absent j x rest b : j~Value, x~Value, rest~List (Value, Value), b~Value, sorted_stores ((j, x) :: rest)
+    ensures read_stores_at rest b j == b
+    proof
+        match rest
+            []             -> auto
+            (k, y) :: more ->
+                have before_irreflexive j
+                have sorted_skip j x k y more
+                have sorted_head_absent j x more b
+
+lemma sorted_tail j x rest : j~Value, x~Value, rest~List (Value, Value), sorted_stores ((j, x) :: rest)
+    ensures sorted_stores rest
+    proof
+        match rest
+            []     -> auto
+            _ :: _ -> auto
+
+lemma read_drop b st i : b~Value, st~List (Value, Value), i~Value, sorted_stores st
+    ensures read_stores_at (drop_base b st) b i == read_stores_at st b i
+    proof
+        match st
+            []             -> auto
+            (j, x) :: rest ->
+                have sorted_tail j x rest
+                have read_drop b rest i
+                have sorted_head_absent j x rest b
+                have read_drop b rest j
+
+# Every store of `drop_base b st` is after `j`, if every store of `st` is.
+fn all_after j st -> r : j~Value, st~List (Value, Value), r~Bool
+    match st
+        []             -> True
+        (k, _) :: rest -> before j k and all_after j rest
+
+lemma sorted_all_after j x rest : j~Value, x~Value, rest~List (Value, Value), sorted_stores ((j, x) :: rest)
+    ensures all_after j rest
+    proof
+        match rest
+            []             -> auto
+            (k, y) :: more ->
+                have sorted_skip j x k y more
+                have sorted_all_after j x more
+
+lemma after_sorted j x rest : j~Value, x~Value, rest~List (Value, Value), all_after j rest, sorted_stores rest
+    ensures sorted_stores ((j, x) :: rest)
+    proof
+        match rest
+            []     -> auto
+            _ :: _ -> auto
+
+lemma drop_all_after j b st : j~Value, b~Value, st~List (Value, Value), all_after j st
+    ensures all_after j (drop_base b st)
+    proof
+        match st
+            []        -> auto
+            _ :: rest -> have drop_all_after j b rest
+
+lemma sorted_drop b st : b~Value, st~List (Value, Value), sorted_stores st
+    ensures sorted_stores (drop_base b st) and no_store_of b (drop_base b st)
+    proof
+        match st
+            []             -> auto
+            (j, x) :: rest ->
+                have sorted_tail j x rest
+                have sorted_drop b rest
+                have sorted_all_after j x rest
+                have drop_all_after j b rest
+                have after_sorted j x (drop_base b rest)
+
+lemma insert_all_after k j x st : k~Value, j~Value, x~Value, st~List (Value, Value), all_after k st, before k j
+    ensures all_after k (insert_store j x st)
+    proof
+        match st
+            []        -> auto
+            _ :: rest -> have insert_all_after k j x rest
+
+lemma sorted_insert j x st : j~Value, x~Value, st~List (Value, Value), sorted_stores st
+    ensures sorted_stores (insert_store j x st)
+    proof
+        match st
+            []             -> auto
+            (k, y) :: rest ->
+                have sorted_tail k y rest
+                have sorted_all_after k y rest
+                if j == k
+                    have after_sorted j x rest
+                else if before j k
+                    auto
+                else
+                    have before_total j k
+                    have sorted_insert j x rest
+                    have insert_all_after k j x rest
+                    have after_sorted k y (insert_store j x rest)
+
+lemma sorted_sort st : st~List (Value, Value)
+    ensures sorted_stores (sort_stores st)
+    proof
+        match st
+            []             -> auto
+            (j, x) :: rest ->
+                have sorted_sort rest
+                have sorted_insert j x (sort_stores rest)
+
+# At a listed index sort.
+
+lemma sorted_after e rest : e~Value, rest~List Value, list.sorted_by before (e :: rest)
+    ensures list.all (\x -> before e x) rest and list.sorted_by before rest
+    proof
+        match rest
+            []        -> auto
+            f :: more ->
+                match more
+                    []     -> auto
+                    g :: _ ->
+                        have before_transitive e f g
+                        have sorted_after e (g :: list.drop 1 more)
+                        have sorted_after f more
+
+lemma after_absent p es : p~Value, es~List Value, list.all (\x -> before p x) es
+    ensures not (list.contains es p)
+    proof
+        match es
+            []        -> auto
+            _ :: rest ->
+                have before_irreflexive p
+                have after_absent p rest
+
+lemma listed_absent es st base a j : es~List Value, st~List (Value, Value), base~Value, a~Value, j~Value,
+                                     not (list.contains es j)
+    ensures read_stores_at (listed_stores es st base a) a j == a
+    proof
+        match es
+            []        -> auto
+            _ :: rest -> have listed_absent rest st base a j
+
+lemma listed_read es st base a j : es~List Value, st~List (Value, Value), base~Value, a~Value, j~Value,
+                                   list.sorted_by before es, list.contains es j
+    ensures read_stores_at (listed_stores es st base a) a j == read_stores_at st base j
+    proof
+        match es
+            []        -> auto
+            e :: rest ->
+                have sorted_after e rest
+                if e == j
+                    have after_absent e rest
+                    have listed_absent rest st base a j
+                else
+                    have listed_read rest st base a j
+
+lemma listed_after p es st base a : p~Value, es~List Value, st~List (Value, Value), base~Value, a~Value, list.all (\x -> before p x) es
+    ensures all_after p (listed_stores es st base a)
+    proof
+        match es
+            []        -> auto
+            _ :: rest -> have listed_after p rest st base a
+
+lemma listed_canonical es st base a : es~List Value, st~List (Value, Value), base~Value, a~Value, list.sorted_by before es
+    ensures sorted_stores (listed_stores es st base a) and no_store_of a (listed_stores es st base a)
+        and all_listed es (listed_stores es st base a)
+    proof
+        match es
+            []        -> auto
+            e :: rest ->
+                have sorted_after e rest
+                have listed_canonical rest st base a
+                have listed_after e rest st base a
+                have after_sorted e (read_stores_at st base e) (listed_stores rest st base a)
+                have all_listed_grow e rest (listed_stores rest st base a)
+
+lemma all_listed_grow e es st : e~Value, es~List Value, st~List (Value, Value), all_listed es st
+    ensures all_listed (e :: es) st
+    proof
+        match st
+            []        -> auto
+            _ :: rest -> have all_listed_grow e es rest
+
+lemma elements_sorted k count : k~Nat, count~Nat
+    ensures list.sorted_by before (elements_from k count)
+    proof
+        decreasing count
+        if count <= 1 then auto else have elements_sorted (k + 1) (count - 1)
+
+lemma listed_sorted sig dom i es : sig~Sig, dom~(Nat -> List Sort -> Domain), i~Sort, es~List Value, index_kind sig dom i == Listed es
+    ensures list.sorted_by before es
+    proof
+        match i
+            Unin u args ->
+                match dom u args
+                    UpTo n -> have elements_sorted 0 (n + 1)
+                    _      -> auto
+            _           -> auto
+
+# Whether `j` is an index the normal form at `i` speaks for: every value
+# at an index sort that isn't listed, else one of the listed ones.
+fn indexed sig dom i j -> r : sig~Sig, dom~(Nat -> List Sort -> Domain), i~Sort, j~Value, r~Bool
+    match index_kind sig dom i
+        Listed es -> list.contains es j
+        _         -> True
+
+lemma normalize_ok sig dom i base stores f j : sig~Sig, dom~(Nat -> List Sort -> Domain), i~Sort, base~Value,
+                                               stores~List (Value, Value), f~Form, j~Value,
+                                               normalize sig dom i base stores == Some f
+    ensures canonical sig dom i f.base f.stores
+        and (indexed sig dom i j implies read_stores_at f.stores f.base j == read_stores_at stores base j)
+    proof
+        match index_kind sig dom i
+            Listed es ->
+                have listed_sorted sig dom i es
+                match es
+                    first :: others ->
+                        let a = read_stores_at stores base first
+                        have sorted_after first others
+                        have listed_canonical others stores base a
+                        have after_absent first others
+                        have listed_absent others stores base a first
+                        if list.contains others j then have listed_read others stores base a j else auto
+                    []              -> auto
+            Unbounded ->
+                have sorted_sort stores
+                have sorted_drop base (sort_stores stores)
+                have read_drop base (sort_stores stores) j
+                have read_sort stores base j
+            Opaque    -> auto
+
+lemma elements_has k count n : k~Nat, count~Nat, n~Nat, k <= n, n < k + count
+    ensures list.contains (elements_from k count) (Element n)
+    proof
+        decreasing count
+        if n == k then auto else have elements_has (k + 1) (count - 1) n
+
+# An index of its sort is one the normal forms speak for.
+lemma index_indexed c m i j : c~Context, m~Model, i~Sort, j~Value, of_sort c m i j
+    ensures indexed (term.signature c) m.domain i j
+    proof
+        match (i, j)
+            (Unin u args, Element n) ->
+                match m.domain u args
+                    UpTo k -> if k < LISTED then have elements_has 0 (k + 1) n else auto
+                    _      -> auto
+            _                        -> auto
+
+# Two different canonical store lists over one base read differently at
+# one of their indices, and `first_difference` finds such an index.
+
+lemma first_difference_finds sa sb base is j : sa~List (Value, Value), sb~List (Value, Value), base~Value, is~List Value,
+                                               j~Value, list.contains is j,
+                                               read_stores_at sa base j != read_stores_at sb base j
+    ensures read_stores_at sa base (first_difference sa sb base is) != read_stores_at sb base (first_difference sa sb base is)
+    proof
+        match is
+            []        -> auto
+            k :: rest ->
+                if read_stores_at sa base k != read_stores_at sb base k
+                    auto
+                else
+                    have first_difference_finds sa sb base rest j
+
+lemma after_absent_store j k st base : j~Value, k~Value, st~List (Value, Value), base~Value, all_after k st, before j k
+    ensures read_stores_at st base j == base
+    proof
+        match st
+            []             -> auto
+            (l, _) :: rest ->
+                have before_transitive j k l
+                have before_irreflexive j
+                have after_absent_store j k rest base
+
+# An index where `sa` and `sb` read differently, if they differ.
+fn diff_key sa sb -> d : sa~List (Value, Value), sb~List (Value, Value), d~Value
+    match (sa, sb)
+        ((j, x) :: ra, (k, y) :: rb) ->
+            if j == k
+                if x != y then j else diff_key ra rb
+            else if before j k
+                j
+            else
+                k
+        ((j, _) :: _, [])            -> j
+        ([], (k, _) :: _)            -> k
+        ([], [])                     -> Truth False
+
+lemma after_has_not j st d : j~Value, st~List (Value, Value), d~Value, all_after j st, list.contains (list.keys st) d
+    ensures d != j
+    proof
+        match st
+            []             -> auto
+            (k, _) :: rest ->
+                have before_irreflexive j
+                if k == d then auto else have after_has_not j rest d
+
+lemma diff_key_differs sa sb base : sa~List (Value, Value), sb~List (Value, Value), base~Value,
+                                    sorted_stores sa, sorted_stores sb, no_store_of base sa, no_store_of base sb, sa != sb
+    ensures read_stores_at sa base (diff_key sa sb) != read_stores_at sb base (diff_key sa sb)
+        and list.contains (list.keys sa ++ list.keys sb) (diff_key sa sb)
+    proof
+        match (sa, sb)
+            ((j, x) :: ra, (k, y) :: rb) ->
+                have sorted_tail j x ra
+                have sorted_tail k y rb
+                have sorted_all_after j x ra
+                have sorted_all_after k y rb
+                have before_irreflexive j
+                if j == k
+                    if x != y
+                        auto
+                    else
+                        let d = diff_key ra rb
+                        have diff_key_differs ra rb base
+                        have list.contains_append (list.keys ra) (list.keys rb) d
+                        have list.contains_append (list.keys sa) (list.keys sb) d
+                        if list.contains (list.keys ra) d then have after_has_not j ra d else have after_has_not k rb d
+                else if before j k
+                    have after_absent_store j k rb base
+                    have list.contains_append (list.keys sa) (list.keys sb) j
+                else
+                    have before_total j k
+                    have after_absent_store k j ra base
+                    have list.contains_append (list.keys sa) (list.keys sb) k
+            ((j, _) :: _, [])            -> have list.contains_append (list.keys sa) (list.keys sb) j
+            ([], (k, _) :: _)            -> have list.contains_append (list.keys sa) (list.keys sb) k
+
+# A constant array's normal form has no stores, at every index kind.
+lemma normal_const_is sig dom i w v : sig~Sig, dom~(Nat -> List Sort -> Domain), i~Sort, w~Sort, v~Value
+    ensures normal_const sig dom (Arr i w) v == Some (code (Form v []))
+    proof
+        match index_kind sig dom i
+            Listed es ->
+                have listed_sorted sig dom i es
+                match es
+                    first :: others -> have listed_empty others v
+                    []              -> auto
+            _         -> auto
+
+lemma listed_empty es v : es~List Value, v~Value
+    ensures listed_stores es [] v v == []
+    proof
+        match es
+            []        -> auto
+            _ :: rest -> have listed_empty rest v
+
+# The constant array of a value of the element sort is a normal form.
+lemma const_normal_in sig dom i w v : sig~Sig, dom~(Nat -> List Sort -> Domain), i~Sort, w~Sort, v~Value,
+                                      normal_value sig dom w v (code (Form v []))
+    ensures normal_in sig dom (Arr i w) (code (Form v []))
+    proof
+        have decode_code (Form v [])
+
+lemma read_absent st b i : st~List (Value, Value), b~Value, i~Value, not (list.contains (list.keys st) i)
+    ensures read_stores_at st b i == b
+    proof
+        match st
+            []        -> auto
+            _ :: rest -> have read_absent rest b i
+
+# `sums_at` adds the two arrays at the indices it is given, and has no
+# store elsewhere.
+lemma sums_read sa sb ba bb is st i x y : sa~List (Value, Value), sb~List (Value, Value), ba~Value, bb~Value, is~List Value,
+                                          st~List (Value, Value), i~Value, x~Int, y~Int, ba == Integer x, bb == Integer y,
+                                          sums_at sa sb ba bb is == Some st, list.contains is i
+    ensures match (read_stores_at sa ba i, read_stores_at sb bb i)
+        (Integer p, Integer q) -> read_stores_at st (Integer (x + y)) i == Integer (p + q)
+        _                      -> False
+    proof
+        match is
+            []        -> auto
+            j :: rest ->
+                match (read_stores_at sa ba j, read_stores_at sb bb j, sums_at sa sb ba bb rest)
+                    (Integer _, Integer _, Some more) -> if j == i then auto else have sums_read sa sb ba bb rest more i x y
+                    _                                 -> auto
+
+lemma sums_elsewhere sa sb ba bb is st i x y : sa~List (Value, Value), sb~List (Value, Value), ba~Value, bb~Value,
+                                               is~List Value, st~List (Value, Value), i~Value, x~Int, y~Int,
+                                               sums_at sa sb ba bb is == Some st, not (list.contains is i)
+    ensures read_stores_at st (Integer (x + y)) i == Integer (x + y)
+    proof
+        match is
+            []        -> auto
+            j :: rest ->
+                match (read_stores_at sa ba j, read_stores_at sb bb j, sums_at sa sb ba bb rest)
+                    (Integer _, Integer _, Some more) -> have sums_elsewhere sa sb ba bb rest more i x y
+                    _                                 -> auto
+
+# `map +` of two normal forms reads, at every index of its sort, the sum.
+lemma normal_sum_read sig dom ix w a b l i : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, w~Sort, a~Nat, b~Nat,
+                                             l~Nat, i~Value, normal_sum sig dom (Arr ix w) a b == Some l,
+                                             indexed sig dom ix i
+    ensures match (normal_select l i, normal_select a i, normal_select b i)
+        (Some (Integer p), Some (Integer q), Some (Integer r)) -> p == q + r
+        _                                                      -> False
+    proof
+        match (decode a, decode b)
+            (Some f, Some g) ->
+                match (f.base, g.base)
+                    (Integer x, Integer y) ->
+                        let is = list.keys f.stores ++ list.keys g.stores
+                        match sums_at f.stores g.stores f.base g.base is
+                            Some st ->
+                                have index_of (Arr ix w) == Some ix
+                                have normal_sum sig dom (Arr ix w) a b == numbered (normalize sig dom ix (Integer (x + y)) st)
+                                match normalize sig dom ix (Integer (x + y)) st
+                                    Some h ->
+                                        have decode_code h
+                                        have normal_select b i == Some (read_stores_at g.stores g.base i)
+                                        have normalize_ok sig dom ix (Integer (x + y)) st h i
+                                        have list.contains_append (list.keys f.stores) (list.keys g.stores) i
+                                        if list.contains is i
+                                            have sums_read f.stores g.stores f.base g.base is st i x y
+                                        else
+                                            have sums_elsewhere f.stores g.stores f.base g.base is st i x y
+                                            have read_absent f.stores f.base i
+                                            have read_absent g.stores g.base i
+                                    None   -> auto
+                            None    ->
+                                auto
+                    _                      -> auto
+            _                -> auto
+
+# A store into a normal form reads, at every index of its sort, the stored
+# value at its index and the old array's elsewhere.
+lemma normal_store_read sig dom ix w k j x l i : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, w~Sort, k~Nat,
+                                                 j~Value, x~Value, l~Nat, i~Value,
+                                                 normal_store sig dom (Arr ix w) k j x == Some l, indexed sig dom ix i
+    ensures normal_select l i == (if i == j then Some x else normal_select k i)
+    proof
+        match decode k
+            Some f ->
+                match normalize sig dom ix f.base ((j, x) :: f.stores)
+                    Some h ->
+                        have decode_code h
+                        have normalize_ok sig dom ix f.base ((j, x) :: f.stores) h i
+                    None   -> auto
+            None   -> auto
+
+# `normal_value` asks of the arrays in a value only that they are below
+# its bound: any bound above them will do.
+lemma normal_rebound sig dom s v b c : sig~Sig, dom~(Nat -> List Sort -> Domain), s~Sort, v~Value, b~Nat, c~Nat,
+                                       normal_value sig dom s v b, arrays_below v c
+    ensures normal_value sig dom s v c
+    proof
+        decreasing value_size v
+        match (s, v)
+            (Seq e, Sequence xs)            -> have all_rebound sig dom e xs b c
+            (Data d args, Constructed k fs) ->
+                match term.ctor sig d k
+                    Some k_ctor -> have fields_rebound sig dom (list.map (term.instantiate args) (term.field_sorts k_ctor.fields)) fs b c
+                    None        -> auto
+            _                               -> auto
+
+lemma all_rebound sig dom s vs b c : sig~Sig, dom~(Nat -> List Sort -> Domain), s~Sort, vs~List Value, b~Nat, c~Nat,
+                                     normal_values sig dom s vs b, all_arrays_below vs c
+    ensures normal_values sig dom s vs c
+    proof
+        decreasing values_size vs
+        match vs
+            []        -> auto
+            v :: rest ->
+                have normal_rebound sig dom s v b c
+                have all_rebound sig dom s rest b c
+
+lemma fields_rebound sig dom ss vs b c : sig~Sig, dom~(Nat -> List Sort -> Domain), ss~List Sort, vs~List Value, b~Nat,
+                                         c~Nat, normal_fields sig dom ss vs b, all_arrays_below vs c
+    ensures normal_fields sig dom ss vs c
+    proof
+        decreasing values_size vs
+        match (ss, vs)
+            (s :: sr, v :: vr) ->
+                have normal_rebound sig dom s v b c
+                have fields_rebound sig dom sr vr b c
+            _                  -> auto
+
+# Values of the normal forms stay so through normalizing.
+
+lemma normal_below sig dom s v b : sig~Sig, dom~(Nat -> List Sort -> Domain), s~Sort, v~Value, b~Nat,
+                                   normal_value sig dom s v b
+    ensures arrays_below v b
+    proof
+        decreasing value_size v
+        match (s, v)
+            (Seq e, Sequence xs)            -> have all_normal_below sig dom e xs b
+            (Data d args, Constructed k fs) ->
+                match term.ctor sig d k
+                    Some k_ctor -> have fields_normal_below sig dom (list.map (term.instantiate args) (term.field_sorts k_ctor.fields)) fs b
+                    None        -> auto
+            _                               -> auto
+
+lemma all_normal_below sig dom s vs b : sig~Sig, dom~(Nat -> List Sort -> Domain), s~Sort, vs~List Value, b~Nat,
+                                        normal_values sig dom s vs b
+    ensures all_arrays_below vs b
+    proof
+        decreasing values_size vs
+        match vs
+            []        -> auto
+            v :: rest ->
+                have normal_below sig dom s v b
+                have all_normal_below sig dom s rest b
+
+lemma fields_normal_below sig dom ss vs b : sig~Sig, dom~(Nat -> List Sort -> Domain), ss~List Sort, vs~List Value,
+                                            b~Nat, normal_fields sig dom ss vs b
+    ensures all_arrays_below vs b
+    proof
+        decreasing values_size vs
+        match (ss, vs)
+            (s :: sr, v :: vr) ->
+                have normal_below sig dom s v b
+                have fields_normal_below sig dom sr vr b
+            _                  -> auto
+
+lemma below_more v b c : v~Value, b~Nat, c~Nat, arrays_below v b, b <= c
+    ensures arrays_below v c
+    proof
+        decreasing value_size v
+        match v
+            Sequence xs      -> have all_below_more xs b c
+            Constructed _ fs -> have all_below_more fs b c
+            _                -> auto
+
+lemma all_below_more vs b c : vs~List Value, b~Nat, c~Nat, all_arrays_below vs b, b <= c
+    ensures all_arrays_below vs c
+    proof
+        decreasing values_size vs
+        match vs
+            []        -> auto
+            v :: rest ->
+                have below_more v b c
+                have all_below_more rest b c
+
+lemma read_normal sig dom w st base i ix b : sig~Sig, dom~(Nat -> List Sort -> Domain), w~Sort, st~List (Value, Value),
+                                             base~Value, i~Value, ix~Sort, b~Nat, normal_value sig dom w base b,
+                                             normal_stores sig dom ix w st b
+    ensures normal_value sig dom w (read_stores_at st base i) b
+    proof
+        match st
+            []             -> auto
+            (_, _) :: rest -> have read_normal sig dom w rest base i ix b
+
+lemma insert_normal sig dom ix w j x st b : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, w~Sort, j~Value, x~Value,
+                                            st~List (Value, Value), b~Nat, normal_value sig dom ix j b,
+                                            normal_value sig dom w x b, normal_stores sig dom ix w st b
+    ensures normal_stores sig dom ix w (insert_store j x st) b
+    proof
+        match st
+            []        -> auto
+            _ :: rest -> have insert_normal sig dom ix w j x rest b
+
+lemma sort_normal sig dom ix w st b : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, w~Sort, st~List (Value, Value),
+                                      b~Nat, normal_stores sig dom ix w st b
+    ensures normal_stores sig dom ix w (sort_stores st) b
+    proof
+        match st
+            []             -> auto
+            (j, x) :: rest ->
+                have sort_normal sig dom ix w rest b
+                have insert_normal sig dom ix w j x (sort_stores rest) b
+
+lemma drop_normal sig dom ix w base st b : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, w~Sort, base~Value,
+                                           st~List (Value, Value), b~Nat, normal_stores sig dom ix w st b
+    ensures normal_stores sig dom ix w (drop_base base st) b
+    proof
+        match st
+            []        -> auto
+            _ :: rest -> have drop_normal sig dom ix w base rest b
+
+lemma elements_normal sig dom u args k count last b : sig~Sig, dom~(Nat -> List Sort -> Domain), u~Nat, args~List Sort,
+                                                      k~Nat, count~Nat, last~Nat, b~Nat, dom u args == UpTo last,
+                                                      k + count <= last + 1
+    ensures normal_values sig dom (Unin u args) (elements_from k count) b
+    proof
+        decreasing count
+        if count == 0 then auto else have elements_normal sig dom u args (k + 1) (count - 1) last b
+
+lemma listed_values_normal sig dom ix es b : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, es~List Value, b~Nat,
+                                             index_kind sig dom ix == Listed es
+    ensures normal_values sig dom ix es b
+    proof
+        match ix
+            Unin u args ->
+                match dom u args
+                    UpTo n -> have elements_normal sig dom u args 0 (n + 1) n b
+                    _      -> auto
+            _           -> auto
+
+lemma listed_normal sig dom ix w es st base a b : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, w~Sort,
+                                                  es~List Value, st~List (Value, Value), base~Value, a~Value, b~Nat,
+                                                  normal_values sig dom ix es b, normal_value sig dom w base b,
+                                                  normal_stores sig dom ix w st b
+    ensures normal_stores sig dom ix w (listed_stores es st base a) b
+    proof
+        match es
+            []        -> auto
+            e :: rest ->
+                have read_normal sig dom w st base e ix b
+                have listed_normal sig dom ix w rest st base a b
+
+# What `normalize` makes of normal values is normal.
+lemma normalize_normal sig dom ix w base stores f b : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, w~Sort,
+                                                      base~Value, stores~List (Value, Value), f~Form, b~Nat,
+                                                      normalize sig dom ix base stores == Some f,
+                                                      normal_value sig dom w base b, normal_stores sig dom ix w stores b
+    ensures normal_value sig dom w f.base b and normal_stores sig dom ix w f.stores b
+    proof
+        match index_kind sig dom ix
+            Listed es ->
+                have listed_values_normal sig dom ix es b
+                match es
+                    first :: others ->
+                        have read_normal sig dom w stores base first ix b
+                        have listed_normal sig dom ix w others stores base (read_stores_at stores base first) b
+                    []              -> auto
+            Unbounded ->
+                have sort_normal sig dom ix w stores b
+                have drop_normal sig dom ix w base (sort_stores stores) b
+            Opaque    -> auto
+
+lemma stores_rebound sig dom ix w st b c : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, w~Sort,
+                                           st~List (Value, Value), b~Nat, c~Nat, normal_stores sig dom ix w st b,
+                                           stores_below st c
+    ensures normal_stores sig dom ix w st c
+    proof
+        match st
+            []             -> auto
+            (j, x) :: rest ->
+                have normal_rebound sig dom ix j b c
+                have normal_rebound sig dom w x b c
+                have stores_rebound sig dom ix w rest b c
+
+# A canonical form of normal values, at any bound, is a normal form.
+lemma form_normal_in sig dom ix w f b : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, w~Sort, f~Form, b~Nat,
+                                        canonical sig dom ix f.base f.stores, normal_value sig dom w f.base b,
+                                        normal_stores sig dom ix w f.stores b
+    ensures normal_in sig dom (Arr ix w) (code f)
+    proof
+        have decode_code f
+        have form_below f
+        have normal_rebound sig dom w f.base b (code f)
+        have stores_rebound sig dom ix w f.stores b (code f)
+
+lemma stores_below_more st b c : st~List (Value, Value), b~Nat, c~Nat, stores_below st b, b <= c
+    ensures stores_below st c
+    proof
+        match st
+            []             -> auto
+            (j, x) :: rest ->
+                have below_more j b c
+                have below_more x b c
+                have stores_below_more rest b c
+
+lemma stores_normal_below sig dom ix w st b : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, w~Sort,
+                                              st~List (Value, Value), b~Nat, normal_stores sig dom ix w st b
+    ensures stores_below st b
+    proof
+        match st
+            []             -> auto
+            (j, x) :: rest ->
+                have normal_below sig dom ix j b
+                have normal_below sig dom w x b
+                have stores_normal_below sig dom ix w rest b
+
+# A normal form's parts are normal at any bound above its number.
+lemma normal_parts sig dom ix w k f c : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, w~Sort, k~Nat, f~Form, c~Nat,
+                                        normal_in sig dom (Arr ix w) k, decode k == Some f, k <= c
+    ensures normal_value sig dom w f.base c and normal_stores sig dom ix w f.stores c
+    proof
+        have normal_below sig dom w f.base k
+        have below_more f.base k c
+        have normal_rebound sig dom w f.base k c
+        have stores_normal_below sig dom ix w f.stores k
+        have stores_below_more f.stores k c
+        have stores_rebound sig dom ix w f.stores k c
+
+# A store of normal values into a normal form is a normal form.
+lemma normal_store_in sig dom ix w k j x l b : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, w~Sort, k~Nat, j~Value,
+                                               x~Value, l~Nat, b~Nat, normal_in sig dom (Arr ix w) k,
+                                               normal_value sig dom ix j b, normal_value sig dom w x b,
+                                               normal_store sig dom (Arr ix w) k j x == Some l
+    ensures normal_in sig dom (Arr ix w) l
+    proof
+        let c = k + b
+        match decode k
+            Some f ->
+                have normal_parts sig dom ix w k f c
+                have normal_below sig dom ix j b
+                have below_more j b c
+                have normal_rebound sig dom ix j b c
+                have normal_below sig dom w x b
+                have below_more x b c
+                have normal_rebound sig dom w x b c
+                match normalize sig dom ix f.base ((j, x) :: f.stores)
+                    Some h ->
+                        have normalize_normal sig dom ix w f.base ((j, x) :: f.stores) h c
+                        have normalize_ok sig dom ix f.base ((j, x) :: f.stores) h j
+                        have form_normal_in sig dom ix w h c
+                    None   -> auto
+            None   -> auto
+
+lemma keys_normal sig dom ix w st c : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, w~Sort, st~List (Value, Value),
+                                      c~Nat, normal_stores sig dom ix w st c
+    ensures normal_values sig dom ix (list.keys st) c
+    proof
+        match st
+            []        -> auto
+            _ :: rest -> have keys_normal sig dom ix w rest c
+
+lemma values_append_normal sig dom s xs ys c : sig~Sig, dom~(Nat -> List Sort -> Domain), s~Sort, xs~List Value,
+                                               ys~List Value, c~Nat, normal_values sig dom s xs c,
+                                               normal_values sig dom s ys c
+    ensures normal_values sig dom s (xs ++ ys) c
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have values_append_normal sig dom s rest ys c
+
+lemma sums_normal sig dom ix sa sb ba bb is st c : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort,
+                                                   sa~List (Value, Value), sb~List (Value, Value), ba~Value, bb~Value,
+                                                   is~List Value, st~List (Value, Value), c~Nat,
+                                                   normal_values sig dom ix is c, sums_at sa sb ba bb is == Some st
+    ensures normal_stores sig dom ix Int st c
+    proof
+        match is
+            []        -> auto
+            j :: rest ->
+                match (read_stores_at sa ba j, read_stores_at sb bb j, sums_at sa sb ba bb rest)
+                    (Integer _, Integer _, Some more) -> have sums_normal sig dom ix sa sb ba bb rest more c
+                    _                                 -> auto
+
+# `map +` of two normal forms is a normal form.
+lemma normal_sum_in sig dom ix a b l : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, a~Nat, b~Nat, l~Nat,
+                                       normal_in sig dom (Arr ix Int) a, normal_in sig dom (Arr ix Int) b,
+                                       normal_sum sig dom (Arr ix Int) a b == Some l
+    ensures normal_in sig dom (Arr ix Int) l
+    proof
+        let c = a + b
+        match (decode a, decode b)
+            (Some f, Some g) ->
+                have normal_parts sig dom ix Int a f c
+                have normal_parts sig dom ix Int b g c
+                have keys_normal sig dom ix Int f.stores c
+                have keys_normal sig dom ix Int g.stores c
+                let is = list.keys f.stores ++ list.keys g.stores
+                have values_append_normal sig dom ix (list.keys f.stores) (list.keys g.stores) c
+                have index_of (Arr ix Int) == Some ix
+                match (f.base, g.base)
+                    (Integer x, Integer y) ->
+                        match sums_at f.stores g.stores f.base g.base is
+                            Some st ->
+                                have sums_normal sig dom ix f.stores g.stores f.base g.base is st c
+                                have normal_sum sig dom (Arr ix Int) a b == numbered (normalize sig dom ix (Integer (x + y)) st)
+                                match normalize sig dom ix (Integer (x + y)) st
+                                    Some h ->
+                                        have normalize_normal sig dom ix Int (Integer (x + y)) st h c
+                                        have normalize_ok sig dom ix (Integer (x + y)) st h (Integer 0)
+                                        have form_normal_in sig dom ix Int h c
+                                    None   -> auto
+                            None    -> auto
+                    _                      -> auto
+            _                -> auto
+
+# Two different normal forms read differently where `normal_differ` looks.
+
+lemma max_int_above used n : used~List Value, n~Int, list.contains used (Integer n)
+    ensures n <= max_int used
+    proof
+        match used
+            []        -> auto
+            _ :: rest -> if list.head used == Some (Integer n) then auto else have max_int_above rest n
+
+lemma max_element_above used n : used~List Value, n~Nat, list.contains used (Element n)
+    ensures n <= max_element used
+    proof
+        match used
+            []        -> auto
+            _ :: rest -> if list.head used == Some (Element n) then auto else have max_element_above rest n
+
+lemma max_length_above used xs : used~List Value, xs~List Value, list.contains used (Sequence xs)
+    ensures list.length xs <= max_length used
+    proof
+        match used
+            []        -> auto
+            _ :: rest -> if list.head used == Some (Sequence xs) then auto else have max_length_above rest xs
+
+lemma length_repeat n x : n~Nat, x~Value
+    ensures list.length (repeat n x) == n
+    proof
+        decreasing n
+        if n == 0 then auto else have length_repeat (n - 1) x
+
+lemma bases_has used k f : used~List Value, k~Nat, f~Form, list.contains used (ArrayElem k), decode k == Some f
+    ensures list.contains (bases used) f.base
+    proof
+        match used
+            []        -> auto
+            v :: rest ->
+                if v == ArrayElem k
+                    auto
+                else
+                    match v
+                        ArrayElem l ->
+                            match decode l
+                                Some _ -> have bases_has rest k f
+                                None   -> have bases_has rest k f
+                        _           -> have bases_has rest k f
+
+# At an unbounded index sort, `fresh` gives a value none of `used` is.
+lemma fresh_new sig dom s used : sig~Sig, dom~(Nat -> List Sort -> Domain), s~Sort, used~List Value, unbounded sig dom s
+    ensures match fresh sig s used
+        Some v -> not (list.contains used v)
+        None   -> False
+    proof
+        match s
+            Int      ->
+                if list.contains used (Integer (1 + max_int used)) then have max_int_above used (1 + max_int used) else auto
+            Unin _ _ ->
+                if list.contains used (Element (1 + max_element used))
+                    have max_element_above used (1 + max_element used)
+                else
+                    auto
+            Seq e    ->
+                match value_of sig constant_number e
+                    Some d ->
+                        let xs = repeat (1 + max_length used) d
+                        have length_repeat (1 + max_length used) d
+                        if list.contains used (Sequence xs) then have max_length_above used xs else auto
+                    None   -> auto
+            Arr _ w  ->
+                have fresh_new sig dom w (bases used)
+                match fresh sig w (bases used)
+                    Some b ->
+                        let k = code (Form b [])
+                        have decode_code (Form b [])
+                        if list.contains used (ArrayElem k) then have bases_has used k (Form b []) else auto
+            _        -> auto
+
+lemma kind_unbounded sig dom i : sig~Sig, dom~(Nat -> List Sort -> Domain), i~Sort, index_kind sig dom i == Unbounded
+    ensures unbounded sig dom i
+
+lemma all_listed_keys es st j : es~List Value, st~List (Value, Value), j~Value, all_listed es st, not (list.contains es j)
+    ensures not (list.contains (list.keys st) j)
+    proof
+        match st
+            []        -> auto
+            _ :: rest -> have all_listed_keys es rest j
+
+lemma listed_nonempty sig dom i es : sig~Sig, dom~(Nat -> List Sort -> Domain), i~Sort, es~List Value,
+                                     index_kind sig dom i == Listed es
+    ensures es != []
+    proof
+        match i
+            Unin u args ->
+                match dom u args
+                    UpTo n -> auto
+                    _      -> auto
+            _           -> auto
+
+# A canonical form at a listed sort stores nothing at the first element.
+lemma listed_first_base others st base first : others~List Value, st~List (Value, Value), base~Value, first~Value,
+                                               st == [] or all_listed others st, not (list.contains others first)
+    ensures read_stores_at st base first == base
+    proof
+        if st == []
+            auto
+        else
+            have all_listed_keys others st first
+            have read_absent st base first
+
+# Two different normal forms read differently at the index `normal_differ`
+# gives, at every index kind.
+lemma normal_differ_differs sig dom ix w a b : sig~Sig, dom~(Nat -> List Sort -> Domain), ix~Sort, w~Sort, a~Nat, b~Nat,
+                                               normal_in sig dom (Arr ix w) a, normal_in sig dom (Arr ix w) b, a != b
+    ensures normal_select a (normal_differ sig dom (Arr ix w) a b) != normal_select b (normal_differ sig dom (Arr ix w) a b)
+    proof
+        let d = normal_differ sig dom (Arr ix w) a b
+        have index_of (Arr ix w) == Some ix
+        match (decode a, decode b)
+            (Some f, Some g) ->
+                have normal_select b d == Some (read_stores_at g.stores g.base d)
+                have canonical sig dom ix f.base f.stores
+                have canonical sig dom ix g.base g.stores
+                if f.base != g.base
+                    match index_kind sig dom ix
+                        Listed es ->
+                            have listed_sorted sig dom ix es
+                            have listed_nonempty sig dom ix es
+                            match es
+                                first :: others ->
+                                    have sorted_after first others
+                                    have after_absent first others
+                                    have listed_first_base others f.stores f.base first
+                                    have listed_first_base others g.stores g.base first
+                        Unbounded ->
+                            let used = list.keys f.stores ++ list.keys g.stores
+                            have kind_unbounded sig dom ix
+                            have fresh_new sig dom ix used
+                            match fresh sig ix used
+                                Some v ->
+                                    have normal_differ sig dom (Arr ix w) a b == or_any (fresh sig ix used)
+                                    have list.contains_append (list.keys f.stores) (list.keys g.stores) v
+                                    have read_absent f.stores f.base v
+                                    have read_absent g.stores g.base v
+                        Opaque    -> auto
+                else if f.stores == g.stores
+                    have one_number sig dom (Arr ix w) a b
+                else
+                    have diff_key_differs f.stores g.stores f.base
+                    have first_difference_finds f.stores g.stores f.base (list.keys f.stores ++ list.keys g.stores) (diff_key f.stores g.stores)

@@ -772,6 +772,34 @@ mod tests {
         })
     }
 
+    /// A lambda's closure computed when compiling is one function however
+    /// the code computing it was compiled (§8.9,
+    /// tests/run/folded_lambda_shared.ck): `pick`'s `wrap [1]`, folded in
+    /// `pick`'s code where `onto xs []` calls a copy of `onto`, and the
+    /// constant `ONE`, computed by itself, are one value, so the program
+    /// has one function for each of its two lambdas' closures.
+    #[test]
+    fn equal_lambda_closures_are_one_function() {
+        funcs_of("folded_lambda_shared.ck", |p| {
+            let lambdas: Vec<&str> = p.funcs.iter().filter(|f| matches!(f.kind, lower::FnKind::Lambda { .. })).map(|f| f.name.as_str()).collect();
+            assert_eq!(lambdas.len(), 2, "{lambdas:?}");
+        })
+    }
+
+    /// A lambda that captures nothing, in a function's code, is static
+    /// data (§8.9, tests/run/closed_lambda.ck): `closed` returns closures
+    /// laid out in the program, so it allocates nothing (no `ck_alloc`).
+    #[test]
+    fn closed_lambdas_are_static() {
+        crate::with_big_stack(|| {
+            for (triple, _) in MACHINES {
+                let code = machine_code("closed_lambda", triple);
+                let c = code_of(&code, "closed");
+                assert!(!c.contains("ck_alloc"), "{triple}: `closed` allocates:\n{c}");
+            }
+        })
+    }
+
     /// Code put into a function from another (`at`: a small function
     /// inlined) compiles as the same code written there: a comparison's
     /// `Bool` is branched on, not built and dropped, and a remainder by a

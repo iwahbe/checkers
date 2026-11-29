@@ -33,8 +33,9 @@ pub struct Plan {
 /// `dicts`: the declarations building instances' dictionaries (#615), which
 /// every function and lemma may need, since instances aren't named.
 /// `classes`: this module's classes and their functions' and lemmas' names,
-/// so that `C.f` needs `f` as `f` does.
-pub fn plan(m: &ast::Module, dicts: &[usize], classes: &[(String, Vec<String>)]) -> Plan {
+/// so that `C.f` needs `f` as `f` does. `after`: bodies checked after
+/// others' (a default's copy at an instance after the default, #338).
+pub fn plan(m: &ast::Module, dicts: &[usize], classes: &[(String, Vec<String>)], after: &[(usize, usize)]) -> Plan {
     // Module-level names → declaration index (constructors → their type).
     let mut names: HashMap<&str, usize> = HashMap::new();
     for (k, d) in m.decls.iter().enumerate() {
@@ -166,6 +167,9 @@ pub fn plan(m: &ast::Module, dicts: &[usize], classes: &[(String, Vec<String>)])
                 edges.entry(Node::Body(k)).or_default().insert(Node::Head(d));
             }
         }
+    }
+    for &(k, j) in after {
+        edges.entry(Node::Body(k)).or_default().insert(Node::Body(j));
     }
     // A body comes after its own head.
     for k in 0..m.decls.len() {
@@ -492,7 +496,7 @@ impl Refs {
                 go(self, a);
                 go(self, b);
             }
-            ExprKind::Neg(a) | ExprKind::SectionL(_, a) | ExprKind::SectionR(_, a) | ExprKind::Try(a) => go(self, a),
+            ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::SectionL(_, a) | ExprKind::SectionR(_, a) | ExprKind::Try(a) => go(self, a),
             ExprKind::Refine(r) => {
                 for x in r.binders() {
                     self.1.push(x);
