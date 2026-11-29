@@ -693,6 +693,9 @@ fn guess_measures(e: &Elab, user: &str, v: &mut Verified) {
             }
             combos = acc;
         }
+        // The group shares one measure, so its members' have one length
+        // (§5.3): every call compares them.
+        combos.retain(|c| c.iter().all(|m| m.0.len() == c[0].0.len()));
         let idx = |d| gr.members.iter().position(|m| *m == d).unwrap_or(0);
         let wk = &e.g.well_known;
         let (Some(tc), Some(fc)) = (wk.true_con, wk.false_con) else { return };
@@ -718,9 +721,6 @@ fn guess_measures(e: &Elab, user: &str, v: &mut Verified) {
             let mut same_at = None;
             for c in &gr.calls {
                 let (mine, theirs) = (&combo[idx(c.caller)], &combo[idx(c.callee)]);
-                if mine.0.len() != theirs.0.len() {
-                    continue;
-                }
                 let lvl = c.ob.ctx.len();
                 let n_caller = e.specs.get(&c.caller).map_or(0, |s| s.n_binders);
                 let here: crate::core::Env = std::rc::Rc::new((0..n_caller).map(Val::var).collect());

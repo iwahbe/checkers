@@ -77,7 +77,17 @@ fn ack m n -> r : m~Nat, n~Nat, r~Nat
         ack (m - 1) (ack m (n - 1))
 ```
 
-Functions that call each other share one measure: each gives its own `decreasing`, and every call between them must make the callee's measure, at the call's arguments, smaller than the caller's at its parameters.
+Functions that call each other share one measure: each gives its own `decreasing`, and every call between them must make the callee's measure, at the call's arguments, smaller than the caller's at its parameters. So their measures must have the same number of parts (E0304): a `Nat` can't be compared with a pair.
+
+```checkers,compile_fail,E0304
+fn one n -> r : n~Nat, r~Nat
+    decreasing n
+    two n 0
+
+fn two n m -> r : n~Nat, m~Nat, r~Nat
+    decreasing (n, m)
+    1 + one n
+```
 
 A recursive function used as a value inside its own recursion (passed to another function rather than called) can't be checked (E0303).
 

@@ -107,6 +107,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0301` | no measure shows the recursion ends |
 | `E0302` | a function that isn't `partial` calls a `partial` one |
 | `E0303` | a function with `decreasing` used as a value in its own recursion |
+| `E0304` | functions that call each other with measures of different lengths |
 
 ## Declarations
 
