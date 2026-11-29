@@ -109,6 +109,17 @@ impl FnMeta {
     }
 }
 
+/// A full call in a signature (`Elab::sig_calls`): whose signature, the
+/// callee, where it is and the callee's arguments there.
+pub struct SigCall {
+    pub caller: DefId,
+    pub callee: DefId,
+    pub cx: Cx,
+    pub args: Vec<Val>,
+    pub span: Span,
+    pub head_span: Span,
+}
+
 #[derive(Clone, Debug)]
 pub struct CallRec {
     pub caller: DefId,
@@ -740,6 +751,13 @@ pub struct Elab {
     pub operand_types: Option<(Val, Val)>,
     pub fn_meta: HashMap<DefId, FnMeta>,
     pub cur_fn: Option<DefId>,
+    /// The function or lemma whose signature is being elaborated: what it
+    /// refers to there is its own reference too (§5.3), since its proof and
+    /// every caller's assume what its signature says.
+    pub sig_owner: Option<DefId>,
+    /// Where signatures use functions (`sig_owner`): their uses reported as
+    /// recursion are named as uses in a signature.
+    pub sig_uses: HashSet<(String, Span)>,
     /// Elaborating a `check` (§5.3: it may not call `partial` code).
     pub in_check: bool,
     pub calls: Vec<CallRec>,
@@ -874,6 +892,10 @@ pub struct Elab {
     /// Measure obligations of calls (caller, callee); kept only for calls
     /// inside one recursive group once termination is analysed.
     pub measure_obs: Vec<(DefId, DefId, KeptOb)>,
+    /// Full calls in signatures (`sig_owner`), kept until both functions'
+    /// measures are known: in a group recursing by `decreasing` measures,
+    /// each must make the measure smaller as a body's calls must (§5.3).
+    pub sig_calls: Vec<SigCall>,
     /// Calls between functions of this module with no measure, which may
     /// recurse: for guessing a measure (#641).
     pub rec_calls: Vec<termination::NotedCall>,
@@ -1150,6 +1172,8 @@ impl Elab {
             operand_types: None,
             fn_meta: HashMap::new(),
             cur_fn: None,
+            sig_owner: None,
+            sig_uses: HashSet::new(),
             in_check: false,
             calls: Vec::new(),
             module_fns: Vec::new(),
@@ -1220,6 +1244,7 @@ impl Elab {
             head_checks_aliases: false,
             last_inferred: None,
             measure_obs: Vec::new(),
+            sig_calls: Vec::new(),
             ends_everywhere: Default::default(),
             rec_calls: Vec::new(),
             seq_sizes: HashMap::new(),

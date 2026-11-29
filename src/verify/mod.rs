@@ -1427,8 +1427,12 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
                 return false;
             }
             let who = if names.len() == 1 { format!("{} terminates", names[0]) } else { format!("{} terminate", names.join(", ")) };
+            let label = match gr.calls.iter().find(|c| c.ob.span == at) {
+                Some(c) if e.sig_uses.contains(&(gr.module.clone(), at)) => format!("used in `{}`'s signature", e.g.defs[c.caller.0 as usize].name),
+                _ => "recursive call".to_string(),
+            };
             let mut d = Diagnostic::error("E0301", format!("cannot show that {who}: no measure found that every recursive call makes smaller"), at)
-                .with_label("recursive call");
+                .with_label(label);
             d = d.with_note(note);
             v.diags.push(d.with_help("add `decreasing <measure>` as the first line of the function, or mark it `partial`"));
         }
