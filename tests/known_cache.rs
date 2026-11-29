@@ -343,3 +343,37 @@ fn folded_functions_are_kept_across_builds() {
     assert!(again.len() == 1 && again[0].contains("`adder`"), "an edit of `adder` computes its call again, and only it: {computed:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A type computed by a function of the module itself, past the steps a
+/// value is kept after, in a signature whose obligation needs its sort:
+/// the prover computes it with the module's functions unfolding, as the
+/// type checker did, so it reuses the value the type checker kept rather
+/// than computing it again.
+#[test]
+fn the_prover_reuses_its_modules_computed_types() {
+    let dir = scratch("prover");
+    let text = "module p
+
+fn deep n -> r : n~Nat, r~Type
+    if n == 0 then Int else deep (n - 1)
+
+fn next x -> r : x~deep 2000, r~Int, r == x + 1
+    x + 1
+";
+    std::fs::write(dir.join("p.ck"), text).unwrap();
+    let check = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
+            .args(["check", "p.ck"])
+            .current_dir(&dir)
+            .env_remove("CHECKERS_NO_CACHE")
+            .env("CHECKERS_KNOWN_TRACE", "1")
+            .output()
+            .expect("run ckc");
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{stderr}{}", String::from_utf8_lossy(&out.stdout));
+        stderr.lines().filter_map(|l| l.strip_prefix("known value computed: ")).map(str::to_string).collect::<Vec<_>>()
+    };
+    assert_eq!(check(), ["deep 2000"], "the first build computes the type once");
+    assert!(check().is_empty(), "the next build reuses it");
+    let _ = std::fs::remove_dir_all(&dir);
+}

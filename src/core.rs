@@ -483,6 +483,10 @@ pub struct Globals {
     /// How many more definitions evaluation may unfold before it stops:
     /// `force_kept`'s first attempt counts its unfoldings with it.
     pub unfolds_left: Cell<u64>,
+    /// A module whose sealed functions unfold, as they did while it was
+    /// checked (`with_module_open`): the prover's, computing a type in one
+    /// of its obligations.
+    pub open_module: RefCell<Option<Name>>,
 }
 
 #[derive(Default, Clone)]
@@ -568,6 +572,7 @@ impl Globals {
             known_disk: RefCell::new(Default::default()),
             keeping: Cell::new(crate::verify::cache_dir().is_some()),
             unfolds_left: Cell::new(u64::MAX),
+            open_module: RefCell::new(None),
         }
     }
 
@@ -824,7 +829,7 @@ pub fn unfold(g: &Globals, v: &Val) -> Option<Val> {
         return builtin_value(g, info, sp);
     }
     let body = info.body.as_ref()?;
-    if info.opaque || info.sealed {
+    if info.opaque || sealed_here(g, info) {
         return None;
     }
     // Fuel bounds unfolding of functions. A definition that can't recurse,
@@ -1146,6 +1151,22 @@ pub fn known_lit(g: &Globals, v: Val) -> Option<Lit> {
 /// `Globals::known`, which code generation then uses.
 pub fn known_const(g: &Globals, d: DefId) -> Option<Tm> {
     g.known.borrow().get(&d).cloned()
+}
+
+/// `f` run with `module`'s sealed functions unfolding (§6), as they do
+/// while it is checked: its own functions' bodies are visible in its own
+/// obligations.
+pub fn with_module_open<T>(g: &Globals, module: &str, f: impl FnOnce() -> T) -> T {
+    let saved = g.open_module.replace(Some(Name::from(module)));
+    let r = f();
+    g.open_module.replace(saved);
+    r
+}
+
+/// Does `info`'s body stay folded here: sealed by its module (§6), and
+/// that module isn't open (`with_module_open`)?
+pub fn sealed_here(g: &Globals, info: &DefInfo) -> bool {
+    info.sealed && g.open_module.borrow().as_deref() != Some(&*info.module)
 }
 
 /// Weak-head normal form: resolve metas and unfold definitions at the
