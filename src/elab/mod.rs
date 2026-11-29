@@ -407,7 +407,9 @@ pub enum ObKind {
     DistinctCowns { first: String, second: String, held: Option<String>, caller: Option<String>, unlike: Option<(String, String)> },
     NatSub,
     /// A recursive call must make the caller's `decreasing` measure smaller.
-    Measure { func: String, measure: String },
+    /// `via`: for a call a use brings in with the conditions of what it
+    /// uses (`spec_calls`), which those are and the call.
+    Measure { func: String, measure: String, via: Option<String> },
     Div,
     Index,
     Lemma { name: String },
@@ -875,6 +877,10 @@ pub struct Elab {
     /// Calls between functions of this module with no measure, which may
     /// recurse: for guessing a measure (#641).
     pub rec_calls: Vec<termination::NotedCall>,
+    /// The uses that bring calls in with the conditions of what they use
+    /// (`spec_calls`): a note naming the first, for termination's
+    /// diagnostics there.
+    pub spec_vias: HashMap<Span, String>,
     /// For each function, `Seq.size` of what its sequence patterns take
     /// apart (§9.8): a term at a level, and its text; measures to guess.
     pub seq_sizes: HashMap<DefId, Vec<(Tm, usize, String)>>,
@@ -1219,6 +1225,7 @@ impl Elab {
             measure_obs: Vec::new(),
             ends_everywhere: Default::default(),
             rec_calls: Vec::new(),
+            spec_vias: HashMap::new(),
             seq_sizes: HashMap::new(),
             guess_groups: Vec::new(),
             guessed: HashSet::new(),

@@ -1313,7 +1313,11 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             let mut o = c.ob.clone();
             o.goal = eval(&e.g, &env, &goal);
             let func = e.g.defs[c.caller.0 as usize].name.to_string();
-            o.kind = ObKind::Measure { func, measure: mine.1.clone() };
+            let via = match &c.ob.kind {
+                ObKind::Measure { via, .. } => via.clone(),
+                _ => None,
+            };
+            o.kind = ObKind::Measure { func, measure: mine.1.clone(), via };
             o.text = mine.1.clone();
             v.push(o);
         }
@@ -1429,6 +1433,9 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             let who = if names.len() == 1 { format!("{} terminates", names[0]) } else { format!("{} terminate", names.join(", ")) };
             let mut d = Diagnostic::error("E0301", format!("cannot show that {who}: no measure found that every recursive call makes smaller"), at)
                 .with_label("recursive call");
+            if let Some(ObKind::Measure { via: Some(v), .. }) = gr.calls.iter().find(|c| c.ob.span == at).map(|c| &c.ob.kind) {
+                d = d.with_note(v.clone());
+            }
             d = d.with_note(note);
             v.diags.push(d.with_help("add `decreasing <measure>` as the first line of the function, or mark it `partial`"));
         }
@@ -1732,7 +1739,7 @@ fn headline(o: &Obligation) -> (String, String, String) {
             format!("`{value}` holds `{sub}` values where `{sup}` values are expected"),
             format!("give the values the type `{sup}` where they are built, so that each is checked there"),
         ),
-        ObKind::Measure { func, measure } => (
+        ObKind::Measure { func, measure, .. } => (
             format!("cannot prove that `{func}` terminates: `{measure}` may not get smaller in this call"),
             format!("`decreasing {measure}` must be smaller here than on entry to `{func}`"),
             "make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first".into(),
@@ -1933,6 +1940,9 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
         _ => "E0450",
     };
     let mut d = Diagnostic::error(code, msg, o.span).with_label(label).with_notes(in_full(o));
+    if let ObKind::Measure { via: Some(v), .. } = &o.kind {
+        d = d.with_note(v.clone());
+    }
     if let ObKind::Refines { class, declared, at, .. } = &o.kind {
         d = d.with_note(format!("class `{class}` declares `{declared}`"));
         if at.is_some() {
@@ -2000,6 +2010,9 @@ fn outside(e: &Elab, os: &[&Obligation], why: &str) -> Diagnostic {
         .with_label(label)
         .with_notes(in_full(o))
         .with_note(format!("this obligation is outside what the prover handles: it involves {why}"));
+    if let ObKind::Measure { via: Some(v), .. } = &o.kind {
+        d = d.with_note(v.clone());
+    }
     if let [o] = os {
         d = d.with_notes(returned(e, o)).with_notes(facts_note(e, o));
     } else {

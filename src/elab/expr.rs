@@ -1477,6 +1477,7 @@ impl Elab {
 
     /// Preconditions of a call and invariants of a constructor application (§7.1).
     fn call_obligations(&mut self, cx: &Cx, t: &Tm, span: Span, head_span: Span, typed: bool) {
+        self.spec_calls(cx, t, span);
         let (h, args) = t.spine();
         let args: Vec<Rc<Tm>> = args.into_iter().cloned().collect();
         match h {
@@ -1497,7 +1498,7 @@ impl Elab {
                     let caller_measured = self.cur_fn.and_then(|c| self.specs.get(&c)).is_some_and(|s| s.measure.is_some());
                     if measured && caller_measured {
                         let env: Vec<Val> = args[..n].iter().map(|a| self.eval(cx, a)).collect();
-                        self.measure_obligation(cx, *d, &env, span, head_span);
+                        self.measure_obligation(cx, *d, &env, span, head_span, None);
                     } else {
                         self.saturated_heads.insert(head_span);
                         if !measured && !caller_measured {
@@ -1843,12 +1844,14 @@ impl Elab {
     /// A call of `callee` from a function with a measure: the callee's measure at
     /// the arguments must be lexicographically below the caller's (§5.3).
     /// Kept only if both turn out to be in one recursive group.
-    fn measure_obligation(&mut self, cx: &Cx, callee: DefId, args: &[Val], span: Span, head_span: Span) {
+    pub(super) fn measure_obligation(&mut self, cx: &Cx, callee: DefId, args: &[Val], span: Span, head_span: Span, via: Option<String>) {
         self.saturated_heads.insert(head_span);
         let Some(caller) = self.cur_fn else { return };
         let (Some(cs), Some(ks)) = (self.specs.get(&caller).cloned(), self.specs.get(&callee).cloned()) else { return };
         let (Some((mine, text)), Some((theirs, _))) = (cs.measure, ks.measure) else { return };
-        if mine.len() != theirs.len() || self.in_spec > 0 {
+        // A call in a type or a specification is a call too (§5.3): the
+        // prover assumes its postcondition, and the type checker may run it.
+        if mine.len() != theirs.len() {
             return;
         }
         let here_env = (0..cs.n_binders).map(Val::var).collect::<crate::core::Env>();
@@ -1866,7 +1869,7 @@ impl Elab {
         }
         let goal = self.eval(cx, &goal);
         let func = self.g.defs[caller.0 as usize].name.to_string();
-        let ob = self.keep_obligation(cx, span, ObKind::Measure { func, measure: text.clone() }, text, goal);
+        let ob = self.keep_obligation(cx, span, ObKind::Measure { func, measure: text.clone(), via }, text, goal);
         self.measure_obs.push((caller, callee, ob));
     }
 
