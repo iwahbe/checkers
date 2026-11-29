@@ -153,17 +153,16 @@ impl Elab {
                 // -> x) xs`) doesn't gain the refinement.
                 let anon = match self.refined_alias(a) {
                     Some((d, args)) if self.is_direct_alias(a) && is_anon_alias(&self.g, d) => {
-                        unfold(&self.g, a).map(|base| (base, self.alias_preds.get(&d).cloned().unwrap_or_default(), args))
+                        unfold(&self.g, a).map(|base| (base, self.alias_chain(d, args)))
                     }
                     _ => None,
                 };
-                let pty = anon.as_ref().map_or_else(|| (**a).clone(), |(base, _, _)| base.clone());
+                let pty = anon.as_ref().map_or_else(|| (**a).clone(), |(base, _)| base.clone());
                 let l = cx.bind(&name, pty, *m);
-                if let Some((_, preds, args)) = anon {
-                    for p in &preds {
-                        let mut env = args.clone();
+                if let Some((_, preds)) = anon {
+                    for (_, p, mut env) in preds {
                         env.push(Val::var(l));
-                        let f = self.inst_pred(p, env);
+                        let f = self.inst_pred(&p, env);
                         cx.assume(f);
                     }
                 }
@@ -1828,8 +1827,7 @@ impl Elab {
                 let av = self.eval(cx, &at);
                 if let Some((d, args)) = pre {
                     let callee = self.arg_of.clone().unwrap_or_else(|| "the function".into());
-                    for p in self.alias_preds.get(&d).cloned().unwrap_or_default() {
-                        let mut env = args.clone();
+                    for (_, p, mut env) in self.alias_chain(d, args) {
                         env.push(av.clone());
                         let goal = self.inst_pred(&p, env);
                         self.oblige(cx, a.span, ObKind::Pre { callee: callee.clone() }, p.text.clone(), goal, None);
@@ -2737,10 +2735,10 @@ impl Elab {
             let l = cx.bind(&n.name, ty.clone(), Mult::Many);
             self.bound_at(cx, l, n.span);
             if let Some(inv) = self.cown_inv(cx, ty, None) {
-                let mut env = inv.args.clone();
-                env.push(Val::var(l));
-                for p in &inv.preds {
-                    let f = self.inst_pred(p, env.clone());
+                for (p, args) in &inv.preds {
+                    let mut env = args.clone();
+                    env.push(Val::var(l));
+                    let f = self.inst_pred(p, env);
                     cx.assume(f);
                 }
             }

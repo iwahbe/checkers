@@ -247,6 +247,8 @@ Elaboration produces obligations `Γ ⊢ φ` with `φ : Bool`. Sources, each rep
 | case left out (D144) | each case a `match` (outside a specification) does not cover | the case can't occur: `False` from the facts there; E0240 if not proved |
 | `check` | `check e` | evaluated (D40), no solver |
 
+A refinement alias's predicates, wherever they are obliged or assumed (here and in §7.3), include those of the type it refines, transitively, the base's first: `type Mid = n~Small, n > 3` has `Small`'s `n < 10` too, and `U8`'s are `Nat`'s `n >= 0` and its own `n < 256`.
+
 Inside types and specifications only two obligations are made: a called function's precondition (M17) and a type's parameter conditions (#136). Each predicate may rely on those written before it.
 
 Γ, the **facts in scope**, contains: the preconditions of the enclosing function; the definitions of `let`-bound variables; `n >= 0` for every `Nat`; **path conditions**, namely the guards of enclosing `if`s (true in `then`, false in `else`), the left operand of a short-circuiting `and`/`or`/`implies`, the constructor equation of the current `match` arm (`xs == y :: rest`) together with that constructor's invariants, the literal of a literal arm or the negations of the others in its `_` arm, and an arm's guard; the `ensures` of every lemma brought in with `have`, and every `have` fact (D49); and the postcondition of every function applied in the goal or the facts (D50).

@@ -3268,14 +3268,12 @@ impl Elab {
         if let Some((d, args)) = self.refined_alias(&pt) {
             if self.refined_alias(&pb).is_none_or(|(e, _)| e != d) {
                 let vv = eval(&self.g, &Rc::new(env.to_vec()), v);
-                let preds = self.alias_preds.get(&d).cloned().unwrap_or_default();
                 return Some(
-                    preds
-                        .iter()
-                        .map(|p| {
-                            let mut e = args.clone();
+                    self.alias_chain(d, args)
+                        .into_iter()
+                        .map(|(_, p, mut e)| {
                             e.push(vv.clone());
-                            (quote(&self.g, lvl, &self.inst_pred(p, e)), p.text.clone(), d)
+                            (quote(&self.g, lvl, &self.inst_pred(&p, e)), p.text.clone(), d)
                         })
                         .collect(),
                 );
@@ -3492,8 +3490,7 @@ impl Elab {
                     let dom = dom.unwrap_or((*ab).clone());
                     let mut cx2 = cx.clone();
                     let l = cx2.bind(&y, dom, Mult::Zero);
-                    for p in self.alias_preds.get(&d).cloned().unwrap_or_default() {
-                        let mut e = args.clone();
+                    for (_, p, mut e) in self.alias_chain(d, args) {
                         e.push(Val::var(l));
                         let goal = self.inst_pred(&p, e);
                         self.oblige(&cx2, span, kind(Some(x.clone()), false), p.text.clone(), goal, None);

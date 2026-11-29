@@ -472,9 +472,9 @@ pub struct PostTarget {
 #[derive(Clone)]
 pub struct CownInv {
     pub alias: String,
-    /// The alias's predicates over `args ++ [subject]`.
-    pub preds: Vec<Pred>,
-    pub args: Vec<Val>,
+    /// The alias's predicates, each over its arguments and the subject
+    /// (`alias_chain`).
+    pub preds: Vec<(Pred, Vec<Val>)>,
     /// The component of the body's tuple, with several cowns, and whether
     /// it is the last (then the rest of the tuple, D174).
     pub proj: Option<(usize, bool)>,
@@ -1985,10 +1985,10 @@ impl Elab {
                 (None, _) => v.clone(),
                 (Some((k, last)), _) => eval(&self.g, &Rc::new(vec![v.clone()]), &Tm::Proj(Rc::new(Tm::Var(0)), k, last)),
             };
-            let mut env = inv.args.clone();
-            env.push(subject);
-            for p in &inv.preds {
-                let goal = self.inst_pred(p, env.clone());
+            for (p, args) in &inv.preds {
+                let mut env = args.clone();
+                env.push(subject.clone());
+                let goal = self.inst_pred(p, env);
                 self.oblige(cx, at, ObKind::CownInvariant { alias: inv.alias.clone() }, p.text.clone(), goal, None);
             }
         }
@@ -2000,10 +2000,13 @@ impl Elab {
         let ty = quote(&self.g, cx.lvl(), content);
         let (h, args) = ty.spine();
         let Tm::Def(d) = h else { return None };
-        let preds = self.alias_preds.get(d)?.clone();
+        if !self.alias_preds.contains_key(d) {
+            return None;
+        }
         let env = cx.env();
         let args = args.iter().map(|a| eval(&self.g, &env, a)).collect();
-        Some(CownInv { alias: self.g.defs[d.0 as usize].name.to_string(), preds, args, proj })
+        let preds = self.alias_chain(*d, args).into_iter().map(|(_, p, args)| (p, args)).collect();
+        Some(CownInv { alias: self.g.defs[d.0 as usize].name.to_string(), preds, proj })
     }
 
     pub fn prim_val(p: Prim, args: Vec<Val>) -> Val {
@@ -2040,17 +2043,31 @@ impl Elab {
     pub fn alias_facts(&self, cx: &Cx, at: usize, ty: &Tm, subject: Val) -> Vec<(Val, String, DefId)> {
         let (h, args) = ty.spine();
         let Tm::Def(d) = h else { return Vec::new() };
-        let Some(preds) = self.alias_preds.get(d) else { return Vec::new() };
-        let prefix = Rc::new(cx.env[..at].to_vec());
-        let mut env: Vec<Val> = args.iter().map(|a| eval(&self.g, &prefix, a)).collect();
-        // The predicates as written, in this use's names: `n <= hi` of
-        // `type Bounded lo hi = n~Int, …` is `b <= 10` for `b~Bounded 0 10`.
-        let mut names = self.alias_param_names(cx, *d, &env);
-        if let Some(x) = self.alias_subject.get(d) {
-            names.push((x.to_string(), self.shown_operand(cx, &subject)));
+        if !self.alias_preds.contains_key(d) {
+            return Vec::new();
         }
-        env.push(subject);
-        preds.iter().map(|p| (self.inst_pred(p, env.clone()), rename_words(&p.text, &names), *d)).collect()
+        let prefix = Rc::new(cx.env[..at].to_vec());
+        let args: Vec<Val> = args.iter().map(|a| eval(&self.g, &prefix, a)).collect();
+        let shown = self.shown_operand(cx, &subject);
+        self.alias_chain(*d, args)
+            .into_iter()
+            .map(|(a, p, mut env)| {
+                // The predicates as written, in this use's names: `n <= hi` of
+                // `type Bounded lo hi = n~Int, …` is `b <= 10` for `b~Bounded 0 10`.
+                let names = self.alias_names(cx, a, &env, &shown);
+                env.push(subject.clone());
+                (self.inst_pred(&p, env), rename_words(&p.text, &names), a)
+            })
+            .collect()
+    }
+
+    /// `alias_param_names`, with the alias's subject shown as `subject`.
+    pub fn alias_names(&self, cx: &Cx, d: DefId, args: &[Val], subject: &str) -> Vec<(String, String)> {
+        let mut names = self.alias_param_names(cx, d, args);
+        if let Some(x) = self.alias_subject.get(&d) {
+            names.push((x.to_string(), subject.to_string()));
+        }
+        names
     }
 
     /// An alias's parameters and how to show the arguments given them, for
