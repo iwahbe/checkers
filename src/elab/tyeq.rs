@@ -514,6 +514,7 @@ impl Elab {
     pub fn solve_wanted(&mut self, last: bool) {
         let ws = std::mem::take(&mut self.wanted);
         let saved = std::mem::take(&mut self.givens);
+        let mut failed: Vec<(Diagnostic, Option<DefId>)> = Vec::new();
         for w in ws {
             self.givens = w.givens.clone();
             // A class's type at a dictionary not found yet: once it is.
@@ -557,9 +558,22 @@ impl Elab {
                 self.wanted.push(w);
                 continue;
             }
-            self.report_wanted(&w, r.is_ok());
+            failed.push((self.wanted_error(&w, r.is_ok()), w.owner));
         }
         self.givens = saved;
+        // One unmet equation, one error: where a use inside another asks the
+        // same (`Refl` in `coerce Refl s`), at the innermost.
+        let inside = |a: &Diagnostic, b: &Diagnostic| a.span.start >= b.span.start && a.span.end <= b.span.end;
+        for (k, (d, owner)) in failed.iter().enumerate() {
+            let repeated = failed.iter().enumerate().any(|(j, (e, _))| {
+                j != k && e.message == d.message && inside(e, d) && (e.span != d.span || j < k)
+            });
+            if !repeated {
+                let saved = std::mem::replace(&mut self.cur_fn, *owner);
+                self.err(d.clone());
+                self.cur_fn = saved;
+            }
+        }
     }
 
     fn has_unknown(&self, lvl: usize, a: &Val, b: &Val) -> bool {
@@ -571,7 +585,8 @@ impl Elab {
         crate::core::show_marked(&self.g, &w.names.to_vec(), &t)
     }
 
-    fn report_wanted(&mut self, w: &Wanted, only_refinements: bool) {
+    /// The error for wanted equation `w` that doesn't hold (E0294).
+    fn wanted_error(&mut self, w: &Wanted, only_refinements: bool) -> Diagnostic {
         let saved = self.cur_fn;
         self.cur_fn = w.owner;
         let mut d = match &w.kind {
@@ -629,8 +644,8 @@ impl Elab {
                 ));
             }
         }
-        self.err(d);
         self.cur_fn = saved;
+        d
     }
 
     /// `C.Name` if `v` is a class's type `C.Name t`, as written.
