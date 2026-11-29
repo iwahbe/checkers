@@ -28,9 +28,9 @@
 module cert
 
 import std.list
-import term (Term, Context, Axiom, Def, Sort, Head, App, Prim, Eq)
+import term (Term, Context, Axiom, Def, Sort, Head, App, Prim, Eq, Num, Add, Sub, Neg, Mul, Lt, Le, Gt, Ge)
 import term (Connective, ConstOf, NotOf, AndOf, OrOf, ImpliesOf, IteOf, IffOf)
-import model (Model, Value, ArrayElem)
+import model (Model, Value, ArrayElem, Integer, Truth)
 
 # ── Refutations ──────────────────────────────────────────────────────────────
 
@@ -69,6 +69,15 @@ export enum Step
     # a constructor, a tester, a selector, a built-in operation. `xs` and
     # `ys` must be equally long.
     Cong h xs ys         : h~Head, xs~List Term, ys~List Term
+    # The literals `ls` can't all be true: their constraints
+    # (`all_constraints`), multiplied by `ks`, one for each, and added, give
+    # `0 <= bound` with `bound < 0` (`farkas`). `[not l…]` for each `l` of
+    # `ls`.
+    Linear ls ks         : ls~List Lit, ks~List Nat
+    # Equal integers are in order: `[not (= a b), (<= a b)]`.
+    EqLe a b             : a~Term, b~Term
+    # Trichotomy on `Int`: `[(= a b), (< a b), (< b a)]`.
+    Split a b            : a~Term, b~Term
 
 # The steps; the last one adds the empty clause.
 export record Refutation
@@ -207,6 +216,9 @@ export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, 
             match differing xs ys
                 Some ls -> Some (ls ++ [yes (eq (App h xs) (App h ys))])
                 None    -> None
+        Linear ls ks      -> if farkas ls ks then Some (negate_all ls) else None
+        EqLe a b          -> Some (eqle_clause a b)
+        Split a b         -> Some (split_clause a b)
 
 # The terms the steps use: the atoms of the clauses they add.
 export transparent fn terms_of c goal steps -> ts : c~Context, goal~Term, steps~List Step, ts~List Term
@@ -717,6 +729,9 @@ lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List
                 match differing xs ys
                     Some ls -> have cong_sound c m h xs ys ls
                     None    -> auto
+            Linear ls ks         -> have linear_sound c m ls ks
+            EqLe a b             -> have eqle_sound c m a b
+            Split a b            -> have split_sound c m a b
 
 # Running the steps from true clauses adds only true clauses, where the goal
 # isn't true.
@@ -737,6 +752,443 @@ lemma run_sound c goal m db steps out : c~Context, goal~Term, m~Model, db~List (
                         have step_sound c goal m db s cl
                         have run_sound c goal m (cl :: db) rest out
                     None    -> auto
+
+# ── Linear arithmetic ────────────────────────────────────────────────────────
+# Integer comparisons read as linear constraints (S6d, #798). A sum is
+# integer multiples of terms and a constant; a constraint says a sum of
+# multiples is at most a bound. Everything here is the checker's reading:
+# the search finds the coefficients, `farkas` checks them.
+
+# A linear constraint over the integers: the sum of `k * t` for each
+# `(t, k)` of `terms` is at most `bound`. A term may occur more than once.
+export record Constraint
+    terms~List (Term, Int)
+    bound~Int
+
+# Each coefficient multiplied by `k`.
+export transparent fn scale k ts -> r : k~Int, ts~List (Term, Int), r~List (Term, Int)
+    match ts
+        []             -> []
+        (t, j) :: rest -> (t, k * j) :: scale k rest
+
+# `t` as integer multiples of terms and a constant: numerals, `+`, `-`
+# (binary and unary), and `*` with a side whose sum has no terms are taken
+# apart; any other term is one term with coefficient 1 (an application of
+# a function, a selector, `div`, `mod`, `*` of two sums with terms,
+# `seq.len`, `select`, `ite`, a `let`, and an arithmetic operation applied
+# to other than its number of arguments, which is no closed term).
+export transparent fn sum_of t -> r : t~Term, r~(List (Term, Int), Int)
+    match t
+        App (Num n) []        -> ([], n)
+        App (Prim Add) [a, b] ->
+            let (xs, i) = sum_of a
+            let (ys, j) = sum_of b
+            (xs ++ ys, i + j)
+        App (Prim Sub) [a, b] ->
+            let (xs, i) = sum_of a
+            let (ys, j) = sum_of b
+            (xs ++ scale (-1) ys, i - j)
+        App (Prim Neg) [a]    ->
+            let (xs, i) = sum_of a
+            (scale (-1) xs, 0 - i)
+        App (Prim Mul) [a, b] ->
+            match (sum_of a, sum_of b)
+                (([], i), (ys, j)) -> (scale i ys, i * j)
+                ((xs, i), ([], j)) -> (scale j xs, i * j)
+                _                  -> ([(t, 1)], 0)
+        _                     -> ([(t, 1)], 0)
+
+# `a - b <= k`.
+export transparent fn at_most a b k -> r : a~Term, b~Term, k~Int, r~Constraint
+    let (xs, i) = sum_of a
+    let (ys, j) = sum_of b
+    Constraint (xs ++ scale (-1) ys) (k - i + j)
+
+# The constraints literal `l` states, if it is an integer comparison:
+#
+# | atom       | true          | false         |
+# |------------|---------------|---------------|
+# | `(<= a b)` | `a - b <= 0`  | `b - a <= -1` |
+# | `(< a b)`  | `a - b <= -1` | `b - a <= 0`  |
+# | `(>= a b)` | `b - a <= 0`  | `a - b <= -1` |
+# | `(> a b)`  | `b - a <= -1` | `a - b <= 0`  |
+#
+# `<` becomes `<= -1` because the sort is `Int` (a comparison has a sort
+# only on two `Int`s, `term.int2`). An equality gives none: `EqLe` turns a
+# true one into comparisons, `Split` a false one.
+export transparent fn constraints l -> r : l~Lit, r~Option (List Constraint)
+    match l.atom
+        App (Prim Le) [a, b] -> Some [if l.pos then at_most a b 0 else at_most b a (-1)]
+        App (Prim Lt) [a, b] -> Some [if l.pos then at_most a b (-1) else at_most b a 0]
+        App (Prim Ge) [a, b] -> Some [if l.pos then at_most b a 0 else at_most a b (-1)]
+        App (Prim Gt) [a, b] -> Some [if l.pos then at_most b a (-1) else at_most a b 0]
+        _                    -> None
+
+# The constraints of `ls`, in order, if every literal has some.
+export transparent fn all_constraints ls -> r : ls~List Lit, r~Option (List Constraint)
+    match ls
+        []        -> Some []
+        l :: rest ->
+            match (constraints l, all_constraints rest)
+                (Some cs, Some more) -> Some (cs ++ more)
+                _                    -> None
+
+# `cs` multiplied by `ks` and added, if there is one coefficient for each.
+export transparent fn combine cs ks -> r : cs~List Constraint, ks~List Nat, r~Option Constraint
+    match (cs, ks)
+        ([], [])             -> Some (Constraint [] 0)
+        (x :: xs, k :: rest) ->
+            match combine xs rest
+                Some s -> Some (Constraint (scale k x.terms ++ s.terms) (k * x.bound + s.bound))
+                None   -> None
+        _                    -> None
+
+# `acc` with `k` added to the coefficient of `t` (at the end if it has
+# none).
+export transparent fn add_to acc t k -> r : acc~List (Term, Int), t~Term, k~Int, r~List (Term, Int)
+    match acc
+        []             -> [(t, k)]
+        (u, j) :: rest -> if u == t then (u, j + k) :: rest else (u, j) :: add_to rest t k
+
+# `ts` with each term once (terms compared as terms), its coefficients
+# added, after `acc`.
+export transparent fn collect ts acc -> r : ts~List (Term, Int), acc~List (Term, Int), r~List (Term, Int)
+    match ts
+        []             -> acc
+        (t, k) :: rest -> collect rest (add_to acc t k)
+
+# Whether every coefficient is 0.
+export transparent fn all_zero ts -> r : ts~List (Term, Int), r~Bool
+    match ts
+        []             -> True
+        (_, k) :: rest -> k == 0 and all_zero rest
+
+# Whether the constraints of `ls`, multiplied by `ks` and added, give
+# `0 <= bound` with `bound < 0`: every term's coefficients add to 0.
+export transparent fn farkas ls ks -> r : ls~List Lit, ks~List Nat, r~Bool
+    match all_constraints ls
+        Some cs ->
+            match combine cs ks
+                Some s -> all_zero (collect s.terms []) and s.bound < 0
+                None   -> False
+        None    -> False
+
+# `EqLe`'s clause: `[not (= a b), (<= a b)]`.
+export transparent fn eqle_clause a b -> r : a~Term, b~Term, r~List Lit
+    [no (eq a b), yes (App (Prim Le) [a, b])]
+
+# `Split`'s clause: `[(= a b), (< a b), (< b a)]`.
+export transparent fn split_clause a b -> r : a~Term, b~Term, r~List Lit
+    [yes (eq a b), yes (App (Prim Lt) [a, b]), yes (App (Prim Lt) [b, a])]
+
+# `Σ k * v` over `ts`, `v` the value of each term, if each is an integer.
+export transparent fn terms_value c m ts -> r : c~Context, m~Model, ts~List (Term, Int), r~Option Int
+    match ts
+        []             -> Some 0
+        (t, k) :: rest ->
+            match (model.eval c m t, terms_value c m rest)
+                (Ok (Integer v), Some w) -> Some (k * v + w)
+                _                        -> None
+
+# The value of a sum (`sum_of`), if each of its terms is an integer.
+export transparent fn sum_value c m s -> r : c~Context, m~Model, s~(List (Term, Int), Int), r~Option Int
+    let (ts, k) = s
+    match terms_value c m ts
+        Some v -> Some (v + k)
+        None   -> None
+
+# Whether `k` holds in `m`: its terms are integers and its sum is at most
+# its bound.
+export transparent fn satisfied c m k -> r : c~Context, m~Model, k~Constraint, r~Bool
+    match terms_value c m k.terms
+        Some v -> v <= k.bound
+        None   -> False
+
+# Whether each of `ks` holds in `m`.
+export transparent fn all_satisfied c m ks -> r : c~Context, m~Model, ks~List Constraint, r~Bool
+    match ks
+        []        -> True
+        k :: rest -> satisfied c m k and all_satisfied c m rest
+
+# ── Linear arithmetic: soundness ─────────────────────────────────────────────
+# A sum's value follows the terms' values (`sum_meaning`); a true comparison
+# satisfies its constraints (`constraints_hold`); constraints that all hold
+# combine into one that holds (`combine_sound`), and collecting its terms
+# keeps its value (`collect_value`), so a combination whose terms cancel is
+# `0 <= bound` (`zero_value`), false when `bound < 0`.
+
+lemma scale_value c m k ts : c~Context, m~Model, k~Int, ts~List (Term, Int)
+    ensures terms_value c m (scale k ts)
+        == match terms_value c m ts
+            Some v -> Some (k * v)
+            None   -> None
+    proof
+        match ts
+            []             -> auto
+            (_, _) :: rest -> have scale_value c m k rest
+
+lemma append_value c m xs ys : c~Context, m~Model, xs~List (Term, Int), ys~List (Term, Int)
+    ensures terms_value c m (xs ++ ys)
+        == match (terms_value c m xs, terms_value c m ys)
+            (Some a, Some b) -> Some (a + b)
+            _                -> None
+    proof
+        match xs
+            []             -> auto
+            (_, _) :: rest -> have append_value c m rest ys
+
+# An integer's value is its sum's value: each term of `sum_of t` is an
+# integer, and the multiples and the constant add up to `t`'s value.
+export lemma sum_meaning c m t v : c~Context, m~Model, t~Term, v~Int, model.eval c m t == Ok (Integer v)
+    ensures sum_value c m (sum_of t) == Some v
+    proof
+        match t
+            App (Num n) []        -> have model.num_meaning c m n (Integer v)
+            App (Prim Add) [a, b] ->
+                have model.int_meaning c m Add a b (Integer v)
+                match (model.eval c m a, model.eval c m b)
+                    (Ok (Integer x), Ok (Integer y)) ->
+                        have sum_meaning c m a x
+                        have sum_meaning c m b y
+                        let (xs, _) = sum_of a
+                        let (ys, _) = sum_of b
+                        have append_value c m xs ys
+                    _                                -> auto
+            App (Prim Sub) [a, b] ->
+                have model.int_meaning c m Sub a b (Integer v)
+                match (model.eval c m a, model.eval c m b)
+                    (Ok (Integer x), Ok (Integer y)) ->
+                        have sum_meaning c m a x
+                        have sum_meaning c m b y
+                        let (xs, _) = sum_of a
+                        let (ys, _) = sum_of b
+                        have scale_value c m (-1) ys
+                        have append_value c m xs (scale (-1) ys)
+                    _                                -> auto
+            App (Prim Neg) [a]    ->
+                have model.neg_meaning c m a (Integer v)
+                match model.eval c m a
+                    Ok (Integer x) ->
+                        have sum_meaning c m a x
+                        let (xs, _) = sum_of a
+                        have scale_value c m (-1) xs
+                    _              -> auto
+            App (Prim Mul) [a, b] ->
+                have model.int_meaning c m Mul a b (Integer v)
+                match (model.eval c m a, model.eval c m b)
+                    (Ok (Integer x), Ok (Integer y)) ->
+                        have sum_meaning c m a x
+                        have sum_meaning c m b y
+                        match (sum_of a, sum_of b)
+                            (([], i), (ys, _)) -> have scale_value c m i ys
+                            ((xs, _), ([], j)) -> have scale_value c m j xs
+                            _                  -> auto
+                    _                                -> auto
+            _                     -> auto
+
+# `a - b <= k` holds exactly when the values do.
+lemma at_most_value c m a b k x y : c~Context, m~Model, a~Term, b~Term, k~Int, x~Int, y~Int,
+                                    model.eval c m a == Ok (Integer x), model.eval c m b == Ok (Integer y)
+    ensures satisfied c m (at_most a b k) == (x - y <= k)
+    proof
+        have sum_meaning c m a x
+        have sum_meaning c m b y
+        let (xs, _) = sum_of a
+        let (ys, _) = sum_of b
+        have scale_value c m (-1) ys
+        have append_value c m xs (scale (-1) ys)
+
+# A true literal satisfies each of its constraints.
+export lemma constraints_hold c m l cs : c~Context, m~Model, l~Lit, cs~List Constraint, model.boolean c l.atom,
+                                         lit_holds c m l, constraints l == Some cs
+    ensures all_satisfied c m cs
+    proof
+        have model.holds_is c m l.atom
+        match l.atom
+            App (Prim Le) [a, b] -> have comparison_holds c m Le a b l.pos
+            App (Prim Lt) [a, b] -> have comparison_holds c m Lt a b l.pos
+            App (Prim Ge) [a, b] -> have comparison_holds c m Ge a b l.pos
+            App (Prim Gt) [a, b] -> have comparison_holds c m Gt a b l.pos
+            _                    -> auto
+
+# A comparison whose value is `p`: the values of its sides, compared.
+lemma comparison_holds c m op a b p : c~Context, m~Model, op~term.Op, a~Term, b~Term, p~Bool,
+                                      op == Le or op == Lt or op == Ge or op == Gt,
+                                      model.eval c m (App (Prim op) [a, b]) == Ok (Truth p)
+    ensures match (model.eval c m a, model.eval c m b)
+        (Ok (Integer x), Ok (Integer y)) ->
+            satisfied c m (at_most a b 0) == (x <= y) and satisfied c m (at_most b a (-1)) == (y < x)
+                and satisfied c m (at_most a b (-1)) == (x < y) and satisfied c m (at_most b a 0) == (y <= x)
+                and p == (match op
+                          Le -> x <= y
+                          Lt -> x < y
+                          Ge -> x >= y
+                          _ -> x > y)
+        _                                -> False
+    proof
+        have model.int_meaning c m op a b (Truth p)
+        match (model.eval c m a, model.eval c m b)
+            (Ok (Integer x), Ok (Integer y)) ->
+                have at_most_value c m a b 0 x y
+                have at_most_value c m b a (-1) y x
+                have at_most_value c m a b (-1) x y
+                have at_most_value c m b a 0 y x
+            _                                -> auto
+
+lemma all_satisfied_append c m xs ys : c~Context, m~Model, xs~List Constraint, ys~List Constraint
+    ensures all_satisfied c m (xs ++ ys) == (all_satisfied c m xs and all_satisfied c m ys)
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have all_satisfied_append c m rest ys
+
+# True literals satisfy all their constraints.
+lemma all_constraints_hold c m ls cs : c~Context, m~Model, ls~List Lit, cs~List Constraint,
+                                       model.booleans c (atoms ls), lits_hold c m ls, all_constraints ls == Some cs
+    ensures all_satisfied c m cs
+    proof
+        match ls
+            []        -> auto
+            l :: rest ->
+                match (constraints l, all_constraints rest)
+                    (Some here, Some more) ->
+                        have constraints_hold c m l here
+                        have all_constraints_hold c m rest more
+                        have all_satisfied_append c m here more
+                    _                      -> auto
+
+# Constraints that all hold, multiplied by non-negative coefficients and
+# added, give one that holds.
+export lemma combine_sound c m cs ks s : c~Context, m~Model, cs~List Constraint, ks~List Nat, s~Constraint,
+                                         all_satisfied c m cs, combine cs ks == Some s
+    ensures satisfied c m s
+    proof
+        match (cs, ks)
+            (x :: xs, k :: rest) ->
+                match combine xs rest
+                    Some more ->
+                        have combine_sound c m xs rest more
+                        have scale_value c m k x.terms
+                        have append_value c m (scale k x.terms) more.terms
+                        match terms_value c m x.terms
+                            Some v -> have k * v <= k * x.bound
+                            None   -> auto
+                    None      -> auto
+            _                    -> auto
+
+# Adding `k` to `t`'s coefficient adds `k` times its value.
+lemma add_to_value c m acc t k w v : c~Context, m~Model, acc~List (Term, Int), t~Term, k~Int, w~Int, v~Int,
+                                     terms_value c m acc == Some w, model.eval c m t == Ok (Integer v)
+    ensures terms_value c m (add_to acc t k) == Some (w + k * v)
+    proof
+        match acc
+            []             -> auto
+            (u, j) :: rest ->
+                match terms_value c m rest
+                    Some r -> if u == t then auto else have add_to_value c m rest t k r v
+                    None   -> auto
+
+# Collecting terms keeps the value of a sum.
+export lemma collect_value c m ts acc v w : c~Context, m~Model, ts~List (Term, Int), acc~List (Term, Int), v~Int, w~Int,
+                                            terms_value c m ts == Some v, terms_value c m acc == Some w
+    ensures terms_value c m (collect ts acc) == Some (v + w)
+    proof
+        match ts
+            []             -> auto
+            (t, k) :: rest ->
+                match (model.eval c m t, terms_value c m rest)
+                    (Ok (Integer x), Some r) ->
+                        have add_to_value c m acc t k w x
+                        have collect_value c m rest (add_to acc t k) r (w + k * x)
+                    _                        -> auto
+
+# A sum whose coefficients are all 0 is 0.
+export lemma zero_value c m ts v : c~Context, m~Model, ts~List (Term, Int), v~Int, all_zero ts,
+                                   terms_value c m ts == Some v
+    ensures v == 0
+    proof
+        match ts
+            []             -> auto
+            (_, _) :: rest ->
+                match terms_value c m rest
+                    Some r -> have zero_value c m rest r
+                    None   -> auto
+
+lemma negate_twice ls : ls~List Lit
+    ensures negate_all (negate_all ls) == ls
+    proof
+        match ls
+            []        -> auto
+            _ :: rest -> have negate_twice rest
+
+lemma atoms_negated ls : ls~List Lit
+    ensures atoms (negate_all ls) == atoms ls
+    proof
+        match ls
+            []        -> auto
+            _ :: rest -> have atoms_negated rest
+
+# `Linear`'s clause is true where its atoms have values.
+lemma linear_sound c m ls ks : c~Context, m~Model, ls~List Lit, ks~List Nat, farkas ls ks,
+                               model.booleans c (atoms (negate_all ls)), valued c m (atoms (negate_all ls))
+    ensures clause_holds c m (negate_all ls)
+    proof
+        match clause_holds c m (negate_all ls)
+            True  -> auto
+            False ->
+                have negations_hold c m (negate_all ls)
+                have negate_twice ls
+                have atoms_negated ls
+                match all_constraints ls
+                    Some cs ->
+                        have all_constraints_hold c m ls cs
+                        match combine cs ks
+                            Some s ->
+                                have combine_sound c m cs ks s
+                                match terms_value c m s.terms
+                                    Some v ->
+                                        have collect_value c m s.terms [] v 0
+                                        have zero_value c m (collect s.terms []) (v + 0)
+                                    None   -> auto
+                            None   -> auto
+                    None    -> auto
+
+# `EqLe`'s clause is true where its atoms have values.
+lemma eqle_sound c m a b : c~Context, m~Model, a~Term, b~Term, model.booleans c (atoms (eqle_clause a b)),
+                           valued c m (atoms (eqle_clause a b))
+    ensures clause_holds c m (eqle_clause a b)
+    proof
+        let le = App (Prim Le) [a, b]
+        have model.has_value_def c m le
+        have model.holds_is c m le
+        have model.holds_is c m (eq a b)
+        have model.eq_meaning c m a b
+        match model.eval c m le
+            Ok v -> have model.int_meaning c m Le a b v
+            _    -> auto
+
+# `Split`'s clause is true where its atoms have values.
+lemma split_sound c m a b : c~Context, m~Model, a~Term, b~Term, model.booleans c (atoms (split_clause a b)),
+                            valued c m (atoms (split_clause a b))
+    ensures clause_holds c m (split_clause a b)
+    proof
+        let lt = App (Prim Lt) [a, b]
+        have model.has_value_def c m lt
+        have model.holds_is c m lt
+        have model.holds_is c m (App (Prim Lt) [b, a])
+        have model.holds_is c m (eq a b)
+        have model.eq_meaning c m a b
+        match model.eval c m lt
+            Ok v ->
+                have model.int_meaning c m Lt a b v
+                match (model.eval c m a, model.eval c m b)
+                    (Ok (Integer x), Ok (Integer y)) ->
+                        have model.has_value_def c m (App (Prim Lt) [b, a])
+                        match model.eval c m (App (Prim Lt) [b, a])
+                            Ok w -> have model.int_meaning c m Lt b a w
+                            _    -> auto
+                    _                                -> auto
+            _    -> auto
 
 # ── The statement ────────────────────────────────────────────────────────────
 

@@ -2611,6 +2611,87 @@ export lemma eq_meaning c m a b : c~Context, m~Model, a~Term, b~Term, boolean c 
                     (Ok x, Err e) -> have equal (Ok x) (Err e) == Err e
             _            -> auto
 
+# The result of `op` at `x` and `y`, if `op` is `+`, `-`, `*`, `<`, `<=`,
+# `>` or `>=`.
+export transparent fn int_op op x y -> r : op~Op, x~Int, y~Int, r~Option Value
+    match op
+        Add -> Some (Integer (x + y))
+        Sub -> Some (Integer (x - y))
+        Mul -> Some (Integer (x * y))
+        Lt  -> Some (Truth (x < y))
+        Le  -> Some (Truth (x <= y))
+        Gt  -> Some (Truth (x > y))
+        Ge  -> Some (Truth (x >= y))
+        _   -> None
+
+# Where one of those operations applied to `a` and `b` has a value, `a` and
+# `b` are integers and the value is the operation's result.
+export lemma int_meaning c m op a b v : c~Context, m~Model, op~Op, a~Term, b~Term, v~Value, int_op op 0 0 != None,
+                                        eval c m (App (Prim op) [a, b]) == Ok v
+    ensures match (eval c m a, eval c m b)
+        (Ok (Integer x), Ok (Integer y)) -> int_op op x y == Some v
+        _                                -> False
+    proof
+        let sig = term.signature c
+        let low = level AsGiven c m m.fuel
+        have eval_is c m (App (Prim op) [a, b])
+        have app_value low AsGiven c m [] [] (Prim op) [a, b]
+        have term.sort_of_app sig [] (Prim op) [a, b]
+        have term.sorts_of_cons sig [] a [b]
+        have term.sorts_of_cons sig [] b []
+        have eval_is c m a
+        have eval_is c m b
+        match (term.sort_of sig [] a, term.sort_of sig [] b)
+            (Ok _, Ok _) ->
+                have closed c a and closed c b
+                match (eval c m a, eval c m b)
+                    (Ok (Integer x), Ok (Integer y)) ->
+                        match op
+                            Add -> auto
+                            Sub -> auto
+                            Mul -> auto
+                            Lt  -> auto
+                            Le  -> auto
+                            Gt  -> auto
+                            Ge  -> auto
+                            _   -> auto
+                    _                                ->
+                        match op
+                            Add -> auto
+                            Sub -> auto
+                            Mul -> auto
+                            Lt  -> auto
+                            Le  -> auto
+                            Gt  -> auto
+                            Ge  -> auto
+                            _   -> auto
+            _            -> auto
+
+# Where unary `-` applied to `a` has a value, `a` is an integer and the
+# value is its negation.
+export lemma neg_meaning c m a v : c~Context, m~Model, a~Term, v~Value, eval c m (App (Prim Neg) [a]) == Ok v
+    ensures match eval c m a
+        Ok (Integer x) -> v == Integer (0 - x)
+        _              -> False
+    proof
+        let sig = term.signature c
+        let low = level AsGiven c m m.fuel
+        have eval_is c m (App (Prim Neg) [a])
+        have app_value low AsGiven c m [] [] (Prim Neg) [a]
+        have term.sort_of_app sig [] (Prim Neg) [a]
+        have term.sorts_of_cons sig [] a []
+        have eval_is c m a
+        match term.sort_of sig [] a
+            Ok _  -> have closed c a
+            Err _ -> auto
+
+# A numeral's value, where it has one, is its number.
+export lemma num_meaning c m n v : c~Context, m~Model, n~Nat, v~Value, eval c m (App (Num n) []) == Ok v
+    ensures v == Integer n
+    proof
+        have eval_is c m (App (Num n) [])
+        have app_value (level AsGiven c m m.fuel) AsGiven c m [] [] (Num n) []
+
 # Congruence: one head applied to arguments of the same sorts, whose
 # values (or lack of one) are the same, gives the same value (or the same
 # lack of one).
