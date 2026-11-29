@@ -127,6 +127,59 @@ pub(crate) fn cache_dir() -> Option<std::path::PathBuf> {
     CACHE.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// Where the standard library's verified modules, and Z3's answers to its
+/// queries, are cached, if anywhere: `CHECKERS_STD_CACHE`, which `--no-cache`
+/// leaves on. The golden tests prove the standard library once for all their
+/// `ckc` processes there, each case's own modules still proved from scratch.
+static STD_CACHE: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// Cache the standard library's verified modules and Z3's answers to its
+/// queries in `dir` (`None`: where everything else is).
+pub fn set_std_cache(dir: Option<std::path::PathBuf>) {
+    *STD_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = dir;
+}
+
+fn std_cache_dir() -> Option<std::path::PathBuf> {
+    STD_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+std::thread_local! {
+    /// Whether the queries this thread asks now are a standard-library
+    /// module's: set while one is proved, and in the workers solving them.
+    static PROVING_STD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While it lives, this thread's queries are module `m`'s.
+struct Proving(bool);
+
+impl Proving {
+    fn module(m: &str) -> Proving {
+        Proving(PROVING_STD.replace(is_std(m)))
+    }
+}
+
+impl Drop for Proving {
+    fn drop(&mut self) {
+        PROVING_STD.set(self.0);
+    }
+}
+
+/// A module of the package `std`.
+fn is_std(m: &str) -> bool {
+    m.starts_with("std.")
+}
+
+/// The cache of the module `std` says (a standard-library module's, or
+/// another's), if any.
+fn cache_for(std: bool) -> Option<std::path::PathBuf> {
+    if std {
+        if let Some(d) = std_cache_dir() {
+            return Some(d);
+        }
+    }
+    cache_dir()
+}
+
 // ── Verified modules (#628) ─────────────────────────────────────────────────
 
 /// What a module verified before contributes: how many obligations it
@@ -141,10 +194,25 @@ pub struct Remembered {
 /// Where verified modules are remembered, if anywhere: beside Z3's answers,
 /// unless the prover is being watched.
 pub fn modules_dir() -> Option<std::path::PathBuf> {
+    modules_dir_for(false)
+}
+
+/// Whether any module is remembered: the standard library's, or others.
+pub fn remembers_modules() -> bool {
+    modules_dir_for(false).is_some() || modules_dir_for(true).is_some()
+}
+
+/// Where module `m` is remembered, if anywhere: a standard-library module
+/// beside the standard library's answers (`set_std_cache`).
+fn modules_dir_of(m: &str) -> Option<std::path::PathBuf> {
+    modules_dir_for(is_std(m))
+}
+
+fn modules_dir_for(std: bool) -> Option<std::path::PathBuf> {
     if std::env::var_os("CHECKERS_SMT_DUMP").is_some() || std::env::var_os("CHECKERS_SMT_TIME").is_some() {
         return None;
     }
-    cache_dir().map(|d| d.join("modules"))
+    cache_for(std).map(|d| d.join("modules"))
 }
 
 const MODULE_HEADER: &str = "checkers module 4";
@@ -154,14 +222,14 @@ const MODULE_HEADER: &str = "checkers module 4";
 /// (#642 k).
 pub(crate) static VERIFIED: std::sync::Mutex<Option<std::collections::HashMap<String, Remembered>>> = std::sync::Mutex::new(None);
 
-/// The module verified under `key` before, by this process or (beside
+/// Module `m`, verified under `key` before, by this process or (beside
 /// Z3's answers) an earlier one, if it was.
-pub fn recall(key: &str) -> Option<Remembered> {
+pub fn recall(m: &str, key: &str) -> Option<Remembered> {
     let memo = VERIFIED.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(|x| x.get(key).cloned());
-    if memo.is_some() || modules_dir().is_none() {
+    if memo.is_some() {
         return memo;
     }
-    remembered(key)
+    remembered(m, key)
 }
 
 /// Each module's key (#628): its name and text, the text of every program
@@ -225,9 +293,9 @@ fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, String> {
     keys
 }
 
-/// The module verified under `key`, if it was.
-pub fn remembered(key: &str) -> Option<Remembered> {
-    let text = std::fs::read_to_string(modules_dir()?.join(key)).ok()?;
+/// Module `m`, verified under `key`, if it was.
+pub fn remembered(m: &str, key: &str) -> Option<Remembered> {
+    let text = std::fs::read_to_string(modules_dir_of(m)?.join(key)).ok()?;
     let mut lines = text.lines();
     if lines.next()? != MODULE_HEADER {
         return None;
@@ -283,9 +351,9 @@ fn unflatten(line: &str) -> Option<Diagnostic> {
     Some(d)
 }
 
-/// Remember that the module under `key` verified with `v`.
-pub fn remember(key: &str, v: &Verified) {
-    let Some(dir) = modules_dir() else { return };
+/// Remember that module `m`, under `key`, verified with `v`.
+pub fn remember(m: &str, key: &str, v: &Verified) {
+    let Some(dir) = modules_dir_of(m) else { return };
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
@@ -344,7 +412,7 @@ fn cache_path(dir: &std::path::Path, version: &str, query: &str) -> std::path::P
 }
 
 fn cached(query: &str) -> Option<String> {
-    let dir = cache_dir()?;
+    let dir = cache_for(PROVING_STD.get())?;
     let version = z3_version()?;
     let data = std::fs::read_to_string(cache_path(&dir, &version, query)).ok()?;
     let (header, rest) = data.split_once('\n')?;
@@ -354,7 +422,7 @@ fn cached(query: &str) -> Option<String> {
 }
 
 fn store(query: &str, out: &str) {
-    let (Some(dir), Some(version)) = (cache_dir(), z3_version()) else { return };
+    let (Some(dir), Some(version)) = (cache_for(PROVING_STD.get()), z3_version()) else { return };
     let path = cache_path(&dir, &version, query);
     let Some(parent) = path.parent() else { return };
     if std::fs::create_dir_all(parent).is_err() {
@@ -550,29 +618,33 @@ fn ask_produced_out(n: usize, mut produce: impl FnMut(usize) -> Option<String>, 
             answered(i, out);
         }
     };
+    let std = PROVING_STD.get();
     std::thread::scope(|s| {
         for _ in 0..workers {
             // Z3 recurses deeply on large terms: give it a big stack.
             let worker = std::thread::Builder::new().stack_size(512 << 20);
-            let spawned = worker.spawn_scoped(s, || loop {
-                let next = {
-                    let mut q = shared.lock().unwrap_or_else(|e| e.into_inner());
-                    loop {
-                        if let Some(job) = q.queue.pop_front() {
-                            break Some(job);
+            let spawned = worker.spawn_scoped(s, || {
+                PROVING_STD.set(std);
+                loop {
+                    let next = {
+                        let mut q = shared.lock().unwrap_or_else(|e| e.into_inner());
+                        loop {
+                            if let Some(job) = q.queue.pop_front() {
+                                break Some(job);
+                            }
+                            if q.all {
+                                break None;
+                            }
+                            q = ready.wait(q).unwrap_or_else(|e| e.into_inner());
                         }
-                        if q.all {
-                            break None;
-                        }
-                        q = ready.wait(q).unwrap_or_else(|e| e.into_inner());
-                    }
-                };
-                taken.notify_one();
-                let Some((i, t)) = next else { break };
-                let a = ask_out(&t);
-                drop(t);
-                shared.lock().unwrap_or_else(|e| e.into_inner()).done.push((i, a));
-                taken.notify_one();
+                    };
+                    taken.notify_one();
+                    let Some((i, t)) = next else { break };
+                    let a = ask_out(&t);
+                    drop(t);
+                    shared.lock().unwrap_or_else(|e| e.into_inner()).done.push((i, a));
+                    taken.notify_one();
+                }
             });
             if spawned.is_err() {
                 break;
@@ -624,16 +696,20 @@ fn ask_all_out<T: AsRef<str> + Sync>(texts: &[Option<T>]) -> Vec<Option<String>>
     let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(8).min(seen.len());
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results: Vec<std::sync::Mutex<Option<String>>> = texts.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    let std = PROVING_STD.get();
     std::thread::scope(|s| {
         for _ in 0..workers {
             // Z3 recurses deeply on large terms: give it a big stack.
             let worker = std::thread::Builder::new().stack_size(512 << 20);
-            let spawned = worker.spawn_scoped(s, || loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(t) = texts.get(i) else { break };
-                if let (Some(t), false) = (t, again[i]) {
-                    let a = ask_out(t.as_ref());
-                    *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(a);
+            let spawned = worker.spawn_scoped(s, || {
+                PROVING_STD.set(std);
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(t) = texts.get(i) else { break };
+                    if let (Some(t), false) = (t, again[i]) {
+                        let a = ask_out(t.as_ref());
+                        *results[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(a);
+                    }
                 }
             });
             if spawned.is_err() {
@@ -703,6 +779,7 @@ fn ends_everywhere(e: &Elab, obs: &[&Obligation]) {
 /// Module `user`'s proofs phase: its proofs (`proved`), after W022 for
 /// its branches that never run, which needs the program's unused code.
 pub fn proofs(e: &Elab, user: &str) -> Verified {
+    let _proving = Proving::module(user);
     let mut v = proved(e, user);
     let (asked0, reused0) = (ASKED.load(std::sync::atomic::Ordering::Relaxed), REUSED.load(std::sync::atomic::Ordering::Relaxed));
     let mut diags = unreachable(e, user);
@@ -723,6 +800,7 @@ pub fn proved(e: &Elab, user: &str) -> Verified {
     if let Some(v) = proved_before(e, user) {
         return v;
     }
+    let _proving = Proving::module(user);
     e.proving.borrow_mut().insert(user.to_string());
     let v = verify(e, user);
     e.proving.borrow_mut().remove(user);
@@ -736,7 +814,7 @@ pub fn proved_before(e: &Elab, user: &str) -> Option<Verified> {
     if let Some(v) = e.module_proofs.borrow().get(user) {
         return Some(v.clone());
     }
-    let r = module_keys(e).get(user).and_then(|k| recall(k))?;
+    let r = module_keys(e).get(user).and_then(|k| recall(user, k))?;
     let v = Verified { diags: r.warnings, proved: r.proved, asked: 0, reused: 0 };
     e.module_proofs.borrow_mut().insert(user.to_string(), v.clone());
     Some(v)
@@ -913,6 +991,7 @@ fn with_known_values(e: &Elab, obs: &[&Obligation]) -> Vec<Obligation> {
 /// checked (§8.9): how many were proved, if every one is; else None (the
 /// proofs phase then asks again, and reports what fails).
 pub fn prove_now(e: &Elab, user: &str, obs: &[&Obligation], guesses: &[&crate::elab::termination::GuessGroup]) -> Option<usize> {
+    let _proving = Proving::module(user);
     let mut v = Verified { diags: Vec::new(), proved: 0, asked: 0, reused: 0 };
     for g in guesses {
         if !guess_group(e, user, g, &mut v) {
