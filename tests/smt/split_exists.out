@@ -1,0 +1,4 @@
+-- stdout
+(error "line 5 column 24: `exists` is outside the subset `ckc` writes")
+-- stderr
+-- exit 1

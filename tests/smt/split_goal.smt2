@@ -1,0 +1,7 @@
+(set-logic ALL)
+(declare-const n Int)
+(declare-const x Bool)
+(declare-fun f (Int) Int)
+(assert (>= n 0))
+(assert (not (and (>= n 0) (forall ((a Int)) (! (>= (f a) n) :pattern ((f a)))))))
+(check-sat)
