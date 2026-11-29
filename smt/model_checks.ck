@@ -925,3 +925,17 @@ fn box_shaped r -> b : r~Option Value, b~Bool
 check term.sort_ok (term.signature (context BOX)) 0 BOX_SORT
 check box_shaped (model.value_of (term.signature (context BOX)) box_konst BOX_SORT)
 check model.sort_value (context BOX) BOX_MODEL BOX_SORT (model.value_of (term.signature (context BOX)) box_konst BOX_SORT)
+
+# ── The normal forms' laws, from another module ─────────────────────────────
+
+# What `normal_arrays` keeps, and that every closed sort has a value in it,
+# are usable here, where `normal_arrays` and `of_sort` are sealed.
+lemma normal_keeps_domain sig m : sig~term.Sig, m~Model
+    ensures (model.normal_arrays sig m).domain == m.domain
+    proof
+        have model.normal_arrays_is sig m Int 0 0 [] 0 0 0 [] (Truth True)
+
+lemma normal_int_value c m : c~Context, m~Model
+    ensures model.sort_value c (model.normal_arrays (term.signature c) m) Int (model.value_of (term.signature c) (model.normal_arrays (term.signature c) m).const Int)
+    proof
+        have model.normal_sort_value c m Int
