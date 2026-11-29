@@ -82,6 +82,11 @@ check solved (euf b"(assert (= (f a) (f b)))" b"(= a b)") 10000 == GaveUp Incomp
 # give `(p b)` by the Boolean structure alone.
 check solved (euf b"(assert (= (p a) (p b)))(assert (p a))" b"(p b)") 10000 == Proved
 check learned (euf b"(assert (= (p a) (p b)))(assert (p a))" b"(p b)") 10000 == 0
+# A gap of keeping it a connective: congruence over `Bool` arguments.
+# `p = q` and `f p != f q` contradict, but `(= p q)` is not an equality
+# the e-graph merges, so the search finds no conflict.
+check solved b"(set-logic ALL)(declare-sort U 0)(declare-fun f (Bool) U)(declare-const p Bool)(declare-const q Bool)(assert (= p q))(assert (not (= (f p) (f q))))(check-sat)" 10000
+      == GaveUp Incomplete
 # Not conflicts in this step (arithmetic and datatypes are their own
 # theories): two numerals in one class, two constructors in one class.
 check solved b"(set-logic ALL)(declare-const x Int)(assert (= x 1))(assert (= x 2))(assert (not false))(check-sat)" 10000
