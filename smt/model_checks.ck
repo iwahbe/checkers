@@ -957,3 +957,36 @@ lemma store_where_storable c m s k j x : c~Context, m~Model, s~Sort, k~Nat, j~Va
     ensures model.storable (term.signature c) m.domain s implies model.gives_store c (model.normal_arrays (term.signature c) m) s k j x
     proof
         if model.storable (term.signature c) m.domain s then have model.normal_store_total c m s k j x else auto
+
+# `eval_of_sort` at an example where its premise holds: a constructor
+# application of a datatype with a parameter, a sequence of one, `seq.nth`
+# of it, and a selector at its own constructor each have a value, and it is
+# of the term's sort.
+let DT = b"(set-logic ALL)(declare-datatypes ((L 1)) ((par (T) ((nil) (cons (hd T) (tl (L T)))))))(assert (= (seq.nth (seq.unit ((as cons (L Int)) 1 (as nil (L Int)))) 0) ((as cons (L Int)) (hd ((as cons (L Int)) 1 (as nil (L Int)))) (as nil (L Int)))))(assert (not false))(check-sat)"
+
+# The two sides of `src`'s first fact, an equality.
+fn sides src -> r : src~Bytes, r~(Term, Term)
+    match fact src 0
+        App (Prim Eq) [a, b] -> (a, b)
+        _                    -> (App (Boolean False) [], App (Boolean False) [])
+
+fn first_arg t -> r : t~Term, r~Term
+    match t
+        App _ (a :: _) -> a
+        _              -> t
+
+# Whether `t` has a value in `NOTHING`, of its sort in `src`'s context.
+fn of_its_sort src t -> b : src~Bytes, t~Term, b~Bool
+    let c = context src
+    match (term.sort_of (term.signature c) [] t, model.eval c NOTHING t)
+        (Ok s, Ok v) -> model.of_sort c NOTHING s v
+        _            -> False
+
+let DT_LHS = (\(a, _) -> a) (sides DT)
+let DT_RHS = (\(_, b) -> b) (sides DT)
+check of_its_sort DT DT_LHS
+check of_its_sort DT DT_RHS
+check of_its_sort DT (first_arg DT_LHS)
+check of_its_sort DT (first_arg (first_arg DT_LHS))
+check of_its_sort DT (first_arg DT_RHS)
+check model.eval (context DT) NOTHING DT_LHS == Ok (Constructed 1 [Integer 1, Constructed 0 []])

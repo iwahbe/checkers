@@ -3936,6 +3936,215 @@ export lemma total_has_value c m t s : c~Context, m~Model, t~Term, s~Sort, term.
         have value_total (level AsGiven c m m.fuel) c m [] [] t s
         have eval c m t == value (level AsGiven c m m.fuel) AsGiven c m [] [] t
 
+# ── Every value is of its term's sort ────────────────────────────────────────
+
+# Whether `r`, if it is a value, is one of sort `s`.
+fn ok_of_sort c m s r -> b : c~Context, m~Model, s~Sort, r~Result Value Unknown, b~Bool
+    match r
+        Ok v  -> of_sort c m s v
+        Err _ -> True
+
+# Whether each of `rs` that is a value is one of the sort in the same place
+# of `ss`; an error may be anywhere.
+fn oks_of_sorts c m rs ss -> r : c~Context, m~Model, rs~List (Result Value Unknown), ss~List Sort, r~Bool
+    match (rs, ss)
+        ([], [])           -> True
+        (x :: rr, s :: sr) -> ok_of_sort c m s x and oks_of_sorts c m rr sr
+        _                  -> False
+
+lemma oks_nth c m rs ss i : c~Context, m~Model, rs~List (Result Value Unknown), ss~List Sort, i~Nat, oks_of_sorts c m rs ss
+    ensures match list.head (list.drop i ss)
+        Some s ->
+            match list.head (list.drop i rs)
+                Some r -> ok_of_sort c m s r
+                None   -> False
+        None   -> True
+    proof
+        match (rs, ss)
+            (_ :: rr, _ :: sr) ->
+                match i
+                    0 -> auto
+                    _ -> have oks_nth c m rr sr (i - 1)
+            _                  -> auto
+
+lemma oks_reverse c m rs ss env senv : c~Context, m~Model, rs~List (Result Value Unknown), ss~List Sort,
+                                       env~List (Result Value Unknown), senv~List Sort, oks_of_sorts c m rs ss,
+                                       oks_of_sorts c m env senv
+    ensures oks_of_sorts c m (list.reverse rs ++ env) (list.reverse ss ++ senv)
+    proof
+        match (rs, ss)
+            ([], [])           ->
+                have list.length_reverse rs
+                have list.length_reverse ss
+            (r :: rr, s :: sr) ->
+                have list.reverse_cons_append rr r env
+                have list.reverse_cons_append sr s senv
+                have oks_reverse c m rr sr (r :: env) (s :: senv)
+            _                  -> auto
+
+lemma all_known_sorted c m rs ss : c~Context, m~Model, rs~List (Result Value Unknown), ss~List Sort, oks_of_sorts c m rs ss
+    ensures match all_known rs
+        Ok vs -> fields_of_sort c m ss vs
+        Err _ -> True
+    proof
+        match (rs, ss)
+            (_ :: rr, _ :: sr) -> have all_known_sorted c m rr sr
+            _                  -> auto
+
+# The pieces of a `seq.++` whose arguments are sequences of `e`.
+lemma concat_sorted c m e rs ss : c~Context, m~Model, e~Sort, rs~List (Result Value Unknown), ss~List Sort,
+                                  oks_of_sorts c m rs ss, list.all (\s -> s == Seq e) ss
+    ensures match concat_all rs
+        Ok xs -> all_of_sort c m e xs
+        Err _ -> True
+    proof
+        match (rs, ss)
+            (Ok (Sequence ys) :: rr, _ :: sr) ->
+                have concat_sorted c m e rr sr
+                match concat_all rr
+                    Ok zs -> have all_of_sort_append c m e ys zs
+                    Err _ -> auto
+            (_ :: rr, _ :: sr)                -> have concat_sorted c m e rr sr
+            _                                 -> auto
+
+# A term's value, where it has one, is of the term's sort, in any model, if
+# its variables' values are of theirs: every value is built from values of
+# their sorts, or is one the model gave, and what the model gives is checked
+# against the sort it is asked at (`given`, `given_array`).
+lemma value_sorted low c m env senv t s : low~Lower, c~Context, m~Model, env~List (Result Value Unknown), senv~List Sort,
+                                          t~Term, s~Sort, oks_of_sorts c m env senv,
+                                          term.sorts_ok (term.signature c) 0 senv,
+                                          term.sort_of (term.signature c) senv t == Ok s
+    ensures ok_of_sort c m s (value low AsGiven c m env senv t)
+    proof
+        let sig = term.signature c
+        match t
+            Var i          ->
+                have term.sort_of_var sig senv i
+                have oks_nth c m env senv i
+            App h args     ->
+                have term.sort_of_app sig senv h args
+                match term.sorts_of sig senv args
+                    Ok found -> have apply_sorted low c m env senv t h args s found
+            Let binds body ->
+                have term.sort_of_let sig senv binds body
+                match term.sorts_of sig senv (term.bind_terms binds)
+                    Ok ss ->
+                        have sorts_of_each sig senv (term.bind_terms binds) ss
+                        have term.sorts_of_ok c senv (term.bind_terms binds) ss
+                        have term.sorts_ok_reverse_append sig ss senv
+                        have bound_sorted low c m env senv binds ss
+                        let rs = bound low AsGiven c m env senv binds
+                        have oks_reverse c m rs ss env senv
+                        have value_sorted low c m (list.reverse rs ++ env) (list.reverse ss ++ senv) body s
+            Lam x xs body  ->
+                have term.sort_of_lam sig senv x xs body
+
+lemma apply_sorted low c m env senv t h args s found : low~Lower, c~Context, m~Model, env~List (Result Value Unknown),
+                                                       senv~List Sort, t~Term, h~Head, args~List Term, s~Sort,
+                                                       found~List Sort, t == App h args, oks_of_sorts c m env senv,
+                                                       term.sorts_ok (term.signature c) 0 senv,
+                                                       term.sort_of (term.signature c) senv t == Ok s,
+                                                       term.sorts_of (term.signature c) senv args == Ok found,
+                                                       term.apply_sort (term.signature c) h found == Ok s
+    ensures ok_of_sort c m s (apply low AsGiven c m env senv t h args)
+    proof
+        let sig = term.signature c
+        have sorts_of_each sig senv args found
+        have term.sorts_of_ok c senv args found
+        have values_sorted low c m env senv args found
+        let rs = values low AsGiven c m env senv args
+        have all_known_sorted c m rs found
+        match h
+            Prim op       -> have prim_sorted low c m env senv t op args s found
+            Num n         -> have term.apply_num sig n found
+            Boolean b     -> have term.apply_boolean sig b found
+            EmptySeq e    -> have term.apply_empty_seq sig e found
+            ConstArr a    -> have term.apply_const_arr sig a found
+            Con d k cargs ->
+                have term.apply_con sig d k cargs found
+                have s == Data d cargs
+            Is d k        -> have term.apply_is sig d k found
+            Sel d k j     ->
+                have term.apply_sel sig d k j found
+                match (args, rs, found, term.ctor sig d k)
+                    ([a], [Ok (Constructed l fs)], [Data _ sargs], Some kc) ->
+                        match term.ctor sig d l
+                            Some kl ->
+                                have fields_nth c m (list.map (term.instantiate sargs) (term.field_sorts kl.fields)) fs j
+                                have field_sort_nth sargs kl.fields j
+                                have term.sort_of_ok c senv a (Data d sargs)
+                            None    -> auto
+                    _                                                       -> auto
+            Fun f         -> have term.apply_fun sig f found
+
+lemma prim_sorted low c m env senv t op args s found : low~Lower, c~Context, m~Model, env~List (Result Value Unknown),
+                                                       senv~List Sort, t~Term, op~Op, args~List Term, s~Sort,
+                                                       found~List Sort, t == App (Prim op) args,
+                                                       oks_of_sorts c m env senv,
+                                                       term.sorts_ok (term.signature c) 0 senv,
+                                                       term.sort_of (term.signature c) senv t == Ok s,
+                                                       sorted_each (term.signature c) senv args found,
+                                                       term.sorts_ok (term.signature c) 0 found,
+                                                       term.apply_sort (term.signature c) (Prim op) found == Ok s
+    ensures ok_of_sort c m s (prim low AsGiven c m env senv t op args)
+    proof
+        let sig = term.signature c
+        have term.apply_prim sig op found
+        have values_sorted low c m env senv args found
+        match (op, args, found)
+            (SeqConcat, _, Seq e :: _)             -> have concat_sorted c m e (values low AsGiven c m env senv args) found
+            (SeqNth, [a, i], [Seq e, _])           ->
+                match (value low AsGiven c m env senv a, value low AsGiven c m env senv i)
+                    (Ok (Sequence xs), Ok (Integer n)) ->
+                        if 0 <= n and n < list.length xs
+                            have all_of_sort_nth c m e xs n
+                        else
+                            auto
+                    _                                  -> auto
+            (SeqExtract, [a, i, n], [Seq e, _, _]) ->
+                match (value low AsGiven c m env senv a, value low AsGiven c m env senv i, value low AsGiven c m env senv n)
+                    (Ok (Sequence xs), Ok (Integer from), Ok (Integer count)) ->
+                        if 0 <= from and from < list.length xs and 0 < count
+                            have all_of_sort_drop c m e from xs
+                            have all_of_sort_take c m e count (list.drop from xs)
+                        else
+                            auto
+                    _                                                         -> auto
+            _                                      -> auto
+
+lemma values_sorted low c m env senv ts ss : low~Lower, c~Context, m~Model, env~List (Result Value Unknown), senv~List Sort,
+                                             ts~List Term, ss~List Sort, oks_of_sorts c m env senv,
+                                             term.sorts_ok (term.signature c) 0 senv,
+                                             sorted_each (term.signature c) senv ts ss
+    ensures oks_of_sorts c m (values low AsGiven c m env senv ts) ss
+    proof
+        match (ts, ss)
+            (t :: tr, s :: sr) ->
+                have value_sorted low c m env senv t s
+                have values_sorted low c m env senv tr sr
+            _                  -> auto
+
+lemma bound_sorted low c m env senv bs ss : low~Lower, c~Context, m~Model, env~List (Result Value Unknown), senv~List Sort,
+                                            bs~List (Name, Term), ss~List Sort, oks_of_sorts c m env senv,
+                                            term.sorts_ok (term.signature c) 0 senv,
+                                            sorted_each (term.signature c) senv (term.bind_terms bs) ss
+    ensures oks_of_sorts c m (bound low AsGiven c m env senv bs) ss
+    proof
+        match (bs, ss)
+            ((_, t) :: rest, s :: sr) ->
+                have value_sorted low c m env senv t s
+                have bound_sorted low c m env senv rest sr
+            _                         -> auto
+
+# A term's value, where it has one, is of the term's sort, in every model.
+export lemma eval_of_sort c m t s v : c~Context, m~Model, t~Term, s~Sort, v~Value,
+                                      term.sort_of (term.signature c) [] t == Ok s, eval c m t == Ok v
+    ensures of_sort c m s v
+    proof
+        have value_sorted (level AsGiven c m m.fuel) c m [] [] t s
+        have eval c m t == value (level AsGiven c m m.fuel) AsGiven c m [] [] t
+
 # What `has_value` is, for other modules (its body is sealed there).
 export lemma has_value_def c m t : c~Context, m~Model, t~Term
     ensures has_value c m t
