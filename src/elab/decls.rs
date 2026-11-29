@@ -9,8 +9,9 @@ type TypeInstance = (TyId, Vec<bool>);
 
 /// A constructor invariant while its fields are elaborated: the predicate,
 /// its text and span, the level it was made at, and the field's alias if it
-/// comes from a refinement-alias field type.
-type FieldInv = (Tm, String, Span, usize, Option<(usize, DefId)>);
+/// comes from a refinement-alias field type, and the aliases it
+/// comes through (`ChainPred::path`).
+type FieldInv = (Tm, String, Span, usize, Option<(usize, DefId)>, Rc<[String]>);
 /// A declaration's name's local and its type, if it is the declaration's.
 type NameLocal<'a> = dyn Fn(&Cx, &str) -> Option<(usize, Val)> + 'a;
 
@@ -1020,7 +1021,7 @@ impl Elab {
         let tm = self.check(cx, e, &b, false);
         self.in_spec -= 1;
         cx.type_pos = saved;
-        Pred { tm, text: self.expr_text(e), span: e.span, is_post, alias: None }
+        Pred { tm, text: self.expr_text(e), span: e.span, is_post, alias: None, via: Default::default() }
     }
 
     fn phase_type_params(&mut self, m: &ast::Module, ids: &[Option<Sym>]) {
@@ -1116,10 +1117,10 @@ impl Elab {
             }
             typings.extend(self.ty_param_typings.remove(tid).unwrap_or_default());
             for (k, t, at, span) in typings {
-                for (fact, text, _) in self.alias_facts(&cx, at, &t, Val::var(k)) {
+                for (fact, text, _, via) in self.alias_facts(&cx, at, &t, Val::var(k)) {
                     let tm = quote(&self.g, cx.lvl(), &fact);
                     cx.assume(fact);
-                    preds.push(Pred { tm, text, span, is_post: false, alias: None });
+                    preds.push(Pred { tm, text, span, is_post: false, alias: None, via });
                 }
             }
             for c in cs {
@@ -1204,7 +1205,7 @@ impl Elab {
             // Whether its predicates can all hold, with its type's (E0457).
             let mut all = cx.clone();
             let mut conds = Vec::new();
-            for (fact, text, _) in self.alias_facts(&cx, l, &t, Val::var(l)) {
+            for (fact, text, _, _) in self.alias_facts(&cx, l, &t, Val::var(l)) {
                 all.assume(fact);
                 conds.push(Some(text));
             }
@@ -1378,9 +1379,9 @@ impl Elab {
             let l = cx.bind(&n.name, v, mult);
             cx.locals[l].span = Some(n.span);
             // A refinement-alias field type is an invariant (§7.1).
-            for (fact, text, alias) in self.alias_facts(&cx, at, &ty, Val::var(l)) {
+            for (fact, text, alias, via) in self.alias_facts(&cx, at, &ty, Val::var(l)) {
                 let tm = quote(&self.g, cx.lvl(), &fact);
-                invs.push((tm, text, n.span, cx.lvl(), Some((at, alias))));
+                invs.push((tm, text, n.span, cx.lvl(), Some((at, alias)), via));
             }
             fields.push((Rc::from(n.name.as_str()), mult, Icit::Expl, ty));
         }
@@ -1391,10 +1392,10 @@ impl Elab {
             Some((l, cx.locals[l].ty.clone()))
         });
         for (l, t, at, span) in facts {
-            for (fact, text, _) in self.alias_facts(&cx, at, &t, Val::var(l)) {
+            for (fact, text, _, via) in self.alias_facts(&cx, at, &t, Val::var(l)) {
                 let tm = quote(&self.g, cx.lvl(), &fact);
                 cx.assume(fact);
-                invs.push((tm, text, span, cx.lvl(), None));
+                invs.push((tm, text, span, cx.lvl(), None, via));
             }
         }
         self.stray_typings(&mut cx, cs, &|n| declared.contains(n), &|name| {
@@ -1418,7 +1419,7 @@ impl Elab {
                     let p = self.elab_pred(&mut cx, e, false);
                     let v = self.eval(&cx, &p.tm);
                     cx.assume(v);
-                    invs.push((p.tm, p.text, p.span, cx.lvl(), None));
+                    invs.push((p.tm, p.text, p.span, cx.lvl(), None, p.via));
                 }
                 Constraint::Typed { .. } => {}
             }
@@ -1437,16 +1438,16 @@ impl Elab {
             let p = self.elab_pred(&mut cx, e, false);
             let v = self.eval(&cx, &p.tm);
             cx.assume(v);
-            invs.push((p.tm, p.text, p.span, cx.lvl(), None));
+            invs.push((p.tm, p.text, p.span, cx.lvl(), None, p.via));
         }
         // Every invariant as a term over params ++ fields.
         let total = cx.lvl();
         let preds: Vec<Pred> = invs
             .into_iter()
-            .map(|(tm, text, span, lvl, alias)| {
+            .map(|(tm, text, span, lvl, alias, via)| {
                 let v = eval(&self.g, &cx.env.prefix(lvl), &tm);
                 // A field's refinement alias, by its position among params ++ fields.
-                Pred { tm: quote(&self.g, total, &v), text, span, is_post: false, alias }
+                Pred { tm: quote(&self.g, total, &v), text, span, is_post: false, alias, via }
             })
             .collect();
         // The fields' types' calls, from the invariants (§7.1).
@@ -2286,15 +2287,15 @@ impl Elab {
             } else {
                 (result_ty.clone(), result.map(|r| r.span).unwrap_or_default())
             };
-            for (fact, text, alias) in self.alias_facts(&cx, k, &ty, Val::var(k)) {
+            for (fact, text, alias, via) in self.alias_facts(&cx, k, &ty, Val::var(k)) {
                 let tm = quote(&self.g, cx.lvl(), &fact);
-                preds.push(Pred { tm, text, span, is_post: k == nb, alias: Some((k, alias)) });
+                preds.push(Pred { tm, text, span, is_post: k == nb, alias: Some((k, alias)), via });
             }
         }
         for (k, t, at, span) in extra {
-            for (fact, text, _) in self.alias_facts(&cx, at, &t, Val::var(k)) {
+            for (fact, text, _, via) in self.alias_facts(&cx, at, &t, Val::var(k)) {
                 let tm = quote(&self.g, cx.lvl(), &fact);
-                preds.push(Pred { tm, text, span, is_post: k == nb, alias: None });
+                preds.push(Pred { tm, text, span, is_post: k == nb, alias: None, via });
             }
         }
         let _ = rl;
