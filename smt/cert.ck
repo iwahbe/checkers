@@ -855,7 +855,8 @@ export transparent fn add_to acc t k -> r : acc~List (Term, Int), t~Term, k~Int,
         (u, j) :: rest -> if u == t then (u, j + k) :: rest else (u, j) :: add_to rest t k
 
 # `ts` with each term once (terms compared as terms), its coefficients
-# added, after `acc`.
+# added, after `acc`. A fold with `add_to`, written out: `std.list` has
+# none yet (#803).
 export transparent fn collect ts acc -> r : ts~List (Term, Int), acc~List (Term, Int), r~List (Term, Int)
     match ts
         []             -> acc
