@@ -39,7 +39,7 @@ builtin!(ckb_write, |a| {
 });
 
 builtin!(ckb_write_bytes, |a| {
-    crate::io::write(b(a[0]));
+    crate::io::write(&b(a[0]));
     UNIT
 });
 

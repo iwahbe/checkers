@@ -1,0 +1,67 @@
+error[E0450]: cannot prove that `0` is a `Pos` (`0 > 0`)
+  --> literal_let_refined.ck:16:15
+   |
+16 |     let xs = [0]
+   |               ^ this must be a `Pos`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Pos`
+
+error[E0450]: cannot prove that `1000` is a `Small` (`1000 < 256`)
+  --> literal_let_refined.ck:24:15
+   |
+24 |     let xs = [1000]
+   |               ^^^^ this must be a `Small`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove that `0` is a `Pos` (`0 > 0`)
+  --> literal_let_refined.ck:28:18
+   |
+28 |     let o = Some 0
+   |                  ^ this must be a `Pos`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Pos`
+
+error[E0450]: cannot prove that `0` is a `Pos` (`0 > 0`)
+  --> literal_let_refined.ck:32:17
+   |
+32 |     let p = (1, 0)
+   |                 ^ this must be a `Pos`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Pos`
+
+error[E0450]: cannot prove that `1 - 1` is a `Pos` (`(1 - 1) > 0`)
+  --> literal_let_refined.ck:36:15
+   |
+36 |     let xs = [1 - 1]
+   |               ^^^^^ this must be a `Pos`
+   = note: counterexample: 1 - 1 = 0
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Pos`
+
+error[E0450]: cannot prove that `0` is a `Pos` (`0 > 0`)
+  --> literal_let_refined.ck:40:13
+   |
+40 |     let x = 0
+   |             ^ this must be a `Pos`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Pos`
+
+error[E0450]: cannot prove `x > 0`, required to call `need`
+  --> literal_let_refined.ck:48:5
+   |
+48 |     need x
+   |     ^^^^^^ `need` requires `x > 0`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove that `y` is a `Pos` (`y > 0`)
+  --> literal_let_refined.ck:61:21
+   |
+61 |     x > y and take [y] == 0
+   |                     ^ this must be a `Pos`
+   = note: facts in scope: `x > 0`, `(x > 0)`
+   = note: counterexample: x = 1
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Pos`
+
+error[E0450]: cannot prove that `0` is a `Pos` (`0 > 0`)
+  --> literal_let_refined.ck:67:22
+   |
+67 |     let c = cown.new 0 sched
+   |                      ^ this must be a `Pos`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Pos`
+
+literal_let_refined.ck: 9 errors, 0 warnings
