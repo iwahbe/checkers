@@ -1442,6 +1442,8 @@ impl Elab {
         }
         // Every invariant as a term over params ++ fields.
         let total = cx.lvl();
+        // `fields_with_eqs` reads the equations over params ++ fields.
+        debug_assert_eq!(total, self.g.arity_ty(tid) + fields.len());
         let preds: Vec<Pred> = invs
             .into_iter()
             .map(|(tm, text, span, lvl, alias, via)| {
@@ -1569,9 +1571,7 @@ impl Elab {
     /// Does `tid` reach itself through the field types of `tys`, the types
     /// of its module? A cycle can't leave the module that declares it.
     fn is_recursive(&self, tid: TyId, tys: &[TyId]) -> bool {
-        let mentions = |from: TyId, to: TyId| {
-            self.g.tys[from.0 as usize].ctors.iter().any(|c| self.g.cons[c.0 as usize].fields.iter().any(|f| occurs_ty(&f.3, to)))
-        };
+        let mentions = |from: TyId, to: TyId| self.g.tys[from.0 as usize].ctors.iter().any(|c| self.fields_with_eqs(*c).iter().any(|t| occurs_ty(t, to)));
         let mut seen = BTreeSet::new();
         let mut stack = vec![tid];
         while let Some(from) = stack.pop() {
@@ -1689,11 +1689,33 @@ impl Elab {
                 let np = params.len();
                 for (j, p) in params.iter().enumerate() {
                     let Some(pol) = p.polarity else { continue };
+                    if let Some((c, q)) = self.param_equation(*tid, j) {
+                        let mark = if pol == ast::Polarity::Pos { "+" } else { "-" };
+                        let x = &p.name.name;
+                        let (msg, note) = match c {
+                            Some(c) => (
+                                format!("`{name}` marks `{mark}{x}`, but constructor `{}` fixes `{x}` with `{}`", self.g.cons[c.0 as usize].name, q.text),
+                                format!("a value of `{name}` says which type `{x}` is, so it must match exactly"),
+                            ),
+                            None => (
+                                format!("`{name}` marks `{mark}{x}`, but its equation `{}` mentions `{x}`", q.text),
+                                format!("`{}` holds only of identical types, so `{x}` must match exactly", q.text),
+                            ),
+                        };
+                        self.err(
+                            Diagnostic::error("E0359", msg, p.name.span)
+                                .with_label(format!("declared `{mark}` here"))
+                                .with_note(note)
+                                .with_help("remove the mark"),
+                        );
+                        continue;
+                    }
                     let ctors = self.g.tys[tid.0 as usize].ctors.clone();
                     'ctors: for c in ctors {
-                        let fields = self.g.cons[c.0 as usize].fields.clone();
-                        for (i, (fname, _, _, t)) in fields.iter().enumerate() {
-                            let idx = np + i - 1 - j;
+                        let names: Vec<Name> = self.g.cons[c.0 as usize].fields.iter().map(|f| f.0.clone()).collect();
+                        let fields = self.fields_with_eqs(c);
+                        for (fname, t) in names.iter().zip(&fields) {
+                            let idx = np + fields.len() - 1 - j;
                             let ok = match pol {
                                 ast::Polarity::Pos => self.var_positive(t, idx, true),
                                 ast::Polarity::Neg => self.var_negative(t, idx, true),
@@ -1766,11 +1788,12 @@ impl Elab {
             }
             let mut pos = vec![true; np];
             for c in &ctors {
-                let fields = self.g.cons[c.0 as usize].fields.clone();
-                for (i, (_, _, _, t)) in fields.iter().enumerate() {
+                let fields = self.fields_with_eqs(*c);
+                let n = fields.len();
+                for t in &fields {
                     for (p, slot) in pos.iter_mut().enumerate() {
-                        // Var index of parameter p at depth np + i
-                        let idx = np + i - 1 - p;
+                        // Var index of parameter p at depth np + n
+                        let idx = np + n - 1 - p;
                         if !self.var_positive(t, idx, true) {
                             *slot = false;
                         }
@@ -1781,42 +1804,148 @@ impl Elab {
         }
     }
 
-    /// Strict positivity of each type in its own constructors. Gives the
-    /// types that fail it.
+    /// A type equation of `tid` that mentions parameter `p`: one of its
+    /// header's (with `None`), else the first of a constructor's. Such a
+    /// parameter is invariant (SPEC §7.5): equal types are identical
+    /// (§9.3), and a constructor's equation fixes the parameter for its
+    /// values.
+    pub fn param_equation(&self, tid: TyId, p: usize) -> Option<(Option<ConId>, super::tyeq::TyEq)> {
+        let np = self.g.arity_ty(tid);
+        let mentions = |q: &super::tyeq::TyEq, idx: usize| occurs_var(&q.lhs, idx) || occurs_var(&q.rhs, idx);
+        // The header's are over the parameters.
+        if let Some(q) = self.ty_teqs.get(&tid).and_then(|qs| qs.iter().find(|q| mentions(q, np - 1 - p))) {
+            return Some((None, q.clone()));
+        }
+        self.g.tys[tid.0 as usize].ctors.iter().find_map(|c| {
+            let teqs = self.con_teqs.get(c)?;
+            // Over the type's parameters, then the constructor's fields.
+            let idx = np + self.g.cons[c.0 as usize].fields.len() - 1 - p;
+            teqs.iter().find(|q| mentions(q, idx)).map(|q| (Some(*c), q.clone()))
+        })
+    }
+
+    /// The types of constructor `c`'s fields as its `match` arms see them
+    /// (SPEC §9.3): each over the type's parameters and all the fields,
+    /// with the equations of the constructor and of its type put in. A
+    /// variable an equation relates stands for the tuple of every type it
+    /// equals, itself included, so each of them is where the variable is:
+    /// `f~(t -> Int)` with `t == Bad` is `f~((t, Bad) -> Int)`.
+    fn fields_with_eqs(&self, c: ConId) -> Vec<Tm> {
+        let ci = &self.g.cons[c.0 as usize];
+        let n = ci.fields.len();
+        let mut eqs = Vec::new();
+        for q in self.ty_teqs.get(&ci.ty).into_iter().flatten() {
+            let up = |t: &Tm| crate::core::rename_free(t, 0, &|j| j + n);
+            split_teq(&up(&q.lhs), &up(&q.rhs), &mut eqs);
+        }
+        for q in self.con_teqs.get(&c).into_iter().flatten() {
+            split_teq(&q.lhs, &q.rhs, &mut eqs);
+        }
+        // The classes of equal types.
+        let mut classes: Vec<Vec<Tm>> = Vec::new();
+        for (a, b) in eqs {
+            let find = |cs: &Vec<Vec<Tm>>, x: &Tm| cs.iter().position(|c| c.iter().any(|m| crate::core::tm_eq(m, x)));
+            match (find(&classes, &a), find(&classes, &b)) {
+                (Some(i), Some(j)) if i != j => {
+                    let moved = classes.remove(i.max(j));
+                    classes[i.min(j)].extend(moved);
+                }
+                (Some(_), Some(_)) => {}
+                (Some(i), None) => classes[i].push(b),
+                (None, Some(j)) => classes[j].push(a),
+                (None, None) => classes.push(vec![a, b]),
+            }
+        }
+        ci.fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let t = crate::core::rename_free(&f.3, 0, &|j| j + (n - i));
+                if classes.is_empty() { t } else { put_classes(&t, 0, &classes, &mut Vec::new()) }
+            })
+            .collect()
+    }
+
+    /// The types of the module's types that hold each other, each group
+    /// a strongly connected component of "has a field that mentions".
+    fn type_groups(&self, tys: &[TyId], fields: &HashMap<TyId, Vec<Vec<Tm>>>) -> Vec<Vec<TyId>> {
+        let edges: Vec<Vec<usize>> = tys
+            .iter()
+            .map(|from| {
+                let fs = &fields[from];
+                (0..tys.len()).filter(|&k| fs.iter().flatten().any(|t| occurs_ty(t, tys[k]))).collect()
+            })
+            .collect();
+        super::order::sccs(&edges).into_iter().map(|g| g.into_iter().map(|k| tys[k]).collect()).collect()
+    }
+
+    /// Each constructor's field types with its equations put in
+    /// (`fields_with_eqs`), by type.
+    fn module_fields(&self, tys: &[TyId]) -> HashMap<TyId, Vec<Vec<Tm>>> {
+        tys.iter().map(|t| (*t, self.g.tys[t.0 as usize].ctors.iter().map(|c| self.fields_with_eqs(*c)).collect())).collect()
+    }
+
+    /// Strict positivity of each type in the constructors of the types
+    /// declared with it that hold each other (SPEC §5.2), its own
+    /// included, with their equations put in. Gives the types that fail it.
     fn check_strict_positivity(&mut self, m: &ast::Module, ids: &[Option<Sym>]) -> BTreeSet<TyId> {
+        let tys: Vec<TyId> = ids.iter().flatten().filter_map(|s| if let Sym::Ty(t) = s { Some(*t) } else { None }).collect();
+        let all = self.module_fields(&tys);
+        let group_of: HashMap<TyId, Vec<TyId>> = self.type_groups(&tys, &all).into_iter().flat_map(|g| g.clone().into_iter().map(move |t| (t, g.clone()))).collect();
         let mut rejected = BTreeSet::new();
         for (d, id) in m.decls.iter().zip(ids) {
             let Some(Sym::Ty(tid)) = id else { continue };
             let ctors = self.g.tys[tid.0 as usize].ctors.clone();
-            for c in ctors {
+            // The type itself first, then the others of its group in order.
+            let mut group = vec![*tid];
+            group.extend(group_of[tid].iter().filter(|t| *t != tid));
+            group[1..].sort();
+            let holder = self.g.tys[tid.0 as usize].name.clone();
+            for (ci, c) in ctors.iter().enumerate() {
                 let fields = self.g.cons[c.0 as usize].fields.clone();
-                for (fi, (fname, _, _, t)) in fields.iter().enumerate() {
-                    if !self.ty_positive(t, *tid) {
-                        let name = self.g.tys[tid.0 as usize].name.clone();
-                        let diag = if let Some(a) = self.assoc_holder(t, *tid) {
-                            Diagnostic::error("E0354", format!("`{name}` occurs in field `{fname}` as the argument of `{a}`, a type each instance gives, which may use it in a negative position"), d.span)
-                                .with_help(format!("a recursive type can't hold a class's type at itself: the instance's type isn't known while `{name}` is checked; write that type in the field"))
-                        } else if let Some(f) = self.param_holder(t, *tid, &self.g.tys[tid.0 as usize].params.clone(), fi) {
-                            Diagnostic::error("E0354", format!("`{name}` occurs in field `{fname}` as an argument of `{f}`, a parameter, which may use it in a negative position"), d.span)
-                                .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `List`; `{f}` could be any type constructor, so nothing is known of how it uses its argument"))
-                        } else { match self.unmarked_holder(t, *tid) {
-                            // Inside a type constructor that doesn't promise positivity.
-                            Some(h) => {
-                                let hi = &self.g.tys[h.0 as usize];
-                                let help = if hi.is_abstract {
-                                    format!("a recursive type may appear only directly or in a parameter marked `+`; `{}`'s module can mark it `+` if `{}` only holds values of it", hi.name, hi.name)
-                                } else {
-                                    format!("a recursive type may appear only where it is strictly positive; `{}` uses that parameter to the left of an `->`", hi.name)
-                                };
-                                Diagnostic::error("E0354", format!("`{name}` occurs in field `{fname}` as an argument of `{}`, which may use it in a negative position", hi.name), d.span)
-                                    .with_help(help)
-                            }
-                            None => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in field `{fname}`"), d.span)
-                                .with_help("a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent"),
-                        }};
-                        self.err(diag);
-                        rejected.insert(*tid);
-                    }
+                let n = fields.len();
+                for (fi, (fname, _, _, written)) in fields.iter().enumerate() {
+                    let t = &all[tid][ci][fi];
+                    let Some(&me) = group.iter().find(|me| !self.ty_positive(t, **me)) else { continue };
+                    let name = self.g.tys[me.0 as usize].name.clone();
+                    let field = if me == *tid { format!("field `{fname}`") } else { format!("field `{fname}` of `{holder}`") };
+                    let diag = if let Some(a) = self.assoc_holder(t, me) {
+                        Diagnostic::error("E0354", format!("`{name}` occurs in {field} as the argument of `{a}`, a type each instance gives, which may use it in a negative position"), d.span)
+                            .with_help(format!("a recursive type can't hold a class's type at itself: the instance's type isn't known while `{name}` is checked; write that type in the field"))
+                    } else if let Some(f) = self.param_holder(t, me, &self.g.tys[tid.0 as usize].params.clone(), n) {
+                        Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, a parameter, which may use it in a negative position"), d.span)
+                            .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `List`; `{f}` could be any type constructor, so nothing is known of how it uses its argument"))
+                    } else { match self.unmarked_holder(t, me) {
+                        // Inside a type constructor that doesn't promise positivity.
+                        Some(h) => {
+                            let hi = &self.g.tys[h.0 as usize];
+                            let help = if hi.is_abstract {
+                                format!("a recursive type may appear only directly or in a parameter marked `+`; `{}`'s module can mark it `+` if `{}` only holds values of it", hi.name, hi.name)
+                            } else {
+                                format!("a recursive type may appear only where it is strictly positive; `{}` uses that parameter to the left of an `->`", hi.name)
+                            };
+                            Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{}`, which may use it in a negative position", hi.name), d.span)
+                                .with_help(help)
+                        }
+                        None if me == *tid => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in {field}"), d.span)
+                            .with_help("a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent"),
+                        None => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in {field}"), d.span)
+                            .with_help(format!("`{name}` holds `{holder}`, so it may not appear to the left of `->` in `{holder}`'s constructors, as in its own; this would make the logic inconsistent")),
+                    }};
+                    // The field's type as written doesn't show it: the
+                    // constructor's equations do.
+                    let diag = if group.iter().all(|me| self.ty_positive(written, *me)) {
+                        let texts: Vec<String> =
+                            self.ty_teqs.get(tid).into_iter().flatten().chain(self.con_teqs.get(c).into_iter().flatten()).map(|q| format!("`{}`", q.text)).collect();
+                        let con = self.g.cons[c.0 as usize].name.clone();
+                        let s = if texts.len() == 1 { "s" } else { "" };
+                        diag.with_note(format!("in a `match` arm for `{con}`, {} hold{s}, so `{name}` is in field `{fname}`'s type", texts.join(", ")))
+                    } else {
+                        diag
+                    };
+                    self.err(diag);
+                    rejected.insert(*tid);
+                    rejected.insert(me);
                 }
             }
         }
@@ -3069,6 +3198,60 @@ pub fn occurs_var(t: &Tm, idx: usize) -> bool {
 }
 
 /// Does the type `me` occur anywhere in `t`?
+/// The equations `a == b` holds between parts of its sides: a type's
+/// arguments, a tuple's parts, a function's parameter and result (when the
+/// result doesn't depend on it). A type constructor is injective, so `List
+/// t == List Bad` says `t == Bad`.
+fn split_teq(a: &Tm, b: &Tm, out: &mut Vec<(Tm, Tm)>) {
+    // A type at its arguments: those it holds, then those applied to it.
+    fn args(t: &Tm) -> Option<(TyId, Vec<Tm>)> {
+        let (h, applied) = t.spine_cloned();
+        let (id, held): (TyId, &[Tm]) = match h {
+            Tm::TyCon(id) => (*id, &[]),
+            Tm::TyConApp(id, xs) => (*id, xs),
+            _ => return None,
+        };
+        Some((id, held.iter().cloned().chain(applied).collect()))
+    }
+    if let (Some((x, xs)), Some((y, ys))) = (args(a), args(b)) {
+        if x == y && xs.len() == ys.len() {
+            xs.iter().zip(&ys).for_each(|(p, q)| split_teq(p, q, out));
+            return;
+        }
+    }
+    match (a, b) {
+        (Tm::TupleTy(xs), Tm::TupleTy(ys)) if xs.len() == ys.len() => xs.iter().zip(ys).for_each(|(p, q)| split_teq(p, q, out)),
+        (Tm::Pi(_, _, _, a1, b1, _), Tm::Pi(_, _, _, a2, b2, _)) => {
+            split_teq(a1, a2, out);
+            let mut free = BTreeSet::new();
+            crate::core::free_vars(b1, 0, &mut free);
+            crate::core::free_vars(b2, 0, &mut free);
+            if !free.contains(&0) {
+                let down = |t: &Tm| crate::core::rename_free(t, 0, &|j| j - 1);
+                split_teq(&down(b1), &down(b2), out);
+            }
+        }
+        _ => out.push((a.clone(), b.clone())),
+    }
+}
+
+/// `t`, under `k` binders inside the scope of `classes`, with each
+/// variable of a class replaced by the tuple of the class's members, theirs
+/// replaced in turn (except those of `open`, being replaced).
+fn put_classes(t: &Tm, k: usize, classes: &[Vec<Tm>], open: &mut Vec<usize>) -> Tm {
+    match t {
+        Tm::Var(i) if *i >= k && !open.contains(&(i - k)) => {
+            let x = Tm::Var(i - k);
+            let Some(class) = classes.iter().find(|c| c.iter().any(|m| crate::core::tm_eq(m, &x))) else { return t.clone() };
+            open.push(i - k);
+            let parts = class.iter().map(|m| put_classes(m, 0, classes, open)).collect();
+            open.pop();
+            crate::core::rename_free(&Tm::TupleTy(parts), 0, &|j| j + k)
+        }
+        _ => t.map_sub(|x, n| put_classes(x, k + n, classes, open)),
+    }
+}
+
 pub fn occurs_ty(t: &Tm, me: TyId) -> bool {
     matches!(t, Tm::TyCon(x) | Tm::TyConApp(x, _) if *x == me) || t.any_sub(|x, _| occurs_ty(x, me))
 }
