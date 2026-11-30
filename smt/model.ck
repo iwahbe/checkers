@@ -95,9 +95,10 @@
 # domain the model lists, and at sorts this module can show unbounded
 # (`Int`, sequences, a countable domain, arrays of those), not at a
 # datatype, which may be finite. A `lambda` has none (`LambdaNotGiven`),
-# and nor has an array Z3 prints as a function over a range; `refutes` is
-# false for a context or goal with a `lambda` anywhere in it, reached or
-# not.
+# and nor has an array Z3 prints as a function over a range. So `refutes`
+# is false for a context or goal with a `lambda` anywhere in it, reached or
+# not, and for one with a store at an `Opaque` index sort in a definition
+# (`defs_store_normal`), a fact or the goal (`buildable`), reached or not.
 #
 # **Quantified axioms.** `holds_at c m a vs` evaluates the body of axiom `a`
 # at the values `vs`. A `forall` over an infinite sort can't be evaluated, so
@@ -122,10 +123,14 @@
 #   definition marked terminating terminates (a named hypothesis: the mark
 #   is the caller's word), the interpretation `m` describes, with each
 #   definition its unique solution and arrays as `normal_arrays` has them,
-#   satisfies every assertion of `c` and `not goal`. A `define-fun` needs
-#   no hypothesis: by `term.plain_bodies` its body applies only functions
-#   numbered below its own, so by induction on that number it terminates
-#   and has one solution once they do.
+#   satisfies every assertion of `c` and `not goal`. The hypothesis,
+#   `terminates` (below, beside `completed_total`), is asked of every
+#   definition, a `define-fun` too. That a `define-fun` meets it is not
+#   yet proved: by `term.plain_bodies` its body applies only functions
+#   numbered below its own, so by induction on that number it would.
+#   `terminates` is asked at the values of `completed_base`, which at an
+#   array sort with an `Opaque` index sort are the constant arrays only:
+#   fewer than SMT-LIB's arrays (see there).
 #
 # Together: a query is never both `Valid` and `Invalid`.
 #
@@ -144,11 +149,13 @@
 # evaluates (`completed_base_refines`); a definition's body that gives
 # a value within some levels gives the same within more
 # (`unfolds_within_more`); and the completed model (`completed`), where
-# every definition answers its body's value at the fuel a `fuel_of` gives,
+# every definition answers its body's value at the fuel a `fuel_of` gives.
+# Given `terminates` (each of the four asks it), the completed model
 # answers every read (`completed_total`), gives every buildable closed
-# term a value (`completed_has_value`), keeps every definite answer of
-# unfolding at a buildable term (`completed_refines`), and satisfies every
-# definition's equation (`completed_defines`).
+# term a value (`completed_has_value`), and keeps every definite answer of
+# unfolding at a buildable term (`completed_refines`); given `terminates`
+# and `refutes c goal m`, it satisfies every definition's equation
+# (`completed_defines`).
 #
 # `before` is a strict total order on values (`before_irreflexive`,
 # `before_transitive`, `before_total`). Every sort of a context without
@@ -6839,7 +6846,6 @@ lemma completed_gives_def c m fuel_of f d vs : c~Context, m~Model, fuel_of~(Nat 
         have unfolded_sorted c m f d vs (fuel_of f vs)
         match unfolded c m f vs (fuel_of f vs)
             Ok u  ->
-                have of_sort c b d.result u
                 have completed_fun_def c m fuel_of f d vs u
                 have of_sort_same c cm b d.result u
                 have answers_with c cm sig.funs[f].result (cm.funs f vs)
@@ -6848,6 +6854,24 @@ lemma completed_gives_def c m fuel_of f d vs : c~Context, m~Model, fuel_of~(Nat 
 # Total: the completed model answers every read, with a value of the sort
 # needed (`gives`): a definition by `terminates`, the rest by the base
 # completion.
+#
+# `terminates`, here and in the three lemmas after, says that each call of
+# a definition finishes within the fuel `fuel_of` gives, at every list of
+# values of its parameters' sorts in `completed_base`. At an array sort
+# whose index sort is `Opaque` (a datatype, an `Unsized` uninterpreted
+# sort, …) those values are the constant arrays only, fewer than SMT-LIB's
+# arrays of that sort. So it is weaker than "the definition terminates":
+# a definition that only reads such an array can meet it and have no
+# solution in SMT-LIB. With `D` a datatype of `da` and `db`,
+#
+# ```text
+# (define-fun-rec g ((a (Array D Int))) Int
+#   (ite (= (select a da) (select a db)) 0 (+ 1 (g a))))
+# ```
+#
+# meets it, since a constant array answers the same at `da` and `db`, so
+# no call recurses; but at `b`, `(store ((as const (Array D Int)) 0) da
+# 1)`, its equation says `g b = 1 + g b`.
 export lemma completed_total c m fuel_of r : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), r~Read,
                                              terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
                                                           values_of_sorts c (completed_base c m) (term.var_sorts d.params) vs,
@@ -6950,7 +6974,7 @@ lemma completed_arrays c m fuel_of : c~Context, m~Model, fuel_of~(Nat -> List Va
 
 lemma completed_stores c m fuel_of : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat)
     ensures forall s2 a2 j2 x2 : s2~Sort, a2~Nat, j2~Value, x2~Value,
-                                 not True or storable (term.signature c) (completed c m fuel_of).domain s2
+                                 storable (term.signature c) (completed c m fuel_of).domain s2
                                  implies gives_store c (completed c m fuel_of) s2 a2 j2 x2
     proof
         if storable (term.signature c) m.domain s2
