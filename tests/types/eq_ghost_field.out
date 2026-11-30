@@ -39,4 +39,11 @@ error[E0263]: `==` can't compare `Tagged`: its field `tag` is ghost, and isn't k
    |       ^^^^^^^^^^^^^^^^^^^^^^^^ has type `Tagged`
    = help: compare the fields that are kept when the program runs instead
 
-eq_ghost_field.ck: 6 errors, 0 warnings
+error[E0263]: `==` can't compare `Holder`: its field `m` is ghost, and isn't kept when the program runs
+  --> eq_ghost_field.ck:63:5
+   |
+63 |     a == b
+   |     ^^^^^^ has type `Holder`
+   = help: compare the fields that are kept when the program runs instead
+
+eq_ghost_field.ck: 7 errors, 0 warnings
