@@ -1,0 +1,13 @@
+error[E0294]: `Same` needs `a == b`, but here `a` is `String` and `b` is `Int`
+  --> type_eq_in_type_nested_wanted.ck:13:5
+   |
+13 |     cast [] s
+   |     ^^^^^^^^^
+
+error[E0294]: `Same` needs `a == b`, but here `a` is `String` and `b` is `Int`
+  --> type_eq_in_type_nested_wanted.ck:16:5
+   |
+16 |     cast_some None s
+   |     ^^^^^^^^^^^^^^^^
+
+type_eq_in_type_nested_wanted.ck: 2 errors, 0 warnings

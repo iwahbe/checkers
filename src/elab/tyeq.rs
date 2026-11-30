@@ -26,6 +26,16 @@ pub struct TyEq {
     pub span: Span,
 }
 
+/// An equation of type `tid`'s header, where a signature's parameter's
+/// type has the type: its arguments over the signature's binders and
+/// result.
+#[derive(Clone, Debug)]
+pub struct TypeTeq {
+    pub tid: TyId,
+    pub args: Vec<Tm>,
+    pub q: TyEq,
+}
+
 /// An equation a use must meet, once its types are known.
 pub struct Wanted {
     pub lvl: usize,
@@ -325,17 +335,29 @@ impl Elab {
         true
     }
 
-    /// The equations of `d` (a function) or `c` (a constructor) at a use:
-    /// wanted, solved once the use's types are known.
+    /// The equations of `d` (a function) or `c` (a constructor) at a use,
+    /// whatever its arity, as a value or partly applied too: wanted, solved
+    /// once the use's types are known. Those about arguments not given yet
+    /// are wanted where they are given.
     pub fn want_call_teqs(&mut self, cx: &Cx, d: DefId, call: &Tm, args: &[Rc<Tm>], span: Span) {
         let Some(spec) = self.specs.get(&d) else { return };
-        if spec.teqs.is_empty() || args.len() < spec.n_binders {
+        if spec.teqs.is_empty() && spec.ty_teqs.is_empty() {
             return;
         }
-        let (teqs, n) = (spec.teqs.clone(), spec.n_binders);
+        let n = spec.n_binders;
+        let given = args.len().min(n);
+        let ty_teqs: Vec<TypeTeq> = spec.ty_teqs.iter().filter(|t| !t.args.iter().any(|a| mentions_from(a, n + 1, given))).cloned().collect();
         let names = spec.binder_names.clone();
-        let mut env: Vec<Val> = args[..n].iter().map(|a| self.eval(cx, a)).collect();
+        let teqs: Vec<TyEq> = spec.teqs.iter().filter(|q| !about_missing(q, &names[given.min(names.len())..])).cloned().collect();
+        let mut env: Vec<Val> = args[..given].iter().map(|a| self.eval(cx, a)).collect();
+        env.extend((given..n).map(missing));
         env.push(self.eval(cx, call)); // the result slot; equations don't mention it
+        // Its parameters' types' equations, as if it had written them: an
+        // argument needn't hold a value of the type (`[]`, `None`).
+        for t in ty_teqs {
+            let at: Vec<Val> = t.args.iter().map(|a| self.inst_tm(a, &env)).collect();
+            self.want_type_teq(cx, t.tid, &at, &t.q, span);
+        }
         let callee = self.g.defs[d.0 as usize].name.to_string();
         for q in teqs {
             let params = names
@@ -360,17 +382,22 @@ impl Elab {
     }
 
     pub fn want_con_teqs(&mut self, cx: &Cx, c: ConId, args: &[Rc<Tm>], span: Span) {
-        let tid0 = self.g.cons[c.0 as usize].ty;
-        if !self.con_teqs.contains_key(&c) && !self.ty_teqs.contains_key(&tid0) {
-            return;
-        }
-        let teqs = self.con_teqs.get(&c).cloned().unwrap_or_default();
-        if args.len() < self.g.arity_con(c) {
-            return;
-        }
         let tid = self.g.cons[c.0 as usize].ty;
+        if !self.con_teqs.contains_key(&c) && !self.ty_teqs.contains_key(&tid) {
+            return;
+        }
         let np = self.g.tys[tid.0 as usize].params.len();
-        let env: Vec<Val> = args.iter().map(|a| self.eval(cx, a)).collect();
+        let arity = self.g.arity_con(c);
+        // Its type's parameters are given first, with its name.
+        if args.len() < np {
+            return;
+        }
+        let given = args.len().min(arity);
+        let fields = &self.g.cons[c.0 as usize].fields;
+        let later: Vec<Name> = fields[given - np..].iter().map(|f| f.0.clone()).collect();
+        let teqs: Vec<TyEq> = self.con_teqs.get(&c).into_iter().flatten().filter(|q| !about_missing(q, &later)).cloned().collect();
+        let mut env: Vec<Val> = args[..given].iter().map(|a| self.eval(cx, a)).collect();
+        env.extend((given..arity).map(missing));
         let con = self.g.cons[c.0 as usize].name.to_string();
         let taken_by = self.arg_of.clone();
         // The type's own equations on its parameters, at the value built.
@@ -494,6 +521,7 @@ impl Elab {
     pub fn solve_wanted(&mut self, last: bool) {
         let ws = std::mem::take(&mut self.wanted);
         let saved = std::mem::take(&mut self.givens);
+        let mut failed: Vec<(Diagnostic, Option<DefId>)> = Vec::new();
         for w in ws {
             self.givens = w.givens.clone();
             // A class's type at a dictionary not found yet: once it is.
@@ -537,9 +565,22 @@ impl Elab {
                 self.wanted.push(w);
                 continue;
             }
-            self.report_wanted(&w, r.is_ok());
+            failed.push((self.wanted_error(&w, r.is_ok()), w.owner));
         }
         self.givens = saved;
+        // One unmet equation, one error: where a use inside another asks the
+        // same (`Refl` in `coerce Refl s`), at the innermost.
+        let inside = |a: &Diagnostic, b: &Diagnostic| a.span.start >= b.span.start && a.span.end <= b.span.end;
+        for (k, (d, owner)) in failed.iter().enumerate() {
+            let repeated = failed.iter().enumerate().any(|(j, (e, _))| {
+                j != k && e.message == d.message && inside(e, d) && (e.span != d.span || j < k)
+            });
+            if !repeated {
+                let saved = std::mem::replace(&mut self.cur_fn, *owner);
+                self.err(d.clone());
+                self.cur_fn = saved;
+            }
+        }
     }
 
     fn has_unknown(&self, lvl: usize, a: &Val, b: &Val) -> bool {
@@ -551,7 +592,8 @@ impl Elab {
         crate::core::show_marked(&self.g, &w.names.to_vec(), &t)
     }
 
-    fn report_wanted(&mut self, w: &Wanted, only_refinements: bool) {
+    /// The error for wanted equation `w` that doesn't hold (E0294).
+    fn wanted_error(&mut self, w: &Wanted, only_refinements: bool) -> Diagnostic {
         let saved = self.cur_fn;
         self.cur_fn = w.owner;
         let mut d = match &w.kind {
@@ -609,8 +651,8 @@ impl Elab {
                 ));
             }
         }
-        self.err(d);
         self.cur_fn = saved;
+        d
     }
 
     /// `C.Name` if `v` is a class's type `C.Name t`, as written.
@@ -655,4 +697,23 @@ fn mentions_level(t: &Tm, lvl: usize, level: usize) -> bool {
 /// Does `t` mention an unknown?
 fn has_meta(t: &Tm) -> bool {
     matches!(t, Tm::Meta(_)) || t.any_sub(|x, _| has_meta(x))
+}
+
+/// Does equation `q` name one of the binders `later` (arguments a partial
+/// application doesn't give)? By name, as its message shows them: its terms
+/// may apply a dictionary to every binder, those it doesn't depend on too.
+fn about_missing(q: &TyEq, later: &[Name]) -> bool {
+    later.iter().any(|n| super::rename_words(&q.text, &[(n.to_string(), "\u{0}".into())]).contains('\u{0}'))
+}
+
+/// A stand-in for an argument not given: no wanted equation mentions it.
+fn missing(k: usize) -> Val {
+    Val::var(usize::MAX / 2 + k)
+}
+
+/// Does `t`, over `total` binders, mention one from `given` on?
+fn mentions_from(t: &Tm, total: usize, given: usize) -> bool {
+    let mut free = std::collections::BTreeSet::new();
+    crate::core::free_vars(t, 0, &mut free);
+    free.iter().any(|i| *i < total && total - 1 - i >= given)
 }
