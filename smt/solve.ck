@@ -679,14 +679,12 @@ fn split c atoms values v acc -> r : c~Context, atoms~Array Term, values~Array B
     else
         acc
 
-# What `equality` costs before it looks for conflicts: four units per atom
-# (looking at it, adding the terms it brings, at most two, and merging at
-# most once); for an equality, finding its left side's sort
-# (`term.sort_cost`, `sides`); and adding the terms to the e-graph, from an
-# empty one (`adding_cost`): an equality's sides, a predicate.
+# What `equality` costs before it adds the atoms' terms: four units per
+# atom (looking at it, adding the terms it brings, at most two, and merging
+# at most once), and for an equality, finding its left side's sort
+# (`term.sort_cost`, `sides`).
 fn equality_cost c atoms -> r : c~Context, atoms~Array Term, r~Nat
-    let ts = array.to_list atoms
-    4 * len atoms + sorting c ts + adding_cost euf.empty (brought ts)
+    4 * len atoms + sorting c (array.to_list atoms)
 
 # Finding the sort of each equality's left side.
 fn sorting c ts -> r : c~Context, ts~List Term, r~Nat
@@ -698,42 +696,52 @@ fn sorting c ts -> r : c~Context, ts~List Term, r~Nat
                 _                    -> 0
             here + sorting c rest
 
-# The terms the atoms `ts` bring to the e-graph: an equality's sides, a
-# predicate itself (whether or not the equality is between `Bool`s,
-# which `sides` leaves out: at most this).
-fn brought ts -> r : ts~List Term, r~List Term
-    match ts
-        []        -> []
-        t :: rest ->
-            match t
-                App (Prim Eq) [x, y] -> x :: y :: brought rest
-                _                    -> if is_predicate t then t :: brought rest else brought rest
+# The e-graph with terms added, and the work left (`done` if it sufficed).
+# Each term is charged before it is added (`adding_cost`, against the
+# leaves the e-graph has then).
+record Grown
+    graph~euf.Egraph
+    pairs~List (Nat, Nat)
+    left~Nat
+    done~Bool
 
 # The equalities assigned true merged, in order.
-fn merge_all g eqs -> r : g~euf.Egraph, eqs~List (Term, Term, Term), r~euf.Egraph
+fn merge_all g eqs budget -> r : g~euf.Egraph, eqs~List (Term, Term, Term), budget~Nat, r~Grown, r.left <= budget
     match eqs
-        []                -> g
+        []                -> Grown g [] budget True
         (x, y, t) :: rest ->
-            let (g1, a) = euf.add g x
-            let (g2, b) = euf.add g1 y
-            merge_all (euf.merge g2 a b (euf.Given t)) rest
+            let cost = adding_cost g [x, y]
+            if cost > budget
+                Grown g [] 0 False
+            else
+                let (g1, a) = euf.add g x
+                let (g2, b) = euf.add g1 y
+                merge_all (euf.merge g2 a b (euf.Given t)) rest (budget - cost)
 
-# The sides of each equality assigned false added, as numbers.
-fn add_sides g eqs -> r : g~euf.Egraph, eqs~List (Term, Term, Term), r~(euf.Egraph, List (Nat, Nat))
+# The sides of each equality assigned false added, as numbers (`pairs`).
+fn add_sides g eqs acc budget -> r : g~euf.Egraph, eqs~List (Term, Term, Term), acc~List (Nat, Nat), budget~Nat, r~Grown,
+                                     r.left <= budget
     match eqs
-        []                -> (g, [])
+        []                -> Grown g (list.reverse acc) budget True
         (x, y, _) :: rest ->
-            let (g1, a) = euf.add g x
-            let (g2, b) = euf.add g1 y
-            let (g3, more) = add_sides g2 rest
-            (g3, (a, b) :: more)
+            let cost = adding_cost g [x, y]
+            if cost > budget
+                Grown g [] 0 False
+            else
+                let (g1, a) = euf.add g x
+                let (g2, b) = euf.add g1 y
+                add_sides g2 rest ((a, b) :: acc) (budget - cost)
 
-fn add_terms g ts -> r : g~euf.Egraph, ts~List Term, r~euf.Egraph
+fn add_terms g ts budget -> r : g~euf.Egraph, ts~List Term, budget~Nat, r~Grown, r.left <= budget
     match ts
-        []        -> g
+        []        -> Grown g [] budget True
         t :: rest ->
-            let (g1, _) = euf.add g t
-            add_terms g1 rest
+            let cost = adding_cost g [t]
+            if cost > budget
+                Grown g [] 0 False
+            else
+                let (g1, _) = euf.add g t
+                add_terms g1 rest (budget - cost)
 
 # An assignment checked: what equality found, its e-graph (for
 # arithmetic), the datatype steps the e-graph calls for (`datatypes`), and
@@ -747,7 +755,8 @@ record Assessed
 # The assignment `values` of `atoms`, checked against equality within
 # `budget`, and the datatype steps its e-graph calls for (`datatypes`,
 # with the `Shape`s of `shapes`). Charged: `equality_cost` (the atoms
-# looked at, their sorts, and the terms they bring added); per pair of
+# looked at and their sorts); each term the atoms bring, before it is
+# added (`adding_cost`, against the leaves the e-graph has then); per pair of
 # applications compared, a unit, their heads and their arguments added
 # again (`congruence`); the explanations' work
 # (`euf.explain`: a unit per pair explained and per step made), and the
@@ -761,21 +770,30 @@ fn equality c atoms values shapes budget -> r : c~Context, atoms~Array Term, val
         Assessed NoWork euf.empty [] 0
     else
         let s = split c atoms values 0 (Kinds [] [] [] [])
-        let (g1, unequal) = add_sides (merge_all euf.empty s.equal) s.unequal
+        let m = merge_all euf.empty s.equal (budget - cost)
+        let u = if m.done then add_sides m.graph s.unequal [] m.left else m
         # The predicates' terms are added for their congruences; `against`
         # adds their arguments again, and uses the e-graph that gives.
-        let g = add_terms g1 (s.holds ++ s.fails)
-        let left = budget - cost
-        let a = unequal_conflicts g unequal [] left
-        let e = match a.found
-            Conflicts first -> predicate_conflicts g s.holds s.fails first a.left
-            _               -> a
-        match e.found
-            NoWork -> Assessed NoWork g [] 0
-            Short  -> Assessed Short g [] e.left
-            _      ->
-                let d = datatypes c g s.holds shapes e.left
-                if d.done then Assessed e.found g d.steps d.left else Assessed NoWork g [] 0
+        let p = if u.done then add_terms u.graph (s.holds ++ s.fails) u.left else u
+        if not p.done
+            Assessed NoWork p.graph [] 0
+        else
+            checked_graph c s p.graph u.pairs shapes p.left
+
+# The conflicts and datatype steps of the e-graph `g` of the atoms `s`,
+# `unequal` the numbers of the sides of the equalities assigned false.
+fn checked_graph c s g unequal shapes left -> r : c~Context, s~Kinds, g~euf.Egraph, unequal~List (Nat, Nat),
+                                                  shapes~List Candidate, left~Nat, r~Assessed, r.left <= left
+    let a = unequal_conflicts g unequal [] left
+    let e = match a.found
+        Conflicts first -> predicate_conflicts g s.holds s.fails first a.left
+        _               -> a
+    match e.found
+        NoWork -> Assessed NoWork g [] 0
+        Short  -> Assessed Short g [] e.left
+        _      ->
+            let d = datatypes c g s.holds shapes e.left
+            if d.done then Assessed e.found g d.steps d.left else Assessed NoWork g [] 0
 
 # How an explanation within the work left ended, for `Checked`: its steps,
 # or why there are none.
