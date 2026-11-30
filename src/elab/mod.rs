@@ -539,6 +539,8 @@ pub struct Obligation {
     /// Only an obligation if this type turns out to be `Nat` (subtraction).
     pub only_if_nat: Option<Val>,
     pub owner: Option<DefId>,
+    /// Notes for its message: where an inherited predicate comes from.
+    pub notes: Vec<String>,
     /// The type equations in scope (#209): each type with a representative,
     /// and it. The prover sees every such type as its representative.
     pub reps: Vec<(Val, Val)>,
@@ -596,6 +598,9 @@ pub struct Pred {
     pub is_post: bool,
     /// From a refinement-alias type on binder `k` (`c~Char`), not a written predicate.
     pub alias: Option<(usize, DefId)>,
+    /// The aliases from the one it is written in to the one it is about
+    /// (`ChainPred::path`): more than one if inherited.
+    pub via: Rc<[String]>,
 }
 
 /// The specification of a function or lemma. Predicates are terms over the
@@ -670,9 +675,9 @@ pub struct PostTarget {
 #[derive(Clone)]
 pub struct CownInv {
     pub alias: String,
-    /// The alias's predicates over `args ++ [subject]`.
-    pub preds: Vec<Pred>,
-    pub args: Vec<Val>,
+    /// The alias's predicates, each over its arguments and the subject
+    /// (`alias_chain`).
+    pub preds: Vec<(Pred, Vec<Val>)>,
     /// The component of the body's tuple, with several cowns, and whether
     /// it is the last (then the rest of the tuple, #673).
     pub proj: Option<(usize, bool)>,
@@ -2557,20 +2562,29 @@ impl Elab {
 
     /// Record `facts in cx ⊢ goal`.
     pub fn oblige(&mut self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val, only_if_nat: Option<Val>) {
-        // In a specification only a callee's precondition is checked: a spec
-        // mustn't speak of a call that can't be made (M17). A
-        // specification elaborated twice (a lemma's `ensures`) obliges once;
-        // each of several conditions at one place is its own obligation.
-        if self.in_spec > 0 {
-            if !matches!(kind, ObKind::Pre { .. } | ObKind::TypeParams { .. }) {
-                return;
-            }
-            if self.obligations.iter().any(|o| o.span == span && o.module == self.cur && o.kind == kind && o.text == text) {
-                return;
-            }
+        if !self.spec_skips(span, &kind, &text) {
+            let o = self.obligation(cx, span, kind, text, goal, only_if_nat);
+            self.obligations.push(o);
         }
-        let o = self.obligation(cx, span, kind, text, goal, only_if_nat);
-        self.obligations.push(o);
+    }
+
+    /// `oblige`, with notes for its message (where an inherited predicate
+    /// comes from, `inherited`).
+    pub fn oblige_noted(&mut self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val, notes: Vec<String>) {
+        if !self.spec_skips(span, &kind, &text) {
+            let o = self.obligation(cx, span, kind, text, goal, None);
+            self.obligations.push(Obligation { notes, ..o });
+        }
+    }
+
+    /// In a specification only a callee's precondition is checked: a spec
+    /// mustn't speak of a call that can't be made (M17). A specification
+    /// elaborated twice (a lemma's `ensures`) obliges once; each of several
+    /// conditions at one place is its own obligation.
+    fn spec_skips(&self, span: Span, kind: &ObKind, text: &str) -> bool {
+        self.in_spec > 0
+            && (!matches!(kind, ObKind::Pre { .. } | ObKind::TypeParams { .. })
+                || self.obligations.iter().any(|o| o.span == span && o.module == self.cur && o.kind == *kind && o.text == text))
     }
 
     /// A call in a typing (`r~Box (grow 1 k)`) may rely on every condition
@@ -2696,7 +2710,7 @@ impl Elab {
             .collect();
         let facts = cx.facts.iter().map(|(_, v)| rep(cx.lvl(), v)).collect();
         let goal = rep(cx.lvl(), &goal);
-        Obligation { module: module.to_string(), span, kind, text, ctx, facts, goal, only_if_nat, owner, reps: self.rep_pairs_in(givens) }
+        Obligation { module: module.to_string(), span, kind, text, ctx, facts, goal, only_if_nat, owner, reps: self.rep_pairs_in(givens), notes: Vec::new() }
     }
 
     /// Whether branches here are asked about (#633 d): the program's own
@@ -2879,7 +2893,7 @@ impl Elab {
                 continue;
             }
             let goal = self.inst_pred(p, env.clone());
-            self.oblige(cx, p.span, ObKind::Post { func: pt.func.clone(), at }, p.text.clone(), goal, None);
+            self.oblige_noted(cx, p.span, ObKind::Post { func: pt.func.clone(), at }, p.text.clone(), goal, refine::inherited(&p.text, &p.via));
         }
         let v = env.pop().unwrap_or(Val::Error);
         for inv in &pt.invariants {
@@ -2887,11 +2901,11 @@ impl Elab {
                 (None, _) => v.clone(),
                 (Some((k, last)), _) => eval(&self.g, &crate::core::Env::from(vec![v.clone()]), &Tm::Proj(Rc::new(Tm::Var(0)), k, last)),
             };
-            let mut env = inv.args.clone();
-            env.push(subject);
-            for p in &inv.preds {
-                let goal = self.inst_pred(p, env.clone());
-                self.oblige(cx, at, ObKind::CownInvariant { alias: inv.alias.clone() }, p.text.clone(), goal, None);
+            for (p, args) in &inv.preds {
+                let mut env = args.clone();
+                env.push(subject.clone());
+                let goal = self.inst_pred(p, env);
+                self.oblige_noted(cx, at, ObKind::CownInvariant { alias: inv.alias.clone() }, p.text.clone(), goal, refine::inherited(&p.text, &p.via));
             }
         }
     }
@@ -2902,10 +2916,13 @@ impl Elab {
         let ty = quote(&self.g, cx.lvl(), content);
         let (h, args) = ty.spine();
         let Tm::Def(d) = h else { return None };
-        let preds = self.alias_preds.get(d)?.clone();
+        if !self.alias_preds.contains_key(d) {
+            return None;
+        }
         let env = cx.env();
         let args = args.iter().map(|a| eval(&self.g, &env, a)).collect();
-        Some(CownInv { alias: self.g.defs[d.0 as usize].name.to_string(), preds, args, proj })
+        let preds = self.alias_chain(Some(cx), *d, args).into_iter().map(|c| (Pred { via: c.path, ..c.pred }, c.args)).collect();
+        Some(CownInv { alias: self.g.defs[d.0 as usize].name.to_string(), preds, proj })
     }
 
     pub fn prim_val(p: Prim, args: Vec<Val>) -> Val {
@@ -2944,20 +2961,37 @@ impl Elab {
 
     /// If `ty`, a type term over the first `at` locals of `cx`, is a refinement
     /// alias (`U8`), its predicates about `subject` (#500, §7.1).
-    pub fn alias_facts(&self, cx: &Cx, at: usize, ty: &Tm, subject: Val) -> Vec<(Val, String, DefId)> {
+    /// Each with the alias it is written in, and the aliases from it to
+    /// `ty`'s (`ChainPred::path`).
+    pub fn alias_facts(&self, cx: &Cx, at: usize, ty: &Tm, subject: Val) -> Vec<(Val, String, DefId, Rc<[String]>)> {
         let (h, args) = ty.spine();
         let Tm::Def(d) = h else { return Vec::new() };
-        let Some(preds) = self.alias_preds.get(d) else { return Vec::new() };
-        let prefix = cx.env.prefix(at);
-        let mut env: Vec<Val> = args.iter().map(|a| eval(&self.g, &prefix, a)).collect();
-        // The predicates as written, in this use's names: `n <= hi` of
-        // `type Bounded lo hi = n~Int, …` is `b <= 10` for `b~Bounded 0 10`.
-        let mut names = self.alias_param_names(cx, *d, &env);
-        if let Some(x) = self.alias_subject.get(d) {
-            names.push((x.to_string(), self.shown_operand(cx, &subject)));
+        if !self.alias_preds.contains_key(d) {
+            return Vec::new();
         }
-        env.push(subject);
-        preds.iter().map(|p| (self.inst_pred(p, env.clone()), rename_words(&p.text, &names), *d)).collect()
+        let prefix = cx.env.prefix(at);
+        let args: Vec<Val> = args.iter().map(|a| eval(&self.g, &prefix, a)).collect();
+        let shown = self.shown_operand(cx, &subject);
+        self.alias_chain(Some(cx), *d, args)
+            .into_iter()
+            .map(|c| {
+                // The predicates as written, in this use's names: `n <= hi` of
+                // `type Bounded lo hi = n~Int, …` is `b <= 10` for `b~Bounded 0 10`.
+                let text = rename_words(&c.pred.text, &self.alias_names(cx, c.alias, &c.args, &shown));
+                let mut env = c.args;
+                env.push(subject.clone());
+                (self.inst_pred(&c.pred, env), text, c.alias, c.path)
+            })
+            .collect()
+    }
+
+    /// `alias_param_names`, with the alias's subject shown as `subject`.
+    pub fn alias_names(&self, cx: &Cx, d: DefId, args: &[Val], subject: &str) -> Vec<(String, String)> {
+        let mut names = self.alias_param_names(cx, d, args);
+        if let Some(x) = self.alias_subject.get(&d) {
+            names.push((x.to_string(), subject.to_string()));
+        }
+        names
     }
 
     /// An alias's parameters and how to show the arguments given them, for

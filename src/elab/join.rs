@@ -300,7 +300,7 @@ impl Elab {
         }
         let base = quote(&self.g, cx.lvl(), skel);
         let base_text = crate::core::plain(&self.show_val(cx, skel));
-        let preds = preds.into_iter().map(|(tm, text)| Pred { tm, text, span: Span::default(), is_post: false, alias: None }).collect();
+        let preds = preds.into_iter().map(|(tm, text)| Pred { tm, text, span: Span::default(), is_post: false, alias: None, via: Default::default() }).collect();
         let t = self.anon_alias(cx, subject, &base_text, base, preds);
         self.eval(cx, &t)
     }

@@ -529,7 +529,7 @@ impl Elab {
         if let Some(d) = self.ranges.get(&(r.lo, r.hi)) {
             return eval(&self.g, &crate::core::Env::new(), &Tm::Def(*d));
         }
-        let preds: Vec<Pred> = range_preds(r, nat).into_iter().map(|(tm, text)| Pred { tm, text, span: Span::default(), is_post: false, alias: None }).collect();
+        let preds: Vec<Pred> = range_preds(r, nat).into_iter().map(|(tm, text)| Pred { tm, text, span: Span::default(), is_post: false, alias: None, via: Default::default() }).collect();
         let (base, base_text) = match (nat, self.g.well_known.nat, self.g.well_known.int) {
             (true, Some(n), _) => (Tm::Def(n), "Nat"),
             (_, _, Some(i)) => (Tm::TyCon(i), "Int"),

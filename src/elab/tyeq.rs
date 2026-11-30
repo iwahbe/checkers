@@ -75,24 +75,30 @@ struct Classes {
 }
 
 impl Elab {
-    /// The sides of `e` if it is a type equation: `A == B` where a side is
-    /// a type by its head (a type's name, a class's type `C.Name`) or a
-    /// name the constraints `cs` give the type `Type`.
-    pub fn teq_sides<'a>(&self, cs: &[Constraint], e: &'a Expr) -> Option<(&'a Expr, &'a Expr)> {
-        self.teq_sides_in(cs, &[], e)
-    }
-
-    /// As `teq_sides`, where `types` are names of types in scope too (a
-    /// type's parameters of kind `Type`).
-    pub fn teq_sides_in<'a>(&self, cs: &[Constraint], types: &[String], e: &'a Expr) -> Option<(&'a Expr, &'a Expr)> {
+    /// The sides of `e` if it is a type equation (§9.3): `A == B` where a
+    /// side is a type (or a type constructor), by what it is in `cx`, not
+    /// by how it is written: `p == (1, 2)` compares values. Each side is
+    /// inferred as a trial, so nothing it reports stays.
+    pub fn teq_sides_at<'a>(&mut self, cx: &Cx, e: &'a Expr) -> Option<(&'a Expr, &'a Expr)> {
         let ExprKind::Binary(Op::EqEq, a, b) = &e.kind else { return None };
-        let named = |x: &Expr| matches!(&x.kind, ExprKind::Var(n) if types.contains(n));
-        (self.type_like(cs, a) || self.type_like(cs, b) || named(a) || named(b)).then_some((&**a, &**b))
+        let is_type = |s: &mut Self, x: &Expr| {
+            s.trial(|s| {
+                let (_, ty) = s.infer(&mut cx.clone(), x);
+                let ty = s.force(&ty);
+                is_type_former(&quote(&s.g, cx.lvl(), &ty))
+            })
+        };
+        (is_type(self, a) || is_type(self, b)).then_some((&**a, &**b))
     }
 
-    /// A type's parameters of kind `Type`, by name.
-    pub fn type_params_named(&self, tid: TyId) -> Vec<String> {
-        self.g.tys[tid.0 as usize].params.iter().filter(|(_, k)| matches!(k, Tm::Univ(_))).map(|(n, _)| n.to_string()).collect()
+    /// Before a signature's names are bound (to find the names a type
+    /// equation binds, and those it fixes), `e`'s sides if it may be a type
+    /// equation: a side that is a type by how it is written (a type's name,
+    /// a class's type `C.Name`, a name the constraints `cs` give the type
+    /// `Type`, a function type, a tuple of types). `teq_sides_at` decides.
+    pub fn teq_sides<'a>(&self, cs: &[Constraint], e: &'a Expr) -> Option<(&'a Expr, &'a Expr)> {
+        let ExprKind::Binary(Op::EqEq, a, b) = &e.kind else { return None };
+        (self.type_like(cs, a) || self.type_like(cs, b)).then_some((&**a, &**b))
     }
 
     fn type_like(&self, cs: &[Constraint], e: &Expr) -> bool {
@@ -112,7 +118,8 @@ impl Elab {
                 Constraint::Typed { name, ty, .. } => name.name == *n && matches!(&ty.kind, ExprKind::Con(t) if t == "Type"),
                 _ => false,
             }),
-            ExprKind::Tuple(_) | ExprKind::Arrow(..) => true,
+            ExprKind::Arrow(..) => true,
+            ExprKind::Tuple(xs) => !xs.is_empty() && xs.iter().all(|x| self.type_like(cs, x)),
             _ => false,
         }
     }
