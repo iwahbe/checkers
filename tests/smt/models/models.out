@@ -9,7 +9,7 @@ tests/smt/models/corpus/missing_answer.z3: doesn't read: no such file, beside it
 tests/smt/models/corpus/notes.txt: neither a query (`.smt2`) nor an answer (`.z3`)
 tests/smt/models/corpus/trailing_space.z3: doesn't read: its first line after the comments is not exactly `sat`, `unsat` or `unknown`
 definitions: each taken as terminating, on the word of whoever ran this (`--terminating`)
-13 queries and other files
+14 queries and other files
   1 neither a query nor an answer (listed above)
   1 answered `unsat`: no model to check (nothing after `unsat` is read)
   0 answered `unknown`: no model to check (nothing after `unknown` is read)
@@ -20,10 +20,10 @@ definitions: each taken as terminating, on the word of whoever ran this (`--term
   1 with a `forall` without `:pattern`: not checked
   0 with only `forall`s with `:pattern`: not checked
   1 with an assertion false in Z3's model (listed above)
-  2 where every assertion holds
+  3 where every assertion holds
       (1 of them with definitions, taken as terminating)
-      (0 of them with a `lambda`, which `refutes` refuses)
-      (1 of them with a store at an index sort the normal forms can't store at, in a definition, a fact or the goal, which `refutes` refuses)
+      (1 of them with a `lambda`, which `refutes` refuses)
+      (1 of them without a `lambda`, with a store at an index sort the normal forms can't store at, in a definition, a fact or the goal, which `refutes` refuses)
   0 not determined by what Z3 printed, by the first reason:
   0 where `refutes` disagrees (listed above)
 -- stderr

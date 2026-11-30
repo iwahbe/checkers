@@ -26,9 +26,9 @@
 # given. (`ckc` gives Z3 a definition only in a form whose recursion ends on
 # every input, so the corpus scripts and golden tests pass it.) Without it a
 # call of a definition is not determined. The summary says how many of the
-# queries that hold have definitions, how many a `lambda`, and how many a
-# store at an index sort the normal forms can't store at, in a definition,
-# a fact or the goal, which `model.refutes` refuses.
+# queries that hold have definitions, how many a `lambda`, and how many of
+# those without one a store at an index sort the normal forms can't store
+# at, in a definition, a fact or the goal, which `model.refutes` refuses.
 #
 # Each query is counted once, in the first of these that applies:
 #
@@ -263,7 +263,7 @@ fn check_with terminating q make printed_own why -> o : terminating~Bool, q~Quer
                                 Some u ->
                                     let (kind, detail) = why c u
                                     Undetermined kind detail
-                                None   -> Holds (term.defs c != []) lambda (stores_refused c m q.goal)
+                                None   -> Holds (term.defs c != []) lambda (not lambda and stores_refused c m q.goal)
                         # `refutes` takes a model where every assertion holds, unless
                         # there is a `lambda`, an unmarked definition, or a store the
                         # normal forms have no store for, in a definition, a fact or
@@ -564,7 +564,7 @@ export fn report terminating xs -> r : terminating~Bool, xs~List (Bytes, Outcome
         ++ b"      (" ++ smtlib.numeral (n is_holds_defs) ++ b" of them with definitions, " ++ defs_how terminating ++ b")\n"
         ++ b"      (" ++ smtlib.numeral (n is_holds_lambda) ++ b" of them with a `lambda`, which `refutes` refuses)\n"
         ++ b"      (" ++ smtlib.numeral (n is_holds_stores)
-        ++ b" of them with a store at an index sort the normal forms can't store at, in a definition, a fact or the goal, which `refutes` refuses)\n"
+        ++ b" of them without a `lambda`, with a store at an index sort the normal forms can't store at, in a definition, a fact or the goal, which `refutes` refuses)\n"
         ++ line (n is_open) b"not determined by what Z3 printed, by the first reason:"
         ++ reason_lines (reasons xs [])
         ++ line (n is_disagrees) b"where `refutes` disagrees (listed above)"
@@ -660,7 +660,8 @@ fn name_of sig f -> r : sig~term.Sig, f~Nat, r~Bytes
 
 # Whether `refutes` refuses for a store the normal forms can't make: in a
 # definition (`model.defs_store_normal`), a fact or the goal
-# (`model.buildable`).
+# (`model.buildable`). `buildable` refuses a `lambda` too, so this says
+# something about stores only where there is none.
 fn stores_refused c m goal -> r : c~Context, m~model.Model, goal~term.Term, r~Bool
     not (model.defs_store_normal c m and model.buildable c m goal and list.all (\t -> model.buildable c m t) (term.facts c))
 
