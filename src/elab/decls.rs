@@ -1347,12 +1347,29 @@ impl Elab {
             fields.push((Rc::from(a.as_str()), Mult::Zero, Icit::Impl, mv));
         }
         let is_class = self.class_defs.contains_key(&tid);
+        let methods = self.class_defs.get(&tid).map(|c| c.methods()).unwrap_or_default();
         for n in names {
             let (ty, mult) = match Self::typed_constraint(cs, &n.name) {
-                Some((e, m)) => {
+                Some((e, m)) if is_class => {
                     // A class's function (#385): its implied clauses are
                     // implicit parameters of its field, as of the function.
-                    let ty = if is_class { self.member_type(&mut cx, e) } else { self.elab_type(&mut cx, e) };
+                    // Its type is the function's signature, which its
+                    // reading function's signature checks as a signature
+                    // (§9.3): a parameter's type's equations and conditions
+                    // hold there, and are asked at calls (#899). So they
+                    // aren't asked of the field too.
+                    let sig = methods.contains(&n.name);
+                    let saved = if sig { Some(self.ty_cond_defer.replace(Vec::new())) } else { None };
+                    let ty = self.member_type(&mut cx, e);
+                    if let Some(saved) = saved {
+                        self.ty_cond_defer = saved;
+                    }
+                    let mult = Self::mult_of(m);
+                    let ty = if mult == Mult::One { self.own_type(&cx, ty, e.span) } else { ty };
+                    (ty, mult)
+                }
+                Some((e, m)) => {
+                    let ty = self.elab_type(&mut cx, e);
                     let mult = Self::mult_of(m);
                     let ty = if mult == Mult::One { self.own_type(&cx, ty, e.span) } else { ty };
                     (ty, mult)
@@ -2940,6 +2957,7 @@ impl Elab {
             self.class_call_obligations();
             self.alias_dict_obligations();
             self.distinct_cown_obligations();
+            self.settled_metas = self.g.metas.borrow().len();
             for (cx, t, span) in std::mem::take(&mut self.pending_par) {
                 self.check_par_component(&cx, &t, span);
             }
