@@ -894,6 +894,10 @@ pub struct Elab {
     pub ill_sorted: std::cell::Cell<usize>,
     /// The name a refinement alias binds (`n` in `type Big = n~Int, …`).
     pub alias_subject: HashMap<DefId, Name>,
+    /// Type equations an inline refinement's alias carries (a function
+    /// type's parameter's, SPEC §9.3): wanted of each value checked against
+    /// it, never the prover's.
+    pub alias_teqs: HashMap<DefId, Vec<tyeq::AliasTeq>>,
     /// The result type of a function whose result type isn't written.
     pub result_metas: HashMap<MetaId, DefId>,
     /// The function whose argument is being checked, for messages (#579).
@@ -917,6 +921,9 @@ pub struct Elab {
     /// The type parameters each function needs described (#170): the
     /// function its requirement comes from, and the parameter's name there.
     pub desc_reqs: HashMap<DefId, BTreeMap<usize, EqReq>>,
+    /// This module's instances' dictionaries whose descriptors aren't yet
+    /// found from their bodies: each is looked at once its body is known.
+    pub dicts_to_describe: Vec<DefId>,
     /// This module's uses of generic functions, resolved after its bodies.
     pub insts: Vec<Inst>,
     /// Each dictionary built from an instance in compiled code, as a use of
@@ -1291,6 +1298,7 @@ impl Elab {
             ill_sorted: std::cell::Cell::new(0),
             proving: std::cell::RefCell::new(HashSet::new()),
             alias_subject: HashMap::new(),
+            alias_teqs: HashMap::new(),
             result_metas: HashMap::new(),
             arg_of: None,
             in_spec: 0,
@@ -1300,6 +1308,7 @@ impl Elab {
             ghost_uses: HashMap::new(),
             eq_reqs: HashMap::new(),
             desc_reqs: HashMap::new(),
+            dicts_to_describe: Vec::new(),
             insts: Vec::new(),
             dict_insts: Vec::new(),
             pending_inst: None,

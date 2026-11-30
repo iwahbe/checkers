@@ -1,0 +1,22 @@
+module known_debug_own
+
+# A constant shown by the type's own `Debug` is the text the program shows
+# when it runs.
+
+import std.system (System, ExitCode)
+import std.terminal
+import std.string (Debug, debug)
+
+record Meters
+    m~Int
+
+instance Debug Meters
+    fn debug x
+        "m"
+
+let SHOWN = debug [Meters 1]
+
+export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+    terminal.print_line SHOWN sys.term
+    terminal.print_line (debug [Meters (len args + 1)]) sys.term
+    Success
