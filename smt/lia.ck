@@ -18,16 +18,17 @@
 # reasoning is done beyond `<` becoming `<= -1`.
 #
 # **Work**, each charged before it is done; what would pass the work left
-# ends the search (`NoWork`, nothing left). Making the rows: per literal a
-# unit and the square of its terms (sorting them); `refute` first makes the
-# constraints (a unit per literal and the square of its walk) and numbers
-# their terms (each compared with each numbered, at its size). Each round: a
-# unit and a unit per row, term and coefficient (finding a conflict), a unit
-# per term numbered, and two per row, term and coefficient of the rows with
-# terms (counting each term's signs, choosing one, and sorting the rows by
-# its coefficient); and for each row it makes from `x` and `y`, a unit and
-# twice their terms and coefficients (merging them, and dividing). A
-# conflict found: the square of one more than its literals' walks, for
+# ends the search (`NoWork`, nothing left). A row's numbers are weighed
+# by their length (`weight`: a unit and its bits for each), as `Int` is
+# unbounded. Making the rows: per literal a unit and the square of its
+# terms (sorting them); `refute` first makes the constraints (a unit per
+# literal and the square of its walk) and numbers their terms (each
+# compared with each numbered, at its size). Each round: a unit and the
+# rows' weight (finding a conflict), a unit per term numbered, and twice
+# the weight of the rows with terms (counting each term's signs, choosing
+# one, and sorting the rows by its coefficient); and for each row it makes
+# from `x` and `y`, what combining them costs (`combining`). A conflict
+# found: the square of one more than its literals' walks, for
 # `cert.farkas`'s check of it.
 
 module lia
@@ -177,14 +178,15 @@ fn index_of ts t n -> r : ts~List Term, t~Term, n~Nat, r~Option Nat
         []        -> None
         u :: rest -> if n == 0 then None else if u == t then Some (n - 1) else index_of rest t (n - 1)
 
-# What making the rows costs: per literal a unit and the square of its
-# terms (sorting them).
+# What making the rows costs: per literal a unit, the square of its terms
+# (sorting them), and twice its numbers' weight (adding them, and dividing
+# by their greatest common divisor).
 fn rows_cost ns -> r : ns~List Numbered, r~Nat
     match ns
         []        -> 0
         x :: rest ->
             let k = list.length x.terms
-            1 + k * k + rows_cost rest
+            1 + k * k + 2 * (term_bits x.terms + bits (magnitude x.bound)) + rows_cost rest
 
 # Each literal's row (the `i`th first): its constraint alone, in order.
 fn rows_of ns i acc -> r : ns~List Numbered, i~Nat, acc~List Row, r~List Row
@@ -231,7 +233,7 @@ fn eliminate ls n rows left -> r : ls~List Lit, n~Nat, rows~List Row, left~Nat, 
                         None   -> Searched Feasible (left - looked)
                         Some t ->
                             let (up, down, rest) = sorted_by t live [] [] []
-                            let cost = looked + making up down
+                            let cost = looked + making t up down
                             if cost > left
                                 Searched NoWork 0
                             else
@@ -273,20 +275,53 @@ fn walks ls -> r : ls~List Lit, r~Nat
 fn size rows -> r : rows~List Row, r~Nat
     match rows
         []        -> 0
-        x :: rest -> 1 + list.length x.terms + list.length x.how + size rest
+        x :: rest -> weight x + size rest
 
-# What combining each row of `up` with each of `down` costs: a unit, and
-# their terms and coefficients (merging them, and dividing).
-fn making up down -> r : up~List Row, down~List Row, r~Nat
+# A row's terms and coefficients, each weighed by its length: a unit and
+# its bits (`bits`) for each coefficient, and the bound's bits. Every
+# operation on a row looks at each of its numbers, at a cost that grows
+# with its length (`Int` is unbounded).
+fn weight x -> r : x~Row, r~Nat
+    1 + term_bits x.terms + bits (magnitude x.bound) + how_bits x.how
+
+fn term_bits ts -> r : ts~List (Nat, Int), r~Nat
+    match ts
+        []             -> 0
+        (_, k) :: rest -> 1 + bits (magnitude k) + term_bits rest
+
+fn how_bits hs -> r : hs~List (Nat, Nat), r~Nat
+    match hs
+        []             -> 0
+        (_, k) :: rest -> 1 + bits k + how_bits rest
+
+# How many binary digits `k` has (0 for 0).
+fn bits k -> r : k~Nat, r~Nat
+    decreasing k
+    if k == 0 then 0 else 1 + bits (k / 2)
+
+# What combining each row of `up` with each of `down` so that term `t`
+# cancels costs (`combining`).
+fn making t up down -> r : t~Nat, up~List Row, down~List Row, r~Nat
     match up
         []        -> 0
-        x :: rest -> making_with x down + making rest down
+        x :: rest -> making_with t x down + making t rest down
 
-fn making_with x down -> r : x~Row, down~List Row, r~Nat
+fn making_with t x down -> r : t~Nat, x~Row, down~List Row, r~Nat
     match down
         []        -> 0
-        y :: rest ->
-            1 + 2 * (list.length x.terms + list.length y.terms + list.length x.how + list.length y.how) + making_with x rest
+        y :: rest -> combining t x y + making_with t x rest
+
+# What `combined t x y` costs: a unit, and three times the rows' weights
+# with each number of `x` lengthened by the bits of its factor (`y`'s
+# coefficient of `t`) and each of `y` by `x`'s: multiplying, merging, and
+# dividing by the greatest common divisor (Euclid's steps are at most
+# twice the bits).
+fn combining t x y -> r : t~Nat, x~Row, y~Row, r~Nat
+    let a = bits (magnitude (coefficient x.terms t))
+    let b = bits (magnitude (coefficient y.terms t))
+    let nx = 1 + list.length x.terms + list.length x.how
+    let ny = 1 + list.length y.terms + list.length y.how
+    1 + 3 * (weight x + weight y + nx * b + ny * a)
 
 # For each term, by number, how many rows have it with a positive
 # coefficient and how many with a negative one.

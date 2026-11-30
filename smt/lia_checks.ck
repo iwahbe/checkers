@@ -89,3 +89,8 @@ fn web n -> ls : n~Nat, ls~List Lit
 
 check found (web 8) 40 == NoWork
 check found (web 8) 1000000 == Feasible
+
+# Numbers are weighed by their length: the same conflict costs more with a
+# coefficient of 30 bits than with one of 2.
+check (lia.refute [yes (op Le (op Mul (int 1000000007) X) (int 1)), yes (op Ge X (int 1))] 100000).left
+      < (lia.refute [yes (op Le (op Mul (int 2) X) (int 1)), yes (op Ge X (int 1))] 100000).left
