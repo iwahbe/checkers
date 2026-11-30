@@ -808,11 +808,12 @@ enum Origin
     Class k l step : k~Nat, l~Nat, step~Step
 
 # The atoms read: the literals for `lia` (in reverse), the integer
-# equalities assigned false, and the cost.
+# equalities assigned false, the work left, and whether it sufficed.
 record Read
     lits~List (Lit, Origin)
     unequal~List (Term, Term)
-    cost~Nat
+    left~Nat
+    done~Bool
 
 # The assignment `values` of `atoms`, its e-graph `g` (from `equality`),
 # checked against arithmetic within `budget`. Charged: reading each atom
@@ -830,42 +831,54 @@ record Read
 # e-graph's closure inside `add`, as for `equality`.
 fn arithmetic c g atoms values budget -> r : c~Context, g~euf.Egraph, atoms~Array Term, values~Array Bool, budget~Nat,
                                              r~Arith, r.left <= budget
-    let s = read c atoms values 0 (Read [] [] 0)
+    let s = read c atoms values 0 (Read [] [] budget True)
     let given = list.reverse s.lits
-    let (g1, ns, ts) = opaque g given [] []
-    let cl = classes g1 ts
-    let lits = given ++ class_lits cl.pairs
-    let (numbered, n) = renumbered (ns ++ class_numbered cl.pairs) (array.repeat (euf.size g1) None) 0 []
-    let cost = s.cost + reading given + 2 * list.length ts + 3 * euf.size g1 + 3 * list.length lits
-    if cost > budget
+    let o = if s.done then opaque g given [] [] s.left else Opaque g [] [] 0 False
+    # The tables of `classes`, before it.
+    let grouping = 2 * euf.size o.graph + list.length o.terms
+    if not o.done or grouping > o.left
         Arith [] False True (Some OutOfWork) 0
     else
-        let found = lia.refute_numbered numbered n (budget - cost)
-        match found.found
-            Conflict ls ks ->
-                let first = conflict_steps g1 lits ls ks found.left
-                match first.stop
-                    Some why -> Arith [] False True (Some why) first.left
-                    None     -> Arith first.steps True (euf.complete g1) None first.left
-            Feasible       ->
-                let sp = splits g1 cl.marked s.unequal [] found.left
-                if sp.done
-                    Arith sp.steps False (euf.complete g1) None sp.left
-                else
-                    Arith [] False True (Some OutOfWork) 0
-            NoWork         -> Arith [] False True (Some OutOfWork) 0
-            Refused        ->
-                # Not expected: `lia` checks its conflicts with
-                # `cert.farkas`. A bug if it happens; never an answer.
-                Arith [] False True (Some (Unsupported "a combination of comparisons `cert.farkas` refuses")) found.left
+        let cl = classes o.graph o.terms
+        # Making the class literals and their constraints, and numbering
+        # every constraint's terms again (the table and each term), before
+        # they are made; then matching a conflict's literals to their
+        # origins (`origins`: each literal given compared with those of the
+        # conflict, at its size).
+        let making = 10 * list.length cl.pairs + euf.size o.graph + list.length o.terms + list.length given
+                     + sizes_of given + pair_sizes cl.pairs
+        if making > o.left - grouping
+            Arith [] False True (Some OutOfWork) 0
+        else
+            let lits = given ++ class_lits cl.pairs
+            let (numbered, n) = renumbered (o.numbered ++ class_numbered cl.pairs) (array.repeat (euf.size o.graph) None) 0 []
+            let found = lia.refute_numbered numbered n (o.left - grouping - making)
+            match found.found
+                Conflict ls ks ->
+                    let first = conflict_steps o.graph lits ls ks found.left
+                    match first.stop
+                        Some why -> Arith [] False True (Some why) first.left
+                        None     -> Arith first.steps True (euf.complete o.graph) None first.left
+                Feasible       ->
+                    let sp = splits o.graph cl.marked s.unequal [] found.left
+                    if sp.done
+                        Arith sp.steps False (euf.complete o.graph) None sp.left
+                    else
+                        Arith [] False True (Some OutOfWork) 0
+                NoWork         -> Arith [] False True (Some OutOfWork) 0
+                Refused        ->
+                    # Not expected: `lia` checks its conflicts with
+                    # `cert.farkas`. A bug if it happens; never an answer.
+                    Arith [] False True (Some (Unsupported "a combination of comparisons `cert.farkas` refuses")) found.left
 
 # The steps a conflict `ls`, `ks` found among `lits` gives: those giving
 # each literal that isn't an atom (`derived`), and the `Linear` step,
 # unless `ls` has a literal and its negation (`contradictory`).
 fn conflict_steps g lits ls ks budget -> r : g~euf.Egraph, lits~List (Lit, Origin), ls~List Lit, ks~List Nat,
                                              budget~Nat, r~Shared, r.left <= budget
-    # Looking for a literal and its negation among `ls`.
-    let pairs = list.length ls * list.length ls
+    # Looking for a literal and its negation among `ls`: each literal
+    # compared with each after it, at its size.
+    let pairs = list.length ls * (1 + lit_sizes ls)
     if pairs > budget
         Shared [] (Some OutOfWork) 0
     else
@@ -874,38 +887,44 @@ fn conflict_steps g lits ls ks budget -> r : g~euf.Egraph, lits~List (Lit, Origi
             Some _ -> shared
             None   -> Shared (shared.steps ++ (if contradictory ls then [] else [Linear ls ks])) None shared.left
 
-# The atoms from `v` on, read.
+# The atoms from `v` on, read, each charged before it is read
+# (`reading_atom`).
 fn read c atoms values v acc -> r : c~Context, atoms~Array Term, values~Array Bool, v~Nat, v <= len atoms, acc~Read,
-                                    r~Read
+                                    r~Read, r.left <= acc.left
     decreasing len atoms - v
-    if v < len atoms
+    if v < len atoms and acc.done
         let t = atoms[v]
         let b = v < len values and values[v]
-        let cost = acc.cost + reading_atom t
-        let next = if lia.walk t > 1
-            Read ((Lit b t, Assigned) :: acc.lits) acc.unequal cost
+        let cost = reading_atom t
+        if cost > acc.left
+            Read [] [] 0 False
         else
-            match integer_sides c t
-                Some (x, y) ->
-                    if not b
-                        Read acc.lits ((x, y) :: acc.unequal) cost
-                    else if opaque_term x and opaque_term y
-                        Read acc.lits acc.unequal cost
-                    else
-                        let both = [(Lit True (ge x y), Implied (EqGe x y)), (Lit True (le x y), Implied (EqLe x y))]
-                        Read (both ++ acc.lits) acc.unequal cost
-                None        -> Read acc.lits acc.unequal cost
-        read c atoms values (v + 1) next
+            let left = acc.left - cost
+            let next = if lia.walk t > 1
+                Read ((Lit b t, Assigned) :: acc.lits) acc.unequal left True
+            else
+                match integer_sides c t
+                    Some (x, y) ->
+                        if not b
+                            Read acc.lits ((x, y) :: acc.unequal) left True
+                        else if opaque_term x and opaque_term y
+                            Read acc.lits acc.unequal left True
+                        else
+                            let both = [(Lit True (ge x y), Implied (EqGe x y)), (Lit True (le x y), Implied (EqLe x y))]
+                            Read (both ++ acc.lits) acc.unequal left True
+                    None        -> Read acc.lits acc.unequal left True
+            read c atoms values (v + 1) next
     else
         acc
 
 # What reading atom `t` costs: a unit and its walk (`lia.walk`: whether
 # it is a comparison); for an equality, its left side's size (`term.size`:
-# its sort found) and its sides' walks (whether each is one term to
-# arithmetic).
+# its sort found), and its sides' walks and sizes (whether each is one
+# term to arithmetic, `opaque_term`, compares the side with itself). The
+# walks and sizes that find the cost are the ones it charges.
 fn reading_atom t -> r : t~Term, r~Nat
     match t
-        App (Prim Eq) [x, y] -> 2 + term.size x + lia.walk_sum x + lia.walk_sum y
+        App (Prim Eq) [x, y] -> 2 + 2 * term.size x + term.size y + lia.walk_sum x + lia.walk_sum y
         _                    -> 1 + lia.walk t
 
 # An equality's sides, if they are `Int`s.
@@ -924,29 +943,38 @@ fn le a b -> t : a~Term, b~Term, t~Term
 fn ge a b -> t : a~Term, b~Term, t~Term
     App (Prim term.Ge) [a, b]
 
-# What making the literals' constraints costs: per literal a unit, its
-# walk's square and its walk (`lia.walk`: its constraint made, and its
-# opaque terms added).
-fn reading ls -> r : ls~List (Lit, Origin), r~Nat
-    match ls
-        []             -> 0
-        (l, _) :: rest ->
-            let w = lia.walk l.atom
-            1 + w * w + w + reading rest
+# The literals' constraints made and their opaque terms added, within the
+# work left.
+record Opaque
+    graph~euf.Egraph
+    numbered~List lia.Numbered
+    terms~List (Term, Nat)
+    left~Nat
+    done~Bool
 
 # Each literal's constraint (`cert.constraints`), its opaque terms added
 # to `g` and numbered by it (`lia.Numbered`), and each occurrence of an
-# opaque term with its number, in order.
-fn opaque g ls ns acc -> r : g~euf.Egraph, ls~List (Lit, Origin), ns~List lia.Numbered, acc~List (Term, Nat),
-                             r~(euf.Egraph, List lia.Numbered, List (Term, Nat))
+# opaque term with its number, in order. Charged before each: a unit and
+# the walk's square (`lia.walk`) for the constraint, then each opaque
+# term's size (`euf.add` walks it).
+fn opaque g ls ns acc budget -> r : g~euf.Egraph, ls~List (Lit, Origin), ns~List lia.Numbered, acc~List (Term, Nat),
+                                    budget~Nat, r~Opaque, r.left <= budget
     match ls
-        []             -> (g, list.reverse ns, list.reverse acc)
+        []             -> Opaque g (list.reverse ns) (list.reverse acc) budget True
         (l, _) :: rest ->
-            match cert.constraints l
-                Some [k] ->
-                    let (g1, ts, more) = added g k.terms [] acc
-                    opaque g1 rest (lia.Numbered l ts k.bound :: ns) more
-                _        -> opaque g rest ns acc
+            let w = lia.walk l.atom
+            if 1 + w * w > budget
+                Opaque g [] [] 0 False
+            else
+                match cert.constraints l
+                    Some [k] ->
+                        let adding = term.sizes (list.map (\(t, _) -> t) k.terms)
+                        if 1 + w * w + adding > budget
+                            Opaque g [] [] 0 False
+                        else
+                            let (g1, ts, more) = added g k.terms [] acc
+                            opaque g1 rest (lia.Numbered l ts k.bound :: ns) more (budget - 1 - w * w - adding)
+                    _        -> opaque g rest ns acc (budget - 1 - w * w)
 
 fn added g ts nums acc -> r : g~euf.Egraph, ts~List (Term, Int), nums~List (Nat, Int), acc~List (Term, Nat),
                               r~(euf.Egraph, List (Nat, Int), List (Term, Nat))
@@ -955,6 +983,19 @@ fn added g ts nums acc -> r : g~euf.Egraph, ts~List (Term, Int), nums~List (Nat,
         (t, j) :: rest ->
             let (g1, k) = euf.add g t
             added g1 rest ((k, j) :: nums) ((t, k) :: acc)
+
+# The sizes of the class literals `class_lits` makes from `pairs`: two
+# per pair, each a comparison of its two terms.
+fn pair_sizes pairs -> r : pairs~List (Term, Nat, Term, Nat), r~Nat
+    match pairs
+        []                   -> 0
+        (t, _, u, _) :: rest -> 2 * (1 + term.size t + term.size u) + pair_sizes rest
+
+# The literals' sizes summed (`term.size` of each atom).
+fn sizes_of ls -> r : ls~List (Lit, Origin), r~Nat
+    match ls
+        []             -> 0
+        (l, _) :: rest -> term.size l.atom + sizes_of rest
 
 # The constraints of `class_lits`' literals, in the same order: `t <= u` is
 # `t - u <= 0`, `t >= u` is `u - t <= 0`.
@@ -1018,6 +1059,11 @@ fn class_lits pairs -> r : pairs~List (Term, Nat, Term, Nat), r~List (Lit, Origi
         []                   -> []
         (t, k, u, l) :: rest -> (Lit True (le t u), Class k l (EqLe t u)) :: (Lit True (ge t u), Class k l (EqGe t u))
                                     :: class_lits rest
+
+fn lit_sizes ls -> r : ls~List Lit, r~Nat
+    match ls
+        []        -> 0
+        l :: rest -> term.size l.atom + lit_sizes rest
 
 # The origins of `ls`, the literals of a conflict: `lia` keeps the order
 # of the literals given, so each is the first of those left that is it.

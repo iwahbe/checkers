@@ -17,13 +17,13 @@
 # left, the constraints have a rational solution (`Feasible`): no integer
 # reasoning is done beyond `<` becoming `<= -1`.
 #
-# **Work**, each charged before it is done, but for `refute`'s reading and
-# numbering of the literals, which is charged after (#919); what would pass
-# the work left ends the search (`NoWork`, nothing left). Making the rows:
-# per literal a unit and the square of its terms (sorting them); `refute`
-# first makes the constraints and numbers their terms. Each round: a unit
-# and a unit per row, term and coefficient (finding a conflict), a unit per
-# term numbered, and two per row, term and coefficient of the rows with
+# **Work**, each charged before it is done; what would pass the work left
+# ends the search (`NoWork`, nothing left). Making the rows: per literal a
+# unit and the square of its terms (sorting them); `refute` first makes the
+# constraints (a unit per literal and the square of its walk) and numbers
+# their terms (each compared with each numbered, at its size). Each round: a
+# unit and a unit per row, term and coefficient (finding a conflict), a unit
+# per term numbered, and two per row, term and coefficient of the rows with
 # terms (counting each term's signs, choosing one, and sorting the rows by
 # its coefficient); and for each row it makes from `x` and `y`, a unit and
 # twice their terms and coefficients (merging them, and dividing). A
@@ -83,19 +83,15 @@ record Names
 
 # A conflict among the literals `ls` (those with constraints), or why there
 # is none, within `work`: their constraints made (a unit per literal and
-# the square of its walk, `walk`) and their terms numbered (for each term
-# of each constraint, a unit per term numbered before it), then
-# `refute_numbered`.
+# the square of its walk, `walk`) and their terms numbered (each term
+# compared with each numbered, at its size), then `refute_numbered`.
 export fn refute ls work -> r : ls~List Lit, work~Nat, r~Searched, r.left <= work
     let cost = reading ls
     if cost > work
         Searched NoWork 0
     else
-        let (names, ns, more) = numbered_all ls (Names [] 0) [] 0
-        if cost + more > work
-            Searched NoWork 0
-        else
-            refute_numbered ns names.count (work - cost - more)
+        let m = numbered_all ls (Names [] 0) [] (work - cost)
+        if m.done then refute_numbered m.numbered m.names.count m.left else Searched NoWork 0
 
 # A conflict among `ns`, or why there is none, within `work`. Every term
 # of `ns` must be numbered below `n`: that is stated only here, not as a
@@ -139,16 +135,33 @@ export fn walk_sum t -> r : t~Term, r~Nat
 
 # The literals with one constraint each, in order, numbered, and what
 # numbering cost.
-fn numbered_all ls names acc cost -> r : ls~List Lit, names~Names, acc~List Numbered, cost~Nat,
-                                         r~(Names, List Numbered, Nat)
+record Numbering
+    names~Names
+    numbered~List Numbered
+    left~Nat
+    done~Bool
+
+fn numbered_all ls names acc left -> r : ls~List Lit, names~Names, acc~List Numbered, left~Nat, r~Numbering,
+                                         r.left <= left
     match ls
-        []        -> (names, list.reverse acc, cost)
+        []        -> Numbering names (list.reverse acc) left True
         l :: rest ->
             match cert.constraints l
                 Some [k] ->
-                    let (more, ts) = numbered k.terms names []
-                    numbered_all rest more (Numbered l ts k.bound :: acc) (cost + list.length k.terms * (names.count + 1))
-                _        -> numbered_all rest names acc cost
+                    let cost = numbering (names.count + list.length k.terms + 1) k.terms
+                    if cost > left
+                        Numbering names [] 0 False
+                    else
+                        let (more, ts) = numbered k.terms names []
+                        numbered_all rest more (Numbered l ts k.bound :: acc) (left - cost)
+                _        -> numbered_all rest names acc left
+
+# What numbering `ts` costs, with fewer than `m` terms numbered: each term
+# compared with each numbered, at its size.
+fn numbering m ts -> r : m~Nat, ts~List (Term, Int), r~Nat
+    match ts
+        []             -> 0
+        (t, _) :: rest -> m * (1 + term.size t) + numbering m rest
 
 fn numbered ts names acc -> r : ts~List (Term, Int), names~Names, acc~List (Nat, Int), r~(Names, List (Nat, Int))
     match ts
