@@ -77,6 +77,8 @@ Arithmetic (ordered semiring, as in Idris 2):
 
 Order: 0 ≤ ω and 1 ≤ ω (0 and 1 are incomparable). A variable available at ω may be used as 0 or 1 (sub-usaging); a variable available at 1 may **not** be used as ω.
 
+A `ghost` field is a binder of multiplicity 0 too, and so is a pattern's name for its value: reading it (`r.g`), naming it in a pattern (`R _ g`, `let R { g } = r`) and testing it in a pattern (`R _ 0`) use it as any ghost value is used, which only a type, a constraint, a proof or a `ghost` argument or field may do. Anywhere else it is E0403, at the read, the use of the name or the pattern that tests it.
+
 ---
 
 ## 3. Core syntax
