@@ -33,9 +33,15 @@
 //!     its left side, so `acc` is the list, `s ++ acc` copying just `s`; a
 //!     string's, bytes' or array's copies both, so `s ++ acc` would copy the
 //!     growing value at each step, and `acc` is a list of the pieces instead,
-//!     appended at the end in one new value, each element copied once. With
-//!     the call on the right the pieces would come in the result's order,
-//!     but that is not rewritten.
+//!     appended at the end in one new value, each element copied once.
+//!   - `++` with the call on the right (`s ++ f xs`): `f.acc xs acc`
+//!     computes what `acc` holds `++ f xs`, passing `s` put after `acc` on
+//!     (`BOp::ConcatAfter`, which takes `acc`), and at the base case
+//!     appends its value (`BOp::ConcatAfterAll`). For a string, bytes or
+//!     array, `acc` is the value so far, which no other code holds: `acc ++
+//!     s` appends in place, with room that doubles. For a list that would
+//!     copy `acc` at each step, so `acc` is a list of the pieces, the last
+//!     first, put in front of the value at the end, each copied once.
 
 use super::lower::*;
 use crate::native::ir::Op;
@@ -136,6 +142,8 @@ enum Mode {
     Op(BOp),
     /// `f xs ++` what the accumulator holds, starting from the empty list.
     Pieces { nil: u32 },
+    /// What the accumulator holds `++ f xs`, starting from the empty list.
+    After { nil: u32 },
 }
 
 fn acc_mode(paths: &[(BOp, bool)], nil: Option<u32>) -> Option<Mode> {
@@ -147,8 +155,9 @@ fn acc_mode(paths: &[(BOp, bool)], nil: Option<u32>) -> Option<Mode> {
     match p {
         // Commutative: `acc + f xs` whichever side the call is on.
         Op::Add | Op::Mul => Some(Mode::Op(op)),
-        // `f xs ++ s` only.
+        // `f xs ++ s`, or `s ++ f xs`, the same on every path.
         Op::Concat if paths.iter().all(|(_, call_left)| *call_left) => nil.map(|nil| Mode::Pieces { nil }),
+        Op::Concat if paths.iter().all(|(_, call_left)| !*call_left) => nil.map(|nil| Mode::After { nil }),
         _ => None,
     }
 }
@@ -210,11 +219,14 @@ fn acc(funcs: &mut Vec<Func>, i: usize, helper: u32, mode: Mode) {
     let add = |x: E| match mode {
         Mode::Op(op) => E::Borrow { op, args: vec![E::Var(acc), x], drops: Vec::new() },
         Mode::Pieces { .. } => E::Borrow { op: BOp::ConcatPush, args: vec![x, E::Var(acc)], drops: Vec::new() },
+        Mode::After { .. } => E::Borrow { op: BOp::ConcatAfter, args: vec![E::Var(acc), x], drops: Vec::new() },
     };
-    // `f.acc xs acc`: each value `v` becomes `acc ⊕ v`, or `v ++` what `acc` holds.
+    // `f.acc xs acc`: each value `v` becomes `acc ⊕ v`, `v ++` what `acc`
+    // holds, or what `acc` holds `++ v`.
     let finish = |v: E| match mode {
         Mode::Op(op) => E::Borrow { op, args: vec![E::Var(acc), v], drops: Vec::new() },
         Mode::Pieces { .. } => E::Borrow { op: BOp::ConcatAll, args: vec![v, E::Var(acc)], drops: Vec::new() },
+        Mode::After { .. } => E::Borrow { op: BOp::ConcatAfterAll, args: vec![E::Var(acc), v], drops: Vec::new() },
     };
     let helper_body = map_acc(body, me, &mut |e, fresh: &mut Fresh| match e {
         // `x ⊕ f args` (or `f args ++ x`): `f.acc args (acc ⊕ x)` (or with
@@ -257,11 +269,14 @@ fn acc(funcs: &mut Vec<Func>, i: usize, helper: u32, mode: Mode) {
                 args.push(x);
                 E::Call { f: helper, args, tail: true }
             }
-            Mode::Pieces { nil } => {
+            Mode::Pieces { nil } | Mode::After { nil } => {
                 let (empty, ps) = (fresh.var(), fresh.var());
                 args.push(E::Var(ps));
                 let call = E::Call { f: helper, args, tail: true };
-                let one = E::Borrow { op: BOp::ConcatPush, args: vec![x, E::Var(empty)], drops: Vec::new() };
+                let one = match mode {
+                    Mode::After { .. } => E::Borrow { op: BOp::ConcatAfter, args: vec![E::Var(empty), x], drops: Vec::new() },
+                    _ => E::Borrow { op: BOp::ConcatPush, args: vec![x, E::Var(empty)], drops: Vec::new() },
+                };
                 E::Let(empty, Box::new(E::Con { con: nil, fields: Vec::new(), reuse: None }), Box::new(E::Let(ps, Box::new(one), Box::new(call))))
             }
         },

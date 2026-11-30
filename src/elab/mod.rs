@@ -180,6 +180,10 @@ pub struct Local {
     /// the part of a value a pattern takes. None for a bound local and for
     /// one defined by a value alone.
     pub def: Option<Rc<Tm>>,
+    /// For a bound local that is a part of a value taken apart (a field a
+    /// `match` takes, a `try`'s payload): the term of that value, over the
+    /// locals before it. What its value refers to, it may refer to.
+    pub part_of: Option<Rc<Tm>>,
     /// What it is known to be at compile time, once asked
     /// (`Elab::known_local`).
     pub known: std::cell::OnceCell<Option<Rc<Tm>>>,
@@ -212,6 +216,11 @@ pub struct Cx {
     /// name is looked up in scope (`lookup`, `Scope::count`) in time
     /// logarithmic in the number of names, not linear in the locals.
     named: crate::pmap::PMap<Name, PVec<usize>>,
+    /// The levels of the defined locals holding each value made of others
+    /// (`crate::core::shared_node`), outermost first: a value one holds is
+    /// quoted as its name (`held`), so a chain of `let`s isn't the whole
+    /// chain again at each one.
+    holding: crate::pmap::PMap<usize, PVec<usize>>,
 }
 
 impl Scope for Cx {
@@ -251,15 +260,20 @@ impl Cx {
         self.bound.push(l);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, known: Default::default(), refers: Default::default() });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default(), refers: Default::default() });
         l
     }
     pub fn define(&mut self, name: &str, ty: Val, val: Val, mult: Mult) -> usize {
         let l = self.lvl();
+        if let Some(k) = crate::core::shared_node(&val) {
+            let mut ls = self.holding.get(&k).cloned().unwrap_or_default();
+            ls.push(l);
+            self.holding.insert(k, ls);
+        }
         self.env.push(val);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, known: Default::default(), refers: Default::default() });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default(), refers: Default::default() });
         l
     }
     /// `define`, by term `def` (over the locals before it) whose value is `val`.
@@ -288,6 +302,15 @@ impl Cx {
             } else {
                 self.named.insert(name, ls);
             }
+            if let Some(k) = crate::core::shared_node(&self.env[l]) {
+                let mut ls = self.holding.get(&k).cloned().unwrap_or_default();
+                ls.pop();
+                if ls.is_empty() {
+                    self.holding.remove(&k);
+                } else {
+                    self.holding.insert(k, ls);
+                }
+            }
         }
         self.env.truncate(n);
         self.names.truncate(n);
@@ -299,6 +322,18 @@ impl Cx {
         while self.facts.last().is_some_and(|(l, _)| *l > n) {
             self.facts.pop();
         }
+    }
+    /// The innermost defined local holding `v` itself (a copy of its
+    /// value, not an equal one), if any.
+    pub fn held(&self, v: &Val) -> Option<usize> {
+        let k = crate::core::shared_node(v)?;
+        self.holding.get(&k)?.last().copied()
+    }
+    /// `v` quoted at this context's level, each value a local holds in it
+    /// as that local (`held`); `v` itself as it is, even if one holds it.
+    pub fn quote_held(&self, g: &crate::core::Globals, v: &Val) -> Tm {
+        let own = crate::core::shared_node(v);
+        crate::core::quote_by(g, self.lvl(), v, &|x: &Val| self.held(x).filter(|_| own.is_none() || crate::core::shared_node(x) != own))
     }
     pub fn assume(&mut self, fact: Val) {
         self.facts.push((self.locals.len(), fact));
@@ -329,6 +364,10 @@ pub struct Deferred {
     pub owner: Option<DefId>,
     /// The type equations that hold there (#209).
     pub givens: Vec<tyeq::Given>,
+    /// A number literal's context and value: a type it is given later (by a
+    /// use of a value holding it, `let xs = [0]` then `xs` as a `List Pos`)
+    /// that is a refinement alias is one it must satisfy (§7.1).
+    pub lit: Option<(Cx, Tm)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -354,8 +393,22 @@ pub struct Inst {
     pub span: Span,
 }
 
-/// Why a function's type parameter must not be a function type (#614 b):
-/// the function that compares it with `==`, and that parameter's name.
+/// A type a function compares values of with `==` that its callers
+/// decide (#614 b): a type parameter `a`, a type constructor parameter
+/// applied (`f Int`), a class's type at one (`C.Name a`). Each use must
+/// give it a type that compares.
+#[derive(Clone)]
+pub struct CmpReq {
+    /// The type, in the context of the function's first `n` binders.
+    pub ty: Tm,
+    pub n: usize,
+    /// The function that compares it, and the type as written there.
+    pub root: DefId,
+    pub shown: String,
+}
+
+/// Why a function's type parameter must be described (#170): the function
+/// that shows it, and that parameter's name.
 #[derive(Clone)]
 pub struct EqReq {
     pub root: DefId,
@@ -407,7 +460,9 @@ pub enum ObKind {
     DistinctCowns { first: String, second: String, held: Option<String>, caller: Option<String>, unlike: Option<(String, String)> },
     NatSub,
     /// A recursive call must make the caller's `decreasing` measure smaller.
-    Measure { func: String, measure: String },
+    /// `via`: for a call a use brings in with the conditions of what it
+    /// uses (`spec_calls`), which those are and the call.
+    Measure { func: String, measure: String, via: Option<String> },
     Div,
     Index,
     Lemma { name: String },
@@ -535,6 +590,8 @@ pub struct Obligation {
     /// Only an obligation if this type turns out to be `Nat` (subtraction).
     pub only_if_nat: Option<Val>,
     pub owner: Option<DefId>,
+    /// Notes for its message: where an inherited predicate comes from.
+    pub notes: Vec<String>,
     /// The type equations in scope (#209): each type with a representative,
     /// and it. The prover sees every such type as its representative.
     pub reps: Vec<(Val, Val)>,
@@ -582,6 +639,12 @@ pub struct ArithResult {
     /// Each operand's own type (#616).
     pub left_ty: Val,
     pub right_ty: Val,
+    /// Where the arithmetic is, and its context: a type its uses give the
+    /// result that is a refinement alias is one its range must satisfy.
+    pub cx: Cx,
+    pub span: Span,
+    pub givens: Vec<tyeq::Given>,
+    pub owner: Option<DefId>,
 }
 
 #[derive(Clone)]
@@ -592,6 +655,9 @@ pub struct Pred {
     pub is_post: bool,
     /// From a refinement-alias type on binder `k` (`c~Char`), not a written predicate.
     pub alias: Option<(usize, DefId)>,
+    /// The aliases from the one it is written in to the one it is about
+    /// (`ChainPred::path`): more than one if inherited.
+    pub via: Rc<[String]>,
 }
 
 /// The specification of a function or lemma. Predicates are terms over the
@@ -604,8 +670,8 @@ pub struct Spec {
     /// A lemma's `let`s (each over the binders and earlier lets) and its `ensures`.
     pub lets: Vec<Tm>,
     pub ensures: Option<Pred>,
-    /// `decreasing e` / `decreasing (a, b)`: components over the binders, and the text.
-    pub measure: Option<(Vec<Tm>, String)>,
+    /// `decreasing e` / `decreasing (a, b)`: components over the binders, its text and where it is.
+    pub measure: Option<(Vec<Tm>, String, Span)>,
     /// Parameters whose refinements mention later parameters (#102).
     pub late: Vec<Late>,
     /// Explicit parameter `k` is a function whose precondition is a
@@ -618,6 +684,9 @@ pub struct Spec {
     pub inner: Vec<usize>,
     /// Its type equations (#209), over the binders, and the binders' names.
     pub teqs: Vec<tyeq::TyEq>,
+    /// Its parameters' types' equations, at any depth (#812): wanted at
+    /// each call as its own are.
+    pub ty_teqs: Vec<tyeq::TypeTeq>,
     pub binder_names: Vec<Name>,
 }
 
@@ -663,9 +732,9 @@ pub struct PostTarget {
 #[derive(Clone)]
 pub struct CownInv {
     pub alias: String,
-    /// The alias's predicates over `args ++ [subject]`.
-    pub preds: Vec<Pred>,
-    pub args: Vec<Val>,
+    /// The alias's predicates, each over its arguments and the subject
+    /// (`alias_chain`).
+    pub preds: Vec<(Pred, Vec<Val>)>,
     /// The component of the body's tuple, with several cowns, and whether
     /// it is the last (then the rest of the tuple, #673).
     pub proj: Option<(usize, bool)>,
@@ -833,13 +902,15 @@ pub struct Elab {
     /// Inside an argument to a `ghost` parameter, or a type bound `ghost`:
     /// erased, so a `ghost` variable used there isn't used at run time.
     pub in_erased: usize,
+    /// Inside a `have`'s fact: for the prover, never compiled.
+    pub in_have: usize,
     /// Where each `ghost` local of a function is used outside a type, a
     /// specification, a proof or an erased argument, in order: the use a
     /// usage error (E0403) points at.
     pub ghost_uses: HashMap<(DefId, String), Vec<Span>>,
-    /// Type parameters compared with `==` in compiled code, by function and
-    /// binder position (#614 b).
-    pub eq_reqs: HashMap<DefId, BTreeMap<usize, EqReq>>,
+    /// Types its callers decide that each function compares with `==` in
+    /// compiled code (#614 b).
+    pub eq_reqs: HashMap<DefId, Vec<CmpReq>>,
     /// The type parameters each function needs described (#170): the
     /// function its requirement comes from, and the parameter's name there.
     pub desc_reqs: HashMap<DefId, BTreeMap<usize, EqReq>>,
@@ -853,6 +924,10 @@ pub struct Elab {
     /// Elaborating the head of an application: a bare function name gets its
     /// refined type only as a value (#579).
     pub in_app_head: bool,
+    /// The name being checked is a value of a polymorphic function type (a
+    /// class's dictionary's field): its type parameters are abstract there,
+    /// and its type equations are wanted where the value is called.
+    pub poly_use: bool,
     /// Postconditions to check where the current function returns (§7.1).
     pub post_target: Option<PostTarget>,
     /// The goal of the proof being elaborated (#547).
@@ -864,6 +939,8 @@ pub struct Elab {
     /// The argument being checked is for a parameter or field declared with a
     /// refinement alias, so the call's own obligations cover it (#554).
     pub alias_covered: bool,
+    /// `alias_covered`, for the expression `check_inner` is checking.
+    pub check_covered: bool,
     /// The head of the application being elaborated checks its arguments'
     /// refinement aliases (a function with a spec or a constructor with invariants).
     pub head_checks_aliases: bool,
@@ -875,6 +952,10 @@ pub struct Elab {
     /// Calls between functions of this module with no measure, which may
     /// recurse: for guessing a measure (#641).
     pub rec_calls: Vec<termination::NotedCall>,
+    /// The uses that bring calls in with the conditions of what they use
+    /// (`spec_calls`): a note naming the first, for termination's
+    /// diagnostics there.
+    pub spec_vias: HashMap<Span, String>,
     /// For each function, `Seq.size` of what its sequence patterns take
     /// apart (§9.8): a term at a level, and its text; measures to guess.
     pub seq_sizes: HashMap<DefId, Vec<(Tm, usize, String)>>,
@@ -1016,6 +1097,16 @@ pub struct Elab {
     /// `when`s naming two or more cowns, obliged once the module's bodies
     /// are checked (§8.5).
     pub pending_distinct: Vec<cowns::PendingDistinct>,
+    /// Facts about new cowns decided once the module's types are known
+    /// (§7.1).
+    pub pending_new: Vec<cowns::PendingNew>,
+    /// How many unknowns there were once the last module's bodies were
+    /// checked: those of them still unsolved, nothing fixes (§7.1).
+    pub settled_metas: usize,
+    /// The components of `par`, each with its context and where it is
+    /// written: checked to be pure once the module's bodies are checked and
+    /// their types known (§8.6).
+    pub pending_par: Vec<(Cx, Tm, Span)>,
     /// Calls with effects numbered so far (`Prim::Effect`, §7.1).
     pub effect_count: u32,
     /// Calls of classes' functions, and dictionaries found through a
@@ -1202,6 +1293,7 @@ impl Elab {
             in_spec: 0,
             in_proof: 0,
             in_erased: 0,
+            in_have: 0,
             ghost_uses: HashMap::new(),
             eq_reqs: HashMap::new(),
             desc_reqs: HashMap::new(),
@@ -1209,16 +1301,19 @@ impl Elab {
             dict_insts: Vec::new(),
             pending_inst: None,
             in_app_head: false,
+            poly_use: false,
             proof_goal: None,
             post_target: None,
             admits: Vec::new(),
             app_expected: None,
             alias_covered: false,
+            check_covered: false,
             head_checks_aliases: false,
             last_inferred: None,
             measure_obs: Vec::new(),
             ends_everywhere: Default::default(),
             rec_calls: Vec::new(),
+            spec_vias: HashMap::new(),
             seq_sizes: HashMap::new(),
             guess_groups: Vec::new(),
             guessed: HashSet::new(),
@@ -1259,6 +1354,9 @@ impl Elab {
             refined_inst_fns: HashSet::new(),
             pending_class_pres: Vec::new(),
             pending_distinct: Vec::new(),
+            pending_new: Vec::new(),
+            settled_metas: 0,
+            pending_par: Vec::new(),
             effect_count: 0,
             class_calls: Vec::new(),
             alias_dicts: Vec::new(),
@@ -2531,20 +2629,29 @@ impl Elab {
 
     /// Record `facts in cx ⊢ goal`.
     pub fn oblige(&mut self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val, only_if_nat: Option<Val>) {
-        // In a specification only a callee's precondition is checked: a spec
-        // mustn't speak of a call that can't be made (M17). A
-        // specification elaborated twice (a lemma's `ensures`) obliges once;
-        // each of several conditions at one place is its own obligation.
-        if self.in_spec > 0 {
-            if !matches!(kind, ObKind::Pre { .. } | ObKind::TypeParams { .. }) {
-                return;
-            }
-            if self.obligations.iter().any(|o| o.span == span && o.module == self.cur && o.kind == kind && o.text == text) {
-                return;
-            }
+        if !self.spec_skips(span, &kind, &text) {
+            let o = self.obligation(cx, span, kind, text, goal, only_if_nat);
+            self.obligations.push(o);
         }
-        let o = self.obligation(cx, span, kind, text, goal, only_if_nat);
-        self.obligations.push(o);
+    }
+
+    /// `oblige`, with notes for its message (where an inherited predicate
+    /// comes from, `inherited`).
+    pub fn oblige_noted(&mut self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val, notes: Vec<String>) {
+        if !self.spec_skips(span, &kind, &text) {
+            let o = self.obligation(cx, span, kind, text, goal, None);
+            self.obligations.push(Obligation { notes, ..o });
+        }
+    }
+
+    /// In a specification only a callee's precondition is checked: a spec
+    /// mustn't speak of a call that can't be made (M17). A specification
+    /// elaborated twice (a lemma's `ensures`) obliges once; each of several
+    /// conditions at one place is its own obligation.
+    fn spec_skips(&self, span: Span, kind: &ObKind, text: &str) -> bool {
+        self.in_spec > 0
+            && (!matches!(kind, ObKind::Pre { .. } | ObKind::TypeParams { .. })
+                || self.obligations.iter().any(|o| o.span == span && o.module == self.cur && o.kind == *kind && o.text == text))
     }
 
     /// A call in a typing (`r~Box (grow 1 k)`) may rely on every condition
@@ -2670,7 +2777,7 @@ impl Elab {
             .collect();
         let facts = cx.facts.iter().map(|(_, v)| rep(cx.lvl(), v)).collect();
         let goal = rep(cx.lvl(), &goal);
-        Obligation { module: module.to_string(), span, kind, text, ctx, facts, goal, only_if_nat, owner, reps: self.rep_pairs_in(givens) }
+        Obligation { module: module.to_string(), span, kind, text, ctx, facts, goal, only_if_nat, owner, reps: self.rep_pairs_in(givens), notes: Vec::new() }
     }
 
     /// Whether branches here are asked about (#633 d): the program's own
@@ -2853,7 +2960,7 @@ impl Elab {
                 continue;
             }
             let goal = self.inst_pred(p, env.clone());
-            self.oblige(cx, p.span, ObKind::Post { func: pt.func.clone(), at }, p.text.clone(), goal, None);
+            self.oblige_noted(cx, p.span, ObKind::Post { func: pt.func.clone(), at }, p.text.clone(), goal, refine::inherited(&p.text, &p.via));
         }
         let v = env.pop().unwrap_or(Val::Error);
         for inv in &pt.invariants {
@@ -2861,11 +2968,11 @@ impl Elab {
                 (None, _) => v.clone(),
                 (Some((k, last)), _) => eval(&self.g, &crate::core::Env::from(vec![v.clone()]), &Tm::Proj(Rc::new(Tm::Var(0)), k, last)),
             };
-            let mut env = inv.args.clone();
-            env.push(subject);
-            for p in &inv.preds {
-                let goal = self.inst_pred(p, env.clone());
-                self.oblige(cx, at, ObKind::CownInvariant { alias: inv.alias.clone() }, p.text.clone(), goal, None);
+            for (p, args) in &inv.preds {
+                let mut env = args.clone();
+                env.push(subject.clone());
+                let goal = self.inst_pred(p, env);
+                self.oblige_noted(cx, at, ObKind::CownInvariant { alias: inv.alias.clone() }, p.text.clone(), goal, refine::inherited(&p.text, &p.via));
             }
         }
     }
@@ -2876,10 +2983,13 @@ impl Elab {
         let ty = quote(&self.g, cx.lvl(), content);
         let (h, args) = ty.spine();
         let Tm::Def(d) = h else { return None };
-        let preds = self.alias_preds.get(d)?.clone();
+        if !self.alias_preds.contains_key(d) {
+            return None;
+        }
         let env = cx.env();
         let args = args.iter().map(|a| eval(&self.g, &env, a)).collect();
-        Some(CownInv { alias: self.g.defs[d.0 as usize].name.to_string(), preds, args, proj })
+        let preds = self.alias_chain(Some(cx), *d, args).into_iter().map(|c| (Pred { via: c.path, ..c.pred }, c.args)).collect();
+        Some(CownInv { alias: self.g.defs[d.0 as usize].name.to_string(), preds, proj })
     }
 
     pub fn prim_val(p: Prim, args: Vec<Val>) -> Val {
@@ -2918,20 +3028,37 @@ impl Elab {
 
     /// If `ty`, a type term over the first `at` locals of `cx`, is a refinement
     /// alias (`U8`), its predicates about `subject` (#500, §7.1).
-    pub fn alias_facts(&self, cx: &Cx, at: usize, ty: &Tm, subject: Val) -> Vec<(Val, String, DefId)> {
+    /// Each with the alias it is written in, and the aliases from it to
+    /// `ty`'s (`ChainPred::path`).
+    pub fn alias_facts(&self, cx: &Cx, at: usize, ty: &Tm, subject: Val) -> Vec<(Val, String, DefId, Rc<[String]>)> {
         let (h, args) = ty.spine();
         let Tm::Def(d) = h else { return Vec::new() };
-        let Some(preds) = self.alias_preds.get(d) else { return Vec::new() };
-        let prefix = cx.env.prefix(at);
-        let mut env: Vec<Val> = args.iter().map(|a| eval(&self.g, &prefix, a)).collect();
-        // The predicates as written, in this use's names: `n <= hi` of
-        // `type Bounded lo hi = n~Int, …` is `b <= 10` for `b~Bounded 0 10`.
-        let mut names = self.alias_param_names(cx, *d, &env);
-        if let Some(x) = self.alias_subject.get(d) {
-            names.push((x.to_string(), self.shown_operand(cx, &subject)));
+        if !self.alias_preds.contains_key(d) {
+            return Vec::new();
         }
-        env.push(subject);
-        preds.iter().map(|p| (self.inst_pred(p, env.clone()), rename_words(&p.text, &names), *d)).collect()
+        let prefix = cx.env.prefix(at);
+        let args: Vec<Val> = args.iter().map(|a| eval(&self.g, &prefix, a)).collect();
+        let shown = self.shown_operand(cx, &subject);
+        self.alias_chain(Some(cx), *d, args)
+            .into_iter()
+            .map(|c| {
+                // The predicates as written, in this use's names: `n <= hi` of
+                // `type Bounded lo hi = n~Int, …` is `b <= 10` for `b~Bounded 0 10`.
+                let text = rename_words(&c.pred.text, &self.alias_names(cx, c.alias, &c.args, &shown));
+                let mut env = c.args;
+                env.push(subject.clone());
+                (self.inst_pred(&c.pred, env), text, c.alias, c.path)
+            })
+            .collect()
+    }
+
+    /// `alias_param_names`, with the alias's subject shown as `subject`.
+    pub fn alias_names(&self, cx: &Cx, d: DefId, args: &[Val], subject: &str) -> Vec<(String, String)> {
+        let mut names = self.alias_param_names(cx, d, args);
+        if let Some(x) = self.alias_subject.get(&d) {
+            names.push((x.to_string(), subject.to_string()));
+        }
+        names
     }
 
     /// An alias's parameters and how to show the arguments given them, for
@@ -3124,6 +3251,19 @@ impl Elab {
         }
     }
 
+    /// Each operator's or literal's number type in `ds` still unknown, but
+    /// those in `except`, as `Nat`.
+    fn default_numeric(&mut self, ds: &[Deferred], except: &HashSet<MetaId>) {
+        for d in ds {
+            if let Val::Neutral(Head::Meta(m), _) = self.force(&d.ty) {
+                if matches!(d.kind, OpClass::Numeric | OpClass::Ordered) && !except.contains(&m) {
+                    let n = self.nat();
+                    let _ = unify(&self.g, d.lvl, &d.ty, &n);
+                }
+            }
+        }
+    }
+
     /// The type of `+ - * / %` on operands of type `ty`: `Nat` for
     /// `Nat` and its refinements, `Int` for any other number type.
     pub fn arith_base(&self, ty: &Val) -> Val {
@@ -3139,7 +3279,7 @@ impl Elab {
     /// The type of `lt op rt` on operands of type `ty`, now or, if `ty`
     /// isn't known yet, once it is (#616).
     #[allow(clippy::too_many_arguments)]
-    pub fn arith_result(&mut self, cx: &Cx, op: Prim, lt: &Tm, rt: &Tm, ty: &Val, lty: &Val, rty: &Val) -> Val {
+    pub fn arith_result(&mut self, cx: &Cx, op: Prim, lt: &Tm, rt: &Tm, ty: &Val, lty: &Val, rty: &Val, span: Span) -> Val {
         let (lc, rc) = (self.known_int(cx, lt), self.known_int(cx, rt));
         if let Val::Neutral(Head::Meta(_), _) = self.force(ty) {
             let r = self.fresh_meta_val(cx);
@@ -3152,14 +3292,77 @@ impl Elab {
                 right: rc,
                 left_ty: lty.clone(),
                 right_ty: rty.clone(),
+                cx: cx.clone(),
+                span,
+                givens: self.givens.clone(),
+                owner: self.cur_fn,
             });
             return r;
         }
         self.arith_type(op, lc, rc, ty, lty, rty)
     }
 
+    /// Whether every number literal and arithmetic on constants whose type
+    /// is unknown type `m` is known, by evaluating its predicates, to
+    /// satisfy refinement alias `alias` at `args`: true if there are none.
+    pub fn numbers_satisfy(&self, m: MetaId, alias: DefId, args: &[Val]) -> bool {
+        let Some(preds) = self.alias_preds.get(&alias) else { return true };
+        let is_m = |v: &Val| matches!(self.force(v), Val::Neutral(Head::Meta(m2), _) if m2 == m);
+        let mut values = Vec::new();
+        for d in &self.deferred {
+            if let (Some((cx, value)), true) = (&d.lit, is_m(&d.ty)) {
+                values.push(self.eval(cx, value));
+            }
+        }
+        for a in self.arith_results.iter().filter(|a| is_m(&a.result)) {
+            let (Some(l), Some(r)) = (a.left, a.right) else { return false };
+            let range = interval::combine(a.op.clone(), interval::Range::exact(l), interval::Range::exact(r), false);
+            match (range.lo, range.hi) {
+                (Some(lo), Some(hi)) if lo == hi => values.push(Val::Lit(Lit::Num(lo))),
+                _ => return false,
+            }
+        }
+        let wk = &self.g.well_known;
+        values.iter().all(|v| {
+            preds.iter().all(|p| {
+                let mut env = args.to_vec();
+                env.push(v.clone());
+                let saved = self.g.fuel.replace(crate::core::DEFAULT_FUEL);
+                let goal = crate::core::force(&self.g, self.inst_pred(p, env));
+                self.g.fuel.set(saved);
+                matches!(goal, Val::Con(c, _) if Some(c) == wk.true_con)
+            })
+        })
+    }
+
+    /// The obligations of a number literal whose type, decided after it was
+    /// inferred, is a refinement alias: its predicates, of the literal,
+    /// where the literal is.
+    fn literal_refined(&mut self, d: &Deferred, cx: &Cx, value: &Tm) {
+        let saved = std::mem::replace(&mut self.givens, d.givens.clone());
+        if let Some((alias, args)) = self.refined_alias(&d.ty) {
+            let owner = std::mem::replace(&mut self.cur_fn, d.owner);
+            let v = self.eval(cx, value);
+            self.refined_obligation(cx, alias, args, v, d.span);
+            self.cur_fn = owner;
+        }
+        self.givens = saved;
+    }
+
     fn settle_arith(&mut self, a: ArithResult) {
         let t = self.arith_type(a.op, a.left, a.right, &a.operands, &a.left_ty, &a.right_ty);
+        // A use made the result a refinement alias (`let xs = [1 - 1]`, then
+        // `xs` as a `List Pos`): every value of its range must be one.
+        let saved = std::mem::replace(&mut self.givens, a.givens.clone());
+        if let Some((alias, args)) = self.refined_alias(&a.result) {
+            let owner = std::mem::replace(&mut self.cur_fn, a.owner);
+            let mut cx = a.cx.clone();
+            let l = cx.lvl();
+            cx.bind(&self.src_text(a.span), t.clone(), Mult::Zero);
+            self.refined_obligation(&cx, alias, args, Val::var(l), a.span);
+            self.cur_fn = owner;
+        }
+        self.givens = saved;
         let _ = unify(&self.g, a.lvl, &a.result, &t);
     }
 
@@ -3170,17 +3373,28 @@ impl Elab {
         self.solve_wanted(false);
         self.solve_instances(false);
         let ds = std::mem::take(&mut self.deferred);
+        // A number literal whose type its uses made a refinement alias
+        // satisfies it; one whose type is still unknown is a `Nat` below.
         for d in &ds {
-            if let Val::Neutral(Head::Meta(_), _) = self.force(&d.ty) {
-                if matches!(d.kind, OpClass::Numeric | OpClass::Ordered) {
-                    let n = self.nat();
-                    let _ = unify(&self.g, d.lvl, &d.ty, &n);
-                }
+            if let Some((cx, value)) = &d.lit {
+                self.literal_refined(d, cx, value);
             }
         }
+        // An unknown number type is a `Nat`, unless it is arithmetic's
+        // result: that is its operands' range or type, settled first.
+        let results: HashSet<MetaId> = self
+            .arith_results
+            .iter()
+            .filter_map(|a| match self.force(&a.result) {
+                Val::Neutral(Head::Meta(m), _) => Some(m),
+                _ => None,
+            })
+            .collect();
+        self.default_numeric(&ds, &results);
         for a in std::mem::take(&mut self.arith_results) {
             self.settle_arith(a);
         }
+        self.default_numeric(&ds, &HashSet::new());
         self.solve_instances(true);
         self.retry_waiting(true);
         self.solve_wanted(true);

@@ -525,7 +525,7 @@ impl Uses<'_> {
                 }
             }
             // `++` appends in place to a left side it owns (#567).
-            E::Borrow { op: BOp::Prim(super::ir::Op::Concat, _), args, .. } => {
+            E::Borrow { op: BOp::Prim(super::ir::Op::Concat, _) | BOp::ConcatAfter | BOp::ConcatAfterAll, args, .. } => {
                 if let Some(E::Var(x)) = args.first() {
                     self.owned.insert(*x);
                 }

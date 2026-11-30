@@ -505,6 +505,16 @@ pub enum BOp {
     /// `[x, acc]`: `x ++` what `ConcatPush` accumulated in `acc`
     /// (`ck_concat_all`), each element copied once.
     ConcatAll,
+    /// `[acc, s]`: the accumulator of `f.acc` for `s ++ f xs` (§14), taken
+    /// (its last use), with the piece `s` after it (`ck_concat_after`),
+    /// starting from the empty list: for a string, bytes or array, the value
+    /// so far, `acc ++ s`, appended in place; for a list, the pieces, the
+    /// last first, `s :: acc`. Only the code `tailrec` writes accumulates
+    /// this way.
+    ConcatAfter,
+    /// `[acc, x]`: what `ConcatAfter` accumulated in `acc` (taken) `++ x`
+    /// (`ck_concat_after_all`), each piece copied once.
+    ConcatAfterAll,
 }
 
 #[derive(Clone)]
