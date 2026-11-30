@@ -34,3 +34,8 @@ lemma about n : n~comptime Nat
 fn via_let x -> y : x~Int, y~Int
     let k = 1 + 2
     power k x
+
+# A compile-time function chosen by an `if` is a value, though the `if` is
+# then called with all its arguments.
+fn chosen c x -> y : c~Bool, x~Int, y~Int
+    (if c then power else power) 2 x
