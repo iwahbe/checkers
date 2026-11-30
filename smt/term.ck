@@ -125,6 +125,18 @@ export enum Term
     Let binds body  : binds~List (Name, Term), body~Term
     Lam name s body : name~Name, s~Sort, body~Term
 
+# How many applications and leaves `t` has, not looking under a `let` or a
+# `lambda`: what a walk of its applications costs, for the solver's work.
+export fn size t -> n : t~Term, n~Nat
+    match t
+        App _ args -> 1 + sizes args
+        _          -> 1
+
+export fn sizes ts -> n : ts~List Term, n~Nat
+    match ts
+        []        -> 0
+        t :: rest -> size t + sizes rest
+
 # ── Definitions and axioms ───────────────────────────────────────────────────
 
 # A definition: `define-fun-rec`, a group of `define-funs-rec`, or
