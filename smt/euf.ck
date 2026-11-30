@@ -160,6 +160,34 @@ export fn size g -> n : g~Egraph, n~Nat
 export fn members g k -> ks : g~Egraph, k~Nat, ks~List Nat
     get_or g.members (find g k) [k]
 
+# The arguments' numbers of the term numbered `k`, if it is an
+# application of the e-graph.
+export fn args_of g k -> r : g~Egraph, k~Nat, r~Option (List Nat)
+    match node g k
+        Some n ->
+            match n.app
+                Some (_, ks) -> Some ks
+                None         -> None
+        None   -> None
+
+# The number of `t`, if the e-graph has it; it adds nothing. It looks at
+# each subterm of `t` once.
+export fn lookup g t -> r : g~Egraph, t~Term, r~Option Nat
+    match t
+        App h args ->
+            match lookup_all g args
+                Some ks -> find_app g h ks (get_or g.apps (hash h ks) [])
+                None    -> None
+        _          -> find_leaf g t g.leaves
+
+fn lookup_all g ts -> r : g~Egraph, ts~List Term, r~Option (List Nat)
+    match ts
+        []        -> Some []
+        t :: rest ->
+            match (lookup g t, lookup_all g rest)
+                (Some k, Some ks) -> Some (k :: ks)
+                _                 -> None
+
 # False if some operation ran out of fuel: then some merges congruence
 # calls for may be missing (never a wrong one).
 export fn complete g -> r : g~Egraph, r~Bool

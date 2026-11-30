@@ -4,7 +4,6 @@
 (declare-const x (L Int))
 (declare-const y (L Int))
 (declare-const a Int)
-(declare-const b Int)
 (assert (= x (cons a y)))
 (assert (not (= (hd x) a)))
 (check-sat)

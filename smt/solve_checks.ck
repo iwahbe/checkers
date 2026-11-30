@@ -127,18 +127,35 @@ fn upto i n -> r : i~Nat, n~Nat, i <= n, r~List Nat
     decreasing n - i
     if i < n then i :: upto (i + 1) n else []
 
-fn work src lim -> n : src~Bytes, lim~Nat, n~Nat
-    (solve.solve (solve.prepare (context src)) (goal src) (Limits lim)).work
-
 # 200 applications of one constructor in one class: 199 `Inject`s, made
 # again each round and told from new ones by their hash (`fresh_of`), in 3
-# rounds whatever the size. The work grows with the square of the size
-# (5335, 18162, 66316, 252626 and 985286 at 25, 50, 100, 200 and 400), as
+# rounds whatever the size. The work grows with the square of the size, as
 # the search's does for as many clauses of two literals with no datatype
-# at all, and is charged, so a smaller budget runs out rather than running
-# on: with one unit less than it used, the same query runs out.
+# at all: 6206, 19866, 69828, 259454 and 998777 at 25, 50, 100, 200 and
+# 400 (`check [worked (one_class 25) 10000000, …] == []` shows them). It is
+# charged, so a smaller budget runs out rather than running on: with one
+# unit less than it used, the same query runs out.
 let ONE_CLASS = one_class 200
 
 check solved ONE_CLASS 1000000 == Proved
-check work ONE_CLASS 1000000 == 252626
-check solved ONE_CLASS 252625 == GaveUp OutOfWork
+check worked ONE_CLASS 1000000 == 259454
+check solved ONE_CLASS 259453 == GaveUp OutOfWork
+
+# Running out of work at any point is `OutOfWork`, never `Incomplete`: a
+# selector of a datatype of two constructors, with no tester, at every
+# budget below the one that proves it.
+let SELECTOR = b"(set-logic ALL)(declare-datatypes ((L 1)) ((par (T) ((nil) (cons (hd T) (tl (L T)))))))(declare-const x (L Int))(declare-const y (L Int))(declare-const a Int)(assert (= x (cons a y)))(assert (not (= (hd x) a)))(check-sat)"
+let SELECTOR_WORK = worked SELECTOR 1000000
+
+# The budgets from `lim` below `top` at which `src` is anything but out of
+# work.
+fn not_out src lim top -> r : src~Bytes, lim~Nat, top~Nat, lim <= top, r~List Nat
+    decreasing top - lim
+    if lim < top
+        let rest = not_out src (lim + 1) top
+        if solved src lim == GaveUp OutOfWork then rest else lim :: rest
+    else
+        []
+
+check solved SELECTOR 1000000 == Proved
+check not_out SELECTOR 0 SELECTOR_WORK == []

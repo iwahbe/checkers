@@ -1,0 +1,15 @@
+; Two injectivity steps whose terms differ only deep inside, as the
+; step table's hash doesn't look: both are kept, and both needed.
+(set-logic ALL)
+(declare-sort U 0)
+(declare-datatypes ((P 0)) (((mk (fst U) (snd U)))))
+(declare-fun f (U) U)
+(declare-const a U)
+(declare-const c U)
+(declare-const d U)
+(declare-const e U)
+(declare-const g U)
+(assert (= (mk (f (f (f c))) a) (mk (f (f (f d))) a)))
+(assert (= (mk (f (f (f e))) a) (mk (f (f (f g))) a)))
+(assert (not (and (= (f (f (f c))) (f (f (f d)))) (= (f (f (f e))) (f (f (f g)))))))
+(check-sat)

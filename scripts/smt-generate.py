@@ -12,19 +12,19 @@ arguments and a predicate over it, atoms that are equalities between its
 terms or the predicate, for the equality check, #751); and datatypes
 (`datatypes`: a list with a parameter and a pair, their constructors,
 selectors and testers, atoms that are equalities and testers, for the
-datatype steps, #799). It answers each with
-OURS (`smt/main.ck`
+datatype steps, #799). It answers each with OURS (`smt/main.ck`
 built: `OURS < QUERY`) and with `z3 -in`, prints how many got each pair of
-answers, and exits 1 if OURS answered `unsat` where Z3 did not, or, for a
-propositional or an equality query, anything but `unsat` where Z3 answered
-`unsat` (an equality query applies no function to a `Bool`, so the
-equality check decides it), printing those queries. A datatype query
-Z3 answers `unsat` and OURS doesn't is counted, not an error: the datatype
-steps leave acyclicity out (`x` is never `(cons a x)`), or if `OURS why` doesn't say `valid: …` of a query
-OURS answers `unsat`. For each query OURS refutes it also asks `OURS why`
-how many clauses the refutation learned (none when unit propagation alone
-refutes it; at least one when the search needed a decision), and prints how
-many needed one and the largest refutations.
+answers, and exits 1, printing those queries, if OURS answered `unsat`
+where Z3 did not; if, for a propositional or an equality query, OURS
+answered anything but `unsat` where Z3 answered `unsat` (an equality query
+applies no function to a `Bool`, so the equality check decides it); or if
+`OURS why` doesn't say `valid: …` of a query OURS answers `unsat`. A
+datatype query Z3 answers `unsat` and OURS doesn't is counted, not an
+error: the datatype steps leave out that some tester holds and acyclicity
+(`x` is never `(cons a x)`). For each query OURS refutes it also asks
+`OURS why` how many clauses the refutation learned (none when unit
+propagation alone refutes it; at least one when the search needed a
+decision), and prints how many needed one and the largest refutations.
 """
 
 import random
