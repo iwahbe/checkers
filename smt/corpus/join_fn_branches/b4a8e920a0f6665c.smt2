@@ -1,0 +1,12 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-fun |#std.prelude.not| (Bool) Bool)
+(declare-const |#c#0| Bool)
+(assert (|#std.prelude.not| |#c#0|))
+(assert (= |#c#0| true))
+(assert (not false))
+(check-sat)
+(get-value (|#c#0|))
+;; reachable?

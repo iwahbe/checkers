@@ -1,0 +1,20 @@
+fn zeros xs =
+    total[Some 0] xs
+
+fn bigs xs =
+    total[Some 304371277216207601664] xs
+
+fn total[Some 0] xs =
+    match xs
+        [] ->
+            0
+        x :: xs1 ->
+            0 + (total[Some 0] xs1)
+
+fn total[Some 304371277216207601664] xs =
+    match xs
+        [] ->
+            0
+        x :: xs1 ->
+            304371277216207601664 + (total[Some 304371277216207601664] xs1)
+
