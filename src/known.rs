@@ -68,20 +68,23 @@ impl Hasher for Fx {
 /// A map hashed by `Fx`.
 pub type FxMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<Fx>>;
 
-/// A 128-bit hash of a value's description, from two differently seeded
-/// hashers: what tells values apart across graphs.
+/// A 128-bit hash of a value's description: what tells values apart
+/// across graphs, and what names a value in keys (static data, staging's
+/// expansions, specializations), so different descriptions must not hash
+/// alike. Two SipHash-1-3 runs over the description, each after a byte of
+/// its own: SipHash mixes every bit of each word it reads into its whole
+/// state, so no change to a description cancels another (`Fx` is linear
+/// in a word's top bit: flipping bit 63 of one word and bit 4 of the next
+/// gives its state back, and two seeds of it differ in nothing that
+/// changes that).
 pub fn hash128(f: impl Fn(&mut dyn Hasher)) -> u128 {
-    let mut a = Fx(0x243f_6a88_85a3_08d3);
-    let mut b = Fx(0x1319_8a2e_0370_7344);
-    f(&mut a);
-    f(&mut b);
-    // A final mix, so the last word written moves every bit.
-    let mix = |x: u64| {
-        let x = (x ^ (x >> 33)).wrapping_mul(0xff51_afd7_ed55_8ccd);
-        let x = (x ^ (x >> 33)).wrapping_mul(0xc4ce_b9fe_1a85_ec53);
-        x ^ (x >> 33)
+    let run = |lane: u8| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        h.write_u8(lane);
+        f(&mut h);
+        h.finish()
     };
-    (mix(a.finish()) as u128) << 64 | mix(b.finish()) as u128
+    (run(0) as u128) << 64 | run(1) as u128
 }
 
 /// A node: a value whose parts are earlier nodes of the same graph.
@@ -535,6 +538,21 @@ mod tests {
         let (k, _) = chain(1000);
         // `Unit`, the two numbers, and one node per link.
         assert_eq!(k.len(), 3 + 1000);
+    }
+
+    /// Numbers differing in bit 63 of one word and bit 4 of the next: a
+    /// change a linear hash undoes.
+    #[test]
+    fn numbers_differing_across_words_hash_apart() {
+        let x: i128 = 1 << 70;
+        let y = x ^ (1 << 63) ^ (1 << 68);
+        let hash = |n: Node| {
+            let mut b = Builder::default();
+            let id = b.add(n);
+            b.finish().hash_of(id)
+        };
+        assert_ne!(hash(Node::Int(x)), hash(Node::Int(y)));
+        assert_ne!(hash(Node::Big(BigInt::from(x) << 64)), hash(Node::Big(BigInt::from(y) << 64)));
     }
 
     #[test]
