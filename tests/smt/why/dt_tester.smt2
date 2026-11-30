@@ -1,0 +1,10 @@
+; A tester at another constructor's application is false.
+(set-logic ALL)
+(declare-datatypes ((L 1)) ((par (T) ((nil) (cons (hd T) (tl (L T)))))))
+(declare-const x (L Int))
+(declare-const y (L Int))
+(declare-const a Int)
+(assert (= x (cons a y)))
+(assert (is-nil x))
+(assert (not false))
+(check-sat)

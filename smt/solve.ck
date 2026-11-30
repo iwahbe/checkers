@@ -11,12 +11,14 @@
 # An assignment it finds is checked against equality and congruence
 # (`smt.euf`, #751); one equality rules out gives the clauses that rule it
 # out, equality's axioms as `Refl`, `Symm`, `Trans` and `Cong` steps, and
-# the search runs again with them (theory clauses on demand). A refutation
-# it finds is the clauses it used and the clauses it learned, each learned
-# one a `Resolve` step. Where an assignment survives the check it gives up
-# (`Incomplete`): that is not a model of the query, so it never answers
-# `Invalid`; that needs the other theories (S6d, S6e). The search is not
-# proved; its answers are checked.
+# the search runs again with them (theory clauses on demand). The same
+# e-graph gives the datatype steps it calls for (`SelCon`, `IsCon`,
+# `Distinct`, `Inject`, `Shape`, #799), which go to the next round too. A
+# refutation it finds is the clauses it used and the clauses it learned,
+# each learned one a `Resolve` step. Where an assignment survives the check
+# and calls for no new step it gives up (`Incomplete`): that is not a model
+# of the query, so it never answers `Invalid`; that needs the other
+# theories (S6d, S6e). The search is not proved; its answers are checked.
 
 module solve
 
@@ -26,7 +28,8 @@ import term (Term, Context, ConstOf, Var, App, Let, Lam)
 import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq)
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
-import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong)
+import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
+import cert (Linear, EqLe, EqGe, Split)
 import euf
 
 # How much work `solve` may do, in its own units (#72, design 5): here, one
@@ -45,9 +48,11 @@ export enum GiveUp
     # Nothing left to try: the search found an assignment of true and false
     # to the atoms that satisfies every clause it has (the Boolean
     # structure of the facts and the goal taken as false, and the clauses
-    # equality added), and that equality and congruence don't rule out.
-    # That is not a model of the query: another theory (arithmetic,
-    # datatypes, arrays, quantifiers) may make it impossible.
+    # equality and the datatype steps added), that equality and congruence
+    # don't rule out, and that calls for no datatype step not yet added.
+    # That is not a model of the query: another theory (arithmetic, arrays,
+    # quantifiers), or what the datatype steps leave out (that some tester
+    # holds, and acyclicity), may make it impossible.
     Incomplete
 
 # The work shared by every goal under `c`. Persistent: extending it with
@@ -87,8 +92,8 @@ export fn verdict a -> v : a~Answer c goal, v~Verdict
 # (`cert.checks` accepting it or not), how many clauses it learned from
 # conflicts in its last round (the one that found it): none when unit
 # propagation alone found it. 0 where it found none. `rounds` is the round it
-# ended in: 1 for the first search, one more each time equality added
-# clauses; 0 if the first round's clauses weren't made.
+# ended in: 1 for the first search, one more each time equality or the
+# datatype steps added clauses; 0 if the first round's clauses weren't made.
 export record Outcome c goal lim : c~ghost Context, goal~ghost Term, lim~ghost Limits
     answer~Answer c goal
     work~Nat, work <= lim.work
@@ -104,17 +109,21 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
     if not made.done
         Outcome (Unknown OutOfWork None) spent 0 0
     else
-        rounds p goal lim made.inputs [] made.left 1
+        rounds p goal lim made.inputs (steps_for (lits_in made.inputs 0)) [] made.left 1
 
 # The search over `inputs`, and, while what it finds is an assignment that
-# equality rules out, again with the clauses that rule it out added
-# (`equality`, `step_inputs`): equality's axioms, which `cert.checks`
-# checks like any other step. `theory` are the steps added so far. Every
-# round spends work, so the rounds end.
-fn rounds p goal lim inputs theory budget round -> r : p~Prepared c, goal~Term, lim~Limits, inputs~List Input,
-                                                       theory~List Step,
-                                                       budget~Nat, budget <= lim.work, round~Nat, r~Outcome c goal lim
-    decreasing budget
+# equality rules out, or that calls for datatype steps not yet added, again
+# with those clauses added (`equality`, `datatypes`, `step_inputs`):
+# equality's axioms and datatypes', which `cert.checks` checks like any
+# other step. `known` are the steps added so far, and `shapes` the
+# `Shape`s the query's terms may call for, found in the first round
+# (`candidates`) and never again. Every round spends work, so the rounds
+# end.
+fn rounds p goal lim inputs known shapes budget round -> r : p~Prepared c, goal~Term, lim~Limits, inputs~List Input,
+                                                             known~Steps, shapes~List Candidate,
+                                                             budget~Nat, budget <= lim.work, round~Nat,
+                                                             r~Outcome c goal lim
+    decreasing (budget, 1)
     let c = p.context
     let numbered = numbered_clauses inputs budget
     if not numbered.done
@@ -132,8 +141,8 @@ fn rounds p goal lim inputs theory budget round -> r : p~Prepared c, goal~Term, 
                     # The checker refused what the search found: the
                     # goal isn't a closed `Bool` term of `c` (never so
                     # for a query's, `smtlib.query_goal_boolean`), or
-                    # the search or the equality check has a bug. Never
-                    # an answer.
+                    # the search, the equality check or the datatype pass
+                    # has a bug. Never an answer.
                     Outcome (Unknown (Unsupported "a refutation `cert.checks` rejects") None) work learned round
             Satisfied values              ->
                 let vals = array.from_list values
@@ -142,42 +151,149 @@ fn rounds p goal lim inputs theory budget round -> r : p~Prepared c, goal~Term, 
                     # one isn't: a bug. Never an answer.
                     Outcome (Unknown (Unsupported "an assignment the search found doesn't satisfy its clauses") None) work 0 round
                 else
-                    let checked = equality c atoms vals found.left
-                    match checked.found
-                        Consistent      ->
-                            if checked.complete
-                                Outcome (Unknown Incomplete None) (lim.work - checked.left) 0 round
-                            else
-                                Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - checked.left) 0 round
-                        Short           ->
-                            Outcome (Unknown (Unsupported "an explanation of an equality ran out of fuel") None) (lim.work - checked.left) 0 round
-                        NoWork          -> Outcome (Unknown OutOfWork None) (lim.work - checked.left) 0 round
-                        Conflicts steps ->
-                            # Comparing each step with those before it:
-                            # charged as `steps` times all the steps.
-                            let cost = list.length steps * (list.length theory + list.length steps)
-                            if cost + 1 > checked.left
-                                Outcome (Unknown OutOfWork None) lim.work 0 round
-                            else
-                                let fresh = new_steps steps theory []
-                                if fresh == []
+                    let cands = if round == 1 then candidates_of c (array.to_list atoms) found.left else Cands shapes found.left True
+                    if not cands.done
+                        Outcome (Unknown OutOfWork None) lim.work 0 round
+                    else
+                        let checked = equality c atoms vals cands.list cands.left
+                        match checked.found
+                            Consistent      ->
+                                let f = fresh_of checked.instances known [] checked.left
+                                if not f.done
+                                    Outcome (Unknown OutOfWork None) lim.work 0 round
+                                else if f.steps != []
+                                    again p goal lim inputs f.known cands.list f.steps f.left budget round
+                                else if checked.complete
+                                    Outcome (Unknown Incomplete None) (lim.work - f.left) 0 round
+                                else
+                                    Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - f.left) 0 round
+                            Short           ->
+                                Outcome (Unknown (Unsupported "an explanation of an equality ran out of fuel") None) (lim.work - checked.left) 0 round
+                            NoWork          -> Outcome (Unknown OutOfWork None) (lim.work - checked.left) 0 round
+                            Conflicts steps ->
+                                let f = fresh_of steps known [] checked.left
+                                if not f.done
+                                    Outcome (Unknown OutOfWork None) lim.work 0 round
+                                else if f.steps == []
                                     # Not expected: the clauses of a conflict
                                     # rule out the assignment by unit
                                     # propagation, so a search that already
                                     # had them can't have found it. A bug if
                                     # it happens; never an answer.
-                                    Outcome (Unknown (Unsupported "the equality check found only clauses the search already had") None) (lim.work - checked.left) 0 round
+                                    Outcome (Unknown (Unsupported "the equality check found only clauses the search already had") None) (lim.work - f.left) 0 round
                                 else
-                                    match step_inputs c goal fresh
-                                        Some more ->
-                                            rounds p goal lim (inputs ++ more) (theory ++ fresh) (checked.left - cost - 1) (round + 1)
-                                        None      ->
-                                            # Not expected: equality makes
-                                            # its steps from the e-graph's
-                                            # terms, closed and of one sort.
-                                            Outcome (Unknown (Unsupported "a step the equality check made has no clause") None) (lim.work - checked.left) 0 round
+                                    let more = fresh_of checked.instances f.known [] f.left
+                                    if not more.done
+                                        Outcome (Unknown OutOfWork None) lim.work 0 round
+                                    else
+                                        again p goal lim inputs more.known cands.list (f.steps ++ more.steps) more.left budget round
             Failed what                   -> Outcome (Unknown (Unsupported ("the search erred: " ++ what)) None) work 0 round
             Exhausted                     -> Outcome (Unknown OutOfWork None) work 0 round
+
+# The steps added so far, in a table by `step_hash`, as `Atoms` keeps the
+# atoms: telling a step made again (the datatype pass makes its steps again
+# each round) from a new one costs the steps in its bucket, not all of them.
+# It has at least as many buckets as steps (`fresh_of` grows it).
+record Steps
+    buckets~Array (List Step), len buckets >= 1
+    count~Nat
+
+# A table sized for `n` steps, as `Atoms` is (`buckets_for`).
+fn steps_for n -> r : n~Nat, r~Steps
+    Steps (array.repeat (buckets_for n 1) []) 0
+
+# A hash of a step: equal steps have equal hashes.
+fn step_hash s -> h : s~Step, h~Nat
+    match s
+        Fact k            -> mix 1 k
+        NotGoal           -> 2
+        Structure t which -> mix (mix 3 (hash t 3)) which
+        Resolve _ hints   -> mix 4 (list.length hints)
+        Refl a            -> mix 5 (hash a 3)
+        Symm a b          -> mix (mix 6 (hash a 3)) (hash b 3)
+        Trans a b d       -> mix (mix (mix 7 (hash a 3)) (hash b 3)) (hash d 3)
+        Cong h xs ys      -> hash_all ys 2 (hash_all xs 2 (mix 8 (head_hash h)))
+        SelCon t j        -> mix (mix 9 (hash t 3)) j
+        IsCon t l         -> mix (mix 10 (hash t 3)) l
+        Distinct t u      -> mix (mix 11 (hash t 3)) (hash u 3)
+        Inject t u j      -> mix (mix (mix 12 (hash t 3)) (hash u 3)) j
+        Shape x k         -> mix (mix 13 (hash x 3)) k
+        Linear ls ks      -> mix (mix 14 (list.length ls)) (list.length ks)
+        EqLe a b          -> mix (mix 15 (hash a 3)) (hash b 3)
+        EqGe a b          -> mix (mix 16 (hash a 3)) (hash b 3)
+        Split a b         -> mix (mix 17 (hash a 3)) (hash b 3)
+
+# The steps of `steps` that aren't in `known` or before them in `steps`, in
+# order, and `known` with them added, within `budget`: a unit per step and
+# per step of its bucket it is compared with.
+record Fresh
+    steps~List Step
+    known~Steps
+    left~Nat
+    done~Bool
+
+fn fresh_of steps known acc budget -> r : steps~List Step, known~Steps, acc~List Step, budget~Nat, r~Fresh,
+                                          r.left <= budget
+    match steps
+        []        -> Fresh (list.reverse acc) known budget True
+        s :: rest ->
+            let n = len known.buckets
+            let b = step_hash s % n
+            let bucket = known.buckets[b]
+            let cost = 1 + list.length bucket
+            if cost > budget
+                Fresh [] known 0 False
+            else if list.contains bucket s
+                fresh_of rest known acc (budget - cost)
+            else
+                let added = Steps (array.set known.buckets b (s :: bucket)) (known.count + 1)
+                if added.count <= n
+                    fresh_of rest added (s :: acc) (budget - cost)
+                else if cost + added.count > budget
+                    Fresh [] known 0 False
+                else
+                    fresh_of rest (grown added) (s :: acc) (budget - cost - added.count)
+
+# The table's steps in a table with twice the buckets: a unit per step
+# (charged by `fresh_of`).
+fn grown known -> r : known~Steps, r~Steps
+    insert_all (flatten (array.to_list known.buckets)) (Steps (array.repeat (2 * len known.buckets) []) 0)
+
+fn flatten xss -> r : xss~List (List Step), r~List Step
+    match xss
+        []         -> []
+        xs :: rest -> xs ++ flatten rest
+
+fn insert_all steps known -> r : steps~List Step, known~Steps, r~Steps
+    match steps
+        []        -> known
+        s :: rest ->
+            let b = step_hash s % len known.buckets
+            insert_all rest (Steps (array.set known.buckets b (s :: known.buckets[b])) (known.count + 1))
+
+# The next round, with the steps `fresh` added, from the work `left`: a
+# unit for the round, and the clauses' (`step_inputs`).
+fn again p goal lim inputs known shapes fresh left budget round -> r : p~Prepared c, goal~Term, lim~Limits,
+                                                                       inputs~List Input, known~Steps,
+                                                                       shapes~List Candidate, fresh~List Step, left~Nat,
+                                                                       budget~Nat, left <= budget, budget <= lim.work,
+                                                                       round~Nat, r~Outcome c goal lim
+    decreasing (budget, 0)
+    let c = p.context
+    if left == 0
+        Outcome (Unknown OutOfWork None) lim.work 0 round
+    else
+        match step_inputs c goal fresh (left - 1)
+            Some made ->
+                if made.done
+                    rounds p goal lim (inputs ++ made.inputs) known shapes made.left (round + 1)
+                else
+                    Outcome (Unknown OutOfWork None) lim.work 0 round
+            None      ->
+                # Not expected: equality and datatypes make their steps from
+                # the e-graph's terms, closed and of one sort. A bug if it
+                # happens; never an answer.
+                Outcome (Unknown (Unsupported "a step the equality or datatype check made has no clause") None) (lim.work - left) 0 round
 
 # Whether every clause has a literal true under `values` (atom `v`'s value
 # is `values[v]`).
@@ -315,7 +431,7 @@ fn lits_in inputs n -> r : inputs~List Input, n~Nat, r~Nat
         i :: rest -> lits_in rest (n + list.length i.lits)
 
 # The least power of 2 from `size` that is at least `2 n`.
-fn buckets_for n size -> r : n~Nat, size~Nat, size >= 1, r~Nat
+fn buckets_for n size -> r : n~Nat, size~Nat, size >= 1, r~Nat, r >= 1
     decreasing if size >= 2 * n then 0 else 2 * n - size
     if size >= 2 * n then size else buckets_for n (2 * size)
 
@@ -396,10 +512,11 @@ fn mix h x -> r : h~Nat, x~Nat, r~Nat
 # `Cong` of them and the structure of the equality it gives). `=` between
 # `Bool`s is a connective (`term.IffOf`), not an equality here.
 #
-# What isn't a conflict here, and stays `Incomplete`: two different
-# numerals, constructors or other values in one class (arithmetic and
-# datatypes are their own theories), and anything under a `let` or a
-# `lambda` (a leaf of the e-graph).
+# What isn't a conflict here: two different constructors' applications in
+# one class, which the datatype steps rule out (`datatypes`, below). What
+# stays `Incomplete`: two different numerals or other values in one class
+# (arithmetic is its own theory), and anything under a `let` or a `lambda`
+# (a leaf of the e-graph).
 
 enum Found
     Consistent
@@ -410,8 +527,6 @@ enum Found
 
 record Checked
     found~Found
-    # Whether the e-graph's closure finished (`euf.complete`).
-    complete~Bool
     left~Nat
 
 # An equality atom's sides, if they aren't `Bool`s.
@@ -430,7 +545,7 @@ fn is_predicate t -> r : t~Term, r~Bool
         App _ _        -> term.structure t == term.Atom
         _              -> False
 
-record Split
+record Kinds
     equal~List (Term, Term, Term)
     unequal~List (Term, Term, Term)
     holds~List Term
@@ -438,8 +553,8 @@ record Split
 
 # The atoms by kind, with their values: atom `v` is `atoms[v]`, its value
 # `values[v]`.
-fn split c atoms values v acc -> r : c~Context, atoms~Array Term, values~Array Bool, v~Nat, v <= len atoms, acc~Split,
-                                     r~Split
+fn split c atoms values v acc -> r : c~Context, atoms~Array Term, values~Array Bool, v~Nat, v <= len atoms, acc~Kinds,
+                                     r~Kinds
     decreasing len atoms - v
     if v < len atoms
         let t = atoms[v]
@@ -447,12 +562,12 @@ fn split c atoms values v acc -> r : c~Context, atoms~Array Term, values~Array B
         let next = match sides c t
             Some (x, y) ->
                 if b
-                    Split ((x, y, t) :: acc.equal) acc.unequal acc.holds acc.fails
+                    Kinds ((x, y, t) :: acc.equal) acc.unequal acc.holds acc.fails
                 else
-                    Split acc.equal ((x, y, t) :: acc.unequal) acc.holds acc.fails
+                    Kinds acc.equal ((x, y, t) :: acc.unequal) acc.holds acc.fails
             None        ->
                 if is_predicate t
-                    if b then Split acc.equal acc.unequal (t :: acc.holds) acc.fails else Split acc.equal acc.unequal acc.holds (t :: acc.fails)
+                    if b then Kinds acc.equal acc.unequal (t :: acc.holds) acc.fails else Kinds acc.equal acc.unequal acc.holds (t :: acc.fails)
                 else
                     acc
         split c atoms values (v + 1) next
@@ -485,31 +600,45 @@ fn add_terms g ts -> r : g~euf.Egraph, ts~List Term, r~euf.Egraph
             let (g1, _) = euf.add g t
             add_terms g1 rest
 
+# An assignment checked: what equality found, whether the e-graph's
+# closure finished, the datatype steps the e-graph calls for (`datatypes`),
+# and the work left.
+record Assessed
+    found~Found
+    complete~Bool
+    instances~List Step
+    left~Nat
+
 # The assignment `values` of `atoms`, checked against equality within
-# `budget`. Charged: four units per atom (looking at it, adding the terms
-# it brings, at most two, and merging at most once), a unit per pair of
-# applications compared, and the explanations' work (`euf.explain`: a
-# unit per pair explained and per step made). Not charged: the e-graph's
-# closure inside `add` and `merge`, which its own fuel bounds (`count² + 1`
-# per call, `count` the terms added). Running out leaves no work
-# (`NoWork`, `left` 0).
-fn equality c atoms values budget -> r : c~Context, atoms~Array Term, values~Array Bool, budget~Nat, r~Checked,
-                                         r.left <= budget
+# `budget`, and the datatype steps its e-graph calls for (`datatypes`,
+# with the `Shape`s of `shapes`). Charged: four units per atom (looking at
+# it, adding the terms it brings, at most two, and merging at most once),
+# a unit per pair of applications compared, the explanations' work
+# (`euf.explain`: a unit per pair explained and per step made), and the
+# datatype pass's. Not charged: the e-graph's closure inside `add` and
+# `merge`, which its own fuel bounds (`count² + 1` per call, `count` the
+# terms added). Running out leaves no work (`NoWork`, `left` 0).
+fn equality c atoms values shapes budget -> r : c~Context, atoms~Array Term, values~Array Bool, shapes~List Candidate,
+                                                budget~Nat, r~Assessed, r.left <= budget
     if 4 * len atoms > budget
-        Checked NoWork True 0
+        Assessed NoWork True [] 0
     else
-        let s = split c atoms values 0 (Split [] [] [] [])
+        let s = split c atoms values 0 (Kinds [] [] [] [])
         let (g1, unequal) = add_sides (merge_all euf.empty s.equal) s.unequal
         # The predicates' terms are added for their congruences; `against`
         # adds their arguments again, and uses the e-graph that gives.
         let g = add_terms g1 (s.holds ++ s.fails)
         let left = budget - 4 * len atoms
         let a = unequal_conflicts g unequal [] left
-        match a.found
-            Conflicts first ->
-                let b = predicate_conflicts g s.holds s.fails first a.left
-                Checked b.found (euf.complete g) b.left
-            _               -> Checked a.found (euf.complete g) a.left
+        let e = match a.found
+            Conflicts first -> predicate_conflicts g s.holds s.fails first a.left
+            _               -> a
+        match e.found
+            NoWork -> Assessed NoWork (euf.complete g) [] 0
+            Short  -> Assessed Short (euf.complete g) [] e.left
+            _      ->
+                let d = datatypes c g s.holds shapes e.left
+                if d.done then Assessed e.found (euf.complete g) d.steps d.left else Assessed NoWork (euf.complete g) [] 0
 
 # How an explanation within the work left ended, for `Checked`: its steps,
 # or why there are none.
@@ -524,13 +653,13 @@ fn ending e -> r : e~euf.Explanation, r~Option Found
 fn unequal_conflicts g ts steps budget -> r : g~euf.Egraph, ts~List (Nat, Nat), steps~List Step, budget~Nat, r~Checked,
                                               r.left <= budget
     match ts
-        []             -> Checked (Conflicts steps) True budget
+        []             -> Checked (Conflicts steps) budget
         (a, b) :: rest ->
             match euf.explain g a b budget
                 Some e ->
                     match ending e
-                        Some NoWork -> Checked NoWork True 0
-                        Some other  -> Checked other True e.left
+                        Some NoWork -> Checked NoWork 0
+                        Some other  -> Checked other e.left
                         None        -> unequal_conflicts g rest (steps ++ e.steps) e.left
                 None   -> unequal_conflicts g rest steps budget
 
@@ -539,7 +668,7 @@ fn unequal_conflicts g ts steps budget -> r : g~euf.Egraph, ts~List (Nat, Nat), 
 fn predicate_conflicts g holds fails steps budget -> r : g~euf.Egraph, holds~List Term, fails~List Term, steps~List Step,
                                                          budget~Nat, r~Checked, r.left <= budget
     match holds
-        []        -> Checked (if steps == [] then Consistent else Conflicts steps) True budget
+        []        -> Checked (if steps == [] then Consistent else Conflicts steps) budget
         t :: rest ->
             let one = against g t fails steps budget
             match one.found
@@ -549,10 +678,10 @@ fn predicate_conflicts g holds fails steps budget -> r : g~euf.Egraph, holds~Lis
 fn against g t fails steps budget -> r : g~euf.Egraph, t~Term, fails~List Term, steps~List Step, budget~Nat, r~Checked,
                                          r.left <= budget
     match fails
-        []        -> Checked (Conflicts steps) True budget
+        []        -> Checked (Conflicts steps) budget
         u :: rest ->
             if budget == 0
-                Checked NoWork True 0
+                Checked NoWork 0
             else
                 let one = congruence g t u (budget - 1)
                 match one.found
@@ -567,24 +696,24 @@ fn congruence g t u budget -> r : g~euf.Egraph, t~Term, u~Term, budget~Nat, r~Ch
     match (t, u)
         (App h xs, App k ys) ->
             if h != k or list.length xs != list.length ys
-                Checked Consistent True budget
+                Checked Consistent budget
             else
                 let (g1, ks) = euf.add_all g xs
                 let (g2, ls) = euf.add_all g1 ys
                 match euf.explain_all g2 (differing ks ls) budget
                     Some e ->
                         match ending e
-                            Some NoWork -> Checked NoWork True 0
-                            Some other  -> Checked other True e.left
+                            Some NoWork -> Checked NoWork 0
+                            Some other  -> Checked other e.left
                             None        ->
                                 let p = cert.eq t u
                                 let more = [Cong h xs ys, Structure p 0, Structure p 1, Structure p 2, Structure p 3]
                                 if list.length more > e.left
-                                    Checked NoWork True 0
+                                    Checked NoWork 0
                                 else
-                                    Checked (Conflicts (e.steps ++ more)) True (e.left - list.length more)
-                    None   -> Checked Consistent True budget
-        _                    -> Checked Consistent True budget
+                                    Checked (Conflicts (e.steps ++ more)) (e.left - list.length more)
+                    None   -> Checked Consistent budget
+        _                    -> Checked Consistent budget
 
 # The pairs of arguments that differ.
 fn differing ks ls -> r : ks~List Nat, ls~List Nat, r~List (Nat, Nat)
@@ -592,21 +721,363 @@ fn differing ks ls -> r : ks~List Nat, ls~List Nat, r~List (Nat, Nat)
         (k :: kr, l :: lr) -> if k == l then differing kr lr else (k, l) :: differing kr lr
         _                  -> []
 
-# The steps of `steps` that aren't in `old` or before them in `steps`.
-fn new_steps steps old acc -> r : steps~List Step, old~List Step, acc~List Step, r~List Step
+# Each step as an input: its clause and the step, within `budget`, a unit
+# per step and per application and leaf of its clause's atoms
+# (`cert.step_clause` builds them, and `Shape`'s finds its subject's sort);
+# `None` if a step has no clause.
+fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step, budget~Nat, r~Option Made,
+                                          match r
+                                              Some m -> m.left <= budget
+                                              None   -> True
     match steps
-        []        -> list.reverse acc
-        s :: rest -> if list.contains old s or list.contains acc s then new_steps rest old acc else new_steps rest old (s :: acc)
-
-# Each step as an input: its clause and the step; `None` if a step has no
-# clause (`cert.step_clause`).
-fn step_inputs c goal steps -> r : c~Context, goal~Term, steps~List Step, r~Option (List Input)
-    match steps
-        []        -> Some []
+        []        -> Some (Made [] budget True)
         s :: rest ->
-            match (cert.step_clause c goal s, step_inputs c goal rest)
-                (Some cl, Some more) -> Some (Input cl s :: more)
-                _                    -> None
+            match cert.step_clause c goal s
+                Some cl ->
+                    let cost = 1 + terms_size (cert.atoms cl)
+                    if cost > budget
+                        Some (Made [] 0 False)
+                    else
+                        match step_inputs c goal rest (budget - cost)
+                            Some more -> Some (Made (Input cl s :: more.inputs) more.left more.done)
+                            None      -> None
+                None    -> None
+
+# ── Datatypes ────────────────────────────────────────────────────────────────
+# The datatype steps (#799) an assignment's e-graph calls for, on terms it
+# already has. In a class with constructor applications, `t` the first of
+# them:
+#
+# - another, `u`, of a different constructor: `Distinct t u` (the next
+#   round's equality check then explains `(= t u)`, which its clause makes
+#   false);
+# - another, `u`, of the same constructor, whose field `j` is in another
+#   class than `t`'s: `Inject t u j`;
+# - a selector `(sel_j a)`, `a` in the class: `SelCon t j`, if it is `t`'s
+#   constructor's selector (at another, nothing: `wrong_sel`);
+# - a tester `(is_l a)`, `a` in the class: `IsCon t l`.
+#
+# And `Shape x k` for each of `shapes` whose `x` has no constructor
+# application in its class and whose tester, if it has one, is true.
+#
+# Each step's clause goes to the next round's search, whose e-graph then
+# has its atoms; their congruences with the terms above (`(sel_j a)` with
+# `(sel_j t)`) are equality's. **Why the steps are finitely many:**
+# `SelCon`, `IsCon`, `Distinct` and `Inject` take a constructor
+# application and a head of the e-graph, and the new terms they name
+# (`(sel_j t)`, `(is_l t)`) are none of these; `Shape`s are triggered only
+# by `shapes`, found once from the query's own terms (`candidates`), never
+# by a term a step introduced.
+#
+# An equality between `Bool`s that a `SelCon` or an `Inject` names (a
+# field of sort `Bool`) is a connective, so the pass adds its structure's
+# clauses too, as `congruence` does (`bool_structure`).
+#
+# Charged: a unit per term looked at (in each pass), per pair of
+# constructor applications compared, per field compared, per step made and
+# per structure clause; per candidate looked at, with the true atoms it is
+# looked up in and its subject's size (`euf.lookup`); and, for the
+# candidates of the first round, a unit per subterm and per term of its
+# bucket in the table of those seen (`candidates`).
+
+# A `Shape` the query's terms may call for: `x` of a datatype with
+# constructor `k`, when `tester` is true; with no tester (`x` a selector's
+# argument, its datatype with one constructor), always.
+record Candidate
+    x~Term
+    k~Nat
+    tester~Option Term
+
+record Cands
+    list~List Candidate
+    left~Nat
+    done~Bool
+
+# The terms looked at, in a table by `hash`, as `Atoms` keeps the atoms.
+record Seen
+    buckets~Array (List Term)
+
+# The `Shape`s the terms `todo` and their subterms may call for (not
+# looking under a `let` or a `lambda`), each term looked at once, within
+# `budget`: a unit per term and per term of its bucket it is compared with,
+# and per candidate compared with those found.
+fn candidates c todo seen acc budget -> r : c~Context, todo~List Term, seen~Seen, acc~List Candidate, budget~Nat,
+                                            r~Cands, r.left <= budget
+    decreasing budget
+    match todo
+        []        -> Cands (list.reverse acc) budget True
+        t :: rest ->
+            let n = len seen.buckets
+            let b = if n == 0 then 0 else hash t 3 % n
+            let bucket = if b < n then seen.buckets[b] else []
+            let cost = 1 + list.length bucket
+            if cost > budget
+                Cands [] 0 False
+            else if list.contains bucket t or b >= n
+                candidates c rest seen acc (budget - cost)
+            else
+                let more = Seen (array.set seen.buckets b (t :: bucket))
+                match t
+                    App h args ->
+                        match candidate c h args
+                            Some x ->
+                                if cost + list.length acc > budget
+                                    Cands [] 0 False
+                                else
+                                    let found = if list.contains acc x then acc else x :: acc
+                                    candidates c (args ++ rest) more found (budget - cost - list.length acc)
+                            None   -> candidates c (args ++ rest) more acc (budget - cost)
+                    _          -> candidates c rest more acc (budget - cost)
+
+# The candidates of the atoms `atoms`, within `budget`, in a table sized
+# for them as `Atoms` is (`buckets_for`).
+fn candidates_of c atoms budget -> r : c~Context, atoms~List Term, budget~Nat, r~Cands, r.left <= budget
+    candidates c atoms (Seen (array.repeat (buckets_for (4 * list.length atoms) 1) [])) [] budget
+
+fn candidate c h args -> r : c~Context, h~Head, args~List Term, r~Option Candidate
+    match (h, args)
+        (Is _ k, [x])    -> Some (Candidate x k (Some (App h args)))
+        (Sel d _ _, [x]) -> if one_constructor (term.signature c) d then Some (Candidate x 0 None) else None
+        _                -> None
+
+fn one_constructor sig d -> r : sig~term.Sig, d~Nat, r~Bool
+    d < len sig.datatypes and list.length sig.datatypes[d].ctors == 1
+
+record Instances
+    steps~List Step
+    left~Nat
+    done~Bool
+
+# The datatype steps the e-graph `g` calls for, `holds` the predicates
+# assigned true, within `budget`; and for each equality between `Bool`s a
+# `SelCon` or `Inject` names, the clauses of its structure, as `congruence`
+# adds them (an equality between `Bool`s is a connective, `term.IffOf`,
+# whose clauses are otherwise made only for the first round's terms).
+fn datatypes c g holds shapes budget -> r : c~Context, g~euf.Egraph, holds~List Term, shapes~List Candidate, budget~Nat,
+                                            r~Instances, r.left <= budget
+    let n = euf.size g
+    if n > budget
+        Instances [] 0 False
+    else
+        let firsts = first_cons g 0 (array.repeat n None)
+        let a = class_steps g 0 firsts [] (budget - n)
+        if not a.done
+            a
+        else if n > a.left
+            Instances [] 0 False
+        else
+            let b = head_steps g 0 firsts a.steps (a.left - n)
+            if not b.done
+                b
+            else
+                let d = shape_steps g holds firsts shapes b.steps b.left
+                if not d.done then d else bool_structure c d.steps d.steps d.left
+
+# For each term, by number, the first constructor application of its
+# class, if it has one.
+fn first_cons g k firsts -> r : g~euf.Egraph, k~Nat, firsts~Array (Option Nat), k <= len firsts, r~Array (Option Nat)
+    decreasing len firsts - k
+    if k < len firsts
+        if euf.find g k == k
+            match first_con g (euf.members g k)
+                Some t -> first_cons g (k + 1) (mark_each firsts (euf.members g k) t)
+                None   -> first_cons g (k + 1) firsts
+        else
+            first_cons g (k + 1) firsts
+    else
+        firsts
+
+fn first_con g ks -> r : g~euf.Egraph, ks~List Nat, r~Option Nat
+    match ks
+        []        -> None
+        k :: rest -> if is_con (euf.term_of g k) then Some k else first_con g rest
+
+fn is_con t -> r : t~Term, r~Bool
+    match t
+        App (Con _ _ _) _ -> True
+        _                 -> False
+
+fn mark_each firsts ks t -> r : firsts~Array (Option Nat), ks~List Nat, t~Nat, r~Array (Option Nat), len r == len firsts
+    match ks
+        []        -> firsts
+        k :: rest -> mark_each (if k < len firsts then array.set firsts k (Some t) else firsts) rest t
+
+fn first_of firsts k -> r : firsts~Array (Option Nat), k~Nat, r~Option Nat
+    if k < len firsts then firsts[k] else None
+
+# `Distinct` and `Inject` for each class, from the class of term `k` on:
+# its first constructor application against each other one.
+fn class_steps g k firsts acc budget -> r : g~euf.Egraph, k~Nat, firsts~Array (Option Nat), k <= len firsts, acc~List Step,
+                                            budget~Nat, r~Instances, r.left <= budget
+    decreasing len firsts - k
+    if k < len firsts
+        match first_of firsts k
+            Some t ->
+                if euf.find g k == k
+                    let one = against_first g t (euf.members g k) acc budget
+                    if one.done then class_steps g (k + 1) firsts one.steps one.left else one
+                else
+                    class_steps g (k + 1) firsts acc budget
+            None   -> class_steps g (k + 1) firsts acc budget
+    else
+        Instances acc budget True
+
+fn against_first g t us acc budget -> r : g~euf.Egraph, t~Nat, us~List Nat, acc~List Step, budget~Nat, r~Instances,
+                                          r.left <= budget
+    match us
+        []        -> Instances acc budget True
+        u :: rest ->
+            if budget == 0
+                Instances [] 0 False
+            else if u == t
+                against_first g t rest acc (budget - 1)
+            else
+                match (euf.term_of g t, euf.term_of g u, euf.args_of g t, euf.args_of g u)
+                    (App (Con d k _) _, App (Con e l _) _, Some xs, Some ys) ->
+                        if d != e
+                            against_first g t rest acc (budget - 1)
+                        else if k != l
+                            if budget < 2
+                                Instances [] 0 False
+                            else
+                                against_first g t rest (Distinct (euf.term_of g t) (euf.term_of g u) :: acc) (budget - 2)
+                        else
+                            let f = field_steps g (euf.term_of g t) (euf.term_of g u) xs ys 0 acc (budget - 1)
+                            if f.done then against_first g t rest f.steps f.left else f
+                    _                                                        -> against_first g t rest acc (budget - 1)
+
+# `Inject t u j` for each field `j`, from `j` on, whose arguments (by
+# number, `xs` and `ys`) are in different classes.
+fn field_steps g t u xs ys j acc budget -> r : g~euf.Egraph, t~Term, u~Term, xs~List Nat, ys~List Nat, j~Nat,
+                                               acc~List Step, budget~Nat, r~Instances, r.left <= budget
+    match (xs, ys)
+        (x :: xr, y :: yr) ->
+            if budget < 2
+                Instances [] 0 False
+            else if euf.equal g x y
+                field_steps g t u xr yr (j + 1) acc (budget - 1)
+            else
+                field_steps g t u xr yr (j + 1) (Inject t u j :: acc) (budget - 2)
+        _                  -> Instances acc budget True
+
+# `SelCon` and `IsCon` for each selector and tester, from term `k` on,
+# whose argument's class has an application of a constructor of its
+# datatype (`run` would refuse the step at another datatype's: its atom is
+# ill-sorted).
+fn head_steps g k firsts acc budget -> r : g~euf.Egraph, k~Nat, firsts~Array (Option Nat), k <= len firsts, acc~List Step,
+                                           budget~Nat, r~Instances, r.left <= budget
+    decreasing len firsts - k
+    if k < len firsts
+        match (euf.term_of g k, euf.args_of g k)
+            (App (Sel d c j) _, Some [a]) ->
+                match first_term g firsts a
+                    Some t ->
+                        match t
+                            App (Con e l _) _ ->
+                                if d == e and l == c
+                                    if budget == 0 then Instances [] 0 False else head_steps g (k + 1) firsts (SelCon t j :: acc) (budget - 1)
+                                else
+                                    head_steps g (k + 1) firsts acc budget
+                            _                 -> head_steps g (k + 1) firsts acc budget
+                    None   -> head_steps g (k + 1) firsts acc budget
+            (App (Is d l) _, Some [a])    ->
+                match first_term g firsts a
+                    Some t ->
+                        match t
+                            App (Con e _ _) _ ->
+                                if d == e
+                                    if budget == 0 then Instances [] 0 False else head_steps g (k + 1) firsts (IsCon t l :: acc) (budget - 1)
+                                else
+                                    head_steps g (k + 1) firsts acc budget
+                            _                 -> head_steps g (k + 1) firsts acc budget
+                    None   -> head_steps g (k + 1) firsts acc budget
+            _                             -> head_steps g (k + 1) firsts acc budget
+    else
+        Instances acc budget True
+
+# The first constructor application of the class of the term numbered `a`,
+# if it has one.
+fn first_term g firsts a -> r : g~euf.Egraph, firsts~Array (Option Nat), a~Nat, r~Option Term
+    match first_of firsts a
+        Some t -> Some (euf.term_of g t)
+        None   -> None
+
+# `Shape x k` for each candidate whose `x` has no constructor application
+# in its class (or isn't in the e-graph) and whose tester, if any, is among
+# `holds`: a unit, the true atoms it is looked up in, and `x`'s size (its
+# lookup, `euf.lookup`).
+fn shape_steps g holds firsts shapes acc budget -> r : g~euf.Egraph, holds~List Term, firsts~Array (Option Nat),
+                                                       shapes~List Candidate, acc~List Step, budget~Nat, r~Instances,
+                                                       r.left <= budget
+    match shapes
+        []           -> Instances acc budget True
+        cand :: rest ->
+            let cost = 1 + term_size cand.x + (if cand.tester == None then 0 else list.length holds)
+            if cost > budget
+                Instances [] 0 False
+            else
+                let triggered = match cand.tester
+                    Some p -> list.contains holds p
+                    None   -> True
+                let constructed = match euf.lookup g cand.x
+                    Some k -> first_of firsts k != None
+                    None   -> False
+                if triggered and not constructed
+                    shape_steps g holds firsts rest (Shape cand.x cand.k :: acc) (budget - cost)
+                else
+                    shape_steps g holds firsts rest acc (budget - cost)
+
+# The structure clauses of each equality between `Bool`s that a `SelCon`
+# or an `Inject` of `todo` names, added to `acc`: a unit per step looked
+# at, and per clause.
+fn bool_structure c todo acc budget -> r : c~Context, todo~List Step, acc~List Step, budget~Nat, r~Instances,
+                                           r.left <= budget
+    match todo
+        []        -> Instances acc budget True
+        s :: rest ->
+            let more = match bool_equality c s
+                Some p -> [Structure p 0, Structure p 1, Structure p 2, Structure p 3]
+                None   -> []
+            let cost = 1 + list.length more
+            if cost > budget then Instances [] 0 False else bool_structure c rest (more ++ acc) (budget - cost)
+
+# The equality a `SelCon` or an `Inject` names, if its sides are `Bool`s.
+fn bool_equality c s -> r : c~Context, s~Step, r~Option Term
+    let p = match s
+        SelCon t j   ->
+            match t
+                App (Con d k _) xs ->
+                    match list.head (list.drop j xs)
+                        Some x -> Some (cert.eq (App (Sel d k j) [t]) x)
+                        None   -> None
+                _                  -> None
+        Inject t u j ->
+            match (t, u)
+                (App (Con _ _ _) xs, App (Con _ _ _) ys) ->
+                    match (list.head (list.drop j xs), list.head (list.drop j ys))
+                        (Some x, Some y) -> Some (cert.eq x y)
+                        _                -> None
+                _                                        -> None
+        _            -> None
+    match p
+        Some q -> if is_bool_equality c q then Some q else None
+        None   -> None
+
+fn is_bool_equality c t -> r : c~Context, t~Term, r~Bool
+    match t
+        App (Prim Eq) [x, _] -> term.sort_of (term.signature c) [] x == Ok term.Bool
+        _                    -> False
+
+# How many applications and leaves `t` has.
+fn term_size t -> n : t~Term, n~Nat
+    match t
+        App _ args -> 1 + terms_size args
+        _          -> 1
+
+fn terms_size ts -> n : ts~List Term, n~Nat
+    match ts
+        []        -> 0
+        t :: rest -> term_size t + terms_size rest
 
 # ── The refutation ───────────────────────────────────────────────────────────
 
