@@ -536,6 +536,13 @@ impl Elab {
             return self.leaf(cx, rows, expected, tail);
         }
         let (occ, pat) = rows[0].pats[0].clone();
+        // A test of a `ghost` value (a `ghost` field's, §2): where the
+        // usage check says it is used, if the test runs.
+        if let (Mult::Zero, Some(f)) = (cx.locals[occ].mult, self.cur_fn) {
+            if self.in_spec == 0 && self.in_proof == 0 && self.in_erased == 0 {
+                self.ghost_uses.entry((f, cx.locals[occ].name.to_string())).or_default().push(pat.span);
+            }
+        }
         let col = match &pat.kind {
             PatKind::Tuple(_) => Column::Tuple,
             PatKind::Unit => Column::Unit,
@@ -592,7 +599,9 @@ impl Elab {
             let v = cx.env[*occ].clone();
             let tyt = quote(&self.g, cx.lvl(), &ty);
             let t = cx.var(*occ);
-            let mult = self.named_mult(cx, name, &ty, *at, Mult::Many);
+            // A `ghost` field's value is `ghost` under any name (§2).
+            let declared = if cx.locals[*occ].mult == Mult::Zero { Mult::Zero } else { Mult::Many };
+            let mult = self.named_mult(cx, name, &ty, *at, declared);
             let l = cx.define_by(name, ty, v, mult, t.clone());
             cx.locals[l].sub = cx.locals[*occ].sub;
             cx.locals[l].sub_cond = cx.locals[*occ].sub_cond;

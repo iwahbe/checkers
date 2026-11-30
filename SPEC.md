@@ -77,6 +77,8 @@ Arithmetic (ordered semiring, as in Idris 2):
 
 Order: 0 ≤ ω and 1 ≤ ω (0 and 1 are incomparable). A variable available at ω may be used as 0 or 1 (sub-usaging); a variable available at 1 may **not** be used as ω.
 
+A `ghost` field is a binder of multiplicity 0 too, and so is a pattern's name for its value: reading it (`r.g`), naming it in a pattern (`R _ g`, `let R { g } = r`) and testing it in a pattern (`R _ 0`) use it as any ghost value is used, which only a type, a constraint, a proof or a `ghost` argument or field may do. Anywhere else it is E0403, at the read, the use of the name or the pattern that tests it.
+
 ---
 
 ## 3. Core syntax
@@ -282,6 +284,8 @@ Elaboration produces obligations `Γ ⊢ φ` with `φ : Bool`. Sources, each rep
 | case left out (#633) | each case a `match` (outside a specification) does not cover | the case can't occur: `False` from the facts there; E0240 if not proved |
 | `check` | `check e` | evaluated (#532), no solver |
 | conditions that can hold (#311) | each declaration's conditions, together: a function's or lemma's preconditions, a type's conditions on its parameters, a constructor's invariants (with its type's conditions), an alias's predicates, the predicates on a class's type | `False` from them alone; E0457 if it is *proved* |
+
+A refinement alias's predicates, wherever they are obliged or assumed (here and in §7.3), include those of the type it refines, transitively, the base's first: `type Mid = n~Small, n > 3` has `Small`'s `n < 10` too, and `U8`'s are `Nat`'s `n >= 0` and its own `n < 256`.
 
 Inside types and specifications only two obligations are made: a called function's precondition (M17) and a type's parameter conditions (#136). Each predicate may rely on those written before it. A call in a typing (a function's result or parameter, a record's or constructor's field) may rely on every condition of the declaration, wherever it is written, as a type's parameter conditions do: in `k~Int, r~Box (grow 1 k), k > 0`, `grow`'s precondition `k > 0` holds. A condition can't justify a call it depends on: a condition with calls of its own depends on what those calls rely on, so where conditions would justify each other's calls, directly or through other conditions (`a~(x~Int, pos k > 0), b~(y~Int, pos k > 0)`), neither is a fact for the other, and the calls are E0450 unless something else justifies them.
 

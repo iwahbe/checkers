@@ -1,7 +1,7 @@
 //! Usage checking (QTT, §2 and §4): `own` values are used exactly once on
 //! every path; `ghost` values never at runtime.
 
-use crate::core::{CaseTm, DefId, Mult, Prim, Tm};
+use crate::core::{CaseTm, ConId, DefId, Mult, Prim, Tm};
 use crate::diag::Diagnostic;
 use crate::source::Span;
 use crate::elab::Elab;
@@ -40,6 +40,8 @@ struct Binder {
     lambda: bool,
     /// A lambda parameter's resource type, when known (`File`).
     resource: Option<String>,
+    /// A constructor's field, bound by a `match`: its constructor and index.
+    field: Option<(ConId, usize)>,
 }
 
 struct U<'a> {
@@ -54,33 +56,47 @@ struct U<'a> {
     /// Whether a definition's result may hold one of its arguments: asked
     /// at each call `carried` looks through.
     result_holds: std::cell::RefCell<std::collections::HashMap<DefId, bool>>,
+    /// Each `ghost` field read seen: its constructor, its index and the read.
+    ghost_reads: Vec<(ConId, usize, Option<Span>)>,
 }
 
-/// Each binder's uses, by level: only the binders used at all, so that a
-/// term's counts take room for the variables it mentions, not for every
-/// binder in scope.
-type Counts = BTreeMap<usize, Count>;
+/// What a term uses at run time.
+#[derive(Default)]
+struct Counts {
+    /// Each binder's uses, by level: only the binders used at all, so that
+    /// a term's counts take room for the variables it mentions, not for
+    /// every binder in scope.
+    uses: BTreeMap<usize, Count>,
+    /// The `ghost` fields it reads (indices into `U::ghost_reads`): an
+    /// error unless the term is erased.
+    ghost: BTreeSet<usize>,
+}
 
 fn add(a: &mut Counts, b: &Counts) {
-    for (l, y) in b {
-        let x = a.entry(*l).or_insert(Count::Zero);
+    for (l, y) in &b.uses {
+        let x = a.uses.entry(*l).or_insert(Count::Zero);
         *x = x.add(*y);
     }
+    a.ghost.extend(&b.ghost);
 }
 
 /// The uses of the binder at `lvl`.
 fn count(c: &Counts, lvl: usize) -> Count {
-    c.get(&lvl).copied().unwrap_or(Count::Zero)
+    c.uses.get(&lvl).copied().unwrap_or(Count::Zero)
 }
 
-/// Each use made `m` times.
+/// Each use made `m` times: none at all if `m` is `ghost`.
 fn scaled(c: Counts, m: Mult) -> Counts {
-    c.into_iter().map(|(l, x)| (l, x.scale(m))).filter(|(_, x)| *x != Count::Zero).collect()
+    if m == Mult::Zero {
+        return Counts::default();
+    }
+    let uses = c.uses.into_iter().map(|(l, x)| (l, x.scale(m))).filter(|(_, x)| *x != Count::Zero).collect();
+    Counts { uses, ghost: c.ghost }
 }
 
 impl U<'_> {
     fn zero(&self) -> Counts {
-        Counts::new()
+        Counts::default()
     }
 
     fn report(&mut self, lvl: usize, c: Count, mixed: bool) {
@@ -190,6 +206,33 @@ impl U<'_> {
             )
             .with_label("the guard runs before the body, so it can't use the resource")
             .with_help(format!("test `{name}` inside the arm's body instead, with `if` or another `match`")),
+            (Mult::Zero, _, _) if b.field.is_some() => {
+                let Some((con, i)) = b.field else { return };
+                let ci = &self.e.g.cons[con.0 as usize];
+                let (field, cname) = (&ci.fields[i].0, &ci.name);
+                // Where it is used at run time, if the elaborator saw it.
+                let used = self.e.ghost_uses.get(&(self.did, name.clone())).and_then(|v| v.first().copied());
+                let (message, label) = if name.starts_with('$') {
+                    // Tested by a pattern.
+                    (
+                        format!("`{field}` is a `ghost` field of `{cname}`: it may only appear in types and constraints, but `{fname}` matches on it at runtime"),
+                        "matched at runtime here",
+                    )
+                } else {
+                    let what = if name == **field { format!("`{name}` is a") } else { format!("`{name}` is the") };
+                    let which = if name == **field { String::new() } else { format!(" `{field}`") };
+                    (
+                        format!("{what} `ghost` field{which} of `{cname}`: it may only appear in types and constraints, but `{fname}` uses it at runtime"),
+                        "used at runtime here",
+                    )
+                };
+                let d = Diagnostic::error("E0403", message, used.unwrap_or(span));
+                match used {
+                    Some(_) => d.with_label(label),
+                    None => d,
+                }
+                    .with_help("remove `ghost` from the field if the value is needed at runtime")
+            }
             (Mult::Zero, _, _) => {
                 // Where it is used at run time, if the elaborator saw it.
                 let used = self.e.ghost_uses.get(&(self.did, name.clone())).and_then(|v| v.first().copied());
@@ -267,14 +310,19 @@ impl U<'_> {
     }
 
     fn under(&mut self, name: &crate::core::Name, mult: Mult, body: &Tm, lambda: bool) -> Counts {
+        self.under_field(name, mult, body, lambda, None)
+    }
+
+    /// `under`, for a binder that names a constructor's field.
+    fn under_field(&mut self, name: &crate::core::Name, mult: Mult, body: &Tm, lambda: bool, field: Option<(ConId, usize)>) -> Counts {
         let span = self.e.binder_span(name);
         let resource = if lambda { self.e.lam_resource(name) } else { None };
-        self.binders.push(Binder { name: name.to_string(), mult, span, lambda, resource });
+        self.binders.push(Binder { name: name.to_string(), mult, span, lambda, resource, field });
         let c = self.go(body);
         self.close(&c);
         self.binders.pop();
         let mut c = c;
-        c.remove(&self.binders.len());
+        c.uses.remove(&self.binders.len());
         c
     }
 
@@ -298,7 +346,7 @@ impl U<'_> {
         match t {
             Tm::Var(i) => {
                 let lvl = self.binders.len() - 1 - i;
-                Counts::from([(lvl, Count::One)])
+                Counts { uses: BTreeMap::from([(lvl, Count::One)]), ghost: BTreeSet::new() }
             }
             // An unsolved meta (an error was reported) uses nothing.
             Tm::App(..) if head_is_meta(t) => self.zero(),
@@ -318,7 +366,12 @@ impl U<'_> {
                 let rest_of_tuple = x.starts_with("$c") && matches!(&**v, Tm::Proj(t, i, _) if *i > 0 && matches!(**t, Tm::Var(_)));
                 let scale = if *m == Mult::Zero || rest_of_tuple { Mult::Zero } else { Mult::One };
                 let mut c = scaled(self.go(v), scale);
-                let cb = self.under(x, *m, b, false);
+                // A pattern's name for a `ghost` field's value.
+                let field = match &**v {
+                    Tm::Var(i) if *m == Mult::Zero => self.binders[self.binders.len() - 1 - i].field,
+                    _ => None,
+                };
+                let cb = self.under_field(x, *m, b, false, field);
                 add(&mut c, &cb);
                 c
             }
@@ -353,7 +406,17 @@ impl U<'_> {
                 }
                 c
             }
-            Tm::Proj(x, _, _) | Tm::Field(x, _, _, _) => self.go(x),
+            Tm::Proj(x, _, _) => self.go(x),
+            Tm::Field(x, con, i, at) => {
+                let mut c = self.go(x);
+                // A `ghost` field disappears at erasure (§13.1): reading it
+                // is a use at run time unless what reads it is erased too.
+                if self.e.g.cons[con.0 as usize].fields[*i].1 == Mult::Zero {
+                    c.ghost.insert(self.ghost_reads.len());
+                    self.ghost_reads.push((*con, *i, at.span()));
+                }
+                c
+            }
             Tm::Case(s, c) => {
                 let mut cs = self.go(s);
                 let cb = self.case(c);
@@ -482,7 +545,7 @@ impl U<'_> {
                 let d = &self.e.g.defs[d.0 as usize];
                 (d.name.to_string(), d.module.to_string(), call)
             }) {
-                for (lvl, c) in &used {
+                for (lvl, c) in &used.uses {
                     if *c != Count::Zero && self.binders[*lvl].mult == Mult::One && carried.contains(lvl) {
                         self.copied_by.entry(*lvl).or_insert_with(|| callee.clone());
                     }
@@ -491,12 +554,14 @@ impl U<'_> {
         }
         // An erased argument (a type, a ghost value) uses nothing at all,
         // even what it only computes from (`a` in `wrap s a`).
-        let ca: Counts = used
+        let uses = used
+            .uses
             .into_iter()
             .map(|(lvl, x)| (lvl, if m == Mult::Zero || carried.contains(&lvl) { x.scale(m) } else { x }))
             .filter(|(_, x)| *x != Count::Zero)
             .collect();
-        add(&mut c, &ca);
+        let ghost = if m == Mult::Zero { BTreeSet::new() } else { used.ghost };
+        add(&mut c, &Counts { uses, ghost });
         c
     }
 
@@ -516,12 +581,22 @@ impl U<'_> {
             for l in &moot {
                 self.binders[*l].mult = Mult::Many;
             }
+            // A `ghost` field's value, bound here, is `ghost` too (§2).
+            // Named as the elaborator names it (`$g`), for where it is used.
+            let fields: Vec<(String, Mult)> = self.e.g.cons[con.0 as usize].fields.iter().map(|f| (format!("${}", f.0), f.1)).collect();
             for k in 0..*n {
-                self.binders.push(Binder { name: format!("$field{k}"), mult: Mult::Many, span: None, lambda: false, resource: None });
+                let (name, m) = fields.get(k).cloned().unwrap_or_else(|| (format!("$field{k}"), Mult::Many));
+                let mult = if m == Mult::Zero { Mult::Zero } else { Mult::Many };
+                self.binders.push(Binder { name, mult, span: None, lambda: false, resource: None, field: Some((*con, k)) });
             }
             let mut r = self.go(body);
+            for lvl in start..self.binders.len() {
+                if self.binders[lvl].mult == Mult::Zero && count(&r, lvl) != Count::Zero {
+                    self.report(lvl, count(&r, lvl), false);
+                }
+            }
             self.binders.truncate(start);
-            r.split_off(&start);
+            r.uses.split_off(&start);
             for l in &moot {
                 self.binders[*l].mult = Mult::One;
             }
@@ -543,9 +618,11 @@ impl U<'_> {
         if results.is_empty() {
             return out;
         }
+        // A `ghost` field read in any arm is read at run time if the match is.
+        out.ghost = results.iter().flat_map(|r| r.ghost.iter().copied()).collect();
         // Only a binder some arm uses, or holds no resource in, can count
         // as other than unused.
-        let used: BTreeSet<usize> = results.iter().flat_map(|r| r.keys()).chain(moots.iter().flatten()).copied().collect();
+        let used: BTreeSet<usize> = results.iter().flat_map(|r| r.uses.keys()).chain(moots.iter().flatten()).copied().collect();
         for lvl in used {
             let mult = self.binders[lvl].mult;
             // An arm where it holds no resource doesn't constrain it (#664);
@@ -553,7 +630,7 @@ impl U<'_> {
             let all: Vec<Count> =
                 results.iter().zip(&moots).filter(|(_, m)| !m.contains(&lvl)).map(|(r, _)| count(r, lvl)).collect();
             let Some(first) = all.first().copied() else {
-                out.insert(lvl, Count::One);
+                out.uses.insert(lvl, Count::One);
                 continue;
             };
             if mult == Mult::One && all.iter().any(|x| *x != first) && !self.reported {
@@ -569,7 +646,7 @@ impl U<'_> {
                 _ => Count::Zero,
             });
             if k != Count::Zero {
-                out.insert(lvl, k);
+                out.uses.insert(lvl, k);
             }
         }
         out
@@ -610,14 +687,14 @@ fn head_is_con(t: &Tm) -> bool {
 
 /// Check the body (a λ over the function's parameters) of `did`.
 pub fn check_fn(e: &mut Elab, did: DefId, body: &Tm) {
-    let mut u = U { e, did, binders: Vec::new(), reported: false, copied_by: Default::default(), result_holds: Default::default() };
+    let mut u = U { e, did, binders: Vec::new(), reported: false, copied_by: Default::default(), result_holds: Default::default(), ghost_reads: Vec::new() };
     // The function's own parameters; a lambda after them is a closure it
     // returns, which may be called any number of times (#658).
     let limit = u.e.fn_meta.get(&did).map_or(usize::MAX, |m| m.n_binders());
     let mut t = body;
     let mut n = 0;
     while let (Tm::Lam(x, m, _, b), true) = (t, n < limit) {
-        u.binders.push(Binder { name: x.to_string(), mult: *m, span: u.e.binder_span(x), lambda: false, resource: None });
+        u.binders.push(Binder { name: x.to_string(), mult: *m, span: u.e.binder_span(x), lambda: false, resource: None, field: None });
         t = b;
         n += 1;
     }
@@ -633,6 +710,27 @@ pub fn check_fn(e: &mut Elab, did: DefId, body: &Tm) {
         if bad && !u.reported {
             u.report(lvl, k, false);
         }
+    }
+    let meta = u.e.fn_meta.get(&did).cloned().unwrap_or_default();
+    let mut seen = BTreeSet::new();
+    for k in c.ghost {
+        let (con, i, at) = u.ghost_reads[k];
+        let span = at.unwrap_or(meta.span);
+        if !seen.insert((span.start, span.end)) {
+            continue;
+        }
+        let ci = &u.e.g.cons[con.0 as usize];
+        let d = Diagnostic::error(
+            "E0403",
+            format!(
+                "`{}` is a `ghost` field of `{}`: it may only appear in types and constraints, but `{}` reads it at runtime",
+                ci.fields[i].0, ci.name, meta.name
+            ),
+            span,
+        )
+        .with_label("read at runtime here")
+        .with_help("remove `ghost` from the field if the value is needed at runtime");
+        u.e.err(d);
     }
 }
 

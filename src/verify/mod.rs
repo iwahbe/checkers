@@ -1961,6 +1961,10 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     if let ObKind::Weaken { .. } = &o.kind {
         d = d.with_note(format!("it needs `{}`", crate::elab::first_line(&o.text)));
     }
+    // Where an inherited predicate comes from (`type Mid = n~Small, …`).
+    for n in &o.notes {
+        d = d.with_note(n.clone());
+    }
     if let ObKind::KnownResult { inst, member, .. } = &o.kind {
         d = d.with_note(format!("this calls `instance {inst}`'s `{member}`, whose signature requires less than the class's and doesn't promise it here"));
     }
