@@ -97,10 +97,11 @@
 # datatype, which may be finite. A `lambda` has none (`LambdaNotGiven`),
 # and nor has an array Z3 prints as a function over a range. So `refutes`
 # is false for a context or goal with a `lambda` anywhere in it, reached or
-# not, for one with a store at an `Opaque` index sort in a definition
-# (`defs_store_normal`), a fact or the goal (`buildable`), reached or not,
-# and for one with a definition that computes with an array
-# (`defs_array_free`), whatever its index sort.
+# not, and for one with a store at an `Opaque` index sort in a definition
+# (`defs_store_normal`), a fact or the goal (`buildable`), reached or not.
+# (`refutes` also refuses a definition that computes with an array,
+# `defs_array_free`, whatever its index sort; the reason is not a normal
+# form but `terminates`: see the `Invalid` theorem below.)
 #
 # **Quantified axioms.** `holds_at c m a vs` evaluates the body of axiom `a`
 # at the values `vs`. A `forall` over an infinite sort can't be evaluated, so
@@ -134,8 +135,9 @@
 #   array sort are fewer than SMT-LIB's arrays (see there). No lemma brings
 #   it to SMT-LIB's values, since nothing in Checkers speaks of them;
 #   `refutes`' conjunct `defs_array_free` is what lets the argument,
-#   outside Checkers, go through: no definition computes with an array,
-#   and at every other sort `completed_base`'s values are SMT-LIB's.
+#   outside Checkers, go through: no definition computes with a value of
+#   a sort that contains an array sort, and at every sort that contains
+#   none, `completed_base`'s values are SMT-LIB's.
 #
 # Together: a query is never both `Valid` and `Invalid`.
 #
@@ -1811,6 +1813,20 @@ export fn defs_store_normal c m -> r : c~Context, m~Model, r~Bool
 # `Invalid` theorem's argument, outside Checkers, bring `terminates` to
 # every SMT-LIB value; nothing in Checkers speaks of those.
 #
+# The rule is by sort alone, as decided: an array at a finite listed index
+# sort (`(Array Bool Int)`) is refused too, though there the normal forms
+# are every function from the index, so `completed_base` has SMT-LIB's
+# arrays. Nothing measured needs it taken.
+#
+# It implies `defs_store_normal` (a store has an array sort) and the
+# definitions' half of `without_lambda` (a `lambda` has one). Both stay in
+# `refutes`, for the lemmas that use them (`completed_defines` and those
+# before it).
+#
+# `term.sort_of` is computed afresh at each subterm, so the walk takes time
+# quadratic in the depth of a `let` or `ite` chain. `refutes` is on no hot
+# path until a solver gives `Invalid` answers; it is revisited then.
+#
 # A parameter of an array sort is not refused when the body never mentions
 # it. A parameter the body mentions is a `Var` subterm, so it is checked.
 # One it never mentions can't change what the body evaluates to, at
@@ -1858,27 +1874,54 @@ fn binds_array_free sig senv bs -> r : sig~Sig, senv~List Sort, bs~List (Name, T
 
 # Whether no value of sort `s` holds an array: `s` is no array sort, and
 # contains none through sequence elements and the fields of datatypes
-# (their sorts with the datatype's arguments put in). A datatype at
-# arguments already met on the way is not walked again. Where the walk
-# needs more than `SORT_DEPTH` steps it answers `False`, so `refutes` is
-# false: always safe. No definition among the 1440 corpus queries that
-# hold reaches it at 64.
+# (their sorts with the datatype's arguments put in).
+#
+# An uninterpreted sort is array-free whatever its arguments, and so is a
+# datatype at an argument no field uses: no value of either holds an array
+# (its elements, or its constructors' fields, are all there is to it). A
+# `Param`, or a datatype number not declared, can't occur in a sort of the
+# context, and is refused.
+#
+# The walk keeps one list of the sorts it has met, across the whole walk,
+# not only the current path: a sort met again is not walked again, so a
+# datatype reached by many routes (`T1 = mk T2 T2`, `T2 = mk T3 T3`, …) is
+# walked once, not once per route. Each sort taken from the list of sorts
+# to visit is one step; past `SORT_STEPS` steps the walk answers `False`, so
+# `refutes` is false: always safe. A datatype whose arguments grow as it
+# recurses (`N A` with a field `N (Seq A)`) has infinitely many sorts in
+# it, and runs out. No definition among the 1440 corpus queries that hold
+# reaches the bound.
 export fn array_free sig s -> r : sig~Sig, s~Sort, r~Bool
-    array_free_within sig [] SORT_DEPTH s
+    sorts_array_free sig [s] [] SORT_STEPS
 
-let SORT_DEPTH = 64
+let SORT_STEPS = 1024
 
-fn array_free_within sig seen depth s -> r : sig~Sig, seen~List (Nat, List Sort), depth~Nat, s~Sort, r~Bool
-    depth > 0
-        and match s
-            Arr _ _     -> False
-            Seq e       -> array_free_within sig seen (depth - 1) e
-            Data d args ->
-                list.contains seen (d, args)
-                    or (d < len sig.datatypes
-                        and list.all (\k -> list.all (\f -> array_free_within sig ((d, args) :: seen) (depth - 1) (term.instantiate args f.sort)) k.fields)
-                        sig.datatypes[d].ctors)
-            _           -> True
+# Whether no sort of `todo`, and none reached from them, holds an array,
+# with `seen` already walked and `steps` steps left.
+fn sorts_array_free sig todo seen steps -> r : sig~Sig, todo~List Sort, seen~List Sort, steps~Nat, r~Bool
+    match todo
+        []        -> True
+        s :: rest ->
+            if steps == 0
+                False
+            else if list.contains seen s
+                sorts_array_free sig rest seen (steps - 1)
+            else
+                match s
+                    Arr _ _     -> False
+                    Seq e       -> sorts_array_free sig (e :: rest) (s :: seen) (steps - 1)
+                    Data d args ->
+                        d < len sig.datatypes
+                            and sorts_array_free sig (ctors_field_sorts args sig.datatypes[d].ctors ++ rest) (s :: seen) (steps - 1)
+                    Param _     -> False
+                    _           -> sorts_array_free sig rest (s :: seen) (steps - 1)
+
+# The sorts of every field of `cs`, with the datatype's arguments `args`
+# put in.
+fn ctors_field_sorts args cs -> r : args~List Sort, cs~List Ctor, r~List Sort
+    match cs
+        []        -> []
+        c :: rest -> list.map (\f -> term.instantiate args f.sort) c.fields ++ ctors_field_sorts args rest
 
 # Whether every array `t` builds has a normal form for `m`'s domains:
 # `t` has no `lambda` (`lambda_free`), and every store in it is into an
