@@ -352,6 +352,10 @@ fn a_chain_of_class_calls_in_lets_checks_in_linear_time_and_memory() {
 /// it, and 8,000 lets took 6.7 times as long as 2,000 (6.6 s and 1.0 s).
 /// Looked up in a map from each name to the levels of the locals of that
 /// name, 1.8 times as long (16,000 take 3.0 times the time of 4,000).
+/// Each `==` then copied the names of every local in scope, for a message
+/// it might give: 16,000 lets took 13 times as long as 4,000 (8.3 s and
+/// 0.63 s, release). Copied only for a message, 3.1 times (1.55 s and
+/// 0.50 s to elaborate).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_chain_of_lets_using_a_global_name_checks_in_linear_time_and_memory() {
