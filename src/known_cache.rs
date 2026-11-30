@@ -122,40 +122,19 @@ fn dir() -> Option<std::path::PathBuf> {
 }
 
 /// The name `text` goes by in a key: its digest, if the text kept under
-/// that digest in `known/texts/` is `text` (kept there now if none is),
-/// and otherwise a name no other text has. A text is kept there once and
-/// never replaced, so two different texts never go by one name, in this
-/// build or another, whatever their digests: a key's digest only finds
-/// its entry, and the texts it stands for, every digest in it expanded in
-/// turn, are what was compared (as Z3's answers are kept with their
-/// queries).
+/// that digest in `known/texts/` is `text` (kept there now if none is,
+/// `verify::kept_name`), and otherwise a name no other text has. So two
+/// different texts never go by one name, in this build or another,
+/// whatever their digests: a key's digest only finds its entry, and the
+/// texts it stands for, every digest in it expanded in turn, are what was
+/// compared (as Z3's answers are kept with their queries).
 fn name_of(text: &[u8]) -> String {
-    let d = crate::verify::digest_bytes(text);
-    let Some(dir) = dir().map(|d| d.join("texts")) else { return unique() };
-    let path = dir.join(&d);
-    let same = |path: &std::path::Path| std::fs::read(path).is_ok_and(|kept| kept == text);
-    if same(&path) {
-        return d;
-    }
-    // Kept whole or not at all, and never over another text: written
-    // elsewhere, then linked to its name, which fails if it has one.
-    if std::fs::create_dir_all(&dir).is_ok() {
-        let tmp = dir.join(format!("{d}.{}", unique()));
-        if std::fs::write(&tmp, text).is_ok() {
-            let linked = std::fs::hard_link(&tmp, &path);
-            let _ = std::fs::remove_file(&tmp);
-            // Linked, or kept meanwhile by another build: the same text?
-            if linked.is_ok() || same(&path) {
-                return d;
-            }
-        }
-    }
-    unique()
+    dir().and_then(|d| crate::verify::kept_name(&d.join("texts"), text)).unwrap_or_else(unique)
 }
 
 /// A name written in one token.
 /// A text no other call, in this process or another, gives.
-fn unique() -> String {
+pub(crate) fn unique() -> String {
     use std::hash::{BuildHasher, Hasher};
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

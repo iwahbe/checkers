@@ -756,7 +756,7 @@ pub struct Mark {
 }
 
 /// Each module's key (`verify::module_keys`), by module name.
-pub type ModuleKeys = std::rc::Rc<HashMap<String, String>>;
+pub type ModuleKeys = std::rc::Rc<HashMap<String, crate::verify::ModuleKey>>;
 
 pub struct Elab {
     pub g: Globals,
