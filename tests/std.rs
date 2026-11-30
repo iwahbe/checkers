@@ -152,6 +152,6 @@ fn a_standard_library_partial_function() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         text(&out.stderr),
-        "error[E0302]: `down` is `partial` (it may not terminate), so `total` cannot call it\n --> p.ck:6:5\n  |\n6 |     list.down n\n  |     ^^^^^^^^^\n  = help: mark `total` as `partial fn` too\n\np.ck: 1 error, 0 warnings\n"
+        "error[E0302]: `down` is `partial`, so `total` cannot call it\n --> p.ck:6:5\n  |\n6 |     list.down n\n  |     ^^^^^^^^^\n  = help: mark `total` as `partial fn` too\n\np.ck: 1 error, 0 warnings\n"
     );
 }
