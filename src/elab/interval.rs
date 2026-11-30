@@ -321,7 +321,7 @@ impl Elab {
         if std::env::var_os("CHECKERS_KNOWN_TRACE").is_some() {
             eprintln!("known value computed: {}", crate::core::show(&self.g, &[], t));
         }
-        let ev = ev.get_or_insert_with(|| crate::native::eval::Evaluator::plain(&self.g));
+        let ev = ev.get_or_insert_with(|| crate::native::eval::Evaluator::new(&self.g));
         let k = match ev.eval_limited(t, work) {
             Ok(v) => {
                 let r = match ty {
@@ -406,7 +406,7 @@ impl Elab {
         if depth > 8 || !self.runnable(t) || !self.preconditions_hold(t, depth + 1, work) {
             return None;
         }
-        let mut ev = crate::native::eval::Evaluator::plain(&self.g);
+        let mut ev = crate::native::eval::Evaluator::new(&self.g);
         let v = ev.eval_limited(t, work).ok()?;
         let b = !ev.is_false(v);
         ev.release(v);
@@ -449,6 +449,7 @@ impl Elab {
                 continue;
             }
             let Some(info) = self.g.defs.get(d.0 as usize) else { return false };
+            todo.extend(self.g.runtime_callees(d));
             let Some(b) = &info.body else { continue };
             if matches!(info.ty, Tm::Pi(..)) && !self.def_proved(d) {
                 return false;
@@ -479,6 +480,7 @@ impl Elab {
             if info.opaque && info.body.is_some() || self.g.run_time_only.borrow().contains(&d) || !self.def_proved(d) {
                 return false;
             }
+            todo.extend(self.g.runtime_callees(d));
             match &info.body {
                 Some(b) => {
                     if has_when(b) {
@@ -495,7 +497,12 @@ impl Elab {
             }
         }
         // Each definition reached is in a proved module: it stays runnable.
-        self.runnable_defs.borrow_mut().extend(seen);
+        // Unless one reached is called from the runtime's code, as a module
+        // loaded later may add to those (its own `Debug` instances), and
+        // then each that reaches it is asked about again.
+        if seen.iter().all(|d| self.g.runtime_callees(*d).is_empty()) {
+            self.runnable_defs.borrow_mut().extend(seen);
+        }
         true
     }
 
