@@ -20,11 +20,12 @@ use std::collections::{HashMap, HashSet};
 pub enum Node {
     Head(usize),
     Body(usize),
-    /// Every instance's dictionary, which any function or lemma may need:
-    /// each needs this one node, and it needs them all, rather than each
-    /// needing each (functions times instances edges, #926). Never in a
-    /// group of `Plan`.
-    Dicts,
+    /// The dictionaries of the instances of one class: `Some(k)`, the
+    /// module's class whose record is declaration `k`; `None`, every class
+    /// of other modules. A function or lemma that may use one of them needs
+    /// this one node, and it needs them all, rather than each needing each
+    /// (functions times instances edges, #926). Never in a group of `Plan`.
+    Dicts(Option<usize>),
 }
 
 impl Node {
@@ -32,7 +33,7 @@ impl Node {
     pub fn decl(self) -> usize {
         match self {
             Node::Head(k) | Node::Body(k) => k,
-            Node::Dicts => unreachable!("the dictionaries' node is no declaration's"),
+            Node::Dicts(_) => unreachable!("the dictionaries' node is no declaration's"),
         }
     }
 }
@@ -45,12 +46,16 @@ pub struct Plan {
     pub cycles: Vec<Vec<usize>>,
 }
 
-/// `dicts`: the declarations building instances' dictionaries (#615), which
-/// every function and lemma may need, since instances aren't named.
+/// `dicts`: the declarations building instances' dictionaries (#615), each
+/// with its class's record where the class is the module's. Instances
+/// aren't named, so any function or lemma may need an instance of another
+/// module's class (an operator, or a function imported with a clause, finds
+/// it); one of the module's classes is found only through what mentions the
+/// class, so only a function or lemma that reaches the class needs them.
 /// `classes`: this module's classes and their functions' and lemmas' names,
 /// so that `C.f` needs `f` as `f` does. `after`: bodies checked after
 /// others' (a default's copy at an instance after the default, #338).
-pub fn plan(m: &ast::Module, dicts: &[usize], classes: &[(String, Vec<String>)], after: &[(usize, usize)]) -> Plan {
+pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(String, Vec<String>)], after: &[(usize, usize)]) -> Plan {
     // Module-level names → declaration index (constructors → their type).
     let mut names: HashMap<&str, usize> = HashMap::new();
     for (k, d) in m.decls.iter().enumerate() {
@@ -171,18 +176,39 @@ pub fn plan(m: &ast::Module, dicts: &[usize], classes: &[(String, Vec<String>)],
             DeclKind::Check { .. } | DeclKind::Class { .. } | DeclKind::Instance { .. } => {}
         }
     }
-    // Any function or lemma may use an instance (#615), except a builtin,
+    // A function or lemma may use an instance (#615), except a builtin,
     // whose body is in the runtime: the prelude's `valid_utf8`, which
     // `String`'s field uses, comes before `String`'s own instances (#170).
+    // A dictionary's own needs are its body's.
     let builtin = |k: usize| matches!(&m.decls[k].kind, DeclKind::Fn { body, .. } if super::decls::is_builtin(body));
-    let is_dict: HashSet<usize> = dicts.iter().copied().collect();
-    if !dicts.is_empty() {
-        edges.entry(Node::Dicts).or_default().extend(dicts.iter().map(|d| Node::Head(*d)));
-        for k in 0..m.decls.len() {
-            if has_body(k) && !is_dict.contains(&k) && !builtin(k) {
-                edges.entry(Node::Head(k)).or_default().insert(Node::Dicts);
-                edges.entry(Node::Body(k)).or_default().insert(Node::Dicts);
-            }
+    let is_dict: HashSet<usize> = dicts.iter().map(|(d, _)| *d).collect();
+    let uses_dicts = |k: usize| has_body(k) && !is_dict.contains(&k) && !builtin(k);
+    for &(d, class) in dicts {
+        edges.entry(Node::Dicts(class)).or_default().insert(Node::Head(d));
+    }
+    // Another module's class: from anywhere.
+    if dicts.iter().any(|(_, c)| c.is_none()) {
+        for k in (0..m.decls.len()).filter(|k| uses_dicts(*k)) {
+            edges.entry(Node::Head(k)).or_default().insert(Node::Dicts(None));
+            edges.entry(Node::Body(k)).or_default().insert(Node::Dicts(None));
+        }
+    }
+    // The module's class: only from what reaches it, through what it needs
+    // (its functions, a clause, a type mentioning it). Reaching a class
+    // reaches its instances' dictionaries too: one that mentions another
+    // class (its context) is found with that class's.
+    let mut local: Vec<usize> = dicts.iter().filter_map(|(_, c)| *c).collect();
+    local.sort_unstable();
+    local.dedup();
+    if !local.is_empty() {
+        let mut through = edges.clone();
+        for &c in &local {
+            through.entry(Node::Head(c)).or_default().insert(Node::Dicts(Some(c)));
+        }
+        let users: Vec<Node> = (0..m.decls.len()).filter(|k| uses_dicts(*k)).flat_map(|k| [Node::Head(k), Node::Body(k)]).collect();
+        let reached = reaching(&users, &through, &local);
+        for (n, cs) in users.iter().zip(reached) {
+            edges.entry(*n).or_default().extend(cs.into_iter().map(|c| Node::Dicts(Some(c))));
         }
     }
     for &(k, j) in after {
@@ -231,7 +257,7 @@ pub fn plan(m: &ast::Module, dicts: &[usize], classes: &[(String, Vec<String>)],
     for mut scc in sccs {
         // The dictionaries' node only stands for its edges.
         let with_dicts = scc.clone();
-        scc.retain(|n| *n != Node::Dicts);
+        scc.retain(|n| !matches!(n, Node::Dicts(_)));
         if scc.is_empty() {
             continue;
         }
@@ -272,7 +298,7 @@ fn cycle_in(scc: &[Node], edges: &HashMap<Node, HashSet<Node>>) -> Vec<usize> {
     let next_of = |n: Node| -> Vec<Node> {
         let mut next: Vec<Node> = Vec::new();
         for x in edges.get(&n).into_iter().flatten() {
-            if *x == Node::Dicts {
+            if matches!(x, Node::Dicts(_)) {
                 next.extend(edges.get(x).into_iter().flatten().copied().filter(|y| members.contains(y)));
             } else if members.contains(x) {
                 next.push(*x);
@@ -318,6 +344,61 @@ fn cycle_in(scc: &[Node], edges: &HashMap<Node, HashSet<Node>>) -> Vec<usize> {
     }
     chain.push(idx(start));
     chain
+}
+
+/// For each of `from`, which of `targets` (heads of declarations) it
+/// reaches through `edges`: each strongly connected component's set is its
+/// own and those of the components it needs, found once, dependencies first.
+fn reaching(from: &[Node], edges: &HashMap<Node, HashSet<Node>>, targets: &[usize]) -> Vec<Vec<usize>> {
+    let mut all: Vec<Node> = Vec::new();
+    let mut number: HashMap<Node, usize> = HashMap::new();
+    let mut num = |n: Node, all: &mut Vec<Node>| {
+        *number.entry(n).or_insert_with(|| {
+            all.push(n);
+            all.len() - 1
+        })
+    };
+    for &n in from {
+        num(n, &mut all);
+    }
+    let mut succ: Vec<Vec<usize>> = Vec::new();
+    while succ.len() < all.len() {
+        let next: Vec<usize> = edges.get(&all[succ.len()]).into_iter().flatten().map(|w| num(*w, &mut all)).collect();
+        succ.push(next);
+    }
+    let words = targets.len().div_ceil(64);
+    let comps = sccs(&succ);
+    let mut comp_of = vec![0; all.len()];
+    for (j, comp) in comps.iter().enumerate() {
+        for &v in comp {
+            comp_of[v] = j;
+        }
+    }
+    let mut bits = vec![0u64; comps.len() * words];
+    for (j, comp) in comps.iter().enumerate() {
+        let mut acc = vec![0u64; words];
+        for &v in comp {
+            if let Node::Head(k) = all[v] {
+                if let Ok(t) = targets.binary_search(&k) {
+                    acc[t / 64] |= 1 << (t % 64);
+                }
+            }
+            for &w in &succ[v] {
+                let c = comp_of[w];
+                if c != j {
+                    acc.iter_mut().zip(&bits[c * words..(c + 1) * words]).for_each(|(a, b)| *a |= b);
+                }
+            }
+        }
+        bits[j * words..(j + 1) * words].copy_from_slice(&acc);
+    }
+    from.iter()
+        .map(|n| {
+            let c = comp_of[number[n]];
+            let b = &bits[c * words..(c + 1) * words];
+            targets.iter().enumerate().filter(|(t, _)| b[t / 64] >> (t % 64) & 1 == 1).map(|(_, k)| *k).collect()
+        })
+        .collect()
 }
 
 /// Strongly connected components, dependencies first: those of `nodes` and

@@ -1,0 +1,7 @@
+error[E0201]: type mismatch: expected `Sized 3`, found `Sized (twice 3)`
+  --> class_fn_calls_module_fn.ck:20:5
+   |
+20 |     k 3 x
+   |     ^^^^^ this expression has type `Sized (twice 3)`
+
+class_fn_calls_module_fn.ck: 1 error, 0 warnings

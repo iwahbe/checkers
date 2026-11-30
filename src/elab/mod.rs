@@ -756,7 +756,7 @@ pub struct Mark {
 }
 
 /// Each module's key (`verify::module_keys`), by module name.
-pub type ModuleKeys = std::rc::Rc<HashMap<String, String>>;
+pub type ModuleKeys = std::rc::Rc<HashMap<String, crate::verify::ModuleKey>>;
 
 pub struct Elab {
     pub g: Globals,
@@ -3677,6 +3677,9 @@ fn touches(t: &Tm, g: &Globals, defs: &HashSet<DefId>, tys: &HashSet<TyId>) -> b
 pub struct Sealed {
     pub def: DefId,
     pub via: Option<Tm>,
+    /// The class's function a call of which at a known instance is `def`:
+    /// the prover is given its postconditions there too.
+    pub class_fn: Option<DefId>,
 }
 
 /// The functions sealed by another module (#537) that `t` depends on: in
@@ -3689,15 +3692,15 @@ pub fn collect_sealed(t: &Tm, g: &Globals, cur: &str, out: &mut Vec<Sealed>) {
 /// `collect_sealed` under `via`, with the transparent instance functions
 /// whose bodies were looked into.
 fn sealed_in(t: &Tm, g: &Globals, cur: &str, via: Option<&Tm>, out: &mut Vec<Sealed>, seen: &mut Vec<DefId>) {
-    let push = |d: DefId, out: &mut Vec<Sealed>| {
+    let push = |d: DefId, class_fn: Option<DefId>, out: &mut Vec<Sealed>| {
         if !out.iter().any(|s| s.def == d) {
-            out.push(Sealed { def: d, via: via.cloned() });
+            out.push(Sealed { def: d, via: via.cloned(), class_fn });
         }
     };
     if let Tm::Def(d) = t {
         let info = &g.defs[d.0 as usize];
         if info.sealed && *info.module != *cur {
-            push(*d, out);
+            push(*d, None, out);
         }
     }
     // A class's function at a known instance is that instance's function,
@@ -3707,7 +3710,11 @@ fn sealed_in(t: &Tm, g: &Globals, cur: &str, via: Option<&Tm>, out: &mut Vec<Sea
             if let (Tm::Def(f), _) = direct.spine() {
                 let info = &g.defs[f.0 as usize];
                 if info.sealed && *info.module != *cur {
-                    push(*f, out);
+                    let class_fn = match t.head() {
+                        Tm::Def(c) => Some(*c),
+                        _ => None,
+                    };
+                    push(*f, class_fn, out);
                 } else if !info.sealed && *info.module != *cur {
                     // A `transparent` one's body: what it calls of its
                     // module may be sealed (#246), reached through this call.

@@ -297,3 +297,32 @@ fn moved_positions_reuse_answers() {
     assert_eq!(proofs(&first), proofs(&second));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A module's key only finds where it was remembered: the texts the key
+/// stands for (its own, the standard library's, each module it depends
+/// on, and the key's) are kept beside the remembered modules, and a check
+/// compares them with its own. A kept text that differs (as one that
+/// collided with the check's, kept first, would) makes the check verify
+/// the module again rather than take another key's result.
+#[test]
+fn a_module_key_is_confirmed_by_its_text() {
+    let dir = scratch("confirmed");
+    let first = ckc(&dir, &["check", "sort.ck"]);
+    let again = ckc(&dir, &["check", "sort.ck"]);
+    let (k, n) = modules(&again).unwrap_or_else(|| panic!("a modules line:\n{again}"));
+    assert!(n > 0 && k == n, "every module remembered:\n{again}");
+
+    let texts = dir.join(".checkers/modules/texts");
+    let kept: Vec<PathBuf> = std::fs::read_dir(&texts).map(|d| d.map(|e| e.unwrap().path()).collect()).unwrap_or_default();
+    assert!(!kept.is_empty(), "the texts of the keys are kept in {}", texts.display());
+    for p in &kept {
+        let mut text = std::fs::read(p).unwrap();
+        text.push(b'\n');
+        std::fs::write(p, text).unwrap();
+    }
+    let after = ckc(&dir, &["check", "sort.ck"]);
+    let (k, n) = modules(&after).unwrap_or_else(|| panic!("a modules line:\n{after}"));
+    assert_eq!((k, n), (0, n), "no kept text matches: every module verified again:\n{after}");
+    assert_eq!(proofs(&first), proofs(&after));
+    let _ = std::fs::remove_dir_all(&dir);
+}
