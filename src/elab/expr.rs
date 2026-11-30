@@ -160,7 +160,9 @@ impl Elab {
             let v = Val::var(cx.lvl());
             cx.bind(x, (**a).clone(), *m);
             let body_ty = apply_closure(&self.g, c, v);
+            self.poly_use = matches!(e.kind, ExprKind::Var(_) | ExprKind::Con(_) | ExprKind::Field(..));
             let t = self.check(cx, e, &body_ty, tail);
+            self.poly_use = false;
             cx.pop();
             return Tm::Lam(x.clone(), *m, Icit::Impl, Rc::new(t));
         }
@@ -440,10 +442,36 @@ impl Elab {
                 return self.infer(cx, &r);
             }
         }
-        // Only the head itself is called by name: a name inside it (an
-        // `if`'s branch, a lambda's body, an argument) is a value, with its
-        // refined type (§7.1).
+        // Only a name is an application's head: an expression around one
+        // (`(if c then f else g) x`) uses it as a value.
+        let named = matches!(e.kind, ExprKind::Var(_) | ExprKind::Con(_) | ExprKind::Field(..));
+        let poly = std::mem::take(&mut self.poly_use);
         let head = std::mem::take(&mut self.in_app_head);
+        self.in_app_head = head && named;
+        let (t, ty) = self.infer_expr(cx, e);
+        self.in_app_head = head;
+        // A function's or constructor's type equations at a use of its name
+        // as a value, whatever its arity (§9.3); an application's head is
+        // asked them at the application, a polymorphic value at its calls.
+        if named && !head && !poly {
+            self.want_use_teqs(cx, &t, e.span);
+        }
+        (t, ty)
+    }
+
+    /// The type equations of the function or constructor `t` (a name, with
+    /// its implicit arguments) is a use of.
+    fn want_use_teqs(&mut self, cx: &Cx, t: &Tm, span: Span) {
+        let (h, args) = t.spine();
+        let args: Vec<Rc<Tm>> = args.into_iter().cloned().collect();
+        match h {
+            Tm::Def(d) => self.want_call_teqs(cx, *d, t, &args, span),
+            Tm::Con(c) => self.want_con_teqs(cx, *c, &args, span),
+            _ => {}
+        }
+    }
+
+    fn infer_expr(&mut self, cx: &mut Cx, e: &Expr) -> (Tm, Val) {
         match &e.kind {
             ExprKind::When(w) => {
                 let t = self.elab_when(cx, w);
@@ -451,8 +479,8 @@ impl Elab {
             }
             ExprKind::Forall(..) => self.elab_forall(cx, e),
             ExprKind::Var(n) => {
-                let (t, ty) = self.infer_var(cx, n, e.span, head);
-                if head {
+                let (t, ty) = self.infer_var(cx, n, e.span);
+                if self.in_app_head {
                     return (t, ty);
                 }
                 // A local defined as a class's function, used as a value
@@ -471,7 +499,7 @@ impl Elab {
                     self.index_sym(e.span, s);
                     let (t, ty) = self.sym_term(cx, s, e.span);
                     let (t, ty) = self.insert(cx, t, ty);
-                    if head || cx.type_pos {
+                    if self.in_app_head || cx.type_pos {
                         return (t, ty);
                     }
                     // A constructor with invariants, as a value (§7.1).
@@ -735,6 +763,11 @@ impl Elab {
             ExprKind::Par(items) => {
                 let tuple = mk(ExprKind::Tuple(items.clone()), e.span);
                 let (t, ty) = self.infer(cx, &tuple);
+                if let Tm::Tuple(ts) = &t {
+                    for (c, it) in ts.iter().zip(items) {
+                        self.pending_par.push((cx.clone(), c.clone(), it.span));
+                    }
+                }
                 (Tm::PrimApp(Prim::Par, vec![t]), ty)
             }
             ExprKind::Auto | ExprKind::Admit => match self.proof_goal.clone() {
@@ -761,7 +794,7 @@ impl Elab {
 
     // ── names ───────────────────────────────────────────────────────────────
 
-    fn infer_var(&mut self, cx: &mut Cx, n: &str, span: Span, head: bool) -> (Tm, Val) {
+    fn infer_var(&mut self, cx: &mut Cx, n: &str, span: Span) -> (Tm, Val) {
         if Self::is_cursor(n) {
             self.note_cursor(cx, None);
             return (Tm::Error, Val::Error);
@@ -812,7 +845,7 @@ impl Elab {
                 }
                 if let Sym::Def(d) = s {
                     self.note_reference(d, span);
-                    if !head && !self.g.defs[d.0 as usize].comptime.is_empty() {
+                    if !self.in_app_head && !self.g.defs[d.0 as usize].comptime.is_empty() {
                         self.err(
                             Diagnostic::error("E0271", format!("`{n}` is a compile-time function, so it must be called with all its arguments"), span)
                                 .with_help("it is expanded where it is called; wrap the call in a lambda to pass it as a value, e.g. `\\x -> f 2 x`"),
@@ -2984,7 +3017,10 @@ impl Elab {
                 }
             }
         }
+        // A record's field: the record isn't the head.
+        let head = std::mem::take(&mut self.in_app_head);
         let (xt, xty) = self.infer(cx, x);
+        self.in_app_head = head;
         // A class's type at an instance not found yet (`q"…".sql`, its
         // type `Template.Result Building`, #132): find the instances the
         // types known so far choose, and look again.

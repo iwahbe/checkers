@@ -618,6 +618,9 @@ pub struct Spec {
     pub inner: Vec<usize>,
     /// Its type equations (#209), over the binders, and the binders' names.
     pub teqs: Vec<tyeq::TyEq>,
+    /// Its parameters' types' equations, at any depth (#812): wanted at
+    /// each call as its own are.
+    pub ty_teqs: Vec<tyeq::TypeTeq>,
     pub binder_names: Vec<Name>,
 }
 
@@ -851,9 +854,12 @@ pub struct Elab {
     /// The last definition `sym_term` gave, for `insert` to record its use.
     pub pending_inst: Option<(DefId, Span)>,
     /// Elaborating the head of an application: a bare function name gets its
-    /// refined type only as a value (#579). Only the head itself: `infer`
-    /// takes it, so a name inside the head is a value.
+    /// refined type only as a value (#579).
     pub in_app_head: bool,
+    /// The name being checked is a value of a polymorphic function type (a
+    /// class's dictionary's field): its type parameters are abstract there,
+    /// and its type equations are wanted where the value is called.
+    pub poly_use: bool,
     /// Postconditions to check where the current function returns (§7.1).
     pub post_target: Option<PostTarget>,
     /// The goal of the proof being elaborated (#547).
@@ -1017,6 +1023,10 @@ pub struct Elab {
     /// `when`s naming two or more cowns, obliged once the module's bodies
     /// are checked (§8.5).
     pub pending_distinct: Vec<cowns::PendingDistinct>,
+    /// The components of `par`, each with its context and where it is
+    /// written: checked to be pure once the module's bodies are checked and
+    /// their types known (§8.6).
+    pub pending_par: Vec<(Cx, Tm, Span)>,
     /// Calls with effects numbered so far (`Prim::Effect`, §7.1).
     pub effect_count: u32,
     /// Calls of classes' functions, and dictionaries found through a
@@ -1210,6 +1220,7 @@ impl Elab {
             dict_insts: Vec::new(),
             pending_inst: None,
             in_app_head: false,
+            poly_use: false,
             proof_goal: None,
             post_target: None,
             admits: Vec::new(),
@@ -1260,6 +1271,7 @@ impl Elab {
             refined_inst_fns: HashSet::new(),
             pending_class_pres: Vec::new(),
             pending_distinct: Vec::new(),
+            pending_par: Vec::new(),
             effect_count: 0,
             class_calls: Vec::new(),
             alias_dicts: Vec::new(),
