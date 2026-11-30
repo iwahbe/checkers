@@ -198,7 +198,7 @@ impl Elab {
     /// compile time, as `known_local` says of a local: `t` with each local
     /// it mentions replaced by what that is known to be, evaluated with the
     /// rest as variables. A value that depends on a runtime value is never
-    /// looked into.
+    /// looked into, nor is a call on one.
     fn known_partly(&self, cx: &Cx, depth: usize, t: &Tm) -> Option<Rc<Tm>> {
         fn subst(t: &Tm, n: usize, f: &dyn Fn(usize, usize) -> Tm) -> Tm {
             match t {
@@ -220,11 +220,21 @@ impl Elab {
         let k = levels.len();
         let dense = |i: usize| k - 1 - levels.binary_search(&(depth - 1 - i)).unwrap();
         let env = (0..k).map(Val::var).collect::<crate::core::Env>();
-        let v = eval(&self.g, &env, &crate::core::rename_free(&t, 0, &dense));
-        if let Some(l) = crate::core::known_lit(&self.g, v.clone()) {
-            return Some(Rc::new(Tm::Lit(l)));
-        }
-        let t = quote(&self.g, k, &v);
+        // With variables left, no definition is unfolded: a call is known
+        // only on known values (§8.9), and one on a runtime value would
+        // unfold every function below it, once for each path to it. A call
+        // on known values alone is computed below, by `known_value`.
+        let reduce = || {
+            let v = eval(&self.g, &env, &crate::core::rename_free(&t, 0, &dense));
+            match crate::core::known_lit(&self.g, v.clone()) {
+                Some(l) => Err(l),
+                None => Ok(quote(&self.g, k, &v)),
+            }
+        };
+        let t = match if k > 0 { crate::core::without_delta(&self.g, reduce) } else { reduce() } {
+            Err(l) => return Some(Rc::new(Tm::Lit(l))),
+            Ok(t) => t,
+        };
         if let Some(l) = self.known_value(&t) {
             return Some(Rc::new(Tm::Lit(l)));
         }

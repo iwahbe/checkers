@@ -494,6 +494,10 @@ pub struct Globals {
     /// How many more definitions evaluation may unfold before it stops:
     /// `force_kept`'s first attempt counts its unfoldings with it.
     pub unfolds_left: Cell<u64>,
+    /// Whether evaluation unfolds definitions (δ-reduction): off while a
+    /// term over runtime values is looked into for what is known of it at
+    /// compile time (`without_delta`).
+    pub delta: Cell<bool>,
     /// A module whose sealed functions unfold, as they did while it was
     /// checked (`with_module_open`): the prover's, computing a type in one
     /// of its obligations.
@@ -600,6 +604,7 @@ impl Globals {
             known_disk: RefCell::new(Default::default()),
             keeping: Cell::new(crate::verify::cache_dir().is_some()),
             unfolds_left: Cell::new(u64::MAX),
+            delta: Cell::new(true),
             open_module: RefCell::new(None),
         }
     }
@@ -852,6 +857,9 @@ pub fn unfold(g: &Globals, v: &Val) -> Option<Val> {
         return Some(r);
     }
     let Val::Neutral(Head::Def(d), sp) = v else { return None };
+    if !g.delta.get() {
+        return None;
+    }
     let info = &g.defs[d.0 as usize];
     if info.body.is_none() {
         return builtin_value(g, info, sp);
@@ -1188,6 +1196,16 @@ pub fn with_module_open<T>(g: &Globals, module: &str, f: impl FnOnce() -> T) -> 
     let saved = g.open_module.replace(Some(Name::from(module)));
     let r = f();
     g.open_module.replace(saved);
+    r
+}
+
+/// `f` run with no definition unfolding (`Globals::delta`): evaluation
+/// reduces only what is in front of it (β, projections, `match` on a
+/// constructor, primitives on literals). A call is left as it is.
+pub fn without_delta<T>(g: &Globals, f: impl FnOnce() -> T) -> T {
+    let saved = g.delta.replace(false);
+    let r = f();
+    g.delta.set(saved);
     r
 }
 

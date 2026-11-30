@@ -135,17 +135,39 @@ fn check_peak_heap(dir: &Path, name: &str, n: usize) -> u64 {
 /// of 2,000 `let`s added to it ranged from half to twice what the program
 /// held (2,000 to 4,000 lets of closures added 8 MB to 11 MB, 4,000 to
 /// 8,000 added 32 MB to 33 MB; the heap's peak grew by 16 MB and 33 MB).
+///
+/// A run that takes longer than `DEADLINE` fails: work that grows faster
+/// than the program is reported, not waited for.
 #[cfg(target_os = "linux")]
 fn source_usage(dir: &Path, name: &str, source: &str) -> (f64, u64) {
+    source_usage_with(dir, name, source, &[])
+}
+
+/// `source_usage`, with environment variables `envs` set for `ckc`.
+#[cfg(target_os = "linux")]
+fn source_usage_with(dir: &Path, name: &str, source: &str, envs: &[(&str, &Path)]) -> (f64, u64) {
     let file = dir.join(format!("{name}.ck"));
     std::fs::write(&file, source).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ckc"))
         .args(["check", "--no-cache", &format!("{name}.ck")])
         .current_dir(dir)
         .env("CHECKERS_PHASE_TIME", "1")
         .env("CHECKERS_PEAK_HEAP", "1")
-        .output()
+        .envs(envs.iter().copied())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .expect("run ckc");
+    let started = std::time::Instant::now();
+    while child.try_wait().expect("wait for ckc").is_none() {
+        if started.elapsed() > DEADLINE {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{name}: ckc took more than {} s", DEADLINE.as_secs());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let out = child.wait_with_output().expect("run ckc");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{name}: ckc failed:\n{err}{}", String::from_utf8_lossy(&out.stdout));
     let prefix = format!("{name}.ck: ");
@@ -162,6 +184,11 @@ fn source_usage(dir: &Path, name: &str, source: &str) -> (f64, u64) {
         .unwrap_or_else(|| panic!("{name}: no peak heap in\n{err}"));
     (times.iter().sum(), heap)
 }
+
+/// The longest `source_usage` waits for one run of `ckc`: the largest
+/// programs measured take a few seconds.
+#[cfg(target_os = "linux")]
+const DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Code generation keeps memory in proportion to the function: Cranelift's
 /// SSA builder, given a variable per `let`, keeps a map per variable as long
@@ -377,6 +404,45 @@ fn a_chain_of_lets_using_a_global_name_checks_in_linear_time_and_memory() {
 fn a_chain_of_calls_in_lets_checks_in_linear_time_and_memory() {
     let step = "fn step y -> r : y~Int, r~Int\n    y\n\n";
     assert_lets_linear("by_call", lets_usage_in("by_call", step, "x -> r : x~Int, r~Int", &|i| format!("    let a{i} = step a{}\n", i - 1)));
+}
+
+/// A module of n functions, each calling the one before twice: `d{i} k =
+/// d{i-1} k + d{i-1} (k + k)`. Each `+` asks what its operands are known to
+/// be at compile time, which bounds its range. Asked by evaluating
+/// `d{i-1} k` with `k` a variable, it unfolded every function below it, once
+/// for each path to it, 2^i calls: 12, 14 and 16 functions took 0.28 s, 2.3
+/// s and 20.6 s to elaborate (release), and 250 more than `DEADLINE`. A
+/// call on a value not known at compile time isn't known (§8.9), and isn't
+/// unfolded: 16 functions take 0.7 ms.
+///
+/// The standard library's modules are proved once, and kept
+/// (`CHECKERS_STD_CACHE`): its checking peaks at a larger heap than 500
+/// functions do. Each function is also elaborated in time linear in the
+/// module's declarations (#926), which 4,000 functions show. (250 to 500
+/// functions add 3.6 MB to the peak heap, 500 to 1,000 7.2 MB, and 1,000
+/// take 2.7 times the time of 250.)
+#[cfg(target_os = "linux")]
+#[test]
+fn functions_each_calling_the_one_before_twice_check_in_linear_time_and_memory() {
+    let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-twice", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let std_cache = dir.join("std");
+    let sizes = [250, 500, 1000];
+    let at = sizes.map(|n| {
+        let name = format!("twice{n}");
+        let mut s = format!("module {name}\n\nfn d0 k -> r : k~Int, r~Int\n    k\n");
+        for i in 1..=n {
+            s += &format!("\nexport fn d{i} k -> r : k~Int, r~Int\n    d{} k + d{} (k + k)\n", i - 1, i - 1);
+        }
+        (0..3).map(|_| source_usage_with(&dir, &name, &s, &[("CHECKERS_STD_CACHE", &std_cache)])).fold((f64::INFINITY, u64::MAX), |(t, m), (t2, m2)| (t.min(t2), m.min(m2)))
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    let mb = |bytes: u64| bytes as f64 / (1 << 20) as f64;
+    let [(t0, m0), (_, m1), (t2, m2)] = at;
+    let (first, second) = (mb(m1) - mb(m0), mb(m2) - mb(m1));
+    let [n0, n1, n2] = sizes;
+    assert!(second <= 3.0 * first, "peak heap: {n0} to {n1} functions added {first:.1} MB, {n1} to {n2} added {second:.1} MB");
+    assert!(t2 <= 8.0 * t0, "types and checks: {n0} functions took {t0:.0} ms, {n2} took {t2:.0} ms");
 }
 
 /// The peak heap of `ckc check` on a module of `n` functions, each with a
