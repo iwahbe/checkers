@@ -1,0 +1,17 @@
+error[E0304]: `one` and `two` call each other, so their measures must have the same number of parts
+  --> measure_lengths.ck:11:16
+   |
+11 |     decreasing (n, m)
+   |                ^^^^^^ 2 parts
+   = note: `one`'s measure, `n`, has 1 part
+   = help: give `one`'s measure 2 parts too, such as `decreasing (n, 0)`
+
+error[E0304]: `up` and `down` use each other, so their measures must have the same number of parts
+  --> measure_lengths.ck:24:20
+   |
+24 |         decreasing n
+   |                    ^ 1 part
+   = note: `up`'s measure, `(n, 1)`, has 2 parts
+   = help: give `down`'s measure 2 parts too, such as `decreasing (n, 0)`
+
+measure_lengths.ck: 2 errors, 0 warnings
