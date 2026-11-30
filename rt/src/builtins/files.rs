@@ -161,7 +161,7 @@ builtin!(ckb_files_read_rest, |a| {
 });
 
 builtin!(ckb_files_write_bytes, |a| {
-    let r = match writing(a[1], |w| w.write_all(b(a[0]))) {
+    let r = match writing(a[1], |w| w.write_all(&b(a[0]))) {
         Ok(()) => ok(UNIT),
         Err(e) => err(describe_io(&e)),
     };

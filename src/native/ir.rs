@@ -418,7 +418,7 @@ impl<'g> Compiler<'g> {
                     return self.go(x);
                 }
                 // The flag: `Nat` subtraction (checked), or indexing an
-                // `Array U8`, always a bytes object (#624).
+                // `Array U8`, whose element is a byte (#624).
                 let nat = match p {
                     Prim::Sub => args.get(2).is_some_and(|ty| self.is_nat(ty)),
                     Prim::Index => args.get(2).is_some_and(|ty| self.is_bytes_elem(ty)),
@@ -655,7 +655,7 @@ impl<'g> Compiler<'g> {
         }
     }
 
-    /// Is this element type `U8`, so the array is a bytes object (#624)?
+    /// Is this element type `U8`'s layout, so an element is a byte (#624)?
     fn is_bytes_elem(&self, ty: &Tm) -> bool {
         let depth = max_var(ty).map_or(0, |m| m + 1);
         let env = (0..depth).map(Val::var).collect::<crate::core::Env>();

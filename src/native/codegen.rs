@@ -2719,8 +2719,10 @@ impl<'p, M: Module> Gen<'p, M> {
             Op::Index => {
                 // Inline: a small index into bytes, or into an array of
                 // words (#624), in bounds. Packed arrays and everything
-                // else go to the runtime. An `Array U8` (`nat` here) is
-                // always bytes: no need to check.
+                // else go to the runtime. Reading goes by the header, an
+                // `Array U8`'s (`nat` here) too: one whose element type is
+                // a refinement implying `U8`'s, or computed from a value,
+                // may be stored as words (§14, *Arrays*).
                 let slow = b.create_block();
                 b.set_cold_block(slow);
                 let done = b.create_block();
@@ -2732,10 +2734,7 @@ impl<'p, M: Module> Gen<'p, M> {
                 b.switch_to_block(kinds);
                 let i = b.ins().sshr_imm_s(a[1], 1);
                 let facts = st.arrays.get(&a[0]).copied();
-                let (bytes_at, words_at) = if nat {
-                    b.ins().jump(bytes, &[]);
-                    (facts.map(|f| f.data), None)
-                } else if let Some(f) = facts {
+                let (bytes_at, words_at) = if let Some(f) = facts {
                     let some = b.create_block();
                     b.ins().brif(f.data, some, &[], slow, &[]);
                     b.switch_to_block(some);
