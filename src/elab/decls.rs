@@ -3041,11 +3041,20 @@ impl Elab {
                             continue;
                         }
                     }
-                    self.lemma_lets(&mut sig.cx, lets);
-                    self.forall_ok += 1;
-                    let ens = self.elab_pred(&mut sig.cx, ensures, false);
-                    self.forall_ok -= 1;
-                    self.solve_deferred();
+                    let ens = match self.lemma_stmts.remove(did) {
+                        Some((cx, ens)) => {
+                            sig.cx = cx;
+                            ens
+                        }
+                        None => {
+                            self.lemma_lets(&mut sig.cx, lets);
+                            self.forall_ok += 1;
+                            let ens = self.elab_pred(&mut sig.cx, ensures, false);
+                            self.forall_ok -= 1;
+                            self.solve_deferred();
+                            ens
+                        }
+                    };
                     let goal = self.eval(&sig.cx, &ens.tm);
                     match proof {
                         None => {
@@ -3157,6 +3166,7 @@ impl Elab {
             let ens = self.elab_pred(&mut cx, ensures, true);
             self.forall_ok -= 1;
             self.solve_deferred();
+            self.lemma_stmts.insert(*did, (cx, ens.clone()));
             let spec = Spec {
                 preds: sig.preds.clone(),
                 n_binders: sig.binders.len(),
