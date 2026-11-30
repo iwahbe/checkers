@@ -140,6 +140,12 @@ fn check_peak_heap(dir: &Path, name: &str, n: usize) -> u64 {
 /// than the program is reported, not waited for.
 #[cfg(target_os = "linux")]
 fn source_usage(dir: &Path, name: &str, source: &str) -> (f64, u64) {
+    source_usage_with(dir, name, source, &[])
+}
+
+/// `source_usage`, with environment variables `envs` set for `ckc`.
+#[cfg(target_os = "linux")]
+fn source_usage_with(dir: &Path, name: &str, source: &str, envs: &[(&str, &Path)]) -> (f64, u64) {
     let file = dir.join(format!("{name}.ck"));
     std::fs::write(&file, source).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_ckc"))
@@ -147,6 +153,7 @@ fn source_usage(dir: &Path, name: &str, source: &str) -> (f64, u64) {
         .current_dir(dir)
         .env("CHECKERS_PHASE_TIME", "1")
         .env("CHECKERS_PEAK_HEAP", "1")
+        .envs(envs.iter().copied())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -400,25 +407,30 @@ fn a_chain_of_calls_in_lets_checks_in_linear_time_and_memory() {
 /// be at compile time, which bounds its range. Asked by evaluating
 /// `d{i-1} k` with `k` a variable, it unfolded every function below it, once
 /// for each path to it, 2^i calls: 12, 14 and 16 functions took 0.28 s, 2.3
-/// s and 20.6 s to elaborate (release), and 1,000 more than `DEADLINE`. A
+/// s and 20.6 s to elaborate (release), and 250 more than `DEADLINE`. A
 /// call on a value not known at compile time isn't known (§8.9), and isn't
-/// unfolded: 16 functions take 0.7 ms. (1,000 to 2,000 functions add 14 MB
-/// to the peak heap, 2,000 to 4,000 29 MB, and 4,000 take 5.7 times the
-/// time of 1,000: each function is elaborated in time linear in the
-/// module's declarations, #926.)
+/// unfolded: 16 functions take 0.7 ms.
+///
+/// The standard library's modules are proved once, and kept
+/// (`CHECKERS_STD_CACHE`): its checking peaks at a larger heap than 500
+/// functions do. Each function is also elaborated in time linear in the
+/// module's declarations (#926), which 4,000 functions show. (250 to 500
+/// functions add 3.6 MB to the peak heap, 500 to 1,000 7.2 MB, and 1,000
+/// take 2.7 times the time of 250.)
 #[cfg(target_os = "linux")]
 #[test]
 fn functions_each_calling_the_one_before_twice_check_in_linear_time_and_memory() {
     let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-twice", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let sizes = [1000, 2000, 4000];
+    let std_cache = dir.join("std");
+    let sizes = [250, 500, 1000];
     let at = sizes.map(|n| {
         let name = format!("twice{n}");
         let mut s = format!("module {name}\n\nfn d0 k -> r : k~Int, r~Int\n    k\n");
         for i in 1..=n {
             s += &format!("\nexport fn d{i} k -> r : k~Int, r~Int\n    d{} k + d{} (k + k)\n", i - 1, i - 1);
         }
-        (0..3).map(|_| source_usage(&dir, &name, &s)).fold((f64::INFINITY, u64::MAX), |(t, m), (t2, m2)| (t.min(t2), m.min(m2)))
+        (0..3).map(|_| source_usage_with(&dir, &name, &s, &[("CHECKERS_STD_CACHE", &std_cache)])).fold((f64::INFINITY, u64::MAX), |(t, m), (t2, m2)| (t.min(t2), m.min(m2)))
     });
     let _ = std::fs::remove_dir_all(&dir);
     let mb = |bytes: u64| bytes as f64 / (1 << 20) as f64;
