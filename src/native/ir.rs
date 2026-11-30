@@ -541,6 +541,17 @@ impl<'g> Compiler<'g> {
         self.g.is_dict_type_field(c, k)
     }
 
+    /// `f`, computing a type in this code as its module sees it: its own
+    /// functions' bodies unsealed (§6), so a type computed by one of them
+    /// (`pick True`) is the type it computes to, and is laid out and
+    /// described as that type.
+    fn in_module<T>(&self, f: impl FnOnce() -> T) -> T {
+        match self.owner.and_then(|d| self.g.defs.get(d.0 as usize)) {
+            Some(info) => crate::core::with_module_open(self.g, &info.module, f),
+            None => f(),
+        }
+    }
+
     /// An erased argument. A type is passed as its layout word (#624): an
     /// array of it is laid out by that word; anything else as nothing.
     fn erased(&self, a: &Tm) -> Ir {
@@ -553,6 +564,10 @@ impl<'g> Compiler<'g> {
         if !typelike {
             return Ir::Erased;
         }
+        self.in_module(|| self.erased_type(a))
+    }
+
+    fn erased_type(&self, a: &Tm) -> Ir {
         let depth = max_var(a).map_or(0, |m| m + 1);
         let env = (0..depth).map(Val::var).collect::<crate::core::Env>();
         let v = eval(self.g, &env, a);
@@ -617,8 +632,8 @@ impl<'g> Compiler<'g> {
     fn descriptor(&self, a: &Tm) -> Ir {
         let depth = max_var(a).map_or(0, |m| m + 1);
         let env = (0..depth).map(Val::var).collect::<crate::core::Env>();
-        let v = eval(self.g, &env, a);
-        self.desc_ir(&crate::core::desc_of(self.g, &v), depth)
+        let d = self.in_module(|| crate::core::desc_of(self.g, &eval(self.g, &env, a)));
+        self.desc_ir(&d, depth)
     }
 
     /// Field `i` of the dictionary at index `x`, of constructor `c`: the
@@ -659,14 +674,14 @@ impl<'g> Compiler<'g> {
     fn is_bytes_elem(&self, ty: &Tm) -> bool {
         let depth = max_var(ty).map_or(0, |m| m + 1);
         let env = (0..depth).map(Val::var).collect::<crate::core::Env>();
-        crate::core::layout_of(self.g, &eval(self.g, &env, ty)) == Ok(checkers_rt::array::Layout::U8 as u8)
+        self.in_module(|| crate::core::layout_of(self.g, &eval(self.g, &env, ty))) == Ok(checkers_rt::array::Layout::U8 as u8)
     }
 
     /// Is this type term `Nat`? It may mention local variables and solved metas.
     fn is_nat(&self, ty: &Tm) -> bool {
         let depth = max_var(ty).map_or(0, |m| m + 1);
         let env = (0..depth).map(Val::var).collect::<crate::core::Env>();
-        crate::core::is_nat(self.g, &eval(self.g, &env, ty))
+        self.in_module(|| crate::core::is_nat(self.g, &eval(self.g, &env, ty)))
     }
 }
 

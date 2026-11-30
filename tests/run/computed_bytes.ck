@@ -29,16 +29,19 @@ fn sum_from xs i acc -> r : xs~Bytes, i~Nat, i <= len xs, acc~Nat, r~Nat
     decreasing len xs - i
     if i < len xs then sum_from xs (i + 1) (acc + xs[i]) else acc
 
+fn sum xs -> r : xs~Bytes, r~Nat
+    sum_from xs 0 0
+
 fn by_value b xs -> r : b~Bool, xs~Array (pick b), r~Int
     match b
-        True -> first xs + sum_from xs 0 0
+        True -> first xs + sum xs
         False -> 0
 
 export fn main args sys -> code : args~List String, sys~System, code~ExitCode
     let xs = thrice True 200
     terminal.print_line (debug xs) sys.term
     terminal.print_line (debug (first xs)) sys.term
-    terminal.print_line (debug (sum_from xs 0 0)) sys.term
+    terminal.print_line (debug (sum xs)) sys.term
     let b = blackbox True
     terminal.print_line (debug (by_value b (thrice b (two_hundred b)))) sys.term
     Success

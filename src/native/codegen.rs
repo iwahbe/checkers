@@ -2662,7 +2662,7 @@ impl<'p, M: Module> Gen<'p, M> {
             ),
             Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => self.compare(b, st, p, a[0], a[1], o, drops),
             _ => {
-                let r = self.other_prim(b, st, p, nat, a, o);
+                let r = self.other_prim(b, st, p, a, o);
                 for d in drops {
                     self.drop_v(b, st, *d);
                 }
@@ -2672,7 +2672,7 @@ impl<'p, M: Module> Gen<'p, M> {
     }
 
     /// The primitives that aren't on integers.
-    fn other_prim(&mut self, b: &mut FunctionBuilder, st: &mut St, p: Op, nat: bool, a: &[Value], o: Value) -> Value {
+    fn other_prim(&mut self, b: &mut FunctionBuilder, st: &mut St, p: Op, a: &[Value], o: Value) -> Value {
         match p {
             Op::Concat => self.call1(b, st, "ck_concat", &[a[0], a[1]]),
             Op::TypeApply => self.call1(b, st, "ck_type_apply", &[a[0], a[1]]),
@@ -2720,9 +2720,9 @@ impl<'p, M: Module> Gen<'p, M> {
                 // Inline: a small index into bytes, or into an array of
                 // words (#624), in bounds. Packed arrays and everything
                 // else go to the runtime. Reading goes by the header, an
-                // `Array U8`'s (`nat` here) too: one whose element type is
-                // a refinement implying `U8`'s, or computed from a value,
-                // may be stored as words (§14, *Arrays*).
+                // `Array U8`'s too: one whose element type is a refinement
+                // implying `U8`'s, or computed from a value, may be stored
+                // as words (§14, *Arrays*).
                 let slow = b.create_block();
                 b.set_cold_block(slow);
                 let done = b.create_block();
