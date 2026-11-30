@@ -35,47 +35,26 @@ error[E0359]: `K` marks `-t`, but constructor `KNat` fixes `t` with `t == Nat`
    = note: a value of `K` says which type `t` is, so it must match exactly
    = help: remove the mark
 
-error[E0294]: `Same` needs `a == b`, but here `a` is `Int` and `b` is `Nat`
-  --> equation_invariant.ck:61:5
+error[E0450]: cannot prove that `(-5)` is a `Nat` (`(-5) >= 0`)
+  --> equation_invariant.ck:61:19
    |
-61 |     cast nat_same (-5)                          # error E0294, E0262
-   |     ^^^^^^^^^^^^^^^^^^
-   = help: `Nat` and `Int` are different types: an `Int` needn't satisfy `n >= 0`
+61 |     cast nat_same (-5)                          # error E0450
+   |                   ^^^^ this must be a `Nat`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Nat`
 
-error[E0262]: type mismatch: expected `Same Int Nat`, found `Same Nat Nat`
-  --> equation_invariant.ck:61:10
+error[E0450]: cannot prove that `(-5)` is a `Nat` (`(-5) >= 0`)
+  --> equation_invariant.ck:64:25
    |
-61 |     cast nat_same (-5)                          # error E0294, E0262
-   |          ^^^^^^^^ this expression has type `Same Nat Nat`
-   = note: `Same` needs `a == b`, which holds only of identical types, so `Nat` and `Int` must match exactly
+64 |     cast_all [nat_same] (-5)                    # error E0450
+   |                         ^^^^ this must be a `Nat`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Nat`
 
-error[E0294]: `Same` needs `a == b`, but here `a` is `Int` and `b` is `Nat`
-  --> equation_invariant.ck:64:5
+error[E0450]: cannot prove that `(-5)` is a `Nat` (`(-5) >= 0`)
+  --> equation_invariant.ck:67:32
    |
-64 |     cast_all [nat_same] (-5)                    # error E0294, E0262
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^
-   = help: `Nat` and `Int` are different types: an `Int` needn't satisfy `n >= 0`
-
-error[E0262]: type mismatch: expected `List (Same Int Nat)`, found `List (Same Nat Nat)`
-  --> equation_invariant.ck:64:14
-   |
-64 |     cast_all [nat_same] (-5)                    # error E0294, E0262
-   |              ^^^^^^^^^^ this expression has type `List (Same Nat Nat)`
-   = note: `Same` needs `a == b`, which holds only of identical types, so `Nat` and `Int` must match exactly
-
-error[E0294]: `Same` needs `a == b`, but here `a` is `Int` and `b` is `Nat`
-  --> equation_invariant.ck:67:5
-   |
-67 |     cast_all (pass [nat_same]) (-5)             # error E0294, E0262
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = help: `Nat` and `Int` are different types: an `Int` needn't satisfy `n >= 0`
-
-error[E0262]: type mismatch: expected `List (Same Int Nat)`, found `List (Same Nat Nat)`
-  --> equation_invariant.ck:67:14
-   |
-67 |     cast_all (pass [nat_same]) (-5)             # error E0294, E0262
-   |              ^^^^^^^^^^^^^^^^^ this expression has type `List (Same Nat Nat)`
-   = note: `Same` needs `a == b`, which holds only of identical types, so `Nat` and `Int` must match exactly
+67 |     cast_all (pass [nat_same]) (-5)             # error E0450
+   |                                ^^^^ this must be a `Nat`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Nat`
 
 error[E0359]: `Both` marks `+a`, but its equation `a == b` mentions `a`
   --> equation_invariant.ck:69:30
@@ -85,4 +64,4 @@ error[E0359]: `Both` marks `+a`, but its equation `a == b` mentions `a`
    = note: `a == b` holds only of identical types, so `a` must match exactly
    = help: remove the mark
 
-equation_invariant.ck: 12 errors, 0 warnings
+equation_invariant.ck: 9 errors, 0 warnings

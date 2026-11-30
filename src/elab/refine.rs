@@ -27,7 +27,7 @@ pub enum Variance {
 }
 
 impl Variance {
-    fn then(self, inner: Variance) -> Variance {
+    pub fn then(self, inner: Variance) -> Variance {
         match (self, inner) {
             (Variance::Inv, _) | (_, Variance::Inv) => Variance::Inv,
             (Variance::Co, v) => v,
@@ -294,6 +294,33 @@ impl Elab {
                 }
             })
             .collect()
+    }
+
+    /// Does `ty` mention the unknown `m` in an invariant position: as an
+    /// argument of a type constructor whose parameter there is invariant,
+    /// at any depth (`List (Cell a)` holds `a` invariantly where `Cell`'s
+    /// parameter is), or both co- and contravariantly?
+    pub fn holds_invariantly(&self, ty: &Val, m: MetaId) -> bool {
+        let mut seen = (false, false);
+        let mut work = vec![(ty.clone(), Variance::Co)];
+        while let Some((v, pol)) = work.pop() {
+            match self.base(&force_meta(&self.g, v)) {
+                Val::Neutral(Head::Meta(x), _) if x == m => match pol {
+                    Variance::Inv => return true,
+                    Variance::Co => seen.0 = true,
+                    Variance::Contra => seen.1 = true,
+                },
+                Val::TyCon(t, args) => {
+                    let vs = self.variance(t);
+                    for (k, a) in args.iter().enumerate() {
+                        work.push((a.clone(), pol.then(vs.get(k).copied().unwrap_or(Variance::Inv))));
+                    }
+                }
+                Val::TupleTy(parts) => work.extend(parts.iter().map(|p| (p.clone(), pol))),
+                _ => {}
+            }
+        }
+        seen.0 && seen.1
     }
 
     /// Compare an expected and a found type that unify (#554, #575, #579).
@@ -645,10 +672,18 @@ impl Elab {
                 };
                 d.with_label(format!("{what} has type `{f}`")).with_note(note)
             }
-            (Variance::Inv, Via::Ty(t, _)) if self.g.tys[t.0 as usize].is_abstract => d
-                .with_label(format!("{what} has type `{f}`"))
-                .with_note(format!("`{}`'s parameter has no polarity mark, so `{gf}` and `{ge}` must match exactly", ty(t)))
-                .with_help(format!("if `{}` only holds values of its parameter, its module can mark it `+`", ty(t))),
+            (Variance::Inv, Via::Ty(t, _)) if self.g.tys[t.0 as usize].is_abstract => {
+                let d = d
+                    .with_label(format!("{what} has type `{f}`"))
+                    .with_note(format!("`{}`'s parameter has no polarity mark, so `{gf}` and `{ge}` must match exactly", ty(t)));
+                // Advice to change the type's module only where the user
+                // can: in its own package (SPEC §6 rule 7).
+                if self.package_of(&self.g.tys[t.0 as usize].module) == self.package_of(&self.cur) {
+                    d.with_help(format!("if `{}` only holds values of its parameter, its module can mark it `+`", ty(t)))
+                } else {
+                    d
+                }
+            }
             (Variance::Inv, _) => d
                 .with_label(format!("{what} has type `{f}`"))
                 .with_note(format!("`{gf}` and `{ge}` must match exactly here: the type is used both as input and as output"))
@@ -744,7 +779,7 @@ impl Elab {
     /// The alias `subject~base, preds` (preds over the locals of `cx` and the
     /// subject), as a definition over just the locals it mentions, applied to
     /// them. No predicates: the base itself.
-    fn anon_alias(&mut self, cx: &Cx, subject: &str, base_text: &str, base: Tm, preds: Vec<Pred>) -> Tm {
+    pub(super) fn anon_alias(&mut self, cx: &Cx, subject: &str, base_text: &str, base: Tm, preds: Vec<Pred>) -> Tm {
         if preds.is_empty() {
             return base;
         }
