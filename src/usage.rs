@@ -419,11 +419,7 @@ impl U<'_> {
             }
             Tm::Case(s, c) => {
                 let mut cs = self.go(s);
-                let scrut = match &**s {
-                    Tm::Var(i) => Some(self.binders.len() - 1 - i),
-                    _ => None,
-                };
-                let cb = self.case(c, scrut);
+                let cb = self.case(c);
                 add(&mut cs, &cb);
                 cs
             }
@@ -569,7 +565,7 @@ impl U<'_> {
         c
     }
 
-    fn case(&mut self, c: &CaseTm, scrut: Option<usize>) -> Counts {
+    fn case(&mut self, c: &CaseTm) -> Counts {
         let mut results: Vec<Counts> = Vec::new();
         // Per result, the variables that hold no resource in that arm.
         let mut moots: Vec<Vec<usize>> = Vec::new();
@@ -580,16 +576,8 @@ impl U<'_> {
             let start = self.binders.len();
             // Variables whose type, refined in this arm, holds no resource
             // (#664): used any number of times here, as if exactly once.
-            let moot: Vec<usize> = match scrut {
-                Some(s) => self
-                    .e
-                    .moot_in_arm
-                    .range((self.did, s, *con, 0)..(self.did, s, *con, start))
-                    .map(|k| k.3)
-                    .filter(|l| self.binders[*l].mult == Mult::One)
-                    .collect(),
-                None => Vec::new(),
-            };
+            let moot: Vec<usize> =
+                c.moot.iter().filter(|(k, l)| k == con && *l < start && self.binders[*l].mult == Mult::One).map(|(_, l)| *l).collect();
             for l in &moot {
                 self.binders[*l].mult = Mult::Many;
             }

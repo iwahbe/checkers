@@ -141,7 +141,11 @@ only there.
     subterms, #893), every function of the model total, conclusion
     `holds`; the all-values statement as a corollary; `not fails` for partial models by a proved
     monotonicity lemma.
-  - `Invalid` (#84): `refutes` is false for a context with a `lambda`.
+  - `Invalid` (#84, #86): `refutes` is false for a context with a
+    `lambda`; with a store at an index sort the normal forms can't store
+    at, in a definition, a fact or the goal; and with a definition that
+    computes with an array (any subterm of its body whose sort contains
+    an array sort).
   - The termination mark (#299): given by the caller, never assumed by the
     reader; nothing changes in `ckc` until #90.
 
