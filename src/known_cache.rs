@@ -663,8 +663,12 @@ impl KnownCache {
                 let ty = self.render(p, &ty, &mut deps);
                 let body = match &body {
                     Some(b) => self.render(p, b, &mut deps),
-                    // A builtin: the runtime's code, which the executable covers.
-                    None => "builtin".into(),
+                    // A builtin: the runtime's code, which the executable
+                    // covers, and what that code calls in the program.
+                    None => {
+                        deps.extend(g.runtime_callees(crate::core::DefId(d)).into_iter().map(|f| Item::Def(f.0)));
+                        "builtin".into()
+                    }
                 };
                 format!("def {}\nty {ty}\nbody {body}\nopaque {opaque} comptime {comptime}", self.def_name(p, d))
             }
@@ -726,8 +730,11 @@ impl KnownCache {
         deps.sort();
         deps.dedup();
         let r = (name_of(text.as_bytes()), deps);
-        // A definition not checked yet gets its body later: not remembered.
-        if !unchecked(g, it) {
+        // A definition not checked yet gets its body later, and a builtin
+        // calling the program's code more of it as modules load: neither
+        // is remembered.
+        let grows = matches!(it, Item::Def(d) if !g.runtime_callees(crate::core::DefId(d)).is_empty());
+        if !unchecked(g, it) && !grows {
             self.items.insert(it, r.clone());
         }
         r
