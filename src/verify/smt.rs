@@ -3768,6 +3768,10 @@ impl<'a> Builder<'a> {
         // parameter types computed from them; unknowns for the others.
         let mut type_vals: Vec<Val> = Vec::new();
         let mut computed = false;
+        // Whether a value argument the types after it mention is closed: its
+        // value is put in where they are given sorts (`Array (pick b)` at
+        // `b = True` is `Array U8`, §8.9).
+        let mut known_vals = false;
         let mut t = ty;
         let mut k = 0;
         while let Tm::Pi(_, _, _, a, b, _) = t.clone() {
@@ -3783,6 +3787,10 @@ impl<'a> Builder<'a> {
             } else {
                 (*a).clone()
             };
+            // The parameter's type as the solver sorts it: with the known
+            // values of the arguments before it put in.
+            let sa = (known_vals && !computed).then(|| quote(&self.e.g, inner.len(), &eval(&self.e.g, &crate::core::Env::from(type_vals.clone()), &a)));
+            let sa = sa.as_ref().unwrap_or(&a);
             type_vals.push(Val::var(inner.len()));
             // An argument holding types: closed, it is a value the types after
             // it are computed from; it is not passed to the solver.
@@ -3803,6 +3811,15 @@ impl<'a> Builder<'a> {
                     t = (*b).clone();
                     k += 1;
                     continue;
+                }
+            }
+            // A value argument the types after it are computed from: where
+            // it is closed, its value.
+            if !self.is_type(&a) && !self.is_kind(&a) && crate::elab::decls::occurs_var(&b, 0) {
+                let z = self.zonk(env.len(), arg);
+                if crate::core::max_var(&z).is_none() {
+                    *type_vals.last_mut().unwrap() = eval(&self.e.g, &crate::core::Env::new(), &z);
+                    known_vals = true;
                 }
             }
             // A type the function is given the descriptor of (§9.11): the
@@ -3866,7 +3883,7 @@ impl<'a> Builder<'a> {
                     // made with the function as a value, as inside a body
                     // where the lambda mentions the body's variables.
                     let as_value = if !dict && !opaque && !self.reflected(d) {
-                        let want = self.sort_of(&inner, &a)?;
+                        let want = self.sort_of(&inner, sa)?;
                         self.fun_value(env, arg, &want).ok().map(|fv| (fv, want))
                     } else {
                         None
@@ -3891,7 +3908,7 @@ impl<'a> Builder<'a> {
                         self.known_fun(env, arg)
                     };
                     let Some(key) = known else {
-                        let want = self.sort_of(&inner, &a)?;
+                        let want = self.sort_of(&inner, sa)?;
                         let fv = if dict {
                             let (t, s) = self.term(env, arg)?;
                             self.expect(&s, &want)?;
@@ -3914,7 +3931,7 @@ impl<'a> Builder<'a> {
                     k += 1;
                     continue;
                 }
-                let ps = self.sort_of(&inner, &a)?;
+                let ps = self.sort_of(&inner, sa)?;
                 let (at, s) = self.term(env, arg)?;
                 self.expect(&s, &ps)?;
                 vals.push(at.clone());
@@ -3931,7 +3948,12 @@ impl<'a> Builder<'a> {
             let v = crate::core::eval(&self.e.g, &crate::core::Env::from(type_vals.clone()), &t);
             t = quote(&self.e.g, inner.len(), &self.e.reduce_type(&v));
         }
-        let rs = self.sort_of(&inner, &t)?;
+        let rs = if known_vals && !computed {
+            let v = eval(&self.e.g, &crate::core::Env::from(type_vals.clone()), &t);
+            self.sort_of(&inner, &quote(&self.e.g, inner.len(), &v))?
+        } else {
+            self.sort_of(&inner, &t)?
+        };
         // Builtins with a meaning in the solver.
         match qualified.as_str() {
             "std.bag.of" => {
