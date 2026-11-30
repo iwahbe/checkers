@@ -15,6 +15,8 @@ mod expr;
 mod descr;
 mod eq;
 mod interval;
+mod join;
+pub use join::shown_fact;
 pub use interval::CODEGEN_WORK;
 pub mod index;
 pub(crate) mod order;
@@ -754,7 +756,7 @@ pub struct Mark {
 }
 
 /// Each module's key (`verify::module_keys`), by module name.
-pub type ModuleKeys = std::rc::Rc<HashMap<String, String>>;
+pub type ModuleKeys = std::rc::Rc<HashMap<String, crate::verify::ModuleKey>>;
 
 pub struct Elab {
     pub g: Globals,
@@ -801,8 +803,9 @@ pub struct Elab {
     pub arith_results: Vec<ArithResult>,
     /// The anonymous refinement made for each range (#616).
     pub ranges: HashMap<(Option<i128>, Option<i128>), DefId>,
-    /// Inferred `if`s and `match`es whose branches' ranges join (#616).
-    pub joins: HashMap<MetaId, interval::Join>,
+    /// Inferred `if`s and `match`es: the branches checked so far, whose
+    /// types join (§7.5).
+    pub joins: HashMap<MetaId, Vec<join::JoinBranch>>,
     /// The type `check` inferred for what it checked, if it did.
     pub last_checked: Option<Val>,
     /// An arithmetic operation's operands' own types (#616).
@@ -891,6 +894,10 @@ pub struct Elab {
     pub ill_sorted: std::cell::Cell<usize>,
     /// The name a refinement alias binds (`n` in `type Big = n~Int, …`).
     pub alias_subject: HashMap<DefId, Name>,
+    /// Type equations an inline refinement's alias carries (a function
+    /// type's parameter's, SPEC §9.3): wanted of each value checked against
+    /// it, never the prover's.
+    pub alias_teqs: HashMap<DefId, Vec<tyeq::AliasTeq>>,
     /// The result type of a function whose result type isn't written.
     pub result_metas: HashMap<MetaId, DefId>,
     /// The function whose argument is being checked, for messages (#579).
@@ -914,6 +921,9 @@ pub struct Elab {
     /// The type parameters each function needs described (#170): the
     /// function its requirement comes from, and the parameter's name there.
     pub desc_reqs: HashMap<DefId, BTreeMap<usize, EqReq>>,
+    /// This module's instances' dictionaries whose descriptors aren't yet
+    /// found from their bodies: each is looked at once its body is known.
+    pub dicts_to_describe: Vec<DefId>,
     /// This module's uses of generic functions, resolved after its bodies.
     pub insts: Vec<Inst>,
     /// Each dictionary built from an instance in compiled code, as a use of
@@ -1288,6 +1298,7 @@ impl Elab {
             ill_sorted: std::cell::Cell::new(0),
             proving: std::cell::RefCell::new(HashSet::new()),
             alias_subject: HashMap::new(),
+            alias_teqs: HashMap::new(),
             result_metas: HashMap::new(),
             arg_of: None,
             in_spec: 0,
@@ -1297,6 +1308,7 @@ impl Elab {
             ghost_uses: HashMap::new(),
             eq_reqs: HashMap::new(),
             desc_reqs: HashMap::new(),
+            dicts_to_describe: Vec::new(),
             insts: Vec::new(),
             dict_insts: Vec::new(),
             pending_inst: None,
@@ -3673,6 +3685,9 @@ fn touches(t: &Tm, g: &Globals, defs: &HashSet<DefId>, tys: &HashSet<TyId>) -> b
 pub struct Sealed {
     pub def: DefId,
     pub via: Option<Tm>,
+    /// The class's function a call of which at a known instance is `def`:
+    /// the prover is given its postconditions there too.
+    pub class_fn: Option<DefId>,
 }
 
 /// The functions sealed by another module (#537) that `t` depends on: in
@@ -3685,15 +3700,15 @@ pub fn collect_sealed(t: &Tm, g: &Globals, cur: &str, out: &mut Vec<Sealed>) {
 /// `collect_sealed` under `via`, with the transparent instance functions
 /// whose bodies were looked into.
 fn sealed_in(t: &Tm, g: &Globals, cur: &str, via: Option<&Tm>, out: &mut Vec<Sealed>, seen: &mut Vec<DefId>) {
-    let push = |d: DefId, out: &mut Vec<Sealed>| {
+    let push = |d: DefId, class_fn: Option<DefId>, out: &mut Vec<Sealed>| {
         if !out.iter().any(|s| s.def == d) {
-            out.push(Sealed { def: d, via: via.cloned() });
+            out.push(Sealed { def: d, via: via.cloned(), class_fn });
         }
     };
     if let Tm::Def(d) = t {
         let info = &g.defs[d.0 as usize];
         if info.sealed && *info.module != *cur {
-            push(*d, out);
+            push(*d, None, out);
         }
     }
     // A class's function at a known instance is that instance's function,
@@ -3703,7 +3718,11 @@ fn sealed_in(t: &Tm, g: &Globals, cur: &str, via: Option<&Tm>, out: &mut Vec<Sea
             if let (Tm::Def(f), _) = direct.spine() {
                 let info = &g.defs[f.0 as usize];
                 if info.sealed && *info.module != *cur {
-                    push(*f, out);
+                    let class_fn = match t.head() {
+                        Tm::Def(c) => Some(*c),
+                        _ => None,
+                    };
+                    push(*f, class_fn, out);
                 } else if !info.sealed && *info.module != *cur {
                     // A `transparent` one's body: what it calls of its
                     // module may be sealed (#246), reached through this call.
