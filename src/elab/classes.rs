@@ -4218,6 +4218,9 @@ impl Elab {
             let v = self.inst_pred(&p, env.clone());
             cx.assume(v);
         }
+        // Each of the instance's type equations follows from the class's
+        // (§9.3: a precondition), modulo them: the prover never sees one.
+        self.inst_teqs_implied(sig, &csig, &env, rlvl, &class, &member, &note);
         // Each of the instance's preconditions follows from the class's.
         for p in pres(sig) {
             let goal = self.inst_pred(&p, env.clone());
@@ -4264,6 +4267,47 @@ impl Elab {
         }
         self.cur_fn = saved;
         None
+    }
+
+    /// E0371 for a type equation of an instance's signature that the
+    /// class's signature at the instance doesn't imply: the class's own
+    /// equations and its parameters' types' equations hold, and the
+    /// instance's must follow from them, modulo them (as a call's wanted
+    /// equation is solved, `solve_wanted`). `env`: the class's binders,
+    /// then the result; `lvl`, their number.
+    #[allow(clippy::too_many_arguments)]
+    fn inst_teqs_implied(&mut self, sig: &super::decls::Sig, csig: &super::decls::Sig, env: &[Val], lvl: usize, class: &str, member: &str, note: &str) {
+        if sig.teqs.is_empty() {
+            return;
+        }
+        let norm = |e: &Self, v: &Val| {
+            let r = e.reduce_assoc(lvl + 1, &quote(&e.g, lvl + 1, v));
+            eval(&e.g, &(0..lvl + 1).map(Val::var).collect::<crate::core::Env>(), &r)
+        };
+        let at = |e: &Self, t: &Tm| norm(e, &e.inst_tm(t, env));
+        let mut givens: Vec<super::tyeq::Given> = csig.teqs.iter().map(|q| super::tyeq::Given { a: at(self, &q.lhs), b: at(self, &q.rhs), text: q.text.clone() }).collect();
+        // Its parameters' types' equations, at their types' arguments there.
+        for t in &csig.ty_teqs {
+            let args = crate::core::Env::from(t.args.iter().map(|a| self.inst_tm(a, env)).collect::<Vec<_>>());
+            let (a, b) = (eval(&self.g, &args, &t.q.lhs), eval(&self.g, &args, &t.q.rhs));
+            givens.push(super::tyeq::Given { a: norm(self, &a), b: norm(self, &b), text: t.q.text.clone() });
+        }
+        for q in &sig.teqs {
+            let (l, r) = (at(self, &q.lhs), at(self, &q.rhs));
+            if self.exact(lvl + 1, &l, &r) {
+                continue;
+            }
+            let (a, b) = (self.rep_deep_in(&givens, lvl + 1, &l), self.rep_deep_in(&givens, lvl + 1, &r));
+            if self.exact(lvl + 1, &a, &b) {
+                continue;
+            }
+            self.err(
+                Diagnostic::error("E0371", format!("`{member}` requires `{}`, which class `{class}` doesn't", q.text), q.span)
+                    .with_label("not implied by the class's signature")
+                    .with_note(note.to_string())
+                    .with_help(format!("a call through class `{class}` needn't establish it: remove it")),
+            );
+        }
     }
 }
 

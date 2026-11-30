@@ -1,0 +1,28 @@
+error[E0301]: cannot show that `by_post` terminates: no measure found that every recursive call makes smaller
+  --> termination_through_signature.ck:14:5
+   |
+14 |     names_it x
+   |     ^^^^^^^^^^ recursive call
+   = note: the signature of `names_it` calls `by_post x` here
+   = note: measures tried, none shown smaller here: `x`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: cannot show that `walk` terminates: no argument gets structurally smaller in this recursive call
+  --> termination_through_signature.ck:21:5
+   |
+21 |     named t
+   |     ^^^^^^^ recursive call
+   = note: the signature of `named` calls `walk t` here
+   = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `walk`, or mark it `partial`
+
+error[E0450]: cannot prove that `down` terminates: `x` may not get smaller in this call
+  --> termination_through_signature.ck:29:27
+   |
+29 |     if x == 0 then 6 else up (x - 1)
+   |                           ^^^^^^^^^^ `decreasing x` must be smaller here than on entry to `down`
+   = note: the signature of `up` calls `down ((x - 1) + 1)` here
+   = note: facts in scope: `not (x == 0)`
+   = note: counterexample: x = 1
+   = help: make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first
+
+termination_through_signature.ck: 3 errors, 0 warnings

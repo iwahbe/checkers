@@ -1260,6 +1260,9 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
         }
         combos = acc;
     }
+    // The group shares one measure, so its members' have one length
+    // (§5.3): every call compares them.
+    combos.retain(|c| c.iter().all(|m| m.0.len() == c[0].0.len()));
     let idx = |d| gr.members.iter().position(|m| *m == d).unwrap_or(0);
     let wk = &e.g.well_known;
     let (Some(tc), Some(fc)) = (wk.true_con, wk.false_con) else { return false };
@@ -1280,22 +1283,23 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
     // A combination whose measure is the same expression at a call as in
     // the caller (`len src` passed `src`) can't be smaller there: not asked.
     let mut doomed: Vec<Option<Span>> = Vec::new();
+    // Every call each combination is the same at.
+    let mut sames: Vec<Vec<Span>> = Vec::new();
     for combo in &combos {
         let mut v = Vec::new();
         let mut same_at = None;
+        let mut same = Vec::new();
         for c in &gr.calls {
             let (mine, theirs) = (&combo[idx(c.caller)], &combo[idx(c.callee)]);
-            if mine.0.len() != theirs.0.len() {
-                continue;
-            }
             let lvl = c.ob.ctx.len();
             let n_caller = e.specs.get(&c.caller).map_or(0, |s| s.n_binders);
             let here: crate::core::Env = (0..n_caller).map(Val::var).collect::<crate::core::Env>();
             let there: crate::core::Env = crate::core::Env::from(c.args.clone());
             let a: Vec<Tm> = theirs.0.iter().map(|t| quote(&e.g, lvl, &eval(&e.g, &there, t))).collect();
             let b: Vec<Tm> = mine.0.iter().map(|t| quote(&e.g, lvl, &eval(&e.g, &here, t))).collect();
-            if same_at.is_none() && c.caller == c.callee && a.iter().zip(&b).all(|(x, y)| format!("{x:?}") == format!("{y:?}")) {
-                same_at = Some(c.ob.span);
+            if c.caller == c.callee && a.iter().zip(&b).all(|(x, y)| format!("{x:?}") == format!("{y:?}")) {
+                same_at = same_at.or(Some(c.ob.span));
+                same.push(c.ob.span);
             }
             // Each part a natural number here, and the callee's below.
             let k = a.len();
@@ -1313,12 +1317,17 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             let mut o = c.ob.clone();
             o.goal = eval(&e.g, &env, &goal);
             let func = e.g.defs[c.caller.0 as usize].name.to_string();
-            o.kind = ObKind::Measure { func, measure: mine.1.clone() };
+            let via = match &c.ob.kind {
+                ObKind::Measure { via, .. } => via.clone(),
+                _ => None,
+            };
+            o.kind = ObKind::Measure { func, measure: mine.1.clone(), via };
             o.text = mine.1.clone();
             v.push(o);
         }
         obs.push(v);
         doomed.push(same_at);
+        sames.push(same);
     }
     // Ask about the single measures, then the pairs, each first with a
     // small work limit (a measure that holds is usually quick to show,
@@ -1397,7 +1406,10 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             let fewest = (0..obs.len())
                 .filter(|ci| doomed[*ci].is_none() && !obs[*ci].is_empty())
                 .min_by_key(|ci| unproved[*ci].len());
-            let Some(at) = fewest.and_then(|ci| pick(&unproved[ci])).or_else(|| gr.prefer.first().and_then(|p| {
+            // Every measure fails at one call passing its parameters on
+            // unchanged: that call.
+            let same = sames.first().and_then(|ss| ss.iter().copied().find(|s| sames.iter().all(|o| o.contains(s))));
+            let Some(at) = fewest.and_then(|ci| pick(&unproved[ci])).or(same).or_else(|| gr.prefer.first().and_then(|p| {
                 gr.calls.iter().map(|c| c.ob.span).find(|s| inside(*s, *p) || inside(*p, *s))
             })).or(first_call)
             else {
@@ -1409,8 +1421,9 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             let shown: Vec<String> = tried
                 .iter()
                 .take(8)
-                .map(|(m, f)| match f {
-                    Some(sp) if *sp != at => format!("{m} (not shown smaller at line {})", line(*sp)),
+                .enumerate()
+                .map(|(ci, (m, f))| match f {
+                    Some(sp) if *sp != at && !sames[ci].contains(&at) => format!("{m} (not shown smaller at line {})", line(*sp)),
                     _ => m.clone(),
                 })
                 .collect();
@@ -1429,6 +1442,9 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             let who = if names.len() == 1 { format!("{} terminates", names[0]) } else { format!("{} terminate", names.join(", ")) };
             let mut d = Diagnostic::error("E0301", format!("cannot show that {who}: no measure found that every recursive call makes smaller"), at)
                 .with_label("recursive call");
+            if let Some(ObKind::Measure { via: Some(v), .. }) = gr.calls.iter().find(|c| c.ob.span == at).map(|c| &c.ob.kind) {
+                d = d.with_note(v.clone());
+            }
             d = d.with_note(note);
             v.diags.push(d.with_help("add `decreasing <measure>` as the first line of the function, or mark it `partial`"));
         }
@@ -1732,7 +1748,7 @@ fn headline(o: &Obligation) -> (String, String, String) {
             format!("`{value}` holds `{sub}` values where `{sup}` values are expected"),
             format!("give the values the type `{sup}` where they are built, so that each is checked there"),
         ),
-        ObKind::Measure { func, measure } => (
+        ObKind::Measure { func, measure, .. } => (
             format!("cannot prove that `{func}` terminates: `{measure}` may not get smaller in this call"),
             format!("`decreasing {measure}` must be smaller here than on entry to `{func}`"),
             "make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first".into(),
@@ -1933,6 +1949,9 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
         _ => "E0450",
     };
     let mut d = Diagnostic::error(code, msg, o.span).with_label(label).with_notes(in_full(o));
+    if let ObKind::Measure { via: Some(v), .. } = &o.kind {
+        d = d.with_note(v.clone());
+    }
     if let ObKind::Refines { class, declared, at, .. } = &o.kind {
         d = d.with_note(format!("class `{class}` declares `{declared}`"));
         if at.is_some() {
@@ -2000,6 +2019,9 @@ fn outside(e: &Elab, os: &[&Obligation], why: &str) -> Diagnostic {
         .with_label(label)
         .with_notes(in_full(o))
         .with_note(format!("this obligation is outside what the prover handles: it involves {why}"));
+    if let ObKind::Measure { via: Some(v), .. } = &o.kind {
+        d = d.with_note(v.clone());
+    }
     if let [o] = os {
         d = d.with_notes(returned(e, o)).with_notes(facts_note(e, o));
     } else {
