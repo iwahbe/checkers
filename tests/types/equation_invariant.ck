@@ -58,13 +58,13 @@ export fn nat_same -> s : s~Same Nat Nat
     Same 0
 
 export fn direct -> r : r~Nat
-    cast nat_same (-5)                          # error E0294, E0262
+    cast nat_same (-5)                          # error E0450
 
 export fn in_list -> r : r~Nat
-    cast_all [nat_same] (-5)                    # error E0294, E0262
+    cast_all [nat_same] (-5)                    # error E0450
 
 export fn through_identity -> r : r~Nat
-    cast_all (pass [nat_same]) (-5)             # error E0294, E0262
+    cast_all (pass [nat_same]) (-5)             # error E0450
 
 export abstract record Both +a b : a == b       # error E0359
     tag~Int

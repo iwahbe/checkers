@@ -296,6 +296,33 @@ impl Elab {
             .collect()
     }
 
+    /// Does `ty` mention the unknown `m` in an invariant position: as an
+    /// argument of a type constructor whose parameter there is invariant,
+    /// at any depth (`List (Cell a)` holds `a` invariantly where `Cell`'s
+    /// parameter is), or both co- and contravariantly?
+    pub fn holds_invariantly(&self, ty: &Val, m: MetaId) -> bool {
+        let mut seen = (false, false);
+        let mut work = vec![(ty.clone(), Variance::Co)];
+        while let Some((v, pol)) = work.pop() {
+            match self.base(&force_meta(&self.g, v)) {
+                Val::Neutral(Head::Meta(x), _) if x == m => match pol {
+                    Variance::Inv => return true,
+                    Variance::Co => seen.0 = true,
+                    Variance::Contra => seen.1 = true,
+                },
+                Val::TyCon(t, args) => {
+                    let vs = self.variance(t);
+                    for (k, a) in args.iter().enumerate() {
+                        work.push((a.clone(), pol.then(vs.get(k).copied().unwrap_or(Variance::Inv))));
+                    }
+                }
+                Val::TupleTy(parts) => work.extend(parts.iter().map(|p| (p.clone(), pol))),
+                _ => {}
+            }
+        }
+        seen.0 && seen.1
+    }
+
     /// Compare an expected and a found type that unify (#554, #575, #579).
     /// Where both have a refinement in the same place, the found one must
     /// imply the expected one (flipped in a contravariant place): an
