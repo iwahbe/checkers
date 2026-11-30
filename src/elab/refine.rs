@@ -696,9 +696,7 @@ impl Elab {
                 let d = d
                     .with_label(format!("{what} has type `{f}`"))
                     .with_note(format!("`{}`'s parameter has no polarity mark, so `{gf}` and `{ge}` must match exactly", ty(t)));
-                // Advice to change the type's module only where the user
-                // can: in its own package (SPEC §6 rule 7).
-                if self.package_of(&self.g.tys[t.0 as usize].module) == self.package_of(&self.cur) {
+                if self.can_change(&self.g.tys[t.0 as usize].module) {
                     d.with_help(format!("if `{}` only holds values of its parameter, its module can mark it `+`", ty(t)))
                 } else {
                     d
