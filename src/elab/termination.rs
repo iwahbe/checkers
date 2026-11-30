@@ -721,10 +721,7 @@ impl Elab {
                 let note = (!cycle.is_empty() && turn.len() > 1).then(|| {
                     let steps: Vec<String> = turn
                         .iter()
-                        .map(|x| {
-                            let how = if self.sig_uses.contains(&(self.cur.clone(), x.span)) { "'s signature uses" } else { " calls" };
-                            format!("`{}`{how} `{}` on line {}", name_of(x.caller), name_of(x.callee), line(x.span))
-                        })
+                        .map(|x| format!("`{}` calls `{}` on line {}", name_of(x.caller), name_of(x.callee), line(x.span)))
                         .collect();
                     format!("the cycle: {}", steps.join(", then "))
                 });
@@ -755,7 +752,7 @@ impl Elab {
                 } else {
                     (
                         msg,
-                        if self.sig_uses.contains(&(self.cur.clone(), c.span)) { format!("used in `{name}`'s signature") } else { "recursive call".to_string() },
+                        "recursive call".to_string(),
                         format!(
                             "recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `{name}`, or mark it `partial`"
                         ),

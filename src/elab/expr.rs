@@ -841,9 +841,9 @@ impl Elab {
     /// Record a reference to a definition, of this module or another (for
     /// termination: a total function may refer to no `partial` one, wherever
     /// it is defined; only the module's own take part in its recursion). A
-    /// signature's references are its function's: a postcondition naming
-    /// `f` makes `f`'s postcondition a fact wherever this one is, so it is
-    /// recursion as much as a call in a body is.
+    /// signature's references are checked where the function is used: a use
+    /// brings in the calls its signature makes, at its arguments
+    /// (`spec_calls`).
     ///
     /// Only a `partial` function's compiled code may refer to a `partial`
     /// definition (§5.3). A function body's references are calls, which
@@ -873,10 +873,7 @@ impl Elab {
 
     /// A reference recorded for termination (`note_reference`).
     fn note_call(&mut self, d: DefId, span: Span) {
-        let Some(caller) = self.cur_fn.or(self.sig_owner) else { return };
-        if self.cur_fn.is_none() {
-            self.sig_uses.insert((self.cur.clone(), span));
-        }
+        let Some(caller) = self.cur_fn else { return };
         let (args, conds) = match self.map_elem_sub.take() {
             Some(e) => (vec![Some(e.p)], e.cond.map(|c| (0, c)).into_iter().collect()),
             None => (vec![], vec![]),
@@ -1519,13 +1516,7 @@ impl Elab {
                 self.want_call_teqs(cx, *d, t, &args, span);
                 let Some(spec) = self.specs.get(d) else { return };
                 let (n, measured, pres) = (spec.n_binders, spec.measure.is_some(), spec.preds.iter().any(|p| !p.is_post));
-                // In a signature: kept until the measures are known.
-                if let (None, Some(caller), true) = (self.cur_fn, self.sig_owner, args.len() >= n) {
-                    self.saturated_heads.insert(head_span);
-                    self.sig_uses.insert((self.cur.clone(), span));
-                    let args: Vec<Val> = args[..n].iter().map(|a| self.eval(cx, a)).collect();
-                    self.sig_calls.push(SigCall { caller, callee: *d, cx: cx.clone(), args, span, head_span });
-                } else if args.len() >= n {
+                if args.len() >= n {
                     let caller_measured = self.cur_fn.and_then(|c| self.specs.get(&c)).is_some_and(|s| s.measure.is_some());
                     if measured && caller_measured {
                         let env: Vec<Val> = args[..n].iter().map(|a| self.eval(cx, a)).collect();
@@ -1875,24 +1866,6 @@ impl Elab {
     /// A call of `callee` from a function with a measure: the callee's measure at
     /// the arguments must be lexicographically below the caller's (§5.3).
     /// Kept only if both turn out to be in one recursive group.
-    /// The measure obligations of the calls in the signatures just
-    /// elaborated, whose functions' measures are now known.
-    pub fn sig_measure_obligations(&mut self) {
-        let saved = (self.cur_fn, self.in_spec);
-        for c in std::mem::take(&mut self.sig_calls) {
-            (self.cur_fn, self.in_spec) = (Some(c.caller), 0);
-            let measured = |d: DefId| self.specs.get(&d).is_some_and(|s| s.measure.is_some());
-            match (measured(c.caller), measured(c.callee)) {
-                (true, true) => self.measure_obligation(&c.cx, c.callee, &c.args, c.span, c.head_span, None),
-                (false, false) if self.notes_rec_call(c.caller, c.callee) => {
-                    self.note_rec_call_at(&c.cx, c.caller, c.callee, c.args, c.span, None);
-                }
-                _ => {}
-            }
-        }
-        (self.cur_fn, self.in_spec) = saved;
-    }
-
     pub(super) fn measure_obligation(&mut self, cx: &Cx, callee: DefId, args: &[Val], span: Span, head_span: Span, via: Option<String>) {
         self.saturated_heads.insert(head_span);
         let Some(caller) = self.cur_fn else { return };

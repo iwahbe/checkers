@@ -123,7 +123,6 @@ impl Elab {
                         sigs.extend(self.phase_signatures(m, &mask));
                         self.phase_lemma_statements(m, &mask, &mut sigs);
                         self.phase_measures(m, &mask, &sigs);
-                        self.sig_measure_obligations();
                     }
                 },
                 super::order::Node::Body(k) => {
@@ -2499,9 +2498,7 @@ impl Elab {
                         let explicit = params.iter().map(|p| p.name.clone()).collect();
                         self.sig_vacuity = Some((VacuityKind::Pre { params: explicit, lemma: false }, name.name.clone(), name.span));
                     }
-                    self.sig_owner = Some(*did);
                     let mut sig = self.signature(params, result.as_ref(), constraints);
-                    self.sig_owner = None;
                     let sig_failed = self.diags.len() > diags_before;
                     if name.name == "main" && d.export != Export::No && self.root.as_deref() == Some(self.cur.as_str()) {
                         self.check_main(&sig, name.span);
@@ -2602,9 +2599,7 @@ impl Elab {
                         let explicit = params.iter().map(|p| p.name.clone()).collect();
                         self.sig_vacuity = Some((VacuityKind::Pre { params: explicit, lemma: true }, name.name.clone(), name.span));
                     }
-                    self.sig_owner = Some(*did);
                     let sig = self.signature(params, None, constraints);
-                    self.sig_owner = None;
                     self.fn_meta.insert(
                         *did,
                         FnMeta {
