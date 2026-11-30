@@ -303,14 +303,14 @@ check worked SIX 100000 == 117
 let SIX_LEAF = b"(set-logic ALL)(declare-datatypes ((C 0)) (((c0 (v Int)) (c1) (c2) (c3) (c4) (c5))))(declare-const x C)(assert (is-c0 (let ((b x)) b)))(assert (not (= (let ((b x)) b) (c0 (v (let ((b x)) b))))))(check-sat)"
 
 check solved SIX_LEAF 100000 == Proved
-check worked SIX_LEAF 100000 == 199
+check worked SIX_LEAF 100000 == 187
 
 # A field of sort `Bool`: the equality `SelCon` names is a connective, so
 # its structure is added, its sort found first (`bool_structure`).
 let FLAG = b"(set-logic ALL)(declare-datatypes ((B 0)) (((mk (flag Bool)))))(declare-const x B)(declare-const p Bool)(assert (= x (mk p)))(assert (not (= (flag x) p)))(check-sat)"
 
 check solved FLAG 100000 == Proved
-check worked FLAG 100000 == 828
+check worked FLAG 100000 == 818
 
 # Equalities between selections from terms of a deep sort: finding their
 # sort (`term.sort_cost`: the selector's field instantiated) costs more as
