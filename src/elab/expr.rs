@@ -1017,7 +1017,7 @@ impl Elab {
 
     pub fn if_tm(&self, c: Tm, t: Tm, f: Tm) -> Tm {
         let (Some(tc), Some(fc)) = (self.g.well_known.true_con, self.g.well_known.false_con) else { return Tm::Error };
-        Tm::Case(Rc::new(c), Rc::new(CaseTm { branches: vec![(fc, 0, f), (tc, 0, t)], lits: vec![], default: None }))
+        Tm::Case(Rc::new(c), Rc::new(CaseTm { branches: vec![(fc, 0, f), (tc, 0, t)], lits: vec![], default: None, moot: Vec::new() }))
     }
 
     pub fn bool_lit(&self, b: bool) -> Tm {
@@ -3375,7 +3375,7 @@ impl Elab {
         let _ = ok_first;
         let mut branches = vec![(ok_con, ok_n, ok_body), (err_con, err_n, err_body)];
         branches.sort_by_key(|b| self.g.cons[b.0 .0 as usize].tag);
-        Tm::Case(Rc::new(it), Rc::new(CaseTm { branches, lits: vec![], default: None }))
+        Tm::Case(Rc::new(it), Rc::new(CaseTm { branches, lits: vec![], default: None, moot: Vec::new() }))
     }
     /// `let pat = t` (t already elaborated) followed by the rest of the block.
     #[allow(clippy::too_many_arguments)]
