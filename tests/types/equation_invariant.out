@@ -1,0 +1,67 @@
+error[E0262]: type mismatch: expected `F Int`, found `F Nat`
+  --> equation_invariant.ck:15:14
+   |
+15 |     only_int e                                  # error E0262: `FNat` makes an `F Nat`
+   |              ^ this expression has type `F Nat`
+   = note: constructor `FNat` of `F` fixes its parameter with `t == Nat`, so `Nat` and `Int` must match exactly
+
+error[E0262]: type mismatch: expected `F Int`, found `F Nat`
+  --> equation_invariant.ck:18:5
+   |
+18 |     e                                           # error E0262
+   |     ^ this expression has type `F Nat`
+   = note: constructor `FNat` of `F` fixes its parameter with `t == Nat`, so `Nat` and `Int` must match exactly
+
+error[E0262]: type mismatch: expected `G (List Int)`, found `G (List Nat)`
+  --> equation_invariant.ck:25:5
+   |
+25 |     e                                           # error E0262
+   |     ^ this expression has type `G (List Nat)`
+   = note: constructor `GList` of `G` fixes its parameter with `t == List Int`, so `Nat` and `Int` must match exactly
+
+error[E0359]: `H` marks `+t`, but constructor `HNat` fixes `t` with `t == Nat`
+  --> equation_invariant.ck:28:25
+   |
+28 | export abstract enum H +t : t~Type              # error E0359
+   |                         ^ declared `+` here
+   = note: a value of `H` says which type `t` is, so it must match exactly
+   = help: remove the mark
+
+error[E0359]: `K` marks `-t`, but constructor `KNat` fixes `t` with `t == Nat`
+  --> equation_invariant.ck:31:25
+   |
+31 | export abstract enum K -t : t~Type              # error E0359
+   |                         ^ declared `-` here
+   = note: a value of `K` says which type `t` is, so it must match exactly
+   = help: remove the mark
+
+error[E0450]: cannot prove that `(-5)` is a `Nat` (`(-5) >= 0`)
+  --> equation_invariant.ck:61:19
+   |
+61 |     cast nat_same (-5)                          # error E0450
+   |                   ^^^^ this must be a `Nat`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Nat`
+
+error[E0450]: cannot prove that `(-5)` is a `Nat` (`(-5) >= 0`)
+  --> equation_invariant.ck:64:25
+   |
+64 |     cast_all [nat_same] (-5)                    # error E0450
+   |                         ^^^^ this must be a `Nat`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Nat`
+
+error[E0450]: cannot prove that `(-5)` is a `Nat` (`(-5) >= 0`)
+  --> equation_invariant.ck:67:32
+   |
+67 |     cast_all (pass [nat_same]) (-5)             # error E0450
+   |                                ^^^^ this must be a `Nat`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Nat`
+
+error[E0359]: `Both` marks `+a`, but its equation `a == b` mentions `a`
+  --> equation_invariant.ck:69:30
+   |
+69 | export abstract record Both +a b : a == b       # error E0359
+   |                              ^ declared `+` here
+   = note: `a == b` holds only of identical types, so `a` must match exactly
+   = help: remove the mark
+
+equation_invariant.ck: 9 errors, 0 warnings

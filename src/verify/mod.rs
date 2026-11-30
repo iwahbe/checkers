@@ -1674,7 +1674,8 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
     let mut shown: Vec<String> = implied.clone();
     for f in &o.facts {
         let s = crate::elab::shown_fact(crate::core::show_marked(&e.g, &names, &quote(&e.g, lvl, f)));
-        if !shown.contains(&s) && !s.contains('$') {
+        // `True` says nothing (a fact about new cowns of different types).
+        if !shown.contains(&s) && !s.contains('$') && crate::core::plain(&s) != "True" {
             shown.push(s);
         }
     }

@@ -84,7 +84,8 @@ enum Step {
 pub enum Via {
     Nothing,
     Fn,
-    Ty(TyId),
+    /// A type constructor's parameter: the type, the parameter's index.
+    Ty(TyId, usize),
 }
 
 impl Elab {
@@ -275,11 +276,16 @@ impl Elab {
     /// The variance of each parameter of a type constructor: from its
     /// marks for an abstract type (#511), otherwise covariant where the
     /// parameter is strictly positive and invariant elsewhere.
+    /// A parameter a constructor's type equation mentions is invariant
+    /// whatever its polarity (SPEC §7.5): the value fixes it, as `t == Nat`
+    /// builds only an `F Nat`.
     pub fn variance(&self, t: TyId) -> Vec<Variance> {
         let ti = &self.g.tys[t.0 as usize];
         (0..ti.params.len())
             .map(|j| {
-                if ti.positive.get(j).copied().unwrap_or(false) {
+                if self.param_equation(t, j).is_some() {
+                    Variance::Inv
+                } else if ti.positive.get(j).copied().unwrap_or(false) {
                     Variance::Co
                 } else if ti.negative.get(j).copied().unwrap_or(false) {
                     Variance::Contra
@@ -288,6 +294,33 @@ impl Elab {
                 }
             })
             .collect()
+    }
+
+    /// Does `ty` mention the unknown `m` in an invariant position: as an
+    /// argument of a type constructor whose parameter there is invariant,
+    /// at any depth (`List (Cell a)` holds `a` invariantly where `Cell`'s
+    /// parameter is), or both co- and contravariantly?
+    pub fn holds_invariantly(&self, ty: &Val, m: MetaId) -> bool {
+        let mut seen = (false, false);
+        let mut work = vec![(ty.clone(), Variance::Co)];
+        while let Some((v, pol)) = work.pop() {
+            match self.base(&force_meta(&self.g, v)) {
+                Val::Neutral(Head::Meta(x), _) if x == m => match pol {
+                    Variance::Inv => return true,
+                    Variance::Co => seen.0 = true,
+                    Variance::Contra => seen.1 = true,
+                },
+                Val::TyCon(t, args) => {
+                    let vs = self.variance(t);
+                    for (k, a) in args.iter().enumerate() {
+                        work.push((a.clone(), pol.then(vs.get(k).copied().unwrap_or(Variance::Inv))));
+                    }
+                }
+                Val::TupleTy(parts) => work.extend(parts.iter().map(|p| (p.clone(), pol))),
+                _ => {}
+            }
+        }
+        seen.0 && seen.1
     }
 
     /// Compare an expected and a found type that unify (#554, #575, #579).
@@ -510,7 +543,7 @@ impl Elab {
                 let vs = self.variance(*t1);
                 for (k, (x, y)) in a1.iter().zip(a2.iter()).enumerate().rev() {
                     let v = vs.get(k).copied().unwrap_or(Variance::Inv);
-                    let via = if v == Variance::Co { via } else { Via::Ty(*t1) };
+                    let via = if v == Variance::Co { via } else { Via::Ty(*t1, k) };
                     work.push(pair(x, y, pol.then(v), via, in_result));
                 }
             }
@@ -625,11 +658,21 @@ impl Elab {
             return;
         }
         d = match (g.variance, g.via) {
-            (Variance::Inv, Via::Ty(t)) if Some(t) == self.g.well_known.cown => d
+            (Variance::Inv, Via::Ty(t, _)) if Some(t) == self.g.well_known.cown => d
                 .with_label(format!("{what} has type `{f}`"))
                 .with_note(format!("a cown's contents type must match exactly: `{gf}` and `{ge}` differ, and a behaviour on either side could write a value the other doesn't allow"))
                 .with_help(format!("create the cown with the type `{e}`")),
-            (Variance::Inv, Via::Ty(t)) if self.g.tys[t.0 as usize].is_abstract => d
+            // A type equation mentions the parameter: the type's own, or
+            // a constructor's, which the value fixes.
+            (Variance::Inv, Via::Ty(t, k)) if self.param_equation(t, k).is_some() => {
+                let (c, q) = self.param_equation(t, k).unwrap();
+                let note = match c {
+                    Some(c) => format!("constructor `{}` of `{}` fixes its parameter with `{}`, so `{gf}` and `{ge}` must match exactly", self.g.cons[c.0 as usize].name, ty(t), q.text),
+                    None => format!("`{}` needs `{}`, which holds only of identical types, so `{gf}` and `{ge}` must match exactly", ty(t), q.text),
+                };
+                d.with_label(format!("{what} has type `{f}`")).with_note(note)
+            }
+            (Variance::Inv, Via::Ty(t, _)) if self.g.tys[t.0 as usize].is_abstract => d
                 .with_label(format!("{what} has type `{f}`"))
                 .with_note(format!("`{}`'s parameter has no polarity mark, so `{gf}` and `{ge}` must match exactly", ty(t)))
                 .with_help(format!("if `{}` only holds values of its parameter, its module can mark it `+`", ty(t))),
@@ -637,7 +680,7 @@ impl Elab {
                 .with_label(format!("{what} has type `{f}`"))
                 .with_note(format!("`{gf}` and `{ge}` must match exactly here: the type is used both as input and as output"))
                 .with_help(format!("give the value the type `{e}` where it is built")),
-            (Variance::Contra, Via::Ty(t)) => d
+            (Variance::Contra, Via::Ty(t, _)) => d
                 .with_label(format!("{what} has type `{f}`"))
                 .with_note(format!("`{}` is marked `-`: a `{f}` accepts only `{gf}` values, but is used where any `{ge}` may be given to it", ty(t)))
                 .with_help(format!("use a `{e}` here")),
