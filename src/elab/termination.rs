@@ -87,6 +87,10 @@ impl Elab {
     /// The prover assumes the postcondition of every call in them here, as
     /// of a call written here, so each is a call made here: by `cur_fn`, at
     /// `span`, the use.
+    ///
+    /// A value a local holds is that local here (`Cx::quote_held`): the
+    /// calls in a `let`'s value are checked where it is defined, and a use
+    /// of the last of a chain of `let`s doesn't walk the whole chain again.
     pub fn spec_calls(&mut self, cx: &Cx, t: &Tm, span: Span) {
         let Some(caller) = self.cur_fn else { return };
         if !self.has_conditions(head_of(t)) {
@@ -95,18 +99,18 @@ impl Elab {
         let top = self.eval(cx, t);
         // The use itself (a call's own postcondition speaks of it) is
         // checked where it is written.
-        let mut seen: HashSet<(u64, String)> = HashSet::from([(0, format!("{:?}", quote(&self.g, cx.lvl(), &top)))]);
+        let mut seen: HashSet<(u64, String)> = HashSet::from([(0, format!("{:?}", cx.quote_held(&self.g, &top)))]);
         let who = self.conditions_owner(head_of(t));
         let mut todo = vec![(cx.clone(), 0, top)];
         while let Some((mut cx, path, v)) = todo.pop() {
             // A call's postcondition speaks of the call itself, its result:
             // it and the applications in it are where they are written.
             let mut inner = Vec::new();
-            self.condition_apps(&cx, path, &quote(&self.g, cx.lvl(), &v), &mut inner);
+            self.condition_apps(&cx, path, &cx.quote_held(&self.g, &v), &mut inner);
             let itself: HashSet<String> = inner.into_iter().map(|a| format!("{:?}", a.tm)).collect();
             for cond in self.conditions(&mut cx, &v) {
                 let mut apps = Vec::new();
-                self.condition_apps(&cx, path, &quote(&self.g, cx.lvl(), &cond), &mut apps);
+                self.condition_apps(&cx, path, &cx.quote_held(&self.g, &cond), &mut apps);
                 for App { cx, path, tm: app, known, arm } in apps {
                     let key = format!("{app:?}");
                     if itself.contains(&key) || !seen.insert((path, key)) {
@@ -209,7 +213,7 @@ impl Elab {
                     for f in fields {
                         env.push(f);
                     }
-                    let b = quote(&self.g, cx.lvl(), &eval(&self.g, &env, body));
+                    let b = cx.quote_held(&self.g, &eval(&self.g, &env, body));
                     use std::hash::{Hash, Hasher};
                     let mut h = std::collections::hash_map::DefaultHasher::new();
                     (path, format!("{s:?}"), which).hash(&mut h);
@@ -269,7 +273,7 @@ impl Elab {
     /// at its arguments: a value about which they speak and the use
     /// doesn't give (an alias's subject) is a new local of `cx`.
     fn conditions(&mut self, cx: &mut Cx, v: &Val) -> Vec<Val> {
-        let t = quote(&self.g, cx.lvl(), v);
+        let t = cx.quote_held(&self.g, v);
         let (h, args): (Tm, Vec<&Tm>) = match &t {
             Tm::TyConApp(tid, xs) => (Tm::TyCon(*tid), xs.iter().collect()),
             Tm::ConApp(c, xs) => (Tm::Con(*c), xs.iter().collect()),

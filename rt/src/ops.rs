@@ -664,9 +664,10 @@ impl<'a> Shower<'a> {
             }
             TyKind::Array if crate::array::is_array(w) => {
                 let elem = ty.arg(0);
-                // An array of bytes by its element type, not by how it is stored.
-                if elem.with(Ty::layout) == crate::array::Layout::U8 && is_kind(w, K_BYTES) {
-                    self.out.push_str(&show_bytes(blob(w)));
+                // An array of bytes by its element type, not by how it is
+                // stored: its elements read by its header (§14, *Arrays*).
+                if elem.with(Ty::layout) == crate::array::Layout::U8 {
+                    self.out.push_str(&show_bytes(&crate::builtins::b(w)));
                     return true;
                 }
                 self.out.push('[');
