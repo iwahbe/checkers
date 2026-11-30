@@ -6,7 +6,7 @@ checkers 0.1.0
 $ checkers check examples/sort.ck
 -- stdout
 -- stderr
-examples/sort.ck: 0 errors, 0 warnings; 20 obligations proved
+examples/sort.ck: 0 errors, 0 warnings; 18 obligations proved
 -- exit 0
 $ checkers frobnicate
 -- stdout
