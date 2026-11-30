@@ -1,16 +1,9 @@
-error[E0301]: cannot show that `walk`, `every` terminate: they call each other, and no argument gets structurally smaller around `walk` → `every`
- --> measure_call_in_condition_lambda.ck:5:66
-  |
-5 | fn every n xs -> r : n~Nat, xs~List Nat, r~Bool, list.all (\x -> walk x xs == n) xs
-  |                                                                  ^^^^ used in `every`'s signature
-  = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `every`, or mark it `partial`
-
-error[E0450]: cannot prove `list.all (\x -> walk x xs == n) xs`, required to call `every`
+error[E0303]: `walk` is called here on a value its condition binds, so its `decreasing` measure can't be checked
   --> measure_call_in_condition_lambda.ck:10:10
    |
 10 |     have every n xs
-   |          ^^^^^^^^^^ `every` requires `list.all (\x -> walk x xs == n) xs`
-   = note: counterexample: n = 1, xs = [0]
-   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+   |          ^^^^^^^^^^ recursive call inside a condition
+   = note: the signature of `every` calls `walk` here
+   = help: state the condition without calling `walk` inside a lambda or a `match`, or make the recursion structural
 
-measure_call_in_condition_lambda.ck: 2 errors, 0 warnings
+measure_call_in_condition_lambda.ck: 1 error, 0 warnings

@@ -1,17 +1,10 @@
-error[E0301]: cannot show that `walk`, `same` terminate: no measure found that every recursive call makes smaller
+error[E0301]: cannot show that `walk` terminates: no measure found that every recursive call makes smaller
  --> call_in_callee_signature.ck:7:10
   |
 7 |     have same n == n
   |          ^^^^^^ recursive call
   = note: the signature of `same` calls `walk n` here
-  = note: measures tried, none shown smaller here: `n` and `n`
+  = note: measures tried, none shown smaller here: `n`
   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
 
-error[E0301]: cannot show that `by_measure`, `zero` terminate: they call each other, and no argument gets structurally smaller around `by_measure` → `zero`
-  --> call_in_callee_signature.ck:10:44
-   |
-10 | fn zero n -> r : n~Nat, n > 0, r~Nat, r == by_measure (n - 1)
-   |                                            ^^^^^^^^^^ used in `zero`'s signature
-   = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `zero`, or mark it `partial`
-
-call_in_callee_signature.ck: 2 errors, 0 warnings
+call_in_callee_signature.ck: 1 error, 0 warnings
