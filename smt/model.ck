@@ -130,7 +130,8 @@
 #   `terminates` (below, beside `completed_total`), is asked of every
 #   definition, a `define-fun` too. That a `define-fun` meets it is not
 #   yet proved: by `term.plain_bodies` its body applies only functions
-#   numbered below its own, so by induction on that number it would.
+#   numbered below its own, so by induction on that number it would
+#   (#984: `plain_fuel`, `plains_terminate`).
 #   `terminates` is asked at the values of `completed_base`, which at an
 #   array sort are fewer than SMT-LIB's arrays (see there). No lemma brings
 #   it to SMT-LIB's values, since nothing in Checkers speaks of them;
@@ -1763,6 +1764,40 @@ export fn refutes c goal m -> r : c~Context, goal~Term, m~Model, r~Bool
         and defs_array_free c
         and buildable c m goal and all_buildable c m (term.facts c) and facts_hold_unfolding c n (term.facts c)
         and eval_unfolding c n goal == Ok (Truth False)
+
+# What `refutes` asks, for the modules it is sealed from: the goal is a
+# closed `Bool` term, `c` has no axioms, and the goal and every fact can be
+# built (`buildable`) and, unfolding in `normal_arrays` of `m`, every fact
+# is true and the goal false.
+export lemma refutes_is c goal m : c~Context, goal~Term, m~Model, refutes c goal m
+    ensures term.sort_of (term.signature c) [] goal == Ok Bool and term.axioms c == [] and buildable c m goal
+        and eval_unfolding c (normal_arrays (term.signature c) m) goal == Ok (Truth False)
+        and (forall t : t~Term, list.contains (term.facts c) t
+             implies buildable c m t and eval_unfolding c (normal_arrays (term.signature c) m) t == Ok (Truth True))
+    proof
+        have goal_bool c goal
+        have facts_all c m (normal_arrays (term.signature c) m) (term.facts c)
+
+lemma facts_all c m n ts : c~Context, m~Model, n~Model, ts~List Term, all_buildable c m ts, facts_hold_unfolding c n ts
+    ensures forall t : t~Term, list.contains ts t implies buildable c m t and eval_unfolding c n t == Ok (Truth True)
+    proof
+        have facts_listed c m n ts t
+
+lemma goal_bool c goal : c~Context, goal~Term, term.fact_ok c goal
+    ensures term.sort_of (term.signature c) [] goal == Ok Bool
+    proof
+        have term.fact_ok_def c goal
+        have term.check_term_def (term.signature c) [] goal Bool
+        match term.sort_of (term.signature c) [] goal
+            Ok s -> auto
+
+lemma facts_listed c m n ts t : c~Context, m~Model, n~Model, ts~List Term, t~Term, all_buildable c m ts,
+                                facts_hold_unfolding c n ts, list.contains ts t
+    ensures buildable c m t and eval_unfolding c n t == Ok (Truth True)
+    proof
+        match ts
+            []        -> auto
+            u :: rest -> if u == t then auto else have facts_listed c m n rest t
 
 # Whether no definition of `c` stores into an array whose index sort the
 # normal forms can't store at: `Opaque` for `m`'s domains (a datatype, an

@@ -1692,3 +1692,219 @@ lemma arrays_but_lambda c m : c~Context, m~Model,
     proof
         have arrays s a b i j x [] [] s (term.Var 0)
         have model.arrays_split c m s a b i j x [] [] s (term.Var 0)
+
+# ── The `Invalid` theorem ────────────────────────────────────────────────────
+
+# A value among `Bool` terms is a truth value.
+lemma booleans_truths c m ts v : c~Context, m~Model, ts~List Term, v~Value, model.booleans c ts, value_among c m ts v
+    ensures match v
+        Truth _ -> True
+        _       -> False
+    proof
+        match ts
+            t :: rest ->
+                if model.eval c m t == Ok v
+                    have model.eval_of_sort c m t term.Bool v
+                    have model.has_value_def c m t
+                    have model.two_valued c m t
+                    have model.holds_is c m t
+                else
+                    have booleans_truths c m rest v
+
+# No array is among `Bool` terms' values.
+lemma among_truths c m ts : c~Context, m~Model, ts~List Term, model.booleans c ts
+    ensures forall a : a~Nat, not (value_among c m ts (ArrayElem a))
+    proof
+        if value_among c m ts (ArrayElem a) then have booleans_truths c m ts (ArrayElem a) else auto
+
+# Values among some terms are among more.
+lemma among_cons c m t ts : c~Context, m~Model, t~Term, ts~List Term
+    ensures forall vs : vs~List Value, values_among c m ts vs implies values_among c m (t :: ts) vs
+    proof
+        have values_among_cons c m t ts vs
+
+lemma values_among_cons c m t ts vs : c~Context, m~Model, t~Term, ts~List Term, vs~List Value, values_among c m ts vs
+    ensures values_among c m (t :: ts) vs
+    proof
+        match vs
+            []        -> auto
+            _ :: rest -> have values_among_cons c m t ts rest
+
+# Terms each of which holds.
+lemma holds_listed c m ts : c~Context, m~Model, ts~List Term, all: (forall t : t~Term, list.contains ts t, model.holds c m t)
+    ensures model.holds_all c m ts
+    proof
+        match ts
+            []        -> have model.holds_all_nil c m
+            t :: rest ->
+                have all t
+                have model.holds_all_cons c m t rest
+                have holds_listed c m rest
+
+# Every fact holds in the completed model.
+lemma facts_completed c goal m fuel_of : c~Context, goal~Term, m~Model, fuel_of~(Nat -> List Value -> Nat), model.refutes c goal m,
+                                         terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                                      model.values_of_sorts c (model.completed_base c m) (term.var_sorts d.params) vs,
+                                                      model.unfolds_within c m n vs (fuel_of n vs))
+    ensures forall t : t~Term, list.contains (term.facts c) t implies model.holds c (model.completed c m fuel_of) t
+    proof
+        have model.refutes_is c goal m t
+        have model.completed_refines c m fuel_of t (Truth True)
+        have model.holds_is c (model.completed c m fuel_of) t
+
+# The `Invalid` theorem. Suppose `refutes c goal m`, and every call of a
+# definition at arguments of its parameters' sorts finishes with some fuel
+# (`terminates`). That is in Skolem form: `fuel_of` gives a fuel for each
+# call; a lemma's variable of function type ranges over every function,
+# #486 (A). Then in `model.completed c m fuel_of` every fact holds and the
+# goal is false. That model also answers every read
+# (`model.completed_total`), and each definition's equation holds there at
+# every value (`model.completed_defines`); `refutes` asks
+# `term.axioms c == []`. So it is a model of the facts, the definitions
+# and the (no) axioms in which the goal is false: what an `Invalid` answer
+# means.
+export lemma invalid_sound c goal m fuel_of : c~Context, goal~Term, m~Model, fuel_of~(Nat -> List Value -> Nat),
+                                              model.refutes c goal m,
+                                              terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                                           model.values_of_sorts c (model.completed_base c m) (term.var_sorts d.params) vs,
+                                                           model.unfolds_within c m n vs (fuel_of n vs))
+    ensures model.holds_all c (model.completed c m fuel_of) (term.facts c)
+        and model.fails c (model.completed c m fuel_of) goal
+    proof
+        let cm = model.completed c m fuel_of
+        have model.refutes_is c goal m
+        have model.completed_refines c m fuel_of goal (Truth False)
+        have model.holds_is c cm goal
+        have facts_completed c goal m fuel_of
+        have holds_listed c cm (term.facts c)
+lemma frame_values c goal m fuel_of ts : c~Context, goal~Term, m~Model, fuel_of~(Nat -> List Value -> Nat), ts~List Term,
+                                         model.refutes c goal m,
+                                         terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                                      model.values_of_sorts c (model.completed_base c m) (term.var_sorts d.params) vs,
+                                                      model.unfolds_within c m n vs (fuel_of n vs)),
+                                         model.booleans c ts,
+                                         buildable: (forall t : t~Term, list.contains ts t, model.buildable c m t)
+    ensures forall t : t~Term, list.contains (goal :: ts) t implies model.has_value c (model.completed c m fuel_of) t
+    proof
+        have model.refutes_is c goal m
+        if t == goal
+            have model.completed_has_value c m fuel_of goal term.Bool
+        else
+            have buildable t
+            have booleans_contain c ts t
+            have model.completed_has_value c m fuel_of t term.Bool
+lemma frame_definitions c goal m fuel_of ts : c~Context, goal~Term, m~Model, fuel_of~(Nat -> List Value -> Nat), ts~List Term,
+                                              model.refutes c goal m,
+                                              terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                                           model.values_of_sorts c (model.completed_base c m) (term.var_sorts d.params) vs,
+                                                           model.unfolds_within c m n vs (fuel_of n vs))
+    ensures forall n d vs : n~Nat, d~Def, vs~List Value,
+                            list.contains (term.defs c) (n, d) and values_among c (model.completed c m fuel_of) (goal :: ts) vs
+                            implies model.holds_at c (model.completed c m fuel_of) (model.definition_axiom n d) vs
+    proof
+        have model.completed_defines c m fuel_of goal n d vs
+lemma frame_arrays c goal m fuel_of ts : c~Context, goal~Term, m~Model, fuel_of~(Nat -> List Value -> Nat), ts~List Term,
+                                         model.refutes c goal m,
+                                         model.booleans c ts
+    ensures forall s a b i j x : s~Sort, a~Nat, b~Nat, i~Value, j~Value, x~Value,
+                                 values_among c (model.completed c m fuel_of) (goal :: ts) [ArrayElem a, ArrayElem b, i, j, x]
+                                 implies model.arrays_ok_but_lambda c (model.completed c m fuel_of) s a b i j x
+                                 and model.arrays_total_but_lambda c (model.completed c m fuel_of) s a b i j x
+    proof
+        have model.refutes_is c goal m
+        if value_among c (model.completed c m fuel_of) (goal :: ts) (ArrayElem a)
+            have booleans_truths c (model.completed c m fuel_of) (goal :: ts) (ArrayElem a)
+        else
+            auto
+
+# `checks_sound`'s premises but `facts` and `axioms`, in the completed
+# model, at the terms `goal :: ts`, where `ts` are `Bool` terms that the
+# completion can evaluate (`model.buildable`):
+# - each term has a value (the completion answers every read
+#   (`model.completed_total`), and arrays where `buildable` says);
+# - each definition's equation holds at the values among them;
+# - `arrays` holds.
+#
+# `arrays` asks nothing here. That is the frame as decided, not a gap: the
+# terms are `Bool`, so the values among them are truth values
+# (`booleans_truths`), and no array element is among them. A step that
+# puts a non-`Bool` term among `checks`' terms makes `arrays` ask
+# something at that term's values. That step then owes the laws (from
+# `model.normal_arrays_ok`, at every sort) and totality (from
+# `model.normal_arrays_total`, at storable sorts); a store at a
+# non-storable sort is that step's decision.
+export lemma completed_frame c goal m fuel_of ts : c~Context, goal~Term, m~Model, fuel_of~(Nat -> List Value -> Nat), ts~List Term,
+                                                   model.refutes c goal m,
+                                                   terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                                                model.values_of_sorts c (model.completed_base c m) (term.var_sorts d.params) vs,
+                                                                model.unfolds_within c m n vs (fuel_of n vs)),
+                                                   model.booleans c ts,
+                                                   buildable: (forall t : t~Term, list.contains ts t, model.buildable c m t)
+    ensures (forall t : t~Term, list.contains (goal :: ts) t implies model.has_value c (model.completed c m fuel_of) t)
+        and (forall n d vs : n~Nat, d~Def, vs~List Value,
+             list.contains (term.defs c) (n, d) and values_among c (model.completed c m fuel_of) (goal :: ts) vs
+             implies model.holds_at c (model.completed c m fuel_of) (model.definition_axiom n d) vs)
+        and (forall s a b i j x : s~Sort, a~Nat, b~Nat, i~Value, j~Value, x~Value,
+             values_among c (model.completed c m fuel_of) (goal :: ts) [ArrayElem a, ArrayElem b, i, j, x]
+             implies model.arrays_ok_but_lambda c (model.completed c m fuel_of) s a b i j x
+             and model.arrays_total_but_lambda c (model.completed c m fuel_of) s a b i j x)
+    proof
+        have frame_values c goal m fuel_of ts
+        have frame_definitions c goal m fuel_of ts
+        have frame_arrays c goal m fuel_of ts
+
+# Every term a checked refutation uses is a closed `Bool` term.
+lemma used_booleans c goal refutation : c~Context, goal~Term, refutation~Refutation, checks c goal refutation
+    ensures forall t : t~Term, list.contains (terms c goal refutation) t implies model.boolean c t
+    proof
+        have used_boolean c goal refutation t
+
+lemma booleans_of c ts : c~Context, ts~List Term, all: (forall t : t~Term, list.contains ts t, model.boolean c t)
+    ensures model.booleans c ts
+    proof
+        match ts
+            []        -> auto
+            t :: rest ->
+                have all t
+                have booleans_of c rest
+
+# Each definition's equation holds in the completed model at the values
+# among `ts`: `checks_sound`'s `definitions`, from `completed_defines`.
+lemma definitions_among c goal m fuel_of ts : c~Context, goal~Term, m~Model, fuel_of~(Nat -> List Value -> Nat), ts~List Term,
+                                              model.refutes c goal m,
+                                              terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                                           model.values_of_sorts c (model.completed_base c m) (term.var_sorts d.params) vs,
+                                                           model.unfolds_within c m n vs (fuel_of n vs))
+    ensures forall n d vs : n~Nat, d~Def, vs~List Value,
+                            list.contains (term.defs c) (n, d) implies values_among c (model.completed c m fuel_of) ts vs
+                            implies model.holds_at c (model.completed c m fuel_of) (model.definition_axiom n d) vs
+    proof
+        have model.completed_defines c m fuel_of goal n d vs
+
+# A query is never both `Valid` and `Invalid`, for a certificate whose
+# terms the completion can evaluate (`model.buildable` for the refuting
+# model: no `lambda`, and every store at a storable sort). A certificate
+# with another term isn't covered: it needs arrays the normal forms don't
+# name, which is #858.
+export lemma never_both c goal refutation m fuel_of : c~Context, goal~Term, refutation~Refutation, m~Model,
+                                                      fuel_of~(Nat -> List Value -> Nat), checks c goal refutation,
+                                                      model.refutes c goal m,
+                                                      terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                                                   model.values_of_sorts c (model.completed_base c m) (term.var_sorts d.params) vs,
+                                                                   model.unfolds_within c m n vs (fuel_of n vs)),
+                                                      buildable: (forall t : t~Term, list.contains (terms c goal refutation) t,
+                                                                  model.buildable c m t)
+    ensures False
+    proof
+        let cm = model.completed c m fuel_of
+        let ts = terms c goal refutation
+        have model.refutes_is c goal m
+        have invalid_sound c goal m fuel_of
+        have used_booleans c goal refutation
+        have booleans_of c ts
+        have completed_frame c goal m fuel_of ts
+        have among_cons c cm goal ts
+        have among_truths c cm ts
+        have definitions_among c goal m fuel_of ts
+        have checks_sound c goal refutation cm
+        have model.not_both c cm goal
