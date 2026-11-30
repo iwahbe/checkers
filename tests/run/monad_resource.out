@@ -1,0 +1,6 @@
+-- stdout
+Ok (Some b"Tyger Tyger, burning bright,")
+Ok (Some b"In the forests of the night;")
+Ok ()
+-- stderr
+-- exit 0

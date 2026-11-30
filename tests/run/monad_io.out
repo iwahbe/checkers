@@ -1,0 +1,11 @@
+-- stdout
+Ok (Some b"one")
+Ok (Some b"two")
+[5, 4]
+None
+b"five"
+b"six"
+b"seven"
+the end
+-- stderr
+-- exit 0

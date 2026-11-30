@@ -1,0 +1,8 @@
+error[E0301]: cannot show that `unbounded` terminates: no argument gets structurally smaller in this recursive call
+  --> monad_loop.ck:24:39
+   |
+24 |     bind next $ \more -> if more then unbounded next else pure ()
+   |                                       ^^^^^^^^^ recursive call
+   = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `unbounded`, or mark it `partial`
+
+monad_loop.ck: 1 error, 0 warnings

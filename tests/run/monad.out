@@ -1,0 +1,8 @@
+-- stdout
+Some [1, 2, 3]
+None
+Fine [2, 4]
+Bad "odd"
+([(10, 7), (11, 8), (12, 9)], 13)
+-- stderr
+-- exit 0

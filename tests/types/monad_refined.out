@@ -1,0 +1,18 @@
+error[E0450]: cannot prove `n < 10`, required to call `needs_digit`
+  --> monad_refined.ck:43:30
+   |
+43 |     bind number $ \n -> pure (needs_digit n)
+   |                              ^^^^^^^^^^^^^^^ `needs_digit` requires `n < 10`
+   = note: counterexample: n = 10
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove that every `(n~Nat, 1 <= n, n <= 10)` is a `(n~Nat, n < 10)`
+  --> monad_refined.ck:50:5
+   |
+50 |     bind digit $ \n -> pure (n + 1)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `bind digit $ \n -> pure (n + 1)` holds `(n~Nat, 1 <= n, n <= 10)` values where `(n~Nat, n < 10)` values are expected
+   = note: it needs `n < 10`
+   = note: counterexample: n = 10
+   = help: give the values the type `(n~Nat, n < 10)` where they are built, so that each is checked there
+
+monad_refined.ck: 2 errors, 0 warnings

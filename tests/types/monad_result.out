@@ -1,0 +1,15 @@
+error[E0286]: `Monad` is for a type constructor of one parameter, like `List`, but `Result` is a type constructor of 2 parameters
+  --> monad_result.ck:11:16
+   |
+11 | instance Monad Result
+   |                ^^^^^^
+   = help: leave the last parameters off; the class's functions supply them
+
+error[E0106]: a type alias must start with a typed binder such as `n~Nat`
+  --> monad_result.ck:20:29
+   |
+20 | type Failing e a = Result a e
+   |                             ^
+   = help: write `type Small = n~Nat, n < 10`
+
+monad_result.ck: 2 errors, 0 warnings

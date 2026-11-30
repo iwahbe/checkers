@@ -1,0 +1,22 @@
+error[E0450]: cannot prove lemma `Monad Counted.left_id`
+  --> monad_laws.ck:10:17
+   |
+10 |         ensures k x == bind (pure x) k
+   |                 ^^^^^^^^^^^^^^^^^^^^^^ `k x == bind (pure x) k`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `Monad Counted.right_id`
+  --> monad_laws.ck:12:17
+   |
+12 |         ensures bind mx (\x -> pure x) == mx
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `bind mx (\x -> pure x) == mx`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `no_law`
+  --> monad_laws.ck:66:13
+   |
+66 |     ensures bind (k x) h == bind (bind (pure x) k) h
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `bind (k x) h == bind (bind (pure x) k) h`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+monad_laws.ck: 3 errors, 0 warnings

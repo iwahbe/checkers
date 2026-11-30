@@ -1,0 +1,43 @@
+error[E0401]: `p` holds a resource (`(Result (Option Bytes) IoError, File)`), so it must be used exactly once, but `left_open` never uses it
+  --> monad_resource.ck:37:27
+   |
+37 |     bind (read_line f) $ \p ->
+   |                           ^
+   = help: close it, or pass it on
+
+error[E0401]: `f` holds a resource (`File`), so it must be used exactly once, but `stale` may use it more than once
+  --> monad_resource.ck:41:10
+   |
+41 | fn stale f -> r : f~File, r~IO Unit
+   |          ^
+   = help: a resource can't be copied: each operation on it gives back the one to use next, `let (x, f) = op f`
+
+error[E0401]: `act` holds a resource (`IO (Result Unit IoError)`), so it must be used exactly once, but `twice` may use it more than once
+  --> monad_resource.ck:50:9
+   |
+50 |     let act = close f
+   |         ^^^
+   = help: a resource can't be copied: each operation on it gives back the one to use next, `let (x, f) = op f`
+
+error[E0404]: this drops a resource of type `IO (Result Unit IoError)`
+  --> monad_resource.ck:57:9
+   |
+57 |     let _ = close f
+   |         ^ a resource must be used exactly once
+   = help: bind it to a name, then close it or pass it on
+
+error[E0401]: this closure uses `f`, so it must be called exactly once, but `many` takes `(x~own Unit) -> IO Unit`, which it may call any number of times
+  --> monad_resource.ck:65:20
+   |
+65 |     many (pure ()) (\_ -> bind (close f) (\_ -> pure ()))
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ it must be called exactly once
+   = help: if `many` calls it at most once, declare that parameter `k~own ((x~own Unit) -> IO Unit)`
+
+error[E0406]: reading `name` would drop the rest of this `Named`, and `file` holds a resource
+  --> monad_resource.ck:74:22
+   |
+74 |         let name = n.name
+   |                      ^^^^ reading a field uses the whole record
+   = help: take it apart with `match` (`Named file name -> …`) and use `file` too
+
+monad_resource.ck: 6 errors, 0 warnings
