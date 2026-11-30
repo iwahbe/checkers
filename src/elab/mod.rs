@@ -212,6 +212,11 @@ pub struct Cx {
     /// name is looked up in scope (`lookup`, `Scope::count`) in time
     /// logarithmic in the number of names, not linear in the locals.
     named: crate::pmap::PMap<Name, PVec<usize>>,
+    /// The levels of the defined locals holding each value made of others
+    /// (`crate::core::shared_node`), outermost first: a value one holds is
+    /// quoted as its name (`held`), so a chain of `let`s isn't the whole
+    /// chain again at each one.
+    holding: crate::pmap::PMap<usize, PVec<usize>>,
 }
 
 impl Scope for Cx {
@@ -256,6 +261,11 @@ impl Cx {
     }
     pub fn define(&mut self, name: &str, ty: Val, val: Val, mult: Mult) -> usize {
         let l = self.lvl();
+        if let Some(k) = crate::core::shared_node(&val) {
+            let mut ls = self.holding.get(&k).cloned().unwrap_or_default();
+            ls.push(l);
+            self.holding.insert(k, ls);
+        }
         self.env.push(val);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
@@ -288,6 +298,15 @@ impl Cx {
             } else {
                 self.named.insert(name, ls);
             }
+            if let Some(k) = crate::core::shared_node(&self.env[l]) {
+                let mut ls = self.holding.get(&k).cloned().unwrap_or_default();
+                ls.pop();
+                if ls.is_empty() {
+                    self.holding.remove(&k);
+                } else {
+                    self.holding.insert(k, ls);
+                }
+            }
         }
         self.env.truncate(n);
         self.names.truncate(n);
@@ -299,6 +318,18 @@ impl Cx {
         while self.facts.last().is_some_and(|(l, _)| *l > n) {
             self.facts.pop();
         }
+    }
+    /// The innermost defined local holding `v` itself (a copy of its
+    /// value, not an equal one), if any.
+    pub fn held(&self, v: &Val) -> Option<usize> {
+        let k = crate::core::shared_node(v)?;
+        self.holding.get(&k)?.last().copied()
+    }
+    /// `v` quoted at this context's level, each value a local holds in it
+    /// as that local (`held`); `v` itself as it is, even if one holds it.
+    pub fn quote_held(&self, g: &crate::core::Globals, v: &Val) -> Tm {
+        let own = crate::core::shared_node(v);
+        crate::core::quote_by(g, self.lvl(), v, &|x: &Val| self.held(x).filter(|_| own.is_none() || crate::core::shared_node(x) != own))
     }
     pub fn assume(&mut self, fact: Val) {
         self.facts.push((self.locals.len(), fact));
