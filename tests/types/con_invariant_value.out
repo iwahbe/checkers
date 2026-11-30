@@ -1,0 +1,44 @@
+error[E0450]: cannot prove `lo <= hi`, required to call `mk`
+  --> con_invariant_value.ck:14:10
+   |
+14 |     mk 5 1
+   |          ^ `mk` requires `lo <= hi`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove that `Ordered 5` can be called here
+  --> con_invariant_value.ck:17:14
+   |
+17 |     list.map (Ordered 5) xs
+   |              ^^^^^^^^^^^ `list.map` may call this with any `(x~Int, contains xs x)`
+   = note: it needs `5 <= hi`
+   = note: counterexample: xs = [0], hi = 0
+   = help: pass a function that accepts every `(x~Int, contains xs x)`
+
+error[E0450]: cannot prove that `Ordered 5` can be called here
+  --> con_invariant_value.ck:26:11
+   |
+26 |     apply (Ordered 5) 1
+   |           ^^^^^^^^^^^ `apply` may call this with any `Int`
+   = note: it needs `5 <= hi`
+   = note: counterexample: hi = 4
+   = help: pass a function that accepts every `Int`
+
+error[E0450]: cannot prove that `Ordered` can be called here
+  --> con_invariant_value.ck:29:5
+   |
+29 |     Ordered
+   |     ^^^^^^^ this may be called with any `Int`
+   = note: it needs `lo <= hi`
+   = note: counterexample: lo = 1, hi = 0
+   = help: pass a function that accepts every `Int`
+
+error[E0450]: cannot prove that `Mk 5` can be called here
+  --> con_invariant_value.ck:35:14
+   |
+35 |     list.map (Mk 5) xs
+   |              ^^^^^^ `list.map` may call this with any `(x~Int, contains xs x)`
+   = note: it needs `5 <= hi`
+   = note: counterexample: xs = [0], hi = 0
+   = help: pass a function that accepts every `(x~Int, contains xs x)`
+
+con_invariant_value.ck: 5 errors, 0 warnings

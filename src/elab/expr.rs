@@ -466,7 +466,13 @@ impl Elab {
                     self.name_span = e.span;
                     self.index_sym(e.span, s);
                     let (t, ty) = self.sym_term(cx, s, e.span);
-                    self.insert(cx, t, ty)
+                    let (t, ty) = self.insert(cx, t, ty);
+                    if self.in_app_head || cx.type_pos {
+                        return (t, ty);
+                    }
+                    // A constructor with invariants, as a value (§7.1).
+                    let ty = self.refined_fn_type(cx, &t, ty);
+                    (t, ty)
                 }
                 None => {
                     let mut d = Diagnostic::error("E0204", format!("unknown name `{n}`"), e.span).with_label("not found");
@@ -1520,7 +1526,7 @@ impl Elab {
                     return;
                 }
                 if args.len() < spec.n_binders {
-                    self.partial_pre_obligations(cx, *d, &name, &args, span);
+                    self.partial_pre_obligations(cx, h, &name, &args, span);
                     return;
                 }
                 self.pre_obligations(cx, *d, &name, &args, t, span);
@@ -1551,11 +1557,15 @@ impl Elab {
             Tm::Con(c) => {
                 self.want_con_teqs(cx, *c, &args, span);
                 let Some(invs) = self.con_invs.get(c).cloned() else { return };
+                let name = self.g.cons[c.0 as usize].name.to_string();
+                // Partially applied: its invariants are its preconditions
+                // (§7.1), those about the other fields in its type
+                // (`refined_fn_type`).
                 if args.len() < self.g.arity_con(*c) {
+                    self.partial_pre_obligations(cx, h, &name, &args, span);
                     return;
                 }
                 let env: Vec<Val> = args.iter().map(|a| self.eval(cx, a)).collect();
-                let name = self.g.cons[c.0 as usize].name.to_string();
                 for p in &invs {
                     if let Some((k, _)) = p.alias {
                         if env.get(k).is_some_and(|a| self.nat_pred_holds(cx, p, a)) {
@@ -1582,21 +1592,25 @@ impl Elab {
         }
     }
 
-    /// The preconditions of `d` partially applied to `args` (#578) that are
-    /// about those arguments alone; the others are in its type
-    /// (`refined_fn_type`).
-    fn partial_pre_obligations(&mut self, cx: &Cx, d: DefId, name: &str, args: &[Rc<Tm>], span: Span) {
-        let Some(spec) = self.specs.get(&d).cloned() else { return };
+    /// The preconditions of `h`, a function or a constructor, partially
+    /// applied to `args` (#578) that are about those arguments alone; the
+    /// others are in its type (`refined_fn_type`).
+    fn partial_pre_obligations(&mut self, cx: &Cx, h: &Tm, name: &str, args: &[Rc<Tm>], span: Span) {
+        let Some((n, preds)) = self.value_spec(h) else { return };
         let given = args.len();
-        let total = spec.n_binders + 1;
-        let now = spec.preds.iter().filter(|p| !p.is_post && !mentions_level_from(&p.tm, total, given, 0));
+        let total = n + 1;
+        let kind = || match h {
+            Tm::Con(_) => ObKind::Invariant { con: name.to_string() },
+            _ => ObKind::Pre { callee: name.to_string() },
+        };
+        let now = preds.iter().filter(|p| !p.is_post && !mentions_level_from(&p.tm, total, given, 0));
         let mut env: Vec<Val> = args.iter().map(|a| self.eval(cx, a)).collect();
         for k in given..total {
             env.push(Val::var(usize::MAX / 2 + k));
         }
         for p in now {
             let goal = self.inst_pred(p, env.clone());
-            self.oblige(cx, span, ObKind::Pre { callee: name.to_string() }, p.text.clone(), goal, None);
+            self.oblige(cx, span, kind(), p.text.clone(), goal, None);
         }
     }
 
@@ -1721,11 +1735,11 @@ impl Elab {
                     Some((direct, _)) => {
                         let (Tm::Def(f), iargs) = direct.spine() else { continue };
                         let iargs: Vec<Rc<Tm>> = iargs.into_iter().cloned().collect();
-                        self.partial_pre_obligations(&cx, *f, &name, &iargs, span);
+                        self.partial_pre_obligations(&cx, &Tm::Def(*f), &name, &iargs, span);
                     }
                     None => {
-                        let d = *d;
-                        self.partial_pre_obligations(&cx, d, &name, &args, span);
+                        let d = Tm::Def(*d);
+                        self.partial_pre_obligations(&cx, &d, &name, &args, span);
                     }
                 }
                 continue;
