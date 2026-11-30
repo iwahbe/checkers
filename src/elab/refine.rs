@@ -772,7 +772,7 @@ impl Elab {
         let cod = self.anon_alias(cx, &y, &b_text, b, posts);
         cx.pop();
         // The rest are over the parameter alone.
-        let pres = pres
+        let pres: Vec<Pred> = pres
             .into_iter()
             .map(|p| Pred { tm: rename_free(&p.tm, 0, &|i| i - 1), ..p })
             .collect();
