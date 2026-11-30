@@ -668,6 +668,20 @@ pub(crate) fn lams(ir: &Ir) -> (usize, &Ir) {
     (n, b)
 }
 
+/// What is under code's first `n` lambdas. The arity of a definition is
+/// that of its code as erasure made it (`lams`); rewriting keeps those
+/// lambdas but may bring more to the top (a `let` of a number substituted,
+/// a `match` resolved to an arm that is a lambda), and those stay in the
+/// body: the function gives the closure, as its callers expect.
+pub(crate) fn under_lams(ir: &Ir, n: usize) -> &Ir {
+    let mut b = ir;
+    for _ in 0..n {
+        let Ir::Lam(_, x) = b else { panic!("rewritten code lost a parameter") };
+        b = x;
+    }
+    b
+}
+
 impl Program {
     pub fn new(g: &Globals, staged: Option<&crate::stage::Staged>) -> Program {
         let mut names: Vec<String> = g.defs.iter().map(|d| d.name.to_string()).collect();
@@ -871,10 +885,14 @@ impl<'a, 'g> Lowerer<'a, 'g> {
     fn lower_wanted(&mut self) {
         while let Some(d) = self.p.wanted.pop() {
             let ir = self.inline_def(d);
-            let (DefShape::Fn { func, .. } | DefShape::Caf { func }) = self.p.defs[&d].clone() else { continue };
+            let (func, n) = match self.p.defs[&d] {
+                DefShape::Fn { func, arity } => (func, arity),
+                DefShape::Caf { func } => (func, 0),
+                _ => continue,
+            };
             self.owner = self.p.specs.borrow().owner(d).map_or(NO_OWNER, |o| o.0);
             self.next = 0;
-            let (n, body) = lams(&ir);
+            let body = under_lams(&ir, n);
             let params: Vec<V> = (0..n).map(|_| self.fresh()).collect();
             let bounds = self.param_bounds(d, &params);
             let mut ctx: Vec<V> = params.clone();
