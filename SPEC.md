@@ -1143,6 +1143,7 @@ The prelude declares `Ord` (`le`; `trans`, `total`, `antisym`) and the lemma `re
 - **In the body** it is not given to Z3. `have name a b …` fills in the variables of its `forall`s, left to right, and gives the rest as a fact (E0290 if the count doesn't match).
 - A `forall` precondition guards nothing: a call's postconditions are assumed where the call is reached instead, since it is proved there (§7.1): `if k == 0 then f k else 5` gives `f k`'s postcondition where `k == 0`, not in the `else` branch. A function passing its own `forall` on to `f` gives `f`'s postcondition at each call of it that is reached.
 - **A lemma's `ensures`** may be a `forall` (#635). Its `proof` has the variables in scope by name and the premises as facts. `have l a b` with the lemma's arguments brings the `forall` into scope, given at fresh values as a precondition is; `have l a b x y` also fills in its variables.
+- **Under `and` or `or`, or after `implies`** (#912), a `forall` is proved and used the same way. In a goal each is proved at fresh values of its own, and every `forall` in scope is given at them. A fact with one in it gives the rest of what it says: `have l a b` of a lemma that ensures `a and (forall …)` makes `a` a fact, and `have l a b x` fills in the `forall`'s variables.
 
 ```checkers
 lemma total_by key : Ord k, key~(a -> k)

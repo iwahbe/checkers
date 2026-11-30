@@ -234,6 +234,10 @@ pub struct Cx {
     /// quoted as its name (`held`), so a chain of `let`s isn't the whole
     /// chain again at each one.
     holding: crate::pmap::PMap<usize, PVec<usize>>,
+    /// In the proof of a lemma that concludes a `forall`, the levels of its
+    /// variables (#635): the goal's fresh values, at which a `forall` in
+    /// scope is given (#912).
+    pub goal_vars: Vec<usize>,
 }
 
 impl Scope for Cx {
@@ -608,6 +612,9 @@ pub struct Obligation {
     /// The type equations in scope (#209): each type with a representative,
     /// and it. The prover sees every such type as its representative.
     pub reps: Vec<(Val, Val)>,
+    /// The levels of the values a `forall` goal is proved at, in the proof
+    /// of a lemma that concludes one (`Cx::goal_vars`).
+    pub fresh: Vec<usize>,
 }
 
 /// An obligation kept to be made later, only if it turns out to be one: a
@@ -2795,7 +2802,7 @@ impl Elab {
             .collect();
         let facts = cx.facts.iter().map(|(_, v)| rep(cx.lvl(), v)).collect();
         let goal = rep(cx.lvl(), &goal);
-        Obligation { module: module.to_string(), span, kind, text, ctx, facts, goal, only_if_nat, owner, reps: self.rep_pairs_in(givens), notes: Vec::new() }
+        Obligation { module: module.to_string(), span, kind, text, ctx, facts, goal, only_if_nat, owner, reps: self.rep_pairs_in(givens), notes: Vec::new(), fresh: cx.goal_vars.clone() }
     }
 
     /// Whether branches here are asked about (#633 d): the program's own

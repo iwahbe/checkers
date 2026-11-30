@@ -2186,7 +2186,8 @@ impl Elab {
         let mut body = pi.clone();
         while let Tm::Pi(name, _, _, dom, b, _) = &body {
             let dv = self.eval(cx, dom);
-            cx.bind(name, dv, Mult::Many);
+            let l = cx.bind(name, dv, Mult::Many);
+            cx.goal_vars.push(l);
             body = (**b).clone();
         }
         // `p implies q`: assume `p`, prove `q`.
@@ -2298,7 +2299,7 @@ impl Elab {
         }
     }
 
-    /// `l a b x y` for a lemma `l` of two parameters that concludes a
+    /// `l a b x y` for a lemma `l` of two parameters whose conclusion has a
     /// `forall`: `l a b`, and `[x, y]` (#635). Otherwise `e` and none.
     fn forall_lemma_args<'e>(&self, cx: &Cx, e: &'e Expr) -> (&'e Expr, Vec<&'e Expr>) {
         let mut spine = Vec::new();
@@ -2318,7 +2319,12 @@ impl Elab {
         };
         let Some(Sym::Def(d)) = sym else { return (e, Vec::new()) };
         let Some(spec) = self.specs.get(&d) else { return (e, Vec::new()) };
-        let concludes_forall = spec.ensures.as_ref().is_some_and(|p| matches!(p.tm, Tm::PrimApp(Prim::Forall, _)));
+        // A `forall` anywhere in the conclusion (#912): `fill_forall` finds
+        // those in its positive places.
+        fn has_forall(t: &Tm) -> bool {
+            matches!(t, Tm::PrimApp(Prim::Forall, _)) || t.any_sub(|x, _| has_forall(x))
+        }
+        let concludes_forall = spec.ensures.as_ref().is_some_and(|p| has_forall(&p.tm));
         let n = spec.n_binders - spec.n_implicit - spec.inner.len();
         if !concludes_forall || spine.len() <= n {
             return (e, Vec::new());
