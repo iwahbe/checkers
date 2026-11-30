@@ -1,0 +1,6 @@
+(set-logic ALL)
+(declare-const x Int)
+(assert (>= x 0))
+(assert (< x 256))
+(assert (not (< x 4294967296)))
+(check-sat)

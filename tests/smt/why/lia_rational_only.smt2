@@ -1,0 +1,5 @@
+(set-logic ALL)
+(declare-const x Int)
+(assert (<= (* 2 x) 1))
+(assert (not (< (* 2 x) 1)))
+(check-sat)

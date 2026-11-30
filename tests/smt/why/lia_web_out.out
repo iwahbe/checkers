@@ -1,0 +1,4 @@
+-- stdout
+unknown: out of work
+-- stderr
+-- exit 0
