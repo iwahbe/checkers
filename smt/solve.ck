@@ -38,10 +38,13 @@ import cert (Linear, EqLe, EqGe, Split)
 import euf
 import lia
 
-# How much work `solve` may do, in its own units (#72, design 5): here, one
-# unit per term looked at, per clause made, per literal numbered, and in the
+# How much work `solve` may do, in its own units (#72, design 5): one unit
+# per term looked at, per clause made, per literal numbered, and in the
 # search per clause looked at in propagation, per literal looked at in
-# conflict analysis, and per variable looked at to decide.
+# conflict analysis, and per variable looked at to decide; the theory
+# checks charge by the size of what they walk (`term.size`) and, in
+# arithmetic, by the length of its numbers (`lia.walk`, and `lia`'s rows).
+# Charges are bounds up to a constant factor, not counts of machine steps.
 export record Limits
     work~Nat
 
@@ -812,13 +815,14 @@ fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step,
                     None    -> None
 
 # What making step `s`'s clause costs (`cert.step_clause`): a unit, and
-# the size (`term.size`) of each atom it builds, at most; for `Linear`,
-# also `cert.farkas`'s check (`lia.farkas_cost`); for `Shape`, finding its
+# about the size (`term.size`) of each atom it builds (not all of it for a
+# `Structure` of a term under a `let`, #919); for `Linear`, also
+# `cert.farkas`'s check (`lia.farkas_cost`); for `Shape`, finding its
 # subject's sort. The cost is found by walking the step's terms, which is
 # no longer than the cost; so when the work left falls short, at most that
 # walk was done unpaid. `step_inputs` is given only the steps the theory
-# checks make; `Fact`, `NotGoal` and `Resolve` are costed too so that the
-# function is total over `Step`, as the clause of each would cost.
+# checks make, never `Fact`, `NotGoal` or `Resolve`: their arms are there
+# only so that the function is total over `Step`.
 fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
     match s
         Fact k           ->
@@ -910,7 +914,8 @@ record Read
 
 # The assignment `values` of `atoms`, its e-graph `g` (from `equality`),
 # checked against arithmetic within `budget`, each stage charged before it
-# runs: reading each atom (`reading_atom`); per literal a unit, its walk's
+# runs, but for the walk that finds its cost (no longer than the cost, but
+# for a long numeral's words, `term.numeral_words`, #919): reading each atom (`reading_atom`); per literal a unit, its walk's
 # square (`lia.walk`: its constraint made) and its opaque terms' sizes
 # (`euf.add` walks each); twice the e-graph's terms and a unit per opaque
 # term (the tables of `classes`); then, for the class literals and the

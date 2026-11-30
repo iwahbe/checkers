@@ -17,22 +17,23 @@
 # left, the constraints have a rational solution (`Feasible`): no integer
 # reasoning is done beyond `<` becoming `<= -1`.
 #
-# **Work**, each charged before it is done; what would pass the work left
-# ends the search (`NoWork`, nothing left). A charge is found by walking
-# what it pays for (a row's numbers, a term's arithmetic), which is no
-# longer than the charge; so a check that fails has done at most that
-# walk unpaid. The charges are bounds up to a constant factor, not counts
-# of machine steps. A row's numbers are weighed (`weight`): a unit each
-# within a word, more beyond (`number_cost`), as `Int` is unbounded, and a
-# term's walk counts its numerals' words (`walk`). Making the rows: per
-# literal a unit, the square of its terms (sorting them) and twice its
-# numbers' costs; `refute` first makes the constraints (a unit per literal
-# and the square of its walk) and numbers their terms (each compared with
-# each numbered, at its size). Each round: a unit and the rows' weight
-# (finding a conflict), a unit per term numbered, and twice the weight of
-# the rows with terms (counting each term's signs, choosing one, and
-# sorting the rows by its coefficient); and what combining the rows with
-# the term positive with those where it is negative costs (`making`). A
+# **Work**, each charged before it is done, but for the walk that finds the
+# charge; what would pass the work left ends the search (`NoWork`, nothing
+# left). A charge is found by walking what it pays for (a row's numbers, a
+# term's arithmetic), which is no longer than the charge (but for a long
+# numeral's words, which cost their square to count, #919); so a check that
+# fails has done at most that walk unpaid. The charges are bounds up to a
+# constant factor, not counts of machine steps. A row's numbers are weighed
+# (`weight`): a unit each within a word, more beyond (`number_cost`), as
+# `Int` is unbounded, and a term's walk counts its numerals' words (`walk`).
+# Making the rows: per literal a unit, the square of its terms (sorting
+# them) and twice its numbers' costs; `refute` first makes the constraints
+# (a unit per literal and the square of its walk) and numbers their terms
+# (each compared with each numbered, at its size). Each round: a unit and
+# the rows' weight (finding a conflict), a unit per term numbered, and twice
+# the weight of the rows with terms (counting each term's signs, choosing
+# one, and sorting the rows by its coefficient); and what combining the rows
+# with the term positive with those where it is negative costs (`making`). A
 # conflict found: picking its literals, and `cert.farkas`'s check of it
 # (`farkas_cost`).
 
@@ -343,15 +344,16 @@ fn how_costs hs -> r : hs~List (Nat, Nat), r~Nat
         []             -> 0
         (_, k) :: rest -> number_cost k + how_costs rest
 
-# What an operation on `k` costs, as a bound up to a constant factor: a
-# unit within a word (below 2^63), where the machine's addition and
-# multiplication take a bounded time; beyond, 64 times the square of its
-# words (`words`). Euclid's algorithm takes at most about 1.44 steps a bit
-# (about 91 a word), each a division as long as the numbers, so a gcd of
-# `w`-word numbers costs about `w²` times a constant. A row's numbers are
-# divided by their running gcd (`normal`), which, as an argument and not a
-# measurement, collapses after one long division when the numbers share
-# little; that is what keeps the products `combined` makes short.
+# What an operation on `k` costs, as a bound up to a constant factor: a unit
+# below 2^63, where the runtime keeps a number as an immediate (63 bits,
+# signed) and the machine's addition and multiplication take a bounded time;
+# beyond, 64 times the square of its words (`words`). Euclid's algorithm
+# takes at most about 1.44 steps a bit (about 91 a word), each a division as
+# long as the numbers, so a gcd of `w`-word numbers costs about `w²` times a
+# constant. A row's numbers are divided by their running gcd (`normal`),
+# which, as an argument and not a measurement, collapses after one long
+# division when the numbers share little; that is what keeps the products
+# `combined` makes short.
 fn number_cost k -> r : k~Nat, r~Nat
     if k < WORD
         1
