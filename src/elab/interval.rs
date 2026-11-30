@@ -521,7 +521,7 @@ impl Elab {
         // `n < 0` is `-(-n)`, and `-i128::MIN` is a `Big` literal.
         let lit = |n: i128| if n < 0 { Tm::PrimApp(Prim::Neg, vec![Tm::Lit(Lit::int(-num_bigint::BigInt::from(n)))]) } else { Tm::Lit(Lit::Num(n)) };
         let mut pred = |tm: Tm, text: String| {
-            preds.push(Pred { tm, text, span: Span::default(), is_post: false, alias: None });
+            preds.push(Pred { tm, text, span: Span::default(), is_post: false, alias: None, via: Default::default() });
         };
         match (r.lo, r.hi) {
             // One value: `n == c`.
