@@ -2956,6 +2956,10 @@ impl Elab {
                 _ => {}
             }
         }
+        // A body's type equations hold in it alone (#209): not in what is
+        // checked after it.
+        self.givens.clear();
+        self.g.fuel.set(DEFAULT_FUEL);
         // Once every body in the module is checked, every dictionary its
         // instances build is known (#225).
         if checks {
