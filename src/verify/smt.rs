@@ -1070,6 +1070,10 @@ pub struct Builder<'a> {
     /// Translating the reflected body of `define`: its calls'
     /// postconditions, and the calls they are of (`body_post_axioms`).
     body_posts: Option<(Vec<PostUse>, HashSet<String>)>,
+    /// Translating the body of a lambda in the query (not inside a reflected
+    /// body, a lambda or a `forall`): its calls' postconditions, and the
+    /// calls they are of, stated over the lambda's parameters (`lam_axioms`).
+    lam_posts: Option<(Vec<PostUse>, HashSet<String>)>,
     /// Give the postconditions of calls in reflected bodies (#343): for an
     /// obligation's queries, not for the questions the prover asks itself
     /// (which functions end everywhere, a measure's guess).
@@ -1154,6 +1158,7 @@ impl<'a> Builder<'a> {
             concats: HashMap::new(),
             in_def: false,
             body_posts: None,
+            lam_posts: None,
             bodies: false,
             def_refs: HashMap::new(),
             lam_depth: 0,
@@ -1339,6 +1344,24 @@ impl<'a> Builder<'a> {
             }
             _ => false,
         }
+    }
+
+    /// Whether the function type `t` (over `inner`) takes only values, none
+    /// of them erased or a class's dictionary: a function the prover can
+    /// apply (a function of types is outside the fragment, §7.3).
+    fn values_only(&self, inner: &[Ent], t: &Tm) -> bool {
+        let mut n = inner.len();
+        let mut t = self.zonk(n, t);
+        let mut any = false;
+        while let Tm::Pi(_, m, _, a, b, _) = t {
+            if m == Mult::Zero || self.is_type(&a) || self.is_kind(&a) || self.is_dict_ty(&a) {
+                return false;
+            }
+            any = true;
+            n += 1;
+            t = self.zonk(n, &b);
+        }
+        any
     }
 
     /// Is this binder's type a kind like `Type -> Type` (a type
@@ -2262,8 +2285,19 @@ impl<'a> Builder<'a> {
         // A program local's facts hold everywhere, wherever it is first met
         // (a reflected body, a quantified axiom's guard).
         let saved = std::mem::replace(&mut self.in_def, false);
-        let r = self.declare_local(lvl);
+        let r = self.apart(|b| b.declare_local(lvl));
         self.in_def = saved;
+        r
+    }
+
+    /// `f`, a translation of its own (a local's facts, a definition, a
+    /// constructor's invariants, over their own variables), run where a
+    /// lambda's calls are being gathered (`lam_posts`): its calls are not
+    /// the lambda's.
+    fn apart<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = self.lam_posts.take();
+        let r = f(self);
+        self.lam_posts = saved;
         r
     }
 
@@ -2671,7 +2705,7 @@ impl<'a> Builder<'a> {
                 let tm = quote(&self.e.g, n + fields.len(), &eval(&self.e.g, &vals, &inv.tm));
                 let saved = self.in_def;
                 self.in_def = true;
-                if let Ok((t, Sort::Bool)) = self.term(&ext, &tm) {
+                if let Ok((t, Sort::Bool)) = self.apart(|b| b.term(&ext, &tm)) {
                     if !facts.contains(&t) {
                         facts.push(t);
                     }
@@ -3509,11 +3543,21 @@ impl<'a> Builder<'a> {
             return out("a lambda with more parameters than its type");
         }
         let saved = self.in_def;
+        // A lambda of the query: its calls' postconditions hold of every
+        // value of its parameters (`lam_axioms`).
+        let top = !saved && self.lam_depth == 0;
+        let saved_posts = if top { self.lam_posts.replace((Vec::new(), HashSet::new())) } else { None };
         self.in_def = true;
         self.lam_depth += 1;
         let r = self.term(&inner, &body);
         self.lam_depth -= 1;
         self.in_def = saved;
+        if top {
+            let posts = std::mem::replace(&mut self.lam_posts, saved_posts).map(|p| p.0).unwrap_or_default();
+            if r.is_ok() {
+                self.lam_axioms(posts, &names, &ps, &d);
+            }
+        }
         let (bt, _) = r?;
         let mut v = bt;
         for (n, s) in names.iter().zip(&ps).rev() {
@@ -3917,10 +3961,23 @@ impl<'a> Builder<'a> {
         let mut k = 0;
         while let Tm::Pi(_, _, _, a, b, _) = t.clone() {
             let Some((arg, _)) = args.get(k) else {
-                return out(match self.e.hidden_home(&self.user, &qualified) {
+                // A named function or a partial application as a value
+                // (§7.3): one applying it, given values for the parameters
+                // it is not given.
+                let partial = match self.e.hidden_home(&self.user, &qualified) {
                     Some(home) => format!("a partial application of a private function of `{home}`"),
                     None => format!("a partial application of `{}`", info.name),
-                });
+                };
+                if effect.is_some() || !self.values_only(&inner, &t) {
+                    return out(partial);
+                }
+                let Ok(want @ Sort::Fun(..)) = self.sort_of(&inner, &t) else { return out(partial) };
+                let mut tm = Tm::Def(d);
+                for (a, m) in args {
+                    let icit = if *m == Mult::Zero { crate::core::Icit::Impl } else { crate::core::Icit::Expl };
+                    tm = Tm::App(Rc::new(tm), Rc::new(a.clone()), icit, *m, crate::core::Pos::NONE);
+                }
+                return Ok((self.fun_value(env, &tm, &want)?, want));
             };
             let a = if computed {
                 let v = crate::core::eval(&self.e.g, &crate::core::Env::from(type_vals.clone()), &a);
@@ -4969,6 +5026,10 @@ impl<'a> Builder<'a> {
     }
 
     fn define(&mut self, inst: &Inst) -> Tx<Defn> {
+        self.apart(|b| b.define_apart(inst))
+    }
+
+    fn define_apart(&mut self, inst: &Inst) -> Tx<Defn> {
         let name = self.inst_name(inst);
         let (env, params, r) = self.inst_sig(inst)?;
         let mut body = self.e.g.defs[inst.def.0 as usize].body.clone().ok_or_else(|| Outside("no body".into()))?;
@@ -5103,7 +5164,7 @@ impl<'a> Builder<'a> {
     /// facts, or in the reflected body being translated (`body_posts`),
     /// outside a lambda, whose variables aren't the body's parameters.
     fn gathers_posts(&self) -> bool {
-        !self.in_def || (self.body_posts.is_some() && self.lam_depth == 0)
+        !self.in_def || (self.lam_posts.is_some() && self.lam_depth == 1) || (self.body_posts.is_some() && self.lam_depth == 0)
     }
 
     /// The function of an instance of a definition with a `forall`
@@ -5227,14 +5288,23 @@ impl<'a> Builder<'a> {
 
     /// The postcondition of the call `app` is gathered already.
     fn post_gathered(&self, app: &str) -> bool {
-        match &self.body_posts {
-            Some((_, seen)) if self.in_def => seen.contains(app),
+        match (&self.lam_posts, &self.body_posts) {
+            (Some((_, seen)), _) if self.in_def && self.lam_depth == 1 => seen.contains(app),
+            (_, Some((_, seen))) if self.in_def => seen.contains(app),
             _ => self.post_seen.contains(app),
         }
     }
 
     /// Gather the postcondition of the call `app`.
     fn gather_post(&mut self, app: &str, p: PostUse) {
+        if self.in_def && self.lam_depth == 1 {
+            if let Some((posts, seen)) = &mut self.lam_posts {
+                if seen.insert(app.to_string()) {
+                    posts.push(p);
+                }
+                return;
+            }
+        }
         match &mut self.body_posts {
             Some((posts, seen)) if self.in_def => {
                 if seen.insert(app.to_string()) {
@@ -5269,19 +5339,64 @@ impl<'a> Builder<'a> {
             if p.def == def || self.reaches(p.def, def) {
                 continue;
             }
-            let mut pres = self.arg_domains(&p);
-            let Some(guard) = self.post_guard(&p) else { continue };
-            pres.extend(guard);
-            let mut goals = self.post_goals(&p);
-            dedup(&mut pres);
-            dedup(&mut goals);
-            if goals.is_empty() {
-                continue;
-            }
-            let goal = if goals.len() == 1 { goals.pop().unwrap_or_default() } else { format!("(and {})", goals.join(" ")) };
-            let body = implies(&pres, goal);
+            let Some(body) = self.post_implication(&p) else { continue };
             let axiom = if params.is_empty() { body } else { format!("(forall ({}) (! {body} :pattern ({app})))", binds.join(" ")) };
             self.body_axioms.insert(format!("{}#post{k}", name.trim_matches('|')), axiom);
+        }
+        self.in_def = saved;
+    }
+
+    /// What a gathered call's postcondition says, translated as a body's
+    /// conditions are (in `in_def`): where its guard holds (`post_guard`)
+    /// and its arguments are of its parameters' types, what it says of its
+    /// result (`post_goals`). None if there is nothing to say or a
+    /// precondition is outside the fragment.
+    fn post_implication(&mut self, p: &PostUse) -> Option<String> {
+        let mut pres = self.arg_domains(p);
+        pres.extend(self.post_guard(p)?);
+        let mut goals = self.post_goals(p);
+        dedup(&mut pres);
+        dedup(&mut goals);
+        if goals.is_empty() {
+            return None;
+        }
+        let goal = if goals.len() == 1 { goals.pop().unwrap_or_default() } else { format!("(and {})", goals.join(" ")) };
+        Some(implies(&pres, goal))
+    }
+
+    /// The postconditions of the calls in the body of a lambda of the query
+    /// (`lam_posts`), as facts for every value of its parameters `names`
+    /// (with sorts `sorts`), each guarded by its call: wherever Z3 applies
+    /// the lambda (a named function or a partial application as a value, an
+    /// `if` choosing between functions), the call it makes has the callee's
+    /// postcondition, as a call written out does (§7.1).
+    fn lam_axioms(&mut self, posts: Vec<PostUse>, names: &[String], sorts: &[Sort], mark: &str) {
+        let saved = std::mem::replace(&mut self.in_def, true);
+        for p in posts {
+            // A callee with a `forall` precondition: its postcondition's
+            // guard is where the call is reached, inside the lambda.
+            if self.forall_pre(p.def) {
+                continue;
+            }
+            let Some(Ent::Term(app, _)) = p.env.last().cloned() else { continue };
+            let Some(body) = self.post_implication(&p) else { continue };
+            // Over the parameters the call is given; Z3's patterns name
+            // every variable they bind.
+            let binds: Vec<String> =
+                names.iter().zip(sorts).filter(|(n, _)| app.contains(n.as_str())).map(|(n, s)| format!("({n} {})", s.render(self.e))).collect();
+            let axiom = if binds.is_empty() {
+                body
+            } else if pattern_term(&app) {
+                format!("(forall ({}) (! {body} :pattern ({app})))", binds.join(" "))
+            } else {
+                // A call Z3 can't take as a pattern (given a lambda, or
+                // arithmetic): no fact about it.
+                continue;
+            };
+            let axiom = name_binders(&axiom, mark);
+            if self.fact_seen.insert(axiom.clone()) {
+                self.asserts.push(axiom);
+            }
         }
         self.in_def = saved;
     }
