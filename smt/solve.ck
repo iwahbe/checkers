@@ -313,10 +313,11 @@ fn again p goal lim inputs known shapes fresh left budget round -> r : p~Prepare
                 else
                     Outcome (Unknown OutOfWork None) lim.work 0 round
             None      ->
-                # Not expected: equality and datatypes make their steps from
-                # the e-graph's terms, closed and of one sort. A bug if it
-                # happens; never an answer.
-                Outcome (Unknown (Unsupported "a step the equality or datatype check made has no clause") None) (lim.work - left) 0 round
+                # Not expected: equality, datatypes and arithmetic make
+                # their steps from the e-graph's terms and the assignment's
+                # atoms, closed and of their sorts. A bug if it happens;
+                # never an answer.
+                Outcome (Unknown (Unsupported "a step a theory check made has no clause") None) (lim.work - left) 0 round
 
 # Whether every clause has a literal true under `values` (atom `v`'s value
 # is `values[v]`).
@@ -768,7 +769,7 @@ fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step,
 
 # ── Arithmetic ───────────────────────────────────────────────────────────────
 # An assignment equality found consistent, checked against linear integer
-# arithmetic (`smt.lia`, #798): `lia.refute` is given
+# arithmetic (`smt.lia`, #798): `lia.refute_numbered` is given
 #
 # - the comparisons (`<=`, `<`, `>=`, `>`) as assigned;
 # - for each integer equality `(= a b)` assigned true, `a <= b` and
@@ -824,8 +825,9 @@ record Read
 # the square of the conflict's literals (`contradictory`); the
 # explanations' work (`euf.explain`); and, for each equality assigned
 # false, a unit, its sides' walks squared, and their sizes (their opaque
-# terms looked up). Not charged: the e-graph's closure inside `add`, as
-# for `equality`.
+# terms looked up). The reading, the constraints and the tables, before
+# `lia`, are charged after they are made (#919). Not charged: the
+# e-graph's closure inside `add`, as for `equality`.
 fn arithmetic c g atoms values budget -> r : c~Context, g~euf.Egraph, atoms~Array Term, values~Array Bool, budget~Nat,
                                              r~Arith, r.left <= budget
     let s = read c atoms values 0 (Read [] [] 0)

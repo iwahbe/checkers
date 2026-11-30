@@ -17,10 +17,11 @@
 # left, the constraints have a rational solution (`Feasible`): no integer
 # reasoning is done beyond `<` becoming `<= -1`.
 #
-# **Work**, each charged before it is done; what would pass the work left
-# ends the search (`NoWork`, nothing left). Making the rows: per literal a
-# unit and the square of its terms (sorting them); `refute` first makes
-# the constraints and numbers their terms (`refute`). Each round: a unit
+# **Work**, each charged before it is done, but for `refute`'s reading and
+# numbering of the literals, which is charged after (#919); what would pass
+# the work left ends the search (`NoWork`, nothing left). Making the rows:
+# per literal a unit and the square of its terms (sorting them); `refute`
+# first makes the constraints and numbers their terms. Each round: a unit
 # and a unit per row, term and coefficient (finding a conflict), a unit per
 # term numbered, and two per row, term and coefficient of the rows with
 # terms (counting each term's signs, choosing one, and sorting the rows by
@@ -96,8 +97,10 @@ export fn refute ls work -> r : ls~List Lit, work~Nat, r~Searched, r.left <= wor
         else
             refute_numbered ns names.count (work - cost - more)
 
-# A conflict among `ns`, their terms numbered below `n`, or why there is
-# none, within `work`.
+# A conflict among `ns`, or why there is none, within `work`. Every term
+# of `ns` must be numbered below `n`: that is stated only here, not as a
+# refinement, and a caller that breaks it may get a false `Feasible`
+# (#919). `smt.solve` numbers them so (`renumbered`).
 export fn refute_numbered ns n work -> r : ns~List Numbered, n~Nat, work~Nat, r~Searched, r.left <= work
     let cost = rows_cost ns
     if cost > work
