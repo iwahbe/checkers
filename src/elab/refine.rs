@@ -797,8 +797,13 @@ impl Elab {
     /// preconditions whose last binder it is, the result the
     /// postconditions, with the given arguments put in. Preconditions about
     /// given arguments alone are checked at the call (`call_obligations`).
+    /// A constructor's invariants are its preconditions (§7.1).
     pub fn refined_fn_type(&mut self, cx: &Cx, t: &Tm, ty: Val) -> Val {
-        let Tm::Def(d) = t.head() else { return ty };
+        let d = match t.head() {
+            Tm::Def(d) => d,
+            Tm::Con(_) => return self.spec_fn_type(cx, t, ty),
+            _ => return ty,
+        };
         // A class's function at a known instance: the instance's function,
         // with its signature (#252).
         if self.class_methods.contains(d) {
@@ -883,17 +888,32 @@ impl Elab {
         Some((out, gty))
     }
 
+    /// What applying a function value with head `h` owes and gives: the
+    /// number of binders, and predicates over them and the result. A named
+    /// function's specification, or a constructor's invariants, which are
+    /// its preconditions (§7.1).
+    pub(super) fn value_spec(&self, h: &Tm) -> Option<(usize, Vec<Pred>)> {
+        match h {
+            Tm::Def(d) => self.specs.get(d).map(|s| (s.n_binders, s.preds.clone())),
+            Tm::Con(c) => {
+                let invs = self.con_invs.get(c)?;
+                // Over the constructor's arguments; no result binder.
+                let preds = invs.iter().map(|p| Pred { tm: crate::core::rename_free(&p.tm, 0, &|i| i + 1), ..p.clone() }).collect();
+                Some((self.g.arity_con(*c), preds))
+            }
+            _ => None,
+        }
+    }
+
     /// `refined_fn_type` for `t`, whose head is a function with a
-    /// specification.
+    /// specification or a constructor with invariants.
     pub(super) fn spec_fn_type(&mut self, cx: &Cx, t: &Tm, ty: Val) -> Val {
         let (h, args) = t.spine_cloned();
-        let Tm::Def(d) = h else { return ty };
-        let Some(spec) = self.specs.get(d).cloned() else { return ty };
-        let n = spec.n_binders;
+        let Some((n, preds)) = self.value_spec(h) else { return ty };
         let given = args.len();
         // A predicate of a binder's refinement alias (`x~Nat`) is carried by
         // the alias in the binder's type already.
-        let spec_preds: Vec<Pred> = spec.preds.iter().filter(|p| p.alias.is_none()).cloned().collect();
+        let spec_preds: Vec<Pred> = preds.into_iter().filter(|p| p.alias.is_none()).collect();
         if given >= n || spec_preds.is_empty() {
             return ty;
         }
@@ -930,7 +950,11 @@ impl Elab {
         }
         let l = cx2.lvl();
         let cod = quote(&self.g, l, &cur);
-        let res: Name = Rc::from(self.fn_meta.get(d).and_then(|m| m.result.clone()).unwrap_or_else(|| "result".to_string()).as_str());
+        let d = match h {
+            Tm::Def(d) => Some(d),
+            _ => None,
+        };
+        let res: Name = Rc::from(d.and_then(|d| self.fn_meta.get(d)).and_then(|m| m.result.clone()).unwrap_or_else(|| "result".to_string()).as_str());
         let mut posts = Vec::new();
         for p in spec_preds.iter().filter(|p| p.is_post && last(p) == Some(n)) {
             let mut e = env.clone();
