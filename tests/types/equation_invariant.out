@@ -35,4 +35,33 @@ error[E0359]: `K` marks `-t`, but constructor `KNat` fixes `t` with `t == Nat`
    = note: a value of `K` says which type `t` is, so it must match exactly
    = help: remove the mark
 
-equation_invariant.ck: 5 errors, 0 warnings
+error[E0262]: type mismatch: expected `Same Int Nat`, found `Same Nat Nat`
+  --> equation_invariant.ck:61:10
+   |
+61 |     cast nat_same (-5)                          # error E0262
+   |          ^^^^^^^^ this expression has type `Same Nat Nat`
+   = note: `Same` needs `a == b`, which holds only of identical types, so `Nat` and `Int` must match exactly
+
+error[E0262]: type mismatch: expected `List (Same Int Nat)`, found `List (Same Nat Nat)`
+  --> equation_invariant.ck:64:14
+   |
+64 |     cast_all [nat_same] (-5)                    # error E0262
+   |              ^^^^^^^^^^ this expression has type `List (Same Nat Nat)`
+   = note: `Same` needs `a == b`, which holds only of identical types, so `Nat` and `Int` must match exactly
+
+error[E0262]: type mismatch: expected `List (Same Int Nat)`, found `List (Same Nat Nat)`
+  --> equation_invariant.ck:67:14
+   |
+67 |     cast_all (pass [nat_same]) (-5)             # error E0262
+   |              ^^^^^^^^^^^^^^^^^ this expression has type `List (Same Nat Nat)`
+   = note: `Same` needs `a == b`, which holds only of identical types, so `Nat` and `Int` must match exactly
+
+error[E0359]: `Both` marks `+a`, but its equation `a == b` mentions `a`
+  --> equation_invariant.ck:69:30
+   |
+69 | export abstract record Both +a b : a == b       # error E0359
+   |                              ^ declared `+` here
+   = note: `a == b` holds only of identical types, so `a` must match exactly
+   = help: remove the mark
+
+equation_invariant.ck: 9 errors, 0 warnings
