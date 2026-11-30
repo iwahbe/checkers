@@ -1,0 +1,5 @@
+(set-logic ALL)
+(declare-const x Int)
+(assert (and (<= 0 x) (<= x 1)))
+(assert (not (or (= x 0) (= x 1))))
+(check-sat)

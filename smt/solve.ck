@@ -13,12 +13,17 @@
 # out, equality's axioms as `Refl`, `Symm`, `Trans` and `Cong` steps, and
 # the search runs again with them (theory clauses on demand). The same
 # e-graph gives the datatype steps it calls for (`SelCon`, `IsCon`,
-# `Distinct`, `Inject`, `Shape`, #799), which go to the next round too. A
-# refutation it finds is the clauses it used and the clauses it learned,
-# each learned one a `Resolve` step. Where an assignment survives the check
-# and calls for no new step it gives up (`Incomplete`): that is not a model
-# of the query, so it never answers `Invalid`; that needs the other
-# theories (S6d, S6e). The search is not proved; its answers are checked.
+# `Distinct`, `Inject`, `Shape`, #799), which go to the next round too. An
+# assignment equality doesn't rule out is checked against linear integer
+# arithmetic (`smt.lia`, #798): a conflict gives a `Linear` step, with the
+# `EqLe`, `EqGe` and e-graph steps giving its literals that aren't atoms;
+# where there is none, `Split`s of the integer equalities assigned false
+# that arithmetic may refute. A refutation it finds is the clauses it used
+# and the clauses it learned, each learned one a `Resolve` step. Where an
+# assignment survives the checks and calls for no new step it gives up
+# (`Incomplete`): that is not a model of the query, so it never answers
+# `Invalid`; that needs the other theories (S6e). The search is not
+# proved; its answers are checked.
 
 module solve
 
@@ -31,6 +36,7 @@ import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
 import cert (Linear, EqLe, EqGe, Split)
 import euf
+import lia
 
 # How much work `solve` may do, in its own units (#72, design 5): here, one
 # unit per term looked at, per clause made, per literal numbered, and in the
@@ -48,11 +54,14 @@ export enum GiveUp
     # Nothing left to try: the search found an assignment of true and false
     # to the atoms that satisfies every clause it has (the Boolean
     # structure of the facts and the goal taken as false, and the clauses
-    # equality and the datatype steps added), that equality and congruence
-    # don't rule out, and that calls for no datatype step not yet added.
-    # That is not a model of the query: another theory (arithmetic, arrays,
-    # quantifiers), or what the datatype steps leave out (that some tester
-    # holds, and acyclicity), may make it impossible.
+    # the checks added), that equality and congruence don't rule out, nor
+    # arithmetic, and that calls for no datatype step or `Split` not yet
+    # added. That is not a model of the query: another theory (arrays,
+    # quantifiers), or what the checks leave out, may make it impossible:
+    # that some tester holds, and acyclicity; integer reasoning beyond `<`
+    # becoming `<= -1` (`2x = 1` has a rational solution); equalities
+    # arithmetic implies, which the e-graph isn't given; and what is under
+    # an opaque term (`ite`, `div`, `mod`, a product of two terms).
     Incomplete
 
 # The work shared by every goal under `c`. Persistent: extending it with
@@ -92,8 +101,8 @@ export fn verdict a -> v : a~Answer c goal, v~Verdict
 # (`cert.checks` accepting it or not), how many clauses it learned from
 # conflicts in its last round (the one that found it): none when unit
 # propagation alone found it. 0 where it found none. `rounds` is the round it
-# ended in: 1 for the first search, one more each time equality or the
-# datatype steps added clauses; 0 if the first round's clauses weren't made.
+# ended in: 1 for the first search, one more each time the checks added
+# clauses; 0 if the first round's clauses weren't made.
 export record Outcome c goal lim : c~ghost Context, goal~ghost Term, lim~ghost Limits
     answer~Answer c goal
     work~Nat, work <= lim.work
@@ -112,13 +121,13 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
         rounds p goal lim made.inputs (steps_for (lits_in made.inputs 0)) [] made.left 1
 
 # The search over `inputs`, and, while what it finds is an assignment that
-# equality rules out, or that calls for datatype steps not yet added, again
-# with those clauses added (`equality`, `datatypes`, `step_inputs`):
-# equality's axioms and datatypes', which `cert.checks` checks like any
-# other step. `known` are the steps added so far, and `shapes` the
-# `Shape`s the query's terms may call for, found in the first round
-# (`candidates`) and never again. Every round spends work, so the rounds
-# end.
+# equality or arithmetic rules out, or that calls for datatype steps or
+# `Split`s not yet added, again with those clauses added (`equality`,
+# `datatypes`, `arithmetic`, `step_inputs`): theory steps, which
+# `cert.checks` checks like any other step. `known` are the steps added so
+# far, and `shapes` the `Shape`s the query's terms may call for, found in
+# the first round (`candidates`) and never again. Every round spends work,
+# so the rounds end.
 fn rounds p goal lim inputs known shapes budget round -> r : p~Prepared c, goal~Term, lim~Limits, inputs~List Input,
                                                              known~Steps, shapes~List Candidate,
                                                              budget~Nat, budget <= lim.work, round~Nat,
@@ -141,8 +150,8 @@ fn rounds p goal lim inputs known shapes budget round -> r : p~Prepared c, goal~
                     # The checker refused what the search found: the
                     # goal isn't a closed `Bool` term of `c` (never so
                     # for a query's, `smtlib.query_goal_boolean`), or
-                    # the search, the equality check or the datatype pass
-                    # has a bug. Never an answer.
+                    # the search or a theory check has a bug. Never an
+                    # answer.
                     Outcome (Unknown (Unsupported "a refutation `cert.checks` rejects") None) work learned round
             Satisfied values              ->
                 let vals = array.from_list values
@@ -158,15 +167,28 @@ fn rounds p goal lim inputs known shapes budget round -> r : p~Prepared c, goal~
                         let checked = equality c atoms vals cands.list cands.left
                         match checked.found
                             Consistent      ->
-                                let f = fresh_of checked.instances known [] checked.left
-                                if not f.done
-                                    Outcome (Unknown OutOfWork None) lim.work 0 round
-                                else if f.steps != []
-                                    again p goal lim inputs f.known cands.list f.steps f.left budget round
-                                else if checked.complete
-                                    Outcome (Unknown Incomplete None) (lim.work - f.left) 0 round
-                                else
-                                    Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - f.left) 0 round
+                                let a = arithmetic c checked.graph atoms vals checked.left
+                                match a.stop
+                                    Some why -> Outcome (Unknown why None) (lim.work - a.left) 0 round
+                                    None     ->
+                                        let f = fresh_of a.steps known [] a.left
+                                        if not f.done
+                                            Outcome (Unknown OutOfWork None) lim.work 0 round
+                                        else if a.conflict and f.steps == []
+                                            # Not expected, as for equality's
+                                            # conflicts (below). A bug if it
+                                            # happens; never an answer.
+                                            Outcome (Unknown (Unsupported "the arithmetic check found only clauses the search already had") None) (lim.work - f.left) 0 round
+                                        else
+                                            let more = fresh_of checked.instances f.known [] f.left
+                                            if not more.done
+                                                Outcome (Unknown OutOfWork None) lim.work 0 round
+                                            else if f.steps != [] or more.steps != []
+                                                again p goal lim inputs more.known cands.list (f.steps ++ more.steps) more.left budget round
+                                            else if a.complete
+                                                Outcome (Unknown Incomplete None) (lim.work - more.left) 0 round
+                                            else
+                                                Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - more.left) 0 round
                             Short           ->
                                 Outcome (Unknown (Unsupported "an explanation of an equality ran out of fuel") None) (lim.work - checked.left) 0 round
                             NoWork          -> Outcome (Unknown OutOfWork None) (lim.work - checked.left) 0 round
@@ -192,7 +214,8 @@ fn rounds p goal lim inputs known shapes budget round -> r : p~Prepared c, goal~
 
 # The steps added so far, in a table by `step_hash`, as `Atoms` keeps the
 # atoms: telling a step made again (the datatype pass makes its steps again
-# each round) from a new one costs the steps in its bucket, not all of them.
+# each round, and arithmetic its `Split`s) from a new one costs the steps
+# in its bucket, not all of them.
 # It has at least as many buckets as steps (`fresh_of` grows it).
 record Steps
     buckets~Array (List Step), len buckets >= 1
@@ -290,10 +313,11 @@ fn again p goal lim inputs known shapes fresh left budget round -> r : p~Prepare
                 else
                     Outcome (Unknown OutOfWork None) lim.work 0 round
             None      ->
-                # Not expected: equality and datatypes make their steps from
-                # the e-graph's terms, closed and of one sort. A bug if it
-                # happens; never an answer.
-                Outcome (Unknown (Unsupported "a step the equality or datatype check made has no clause") None) (lim.work - left) 0 round
+                # Not expected: equality, datatypes and arithmetic make
+                # their steps from the e-graph's terms and the assignment's
+                # atoms, closed and of their sorts. A bug if it happens;
+                # never an answer.
+                Outcome (Unknown (Unsupported "a step a theory check made has no clause") None) (lim.work - left) 0 round
 
 # Whether every clause has a literal true under `values` (atom `v`'s value
 # is `values[v]`).
@@ -513,10 +537,10 @@ fn mix h x -> r : h~Nat, x~Nat, r~Nat
 # `Bool`s is a connective (`term.IffOf`), not an equality here.
 #
 # What isn't a conflict here: two different constructors' applications in
-# one class, which the datatype steps rule out (`datatypes`, below). What
-# stays `Incomplete`: two different numerals or other values in one class
-# (arithmetic is its own theory), and anything under a `let` or a `lambda`
-# (a leaf of the e-graph).
+# one class, which the datatype steps rule out (`datatypes`, below), and two
+# different numerals, which arithmetic does (`arithmetic`). What stays
+# `Incomplete`: other values in one class, and anything under a `let` or a
+# `lambda` (a leaf of the e-graph).
 
 enum Found
     Consistent
@@ -600,12 +624,12 @@ fn add_terms g ts -> r : g~euf.Egraph, ts~List Term, r~euf.Egraph
             let (g1, _) = euf.add g t
             add_terms g1 rest
 
-# An assignment checked: what equality found, whether the e-graph's
-# closure finished, the datatype steps the e-graph calls for (`datatypes`),
-# and the work left.
+# An assignment checked: what equality found, its e-graph (for
+# arithmetic), the datatype steps the e-graph calls for (`datatypes`), and
+# the work left.
 record Assessed
     found~Found
-    complete~Bool
+    graph~euf.Egraph
     instances~List Step
     left~Nat
 
@@ -621,7 +645,7 @@ record Assessed
 fn equality c atoms values shapes budget -> r : c~Context, atoms~Array Term, values~Array Bool, shapes~List Candidate,
                                                 budget~Nat, r~Assessed, r.left <= budget
     if 4 * len atoms > budget
-        Assessed NoWork True [] 0
+        Assessed NoWork euf.empty [] 0
     else
         let s = split c atoms values 0 (Kinds [] [] [] [])
         let (g1, unequal) = add_sides (merge_all euf.empty s.equal) s.unequal
@@ -634,11 +658,11 @@ fn equality c atoms values shapes budget -> r : c~Context, atoms~Array Term, val
             Conflicts first -> predicate_conflicts g s.holds s.fails first a.left
             _               -> a
         match e.found
-            NoWork -> Assessed NoWork (euf.complete g) [] 0
-            Short  -> Assessed Short (euf.complete g) [] e.left
+            NoWork -> Assessed NoWork g [] 0
+            Short  -> Assessed Short g [] e.left
             _      ->
                 let d = datatypes c g s.holds shapes e.left
-                if d.done then Assessed e.found (euf.complete g) d.steps d.left else Assessed NoWork (euf.complete g) [] 0
+                if d.done then Assessed e.found g d.steps d.left else Assessed NoWork g [] 0
 
 # How an explanation within the work left ended, for `Checked`: its steps,
 # or why there are none.
@@ -734,7 +758,7 @@ fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step,
         s :: rest ->
             match cert.step_clause c goal s
                 Some cl ->
-                    let cost = 1 + terms_size (cert.atoms cl)
+                    let cost = 1 + term.sizes (cert.atoms cl)
                     if cost > budget
                         Some (Made [] 0 False)
                     else
@@ -742,6 +766,334 @@ fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step,
                             Some more -> Some (Made (Input cl s :: more.inputs) more.left more.done)
                             None      -> None
                 None    -> None
+
+# ── Arithmetic ───────────────────────────────────────────────────────────────
+# An assignment equality found consistent, checked against linear integer
+# arithmetic (`smt.lia`, #798): `lia.refute_numbered` is given
+#
+# - the comparisons (`<=`, `<`, `>=`, `>`) as assigned;
+# - for each integer equality `(= a b)` assigned true, `a <= b` and
+#   `a >= b`, which `EqLe a b` and `EqGe a b` give;
+# - for each class of the e-graph holding more than one of the opaque
+#   terms of these (`cert.sum_of`'s: applications, `ite`, `div`, `mod`, a
+#   product of two sums with terms), its first `t` and each other `u`,
+#   `t <= u` and `t >= u`, which the e-graph's explanation of `(= t u)` and
+#   `EqLe t u`, `EqGe t u` give. An equality between two opaque terms is
+#   left to these: given both, its own would say the same.
+#
+# A conflict it finds is a `Linear` step, with the steps giving each
+# literal it uses that isn't an atom: the next round derives those
+# literals by unit propagation. Where `lia` finds none, each integer
+# equality assigned false whose sides' opaque terms are each in a class
+# with a term of the comparisons gives `Split` (trichotomy, for the search
+# to choose a side). Nothing goes from arithmetic to the e-graph: an
+# equality arithmetic implies (`x <= y` and `y <= x`) is not merged.
+
+record Arith
+    steps~List Step
+    # Whether `steps` rule the assignment out (and aren't only `Split`s).
+    conflict~Bool
+    # Whether the e-graph's closure finished (`euf.complete`), with the
+    # opaque terms added.
+    complete~Bool
+    stop~Option GiveUp
+    left~Nat
+
+# Where a literal given to `lia` comes from: an atom of the assignment, an
+# `EqLe` or `EqGe` of an equality assigned true, or one of two terms of a
+# class (numbered `k` and `l` in the e-graph).
+enum Origin
+    Assigned
+    Implied step   : step~Step
+    Class k l step : k~Nat, l~Nat, step~Step
+
+# The atoms read: the literals for `lia` (in reverse), the integer
+# equalities assigned false, and the cost.
+record Read
+    lits~List (Lit, Origin)
+    unequal~List (Term, Term)
+    cost~Nat
+
+# The assignment `values` of `atoms`, its e-graph `g` (from `equality`),
+# checked against arithmetic within `budget`. Charged: reading each atom
+# (`reading_atom`); per literal a unit, its walk's square and its walk
+# (`lia.walk`: its constraint made, and its opaque terms added); two units
+# per opaque term (grouping it into classes, numbering it for `lia`),
+# three per term of the e-graph (the tables of `classes` and
+# `renumbered`), and three per literal given to `lia` (making it, and
+# matching a conflict's to their origins); `lia.refute_numbered`'s work;
+# the square of the conflict's literals (`contradictory`); the
+# explanations' work (`euf.explain`); and, for each equality assigned
+# false, a unit, its sides' walks squared, and their sizes (their opaque
+# terms looked up). The reading, the constraints and the tables, before
+# `lia`, are charged after they are made (#919). Not charged: the
+# e-graph's closure inside `add`, as for `equality`.
+fn arithmetic c g atoms values budget -> r : c~Context, g~euf.Egraph, atoms~Array Term, values~Array Bool, budget~Nat,
+                                             r~Arith, r.left <= budget
+    let s = read c atoms values 0 (Read [] [] 0)
+    let given = list.reverse s.lits
+    let (g1, ns, ts) = opaque g given [] []
+    let cl = classes g1 ts
+    let lits = given ++ class_lits cl.pairs
+    let (numbered, n) = renumbered (ns ++ class_numbered cl.pairs) (array.repeat (euf.size g1) None) 0 []
+    let cost = s.cost + reading given + 2 * list.length ts + 3 * euf.size g1 + 3 * list.length lits
+    if cost > budget
+        Arith [] False True (Some OutOfWork) 0
+    else
+        let found = lia.refute_numbered numbered n (budget - cost)
+        match found.found
+            Conflict ls ks ->
+                let first = conflict_steps g1 lits ls ks found.left
+                match first.stop
+                    Some why -> Arith [] False True (Some why) first.left
+                    None     -> Arith first.steps True (euf.complete g1) None first.left
+            Feasible       ->
+                let sp = splits g1 cl.marked s.unequal [] found.left
+                if sp.done
+                    Arith sp.steps False (euf.complete g1) None sp.left
+                else
+                    Arith [] False True (Some OutOfWork) 0
+            NoWork         -> Arith [] False True (Some OutOfWork) 0
+            Refused        ->
+                # Not expected: `lia` checks its conflicts with
+                # `cert.farkas`. A bug if it happens; never an answer.
+                Arith [] False True (Some (Unsupported "a combination of comparisons `cert.farkas` refuses")) found.left
+
+# The steps a conflict `ls`, `ks` found among `lits` gives: those giving
+# each literal that isn't an atom (`derived`), and the `Linear` step,
+# unless `ls` has a literal and its negation (`contradictory`).
+fn conflict_steps g lits ls ks budget -> r : g~euf.Egraph, lits~List (Lit, Origin), ls~List Lit, ks~List Nat,
+                                             budget~Nat, r~Shared, r.left <= budget
+    # Looking for a literal and its negation among `ls`.
+    let pairs = list.length ls * list.length ls
+    if pairs > budget
+        Shared [] (Some OutOfWork) 0
+    else
+        let shared = derived g (origins lits ls) [] (budget - pairs)
+        match shared.stop
+            Some _ -> shared
+            None   -> Shared (shared.steps ++ (if contradictory ls then [] else [Linear ls ks])) None shared.left
+
+# The atoms from `v` on, read.
+fn read c atoms values v acc -> r : c~Context, atoms~Array Term, values~Array Bool, v~Nat, v <= len atoms, acc~Read,
+                                    r~Read
+    decreasing len atoms - v
+    if v < len atoms
+        let t = atoms[v]
+        let b = v < len values and values[v]
+        let cost = acc.cost + reading_atom t
+        let next = if lia.walk t > 1
+            Read ((Lit b t, Assigned) :: acc.lits) acc.unequal cost
+        else
+            match integer_sides c t
+                Some (x, y) ->
+                    if not b
+                        Read acc.lits ((x, y) :: acc.unequal) cost
+                    else if opaque_term x and opaque_term y
+                        Read acc.lits acc.unequal cost
+                    else
+                        let both = [(Lit True (ge x y), Implied (EqGe x y)), (Lit True (le x y), Implied (EqLe x y))]
+                        Read (both ++ acc.lits) acc.unequal cost
+                None        -> Read acc.lits acc.unequal cost
+        read c atoms values (v + 1) next
+    else
+        acc
+
+# What reading atom `t` costs: a unit and its walk (`lia.walk`: whether
+# it is a comparison); for an equality, its left side's size (`term.size`:
+# its sort found) and its sides' walks (whether each is one term to
+# arithmetic).
+fn reading_atom t -> r : t~Term, r~Nat
+    match t
+        App (Prim Eq) [x, y] -> 2 + term.size x + lia.walk_sum x + lia.walk_sum y
+        _                    -> 1 + lia.walk t
+
+# An equality's sides, if they are `Int`s.
+fn integer_sides c t -> r : c~Context, t~Term, r~Option (Term, Term)
+    match t
+        App (Prim Eq) [x, y] -> if term.sort_of (term.signature c) [] x == Ok term.Int then Some (x, y) else None
+        _                    -> None
+
+# Whether `t` is one term to arithmetic (`cert.sum_of`).
+fn opaque_term t -> r : t~Term, r~Bool
+    cert.sum_of t == ([(t, 1)], 0)
+
+fn le a b -> t : a~Term, b~Term, t~Term
+    App (Prim term.Le) [a, b]
+
+fn ge a b -> t : a~Term, b~Term, t~Term
+    App (Prim term.Ge) [a, b]
+
+# What making the literals' constraints costs: per literal a unit, its
+# walk's square and its walk (`lia.walk`: its constraint made, and its
+# opaque terms added).
+fn reading ls -> r : ls~List (Lit, Origin), r~Nat
+    match ls
+        []             -> 0
+        (l, _) :: rest ->
+            let w = lia.walk l.atom
+            1 + w * w + w + reading rest
+
+# Each literal's constraint (`cert.constraints`), its opaque terms added
+# to `g` and numbered by it (`lia.Numbered`), and each occurrence of an
+# opaque term with its number, in order.
+fn opaque g ls ns acc -> r : g~euf.Egraph, ls~List (Lit, Origin), ns~List lia.Numbered, acc~List (Term, Nat),
+                             r~(euf.Egraph, List lia.Numbered, List (Term, Nat))
+    match ls
+        []             -> (g, list.reverse ns, list.reverse acc)
+        (l, _) :: rest ->
+            match cert.constraints l
+                Some [k] ->
+                    let (g1, ts, more) = added g k.terms [] acc
+                    opaque g1 rest (lia.Numbered l ts k.bound :: ns) more
+                _        -> opaque g rest ns acc
+
+fn added g ts nums acc -> r : g~euf.Egraph, ts~List (Term, Int), nums~List (Nat, Int), acc~List (Term, Nat),
+                              r~(euf.Egraph, List (Nat, Int), List (Term, Nat))
+    match ts
+        []             -> (g, list.reverse nums, acc)
+        (t, j) :: rest ->
+            let (g1, k) = euf.add g t
+            added g1 rest ((k, j) :: nums) ((t, k) :: acc)
+
+# The constraints of `class_lits`' literals, in the same order: `t <= u` is
+# `t - u <= 0`, `t >= u` is `u - t <= 0`.
+fn class_numbered pairs -> r : pairs~List (Term, Nat, Term, Nat), r~List lia.Numbered
+    match pairs
+        []                   -> []
+        (t, k, u, l) :: rest ->
+            let both = [lia.Numbered (Lit True (le t u)) [(k, 1), (l, -1)] 0, lia.Numbered (Lit True (ge t u)) [(l, 1), (k, -1)] 0]
+            both ++ class_numbered rest
+
+# The constraints with their terms numbered again from `next`, in the
+# order met, through `index` (the e-graph's numbers to the new ones); and
+# how many numbers there are.
+fn renumbered ns index next acc -> r : ns~List lia.Numbered, index~Array (Option Nat), next~Nat, acc~List lia.Numbered,
+                                       r~(List lia.Numbered, Nat)
+    match ns
+        []        -> (list.reverse acc, next)
+        x :: rest ->
+            let (ts, index1, next1) = renumber_terms x.terms index next []
+            renumbered rest index1 next1 (lia.Numbered x.lit ts x.bound :: acc)
+
+fn renumber_terms ts index next acc -> r : ts~List (Nat, Int), index~Array (Option Nat), next~Nat, acc~List (Nat, Int),
+                                           r~(List (Nat, Int), Array (Option Nat), Nat)
+    match ts
+        []             -> (list.reverse acc, index, next)
+        (k, j) :: rest ->
+            if k < len index
+                match index[k]
+                    Some i -> renumber_terms rest index next ((i, j) :: acc)
+                    None   -> renumber_terms rest (array.set index k (Some next)) (next + 1) ((next, j) :: acc)
+            else
+                # Not expected: every number is the e-graph's. Kept apart.
+                renumber_terms rest index (next + 1) ((next, j) :: acc)
+
+# The classes of the opaque terms: for each class with more than one, its
+# first term and each other (`pairs`), and, by number, which terms are in
+# a class with one of them (`marked`, indexed by `euf.find`).
+record Classes
+    pairs~List (Term, Nat, Term, Nat)
+    marked~Array (Option (Term, Nat))
+
+fn classes g ts -> r : g~euf.Egraph, ts~List (Term, Nat), r~Classes
+    let n = euf.size g
+    grouped g ts (array.repeat n False) (Classes [] (array.repeat n None))
+
+fn grouped g ts seen acc -> r : g~euf.Egraph, ts~List (Term, Nat), seen~Array Bool, acc~Classes, r~Classes
+    match ts
+        []             -> Classes (list.reverse acc.pairs) acc.marked
+        (u, l) :: rest ->
+            let root = euf.find g l
+            if l >= len seen or root >= len acc.marked or seen[l]
+                grouped g rest seen acc
+            else
+                let now = array.set seen l True
+                match acc.marked[root]
+                    Some (t, k) -> grouped g rest now (Classes ((t, k, u, l) :: acc.pairs) acc.marked)
+                    None        -> grouped g rest now (Classes acc.pairs (array.set acc.marked root (Some (u, l))))
+
+fn class_lits pairs -> r : pairs~List (Term, Nat, Term, Nat), r~List (Lit, Origin)
+    match pairs
+        []                   -> []
+        (t, k, u, l) :: rest -> (Lit True (le t u), Class k l (EqLe t u)) :: (Lit True (ge t u), Class k l (EqGe t u))
+                                    :: class_lits rest
+
+# The origins of `ls`, the literals of a conflict: `lia` keeps the order
+# of the literals given, so each is the first of those left that is it.
+fn origins lits ls -> r : lits~List (Lit, Origin), ls~List Lit, r~List Origin
+    match (lits, ls)
+        ((l, o) :: rest, m :: more) -> if l == m then o :: origins rest more else origins rest ls
+        _                           -> []
+
+# Whether `ls` has a literal and its negation: then the steps giving the
+# one that isn't an atom rule the assignment out by themselves, and the
+# `Linear` step's clause would hold anyway.
+fn contradictory ls -> r : ls~List Lit, r~Bool
+    match ls
+        []        -> False
+        l :: rest -> list.contains rest (Lit (not l.pos) l.atom) or contradictory rest
+
+record Shared
+    steps~List Step
+    stop~Option GiveUp
+    left~Nat
+
+# The steps giving each literal of `os` that isn't an atom: its `EqLe` or
+# `EqGe`, after the e-graph's explanation of its equality for a class's.
+fn derived g os steps budget -> r : g~euf.Egraph, os~List Origin, steps~List Step, budget~Nat, r~Shared,
+                                    r.left <= budget
+    match os
+        []                  -> Shared (list.reverse steps) None budget
+        Assigned :: rest    -> derived g rest steps budget
+        Implied s :: rest   -> derived g rest (s :: steps) budget
+        Class k l s :: rest ->
+            match euf.explain g k l budget
+                Some e ->
+                    match e.ended
+                        Whole  -> derived g rest ((s :: list.reverse e.steps) ++ steps) e.left
+                        Short  -> Shared [] (Some (Unsupported "an explanation of an equality ran out of fuel")) e.left
+                        NoWork -> Shared [] (Some OutOfWork) 0
+                None   -> Shared [] (Some (Unsupported "two terms the e-graph put in one class have no explanation")) budget
+
+record Splits
+    steps~List Step
+    left~Nat
+    done~Bool
+
+# `Split a b` for each equality `(a, b)` assigned false that arithmetic
+# may refute: `a - b` collected (`cert.collect`) is a constant 0, or has
+# terms, each in the e-graph in a class marked (with a term of the
+# literals given to `lia`); within `budget`. Where `a - b` is another
+# constant the equality is false whatever the values; where a term is in
+# no marked class, nothing arithmetic has bounds it.
+fn splits g marked eqs acc budget -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), eqs~List (Term, Term),
+                                         acc~List Step, budget~Nat, r~Splits, r.left <= budget
+    match eqs
+        []             -> Splits (list.reverse acc) budget True
+        (a, b) :: rest ->
+            let w = lia.walk_sum a + lia.walk_sum b
+            let cost = 1 + w * w + term.size a + term.size b
+            if cost > budget
+                Splits [] 0 False
+            else
+                let k = cert.at_most a b 0
+                let ts = nonzero (cert.collect k.terms [])
+                let wanted = if ts == [] then k.bound == 0 else list.all (\t -> in_marked g marked t) ts
+                splits g marked rest (if wanted then Split a b :: acc else acc) (budget - cost)
+
+# The terms whose coefficient isn't 0.
+fn nonzero ts -> r : ts~List (Term, Int), r~List Term
+    match ts
+        []             -> []
+        (t, j) :: rest -> if j == 0 then nonzero rest else t :: nonzero rest
+
+fn in_marked g marked t -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), t~Term, r~Bool
+    match euf.lookup g t
+        Some k ->
+            let root = euf.find g k
+            root < len marked and marked[root] != None
+        None   -> False
 
 # ── Datatypes ────────────────────────────────────────────────────────────────
 # The datatype steps (#799) an assignment's e-graph calls for, on terms it
@@ -1012,7 +1364,7 @@ fn shape_steps g holds firsts shapes acc budget -> r : g~euf.Egraph, holds~List 
     match shapes
         []           -> Instances acc budget True
         cand :: rest ->
-            let cost = 1 + term_size cand.x + (if cand.tester == None then 0 else list.length holds)
+            let cost = 1 + term.size cand.x + (if cand.tester == None then 0 else list.length holds)
             if cost > budget
                 Instances [] 0 False
             else
@@ -1067,17 +1419,6 @@ fn is_bool_equality c t -> r : c~Context, t~Term, r~Bool
     match t
         App (Prim Eq) [x, _] -> term.sort_of (term.signature c) [] x == Ok term.Bool
         _                    -> False
-
-# How many applications and leaves `t` has.
-fn term_size t -> n : t~Term, n~Nat
-    match t
-        App _ args -> 1 + terms_size args
-        _          -> 1
-
-fn terms_size ts -> n : ts~List Term, n~Nat
-    match ts
-        []        -> 0
-        t :: rest -> term_size t + terms_size rest
 
 # ── The refutation ───────────────────────────────────────────────────────────
 

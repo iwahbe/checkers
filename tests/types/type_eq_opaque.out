@@ -1,0 +1,17 @@
+error[E0240]: this `match` does not cover `Lit _` or `Fixed`
+  --> type_eq_opaque.ck:10:5
+   |
+10 |     match e
+   |     ^^^^^^^ not exhaustive
+   = note: counterexample: e = Lit 0
+   = help: add arms for these, or a catch-all `_ -> …`
+
+error[E0240]: this `match` does not cover `Fixed`
+  --> type_eq_opaque.ck:19:5
+   |
+19 |     match e
+   |     ^^^^^^^ not exhaustive
+   = note: counterexample: e = Fixed
+   = help: add an arm `Fixed -> …`, or a catch-all `_ -> …`
+
+type_eq_opaque.ck: 2 errors, 0 warnings
