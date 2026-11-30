@@ -329,6 +329,10 @@ pub struct Deferred {
     pub owner: Option<DefId>,
     /// The type equations that hold there (#209).
     pub givens: Vec<tyeq::Given>,
+    /// A number literal's context and value: a type it is given later (by a
+    /// use of a value holding it, `let xs = [0]` then `xs` as a `List Pos`)
+    /// that is a refinement alias is one it must satisfy (§7.1).
+    pub lit: Option<(Cx, Tm)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -582,6 +586,12 @@ pub struct ArithResult {
     /// Each operand's own type (#616).
     pub left_ty: Val,
     pub right_ty: Val,
+    /// Where the arithmetic is, and its context: a type its uses give the
+    /// result that is a refinement alias is one its range must satisfy.
+    pub cx: Cx,
+    pub span: Span,
+    pub givens: Vec<tyeq::Given>,
+    pub owner: Option<DefId>,
 }
 
 #[derive(Clone)]
@@ -871,6 +881,8 @@ pub struct Elab {
     /// The argument being checked is for a parameter or field declared with a
     /// refinement alias, so the call's own obligations cover it (#554).
     pub alias_covered: bool,
+    /// `alias_covered`, for the expression `check_inner` is checking.
+    pub check_covered: bool,
     /// The head of the application being elaborated checks its arguments'
     /// refinement aliases (a function with a spec or a constructor with invariants).
     pub head_checks_aliases: bool,
@@ -1226,6 +1238,7 @@ impl Elab {
             admits: Vec::new(),
             app_expected: None,
             alias_covered: false,
+            check_covered: false,
             head_checks_aliases: false,
             last_inferred: None,
             measure_obs: Vec::new(),
@@ -3137,6 +3150,19 @@ impl Elab {
         }
     }
 
+    /// Each operator's or literal's number type in `ds` still unknown, but
+    /// those in `except`, as `Nat`.
+    fn default_numeric(&mut self, ds: &[Deferred], except: &HashSet<MetaId>) {
+        for d in ds {
+            if let Val::Neutral(Head::Meta(m), _) = self.force(&d.ty) {
+                if matches!(d.kind, OpClass::Numeric | OpClass::Ordered) && !except.contains(&m) {
+                    let n = self.nat();
+                    let _ = unify(&self.g, d.lvl, &d.ty, &n);
+                }
+            }
+        }
+    }
+
     /// The type of `+ - * / %` on operands of type `ty`: `Nat` for
     /// `Nat` and its refinements, `Int` for any other number type.
     pub fn arith_base(&self, ty: &Val) -> Val {
@@ -3152,7 +3178,7 @@ impl Elab {
     /// The type of `lt op rt` on operands of type `ty`, now or, if `ty`
     /// isn't known yet, once it is (#616).
     #[allow(clippy::too_many_arguments)]
-    pub fn arith_result(&mut self, cx: &Cx, op: Prim, lt: &Tm, rt: &Tm, ty: &Val, lty: &Val, rty: &Val) -> Val {
+    pub fn arith_result(&mut self, cx: &Cx, op: Prim, lt: &Tm, rt: &Tm, ty: &Val, lty: &Val, rty: &Val, span: Span) -> Val {
         let (lc, rc) = (self.known_int(cx, lt), self.known_int(cx, rt));
         if let Val::Neutral(Head::Meta(_), _) = self.force(ty) {
             let r = self.fresh_meta_val(cx);
@@ -3165,14 +3191,77 @@ impl Elab {
                 right: rc,
                 left_ty: lty.clone(),
                 right_ty: rty.clone(),
+                cx: cx.clone(),
+                span,
+                givens: self.givens.clone(),
+                owner: self.cur_fn,
             });
             return r;
         }
         self.arith_type(op, lc, rc, ty, lty, rty)
     }
 
+    /// Whether every number literal and arithmetic on constants whose type
+    /// is unknown type `m` is known, by evaluating its predicates, to
+    /// satisfy refinement alias `alias` at `args`: true if there are none.
+    pub fn numbers_satisfy(&self, m: MetaId, alias: DefId, args: &[Val]) -> bool {
+        let Some(preds) = self.alias_preds.get(&alias) else { return true };
+        let is_m = |v: &Val| matches!(self.force(v), Val::Neutral(Head::Meta(m2), _) if m2 == m);
+        let mut values = Vec::new();
+        for d in &self.deferred {
+            if let (Some((cx, value)), true) = (&d.lit, is_m(&d.ty)) {
+                values.push(self.eval(cx, value));
+            }
+        }
+        for a in self.arith_results.iter().filter(|a| is_m(&a.result)) {
+            let (Some(l), Some(r)) = (a.left, a.right) else { return false };
+            let range = interval::combine(a.op.clone(), interval::Range::exact(l), interval::Range::exact(r), false);
+            match (range.lo, range.hi) {
+                (Some(lo), Some(hi)) if lo == hi => values.push(Val::Lit(Lit::Num(lo))),
+                _ => return false,
+            }
+        }
+        let wk = &self.g.well_known;
+        values.iter().all(|v| {
+            preds.iter().all(|p| {
+                let mut env = args.to_vec();
+                env.push(v.clone());
+                let saved = self.g.fuel.replace(crate::core::DEFAULT_FUEL);
+                let goal = crate::core::force(&self.g, self.inst_pred(p, env));
+                self.g.fuel.set(saved);
+                matches!(goal, Val::Con(c, _) if Some(c) == wk.true_con)
+            })
+        })
+    }
+
+    /// The obligations of a number literal whose type, decided after it was
+    /// inferred, is a refinement alias: its predicates, of the literal,
+    /// where the literal is.
+    fn literal_refined(&mut self, d: &Deferred, cx: &Cx, value: &Tm) {
+        let saved = std::mem::replace(&mut self.givens, d.givens.clone());
+        if let Some((alias, args)) = self.refined_alias(&d.ty) {
+            let owner = std::mem::replace(&mut self.cur_fn, d.owner);
+            let v = self.eval(cx, value);
+            self.refined_obligation(cx, alias, args, v, d.span);
+            self.cur_fn = owner;
+        }
+        self.givens = saved;
+    }
+
     fn settle_arith(&mut self, a: ArithResult) {
         let t = self.arith_type(a.op, a.left, a.right, &a.operands, &a.left_ty, &a.right_ty);
+        // A use made the result a refinement alias (`let xs = [1 - 1]`, then
+        // `xs` as a `List Pos`): every value of its range must be one.
+        let saved = std::mem::replace(&mut self.givens, a.givens.clone());
+        if let Some((alias, args)) = self.refined_alias(&a.result) {
+            let owner = std::mem::replace(&mut self.cur_fn, a.owner);
+            let mut cx = a.cx.clone();
+            let l = cx.lvl();
+            cx.bind(&self.src_text(a.span), t.clone(), Mult::Zero);
+            self.refined_obligation(&cx, alias, args, Val::var(l), a.span);
+            self.cur_fn = owner;
+        }
+        self.givens = saved;
         let _ = unify(&self.g, a.lvl, &a.result, &t);
     }
 
@@ -3183,17 +3272,28 @@ impl Elab {
         self.solve_wanted(false);
         self.solve_instances(false);
         let ds = std::mem::take(&mut self.deferred);
+        // A number literal whose type its uses made a refinement alias
+        // satisfies it; one whose type is still unknown is a `Nat` below.
         for d in &ds {
-            if let Val::Neutral(Head::Meta(_), _) = self.force(&d.ty) {
-                if matches!(d.kind, OpClass::Numeric | OpClass::Ordered) {
-                    let n = self.nat();
-                    let _ = unify(&self.g, d.lvl, &d.ty, &n);
-                }
+            if let Some((cx, value)) = &d.lit {
+                self.literal_refined(d, cx, value);
             }
         }
+        // An unknown number type is a `Nat`, unless it is arithmetic's
+        // result: that is its operands' range or type, settled first.
+        let results: HashSet<MetaId> = self
+            .arith_results
+            .iter()
+            .filter_map(|a| match self.force(&a.result) {
+                Val::Neutral(Head::Meta(m), _) => Some(m),
+                _ => None,
+            })
+            .collect();
+        self.default_numeric(&ds, &results);
         for a in std::mem::take(&mut self.arith_results) {
             self.settle_arith(a);
         }
+        self.default_numeric(&ds, &HashSet::new());
         self.solve_instances(true);
         self.retry_waiting(true);
         self.solve_wanted(true);
