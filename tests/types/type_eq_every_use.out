@@ -1,0 +1,37 @@
+error[E0294]: `IsInt` builds an `Is Int`, but an `Is Bool` is expected here
+  --> type_eq_every_use.ck:24:5
+   |
+24 |     IsInt
+   |     ^^^^^
+
+error[E0294]: `Same` needs `a == b`, but here `a` is `String` and `b` is `Int`
+  --> type_eq_every_use.ck:30:12
+   |
+30 |     coerce Refl s
+   |            ^^^^
+
+error[E0294]: `nothing` needs `a == Int`, but here `a` is `Bool`
+  --> type_eq_every_use.ck:33:5
+   |
+33 |     nothing
+   |     ^^^^^^^
+
+error[E0294]: `Same` needs `a == b`, but here `a` is `String` and `b` is `Int`
+  --> type_eq_every_use.ck:39:11
+   |
+39 |     apply (first []) s
+   |           ^^^^^^^^^^
+
+error[E0294]: `IsPair` builds an `Is Int`, but `apply` takes an `Is Bool`
+  --> type_eq_every_use.ck:42:11
+   |
+42 |     apply IsPair 1
+   |           ^^^^^^
+
+error[E0294]: `tagged` needs `a == Int`, but here `a` is `Bool`
+  --> type_eq_every_use.ck:45:11
+   |
+45 |     apply (tagged True) 1
+   |           ^^^^^^^^^^^^^
+
+type_eq_every_use.ck: 6 errors, 0 warnings

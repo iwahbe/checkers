@@ -9,8 +9,9 @@ type TypeInstance = (TyId, Vec<bool>);
 
 /// A constructor invariant while its fields are elaborated: the predicate,
 /// its text and span, the level it was made at, and the field's alias if it
-/// comes from a refinement-alias field type.
-type FieldInv = (Tm, String, Span, usize, Option<(usize, DefId)>);
+/// comes from a refinement-alias field type, and the aliases it
+/// comes through (`ChainPred::path`).
+type FieldInv = (Tm, String, Span, usize, Option<(usize, DefId)>, Rc<[String]>);
 /// A declaration's name's local and its type, if it is the declaration's.
 type NameLocal<'a> = dyn Fn(&Cx, &str) -> Option<(usize, Val)> + 'a;
 
@@ -38,9 +39,9 @@ pub struct Sig {
     pub inner: Vec<usize>,
     /// Its type equations (#209), over the binders.
     pub teqs: Vec<super::tyeq::TyEq>,
-    /// Its parameters' types' equations (#209), over the binders: they
-    /// hold in the body, and aren't asked of a caller.
-    pub given_teqs: Vec<super::tyeq::TyEq>,
+    /// Its parameters' types' equations (#209, #812), at any depth: they
+    /// hold in the body, and are asked of each call as its own are.
+    pub ty_teqs: Vec<super::tyeq::TypeTeq>,
 }
 
 impl Elab {
@@ -1020,7 +1021,7 @@ impl Elab {
         let tm = self.check(cx, e, &b, false);
         self.in_spec -= 1;
         cx.type_pos = saved;
-        Pred { tm, text: self.expr_text(e), span: e.span, is_post, alias: None }
+        Pred { tm, text: self.expr_text(e), span: e.span, is_post, alias: None, via: Default::default() }
     }
 
     fn phase_type_params(&mut self, m: &ast::Module, ids: &[Option<Sym>]) {
@@ -1116,10 +1117,10 @@ impl Elab {
             }
             typings.extend(self.ty_param_typings.remove(tid).unwrap_or_default());
             for (k, t, at, span) in typings {
-                for (fact, text, _) in self.alias_facts(&cx, at, &t, Val::var(k)) {
+                for (fact, text, _, via) in self.alias_facts(&cx, at, &t, Val::var(k)) {
                     let tm = quote(&self.g, cx.lvl(), &fact);
                     cx.assume(fact);
-                    preds.push(Pred { tm, text, span, is_post: false, alias: None });
+                    preds.push(Pred { tm, text, span, is_post: false, alias: None, via });
                 }
             }
             for c in cs {
@@ -1129,7 +1130,7 @@ impl Elab {
                     }
                     // A type equation (#209): a condition on the type, the
                     // type checker's.
-                    if let Some((a, b)) = self.teq_sides_in(cs, &self.type_params_named(*tid), e) {
+                    if let Some((a, b)) = self.teq_sides_at(&cx, e) {
                         if let Some((l, r)) = self.elab_teq(&mut cx, e, a, b) {
                             let q = super::tyeq::TyEq { lhs: l, rhs: r, text: self.src_text(e.span), span: e.span };
                             self.ty_teqs.entry(*tid).or_default().push(q);
@@ -1204,7 +1205,7 @@ impl Elab {
             // Whether its predicates can all hold, with its type's (E0457).
             let mut all = cx.clone();
             let mut conds = Vec::new();
-            for (fact, text, _) in self.alias_facts(&cx, l, &t, Val::var(l)) {
+            for (fact, text, _, _) in self.alias_facts(&cx, l, &t, Val::var(l)) {
                 all.assume(fact);
                 conds.push(Some(text));
             }
@@ -1346,12 +1347,29 @@ impl Elab {
             fields.push((Rc::from(a.as_str()), Mult::Zero, Icit::Impl, mv));
         }
         let is_class = self.class_defs.contains_key(&tid);
+        let methods = self.class_defs.get(&tid).map(|c| c.methods()).unwrap_or_default();
         for n in names {
             let (ty, mult) = match Self::typed_constraint(cs, &n.name) {
-                Some((e, m)) => {
+                Some((e, m)) if is_class => {
                     // A class's function (#385): its implied clauses are
                     // implicit parameters of its field, as of the function.
-                    let ty = if is_class { self.member_type(&mut cx, e) } else { self.elab_type(&mut cx, e) };
+                    // Its type is the function's signature, which its
+                    // reading function's signature checks as a signature
+                    // (§9.3): a parameter's type's equations and conditions
+                    // hold there, and are asked at calls (#899). So they
+                    // aren't asked of the field too.
+                    let sig = methods.contains(&n.name);
+                    let saved = if sig { Some(self.ty_cond_defer.replace(Vec::new())) } else { None };
+                    let ty = self.member_type(&mut cx, e);
+                    if let Some(saved) = saved {
+                        self.ty_cond_defer = saved;
+                    }
+                    let mult = Self::mult_of(m);
+                    let ty = if mult == Mult::One { self.own_type(&cx, ty, e.span) } else { ty };
+                    (ty, mult)
+                }
+                Some((e, m)) => {
+                    let ty = self.elab_type(&mut cx, e);
                     let mult = Self::mult_of(m);
                     let ty = if mult == Mult::One { self.own_type(&cx, ty, e.span) } else { ty };
                     (ty, mult)
@@ -1378,9 +1396,9 @@ impl Elab {
             let l = cx.bind(&n.name, v, mult);
             cx.locals[l].span = Some(n.span);
             // A refinement-alias field type is an invariant (§7.1).
-            for (fact, text, alias) in self.alias_facts(&cx, at, &ty, Val::var(l)) {
+            for (fact, text, alias, via) in self.alias_facts(&cx, at, &ty, Val::var(l)) {
                 let tm = quote(&self.g, cx.lvl(), &fact);
-                invs.push((tm, text, n.span, cx.lvl(), Some((at, alias))));
+                invs.push((tm, text, n.span, cx.lvl(), Some((at, alias)), via));
             }
             fields.push((Rc::from(n.name.as_str()), mult, Icit::Expl, ty));
         }
@@ -1391,10 +1409,10 @@ impl Elab {
             Some((l, cx.locals[l].ty.clone()))
         });
         for (l, t, at, span) in facts {
-            for (fact, text, _) in self.alias_facts(&cx, at, &t, Val::var(l)) {
+            for (fact, text, _, via) in self.alias_facts(&cx, at, &t, Val::var(l)) {
                 let tm = quote(&self.g, cx.lvl(), &fact);
                 cx.assume(fact);
-                invs.push((tm, text, span, cx.lvl(), None));
+                invs.push((tm, text, span, cx.lvl(), None, via));
             }
         }
         self.stray_typings(&mut cx, cs, &|n| declared.contains(n), &|name| {
@@ -1403,22 +1421,22 @@ impl Elab {
         // Each condition may rely on those before it, as a signature's do
         // (fields' types are facts already through their locals).
         let mut teqs = Vec::new();
-        let tparams = self.type_params_named(tid);
         for c in cs {
             match c {
-                // A type equation (#209): it fixes the type this constructor
-                // builds; the type checker's, never the prover's.
-                Constraint::Pred(e) if self.teq_sides_in(cs, &tparams, e).is_some() => {
-                    let (a, b) = self.teq_sides_in(cs, &tparams, e).unwrap();
-                    if let Some((l, r)) = self.elab_teq(&mut cx, e, a, b) {
-                        teqs.push(super::tyeq::TyEq { lhs: l, rhs: r, text: self.src_text(e.span), span: e.span });
-                    }
-                }
                 Constraint::Pred(e) | Constraint::Named(_, e) => {
+                    // A type equation (#209): it fixes the type this
+                    // constructor builds; the type checker's, never the
+                    // prover's.
+                    if let (Constraint::Pred(_), Some((a, b))) = (c, self.teq_sides_at(&cx, e)) {
+                        if let Some((l, r)) = self.elab_teq(&mut cx, e, a, b) {
+                            teqs.push(super::tyeq::TyEq { lhs: l, rhs: r, text: self.src_text(e.span), span: e.span });
+                        }
+                        continue;
+                    }
                     let p = self.elab_pred(&mut cx, e, false);
                     let v = self.eval(&cx, &p.tm);
                     cx.assume(v);
-                    invs.push((p.tm, p.text, p.span, cx.lvl(), None));
+                    invs.push((p.tm, p.text, p.span, cx.lvl(), None, p.via));
                 }
                 Constraint::Typed { .. } => {}
             }
@@ -1427,7 +1445,7 @@ impl Elab {
             self.con_teqs.insert(cid, teqs);
         }
         for e in extra_preds {
-            if let Some((a, b)) = self.teq_sides_in(cs, &tparams, e) {
+            if let Some((a, b)) = self.teq_sides_at(&cx, e) {
                 if let Some((l, r)) = self.elab_teq(&mut cx, e, a, b) {
                     let q = super::tyeq::TyEq { lhs: l, rhs: r, text: self.src_text(e.span), span: e.span };
                     self.con_teqs.entry(cid).or_default().push(q);
@@ -1437,16 +1455,18 @@ impl Elab {
             let p = self.elab_pred(&mut cx, e, false);
             let v = self.eval(&cx, &p.tm);
             cx.assume(v);
-            invs.push((p.tm, p.text, p.span, cx.lvl(), None));
+            invs.push((p.tm, p.text, p.span, cx.lvl(), None, p.via));
         }
         // Every invariant as a term over params ++ fields.
         let total = cx.lvl();
+        // `fields_with_eqs` reads the equations over params ++ fields.
+        debug_assert_eq!(total, self.g.arity_ty(tid) + fields.len());
         let preds: Vec<Pred> = invs
             .into_iter()
-            .map(|(tm, text, span, lvl, alias)| {
+            .map(|(tm, text, span, lvl, alias, via)| {
                 let v = eval(&self.g, &cx.env.prefix(lvl), &tm);
                 // A field's refinement alias, by its position among params ++ fields.
-                Pred { tm: quote(&self.g, total, &v), text, span, is_post: false, alias }
+                Pred { tm: quote(&self.g, total, &v), text, span, is_post: false, alias, via }
             })
             .collect();
         // The fields' types' calls, from the invariants (§7.1).
@@ -1568,9 +1588,7 @@ impl Elab {
     /// Does `tid` reach itself through the field types of `tys`, the types
     /// of its module? A cycle can't leave the module that declares it.
     fn is_recursive(&self, tid: TyId, tys: &[TyId]) -> bool {
-        let mentions = |from: TyId, to: TyId| {
-            self.g.tys[from.0 as usize].ctors.iter().any(|c| self.g.cons[c.0 as usize].fields.iter().any(|f| occurs_ty(&f.3, to)))
-        };
+        let mentions = |from: TyId, to: TyId| self.g.tys[from.0 as usize].ctors.iter().any(|c| self.fields_with_eqs(*c).iter().any(|t| occurs_ty(t, to)));
         let mut seen = BTreeSet::new();
         let mut stack = vec![tid];
         while let Some(from) = stack.pop() {
@@ -1688,11 +1706,33 @@ impl Elab {
                 let np = params.len();
                 for (j, p) in params.iter().enumerate() {
                     let Some(pol) = p.polarity else { continue };
+                    if let Some((c, q)) = self.param_equation(*tid, j) {
+                        let mark = if pol == ast::Polarity::Pos { "+" } else { "-" };
+                        let x = &p.name.name;
+                        let (msg, note) = match c {
+                            Some(c) => (
+                                format!("`{name}` marks `{mark}{x}`, but constructor `{}` fixes `{x}` with `{}`", self.g.cons[c.0 as usize].name, q.text),
+                                format!("a value of `{name}` says which type `{x}` is, so it must match exactly"),
+                            ),
+                            None => (
+                                format!("`{name}` marks `{mark}{x}`, but its equation `{}` mentions `{x}`", q.text),
+                                format!("`{}` holds only of identical types, so `{x}` must match exactly", q.text),
+                            ),
+                        };
+                        self.err(
+                            Diagnostic::error("E0359", msg, p.name.span)
+                                .with_label(format!("declared `{mark}` here"))
+                                .with_note(note)
+                                .with_help("remove the mark"),
+                        );
+                        continue;
+                    }
                     let ctors = self.g.tys[tid.0 as usize].ctors.clone();
                     'ctors: for c in ctors {
-                        let fields = self.g.cons[c.0 as usize].fields.clone();
-                        for (i, (fname, _, _, t)) in fields.iter().enumerate() {
-                            let idx = np + i - 1 - j;
+                        let names: Vec<Name> = self.g.cons[c.0 as usize].fields.iter().map(|f| f.0.clone()).collect();
+                        let fields = self.fields_with_eqs(c);
+                        for (fname, t) in names.iter().zip(&fields) {
+                            let idx = np + fields.len() - 1 - j;
                             let ok = match pol {
                                 ast::Polarity::Pos => self.var_positive(t, idx, true),
                                 ast::Polarity::Neg => self.var_negative(t, idx, true),
@@ -1765,11 +1805,12 @@ impl Elab {
             }
             let mut pos = vec![true; np];
             for c in &ctors {
-                let fields = self.g.cons[c.0 as usize].fields.clone();
-                for (i, (_, _, _, t)) in fields.iter().enumerate() {
+                let fields = self.fields_with_eqs(*c);
+                let n = fields.len();
+                for t in &fields {
                     for (p, slot) in pos.iter_mut().enumerate() {
-                        // Var index of parameter p at depth np + i
-                        let idx = np + i - 1 - p;
+                        // Var index of parameter p at depth np + n
+                        let idx = np + n - 1 - p;
                         if !self.var_positive(t, idx, true) {
                             *slot = false;
                         }
@@ -1780,42 +1821,148 @@ impl Elab {
         }
     }
 
-    /// Strict positivity of each type in its own constructors. Gives the
-    /// types that fail it.
+    /// A type equation of `tid` that mentions parameter `p`: one of its
+    /// header's (with `None`), else the first of a constructor's. Such a
+    /// parameter is invariant (SPEC §7.5): equal types are identical
+    /// (§9.3), and a constructor's equation fixes the parameter for its
+    /// values.
+    pub fn param_equation(&self, tid: TyId, p: usize) -> Option<(Option<ConId>, super::tyeq::TyEq)> {
+        let np = self.g.arity_ty(tid);
+        let mentions = |q: &super::tyeq::TyEq, idx: usize| occurs_var(&q.lhs, idx) || occurs_var(&q.rhs, idx);
+        // The header's are over the parameters.
+        if let Some(q) = self.ty_teqs.get(&tid).and_then(|qs| qs.iter().find(|q| mentions(q, np - 1 - p))) {
+            return Some((None, q.clone()));
+        }
+        self.g.tys[tid.0 as usize].ctors.iter().find_map(|c| {
+            let teqs = self.con_teqs.get(c)?;
+            // Over the type's parameters, then the constructor's fields.
+            let idx = np + self.g.cons[c.0 as usize].fields.len() - 1 - p;
+            teqs.iter().find(|q| mentions(q, idx)).map(|q| (Some(*c), q.clone()))
+        })
+    }
+
+    /// The types of constructor `c`'s fields as its `match` arms see them
+    /// (SPEC §9.3): each over the type's parameters and all the fields,
+    /// with the equations of the constructor and of its type put in. A
+    /// variable an equation relates stands for the tuple of every type it
+    /// equals, itself included, so each of them is where the variable is:
+    /// `f~(t -> Int)` with `t == Bad` is `f~((t, Bad) -> Int)`.
+    fn fields_with_eqs(&self, c: ConId) -> Vec<Tm> {
+        let ci = &self.g.cons[c.0 as usize];
+        let n = ci.fields.len();
+        let mut eqs = Vec::new();
+        for q in self.ty_teqs.get(&ci.ty).into_iter().flatten() {
+            let up = |t: &Tm| crate::core::rename_free(t, 0, &|j| j + n);
+            split_teq(&up(&q.lhs), &up(&q.rhs), &mut eqs);
+        }
+        for q in self.con_teqs.get(&c).into_iter().flatten() {
+            split_teq(&q.lhs, &q.rhs, &mut eqs);
+        }
+        // The classes of equal types.
+        let mut classes: Vec<Vec<Tm>> = Vec::new();
+        for (a, b) in eqs {
+            let find = |cs: &Vec<Vec<Tm>>, x: &Tm| cs.iter().position(|c| c.iter().any(|m| crate::core::tm_eq(m, x)));
+            match (find(&classes, &a), find(&classes, &b)) {
+                (Some(i), Some(j)) if i != j => {
+                    let moved = classes.remove(i.max(j));
+                    classes[i.min(j)].extend(moved);
+                }
+                (Some(_), Some(_)) => {}
+                (Some(i), None) => classes[i].push(b),
+                (None, Some(j)) => classes[j].push(a),
+                (None, None) => classes.push(vec![a, b]),
+            }
+        }
+        ci.fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let t = crate::core::rename_free(&f.3, 0, &|j| j + (n - i));
+                if classes.is_empty() { t } else { put_classes(&t, 0, &classes, &mut Vec::new()) }
+            })
+            .collect()
+    }
+
+    /// The types of the module's types that hold each other, each group
+    /// a strongly connected component of "has a field that mentions".
+    fn type_groups(&self, tys: &[TyId], fields: &HashMap<TyId, Vec<Vec<Tm>>>) -> Vec<Vec<TyId>> {
+        let edges: Vec<Vec<usize>> = tys
+            .iter()
+            .map(|from| {
+                let fs = &fields[from];
+                (0..tys.len()).filter(|&k| fs.iter().flatten().any(|t| occurs_ty(t, tys[k]))).collect()
+            })
+            .collect();
+        super::order::sccs(&edges).into_iter().map(|g| g.into_iter().map(|k| tys[k]).collect()).collect()
+    }
+
+    /// Each constructor's field types with its equations put in
+    /// (`fields_with_eqs`), by type.
+    fn module_fields(&self, tys: &[TyId]) -> HashMap<TyId, Vec<Vec<Tm>>> {
+        tys.iter().map(|t| (*t, self.g.tys[t.0 as usize].ctors.iter().map(|c| self.fields_with_eqs(*c)).collect())).collect()
+    }
+
+    /// Strict positivity of each type in the constructors of the types
+    /// declared with it that hold each other (SPEC §5.2), its own
+    /// included, with their equations put in. Gives the types that fail it.
     fn check_strict_positivity(&mut self, m: &ast::Module, ids: &[Option<Sym>]) -> BTreeSet<TyId> {
+        let tys: Vec<TyId> = ids.iter().flatten().filter_map(|s| if let Sym::Ty(t) = s { Some(*t) } else { None }).collect();
+        let all = self.module_fields(&tys);
+        let group_of: HashMap<TyId, Vec<TyId>> = self.type_groups(&tys, &all).into_iter().flat_map(|g| g.clone().into_iter().map(move |t| (t, g.clone()))).collect();
         let mut rejected = BTreeSet::new();
         for (d, id) in m.decls.iter().zip(ids) {
             let Some(Sym::Ty(tid)) = id else { continue };
             let ctors = self.g.tys[tid.0 as usize].ctors.clone();
-            for c in ctors {
+            // The type itself first, then the others of its group in order.
+            let mut group = vec![*tid];
+            group.extend(group_of[tid].iter().filter(|t| *t != tid));
+            group[1..].sort();
+            let holder = self.g.tys[tid.0 as usize].name.clone();
+            for (ci, c) in ctors.iter().enumerate() {
                 let fields = self.g.cons[c.0 as usize].fields.clone();
-                for (fi, (fname, _, _, t)) in fields.iter().enumerate() {
-                    if !self.ty_positive(t, *tid) {
-                        let name = self.g.tys[tid.0 as usize].name.clone();
-                        let diag = if let Some(a) = self.assoc_holder(t, *tid) {
-                            Diagnostic::error("E0354", format!("`{name}` occurs in field `{fname}` as the argument of `{a}`, a type each instance gives, which may use it in a negative position"), d.span)
-                                .with_help(format!("a recursive type can't hold a class's type at itself: the instance's type isn't known while `{name}` is checked; write that type in the field"))
-                        } else if let Some(f) = self.param_holder(t, *tid, &self.g.tys[tid.0 as usize].params.clone(), fi) {
-                            Diagnostic::error("E0354", format!("`{name}` occurs in field `{fname}` as an argument of `{f}`, a parameter, which may use it in a negative position"), d.span)
-                                .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `List`; `{f}` could be any type constructor, so nothing is known of how it uses its argument"))
-                        } else { match self.unmarked_holder(t, *tid) {
-                            // Inside a type constructor that doesn't promise positivity.
-                            Some(h) => {
-                                let hi = &self.g.tys[h.0 as usize];
-                                let help = if hi.is_abstract {
-                                    format!("a recursive type may appear only directly or in a parameter marked `+`; `{}`'s module can mark it `+` if `{}` only holds values of it", hi.name, hi.name)
-                                } else {
-                                    format!("a recursive type may appear only where it is strictly positive; `{}` uses that parameter to the left of an `->`", hi.name)
-                                };
-                                Diagnostic::error("E0354", format!("`{name}` occurs in field `{fname}` as an argument of `{}`, which may use it in a negative position", hi.name), d.span)
-                                    .with_help(help)
-                            }
-                            None => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in field `{fname}`"), d.span)
-                                .with_help("a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent"),
-                        }};
-                        self.err(diag);
-                        rejected.insert(*tid);
-                    }
+                let n = fields.len();
+                for (fi, (fname, _, _, written)) in fields.iter().enumerate() {
+                    let t = &all[tid][ci][fi];
+                    let Some(&me) = group.iter().find(|me| !self.ty_positive(t, **me)) else { continue };
+                    let name = self.g.tys[me.0 as usize].name.clone();
+                    let field = if me == *tid { format!("field `{fname}`") } else { format!("field `{fname}` of `{holder}`") };
+                    let diag = if let Some(a) = self.assoc_holder(t, me) {
+                        Diagnostic::error("E0354", format!("`{name}` occurs in {field} as the argument of `{a}`, a type each instance gives, which may use it in a negative position"), d.span)
+                            .with_help(format!("a recursive type can't hold a class's type at itself: the instance's type isn't known while `{name}` is checked; write that type in the field"))
+                    } else if let Some(f) = self.param_holder(t, me, &self.g.tys[tid.0 as usize].params.clone(), n) {
+                        Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, a parameter, which may use it in a negative position"), d.span)
+                            .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `List`; `{f}` could be any type constructor, so nothing is known of how it uses its argument"))
+                    } else { match self.unmarked_holder(t, me) {
+                        // Inside a type constructor that doesn't promise positivity.
+                        Some(h) => {
+                            let hi = &self.g.tys[h.0 as usize];
+                            let help = if hi.is_abstract {
+                                format!("a recursive type may appear only directly or in a parameter marked `+`; `{}`'s module can mark it `+` if `{}` only holds values of it", hi.name, hi.name)
+                            } else {
+                                format!("a recursive type may appear only where it is strictly positive; `{}` uses that parameter to the left of an `->`", hi.name)
+                            };
+                            Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{}`, which may use it in a negative position", hi.name), d.span)
+                                .with_help(help)
+                        }
+                        None if me == *tid => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in {field}"), d.span)
+                            .with_help("a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent"),
+                        None => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in {field}"), d.span)
+                            .with_help(format!("`{name}` holds `{holder}`, so it may not appear to the left of `->` in `{holder}`'s constructors, as in its own; this would make the logic inconsistent")),
+                    }};
+                    // The field's type as written doesn't show it: the
+                    // constructor's equations do.
+                    let diag = if group.iter().all(|me| self.ty_positive(written, *me)) {
+                        let texts: Vec<String> =
+                            self.ty_teqs.get(tid).into_iter().flatten().chain(self.con_teqs.get(c).into_iter().flatten()).map(|q| format!("`{}`", q.text)).collect();
+                        let con = self.g.cons[c.0 as usize].name.clone();
+                        let s = if texts.len() == 1 { "s" } else { "" };
+                        diag.with_note(format!("in a `match` arm for `{con}`, {} hold{s}, so `{name}` is in field `{fname}`'s type", texts.join(", ")))
+                    } else {
+                        diag
+                    };
+                    self.err(diag);
+                    rejected.insert(*tid);
+                    rejected.insert(me);
                 }
             }
         }
@@ -2254,11 +2401,15 @@ impl Elab {
         // Types' equations on their parameters (#209): where a parameter's
         // type has one, at any depth, it holds (a value of it exists).
         let mut ty_givens = Vec::new();
+        let mut ty_teqs = Vec::new();
+        let nb_all = binders.len() + 1;
         for (k, b) in binders.iter().enumerate() {
             let v = eval(&self.g, &cx.env.prefix(k), &b.3);
-            for (_, args, q) in self.ty_teqs_in(k, &v) {
+            for (tid, args, q) in self.ty_teqs_in(k, &v) {
+                let quoted = args.iter().map(|a| quote(&self.g, nb_all, a)).collect();
                 let env = crate::core::Env::from(args);
-                ty_givens.push((eval(&self.g, &env, &q.lhs), eval(&self.g, &env, &q.rhs), q.text));
+                ty_givens.push((eval(&self.g, &env, &q.lhs), eval(&self.g, &env, &q.rhs), q.text.clone()));
+                ty_teqs.push(super::tyeq::TypeTeq { tid, args: quoted, q });
             }
         }
         // Predicates may mention the result, so check them with it in scope.
@@ -2286,15 +2437,15 @@ impl Elab {
             } else {
                 (result_ty.clone(), result.map(|r| r.span).unwrap_or_default())
             };
-            for (fact, text, alias) in self.alias_facts(&cx, k, &ty, Val::var(k)) {
+            for (fact, text, alias, via) in self.alias_facts(&cx, k, &ty, Val::var(k)) {
                 let tm = quote(&self.g, cx.lvl(), &fact);
-                preds.push(Pred { tm, text, span, is_post: k == nb, alias: Some((k, alias)) });
+                preds.push(Pred { tm, text, span, is_post: k == nb, alias: Some((k, alias)), via });
             }
         }
         for (k, t, at, span) in extra {
-            for (fact, text, _) in self.alias_facts(&cx, at, &t, Val::var(k)) {
+            for (fact, text, _, via) in self.alias_facts(&cx, at, &t, Val::var(k)) {
                 let tm = quote(&self.g, cx.lvl(), &fact);
-                preds.push(Pred { tm, text, span, is_post: k == nb, alias: None });
+                preds.push(Pred { tm, text, span, is_post: k == nb, alias: None, via });
             }
         }
         let _ = rl;
@@ -2315,7 +2466,7 @@ impl Elab {
                 }
                 let is_post = result.is_some_and(|r| mentions(e, &r.name));
                 // A type equation (#209): the type checker's, never the prover's.
-                if let (Constraint::Pred(_), Some((a, b))) = (c, self.teq_sides(cs, e)) {
+                if let (Constraint::Pred(_), Some((a, b))) = (c, self.teq_sides_at(&cx, e)) {
                     if is_post {
                         self.teq_promised(e, "a type equation can only be assumed, not promised");
                         continue;
@@ -2400,11 +2551,7 @@ impl Elab {
             self.want_type_teq(&cx, tid, &args, &q, at);
         }
         self.givens = saved_givens;
-        let given_teqs = ty_givens
-            .into_iter()
-            .map(|(l, r, text)| super::tyeq::TyEq { lhs: quote(&self.g, nb + 1, &l), rhs: quote(&self.g, nb + 1, &r), text, span: Span::default() })
-            .collect();
-        Sig { cx, binders, result: result_ty, n_implicit, preds, result_name: rname, comptime, hyps, late, inner, teqs, given_teqs }
+        Sig { cx, binders, result: result_ty, n_implicit, preds, result_name: rname, comptime, hyps, late, inner, teqs, ty_teqs }
     }
 
     /// The preconditions of a signature's function parameters that relate
@@ -2583,6 +2730,7 @@ impl Elab {
                             elems: self.elem_promises(&sig),
                             inner: sig.inner.clone(),
                             teqs: sig.teqs.clone(),
+                            ty_teqs: sig.ty_teqs.clone(),
                             binder_names: sig.binders.iter().map(|b| b.0.clone()).collect(),
                             ..Default::default()
                         },
@@ -2809,6 +2957,10 @@ impl Elab {
             self.class_call_obligations();
             self.alias_dict_obligations();
             self.distinct_cown_obligations();
+            self.settled_metas = self.g.metas.borrow().len();
+            for (cx, t, span) in std::mem::take(&mut self.pending_par) {
+                self.check_par_component(&cx, &t, span);
+            }
         }
         self.resolve_insts();
     }
@@ -2849,7 +3001,7 @@ impl Elab {
                 self.cur_fn = saved;
                 let n = sig.binders.len();
                 let comps = comps.iter().map(|t| quote(&self.g, n, &self.eval(&cx, t))).collect();
-                (comps, self.src_text(e.span))
+                (comps, self.src_text(e.span), e.span)
             });
             // A lemma may conclude a `forall` (#635), positively.
             if let Some(bad) = super::expr::negative_forall(ensures, true) {
@@ -2874,6 +3026,7 @@ impl Elab {
                 elems: Vec::new(),
                 inner: sig.inner.clone(),
                 teqs: sig.teqs.clone(),
+                ty_teqs: sig.ty_teqs.clone(),
                 binder_names: sig.binders.iter().map(|b| b.0.clone()).collect(),
             };
             self.specs.insert(*did, spec);
@@ -2911,7 +3064,11 @@ impl Elab {
         self.cur_hyps.clear();
         // Its type equations hold in the body (#209).
         self.givens.clear();
-        let eqs = sig.teqs.iter().chain(&sig.given_teqs).map(|q| (eval(&self.g, &env, &q.lhs), eval(&self.g, &env, &q.rhs), q.text.clone())).collect();
+        let mut eqs: Vec<(Val, Val, String)> = sig.teqs.iter().map(|q| (eval(&self.g, &env, &q.lhs), eval(&self.g, &env, &q.rhs), q.text.clone())).collect();
+        for t in &sig.ty_teqs {
+            let at = crate::core::Env::from(t.args.iter().map(|a| eval(&self.g, &env, a)).collect::<Vec<_>>());
+            eqs.push((eval(&self.g, &at, &t.q.lhs), eval(&self.g, &at, &t.q.rhs), t.q.text.clone()));
+        }
         self.assume_teqs(eqs);
         for (k, p) in sig.preds.iter().enumerate().filter(|(_, p)| !p.is_post) {
             let v = eval(&self.g, &env, &p.tm);
@@ -2942,7 +3099,7 @@ impl Elab {
                 late: sig.late.clone(),
                 inner: sig.inner.clone(),
                 teqs: sig.teqs.clone(),
-                given_teqs: sig.given_teqs.clone(),
+                ty_teqs: sig.ty_teqs.clone(),
             };
             self.cur_fn = Some(*did);
             self.assume_pres(&mut sig);
@@ -2950,7 +3107,7 @@ impl Elab {
             self.solve_deferred();
             let text = self.src_text(e.span);
             if let Some(spec) = self.specs.get_mut(did) {
-                spec.measure = Some((comps, text));
+                spec.measure = Some((comps, text, e.span));
             }
             self.cur_fn = None;
         }
@@ -3059,6 +3216,60 @@ pub fn occurs_var(t: &Tm, idx: usize) -> bool {
 }
 
 /// Does the type `me` occur anywhere in `t`?
+/// The equations `a == b` holds between parts of its sides: a type's
+/// arguments, a tuple's parts, a function's parameter and result (when the
+/// result doesn't depend on it). A type constructor is injective, so `List
+/// t == List Bad` says `t == Bad`.
+fn split_teq(a: &Tm, b: &Tm, out: &mut Vec<(Tm, Tm)>) {
+    // A type at its arguments: those it holds, then those applied to it.
+    fn args(t: &Tm) -> Option<(TyId, Vec<Tm>)> {
+        let (h, applied) = t.spine_cloned();
+        let (id, held): (TyId, &[Tm]) = match h {
+            Tm::TyCon(id) => (*id, &[]),
+            Tm::TyConApp(id, xs) => (*id, xs),
+            _ => return None,
+        };
+        Some((id, held.iter().cloned().chain(applied).collect()))
+    }
+    if let (Some((x, xs)), Some((y, ys))) = (args(a), args(b)) {
+        if x == y && xs.len() == ys.len() {
+            xs.iter().zip(&ys).for_each(|(p, q)| split_teq(p, q, out));
+            return;
+        }
+    }
+    match (a, b) {
+        (Tm::TupleTy(xs), Tm::TupleTy(ys)) if xs.len() == ys.len() => xs.iter().zip(ys).for_each(|(p, q)| split_teq(p, q, out)),
+        (Tm::Pi(_, _, _, a1, b1, _), Tm::Pi(_, _, _, a2, b2, _)) => {
+            split_teq(a1, a2, out);
+            let mut free = BTreeSet::new();
+            crate::core::free_vars(b1, 0, &mut free);
+            crate::core::free_vars(b2, 0, &mut free);
+            if !free.contains(&0) {
+                let down = |t: &Tm| crate::core::rename_free(t, 0, &|j| j - 1);
+                split_teq(&down(b1), &down(b2), out);
+            }
+        }
+        _ => out.push((a.clone(), b.clone())),
+    }
+}
+
+/// `t`, under `k` binders inside the scope of `classes`, with each
+/// variable of a class replaced by the tuple of the class's members, theirs
+/// replaced in turn (except those of `open`, being replaced).
+fn put_classes(t: &Tm, k: usize, classes: &[Vec<Tm>], open: &mut Vec<usize>) -> Tm {
+    match t {
+        Tm::Var(i) if *i >= k && !open.contains(&(i - k)) => {
+            let x = Tm::Var(i - k);
+            let Some(class) = classes.iter().find(|c| c.iter().any(|m| crate::core::tm_eq(m, &x))) else { return t.clone() };
+            open.push(i - k);
+            let parts = class.iter().map(|m| put_classes(m, 0, classes, open)).collect();
+            open.pop();
+            crate::core::rename_free(&Tm::TupleTy(parts), 0, &|j| j + k)
+        }
+        _ => t.map_sub(|x, n| put_classes(x, k + n, classes, open)),
+    }
+}
+
 pub fn occurs_ty(t: &Tm, me: TyId) -> bool {
     matches!(t, Tm::TyCon(x) | Tm::TyConApp(x, _) if *x == me) || t.any_sub(|x, _| occurs_ty(x, me))
 }

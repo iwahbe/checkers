@@ -1,0 +1,9 @@
+error[E0450]: cannot prove that `by_have` terminates: `n` may not get smaller in this call
+ --> measure_call_in_type.ck:5:25
+  |
+5 |     have n~(k~Nat, k == by_have n)
+  |                         ^^^^^^^^^ `decreasing n` must be smaller here than on entry to `by_have`
+  = note: counterexample: n = 0
+  = help: make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first
+
+measure_call_in_type.ck: 1 error, 0 warnings

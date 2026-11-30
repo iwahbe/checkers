@@ -1,0 +1,12 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-datatypes ((|#std.prelude.List| 1)) ((par (|#T0|) ((|#std.prelude.Nil|) (|#std.prelude.Cons| (|#std.prelude.Cons.0| |#T0|) (|#std.prelude.Cons.1| (|#std.prelude.List| |#T0|)))))))
+(declare-datatypes ((|#opaque_index.defs.Expr| 1)) ((par (|#T0|) ((|#opaque_index.defs.Lit| (|#opaque_index.defs.Lit.0| Int)) (|#opaque_index.defs.Fixed|) (|#opaque_index.defs.Other|)))))
+(declare-const |#e#0| (|#opaque_index.defs.Expr| (|#std.prelude.List| Int)))
+(assert (= |#e#0| (as |#opaque_index.defs.Other| (|#opaque_index.defs.Expr| (|#std.prelude.List| Int)))))
+(assert (not false))
+(check-sat)
+(get-value (|#e#0|))
+;; reachable?
