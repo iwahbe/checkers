@@ -739,7 +739,11 @@ impl Elab {
         };
         let m = if r.own || self.type_linear(&a) { Mult::One } else { Mult::Many };
         cx.bind(&x, av, Mult::Zero);
+        // The types written in the result: their conditions are asked with
+        // this function type's preconditions known (below).
+        let outer = self.ty_cond_defer.replace(Vec::new());
         let b = self.elab_type(cx, b_expr);
+        let written = std::mem::replace(&mut self.ty_cond_defer, outer).unwrap_or_default();
         let b_text = self.src_text(b_expr.span);
         let bv = self.eval(cx, &b);
         let y = name(res);
@@ -772,6 +776,19 @@ impl Elab {
             .into_iter()
             .map(|p| Pred { tm: rename_free(&p.tm, 0, &|i| i - 1), ..p })
             .collect();
+        // The parameter's preconditions hold where its result's types are
+        // written: there, or in the signature they are written in.
+        for mut d in written {
+            let at = d.cx.env.prefix(cx.lvl() + 1);
+            for p in &pres {
+                let v = eval(&self.g, &at, &p.tm);
+                d.cx.assume(v);
+            }
+            match &mut self.ty_cond_defer {
+                Some(defer) => defer.push(d),
+                None => self.oblige_ty_conds(&d.cx, d.span, d.tid, d.env),
+            }
+        }
         let dom = self.anon_alias(cx, &x, &a_text, a, pres);
         Tm::Pi(Rc::from(x.as_str()), m, Icit::Expl, Rc::new(dom), Rc::new(cod), false)
     }

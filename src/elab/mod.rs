@@ -194,6 +194,17 @@ pub struct Local {
     pub refers: std::cell::OnceCell<Rc<[usize]>>,
 }
 
+/// A type application whose conditions on its parameters are asked later
+/// (`Elab::ty_cond_defer`): with the context it was written in, whose locals
+/// after the signature's are a function type's own parameters (#949).
+#[derive(Clone)]
+pub struct DeferredCond {
+    pub span: Span,
+    pub tid: TyId,
+    pub env: Vec<Val>,
+    pub cx: Cx,
+}
+
 #[derive(Clone, Default)]
 pub struct Cx {
     /// The locals' values. Each part of a context is persistent, so a copy
@@ -866,7 +877,9 @@ pub struct Elab {
     pub ty_param_typings: HashMap<TyId, Vec<(usize, Tm, usize, Span)>>,
     /// While a signature's types are elaborated, the type applications whose
     /// conditions are checked once all its preconditions are known (#136).
-    pub ty_cond_defer: Option<Vec<(Span, TyId, Vec<Val>)>>,
+    pub ty_cond_defer: Option<Vec<DeferredCond>>,
+    /// Elaborating a signature's types (`ty_cond_defer` is then set too).
+    pub sig_types: bool,
     /// Refinement aliases' predicates, over the alias's parameters then its binder.
     pub alias_preds: HashMap<DefId, Vec<Pred>>,
     /// Functions' bounds from their signatures, for `Globals::bounds` once
@@ -1283,6 +1296,7 @@ impl Elab {
             ty_conds: HashMap::new(),
             ty_param_typings: HashMap::new(),
             ty_cond_defer: None,
+            sig_types: false,
             ty_teqs: HashMap::new(),
             alias_preds: HashMap::new(),
             bounds: HashMap::new(),
