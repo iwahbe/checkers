@@ -1,0 +1,7 @@
+-- stdout
+1
+<Bag {[1, 2], [1, 2]}>
+<Bag {9, 10, 10}>
+True
+-- stderr
+-- exit 0

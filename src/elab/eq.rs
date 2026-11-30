@@ -262,16 +262,21 @@ impl Elab {
 
     /// (a): a `==` or `!=` in compiled code.
     pub(super) fn solve_comparable(&mut self, d: &Deferred) {
-        let names = d.names.to_vec();
-        let shown = crate::core::show_marked(&self.g, &names, &quote(&self.g, d.lvl, &d.ty));
-        let why = match self.check_comparable(&d.ty, d.lvl, d.owner) {
+        let bad = match self.check_comparable(&d.ty, d.lvl, d.owner) {
             Ok(reqs) => {
                 if let Some(owner) = d.owner {
                     self.require(owner, reqs, None);
                 }
                 return;
             }
-            Err(Bad::NoEq(f)) => {
+            Err(bad) => bad,
+        };
+        // The names in scope, only for a message: copying them at every
+        // comparison would take time growing with the square of the locals.
+        let names = d.names.to_vec();
+        let shown = crate::core::show_marked(&self.g, &names, &quote(&self.g, d.lvl, &d.ty));
+        let why = match bad {
+            Bad::NoEq(f) => {
                 let why = self.why_not(&names, d.lvl, &d.ty, &f);
                 let mut diag = Diagnostic::error("E0263", format!("{} can't compare `{shown}`: {why}", d.what), d.span)
                     .with_label(format!("has type `{shown}`"));
@@ -285,9 +290,9 @@ impl Elab {
                 self.err(diag);
                 return;
             }
-            Err(Bad::Unknown(t, o)) => self.unknown_why(&names, d.lvl, &d.ty, &t, &o),
-            Err(Bad::Unsure(t)) => self.unsure_why(&names, d.lvl, &t),
-            Err(Bad::Var(t)) => self.var_why(&names, d.lvl, &d.ty, &t),
+            Bad::Unknown(t, o) => self.unknown_why(&names, d.lvl, &d.ty, &t, &o),
+            Bad::Unsure(t) => self.unsure_why(&names, d.lvl, &t),
+            Bad::Var(t) => self.var_why(&names, d.lvl, &d.ty, &t),
         };
         self.err(Diagnostic::error("E0263", format!("{} can't compare `{shown}`: {why}", d.what), d.span).with_label(format!("has type `{shown}`")));
     }
@@ -309,9 +314,40 @@ impl Elab {
         Some(eval(&self.g, &crate::core::Env::from(args.to_vec()), &r.ty))
     }
 
+    /// `std.bag`'s builtins count values with `==` (§13.2): each compares
+    /// values of its type parameters, as a function whose body uses `==` on
+    /// them does.
+    fn bag_reqs(&mut self) {
+        let bag: Vec<DefId> = (0..self.g.defs.len())
+            .filter(|&i| {
+                let d = &self.g.defs[i];
+                &*d.module == "std.bag" && d.body.is_none() && !self.eq_reqs.contains_key(&DefId(i as u32))
+            })
+            .map(|i| DefId(i as u32))
+            .collect();
+        for d in bag {
+            // Its leading binders that are types.
+            let mut reqs = Vec::new();
+            let mut v = eval(&self.g, &crate::core::Env::new(), &self.g.defs[d.0 as usize].ty);
+            let mut k = 0;
+            while let Val::Pi(_, _, _, dom, c, _) = self.force(&v) {
+                if matches!(self.force(&dom), Val::Univ(_)) {
+                    reqs.push((quote(&self.g, k + 1, &Val::var(k)), k + 1));
+                }
+                v = apply_closure(&self.g, &c, Val::var(k));
+                k += 1;
+            }
+            // A signature not elaborated yet: at a later call.
+            if !reqs.is_empty() {
+                self.require(d, reqs, None);
+            }
+        }
+    }
+
     /// (b): close the requirements over this module's uses of generic
     /// functions and dictionaries, then check every use.
     pub(super) fn resolve_insts(&mut self) {
+        self.bag_reqs();
         let mut uses = std::mem::take(&mut self.insts);
         uses.extend(std::mem::take(&mut self.dict_insts));
         self.resolve_descs(&uses);
@@ -334,13 +370,13 @@ impl Elab {
         for i in &uses {
             for r in self.eq_reqs.get(&i.callee).cloned().unwrap_or_default() {
                 let Some(at) = self.req_at(&r, i) else { continue };
+                let Err(bad) = self.check_comparable(&at, i.lvl, i.caller) else { continue };
                 let names = i.names.to_vec();
-                let bad = match self.check_comparable(&at, i.lvl, i.caller) {
-                    Ok(_) => continue,
-                    Err(Bad::NoEq(f)) => self.why_not(&names, i.lvl, &at, &f),
-                    Err(Bad::Var(t)) => self.var_why(&names, i.lvl, &at, &t),
-                    Err(Bad::Unsure(t)) => self.unsure_why(&names, i.lvl, &t),
-                    Err(Bad::Unknown(t, o)) => self.unknown_why(&names, i.lvl, &at, &t, &o),
+                let bad = match bad {
+                    Bad::NoEq(f) => self.why_not(&names, i.lvl, &at, &f),
+                    Bad::Var(t) => self.var_why(&names, i.lvl, &at, &t),
+                    Bad::Unsure(t) => self.unsure_why(&names, i.lvl, &t),
+                    Bad::Unknown(t, o) => self.unknown_why(&names, i.lvl, &at, &t, &o),
                 };
                 let param = crate::core::show_marked(&self.g, &self.binder_names(i.callee)[..r.n], &r.ty);
                 if !reported.insert((i.span.start, i.span.end, param.clone())) {

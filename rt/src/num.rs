@@ -158,6 +158,36 @@ pub struct Decimal {
 }
 
 impl Decimal {
+    /// The order of their values: `Equal` exactly where they are equal
+    /// (both are normalized). Scales by at most the difference in their
+    /// digits, however far apart the exponents.
+    pub fn cmp_value(&self, o: &Decimal) -> Ordering {
+        let sign = self.m.sign().cmp(&o.m.sign());
+        if sign != Ordering::Equal || self.m.is_zero() {
+            return sign;
+        }
+        let digits = |d: &Decimal| BigInt::from(d.m.magnitude().to_string().len());
+        // The place of the leading digit, then the digits from it.
+        let (ta, tb) = (digits(self) + &self.e, digits(o) + &o.e);
+        let by_mag = ta.cmp(&tb).then_with(|| {
+            let (ma, mb) = (BigInt::from(self.m.magnitude().clone()), BigInt::from(o.m.magnitude().clone()));
+            // Leading digits at one place: the exponents differ by at most
+            // the number of digits.
+            let shift = (&self.e - &o.e).magnitude().to_usize().unwrap_or(0);
+            let scale = num_traits::pow(BigInt::from(10), shift);
+            if self.e >= o.e {
+                (ma * scale).cmp(&mb)
+            } else {
+                ma.cmp(&(mb * scale))
+            }
+        });
+        if self.m.is_negative() {
+            by_mag.reverse()
+        } else {
+            by_mag
+        }
+    }
+
     pub fn new(mut m: BigInt, mut e: BigInt) -> Decimal {
         if m.is_zero() {
             return Decimal { m, e: BigInt::zero() };

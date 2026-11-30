@@ -5,7 +5,8 @@
 //!
 //! A value is stored under a key: a digest of the term computed, its type,
 //! the `ckc` executable, and every definition and type the computation can
-//! reach, transitively. A definition counts by its type and body (sealed
+//! reach, transitively. Every digest in a key, the key too, is confirmed
+//! by its text (`name_of`), so a key stands for exactly one computation. A definition counts by its type and body (sealed
 //! bodies too) and whether it is sealed, a type by its parameters and
 //! constructors. So editing a
 //! function computes again exactly the values that can run it, and nothing
@@ -30,7 +31,7 @@ use crate::native::ir::{Ir, Lit as IrLit};
 use crate::native::lower::{LamCode, SNode, Static};
 use checkers_rt::word as w;
 
-const HEADER: &str = "checkers known 1";
+const HEADER: &str = "checkers known 2";
 
 /// Keys made for terms holding a value no name can say (code naming a
 /// program's copy, which no other program has), each unlike any other:
@@ -118,6 +119,38 @@ pub struct KnownCache {
 /// Where known values are kept, if anywhere.
 fn dir() -> Option<std::path::PathBuf> {
     crate::verify::cache_dir().map(|d| d.join("known"))
+}
+
+/// The name `text` goes by in a key: its digest, if the text kept under
+/// that digest in `known/texts/` is `text` (kept there now if none is),
+/// and otherwise a name no other text has. A text is kept there once and
+/// never replaced, so two different texts never go by one name, in this
+/// build or another, whatever their digests: a key's digest only finds
+/// its entry, and the texts it stands for, every digest in it expanded in
+/// turn, are what was compared (as Z3's answers are kept with their
+/// queries).
+fn name_of(text: &[u8]) -> String {
+    let d = crate::verify::digest_bytes(text);
+    let Some(dir) = dir().map(|d| d.join("texts")) else { return unique() };
+    let path = dir.join(&d);
+    let same = |path: &std::path::Path| std::fs::read(path).is_ok_and(|kept| kept == text);
+    if same(&path) {
+        return d;
+    }
+    // Kept whole or not at all, and never over another text: written
+    // elsewhere, then linked to its name, which fails if it has one.
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let tmp = dir.join(format!("{d}.{}", unique()));
+        if std::fs::write(&tmp, text).is_ok() {
+            let linked = std::fs::hard_link(&tmp, &path);
+            let _ = std::fs::remove_file(&tmp);
+            // Linked, or kept meanwhile by another build: the same text?
+            if linked.is_ok() || same(&path) {
+                return d;
+            }
+        }
+    }
+    unique()
 }
 
 /// A name written in one token.
@@ -364,7 +397,7 @@ impl KnownCache {
         fn strip(c: &mut KnownCache, p: &Program, t: &Tm, items: &mut Vec<Item>) -> Tm {
             match t {
                 Tm::Known(v) => match c.encode(p, &v.graph, v.id, items) {
-                    Some(text) => Tm::Lit(Lit::Str(Rc::from(format!("\0known {}", crate::verify::digest(&text))))),
+                    Some(text) => Tm::Lit(Lit::Str(Rc::from(format!("\0known {}", name_of(text.as_bytes()))))),
                     // A value no name can say: a key no other build has.
                     None => {
                         c.unnamed = true;
@@ -696,7 +729,7 @@ impl KnownCache {
         };
         deps.sort();
         deps.dedup();
-        let r = (crate::verify::digest(&text), deps);
+        let r = (name_of(text.as_bytes()), deps);
         // A definition not checked yet gets its body later, and a builtin
         // calling the program's code more of it as modules load: neither
         // is remembered.
@@ -741,7 +774,7 @@ impl KnownCache {
             todo.extend(deps);
         }
         parts.sort();
-        let c = crate::verify::digest(&parts.join("\n"));
+        let c = name_of(parts.join("\n").as_bytes());
         if checked {
             self.closures.insert((it, open), c.clone());
         }
@@ -764,7 +797,7 @@ impl KnownCache {
             .collect();
         parts.sort();
         let content = format!("{HEADER}\n{}\n{text}\n{}", crate::verify::tool_identity(), parts.join("\n"));
-        (crate::verify::digest(&content), checked)
+        (name_of(content.as_bytes()), checked)
     }
 
     /// The key of `t` at type `ty`: what the module comment says.
@@ -918,7 +951,7 @@ impl KnownCache {
     fn remember_static(&mut self, s: &Arc<Static>, root: u32, bytes: &[u8], mut items: Vec<Item>) -> (String, Vec<Item>) {
         items.sort();
         items.dedup();
-        let d = crate::verify::digest_bytes(bytes);
+        let d = name_of(bytes);
         self.statics.insert((Arc::as_ptr(s) as usize, root), (s.clone(), d.clone(), items.clone()));
         (d, items)
     }
@@ -1559,7 +1592,7 @@ fn write_file(key: &str, bytes: &[u8]) {
 }
 
 /// The start of a file of static data.
-const STATIC_HEADER: &[u8] = b"checkers static 1\n";
+const STATIC_HEADER: &[u8] = b"checkers static 2\n";
 
 fn varint(out: &mut Vec<u8>, mut x: u64) {
     while x >= 0x80 {

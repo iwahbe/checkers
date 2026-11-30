@@ -441,19 +441,61 @@ fn ask(query: &str) -> Answer {
     answer(ask_out(query))
 }
 
+/// Z3's answers in this process, by query. A query is kept as the numbers
+/// of its lines, each distinct line kept once and numbered in the order
+/// first seen: two queries have the same numbers exactly when their texts
+/// are the same, so an answer is found by the whole text (a hash only
+/// picks where to look), at a few bytes a line for the lines queries share.
+#[derive(Default)]
+struct Memo {
+    lines: HashMap<Box<str>, u32>,
+    answers: HashMap<(Box<[u32]>, bool), String>,
+}
+
+impl Memo {
+    /// `query` as the numbers of its lines, and whether it ends with a
+    /// newline (which `split_terminator` drops); `None` if it has a line
+    /// no query kept has.
+    fn find(&self, query: &str) -> Option<(Box<[u32]>, bool)> {
+        let lines = query.split_terminator('\n').map(|l| self.lines.get(l).copied()).collect::<Option<_>>()?;
+        Some((lines, query.ends_with('\n')))
+    }
+
+    /// The answer kept for `query`, if any.
+    fn answer(&self, query: &str) -> Option<String> {
+        self.answers.get(&self.find(query)?).cloned()
+    }
+
+    /// Keep `out` as the answer to `query`, numbering its new lines.
+    fn keep(&mut self, query: &str, out: &str) {
+        let lines = query
+            .split_terminator('\n')
+            .map(|l| match self.lines.get(l) {
+                Some(&n) => n,
+                None => {
+                    let n = self.lines.len() as u32;
+                    self.lines.insert(l.into(), n);
+                    n
+                }
+            })
+            .collect();
+        self.answers.insert((lines, query.ends_with('\n')), out.to_string());
+    }
+}
+
 /// Z3's output for one SMT-LIB script, from the cache or a fresh Z3 context.
 fn ask_out(query: &str) -> String {
     ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // The same query asked twice in this process: Z3's answer depends only
-    // on the text, so it is reused (#639). Kept by the text's digest, as
-    // known values are (§8.9): the texts of every query a process asks
-    // would take far more memory than the answers (#768).
-    static MEMO: std::sync::Mutex<Option<std::collections::HashMap<u128, String>>> = std::sync::Mutex::new(None);
-    let key = digest128(query);
+    // on the text, so it is reused (#639), found by the whole text. Each
+    // query is kept as its lines, each distinct line once (`Memo`): the
+    // queries of a module share most of their lines, and their texts in
+    // full would take far more memory than the answers (#768).
+    static MEMO: std::sync::Mutex<Option<Memo>> = std::sync::Mutex::new(None);
     let memo = |out: &str| {
-        MEMO.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(key, out.to_string());
+        MEMO.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).keep(query, out);
     };
-    if let Some(out) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&key)).cloned() {
+    if let Some(out) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.answer(query)) {
         REUSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return out;
     }
@@ -651,7 +693,9 @@ fn ask_produced_out(n: usize, mut produce: impl FnMut(usize) -> Option<String>, 
             }
         }
         // The texts queued, by digest: not the texts themselves, which
-        // would hold every query at once.
+        // would hold every query at once. Only the order of asking depends
+        // on it: a text whose digest was seen waits for the others, and
+        // `ask_out` finds its answer by the whole text.
         let mut seen = std::collections::HashSet::new();
         for i in 0..n {
             let Some(t) = produce(i) else { continue };
@@ -1967,18 +2011,26 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     if let Some(n) = facts_note(e, o).filter(|_| !matches!(o.kind, ObKind::Uncovered { .. })) {
         d = d.with_note(n);
     }
-    // Sealed functions from other modules (#537) are only known by their contracts.
+    // Sealed functions from other modules (#537): what the prover knows
+    // of the first it can't see into, by how its calls are translated (a
+    // builtin may be translated exactly).
     let mut sealed = Vec::new();
     let lvl = o.ctx.len();
     crate::elab::collect_sealed(&quote(&e.g, lvl, &o.goal), &e.g, &o.module, &mut sealed);
+    sealed.retain(|s| !smt::known(e, &o.module, s.def, s.class_fn).sees_into());
     let names: Vec<crate::core::Name> = o.ctx.iter().map(|l| l.name.clone()).collect();
+    // What the prover is given of a function it can't see into.
+    let knows = |d, class_fn, whose: &str| match smt::known(e, &o.module, d, class_fn) {
+        smt::Known::Postconditions => format!("here the prover knows only {whose} postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`"),
+        _ => format!("{whose} signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`"),
+    };
     // A class's default another module seals (#338).
-    let hidden_default = sealed.is_empty().then(|| e.hidden_default_in(&quote(&e.g, lvl, &o.goal))).flatten().map(|c| {
-        format!(
-            "`{}` at `{}` is the default of class `{}`, sealed in `{}`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`",
-            c.name, c.at, c.class, c.module
-        )
-    });
+    let hidden_default = sealed
+        .is_empty()
+        .then(|| e.hidden_default_in(&quote(&e.g, lvl, &o.goal)))
+        .flatten()
+        .filter(|(d, via, _)| !smt::known(e, &o.module, *d, *via).sees_into())
+        .map(|(d, via, c)| format!("`{}` at `{}` is the default of class `{}`, sealed in `{}`: {}", c.name, c.at, c.class, c.module, knows(d, via, "its")));
     let sealed_note = sealed.first().map(|s| {
         let info = &e.g.defs[s.def.0 as usize];
         let (subject, plural, hidden) = e.sealed_subject(&o.module, s, &names);
@@ -1987,9 +2039,9 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
         if hidden {
             let uses = if plural { "use" } else { "uses" };
             let how = if info.body.is_none() { "built into it" } else { "sealed there" };
-            format!("{subject} {uses} a private function of `{}`, {how}: here the prover knows only that function's postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`", info.module)
+            format!("{subject} {uses} a private function of `{}`, {how}: {}", info.module, knows(s.def, s.class_fn, "that function's"))
         } else {
-            format!("{subject} is {how} `{}`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`", info.module)
+            format!("{subject} is {how} `{}`: {}", info.module, knows(s.def, s.class_fn, "its"))
         }
     });
     let sealed_note = sealed_note.or(hidden_default);
@@ -2517,6 +2569,24 @@ mod tests {
         let query = super::options(super::FIRST_RLIMIT) + "(assert false)\n(check-sat)\n";
         let results = super::ask_all_out(&[None, Some(query.clone()), None, Some(query)]);
         assert_eq!(results, [None, Some("unsat\n".into()), None, Some("unsat\n".into())]);
+    }
+
+    /// Z3's answers in this process are found by the whole query: texts
+    /// differing anywhere, by a line or a final newline alone, are told
+    /// apart, and a text given again finds its answer.
+    #[test]
+    fn answers_are_found_by_the_whole_query() {
+        let mut m = super::Memo::default();
+        let queries = ["", "\n", "\n\n", "a", "a\n", "a\n\n", "\na", "a\nb", "a\nb\n", "b\na", "ab", "a\n\nb"];
+        for (i, q) in queries.iter().enumerate() {
+            assert_eq!(m.answer(q), None, "{q:?} isn't kept yet");
+            m.keep(q, &i.to_string());
+        }
+        for (i, q) in queries.iter().enumerate() {
+            assert_eq!(m.answer(q), Some(i.to_string()), "{q:?}");
+        }
+        assert_eq!(m.answer("c"), None);
+        assert_eq!(m.answer("a\nc"), None);
     }
 
     /// A value the model gives that no program builds (`Bytes` holding
