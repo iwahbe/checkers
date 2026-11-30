@@ -1210,8 +1210,8 @@ impl Elab {
         let joined = self.joined_params(cx, &fty, &args, &ready, meta_start);
         let mut joins = Vec::new();
         let applied = (ft.spine().1.len(), fty.clone());
-        let mut t = ft;
-        let mut ty = fty;
+        let mut t = ft.clone();
+        let mut ty = fty.clone();
         let head_text = self.src_text(head.span);
         let saved_arg_of = self.arg_of.replace(head_text);
         for (k, a) in args.iter().enumerate() {
@@ -1289,7 +1289,7 @@ impl Elab {
             return (Tm::Error, Val::Error);
         }
         // A call with effects is a value of its own (§7.1).
-        let t = self.mark_effects(cx, t, &ty);
+        let t = self.mark_effects(cx, t, &ty, (&ft, &fty));
         let ty = self.partial_once(cx, &t, applied, ty);
         (t, ty)
     }
@@ -3329,6 +3329,7 @@ impl Elab {
         let okv = format!("$ok{}", cx.lvl());
         let it_val = self.eval(cx, &it);
         let l = cx.bind(&okv, payload_ty, Mult::Many);
+        cx.locals[l].part_of = Some(Rc::new(it.clone()));
         // On this path the value was `Ok x` / `Some x` (§7.1).
         let mut ok_args: Vec<Val> = payload.to_vec();
         ok_args.push(Val::var(l));
