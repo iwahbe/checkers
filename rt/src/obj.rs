@@ -80,17 +80,16 @@ pub struct ChildCell {
     pub reaped: Mutex<bool>,
 }
 
-/// One value of a bag: its text (what equal values share), the value (one
-/// reference, to show it by its type, #170), and how many times it is there.
+/// One value of a bag (one reference, to show it by its type, #170), and
+/// how many times it is there.
 pub struct BagEntry {
-    pub key: String,
     pub value: W,
     pub count: usize,
 }
 
 impl Clone for BagEntry {
     fn clone(&self) -> BagEntry {
-        BagEntry { key: self.key.clone(), value: dup(self.value), count: self.count }
+        BagEntry { value: dup(self.value), count: self.count }
     }
 }
 
@@ -100,16 +99,10 @@ impl Drop for BagEntry {
     }
 }
 
-impl PartialEq for BagEntry {
-    fn eq(&self, o: &BagEntry) -> bool {
-        self.key == o.key && self.count == o.count
-    }
-}
-
 pub enum Obj {
     Decimal(Decimal),
-    /// Sorted by the values' text (#553, #625): equal values have equal
-    /// text, whatever their type.
+    /// Sorted by `ops::order`, one entry for each value: equal values (by
+    /// `==`) are one entry, however they are stored.
     Bag(Vec<BagEntry>),
     File(Mutex<Option<FileState>>),
     /// A child process, until it is waited for.
