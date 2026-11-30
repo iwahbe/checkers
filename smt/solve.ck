@@ -30,7 +30,7 @@ module solve
 import std.array
 import std.list
 import term (Term, Context, ConstOf, Var, App, Let, Lam)
-import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq)
+import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Data)
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
@@ -231,7 +231,7 @@ fn step_hash s -> h : s~Step, h~Nat
         Fact k            -> mix 1 k
         NotGoal           -> 2
         Structure t which -> mix (mix 3 (hash t 3)) which
-        Resolve _ hints   -> mix 4 (list.length hints)
+        Resolve cl hints  -> hash_nats hints (hash_lits cl (mix 4 (list.length hints)))
         Refl a            -> mix 5 (hash a 3)
         Symm a b          -> mix (mix 6 (hash a 3)) (hash b 3)
         Trans a b d       -> mix (mix (mix 7 (hash a 3)) (hash b 3)) (hash d 3)
@@ -241,10 +241,20 @@ fn step_hash s -> h : s~Step, h~Nat
         Distinct t u      -> mix (mix 11 (hash t 3)) (hash u 3)
         Inject t u j      -> mix (mix (mix 12 (hash t 3)) (hash u 3)) j
         Shape x k         -> mix (mix 13 (hash x 3)) k
-        Linear ls ks      -> mix (mix 14 (list.length ls)) (list.length ks)
+        Linear ls ks      -> hash_nats ks (hash_lits ls 14)
         EqLe a b          -> mix (mix 15 (hash a 3)) (hash b 3)
         EqGe a b          -> mix (mix 16 (hash a 3)) (hash b 3)
         Split a b         -> mix (mix 17 (hash a 3)) (hash b 3)
+
+fn hash_lits ls h -> r : ls~List Lit, h~Nat, r~Nat
+    match ls
+        []        -> h
+        l :: rest -> hash_lits rest (mix (mix h (if l.pos then 1 else 0)) (hash l.atom 3))
+
+fn hash_nats ns h -> r : ns~List Nat, h~Nat, r~Nat
+    match ns
+        []        -> h
+        n :: rest -> hash_nats rest (mix h n)
 
 # The steps of `steps` that aren't in `known` or before them in `steps`, in
 # order, and `known` with them added, within `budget`: a unit per step and
@@ -745,10 +755,9 @@ fn differing ks ls -> r : ks~List Nat, ls~List Nat, r~List (Nat, Nat)
         (k :: kr, l :: lr) -> if k == l then differing kr lr else (k, l) :: differing kr lr
         _                  -> []
 
-# Each step as an input: its clause and the step, within `budget`, a unit
-# per step and per application and leaf of its clause's atoms
-# (`cert.step_clause` builds them, and `Shape`'s finds its subject's sort);
-# `None` if a step has no clause.
+# Each step as an input: its clause and the step, within `budget`, each
+# charged before its clause is made (`step_cost`); `None` if a step has no
+# clause.
 fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step, budget~Nat, r~Option Made,
                                           match r
                                               Some m -> m.left <= budget
@@ -756,16 +765,69 @@ fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step,
     match steps
         []        -> Some (Made [] budget True)
         s :: rest ->
-            match cert.step_clause c goal s
-                Some cl ->
-                    let cost = 1 + term.sizes (cert.atoms cl)
-                    if cost > budget
-                        Some (Made [] 0 False)
-                    else
+            let cost = step_cost c goal s
+            if cost > budget
+                Some (Made [] 0 False)
+            else
+                match cert.step_clause c goal s
+                    Some cl ->
                         match step_inputs c goal rest (budget - cost)
                             Some more -> Some (Made (Input cl s :: more.inputs) more.left more.done)
                             None      -> None
-                None    -> None
+                    None    -> None
+
+# What making step `s`'s clause costs (`cert.step_clause`): a unit, and
+# the size (`term.size`) of each atom it builds, at most; for `Linear`,
+# also `cert.farkas`'s check, the square of one more than its literals'
+# walks (`lia.walk`); for `Shape`, finding its subject's sort; for `Fact`,
+# finding the fact. The walks that find the cost are those it charges.
+fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
+    match s
+        Fact k           ->
+            match list.head (list.drop k (term.facts c))
+                Some f -> 1 + k + term.size f
+                None   -> 1 + k
+        NotGoal          -> 1 + term.size goal
+        Structure t _    -> 1 + 2 * term.size t
+        Resolve cl hints -> 1 + lits_size cl + list.length hints
+        Refl a           -> 2 + 2 * term.size a
+        Symm a b         -> 3 + 2 * (term.size a + term.size b)
+        Trans a b d      -> 4 + 2 * (term.size a + term.size b + term.size d)
+        Cong _ xs ys     -> 4 + 3 * (term.sizes xs + term.sizes ys)
+        Linear ls ks     ->
+            let w = 1 + lia_walks ls
+            1 + lits_size ls + list.length ks + w * w
+        EqLe a b         -> 3 + 2 * (term.size a + term.size b)
+        EqGe a b         -> 3 + 2 * (term.size a + term.size b)
+        Split a b        -> 4 + 3 * (term.size a + term.size b)
+        SelCon t j       -> 3 + j + 2 * term.size t
+        IsCon t _        -> 2 + term.size t
+        Distinct t u     -> 2 + term.size t + term.size u
+        Inject t u j     -> 3 + j + 2 * (term.size t + term.size u)
+        Shape x k        ->
+            let n = term.size x
+            1 + k + n + (3 + fields_of c x k) * (1 + n)
+
+fn lits_size ls -> r : ls~List Lit, r~Nat
+    match ls
+        []        -> 0
+        l :: rest -> term.size l.atom + lits_size rest
+
+fn lia_walks ls -> r : ls~List Lit, r~Nat
+    match ls
+        []        -> 0
+        l :: rest -> lia.walk l.atom + lia_walks rest
+
+# How many fields constructor `k` of `x`'s datatype has (0 if `x` isn't of
+# a datatype).
+fn fields_of c x k -> r : c~Context, x~Term, k~Nat, r~Nat
+    let sig = term.signature c
+    match term.sort_of sig [] x
+        Ok (Data d _) ->
+            match term.ctor sig d k
+                Some con -> list.length con.fields
+                None     -> 0
+        _             -> 0
 
 # ── Arithmetic ───────────────────────────────────────────────────────────────
 # An assignment equality found consistent, checked against linear integer
