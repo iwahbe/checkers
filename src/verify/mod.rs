@@ -215,21 +215,71 @@ fn modules_dir_for(std: bool) -> Option<std::path::PathBuf> {
     cache_for(std).map(|d| d.join("modules"))
 }
 
-const MODULE_HEADER: &str = "checkers module 4";
+const MODULE_HEADER: &str = "checkers module 5";
 
-/// Modules this process has verified, by key: a doc comment's code block
-/// imports the module it is in, and the standard library, all just verified
-/// (#642 k).
-pub(crate) static VERIFIED: std::sync::Mutex<Option<std::collections::HashMap<String, Remembered>>> = std::sync::Mutex::new(None);
+/// A module's key (`module_keys`), in two forms, each standing for
+/// exactly what the module's proofs and `check`s can depend on.
+#[derive(Clone, Debug)]
+pub struct ModuleKey {
+    /// In this process: each text it covers by its number (`text_number`).
+    process: String,
+    /// Its name in `modules/`, if it has one: the name of the key's text,
+    /// each text in it named in turn, all kept in `modules/texts/` and
+    /// compared (`kept_name`). None where nothing is remembered, or where a
+    /// different text is kept under one of those digests.
+    disk: Option<String>,
+}
+
+/// Modules this process has verified, by their keys' `process` form: a doc
+/// comment's code block imports the module it is in, and the standard
+/// library, all just verified (#642 k).
+static VERIFIED: std::sync::Mutex<Option<std::collections::HashMap<String, Remembered>>> = std::sync::Mutex::new(None);
 
 /// Module `m`, verified under `key` before, by this process or (beside
 /// Z3's answers) an earlier one, if it was.
-pub fn recall(m: &str, key: &str) -> Option<Remembered> {
-    let memo = VERIFIED.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(|x| x.get(key).cloned());
+pub fn recall(m: &str, key: &ModuleKey) -> Option<Remembered> {
+    let memo = VERIFIED.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(|x| x.get(&key.process).cloned());
     if memo.is_some() {
         return memo;
     }
-    remembered(m, key)
+    remembered(m, key.disk.as_deref()?)
+}
+
+/// The number of `text` in this process: texts get the same number exactly
+/// when they are equal (a hash only finds the text to compare).
+fn text_number(text: &str) -> usize {
+    static TEXTS: std::sync::Mutex<Option<std::collections::HashMap<String, usize>>> = std::sync::Mutex::new(None);
+    let mut texts = TEXTS.lock().unwrap_or_else(|p| p.into_inner());
+    let texts = texts.get_or_insert_with(Default::default);
+    if let Some(n) = texts.get(text) {
+        return *n;
+    }
+    let n = texts.len();
+    texts.insert(text.to_string(), n);
+    n
+}
+
+/// The name `text` goes by in `dir`: its digest, if the text kept under
+/// that digest there is `text` (kept there now if none is), and None if a
+/// different text is, or it can't be kept. A text is kept once and never
+/// replaced, so two different texts never go by one name, in this process
+/// or another, whatever their digests.
+pub(crate) fn kept_name(dir: &std::path::Path, text: &[u8]) -> Option<String> {
+    let d = digest_bytes(text);
+    let path = dir.join(&d);
+    let same = |path: &std::path::Path| std::fs::read(path).is_ok_and(|kept| kept == text);
+    if same(&path) {
+        return Some(d);
+    }
+    // Kept whole or not at all, and never over another text: written
+    // elsewhere, then linked to its name, which fails if it has one.
+    std::fs::create_dir_all(dir).ok()?;
+    let tmp = dir.join(format!("{d}.{}", crate::known_cache::unique()));
+    std::fs::write(&tmp, text).ok()?;
+    let linked = std::fs::hard_link(&tmp, &path);
+    let _ = std::fs::remove_file(&tmp);
+    // Linked, or kept meanwhile by another process: the same text?
+    (linked.is_ok() || same(&path)).then_some(d)
 }
 
 /// Each module's key (#628): its name and text, the text of every program
@@ -240,7 +290,7 @@ pub fn recall(m: &str, key: &str) -> Option<Remembered> {
 /// executable. None for a module without its text, or depending on one.
 /// Computed once per program, and again if more modules have been loaded
 /// since (a key read while checking names the modules loaded then).
-pub fn module_keys(e: &Elab) -> std::rc::Rc<std::collections::HashMap<String, String>> {
+pub fn module_keys(e: &Elab) -> crate::elab::ModuleKeys {
     if let Some((n, keys)) = &*e.module_keys.borrow() {
         if *n == e.modules.len() {
             return keys.clone();
@@ -251,10 +301,10 @@ pub fn module_keys(e: &Elab) -> std::rc::Rc<std::collections::HashMap<String, St
     keys
 }
 
-fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, String> {
-    use std::collections::HashMap;
+fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, ModuleKey> {
     use std::collections::BTreeSet;
-    let mut std_mods: Vec<&String> = e.modules.keys().filter(|m| m.starts_with("std.")).collect();
+    use std::collections::HashMap;
+    let mut std_mods: Vec<&String> = e.modules.keys().filter(|m| is_std(m)).collect();
     std_mods.sort();
     let mut std_text = String::new();
     for m in std_mods {
@@ -262,18 +312,26 @@ fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, String> {
             std_text += &format!("module {m} {}\n{}\n", f.text.len(), f.text);
         }
     }
-    let tool = format!("{} z3 {} std {}", tool_identity(), z3_version().unwrap_or_default(), digest(&std_text));
-    // Each module's text, hashed once; the standard library's is in `tool`.
-    let texts: HashMap<&str, String> =
-        e.modules.keys().filter(|m| !m.starts_with("std.")).filter_map(|m| Some((m.as_str(), digest(&e.sources.get(m)?.text)))).collect();
+    let tool = format!("{} z3 {}", tool_identity(), z3_version().unwrap_or_default());
+    // Where the texts of the standard library's keys are kept, and the others'.
+    let dirs = [false, true].map(|std| modules_dir_for(std).map(|d| d.join("texts")));
+    // Each text's name in each, found once: by the module it is the text
+    // of, the standard library's by "".
+    let mut names: HashMap<(bool, String), Option<String>> = HashMap::new();
+    let mut name = |std: bool, m: &str, text: &str| -> Option<String> {
+        let dir = dirs[std as usize].as_ref()?;
+        names.entry((std, m.to_string())).or_insert_with(|| kept_name(dir, text.as_bytes())).clone()
+    };
+    let std_number = text_number(&std_text);
     let edges = |m: &str| {
         let imports = e.module_deps.get(m).into_iter().flatten();
         let instances = e.instance_deps.get(m).into_iter().flatten();
-        imports.chain(instances).filter(|d| !d.starts_with("std.")).cloned().collect::<Vec<String>>()
+        imports.chain(instances).filter(|d| !is_std(d)).cloned().collect::<Vec<String>>()
     };
     let mut keys = HashMap::new();
     'modules: for m in e.modules.keys() {
         let Some(text) = e.sources.get(m) else { continue };
+        let std = is_std(m);
         // Everything it depends on; a cycle through instances is fine.
         let mut seen = BTreeSet::new();
         let mut todo = edges(m);
@@ -282,19 +340,22 @@ fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, String> {
                 todo.extend(edges(&d));
             }
         }
-        let mut input = format!("{tool}\nmodule {m}\n");
+        // Each text by its number here, and by its kept name on disk.
+        let mut process = format!("{tool}\nstd {std_number}\nmodule {m} {}\n", text_number(&text.text));
+        let mut disk = (|| Some(format!("{MODULE_HEADER}\n{tool}\nstd {}\nmodule {m} {}\n", name(std, "", &std_text)?, name(std, m, &text.text)?)))();
         for d in &seen {
-            let Some(k) = texts.get(d.as_str()) else { continue 'modules };
-            input += &format!("uses {d} {k}\n");
+            let Some(f) = e.sources.get(d) else { continue 'modules };
+            process += &format!("uses {d} {}\n", text_number(&f.text));
+            disk = disk.and_then(|k| Some(format!("{k}uses {d} {}\n", name(std, d, &f.text)?)));
         }
-        input += &text.text;
-        keys.insert(m.clone(), digest(&input));
+        let disk = disk.and_then(|k| kept_name(dirs[std as usize].as_ref()?, k.as_bytes()));
+        keys.insert(m.clone(), ModuleKey { process, disk });
     }
     keys
 }
 
-/// Module `m`, verified under `key`, if it was.
-pub fn remembered(m: &str, key: &str) -> Option<Remembered> {
+/// Module `m`, verified under the key named `key` on disk, if it was.
+fn remembered(m: &str, key: &str) -> Option<Remembered> {
     let text = std::fs::read_to_string(modules_dir_of(m)?.join(key)).ok()?;
     let mut lines = text.lines();
     if lines.next()? != MODULE_HEADER {
@@ -351,9 +412,12 @@ fn unflatten(line: &str) -> Option<Diagnostic> {
     Some(d)
 }
 
-/// Remember that module `m`, under `key`, verified with `v`.
-pub fn remember(m: &str, key: &str, v: &Verified) {
-    let Some(dir) = modules_dir_of(m) else { return };
+/// Remember that module `m`, under `key`, verified with `v`: in this
+/// process, and on disk where its key has a name there.
+pub fn remember(m: &str, key: &ModuleKey, v: &Verified) {
+    let r = Remembered { proved: v.proved, warnings: v.diags.iter().filter(|d| d.code == "W022").cloned().collect() };
+    VERIFIED.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(Default::default).insert(key.process.clone(), r);
+    let (Some(dir), Some(key)) = (modules_dir_of(m), &key.disk) else { return };
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
