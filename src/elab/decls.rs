@@ -1402,10 +1402,10 @@ impl Elab {
                     // hold there, and are asked at calls (#899). So they
                     // aren't asked of the field too.
                     let sig = methods.contains(&n.name);
-                    let saved = if sig { Some(self.ty_cond_defer.replace(Vec::new())) } else { None };
+                    let saved = if sig { Some((self.ty_cond_defer.replace(Vec::new()), std::mem::replace(&mut self.sig_types, true))) } else { None };
                     let ty = self.member_type(&mut cx, e);
-                    if let Some(saved) = saved {
-                        self.ty_cond_defer = saved;
+                    if let Some((defer, sig_types)) = saved {
+                        (self.ty_cond_defer, self.sig_types) = (defer, sig_types);
                     }
                     let mult = Self::mult_of(m);
                     let ty = if mult == Mult::One { self.own_type(&cx, ty, e.span) } else { ty };
@@ -2369,6 +2369,7 @@ impl Elab {
         // A type written here is checked against its conditions with every
         // precondition known, wherever it is written (#136).
         let saved_defer = self.ty_cond_defer.replace(Vec::new());
+        let saved_sig_types = std::mem::replace(&mut self.sig_types, true);
         let obligations_from = self.obligations.len();
         let mut cx = Cx::default();
         let mut binders = Vec::new();
@@ -2531,6 +2532,7 @@ impl Elab {
             Some((l, cx.locals[l].ty.clone()))
         });
         let deferred = std::mem::replace(&mut self.ty_cond_defer, saved_defer).unwrap_or_default();
+        self.sig_types = saved_sig_types;
         // Types' equations on their parameters (#209): where a parameter's
         // type has one, at any depth, it holds (a value of it exists).
         let mut ty_givens = Vec::new();
@@ -2661,8 +2663,8 @@ impl Elab {
             self.ask_vacuity(&cx, kind, &name, at, conds, None);
         }
         self.in_spec += 1;
-        for (span, tid, env) in deferred {
-            self.oblige_ty_conds(&cx, span, tid, env);
+        for d in deferred {
+            self.oblige_deferred_cond(&cx, d);
         }
         self.in_spec -= 1;
         cx.facts.truncate(facts_before);

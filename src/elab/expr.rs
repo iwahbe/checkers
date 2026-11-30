@@ -1591,6 +1591,45 @@ impl Elab {
         }
     }
 
+    /// A deferred type application's conditions (`DeferredCond`), in the
+    /// signature's context `cx`, every precondition known. The application
+    /// may be under binders of its own, a function type's parameters
+    /// (`g~(n~Nat -> Box (n + 1))`): those are bound again after the
+    /// signature's locals, with their types and the facts known of them
+    /// where it was written, so its conditions are asked for every value of
+    /// them (#949).
+    pub fn oblige_deferred_cond(&mut self, cx: &Cx, d: DeferredCond) {
+        let at = &d.cx;
+        // The locals the two contexts share: the same bindings, not merely
+        // locals at the same levels (a function type's parameter takes the
+        // level of a later parameter of the signature).
+        let base = (0..at.lvl().min(cx.lvl()))
+            .take_while(|&k| Rc::ptr_eq(&at.locals[k].name, &cx.locals[k].name))
+            .count();
+        if base == at.lvl() {
+            return self.oblige_ty_conds(cx, d.span, d.tid, d.env);
+        }
+        // A value over `at`'s first `n` locals, with those after `base`
+        // moved to after `cx`'s.
+        let l = cx.lvl();
+        let moved = |g: &crate::core::Globals, n: usize, v: &Val| -> Val {
+            let env: crate::core::Env = (0..n).map(|k| Val::var(if k < base { k } else { l + k - base })).collect::<Vec<_>>().into();
+            eval(g, &env, &quote(g, n, v))
+        };
+        let mut inner = cx.clone();
+        for k in base..at.lvl() {
+            let ty = moved(&self.g, k, &at.locals[k].ty);
+            inner.bind(&at.locals[k].name, ty, Mult::Zero);
+        }
+        for (len, f) in at.facts.iter() {
+            if *len > base {
+                inner.assume(moved(&self.g, at.lvl(), f));
+            }
+        }
+        let env = d.env.iter().map(|v| moved(&self.g, at.lvl(), v)).collect();
+        self.oblige_ty_conds(&inner, d.span, d.tid, env);
+    }
+
     /// Preconditions of a call and invariants of a constructor application (§7.1).
     fn call_obligations(&mut self, cx: &Cx, t: &Tm, span: Span, head_span: Span, typed: bool) {
         self.spec_calls(cx, t, span);
@@ -1645,7 +1684,7 @@ impl Elab {
             Tm::TyCon(tid) => {
                 // Its type equations (#209), outside a signature (which
                 // asks them of its result's type only).
-                if self.ty_cond_defer.is_none() && args.len() >= self.g.tys[tid.0 as usize].params.len() {
+                if !self.sig_types && args.len() >= self.g.tys[tid.0 as usize].params.len() {
                     if let Some(teqs) = self.ty_teqs.get(tid).cloned() {
                         let env: Vec<Val> = args.iter().map(|a| self.eval(cx, a)).collect();
                         for q in teqs {
@@ -1660,7 +1699,7 @@ impl Elab {
                 }
                 let env: Vec<Val> = args.iter().map(|a| self.eval(cx, a)).collect();
                 if let Some(d) = &mut self.ty_cond_defer {
-                    d.push((span, *tid, env));
+                    d.push(DeferredCond { span, tid: *tid, env, cx: cx.clone() });
                     return;
                 }
                 self.oblige_ty_conds(cx, span, *tid, env);
