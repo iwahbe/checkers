@@ -59,17 +59,280 @@ impl Elab {
     /// A call that may be recursion with no measure written (#641).
     pub fn note_rec_call(&mut self, cx: &Cx, callee: DefId, args: &[Rc<Tm>], span: Span) {
         let Some(caller) = self.cur_fn else { return };
-        if self.in_spec > 0 {
-            return;
-        }
-        let total = |m: Option<&FnMeta>| m.is_some_and(|m| !m.partial && !m.decreasing);
-        if !total(self.fn_meta.get(&caller)) || !total(self.fn_meta.get(&callee)) || *self.g.defs[callee.0 as usize].module != *self.cur {
+        if !self.notes_rec_call(caller, callee) {
             return;
         }
         let args: Vec<Val> = args.iter().map(|a| self.eval(cx, a)).collect();
+        self.note_rec_call_at(cx, caller, callee, args, span, None);
+    }
+
+    /// Whether a call from `caller` to `callee` is noted (`note_rec_call`):
+    /// both of this module, total, with no measure written.
+    pub(super) fn notes_rec_call(&self, caller: DefId, callee: DefId) -> bool {
+        let total = |m: Option<&FnMeta>| m.is_some_and(|m| !m.partial && !m.decreasing);
+        total(self.fn_meta.get(&caller)) && total(self.fn_meta.get(&callee)) && *self.g.defs[callee.0 as usize].module == *self.cur
+    }
+
+    /// `note_rec_call`, its arguments' values known.
+    pub(super) fn note_rec_call_at(&mut self, cx: &Cx, caller: DefId, callee: DefId, args: Vec<Val>, span: Span, via: Option<String>) {
         let name = self.g.defs[caller.0 as usize].name.to_string();
-        let at = self.keep_obligation(cx, span, ObKind::Measure { func: name, measure: String::new() }, String::new(), Val::Error);
+        let at = self.keep_obligation(cx, span, ObKind::Measure { func: name, measure: String::new(), via }, String::new(), Val::Error);
         self.rec_calls.push(NotedCall { caller, callee, args, at });
+    }
+
+    /// The calls a use brings in with the conditions of what it uses
+    /// (§5.3): a function's signature, a refinement alias's predicates, a
+    /// type's conditions on its parameters, a constructor's invariants, at
+    /// this use's arguments, and in turn the conditions of what those use.
+    /// The prover assumes the postcondition of every call in them here, as
+    /// of a call written here, so each is a call made here: by `cur_fn`, at
+    /// `span`, the use.
+    pub fn spec_calls(&mut self, cx: &Cx, t: &Tm, span: Span) {
+        let Some(caller) = self.cur_fn else { return };
+        if !self.has_conditions(head_of(t)) {
+            return;
+        }
+        let top = self.eval(cx, t);
+        // The use itself (a call's own postcondition speaks of it) is
+        // checked where it is written.
+        let mut seen: HashSet<(u64, String)> = HashSet::from([(0, format!("{:?}", quote(&self.g, cx.lvl(), &top)))]);
+        let who = self.conditions_owner(head_of(t));
+        let mut todo = vec![(cx.clone(), 0, top)];
+        while let Some((mut cx, path, v)) = todo.pop() {
+            // A call's postcondition speaks of the call itself, its result:
+            // it and the applications in it are where they are written.
+            let mut inner = Vec::new();
+            self.condition_apps(&cx, path, &quote(&self.g, cx.lvl(), &v), &mut inner);
+            let itself: HashSet<String> = inner.into_iter().map(|a| format!("{:?}", a.tm)).collect();
+            for cond in self.conditions(&mut cx, &v) {
+                let mut apps = Vec::new();
+                self.condition_apps(&cx, path, &quote(&self.g, cx.lvl(), &cond), &mut apps);
+                for App { cx, path, tm: app, known, arm } in apps {
+                    let key = format!("{app:?}");
+                    if itself.contains(&key) || !seen.insert((path, key)) {
+                        continue;
+                    }
+                    let (h, args) = app.spine();
+                    if let Tm::Def(g) = h {
+                        // A class's dictionary: its functions are checked
+                        // where they are defined (#615).
+                        if self.fn_meta.contains_key(g) && !self.dict_defs.contains(g) && *self.g.defs[g.0 as usize].module == *self.cur {
+                            // On a lambda's parameter its arguments aren't
+                            // values here: a use whose measure can't be
+                            // compared, shown by the function's name only.
+                            let args: Option<Vec<Val>> = known.then(|| args.iter().map(|a| self.eval(&cx, a)).collect());
+                            // On an arm's fields, which have no names here:
+                            // the function's name and the arm.
+                            let on_fields = arm.filter(|_| known && has_field(&app));
+                            let call = crate::core::show_marked(&self.g, &cx, if known && on_fields.is_none() { &app } else { h });
+                            let mut via = match &who {
+                                Who::Signature(f) => format!("the signature of {f} calls `{call}` here"),
+                                Who::Type(t) => format!("the type {t} calls `{call}` here"),
+                                Who::Constructor(c) => format!("the invariants of {c} call `{call}` here"),
+                            };
+                            if let Some(c) = on_fields {
+                                // A list's `::`, as it is written.
+                                let con = if Some(c) == self.g.well_known.cons { "::".to_string() } else { crate::core::show_marked(&self.g, &cx, &Tm::Con(c)) };
+                                via.push_str(&format!(", in its arm for `{con}`"));
+                            }
+                            self.spec_call(&cx, caller, *g, args, span, via);
+                        }
+                    }
+                    if known && self.has_conditions(h) {
+                        let v = self.eval(&cx, &app);
+                        todo.push((cx, path, v));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The applications of declarations in `t`, a condition over the
+    /// locals of `cx` (`spec_calls`). In a `match`'s arm its fields are
+    /// the scrutinee's, and the arm's path condition a fact, as for a
+    /// `match` in a body; `path` names the arms it is in (the same arms,
+    /// the same name). On a lambda's parameter an application isn't
+    /// `known`.
+    fn condition_apps(&self, cx: &Cx, path: u64, t: &Tm, out: &mut Vec<App>) {
+        self.condition_apps_in(cx, path, None, t, 0, out);
+    }
+
+    /// `condition_apps` under `lam` binders of `t`'s own, whose variables
+    /// aren't values in `cx`.
+    fn condition_apps_in(&self, cx: &Cx, path: u64, arm: Option<ConId>, t: &Tm, lam: usize, out: &mut Vec<App>) {
+        let mut push = |app: Tm| {
+            let mut fv = BTreeSet::new();
+            crate::core::free_vars(&app, 0, &mut fv);
+            let known = fv.iter().all(|i| *i >= lam);
+            let tm = if known && lam > 0 { crate::core::rename_free(&app, 0, &|i| i - lam) } else { app };
+            out.push(App { cx: cx.clone(), path, tm, known, arm });
+        };
+        match t {
+            Tm::App(..) | Tm::Def(_) | Tm::TyCon(_) | Tm::Con(_) => {
+                let (h, args) = t.spine();
+                if matches!(h, Tm::Def(_) | Tm::TyCon(_) | Tm::Con(_)) {
+                    push(t.clone());
+                } else {
+                    self.condition_apps_in(cx, path, arm, h, lam, out);
+                }
+                for a in args {
+                    self.condition_apps_in(cx, path, arm, a, lam, out);
+                }
+            }
+            Tm::TyConApp(_, xs) | Tm::ConApp(_, xs) => {
+                let h = match t {
+                    Tm::TyConApp(tid, _) => Tm::TyCon(*tid),
+                    Tm::ConApp(c, _) => Tm::Con(*c),
+                    _ => unreachable!(),
+                };
+                push(xs.iter().fold(h, |f, x| Tm::App(Rc::new(f), Rc::new(x.clone()), Icit::Expl, Mult::Many, Default::default())));
+                for x in xs {
+                    self.condition_apps_in(cx, path, arm, x, lam, out);
+                }
+            }
+            // A `match` on a value here: each arm with its fields as the
+            // scrutinee's and its path condition a fact.
+            Tm::Case(s, c) if lam == 0 => {
+                self.condition_apps_in(cx, path, arm, s, 0, out);
+                let sv = self.eval(cx, s);
+                let is = |k: ConId| {
+                    let (tt, ff) = (self.bool_lit(true), self.bool_lit(false));
+                    let test = crate::core::CaseTm { branches: vec![(k, self.g.cons[k.0 as usize].fields.len(), tt)], lits: vec![], default: Some(ff) };
+                    self.eval(cx, &Tm::Case(s.clone(), Rc::new(test)))
+                };
+                let arm = |which: String, con: Option<ConId>, facts: Vec<Val>, fields: Vec<Val>, body: &Tm, out: &mut Vec<App>| {
+                    let mut acx = cx.clone();
+                    for f in facts {
+                        acx.assume(f);
+                    }
+                    let mut env = cx.env();
+                    for f in fields {
+                        env.push(f);
+                    }
+                    let b = quote(&self.g, cx.lvl(), &eval(&self.g, &env, body));
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    (path, format!("{s:?}"), which).hash(&mut h);
+                    self.condition_apps_in(&acx, h.finish(), con.or(arm), &b, 0, out);
+                };
+                for (k, n, body) in &c.branches {
+                    let fields = (0..*n).map(|i| self.eval(cx, &Tm::Field(s.clone(), *k, i, Default::default()))).collect();
+                    arm(format!("{k:?}"), (*n > 0).then_some(*k), vec![is(*k)], fields, body, out);
+                }
+                for (l, body) in &c.lits {
+                    let eq = Self::prim_val(Prim::Eq, vec![sv.clone(), Val::Lit(l.clone())]);
+                    arm(format!("{l:?}"), None, vec![eq], Vec::new(), body, out);
+                }
+                if let Some(d) = &c.default {
+                    let mut facts: Vec<Val> = c.branches.iter().map(|(k, _, _)| self.is_bool(is(*k), false)).collect();
+                    for (l, _) in &c.lits {
+                        facts.push(self.is_bool(Self::prim_val(Prim::Eq, vec![sv.clone(), Val::Lit(l.clone())]), false));
+                    }
+                    arm("_".into(), None, facts, Vec::new(), d, out);
+                }
+            }
+            _ => {
+                t.any_sub(|x, n| {
+                    self.condition_apps_in(cx, path, arm, x, lam + n, out);
+                    false
+                });
+            }
+        }
+    }
+
+    /// What a use of `h` brings conditions from, as a note names it.
+    fn conditions_owner(&self, h: &Tm) -> Who {
+        let shown = |t: &Tm| format!("`{}`", crate::core::show_marked(&self.g, &Vec::<Name>::new(), t));
+        match h {
+            Tm::Def(d) if self.alias_preds.contains_key(d) => Who::Type(shown(h)),
+            Tm::TyCon(t) | Tm::TyConApp(t, _) => Who::Type(shown(&Tm::TyCon(*t))),
+            Tm::Con(c) | Tm::ConApp(c, _) => Who::Constructor(shown(&Tm::Con(*c))),
+            _ => Who::Signature(shown(h)),
+        }
+    }
+
+    /// Whether `h` is a declaration of this module with conditions that
+    /// `conditions` gives.
+    fn has_conditions(&self, h: &Tm) -> bool {
+        let here = |m: &Name| **m == *self.cur;
+        match h {
+            Tm::Def(d) => {
+                here(&self.g.defs[d.0 as usize].module) && (self.alias_preds.contains_key(d) || self.specs.contains_key(d))
+            }
+            Tm::TyCon(t) | Tm::TyConApp(t, _) => here(&self.g.tys[t.0 as usize].module) && self.ty_conds.contains_key(t),
+            Tm::Con(c) | Tm::ConApp(c, _) => here(&self.g.tys[self.g.cons[c.0 as usize].ty.0 as usize].module) && self.con_invs.contains_key(c),
+            _ => false,
+        }
+    }
+
+    /// The conditions the application `v` brings with it (`spec_calls`),
+    /// at its arguments: a value about which they speak and the use
+    /// doesn't give (an alias's subject) is a new local of `cx`.
+    fn conditions(&mut self, cx: &mut Cx, v: &Val) -> Vec<Val> {
+        let t = quote(&self.g, cx.lvl(), v);
+        let (h, args): (Tm, Vec<&Tm>) = match &t {
+            Tm::TyConApp(tid, xs) => (Tm::TyCon(*tid), xs.iter().collect()),
+            Tm::ConApp(c, xs) => (Tm::Con(*c), xs.iter().collect()),
+            _ => {
+                let (h, args) = t.spine();
+                (h.clone(), args.into_iter().map(|a| &**a).collect())
+            }
+        };
+        let h = &h;
+        let mut env: Vec<Val> = args.iter().map(|a| self.eval(cx, a)).collect();
+        let inst = |e: &Elab, ps: &[Pred], env: &[Val]| ps.iter().map(|p| e.inst_pred(p, env.to_vec())).collect::<Vec<Val>>();
+        match h {
+            Tm::Def(d) => {
+                if let Some(preds) = self.alias_preds.get(d).cloned() {
+                    let base = crate::core::unfold(&self.g, v).unwrap_or(Val::Error);
+                    let l = cx.bind("_", base, Mult::Zero);
+                    env.push(Val::var(l));
+                    return inst(self, &preds, &env);
+                }
+                let Some(spec) = self.specs.get(d).cloned() else { return Vec::new() };
+                if env.len() != spec.n_binders {
+                    return Vec::new();
+                }
+                // Its parameters' and result's types: refinements in them
+                // are aliases, whose conditions are found in turn.
+                let mut out = Vec::new();
+                let mut ty = eval(&self.g, &crate::core::Env::new(), &self.g.defs[d.0 as usize].ty);
+                for a in &env {
+                    let Val::Pi(_, _, _, dom, c, _) = self.force(&ty) else { break };
+                    out.push((*dom).clone());
+                    ty = apply_closure(&self.g, &c, a.clone());
+                }
+                out.push(ty);
+                env.push(v.clone());
+                out.extend(inst(self, &spec.preds, &env));
+                out
+            }
+            Tm::TyCon(tid) if env.len() >= self.g.tys[tid.0 as usize].params.len() => {
+                inst(self, &self.ty_conds.get(tid).cloned().unwrap_or_default(), &env)
+            }
+            Tm::Con(c) if env.len() >= self.g.arity_con(*c) => inst(self, &self.con_invs.get(c).cloned().unwrap_or_default(), &env),
+            _ => Vec::new(),
+        }
+    }
+
+    /// A call of `callee` that a use by `caller` at `span` brings in with
+    /// the conditions of what it uses (`spec_calls`): its arguments, if
+    /// they are values there.
+    fn spec_call(&mut self, cx: &Cx, caller: DefId, callee: DefId, args: Option<Vec<Val>>, span: Span, via: String) {
+        self.calls.push(CallRec { caller, callee, args: Vec::new(), same: Vec::new(), span, conds: Vec::new() });
+        self.spec_vias.entry(span).or_insert_with(|| via.clone());
+        let n = self.specs.get(&callee).map_or_else(|| self.fn_meta.get(&callee).map_or(0, |m| m.n_binders()), |s| s.n_binders);
+        let Some(args) = args.filter(|a| a.len() >= n) else { return };
+        let measured = |d: DefId| self.specs.get(&d).is_some_and(|s| s.measure.is_some());
+        let (mine, theirs) = (measured(caller), measured(callee));
+        if mine && theirs {
+            self.measure_obligation(cx, callee, &args[..n], span, span, Some(via));
+            return;
+        }
+        self.saturated_heads.insert(span);
+        if !mine && !theirs && self.notes_rec_call(caller, callee) {
+            self.note_rec_call_at(cx, caller, callee, args[..n].to_vec(), span, Some(via));
+        }
     }
 
     /// The promises the module's function bodies make (#102): explicit
@@ -317,6 +580,7 @@ impl Elab {
         let v = self.termination_verdict(&fns, calls, &held, &rec_calls);
         self.elem_conds.clear();
         self.elem_cond_at.clear();
+        self.spec_vias.clear();
         for d in v.errors {
             self.err(d);
         }
@@ -374,7 +638,7 @@ impl Elab {
                 v.errors.push(
                     Diagnostic::error(
                         "E0302",
-                        format!("`{}` is `partial` (it may not terminate), so `{}` cannot call it", callee.name, caller.name),
+                        format!("`{}` is `partial`, so `{}` cannot call it", callee.name, caller.name),
                         c.span,
                     )
                     .with_help(format!("mark `{}` as `partial fn` too", caller.name)),
@@ -392,11 +656,26 @@ impl Elab {
             if metas.iter().all(|m| m.partial || m.decreasing) {
                 // `decreasing` measures are proof obligations at each call in the group (§5.3).
                 let total: Vec<DefId> = members.iter().zip(&metas).filter(|(_, m)| !m.partial).map(|(d, _)| *d).collect();
+                v.errors.extend(self.measure_lengths(&total));
                 v.measured.push(total.clone());
                 // A recursive use that isn't a full call can't have its measure checked.
                 for c in calls.iter().filter(|c| total.contains(&c.caller) && members.contains(&c.callee)) {
                     if !self.saturated_heads.contains(&c.span) {
                         let name = self.fn_meta.get(&c.callee).map(|m| m.name.clone()).unwrap_or_default();
+                        // Brought in with what a use uses, on a lambda's
+                        // parameter in its conditions.
+                        if self.spec_vias.contains_key(&c.span) {
+                            v.errors.push(
+                                Diagnostic::error(
+                                    "E0303",
+                                    format!("`{name}` is called here on a lambda's parameter in a condition, so its `decreasing` measure can't be checked"),
+                                    c.span,
+                                )
+                                .with_label("recursive call inside a condition's lambda")
+                                .with_help(format!("state the condition without calling `{name}` inside a lambda, e.g. with a `match`, or make the recursion structural")),
+                            );
+                            continue;
+                        }
                         v.errors.push(
                             Diagnostic::error(
                                 "E0303",
@@ -544,8 +823,10 @@ impl Elab {
                 let file = self.sources.get(&self.cur);
                 let line = |sp: Span| file.map_or(0, |f| f.line_col(sp.start).0);
                 let note = (!cycle.is_empty() && turn.len() > 1).then(|| {
-                    let steps: Vec<String> =
-                        turn.iter().map(|x| format!("`{}` calls `{}` on line {}", name_of(x.caller), name_of(x.callee), line(x.span))).collect();
+                    let steps: Vec<String> = turn
+                        .iter()
+                        .map(|x| format!("`{}` calls `{}` on line {}", name_of(x.caller), name_of(x.callee), line(x.span)))
+                        .collect();
                     format!("the cycle: {}", steps.join(", then "))
                 });
                 let msg = if members.len() == 1 && turn.len() <= 1 {
@@ -589,11 +870,57 @@ impl Elab {
                 v.errors.push(d.with_help(help));
             }
         }
+        // A call a use brings in with what it uses: which, and the call.
+        for d in &mut v.errors {
+            if let Some(n) = self.spec_vias.get(&d.span) {
+                if !d.notes.contains(n) {
+                    d.notes.insert(0, n.clone());
+                }
+            }
+        }
         v
     }
 }
 
 impl Elab {
+    /// A group that calls each other shares one measure, so its written
+    /// measures must have the same number of parts (§5.3): E0304 at the
+    /// first, in the source, whose length differs from the first's.
+    fn measure_lengths(&self, group: &[DefId]) -> Option<Diagnostic> {
+        let mut measured: Vec<(DefId, usize, String, Span)> = group
+            .iter()
+            .filter_map(|d| self.specs.get(d)?.measure.as_ref().map(|(c, t, sp)| (*d, c.len(), t.clone(), *sp)))
+            .collect();
+        measured.sort_by_key(|m| m.3.start);
+        let first = measured.first()?.clone();
+        let odd = measured.iter().find(|m| m.1 != first.1)?.clone();
+        let meta = |d: DefId| self.fn_meta.get(&d).cloned().unwrap_or_default();
+        let names: Vec<String> = measured.iter().map(|m| format!("`{}`", meta(m.0).name)).collect();
+        let names = match names.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+            _ => names.concat(),
+        };
+        let verb = if measured.iter().all(|m| !meta(m.0).is_fn) { "use" } else { "call" };
+        let parts = |k: usize| if k == 1 { "1 part".to_string() } else { format!("{k} parts") };
+        // The shorter measure, padded with zeros to the longer's length.
+        let (short, long) = if first.1 < odd.1 { (&first, &odd) } else { (&odd, &first) };
+        let inner = match short.2.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+            Some(t) if short.1 > 1 => t.to_string(),
+            _ => short.2.clone(),
+        };
+        let padded = format!("({inner}{})", ", 0".repeat(long.1 - short.1));
+        Some(
+            Diagnostic::error("E0304", format!("{names} {verb} each other, so their measures must have the same number of parts"), odd.3)
+                .with_label(parts(odd.1))
+                .with_note(format!("`{}`'s measure, `{}`, has {}", meta(first.0).name, first.2, parts(first.1)))
+                .with_help(format!(
+                    "give `{}`'s measure {} too, such as `decreasing {padded}`",
+                    meta(short.0).name,
+                    parts(long.1)
+                )),
+        )
+    }
+
     /// Set up guessing a measure for a recursive group with none written
     /// (#641): every member a total function, every recursive call a full
     /// call, and candidates for each. False if it can't be.
@@ -913,4 +1240,36 @@ fn app_icits(t: &Tm) -> Vec<Icit> {
     }
     out.reverse();
     out
+}
+
+/// The declaration `t` applies, in either form of application.
+fn head_of(t: &Tm) -> &Tm {
+    match t {
+        Tm::TyConApp(..) | Tm::ConApp(..) => t,
+        _ => t.head(),
+    }
+}
+
+/// What a use brings conditions from (`spec_calls`): shown, for a note.
+enum Who {
+    Signature(String),
+    Type(String),
+    Constructor(String),
+}
+
+/// An application in a condition (`condition_apps`): where it is, with
+/// the facts of the arms it is in, which arm, and whether its arguments
+/// are values there (not on a lambda's parameter).
+struct App {
+    cx: Cx,
+    path: u64,
+    tm: Tm,
+    known: bool,
+    /// The innermost arm it is in that binds fields: its constructor.
+    arm: Option<ConId>,
+}
+
+/// Whether `t` reads a field (an arm's, in `condition_apps`).
+fn has_field(t: &Tm) -> bool {
+    matches!(t, Tm::Field(..)) || t.any_sub(|x, _| has_field(x))
 }
