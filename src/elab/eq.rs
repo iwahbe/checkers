@@ -309,9 +309,40 @@ impl Elab {
         Some(eval(&self.g, &crate::core::Env::from(args.to_vec()), &r.ty))
     }
 
+    /// `std.bag`'s builtins count values with `==` (§13.2): each compares
+    /// values of its type parameters, as a function whose body uses `==` on
+    /// them does.
+    fn bag_reqs(&mut self) {
+        let bag: Vec<DefId> = (0..self.g.defs.len())
+            .filter(|&i| {
+                let d = &self.g.defs[i];
+                &*d.module == "std.bag" && d.body.is_none() && !self.eq_reqs.contains_key(&DefId(i as u32))
+            })
+            .map(|i| DefId(i as u32))
+            .collect();
+        for d in bag {
+            // Its leading binders that are types.
+            let mut reqs = Vec::new();
+            let mut v = eval(&self.g, &crate::core::Env::new(), &self.g.defs[d.0 as usize].ty);
+            let mut k = 0;
+            while let Val::Pi(_, _, _, dom, c, _) = self.force(&v) {
+                if matches!(self.force(&dom), Val::Univ(_)) {
+                    reqs.push((quote(&self.g, k + 1, &Val::var(k)), k + 1));
+                }
+                v = apply_closure(&self.g, &c, Val::var(k));
+                k += 1;
+            }
+            // A signature not elaborated yet: at a later call.
+            if !reqs.is_empty() {
+                self.require(d, reqs, None);
+            }
+        }
+    }
+
     /// (b): close the requirements over this module's uses of generic
     /// functions and dictionaries, then check every use.
     pub(super) fn resolve_insts(&mut self) {
+        self.bag_reqs();
         let mut uses = std::mem::take(&mut self.insts);
         uses.extend(std::mem::take(&mut self.dict_insts));
         self.resolve_descs(&uses);
