@@ -1198,3 +1198,141 @@ lemma down_more l : l~Nat, 3 <= l, model.unfolded k_marked KM (k_def 2) [Integer
     ensures model.unfolds_within k_marked KM (k_def 2) [Integer 3] l
     proof
         have model.unfolds_within_more k_marked KM (k_def 2) [Integer 3] 3 l
+
+# ── `buildable`: a fact's store; the completed model ────────────────────────
+
+# `f` never reads its argument, so unfolding gives the fact a value even
+# where the store in it has none: with `U` `Unsized`, the normal forms
+# have no store at `U`. In the meaning `f`'s argument, and so the fact,
+# then has no value, so `refutes` refuses the fact (`buildable`). With `U`
+# `Countable` the store has a normal form, and the query is refuted. The
+# model gives `u`, and the array stored into is a constant one, so the
+# store is all that has no value.
+let IGNORED = b"(set-logic ALL)(declare-sort U 0)(declare-const u U)(define-fun f ((x (Array U Int))) Int 0)(assert (= (f (store ((as const (Array U Int)) 0) u 1)) 0))(assert (not false))(check-sat)"
+
+fn u_given domain -> m : domain~(Nat -> List Sort -> Domain), m~Model
+    model_with (constant (Element 0)) NO_ARRAYS domain 10
+
+fn ig_normal m -> n : m~Model, n~Model
+    model.normal_arrays (term.signature (context IGNORED)) m
+
+check model.eval_unfolding (context IGNORED) (ig_normal (u_given (\_ _ -> Unsized))) (fact IGNORED 0) == Ok (Truth True)
+check not (model.buildable (context IGNORED) (u_given (\_ _ -> Unsized)) (fact IGNORED 0))
+check not (model.refutes (context IGNORED) (goal IGNORED) (u_given (\_ _ -> Unsized)))
+check model.eval (context IGNORED) (model.completed (context IGNORED) (u_given (\_ _ -> Unsized)) (\_ _ -> 1)) (fact IGNORED 0) == Err (NotGiven (Prim term.Store))
+check model.buildable (context IGNORED) (u_given (\_ _ -> Countable)) (fact IGNORED 0)
+check model.refutes (context IGNORED) (goal IGNORED) (u_given (\_ _ -> Countable))
+check model.eval (context IGNORED) (model.completed (context IGNORED) (u_given (\_ _ -> Countable)) (\_ _ -> 1)) (fact IGNORED 0) == Ok (Truth True)
+
+# The same store in the goal: refused where `U` is `Unsized`, refuted where
+# it is `Countable`.
+let GOAL_STORE = b"(set-logic ALL)(declare-sort U 0)(declare-const u U)(assert (not (= (select (store ((as const (Array U Int)) 0) u 1) u) 0)))(check-sat)"
+
+check not (model.buildable (context GOAL_STORE) (u_given (\_ _ -> Unsized)) (goal GOAL_STORE))
+check not (model.refutes (context GOAL_STORE) (goal GOAL_STORE) (u_given (\_ _ -> Unsized)))
+check model.buildable (context GOAL_STORE) (u_given (\_ _ -> Countable)) (goal GOAL_STORE)
+check model.refutes (context GOAL_STORE) (goal GOAL_STORE) (u_given (\_ _ -> Countable))
+
+# A `lambda` is never buildable; a term without one or a store is.
+check not (model.buildable (context LAM_FACT) NOTHING (fact LAM_FACT 0))
+check not (model.buildable (context LAM_GOAL) NOTHING (goal LAM_GOAL))
+check model.buildable (context NO_LAM) NOTHING (goal NO_LAM)
+check model.buildable (context X) UNSIZED (fact X 0)
+
+# The completed model of `K`: each definition answers its body's value
+# within `fuel_of`'s levels, here 3 at every call, and the rest of the
+# base completion's answers are kept. (3 levels don't meet `terminates`:
+# `down` at a large argument needs more. The checks below don't ask it.)
+fn def_axiom src i -> a : src~Bytes, i~Nat, a~Axiom
+    let (n, d) = def_at src i
+    model.definition_axiom n d
+
+fn k_completed -> m : m~Model
+    model.completed k_marked KM (\_ _ -> 3)
+
+check k_completed.funs (k_def 0) [Integer 1] == Some (Integer 2)
+check k_completed.funs (k_def 1) [Integer 1] == Some (Integer 4)
+check k_completed.funs (k_def 2) [Integer 3] == Some (Integer 0)
+check k_completed.funs 0 [Integer 2] == k_base.funs 0 [Integer 2]
+# Every fact holds in it, read as the model gives it (`AsGiven`).
+check model.holds_all k_marked k_completed (facts K)
+# Each definition's equation, at a value of its parameter.
+check model.holds_at k_marked k_completed (def_axiom K 1) [Integer 1]
+check model.holds_at k_marked k_completed (def_axiom K 2) [Integer 3]
+
+# The four lemmas about `completed`, used from here, where `completed` is
+# sealed. In a proof the prover doesn't run `refutes`, `buildable`,
+# `sort_of`, `eval_unfolding` or `term.defs` at a closed term, so each
+# lemma takes what it needs of those as premises, which `check`s show.
+#
+# A context without definitions: `terminates` asks nothing, and is proved
+# (`completed_defines` says nothing there).
+let NO_DEF = b"(set-logic ALL)(declare-const x Int)(assert (= x 1))(assert (not false))(check-sat)"
+
+let X_IS_1 = with_x (Integer 1)
+
+fn no_def_c -> c : c~Context
+    context NO_DEF
+
+fn fuel_one n vs -> k : n~Nat, vs~List Value, k~Nat
+    1
+
+check term.defs no_def_c == []
+check model.refutes no_def_c (goal NO_DEF) X_IS_1
+check model.buildable no_def_c X_IS_1 (fact NO_DEF 0)
+check term.sort_of (term.signature no_def_c) [] (fact NO_DEF 0) == Ok Bool
+check model.eval_unfolding no_def_c (model.normal_arrays (term.signature no_def_c) X_IS_1) (fact NO_DEF 0) == Ok (Truth True)
+
+lemma no_def_completed n d vs r : n~Nat, d~Def, vs~List Value, r~model.Read, term.defs no_def_c == [],
+                                  model.refutes no_def_c (goal NO_DEF) X_IS_1, model.buildable no_def_c X_IS_1 (fact NO_DEF 0),
+                                  term.sort_of (term.signature no_def_c) [] (fact NO_DEF 0) == Ok Bool,
+                                  model.eval_unfolding no_def_c (model.normal_arrays (term.signature no_def_c) X_IS_1) (fact NO_DEF 0) == Ok (Truth True)
+    ensures model.gives no_def_c (model.completed no_def_c X_IS_1 fuel_one) r
+            and model.has_value no_def_c (model.completed no_def_c X_IS_1 fuel_one) (fact NO_DEF 0)
+            and model.holds no_def_c (model.completed no_def_c X_IS_1 fuel_one) (fact NO_DEF 0)
+            and (list.contains (term.defs no_def_c) (n, d)
+                 implies model.holds_at no_def_c (model.completed no_def_c X_IS_1 fuel_one) (model.definition_axiom n d) vs)
+    proof
+        have model.completed_total no_def_c X_IS_1 fuel_one r
+        have model.completed_has_value no_def_c X_IS_1 fuel_one (fact NO_DEF 0) Bool
+        have model.completed_refines no_def_c X_IS_1 fuel_one (fact NO_DEF 0) (Truth True)
+        have model.holds_is no_def_c (model.completed no_def_c X_IS_1 fuel_one) (fact NO_DEF 0)
+
+# A context with a definition, `one`, whose body is a constant. Here
+# `terminates` is the lemma's premise, not proved: it is about
+# `unfolds_within`, so about `unfolded`, which is sealed outside
+# `smt.model`. The `check`s show `unfolds_within` at sample values.
+let ONE_DEF = b"(set-logic ALL)(define-fun one ((x Int)) Int 1)(assert (= (one 5) 1))(assert (not false))(check-sat)"
+
+fn one_c -> c : c~Context
+    context ONE_DEF
+
+fn one_n -> n : n~Nat
+    let (n, _) = def_at ONE_DEF 0
+    n
+
+check model.unfolds_within one_c NOTHING one_n [Integer 5] 1
+check model.unfolds_within one_c NOTHING one_n [Integer 0] 1
+check model.unfolds_within one_c NOTHING one_n [Integer (0 - 7)] 1
+check model.refutes one_c (goal ONE_DEF) NOTHING
+check model.buildable one_c NOTHING (fact ONE_DEF 0)
+check term.sort_of (term.signature one_c) [] (fact ONE_DEF 0) == Ok Bool
+check model.eval_unfolding one_c (model.normal_arrays (term.signature one_c) NOTHING) (fact ONE_DEF 0) == Ok (Truth True)
+
+lemma one_completed n d vs r : n~Nat, d~Def, vs~List Value, r~model.Read, list.contains (term.defs one_c) (n, d),
+                               terminates: (forall n2 d2 vs2 : n2~Nat, d2~Def, vs2~List Value, list.contains (term.defs one_c) (n2, d2),
+                                            model.values_of_sorts one_c (model.completed_base one_c NOTHING) (term.var_sorts d2.params) vs2,
+                                            model.unfolds_within one_c NOTHING n2 vs2 (fuel_one n2 vs2)),
+                               model.refutes one_c (goal ONE_DEF) NOTHING, model.buildable one_c NOTHING (fact ONE_DEF 0),
+                               term.sort_of (term.signature one_c) [] (fact ONE_DEF 0) == Ok Bool,
+                               model.eval_unfolding one_c (model.normal_arrays (term.signature one_c) NOTHING) (fact ONE_DEF 0) == Ok (Truth True)
+    ensures model.holds_at one_c (model.completed one_c NOTHING fuel_one) (model.definition_axiom n d) vs
+            and model.gives one_c (model.completed one_c NOTHING fuel_one) r
+            and model.has_value one_c (model.completed one_c NOTHING fuel_one) (fact ONE_DEF 0)
+            and model.holds one_c (model.completed one_c NOTHING fuel_one) (fact ONE_DEF 0)
+    proof
+        have model.completed_defines one_c NOTHING fuel_one (goal ONE_DEF) n d vs
+        have model.completed_total one_c NOTHING fuel_one r
+        have model.completed_has_value one_c NOTHING fuel_one (fact ONE_DEF 0) Bool
+        have model.completed_refines one_c NOTHING fuel_one (fact ONE_DEF 0) (Truth True)
+        have model.holds_is one_c (model.completed one_c NOTHING fuel_one) (fact ONE_DEF 0)
