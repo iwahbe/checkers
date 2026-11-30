@@ -3185,7 +3185,7 @@ pub(crate) fn mentions_free(e: &Expr, name: &str) -> bool {
 /// Whether `name` occurs free in `e`, anywhere in it (a `match`, a
 /// lambda, a block): a predicate mentioning a function's result is its
 /// postcondition.
-fn mentions(e: &Expr, name: &str) -> bool {
+pub(super) fn mentions(e: &Expr, name: &str) -> bool {
     super::classes::mentions_var(e, name)
 }
 

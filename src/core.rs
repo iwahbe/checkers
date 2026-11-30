@@ -2396,7 +2396,7 @@ fn show_arrow<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm) -> String 
     };
     let anon_dom = matches!(head_def(a), Some(d) if is_anon_alias(g, d));
     match i {
-        Icit::Expl if anon_dom && *m != Mult::Zero => format!("{mul}{dom} -> {cod}"),
+        Icit::Expl if anon_dom => format!("{mul}{dom} -> {cod}"),
         // A dictionary (`$d0`, #615): its class clause alone.
         Icit::Impl if x.starts_with("$d") => format!("{{{dom}}} -> {cod}"),
         Icit::Impl => format!("{{{x2}~{mul}{dom}}} -> {cod}"),
