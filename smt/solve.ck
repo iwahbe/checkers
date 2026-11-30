@@ -183,15 +183,19 @@ fn rounds p goal lim inputs known shapes budget round -> r : p~Prepared c, goal~
                                             # happens; never an answer.
                                             Outcome (Unknown (Unsupported "the arithmetic check found only clauses the search already had") None) (lim.work - f.left) 0 round
                                         else
-                                            let more = fresh_of checked.instances f.known [] f.left
-                                            if not more.done
-                                                Outcome (Unknown OutOfWork None) lim.work 0 round
-                                            else if f.steps != [] or more.steps != []
-                                                again p goal lim inputs more.known cands.list (f.steps ++ more.steps) more.left budget round
-                                            else if a.complete
-                                                Outcome (Unknown Incomplete None) (lim.work - more.left) 0 round
-                                            else
-                                                Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - more.left) 0 round
+                                            # Taken apart, so that the table
+                                            # reaches `fresh_of` unshared.
+                                            match f
+                                                Fresh found table left _ ->
+                                                    let more = fresh_of checked.instances table [] left
+                                                    if not more.done
+                                                        Outcome (Unknown OutOfWork None) lim.work 0 round
+                                                    else if found != [] or more.steps != []
+                                                        again p goal lim inputs more.known cands.list (found ++ more.steps) more.left budget round
+                                                    else if a.complete
+                                                        Outcome (Unknown Incomplete None) (lim.work - more.left) 0 round
+                                                    else
+                                                        Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - more.left) 0 round
                             Short           ->
                                 Outcome (Unknown (Unsupported "an explanation of an equality ran out of fuel") None) (lim.work - checked.left) 0 round
                             NoWork          -> Outcome (Unknown OutOfWork None) (lim.work - checked.left) 0 round
@@ -207,11 +211,14 @@ fn rounds p goal lim inputs known shapes budget round -> r : p~Prepared c, goal~
                                     # it happens; never an answer.
                                     Outcome (Unknown (Unsupported "the equality check found only clauses the search already had") None) (lim.work - f.left) 0 round
                                 else
-                                    let more = fresh_of checked.instances f.known [] f.left
-                                    if not more.done
-                                        Outcome (Unknown OutOfWork None) lim.work 0 round
-                                    else
-                                        again p goal lim inputs more.known cands.list (f.steps ++ more.steps) more.left budget round
+                                    # Taken apart, as above.
+                                    match f
+                                        Fresh found table left _ ->
+                                            let more = fresh_of checked.instances table [] left
+                                            if not more.done
+                                                Outcome (Unknown OutOfWork None) lim.work 0 round
+                                            else
+                                                again p goal lim inputs more.known cands.list (found ++ more.steps) more.left budget round
             Failed what                   -> Outcome (Unknown (Unsupported ("the search erred: " ++ what)) None) work 0 round
             Exhausted                     -> Outcome (Unknown OutOfWork None) work 0 round
 
@@ -318,14 +325,12 @@ fn fresh_of steps known acc budget -> r : steps~List Step, known~Steps, acc~List
 fn grown known -> r : known~Steps, r~Steps
     insert_all (flatten (array.to_list known.buckets)) (Steps (array.repeat (2 * len known.buckets) []) 0 known.weight)
 
-# The multipliers' sizes: each the square of its words (`term.size` of a
-# numeral).
+# The multipliers' sizes: each what an operation on it costs
+# (`term.number_cost`, as `term.size` of a numeral).
 fn multipliers_size ks -> r : ks~List Nat, r~Nat
     match ks
         []        -> 0
-        k :: rest ->
-            let w = term.numeral_words k
-            w * w + multipliers_size rest
+        k :: rest -> term.number_cost k + multipliers_size rest
 
 fn steps_size ss -> r : ss~List Step, r~Nat
     match ss
@@ -363,6 +368,7 @@ fn insert_all steps known -> r : steps~List Step, known~Steps, r~Steps
     match steps
         []        -> known
         s :: rest ->
+            # Taken apart, so that `array.set` updates the buckets in place.
             match known
                 Steps bs count weight ->
                     let b = step_hash s % len bs
@@ -673,6 +679,36 @@ fn split c atoms values v acc -> r : c~Context, atoms~Array Term, values~Array B
     else
         acc
 
+# What `equality` costs before it looks for conflicts: four units per atom
+# (looking at it, adding the terms it brings, at most two, and merging at
+# most once); for an equality, finding its left side's sort
+# (`term.sort_cost`, `sides`); and adding the terms to the e-graph, from an
+# empty one (`adding_cost`): an equality's sides, a predicate.
+fn equality_cost c atoms -> r : c~Context, atoms~Array Term, r~Nat
+    let ts = array.to_list atoms
+    4 * len atoms + sorting c ts + adding_cost euf.empty (brought ts)
+
+# Finding the sort of each equality's left side.
+fn sorting c ts -> r : c~Context, ts~List Term, r~Nat
+    match ts
+        []        -> 0
+        t :: rest ->
+            let here = match t
+                App (Prim Eq) [x, _] -> term.sort_cost (term.signature c) [] x
+                _                    -> 0
+            here + sorting c rest
+
+# The terms the atoms `ts` bring to the e-graph: an equality's sides, a
+# predicate itself (whether or not the equality is between `Bool`s,
+# which `sides` leaves out: at most this).
+fn brought ts -> r : ts~List Term, r~List Term
+    match ts
+        []        -> []
+        t :: rest ->
+            match t
+                App (Prim Eq) [x, y] -> x :: y :: brought rest
+                _                    -> if is_predicate t then t :: brought rest else brought rest
+
 # The equalities assigned true merged, in order.
 fn merge_all g eqs -> r : g~euf.Egraph, eqs~List (Term, Term, Term), r~euf.Egraph
     match eqs
@@ -710,16 +746,18 @@ record Assessed
 
 # The assignment `values` of `atoms`, checked against equality within
 # `budget`, and the datatype steps its e-graph calls for (`datatypes`,
-# with the `Shape`s of `shapes`). Charged: four units per atom (looking at
-# it, adding the terms it brings, at most two, and merging at most once),
-# a unit per pair of applications compared, the explanations' work
+# with the `Shape`s of `shapes`). Charged: `equality_cost` (the atoms
+# looked at, their sorts, and the terms they bring added); per pair of
+# applications compared, a unit, their heads and their arguments added
+# again (`congruence`); the explanations' work
 # (`euf.explain`: a unit per pair explained and per step made), and the
 # datatype pass's. Not charged: the e-graph's closure inside `add` and
 # `merge`, which its own fuel bounds (`count² + 1` per call, `count` the
 # terms added). Running out leaves no work (`NoWork`, `left` 0).
 fn equality c atoms values shapes budget -> r : c~Context, atoms~Array Term, values~Array Bool, shapes~List Candidate,
                                                 budget~Nat, r~Assessed, r.left <= budget
-    if 4 * len atoms > budget
+    let cost = equality_cost c atoms
+    if cost > budget
         Assessed NoWork euf.empty [] 0
     else
         let s = split c atoms values 0 (Kinds [] [] [] [])
@@ -727,7 +765,7 @@ fn equality c atoms values shapes budget -> r : c~Context, atoms~Array Term, val
         # The predicates' terms are added for their congruences; `against`
         # adds their arguments again, and uses the e-graph that gives.
         let g = add_terms g1 (s.holds ++ s.fails)
-        let left = budget - 4 * len atoms
+        let left = budget - cost
         let a = unequal_conflicts g unequal [] left
         let e = match a.found
             Conflicts first -> predicate_conflicts g s.holds s.fails first a.left
@@ -794,25 +832,40 @@ fn against g t fails steps budget -> r : g~euf.Egraph, t~Term, fails~List Term, 
 fn congruence g t u budget -> r : g~euf.Egraph, t~Term, u~Term, budget~Nat, r~Checked, r.left <= budget
     match (t, u)
         (App h xs, App k ys) ->
-            if h != k or list.length xs != list.length ys
-                Checked Consistent budget
+            # Comparing the heads (their sorts), then adding the arguments
+            # (`euf.add_all`: they are in `g` already, but it walks them).
+            let heads = term.size (App h [])
+            if heads > budget
+                Checked NoWork 0
+            else if h != k or list.length xs != list.length ys
+                Checked Consistent (budget - heads)
             else
-                let (g1, ks) = euf.add_all g xs
-                let (g2, ls) = euf.add_all g1 ys
-                match euf.explain_all g2 (differing ks ls) budget
-                    Some e ->
-                        match ending e
-                            Some NoWork -> Checked NoWork 0
-                            Some other  -> Checked other e.left
-                            None        ->
-                                let p = cert.eq t u
-                                let more = [Cong h xs ys, Structure p 0, Structure p 1, Structure p 2, Structure p 3]
-                                if list.length more > e.left
-                                    Checked NoWork 0
-                                else
-                                    Checked (Conflicts (e.steps ++ more)) (e.left - list.length more)
-                    None   -> Checked Consistent budget
+                let adding = heads + adding_cost g (xs ++ ys)
+                if adding > budget
+                    Checked NoWork 0
+                else
+                    let (g1, ks) = euf.add_all g xs
+                    let (g2, ls) = euf.add_all g1 ys
+                    explained_congruence g2 h xs ys (differing ks ls) (budget - adding)
         _                    -> Checked Consistent budget
+
+# The steps deriving `(= (h xs) (h ys))` from the explanations of `pairs`,
+# within `budget`; `Consistent` if they aren't all in one class.
+fn explained_congruence g h xs ys pairs budget -> r : g~euf.Egraph, h~term.Head, xs~List Term, ys~List Term,
+                                                      pairs~List (Nat, Nat), budget~Nat, r~Checked, r.left <= budget
+    match euf.explain_all g pairs budget
+        Some e ->
+            match ending e
+                Some NoWork -> Checked NoWork 0
+                Some other  -> Checked other e.left
+                None        ->
+                    let p = cert.eq (App h xs) (App h ys)
+                    let more = [Cong h xs ys, Structure p 0, Structure p 1, Structure p 2, Structure p 3]
+                    if list.length more > e.left
+                        Checked NoWork 0
+                    else
+                        Checked (Conflicts (e.steps ++ more)) (e.left - list.length more)
+        None   -> Checked Consistent budget
 
 # The pairs of arguments that differ.
 fn differing ks ls -> r : ks~List Nat, ls~List Nat, r~List (Nat, Nat)
@@ -842,10 +895,9 @@ fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step,
                     None    -> None
 
 # What making step `s`'s clause costs (`cert.step_clause`): a unit, and
-# about the size (`term.size`) of each atom it builds (not all of it for a
-# `Structure` of a term under a `let`, #919); for `Linear`, also
+# about the size (`term.size`) of each atom it builds; for `Linear`, also
 # `cert.farkas`'s check (`lia.farkas_cost`); for `Shape`, finding its
-# subject's sort. The cost is found by walking the step's terms, which is
+# subject's sort (`term.sort_cost`), its constructor and the constructors. The cost is found by walking the step's terms, which is
 # no longer than the cost; so when the work left falls short, at most that
 # walk was done unpaid. `step_inputs` is given only the steps the theory
 # checks make, never `Fact`, `NotGoal` or `Resolve`: their arms are there
@@ -874,7 +926,7 @@ fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
         Shape x k        ->
             let n = term.size x
             let (fields, ctors) = fields_of c x k
-            1 + k + ctors + n + (3 + fields) * (1 + n)
+            1 + k + ctors + term.sort_cost (term.signature c) [] x + (3 + fields) * (1 + n)
 
 fn lits_size ls -> r : ls~List Lit, r~Nat
     match ls
@@ -945,10 +997,9 @@ record Read
 # The assignment `values` of `atoms`, its e-graph `g` (from `equality`),
 # checked against arithmetic within `budget`, each stage charged before it
 # runs, but for the walk that finds its cost, which is no longer than the
-# cost: reading each atom (`reading_atom`); per literal a unit, its walk's
-# square (`lia.walk`: its constraint made) and its opaque terms' sizes
-# (`euf.add` walks each, and compares a `let` or `lambda` in one with every
-# leaf, `binder_leaves`); twice the e-graph's terms and a unit per opaque
+# cost: reading each atom (`reading_atom`); per literal a unit, making its
+# constraint (`lia.made`) and adding its opaque terms to the e-graph
+# (`adding_cost`); twice the e-graph's terms and a unit per opaque
 # term (the tables of `classes`); then, for the class literals and the
 # numbering (`renumbered`), ten units per pair of a class, the e-graph's
 # terms, a unit per opaque term and per literal given, and the literals'
@@ -1023,7 +1074,7 @@ fn read c atoms values v acc -> r : c~Context, atoms~Array Term, values~Array Bo
     if v < len atoms and acc.done
         let t = atoms[v]
         let b = v < len values and values[v]
-        let cost = reading_atom t
+        let cost = reading_atom c t
         if cost > acc.left
             Read [] [] 0 False
         else
@@ -1046,17 +1097,15 @@ fn read c atoms values v acc -> r : c~Context, atoms~Array Term, values~Array Bo
         acc
 
 # What reading atom `t` costs: a unit and its walk (`lia.walk`: whether
-# it is a comparison); for an equality, its left side's size (`term.size`:
-# its sort found), its sides' sizes, and their walks squared (whether each
-# is one term to arithmetic, `opaque_term`: `cert.sum_of`, which appends
-# at each `+` and `-`, and a comparison of the side with itself). The cost
-# is found by walks no longer than it.
-fn reading_atom t -> r : t~Term, r~Nat
+# it is a comparison); for an equality, finding its left side's sort
+# (`term.sort_cost`), and for each side, whether it is one term to
+# arithmetic (`opaque_term`: `cert.sum_of`, `lia.made_sum`, and a
+# comparison of the side with itself, its size). The cost is found by
+# walks no longer than it.
+fn reading_atom c t -> r : c~Context, t~Term, r~Nat
     match t
         App (Prim Eq) [x, y] ->
-            let w = lia.walk_sum x
-            let v = lia.walk_sum y
-            2 + 2 * term.size x + term.size y + w * w + v * v
+            2 + term.sort_cost (term.signature c) [] x + term.size x + term.size y + lia.made_sum x + lia.made_sum y
         _                    -> 1 + lia.walk t
 
 # An equality's sides, if they are `Int`s.
@@ -1087,42 +1136,56 @@ record Opaque
 # Each literal's constraint (`cert.constraints`), its opaque terms added
 # to `g` and numbered by it (`lia.Numbered`), and each occurrence of an
 # opaque term with its number, in order. Charged before each: a unit and
-# the walk's square (`lia.walk`) for the constraint, then each opaque
-# term's size (`euf.add` walks it).
+# making the constraint (`lia.made`), then adding its opaque terms
+# (`adding_cost`).
 fn opaque g ls ns acc budget -> r : g~euf.Egraph, ls~List (Lit, Origin), ns~List lia.Numbered, acc~List (Term, Nat),
                                     budget~Nat, r~Opaque, r.left <= budget
     match ls
         []             -> Opaque g (list.reverse ns) (list.reverse acc) budget True
         (l, _) :: rest ->
-            let w = lia.walk l.atom
-            if 1 + w * w > budget
+            let making = 1 + lia.made l.atom
+            if making > budget
                 Opaque g [] [] 0 False
             else
                 match cert.constraints l
                     Some [k] ->
-                        let opaques = list.map (\(t, _) -> t) k.terms
-                        let adding = term.sizes opaques + binder_leaves opaques * (1 + euf.size g)
-                        if 1 + w * w + adding > budget
+                        let adding = adding_cost g (list.map (\(t, _) -> t) k.terms)
+                        if making + adding > budget
                             Opaque g [] [] 0 False
                         else
                             let (g1, ts, more) = added g k.terms [] acc
-                            opaque g1 rest (lia.Numbered l ts k.bound :: ns) more (budget - 1 - w * w - adding)
-                    _        -> opaque g rest ns acc (budget - 1 - w * w)
+                            opaque g1 rest (lia.Numbered l ts k.bound :: ns) more (budget - making - adding)
+                    _        -> opaque g rest ns acc (budget - making)
 
-# The sizes of the `let`s and `lambda`s in `ts` that `euf.add` keeps as
-# leaves (those reached through applications): it compares each with
-# every leaf the e-graph has (`find_leaf`), so each costs its size times
-# the e-graph's terms, at most.
-fn binder_leaves ts -> r : ts~List Term, r~Nat
+# What `euf.add` costs on `ts`, one after another: their sizes (it walks
+# each), and for each leaf it reaches (a `let` or a `lambda`, as a whole,
+# through applications), a comparison with every leaf the e-graph has
+# then (`euf.find_leaf`), each at most the reached leaf's size. With `s`
+# the reached leaves' sizes summed and `m` how many, the e-graph has at
+# most `euf.leaf_count g + m` leaves at each: `s (euf.leaf_count g + m)`.
+fn adding_cost g ts -> r : g~euf.Egraph, ts~List Term, r~Nat
+    let (s, m) = leaves_in ts (0, 0)
+    term.sizes ts + (if m == 0 then 0 else s * (euf.leaf_count g + m))
+
+# What `euf.lookup` costs on each of `ts`: as `adding_cost`, but it adds
+# no leaf: `s (euf.leaf_count g)`.
+fn lookup_cost g ts -> r : g~euf.Egraph, ts~List Term, r~Nat
+    let (s, m) = leaves_in ts (0, 0)
+    term.sizes ts + (if m == 0 then 0 else s * euf.leaf_count g)
+
+# The leaves `euf.add` and `euf.lookup` reach in `ts` (through
+# applications: a `let`, a `lambda` or a variable, as a whole): their
+# sizes summed and how many, added to `acc`.
+fn leaves_in ts acc -> r : ts~List Term, acc~(Nat, Nat), r~(Nat, Nat)
     match ts
-        []        -> 0
+        []        -> acc
         t :: rest ->
-            let here = match t
-                App _ args -> binder_leaves args
-                Let _ _    -> term.size t
-                Lam _ _ _  -> term.size t
-                Var _      -> 0
-            here + binder_leaves rest
+            let more = match t
+                App _ args -> leaves_in args acc
+                _          ->
+                    let (s, m) = acc
+                    (s + term.size t, m + 1)
+            leaves_in rest more
 
 fn added g ts nums acc -> r : g~euf.Egraph, ts~List (Term, Int), nums~List (Nat, Int), acc~List (Term, Nat),
                               r~(euf.Egraph, List (Nat, Int), List (Term, Nat))
@@ -1189,6 +1252,8 @@ fn classes g ts -> r : g~euf.Egraph, ts~List (Term, Nat), r~Classes
     let n = euf.size g
     grouped g ts (array.repeat n False) [] (array.repeat n None)
 
+# The arrays are arguments of their own, not a record's fields, so that
+# `array.set` updates them in place: nothing else refers to them.
 fn grouped g ts seen pairs marked -> r : g~euf.Egraph, ts~List (Term, Nat), seen~Array Bool,
                                          pairs~List (Term, Nat, Term, Nat), marked~Array (Option (Term, Nat)), r~Classes
     match ts
@@ -1267,12 +1332,12 @@ fn splits g marked eqs acc budget -> r : g~euf.Egraph, marked~Array (Option (Ter
     match eqs
         []             -> Splits (list.reverse acc) budget True
         (a, b) :: rest ->
-            # `a - b` made (its walk squared), its terms collected (each
-            # compared with those before it, at its size), and its opaque
-            # terms looked up (their sizes).
-            let w = lia.walk_sum a + lia.walk_sum b
-            let z = term.size a + term.size b
-            let cost = 1 + w * w + w * z + z
+            # `a - b` made (`lia.made_sum`), its terms collected (each
+            # compared with those before it, at most their sizes), and its
+            # opaque terms looked up (`lookup_cost`: no more than looking up
+            # `a` and `b`).
+            let d = App (Prim term.Sub) [a, b]
+            let cost = 1 + lia.made_sum d + lia.terms_sum d * (1 + term.size d) + lookup_cost g [a, b]
             if cost > budget
                 Splits [] 0 False
             else
@@ -1327,7 +1392,7 @@ fn in_marked g marked t -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), 
 # Charged: a unit per term looked at (in each pass), per pair of
 # constructor applications compared, per field compared, per step made and
 # per structure clause; per candidate looked at, with the true atoms it is
-# looked up in and its subject's size (`euf.lookup`); and, for the
+# looked up in and looking its subject up (`lookup_cost`); and, for the
 # candidates of the first round, a unit per subterm and per term of its
 # bucket in the table of those seen (`candidates`).
 
@@ -1358,28 +1423,30 @@ fn candidates c todo seen acc budget -> r : c~Context, todo~List Term, seen~Seen
     match todo
         []        -> Cands (list.reverse acc) budget True
         t :: rest ->
-            let bs = seen.buckets
-            let n = len bs
-            let b = if n == 0 then 0 else hash t 3 % n
-            let bucket = if b < n then bs[b] else []
-            let cost = 1 + list.length bucket
-            if cost > budget
-                Cands [] 0 False
-            else if list.contains bucket t or b >= n
-                candidates c rest seen acc (budget - cost)
-            else
-                let more = Seen (array.set bs b (t :: bucket))
-                match t
-                    App h args ->
-                        match candidate c h args
-                            Some x ->
-                                if cost + list.length acc > budget
-                                    Cands [] 0 False
-                                else
-                                    let found = if list.contains acc x then acc else x :: acc
-                                    candidates c (args ++ rest) more found (budget - cost - list.length acc)
-                            None   -> candidates c (args ++ rest) more acc (budget - cost)
-                    _          -> candidates c rest more acc (budget - cost)
+            # Taken apart, so that `array.set` updates the buckets in place.
+            match seen
+                Seen bs ->
+                    let n = len bs
+                    let b = if n == 0 then 0 else hash t 3 % n
+                    let bucket = if b < n then bs[b] else []
+                    let cost = 1 + list.length bucket
+                    if cost > budget
+                        Cands [] 0 False
+                    else if list.contains bucket t or b >= n
+                        candidates c rest (Seen bs) acc (budget - cost)
+                    else
+                        let more = Seen (array.set bs b (t :: bucket))
+                        match t
+                            App h args ->
+                                match candidate c h args
+                                    Some x ->
+                                        if cost + list.length acc > budget
+                                            Cands [] 0 False
+                                        else
+                                            let found = if list.contains acc x then acc else x :: acc
+                                            candidates c (args ++ rest) more found (budget - cost - list.length acc)
+                                    None   -> candidates c (args ++ rest) more acc (budget - cost)
+                            _          -> candidates c rest more acc (budget - cost)
 
 # The candidates of the atoms `atoms`, within `budget`, in a table sized
 # for them as `Atoms` is (`buckets_for`).
@@ -1556,15 +1623,15 @@ fn first_term g firsts a -> r : g~euf.Egraph, firsts~Array (Option Nat), a~Nat, 
 
 # `Shape x k` for each candidate whose `x` has no constructor application
 # in its class (or isn't in the e-graph) and whose tester, if any, is among
-# `holds`: a unit, the true atoms it is looked up in, and `x`'s size (its
-# lookup, `euf.lookup`).
+# `holds`: a unit, the true atoms it is looked up in, and looking `x` up
+# (`lookup_cost`).
 fn shape_steps g holds firsts shapes acc budget -> r : g~euf.Egraph, holds~List Term, firsts~Array (Option Nat),
                                                        shapes~List Candidate, acc~List Step, budget~Nat, r~Instances,
                                                        r.left <= budget
     match shapes
         []           -> Instances acc budget True
         cand :: rest ->
-            let cost = 1 + term.size cand.x + (if cand.tester == None then 0 else list.length holds)
+            let cost = 1 + lookup_cost g [cand.x] + (if cand.tester == None then 0 else list.length holds)
             if cost > budget
                 Instances [] 0 False
             else
@@ -1581,21 +1648,32 @@ fn shape_steps g holds firsts shapes acc budget -> r : g~euf.Egraph, holds~List 
 
 # The structure clauses of each equality between `Bool`s that a `SelCon`
 # or an `Inject` of `todo` names, added to `acc`: a unit per step looked
-# at, and per clause.
+# at, per clause, and finding its equality's sort (`term.sort_cost`): the
+# cost is found by finding it, which costs no more.
 fn bool_structure c todo acc budget -> r : c~Context, todo~List Step, acc~List Step, budget~Nat, r~Instances,
                                            r.left <= budget
     match todo
         []        -> Instances acc budget True
         s :: rest ->
+            # The equality's sort found first (`term.sort_cost`).
+            let sorting = match named_equality s
+                Some (App (Prim Eq) [x, _]) -> term.sort_cost (term.signature c) [] x
+                _                           -> 0
             let more = match bool_equality c s
                 Some p -> [Structure p 0, Structure p 1, Structure p 2, Structure p 3]
                 None   -> []
-            let cost = 1 + list.length more
+            let cost = 1 + sorting + list.length more
             if cost > budget then Instances [] 0 False else bool_structure c rest (more ++ acc) (budget - cost)
 
 # The equality a `SelCon` or an `Inject` names, if its sides are `Bool`s.
 fn bool_equality c s -> r : c~Context, s~Step, r~Option Term
-    let p = match s
+    match named_equality s
+        Some q -> if is_bool_equality c q then Some q else None
+        None   -> None
+
+# The equality a `SelCon` or an `Inject` names.
+fn named_equality s -> r : s~Step, r~Option Term
+    match s
         SelCon t j   ->
             match t
                 App (Con d k _) xs ->
@@ -1611,9 +1689,6 @@ fn bool_equality c s -> r : c~Context, s~Step, r~Option Term
                         _                -> None
                 _                                        -> None
         _            -> None
-    match p
-        Some q -> if is_bool_equality c q then Some q else None
-        None   -> None
 
 fn is_bool_equality c t -> r : c~Context, t~Term, r~Bool
     match t
@@ -1688,3 +1763,53 @@ fn renumber numbers hints -> r : numbers~Array Nat, hints~List Nat, r~List Nat
     match hints
         []        -> []
         h :: rest -> (if h < len numbers then numbers[h] else 0) :: renumber numbers rest
+
+# ── Checks of the charges ────────────────────────────────────────────────────
+
+let CX = App (Fun 0) []
+let CY = App (Fun 1) []
+let LE_X = Lit True (App (Prim term.Le) [CX, App (Num 0) []])
+
+# A multiplier costs what an operation on it costs (`term.number_cost`):
+# 10^40 takes three words, 9, against 1 for 1.
+check step_size (Linear [LE_X] [10000000000000000000000000000000000000000]) == step_size (Linear [LE_X] [1]) + 8
+# Making a `Linear` step's clause: a unit, its literal's size (3), the
+# multipliers' (9 for 10^40, 1 for 1) and `cert.farkas`'s check (25
+# against 9: `x <= 0` made, 4, a unit, and its one term, of size 1,
+# multiplied and collected, `1 + 1 + 2 c`, with `c` 9 against 1).
+check step_cost term.empty CX (Linear [LE_X] [10000000000000000000000000000000000000000]) == 1 + 3 + 9 + 25
+check step_cost term.empty CX (Linear [LE_X] [1]) == 1 + 3 + 1 + 9
+
+# A `let` as a leaf of the e-graph: `(let ((a x)) a)` and the like.
+fn leaf k -> t : k~Nat, t~Term
+    Let [(b"a", App (Fun k) [])] (Var 0)
+
+# An e-graph with three leaves, and `(g L4 L5)`, two more under an
+# application: adding it walks it (its size, 1 + 2 * 4) and compares each
+# of its two leaves (size 4 each) with every leaf there is then, at most
+# 3 + 2: `8 * 5`. Looking it up adds no leaf: `8 * 3`.
+let THREE_LEAVES = added_all [leaf 1, leaf 2, leaf 3]
+
+fn added_all ts -> g : ts~List Term, g~euf.Egraph
+    let (g, _) = euf.add_all euf.empty ts
+    g
+let TWO_UNDER = App (Fun 9) [leaf 4, leaf 5]
+
+check term.size (leaf 4) == 4
+check adding_cost THREE_LEAVES [TWO_UNDER] == 9 + 8 * 5
+check lookup_cost THREE_LEAVES [TWO_UNDER] == 9 + 8 * 3
+check adding_cost THREE_LEAVES [CX] == 1
+
+# Telling new steps from known ones (`fresh_of`): a step's size, a unit,
+# and the sizes of the steps in its bucket. `(<= x y)` twice: the second is
+# compared with the first. Three steps of size 3 in a table of two buckets:
+# all three hash to the first, so the second is compared with one step and
+# the third with two; and the third grows the table, each step hashed
+# again (the table's weight and its own).
+let STEP = EqLe CX CY
+
+check (fresh_of [STEP, STEP] (steps_for 1) [] 1000).left == 1000 - (2 * step_size STEP + 1) - (step_size STEP + 1)
+check step_size STEP == 3
+check (fresh_of [EqLe CX CY, EqGe CX CY, Split CX CY] (steps_for 1) [] 1000).left
+      == 1000 - 3 * (3 + 1) - (3 + 2 * 3) - 3 * 3
+check list.map (\s -> step_hash s % 2) [EqLe CX CY, EqGe CX CY, Split CX CY] == [0, 0, 0]

@@ -156,6 +156,13 @@ export fn equal g a b -> r : g~Egraph, a~Nat, b~Nat, r~Bool
 export fn size g -> n : g~Egraph, n~Nat
     g.count
 
+# How many leaves there are (terms that aren't applications: a `let` or a
+# `lambda` as a whole). `add` and `lookup` compare a leaf they are given
+# with each of them (`find_leaf`), at its size at most. Counting them walks
+# them once.
+export fn leaf_count g -> n : g~Egraph, n~Nat
+    list.length g.leaves
+
 # The terms of the class of the term numbered `k`, by number.
 export fn members g k -> ks : g~Egraph, k~Nat, ks~List Nat
     get_or g.members (find g k) [k]

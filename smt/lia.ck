@@ -21,15 +21,16 @@
 # charge; what would pass the work left ends the search (`NoWork`, nothing
 # left). A charge is found by walking what it pays for (a row's numbers, a
 # term's arithmetic), which is no longer than the charge (a numeral's words
-# are charged their square, the cost of counting them); so a check that
-# fails has done at most that walk unpaid. The charges are bounds up to a
-# constant factor, not counts of machine steps. A row's numbers are weighed
-# (`weight`): a unit each within a word, more beyond (`number_cost`), as
-# `Int` is unbounded, and a term's walk counts its numerals' words (`walk`).
-# Making the rows: per literal a unit, the square of its terms (sorting
-# them) and twice its numbers' costs; `refute` first makes the constraints
-# (a unit per literal and the square of its walk) and numbers their terms
-# (each compared with each numbered, at its size). Each round: a unit and
+# are charged what an operation on it costs, which counting them does not
+# pass); so a check that fails has done at most that walk unpaid. The
+# charges are bounds up to a constant factor, not counts of machine steps.
+# Numbers cost as `term.number_cost` says (`Int` is unbounded): a row's
+# numbers are weighed by it (`weight`), and a term's arithmetic by the
+# longest coefficient it can make (`walk`). Making the rows: per literal a
+# unit, its terms times their count's bits (sorting them, a merge sort) and
+# twice its numbers' costs; `refute` first makes the constraints (a unit per literal and
+# `made`) and numbers their terms (each compared with each numbered, at its
+# size). Each round: a unit and
 # the rows' weight (finding a conflict), a unit per term numbered, and twice
 # the weight of the rows with terms (counting each term's signs, choosing
 # one, and sorting the rows by its coefficient); and what combining the rows
@@ -90,7 +91,7 @@ record Names
 
 # A conflict among the literals `ls` (those with constraints), or why there
 # is none, within `work`: their constraints made (a unit per literal and
-# the square of its walk, `walk`) and their terms numbered (each term
+# `made`) and their terms numbered (each term
 # compared with each numbered, at its size), then `refute_numbered`.
 export fn refute ls work -> r : ls~List Lit, work~Nat, r~Searched, r.left <= work
     let cost = reading ls
@@ -102,8 +103,8 @@ export fn refute ls work -> r : ls~List Lit, work~Nat, r~Searched, r.left <= wor
 
 # A conflict among `ns`, or why there is none, within `work`. Every term
 # of `ns` must be numbered below `n`: that is stated only here, not as a
-# refinement, and a caller that breaks it may get a false `Feasible`
-# (#919). `smt.solve` numbers them so (`renumbered`).
+# refinement, and a caller that breaks it may get a false `Feasible`.
+# `smt.solve` numbers them so (`renumbered`).
 export fn refute_numbered ns n work -> r : ns~List Numbered, n~Nat, work~Nat, r~Searched, r.left <= work
     let cost = rows_cost ns
     if cost > work
@@ -111,65 +112,104 @@ export fn refute_numbered ns n work -> r : ns~List Numbered, n~Nat, work~Nat, r~
     else
         eliminate (list.map (\x -> x.lit) ns) n (rows_of ns 0 []) (work - cost)
 
-# What reading `ls` costs: a unit for each literal, and the square of its
-# walk.
+# What reading `ls` costs: a unit for each literal, and making its
+# constraint (`made`).
 fn reading ls -> r : ls~List Lit, r~Nat
     match ls
         []        -> 0
-        l :: rest ->
-            let w = walk l.atom
-            1 + w * w + reading rest
+        l :: rest -> 1 + made l.atom + reading rest
 
-# What `cert.constraints` and `cert.sum_of` do with `t`, as a count: the
-# applications they look at (the comparison, `+`, `-`, `*` and numerals,
-# and each other term as one, an opaque term, not looked into), times the
-# square of the longest coefficient they can make, in words (`shape`; at
-# least 1): each operation on a number costs at most the square of its
-# words. One model for a long numeral and a long product: a numeral of
-# `w` words and a product of `w` one-word numerals count alike. 1 for a
-# term that isn't a comparison.
-export fn walk t -> r : t~Term, r~Nat
-    let (n, l) = match t
-        App (Prim Le) [a, b] -> both a b
-        App (Prim Lt) [a, b] -> both a b
-        App (Prim Ge) [a, b] -> both a b
-        App (Prim Gt) [a, b] -> both a b
-        _                    -> (0, 0)
-    let w = if l == 0 then 1 else l
-    (1 + n) * w * w
+# What `cert.sum_of` and `cert.constraints` do with a term, counted
+# (`shape`): the nodes they visit (each other term than `+`, `-`, `*`, a
+# negation or a numeral is one, an opaque term, not looked into); the
+# terms of the sum they make; the terms they append or scale on the way
+# (`xs ++ ys` at each `+` walks `xs`, `-` and a negation also scale, a
+# product by a constant scales); `b` such that every coefficient and
+# constant of the sum is at most `2^b` in size; and `top`, the same for
+# every number they meet on the way. Each of these steps is an operation
+# on numbers at most `2^top` in size, costing `term.words_cost` of their
+# words (`cost`).
+record Walked
+    nodes~Nat
+    terms~Nat
+    appended~Nat
+    bits~Nat
+    top~Nat
 
-# The same for a sum, `t`.
-export fn walk_sum t -> r : t~Term, r~Nat
-    let (n, l) = shape t
-    let w = if l == 0 then 1 else l
-    n * w * w
+fn larger a b -> r : a~Nat, b~Nat, r~Nat
+    if a > b then a else b
 
-fn one_more p -> r : p~(Nat, Nat), r~(Nat, Nat)
-    let (n, l) = p
-    (1 + n, l)
+# What an operation costs on the numbers a walk meets.
+fn cost w -> r : w~Walked, r~Nat
+    term.words_cost (term.bits_words w.top)
 
-# Two sides added or compared: their applications, and the longer.
-fn both a b -> r : a~Term, b~Term, r~(Nat, Nat)
-    let (n, l) = shape a
-    let (m, k) = shape b
-    (n + m, if l > k then l else k)
-
-# The applications `cert.sum_of` looks at in `t`, and how many words its
-# longest coefficient or constant can take: a numeral its own (counting
-# them is charged by its square, as `term.size` says), an opaque term none
-# (its coefficient is 1), a sum the longer side's, a product the two
-# sides' together.
-fn shape t -> r : t~Term, r~(Nat, Nat)
+# A numeral is its bits (`term.numeral_bits`; counting them costs no more
+# than an operation on it), an opaque term's coefficient is 1 (`2^0`), a
+# sum is at most twice its larger side (a bit more, which the bound's
+# constant factor covers), and `|a b| <= 2^(p + q)` when `|a| <= 2^p` and
+# `|b| <= 2^q`.
+fn shape t -> r : t~Term, r~Walked
     match t
-        App (Prim Add) [a, b] -> one_more (both a b)
-        App (Prim Sub) [a, b] -> one_more (both a b)
+        App (Prim Add) [a, b] -> joined (shape a) (shape b) False
+        App (Prim Sub) [a, b] -> joined (shape a) (shape b) True
+        App (Prim Neg) [a]    ->
+            let x = shape a
+            Walked (1 + x.nodes) x.terms (x.appended + x.terms) x.bits x.top
         App (Prim Mul) [a, b] ->
-            let (n, l) = shape a
-            let (m, k) = shape b
-            (1 + n + m, l + k)
-        App (Prim Neg) [a]    -> one_more (shape a)
-        App (Num k) []        -> (1, term.numeral_words k)
-        _                     -> (1, 0)
+            let x = shape a
+            let y = shape b
+            let top = larger (larger x.top y.top) (x.bits + y.bits)
+            if x.terms == 0
+                Walked (1 + x.nodes + y.nodes) y.terms (x.appended + y.appended + y.terms) (x.bits + y.bits) top
+            else if y.terms == 0
+                Walked (1 + x.nodes + y.nodes) x.terms (x.appended + y.appended + x.terms) (x.bits + y.bits) top
+            else
+                Walked (1 + x.nodes + y.nodes) 1 (x.appended + y.appended) 0 (larger x.top y.top)
+        App (Num k) []        ->
+            let b = term.numeral_bits k
+            Walked 1 0 0 b b
+        _                     -> Walked 1 1 0 0 0
+
+# Two sides added (`xs ++ ys`), or subtracted or compared (`xs ++ scale
+# (-1) ys`).
+fn joined x y minus -> r : x~Walked, y~Walked, minus~Bool, r~Walked
+    let more = x.terms + (if minus then y.terms else 0)
+    let appended = x.appended + y.appended + more
+    Walked (1 + x.nodes + y.nodes) (x.terms + y.terms) appended (larger x.bits y.bits) (larger x.top y.top)
+
+# A comparison's constraint (`cert.at_most` of its sides), the comparison a
+# node; none for another term.
+fn compared t -> r : t~Term, r~Walked
+    match t
+        App (Prim Le) [a, b] -> joined (shape a) (shape b) True
+        App (Prim Lt) [a, b] -> joined (shape a) (shape b) True
+        App (Prim Ge) [a, b] -> joined (shape a) (shape b) True
+        App (Prim Gt) [a, b] -> joined (shape a) (shape b) True
+        _                    -> Walked 0 0 0 0 0
+
+# What walking `t` costs, as `cert.constraints` does: its nodes, each an
+# operation on its numbers (`cost`). 1 for a term that isn't a comparison.
+export fn walk t -> r : t~Term, r~Nat
+    let w = compared t
+    larger 1 w.nodes * cost w
+
+# What making `t`'s constraint costs (`cert.constraints`): the walk, and
+# each term appended or scaled.
+export fn made t -> r : t~Term, r~Nat
+    let w = compared t
+    larger 1 (w.nodes + w.appended) * cost w
+
+# `walk` and `made` for a sum `t` (`cert.sum_of t`), and its terms.
+export fn walk_sum t -> r : t~Term, r~Nat
+    let w = shape t
+    w.nodes * cost w
+
+export fn made_sum t -> r : t~Term, r~Nat
+    let w = shape t
+    (w.nodes + w.appended) * cost w
+
+export fn terms_sum t -> r : t~Term, r~Nat
+    (shape t).terms
 
 # The literals with one constraint each, in order, numbered, and the
 # work left after numbering them (`done` if it sufficed).
@@ -215,15 +255,16 @@ fn index_of ts t n -> r : ts~List Term, t~Term, n~Nat, r~Option Nat
         []        -> None
         u :: rest -> if n == 0 then None else if u == t then Some (n - 1) else index_of rest t (n - 1)
 
-# What making the rows costs: per literal a unit, the square of its terms
-# (sorting them), and twice its numbers' costs (`number_cost`: adding
-# them, and dividing by their greatest common divisor).
+# What making the rows costs: per literal a unit, its `k` terms times the
+# bits of `k` (sorting them: `std.list.sort_as` is a merge sort, `k log k`
+# comparisons), and twice its numbers' costs (`term.number_cost`:
+# adding them, and dividing by their greatest common divisor).
 fn rows_cost ns -> r : ns~List Numbered, r~Nat
     match ns
         []        -> 0
         x :: rest ->
             let k = list.length x.terms
-            1 + k * k + 2 * (term_costs x.terms + number_cost (magnitude x.bound)) + rows_cost rest
+            1 + k * term.numeral_bits k + 2 * (term_costs x.terms + term.number_cost (magnitude x.bound)) + rows_cost rest
 
 # Each literal's row (the `i`th first): its constraint alone, in order.
 fn rows_of ns i acc -> r : ns~List Numbered, i~Nat, acc~List Row, r~List Row
@@ -308,30 +349,43 @@ fn chosen ls how i -> r : ls~List Lit, how~List (Nat, Nat), i~Nat, r~(List Lit, 
                 chosen lr how (i + 1)
         _                       -> ([], [])
 
-fn walks ls -> r : ls~List Lit, r~Nat
-    match ls
-        []        -> 0
-        l :: rest -> walk l.atom + walks rest
-
-# What `cert.farkas ls ks` costs: with `s` one more than the literals'
-# walks (making their constraints) and `z` their sizes, `s (s + z)`
-# (collecting the terms, `cert.collect`: each compared with those before
-# it, at its size), times the square of one more than the words of `ks`
-# beyond the first of each (multiplying by them).
+# What `cert.farkas ls ks` costs: making the literals' constraints (`made`,
+# and appending them); multiplying each constraint's terms by its
+# multiplier and appending them (`combine`); collecting them (`collect`:
+# each compared with those collected before it, at most their sizes, and
+# its coefficient added); and looking at the sums. With `T` the terms and
+# `s` their sizes (the literals' sizes `z` but for the nodes of their
+# arithmetic, `n`: `z - n + T`), each operation on numbers costing at most
+# `c`, `term.words_cost` of the longer of the literals' longest number and
+# the longest multiplier (multiplying numbers of `w` and `v` words costs
+# `w v`, adding the products `w + v`): `Σ made + |ls| + T (1 + s + 2 c)`.
 export fn farkas_cost ls ks -> r : ls~List Lit, ks~List Nat, r~Nat
-    let s = 1 + walks ls
-    let e = 1 + extra_words ks
-    s * (s + sizes ls) * e * e
+    let (making, terms, nodes, top) = constraints_cost ls 0 0 0 0
+    let c = term.words_cost (larger (term.bits_words top) (term.bits_words (longest ks 0)))
+    let z = sizes ls + terms
+    let s = if z > nodes then z - nodes else 0
+    making + list.length ls + terms * (1 + s + 2 * c)
+
+# Making the constraints of `ls` (`made`), their terms, their nodes, and
+# the bits of the largest number they meet, added to the others.
+fn constraints_cost ls making terms nodes top -> r : ls~List Lit, making~Nat, terms~Nat, nodes~Nat, top~Nat,
+                                                     r~(Nat, Nat, Nat, Nat)
+    match ls
+        []        -> (making, terms, nodes, top)
+        l :: rest ->
+            let w = compared l.atom
+            constraints_cost rest (making + made l.atom) (terms + w.terms) (nodes + w.nodes) (larger top w.top)
 
 fn sizes ls -> r : ls~List Lit, r~Nat
     match ls
         []        -> 0
         l :: rest -> term.size l.atom + sizes rest
 
-fn extra_words ks -> r : ks~List Nat, r~Nat
+# The bits of the largest of `ks`, or `most` if more.
+fn longest ks most -> r : ks~List Nat, most~Nat, r~Nat
     match ks
-        []        -> 0
-        k :: rest -> words k - 1 + extra_words rest
+        []        -> most
+        k :: rest -> longest rest (larger most (term.numeral_bits k))
 
 # The rows' weights summed (`weight`).
 fn size rows -> r : rows~List Row, r~Nat
@@ -339,50 +393,32 @@ fn size rows -> r : rows~List Row, r~Nat
         []        -> 0
         x :: rest -> weight x + size rest
 
-# A row's terms and coefficients, each weighed (`number_cost`): `Int` is
-# unbounded, and an operation on a number longer than a word costs more.
+# A row's terms and coefficients, each weighed (`term.number_cost`): `Int`
+# is unbounded, and an operation on a number longer than a word costs more.
 fn weight x -> r : x~Row, r~Nat
-    1 + term_costs x.terms + number_cost (magnitude x.bound) + how_costs x.how
+    1 + term_costs x.terms + term.number_cost (magnitude x.bound) + how_costs x.how
 
 fn term_costs ts -> r : ts~List (Nat, Int), r~Nat
     match ts
         []             -> 0
-        (_, k) :: rest -> number_cost (magnitude k) + term_costs rest
+        (_, k) :: rest -> term.number_cost (magnitude k) + term_costs rest
 
 fn how_costs hs -> r : hs~List (Nat, Nat), r~Nat
     match hs
         []             -> 0
-        (_, k) :: rest -> number_cost k + how_costs rest
+        (_, k) :: rest -> term.number_cost k + how_costs rest
 
-# What an operation on `k` costs, as a bound up to a constant factor: a unit
-# below 2^63, where the runtime keeps a number as an immediate (63 bits,
-# signed) and the machine's addition and multiplication take a bounded time;
-# beyond, 64 times the square of its words (`words`). Euclid's algorithm
-# takes at most about 1.44 steps a bit (about 91 a word), each a division as
-# long as the numbers, so a gcd of `w`-word numbers costs about `w²` times a
-# constant. A row's numbers are divided by their running gcd (`normal`),
-# which, as an argument and not a measurement, collapses after one long
-# division when the numbers share little; that is what keeps the products
-# `combined` makes short.
-fn number_cost k -> r : k~Nat, r~Nat
-    if k < WORD
-        1
-    else
-        let w = words k
-        64 * w * w
-
-let WORD = 9223372036854775808
-
-# How many words of 63 bits `k` takes (1 for 0).
-fn words k -> r : k~Nat, r~Nat, r >= 1
-    decreasing k
-    if k < WORD then 1 else 1 + words (k / WORD)
+# A row's numbers are divided by their running gcd (`normal`), which, as an
+# argument and not a measurement, collapses after one long division when the
+# numbers share little; that is what keeps the products `combined` makes
+# short.
 
 # What combining each row of `up` with each of `down` so that term `t`
 # cancels costs (`combined`): for each pair `x`, `y`, a unit and twice the
 # rows' weights, each lengthened by its factor's words (`y`'s coefficient
-# of `t` for `x`'s numbers, `x`'s for `y`'s): multiplying, then merging
-# and dividing by the greatest common divisor. Summed over the pairs, it
+# of `t` for `x`'s numbers, `x`'s for `y`'s): multiplying a number of `w`
+# words by one of `v` costs `w v`, at most `term.words_cost` of the longer;
+# then merging and dividing by the greatest common divisor. Summed over the pairs, it
 # separates, so it is found in one pass over each list: `|up| |down| +
 # 2 (Σ weight up) (Σ b) + 2 (Σ weight down) (Σ a)`.
 fn making t up down -> r : t~Nat, up~List Row, down~List Row, r~Nat
@@ -394,7 +430,7 @@ fn making t up down -> r : t~Nat, up~List Row, down~List Row, r~Nat
 fn weights t rows w a -> r : t~Nat, rows~List Row, w~Nat, a~Nat, r~(Nat, Nat)
     match rows
         []        -> (w, a)
-        x :: rest -> weights t rest (w + weight x) (a + words (magnitude (coefficient x.terms t)))
+        x :: rest -> weights t rest (w + weight x) (a + term.numeral_words (magnitude (coefficient x.terms t)))
 
 # For each term, by number, how many rows have it with a positive
 # coefficient and how many with a negative one.
