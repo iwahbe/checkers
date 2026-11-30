@@ -261,6 +261,12 @@ fn hash_nats ns h -> r : ns~List Nat, h~Nat, r~Nat
         []        -> h
         n :: rest -> hash_nats rest (mix h n)
 
+# Two `Linear` steps of the same lengths, `x <= 0` and `y <= 0` each with
+# the multiplier 1, hash apart, into different buckets of a table of 64:
+# the hash reads the literals, not only how many there are.
+check step_hash (Linear [Lit True (App (Prim term.Le) [App (Fun 0) [], App (Num 0) []])] [1]) % 64
+      != step_hash (Linear [Lit True (App (Prim term.Le) [App (Fun 1) [], App (Num 0) []])] [1]) % 64
+
 # The steps of `steps` that aren't in `known` or before them in `steps`, in
 # order, and `known` with them added, within `budget`: for each step, its
 # size (`step_size`: hashing it), a unit, and the sizes of the steps of its
@@ -281,27 +287,45 @@ fn fresh_of steps known acc budget -> r : steps~List Step, known~Steps, acc~List
             if z > budget
                 Fresh [] known 0 False
             else
-                let n = len known.buckets
-                let b = step_hash s % n
-                let bucket = known.buckets[b]
-                let cost = z + 1 + steps_size bucket
-                if cost > budget
-                    Fresh [] known 0 False
-                else if list.contains bucket s
-                    fresh_of rest known acc (budget - cost)
-                else
-                    let added = Steps (array.set known.buckets b (s :: bucket)) (known.count + 1) (known.weight + z)
-                    if added.count <= n
-                        fresh_of rest added (s :: acc) (budget - cost)
-                    else if cost + added.weight > budget
-                        Fresh [] known 0 False
-                    else
-                        fresh_of rest (grown added) (s :: acc) (budget - cost - added.weight)
+                # Taken apart, so that `array.set` updates the buckets in
+                # place: nothing else refers to them.
+                match known
+                    Steps bs count weight ->
+                        let n = len bs
+                        let b = step_hash s % n
+                        let bucket = bs[b]
+                        let cost = z + 1 + steps_size bucket
+                        if cost > budget
+                            Fresh [] (Steps bs count weight) 0 False
+                        else if list.contains bucket s
+                            fresh_of rest (Steps bs count weight) acc (budget - cost)
+                        else
+                            # Whether the table grows is decided before it
+                            # is changed.
+                            let grows = count + 1 > n
+                            let growing = if grows then weight + z else 0
+                            if cost + growing > budget
+                                Fresh [] (Steps bs count weight) 0 False
+                            else
+                                let added = Steps (array.set bs b (s :: bucket)) (count + 1) (weight + z)
+                                if grows
+                                    fresh_of rest (grown added) (s :: acc) (budget - cost - growing)
+                                else
+                                    fresh_of rest added (s :: acc) (budget - cost)
 
 # The table's steps in a table with twice the buckets: each step hashed
 # again (charged by `fresh_of`, at the table's weight).
 fn grown known -> r : known~Steps, r~Steps
     insert_all (flatten (array.to_list known.buckets)) (Steps (array.repeat (2 * len known.buckets) []) 0 known.weight)
+
+# The multipliers' sizes: each the square of its words (`term.size` of a
+# numeral).
+fn multipliers_size ks -> r : ks~List Nat, r~Nat
+    match ks
+        []        -> 0
+        k :: rest ->
+            let w = term.numeral_words k
+            w * w + multipliers_size rest
 
 fn steps_size ss -> r : ss~List Step, r~Nat
     match ss
@@ -320,7 +344,7 @@ fn step_size s -> r : s~Step, r~Nat
         Symm a b         -> 1 + term.size a + term.size b
         Trans a b d      -> 1 + term.size a + term.size b + term.size d
         Cong _ xs ys     -> 1 + term.sizes xs + term.sizes ys
-        Linear ls ks     -> 1 + lits_size ls + list.length ks
+        Linear ls ks     -> 1 + lits_size ls + multipliers_size ks
         EqLe a b         -> 1 + term.size a + term.size b
         EqGe a b         -> 1 + term.size a + term.size b
         Split a b        -> 1 + term.size a + term.size b
@@ -339,8 +363,11 @@ fn insert_all steps known -> r : steps~List Step, known~Steps, r~Steps
     match steps
         []        -> known
         s :: rest ->
-            let b = step_hash s % len known.buckets
-            insert_all rest (Steps (array.set known.buckets b (s :: known.buckets[b])) (known.count + 1) known.weight)
+            match known
+                Steps bs count weight ->
+                    let b = step_hash s % len bs
+                    let bucket = bs[b]
+                    insert_all rest (Steps (array.set bs b (s :: bucket)) (count + 1) weight)
 
 # The next round, with the steps `fresh` added, from the work `left`: a
 # unit for the round, and the clauses' (`step_inputs`).
@@ -528,18 +555,18 @@ fn number_lits atoms lits done -> r : atoms~Atoms, lits~List Lit, done~List Nat,
 
 # The number of atom `t`, given it if it has none.
 fn atom_number atoms t -> r : atoms~Atoms, t~Term, r~(Atoms, Nat)
-    let n = len atoms.buckets
-    if n == 0
-        (atoms, 0)
-    else
-        let b = hash t 3 % n
-        let bucket = atoms.buckets[b]
-        match find bucket t
-            Some v -> (atoms, v)
-            None   ->
-                let v = atoms.count
-                let buckets = array.set atoms.buckets b ((t, v) :: bucket)
-                (Atoms buckets (t :: atoms.terms) (v + 1), v)
+    # Taken apart, so that `array.set` updates the buckets in place.
+    match atoms
+        Atoms bs terms count ->
+            let n = len bs
+            if n == 0
+                (Atoms bs terms count, 0)
+            else
+                let b = hash t 3 % n
+                let bucket = bs[b]
+                match find bucket t
+                    Some v -> (Atoms bs terms count, v)
+                    None   -> (Atoms (array.set bs b ((t, count) :: bucket)) (t :: terms) (count + 1), count)
 
 fn find bucket t -> r : bucket~List (Term, Nat), t~Term, r~Option Nat
     match bucket
@@ -836,7 +863,7 @@ fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
         Symm a b         -> 3 + 2 * (term.size a + term.size b)
         Trans a b d      -> 4 + 2 * (term.size a + term.size b + term.size d)
         Cong _ xs ys     -> 4 + 3 * (term.sizes xs + term.sizes ys)
-        Linear ls ks     -> 1 + lits_size ls + list.length ks + lia.farkas_cost ls ks
+        Linear ls ks     -> 1 + lits_size ls + multipliers_size ks + lia.farkas_cost ls ks
         EqLe a b         -> 3 + 2 * (term.size a + term.size b)
         EqGe a b         -> 3 + 2 * (term.size a + term.size b)
         Split a b        -> 4 + 3 * (term.size a + term.size b)
@@ -846,23 +873,26 @@ fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
         Inject t u j     -> 3 + j + 2 * (term.size t + term.size u)
         Shape x k        ->
             let n = term.size x
-            1 + k + n + (3 + fields_of c x k) * (1 + n)
+            let (fields, ctors) = fields_of c x k
+            1 + k + ctors + n + (3 + fields) * (1 + n)
 
 fn lits_size ls -> r : ls~List Lit, r~Nat
     match ls
         []        -> 0
         l :: rest -> term.size l.atom + lits_size rest
 
-# How many fields constructor `k` of `x`'s datatype has (0 if `x` isn't of
-# a datatype).
-fn fields_of c x k -> r : c~Context, x~Term, k~Nat, r~Nat
+# How many fields constructor `k` of `x`'s datatype has, and how many
+# constructors the datatype has (`shape_clause` counts them); 0 if `x`
+# isn't of a datatype.
+fn fields_of c x k -> r : c~Context, x~Term, k~Nat, r~(Nat, Nat)
     let sig = term.signature c
     match term.sort_of sig [] x
         Ok (Data d _) ->
+            let ctors = if d < len sig.datatypes then list.length sig.datatypes[d].ctors else 0
             match term.ctor sig d k
-                Some con -> list.length con.fields
-                None     -> 0
-        _             -> 0
+                Some con -> (list.length con.fields, ctors)
+                None     -> (0, ctors)
+        _             -> (0, 0)
 
 # ── Arithmetic ───────────────────────────────────────────────────────────────
 # An assignment equality found consistent, checked against linear integer
@@ -914,10 +944,11 @@ record Read
 
 # The assignment `values` of `atoms`, its e-graph `g` (from `equality`),
 # checked against arithmetic within `budget`, each stage charged before it
-# runs, but for the walk that finds its cost (no longer than the cost, but
-# for a long numeral's words, `term.numeral_words`, #919): reading each atom (`reading_atom`); per literal a unit, its walk's
+# runs, but for the walk that finds its cost, which is no longer than the
+# cost: reading each atom (`reading_atom`); per literal a unit, its walk's
 # square (`lia.walk`: its constraint made) and its opaque terms' sizes
-# (`euf.add` walks each); twice the e-graph's terms and a unit per opaque
+# (`euf.add` walks each, and compares a `let` or `lambda` in one with every
+# leaf, `binder_leaves`); twice the e-graph's terms and a unit per opaque
 # term (the tables of `classes`); then, for the class literals and the
 # numbering (`renumbered`), ten units per pair of a class, the e-graph's
 # terms, a unit per opaque term and per literal given, and the literals'
@@ -1069,13 +1100,29 @@ fn opaque g ls ns acc budget -> r : g~euf.Egraph, ls~List (Lit, Origin), ns~List
             else
                 match cert.constraints l
                     Some [k] ->
-                        let adding = term.sizes (list.map (\(t, _) -> t) k.terms)
+                        let opaques = list.map (\(t, _) -> t) k.terms
+                        let adding = term.sizes opaques + binder_leaves opaques * (1 + euf.size g)
                         if 1 + w * w + adding > budget
                             Opaque g [] [] 0 False
                         else
                             let (g1, ts, more) = added g k.terms [] acc
                             opaque g1 rest (lia.Numbered l ts k.bound :: ns) more (budget - 1 - w * w - adding)
                     _        -> opaque g rest ns acc (budget - 1 - w * w)
+
+# The sizes of the `let`s and `lambda`s in `ts` that `euf.add` keeps as
+# leaves (those reached through applications): it compares each with
+# every leaf the e-graph has (`find_leaf`), so each costs its size times
+# the e-graph's terms, at most.
+fn binder_leaves ts -> r : ts~List Term, r~Nat
+    match ts
+        []        -> 0
+        t :: rest ->
+            let here = match t
+                App _ args -> binder_leaves args
+                Let _ _    -> term.size t
+                Lam _ _ _  -> term.size t
+                Var _      -> 0
+            here + binder_leaves rest
 
 fn added g ts nums acc -> r : g~euf.Egraph, ts~List (Term, Int), nums~List (Nat, Int), acc~List (Term, Nat),
                               r~(euf.Egraph, List (Nat, Int), List (Term, Nat))
@@ -1140,20 +1187,21 @@ record Classes
 
 fn classes g ts -> r : g~euf.Egraph, ts~List (Term, Nat), r~Classes
     let n = euf.size g
-    grouped g ts (array.repeat n False) (Classes [] (array.repeat n None))
+    grouped g ts (array.repeat n False) [] (array.repeat n None)
 
-fn grouped g ts seen acc -> r : g~euf.Egraph, ts~List (Term, Nat), seen~Array Bool, acc~Classes, r~Classes
+fn grouped g ts seen pairs marked -> r : g~euf.Egraph, ts~List (Term, Nat), seen~Array Bool,
+                                         pairs~List (Term, Nat, Term, Nat), marked~Array (Option (Term, Nat)), r~Classes
     match ts
-        []             -> Classes (list.reverse acc.pairs) acc.marked
+        []             -> Classes (list.reverse pairs) marked
         (u, l) :: rest ->
             let root = euf.find g l
-            if l >= len seen or root >= len acc.marked or seen[l]
-                grouped g rest seen acc
+            if l >= len seen or root >= len marked or seen[l]
+                grouped g rest seen pairs marked
             else
                 let now = array.set seen l True
-                match acc.marked[root]
-                    Some (t, k) -> grouped g rest now (Classes ((t, k, u, l) :: acc.pairs) acc.marked)
-                    None        -> grouped g rest now (Classes acc.pairs (array.set acc.marked root (Some (u, l))))
+                match marked[root]
+                    Some (t, k) -> grouped g rest now ((t, k, u, l) :: pairs) marked
+                    None        -> grouped g rest now pairs (array.set marked root (Some (u, l)))
 
 fn class_lits pairs -> r : pairs~List (Term, Nat, Term, Nat), r~List (Lit, Origin)
     match pairs
@@ -1310,16 +1358,17 @@ fn candidates c todo seen acc budget -> r : c~Context, todo~List Term, seen~Seen
     match todo
         []        -> Cands (list.reverse acc) budget True
         t :: rest ->
-            let n = len seen.buckets
+            let bs = seen.buckets
+            let n = len bs
             let b = if n == 0 then 0 else hash t 3 % n
-            let bucket = if b < n then seen.buckets[b] else []
+            let bucket = if b < n then bs[b] else []
             let cost = 1 + list.length bucket
             if cost > budget
                 Cands [] 0 False
             else if list.contains bucket t or b >= n
                 candidates c rest seen acc (budget - cost)
             else
-                let more = Seen (array.set seen.buckets b (t :: bucket))
+                let more = Seen (array.set bs b (t :: bucket))
                 match t
                     App h args ->
                         match candidate c h args

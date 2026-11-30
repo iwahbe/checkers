@@ -125,32 +125,58 @@ export enum Term
     Let binds body  : binds~List (Name, Term), body~Term
     Lam name s body : name~Name, s~Sort, body~Term
 
-# How many nodes `t` has: applications, leaves, and a `let`'s or a
-# `lambda`'s with what is under them, a numeral counted by its words of 63
-# bits. What a walk of it costs (finding its sort, comparing it, hashing
-# it, adding it to an e-graph), for the solver's work.
+# What a walk of `t` costs (finding its sort, comparing it, hashing it,
+# adding it to an e-graph), for the solver's work: a unit per node, and
+# what a node holds besides: a `let`'s names and a `lambda`'s name and
+# sort, a head's sorts (a constructor's, a constant array's, an empty
+# sequence's), and a numeral the square of its words of 63 bits (counting
+# them divides once a word, each division as long as the numeral).
 export fn size t -> n : t~Term, n~Nat
     match t
-        App (Num k) [] -> numeral_words k
-        App _ args     -> 1 + sizes args
-        Let binds body -> 1 + bound_sizes binds + size body
-        Lam _ _ body   -> 1 + size body
-        Var _          -> 1
+        App (Num k) []  ->
+            let w = numeral_words k
+            w * w
+        App h args      -> 1 + head_size h + sizes args
+        Let binds body  -> 1 + bound_sizes binds + size body
+        Lam name s body -> 1 + len name + sort_size s + size body
+        Var _           -> 1
 
 export fn sizes ts -> n : ts~List Term, n~Nat
     match ts
         []        -> 0
         t :: rest -> size t + sizes rest
 
-# How many words of 63 bits `k` takes (1 for 0).
-fn numeral_words k -> n : k~Nat, n~Nat
+fn head_size h -> n : h~Head, n~Nat
+    match h
+        Con _ _ args -> sort_sizes args
+        ConstArr s   -> sort_size s
+        EmptySeq s   -> sort_size s
+        _            -> 0
+
+# How many nodes sort `s` has.
+export fn sort_size s -> n : s~Sort, n~Nat
+    match s
+        Seq e       -> 1 + sort_size e
+        Arr i v     -> 1 + sort_size i + sort_size v
+        Data _ args -> 1 + sort_sizes args
+        Unin _ args -> 1 + sort_sizes args
+        _           -> 1
+
+fn sort_sizes ss -> n : ss~List Sort, n~Nat
+    match ss
+        []        -> 0
+        s :: rest -> sort_size s + sort_sizes rest
+
+# How many words of 63 bits `k` takes (1 for 0). Counting them costs their
+# square (a division by 2^63 a word, each as long as `k`).
+export fn numeral_words k -> n : k~Nat, n~Nat, n >= 1
     decreasing k
     if k < 9223372036854775808 then 1 else 1 + numeral_words (k / 9223372036854775808)
 
 fn bound_sizes bs -> n : bs~List (Name, Term), n~Nat
     match bs
-        []             -> 0
-        (_, t) :: rest -> size t + bound_sizes rest
+        []                -> 0
+        (name, t) :: rest -> len name + size t + bound_sizes rest
 
 # ── Definitions and axioms ───────────────────────────────────────────────────
 

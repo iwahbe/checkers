@@ -20,8 +20,8 @@
 # **Work**, each charged before it is done, but for the walk that finds the
 # charge; what would pass the work left ends the search (`NoWork`, nothing
 # left). A charge is found by walking what it pays for (a row's numbers, a
-# term's arithmetic), which is no longer than the charge (but for a long
-# numeral's words, which cost their square to count, #919); so a check that
+# term's arithmetic), which is no longer than the charge (a numeral's words
+# are charged their square, the cost of counting them); so a check that
 # fails has done at most that walk unpaid. The charges are bounds up to a
 # constant factor, not counts of machine steps. A row's numbers are weighed
 # (`weight`): a unit each within a word, more beyond (`number_cost`), as
@@ -123,42 +123,52 @@ fn reading ls -> r : ls~List Lit, r~Nat
 # What `cert.constraints` and `cert.sum_of` do with `t`, as a count: the
 # applications they look at (the comparison, `+`, `-`, `*` and numerals,
 # and each other term as one, an opaque term, not looked into), times the
-# square of one more than the numerals' words beyond the first of each:
-# a product of numerals is at most as long as they are together, and each
-# operation on it costs at most the square of its words. 1 for a term
-# that isn't a comparison.
+# square of the longest coefficient they can make, in words (`shape`; at
+# least 1): each operation on a number costs at most the square of its
+# words. One model for a long numeral and a long product: a numeral of
+# `w` words and a product of `w` one-word numerals count alike. 1 for a
+# term that isn't a comparison.
 export fn walk t -> r : t~Term, r~Nat
-    let (n, e) = match t
+    let (n, l) = match t
         App (Prim Le) [a, b] -> both a b
         App (Prim Lt) [a, b] -> both a b
         App (Prim Ge) [a, b] -> both a b
         App (Prim Gt) [a, b] -> both a b
         _                    -> (0, 0)
-    (1 + n) * (1 + e) * (1 + e)
+    let w = if l == 0 then 1 else l
+    (1 + n) * w * w
 
 # The same for a sum, `t`.
 export fn walk_sum t -> r : t~Term, r~Nat
-    let (n, e) = shape t
-    n * (1 + e) * (1 + e)
+    let (n, l) = shape t
+    let w = if l == 0 then 1 else l
+    n * w * w
 
 fn one_more p -> r : p~(Nat, Nat), r~(Nat, Nat)
-    let (n, e) = p
-    (1 + n, e)
+    let (n, l) = p
+    (1 + n, l)
 
+# Two sides added or compared: their applications, and the longer.
 fn both a b -> r : a~Term, b~Term, r~(Nat, Nat)
-    let (n, e) = shape a
-    let (m, f) = shape b
-    (n + m, e + f)
+    let (n, l) = shape a
+    let (m, k) = shape b
+    (n + m, if l > k then l else k)
 
-# The applications `cert.sum_of` looks at in `t`, and its numerals' words
-# beyond the first of each.
+# The applications `cert.sum_of` looks at in `t`, and how many words its
+# longest coefficient or constant can take: a numeral its own (counting
+# them is charged by its square, as `term.size` says), an opaque term none
+# (its coefficient is 1), a sum the longer side's, a product the two
+# sides' together.
 fn shape t -> r : t~Term, r~(Nat, Nat)
     match t
         App (Prim Add) [a, b] -> one_more (both a b)
         App (Prim Sub) [a, b] -> one_more (both a b)
-        App (Prim Mul) [a, b] -> one_more (both a b)
+        App (Prim Mul) [a, b] ->
+            let (n, l) = shape a
+            let (m, k) = shape b
+            (1 + n + m, l + k)
         App (Prim Neg) [a]    -> one_more (shape a)
-        App (Num k) []        -> (1, words (magnitude k) - 1)
+        App (Num k) []        -> (1, term.numeral_words k)
         _                     -> (1, 0)
 
 # The literals with one constraint each, in order, numbered, and the

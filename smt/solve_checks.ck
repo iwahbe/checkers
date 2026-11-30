@@ -14,7 +14,7 @@ module solve_checks
 import std.bytes
 import std.list
 import smtlib (Query)
-import term (Term, Context, App, Boolean)
+import term (Term, Context, App, Boolean, Let, Var, Fun)
 import cert (Step, Linear)
 import solve (Limits, Proved, GaveUp, Incomplete, OutOfWork, Valid)
 
@@ -180,6 +180,23 @@ let WEB = b"(set-logic ALL)(declare-const x1 Int)(declare-const x2 Int)(declare-
 check solved WEB 100000 == Proved
 check solved WEB (worked WEB 100000 - 1) == GaveUp OutOfWork
 
+# The work grows with the depth of an opaque term: `x <= 0`-like bounds on
+# `f` applied 4 and 16 times, each proved, the deeper at more work (adding
+# it to the e-graph walks it, `term.size`).
+fn nested n -> b : n~Nat, b~Bytes
+    decreasing n
+    if n == 0 then b"x" else b"(f " ++ nested (n - 1) ++ b")"
+
+fn bounded n -> src : n~Nat, src~Bytes
+    ints (b"(assert (<= " ++ nested n ++ b" 0))") (b"(< " ++ nested n ++ b" 1)")
+
+check solved (bounded 4) 100000 == Proved and solved (bounded 16) 100000 == Proved
+check worked (bounded 4) 100000 < worked (bounded 16) 100000
+
+# A `let`'s size counts what is under it: `(let ((a (g c))) a)` is the
+# `let`, its name, `(g c)` and `a`.
+check term.size (Let [(b"a", App (Fun 0) [App (Fun 1) []])] (Var 0)) == 1 + 1 + 2 + 1
+
 # Running out of work at any point of arithmetic (reading the atoms,
 # `lia`, an explanation, `Split`s) is `OutOfWork`, never `Incomplete`: at
 # every budget below the one each needs, a conflict through the e-graph,
@@ -216,15 +233,15 @@ fn upto i n -> r : i~Nat, n~Nat, i <= n, r~List Nat
 # again each round and told from new ones by their hash (`fresh_of`), in 3
 # rounds whatever the size. The work grows with the square of the size, as
 # the search's does for as many clauses of two literals with no datatype
-# at all: 7770, 22893, 76777, 271635 and 1023172 at 25, 50, 100, 200 and
+# at all: 8286, 23902, 79090, 275726 and 1031375 at 25, 50, 100, 200 and
 # 400 (`check [worked (one_class 25) 10000000, …] == []` shows them). It is
 # charged, so a smaller budget runs out rather than running on: with one
 # unit less than it used, the same query runs out.
 let ONE_CLASS = one_class 200
 
 check solved ONE_CLASS 1000000 == Proved
-check worked ONE_CLASS 1000000 == 271635
-check solved ONE_CLASS 271634 == GaveUp OutOfWork
+check worked ONE_CLASS 1000000 == 275726
+check solved ONE_CLASS 275725 == GaveUp OutOfWork
 
 # Running out of work at any point is `OutOfWork`, never `Incomplete`: a
 # selector of a datatype of two constructors, with no tester, at every
