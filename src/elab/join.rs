@@ -245,6 +245,18 @@ impl Elab {
         let l = cx.lvl() + 1;
         let tm = |v: &Val| quote(&self.g, l, v);
         let mut out: Vec<(Tm, String)> = Vec::new();
+        // What every side says holds whichever branch is taken: as it is, once.
+        let common: Vec<String> = layers[0].iter().map(|x| x.text.clone()).filter(|t| layers.iter().all(|ls| ls.iter().any(|x| x.text == *t))).collect();
+        for x in layers[0].iter().filter(|x| common.contains(&x.text)) {
+            if !out.iter().any(|(_, o)| *o == x.text) {
+                out.push((tm(&x.val), x.text.clone()));
+            }
+        }
+        let layers: Vec<Vec<Layer>> = layers.into_iter().map(|ls| ls.into_iter().filter(|x| !common.contains(&x.text)).collect()).collect();
+        // Nothing else to say: the conditions alone cover every branch.
+        if layers.iter().all(|ls| ls.is_empty()) {
+            return out;
+        }
         match pol {
             Variance::Co => {
                 // Each side: its condition, then its predicates. One with
