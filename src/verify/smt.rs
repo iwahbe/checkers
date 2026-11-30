@@ -1257,18 +1257,18 @@ impl<'a> Builder<'a> {
                     format!("{head}({})", parts.join(" "))
                 }
             }
-            Desc::Var(l) => match self.resolve(env, at(*l)?).ok()? {
+            Desc::Var(l) => match self.peek(env, at(*l)?)? {
                 Ent::Ty(_, key) => key?,
                 _ => return None,
             },
-            Desc::Dict(l, c, i) => match self.resolve(env, at(*l)?).ok()? {
+            Desc::Dict(l, c, i) => match self.peek(env, at(*l)?)? {
                 Ent::Known(key) => format!("{key}.{}.{i}", c.0),
                 _ => return None,
             },
             // A type constructor applied: as the type it makes is
             // (`T p… a…`), or a variable's, applied.
             Desc::Apply(l, args) => {
-                let (head, mut parts) = match self.resolve(env, at(*l)?).ok()? {
+                let (head, mut parts) = match self.peek(env, at(*l)?)? {
                     Ent::TyVar(name) => (name, Vec::new()),
                     Ent::TyFun(id, _, pre) => {
                         let ti = &self.e.g.tys[id.0 as usize];
@@ -1289,6 +1289,28 @@ impl<'a> Builder<'a> {
                 format!("={}", crate::core::show(&self.e.g, &[], &tm))
             }
         })
+    }
+
+    /// `resolve`, without declaring a local not met yet: a type local is
+    /// its sort, whose key is its name; any other, nothing.
+    fn peek(&self, env: &[Ent], i: usize) -> Option<Ent> {
+        match env.get(env.len().wrapping_sub(1 + i))? {
+            Ent::Opaque(m) if m.starts_with('@') => {
+                let lvl: usize = m[1..].parse().ok()?;
+                if let Some(Some(e)) = self.ctx.get(lvl) {
+                    return Some(e.clone());
+                }
+                let l = self.ctx_src.get(lvl)?;
+                match force(&self.e.g, l.ty.clone()) {
+                    Val::Univ(_) => {
+                        let s = format!("{}#{lvl}", l.name);
+                        Some(Ent::Ty(Sort::Unin(s.clone(), vec![]), Some(s)))
+                    }
+                    _ => None,
+                }
+            }
+            e => Some(e.clone()),
+        }
     }
 
     /// A type constructor value, `\y -> T p… y`, as `T` and the sorts of
@@ -3781,13 +3803,12 @@ impl<'a> Builder<'a> {
             }
             if self.is_type(&a) {
                 let s = self.sort_of(env, arg)?;
-                let desc = if described {
-                    let key = self.desc_key(env, arg).ok_or_else(|| Outside(NO_DESC.into()))?;
-                    descs.push(key.clone());
-                    Some(key)
-                } else {
-                    None
-                };
+                // Kept for the callee's conditions and body even where it
+                // doesn't pick the instance: a call there may be given it.
+                let desc = self.desc_key(env, arg);
+                if described {
+                    descs.push(desc.clone().ok_or_else(|| Outside(NO_DESC.into()))?);
+                }
                 tys.push(s.clone());
                 inner.push(Ent::Ty(s.clone(), desc.clone()));
                 post_env.push(Ent::Ty(s, desc));
