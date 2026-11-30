@@ -6,9 +6,9 @@
 module lia_checks
 
 import std.list
-import term (Term, App, Prim, Num, Fun, Le, Lt, Ge, Gt, Add, Mul)
+import term (Term, App, Prim, Num, Fun, Le, Lt, Ge, Gt, Add, Mul, Neg)
 import cert (Lit)
-import lia (Conflict, Feasible, NoWork)
+import lia (Conflict, Feasible, NoWork, Numbered)
 
 let X = App (Fun 0) []
 let Y = App (Fun 1) []
@@ -90,7 +90,34 @@ fn web n -> ls : n~Nat, ls~List Lit
 check found (web 8) 40 == NoWork
 check found (web 8) 1000000 == Feasible
 
-# Numbers longer than a word cost more: the same conflict costs more with a
-# coefficient of 67 bits than with one of 2.
-check (lia.refute [yes (op Le (op Mul (int 100000000000000000000) X) (int 1)), yes (op Ge X (int 1))] 100000).left
-      < (lia.refute [yes (op Le (op Mul (int 2) X) (int 1)), yes (op Ge X (int 1))] 100000).left
+# Numbers longer than a word cost more. `x * k <= 1` and `x >= 1` for a
+# coefficient `k`: each is a conflict, and the work left after it is the
+# same within a word (2 and 2^63 - 1) and less beyond (2^63, 10^20), and
+# for a negative coefficient as for a positive one (`-k x <= -1` and
+# `x <= 0`).
+fn scaled k -> ls : k~Term, ls~List Lit
+    [yes (op Le (op Mul k X) (int 1)), yes (op Ge X (int 1))]
+
+fn negated k -> ls : k~Term, ls~List Lit
+    [yes (op Le (op Mul (App (Prim Neg) [k]) X) (App (Prim Neg) [int 1])), yes (op Le X (int 0))]
+
+fn left_after ls -> n : ls~List Lit, n~Nat
+    (lia.refute ls 100000).left
+
+let SMALL = int 2
+let WORD_LAST = int 9223372036854775807
+let WORD_PAST = int 9223372036854775808
+let LONG = int 100000000000000000000
+
+check list.all (\k -> conflicts (scaled k) and conflicts (negated k)) [SMALL, WORD_LAST, WORD_PAST, LONG]
+check left_after (scaled WORD_LAST) == left_after (scaled SMALL)
+check left_after (scaled WORD_PAST) < left_after (scaled WORD_LAST)
+check left_after (scaled LONG) < left_after (scaled SMALL)
+check left_after (negated LONG) < left_after (negated SMALL)
+
+# `refute_numbered` as `smt.solve` calls it: the constraints given with
+# their terms numbered (`x` is 0). `x <= 0` and `x >= 1`.
+let NUMBERED = [Numbered (yes (op Le X (int 0))) [(0, 1)] 0, Numbered (yes (op Ge X (int 1))) [(0, -1)] (-1)]
+
+check (lia.refute_numbered NUMBERED 1 10000).found == Conflict [yes (op Le X (int 0)), yes (op Ge X (int 1))] [1, 1]
+check (lia.refute_numbered NUMBERED 1 3).found == NoWork

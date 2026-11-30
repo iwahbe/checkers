@@ -125,17 +125,25 @@ export enum Term
     Let binds body  : binds~List (Name, Term), body~Term
     Lam name s body : name~Name, s~Sort, body~Term
 
-# How many applications and leaves `t` has, not looking under a `let` or a
-# `lambda`: what a walk of its applications costs, for the solver's work.
+# How many nodes `t` has: applications, leaves, and a `let`'s or a
+# `lambda`'s with what is under them. What a walk of it costs (finding its
+# sort, comparing it, adding it to an e-graph), for the solver's work.
 export fn size t -> n : t~Term, n~Nat
     match t
-        App _ args -> 1 + sizes args
-        _          -> 1
+        App _ args     -> 1 + sizes args
+        Let binds body -> 1 + bound_sizes binds + size body
+        Lam _ _ body   -> 1 + size body
+        Var _          -> 1
 
 export fn sizes ts -> n : ts~List Term, n~Nat
     match ts
         []        -> 0
         t :: rest -> size t + sizes rest
+
+fn bound_sizes bs -> n : bs~List (Name, Term), n~Nat
+    match bs
+        []             -> 0
+        (_, t) :: rest -> size t + bound_sizes rest
 
 # ── Definitions and axioms ───────────────────────────────────────────────────
 
