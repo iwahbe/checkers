@@ -7,16 +7,6 @@ use super::*;
 pub use crate::range::{combine, Range};
 use checkers_rt::array::Layout;
 
-/// The branches of an `if` or `match` whose type is inferred, so far.
-#[derive(Clone, Copy, Debug)]
-pub enum Join {
-    Empty,
-    /// Every branch so far is a number with constant bounds: their hull.
-    Range(Range),
-    /// A branch that isn't.
-    Other,
-}
-
 /// The narrowest array layout holding `r` (#616 d), as `Layout`'s code.
 pub fn layout_for(r: Range) -> u8 {
     let (Some(lo), Some(hi)) = (r.lo, r.hi) else { return Layout::Words as u8 };
@@ -43,7 +33,7 @@ pub fn layout_for(r: Range) -> u8 {
 
 /// What a predicate says of the bounds of `Var(subject)`: a comparison of
 /// it with a constant, an integer known at compile time (`constant`).
-fn subject_range(t: &Tm, subject: usize, constant: &dyn Fn(&Tm) -> Option<i128>) -> Range {
+pub(super) fn subject_range(t: &Tm, subject: usize, constant: &dyn Fn(&Tm) -> Option<i128>) -> Range {
     let Tm::PrimApp(p, args) = t else { return Range::ANY };
     let (Some(a), Some(b)) = (args.first(), args.get(1)) else { return Range::ANY };
     let subject = |x: &Tm| matches!(x, Tm::Var(v) if *v == subject);
@@ -71,6 +61,28 @@ fn subject_range(t: &Tm, subject: usize, constant: &dyn Fn(&Tm) -> Option<i128>)
         Prim::Eq => Range::exact(c),
         _ => Range::ANY,
     }
+}
+
+/// The predicates saying a number `n` (variable 0) is in `r`, with their
+/// text: `n == c` for one value, else `lo <= n` and `n <= hi` for the
+/// bounds there are (no `0 <= n` of a `Nat`, `nat`).
+pub(super) fn range_preds(r: Range, nat: bool) -> Vec<(Tm, String)> {
+    // `n < 0` is `-(-n)`, and `-i128::MIN` is a `Big` literal.
+    let lit = |n: i128| if n < 0 { Tm::PrimApp(Prim::Neg, vec![Tm::Lit(Lit::int(-num_bigint::BigInt::from(n)))]) } else { Tm::Lit(Lit::Num(n)) };
+    let mut preds = Vec::new();
+    match (r.lo, r.hi) {
+        // One value: `n == c`.
+        (Some(lo), Some(hi)) if lo == hi => preds.push((Tm::PrimApp(Prim::Eq, vec![Tm::Var(0), lit(lo)]), format!("n == {lo}"))),
+        _ => {
+            if let Some(lo) = r.lo.filter(|l| !nat || *l > 0) {
+                preds.push((Tm::PrimApp(Prim::Le, vec![lit(lo), Tm::Var(0)]), format!("{lo} <= n")));
+            }
+            if let Some(hi) = r.hi {
+                preds.push((Tm::PrimApp(Prim::Le, vec![Tm::Var(0), lit(hi)]), format!("n <= {hi}")));
+            }
+        }
+    }
+    preds
 }
 
 /// The most function entries and loop iterations native code may make in a
@@ -517,24 +529,7 @@ impl Elab {
         if let Some(d) = self.ranges.get(&(r.lo, r.hi)) {
             return eval(&self.g, &crate::core::Env::new(), &Tm::Def(*d));
         }
-        let mut preds = Vec::new();
-        // `n < 0` is `-(-n)`, and `-i128::MIN` is a `Big` literal.
-        let lit = |n: i128| if n < 0 { Tm::PrimApp(Prim::Neg, vec![Tm::Lit(Lit::int(-num_bigint::BigInt::from(n)))]) } else { Tm::Lit(Lit::Num(n)) };
-        let mut pred = |tm: Tm, text: String| {
-            preds.push(Pred { tm, text, span: Span::default(), is_post: false, alias: None });
-        };
-        match (r.lo, r.hi) {
-            // One value: `n == c`.
-            (Some(lo), Some(hi)) if lo == hi => pred(Tm::PrimApp(Prim::Eq, vec![Tm::Var(0), lit(lo)]), format!("n == {lo}")),
-            _ => {
-                if let Some(lo) = r.lo.filter(|l| !nat || *l > 0) {
-                    pred(Tm::PrimApp(Prim::Le, vec![lit(lo), Tm::Var(0)]), format!("{lo} <= n"));
-                }
-                if let Some(hi) = r.hi {
-                    pred(Tm::PrimApp(Prim::Le, vec![Tm::Var(0), lit(hi)]), format!("n <= {hi}"));
-                }
-            }
-        }
+        let preds: Vec<Pred> = range_preds(r, nat).into_iter().map(|(tm, text)| Pred { tm, text, span: Span::default(), is_post: false, alias: None }).collect();
         let (base, base_text) = match (nat, self.g.well_known.nat, self.g.well_known.int) {
             (true, Some(n), _) => (Tm::Def(n), "Nat"),
             (_, _, Some(i)) => (Tm::TyCon(i), "Int"),
@@ -559,54 +554,6 @@ impl Elab {
         match expected {
             Val::Neutral(Head::Meta(m), _) if self.joins.contains_key(m) => Some(*m),
             _ => None,
-        }
-    }
-
-    pub fn join_branch(&mut self, m: MetaId, r: Option<Range>) {
-        let j = match (self.joins.get(&m).copied(), r) {
-            (Some(Join::Empty), Some(r)) => Join::Range(r),
-            (Some(Join::Range(a)), Some(b)) => Join::Range(a.hull(b)),
-            _ => Join::Other,
-        };
-        self.joins.insert(m, j);
-    }
-
-    /// The type of values that are each an `a` or a `b`, for a type
-    /// parameter several values decide together: numbers' ranges joined
-    /// (#616), a type constructor's arguments joined one by one, and
-    /// otherwise the type without its refinement. Where `a` and `b` differ
-    /// in more than refinements, `a`'s type: the value of type `b` is then
-    /// reported where it is checked against it.
-    pub fn join_types(&mut self, a: &Val, b: &Val) -> Val {
-        let (pa, pb) = (self.peel(a), self.peel(b));
-        if matches!(pb, Val::Neutral(Head::Meta(_), _)) {
-            return a.clone();
-        }
-        if matches!(pa, Val::Neutral(Head::Meta(_), _)) {
-            return b.clone();
-        }
-        if self.same_type(&pa, &pb) {
-            // Equal but for `own` on a function type: one that may hold a
-            // function to call exactly once holds one (§8.4).
-            if self.val_linear(&pb) && !self.val_linear(&pa) {
-                return b.clone();
-            }
-            return a.clone();
-        }
-        if let (Some(x), Some(y)) = (self.type_range(&pa), self.type_range(&pb)) {
-            return self.range_type(x.hull(y));
-        }
-        match (self.force(&pa), self.force(&pb)) {
-            (Val::TyCon(t1, x1), Val::TyCon(t2, x2)) if t1 == t2 && x1.len() == x2.len() => {
-                Val::TyCon(t1, x1.iter().zip(x2.iter()).map(|(x, y)| self.join_types(x, y)).collect())
-            }
-            (Val::TupleTy(x1), Val::TupleTy(x2)) if x1.len() == x2.len() => Val::TupleTy(x1.iter().zip(x2.iter()).map(|(x, y)| self.join_types(x, y)).collect()),
-            // A function to call exactly once, joined with one that may be
-            // called any number of times (§8.4).
-            (Val::Pi(.., false), fb @ Val::Pi(.., true)) => fb,
-            // A number's base is `Nat` or `Int`, not their representation.
-            _ if self.type_range(&pa).is_some() => self.arith_base(&pa),
-            (fa, _) => fa,
         }
     }
 

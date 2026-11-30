@@ -27,7 +27,7 @@ pub enum Variance {
 }
 
 impl Variance {
-    fn then(self, inner: Variance) -> Variance {
+    pub fn then(self, inner: Variance) -> Variance {
         match (self, inner) {
             (Variance::Inv, _) | (_, Variance::Inv) => Variance::Inv,
             (Variance::Co, v) => v,
@@ -688,7 +688,7 @@ impl Elab {
     /// The alias `subject~base, preds` (preds over the locals of `cx` and the
     /// subject), as a definition over just the locals it mentions, applied to
     /// them. No predicates: the base itself.
-    fn anon_alias(&mut self, cx: &Cx, subject: &str, base_text: &str, base: Tm, preds: Vec<Pred>) -> Tm {
+    pub(super) fn anon_alias(&mut self, cx: &Cx, subject: &str, base_text: &str, base: Tm, preds: Vec<Pred>) -> Tm {
         if preds.is_empty() {
             return base;
         }
