@@ -169,6 +169,11 @@ fn tuple_sel(n: usize, k: usize) -> String {
 /// slow for Z3.
 const DATA_DEPTH: usize = 2;
 
+/// How deep the bodies of functions with a `forall` precondition are
+/// followed, inside a reflected body, for the calls reached in them
+/// (`reached_posts`).
+const REACHED_DEPTH: usize = 3;
+
 /// What a de Bruijn variable stands for during translation.
 #[derive(Clone)]
 enum Ent {
@@ -216,6 +221,7 @@ type Defn = (String, String, String);
 /// An instance's environment, parameters and result sort.
 type InstSig = (Vec<Ent>, Vec<(String, Sort)>, Sort);
 
+#[derive(Clone)]
 struct PostUse {
     def: DefId,
     env: Vec<Ent>,
@@ -3900,7 +3906,10 @@ impl<'a> Builder<'a> {
                     None => self.part_terms(&post_env, &t, &app, &rs),
                 };
             }
-            if (has_post || nat || !parts.is_empty()) && !self.post_gathered(&key) {
+            // A function with a `forall` precondition: the calls in its body
+            // are reached where this one is (`reached_posts`).
+            let expands = self.forall_pre(d) && self.reflected(d);
+            if (has_post || nat || expands || !parts.is_empty()) && !self.post_gathered(&key) {
                 post_env.push(Ent::Term(app.clone(), rs.clone()));
                 let path = self.path.clone();
                 self.gather_post(&key, PostUse { def: d, env: post_env, nat, parts, path });
@@ -4537,7 +4546,9 @@ impl<'a> Builder<'a> {
         self.path = saved_path;
         // A call whose postcondition holds where it is reached is reached in
         // the body where the definition's parameters are of their types and
-        // its preconditions hold: the call was proved there.
+        // its preconditions hold: the call was proved there. In a definition
+        // with a `forall` precondition of its own, its postcondition is given
+        // where a call of the definition is reached instead (`reached_posts`).
         if posts.iter().any(|p| self.forall_pre(p.def)) {
             let own = self.reached(inst.def, &env);
             posts.retain_mut(|p| {
@@ -4548,6 +4559,19 @@ impl<'a> Builder<'a> {
                 p.path.splice(0..0, own.iter().cloned());
                 true
             });
+            // The calls in the bodies of the functions so called are reached too.
+            let mut todo: Vec<usize> = (0..posts.len()).filter(|&k| self.forall_pre(posts[k].def)).collect();
+            for _ in 0..REACHED_DEPTH {
+                let mut next = Vec::new();
+                for k in todo {
+                    let p = posts[k].clone();
+                    for q in self.reached_posts(&p) {
+                        next.push(posts.len());
+                        posts.push(q);
+                    }
+                }
+                todo = next;
+            }
         }
         self.in_def = saved;
         let (mut bt, bs) = r_body?;
@@ -4646,6 +4670,51 @@ impl<'a> Builder<'a> {
     /// outside a lambda, whose variables aren't the body's parameters.
     fn gathers_posts(&self) -> bool {
         !self.in_def || (self.body_posts.is_some() && self.lam_depth == 0)
+    }
+
+    /// The postconditions of the calls in the body of `p`'s callee, which has
+    /// a `forall` precondition, at `p`'s arguments, where `p` is reached: the
+    /// body is reached where the call is, and so are its calls (§9.9). Only
+    /// those of callees with a `forall` precondition of their own: a quantified
+    /// fact (`body_post_axioms`) gives the others wherever the body is
+    /// unfolded. Not of a call of the callee itself, or of a function calling
+    /// it back, whose body would be reached again, without end.
+    fn reached_posts(&mut self, p: &PostUse) -> Vec<PostUse> {
+        let d = p.def;
+        if !self.forall_pre(d) || !self.reflected(d) {
+            return Vec::new();
+        }
+        let Some(guard) = self.post_guard(p) else { return Vec::new() };
+        let Some(mut body) = self.e.g.defs[d.0 as usize].body.clone() else { return Vec::new() };
+        // Its arguments, without the result.
+        let args = &p.env[..p.env.len().saturating_sub(1)];
+        for _ in 0..args.len() {
+            match body {
+                Tm::Lam(_, _, _, b) => body = (*b).clone(),
+                _ => return Vec::new(),
+            }
+        }
+        let saved_def = std::mem::replace(&mut self.in_def, true);
+        let saved_posts = self.body_posts.replace((Vec::new(), HashSet::new()));
+        let saved_path = std::mem::take(&mut self.path);
+        let saved_depth = std::mem::replace(&mut self.lam_depth, 0);
+        let r = self.term(args, &body);
+        let posts = std::mem::replace(&mut self.body_posts, saved_posts).map(|p| p.0).unwrap_or_default();
+        self.path = saved_path;
+        self.lam_depth = saved_depth;
+        self.in_def = saved_def;
+        if r.is_err() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for mut q in posts {
+            if !self.forall_pre(q.def) || q.def == d || self.reaches(q.def, d) {
+                continue;
+            }
+            q.path.splice(0..0, guard.iter().cloned());
+            out.push(q);
+        }
+        out
     }
 
     /// `d` has a `forall` precondition (#632): proved at each call, but no
@@ -4799,6 +4868,18 @@ impl<'a> Builder<'a> {
             rounds += 1;
             let posts = std::mem::take(&mut self.posts);
             for p in posts {
+                // A call reached in the body of a function with a `forall`
+                // precondition, where its call is reached.
+                for q in self.reached_posts(&p) {
+                    let app = match q.env.last() {
+                        Some(Ent::Term(a, _)) => a.clone(),
+                        _ => continue,
+                    };
+                    let key = format!("{app} if {}", q.path.join(" "));
+                    if self.post_seen.insert(key) {
+                        self.posts.push(q);
+                    }
+                }
                 let spec = self.e.specs.get(&p.def).cloned().unwrap_or_default();
                 // The postcondition holds where the precondition does: a
                 // `forall` precondition is proved at the call (#632), and Z3

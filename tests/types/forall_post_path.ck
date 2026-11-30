@@ -30,3 +30,23 @@ lemma by_body k : k~Int
     ensures walk k == 0
     proof
         auto
+
+# A function passing its own `forall` on: the calls in its body are reached
+# where a call of it is, so their postconditions hold there.
+fn pass_on k -> r : k~Int, zero: (forall x : x~Int, x + k == x), r~Int
+    f k
+
+fn through k -> r : k~Int, zero: (forall x : x~Int, x + k == x), r~Int, r == 0
+    pass_on k
+
+# Two calls deep.
+fn twice k -> r : k~Int, zero: (forall x : x~Int, x + k == x), r~Int
+    pass_on k + 1
+
+fn through_twice k -> r : k~Int, zero: (forall x : x~Int, x + k == x), r~Int, r == 1
+    twice k
+
+# Not where the call of it isn't reached.
+fn by_let_through k -> r : k~Int, r~Int, r == 0
+    let y = if k == 0 then pass_on k else 5
+    if k == 0 then y else k + y - 5
