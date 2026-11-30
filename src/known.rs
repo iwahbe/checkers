@@ -92,8 +92,11 @@ pub fn hash128(f: impl Fn(&mut dyn Hasher)) -> u128 {
 pub trait Graph: Send + Sync + 'static {
     /// The hash of node `id`'s value.
     fn hash_of(&self, id: u32) -> u128;
-    /// Are node `x` of `a` and node `y` of `b` the same value?
-    fn same(a: &Self, x: u32, b: &Self, y: u32) -> bool;
+    /// Node `id`'s parts: nodes before it.
+    fn parts(&self, id: u32) -> &[u32];
+    /// Are node `x` of `a` and node `y` of `b` alike but for their parts
+    /// (the same constructor of as many parts, or the same leaf)?
+    fn alike(a: &Self, x: u32, b: &Self, y: u32) -> bool;
     /// The names of its nodes found already.
     fn memo(&self) -> &Memo;
 }
@@ -150,25 +153,46 @@ impl<G: Graph> Names<G> {
     }
 
     /// The name of node `id` of `g`: the hash picks the values it may be,
-    /// and comparing the whole values says which.
+    /// and comparing the values says which. Its parts are named first, so
+    /// two values are compared one level down, their parts by name: each
+    /// node is compared once, whatever the value's size, and a loop names
+    /// them, parts first, so any depth takes the same stack.
     pub fn name(&self, g: &Arc<G>, id: u32) -> Name {
-        let hash = g.hash_of(id);
-        if let Some(&index) = g.memo().0.lock().unwrap().get(&id) {
-            return Name { hash, index };
+        let known = |x: u32| g.memo().0.lock().unwrap().get(&x).copied();
+        if let Some(index) = known(id) {
+            return Name { hash: g.hash_of(id), index };
         }
-        let index = {
-            let mut table = self.0.lock().unwrap();
-            let values = table.entry(hash).or_default();
-            match values.iter().position(|(h, y)| G::same(h, *y, g, id)) {
-                Some(k) => k as u32,
-                None => {
-                    values.push((g.clone(), id));
-                    values.len() as u32 - 1
+        // The nodes `id` reaches that have no name yet, parts first (a
+        // part's id is below its holder's).
+        let mut todo = vec![id];
+        let mut unnamed = std::collections::BTreeSet::from([id]);
+        while let Some(x) = todo.pop() {
+            for &p in g.parts(x) {
+                if known(p).is_none() && unnamed.insert(p) {
+                    todo.push(p);
                 }
             }
-        };
-        g.memo().0.lock().unwrap().insert(id, index);
-        Name { hash, index }
+        }
+        let name_in = |h: &G, x: u32| Name { hash: h.hash_of(x), index: h.memo().0.lock().unwrap()[&x] };
+        let mut index = 0;
+        for x in unnamed {
+            let hash = g.hash_of(x);
+            let parts: Vec<Name> = g.parts(x).iter().map(|&p| name_in(g, p)).collect();
+            index = {
+                let mut table = self.0.lock().unwrap();
+                let values = table.entry(hash).or_default();
+                let found = values.iter().position(|(h, y)| G::alike(h, *y, g, x) && h.parts(*y).iter().zip(&parts).all(|(&q, n)| name_in(h, q) == *n));
+                match found {
+                    Some(k) => k as u32,
+                    None => {
+                        values.push((g.clone(), x));
+                        values.len() as u32 - 1
+                    }
+                }
+            };
+            g.memo().0.lock().unwrap().insert(x, index);
+        }
+        Name { hash: g.hash_of(id), index }
     }
 }
 
@@ -179,8 +203,17 @@ impl Graph for Known {
         self.hashes[id as usize]
     }
 
-    fn same(a: &Known, x: u32, b: &Known, y: u32) -> bool {
-        Known::same(a, x, b, y)
+    fn parts(&self, id: u32) -> &[u32] {
+        self.node(id).parts()
+    }
+
+    fn alike(a: &Known, x: u32, b: &Known, y: u32) -> bool {
+        match (a.node(x), b.node(y)) {
+            (Node::Con(c, xs), Node::Con(d, ys)) => c == d && xs.len() == ys.len(),
+            (Node::Tuple(xs), Node::Tuple(ys)) | (Node::Pap(xs), Node::Pap(ys)) => xs.len() == ys.len(),
+            (Node::Array(l, xs), Node::Array(k, ys)) => l == k && xs.len() == ys.len(),
+            (m, n) => m.parts().is_empty() && m == n,
+        }
     }
 
     fn memo(&self) -> &Memo {
@@ -670,7 +703,10 @@ mod tests {
         fn hash_of(&self, _: u32) -> u128 {
             7
         }
-        fn same(a: &Alike, x: u32, b: &Alike, y: u32) -> bool {
+        fn parts(&self, _: u32) -> &[u32] {
+            &[]
+        }
+        fn alike(a: &Alike, x: u32, b: &Alike, y: u32) -> bool {
             a.0[x as usize] == b.0[y as usize]
         }
         fn memo(&self) -> &Memo {

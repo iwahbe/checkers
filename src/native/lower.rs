@@ -186,8 +186,16 @@ impl crate::known::Graph for Static {
         self.hashes[id as usize]
     }
 
-    fn same(a: &Static, x: u32, b: &Static, y: u32) -> bool {
-        Static::same(a, x, b, y)
+    fn parts(&self, id: u32) -> &[u32] {
+        self.node(id).parts()
+    }
+
+    fn alike(a: &Static, x: u32, b: &Static, y: u32) -> bool {
+        match (a.node(x), b.node(y)) {
+            (SNode::Obj { kind: k, tag: t, fields: xs }, SNode::Obj { kind: l, tag: u, fields: ys }) => k == l && t == u && xs.len() == ys.len(),
+            (SNode::Array { layout: l, elems: xs }, SNode::Array { layout: k, elems: ys }) => l == k && xs.len() == ys.len(),
+            (m, n) => m.parts().is_empty() && m == n,
+        }
     }
 
     fn memo(&self) -> &crate::known::Memo {
@@ -273,33 +281,6 @@ impl Static {
     /// key may hold it in the value's place.
     pub fn name(v: &Arc<Static>, id: u32) -> crate::known::Name {
         STATIC_NAMES.name(v, id)
-    }
-
-    /// Are node `x` of `a` and node `y` of `b` the same value? A loop over
-    /// pairs of nodes: any depth takes the same stack.
-    pub fn same(a: &Static, x: u32, b: &Static, y: u32) -> bool {
-        if std::ptr::eq(a, b) {
-            // One graph: equal values are one node.
-            return x == y;
-        }
-        let mut seen = std::collections::HashSet::new();
-        let mut todo = vec![(x, y)];
-        while let Some((x, y)) = todo.pop() {
-            if a.hash_of(x) != b.hash_of(y) {
-                return false;
-            }
-            if !seen.insert((x, y)) {
-                continue;
-            }
-            match (a.node(x), b.node(y)) {
-                (SNode::Obj { kind: k, tag: t, fields: xs }, SNode::Obj { kind: l, tag: u, fields: ys }) if k == l && t == u && xs.len() == ys.len() => todo.extend(xs.iter().copied().zip(ys.iter().copied())),
-                (SNode::Array { layout: l, elems: xs }, SNode::Array { layout: k, elems: ys }) if l == k && xs.len() == ys.len() => todo.extend(xs.iter().copied().zip(ys.iter().copied())),
-                (SNode::Obj { .. } | SNode::Array { .. }, _) | (_, SNode::Obj { .. } | SNode::Array { .. }) => return false,
-                (m, n) if m != n => return false,
-                _ => {}
-            }
-        }
-        true
     }
 
     /// Add a node whose fields are nodes already here; an equal node
