@@ -59,6 +59,7 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
         ("ck_nomatch", prog::ck_nomatch as *const u8),
         ("ck_caf", prog::ck_caf as *const u8),
         ("ck_apply", apply::ck_apply as *const u8),
+        ("ck_apply_tail", apply::ck_apply_tail as *const u8),
         ("ck_when", behav::ck_when as *const u8),
         ("ck_par", behav::ck_par as *const u8),
         ("ck_tuple_flat", ops::ck_tuple_flat as *const u8),

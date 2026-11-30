@@ -15,6 +15,8 @@ mod expr;
 mod descr;
 mod eq;
 mod interval;
+mod join;
+pub use join::shown_fact;
 pub use interval::CODEGEN_WORK;
 pub mod index;
 pub(crate) mod order;
@@ -801,8 +803,9 @@ pub struct Elab {
     pub arith_results: Vec<ArithResult>,
     /// The anonymous refinement made for each range (#616).
     pub ranges: HashMap<(Option<i128>, Option<i128>), DefId>,
-    /// Inferred `if`s and `match`es whose branches' ranges join (#616).
-    pub joins: HashMap<MetaId, interval::Join>,
+    /// Inferred `if`s and `match`es: the branches checked so far, whose
+    /// types join (§7.5).
+    pub joins: HashMap<MetaId, Vec<join::JoinBranch>>,
     /// The type `check` inferred for what it checked, if it did.
     pub last_checked: Option<Val>,
     /// An arithmetic operation's operands' own types (#616).
@@ -918,6 +921,9 @@ pub struct Elab {
     /// The type parameters each function needs described (#170): the
     /// function its requirement comes from, and the parameter's name there.
     pub desc_reqs: HashMap<DefId, BTreeMap<usize, EqReq>>,
+    /// This module's instances' dictionaries whose descriptors aren't yet
+    /// found from their bodies: each is looked at once its body is known.
+    pub dicts_to_describe: Vec<DefId>,
     /// This module's uses of generic functions, resolved after its bodies.
     pub insts: Vec<Inst>,
     /// Each dictionary built from an instance in compiled code, as a use of
@@ -1302,6 +1308,7 @@ impl Elab {
             ghost_uses: HashMap::new(),
             eq_reqs: HashMap::new(),
             desc_reqs: HashMap::new(),
+            dicts_to_describe: Vec::new(),
             insts: Vec::new(),
             dict_insts: Vec::new(),
             pending_inst: None,

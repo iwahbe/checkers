@@ -108,10 +108,13 @@ impl Elab {
         // unless the call it is passed to, or the function returning it,
         // already checks that alias, or its branches did.
         // A class's type with a base type (#360): only its own values.
-        if !covered && !compound && !matches!(t, Tm::Error) {
+        // A branch whose type is the branches' join (§7.5) is compared with
+        // nothing.
+        let branch = self.join_of(expected).is_some();
+        if !covered && !compound && !branch && !matches!(t, Tm::Error) {
             self.check_based(cx, expected, inferred.as_ref(), e.span);
         }
-        if !covered && !returned && !compound && !matches!(t, Tm::Error) {
+        if !covered && !returned && !compound && !branch && !matches!(t, Tm::Error) {
             if let Some((d, args)) = self.refined_alias(expected) {
                 let already = inferred.as_ref().is_some_and(|ty| self.same_refinement(cx.lvl(), ty, expected));
                 if !already {
@@ -365,14 +368,17 @@ impl Elab {
                 // A call's result type is solved with the expected type
                 // before its arguments are checked (`presolve_result`), unless
                 // the expected type is itself still unknown.
-                if matches!(e.kind, ExprKind::App(..)) && (dict || !matches!(self.force(expected), Val::Neutral(Head::Meta(_), _))) {
+                // Nor a branch's whose type is the branches' join (§7.5): an
+                // earlier branch's type doesn't decide a later one's.
+                let join = self.join_of(expected);
+                if matches!(e.kind, ExprKind::App(..)) && (dict || join.is_none() && !matches!(self.force(expected), Val::Neutral(Head::Meta(_), _))) {
                     self.app_expected = Some(unrefined.clone().unwrap_or_else(|| expected.clone()));
                 }
                 // A lambda as a branch of an `if` or `match` whose type is
                 // inferred: its type says, at each arrow, whether it holds
                 // what must be used exactly once (§8.4); its parameters'
                 // types are the earlier branches'.
-                if matches!(e.kind, ExprKind::Lambda(..)) && self.join_of(expected).is_some() {
+                if matches!(e.kind, ExprKind::Lambda(..)) && join.is_some() {
                     self.lam_doms = Some(exp.clone());
                 }
                 let (t, ty) = self.infer(cx, e);
@@ -389,17 +395,10 @@ impl Elab {
                         let _ = unify(&self.g, cx.lvl(), &ty, &base);
                     }
                 }
-                // A branch of an `if` or `match` whose type is inferred
-                // (#616): its range joins the others'; the branches share
-                // only their base type.
-                let shared = match self.join_of(expected) {
-                    Some(m) => {
-                        let r = self.type_range(&ty);
-                        self.join_branch(m, r);
-                        if r.is_some() { self.arith_base(&ty) } else { ty.clone() }
-                    }
-                    None => ty.clone(),
-                };
+                // A branch of an `if` or `match` whose type is inferred: the
+                // branches share their type without its refinements, which
+                // their join decides (§7.5).
+                let shared = if join.is_some() { self.join_skeleton(&ty) } else { ty.clone() };
                 if let Some(u) = &unrefined {
                     let _ = unify(&self.g, cx.lvl(), u, &shared);
                 }
@@ -416,6 +415,9 @@ impl Elab {
                 // dictionary, is checked to refine the class's by the prover
                 // (#225, E0371).
                 if self.refined_in_dict(t.head()) {
+                    if let Some(m) = join {
+                        self.joins.entry(m).or_default().push(super::join::JoinBranch { ty: ty.clone(), cx: cx.clone(), tm: t.clone(), span: e.span });
+                    }
                     self.last_inferred = Some(ty);
                     return t;
                 }
@@ -440,6 +442,13 @@ impl Elab {
                     }
                     _ => ty,
                 };
+                // A branch's type is one of those the join is of: by itself,
+                // compared with nothing.
+                if let Some(m) = join {
+                    self.joins.entry(m).or_default().push(super::join::JoinBranch { ty: ty.clone(), cx: cx.clone(), tm: t.clone(), span: e.span });
+                    self.last_inferred = Some(ty);
+                    return t;
+                }
                 let mut gained = self.refined_mismatch(cx, expected, &ty, e.span);
                 // A class's type at an instance not found yet (`Seq.Elem` of
                 // `Seq.uncons xs`, #190): find the instances the types known
@@ -704,11 +713,12 @@ impl Elab {
                 // value that isn't a variable (`(\a b -> …) 1 "two"`), a
                 // type depending on `a` couldn't be solved.
                 let tys: Vec<Val> = pats.iter().map(|_| self.fresh_meta_val(cx)).collect();
-                // The types an earlier branch gave them (`join_once`).
+                // The types an earlier branch gave them (`join_once`),
+                // without their refinements (§7.5).
                 if let Some(mut cur) = self.lam_doms.take() {
                     for (k, a) in tys.iter().enumerate() {
                         let Val::Pi(_, _, Icit::Expl, dom, c, _) = self.force(&cur) else { break };
-                        let _ = unify(&self.g, start + k, a, &dom);
+                        let _ = unify(&self.g, start + k, a, &self.join_skeleton(&dom));
                         cur = apply_closure(&self.g, &c, Val::var(start + k));
                     }
                 }
@@ -765,22 +775,24 @@ impl Elab {
                 (t, tyv)
             }
             ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Block(..) | ExprKind::Try(..) => {
+                // The type is the join of the branches' (§7.5).
                 let mv = self.fresh_meta_val(cx);
-                // Numbers from the branches: the hull of their ranges (#616).
                 let m = match &mv {
                     Val::Neutral(Head::Meta(m), _) => Some(*m),
                     _ => None,
                 };
                 if let Some(m) = m {
-                    self.joins.insert(m, super::interval::Join::Empty);
+                    self.joins.insert(m, Vec::new());
                 }
+                let facts = cx.facts.len();
                 let t = self.check(cx, e, &mv, false);
-                match m.and_then(|m| self.joins.remove(&m)) {
-                    Some(super::interval::Join::Range(r)) => {
-                        let ty = self.range_type(r);
-                        (t, ty)
-                    }
-                    _ => (t, mv),
+                let branches = m.and_then(|m| self.joins.remove(&m)).unwrap_or_default();
+                if branches.is_empty() {
+                    return (t, mv);
+                }
+                match self.join_branches(cx, facts, &branches) {
+                    Some(ty) => (t, ty),
+                    None => (t, self.first_branch_type(&branches)),
                 }
             }
             ExprKind::Par(items) => {
@@ -1446,6 +1458,10 @@ impl Elab {
             let mut found: Option<Val> = None;
             let mut constants = Vec::new();
             let mut target = None;
+            // A value whose type holds the parameter in an invariant
+            // position (`Cell a`) decides it exactly (§7.5): no join may
+            // widen it, and the other values are checked against it.
+            let mut exact = false;
             for a in &args {
                 let Some(&(_, own)) = a.metas.iter().find(|(x, _)| *x == m) else { continue };
                 let q = quote(&self.g, cx.lvl(), &a.dom);
@@ -1455,6 +1471,15 @@ impl Elab {
                     target = Some(self.eval(cx, &app));
                 }
                 let v = force_meta(&self.g, v);
+                if exact {
+                    continue;
+                }
+                if !matches!(v, Val::Neutral(Head::Meta(_), _)) && self.holds_invariantly(&a.dom, m) {
+                    found = Some(v);
+                    constants.clear();
+                    exact = true;
+                    continue;
+                }
                 if matches!(v, Val::Neutral(Head::Meta(_), _)) {
                     // A number whose type isn't decided yet: its value's
                     // range, as for a branch (#616), once another value
@@ -1466,13 +1491,13 @@ impl Elab {
                 }
                 found = Some(match found {
                     None => v,
-                    Some(j) => self.join_types(&j, &v),
+                    Some(j) => self.join_types(cx, &j, &v),
                 });
             }
             if let Some(j) = &mut found {
                 for n in constants {
                     let c = self.range_type(super::interval::Range::exact(n));
-                    *j = self.join_types(j, &c);
+                    *j = self.join_types(cx, j, &c);
                 }
             }
             if let (Some(t), Some(j)) = (target, found) {

@@ -105,7 +105,7 @@ pub fn code_text(ir: &Ir, captured: usize) -> (String, u128) {
             match n {
                 Named::Def(d) => write!(out, "g{}", d.0).unwrap(),
                 Named::Con(c) => write!(out, "{}", c.0).unwrap(),
-                Named::Static(v, id) => write!(out, "#{:x}", v.hash_of(id)).unwrap(),
+                Named::Static(v, id) => write!(out, "#{}", Static::name(v, id)).unwrap(),
                 Named::Owner(o) => write!(out, "{:?}", o.map(|d| d.0)).unwrap(),
             }
             Some(())
@@ -176,6 +176,35 @@ pub struct Static {
     /// hash alike (code generation lays out each value once).
     hashes: Vec<u128>,
     ids: crate::known::FxMap<SNode, u32>,
+    names: crate::known::Memo,
+}
+
+static STATIC_NAMES: crate::known::Names<Static> = crate::known::Names::new();
+
+impl crate::known::Graph for Static {
+    fn hash_of(&self, id: u32) -> u128 {
+        self.hashes[id as usize]
+    }
+
+    fn size(&self) -> usize {
+        self.nodes.len()
+    }
+
+    fn parts(&self, id: u32) -> &[u32] {
+        self.node(id).parts()
+    }
+
+    fn alike(a: &Static, x: u32, b: &Static, y: u32) -> bool {
+        match (a.node(x), b.node(y)) {
+            (SNode::Obj { kind: k, tag: t, fields: xs }, SNode::Obj { kind: l, tag: u, fields: ys }) => k == l && t == u && xs.len() == ys.len(),
+            (SNode::Array { layout: l, elems: xs }, SNode::Array { layout: k, elems: ys }) => l == k && xs.len() == ys.len(),
+            (m, n) => m.parts().is_empty() && m == n,
+        }
+    }
+
+    fn memo(&self) -> &crate::known::Memo {
+        &self.names
+    }
 }
 
 /// A node of static data.
@@ -249,6 +278,13 @@ impl Static {
 
     pub fn hash_of(&self, id: u32) -> u128 {
         self.hashes[id as usize]
+    }
+
+    /// The name of node `id` of `v`: one for equal values, different for
+    /// different ones, so code generation lays out each value once and a
+    /// key may hold it in the value's place.
+    pub fn name(v: &Arc<Static>, id: u32) -> crate::known::Name {
+        STATIC_NAMES.name(v, id)
     }
 
     /// Add a node whose fields are nodes already here; an equal node
@@ -619,12 +655,12 @@ pub struct Program {
     /// Each lambda's function and its source, where kept.
     pub lambdas: HashMap<u32, LamSource>,
     /// The function made for each lambda's code known when compiling,
-    /// with the values it captured put in (`SNode::Lam`): by the hash of
-    /// its static data.
-    pub lam_fns: HashMap<u128, u32>,
+    /// with the values it captured put in (`SNode::Lam`): by its static
+    /// data's name.
+    pub lam_fns: HashMap<crate::known::Name, u32>,
     /// The function of each closed lambda (`lambda`): by its code, as
     /// `LamCode` writes it, and the definition whose code it is.
-    pub closed_fns: HashMap<u128, u32>,
+    pub closed_fns: HashMap<(u32, String), u32>,
 }
 
 /// Where a lambda's function came from (`Program::lambdas`): its code, and
@@ -666,6 +702,20 @@ pub(crate) fn lams(ir: &Ir) -> (usize, &Ir) {
         b = x;
     }
     (n, b)
+}
+
+/// What is under code's first `n` lambdas. The arity of a definition is
+/// that of its code as erasure made it (`lams`); rewriting keeps those
+/// lambdas but may bring more to the top (a `let` of a number substituted,
+/// a `match` resolved to an arm that is a lambda), and those stay in the
+/// body: the function gives the closure, as its callers expect.
+pub(crate) fn under_lams(ir: &Ir, n: usize) -> &Ir {
+    let mut b = ir;
+    for _ in 0..n {
+        let Ir::Lam(_, x) = b else { panic!("rewritten code lost a parameter") };
+        b = x;
+    }
+    b
 }
 
 impl Program {
@@ -871,10 +921,14 @@ impl<'a, 'g> Lowerer<'a, 'g> {
     fn lower_wanted(&mut self) {
         while let Some(d) = self.p.wanted.pop() {
             let ir = self.inline_def(d);
-            let (DefShape::Fn { func, .. } | DefShape::Caf { func }) = self.p.defs[&d].clone() else { continue };
+            let (func, n) = match self.p.defs[&d] {
+                DefShape::Fn { func, arity } => (func, arity),
+                DefShape::Caf { func } => (func, 0),
+                _ => continue,
+            };
             self.owner = self.p.specs.borrow().owner(d).map_or(NO_OWNER, |o| o.0);
             self.next = 0;
-            let (n, body) = lams(&ir);
+            let body = under_lams(&ir, n);
             let params: Vec<V> = (0..n).map(|_| self.fresh()).collect();
             let bounds = self.param_bounds(d, &params);
             let mut ctx: Vec<V> = params.clone();
@@ -1251,14 +1305,11 @@ impl Lowerer<'_, '_> {
             let mut free = BTreeSet::new();
             crate::native::ir::free_vars(ir, &mut free);
             free.is_empty().then(|| {
-                let (_, code) = code_text(&canonical(self.g, ir), 0);
-                crate::known::hash128(|s: &mut dyn std::hash::Hasher| {
-                    s.write_u32(self.owner);
-                    s.write(&code.to_le_bytes());
-                })
+                let (text, _) = code_text(&canonical(self.g, ir), 0);
+                (self.owner, text)
             })
         };
-        if let Some(f) = closed.and_then(|k| self.p.closed_fns.get(&k)) {
+        if let Some(f) = closed.as_ref().and_then(|k| self.p.closed_fns.get(k)) {
             return Self::closed_closure(*f);
         }
         let (n, body) = lams(ir);
@@ -1410,7 +1461,7 @@ impl Lowerer<'_, '_> {
                 return *y;
             }
             let SNode::Lam(code) = v.node(x) else { unreachable!("a node made before its holders") };
-            let f = me.lam_fn(v.hash_of(x), code, &[]);
+            let f = me.lam_fn(Static::name(v, x), code, &[]);
             let y = out.add(SNode::Code(f));
             at.insert(x, y);
             y
@@ -1421,7 +1472,7 @@ impl Lowerer<'_, '_> {
                 SNode::Obj { kind, fields, .. } if *kind == checkers_rt::word::K_PAP => match v.node(fields[0]) {
                     SNode::Lam(code) if code.captured > 0 && fields.len() - 1 == code.captured => {
                         let caps: Vec<Arc<Ir>> = fields[1..].iter().map(|c| Arc::new(Static::ir(v, *c))).collect();
-                        SNode::Code(self.lam_fn(v.hash_of(x), code, &caps))
+                        SNode::Code(self.lam_fn(Static::name(v, x), code, &caps))
                     }
                     _ => SNode::Obj { kind: *kind, tag: 0, fields: fields.iter().map(|f| get(self, &mut out, &mut at, *f)).collect() },
                 },
@@ -1439,8 +1490,8 @@ impl Lowerer<'_, '_> {
     /// The function of a lambda's code known when compiling, with the
     /// values it captured (`caps`, closed code) put in: closed, so its
     /// closure is static. One per program for each such value (`key`, its
-    /// static data's hash).
-    fn lam_fn(&mut self, key: u128, code: &LamCode, caps: &[Arc<Ir>]) -> u32 {
+    /// static data's name).
+    fn lam_fn(&mut self, key: crate::known::Name, code: &LamCode, caps: &[Arc<Ir>]) -> u32 {
         if let Some(f) = self.p.lam_fns.get(&key) {
             return *f;
         }
