@@ -618,6 +618,9 @@ pub struct Spec {
     pub inner: Vec<usize>,
     /// Its type equations (#209), over the binders, and the binders' names.
     pub teqs: Vec<tyeq::TyEq>,
+    /// Its parameters' types' equations, at any depth (#812): wanted at
+    /// each call as its own are.
+    pub ty_teqs: Vec<tyeq::TypeTeq>,
     pub binder_names: Vec<Name>,
 }
 
