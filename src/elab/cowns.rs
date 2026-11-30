@@ -103,7 +103,7 @@ impl Elab {
         match self.reach(&CanHold { hit, unknown, by_head }, lvl, ty).0 {
             super::reach::Found::Nothing => false,
             super::reach::Found::Hit(_) => true,
-            super::reach::Found::Unsure(_) => unknown,
+            super::reach::Found::Unsure(_) | super::reach::Found::Unknown(..) => unknown,
         }
     }
 

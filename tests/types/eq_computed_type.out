@@ -1,0 +1,37 @@
+error[E0263]: `==` can't compare `pick b`: it is computed from a value, so whether it is a function can't be known
+  --> eq_computed_type.ck:10:5
+   |
+10 |     x == y
+   |     ^^^^^^ has type `pick b`
+
+error[E0263]: `==` can't compare `List (pick b)`: it contains `pick b`, computed from a value, so whether that is a function can't be known
+  --> eq_computed_type.ck:13:5
+   |
+13 |     x == y
+   |     ^^^^^^ has type `List (pick b)`
+
+error[E0263]: `==` can't compare `ByField`: its field `v` has type `pick b`, computed from its field `b`, so whether that is a function can't be known
+  --> eq_computed_type.ck:21:5
+   |
+21 |     x == y
+   |     ^^^^^^ has type `ByField`
+
+error[E0263]: `==` can't compare `Option ByField`: it contains `ByField`, whose field `v` has type `pick b`, computed from its field `b`, so whether that is a function can't be known
+  --> eq_computed_type.ck:24:5
+   |
+24 |     x == y
+   |     ^^^^^^ has type `Option ByField`
+
+error[E0263]: `==` can't compare `AnyValue`: its field `v` has type `t`, computed from its field `t`, so whether that is a function can't be known
+  --> eq_computed_type.ck:32:5
+   |
+32 |     x == y
+   |     ^^^^^^ has type `AnyValue`
+
+error[E0264]: `same` compares values of type `a` with `==`, so `a` can't be `ByField`: its field `v` has type `pick b`, computed from its field `b`, so whether that is a function can't be known
+  --> eq_computed_type.ck:39:5
+   |
+39 |     same x y
+   |     ^^^^ `a` is `ByField` here
+
+eq_computed_type.ck: 6 errors, 0 warnings

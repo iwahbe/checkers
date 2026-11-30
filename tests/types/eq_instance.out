@@ -1,0 +1,19 @@
+error[E0264]: the instance `Same (List a)` compares values of type `a` with `==` (through `Same (List a).eq`), so `a` can't be `Int -> Int`: it is a function type
+  --> eq_instance.ck:19:5
+   |
+19 |     Same.eq [f] [f]
+   |     ^^^^^^^ `a` is `Int -> Int` here
+
+error[E0264]: `generic` compares values of type `a` with `==` (through `Same (Option a).eq`), so `a` can't be `Int -> Int`: it is a function type
+  --> eq_instance.ck:25:5
+   |
+25 |     generic f
+   |     ^^^^^^^ `a` is `Int -> Int` here
+
+error[E0264]: the instance `Same (List a)` compares values of type `a` with `==` (through `Same (List a).eq`), so `a` can't be `Int -> Int`: it is a function type
+  --> eq_instance.ck:32:5
+   |
+32 |     by_clause [f]
+   |     ^^^^^^^^^ `a` is `Int -> Int` here
+
+eq_instance.ck: 3 errors, 0 warnings
