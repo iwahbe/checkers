@@ -1,5 +1,6 @@
 //! `==` never compares functions, nor capabilities, cowns, futures, files
-//! or process handles (#614).
+//! or process handles (#614), nor values with a ghost field (#818): the
+//! prover compares such a field, but it isn't kept when the program runs.
 //!
 //! (a) `==`/`!=` in compiled code (function bodies, `check`s) on a type that
 //! is or contains a function type is E0263. A type parameter of the
@@ -39,7 +40,7 @@ impl reach::Holds for Comparable {
                 Some(a) => Look::Parts(vec![a.clone()]),
                 None => Look::Leaf,
             },
-            Val::TyCon(id, _) if e.no_equality(*id).is_some() => Look::Hit,
+            Val::TyCon(id, _) if e.no_equality(*id).is_some() || e.ghost_field(*id).is_some() => Look::Hit,
             Val::TupleTy(ts) => Look::Parts(ts.to_vec()),
             Val::TyCon(id, args) => Look::Fields(*id, args.to_vec()),
             Val::Neutral(Head::Var(l), sp) if sp.is_empty() => Look::Var(*l),
@@ -89,19 +90,60 @@ impl Elab {
         }
     }
 
-    /// What a type that can't be compared is, or contains: "it is a
-    /// function type", "it contains a capability, `Term`".
-    fn why_not(&self, names: &[Name], lvl: usize, ty: &Val, bad: &Val) -> String {
-        let what = |v: &Val| match self.force(v) {
-            Val::TyCon(id, _) => self.no_equality(id).unwrap_or("a function"),
-            _ => "a function",
+    /// A field of `id`'s constructors that isn't kept when the program
+    /// runs, though the prover's `==` compares it (#818): one of
+    /// multiplicity 0 (`ghost`, or implicit), whose value isn't a type.
+    /// The prover keeps no type-valued field, so neither compares those.
+    pub(super) fn ghost_field(&self, id: TyId) -> Option<(ConId, usize)> {
+        let ti = &self.g.tys[id.0 as usize];
+        if ti.is_abstract {
+            return None;
+        }
+        let is_kind = |mut t: &Tm| loop {
+            match t {
+                Tm::Univ(_) => return true,
+                Tm::Pi(_, _, _, _, b, _) => t = b,
+                _ => return false,
+            }
         };
-        if matches!(self.force(ty), Val::Pi(..)) {
-            "it is a function type".to_string()
-        } else if tm_eq(&quote(&self.g, lvl, ty), &quote(&self.g, lvl, bad)) {
-            format!("it is {}", what(bad))
+        ti.ctors.iter().find_map(|c| {
+            let fields = &self.g.cons[c.0 as usize].fields;
+            fields.iter().position(|f| f.1 == Mult::Zero && !is_kind(&f.3)).map(|i| (*c, i))
+        })
+    }
+
+    /// A type's ghost field, as a message names it: "field `tag`", or
+    /// "constructor `Line`'s field `n`" for a type with several.
+    fn ghost_field_shown(&self, id: TyId) -> Option<String> {
+        let (c, i) = self.ghost_field(id)?;
+        let ci = &self.g.cons[c.0 as usize];
+        let field = &ci.fields[i].0;
+        Some(if self.g.tys[id.0 as usize].ctors.len() == 1 {
+            format!("field `{field}`")
         } else {
-            format!("it contains {}, `{}`", what(bad), crate::core::show_marked(&self.g, names, &quote(&self.g, lvl, bad)))
+            format!("constructor `{}`'s field `{field}`", ci.name)
+        })
+    }
+
+    /// What a type that can't be compared is, or contains: "it is a
+    /// function type", "it contains a capability, `Term`", "it has a ghost
+    /// field `tag` is ghost, …".
+    fn why_not(&self, names: &[Name], lvl: usize, ty: &Val, bad: &Val) -> String {
+        let (what, ghost) = match self.force(bad) {
+            Val::TyCon(id, _) => match self.no_equality(id) {
+                Some(w) => (w, None),
+                None => ("a function", self.ghost_field_shown(id)),
+            },
+            _ => ("a function", None),
+        };
+        let shown = || crate::core::show_marked(&self.g, names, &quote(&self.g, lvl, bad));
+        let same = tm_eq(&quote(&self.g, lvl, ty), &quote(&self.g, lvl, bad));
+        match ghost {
+            Some(field) if same => format!("its {field} is ghost, and isn't kept when the program runs"),
+            Some(field) => format!("it contains `{}`, whose {field} is ghost, and isn't kept when the program runs", shown()),
+            None if matches!(self.force(ty), Val::Pi(..)) => "it is a function type".to_string(),
+            None if same => format!("it is {what}"),
+            None => format!("it contains {what}, `{}`", shown()),
         }
     }
 
@@ -146,8 +188,12 @@ impl Elab {
                 let why = self.why_not(&d.names.to_vec(), d.lvl, &d.ty, &f);
                 let mut diag = Diagnostic::error("E0263", format!("{} can't compare `{shown}`: {why}", d.what), d.span)
                     .with_label(format!("has type `{shown}`"));
-                if matches!(self.force(&f), Val::Pi(..)) {
-                    diag = diag.with_help("compare what the functions return instead, such as `f x == g x`");
+                match self.force(&f) {
+                    Val::Pi(..) => diag = diag.with_help("compare what the functions return instead, such as `f x == g x`"),
+                    Val::TyCon(id, _) if self.no_equality(id).is_none() => {
+                        diag = diag.with_help("compare the fields that are kept when the program runs instead")
+                    }
+                    _ => {}
                 }
                 self.err(diag);
             }

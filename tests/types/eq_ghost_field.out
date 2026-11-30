@@ -1,0 +1,42 @@
+error[E0263]: `==` can't compare `Tagged`: its field `tag` is ghost, and isn't kept when the program runs
+  --> eq_ghost_field.ck:13:5
+   |
+13 |     a == b
+   |     ^^^^^^ has type `Tagged`
+   = help: compare the fields that are kept when the program runs instead
+
+error[E0263]: `!=` can't compare `Tagged`: its field `tag` is ghost, and isn't kept when the program runs
+  --> eq_ghost_field.ck:16:5
+   |
+16 |     a != b
+   |     ^^^^^^ has type `Tagged`
+   = help: compare the fields that are kept when the program runs instead
+
+error[E0263]: `==` can't compare `Option Tagged`: it contains `Tagged`, whose field `tag` is ghost, and isn't kept when the program runs
+  --> eq_ghost_field.ck:19:5
+   |
+19 |     a == b
+   |     ^^^^^^ has type `Option Tagged`
+   = help: compare the fields that are kept when the program runs instead
+
+error[E0263]: `==` can't compare `List (Int, Shape)`: it contains `Shape`, whose constructor `Line`'s field `n` is ghost, and isn't kept when the program runs
+  --> eq_ghost_field.ck:26:5
+   |
+26 |     a == b
+   |     ^^^^^^ has type `List (Int, Shape)`
+   = help: compare the fields that are kept when the program runs instead
+
+error[E0264]: `eq` compares values of type `t` with `==`, so `t` can't be `Tagged`: its field `tag` is ghost, and isn't kept when the program runs
+  --> eq_ghost_field.ck:32:5
+   |
+32 |     eq a b
+   |     ^^ `t` is `Tagged` here
+
+error[E0263]: `==` can't compare `Tagged`: its field `tag` is ghost, and isn't kept when the program runs
+  --> eq_ghost_field.ck:34:7
+   |
+34 | check Tagged 1 2 == Tagged 1 3
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^ has type `Tagged`
+   = help: compare the fields that are kept when the program runs instead
+
+eq_ghost_field.ck: 6 errors, 0 warnings
