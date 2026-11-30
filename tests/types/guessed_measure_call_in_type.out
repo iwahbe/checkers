@@ -1,0 +1,9 @@
+error[E0301]: cannot show that `up` terminates: no measure found that every recursive call makes smaller
+ --> guessed_measure_call_in_type.ck:6:29
+  |
+6 |         have i~(k~Nat, k == up n i)
+  |                             ^^^^^^ recursive call
+  = note: measures tried, none shown smaller here: `n`, `i`, `n - i`, `n + i`, `(n, i)`, `(n, n - i)`, `(n, n + i)`, `(i, n)`
+  = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+guessed_measure_call_in_type.ck: 1 error, 0 warnings

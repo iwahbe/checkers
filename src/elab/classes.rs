@@ -4280,13 +4280,18 @@ impl Elab {
         if sig.teqs.is_empty() {
             return;
         }
-        let at = |e: &Self, t: &Tm| {
-            let v = e.inst_tm(t, env);
-            let r = e.reduce_assoc(lvl + 1, &quote(&e.g, lvl + 1, &v));
+        let norm = |e: &Self, v: &Val| {
+            let r = e.reduce_assoc(lvl + 1, &quote(&e.g, lvl + 1, v));
             eval(&e.g, &(0..lvl + 1).map(Val::var).collect::<crate::core::Env>(), &r)
         };
-        let givens: Vec<super::tyeq::Given> =
-            csig.teqs.iter().chain(&csig.given_teqs).map(|q| super::tyeq::Given { a: at(self, &q.lhs), b: at(self, &q.rhs), text: q.text.clone() }).collect();
+        let at = |e: &Self, t: &Tm| norm(e, &e.inst_tm(t, env));
+        let mut givens: Vec<super::tyeq::Given> = csig.teqs.iter().map(|q| super::tyeq::Given { a: at(self, &q.lhs), b: at(self, &q.rhs), text: q.text.clone() }).collect();
+        // Its parameters' types' equations, at their types' arguments there.
+        for t in &csig.ty_teqs {
+            let args = crate::core::Env::from(t.args.iter().map(|a| self.inst_tm(a, env)).collect::<Vec<_>>());
+            let (a, b) = (eval(&self.g, &args, &t.q.lhs), eval(&self.g, &args, &t.q.rhs));
+            givens.push(super::tyeq::Given { a: norm(self, &a), b: norm(self, &b), text: t.q.text.clone() });
+        }
         for q in &sig.teqs {
             let (l, r) = (at(self, &q.lhs), at(self, &q.rhs));
             if self.exact(lvl + 1, &l, &r) {
