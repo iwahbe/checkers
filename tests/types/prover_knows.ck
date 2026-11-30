@@ -50,4 +50,3 @@ lemma by_valid b : b~Bytes
     ensures valid_utf8 b
     proof
         auto
-
