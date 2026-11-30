@@ -1,0 +1,10 @@
+error[E0450]: `auto` cannot prove `y < 3 and (forall t : t~Nat, p t implies t > y)`
+  --> forall_goal.ck:40:9
+   |
+40 |         have at_least p y
+   |         ^^^^ the goal here
+   = note: facts in scope: `forall ((t~Nat) -> p t implies t >= y)`
+   = note: counterexample: t = 0, y = 0
+   = help: split into cases with `match`, or add facts with `have`
+
+forall_goal.ck: 1 error, 0 warnings
