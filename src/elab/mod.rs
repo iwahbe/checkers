@@ -407,7 +407,9 @@ pub enum ObKind {
     DistinctCowns { first: String, second: String, held: Option<String>, caller: Option<String>, unlike: Option<(String, String)> },
     NatSub,
     /// A recursive call must make the caller's `decreasing` measure smaller.
-    Measure { func: String, measure: String },
+    /// `via`: for a call a use brings in with the conditions of what it
+    /// uses (`spec_calls`), which those are and the call.
+    Measure { func: String, measure: String, via: Option<String> },
     Div,
     Index,
     Lemma { name: String },
@@ -604,8 +606,8 @@ pub struct Spec {
     /// A lemma's `let`s (each over the binders and earlier lets) and its `ensures`.
     pub lets: Vec<Tm>,
     pub ensures: Option<Pred>,
-    /// `decreasing e` / `decreasing (a, b)`: components over the binders, and the text.
-    pub measure: Option<(Vec<Tm>, String)>,
+    /// `decreasing e` / `decreasing (a, b)`: components over the binders, its text and where it is.
+    pub measure: Option<(Vec<Tm>, String, Span)>,
     /// Parameters whose refinements mention later parameters (#102).
     pub late: Vec<Late>,
     /// Explicit parameter `k` is a function whose precondition is a
@@ -618,6 +620,9 @@ pub struct Spec {
     pub inner: Vec<usize>,
     /// Its type equations (#209), over the binders, and the binders' names.
     pub teqs: Vec<tyeq::TyEq>,
+    /// Its parameters' types' equations, at any depth (#812): wanted at
+    /// each call as its own are.
+    pub ty_teqs: Vec<tyeq::TypeTeq>,
     pub binder_names: Vec<Name>,
 }
 
@@ -833,6 +838,8 @@ pub struct Elab {
     /// Inside an argument to a `ghost` parameter, or a type bound `ghost`:
     /// erased, so a `ghost` variable used there isn't used at run time.
     pub in_erased: usize,
+    /// Inside a `have`'s fact: for the prover, never compiled.
+    pub in_have: usize,
     /// Where each `ghost` local of a function is used outside a type, a
     /// specification, a proof or an erased argument, in order: the use a
     /// usage error (E0403) points at.
@@ -853,6 +860,10 @@ pub struct Elab {
     /// Elaborating the head of an application: a bare function name gets its
     /// refined type only as a value (#579).
     pub in_app_head: bool,
+    /// The name being checked is a value of a polymorphic function type (a
+    /// class's dictionary's field): its type parameters are abstract there,
+    /// and its type equations are wanted where the value is called.
+    pub poly_use: bool,
     /// Postconditions to check where the current function returns (§7.1).
     pub post_target: Option<PostTarget>,
     /// The goal of the proof being elaborated (#547).
@@ -875,6 +886,10 @@ pub struct Elab {
     /// Calls between functions of this module with no measure, which may
     /// recurse: for guessing a measure (#641).
     pub rec_calls: Vec<termination::NotedCall>,
+    /// The uses that bring calls in with the conditions of what they use
+    /// (`spec_calls`): a note naming the first, for termination's
+    /// diagnostics there.
+    pub spec_vias: HashMap<Span, String>,
     /// For each function, `Seq.size` of what its sequence patterns take
     /// apart (§9.8): a term at a level, and its text; measures to guess.
     pub seq_sizes: HashMap<DefId, Vec<(Tm, usize, String)>>,
@@ -1016,6 +1031,10 @@ pub struct Elab {
     /// `when`s naming two or more cowns, obliged once the module's bodies
     /// are checked (§8.5).
     pub pending_distinct: Vec<cowns::PendingDistinct>,
+    /// The components of `par`, each with its context and where it is
+    /// written: checked to be pure once the module's bodies are checked and
+    /// their types known (§8.6).
+    pub pending_par: Vec<(Cx, Tm, Span)>,
     /// Calls with effects numbered so far (`Prim::Effect`, §7.1).
     pub effect_count: u32,
     /// Calls of classes' functions, and dictionaries found through a
@@ -1202,6 +1221,7 @@ impl Elab {
             in_spec: 0,
             in_proof: 0,
             in_erased: 0,
+            in_have: 0,
             ghost_uses: HashMap::new(),
             eq_reqs: HashMap::new(),
             desc_reqs: HashMap::new(),
@@ -1209,6 +1229,7 @@ impl Elab {
             dict_insts: Vec::new(),
             pending_inst: None,
             in_app_head: false,
+            poly_use: false,
             proof_goal: None,
             post_target: None,
             admits: Vec::new(),
@@ -1219,6 +1240,7 @@ impl Elab {
             measure_obs: Vec::new(),
             ends_everywhere: Default::default(),
             rec_calls: Vec::new(),
+            spec_vias: HashMap::new(),
             seq_sizes: HashMap::new(),
             guess_groups: Vec::new(),
             guessed: HashSet::new(),
@@ -1259,6 +1281,7 @@ impl Elab {
             refined_inst_fns: HashSet::new(),
             pending_class_pres: Vec::new(),
             pending_distinct: Vec::new(),
+            pending_par: Vec::new(),
             effect_count: 0,
             class_calls: Vec::new(),
             alias_dicts: Vec::new(),
