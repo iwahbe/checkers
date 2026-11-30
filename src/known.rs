@@ -93,7 +93,7 @@ pub trait Graph: Send + Sync + 'static {
     /// The hash of node `id`'s value.
     fn hash_of(&self, id: u32) -> u128;
     /// How many nodes it has: never more once it is shared (in an `Arc`).
-    fn len(&self) -> usize;
+    fn size(&self) -> usize;
     /// Node `id`'s parts: nodes before it.
     fn parts(&self, id: u32) -> &[u32];
     /// Are node `x` of `a` and node `y` of `b` alike but for their parts
@@ -189,7 +189,7 @@ impl<G: Graph> Names<G> {
     /// node once. Loops, never recursion: any depth takes the same stack.
     pub fn name(&self, g: &Arc<G>, id: u32) -> Name {
         let hash = g.hash_of(id);
-        if let Some(index) = Memo::get(g.memo().slots(g.len()), id) {
+        if let Some(index) = Memo::get(g.memo().slots(g.size()), id) {
             return Name { hash, index };
         }
         let mut table = self.0.lock().unwrap();
@@ -199,7 +199,7 @@ impl<G: Graph> Names<G> {
 
     /// `name`'s index, the table held.
     fn name_in(table: &mut NameTable<G>, g: &Arc<G>, x: u32) -> u32 {
-        let slots = g.memo().slots(g.len());
+        let slots = g.memo().slots(g.size());
         if let Some(index) = Memo::get(slots, x) {
             return index;
         }
@@ -208,7 +208,7 @@ impl<G: Graph> Names<G> {
         // `x`'s named: compared one level down.
         if let Some(&(h, y)) = table.first.get(&hash) {
             let h = &table.graphs[h as usize];
-            let (hs, gs) = (h.memo().slots(h.len()), slots);
+            let (hs, gs) = (h.memo().slots(h.size()), slots);
             let named = |a: &G, sa: &[std::sync::atomic::AtomicU32], b: u32| a.parts(b).iter().all(|&p| Memo::get(sa, p).is_some());
             if named(h, hs, y) && named(g, gs, x) {
                 let same = G::alike(h, y, g, x) && h.parts(y).iter().zip(g.parts(x)).all(|(&q, &p)| h.hash_of(q) == g.hash_of(p) && Memo::get(hs, q) == Memo::get(gs, p));
@@ -234,7 +234,7 @@ impl<G: Graph> Names<G> {
                 // compared with its parts named.
                 for (y1, x1) in pairs {
                     let i = Self::name_in(table, g, x1);
-                    h.memo().slots(h.len())[y1 as usize].store(i, std::sync::atomic::Ordering::Release);
+                    h.memo().slots(h.size())[y1 as usize].store(i, std::sync::atomic::Ordering::Release);
                 }
                 return index;
             }
@@ -257,7 +257,7 @@ impl<G: Graph> Names<G> {
             others.push((n, x));
             others.len() as u32
         };
-        g.memo().slots(g.len())[x as usize].store(index, std::sync::atomic::Ordering::Release);
+        g.memo().slots(g.size())[x as usize].store(index, std::sync::atomic::Ordering::Release);
         index
     }
 
@@ -265,7 +265,7 @@ impl<G: Graph> Names<G> {
     /// they are, the pairs of their parts compared that `h` or `g` hasn't
     /// named, parts first. Two named nodes are compared by name.
     fn equal(h: &G, y: u32, g: &G, x: u32) -> Option<Vec<(u32, u32)>> {
-        let (hs, gs) = (h.memo().slots(h.len()), g.memo().slots(g.len()));
+        let (hs, gs) = (h.memo().slots(h.size()), g.memo().slots(g.size()));
         let mut seen: std::collections::HashSet<(u32, u32), std::hash::BuildHasherDefault<Fx>> = Default::default();
         let mut pairs = Vec::new();
         let mut todo = vec![(y, x)];
@@ -301,7 +301,7 @@ impl Graph for Known {
         self.hashes[id as usize]
     }
 
-    fn len(&self) -> usize {
+    fn size(&self) -> usize {
         self.nodes.len()
     }
 
@@ -805,7 +805,7 @@ mod tests {
         fn hash_of(&self, _: u32) -> u128 {
             7
         }
-        fn len(&self) -> usize {
+        fn size(&self) -> usize {
             self.0.len()
         }
         fn parts(&self, _: u32) -> &[u32] {
