@@ -856,6 +856,10 @@ pub struct Elab {
     /// Elaborating the head of an application: a bare function name gets its
     /// refined type only as a value (#579).
     pub in_app_head: bool,
+    /// The name being checked is a value of a polymorphic function type (a
+    /// class's dictionary's field): its type parameters are abstract there,
+    /// and its type equations are wanted where the value is called.
+    pub poly_use: bool,
     /// Postconditions to check where the current function returns (§7.1).
     pub post_target: Option<PostTarget>,
     /// The goal of the proof being elaborated (#547).
@@ -1216,6 +1220,7 @@ impl Elab {
             dict_insts: Vec::new(),
             pending_inst: None,
             in_app_head: false,
+            poly_use: false,
             proof_goal: None,
             post_target: None,
             admits: Vec::new(),
