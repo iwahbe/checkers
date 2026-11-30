@@ -1489,6 +1489,59 @@ fn numbered n ds -> r : n~Nat, ds~List Def, r~List (Nat, Def)
         []        -> []
         d :: rest -> (n, d) :: numbered (n + 1) rest
 
+# Each function is defined at most once: the numbers in `defs c` are
+# distinct.
+export lemma defs_unique c : c~Context
+    ensures list.unique (list.keys (defs c))
+    proof
+        have defs_in_rising 0 c.commands
+        have rising_unique 0 (list.keys (defs c))
+
+# Whether `ks` increase strictly, from `n` or above.
+fn rising n ks -> r : n~Nat, ks~List Nat, r~Bool
+    match ks
+        []        -> True
+        k :: rest -> n <= k and rising (k + 1) rest
+
+lemma rising_lower m n ks : m~Nat, n~Nat, ks~List Nat, m <= n, rising n ks
+    ensures rising m ks
+
+lemma rising_above n ks x : n~Nat, ks~List Nat, x~Nat, rising n ks, x < n
+    ensures not (list.contains ks x)
+    proof
+        match ks
+            []        -> auto
+            k :: rest -> have rising_above (k + 1) rest x
+
+lemma rising_unique n ks : n~Nat, ks~List Nat, rising n ks
+    ensures list.unique ks
+    proof
+        match ks
+            []        -> auto
+            k :: rest ->
+                have rising_above (k + 1) rest k
+                have rising_unique (k + 1) rest
+
+lemma numbered_rising n ds rest : n~Nat, ds~List Def, rest~List (Nat, Def), rising (n + list.length ds) (list.keys rest)
+    ensures rising n (list.keys (numbered n ds ++ rest))
+    proof
+        match ds
+            []        -> auto
+            _ :: more -> have numbered_rising (n + 1) more rest
+
+lemma defs_in_rising n cs : n~Nat, cs~List Command
+    ensures rising n (list.keys (defs_in n cs))
+    proof
+        match cs
+            []                      -> auto
+            DeclareFun _ :: rest    ->
+                have defs_in_rising (n + 1) rest
+                have rising_lower n (n + 1) (list.keys (defs_in (n + 1) rest))
+            DefineFuns _ ds :: rest ->
+                have defs_in_rising (n + list.length ds) rest
+                have numbered_rising n ds (defs_in (n + list.length ds) rest)
+            _ :: rest               -> have defs_in_rising n rest
+
 # ── Weakening ────────────────────────────────────────────────────────────────
 
 # `sig` with more declarations after its own.
