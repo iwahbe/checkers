@@ -440,6 +440,10 @@ impl Elab {
                 return self.infer(cx, &r);
             }
         }
+        // Only the head itself is called by name: a name inside it (an
+        // `if`'s branch, a lambda's body, an argument) is a value, with its
+        // refined type (§7.1).
+        let head = std::mem::take(&mut self.in_app_head);
         match &e.kind {
             ExprKind::When(w) => {
                 let t = self.elab_when(cx, w);
@@ -447,8 +451,8 @@ impl Elab {
             }
             ExprKind::Forall(..) => self.elab_forall(cx, e),
             ExprKind::Var(n) => {
-                let (t, ty) = self.infer_var(cx, n, e.span);
-                if self.in_app_head {
+                let (t, ty) = self.infer_var(cx, n, e.span, head);
+                if head {
                     return (t, ty);
                 }
                 // A local defined as a class's function, used as a value
@@ -467,7 +471,7 @@ impl Elab {
                     self.index_sym(e.span, s);
                     let (t, ty) = self.sym_term(cx, s, e.span);
                     let (t, ty) = self.insert(cx, t, ty);
-                    if self.in_app_head || cx.type_pos {
+                    if head || cx.type_pos {
                         return (t, ty);
                     }
                     // A constructor with invariants, as a value (§7.1).
@@ -757,7 +761,7 @@ impl Elab {
 
     // ── names ───────────────────────────────────────────────────────────────
 
-    fn infer_var(&mut self, cx: &mut Cx, n: &str, span: Span) -> (Tm, Val) {
+    fn infer_var(&mut self, cx: &mut Cx, n: &str, span: Span, head: bool) -> (Tm, Val) {
         if Self::is_cursor(n) {
             self.note_cursor(cx, None);
             return (Tm::Error, Val::Error);
@@ -808,7 +812,7 @@ impl Elab {
                 }
                 if let Sym::Def(d) = s {
                     self.note_reference(d, span);
-                    if !self.in_app_head && !self.g.defs[d.0 as usize].comptime.is_empty() {
+                    if !head && !self.g.defs[d.0 as usize].comptime.is_empty() {
                         self.err(
                             Diagnostic::error("E0271", format!("`{n}` is a compile-time function, so it must be called with all its arguments"), span)
                                 .with_help("it is expanded where it is called; wrap the call in a lambda to pass it as a value, e.g. `\\x -> f 2 x`"),

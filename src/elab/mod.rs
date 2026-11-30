@@ -851,7 +851,8 @@ pub struct Elab {
     /// The last definition `sym_term` gave, for `insert` to record its use.
     pub pending_inst: Option<(DefId, Span)>,
     /// Elaborating the head of an application: a bare function name gets its
-    /// refined type only as a value (#579).
+    /// refined type only as a value (#579). Only the head itself: `infer`
+    /// takes it, so a name inside the head is a value.
     pub in_app_head: bool,
     /// Postconditions to check where the current function returns (§7.1).
     pub post_target: Option<PostTarget>,
