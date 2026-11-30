@@ -441,19 +441,61 @@ fn ask(query: &str) -> Answer {
     answer(ask_out(query))
 }
 
+/// Z3's answers in this process, by query. A query is kept as the numbers
+/// of its lines, each distinct line kept once and numbered in the order
+/// first seen: two queries have the same numbers exactly when their texts
+/// are the same, so an answer is found by the whole text (a hash only
+/// picks where to look), at a few bytes a line for the lines queries share.
+#[derive(Default)]
+struct Memo {
+    lines: HashMap<Box<str>, u32>,
+    answers: HashMap<(Box<[u32]>, bool), String>,
+}
+
+impl Memo {
+    /// `query` as the numbers of its lines, and whether it ends with a
+    /// newline (which `split_terminator` drops); `None` if it has a line
+    /// no query kept has.
+    fn find(&self, query: &str) -> Option<(Box<[u32]>, bool)> {
+        let lines = query.split_terminator('\n').map(|l| self.lines.get(l).copied()).collect::<Option<_>>()?;
+        Some((lines, query.ends_with('\n')))
+    }
+
+    /// The answer kept for `query`, if any.
+    fn answer(&self, query: &str) -> Option<String> {
+        self.answers.get(&self.find(query)?).cloned()
+    }
+
+    /// Keep `out` as the answer to `query`, numbering its new lines.
+    fn keep(&mut self, query: &str, out: &str) {
+        let lines = query
+            .split_terminator('\n')
+            .map(|l| match self.lines.get(l) {
+                Some(&n) => n,
+                None => {
+                    let n = self.lines.len() as u32;
+                    self.lines.insert(l.into(), n);
+                    n
+                }
+            })
+            .collect();
+        self.answers.insert((lines, query.ends_with('\n')), out.to_string());
+    }
+}
+
 /// Z3's output for one SMT-LIB script, from the cache or a fresh Z3 context.
 fn ask_out(query: &str) -> String {
     ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // The same query asked twice in this process: Z3's answer depends only
-    // on the text, so it is reused (#639). Kept by the text's digest, as
-    // known values are (§8.9): the texts of every query a process asks
-    // would take far more memory than the answers (#768).
-    static MEMO: std::sync::Mutex<Option<std::collections::HashMap<u128, String>>> = std::sync::Mutex::new(None);
-    let key = digest128(query);
+    // on the text, so it is reused (#639), found by the whole text. Each
+    // query is kept as its lines, each distinct line once (`Memo`): the
+    // queries of a module share most of their lines, and their texts in
+    // full would take far more memory than the answers (#768).
+    static MEMO: std::sync::Mutex<Option<Memo>> = std::sync::Mutex::new(None);
     let memo = |out: &str| {
-        MEMO.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(key, out.to_string());
+        MEMO.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).keep(query, out);
     };
-    if let Some(out) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&key)).cloned() {
+    if let Some(out) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.answer(query)) {
         REUSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return out;
     }
@@ -651,7 +693,9 @@ fn ask_produced_out(n: usize, mut produce: impl FnMut(usize) -> Option<String>, 
             }
         }
         // The texts queued, by digest: not the texts themselves, which
-        // would hold every query at once.
+        // would hold every query at once. Only the order of asking depends
+        // on it: a text whose digest was seen waits for the others, and
+        // `ask_out` finds its answer by the whole text.
         let mut seen = std::collections::HashSet::new();
         for i in 0..n {
             let Some(t) = produce(i) else { continue };
@@ -2525,6 +2569,24 @@ mod tests {
         let query = super::options(super::FIRST_RLIMIT) + "(assert false)\n(check-sat)\n";
         let results = super::ask_all_out(&[None, Some(query.clone()), None, Some(query)]);
         assert_eq!(results, [None, Some("unsat\n".into()), None, Some("unsat\n".into())]);
+    }
+
+    /// Z3's answers in this process are found by the whole query: texts
+    /// differing anywhere, by a line or a final newline alone, are told
+    /// apart, and a text given again finds its answer.
+    #[test]
+    fn answers_are_found_by_the_whole_query() {
+        let mut m = super::Memo::default();
+        let queries = ["", "\n", "\n\n", "a", "a\n", "a\n\n", "\na", "a\nb", "a\nb\n", "b\na", "ab", "a\n\nb"];
+        for (i, q) in queries.iter().enumerate() {
+            assert_eq!(m.answer(q), None, "{q:?} isn't kept yet");
+            m.keep(q, &i.to_string());
+        }
+        for (i, q) in queries.iter().enumerate() {
+            assert_eq!(m.answer(q), Some(i.to_string()), "{q:?}");
+        }
+        assert_eq!(m.answer("c"), None);
+        assert_eq!(m.answer("a\nc"), None);
     }
 
     /// A value the model gives that no program builds (`Bytes` holding
