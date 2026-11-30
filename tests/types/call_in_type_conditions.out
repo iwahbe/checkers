@@ -1,0 +1,38 @@
+error[E0450]: cannot prove `r > n`, the postcondition of `by_invariant`
+ --> call_in_type_conditions.ck:9:40
+  |
+9 | fn by_invariant n -> r : n~Nat, r~Nat, r > n
+  |                                        ^^^^^ promised here
+  = note: for the value returned on line 11: `n`
+  = note: facts in scope: `holds n (Same n)`
+  = note: counterexample: n = 0
+  = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0301]: cannot show that `by_invariant` terminates: no measure found that every recursive call makes smaller
+  --> call_in_type_conditions.ck:10:18
+   |
+10 |     have holds n (Same n)
+   |                  ^^^^^^^^ recursive call
+   = note: the invariants of `Same` call `by_invariant n` here
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0450]: cannot prove `r > n`, the postcondition of `by_condition`
+  --> call_in_type_conditions.ck:16:40
+   |
+16 | fn by_condition n -> r : n~Nat, r~Nat, r > n
+   |                                        ^^^^^ promised here
+   = note: for the value returned on line 20: `n`
+   = note: counterexample: n = 0
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0450]: cannot prove that `by_condition` terminates: `n` may not get smaller in this call
+  --> call_in_type_conditions.ck:19:18
+   |
+19 |     have xs~List (Pair n n)
+   |                  ^^^^^^^^^^ `decreasing n` must be smaller here than on entry to `by_condition`
+   = note: the type `Pair` calls `by_condition n` here
+   = note: counterexample: n = 0
+   = help: make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first
+
+call_in_type_conditions.ck: 4 errors, 0 warnings
