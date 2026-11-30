@@ -329,6 +329,8 @@ Decidable fragment, following Liquid Haskell: quantifier-free linear integer ari
 
 A sequence pattern (§9.8) is the `match` on `Seq.uncons`'s result it stands for: at a known instance its functions are the instance's (the prelude's `Seq` instances for lists, arrays and strings are `transparent`, so their bodies are visible everywhere), and at a clause `Seq s` `uncons` and `size` are uninterpreted, with `uncons`'s postcondition at each call.
 
+A generic function is a function of each instance: of its type arguments' sorts, and, at a type parameter whose descriptor it is given (§9.11: `debug`, and every function that shows values of the parameter), of that type's descriptor too, since types of one sort can show differently (#847). `debug` at `String` and at `Bytes`, both `(Seq Int)`, are two functions, so `debug s == debug (string.bytes s)` is not proved; `debug` at `Nat` and at `Int`, which show alike, are one. A call at a type whose descriptor depends on something the prover doesn't name (a value it is computed from, a dictionary passed as a value) is outside the fragment (E0451).
+
 Effects (`when`, `fork`, `join`) and functions of types (polymorphic function values) are outside the fragment (E0451); prove facts about them with a lemma.
 
 Z3 sees more values than the program can build: `Option Nat` is `Option Int` to it, and neither a record's invariant nor a function's precondition is part of a sort. So a fact about all values of a type is assumed only where it holds for all of Z3's values too. A `Nat` result of `f` is assumed `>= 0`:
