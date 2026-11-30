@@ -1,0 +1,8 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-const |#c#0| Bool)
+(assert (not (<= 1 (ite (not |#c#0|) 8 1))))
+(check-sat)
+(get-value (|#c#0|))

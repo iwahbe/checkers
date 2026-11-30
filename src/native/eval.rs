@@ -27,30 +27,21 @@ pub struct Evaluator<'g> {
     prog: &'static checkers_rt::prog::Prog,
     /// Each lambda function's code, closed (`lam_code`), once asked for.
     lam_codes: std::cell::RefCell<HashMap<u32, Option<Arc<super::lower::LamCode>>>>,
+    /// Whether the runtime has the program's `Debug` instances (`shows_values`).
+    shows: bool,
 }
 
 impl<'g> Evaluator<'g> {
+    /// An evaluator for closed terms: `check`s, staging, and the values the
+    /// type checker knows at compile time (§8.9).
     pub fn new(g: &'g Globals) -> Evaluator<'g> {
-        let mut ev = Self::plain(g);
-        // The hand-written `Debug` instances (#126), for values shown here.
-        if let Some(ir) = super::lower::show_table(g) {
-            if let Ok(fs) = ev.eval_ir(&ir) {
-                ev.within(|| checkers_rt::prog::set_debug(fs));
-            }
-        }
-        ev
-    }
-
-    /// An evaluator for values that are only read back, never shown: no
-    /// `Debug` instances compiled (values known at compile time, §8.9).
-    pub fn plain(g: &'g Globals) -> Evaluator<'g> {
         let module = super::jit_module();
         let mut gen = Gen::importing_invoke(module, Program::new(g, None), g);
         gen.probe = true;
         gen.p.keep_lambdas = true;
         let invoke = super::shared_invoke();
         let prog = checkers_rt::prog::make(&super::descriptor(g, &gen.p), invoke);
-        Evaluator { g, staged: None, gen, prog, lam_codes: Default::default() }
+        Evaluator { g, staged: None, gen, prog, lam_codes: Default::default(), shows: false }
     }
 
     /// An evaluator for a program's own code as native code compiles it
@@ -65,15 +56,24 @@ impl<'g> Evaluator<'g> {
         let invoke = super::shared_invoke();
         let prog = checkers_rt::prog::make(&super::descriptor(g, &gen.p), invoke);
         gen.p.specs.borrow_mut().frozen = true;
-        let mut ev = Evaluator { g, staged, gen, prog, lam_codes: Default::default() };
-        // The program's hand-written `Debug` instances (#126), as when it
-        // runs: a value shown when compiling is shown as it would be then.
-        if let Some(ir) = super::lower::show_table(g) {
-            if let Ok(fs) = ev.eval_ir(&ir) {
-                ev.within(|| checkers_rt::prog::set_debug(fs));
+        Evaluator { g, staged, gen, prog, lam_codes: Default::default(), shows: false }
+    }
+
+    /// Give the runtime the program's own `Debug` instances and the
+    /// functions computing fields' types (`lower::show_table`), once: a
+    /// value shown when compiling is shown as when the program runs
+    /// (§9.11, §8.9). Done when code that shows a value is about to run,
+    /// and before this evaluator shows one itself.
+    fn shows_values(&mut self) {
+        if self.shows {
+            return;
+        }
+        self.shows = true;
+        if let Some(ir) = super::lower::show_table(self.g) {
+            if let Ok(fs) = self.eval_ir(&ir) {
+                self.within(|| checkers_rt::prog::set_debug(fs));
             }
         }
-        ev
     }
 
     /// `f`, with this program's runtime: for reading its values.
@@ -117,6 +117,10 @@ impl<'g> Evaluator<'g> {
 
     fn run(&mut self, ir: &super::ir::Ir, work: u64) -> Result<W, String> {
         let f = Lowerer::new(self.g, self.staged, &mut self.gen.p).add_closed_ir(ir);
+        // The printer may run: it calls the program's own instances.
+        if self.g.well_known.debug.is_some_and(|d| self.gen.p.defs.contains_key(&d.0)) {
+            self.shows_values();
+        }
         super::rc_new(self.g, &mut self.gen.p);
         self.gen.define_new();
         self.gen.m.finalize_definitions().map_err(|e| format!("compiling: {e}"))?;
@@ -131,15 +135,20 @@ impl<'g> Evaluator<'g> {
 
     /// In the derived form `debug` has (#126), whatever a type's own
     /// `Debug` says: what a failed `check` shows.
-    pub fn show(&self, v: W) -> String {
+    pub fn show(&mut self, v: W) -> String {
+        // A field's type computed from earlier fields is the program's code.
+        self.shows_values();
         self.within(|| checkers_rt::ops::show_derived(v, 0))
     }
 
     /// `v` shown as a value of type `ty` where the type tells more than the
     /// value does: a `Char` as `c'a'`, not its code. Elsewhere as `show`.
-    pub fn show_as(&self, v: W, ty: Option<&Tm>) -> String {
+    pub fn show_as(&mut self, v: W, ty: Option<&Tm>) -> String {
         match ty {
-            Some(ty) => self.within(|| self.show_typed(v, ty, 0)),
+            Some(ty) => {
+                self.shows_values();
+                self.within(|| self.show_typed(v, ty, 0))
+            }
             None => self.show(v),
         }
     }

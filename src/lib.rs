@@ -45,7 +45,7 @@ pub struct Checked {
     /// (§7.3): 0 in a program without type errors, or checkers has a bug.
     pub ill_sorted: usize,
     /// The modules verified before, by name (#628), once looked up.
-    remembered: Option<std::collections::HashMap<String, (String, verify::Remembered)>>,
+    remembered: Option<std::collections::HashMap<String, (verify::ModuleKey, verify::Remembered)>>,
 }
 
 impl Checked {
@@ -587,7 +587,7 @@ fn route(c: &mut Checked, e: &elab::Elab, user: &str, m: &str, mut d: Diagnostic
     }
 }
 
-fn remembered<'a>(c: &'a mut Checked, e: &elab::Elab, user: &str) -> &'a std::collections::HashMap<String, (String, verify::Remembered)> {
+fn remembered<'a>(c: &'a mut Checked, e: &elab::Elab, user: &str) -> &'a std::collections::HashMap<String, (verify::ModuleKey, verify::Remembered)> {
     if c.remembered.is_none() {
         let mut found = std::collections::HashMap::new();
         let keys = verify::module_keys(e);
@@ -643,8 +643,6 @@ fn prove(c: &mut Checked, e: &elab::Elab, user: &str) {
         for (m, v) in &fresh {
             if let Some(k) = keys.get(m) {
                 verify::remember(m, k, v);
-                let r = verify::Remembered { proved: v.proved, warnings: v.diags.clone() };
-                verify::VERIFIED.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(Default::default).insert(k.clone(), r);
             }
         }
     }
