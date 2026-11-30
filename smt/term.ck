@@ -3467,36 +3467,36 @@ export lemma definition_listed ds n d : ds~List (Nat, Def), n~Nat, d~Def, defini
 
 # How many variables, applications, `let`s and `lambda`s `t` has: a
 # measure for inductions over terms through a `let`'s bound terms.
-export transparent fn size t -> n : t~Term, n~Nat
+export transparent fn measure t -> n : t~Term, n~Nat
     match t
         Var _          -> 1
-        App _ args     -> 1 + sizes args
-        Let binds body -> 1 + binds_size binds + size body
-        Lam _ _ body   -> 1 + size body
+        App _ args     -> 1 + measures args
+        Let binds body -> 1 + binds_measure binds + measure body
+        Lam _ _ body   -> 1 + measure body
 
-export transparent fn sizes ts -> n : ts~List Term, n~Nat
+export transparent fn measures ts -> n : ts~List Term, n~Nat
     match ts
         []        -> 0
-        t :: rest -> size t + sizes rest
+        t :: rest -> measure t + measures rest
 
-export transparent fn binds_size bs -> n : bs~List (Name, Term), n~Nat
+export transparent fn binds_measure bs -> n : bs~List (Name, Term), n~Nat
     match bs
         []             -> 0
-        (_, t) :: rest -> size t + binds_size rest
+        (_, t) :: rest -> measure t + binds_measure rest
 
-export lemma bind_terms_size bs : bs~List (Name, Term)
-    ensures sizes (bind_terms bs) == binds_size bs
+export lemma bind_terms_measure bs : bs~List (Name, Term)
+    ensures measures (bind_terms bs) == binds_measure bs
     proof
         match bs
             []        -> auto
-            _ :: rest -> have bind_terms_size rest
+            _ :: rest -> have bind_terms_measure rest
 
 # A term's sort in an environment is its sort in a longer one: the
 # variables it uses are the environment's first.
 export lemma sort_weaken sig e1 e2 t s : sig~Sig, e1~List Sort, e2~List Sort, t~Term, s~Sort, sort_of sig e1 t == Ok s
     ensures sort_of sig (e1 ++ e2) t == Ok s
     proof
-        decreasing (size t, 0)
+        decreasing (measure t, 0)
         match t
             Var i          ->
                 have sort_of_var sig e1 i
@@ -3513,7 +3513,7 @@ export lemma sort_weaken sig e1 e2 t s : sig~Sig, e1~List Sort, e2~List Sort, t~
                 have sort_of_let sig (e1 ++ e2) binds body
                 match sorts_of sig e1 (bind_terms binds)
                     Ok ss ->
-                        have bind_terms_size binds
+                        have bind_terms_measure binds
                         have sorts_weaken sig e1 e2 (bind_terms binds) ss
                         have list.append_assoc (list.reverse ss) e1 e2
                         have sort_weaken sig (list.reverse ss ++ e1) e2 body s
@@ -3527,7 +3527,7 @@ export lemma sorts_weaken sig e1 e2 ts ss : sig~Sig, e1~List Sort, e2~List Sort,
                                             sorts_of sig e1 ts == Ok ss
     ensures sorts_of sig (e1 ++ e2) ts == Ok ss
     proof
-        decreasing (sizes ts, 1)
+        decreasing (measures ts, 1)
         match ts
             []        ->
                 have sorts_of_nil sig e1
@@ -3589,7 +3589,7 @@ export lemma instance_at_sort sig e ps rargs t s : sig~Sig, e~List Sort, ps~List
                                                    sorts_of sig [] rargs == Ok ps, sort_of sig (e ++ ps) t == Ok s
     ensures sort_of sig e (instance_at (list.length e) rargs t) == Ok s
     proof
-        decreasing (size t, 0)
+        decreasing (measure t, 0)
         have sorts_length sig [] rargs ps
         match t
             Var i          ->
@@ -3612,7 +3612,7 @@ export lemma instance_at_sort sig e ps rargs t s : sig~Sig, e~List Sort, ps~List
                 have sort_of_let sig (e ++ ps) binds body
                 have sort_of_let sig e (binds_at (list.length e) rargs binds) (instance_at (list.length e + list.length binds) rargs body)
                 have bind_terms_at (list.length e) rargs binds
-                have bind_terms_size binds
+                have bind_terms_measure binds
                 match sorts_of sig (e ++ ps) (bind_terms binds)
                     Ok ss ->
                         have instances_at_sorts sig e ps rargs (bind_terms binds) ss
@@ -3634,7 +3634,7 @@ export lemma instances_at_sorts sig e ps rargs ts ss : sig~Sig, e~List Sort, ps~
                                                        sorts_of sig (e ++ ps) ts == Ok ss
     ensures sorts_of sig e (instances_at (list.length e) rargs ts) == Ok ss
     proof
-        decreasing (sizes ts, 1)
+        decreasing (measures ts, 1)
         match ts
             []        ->
                 have sorts_of_nil sig (e ++ ps)

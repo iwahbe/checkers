@@ -6592,7 +6592,7 @@ lemma value_weaken low mode c m e1 s1 e2 s2 t st : low~Lower, mode~Mode, c~Conte
                                                    term.sort_of (term.signature c) s1 t == Ok st
     ensures value low mode c m (e1 ++ e2) (s1 ++ s2) t == value low mode c m e1 s1 t
     proof
-        decreasing (term.size t, 0)
+        decreasing (term.measure t, 0)
         let sig = term.signature c
         match t
             Var i          ->
@@ -6613,7 +6613,7 @@ lemma value_weaken low mode c m e1 s1 e2 s2 t st : low~Lower, mode~Mode, c~Conte
                 have let_value low mode c m (e1 ++ e2) (s1 ++ s2) binds body
                 have let_value low mode c m e1 s1 binds body
                 have term.sort_of_let sig s1 binds body
-                have term.bind_terms_size binds
+                have term.bind_terms_measure binds
                 match term.sorts_of sig s1 (term.bind_terms binds)
                     Ok ss ->
                         let bs1 = bound low mode c m e1 s1 binds
@@ -6636,7 +6636,7 @@ lemma values_weaken low mode c m e1 s1 e2 s2 ts ss : low~Lower, mode~Mode, c~Con
                                                      term.sorts_of (term.signature c) s1 ts == Ok ss
     ensures values low mode c m (e1 ++ e2) (s1 ++ s2) ts == values low mode c m e1 s1 ts
     proof
-        decreasing (term.sizes ts, 1)
+        decreasing (term.measures ts, 1)
         match ts
             []        -> auto
             t :: rest ->
@@ -6653,7 +6653,7 @@ lemma bound_weaken low mode c m e1 s1 e2 s2 bs ss : low~Lower, mode~Mode, c~Cont
                                                     term.sorts_of (term.signature c) s1 (term.bind_terms bs) == Ok ss
     ensures bound low mode c m (e1 ++ e2) (s1 ++ s2) bs == bound low mode c m e1 s1 bs
     proof
-        decreasing (term.binds_size bs, 1)
+        decreasing (term.binds_measure bs, 1)
         match bs
             []             -> auto
             (_, t) :: rest ->
@@ -6702,7 +6702,7 @@ lemma value_instance low mode c m e s ps rargs vs t st : low~Lower, mode~Mode, c
                                                          lambda_free t, term.sort_of (term.signature c) (s ++ ps) t == Ok st
     ensures value low mode c m (e ++ list.map (\v -> Ok v) vs) (s ++ ps) t == value low mode c m e s (term.instance_at (list.length e) rargs t)
     proof
-        decreasing (term.size t, 0)
+        decreasing (term.measure t, 0)
         let sig = term.signature c
         have term.sorts_length sig [] rargs ps
         match t
@@ -6739,7 +6739,7 @@ lemma value_instance low mode c m e s ps rargs vs t st : low~Lower, mode~Mode, c
                 have let_value low mode c m (e ++ list.map (\v -> Ok v) vs) (s ++ ps) binds body
                 have let_value low mode c m e s ibinds (term.instance_at (list.length e + list.length binds) rargs body)
                 have term.sort_of_let sig (s ++ ps) binds body
-                have term.bind_terms_size binds
+                have term.bind_terms_measure binds
                 have term.bind_terms_at (list.length e) rargs binds
                 have term.binds_at_length (list.length e) rargs binds
                 match term.sorts_of sig (s ++ ps) (term.bind_terms binds)
@@ -6769,7 +6769,7 @@ lemma values_instance low mode c m e s ps rargs vs ts ss : low~Lower, mode~Mode,
     ensures values low mode c m (e ++ list.map (\v -> Ok v) vs) (s ++ ps) ts
         == values low mode c m e s (term.instances_at (list.length e) rargs ts)
     proof
-        decreasing (term.sizes ts, 1)
+        decreasing (term.measures ts, 1)
         match ts
             []        -> auto
             t :: rest ->
@@ -6789,7 +6789,7 @@ lemma bound_instance low mode c m e s ps rargs vs bs ss : low~Lower, mode~Mode, 
                                                           term.sorts_of (term.signature c) (s ++ ps) (term.bind_terms bs) == Ok ss
     ensures bound low mode c m (e ++ list.map (\v -> Ok v) vs) (s ++ ps) bs == bound low mode c m e s (term.binds_at (list.length e) rargs bs)
     proof
-        decreasing (term.binds_size bs, 1)
+        decreasing (term.binds_measure bs, 1)
         match bs
             []             -> auto
             (_, t) :: rest ->
