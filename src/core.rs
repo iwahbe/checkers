@@ -208,6 +208,16 @@ pub struct CaseTm {
     pub branches: Vec<(ConId, usize, Tm)>,
     pub lits: Vec<(Lit, Tm)>,
     pub default: Option<Tm>,
+    /// For the usage check (§8.4), as `App`'s `Mult`: in the arm of each
+    /// constructor, the variables in scope (by level) whose types, refined
+    /// there, hold no resource though they may elsewhere. Only a `match` on
+    /// a variable refines the types of the variables in scope (#664), so
+    /// only its compilation fills this; every other `match` (an `if`, a
+    /// `try`, a test the prover reads) frees none. Zonking keeps it; any
+    /// other rebuild (quoting, renaming, staging, substitution) empties it,
+    /// since its levels wouldn't hold there. The usage check reads it only
+    /// in the term the elaborator built.
+    pub moot: Vec<(ConId, usize)>,
 }
 
 impl Tm {
@@ -267,6 +277,7 @@ impl Tm {
                     branches: c.branches.iter().map(|(k, n, b)| (*k, *n, f(b, *n))).collect(),
                     lits: c.lits.iter().map(|(l, b)| (l.clone(), f(b, 0))).collect(),
                     default: c.default.as_ref().map(|b| f(b, 0)),
+                    moot: Vec::new(),
                 }),
             ),
         }
@@ -1598,6 +1609,7 @@ fn quote_case<F: Fn(&Val) -> Option<usize>>(g: &Globals, l: usize, c: &Rc<CaseTm
         branches: c.branches.iter().map(|(cid, n, b)| (*cid, *n, qb(*n, b))).collect(),
         lits: c.lits.iter().map(|(lit, b)| (lit.clone(), qb(0, b))).collect(),
         default: c.default.as_ref().map(|b| qb(0, b)),
+        moot: Vec::new(),
     })
 }
 
@@ -1816,6 +1828,7 @@ fn rename_case(g: &Globals, m: MetaId, p: &PartialRenaming, c: &Rc<CaseTm>, env:
         branches: c.branches.iter().map(|(cid, n, b)| Ok((*cid, *n, rb(*n, b)?))).collect::<Result<_, _>>()?,
         lits: c.lits.iter().map(|(lit, b)| Ok((lit.clone(), rb(0, b)?))).collect::<Result<_, _>>()?,
         default: c.default.as_ref().map(|b| rb(0, b)).transpose()?,
+        moot: Vec::new(),
     }))
 }
 
@@ -2774,6 +2787,8 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
                             branches: c.branches.iter().zip(nb).map(|((k, n, b), x)| (*k, *n, x.unwrap_or_else(|| b.clone()))).collect(),
                             lits: c.lits.iter().zip(nl).map(|((v, b), x)| (v.clone(), x.unwrap_or_else(|| b.clone()))).collect(),
                             default: c.default.as_ref().zip(nd).map(|(b, x)| x.unwrap_or_else(|| b.clone())),
+                            // Metas filled in: the same variables.
+                            moot: c.moot.clone(),
                         }),
                     )
                 })
