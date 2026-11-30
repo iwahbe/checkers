@@ -1,27 +1,9 @@
-error[E0294]: `Same` needs `a == b`, but here `a` is `a` and `b` is `'b`
-  --> instance_param_type_teq.ck:11:23
-   |
-11 |     fn f p x -> r : p~Same a b, x~b, r~b
-   |                       ^^^^^^^^
-
-error[E0294]: `Same` needs `a == b`, but here `a` is `a` and `b` is `'b`
-  --> instance_param_type_teq.ck:18:30
-   |
-18 |     fn g ps x -> r : ps~List (Same a b), x~b, r~b
-   |                              ^^^^^^^^^^
-
-error[E0294]: `Same` needs `a == b`, but here `a` is `a` and `b` is `'b`
-  --> instance_param_type_teq.ck:25:25
-   |
-25 |     fn h p x y -> r : p~Same a b, x~b, y~c, r~c
-   |                         ^^^^^^^^
-
 error[E0371]: `h` requires `c == Int`, which class `E` doesn't
-  --> instance_param_type_teq.ck:28:52
+  --> instance_param_type_teq.ck:28:49
    |
-28 |     fn h p x y -> r : p~Same Int b, x~b, y~c, r~c, c == Int
-   |                                                    ^^^^^^^^ not implied by the class's signature
-   = note: class `E` declares `fn h p x y -> r : p~Same a b, x~b, y~c, r~c`
+28 |     fn h p x y -> r : p~OfInt b, x~b, y~c, r~c, c == Int
+   |                                                 ^^^^^^^^ not implied by the class's signature
+   = note: class `E` declares `fn h p x y -> r : p~t b, x~b, y~c, r~c`
    = help: a call through class `E` needn't establish it: remove it
 
-instance_param_type_teq.ck: 4 errors, 0 warnings
+instance_param_type_teq.ck: 1 error, 0 warnings
