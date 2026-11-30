@@ -4622,6 +4622,7 @@ impl<'a> Builder<'a> {
                 _ => (t.clone(), None),
             };
             let n = env.len();
+            let a = self.zonk(n, &a);
             if b.is_some() && self.is_kind(&a) {
                 env.push(Ent::TyVar(format!("T{n}")));
             } else if b.is_some() && self.is_type(&a) {

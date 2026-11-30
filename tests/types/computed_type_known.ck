@@ -26,7 +26,7 @@ fn wrap b x -> r : b~Bool, x~pick b, r~Option (pick b)
 fn by_argument n -> r : n~U8, r~Bool, r
     match wrap True n
         Some m -> m < 256
-        None -> True
+        None   -> True
 
 # A tuple's part.
 fn tag b x -> r : b~Bool, x~pick b, r~(pick b, Nat)
