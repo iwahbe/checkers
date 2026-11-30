@@ -1130,7 +1130,7 @@ impl Elab {
                     }
                     // A type equation (#209): a condition on the type, the
                     // type checker's.
-                    if let Some((a, b)) = self.teq_sides_in(cs, &self.type_params_named(*tid), e) {
+                    if let Some((a, b)) = self.teq_sides_at(&cx, e) {
                         if let Some((l, r)) = self.elab_teq(&mut cx, e, a, b) {
                             let q = super::tyeq::TyEq { lhs: l, rhs: r, text: self.src_text(e.span), span: e.span };
                             self.ty_teqs.entry(*tid).or_default().push(q);
@@ -1404,18 +1404,18 @@ impl Elab {
         // Each condition may rely on those before it, as a signature's do
         // (fields' types are facts already through their locals).
         let mut teqs = Vec::new();
-        let tparams = self.type_params_named(tid);
         for c in cs {
             match c {
-                // A type equation (#209): it fixes the type this constructor
-                // builds; the type checker's, never the prover's.
-                Constraint::Pred(e) if self.teq_sides_in(cs, &tparams, e).is_some() => {
-                    let (a, b) = self.teq_sides_in(cs, &tparams, e).unwrap();
-                    if let Some((l, r)) = self.elab_teq(&mut cx, e, a, b) {
-                        teqs.push(super::tyeq::TyEq { lhs: l, rhs: r, text: self.src_text(e.span), span: e.span });
-                    }
-                }
                 Constraint::Pred(e) | Constraint::Named(_, e) => {
+                    // A type equation (#209): it fixes the type this
+                    // constructor builds; the type checker's, never the
+                    // prover's.
+                    if let (Constraint::Pred(_), Some((a, b))) = (c, self.teq_sides_at(&cx, e)) {
+                        if let Some((l, r)) = self.elab_teq(&mut cx, e, a, b) {
+                            teqs.push(super::tyeq::TyEq { lhs: l, rhs: r, text: self.src_text(e.span), span: e.span });
+                        }
+                        continue;
+                    }
                     let p = self.elab_pred(&mut cx, e, false);
                     let v = self.eval(&cx, &p.tm);
                     cx.assume(v);
@@ -1428,7 +1428,7 @@ impl Elab {
             self.con_teqs.insert(cid, teqs);
         }
         for e in extra_preds {
-            if let Some((a, b)) = self.teq_sides_in(cs, &tparams, e) {
+            if let Some((a, b)) = self.teq_sides_at(&cx, e) {
                 if let Some((l, r)) = self.elab_teq(&mut cx, e, a, b) {
                     let q = super::tyeq::TyEq { lhs: l, rhs: r, text: self.src_text(e.span), span: e.span };
                     self.con_teqs.entry(cid).or_default().push(q);
@@ -2320,7 +2320,7 @@ impl Elab {
                 }
                 let is_post = result.is_some_and(|r| mentions(e, &r.name));
                 // A type equation (#209): the type checker's, never the prover's.
-                if let (Constraint::Pred(_), Some((a, b))) = (c, self.teq_sides(cs, e)) {
+                if let (Constraint::Pred(_), Some((a, b))) = (c, self.teq_sides_at(&cx, e)) {
                     if is_post {
                         self.teq_promised(e, "a type equation can only be assumed, not promised");
                         continue;
