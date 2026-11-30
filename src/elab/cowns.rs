@@ -21,6 +21,8 @@ struct CanHold<'a> {
     hit: &'a dyn Fn(&Elab, &Val) -> bool,
     unknown: bool,
     by_head: bool,
+    /// Whether an unknown left is a type no value has (`reaches_cown`).
+    settled: bool,
 }
 
 impl super::reach::Holds for CanHold<'_> {
@@ -37,7 +39,7 @@ impl super::reach::Holds for CanHold<'_> {
             Val::TyCon(id, args) if e.g.tys[id.0 as usize].ctors.is_empty() => Look::Parts(args.to_vec()),
             Val::TyCon(id, args) => Look::Fields(*id, args.to_vec()),
             // An unknown that only a number can solve (a literal's type).
-            Val::Neutral(Head::Meta(m), _) if e.numeric_meta(*m) => Look::Leaf,
+            Val::Neutral(Head::Meta(m), _) if self.settled || e.numeric_meta(*m) => Look::Leaf,
             Val::Neutral(..) => maybe,
             _ => Look::Leaf,
         }
@@ -72,6 +74,21 @@ pub struct PendingDistinct {
     held: Vec<HeldCown>,
 }
 
+/// A fact about a new cown and one in scope (or a list of them) whose
+/// content types weren't known where the call is: the unknown `fact`
+/// stands for it, and becomes it once the module's types are known, if
+/// it holds then, or `True`. `lvl`: the context's length; `stated`: the
+/// fact; `new`, `held`: the two content types; `given`: the types of the
+/// values given to the call.
+pub struct PendingNew {
+    fact: MetaId,
+    lvl: usize,
+    stated: Val,
+    new: Val,
+    held: Val,
+    given: Vec<Val>,
+}
+
 impl Elab {
     /// Whether types `a` and `b` differ for every instantiation of the type
     /// variables and unknowns in them.
@@ -100,7 +117,7 @@ impl Elab {
     /// computed from its arguments, can (`reach`). `by_head`: whether
     /// `hit` looks only at a type's head.
     pub(super) fn can_hold(&self, lvl: usize, ty: &Val, hit: &dyn Fn(&Elab, &Val) -> bool, unknown: bool, by_head: bool) -> bool {
-        match self.reach(&CanHold { hit, unknown, by_head }, lvl, ty).0 {
+        match self.reach(&CanHold { hit, unknown, by_head, settled: false }, lvl, ty).0 {
             super::reach::Found::Nothing => false,
             super::reach::Found::Hit(_) => true,
             super::reach::Found::Unsure(_) => unknown,
@@ -109,7 +126,9 @@ impl Elab {
 
     /// Whether `a` and `b` are one type, so that cowns holding them can be
     /// compared: a number literal's type, not known yet, is `Int`'s or a
-    /// refinement of it, as is any type built on `Int`.
+    /// refinement of it, as is any type built on `Int`. Types with unknowns
+    /// left in them are one type only if they are the same, unknown for
+    /// unknown: none is solved here.
     fn one_cown_type(&self, lvl: usize, a: &Val, b: &Val) -> bool {
         let number = |v: &Val| match self.force(v) {
             Val::Neutral(Head::Meta(m), _) => self.numeric_meta(m),
@@ -120,7 +139,11 @@ impl Elab {
             return true;
         }
         let (qa, qb) = (quote(&self.g, lvl, a), quote(&self.g, lvl, b));
-        !has_meta(&qa) && !has_meta(&qb) && unify(&self.g, lvl, a, b).is_ok()
+        if has_meta(&qa) || has_meta(&qb) {
+            let z = |q: &Tm| crate::core::zonk_metas(&self.g, lvl, q);
+            return tm_eq(&z(&qa), &z(&qb));
+        }
+        unify(&self.g, lvl, a, b).is_ok()
     }
 
     /// Whether the unknown `m` is the type of a number (#528).
@@ -136,8 +159,15 @@ impl Elab {
     }
 
     /// Whether a value of type `ty` can reach a cown holding a `u`.
-    fn reaches_cown(&self, lvl: usize, ty: &Val, u: &Val) -> bool {
-        self.can_hold(lvl, ty, &|e: &Elab, t: &Val| e.is_cown(t).is_some_and(|w| !e.types_apart(&w, u)), true, false)
+    /// `settled`: the module's types are known, so an unknown left in `ty`
+    /// is a type nothing in the program fixes, which no value has: it
+    /// reaches nothing.
+    fn reaches_cown(&self, lvl: usize, ty: &Val, u: &Val, settled: bool) -> bool {
+        let hit = |e: &Elab, t: &Val| e.is_cown(t).is_some_and(|w| !e.types_apart(&w, u));
+        match self.reach(&CanHold { hit: &hit, unknown: true, by_head: false, settled }, lvl, ty).0 {
+            super::reach::Found::Nothing => false,
+            super::reach::Found::Hit(_) | super::reach::Found::Unsure(_) => true,
+        }
     }
 
     /// The cowns, and lists of cowns, in value `v` of type `ty`: itself, the
@@ -217,10 +247,32 @@ impl Elab {
         self.pending_distinct.push(PendingDistinct { cx: cx.clone(), owner: self.cur_fn, span, held });
     }
 
-    /// The obligations of the `when`s `oblige_distinct_cowns` put off.
+    /// The obligations of the `when`s `oblige_distinct_cowns` put off, and
+    /// the facts about new cowns `assume_new_cowns` put off, once the
+    /// module's bodies are checked.
+    ///
+    /// An unknown still in a cown's content type then is one nothing in the
+    /// program fixes, so any type will do: a `when`'s two cowns whose types
+    /// may be one type are made one type, solving such unknowns, and must
+    /// differ, as any two of one type must; two that have the same unknown
+    /// are one type already. The facts about new cowns are then decided on
+    /// the types as they are.
     pub(super) fn distinct_cown_obligations(&mut self) {
+        let pending = std::mem::take(&mut self.pending_distinct);
+        for PendingDistinct { cx, held, .. } in &pending {
+            for j in 1..held.len() {
+                for i in 0..j {
+                    let (a, b) = (&held[i].ty, &held[j].ty);
+                    let unknown = has_meta(&quote(&self.g, cx.lvl(), a)) || has_meta(&quote(&self.g, cx.lvl(), b));
+                    if unknown && !self.types_apart(a, b) {
+                        let _ = unify(&self.g, cx.lvl(), a, b);
+                    }
+                }
+            }
+        }
+        self.decide_new_cowns();
         let saved = self.cur_fn;
-        for PendingDistinct { cx, owner, span, held } in std::mem::take(&mut self.pending_distinct) {
+        for PendingDistinct { cx, owner, span, held } in pending {
             self.cur_fn = owner;
             let func = owner.map(|d| self.g.defs[d.0 as usize].name.to_string());
             let lvl = cx.lvl();
@@ -229,13 +281,13 @@ impl Elab {
                 for i in 0..j {
                     let (a, b) = (&held[i], &held[j]);
                     let (qa, qb) = (quote(&self.g, lvl, &a.ty), quote(&self.g, lvl, &b.ty));
-                    if has_meta(&qa) || has_meta(&qb) || self.types_apart(&a.ty, &b.ty) {
+                    if self.types_apart(&a.ty, &b.ty) {
                         continue;
                     }
                     // Types that may be equal but aren't here (`Cown a`,
                     // `Cown Nat`): `!=` can't compare the cowns, so nothing
                     // proves it.
-                    let unlike = unify(&self.g, lvl, &a.ty, &b.ty).is_err();
+                    let unlike = !self.one_cown_type(lvl, &a.ty, &b.ty);
                     let goal = if unlike { self.false_val() } else { Self::prim_val(Prim::Ne, vec![a.val.clone(), b.val.clone()]) };
                     let same = a.text == b.text;
                     let cown = |q: &Tm| show(&self.g, &cx, &Tm::TyConApp(self.g.well_known.cown.unwrap(), vec![q.clone()]));
@@ -254,18 +306,41 @@ impl Elab {
         self.cur_fn = saved;
     }
 
+    /// The facts `assume_new_cowns` put off, now that the module's types
+    /// are known: each the fact it states if no value given to the call can
+    /// reach a cown of the new one's type and the two are one type, or else
+    /// `True`.
+    pub(super) fn decide_new_cowns(&mut self) {
+        for PendingNew { fact, lvl, stated, new, held, given } in std::mem::take(&mut self.pending_new) {
+            let holds = !given.iter().any(|g| self.reaches_cown(lvl, g, &new, true)) && self.one_cown_type(lvl, &new, &held);
+            let v = if holds { stated } else { self.bool_val(true) };
+            self.g.metas.borrow_mut()[fact.0 as usize] = crate::core::MetaEntry::Solved(v);
+        }
+    }
+
     /// The facts about `v`, the value of a call with effects of type `ty`
     /// given values of types `given` (§7.1): each cown in it of a type no
     /// value given can reach differs from every cown of its type in scope.
+    ///
+    /// Where a type in question still has an unknown in it, the fact waits
+    /// for the module's types to be known (`decide_new_cowns`): an unknown
+    /// in an argument's type may turn out to be a cown's, and two content
+    /// types may turn out to be one. An unknown for it stands in the facts
+    /// in scope until then.
     pub(super) fn assume_new_cowns(&mut self, cx: &mut Cx, v: &Val, ty: &Val, given: &[Val]) {
         let lvl = cx.lvl();
+        let unknown = |e: &Elab, t: &Val| has_meta(&quote(&e.g, lvl, t));
         let mut mine = Vec::new();
         self.held(v, ty, false, &mut mine);
-        let new: Vec<(Val, Val)> = mine
+        let given_unknown = given.iter().any(|g| unknown(self, g));
+        let new: Vec<(Val, Val, bool)> = mine
             .into_iter()
             .filter_map(|m| match m {
-                Held::Cown(x, u) if !given.iter().any(|g| self.reaches_cown(lvl, g, &u)) => Some((x, u)),
-                _ => None,
+                Held::Cown(x, u) => {
+                    let later = given_unknown || unknown(self, &u);
+                    (later || !given.iter().any(|g| self.reaches_cown(lvl, g, &u, false))).then_some((x, u, later))
+                }
+                Held::List(..) => None,
             })
             .collect();
         if new.is_empty() {
@@ -280,11 +355,18 @@ impl Elab {
         }
         let contains = self.g.defs.iter().position(|d| &*d.module == "std.list" && &*d.name == "contains").map(|i| DefId(i as u32));
         let mut seen: Vec<Tm> = Vec::new();
-        for (x, u) in &new {
+        for (x, u, later) in &new {
             for s in &scope {
+                let w = match s {
+                    Held::Cown(_, w) | Held::List(_, w) => w,
+                };
+                let later = *later || unknown(self, w);
+                if if later { self.types_apart(u, w) } else { !self.one_cown_type(lvl, u, w) } {
+                    continue;
+                }
                 let fact = match s {
-                    Held::Cown(k, w) if self.one_cown_type(lvl, u, w) => Self::prim_val(Prim::Ne, vec![x.clone(), k.clone()]),
-                    Held::List(ks, w) if self.one_cown_type(lvl, u, w) => {
+                    Held::Cown(k, _) => Self::prim_val(Prim::Ne, vec![x.clone(), k.clone()]),
+                    Held::List(ks, w) => {
                         let Some(c) = contains else { continue };
                         let cown = self.ty_val(self.g.well_known.cown, vec![w.clone()]);
                         let f = eval(&self.g, &crate::core::Env::new(), &Tm::Def(c));
@@ -293,11 +375,17 @@ impl Elab {
                         let f = crate::core::app(&self.g, f, x.clone(), Icit::Expl);
                         self.is_bool(f, false)
                     }
-                    _ => continue,
                 };
                 let q = quote(&self.g, lvl, &fact);
-                if !seen.iter().any(|s| tm_eq(s, &q)) {
-                    seen.push(q);
+                if seen.iter().any(|s| tm_eq(s, &q)) {
+                    continue;
+                }
+                seen.push(q);
+                if later {
+                    let m = self.g.fresh_meta();
+                    self.pending_new.push(PendingNew { fact: m, lvl, stated: fact, new: u.clone(), held: w.clone(), given: given.to_vec() });
+                    cx.assume(Val::Neutral(Head::Meta(m), Rc::new(Vec::new())));
+                } else {
                     cx.assume(fact);
                 }
             }

@@ -1284,6 +1284,19 @@ impl<'a> Builder<'a> {
         Ok(Sort::Data(id, sorts))
     }
 
+    /// The sort of an unknown type: one nothing in the program fixes, once
+    /// the module it is in has had its bodies checked, is a type of its
+    /// own, like a type parameter, whatever it is applied to. One that may
+    /// still be solved isn't known.
+    fn unknown_sort(&mut self, m: crate::core::MetaId) -> Tx<Sort> {
+        if (m.0 as usize) >= self.e.settled_metas {
+            return out("a type the checker could not work out");
+        }
+        let name = format!("?{}", m.0);
+        self.sorts.insert(name.clone(), 0);
+        Ok(Sort::Unin(name, vec![]))
+    }
+
     fn is_bag(&self, t: TyId) -> bool {
         let ti = &self.e.g.tys[t.0 as usize];
         &*ti.module == "std.bag" && &*ti.name == "Bag"
@@ -1331,7 +1344,7 @@ impl<'a> Builder<'a> {
                     let tm = quote(&self.e.g, env.len(), &v);
                     self.sort_of(env, &tm)
                 }
-                None => out("a type the checker could not work out"),
+                None => self.unknown_sort(*m),
             },
             Tm::TupleTy(ts) => {
                 let mut ss = Vec::new();
@@ -1471,6 +1484,8 @@ impl<'a> Builder<'a> {
                         let b = b.clone();
                         self.sort_of(&inner, &b)
                     }
+                    // An unknown applied to the locals it may depend on.
+                    Tm::Meta(m) => self.unknown_sort(*m),
                     _ => out("an unsupported type"),
                 }
             }

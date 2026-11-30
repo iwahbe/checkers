@@ -1036,6 +1036,12 @@ pub struct Elab {
     /// `when`s naming two or more cowns, obliged once the module's bodies
     /// are checked (§8.5).
     pub pending_distinct: Vec<cowns::PendingDistinct>,
+    /// Facts about new cowns decided once the module's types are known
+    /// (§7.1).
+    pub pending_new: Vec<cowns::PendingNew>,
+    /// How many unknowns there were once the last module's bodies were
+    /// checked: those of them still unsolved, nothing fixes (§7.1).
+    pub settled_metas: usize,
     /// The components of `par`, each with its context and where it is
     /// written: checked to be pure once the module's bodies are checked and
     /// their types known (§8.6).
@@ -1286,6 +1292,8 @@ impl Elab {
             refined_inst_fns: HashSet::new(),
             pending_class_pres: Vec::new(),
             pending_distinct: Vec::new(),
+            pending_new: Vec::new(),
+            settled_metas: 0,
             pending_par: Vec::new(),
             effect_count: 0,
             class_calls: Vec::new(),
