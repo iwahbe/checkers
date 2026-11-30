@@ -139,8 +139,9 @@ impl Elab {
             };
             let f = &f;
             let text = shown_fact(self.show_val(cx, f));
-            // A fact about a name the program never wrote.
-            if text.contains('$') {
+            // A fact about a name the program never wrote, or `True`, which
+            // says nothing.
+            if text.contains('$') || crate::core::plain(&text) == "True" {
                 continue;
             }
             out.push((f.clone(), text));

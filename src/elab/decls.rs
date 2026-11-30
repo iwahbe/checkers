@@ -2940,6 +2940,7 @@ impl Elab {
             self.class_call_obligations();
             self.alias_dict_obligations();
             self.distinct_cown_obligations();
+            self.settled_metas = self.g.metas.borrow().len();
             for (cx, t, span) in std::mem::take(&mut self.pending_par) {
                 self.check_par_component(&cx, &t, span);
             }
