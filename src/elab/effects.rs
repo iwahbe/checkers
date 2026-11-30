@@ -1,6 +1,7 @@
 //! Calls with effects (§7.1, §8.3). A call given a capability or a
 //! `Sched`, as an argument or inside one (a field, an element), or a call
-//! of a local function that captured one, is not a function of its
+//! of a function value that captured one (a local, a field, a part a
+//! `match` or `try` took apart: what it was taken from), is not a function of its
 //! arguments: two such calls may return different values (two lines read,
 //! two new cowns). Each is wrapped in `Prim::Effect`, numbered: to the
 //! prover a value of its own, known by what the callee promises of it; at
@@ -119,9 +120,17 @@ impl Elab {
         (all, super::has_meta(&t))
     }
 
+    /// The term local `l`'s value comes from, over the locals before it: the
+    /// one that defined it, or for a bound local, the value it is a part of.
+    fn local_origin(cx: &Cx, l: usize) -> Option<&Tm> {
+        let local = &cx.locals[l];
+        if local.bound { local.part_of.as_deref() } else { local.def.as_deref() }
+    }
+
     /// The bound locals, by level, outermost first, that local `l`'s value
-    /// refers to: `l`, if it is bound; else those of the term that defined
-    /// it (`term_refers`), decided once its unknowns are solved.
+    /// refers to: `l`, if it is bound, and those the value it is a part of
+    /// refers to (a field a `match` took apart); else those of the term that
+    /// defined it (`term_refers`), decided once its unknowns are solved.
     fn local_refers(&self, cx: &Cx, l: usize) -> Rc<[usize]> {
         // Each local undecided that `l`'s term reaches, lowest first: one's
         // term mentions only locals before it, decided by then. A loop, not
@@ -130,10 +139,10 @@ impl Elab {
         let mut undecided = std::collections::BTreeSet::new();
         while let Some(m) = todo.pop() {
             let local = &cx.locals[m];
-            if local.bound || local.refers.get().is_some() || !undecided.insert(m) {
+            if (local.bound && local.part_of.is_none()) || local.refers.get().is_some() || !undecided.insert(m) {
                 continue;
             }
-            if let Some(t) = &local.def {
+            if let Some(t) = Self::local_origin(cx, m) {
                 let mut free = std::collections::BTreeSet::new();
                 free_vars(t, 0, &mut free);
                 todo.extend(free.into_iter().filter_map(|i| m.checked_sub(1 + i)));
@@ -143,17 +152,26 @@ impl Elab {
         let mut fresh: HashMap<usize, Rc<[usize]>> = HashMap::new();
         let decided = |fresh: &HashMap<usize, Rc<[usize]>>, m: usize| -> Option<Rc<[usize]>> {
             let local = &cx.locals[m];
-            if local.bound {
+            if local.bound && local.part_of.is_none() {
                 return Some(Rc::from([m]));
             }
             local.refers.get().or_else(|| fresh.get(&m)).cloned()
         };
         for m in undecided {
             let refers = |j: usize| decided(&fresh, j).unwrap_or_else(|| self.local_refers(cx, j));
-            let (r, unsolved) = match &cx.locals[m].def {
+            let (r, unsolved) = match Self::local_origin(cx, m) {
                 Some(t) => self.term_refers(m, t, &refers),
                 // Defined by a value alone.
                 None => self.term_refers(m, &quote(&self.g, m, &cx.env[m]), &refers),
+            };
+            // A part of a value is bound itself: it refers to itself too.
+            let r = if cx.locals[m].bound {
+                let mut all: Vec<usize> = r.iter().copied().chain([m]).collect();
+                all.sort_unstable();
+                all.dedup();
+                Rc::from(all)
+            } else {
+                r
             };
             if unsolved {
                 fresh.insert(m, r);
@@ -165,7 +183,9 @@ impl Elab {
     }
 
     /// Whether `t`, a call with all its arguments, of type `ty`, has effects.
-    pub(super) fn call_effects(&self, cx: &Cx, t: &Tm, ty: &Val) -> Option<Effects> {
+    /// `head` is the function called, as written (a term `t` applies), with
+    /// its type.
+    pub(super) fn call_effects(&self, cx: &Cx, t: &Tm, ty: &Val, head: (&Tm, &Val)) -> Option<Effects> {
         if self.in_spec > 0 || self.in_proof > 0 || matches!(self.force(ty), Val::Pi(..)) {
             return None;
         }
@@ -174,17 +194,21 @@ impl Elab {
             return None;
         }
         let lvl = cx.lvl();
-        let (mut fty, local) = match h {
-            Tm::Def(d) => (eval(&self.g, &crate::core::Env::new(), &self.g.defs[d.0 as usize].ty), None),
-            Tm::Var(i) => {
-                let l = lvl.checked_sub(i + 1)?;
-                (cx.ty_of(l), Some(l))
+        let (mut fty, args, named) = match h {
+            Tm::Def(d) => (eval(&self.g, &crate::core::Env::new(), &self.g.defs[d.0 as usize].ty), &args[..], true),
+            // A constructor's value is its fields.
+            Tm::Con(_) => return None,
+            // Any other function value (a local, a field, a part a `match`
+            // took): what the function written refers to, with the arguments
+            // `t` gives it.
+            _ => {
+                let (_, own) = head.0.spine();
+                (head.1.clone(), args.get(own.len()..)?, false)
             }
-            _ => return None,
         };
-        let mut effects = local.is_some_and(|l| self.any_holds_effect(cx, &self.local_refers(cx, l)));
+        let mut effects = !named && self.captures_effect(cx, head.0);
         let mut given = Vec::new();
-        for a in &args {
+        for a in args {
             let Val::Pi(_, m, icit, dom, clo, _) = self.force(&fty) else { return None };
             let v = self.eval(cx, a);
             if icit == Icit::Expl && m != Mult::Zero {
@@ -197,7 +221,7 @@ impl Elab {
             }
             fty = apply_closure(&self.g, &clo, v);
         }
-        effects.then_some(Effects { given: local.is_none().then_some(given) })
+        effects.then_some(Effects { given: named.then_some(given) })
     }
 
     /// A component of `par`, `t` over `cx`, written at `span`, once the
@@ -240,10 +264,10 @@ impl Elab {
                     continue;
                 }
                 let local = &cx.locals[m];
-                if local.bound || !self.can_hold(lvl, &ty, &|_, _| false, true, false) {
+                if (local.bound && local.part_of.is_none()) || !self.can_hold(lvl, &ty, &|_, _| false, true, false) {
                     continue;
                 }
-                let def = match &local.def {
+                let def = match Self::local_origin(cx, m) {
                     Some(d) => crate::core::zonk_metas(&self.g, m, d),
                     None => quote(&self.g, m, &cx.env[m]),
                 };
@@ -272,8 +296,8 @@ impl Elab {
 
     /// `t`, a call with all its arguments, of type `ty`: wrapped in
     /// `Prim::Effect` if it has effects, with what it says of new cowns.
-    pub(super) fn mark_effects(&mut self, cx: &mut Cx, t: Tm, ty: &Val) -> Tm {
-        let Some(fx) = self.call_effects(cx, &t, ty) else { return t };
+    pub(super) fn mark_effects(&mut self, cx: &mut Cx, t: Tm, ty: &Val, head: (&Tm, &Val)) -> Tm {
+        let Some(fx) = self.call_effects(cx, &t, ty, head) else { return t };
         self.effect_count += 1;
         let marked = Tm::PrimApp(Prim::Effect(self.effect_count), vec![t]);
         if let Some(given) = fx.given {
