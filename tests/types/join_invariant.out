@@ -1,0 +1,22 @@
+error[E0450]: cannot prove that `(-5)` is a `Nat` (`(-5) >= 0`)
+  --> join_invariant.ck:19:19
+   |
+19 |     take cell_nat (-5)                          # error E0450
+   |                   ^^^^ this must be a `Nat`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Nat`
+
+error[E0450]: cannot prove that `(-5)` is a `Nat` (`(-5) >= 0`)
+  --> join_invariant.ck:22:15
+   |
+22 |     take_late (-5) cell_nat                     # error E0450
+   |               ^^^^ this must be a `Nat`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Nat`
+
+error[E0450]: cannot prove that `(-5)` is a `Nat` (`(-5) >= 0`)
+  --> join_invariant.ck:32:25
+   |
+32 |     take_all [cell_nat] (-5)                    # error E0450
+   |                         ^^^^ this must be a `Nat`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Nat`
+
+join_invariant.ck: 3 errors, 0 warnings
