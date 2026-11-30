@@ -3642,7 +3642,7 @@ export lemma bind_terms_length bs : bs~List (Name, Term)
             []        -> auto
             _ :: rest -> have bind_terms_length rest
 
-lemma binds_at_length j rargs bs : j~Nat, rargs~List Term, bs~List (Name, Term)
+export lemma binds_at_length j rargs bs : j~Nat, rargs~List Term, bs~List (Name, Term)
     ensures list.length (binds_at j rargs bs) == list.length bs and (binds_at j rargs bs == []) == (bs == [])
     proof
         match bs

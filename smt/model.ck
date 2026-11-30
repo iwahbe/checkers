@@ -6664,3 +6664,159 @@ lemma bound_weaken low mode c m e1 s1 e2 s2 bs ss : low~Lower, mode~Mode, c~Cont
                     (Ok s, Ok sr) ->
                         have value_weaken low mode c m e1 s1 e2 s2 t s
                         have bound_weaken low mode c m e1 s1 e2 s2 rest sr
+
+# Each value as a result.
+fn oks vs -> rs : vs~List Value, rs~List (Result Value Unknown)
+    match vs
+        []        -> []
+        v :: rest -> Ok v :: oks rest
+
+lemma oks_map vs : vs~List Value
+    ensures list.map (\v -> Ok v) vs == oks vs
+    proof
+        match vs
+            []        -> auto
+            _ :: rest -> have oks_map rest
+
+lemma oks_at vs k : vs~List Value, k~Nat
+    ensures match list.head (list.drop k vs)
+        Some v -> list.head (list.drop k (oks vs)) == Some (Ok v)
+        None   -> list.head (list.drop k (oks vs)) == None
+    proof
+        match vs
+            []        -> auto
+            _ :: rest -> if k == 0 then auto else have oks_at rest (k - 1)
+
+lemma oks_length vs : vs~List Value
+    ensures list.length (oks vs) == list.length vs
+    proof
+        match vs
+            []        -> auto
+            _ :: rest -> have oks_length rest
+
+# The `k`-th value is the value of the `k`-th term.
+lemma values_nth low mode c m env senv ts k : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                              senv~List Sort, ts~List Term, k~Nat
+    ensures match list.head (list.drop k ts)
+        Some t -> list.head (list.drop k (values low mode c m env senv ts)) == Some (value low mode c m env senv t)
+        None   -> list.head (list.drop k (values low mode c m env senv ts)) == None
+    proof
+        match ts
+            []        -> auto
+            _ :: rest -> if k == 0 then auto else have values_nth low mode c m env senv rest (k - 1)
+
+# Putting closed `lambda`-free arguments `rargs` (of sorts `ps`, values
+# `vs`) in for the variables past `e` gives the value the term has where
+# those variables have the arguments' values.
+lemma value_instance low mode c m e s ps rargs vs t st : low~Lower, mode~Mode, c~Context, m~Model,
+                                                         e~List (Result Value Unknown), s~List Sort, ps~List Sort,
+                                                         rargs~List Term, vs~List Value, t~Term, st~Sort,
+                                                         list.length e == list.length s,
+                                                         term.sorts_of (term.signature c) [] rargs == Ok ps,
+                                                         values low mode c m [] [] rargs == oks vs, all_lambda_free rargs,
+                                                         lambda_free t, term.sort_of (term.signature c) (s ++ ps) t == Ok st
+    ensures value low mode c m (e ++ oks vs) (s ++ ps) t == value low mode c m e s (term.instance_at (list.length e) rargs t)
+    proof
+        decreasing (term.size t, 0)
+        let sig = term.signature c
+        have term.sorts_length sig [] rargs ps
+        match t
+            Var i          ->
+                have term.sort_of_var sig (s ++ ps) i
+                have list.head_drop i e
+                if i < list.length e
+                    have list.drop_append_within i e (oks vs)
+                else
+                    let k = i - list.length e
+                    have term.drop_past i e (oks vs)
+                    have term.drop_past i s ps
+                    have oks_at vs k
+                    have term.sorts_nth sig [] rargs ps k
+                    have values_nth low mode c m [] [] rargs k
+                    match list.head (list.drop k rargs)
+                        Some a ->
+                            have all_lambda_free_nth rargs k a
+                            match list.head (list.drop k ps)
+                                Some sa -> have value_weaken low mode c m [] [] e s a sa
+            App h args     ->
+                let iargs = term.instances_at (list.length e) rargs args
+                have app_value low mode c m (e ++ oks vs) (s ++ ps) h args
+                have app_value low mode c m e s h iargs
+                have term.sort_of_app sig (s ++ ps) h args
+                have term.instance_at_sort sig s ps rargs t st
+                match term.sorts_of sig (s ++ ps) args
+                    Ok ss ->
+                        have term.instances_at_sorts sig s ps rargs args ss
+                        have values_instance low mode c m e s ps rargs vs args ss
+                        have apply_cong2 low mode c m (e ++ oks vs) (s ++ ps) e s t (term.instance_at (list.length e) rargs t) h args iargs ss
+            Let binds body ->
+                let ibinds = term.binds_at (list.length e) rargs binds
+                have let_value low mode c m (e ++ oks vs) (s ++ ps) binds body
+                have let_value low mode c m e s ibinds (term.instance_at (list.length e + list.length binds) rargs body)
+                have term.sort_of_let sig (s ++ ps) binds body
+                have term.bind_terms_size binds
+                have term.bind_terms_at (list.length e) rargs binds
+                have term.binds_at_length (list.length e) rargs binds
+                match term.sorts_of sig (s ++ ps) (term.bind_terms binds)
+                    Ok ss ->
+                        let bs = bound low mode c m e s ibinds
+                        have term.instances_at_sorts sig s ps rargs (term.bind_terms binds) ss
+                        have bound_instance low mode c m e s ps rargs vs binds ss
+                        have bound_length low mode c m e s ibinds
+                        have term.sorts_length sig (s ++ ps) (term.bind_terms binds) ss
+                        have term.bind_terms_length binds
+                        have list.length_reverse bs
+                        have list.length_reverse ss
+                        have list.length_append (list.reverse bs) e
+                        have list.length_append (list.reverse ss) s
+                        have list.append_assoc (list.reverse bs) e (oks vs)
+                        have list.append_assoc (list.reverse ss) s ps
+                        have value_instance low mode c m (list.reverse bs ++ e) (list.reverse ss ++ s) ps rargs vs body st
+
+lemma values_instance low mode c m e s ps rargs vs ts ss : low~Lower, mode~Mode, c~Context, m~Model,
+                                                           e~List (Result Value Unknown), s~List Sort, ps~List Sort,
+                                                           rargs~List Term, vs~List Value, ts~List Term, ss~List Sort,
+                                                           list.length e == list.length s,
+                                                           term.sorts_of (term.signature c) [] rargs == Ok ps,
+                                                           values low mode c m [] [] rargs == oks vs, all_lambda_free rargs,
+                                                           all_lambda_free ts,
+                                                           term.sorts_of (term.signature c) (s ++ ps) ts == Ok ss
+    ensures values low mode c m (e ++ oks vs) (s ++ ps) ts
+        == values low mode c m e s (term.instances_at (list.length e) rargs ts)
+    proof
+        decreasing (term.sizes ts, 1)
+        match ts
+            []        -> auto
+            t :: rest ->
+                have term.sorts_of_cons (term.signature c) (s ++ ps) t rest
+                match (term.sort_of (term.signature c) (s ++ ps) t, term.sorts_of (term.signature c) (s ++ ps) rest)
+                    (Ok st, Ok sr) ->
+                        have value_instance low mode c m e s ps rargs vs t st
+                        have values_instance low mode c m e s ps rargs vs rest sr
+
+lemma bound_instance low mode c m e s ps rargs vs bs ss : low~Lower, mode~Mode, c~Context, m~Model,
+                                                          e~List (Result Value Unknown), s~List Sort, ps~List Sort,
+                                                          rargs~List Term, vs~List Value, bs~List (Name, Term),
+                                                          ss~List Sort, list.length e == list.length s,
+                                                          term.sorts_of (term.signature c) [] rargs == Ok ps,
+                                                          values low mode c m [] [] rargs == oks vs, all_lambda_free rargs,
+                                                          binds_lambda_free bs,
+                                                          term.sorts_of (term.signature c) (s ++ ps) (term.bind_terms bs) == Ok ss
+    ensures bound low mode c m (e ++ oks vs) (s ++ ps) bs == bound low mode c m e s (term.binds_at (list.length e) rargs bs)
+    proof
+        decreasing (term.binds_size bs, 1)
+        match bs
+            []             -> auto
+            (_, t) :: rest ->
+                have term.sorts_of_cons (term.signature c) (s ++ ps) t (term.bind_terms rest)
+                match (term.sort_of (term.signature c) (s ++ ps) t, term.sorts_of (term.signature c) (s ++ ps) (term.bind_terms rest))
+                    (Ok st, Ok sr) ->
+                        have value_instance low mode c m e s ps rargs vs t st
+                        have bound_instance low mode c m e s ps rargs vs rest sr
+
+lemma all_lambda_free_nth ts k t : ts~List Term, k~Nat, t~Term, all_lambda_free ts, list.head (list.drop k ts) == Some t
+    ensures lambda_free t
+    proof
+        match ts
+            []        -> auto
+            _ :: rest -> if k == 0 then auto else have all_lambda_free_nth rest (k - 1) t
