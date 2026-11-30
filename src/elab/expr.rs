@@ -1437,6 +1437,10 @@ impl Elab {
             let mut found: Option<Val> = None;
             let mut constants = Vec::new();
             let mut target = None;
+            // A value whose type holds the parameter in an invariant
+            // position (`Cell a`) decides it exactly (§7.5): no join may
+            // widen it, and the other values are checked against it.
+            let mut exact = false;
             for a in &args {
                 let Some(&(_, own)) = a.metas.iter().find(|(x, _)| *x == m) else { continue };
                 let q = quote(&self.g, cx.lvl(), &a.dom);
@@ -1446,6 +1450,15 @@ impl Elab {
                     target = Some(self.eval(cx, &app));
                 }
                 let v = force_meta(&self.g, v);
+                if exact {
+                    continue;
+                }
+                if !matches!(v, Val::Neutral(Head::Meta(_), _)) && self.holds_invariantly(&a.dom, m) {
+                    found = Some(v);
+                    constants.clear();
+                    exact = true;
+                    continue;
+                }
                 if matches!(v, Val::Neutral(Head::Meta(_), _)) {
                     // A number whose type isn't decided yet: its value's
                     // range, as for a branch (#616), once another value
