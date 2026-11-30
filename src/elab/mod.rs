@@ -354,8 +354,22 @@ pub struct Inst {
     pub span: Span,
 }
 
-/// Why a function's type parameter must not be a function type (#614 b):
-/// the function that compares it with `==`, and that parameter's name.
+/// A type a function compares values of with `==` that its callers
+/// decide (#614 b): a type parameter `a`, a type constructor parameter
+/// applied (`f Int`), a class's type at one (`C.Name a`). Each use must
+/// give it a type that compares.
+#[derive(Clone)]
+pub struct CmpReq {
+    /// The type, in the context of the function's first `n` binders.
+    pub ty: Tm,
+    pub n: usize,
+    /// The function that compares it, and the type as written there.
+    pub root: DefId,
+    pub shown: String,
+}
+
+/// Why a function's type parameter must be described (#170): the function
+/// that shows it, and that parameter's name.
 #[derive(Clone)]
 pub struct EqReq {
     pub root: DefId,
@@ -844,9 +858,9 @@ pub struct Elab {
     /// specification, a proof or an erased argument, in order: the use a
     /// usage error (E0403) points at.
     pub ghost_uses: HashMap<(DefId, String), Vec<Span>>,
-    /// Type parameters compared with `==` in compiled code, by function and
-    /// binder position (#614 b).
-    pub eq_reqs: HashMap<DefId, BTreeMap<usize, EqReq>>,
+    /// Types its callers decide that each function compares with `==` in
+    /// compiled code (#614 b).
+    pub eq_reqs: HashMap<DefId, Vec<CmpReq>>,
     /// The type parameters each function needs described (#170): the
     /// function its requirement comes from, and the parameter's name there.
     pub desc_reqs: HashMap<DefId, BTreeMap<usize, EqReq>>,
