@@ -190,17 +190,17 @@ impl Elab {
                 // -> x) xs`) doesn't gain the refinement.
                 let anon = match self.refined_alias(a) {
                     Some((d, args)) if self.is_direct_alias(a) && is_anon_alias(&self.g, d) => {
-                        unfold(&self.g, a).map(|base| (base, self.alias_preds.get(&d).cloned().unwrap_or_default(), args))
+                        unfold(&self.g, a).map(|base| (base, self.alias_chain(None, d, args)))
                     }
                     _ => None,
                 };
-                let pty = anon.as_ref().map_or_else(|| (**a).clone(), |(base, _, _)| base.clone());
+                let pty = anon.as_ref().map_or_else(|| (**a).clone(), |(base, _)| base.clone());
                 let l = cx.bind(&name, pty, *m);
-                if let Some((_, preds, args)) = anon {
-                    for p in &preds {
-                        let mut env = args.clone();
+                if let Some((_, preds)) = anon {
+                    for c in preds {
+                        let mut env = c.args;
                         env.push(Val::var(l));
-                        let f = self.inst_pred(p, env);
+                        let f = self.inst_pred(&c.pred, env);
                         cx.assume(f);
                     }
                 }
@@ -1536,7 +1536,7 @@ impl Elab {
         for p in &conds {
             let goal = self.inst_pred(p, env.clone());
             let kind = ObKind::TypeParams { ty: ty.clone(), written: written.clone() };
-            self.oblige(cx, span, kind, p.text.clone(), goal, None);
+            self.oblige_noted(cx, span, kind, p.text.clone(), goal, super::refine::inherited(&p.text, &p.via));
         }
     }
 
@@ -1633,7 +1633,7 @@ impl Elab {
                         }
                     }
                     let goal = self.inst_pred(p, env.clone());
-                    self.oblige(cx, span, ObKind::Invariant { con: name.clone() }, p.text.clone(), goal, None);
+                    self.oblige_noted(cx, span, ObKind::Invariant { con: name.clone() }, p.text.clone(), goal, super::refine::inherited(&p.text, &p.via));
                 }
             }
             Tm::Var(_) => {
@@ -1670,7 +1670,7 @@ impl Elab {
         }
         for p in now {
             let goal = self.inst_pred(p, env.clone());
-            self.oblige(cx, span, kind(), p.text.clone(), goal, None);
+            self.oblige_noted(cx, span, kind(), p.text.clone(), goal, super::refine::inherited(&p.text, &p.via));
         }
     }
 
@@ -1769,7 +1769,7 @@ impl Elab {
                 }
             }
             let goal = self.inst_pred(p, env.clone());
-            self.oblige(cx, span, ObKind::Pre { callee: name.to_string() }, p.text.clone(), goal, None);
+            self.oblige_noted(cx, span, ObKind::Pre { callee: name.to_string() }, p.text.clone(), goal, super::refine::inherited(&p.text, &p.via));
         }
     }
 
@@ -1893,7 +1893,7 @@ impl Elab {
             self.oblige(cx, span, kind, pre_text.replace('`', ""), goal, None);
             return;
         };
-        for (g, text, alias, inside) in goals {
+        for (g, text, alias, inside, path) in goals {
             let text = if inside {
                 text
             } else {
@@ -1910,7 +1910,8 @@ impl Elab {
                 inst: inst.clone(),
                 member: member.clone(),
             };
-            self.oblige(cx, span, kind, text, goal, None);
+            let notes = super::refine::inherited(&text, &path);
+            self.oblige_noted(cx, span, kind, text, goal, notes);
         }
     }
 
@@ -2202,7 +2203,7 @@ impl Elab {
             return;
         }
         let xv = self.eval(cx, &xt);
-        for (fact, _, _) in self.alias_facts(cx, cx.lvl(), &t, xv) {
+        for (fact, _, _, _) in self.alias_facts(cx, cx.lvl(), &t, xv) {
             cx.assume(fact);
         }
     }
@@ -2493,11 +2494,12 @@ impl Elab {
                 let av = self.eval(cx, &at);
                 if let Some((d, args)) = pre {
                     let callee = self.arg_of.clone().unwrap_or_else(|| "the function".into());
-                    for p in self.alias_preds.get(&d).cloned().unwrap_or_default() {
-                        let mut env = args.clone();
+                    for c in self.alias_chain(Some(cx), d, args) {
+                        let notes = c.notes(&c.pred.text);
+                        let mut env = c.args;
                         env.push(av.clone());
-                        let goal = self.inst_pred(&p, env);
-                        self.oblige(cx, a.span, ObKind::Pre { callee: callee.clone() }, p.text.clone(), goal, None);
+                        let goal = self.inst_pred(&c.pred, env);
+                        self.oblige_noted(cx, a.span, ObKind::Pre { callee: callee.clone() }, c.pred.text, goal, notes);
                     }
                 }
                 (Tm::App(Rc::new(t), Rc::new(at), Icit::Expl, m, crate::core::Pos::new(from.to(a.span))), apply_closure(&self.g, &c, av))
@@ -3455,10 +3457,10 @@ impl Elab {
             let l = cx.bind(&n.name, ty.clone(), Mult::Many);
             self.bound_at(cx, l, n.span);
             if let Some(inv) = self.cown_inv(cx, ty, None) {
-                let mut env = inv.args.clone();
-                env.push(Val::var(l));
-                for p in &inv.preds {
-                    let f = self.inst_pred(p, env.clone());
+                for (p, args) in &inv.preds {
+                    let mut env = args.clone();
+                    env.push(Val::var(l));
+                    let f = self.inst_pred(p, env);
                     cx.assume(f);
                 }
             }
