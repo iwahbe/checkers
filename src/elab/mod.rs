@@ -1021,6 +1021,10 @@ pub struct Elab {
     /// `when`s naming two or more cowns, obliged once the module's bodies
     /// are checked (§8.5).
     pub pending_distinct: Vec<cowns::PendingDistinct>,
+    /// The components of `par`, each with its context and where it is
+    /// written: checked to be pure once the module's bodies are checked and
+    /// their types known (§8.6).
+    pub pending_par: Vec<(Cx, Tm, Span)>,
     /// Calls with effects numbered so far (`Prim::Effect`, §7.1).
     pub effect_count: u32,
     /// Calls of classes' functions, and dictionaries found through a
@@ -1264,6 +1268,7 @@ impl Elab {
             refined_inst_fns: HashSet::new(),
             pending_class_pres: Vec::new(),
             pending_distinct: Vec::new(),
+            pending_par: Vec::new(),
             effect_count: 0,
             class_calls: Vec::new(),
             alias_dicts: Vec::new(),
