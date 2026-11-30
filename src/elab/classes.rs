@@ -4601,7 +4601,7 @@ impl Elab {
                             }
                         };
                         let case = |g: Tm| {
-                            Tm::Case(Rc::new(v.clone()), Rc::new(CaseTm { branches: vec![(c, n, g)], lits: Vec::new(), default: Some(tru.clone()) }))
+                            Tm::Case(Rc::new(v.clone()), Rc::new(CaseTm { branches: vec![(c, n, g)], lits: Vec::new(), default: Some(tru.clone()), moot: Vec::new() }))
                         };
                         for g in goals {
                             out.push(match g {

@@ -201,7 +201,7 @@ impl Elab {
                 let sv = self.eval(cx, s);
                 let is = |k: ConId| {
                     let (tt, ff) = (self.bool_lit(true), self.bool_lit(false));
-                    let test = crate::core::CaseTm { branches: vec![(k, self.g.cons[k.0 as usize].fields.len(), tt)], lits: vec![], default: Some(ff) };
+                    let test = crate::core::CaseTm { branches: vec![(k, self.g.cons[k.0 as usize].fields.len(), tt)], lits: vec![], default: Some(ff), moot: Vec::new() };
                     self.eval(cx, &Tm::Case(s.clone(), Rc::new(test)))
                 };
                 let arm = |which: String, con: Option<ConId>, facts: Vec<Val>, fields: Vec<Val>, body: &Tm, out: &mut Vec<App>| {
