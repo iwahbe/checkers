@@ -379,7 +379,7 @@ impl Elab {
                 v.errors.push(
                     Diagnostic::error(
                         "E0302",
-                        format!("`{}` is `partial` (it may not terminate), so `{}` cannot call it", callee.name, caller.name),
+                        format!("`{}` is `partial`, so `{}` cannot call it", callee.name, caller.name),
                         c.span,
                     )
                     .with_help(format!("mark `{}` as `partial fn` too", caller.name)),

@@ -868,7 +868,7 @@ impl Elab {
         } else {
             ("a constant's value cannot use it", "a constant's value is computed while compiling, so it may use only functions that terminate")
         };
-        self.err(Diagnostic::error("E0302", format!("`{name}` is `partial` (it may not terminate), so {what}"), span).with_help(help));
+        self.err(Diagnostic::error("E0302", format!("`{name}` is `partial`, so {what}"), span).with_help(help));
     }
 
     /// A reference recorded for termination (`note_reference`).
