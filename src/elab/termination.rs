@@ -67,6 +67,11 @@ impl Elab {
             return;
         }
         let args: Vec<Val> = args.iter().map(|a| self.eval(cx, a)).collect();
+        self.note_rec_call_at(cx, caller, callee, args, span);
+    }
+
+    /// `note_rec_call`, its arguments' values known.
+    pub fn note_rec_call_at(&mut self, cx: &Cx, caller: DefId, callee: DefId, args: Vec<Val>, span: Span) {
         let name = self.g.defs[caller.0 as usize].name.to_string();
         let at = self.keep_obligation(cx, span, ObKind::Measure { func: name, measure: String::new() }, String::new(), Val::Error);
         self.rec_calls.push(NotedCall { caller, callee, args, at });
@@ -545,8 +550,13 @@ impl Elab {
                 let file = self.sources.get(&self.cur);
                 let line = |sp: Span| file.map_or(0, |f| f.line_col(sp.start).0);
                 let note = (!cycle.is_empty() && turn.len() > 1).then(|| {
-                    let steps: Vec<String> =
-                        turn.iter().map(|x| format!("`{}` calls `{}` on line {}", name_of(x.caller), name_of(x.callee), line(x.span))).collect();
+                    let steps: Vec<String> = turn
+                        .iter()
+                        .map(|x| {
+                            let how = if self.sig_uses.contains(&(self.cur.clone(), x.span)) { "'s signature uses" } else { " calls" };
+                            format!("`{}`{how} `{}` on line {}", name_of(x.caller), name_of(x.callee), line(x.span))
+                        })
+                        .collect();
                     format!("the cycle: {}", steps.join(", then "))
                 });
                 let msg = if members.len() == 1 && turn.len() <= 1 {
@@ -576,7 +586,7 @@ impl Elab {
                 } else {
                     (
                         msg,
-                        "recursive call".to_string(),
+                        if self.sig_uses.contains(&(self.cur.clone(), c.span)) { format!("used in `{name}`'s signature") } else { "recursive call".to_string() },
                         format!(
                             "recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `{name}`, or mark it `partial`"
                         ),
