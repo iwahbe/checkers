@@ -210,8 +210,13 @@ pub struct CaseTm {
     pub default: Option<Tm>,
     /// For the usage check (§8.4), as `App`'s `Mult`: in the arm of each
     /// constructor, the variables in scope (by level) whose types, refined
-    /// there, hold no resource though they may elsewhere. Filled where a
-    /// `match` on a variable is compiled; empty in a term built otherwise.
+    /// there, hold no resource though they may elsewhere. Only a `match` on
+    /// a variable refines the types of the variables in scope (#664), so
+    /// only its compilation fills this; every other `match` (an `if`, a
+    /// `try`, a test the prover reads) frees none. Zonking keeps it; any
+    /// other rebuild (quoting, renaming, staging, substitution) empties it,
+    /// since its levels wouldn't hold there. The usage check reads it only
+    /// in the term the elaborator built.
     pub moot: Vec<(ConId, usize)>,
 }
 
