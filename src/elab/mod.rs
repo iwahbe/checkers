@@ -15,6 +15,8 @@ mod expr;
 mod descr;
 mod eq;
 mod interval;
+mod join;
+pub use join::shown_fact;
 pub use interval::CODEGEN_WORK;
 pub mod index;
 pub(crate) mod order;
@@ -801,8 +803,9 @@ pub struct Elab {
     pub arith_results: Vec<ArithResult>,
     /// The anonymous refinement made for each range (#616).
     pub ranges: HashMap<(Option<i128>, Option<i128>), DefId>,
-    /// Inferred `if`s and `match`es whose branches' ranges join (#616).
-    pub joins: HashMap<MetaId, interval::Join>,
+    /// Inferred `if`s and `match`es: the branches checked so far, whose
+    /// types join (§7.5).
+    pub joins: HashMap<MetaId, Vec<join::JoinBranch>>,
     /// The type `check` inferred for what it checked, if it did.
     pub last_checked: Option<Val>,
     /// An arithmetic operation's operands' own types (#616).
