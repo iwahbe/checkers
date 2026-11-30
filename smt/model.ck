@@ -1675,7 +1675,7 @@ export fn lambda_free t -> r : t~Term, r~Bool
         Let binds body -> binds_lambda_free binds and lambda_free body
         Lam _ _ _      -> False
 
-fn all_lambda_free ts -> r : ts~List Term, r~Bool
+export fn all_lambda_free ts -> r : ts~List Term, r~Bool
     match ts
         []        -> True
         t :: rest -> lambda_free t and all_lambda_free rest
@@ -6820,3 +6820,269 @@ lemma all_lambda_free_nth ts k t : ts~List Term, k~Nat, t~Term, all_lambda_free 
         match ts
             []        -> auto
             _ :: rest -> if k == 0 then auto else have all_lambda_free_nth rest (k - 1) t
+
+lemma oks_append xs ys : xs~List Value, ys~List Value
+    ensures oks (xs ++ ys) == oks xs ++ oks ys
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have oks_append rest ys
+
+lemma oks_reversed vs : vs~List Value
+    ensures oks (list.reverse vs) == list.reverse (oks vs)
+    proof
+        match vs
+            []        -> auto
+            v :: rest ->
+                have oks_reversed rest
+                have list.reverse_cons_append rest v []
+                have list.reverse_cons_append (oks rest) (Ok v) []
+                have list.append_nil (list.reverse (v :: rest))
+                have list.append_nil (list.reverse (Ok v :: oks rest))
+                have oks_append (list.reverse rest) [v]
+
+lemma values_append low mode c m env senv xs ys : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                                  senv~List Sort, xs~List Term, ys~List Term
+    ensures values low mode c m env senv (xs ++ ys) == values low mode c m env senv xs ++ values low mode c m env senv ys
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have values_append low mode c m env senv rest ys
+
+lemma values_reverse low mode c m env senv ts : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                                senv~List Sort, ts~List Term
+    ensures values low mode c m env senv (list.reverse ts) == list.reverse (values low mode c m env senv ts)
+    proof
+        match ts
+            []        -> auto
+            t :: rest ->
+                let rs = values low mode c m env senv rest
+                let r = value low mode c m env senv t
+                have values_reverse low mode c m env senv rest
+                have list.reverse_cons_append rest t []
+                have list.reverse_cons_append rs r []
+                have list.append_nil (list.reverse (t :: rest))
+                have list.append_nil (list.reverse (r :: rs))
+                have values_append low mode c m env senv (list.reverse rest) [t]
+
+lemma all_lambda_free_append xs ys : xs~List Term, ys~List Term, all_lambda_free xs, all_lambda_free ys
+    ensures all_lambda_free (xs ++ ys)
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have all_lambda_free_append rest ys
+
+lemma all_lambda_free_reverse ts : ts~List Term, all_lambda_free ts
+    ensures all_lambda_free (list.reverse ts)
+    proof
+        match ts
+            []        -> auto
+            t :: rest ->
+                have all_lambda_free_reverse rest
+                have list.reverse_cons_append rest t []
+                have list.append_nil (list.reverse (t :: rest))
+                have all_lambda_free_append (list.reverse rest) [t]
+
+lemma all_known_of_oks vs : vs~List Value
+    ensures all_known (oks vs) == Ok vs
+    proof
+        match vs
+            []        -> auto
+            _ :: rest -> have all_known_of_oks rest
+
+# The parameters of a binder list, `Var (k - 1)` … `Var 0`, have the
+# values bound to them, in order.
+lemma params_values low mode c m vs e senv : low~Lower, mode~Mode, c~Context, m~Model, vs~List Value,
+                                             e~List (Result Value Unknown), senv~List Sort
+    ensures values low mode c m (list.reverse (oks vs) ++ e) senv (params_from (list.length vs)) == oks vs
+    proof
+        match vs
+            []        -> auto
+            x :: rest ->
+                let env = list.reverse (oks rest) ++ (Ok x :: e)
+                have list.reverse_cons_append (oks rest) (Ok x) e
+                have list.length_reverse (oks rest)
+                have oks_length rest
+                have list.drop_append (list.reverse (oks rest)) (Ok x :: e)
+                have params_values low mode c m rest (Ok x :: e) senv
+
+# Closed terms' values, where they are `vs`, are of their sorts.
+lemma evals_of_sorts c m ts ss vs : c~Context, m~Model, ts~List Term, ss~List Sort, vs~List Value,
+                                    term.sorts_of (term.signature c) [] ts == Ok ss, evals c m ts == oks vs
+    ensures fields_of_sort c m ss vs
+    proof
+        match (ts, vs)
+            (t :: rest, v :: vr) ->
+                have term.sorts_of_cons (term.signature c) [] t rest
+                match (term.sort_of (term.signature c) [] t, term.sorts_of (term.signature c) [] rest)
+                    (Ok s, Ok sr) ->
+                        have eval_of_sort c m t s v
+                        have evals_of_sorts c m rest sr vr
+            ([], _)              -> have term.sorts_of_nil (term.signature c) []
+            _                    -> auto
+
+lemma apply_fun_call low mode c m env senv t n args : low~Lower, mode~Mode, c~Context, m~Model,
+                                                     env~List (Result Value Unknown), senv~List Sort, t~Term, n~Nat,
+                                                     args~List Term
+    ensures apply low mode c m env senv t (Fun n) args == call low mode c m senv t n (values low mode c m env senv args)
+
+# A call, as the model gives it: its answer at its arguments' values, if
+# each has one.
+lemma call_as_given low c m senv t n rs : low~Lower, c~Context, m~Model, senv~List Sort, t~Term, n~Nat,
+                                          rs~List (Result Value Unknown)
+    ensures call low AsGiven c m senv t n rs
+        == match (all_known rs, sort_here c senv t)
+            (Ok vs, Ok s) -> given c m s (Fun n) (m.funs n vs)
+            (Err e, _)    -> Err e
+            (_, Err e)    -> Err e
+
+# Unfolding: a call of a defined function at closed arguments, where the
+# definition's equation holds at their values, equals its body with the
+# arguments put in. Neither has a `lambda`: a `lambda`'s value is the
+# model's array for its syntax and environment, which putting arguments in
+# changes.
+export lemma instance_meaning c m n d args vs : c~Context, m~Model, n~Nat, d~Def, args~List Term, vs~List Value,
+                                                list.contains (term.defs c) (n, d),
+                                                lambda_free d.body, all_lambda_free args,
+                                                evals c m args == list.map (\v -> Ok v) vs,
+                                                boolean c (App (Prim Eq) [App (Fun n) args, term.instance_of d.body args]),
+                                                holds_at c m (definition_axiom n d) vs
+    ensures holds c m (App (Prim Eq) [App (Fun n) args, term.instance_of d.body args])
+    proof
+        let sig = term.signature c
+        let low = level AsGiven c m m.fuel
+        let ss = term.var_sorts d.params
+        let benv = term.binder_env d.params
+        let ps = params_from (list.length d.params)
+        let lhs = App (Fun n) ps
+        let call_ = App (Fun n) args
+        let inst = term.instance_of d.body args
+        let env = list.reverse (oks vs)
+        have oks_map vs
+        # The sorts: the arguments' are the parameters', both calls'
+        # `d.result`, and the body's and the instance's too.
+        have term.def_of_context c n d
+        have term.def_ok_def c n d
+        have term.def_fun_params d
+        have term.binder_env_def d.params
+        have term.var_sorts_length d.params
+        have term.check_term_def sig benv d.body d.result
+        have term.sort_of_app sig [] (Prim Eq) [call_, inst]
+        have term.sorts_of_cons sig [] call_ [inst]
+        have term.sort_of_app sig [] (Fun n) args
+        match term.sorts_of sig [] args
+            Ok found ->
+                have term.apply_fun sig n found
+                have found == ss
+                have term.instance_sort sig d.params d.body args d.result
+                have params_sorted sig ss []
+                have list.append_nil (list.reverse ss)
+                have term.sort_of_app sig benv (Fun n) ps
+                have term.apply_fun sig n ss
+                # The arguments' values: `vs`, of the parameters' sorts.
+                have evals_values c m args ss
+                have evals_of_sorts c m args ss vs
+                have fields_length c m ss vs
+                # The equation at `vs`: the call of the parameters is the
+                # model's answer at `vs`, as is `call_`.
+                have definition_axiom_ok c n d
+                have eq_value low AsGiven c m env benv lhs d.body
+                have app_value low AsGiven c m env benv (Fun n) ps
+                have list.append_nil env
+                have params_values low AsGiven c m vs [] benv
+                have all_known_of_oks vs
+                have list.length vs == list.length d.params
+                have sort_here c benv lhs == Ok d.result
+                have apply_fun_call low AsGiven c m env benv lhs n ps
+                have call_as_given low c m benv lhs n (oks vs)
+                have value low AsGiven c m env benv lhs == given c m d.result (Fun n) (m.funs n vs)
+                have eval_is c m call_
+                have closed c call_
+                have app_value low AsGiven c m [] [] (Fun n) args
+                have sort_here c [] call_ == Ok d.result
+                have apply_fun_call low AsGiven c m [] [] call_ n args
+                have call_as_given low c m [] call_ n (oks vs)
+                have eval c m call_ == given c m d.result (Fun n) (m.funs n vs)
+                # The body at `vs` is the instance.
+                have term.sorts_reverse sig [] args ss
+                have values_reverse low AsGiven c m [] [] args
+                have oks_reversed vs
+                have all_lambda_free_reverse args
+                have value_instance low AsGiven c m [] [] benv (list.reverse args) (list.reverse vs) d.body d.result
+                have eval_is c m inst
+                have closed c inst
+                have value low AsGiven c m env benv d.body == eval c m inst
+                have value low AsGiven c m env benv (App (Prim Eq) [lhs, d.body]) == Ok (Truth True)
+                have eq_meaning c m call_ inst
+                match (given c m d.result (Fun n) (m.funs n vs), value low AsGiven c m env benv d.body)
+                    (Ok x, Ok y) -> have equal (Ok x) (Ok y) == Ok (Truth (x == y))
+                    (Err e, _)   -> have equal (Err e) (value low AsGiven c m env benv d.body) == Err e
+                    (Ok x, Err e) -> have equal (Ok x) (Err e) == Err e
+            Err _    -> auto
+
+# What an `ite` means: its value is its first branch's where its condition
+# is true, its second's where false.
+export lemma ite_term_meaning c m p a b w : c~Context, m~Model, p~Term, a~Term, b~Term, w~Value,
+                                            eval c m (App (Prim Ite) [p, a, b]) == Ok w
+    ensures (holds c m p implies eval c m a == Ok w) and (fails c m p implies eval c m b == Ok w)
+    proof
+        let sig = term.signature c
+        let low = level AsGiven c m m.fuel
+        have eval_is c m (App (Prim Ite) [p, a, b])
+        have eval_is c m p
+        have eval_is c m a
+        have eval_is c m b
+        have term.sort_of_app sig [] (Prim Ite) [p, a, b]
+        have term.sorts_of_cons sig [] p [a, b]
+        have term.sorts_of_cons sig [] a [b]
+        have term.sorts_of_cons sig [] b []
+        have ite_value low AsGiven c m [] [] p a b
+        match term.sorts_of sig [] [p, a, b]
+            Ok _  ->
+                have closed c p and closed c a and closed c b
+                have closed c (App (Prim Ite) [p, a, b])
+                match value low AsGiven c m [] [] p
+                    Ok (Truth True)  -> auto
+                    Ok (Truth False) -> auto
+                    _                -> auto
+            Err _ -> have not (closed c (App (Prim Ite) [p, a, b]))
+
+# The values of `ts`, if each has one.
+export transparent fn known_values c m ts -> r : c~Context, m~Model, ts~List Term, r~Option (List Value)
+    match ts
+        []        -> Some []
+        t :: rest ->
+            match (eval c m t, known_values c m rest)
+                (Ok v, Some vs) -> Some (v :: vs)
+                _               -> None
+
+lemma known_of_all c m ts vs : c~Context, m~Model, ts~List Term, vs~List Value, all_known (evals c m ts) == Ok vs
+    ensures known_values c m ts == Some vs and evals c m ts == oks vs
+    proof
+        match (ts, vs)
+            (t :: rest, _ :: vr) -> have known_of_all c m rest vr
+            _                    -> auto
+
+# A call's arguments have values where the call has one.
+export lemma call_args c m n args w : c~Context, m~Model, n~Nat, args~List Term, w~Value,
+                                      eval c m (App (Fun n) args) == Ok w
+    ensures match known_values c m args
+        Some vs -> evals c m args == list.map (\v -> Ok v) vs
+        None    -> False
+    proof
+        let sig = term.signature c
+        let low = level AsGiven c m m.fuel
+        have eval_is c m (App (Fun n) args)
+        have term.sort_of_app sig [] (Fun n) args
+        have app_value low AsGiven c m [] [] (Fun n) args
+        have apply_fun_call low AsGiven c m [] [] (App (Fun n) args) n args
+        have call_as_given low c m [] (App (Fun n) args) n (values low AsGiven c m [] [] args)
+        match term.sorts_of sig [] args
+            Ok ss ->
+                have evals_values c m args ss
+                have closed c (App (Fun n) args)
+                match all_known (values low AsGiven c m [] [] args)
+                    Ok vs ->
+                        have known_of_all c m args vs
+                        have oks_map vs
+            Err _ -> have not (closed c (App (Fun n) args))
