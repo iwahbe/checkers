@@ -3356,6 +3356,113 @@ impl<'a> Builder<'a> {
         Ok((bs == Sort::Bool).then_some((bt, guards)))
     }
 
+    /// `a and b`, `a or b` and `a implies b` (a `Case` on a `Bool` with a
+    /// literal branch): which, and `a` and `b`.
+    fn connective<'t>(&self, t: &'t Tm) -> Option<(Conn, &'t Tm, &'t Tm)> {
+        let Tm::Case(s, c) = t else { return None };
+        if c.branches.len() != 2 || !c.lits.is_empty() || c.default.is_some() {
+            return None;
+        }
+        let wk = self.wk();
+        let br = |k: Option<ConId>| c.branches.iter().find(|b| Some(b.0) == k).map(|b| &b.2);
+        let (tb, fb) = (br(wk.true_con)?, br(wk.false_con)?);
+        let lit = |x: &Tm| match x {
+            Tm::ConApp(k, a) if a.is_empty() => Some(Some(*k) == wk.true_con),
+            _ => None,
+        };
+        match (lit(tb), lit(fb)) {
+            (_, Some(false)) => Some((Conn::And, s, tb)),
+            (_, Some(true)) => Some((Conn::Implies, s, tb)),
+            (Some(true), _) => Some((Conn::Or, s, fb)),
+            _ => None,
+        }
+    }
+
+    /// The goal `t` with each `forall` in a positive place (the goal, under
+    /// `and` or `or`, after `implies`) at fresh values (#632, #912), whose
+    /// names and sorts are added to `sets`. What the whole goal's values
+    /// must satisfy to be in its variables' types is added to `facts`; a
+    /// `forall` inside, true of every value outside them, holds where they
+    /// are.
+    fn goal_at_fresh(&mut self, lvl: usize, t: &Tm, whole: bool, sets: &mut Vec<(Vec<String>, Vec<Sort>)>, facts: &mut Vec<String>) -> Tx<String> {
+        if let Tm::PrimApp(Prim::Forall, a) = t {
+            if let [pi] = a.as_slice() {
+                let sorts = self.forall_sorts(lvl, pi)?;
+                let first = sets.iter().map(|s| s.0.len()).sum::<usize>();
+                let names: Vec<String> = (0..sorts.len()).map(|k| format!("|forall.{}|", first + k)).collect();
+                let mut shown_names = Vec::new();
+                let mut pt = pi;
+                while let Tm::Pi(x, _, _, _, b, _) = pt {
+                    shown_names.push(x.to_string());
+                    pt = b;
+                }
+                for (k, (n, s)) in names.iter().zip(&sorts).enumerate() {
+                    self.consts.push(format!("(declare-const {n} {})", s.render(self.e)));
+                    if let Some(x) = shown_names.get(k) {
+                        self.shown.push((n.clone(), x.clone()));
+                        if *s == Sort::Str {
+                            self.string_vars.push(n.clone());
+                        }
+                    }
+                }
+                let (g, domain) = self.forall_body_at(lvl, pi, &names, &sorts)?.ok_or_else(|| Outside("a `forall`".into()))?;
+                sets.push((names, sorts));
+                if whole {
+                    facts.extend(domain);
+                    return Ok(g);
+                }
+                return Ok(implies(&domain, g));
+            }
+        }
+        if has_forall(t) {
+            if let Some((conn, a, b)) = self.connective(t) {
+                let b = self.goal_at_fresh(lvl, b, false, sets, facts)?;
+                return Ok(match conn {
+                    Conn::And => format!("(and {} {b})", self.goal_at_fresh(lvl, a, false, sets, facts)?),
+                    Conn::Or => format!("(or {} {b})", self.goal_at_fresh(lvl, a, false, sets, facts)?),
+                    Conn::Implies => format!("(=> {} {b})", self.bool_ctx(lvl, a)?),
+                });
+            }
+        }
+        self.bool_ctx(lvl, t)
+    }
+
+    /// `t`, a `Bool` over the obligation's locals.
+    fn bool_ctx(&mut self, lvl: usize, t: &Tm) -> Tx<String> {
+        let (g, s) = self.term_ctx(lvl, t)?;
+        if s != Sort::Bool {
+            return out("a goal that is not a `Bool`");
+        }
+        Ok(g)
+    }
+
+    /// A fact with a `forall` in it: each `forall` in a positive place
+    /// given at each of `sets`' values over the same types, never as a
+    /// quantified formula (#632, #912); one given at none is `true`. `None`
+    /// for a `forall` in any other place.
+    fn fact_at_fresh(&mut self, lvl: usize, t: &Tm, sets: &[(Vec<String>, Vec<Sort>)]) -> Option<String> {
+        if let Tm::PrimApp(Prim::Forall, a) = t {
+            let [pi] = a.as_slice() else { return None };
+            let at: Vec<String> = sets.iter().filter_map(|(n, s)| self.premise_at(lvl, pi, n, s)).collect();
+            return Some(match at.len() {
+                0 => "true".to_string(),
+                1 => at.into_iter().next().unwrap_or_default(),
+                _ => format!("(and {})", at.join(" ")),
+            });
+        }
+        if !has_forall(t) {
+            return self.bool_ctx(lvl, t).ok();
+        }
+        let (conn, a, b) = self.connective(t)?;
+        let b = self.fact_at_fresh(lvl, b, sets)?;
+        Some(match conn {
+            Conn::And => format!("(and {} {b})", self.fact_at_fresh(lvl, a, sets)?),
+            Conn::Or => format!("(or {} {b})", self.fact_at_fresh(lvl, a, sets)?),
+            Conn::Implies if !has_forall(a) => format!("(=> {} {b})", self.bool_ctx(lvl, a).ok()?),
+            Conn::Implies => return None,
+        })
+    }
+
     /// A `forall` premise at the values `forall_body_at` gave it: its body
     /// where they are in its variables' types.
     fn premise_at(&mut self, lvl: usize, pi: &Tm, names: &[String], sorts: &[Sort]) -> Option<String> {
@@ -5379,20 +5486,34 @@ impl<'a> Builder<'a> {
                 continue;
             }
             let Some(Ent::Term(app, _)) = p.env.last().cloned() else { continue };
+            let mentions = |t: &str| names.iter().any(|n| t.contains(n.as_str()));
+            if !mentions(&app) {
+                // Of no parameter: a fact.
+                let Some(body) = self.post_implication(&p) else { continue };
+                let axiom = name_binders(&body, mark);
+                if self.fact_seen.insert(axiom.clone()) {
+                    self.asserts.push(axiom);
+                }
+                continue;
+            }
+            // Z3 refuses interpreted operators in a pattern (arithmetic, a
+            // lambda): such an argument is a variable of the fact, which
+            // then holds at every value of it, as the callee's
+            // postcondition does.
+            let Some((mut p, app, vars)) = abstract_args(p, &app, mark, names.len()) else { continue };
+            // What its result type says of its parts names the call as it is:
+            // true at the parameters the pattern binds.
+            p.parts.retain(|x| names.iter().all(|n| !x.contains(n.as_str()) || app.contains(n.as_str())));
             let Some(body) = self.post_implication(&p) else { continue };
             // Over the parameters the call is given; Z3's patterns name
             // every variable they bind.
-            let binds: Vec<String> =
+            let mut binds: Vec<String> =
                 names.iter().zip(sorts).filter(|(n, _)| app.contains(n.as_str())).map(|(n, s)| format!("({n} {})", s.render(self.e))).collect();
-            let axiom = if binds.is_empty() {
-                body
-            } else if pattern_term(&app) {
-                format!("(forall ({}) (! {body} :pattern ({app})))", binds.join(" "))
-            } else {
-                // A call Z3 can't take as a pattern (given a lambda, or
-                // arithmetic): no fact about it.
+            if names.iter().any(|n| body.contains(n.as_str()) && !app.contains(n.as_str())) {
                 continue;
-            };
+            }
+            binds.extend(vars.iter().map(|(z, s)| format!("({z} {})", s.render(self.e))));
+            let axiom = format!("(forall ({}) (! {body} :pattern ({app})))", binds.join(" "));
             let axiom = name_binders(&axiom, mark);
             if self.fact_seen.insert(axiom.clone()) {
                 self.asserts.push(axiom);
@@ -5469,51 +5590,32 @@ impl<'a> Builder<'a> {
         let lvl = ob.ctx.len();
         let goal_tm = quote(&self.e.g, lvl, &ob.goal);
         let mut facts = Vec::new();
-        // Proving a `forall` (#632): its body, at fresh values; a `forall`
-        // in scope over the same types is given at those values (how a
-        // function passes its own hypothesis on).
-        let (goal, gs) = match &goal_tm {
-            Tm::PrimApp(Prim::Forall, a) if a.len() == 1 => {
-                let sorts = self.forall_sorts(lvl, &a[0])?;
-                let names: Vec<String> = (0..sorts.len()).map(|k| format!("|forall.{k}|")).collect();
-                let mut shown_names = Vec::new();
-                let mut pt = &a[0];
-                while let Tm::Pi(x, _, _, _, b, _) = pt {
-                    shown_names.push(x.to_string());
-                    pt = b;
-                }
-                for (k, (n, s)) in names.iter().zip(&sorts).enumerate() {
-                    self.consts.push(format!("(declare-const {n} {})", s.render(self.e)));
-                    if let Some(x) = shown_names.get(k) {
-                        self.shown.push((n.clone(), x.clone()));
-                        if *s == Sort::Str {
-                            self.string_vars.push(n.clone());
-                        }
-                    }
-                }
-                let (g, domain) = self.forall_body_at(lvl, &a[0], &names, &sorts)?.ok_or_else(|| Outside("a `forall`".into()))?;
-                // The fresh values are in the variables' types.
-                facts.extend(domain);
-                for f in &ob.facts {
-                    if let Tm::PrimApp(Prim::Forall, fa) = quote(&self.e.g, lvl, f) {
-                        if fa.len() == 1 {
-                            if let Some(b) = self.premise_at(lvl, &fa[0], &names, &sorts) {
-                                facts.push(b);
-                            }
-                        }
-                    }
-                }
-                (g, Sort::Bool)
+        // Proving a `forall` (#632), the whole goal or in a positive place in
+        // it (#912): its body, at fresh values. A `forall` in scope over the
+        // same types is given at those values (how a function passes its
+        // own hypothesis on), and at the variables of a lemma's `forall`
+        // its proof has in scope.
+        let mut sets = Vec::new();
+        if !ob.fresh.is_empty() {
+            let mut names = Vec::new();
+            let mut sorts = Vec::new();
+            for &l in &ob.fresh {
+                let (n, s) = self.term_ctx(lvl, &Tm::Var(lvl - 1 - l))?;
+                names.push(n);
+                sorts.push(s);
             }
-            _ => {
-                let (g, s) = self.term_ctx(lvl, &goal_tm)?;
-                match self.extensional(lvl, &goal_tm, &ob.facts)? {
-                    Some((ext, at)) => {
-                        facts.extend(at);
-                        (format!("(or {g} {ext})"), s)
-                    }
-                    None => (g, s),
+            sets.push((names, sorts));
+        }
+        let (goal, gs) = if has_forall(&goal_tm) {
+            (self.goal_at_fresh(lvl, &goal_tm, true, &mut sets, &mut facts)?, Sort::Bool)
+        } else {
+            let (g, s) = self.term_ctx(lvl, &goal_tm)?;
+            match self.extensional(lvl, &goal_tm, &ob.facts)? {
+                Some((ext, at)) => {
+                    facts.extend(at);
+                    (format!("(or {g} {ext})"), s)
                 }
+                None => (g, s),
             }
         };
         if gs != Sort::Bool {
@@ -5524,14 +5626,20 @@ impl<'a> Builder<'a> {
         let mut foralls = false;
         for (k, f) in ob.facts.iter().enumerate() {
             let tm = quote(&self.e.g, lvl, f);
-            // A `forall` is used only by name, with `have` (#632), except
-            // to check a counterexample.
-            if has_forall(&tm) && !self.foralls {
+            // A `forall` is used only by name, with `have` (#632), and at
+            // the goal's fresh values (#912), except to check a
+            // counterexample: the rest of the fact is given.
+            let r = if has_forall(&tm) && !self.foralls {
                 foralls = true;
-                continue;
-            }
+                match self.fact_at_fresh(lvl, &tm, &sets) {
+                    Some(t) => Ok((t, Sort::Bool)),
+                    None => continue,
+                }
+            } else {
+                self.term_ctx(lvl, &tm)
+            };
             // A fact the solver can't see is simply not assumed.
-            match self.term_ctx(lvl, &tm) {
+            match r {
                 Ok((t, Sort::Bool)) if self.named => facts.push(format!("(! {t} :named |fact.{k}|)")),
                 Ok((t, Sort::Bool)) => facts.push(t),
                 Ok(_) => {}
@@ -5719,6 +5827,48 @@ fn closed(t: &Tm, depth: usize) -> bool {
     }
 }
 
+/// `abstract_args`'s call, its pattern, and its variables with their sorts.
+type Abstracted = (PostUse, String, Vec<(String, Sort)>);
+
+/// The gathered call `p`, whose term is `app`, with each argument Z3 can't
+/// take in a pattern (`pattern_term`) a variable of the fact about it, the
+/// binder `mark`'s from `first` on: the call as a pattern, and the variables
+/// with their sorts. None if `app` isn't a call of the program's own
+/// function, or an argument isn't one of the call's.
+fn abstract_args(mut p: PostUse, app: &str, mark: &str, first: usize) -> Option<Abstracted> {
+    let Some(Sx::List(mut items)) = super::parse_sx(app).pop() else { return None };
+    if !matches!(items.first(), Some(Sx::Atom(h)) if h.starts_with('|')) {
+        return None;
+    }
+    let last = p.env.len().checked_sub(1)?;
+    let mut vars: Vec<(String, Sort)> = Vec::new();
+    for item in items.iter_mut().skip(1) {
+        let text = super::print_sx(item);
+        if pattern_term(&text) {
+            continue;
+        }
+        let z = format!("|lam{mark}.{}|", first + vars.len());
+        let mut sort = None;
+        for e in &mut p.env[..last] {
+            if let Ent::Term(t, s) = e {
+                if super::parse_sx(t).pop().as_ref() == Some(&*item) {
+                    sort = Some(s.clone());
+                    *e = Ent::Term(z.clone(), s.clone());
+                }
+            }
+        }
+        vars.push((z.clone(), sort?));
+        *item = Sx::Atom(z);
+    }
+    let pattern = super::print_sx(&Sx::List(items));
+    let s = match &p.env[last] {
+        Ent::Term(_, s) => s.clone(),
+        _ => return None,
+    };
+    p.env[last] = Ent::Term(pattern.clone(), s);
+    Some((p, pattern, vars))
+}
+
 /// Whether `t` can be a quantifier's pattern: applications of the program's
 /// own symbols (`|…|`: functions, constructors, selectors, locals) and
 /// `select` only. Z3 refuses interpreted operators there (`not`, `ite`,
@@ -5784,6 +5934,14 @@ fn implies(guards: &[String], t: String) -> String {
         [g] => format!("(=> {g} {t})"),
         _ => format!("(=> (and {}) {t})", guards.join(" ")),
     }
+}
+
+/// A connective of `Bool`s, as a `Case` (`Builder::connective`).
+#[derive(Clone, Copy)]
+enum Conn {
+    And,
+    Or,
+    Implies,
 }
 
 fn has_forall(t: &Tm) -> bool {

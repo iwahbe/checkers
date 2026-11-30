@@ -208,6 +208,16 @@ pub struct CaseTm {
     pub branches: Vec<(ConId, usize, Tm)>,
     pub lits: Vec<(Lit, Tm)>,
     pub default: Option<Tm>,
+    /// For the usage check (§8.4), as `App`'s `Mult`: in the arm of each
+    /// constructor, the variables in scope (by level) whose types, refined
+    /// there, hold no resource though they may elsewhere. Only a `match` on
+    /// a variable refines the types of the variables in scope (#664), so
+    /// only its compilation fills this; every other `match` (an `if`, a
+    /// `try`, a test the prover reads) frees none. Zonking keeps it; any
+    /// other rebuild (quoting, renaming, staging, substitution) empties it,
+    /// since its levels wouldn't hold there. The usage check reads it only
+    /// in the term the elaborator built.
+    pub moot: Vec<(ConId, usize)>,
 }
 
 impl Tm {
@@ -267,6 +277,7 @@ impl Tm {
                     branches: c.branches.iter().map(|(k, n, b)| (*k, *n, f(b, *n))).collect(),
                     lits: c.lits.iter().map(|(l, b)| (l.clone(), f(b, 0))).collect(),
                     default: c.default.as_ref().map(|b| f(b, 0)),
+                    moot: Vec::new(),
                 }),
             ),
         }
@@ -483,6 +494,10 @@ pub struct Globals {
     /// How many more definitions evaluation may unfold before it stops:
     /// `force_kept`'s first attempt counts its unfoldings with it.
     pub unfolds_left: Cell<u64>,
+    /// Whether evaluation unfolds definitions (δ-reduction): off while a
+    /// term over runtime values is looked into for what is known of it at
+    /// compile time (`without_delta`).
+    pub delta: Cell<bool>,
     /// A module whose sealed functions unfold, as they did while it was
     /// checked (`with_module_open`): the prover's, computing a type in one
     /// of its obligations.
@@ -589,6 +604,7 @@ impl Globals {
             known_disk: RefCell::new(Default::default()),
             keeping: Cell::new(crate::verify::cache_dir().is_some()),
             unfolds_left: Cell::new(u64::MAX),
+            delta: Cell::new(true),
             open_module: RefCell::new(None),
         }
     }
@@ -841,6 +857,9 @@ pub fn unfold(g: &Globals, v: &Val) -> Option<Val> {
         return Some(r);
     }
     let Val::Neutral(Head::Def(d), sp) = v else { return None };
+    if !g.delta.get() {
+        return None;
+    }
     let info = &g.defs[d.0 as usize];
     if info.body.is_none() {
         return builtin_value(g, info, sp);
@@ -1177,6 +1196,16 @@ pub fn with_module_open<T>(g: &Globals, module: &str, f: impl FnOnce() -> T) -> 
     let saved = g.open_module.replace(Some(Name::from(module)));
     let r = f();
     g.open_module.replace(saved);
+    r
+}
+
+/// `f` run with no definition unfolding (`Globals::delta`): evaluation
+/// reduces only what is in front of it (β, projections, `match` on a
+/// constructor, primitives on literals). A call is left as it is.
+pub fn without_delta<T>(g: &Globals, f: impl FnOnce() -> T) -> T {
+    let saved = g.delta.replace(false);
+    let r = f();
+    g.delta.set(saved);
     r
 }
 
@@ -1598,6 +1627,7 @@ fn quote_case<F: Fn(&Val) -> Option<usize>>(g: &Globals, l: usize, c: &Rc<CaseTm
         branches: c.branches.iter().map(|(cid, n, b)| (*cid, *n, qb(*n, b))).collect(),
         lits: c.lits.iter().map(|(lit, b)| (lit.clone(), qb(0, b))).collect(),
         default: c.default.as_ref().map(|b| qb(0, b)),
+        moot: Vec::new(),
     })
 }
 
@@ -1816,6 +1846,7 @@ fn rename_case(g: &Globals, m: MetaId, p: &PartialRenaming, c: &Rc<CaseTm>, env:
         branches: c.branches.iter().map(|(cid, n, b)| Ok((*cid, *n, rb(*n, b)?))).collect::<Result<_, _>>()?,
         lits: c.lits.iter().map(|(lit, b)| Ok((lit.clone(), rb(0, b)?))).collect::<Result<_, _>>()?,
         default: c.default.as_ref().map(|b| rb(0, b)).transpose()?,
+        moot: Vec::new(),
     }))
 }
 
@@ -2774,6 +2805,8 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
                             branches: c.branches.iter().zip(nb).map(|((k, n, b), x)| (*k, *n, x.unwrap_or_else(|| b.clone()))).collect(),
                             lits: c.lits.iter().zip(nl).map(|((v, b), x)| (v.clone(), x.unwrap_or_else(|| b.clone()))).collect(),
                             default: c.default.as_ref().zip(nd).map(|(b, x)| x.unwrap_or_else(|| b.clone())),
+                            // Metas filled in: the same variables.
+                            moot: c.moot.clone(),
                         }),
                     )
                 })

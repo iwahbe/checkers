@@ -1,0 +1,47 @@
+error[E0354]: `ByAlias` occurs in a negative position in field `f`
+ --> positivity_alias.ck:8:1
+  |
+8 | enum ByAlias
+  | ^^^^^^^^^^^^
+  = note: field `f`'s type is checked with `Takes` unfolded to its definition
+  = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
+
+error[E0354]: `ByParams` occurs in a negative position in field `f`
+  --> positivity_alias.ck:13:1
+   |
+13 | enum ByParams
+   | ^^^^^^^^^^^^^
+   = note: field `f`'s type is checked with `Arg` unfolded to its definition
+   = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
+
+error[E0354]: `Chained` occurs in a negative position in field `f`
+  --> positivity_alias.ck:19:1
+   |
+19 | enum Chained
+   | ^^^^^^^^^^^^
+   = note: field `f`'s type is checked with `Again` unfolded to its definition
+   = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
+
+error[E0354]: `A` occurs in a negative position in field `f` of `B`
+  --> positivity_alias.ck:28:1
+   |
+28 | enum B
+   | ^^^^^^
+   = note: field `f`'s type is checked with `TakesA` unfolded to its definition
+   = help: `A` holds `B`, so it may not appear to the left of `->` in `B`'s constructors, as in its own; this would make the logic inconsistent
+
+error[E0354]: `Through` occurs in field `x` as an argument of `Hide`, which may use it in a negative position
+  --> positivity_alias.ck:36:1
+   |
+36 | enum Through
+   | ^^^^^^^^^^^^
+   = help: a recursive type may appear only where it is strictly positive; `Hide` uses that parameter to the left of an `->`
+
+error[E0359]: `Plus` marks `+v`, but field `f` has `v` to the left of an `->`
+  --> positivity_alias.ck:40:30
+   |
+40 | export abstract record Plus +v : v~Type
+   |                              ^ declared `+` here
+   = help: importers rely on the mark: change the field, or remove the mark
+
+positivity_alias.ck: 6 errors, 0 warnings
