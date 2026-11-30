@@ -6,9 +6,9 @@
 module lia_checks
 
 import std.list
-import term (Term, App, Prim, Num, Fun, Le, Lt, Ge, Gt, Add, Mul)
+import term (Term, App, Prim, Num, Fun, Le, Lt, Ge, Gt, Add, Mul, Neg)
 import cert (Lit)
-import lia (Conflict, Feasible, NoWork)
+import lia (Conflict, Feasible, NoWork, Numbered)
 
 let X = App (Fun 0) []
 let Y = App (Fun 1) []
@@ -89,3 +89,53 @@ fn web n -> ls : n~Nat, ls~List Lit
 
 check found (web 8) 40 == NoWork
 check found (web 8) 1000000 == Feasible
+
+# Numbers longer than a word cost more. `x * k <= 1` and `x >= 1` for a
+# coefficient `k`, and `-k x <= -1` and `x <= 0`: each run once, within
+# 100000 units; each is a conflict with the multipliers `[1, k]`, and the
+# work left after it is the same within 2^63 (2 and 2^63 - 1) and less
+# beyond (2^63, 10^20), for the negative coefficient as for the positive.
+fn scaled k -> ls : k~Nat, ls~List Lit
+    [yes (op Le (op Mul (int k) X) (int 1)), yes (op Ge X (int 1))]
+
+fn negated k -> ls : k~Nat, ls~List Lit
+    [yes (op Le (op Mul (App (Prim Neg) [int k]) X) (App (Prim Neg) [int 1])), yes (op Le X (int 0))]
+
+# The run's work left, if it found the conflict with the multipliers
+# `[1, k]`.
+fn left_if_found ls k -> r : ls~List Lit, k~Nat, r~Option Nat
+    let run = lia.refute ls 100000
+    if run.found == Conflict ls [1, k] then Some run.left else None
+
+let SMALL = 2
+let WORD_LAST = 9223372036854775807
+let WORD_PAST = 9223372036854775808
+let LONG = 100000000000000000000
+
+let POSITIVE = list.map (\k -> left_if_found (scaled k) k) [SMALL, WORD_LAST, WORD_PAST, LONG]
+let NEGATIVE = list.map (\k -> left_if_found (negated k) k) [SMALL, WORD_LAST, WORD_PAST, LONG]
+
+fn less a b -> r : a~Option Nat, b~Option Nat, r~Bool
+    match (a, b)
+        (Some x, Some y) -> x < y
+        _                -> False
+
+fn all_found xs -> r : xs~List (Option Nat), r~Bool
+    list.all (\x -> x != None) xs
+
+fn at xs i -> r : xs~List (Option Nat), i~Nat, r~Option Nat
+    match list.head (list.drop i xs)
+        Some x -> x
+        None   -> None
+
+check all_found POSITIVE and all_found NEGATIVE
+check at POSITIVE 1 == at POSITIVE 0 and at NEGATIVE 1 == at NEGATIVE 0
+check less (at POSITIVE 2) (at POSITIVE 1) and less (at NEGATIVE 2) (at NEGATIVE 1)
+check less (at POSITIVE 3) (at POSITIVE 0) and less (at NEGATIVE 3) (at NEGATIVE 0)
+
+# `refute_numbered` as `smt.solve` calls it: the constraints given with
+# their terms numbered (`x` is 0). `x <= 0` and `x >= 1`.
+let NUMBERED = [Numbered (yes (op Le X (int 0))) [(0, 1)] 0, Numbered (yes (op Ge X (int 1))) [(0, -1)] (-1)]
+
+check (lia.refute_numbered NUMBERED 1 10000).found == Conflict [yes (op Le X (int 0)), yes (op Ge X (int 1))] [1, 1]
+check (lia.refute_numbered NUMBERED 1 3).found == NoWork
