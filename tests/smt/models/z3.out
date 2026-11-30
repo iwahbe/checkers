@@ -17,6 +17,7 @@ definitions: each taken as terminating, on the word of whoever ran this (`--term
       (0 of them with definitions, taken as terminating)
       (0 of them with a `lambda`, which `refutes` refuses)
       (0 of them without a `lambda`, with a store at an index sort the normal forms can't store at, in a definition, a fact or the goal, which `refutes` refuses)
+      (0 of them without either, with a definition that computes with an array, which `refutes` refuses)
   0 not determined by what Z3 printed, by the first reason:
   0 where `refutes` disagrees (listed above)
 -- stderr
@@ -41,6 +42,7 @@ definitions: none taken as terminating (`--terminating` takes each so)
       (0 of them with definitions, none called)
       (0 of them with a `lambda`, which `refutes` refuses)
       (0 of them without a `lambda`, with a store at an index sort the normal forms can't store at, in a definition, a fact or the goal, which `refutes` refuses)
+      (0 of them without either, with a definition that computes with an array, which `refutes` refuses)
   0 not determined by what Z3 printed, by the first reason:
   0 where `refutes` disagrees (listed above)
 -- stderr
