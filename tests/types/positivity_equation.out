@@ -1,0 +1,24 @@
+error[E0354]: `Bad` occurs in a negative position in field `f`
+ --> positivity_equation.ck:4:1
+  |
+4 | enum Bad
+  | ^^^^^^^^
+  = note: in a `match` arm for `MkBad`, `t == Bad` holds, so `Bad` is in field `f`'s type
+  = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
+
+error[E0354]: `Hidden` occurs in a negative position in field `f`
+ --> positivity_equation.ck:8:1
+  |
+8 | enum Hidden
+  | ^^^^^^^^^^^
+  = note: in a `match` arm for `MkHidden`, `List t == List Hidden` holds, so `Hidden` is in field `f`'s type
+  = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
+
+error[E0354]: `Loop` occurs in field `b` as an argument of `Box`, which may use it in a negative position
+  --> positivity_equation.ck:16:1
+   |
+16 | enum Loop
+   | ^^^^^^^^^
+   = help: a recursive type may appear only where it is strictly positive; `Box` uses that parameter to the left of an `->`
+
+positivity_equation.ck: 3 errors, 0 warnings
