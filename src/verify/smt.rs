@@ -5269,20 +5269,34 @@ impl<'a> Builder<'a> {
                 continue;
             }
             let Some(Ent::Term(app, _)) = p.env.last().cloned() else { continue };
+            let mentions = |t: &str| names.iter().any(|n| t.contains(n.as_str()));
+            if !mentions(&app) {
+                // Of no parameter: a fact.
+                let Some(body) = self.post_implication(&p) else { continue };
+                let axiom = name_binders(&body, mark);
+                if self.fact_seen.insert(axiom.clone()) {
+                    self.asserts.push(axiom);
+                }
+                continue;
+            }
+            // Z3 refuses interpreted operators in a pattern (arithmetic, a
+            // lambda): such an argument is a variable of the fact, which
+            // then holds at every value of it, as the callee's
+            // postcondition does.
+            let Some((mut p, app, vars)) = abstract_args(p, &app, mark, names.len()) else { continue };
+            // What its result type says of its parts names the call as it is:
+            // true at the parameters the pattern binds.
+            p.parts.retain(|x| names.iter().all(|n| !x.contains(n.as_str()) || app.contains(n.as_str())));
             let Some(body) = self.post_implication(&p) else { continue };
             // Over the parameters the call is given; Z3's patterns name
             // every variable they bind.
-            let binds: Vec<String> =
+            let mut binds: Vec<String> =
                 names.iter().zip(sorts).filter(|(n, _)| app.contains(n.as_str())).map(|(n, s)| format!("({n} {})", s.render(self.e))).collect();
-            let axiom = if binds.is_empty() {
-                body
-            } else if pattern_term(&app) {
-                format!("(forall ({}) (! {body} :pattern ({app})))", binds.join(" "))
-            } else {
-                // A call Z3 can't take as a pattern (given a lambda, or
-                // arithmetic): no fact about it.
+            if names.iter().any(|n| body.contains(n.as_str()) && !app.contains(n.as_str())) {
                 continue;
-            };
+            }
+            binds.extend(vars.iter().map(|(z, s)| format!("({z} {})", s.render(self.e))));
+            let axiom = format!("(forall ({}) (! {body} :pattern ({app})))", binds.join(" "));
             let axiom = name_binders(&axiom, mark);
             if self.fact_seen.insert(axiom.clone()) {
                 self.asserts.push(axiom);
@@ -5607,6 +5621,48 @@ fn closed(t: &Tm, depth: usize) -> bool {
         Tm::Meta(_) | Tm::Error => false,
         _ => t.all_sub(|x, n| closed(x, depth + n)),
     }
+}
+
+/// `abstract_args`'s call, its pattern, and its variables with their sorts.
+type Abstracted = (PostUse, String, Vec<(String, Sort)>);
+
+/// The gathered call `p`, whose term is `app`, with each argument Z3 can't
+/// take in a pattern (`pattern_term`) a variable of the fact about it, the
+/// binder `mark`'s from `first` on: the call as a pattern, and the variables
+/// with their sorts. None if `app` isn't a call of the program's own
+/// function, or an argument isn't one of the call's.
+fn abstract_args(mut p: PostUse, app: &str, mark: &str, first: usize) -> Option<Abstracted> {
+    let Some(Sx::List(mut items)) = super::parse_sx(app).pop() else { return None };
+    if !matches!(items.first(), Some(Sx::Atom(h)) if h.starts_with('|')) {
+        return None;
+    }
+    let last = p.env.len().checked_sub(1)?;
+    let mut vars: Vec<(String, Sort)> = Vec::new();
+    for item in items.iter_mut().skip(1) {
+        let text = super::print_sx(item);
+        if pattern_term(&text) {
+            continue;
+        }
+        let z = format!("|lam{mark}.{}|", first + vars.len());
+        let mut sort = None;
+        for e in &mut p.env[..last] {
+            if let Ent::Term(t, s) = e {
+                if super::parse_sx(t).pop().as_ref() == Some(&*item) {
+                    sort = Some(s.clone());
+                    *e = Ent::Term(z.clone(), s.clone());
+                }
+            }
+        }
+        vars.push((z.clone(), sort?));
+        *item = Sx::Atom(z);
+    }
+    let pattern = super::print_sx(&Sx::List(items));
+    let s = match &p.env[last] {
+        Ent::Term(_, s) => s.clone(),
+        _ => return None,
+    };
+    p.env[last] = Ent::Term(pattern.clone(), s);
+    Some((p, pattern, vars))
 }
 
 /// Whether `t` can be a quantifier's pattern: applications of the program's
