@@ -95,16 +95,21 @@ impl Elab {
         let top = self.eval(cx, t);
         // The use itself (a call's own postcondition speaks of it) is
         // checked where it is written.
-        let mut seen: HashSet<(usize, String)> = HashSet::from([(0, format!("{:?}", quote(&self.g, cx.lvl(), &top)))]);
+        let mut seen: HashSet<(u64, String)> = HashSet::from([(0, format!("{:?}", quote(&self.g, cx.lvl(), &top)))]);
         let who = self.conditions_owner(head_of(t));
-        let mut paths = 0;
         let mut todo = vec![(cx.clone(), 0, top)];
         while let Some((mut cx, path, v)) = todo.pop() {
+            // A call's postcondition speaks of the call itself, its result:
+            // it and the applications in it are where they are written.
+            let mut inner = Vec::new();
+            self.condition_apps(&cx, path, &quote(&self.g, cx.lvl(), &v), &mut inner);
+            let itself: HashSet<String> = inner.into_iter().map(|a| format!("{:?}", a.tm)).collect();
             for cond in self.conditions(&mut cx, &v) {
                 let mut apps = Vec::new();
-                self.condition_apps(&cx, path, &quote(&self.g, cx.lvl(), &cond), &mut paths, &mut apps);
-                for App { cx, path, tm: app, known } in apps {
-                    if !seen.insert((path, format!("{app:?}"))) {
+                self.condition_apps(&cx, path, &quote(&self.g, cx.lvl(), &cond), &mut apps);
+                for App { cx, path, tm: app, known, arm } in apps {
+                    let key = format!("{app:?}");
+                    if itself.contains(&key) || !seen.insert((path, key)) {
                         continue;
                     }
                     let (h, args) = app.spine();
@@ -116,12 +121,20 @@ impl Elab {
                             // values here: a use whose measure can't be
                             // compared, shown by the function's name only.
                             let args: Option<Vec<Val>> = known.then(|| args.iter().map(|a| self.eval(&cx, a)).collect());
-                            let call = crate::core::show_marked(&self.g, &cx, if known { &app } else { h });
-                            let via = match &who {
+                            // On an arm's fields, which have no names here:
+                            // the function's name and the arm.
+                            let on_fields = arm.filter(|_| known && has_field(&app));
+                            let call = crate::core::show_marked(&self.g, &cx, if known && on_fields.is_none() { &app } else { h });
+                            let mut via = match &who {
                                 Who::Signature(f) => format!("the signature of {f} calls `{call}` here"),
                                 Who::Type(t) => format!("the type {t} calls `{call}` here"),
                                 Who::Constructor(c) => format!("the invariants of {c} call `{call}` here"),
                             };
+                            if let Some(c) = on_fields {
+                                // A list's `::`, as it is written.
+                                let con = if Some(c) == self.g.well_known.cons { "::".to_string() } else { crate::core::show_marked(&self.g, &cx, &Tm::Con(c)) };
+                                via.push_str(&format!(", in its arm for `{con}`"));
+                            }
                             self.spec_call(&cx, caller, *g, args, span, via);
                         }
                     }
@@ -137,21 +150,22 @@ impl Elab {
     /// The applications of declarations in `t`, a condition over the
     /// locals of `cx` (`spec_calls`). In a `match`'s arm its fields are
     /// the scrutinee's, and the arm's path condition a fact, as for a
-    /// `match` in a body; `path` numbers the arm. On a lambda's parameter
-    /// an application isn't `known`.
-    fn condition_apps(&self, cx: &Cx, path: usize, t: &Tm, paths: &mut usize, out: &mut Vec<App>) {
-        self.condition_apps_in(cx, path, t, 0, paths, out);
+    /// `match` in a body; `path` names the arms it is in (the same arms,
+    /// the same name). On a lambda's parameter an application isn't
+    /// `known`.
+    fn condition_apps(&self, cx: &Cx, path: u64, t: &Tm, out: &mut Vec<App>) {
+        self.condition_apps_in(cx, path, None, t, 0, out);
     }
 
     /// `condition_apps` under `lam` binders of `t`'s own, whose variables
     /// aren't values in `cx`.
-    fn condition_apps_in(&self, cx: &Cx, path: usize, t: &Tm, lam: usize, paths: &mut usize, out: &mut Vec<App>) {
+    fn condition_apps_in(&self, cx: &Cx, path: u64, arm: Option<ConId>, t: &Tm, lam: usize, out: &mut Vec<App>) {
         let mut push = |app: Tm| {
             let mut fv = BTreeSet::new();
             crate::core::free_vars(&app, 0, &mut fv);
             let known = fv.iter().all(|i| *i >= lam);
             let tm = if known && lam > 0 { crate::core::rename_free(&app, 0, &|i| i - lam) } else { app };
-            out.push(App { cx: cx.clone(), path, tm, known });
+            out.push(App { cx: cx.clone(), path, tm, known, arm });
         };
         match t {
             Tm::App(..) | Tm::Def(_) | Tm::TyCon(_) | Tm::Con(_) => {
@@ -159,10 +173,10 @@ impl Elab {
                 if matches!(h, Tm::Def(_) | Tm::TyCon(_) | Tm::Con(_)) {
                     push(t.clone());
                 } else {
-                    self.condition_apps_in(cx, path, h, lam, paths, out);
+                    self.condition_apps_in(cx, path, arm, h, lam, out);
                 }
                 for a in args {
-                    self.condition_apps_in(cx, path, a, lam, paths, out);
+                    self.condition_apps_in(cx, path, arm, a, lam, out);
                 }
             }
             Tm::TyConApp(_, xs) | Tm::ConApp(_, xs) => {
@@ -173,20 +187,20 @@ impl Elab {
                 };
                 push(xs.iter().fold(h, |f, x| Tm::App(Rc::new(f), Rc::new(x.clone()), Icit::Expl, Mult::Many, Default::default())));
                 for x in xs {
-                    self.condition_apps_in(cx, path, x, lam, paths, out);
+                    self.condition_apps_in(cx, path, arm, x, lam, out);
                 }
             }
             // A `match` on a value here: each arm with its fields as the
             // scrutinee's and its path condition a fact.
             Tm::Case(s, c) if lam == 0 => {
-                self.condition_apps_in(cx, path, s, 0, paths, out);
+                self.condition_apps_in(cx, path, arm, s, 0, out);
                 let sv = self.eval(cx, s);
                 let is = |k: ConId| {
                     let (tt, ff) = (self.bool_lit(true), self.bool_lit(false));
                     let test = crate::core::CaseTm { branches: vec![(k, self.g.cons[k.0 as usize].fields.len(), tt)], lits: vec![], default: Some(ff) };
                     self.eval(cx, &Tm::Case(s.clone(), Rc::new(test)))
                 };
-                let arm = |facts: Vec<Val>, fields: Vec<Val>, body: &Tm, paths: &mut usize, out: &mut Vec<App>| {
+                let arm = |which: String, con: Option<ConId>, facts: Vec<Val>, fields: Vec<Val>, body: &Tm, out: &mut Vec<App>| {
                     let mut acx = cx.clone();
                     for f in facts {
                         acx.assume(f);
@@ -196,29 +210,30 @@ impl Elab {
                         env.push(f);
                     }
                     let b = quote(&self.g, cx.lvl(), &eval(&self.g, &env, body));
-                    *paths += 1;
-                    let here = *paths;
-                    self.condition_apps_in(&acx, here, &b, 0, paths, out);
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    (path, format!("{s:?}"), which).hash(&mut h);
+                    self.condition_apps_in(&acx, h.finish(), con.or(arm), &b, 0, out);
                 };
                 for (k, n, body) in &c.branches {
                     let fields = (0..*n).map(|i| self.eval(cx, &Tm::Field(s.clone(), *k, i, Default::default()))).collect();
-                    arm(vec![is(*k)], fields, body, paths, out);
+                    arm(format!("{k:?}"), (*n > 0).then_some(*k), vec![is(*k)], fields, body, out);
                 }
                 for (l, body) in &c.lits {
                     let eq = Self::prim_val(Prim::Eq, vec![sv.clone(), Val::Lit(l.clone())]);
-                    arm(vec![eq], Vec::new(), body, paths, out);
+                    arm(format!("{l:?}"), None, vec![eq], Vec::new(), body, out);
                 }
                 if let Some(d) = &c.default {
                     let mut facts: Vec<Val> = c.branches.iter().map(|(k, _, _)| self.is_bool(is(*k), false)).collect();
                     for (l, _) in &c.lits {
                         facts.push(self.is_bool(Self::prim_val(Prim::Eq, vec![sv.clone(), Val::Lit(l.clone())]), false));
                     }
-                    arm(facts, Vec::new(), d, paths, out);
+                    arm("_".into(), None, facts, Vec::new(), d, out);
                 }
             }
             _ => {
                 t.any_sub(|x, n| {
-                    self.condition_apps_in(cx, path, x, lam + n, paths, out);
+                    self.condition_apps_in(cx, path, arm, x, lam + n, out);
                     false
                 });
             }
@@ -1247,7 +1262,14 @@ enum Who {
 /// are values there (not on a lambda's parameter).
 struct App {
     cx: Cx,
-    path: usize,
+    path: u64,
     tm: Tm,
     known: bool,
+    /// The innermost arm it is in that binds fields: its constructor.
+    arm: Option<ConId>,
+}
+
+/// Whether `t` reads a field (an arm's, in `condition_apps`).
+fn has_field(t: &Tm) -> bool {
+    matches!(t, Tm::Field(..)) || t.any_sub(|x, _| has_field(x))
 }
