@@ -894,6 +894,10 @@ pub struct Elab {
     pub ill_sorted: std::cell::Cell<usize>,
     /// The name a refinement alias binds (`n` in `type Big = n~Int, …`).
     pub alias_subject: HashMap<DefId, Name>,
+    /// Type equations an inline refinement's alias carries (a function
+    /// type's parameter's, SPEC §9.3): wanted of each value checked against
+    /// it, never the prover's.
+    pub alias_teqs: HashMap<DefId, Vec<tyeq::AliasTeq>>,
     /// The result type of a function whose result type isn't written.
     pub result_metas: HashMap<MetaId, DefId>,
     /// The function whose argument is being checked, for messages (#579).
@@ -1294,6 +1298,7 @@ impl Elab {
             ill_sorted: std::cell::Cell::new(0),
             proving: std::cell::RefCell::new(HashSet::new()),
             alias_subject: HashMap::new(),
+            alias_teqs: HashMap::new(),
             result_metas: HashMap::new(),
             arg_of: None,
             in_spec: 0,
