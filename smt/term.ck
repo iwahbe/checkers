@@ -3635,7 +3635,7 @@ export lemma instances_at_sorts sig e ps rargs ts ss : sig~Sig, e~List Sort, ps~
                         have instance_at_sort sig e ps rargs t s
                         have instances_at_sorts sig e ps rargs rest sr
 
-lemma bind_terms_length bs : bs~List (Name, Term)
+export lemma bind_terms_length bs : bs~List (Name, Term)
     ensures list.length (bind_terms bs) == list.length bs
     proof
         match bs

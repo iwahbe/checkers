@@ -6501,3 +6501,166 @@ export lemma unfolds_within_more c m f vs k l : c~Context, m~Model, f~Nat, vs~Li
                     Ok v  -> have refines_ok (value lk Unfolding c n env senv d.body) (value ll Unfolding c n env senv d.body) v
                     Err _ -> auto
             None   -> auto
+
+# ── Instances of definitions ─────────────────────────────────────────────────
+# What `smt.cert`'s `Unfold` and `ite` steps rest on (#893): a definition's
+# body with closed arguments put in (`term.instance_of`) has, at the top,
+# the value the body has where its parameters have the arguments' values;
+# so where the definition's equation holds at those values, a call equals
+# its instance. Neither the body nor an argument has a `lambda`: a
+# `lambda`'s value is the model's array for its syntax and environment,
+# which putting arguments in changes (#895).
+
+# One head applied in two environments to arguments with the same values
+# and sorts, as one term or another of the same sort, gives the same value:
+# `apply_cong` with the environments apart.
+lemma conj_cong2 low mode c m e1 s1 e2 s2 xs ys : low~Lower, mode~Mode, c~Context, m~Model, e1~List (Result Value Unknown),
+                                                  s1~List Sort, e2~List (Result Value Unknown), s2~List Sort, xs~List Term,
+                                                  ys~List Term, values low mode c m e1 s1 xs == values low mode c m e2 s2 ys
+    ensures conj low mode c m e1 s1 xs == conj low mode c m e2 s2 ys
+    proof
+        match (xs, ys)
+            (_ :: xr, _ :: yr) -> have conj_cong2 low mode c m e1 s1 e2 s2 xr yr
+            _                  -> auto
+
+lemma disj_cong2 low mode c m e1 s1 e2 s2 xs ys : low~Lower, mode~Mode, c~Context, m~Model, e1~List (Result Value Unknown),
+                                                  s1~List Sort, e2~List (Result Value Unknown), s2~List Sort, xs~List Term,
+                                                  ys~List Term, values low mode c m e1 s1 xs == values low mode c m e2 s2 ys
+    ensures disj low mode c m e1 s1 xs == disj low mode c m e2 s2 ys
+    proof
+        match (xs, ys)
+            (_ :: xr, _ :: yr) -> have disj_cong2 low mode c m e1 s1 e2 s2 xr yr
+            _                  -> auto
+
+lemma prim_cong2 low mode c m e1 s1 e2 s2 t1 t2 op xs ys ss : low~Lower, mode~Mode, c~Context, m~Model,
+                                                              e1~List (Result Value Unknown), s1~List Sort,
+                                                              e2~List (Result Value Unknown), s2~List Sort, t1~Term, t2~Term,
+                                                              op~Op, xs~List Term, ys~List Term, ss~List Sort,
+                                                              values low mode c m e1 s1 xs == values low mode c m e2 s2 ys,
+                                                              term.sorts_of (term.signature c) s1 xs == Ok ss,
+                                                              term.sorts_of (term.signature c) s2 ys == Ok ss,
+                                                              sort_here c s1 t1 == sort_here c s2 t2
+    ensures prim low mode c m e1 s1 t1 op xs == prim low mode c m e2 s2 t2 op ys
+    proof
+        let sig = term.signature c
+        match op
+            And -> have conj_cong2 low mode c m e1 s1 e2 s2 xs ys
+            Or  -> have disj_cong2 low mode c m e1 s1 e2 s2 xs ys
+            _   ->
+                match (xs, ys)
+                    ([_], [_])                   -> auto
+                    ([a1, a2], [b1, b2])         ->
+                        have term.sorts_of_cons sig s1 a1 [a2]
+                        have term.sorts_of_cons sig s2 b1 [b2]
+                    ([a1, a2, a3], [b1, b2, b3]) ->
+                        have term.sorts_of_cons sig s1 a1 [a2, a3]
+                        have term.sorts_of_cons sig s2 b1 [b2, b3]
+                    _                            -> auto
+
+lemma apply_cong2 low mode c m e1 s1 e2 s2 t1 t2 h xs ys ss : low~Lower, mode~Mode, c~Context, m~Model,
+                                                              e1~List (Result Value Unknown), s1~List Sort,
+                                                              e2~List (Result Value Unknown), s2~List Sort, t1~Term, t2~Term,
+                                                              h~Head, xs~List Term, ys~List Term, ss~List Sort,
+                                                              values low mode c m e1 s1 xs == values low mode c m e2 s2 ys,
+                                                              term.sorts_of (term.signature c) s1 xs == Ok ss,
+                                                              term.sorts_of (term.signature c) s2 ys == Ok ss,
+                                                              sort_here c s1 t1 == sort_here c s2 t2
+    ensures apply low mode c m e1 s1 t1 h xs == apply low mode c m e2 s2 t2 h ys
+    proof
+        match h
+            Prim op   -> have prim_cong2 low mode c m e1 s1 e2 s2 t1 t2 op xs ys ss
+            Sel _ _ _ ->
+                match (xs, ys)
+                    ([a], [b]) ->
+                        have term.sorts_of_cons (term.signature c) s1 a []
+                        have term.sorts_of_cons (term.signature c) s2 b []
+                    _          -> auto
+            _         -> auto
+
+# How many results `bound` gives: one for each binding.
+lemma bound_length low mode c m env senv bs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                              senv~List Sort, bs~List (Name, Term)
+    ensures list.length (bound low mode c m env senv bs) == list.length bs
+    proof
+        match bs
+            []        -> auto
+            _ :: rest -> have bound_length low mode c m env senv rest
+
+# A `lambda`-free term of sort `st` in `s1` has the same value with more
+# variables bound outside (`e2`, `s2`): it uses only `e1`'s.
+lemma value_weaken low mode c m e1 s1 e2 s2 t st : low~Lower, mode~Mode, c~Context, m~Model, e1~List (Result Value Unknown),
+                                                   s1~List Sort, e2~List (Result Value Unknown), s2~List Sort, t~Term,
+                                                   st~Sort, list.length e1 == list.length s1, lambda_free t,
+                                                   term.sort_of (term.signature c) s1 t == Ok st
+    ensures value low mode c m (e1 ++ e2) (s1 ++ s2) t == value low mode c m e1 s1 t
+    proof
+        decreasing (term.size t, 0)
+        let sig = term.signature c
+        match t
+            Var i          ->
+                have term.sort_of_var sig s1 i
+                have list.head_drop i s1
+                have list.drop_append_within i e1 e2
+            App h args     ->
+                have app_value low mode c m (e1 ++ e2) (s1 ++ s2) h args
+                have app_value low mode c m e1 s1 h args
+                have term.sort_of_app sig s1 h args
+                have term.sort_weaken sig s1 s2 t st
+                match term.sorts_of sig s1 args
+                    Ok ss ->
+                        have term.sorts_weaken sig s1 s2 args ss
+                        have values_weaken low mode c m e1 s1 e2 s2 args ss
+                        have apply_cong2 low mode c m (e1 ++ e2) (s1 ++ s2) e1 s1 t t h args args ss
+            Let binds body ->
+                have let_value low mode c m (e1 ++ e2) (s1 ++ s2) binds body
+                have let_value low mode c m e1 s1 binds body
+                have term.sort_of_let sig s1 binds body
+                have term.bind_terms_size binds
+                match term.sorts_of sig s1 (term.bind_terms binds)
+                    Ok ss ->
+                        let bs1 = bound low mode c m e1 s1 binds
+                        have term.sorts_weaken sig s1 s2 (term.bind_terms binds) ss
+                        have bound_weaken low mode c m e1 s1 e2 s2 binds ss
+                        have bound_length low mode c m e1 s1 binds
+                        have term.sorts_length sig s1 (term.bind_terms binds) ss
+                        have term.bind_terms_length binds
+                        have list.length_reverse bs1
+                        have list.length_reverse ss
+                        have list.length_append (list.reverse bs1) e1
+                        have list.length_append (list.reverse ss) s1
+                        have list.append_assoc (list.reverse bs1) e1 e2
+                        have list.append_assoc (list.reverse ss) s1 s2
+                        have value_weaken low mode c m (list.reverse bs1 ++ e1) (list.reverse ss ++ s1) e2 s2 body st
+
+lemma values_weaken low mode c m e1 s1 e2 s2 ts ss : low~Lower, mode~Mode, c~Context, m~Model, e1~List (Result Value Unknown),
+                                                     s1~List Sort, e2~List (Result Value Unknown), s2~List Sort, ts~List Term,
+                                                     ss~List Sort, list.length e1 == list.length s1, all_lambda_free ts,
+                                                     term.sorts_of (term.signature c) s1 ts == Ok ss
+    ensures values low mode c m (e1 ++ e2) (s1 ++ s2) ts == values low mode c m e1 s1 ts
+    proof
+        decreasing (term.sizes ts, 1)
+        match ts
+            []        -> auto
+            t :: rest ->
+                have term.sorts_of_cons (term.signature c) s1 t rest
+                match (term.sort_of (term.signature c) s1 t, term.sorts_of (term.signature c) s1 rest)
+                    (Ok s, Ok sr) ->
+                        have value_weaken low mode c m e1 s1 e2 s2 t s
+                        have values_weaken low mode c m e1 s1 e2 s2 rest sr
+
+lemma bound_weaken low mode c m e1 s1 e2 s2 bs ss : low~Lower, mode~Mode, c~Context, m~Model, e1~List (Result Value Unknown),
+                                                    s1~List Sort, e2~List (Result Value Unknown), s2~List Sort,
+                                                    bs~List (Name, Term), ss~List Sort, list.length e1 == list.length s1,
+                                                    binds_lambda_free bs,
+                                                    term.sorts_of (term.signature c) s1 (term.bind_terms bs) == Ok ss
+    ensures bound low mode c m (e1 ++ e2) (s1 ++ s2) bs == bound low mode c m e1 s1 bs
+    proof
+        decreasing (term.binds_size bs, 1)
+        match bs
+            []             -> auto
+            (_, t) :: rest ->
+                have term.sorts_of_cons (term.signature c) s1 t (term.bind_terms rest)
+                match (term.sort_of (term.signature c) s1 t, term.sorts_of (term.signature c) s1 (term.bind_terms rest))
+                    (Ok s, Ok sr) ->
+                        have value_weaken low mode c m e1 s1 e2 s2 t s
+                        have bound_weaken low mode c m e1 s1 e2 s2 rest sr
