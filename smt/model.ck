@@ -111,8 +111,10 @@
 # - `checks_sound`, in two statements. The first asks the premises (the
 #   facts; the axioms and definitions' equations, `holds_at`; `arrays_ok`
 #   with `arrays_total` but `lambda`'s; every function of the model total)
-#   only at the values of the finite set of terms the certificate uses:
-#   every satisfiable context has such a model, so it is never vacuous. The
+#   only at the values of the finite set of terms the certificate uses, the
+#   axioms and definitions' equations at the values of those terms' closed
+#   subterms (#893): every satisfiable context has such a model, so it is
+#   never vacuous. The
 #   second, a corollary in one step, asks them at all values. Either way the
 #   conclusion is that the goal `holds`.
 # - Monotonicity: a definite answer in a model is the answer in every model
@@ -198,13 +200,15 @@
 #
 # **At the certificate's terms** (the first statement of `checks_sound`),
 # that is all: restrict 𝔄 to the values of the finitely many terms the
-# certificate uses, with the reads the premises ask there (`differ`'s
-# index, `select` at it). That is finitely many elements, numbered
-# `Element n` or `ArrayElem k`, and finitely many answers: a finite table,
-# which is a `Model` value. It meets the premises there because 𝔄 meets
-# them everywhere, and the goal, whose subterms are among those terms, has
-# 𝔄's value because evaluation is compositional. Neither countability nor
-# computability enters.
+# certificate uses and their closed subterms, with the reads the premises
+# ask there (`differ`'s index, `select` at it, and what each axiom's and
+# definition's body reads when `holds_at` evaluates it at those values,
+# taking each call's value from the model). That is finitely many
+# elements, numbered `Element n` or `ArrayElem k`, and finitely many
+# answers: a finite table, which is a `Model` value. It meets the premises
+# there because 𝔄 meets them everywhere, and the goal, whose subterms are
+# among those terms, has 𝔄's value because evaluation is compositional.
+# Neither countability nor computability enters.
 #
 # **At all values** (the corollary), 𝔄 may be uncountable, and a `Model`'s
 # domains are countable. Downward Löwenheim–Skolem gives a countable
@@ -1389,16 +1393,10 @@ fn apply low mode c m env senv t h args -> r : low~Lower, mode~Mode, c~Context, 
                 _          -> Err IllSorted
         Fun f      -> call low mode c m senv t f (values low mode c m env senv args)
 
-# The definition of the `f`-th function, if it has one.
-fn definition ds f -> r : ds~List (Nat, Def), f~Nat, r~Option Def
-    match ds
-        []             -> None
-        (g, d) :: rest -> if g == f then Some d else definition rest f
-
 # The `f`-th function at arguments `rs`.
 fn call low mode c m senv t f rs -> r : low~Lower, mode~Mode, c~Context, m~Model, senv~List Sort, t~Term, f~Nat,
                                         rs~List (Result Value Unknown), r~Result Value Unknown
-    match (mode, definition (term.defs c) f)
+    match (mode, term.definition (term.defs c) f)
         (Unfolding, Some d) ->
             if unfolds d then low.value (list.reverse rs) (term.binder_env d.params) d.body else Err NotTerminating
         _                   ->
@@ -3566,7 +3564,7 @@ lemma apply_mono lm ln mode c m n e1 e2 senv t h args : lm~Lower, ln~Lower, mode
                 let r1 = values lm mode c m e1 senv args
                 let r2 = values ln mode c n e2 senv args
                 have known_mono r1 r2
-                match (mode, definition (term.defs c) f, all_known r1, sort_here c senv t)
+                match (mode, term.definition (term.defs c) f, all_known r1, sort_here c senv t)
                     (Unfolding, Some d, _, _) ->
                         if unfolds d
                             have reverse_mono r1 r2 [] []
@@ -6458,7 +6456,7 @@ lemma base_same c m : c~Context, m~Model
 # of those sorts. That a call of `f` evaluated at fuel `k + 1` gives this
 # value at level `k` is step (4)'s to state.
 export fn unfolded c m f vs k -> r : c~Context, m~Model, f~Nat, vs~List Value, k~Nat, r~Result Value Unknown
-    match definition (term.defs c) f
+    match term.definition (term.defs c) f
         Some d ->
             let n = completed_base c m
             if not (values_of_sorts c n (term.var_sorts d.params) vs)
@@ -6488,7 +6486,7 @@ export lemma unfolds_within_more c m f vs k l : c~Context, m~Model, f~Nat, vs~Li
     ensures unfolds_within c m f vs l and unfolded c m f vs l == unfolded c m f vs k
     proof
         let n = completed_base c m
-        match definition (term.defs c) f
+        match term.definition (term.defs c) f
             Some d ->
                 let env = list.reverse (list.map (\v -> Ok v) vs)
                 have envs_refine_self env
@@ -6665,7 +6663,10 @@ lemma bound_weaken low mode c m e1 s1 e2 s2 bs ss : low~Lower, mode~Mode, c~Cont
                         have value_weaken low mode c m e1 s1 e2 s2 t s
                         have bound_weaken low mode c m e1 s1 e2 s2 rest sr
 
-# Each value as a result.
+# Each value as a result: `list.map (\v -> Ok v) vs` (`oks_map`), as the
+# exported statements say it. The proofs here go through this named copy
+# because the prover doesn't handle an obligation that mentions that
+# lambda (#910).
 fn oks vs -> rs : vs~List Value, rs~List (Result Value Unknown)
     match vs
         []        -> []

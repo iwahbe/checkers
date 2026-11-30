@@ -28,10 +28,14 @@
 # **Later steps.** A theory's step (arithmetic, datatypes, arrays, an
 # axiom's instance) is one more `Step` constructor adding one clause, as
 # the equality steps are: `checks` checks it, its atoms are among the terms
-# it uses, and its soundness rests on premises `checks_sound` already has
-# (values of the terms used; axioms and definitions at the values of their
-# closed subterms, array laws at their values). So adding one changes
-# `checks` and the proof, not the statement.
+# it uses, and its soundness rests on premises of `checks_sound`. Where the
+# premises it needs are already there (values of the terms used; axioms and
+# definitions at the values of their closed subterms), adding it changes
+# `checks` and the proof, not the statement. A step that needs a premise at
+# more values widens it, as `Unfold` widened `definitions` from the terms'
+# values to their closed subterms'. The `arrays` premise asks nothing today:
+# the terms used are closed `Bool` terms, so no array is among their values;
+# a step that needs an array law will widen it the same way.
 
 module cert
 
@@ -1698,14 +1702,18 @@ export transparent fn values_among c m ts vs -> r : c~Context, m~Model, ts~List 
 # term of `c`, so in any SMT-LIB model of `c` each has a value, and so has
 # each of its closed subterms; there every axiom and every definition's
 # equation hold at every value. That model, restricted to the finitely many
-# values these terms need, is a `Model` meeting every premise. In Checkers,
-# `cert_checks` builds such models for accepted refutations, one of them
-# using `Unfold`; `axiom_premises_ok` shows that no axiom of `c` makes
-# `axioms` unsatisfiable at no values, and `model.definitions_ok` the same
-# for `definitions`. The `Unfold` step uses `definitions`; `axioms` and
-# `arrays` are there for the steps to come (S7b, S6e), so that adding them
-# doesn't change this statement. A step that needs `lambda`'s law adds a
-# premise for the `lambda`s it names.
+# values these terms and their closed subterms have, with the answers each
+# axiom's and definition's body reads when evaluated there (`holds_at`
+# takes a call's value from the model, so that is one level of reads), is
+# a `Model` meeting every premise. In Checkers, `cert_checks` builds such
+# models for accepted refutations, one of them using `Unfold`;
+# `axiom_premises_ok` shows that no axiom of `c` makes `axioms`
+# unsatisfiable at no values, and `model.definitions_ok` the same for
+# `definitions`. The `Unfold` step uses `definitions`; no step uses
+# `axioms` yet. `arrays` asks nothing today: the terms used are closed
+# `Bool` terms, so no array is among their values. A step that needs an
+# array law will widen `arrays` as `Unfold` widened `definitions`, and a
+# step that needs `lambda`'s law adds a premise for the `lambda`s it names.
 export lemma checks_sound c goal refutation m : c~Context, goal~Term, refutation~Refutation, checks c goal refutation, m~Model,
                                                 facts: model.holds_all c m (term.facts c),
                                                 defined: (forall t : t~Term, list.contains (terms c goal refutation) t,

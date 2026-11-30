@@ -136,9 +136,10 @@ only there.
 - From 2026-11-26 the remaining design decisions are the leader's, by the
   rule: correctness first, then simplicity. Each is recorded on its issue,
   and Ian can overrule it. Decided so:
-  - `checks_sound` (#84, #86): premises at the terms the certificate uses,
-    every function of the model total, conclusion `holds`; the all-values
-    statement as a corollary; `not fails` for partial models by a proved
+  - `checks_sound` (#84, #86): premises at the terms the certificate uses
+    (the axioms and definitions' equations at the values of their closed
+    subterms, #893), every function of the model total, conclusion
+    `holds`; the all-values statement as a corollary; `not fails` for partial models by a proved
     monotonicity lemma.
   - `Invalid` (#84): `refutes` is false for a context with a `lambda`.
   - The termination mark (#299): given by the caller, never assumed by the
