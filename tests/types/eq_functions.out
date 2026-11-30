@@ -51,11 +51,11 @@ error[E0264]: `same_options` compares values of type `a` with `==`, so `a` can't
 63 |     same_options (Some f) None
    |     ^^^^^^^^^^^^ `a` is `Nat -> Nat` here
 
-error[E0264]: `contains` compares values of type `a` with `==`, so `a` can't be `(x~Nat) -> Nat`: it is a function type
+error[E0264]: `contains` compares values of type `a` with `==`, so `a` can't be `Nat -> Nat`: it is a function type
   --> eq_functions.ck:66:5
    |
 66 |     list.contains [inc] f
-   |     ^^^^^^^^^^^^^ `a` is `(x~Nat) -> Nat` here
+   |     ^^^^^^^^^^^^^ `a` is `Nat -> Nat` here
 
 error[E0263]: `==` can't compare `(x~Nat) -> Nat`: it is a function type
   --> eq_functions.ck:70:18

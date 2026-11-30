@@ -135,15 +135,21 @@ impl Elab {
         let mut member_of: HashMap<DefId, TyId> = HashMap::new();
         for m in own {
             let entries = self.decl_table.get(m).map(|v| v.as_slice()).unwrap_or(&[]);
+            // The classes, by where they start: a class's functions are
+            // inside it, and classes don't nest, so the one a function is in
+            // is the last to start before it.
+            let mut classes: Vec<(Span, TyId)> = entries
+                .iter()
+                .filter_map(|c| match (&c.origin, c.sym) {
+                    (Origin::ClassRecord, Some(Sym::Ty(t))) => Some((c.span, t)),
+                    _ => None,
+                })
+                .collect();
+            classes.sort_by_key(|c| c.0.start);
             for e in entries {
                 if let (Origin::ClassMethod | Origin::ClassLemma | Origin::ClassDefault, Some(Sym::Def(d))) = (&e.origin, e.sym) {
-                    let class = entries
-                        .iter()
-                        .filter(|c| matches!(c.origin, Origin::ClassRecord) && c.span.start <= e.span.start && e.span.end <= c.span.end)
-                        .find_map(|c| match c.sym {
-                            Some(Sym::Ty(t)) => Some(t),
-                            _ => None,
-                        });
+                    let before = classes.partition_point(|c| c.0.start <= e.span.start);
+                    let class = classes[..before].iter().rev().find(|c| e.span.end <= c.0.end).map(|c| c.1);
                     if let Some(t) = class {
                         member_of.insert(d, t);
                     }
@@ -165,16 +171,16 @@ impl Elab {
         };
         // The declaration a reference is written in: the innermost one
         // containing it (a class's functions are inside the class).
+        let spans: HashMap<&str, Spans> = own
+            .iter()
+            .filter_map(|m| Some((m.as_str(), Spans::new(self.decl_table.get(m)?))))
+            .collect();
         let owner_at = |m: &str, sp: Span| -> Owner {
             if sp.start >= SYNTHETIC {
                 return Owner::Root;
             }
-            let Some(entries) = self.decl_table.get(m) else { return Owner::Root };
-            entries
-                .iter()
-                .filter(|e| e.span.start <= sp.start && sp.end <= e.span.end)
-                .min_by_key(|e| e.span.end - e.span.start)
-                .map_or(Owner::Root, node_of)
+            let (Some(entries), Some(spans)) = (self.decl_table.get(m), spans.get(m)) else { return Owner::Root };
+            spans.innermost(sp).map_or(Owner::Root, |k| node_of(&entries[k]))
         };
         // What a use of `t` also uses.
         let implied = |t: Target| -> Option<Target> {
@@ -257,6 +263,25 @@ impl Elab {
                 self.observed_fields(ty, &mut seen, &mut read);
             }
         }
+        // Who uses each target: the declarations naming it, or naming
+        // something that uses it.
+        let mut users_of: HashMap<Target, Vec<Target>> = HashMap::new();
+        for (o, ts) in &edges {
+            let Owner::Node(u) = o else { continue };
+            for (x, _) in ts {
+                users_of.entry(*x).or_default().push(*u);
+                if let Some(y) = implied(*x) {
+                    users_of.entry(y).or_default().push(*u);
+                }
+            }
+        }
+        // Each record's fields, where they are declared.
+        let mut fields_of: HashMap<ConId, Vec<(&str, Span)>> = HashMap::new();
+        for (k, (dm, sp)) in &self.decl_at {
+            if let Target::Field(c, _) = k {
+                fields_of.entry(*c).or_default().push((dm.as_str(), *sp));
+            }
+        }
         let mut out = Unused { warnings: Vec::new(), dead: Vec::new() };
         let name_of = |t: Target| -> String {
             match t {
@@ -275,17 +300,10 @@ impl Elab {
                 if !live.contains(&t) {
                     out.dead.push((m.clone(), e.span));
                     // The unused declarations that use this one.
-                    let mut users: Vec<String> = Vec::new();
-                    for (o, ts) in &edges {
-                        let Owner::Node(u) = o else { continue };
-                        if *u != t && ts.iter().any(|(x, _)| *x == t || implied(*x) == Some(t)) {
-                            let n = name_of(*u);
-                            if !n.is_empty() && !users.contains(&n) {
-                                users.push(n);
-                            }
-                        }
-                    }
+                    let mut users: Vec<String> =
+                        users_of.get(&t).map(|v| v.as_slice()).unwrap_or(&[]).iter().filter(|u| **u != t).map(|u| name_of(*u)).filter(|n| !n.is_empty()).collect();
                     users.sort();
+                    users.dedup();
                     let mut d = Diagnostic::warning("W020", format!("{} `{name}` is never used", e.what), *at)
                         .with_label(if program { "neither `main` nor an export reaches it" } else { "nothing exported reaches it" });
                     if !users.is_empty() {
@@ -326,13 +344,13 @@ impl Elab {
                     continue;
                 }
                 let c = info.ctors[0];
-                let mut fields: Vec<(Span, String)> = self
-                    .decl_at
+                let mut fields: Vec<(Span, String)> = fields_of
+                    .get(&c)
+                    .map(|v| v.as_slice())
+                    .unwrap_or(&[])
                     .iter()
-                    .filter_map(|(k, (dm, sp))| match k {
-                        Target::Field(fc, _) if *fc == c && dm == m => Some((*sp, text.get(sp.start as usize..sp.end as usize).unwrap_or("").to_string())),
-                        _ => None,
-                    })
+                    .filter(|(dm, _)| dm == m)
+                    .map(|(_, sp)| (*sp, text.get(sp.start as usize..sp.end as usize).unwrap_or("").to_string()))
                     .collect();
                 fields.sort_by_key(|f| f.0.start);
                 for (sp, fname) in fields {
@@ -348,6 +366,51 @@ impl Elab {
             }
         }
         out
+    }
+}
+
+/// A module's declarations' spans, to find the innermost one containing a
+/// span in time logarithmic in their number. Two declarations' spans are
+/// disjoint, or one is inside the other (a class's functions are inside
+/// the class), so the ones containing a span are a chain: the last to
+/// start before it, and its enclosing ones.
+struct Spans {
+    /// Each span, its entry and the nearest span around it, by start
+    /// (and the longer first); of equal spans, the first entry's alone.
+    by_start: Vec<(Span, usize, Option<usize>)>,
+}
+
+impl Spans {
+    fn new(entries: &[Entry]) -> Spans {
+        let mut order: Vec<usize> = (0..entries.len()).filter(|k| entries[*k].span.start < SYNTHETIC).collect();
+        // Stable: of equal spans, the first entry comes first.
+        order.sort_by_key(|k| (entries[*k].span.start, std::cmp::Reverse(entries[*k].span.end)));
+        order.dedup_by_key(|k| entries[*k].span);
+        let mut by_start: Vec<(Span, usize, Option<usize>)> = Vec::with_capacity(order.len());
+        // The spans still open at each start, the innermost last.
+        let mut open: Vec<usize> = Vec::new();
+        for k in order {
+            let sp = entries[k].span;
+            while open.last().is_some_and(|o| by_start[*o].0.end < sp.end) {
+                open.pop();
+            }
+            by_start.push((sp, k, open.last().copied()));
+            open.push(by_start.len() - 1);
+        }
+        Spans { by_start }
+    }
+
+    /// The entry with the shortest span containing `sp`.
+    fn innermost(&self, sp: Span) -> Option<usize> {
+        let mut at = self.by_start.partition_point(|e| e.0.start <= sp.start).checked_sub(1);
+        while let Some(i) = at {
+            let (span, k, parent) = self.by_start[i];
+            if sp.end <= span.end {
+                return Some(k);
+            }
+            at = parent;
+        }
+        None
     }
 }
 
