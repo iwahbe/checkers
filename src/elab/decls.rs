@@ -39,9 +39,9 @@ pub struct Sig {
     pub inner: Vec<usize>,
     /// Its type equations (#209), over the binders.
     pub teqs: Vec<super::tyeq::TyEq>,
-    /// Its parameters' types' equations (#209), over the binders: they
-    /// hold in the body, and aren't asked of a caller.
-    pub given_teqs: Vec<super::tyeq::TyEq>,
+    /// Its parameters' types' equations (#209, #812), at any depth: they
+    /// hold in the body, and are asked of each call as its own are.
+    pub ty_teqs: Vec<super::tyeq::TypeTeq>,
 }
 
 impl Elab {
@@ -2255,11 +2255,15 @@ impl Elab {
         // Types' equations on their parameters (#209): where a parameter's
         // type has one, at any depth, it holds (a value of it exists).
         let mut ty_givens = Vec::new();
+        let mut ty_teqs = Vec::new();
+        let nb_all = binders.len() + 1;
         for (k, b) in binders.iter().enumerate() {
             let v = eval(&self.g, &cx.env.prefix(k), &b.3);
-            for (_, args, q) in self.ty_teqs_in(k, &v) {
+            for (tid, args, q) in self.ty_teqs_in(k, &v) {
+                let quoted = args.iter().map(|a| quote(&self.g, nb_all, a)).collect();
                 let env = crate::core::Env::from(args);
-                ty_givens.push((eval(&self.g, &env, &q.lhs), eval(&self.g, &env, &q.rhs), q.text));
+                ty_givens.push((eval(&self.g, &env, &q.lhs), eval(&self.g, &env, &q.rhs), q.text.clone()));
+                ty_teqs.push(super::tyeq::TypeTeq { tid, args: quoted, q });
             }
         }
         // Predicates may mention the result, so check them with it in scope.
@@ -2401,11 +2405,7 @@ impl Elab {
             self.want_type_teq(&cx, tid, &args, &q, at);
         }
         self.givens = saved_givens;
-        let given_teqs = ty_givens
-            .into_iter()
-            .map(|(l, r, text)| super::tyeq::TyEq { lhs: quote(&self.g, nb + 1, &l), rhs: quote(&self.g, nb + 1, &r), text, span: Span::default() })
-            .collect();
-        Sig { cx, binders, result: result_ty, n_implicit, preds, result_name: rname, comptime, hyps, late, inner, teqs, given_teqs }
+        Sig { cx, binders, result: result_ty, n_implicit, preds, result_name: rname, comptime, hyps, late, inner, teqs, ty_teqs }
     }
 
     /// The preconditions of a signature's function parameters that relate
@@ -2584,6 +2584,7 @@ impl Elab {
                             elems: self.elem_promises(&sig),
                             inner: sig.inner.clone(),
                             teqs: sig.teqs.clone(),
+                            ty_teqs: sig.ty_teqs.clone(),
                             binder_names: sig.binders.iter().map(|b| b.0.clone()).collect(),
                             ..Default::default()
                         },
@@ -2853,7 +2854,7 @@ impl Elab {
                 self.cur_fn = saved;
                 let n = sig.binders.len();
                 let comps = comps.iter().map(|t| quote(&self.g, n, &self.eval(&cx, t))).collect();
-                (comps, self.src_text(e.span))
+                (comps, self.src_text(e.span), e.span)
             });
             // A lemma may conclude a `forall` (#635), positively.
             if let Some(bad) = super::expr::negative_forall(ensures, true) {
@@ -2878,6 +2879,7 @@ impl Elab {
                 elems: Vec::new(),
                 inner: sig.inner.clone(),
                 teqs: sig.teqs.clone(),
+                ty_teqs: sig.ty_teqs.clone(),
                 binder_names: sig.binders.iter().map(|b| b.0.clone()).collect(),
             };
             self.specs.insert(*did, spec);
@@ -2915,7 +2917,11 @@ impl Elab {
         self.cur_hyps.clear();
         // Its type equations hold in the body (#209).
         self.givens.clear();
-        let eqs = sig.teqs.iter().chain(&sig.given_teqs).map(|q| (eval(&self.g, &env, &q.lhs), eval(&self.g, &env, &q.rhs), q.text.clone())).collect();
+        let mut eqs: Vec<(Val, Val, String)> = sig.teqs.iter().map(|q| (eval(&self.g, &env, &q.lhs), eval(&self.g, &env, &q.rhs), q.text.clone())).collect();
+        for t in &sig.ty_teqs {
+            let at = crate::core::Env::from(t.args.iter().map(|a| eval(&self.g, &env, a)).collect::<Vec<_>>());
+            eqs.push((eval(&self.g, &at, &t.q.lhs), eval(&self.g, &at, &t.q.rhs), t.q.text.clone()));
+        }
         self.assume_teqs(eqs);
         for (k, p) in sig.preds.iter().enumerate().filter(|(_, p)| !p.is_post) {
             let v = eval(&self.g, &env, &p.tm);
@@ -2946,7 +2952,7 @@ impl Elab {
                 late: sig.late.clone(),
                 inner: sig.inner.clone(),
                 teqs: sig.teqs.clone(),
-                given_teqs: sig.given_teqs.clone(),
+                ty_teqs: sig.ty_teqs.clone(),
             };
             self.cur_fn = Some(*did);
             self.assume_pres(&mut sig);
@@ -2954,7 +2960,7 @@ impl Elab {
             self.solve_deferred();
             let text = self.src_text(e.span);
             if let Some(spec) = self.specs.get_mut(did) {
-                spec.measure = Some((comps, text));
+                spec.measure = Some((comps, text, e.span));
             }
             self.cur_fn = None;
         }
