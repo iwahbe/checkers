@@ -19,7 +19,7 @@ fn thrice b x -> r : b~Bool, x~pick b, r~Array (pick b)
 
 fn two_hundred b -> r : b~Bool, r~pick b
     match b
-        True -> 200
+        True  -> 200
         False -> 200
 
 fn first xs -> r : xs~Bytes, r~Nat
@@ -34,7 +34,7 @@ fn sum xs -> r : xs~Bytes, r~Nat
 
 fn by_value b xs -> r : b~Bool, xs~Array (pick b), r~Int
     match b
-        True -> first xs + sum xs
+        True  -> first xs + sum xs
         False -> 0
 
 export fn main args sys -> code : args~List String, sys~System, code~ExitCode

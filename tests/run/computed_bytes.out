@@ -1,0 +1,7 @@
+-- stdout
+b"\xc8\xc8\xc8"
+200
+600
+800
+-- stderr
+-- exit 0
