@@ -2010,13 +2010,20 @@ impl Elab {
                         // Inside a type constructor that doesn't promise positivity.
                         Some(h) => {
                             let hi = &self.g.tys[h.0 as usize];
-                            let help = if hi.is_abstract {
-                                format!("a recursive type may appear only directly or in a parameter marked `+`; `{}`'s module can mark it `+` if `{}` only holds values of it", hi.name, hi.name)
+                            let diag = Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{}`, which may use it in a negative position", hi.name), d.span);
+                            if !hi.is_abstract {
+                                diag.with_help(format!("a recursive type may appear only where it is strictly positive; `{}` uses that parameter to the left of an `->`", hi.name))
                             } else {
-                                format!("a recursive type may appear only where it is strictly positive; `{}` uses that parameter to the left of an `->`", hi.name)
-                            };
-                            Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{}`, which may use it in a negative position", hi.name), d.span)
-                                .with_help(help)
+                                let diag = diag.with_note(format!("a recursive type may appear only directly or in a parameter marked `+`, and `{}`'s parameter has no mark", hi.name));
+                                // Advice to change the type's module only
+                                // where the user can: in its own package
+                                // (SPEC §6 rule 7).
+                                if self.package_of(&hi.module) == self.package_of(&self.cur) {
+                                    diag.with_help(format!("`{}`'s module can mark it `+` if `{}` only holds values of it", hi.name, hi.name))
+                                } else {
+                                    diag
+                                }
+                            }
                         }
                         None if me == *tid => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in {field}"), d.span)
                             .with_help("a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent"),
