@@ -40,6 +40,85 @@ type Tx<T> = Result<T, Outside>;
 /// tell from others of its sort.
 const NO_DESC: &str = "showing values of a type the prover can't name";
 
+/// A builtin with a meaning of its own in the solver, translated exactly.
+#[derive(Clone, Copy)]
+enum Exact {
+    /// `std.bag.of`: a list's counts, as a recursive definition.
+    BagOf,
+    /// `std.bag.count`: a count read from the bag.
+    BagCount,
+    /// `std.bag.sum`: counts added.
+    BagSum,
+    /// `std.utf8.encode`, `std.string.bytes`: a string is already its
+    /// UTF-8 bytes.
+    Bytes,
+    /// `std.prelude.array_rest`: the slice after the first element.
+    ArrayRest,
+    /// `std.bytes.matches_at`: the Rust primitive, exactly.
+    MatchesAt,
+}
+
+fn exact(e: &Elab, d: DefId) -> Option<Exact> {
+    let info = &e.g.defs[d.0 as usize];
+    if info.body.is_some() {
+        return None;
+    }
+    Some(match (&*info.module, &*info.name) {
+        ("std.bag", "of") => Exact::BagOf,
+        ("std.bag", "count") => Exact::BagCount,
+        ("std.bag", "sum") => Exact::BagSum,
+        ("std.utf8", "encode") | ("std.string", "bytes") => Exact::Bytes,
+        ("std.prelude", "array_rest") => Exact::ArrayRest,
+        ("std.bytes", "matches_at") => Exact::MatchesAt,
+        _ => return None,
+    })
+}
+
+/// What the prover is given of a function at its calls, by how they are
+/// translated.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Known {
+    /// A builtin with a meaning of its own in the solver.
+    Exactly,
+    /// Its definition (`define-fun-rec`, or a constant's value).
+    Reflected,
+    /// Uninterpreted, with its postconditions at each call.
+    Postconditions,
+    /// Uninterpreted, with nothing but its type.
+    Opaque,
+}
+
+impl Known {
+    /// Whether the prover sees what the function computes.
+    pub fn sees_into(self) -> bool {
+        matches!(self, Known::Exactly | Known::Reflected)
+    }
+}
+
+/// Whether `d`'s definition is visible to the solver in a query of module
+/// `user` (#506).
+fn visible(e: &Elab, user: &str, d: DefId) -> bool {
+    let info = &e.g.defs[d.0 as usize];
+    // `opaque` covers `partial` functions and builtins.
+    info.body.is_some() && !info.opaque && ((*info.module == *user && !e.hidden_copy(d)) || e.transparent.contains(&d))
+}
+
+/// What a query of module `user` is given of `d` at its calls; `class_fn`
+/// is the class's function where `d` is its instance's, called through it
+/// (`member_app` gives that function's postconditions too).
+pub fn known(e: &Elab, user: &str, d: DefId, class_fn: Option<DefId>) -> Known {
+    let posts = |d: DefId| e.specs.get(&d).is_some_and(|s| s.preds.iter().any(|p| p.is_post));
+    if exact(e, d).is_some() {
+        Known::Exactly
+    } else if visible(e, user, d) {
+        Known::Reflected
+    } else if posts(d) || class_fn.is_some_and(posts) {
+        Known::Postconditions
+    } else {
+        Known::Opaque
+    }
+}
+
 fn out<T>(why: impl Into<String>) -> Tx<T> {
     Err(Outside(why.into()))
 }
@@ -3583,12 +3662,7 @@ impl<'a> Builder<'a> {
 
     /// Should `d`'s definition be visible to the solver (#506)?
     fn reflected(&self, d: DefId) -> bool {
-        let info = &self.e.g.defs[d.0 as usize];
-        // `opaque` covers `partial` functions and builtins.
-        info.body.is_some()
-            && !info.opaque
-            && ((*info.module == *self.user && !self.e.hidden_copy(d)) || self.e.transparent.contains(&d))
-            && !self.large_constant(d)
+        visible(self.e, &self.user, d) && !self.large_constant(d)
     }
 
     /// A constant whose value is `array.from_list` of a list literal, its
@@ -3658,7 +3732,7 @@ impl<'a> Builder<'a> {
 
     fn table_fresh(&mut self, d: DefId, rs: &Sort) -> Tx<Option<(String, Sort)>> {
         let info = &self.e.g.defs[d.0 as usize];
-        if matches!(info.ty, Tm::Pi(..)) || info.opaque || !((*info.module == *self.user && !self.e.hidden_copy(d)) || self.e.transparent.contains(&d)) {
+        if matches!(info.ty, Tm::Pi(..)) || !visible(self.e, &self.user, d) {
             return Ok(None);
         }
         let Some(body) = info.body.clone() else { return Ok(None) };
@@ -3933,35 +4007,35 @@ impl<'a> Builder<'a> {
         }
         let rs = self.sort_of(&inner, &t)?;
         // Builtins with a meaning in the solver.
-        match qualified.as_str() {
-            "std.bag.of" => {
+        match exact(self.e, d) {
+            Some(Exact::BagOf) => {
                 let elem = tys.first().cloned().unwrap_or(Sort::Int);
                 let f = self.ensure_bag_of(&elem)?;
                 return Ok((format!("({f} {})", vals.join(" ")), Sort::Bag(Box::new(elem))));
             }
-            "std.bag.count" => return Ok((format!("(select {} {})", vals[1], vals[0]), Sort::Int)),
-            "std.bag.sum" => {
+            Some(Exact::BagCount) => return Ok((format!("(select {} {})", vals[1], vals[0]), Sort::Int)),
+            Some(Exact::BagSum) => {
                 let elem = tys.first().cloned().unwrap_or(Sort::Int);
                 return Ok((format!("((_ map (+ (Int Int) Int)) {} {})", vals[0], vals[1]), Sort::Bag(Box::new(elem))));
             }
             // A string is already its UTF-8 bytes.
-            "std.utf8.encode" | "std.string.bytes" => return Ok((vals[0].clone(), Sort::Seq(Box::new(Sort::Int)))),
+            Some(Exact::Bytes) => return Ok((vals[0].clone(), Sort::Seq(Box::new(Sort::Int)))),
             // An array but its first element: the slice after it, as the
             // runtime's primitive makes it, so a sequence pattern's rest is
             // known (`x :: rest` on `b"ab" ++ post` leaves `b"b" ++ post`, #232).
-            "std.prelude.array_rest" => {
+            Some(Exact::ArrayRest) => {
                 let xs = &vals[0];
                 return Ok((format!("(seq.extract {xs} 1 (- (seq.len {xs}) 1))"), rs));
             }
             // `word` occurs in `src` at `i` (the Rust primitive, exactly).
-            "std.bytes.matches_at" => {
+            Some(Exact::MatchesAt) => {
                 let (src, i, w) = (&vals[0], &vals[1], &vals[2]);
                 return Ok((
                     format!("(and (<= (+ {i} (seq.len {w})) (seq.len {src})) (= (seq.extract {src} {i} (seq.len {w})) {w}))"),
                     Sort::Bool,
                 ));
             }
-            _ => {}
+            None => {}
         }
         // A constant array of literals (a table): its length and each
         // element, as facts (#638).

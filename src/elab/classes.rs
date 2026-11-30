@@ -4044,21 +4044,24 @@ impl Elab {
     /// A default an instance takes from another module's class, sealed
     /// there (#338), that `t` calls: directly, or as a class's function at
     /// a known instance.
-    pub fn hidden_default_in(&self, t: &Tm) -> Option<&DefaultCopy> {
-        fn go<'a>(e: &'a Elab, t: &Tm, found: &mut Option<&'a DefaultCopy>) {
+    pub fn hidden_default_in(&self, t: &Tm) -> Option<(DefId, Option<DefId>, &DefaultCopy)> {
+        type Found<'a> = Option<(DefId, Option<DefId>, &'a DefaultCopy)>;
+        fn go<'a>(e: &'a Elab, t: &Tm, found: &mut Found<'a>) {
             if found.is_some() {
                 return;
             }
+            // The default's copy, and the class's function called to reach it.
             let direct = match t {
-                Tm::Def(d) => Some(*d),
-                Tm::App(..) => crate::native::ir::known_instance(&e.g, t).and_then(|x| match x.spine().0 {
-                    Tm::Def(f) => Some(*f),
+                Tm::Def(d) => Some((*d, None)),
+                Tm::App(..) => crate::native::ir::known_instance(&e.g, t).and_then(|x| match (x.spine().0, t.head()) {
+                    (Tm::Def(f), Tm::Def(c)) => Some((*f, Some(*c))),
+                    (Tm::Def(f), _) => Some((*f, None)),
                     _ => None,
                 }),
                 _ => None,
             };
-            if let Some(c) = direct.and_then(|d| e.copy_defs.get(&d)).filter(|c| c.hidden) {
-                *found = Some(c);
+            if let Some((d, via, c)) = direct.and_then(|(d, via)| e.copy_defs.get(&d).map(|c| (d, via, c))).filter(|(_, _, c)| c.hidden) {
+                *found = Some((d, via, c));
                 return;
             }
             t.each_sub(|x, _| go(e, x, found));
