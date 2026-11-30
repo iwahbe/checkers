@@ -118,11 +118,30 @@ pub(crate) fn s_obj(w: W) -> W {
     w
 }
 
-pub(crate) fn b(w: W) -> &'static [u8] {
-    if !is_kind(w, K_BYTES) {
+/// An `Array U8`'s bytes, read by its header (§14, *Arrays*): a bytes
+/// object's own, or, for an array stored another way (its element type a
+/// refinement implying `U8`'s, or computed from a value), its elements.
+pub(crate) fn b(w: W) -> std::borrow::Cow<'static, [u8]> {
+    if is_kind(w, K_BYTES) {
+        return std::borrow::Cow::Borrowed(blob(w));
+    }
+    if !crate::array::is_array(w) {
         bug("expected bytes");
     }
-    blob(w)
+    std::borrow::Cow::Owned((0..crate::array::len(w)).map(|i| byte(crate::array::get(w, i))).collect())
+}
+
+/// An element of an `Array U8`: a small integer below 256.
+fn byte(x: W) -> u8 {
+    to_usize(x).and_then(|n| u8::try_from(n).ok()).unwrap_or_else(|| bug("an `Array U8` element out of range"))
+}
+
+/// An `Array U8` as a bytes object (a new reference): itself, if it is one.
+pub(crate) fn bytes_obj(w: W) -> W {
+    match b(w) {
+        std::borrow::Cow::Borrowed(_) => dup(w),
+        std::borrow::Cow::Owned(v) => new_bytes(&v),
+    }
 }
 
 /// A number a precondition bounds by a length, so it fits in a word.

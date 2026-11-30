@@ -43,9 +43,10 @@ builtin!(ckb_string_concat, |a| {
     new_str(&out)
 });
 
-// Bytes that are UTF-8 are a string as they are (#170): the same object.
-builtin!(ckb_from_utf8, |a| match std::str::from_utf8(b(a[0])) {
-    Ok(_) => some(dup(a[0])),
+// Bytes that are UTF-8 are a string as they are (#170): the same object,
+// if it is a bytes object.
+builtin!(ckb_from_utf8, |a| match std::str::from_utf8(&b(a[0])) {
+    Ok(_) => some(bytes_obj(a[0])),
     Err(_) => none(),
 });
 

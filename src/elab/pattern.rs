@@ -1091,7 +1091,9 @@ impl Elab {
             for (n, m, _, fty) in &fields {
                 let ty = eval(&self.g, &crate::core::Env::from(env.clone()), fty);
                 let mult = if *m == Mult::Zero { Mult::Zero } else { Mult::Many };
+                let whole = cx.var(occ);
                 let l = cx.bind(&format!("${n}"), ty, mult);
+                cx.locals[l].part_of = Some(Rc::new(whole));
                 cx.locals[l].sub = sub;
                 cx.locals[l].sub_cond = sub_cond;
                 cx.locals[l].comptime = occ_static;

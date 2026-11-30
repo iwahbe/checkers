@@ -95,6 +95,7 @@ impl Elab {
         // which meets any refinement in it; where refinements are not imposed
         // (an operator's operand, #554), the branches get the type without them.
         let compound = matches!(e.kind, ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Block(..));
+        self.check_covered = covered;
         let t = if covered && compound {
             let bare = self.force(expected);
             self.check_inner(cx, e, &bare, tail)
@@ -127,6 +128,7 @@ impl Elab {
     }
 
     fn check_inner(&mut self, cx: &mut Cx, e: &Expr, expected: &Val, tail: bool) -> Tm {
+        let covered = std::mem::take(&mut self.check_covered);
         if matches!(&e.kind, ExprKind::Var(n) if Self::is_cursor(n)) {
             self.note_cursor(cx, Some(expected));
             return Tm::Error;
@@ -151,6 +153,7 @@ impl Elab {
             matches!(h.kind, ExprKind::Con(_))
         } {
             cx.type_pos = true;
+            self.check_covered = covered;
             let t = self.check_inner(cx, e, expected, tail);
             cx.type_pos = false;
             return t;
@@ -366,6 +369,17 @@ impl Elab {
                 let (t, ty) = self.infer(cx, e);
                 self.lam_doms = None;
                 self.app_expected = None;
+                // A value whose type isn't known yet (a number literal bound
+                // by `let`), where a refinement alias isn't imposed on it (an
+                // operator's operand) or is checked by the call it is passed
+                // to: it takes on the alias only if the numbers it stands for
+                // are its values, else the alias's base (§7.1).
+                if let (true, Some((alias, args)), Val::Neutral(Head::Meta(m), _)) = (covered, self.refined_alias(expected), self.force(&ty)) {
+                    if !self.numbers_satisfy(m, alias, &args) {
+                        let base = self.base(expected);
+                        let _ = unify(&self.g, cx.lvl(), &ty, &base);
+                    }
+                }
                 // A branch of an `if` or `match` whose type is inferred
                 // (#616): its range joins the others'; the branches share
                 // only their base type.
@@ -986,6 +1000,7 @@ impl Elab {
             ast::Lit::Int(s) => {
                 let n = self.number(s);
                 let mv = self.fresh_meta_val(cx);
+                let t = Tm::Lit(Lit::int(n));
                 self.deferred.push(Deferred {
                     givens: self.givens.clone(),
                     ty: mv.clone(),
@@ -995,8 +1010,9 @@ impl Elab {
                     lvl: cx.lvl(),
                     names: cx.names(),
                     owner: self.cur_fn,
+                    lit: Some((cx.clone(), t.clone())),
                 });
-                (Tm::Lit(Lit::int(n)), mv)
+                (t, mv)
             }
             ast::Lit::Byte(b) => (Tm::Lit(Lit::Num(*b as i128)), self.u8_ty()),
             ast::Lit::Char(c) => (Tm::Lit(Lit::Num(*c as i128)), self.char_ty()),
@@ -1104,6 +1120,7 @@ impl Elab {
                         lvl: cx.lvl(),
                         names: cx.names(),
                         owner: self.cur_fn,
+                        lit: None,
                     });
                     let r = (Tm::PrimApp(Prim::Len, vec![at]), self.nat());
                     return self.apply_rest(cx, r, &args[1..], e.span);
@@ -1210,8 +1227,8 @@ impl Elab {
         let joined = self.joined_params(cx, &fty, &args, &ready, meta_start);
         let mut joins = Vec::new();
         let applied = (ft.spine().1.len(), fty.clone());
-        let mut t = ft;
-        let mut ty = fty;
+        let mut t = ft.clone();
+        let mut ty = fty.clone();
         let head_text = self.src_text(head.span);
         let saved_arg_of = self.arg_of.replace(head_text);
         for (k, a) in args.iter().enumerate() {
@@ -1289,7 +1306,7 @@ impl Elab {
             return (Tm::Error, Val::Error);
         }
         // A call with effects is a value of its own (§7.1).
-        let t = self.mark_effects(cx, t, &ty);
+        let t = self.mark_effects(cx, t, &ty, (&ft, &fty));
         let ty = self.partial_once(cx, &t, applied, ty);
         (t, ty)
     }
@@ -2885,6 +2902,7 @@ impl Elab {
                         lvl: cx.lvl(),
                         names: cx.names(),
                         owner: self.cur_fn,
+                        lit: None,
                     });
                 }
                 if op == Op::EqEq {
@@ -2904,6 +2922,7 @@ impl Elab {
                         lvl: cx.lvl(),
                         names: cx.names(),
                         owner: self.cur_fn,
+                        lit: None,
                     });
                 }
                 // Only the obligations need the operands' values: evaluating
@@ -2936,7 +2955,7 @@ impl Elab {
                     // number type (#616).
                     (None, Some(OpClass::Numeric)) => {
                         let (a, b) = self.operand_types.take().unwrap_or_else(|| (lty.clone(), lty.clone()));
-                        self.arith_result(cx, prim.clone(), &args[0], &args[1], &lty, &a, &b)
+                        self.arith_result(cx, prim.clone(), &args[0], &args[1], &lty, &a, &b, span)
                     }
                     (None, _) => lty,
                 };
@@ -3329,6 +3348,7 @@ impl Elab {
         let okv = format!("$ok{}", cx.lvl());
         let it_val = self.eval(cx, &it);
         let l = cx.bind(&okv, payload_ty, Mult::Many);
+        cx.locals[l].part_of = Some(Rc::new(it.clone()));
         // On this path the value was `Ok x` / `Some x` (§7.1).
         let mut ok_args: Vec<Val> = payload.to_vec();
         ok_args.push(Val::var(l));
