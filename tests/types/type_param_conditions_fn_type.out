@@ -1,0 +1,9 @@
+error[E0450]: cannot prove `size > 0`, required to write the type `Box (n + 1)`
+  --> type_param_conditions_fn_type.ck:26:33
+   |
+26 | fn unknown g -> r : g~(n~Int -> Box (n + 1)), r~Int
+   |                                 ^^^^^^^^^^^ `Box` requires `size > 0`
+   = note: counterexample: n = -1
+   = help: give arguments for which it holds, or require it where the type is written: in the function's preconditions, or in a condition on the enclosing type's parameters
+
+type_param_conditions_fn_type.ck: 1 error, 0 warnings

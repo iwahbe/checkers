@@ -27,7 +27,7 @@ pub enum Variance {
 }
 
 impl Variance {
-    fn then(self, inner: Variance) -> Variance {
+    pub fn then(self, inner: Variance) -> Variance {
         match (self, inner) {
             (Variance::Inv, _) | (_, Variance::Inv) => Variance::Inv,
             (Variance::Co, v) => v,
@@ -294,6 +294,33 @@ impl Elab {
                 }
             })
             .collect()
+    }
+
+    /// Does `ty` mention the unknown `m` in an invariant position: as an
+    /// argument of a type constructor whose parameter there is invariant,
+    /// at any depth (`List (Cell a)` holds `a` invariantly where `Cell`'s
+    /// parameter is), or both co- and contravariantly?
+    pub fn holds_invariantly(&self, ty: &Val, m: MetaId) -> bool {
+        let mut seen = (false, false);
+        let mut work = vec![(ty.clone(), Variance::Co)];
+        while let Some((v, pol)) = work.pop() {
+            match self.base(&force_meta(&self.g, v)) {
+                Val::Neutral(Head::Meta(x), _) if x == m => match pol {
+                    Variance::Inv => return true,
+                    Variance::Co => seen.0 = true,
+                    Variance::Contra => seen.1 = true,
+                },
+                Val::TyCon(t, args) => {
+                    let vs = self.variance(t);
+                    for (k, a) in args.iter().enumerate() {
+                        work.push((a.clone(), pol.then(vs.get(k).copied().unwrap_or(Variance::Inv))));
+                    }
+                }
+                Val::TupleTy(parts) => work.extend(parts.iter().map(|p| (p.clone(), pol))),
+                _ => {}
+            }
+        }
+        seen.0 && seen.1
     }
 
     /// Compare an expected and a found type that unify (#554, #575, #579).
@@ -580,7 +607,7 @@ impl Elab {
         let (sub_s, sup_s) = (self.show_refined(cx, sub), self.show_refined(cx, sup));
         let l = cx.lvl();
         cx.bind(&name, sub.clone(), Mult::Zero);
-        for c in self.alias_chain(Some(cx), alias, args) {
+        for c in self.alias_chain(Some(cx), alias, args.clone()) {
             let text = rename_words(&c.pred.text, &self.alias_names(cx, c.alias, &c.args, &name));
             let notes = c.notes(&text);
             let mut env = c.args;
@@ -588,6 +615,26 @@ impl Elab {
             let goal = self.inst_pred(&c.pred, env);
             let kind = w.kind.clone().unwrap_or_else(|| ObKind::Weaken { role, value: w.value.clone(), sub: sub_s.clone(), sup: sup_s.clone(), callee: w.callee.clone() });
             self.oblige_noted(cx, w.span, kind, text, goal, notes);
+        }
+        // Its type equations, from those of `sub` (SPEC §9.3): equal types
+        // are identical, so wanted as a call's are, never the prover's.
+        if self.alias_teqs.contains_key(&alias) {
+            let assumed = match self.refined_alias(sub) {
+                Some((d, a)) => self.alias_givens(d, &a, &Val::var(l)),
+                None => Vec::new(),
+            };
+            let shown: Vec<String> = assumed.iter().map(|q| q.2.clone()).collect();
+            let before = self.assume_teqs(assumed);
+            let value = if w.value.is_empty() { "this function".to_string() } else { w.value.clone() };
+            let taken_by = w.callee.clone();
+            let mark = self.wanted.len();
+            self.want_alias_teqs(cx, alias, &args, &Val::var(l), w.span, "");
+            let texts: Vec<String> = self.alias_teqs[&alias].iter().map(|q| q.shown.clone()).collect();
+            for (q, text) in self.wanted[mark..].iter_mut().zip(texts) {
+                q.text = text;
+                q.kind = super::tyeq::WantedKind::Passed { value: value.clone(), taken_by: taken_by.clone(), param: name.to_string(), assumed: shown.clone() };
+            }
+            self.givens.truncate(before);
         }
         cx.pop();
     }
@@ -645,10 +692,16 @@ impl Elab {
                 };
                 d.with_label(format!("{what} has type `{f}`")).with_note(note)
             }
-            (Variance::Inv, Via::Ty(t, _)) if self.g.tys[t.0 as usize].is_abstract => d
-                .with_label(format!("{what} has type `{f}`"))
-                .with_note(format!("`{}`'s parameter has no polarity mark, so `{gf}` and `{ge}` must match exactly", ty(t)))
-                .with_help(format!("if `{}` only holds values of its parameter, its module can mark it `+`", ty(t))),
+            (Variance::Inv, Via::Ty(t, _)) if self.g.tys[t.0 as usize].is_abstract => {
+                let d = d
+                    .with_label(format!("{what} has type `{f}`"))
+                    .with_note(format!("`{}`'s parameter has no polarity mark, so `{gf}` and `{ge}` must match exactly", ty(t)));
+                if self.can_change(&self.g.tys[t.0 as usize].module) {
+                    d.with_help(format!("if `{}` only holds values of its parameter, its module can mark it `+`", ty(t)))
+                } else {
+                    d
+                }
+            }
             (Variance::Inv, _) => d
                 .with_label(format!("{what} has type `{f}`"))
                 .with_note(format!("`{gf}` and `{ge}` must match exactly here: the type is used both as input and as output"))
@@ -704,7 +757,11 @@ impl Elab {
         };
         let m = if r.own || self.type_linear(&a) { Mult::One } else { Mult::Many };
         cx.bind(&x, av, Mult::Zero);
+        // The types written in the result: their conditions are asked with
+        // this function type's preconditions known (below).
+        let outer = self.ty_cond_defer.replace(Vec::new());
         let b = self.elab_type(cx, b_expr);
+        let written = std::mem::replace(&mut self.ty_cond_defer, outer).unwrap_or_default();
         let b_text = self.src_text(b_expr.span);
         let bv = self.eval(cx, &b);
         let y = name(res);
@@ -714,15 +771,34 @@ impl Elab {
         // result too. Its solution (`Int`) is substituted before asking which
         // locals a predicate mentions; one left open (`nonempty []`) can't
         // depend on the result: nothing about the result determined it.
-        let preds: Vec<Pred> = r
-            .preds
-            .iter()
-            .map(|e| {
-                let p = self.elab_pred(cx, e, false);
-                crate::core::forget_var(&self.g, cx.lvl(), &p.tm, cx.lvl() - 1);
-                Pred { tm: crate::core::zonk_metas(&self.g, cx.lvl(), &p.tm), ..p }
-            })
-            .collect();
+        let mut preds: Vec<Pred> = Vec::new();
+        // A type equation (SPEC §9.3): about the parameter, never the
+        // result; the type checker's, never the prover's.
+        let mut teqs: Vec<super::tyeq::AliasTeq> = Vec::new();
+        for e in &r.preds {
+            if let Some((a, b)) = self.teq_sides_at(cx, e) {
+                if res.as_ref().is_some_and(|y| super::decls::mentions(e, &y.name)) {
+                    self.teq_promised(e, "a type equation can only be assumed, not promised");
+                    continue;
+                }
+                if let Some((lt, rt)) = self.elab_teq(cx, e, a, b) {
+                    let z = |t: &Tm| rename_free(&crate::core::zonk_metas(&self.g, cx.lvl(), t), 0, &|i| i - 1);
+                    let text = self.src_text(e.span);
+                    // The locals it names, the parameter's included: over
+                    // the same locals as its sides.
+                    let n = cx.lvl() - 1;
+                    let params = (0..n)
+                        .filter(|k| rename_words(&text, &[(cx.locals[*k].name.to_string(), "\u{0}".into())]).contains('\u{0}'))
+                        .map(|k| (cx.locals[k].name.to_string(), Tm::Var(n - 1 - k)))
+                        .collect();
+                    teqs.push(super::tyeq::AliasTeq { lhs: z(&lt), rhs: z(&rt), shown: text.clone(), text, ty: None, params });
+                }
+                continue;
+            }
+            let p = self.elab_pred(cx, e, false);
+            crate::core::forget_var(&self.g, cx.lvl(), &p.tm, cx.lvl() - 1);
+            preds.push(Pred { tm: crate::core::zonk_metas(&self.g, cx.lvl(), &p.tm), ..p });
+        }
         cx.pop();
         // A predicate that mentions the result is a postcondition (#576).
         let (posts, pres): (Vec<Pred>, Vec<Pred>) = preds.into_iter().partition(|p| {
@@ -733,19 +809,38 @@ impl Elab {
         let cod = self.anon_alias(cx, &y, &b_text, b, posts);
         cx.pop();
         // The rest are over the parameter alone.
-        let pres = pres
+        let pres: Vec<Pred> = pres
             .into_iter()
             .map(|p| Pred { tm: rename_free(&p.tm, 0, &|i| i - 1), ..p })
             .collect();
-        let dom = self.anon_alias(cx, &x, &a_text, a, pres);
+        // The parameter's preconditions hold where its result's types are
+        // written: there, or in the signature they are written in.
+        for mut d in written {
+            let at = d.cx.env.prefix(cx.lvl() + 1);
+            for p in &pres {
+                let v = eval(&self.g, &at, &p.tm);
+                d.cx.assume(v);
+            }
+            match &mut self.ty_cond_defer {
+                Some(defer) => defer.push(d),
+                None => self.oblige_ty_conds(&d.cx, d.span, d.tid, d.env),
+            }
+        }
+        let dom = self.anon_alias_eq(cx, &x, &a_text, a, pres, teqs);
         Tm::Pi(Rc::from(x.as_str()), m, Icit::Expl, Rc::new(dom), Rc::new(cod), false)
     }
 
     /// The alias `subject~base, preds` (preds over the locals of `cx` and the
     /// subject), as a definition over just the locals it mentions, applied to
     /// them. No predicates: the base itself.
-    fn anon_alias(&mut self, cx: &Cx, subject: &str, base_text: &str, base: Tm, preds: Vec<Pred>) -> Tm {
-        if preds.is_empty() {
+    pub(super) fn anon_alias(&mut self, cx: &Cx, subject: &str, base_text: &str, base: Tm, preds: Vec<Pred>) -> Tm {
+        self.anon_alias_eq(cx, subject, base_text, base, preds, Vec::new())
+    }
+
+    /// `anon_alias`, with type equations `teqs` too (a function type's
+    /// parameter's, SPEC §9.3), over the same locals.
+    pub(super) fn anon_alias_eq(&mut self, cx: &Cx, subject: &str, base_text: &str, base: Tm, preds: Vec<Pred>, teqs: Vec<super::tyeq::AliasTeq>) -> Tm {
+        if preds.is_empty() && teqs.is_empty() {
             return base;
         }
         let l = cx.lvl();
@@ -753,6 +848,11 @@ impl Elab {
         free_vars(&base, 0, &mut fv);
         for p in &preds {
             free_vars(&p.tm, 1, &mut fv);
+        }
+        for q in &teqs {
+            for t in std::iter::once(&q.lhs).chain([&q.rhs]).chain(q.params.iter().map(|p| &p.1)) {
+                free_vars(t, 1, &mut fv);
+            }
         }
         // Captured levels, outermost first.
         let mut levels: Vec<usize> = fv.iter().filter(|i| **i < l).map(|i| l - 1 - i).collect();
@@ -765,7 +865,7 @@ impl Elab {
         };
         let text = format!(
             "({subject}~{base_text}, {})",
-            preds.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(", ")
+            preds.iter().map(|p| p.text.as_str()).chain(teqs.iter().map(|q| q.shown.as_str())).collect::<Vec<_>>().join(", ")
         );
         let did = self.new_def(&text);
         let mut body = rename_free(&base, 0, &pos);
@@ -781,6 +881,11 @@ impl Elab {
         info.free = true;
         let preds = preds.into_iter().map(|p| Pred { tm: rename_free(&p.tm, 1, &pos), ..p }).collect();
         self.alias_preds.insert(did, preds);
+        if !teqs.is_empty() {
+            let r = |t: &Tm| rename_free(t, 1, &pos);
+            let teqs = teqs.into_iter().map(|q| super::tyeq::AliasTeq { lhs: r(&q.lhs), rhs: r(&q.rhs), params: q.params.iter().map(|(n, t)| (n.clone(), r(t))).collect(), ..q }).collect();
+            self.alias_teqs.insert(did, teqs);
+        }
         self.alias_subject.insert(did, Rc::from(subject));
         let mut t = Tm::Def(did);
         for lv in &levels {
@@ -952,12 +1057,23 @@ impl Elab {
         match h {
             Tm::Def(d) => self.specs.get(d).map(|s| (s.n_binders, s.preds.clone())),
             Tm::Con(c) => {
-                let invs = self.con_invs.get(c)?;
+                let Some(invs) = self.con_invs.get(c) else {
+                    return self.con_teqs.contains_key(c).then(|| (self.g.arity_con(*c), Vec::new()));
+                };
                 // Over the constructor's arguments; no result binder.
                 let preds = invs.iter().map(|p| Pred { tm: crate::core::rename_free(&p.tm, 0, &|i| i + 1), ..p.clone() }).collect();
                 Some((self.g.arity_con(*c), preds))
             }
             _ => None,
+        }
+    }
+
+    /// Does the function or constructor `h` have type equations?
+    fn has_teqs(&self, h: &Tm) -> bool {
+        match h {
+            Tm::Def(d) => self.specs.get(d).is_some_and(|s| !s.teqs.is_empty() || !s.ty_teqs.is_empty()),
+            Tm::Con(c) => self.con_teqs.contains_key(c),
+            _ => false,
         }
     }
 
@@ -970,7 +1086,7 @@ impl Elab {
         // A predicate of a binder's refinement alias (`x~Nat`) is carried by
         // the alias in the binder's type already.
         let spec_preds: Vec<Pred> = preds.into_iter().filter(|p| p.alias.is_none()).collect();
-        if given >= n || spec_preds.is_empty() {
+        if given >= n || (spec_preds.is_empty() && !self.has_teqs(h)) {
             return ty;
         }
         // The last binder a predicate mentions (`n` for the result).
@@ -997,8 +1113,10 @@ impl Elab {
                 }
                 preds.push(self.subst_pred(p, e, l + 1, &cx2, &x));
             }
+            // The type equations about it (SPEC §9.3): wanted at each call.
+            let teqs = self.carried_teqs(h, &env, k, &cx2, &x);
             let text = self.show_val(&cx2, &dom);
-            let alias = self.anon_alias(&cx2, &x, &text, dom_tm, preds);
+            let alias = self.anon_alias_eq(&cx2, &x, &text, dom_tm, preds, teqs);
             binders.push((x.clone(), m, i, alias, o));
             cx2.bind(&x, (*dom).clone(), Mult::Zero);
             env.push(Val::var(l));

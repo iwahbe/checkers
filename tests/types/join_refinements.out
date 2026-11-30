@@ -1,0 +1,53 @@
+error[E0450]: cannot prove `r % 2 == 0`, the postcondition of `either_bad`
+  --> join_refinements.ck:29:24
+   |
+29 | fn either_bad c e o -> r : c~Bool, e~Even, o~Odd, r~Even
+   |                        ^ promised here
+   = note: for the value returned on line 31: `x`
+   = note: facts in scope: `(e % 2) == 0`, `(o % 2) == 1`
+   = note: counterexample: c = False, e = 0, o = 1
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0450]: cannot prove `r % 2 == 0`, the postcondition of `plain`
+  --> join_refinements.ck:38:19
+   |
+38 | fn plain c e n -> r : c~Bool, e~Even, n~Int, r~Even
+   |                   ^ promised here
+   = note: for the value returned on line 40: `x`
+   = note: facts in scope: `(e % 2) == 0`
+   = note: counterexample: c = False, e = 0, n = 1
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0201]: type mismatch: expected `String`, found `(n~Int, c and n % 2 == 0 or not (c) and n % 2 == 1)`
+  --> join_refinements.ck:53:9
+   |
+53 |     str x
+   |         ^ this expression has type `(n~Int, c and n % 2 == 0 or not (c) and n % 2 == 1)`
+
+error[E0201]: type mismatch: expected `String`, found `(n~Int, k == None and n % 2 == 1 or k != None and n % 2 == 0)`
+  --> join_refinements.ck:59:9
+   |
+59 |     str x
+   |         ^ this expression has type `(n~Int, k == None and n % 2 == 1 or k != None and n % 2 == 0)`
+
+error[E0450]: cannot prove that every `Odd` is a `Even`
+  --> join_refinements.ck:63:30
+   |
+63 |     let x = if c then a else b
+   |                              ^ `b` holds `Odd` values where `Even` values are expected
+   = note: it needs `n % 2 == 0`
+   = note: facts in scope: `not (c)`
+   = note: counterexample: c = False, n = 1
+   = help: give the values the type `Even` where they are built, so that each is checked there
+
+error[E0450]: cannot prove that every `Even` is a `Odd`
+  --> join_refinements.ck:63:30
+   |
+63 |     let x = if c then a else b
+   |                              ^ `b` holds `Even` values where `Odd` values are expected
+   = note: it needs `n % 2 == 1`
+   = note: facts in scope: `not (c)`
+   = note: counterexample: c = False, n = 0
+   = help: give the values the type `Odd` where they are built, so that each is checked there
+
+join_refinements.ck: 6 errors, 0 warnings

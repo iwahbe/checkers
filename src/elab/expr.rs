@@ -108,10 +108,13 @@ impl Elab {
         // unless the call it is passed to, or the function returning it,
         // already checks that alias, or its branches did.
         // A class's type with a base type (#360): only its own values.
-        if !covered && !compound && !matches!(t, Tm::Error) {
+        // A branch whose type is the branches' join (§7.5) is compared with
+        // nothing.
+        let branch = self.join_of(expected).is_some();
+        if !covered && !compound && !branch && !matches!(t, Tm::Error) {
             self.check_based(cx, expected, inferred.as_ref(), e.span);
         }
-        if !covered && !returned && !compound && !matches!(t, Tm::Error) {
+        if !covered && !returned && !compound && !branch && !matches!(t, Tm::Error) {
             if let Some((d, args)) = self.refined_alias(expected) {
                 let already = inferred.as_ref().is_some_and(|ty| self.same_refinement(cx.lvl(), ty, expected));
                 if !already {
@@ -199,6 +202,14 @@ impl Elab {
                 };
                 let pty = anon.as_ref().map_or_else(|| (**a).clone(), |(base, _)| base.clone());
                 let l = cx.bind(&name, pty, *m);
+                // Its type equations hold in the body (SPEC §9.3).
+                let givens_before = match self.refined_alias(a) {
+                    Some((d, args)) if anon.is_some() => {
+                        let eqs = self.alias_givens(d, &args, &Val::var(l));
+                        self.assume_teqs(eqs)
+                    }
+                    _ => self.givens.len(),
+                };
                 if let Some((_, preds)) = anon {
                     for c in preds {
                         let mut env = c.args;
@@ -230,6 +241,7 @@ impl Elab {
                 };
                 self.post_target = saved_post;
                 self.fn_result = saved_result;
+                self.givens.truncate(givens_before);
                 cx.pop();
                 let lam = Tm::Lam(nm, *m, Icit::Expl, Rc::new(t));
                 // A closure that holds what must be used exactly once, where
@@ -356,14 +368,17 @@ impl Elab {
                 // A call's result type is solved with the expected type
                 // before its arguments are checked (`presolve_result`), unless
                 // the expected type is itself still unknown.
-                if matches!(e.kind, ExprKind::App(..)) && (dict || !matches!(self.force(expected), Val::Neutral(Head::Meta(_), _))) {
+                // Nor a branch's whose type is the branches' join (§7.5): an
+                // earlier branch's type doesn't decide a later one's.
+                let join = self.join_of(expected);
+                if matches!(e.kind, ExprKind::App(..)) && (dict || join.is_none() && !matches!(self.force(expected), Val::Neutral(Head::Meta(_), _))) {
                     self.app_expected = Some(unrefined.clone().unwrap_or_else(|| expected.clone()));
                 }
                 // A lambda as a branch of an `if` or `match` whose type is
                 // inferred: its type says, at each arrow, whether it holds
                 // what must be used exactly once (§8.4); its parameters'
                 // types are the earlier branches'.
-                if matches!(e.kind, ExprKind::Lambda(..)) && self.join_of(expected).is_some() {
+                if matches!(e.kind, ExprKind::Lambda(..)) && join.is_some() {
                     self.lam_doms = Some(exp.clone());
                 }
                 let (t, ty) = self.infer(cx, e);
@@ -380,17 +395,10 @@ impl Elab {
                         let _ = unify(&self.g, cx.lvl(), &ty, &base);
                     }
                 }
-                // A branch of an `if` or `match` whose type is inferred
-                // (#616): its range joins the others'; the branches share
-                // only their base type.
-                let shared = match self.join_of(expected) {
-                    Some(m) => {
-                        let r = self.type_range(&ty);
-                        self.join_branch(m, r);
-                        if r.is_some() { self.arith_base(&ty) } else { ty.clone() }
-                    }
-                    None => ty.clone(),
-                };
+                // A branch of an `if` or `match` whose type is inferred: the
+                // branches share their type without its refinements, which
+                // their join decides (§7.5).
+                let shared = if join.is_some() { self.join_skeleton(&ty) } else { ty.clone() };
                 if let Some(u) = &unrefined {
                     let _ = unify(&self.g, cx.lvl(), u, &shared);
                 }
@@ -407,6 +415,9 @@ impl Elab {
                 // dictionary, is checked to refine the class's by the prover
                 // (#225, E0371).
                 if self.refined_in_dict(t.head()) {
+                    if let Some(m) = join {
+                        self.joins.entry(m).or_default().push(super::join::JoinBranch { ty: ty.clone(), cx: cx.clone(), tm: t.clone(), span: e.span });
+                    }
                     self.last_inferred = Some(ty);
                     return t;
                 }
@@ -431,6 +442,13 @@ impl Elab {
                     }
                     _ => ty,
                 };
+                // A branch's type is one of those the join is of: by itself,
+                // compared with nothing.
+                if let Some(m) = join {
+                    self.joins.entry(m).or_default().push(super::join::JoinBranch { ty: ty.clone(), cx: cx.clone(), tm: t.clone(), span: e.span });
+                    self.last_inferred = Some(ty);
+                    return t;
+                }
                 let mut gained = self.refined_mismatch(cx, expected, &ty, e.span);
                 // A class's type at an instance not found yet (`Seq.Elem` of
                 // `Seq.uncons xs`, #190): find the instances the types known
@@ -695,11 +713,12 @@ impl Elab {
                 // value that isn't a variable (`(\a b -> …) 1 "two"`), a
                 // type depending on `a` couldn't be solved.
                 let tys: Vec<Val> = pats.iter().map(|_| self.fresh_meta_val(cx)).collect();
-                // The types an earlier branch gave them (`join_once`).
+                // The types an earlier branch gave them (`join_once`),
+                // without their refinements (§7.5).
                 if let Some(mut cur) = self.lam_doms.take() {
                     for (k, a) in tys.iter().enumerate() {
                         let Val::Pi(_, _, Icit::Expl, dom, c, _) = self.force(&cur) else { break };
-                        let _ = unify(&self.g, start + k, a, &dom);
+                        let _ = unify(&self.g, start + k, a, &self.join_skeleton(&dom));
                         cur = apply_closure(&self.g, &c, Val::var(start + k));
                     }
                 }
@@ -756,22 +775,24 @@ impl Elab {
                 (t, tyv)
             }
             ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Block(..) | ExprKind::Try(..) => {
+                // The type is the join of the branches' (§7.5).
                 let mv = self.fresh_meta_val(cx);
-                // Numbers from the branches: the hull of their ranges (#616).
                 let m = match &mv {
                     Val::Neutral(Head::Meta(m), _) => Some(*m),
                     _ => None,
                 };
                 if let Some(m) = m {
-                    self.joins.insert(m, super::interval::Join::Empty);
+                    self.joins.insert(m, Vec::new());
                 }
+                let facts = cx.facts.len();
                 let t = self.check(cx, e, &mv, false);
-                match m.and_then(|m| self.joins.remove(&m)) {
-                    Some(super::interval::Join::Range(r)) => {
-                        let ty = self.range_type(r);
-                        (t, ty)
-                    }
-                    _ => (t, mv),
+                let branches = m.and_then(|m| self.joins.remove(&m)).unwrap_or_default();
+                if branches.is_empty() {
+                    return (t, mv);
+                }
+                match self.join_branches(cx, facts, &branches) {
+                    Some(ty) => (t, ty),
+                    None => (t, self.first_branch_type(&branches)),
                 }
             }
             ExprKind::Par(items) => {
@@ -1033,7 +1054,7 @@ impl Elab {
 
     pub fn if_tm(&self, c: Tm, t: Tm, f: Tm) -> Tm {
         let (Some(tc), Some(fc)) = (self.g.well_known.true_con, self.g.well_known.false_con) else { return Tm::Error };
-        Tm::Case(Rc::new(c), Rc::new(CaseTm { branches: vec![(fc, 0, f), (tc, 0, t)], lits: vec![], default: None }))
+        Tm::Case(Rc::new(c), Rc::new(CaseTm { branches: vec![(fc, 0, f), (tc, 0, t)], lits: vec![], default: None, moot: Vec::new() }))
     }
 
     pub fn bool_lit(&self, b: bool) -> Tm {
@@ -1227,8 +1248,8 @@ impl Elab {
         let joined = self.joined_params(cx, &fty, &args, &ready, meta_start);
         let mut joins = Vec::new();
         let applied = (ft.spine().1.len(), fty.clone());
-        let mut t = ft;
-        let mut ty = fty;
+        let mut t = ft.clone();
+        let mut ty = fty.clone();
         let head_text = self.src_text(head.span);
         let saved_arg_of = self.arg_of.replace(head_text);
         for (k, a) in args.iter().enumerate() {
@@ -1306,7 +1327,7 @@ impl Elab {
             return (Tm::Error, Val::Error);
         }
         // A call with effects is a value of its own (§7.1).
-        let t = self.mark_effects(cx, t, &ty);
+        let t = self.mark_effects(cx, t, &ty, (&ft, &fty));
         let ty = self.partial_once(cx, &t, applied, ty);
         (t, ty)
     }
@@ -1437,6 +1458,10 @@ impl Elab {
             let mut found: Option<Val> = None;
             let mut constants = Vec::new();
             let mut target = None;
+            // A value whose type holds the parameter in an invariant
+            // position (`Cell a`) decides it exactly (§7.5): no join may
+            // widen it, and the other values are checked against it.
+            let mut exact = false;
             for a in &args {
                 let Some(&(_, own)) = a.metas.iter().find(|(x, _)| *x == m) else { continue };
                 let q = quote(&self.g, cx.lvl(), &a.dom);
@@ -1446,6 +1471,15 @@ impl Elab {
                     target = Some(self.eval(cx, &app));
                 }
                 let v = force_meta(&self.g, v);
+                if exact {
+                    continue;
+                }
+                if !matches!(v, Val::Neutral(Head::Meta(_), _)) && self.holds_invariantly(&a.dom, m) {
+                    found = Some(v);
+                    constants.clear();
+                    exact = true;
+                    continue;
+                }
                 if matches!(v, Val::Neutral(Head::Meta(_), _)) {
                     // A number whose type isn't decided yet: its value's
                     // range, as for a branch (#616), once another value
@@ -1457,13 +1491,13 @@ impl Elab {
                 }
                 found = Some(match found {
                     None => v,
-                    Some(j) => self.join_types(&j, &v),
+                    Some(j) => self.join_types(cx, &j, &v),
                 });
             }
             if let Some(j) = &mut found {
                 for n in constants {
                     let c = self.range_type(super::interval::Range::exact(n));
-                    *j = self.join_types(j, &c);
+                    *j = self.join_types(cx, j, &c);
                 }
             }
             if let (Some(t), Some(j)) = (target, found) {
@@ -1557,6 +1591,45 @@ impl Elab {
         }
     }
 
+    /// A deferred type application's conditions (`DeferredCond`), in the
+    /// signature's context `cx`, every precondition known. The application
+    /// may be under binders of its own, a function type's parameters
+    /// (`g~(n~Nat -> Box (n + 1))`): those are bound again after the
+    /// signature's locals, with their types and the facts known of them
+    /// where it was written, so its conditions are asked for every value of
+    /// them (#949).
+    pub fn oblige_deferred_cond(&mut self, cx: &Cx, d: DeferredCond) {
+        let at = &d.cx;
+        // The locals the two contexts share: the same bindings, not merely
+        // locals at the same levels (a function type's parameter takes the
+        // level of a later parameter of the signature).
+        let base = (0..at.lvl().min(cx.lvl()))
+            .take_while(|&k| Rc::ptr_eq(&at.locals[k].name, &cx.locals[k].name))
+            .count();
+        if base == at.lvl() {
+            return self.oblige_ty_conds(cx, d.span, d.tid, d.env);
+        }
+        // A value over `at`'s first `n` locals, with those after `base`
+        // moved to after `cx`'s.
+        let l = cx.lvl();
+        let moved = |g: &crate::core::Globals, n: usize, v: &Val| -> Val {
+            let env: crate::core::Env = (0..n).map(|k| Val::var(if k < base { k } else { l + k - base })).collect::<Vec<_>>().into();
+            eval(g, &env, &quote(g, n, v))
+        };
+        let mut inner = cx.clone();
+        for k in base..at.lvl() {
+            let ty = moved(&self.g, k, &at.locals[k].ty);
+            inner.bind(&at.locals[k].name, ty, Mult::Zero);
+        }
+        for (len, f) in at.facts.iter() {
+            if *len > base {
+                inner.assume(moved(&self.g, at.lvl(), f));
+            }
+        }
+        let env = d.env.iter().map(|v| moved(&self.g, at.lvl(), v)).collect();
+        self.oblige_ty_conds(&inner, d.span, d.tid, env);
+    }
+
     /// Preconditions of a call and invariants of a constructor application (§7.1).
     fn call_obligations(&mut self, cx: &Cx, t: &Tm, span: Span, head_span: Span, typed: bool) {
         self.spec_calls(cx, t, span);
@@ -1611,7 +1684,7 @@ impl Elab {
             Tm::TyCon(tid) => {
                 // Its type equations (#209), outside a signature (which
                 // asks them of its result's type only).
-                if self.ty_cond_defer.is_none() && args.len() >= self.g.tys[tid.0 as usize].params.len() {
+                if !self.sig_types && args.len() >= self.g.tys[tid.0 as usize].params.len() {
                     if let Some(teqs) = self.ty_teqs.get(tid).cloned() {
                         let env: Vec<Val> = args.iter().map(|a| self.eval(cx, a)).collect();
                         for q in teqs {
@@ -1626,7 +1699,7 @@ impl Elab {
                 }
                 let env: Vec<Val> = args.iter().map(|a| self.eval(cx, a)).collect();
                 if let Some(d) = &mut self.ty_cond_defer {
-                    d.push((span, *tid, env));
+                    d.push(DeferredCond { span, tid: *tid, env, cx: cx.clone() });
                     return;
                 }
                 self.oblige_ty_conds(cx, span, *tid, env);
@@ -2511,6 +2584,8 @@ impl Elab {
                 let av = self.eval(cx, &at);
                 if let Some((d, args)) = pre {
                     let callee = self.arg_of.clone().unwrap_or_else(|| "the function".into());
+                    // Its type equations (SPEC §9.3), at this argument.
+                    self.want_alias_teqs(cx, d, &args, &av, from.to(a.span), &callee);
                     for c in self.alias_chain(Some(cx), d, args) {
                         let notes = c.notes(&c.pred.text);
                         let mut env = c.args;
@@ -3348,6 +3423,7 @@ impl Elab {
         let okv = format!("$ok{}", cx.lvl());
         let it_val = self.eval(cx, &it);
         let l = cx.bind(&okv, payload_ty, Mult::Many);
+        cx.locals[l].part_of = Some(Rc::new(it.clone()));
         // On this path the value was `Ok x` / `Some x` (§7.1).
         let mut ok_args: Vec<Val> = payload.to_vec();
         ok_args.push(Val::var(l));
@@ -3396,7 +3472,7 @@ impl Elab {
         let _ = ok_first;
         let mut branches = vec![(ok_con, ok_n, ok_body), (err_con, err_n, err_body)];
         branches.sort_by_key(|b| self.g.cons[b.0 .0 as usize].tag);
-        Tm::Case(Rc::new(it), Rc::new(CaseTm { branches, lits: vec![], default: None }))
+        Tm::Case(Rc::new(it), Rc::new(CaseTm { branches, lits: vec![], default: None, moot: Vec::new() }))
     }
     /// `let pat = t` (t already elaborated) followed by the rest of the block.
     #[allow(clippy::too_many_arguments)]

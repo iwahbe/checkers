@@ -3,7 +3,7 @@ error[E0450]: `auto` cannot prove `debug s == debug (string.bytes s)`
    |
 11 |         auto
    |         ^^^^ the goal here
-   = note: `bytes` is built into `std.string`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   = note: counterexample: s = "\u{4}"
    = help: split into cases with `match`, or add facts with `have`
 
 error[E0450]: cannot prove `r`, the postcondition of `through`
@@ -12,7 +12,7 @@ error[E0450]: cannot prove `r`, the postcondition of `through`
 16 | fn through s -> r : s~String, r~Bool, r
    |                                       ^ promised here
    = note: for the value returned on line 17: `shown (Some s) == shown (Some (string.bytes s))`
-   = note: `bytes` is built into `std.string`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   = note: counterexample: s = "\u{4}"
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 debug_by_type.ck: 2 errors, 0 warnings

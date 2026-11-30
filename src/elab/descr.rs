@@ -201,27 +201,38 @@ impl Elab {
             self.g.well_known.debug =
                 self.g.defs.iter().position(|d| &*d.module == "std.string" && &*d.name == "debug" && d.body.is_none()).map(|i| DefId(i as u32));
         }
+        // The functions whose requirements this call changes: only theirs
+        // are copied out at the end, not every function's after each group
+        // of a module's declarations (#926).
+        let mut changed_reqs: Vec<DefId> = Vec::new();
         if let Some(debug) = self.g.well_known.debug {
             if !self.desc_reqs.contains_key(&debug) {
                 if let Some((k, name)) = self.type_formers(debug).into_iter().next() {
                     self.desc_reqs.entry(debug).or_default().insert(k, EqReq { root: debug, param: name });
+                    changed_reqs.push(debug);
                 }
             }
         }
         // An instance whose class's types are built from its own types: its
-        // dictionary keeps their descriptors.
-        let defs: Vec<DefId> = self.instances.values().flatten().filter(|i| i.module == self.cur).map(|i| i.def).collect();
-        for d in defs {
-            let Some(body) = self.g.defs[d.0 as usize].body.clone() else { continue };
+        // dictionary keeps their descriptors. Each dictionary once, when its
+        // body is known.
+        let mut waiting = Vec::new();
+        for d in std::mem::take(&mut self.dicts_to_describe) {
+            let Some(body) = self.g.defs[d.0 as usize].body.clone() else {
+                waiting.push(d);
+                continue;
+            };
             let mut vars = BTreeSet::new();
             self.dict_type_vars(&body, 0, &mut vars);
             let names = self.type_formers(d);
             for l in vars {
                 if let Some((_, name)) = names.iter().find(|(k, _)| *k == l) {
                     self.desc_reqs.entry(d).or_default().entry(l).or_insert(EqReq { root: d, param: name.clone() });
+                    changed_reqs.push(d);
                 }
             }
         }
+        self.dicts_to_describe = waiting;
         loop {
             let mut changed = false;
             for i in insts {
@@ -240,6 +251,7 @@ impl Elab {
                                 let name = names.iter().find(|(q, _)| *q == p).map(|(_, n)| n.clone()).unwrap_or_else(|| why.param.clone());
                                 e.insert(EqReq { root: why.root, param: name });
                                 changed = true;
+                                changed_reqs.push(caller);
                             }
                         }
                     }
@@ -249,8 +261,10 @@ impl Elab {
                 break;
             }
         }
-        for (d, reqs) in &self.desc_reqs {
-            self.g.well_known.desc_params.insert(*d, reqs.keys().copied().collect());
+        changed_reqs.sort_unstable();
+        changed_reqs.dedup();
+        for d in changed_reqs {
+            self.g.well_known.desc_params.insert(d, self.desc_reqs[&d].keys().copied().collect());
         }
         let mut reported = BTreeSet::new();
         for i in insts {

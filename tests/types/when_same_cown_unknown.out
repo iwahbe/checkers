@@ -1,0 +1,17 @@
+error[E0450]: cannot prove `c != c`, required for a `when` to hold its cowns
+  --> when_same_cown_unknown.ck:10:21
+   |
+10 |     when a = c, b = c using sched
+   |                     ^ `c` is already held here as `a`
+   = note: `new` is built into `std.cown`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   = help: a `when` holds each cown once: name `c` once
+
+error[E0450]: cannot prove `c != d`, required for a `when` to hold its cowns
+  --> when_same_cown_unknown.ck:17:5
+   |
+17 |     when a = c, b = d using sched
+   |     ^^^^^^^^^^^^^^^^^ this `when` holds `c` and `d`
+   = note: `new` is built into `std.cown`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   = help: show that they differ where they come from: a precondition such as `c != d`, or a cown made here with `cown.new`, which differs from every cown in scope
+
+when_same_cown_unknown.ck: 2 errors, 0 warnings

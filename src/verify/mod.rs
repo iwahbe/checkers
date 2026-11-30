@@ -215,21 +215,71 @@ fn modules_dir_for(std: bool) -> Option<std::path::PathBuf> {
     cache_for(std).map(|d| d.join("modules"))
 }
 
-const MODULE_HEADER: &str = "checkers module 4";
+const MODULE_HEADER: &str = "checkers module 5";
 
-/// Modules this process has verified, by key: a doc comment's code block
-/// imports the module it is in, and the standard library, all just verified
-/// (#642 k).
-pub(crate) static VERIFIED: std::sync::Mutex<Option<std::collections::HashMap<String, Remembered>>> = std::sync::Mutex::new(None);
+/// A module's key (`module_keys`), in two forms, each standing for
+/// exactly what the module's proofs and `check`s can depend on.
+#[derive(Clone, Debug)]
+pub struct ModuleKey {
+    /// In this process: each text it covers by its number (`text_number`).
+    process: String,
+    /// Its name in `modules/`, if it has one: the name of the key's text,
+    /// each text in it named in turn, all kept in `modules/texts/` and
+    /// compared (`kept_name`). None where nothing is remembered, or where a
+    /// different text is kept under one of those digests.
+    disk: Option<String>,
+}
+
+/// Modules this process has verified, by their keys' `process` form: a doc
+/// comment's code block imports the module it is in, and the standard
+/// library, all just verified (#642 k).
+static VERIFIED: std::sync::Mutex<Option<std::collections::HashMap<String, Remembered>>> = std::sync::Mutex::new(None);
 
 /// Module `m`, verified under `key` before, by this process or (beside
 /// Z3's answers) an earlier one, if it was.
-pub fn recall(m: &str, key: &str) -> Option<Remembered> {
-    let memo = VERIFIED.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(|x| x.get(key).cloned());
+pub fn recall(m: &str, key: &ModuleKey) -> Option<Remembered> {
+    let memo = VERIFIED.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(|x| x.get(&key.process).cloned());
     if memo.is_some() {
         return memo;
     }
-    remembered(m, key)
+    remembered(m, key.disk.as_deref()?)
+}
+
+/// The number of `text` in this process: texts get the same number exactly
+/// when they are equal (a hash only finds the text to compare).
+fn text_number(text: &str) -> usize {
+    static TEXTS: std::sync::Mutex<Option<std::collections::HashMap<String, usize>>> = std::sync::Mutex::new(None);
+    let mut texts = TEXTS.lock().unwrap_or_else(|p| p.into_inner());
+    let texts = texts.get_or_insert_with(Default::default);
+    if let Some(n) = texts.get(text) {
+        return *n;
+    }
+    let n = texts.len();
+    texts.insert(text.to_string(), n);
+    n
+}
+
+/// The name `text` goes by in `dir`: its digest, if the text kept under
+/// that digest there is `text` (kept there now if none is), and None if a
+/// different text is, or it can't be kept. A text is kept once and never
+/// replaced, so two different texts never go by one name, in this process
+/// or another, whatever their digests.
+pub(crate) fn kept_name(dir: &std::path::Path, text: &[u8]) -> Option<String> {
+    let d = digest_bytes(text);
+    let path = dir.join(&d);
+    let same = |path: &std::path::Path| std::fs::read(path).is_ok_and(|kept| kept == text);
+    if same(&path) {
+        return Some(d);
+    }
+    // Kept whole or not at all, and never over another text: written
+    // elsewhere, then linked to its name, which fails if it has one.
+    std::fs::create_dir_all(dir).ok()?;
+    let tmp = dir.join(format!("{d}.{}", crate::known_cache::unique()));
+    std::fs::write(&tmp, text).ok()?;
+    let linked = std::fs::hard_link(&tmp, &path);
+    let _ = std::fs::remove_file(&tmp);
+    // Linked, or kept meanwhile by another process: the same text?
+    (linked.is_ok() || same(&path)).then_some(d)
 }
 
 /// Each module's key (#628): its name and text, the text of every program
@@ -240,7 +290,7 @@ pub fn recall(m: &str, key: &str) -> Option<Remembered> {
 /// executable. None for a module without its text, or depending on one.
 /// Computed once per program, and again if more modules have been loaded
 /// since (a key read while checking names the modules loaded then).
-pub fn module_keys(e: &Elab) -> std::rc::Rc<std::collections::HashMap<String, String>> {
+pub fn module_keys(e: &Elab) -> crate::elab::ModuleKeys {
     if let Some((n, keys)) = &*e.module_keys.borrow() {
         if *n == e.modules.len() {
             return keys.clone();
@@ -251,10 +301,10 @@ pub fn module_keys(e: &Elab) -> std::rc::Rc<std::collections::HashMap<String, St
     keys
 }
 
-fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, String> {
-    use std::collections::HashMap;
+fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, ModuleKey> {
     use std::collections::BTreeSet;
-    let mut std_mods: Vec<&String> = e.modules.keys().filter(|m| m.starts_with("std.")).collect();
+    use std::collections::HashMap;
+    let mut std_mods: Vec<&String> = e.modules.keys().filter(|m| is_std(m)).collect();
     std_mods.sort();
     let mut std_text = String::new();
     for m in std_mods {
@@ -262,18 +312,26 @@ fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, String> {
             std_text += &format!("module {m} {}\n{}\n", f.text.len(), f.text);
         }
     }
-    let tool = format!("{} z3 {} std {}", tool_identity(), z3_version().unwrap_or_default(), digest(&std_text));
-    // Each module's text, hashed once; the standard library's is in `tool`.
-    let texts: HashMap<&str, String> =
-        e.modules.keys().filter(|m| !m.starts_with("std.")).filter_map(|m| Some((m.as_str(), digest(&e.sources.get(m)?.text)))).collect();
+    let tool = format!("{} z3 {}", tool_identity(), z3_version().unwrap_or_default());
+    // Where the texts of the standard library's keys are kept, and the others'.
+    let dirs = [false, true].map(|std| modules_dir_for(std).map(|d| d.join("texts")));
+    // Each text's name in each, found once: by the module it is the text
+    // of, the standard library's by "".
+    let mut names: HashMap<(bool, String), Option<String>> = HashMap::new();
+    let mut name = |std: bool, m: &str, text: &str| -> Option<String> {
+        let dir = dirs[std as usize].as_ref()?;
+        names.entry((std, m.to_string())).or_insert_with(|| kept_name(dir, text.as_bytes())).clone()
+    };
+    let std_number = text_number(&std_text);
     let edges = |m: &str| {
         let imports = e.module_deps.get(m).into_iter().flatten();
         let instances = e.instance_deps.get(m).into_iter().flatten();
-        imports.chain(instances).filter(|d| !d.starts_with("std.")).cloned().collect::<Vec<String>>()
+        imports.chain(instances).filter(|d| !is_std(d)).cloned().collect::<Vec<String>>()
     };
     let mut keys = HashMap::new();
     'modules: for m in e.modules.keys() {
         let Some(text) = e.sources.get(m) else { continue };
+        let std = is_std(m);
         // Everything it depends on; a cycle through instances is fine.
         let mut seen = BTreeSet::new();
         let mut todo = edges(m);
@@ -282,19 +340,22 @@ fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, String> {
                 todo.extend(edges(&d));
             }
         }
-        let mut input = format!("{tool}\nmodule {m}\n");
+        // Each text by its number here, and by its kept name on disk.
+        let mut process = format!("{tool}\nstd {std_number}\nmodule {m} {}\n", text_number(&text.text));
+        let mut disk = (|| Some(format!("{MODULE_HEADER}\n{tool}\nstd {}\nmodule {m} {}\n", name(std, "", &std_text)?, name(std, m, &text.text)?)))();
         for d in &seen {
-            let Some(k) = texts.get(d.as_str()) else { continue 'modules };
-            input += &format!("uses {d} {k}\n");
+            let Some(f) = e.sources.get(d) else { continue 'modules };
+            process += &format!("uses {d} {}\n", text_number(&f.text));
+            disk = disk.and_then(|k| Some(format!("{k}uses {d} {}\n", name(std, d, &f.text)?)));
         }
-        input += &text.text;
-        keys.insert(m.clone(), digest(&input));
+        let disk = disk.and_then(|k| kept_name(dirs[std as usize].as_ref()?, k.as_bytes()));
+        keys.insert(m.clone(), ModuleKey { process, disk });
     }
     keys
 }
 
-/// Module `m`, verified under `key`, if it was.
-pub fn remembered(m: &str, key: &str) -> Option<Remembered> {
+/// Module `m`, verified under the key named `key` on disk, if it was.
+fn remembered(m: &str, key: &str) -> Option<Remembered> {
     let text = std::fs::read_to_string(modules_dir_of(m)?.join(key)).ok()?;
     let mut lines = text.lines();
     if lines.next()? != MODULE_HEADER {
@@ -351,9 +412,12 @@ fn unflatten(line: &str) -> Option<Diagnostic> {
     Some(d)
 }
 
-/// Remember that module `m`, under `key`, verified with `v`.
-pub fn remember(m: &str, key: &str, v: &Verified) {
-    let Some(dir) = modules_dir_of(m) else { return };
+/// Remember that module `m`, under `key`, verified with `v`: in this
+/// process, and on disk where its key has a name there.
+pub fn remember(m: &str, key: &ModuleKey, v: &Verified) {
+    let r = Remembered { proved: v.proved, warnings: v.diags.iter().filter(|d| d.code == "W022").cloned().collect() };
+    VERIFIED.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_with(Default::default).insert(key.process.clone(), r);
+    let (Some(dir), Some(key)) = (modules_dir_of(m), &key.disk) else { return };
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
@@ -441,19 +505,61 @@ fn ask(query: &str) -> Answer {
     answer(ask_out(query))
 }
 
+/// Z3's answers in this process, by query. A query is kept as the numbers
+/// of its lines, each distinct line kept once and numbered in the order
+/// first seen: two queries have the same numbers exactly when their texts
+/// are the same, so an answer is found by the whole text (a hash only
+/// picks where to look), at a few bytes a line for the lines queries share.
+#[derive(Default)]
+struct Memo {
+    lines: HashMap<Box<str>, u32>,
+    answers: HashMap<(Box<[u32]>, bool), String>,
+}
+
+impl Memo {
+    /// `query` as the numbers of its lines, and whether it ends with a
+    /// newline (which `split_terminator` drops); `None` if it has a line
+    /// no query kept has.
+    fn find(&self, query: &str) -> Option<(Box<[u32]>, bool)> {
+        let lines = query.split_terminator('\n').map(|l| self.lines.get(l).copied()).collect::<Option<_>>()?;
+        Some((lines, query.ends_with('\n')))
+    }
+
+    /// The answer kept for `query`, if any.
+    fn answer(&self, query: &str) -> Option<String> {
+        self.answers.get(&self.find(query)?).cloned()
+    }
+
+    /// Keep `out` as the answer to `query`, numbering its new lines.
+    fn keep(&mut self, query: &str, out: &str) {
+        let lines = query
+            .split_terminator('\n')
+            .map(|l| match self.lines.get(l) {
+                Some(&n) => n,
+                None => {
+                    let n = self.lines.len() as u32;
+                    self.lines.insert(l.into(), n);
+                    n
+                }
+            })
+            .collect();
+        self.answers.insert((lines, query.ends_with('\n')), out.to_string());
+    }
+}
+
 /// Z3's output for one SMT-LIB script, from the cache or a fresh Z3 context.
 fn ask_out(query: &str) -> String {
     ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // The same query asked twice in this process: Z3's answer depends only
-    // on the text, so it is reused (#639). Kept by the text's digest, as
-    // known values are (§8.9): the texts of every query a process asks
-    // would take far more memory than the answers (#768).
-    static MEMO: std::sync::Mutex<Option<std::collections::HashMap<u128, String>>> = std::sync::Mutex::new(None);
-    let key = digest128(query);
+    // on the text, so it is reused (#639), found by the whole text. Each
+    // query is kept as its lines, each distinct line once (`Memo`): the
+    // queries of a module share most of their lines, and their texts in
+    // full would take far more memory than the answers (#768).
+    static MEMO: std::sync::Mutex<Option<Memo>> = std::sync::Mutex::new(None);
     let memo = |out: &str| {
-        MEMO.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(key, out.to_string());
+        MEMO.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).keep(query, out);
     };
-    if let Some(out) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&key)).cloned() {
+    if let Some(out) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.answer(query)) {
         REUSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return out;
     }
@@ -651,7 +757,9 @@ fn ask_produced_out(n: usize, mut produce: impl FnMut(usize) -> Option<String>, 
             }
         }
         // The texts queued, by digest: not the texts themselves, which
-        // would hold every query at once.
+        // would hold every query at once. Only the order of asking depends
+        // on it: a text whose digest was seen waits for the others, and
+        // `ask_out` finds its answer by the whole text.
         let mut seen = std::collections::HashSet::new();
         for i in 0..n {
             let Some(t) = produce(i) else { continue };
@@ -1269,13 +1377,13 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
     let and = |a: Tm, b: Tm| {
         Tm::Case(
             std::rc::Rc::new(a),
-            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, Tm::ConApp(fc, vec![])), (tc, 0, b)], lits: vec![], default: None }),
+            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, Tm::ConApp(fc, vec![])), (tc, 0, b)], lits: vec![], default: None, moot: Vec::new() }),
         )
     };
     let or = |a: Tm, b: Tm| {
         Tm::Case(
             std::rc::Rc::new(a),
-            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, b), (tc, 0, Tm::ConApp(tc, vec![]))], lits: vec![], default: None }),
+            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, b), (tc, 0, Tm::ConApp(tc, vec![]))], lits: vec![], default: None, moot: Vec::new() }),
         )
     };
     // The obligation at each call, for each combination.
@@ -1673,17 +1781,9 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
         o.ctx.iter().filter(|l| crate::core::is_nat(&e.g, &l.ty)).map(|l| format!("{} >= 0", l.name)).collect();
     let mut shown: Vec<String> = implied.clone();
     for f in &o.facts {
-        let s = crate::core::show_marked(&e.g, &names, &quote(&e.g, lvl, f));
-        // `… == True` and `… == False` by their text, the marks aside.
-        let plain = crate::core::plain(&s);
-        let lhs = s.rfind(" == ").map(|i| &s[..i]);
-        let s = match (plain.ends_with(" == True").then_some(lhs).flatten(), plain.ends_with(" == False").then_some(lhs).flatten()) {
-            (Some(t), _) => t.to_string(),
-            (_, Some(f)) if f.starts_with('(') => format!("not {f}"),
-            (_, Some(f)) => format!("not ({f})"),
-            _ => s,
-        };
-        if !shown.contains(&s) && !s.contains('$') {
+        let s = crate::elab::shown_fact(crate::core::show_marked(&e.g, &names, &quote(&e.g, lvl, f)));
+        // `True` says nothing (a fact about new cowns of different types).
+        if !shown.contains(&s) && !s.contains('$') && crate::core::plain(&s) != "True" {
             shown.push(s);
         }
     }
@@ -1975,18 +2075,26 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     if let Some(n) = facts_note(e, o).filter(|_| !matches!(o.kind, ObKind::Uncovered { .. })) {
         d = d.with_note(n);
     }
-    // Sealed functions from other modules (#537) are only known by their contracts.
+    // Sealed functions from other modules (#537): what the prover knows
+    // of the first it can't see into, by how its calls are translated (a
+    // builtin may be translated exactly).
     let mut sealed = Vec::new();
     let lvl = o.ctx.len();
     crate::elab::collect_sealed(&quote(&e.g, lvl, &o.goal), &e.g, &o.module, &mut sealed);
+    sealed.retain(|s| !smt::known(e, &o.module, s.def, s.class_fn).sees_into());
     let names: Vec<crate::core::Name> = o.ctx.iter().map(|l| l.name.clone()).collect();
+    // What the prover is given of a function it can't see into.
+    let knows = |d, class_fn, whose: &str| match smt::known(e, &o.module, d, class_fn) {
+        smt::Known::Postconditions => format!("here the prover knows only {whose} postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`"),
+        _ => format!("{whose} signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`"),
+    };
     // A class's default another module seals (#338).
-    let hidden_default = sealed.is_empty().then(|| e.hidden_default_in(&quote(&e.g, lvl, &o.goal))).flatten().map(|c| {
-        format!(
-            "`{}` at `{}` is the default of class `{}`, sealed in `{}`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`",
-            c.name, c.at, c.class, c.module
-        )
-    });
+    let hidden_default = sealed
+        .is_empty()
+        .then(|| e.hidden_default_in(&quote(&e.g, lvl, &o.goal)))
+        .flatten()
+        .filter(|(d, via, _)| !smt::known(e, &o.module, *d, *via).sees_into())
+        .map(|(d, via, c)| format!("`{}` at `{}` is the default of class `{}`, sealed in `{}`: {}", c.name, c.at, c.class, c.module, knows(d, via, "its")));
     let sealed_note = sealed.first().map(|s| {
         let info = &e.g.defs[s.def.0 as usize];
         let (subject, plural, hidden) = e.sealed_subject(&o.module, s, &names);
@@ -1995,9 +2103,9 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
         if hidden {
             let uses = if plural { "use" } else { "uses" };
             let how = if info.body.is_none() { "built into it" } else { "sealed there" };
-            format!("{subject} {uses} a private function of `{}`, {how}: here the prover knows only that function's postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`", info.module)
+            format!("{subject} {uses} a private function of `{}`, {how}: {}", info.module, knows(s.def, s.class_fn, "that function's"))
         } else {
-            format!("{subject} is {how} `{}`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`", info.module)
+            format!("{subject} is {how} `{}`: {}", info.module, knows(s.def, s.class_fn, "its"))
         }
     });
     let sealed_note = sealed_note.or(hidden_default);
@@ -2525,6 +2633,24 @@ mod tests {
         let query = super::options(super::FIRST_RLIMIT) + "(assert false)\n(check-sat)\n";
         let results = super::ask_all_out(&[None, Some(query.clone()), None, Some(query)]);
         assert_eq!(results, [None, Some("unsat\n".into()), None, Some("unsat\n".into())]);
+    }
+
+    /// Z3's answers in this process are found by the whole query: texts
+    /// differing anywhere, by a line or a final newline alone, are told
+    /// apart, and a text given again finds its answer.
+    #[test]
+    fn answers_are_found_by_the_whole_query() {
+        let mut m = super::Memo::default();
+        let queries = ["", "\n", "\n\n", "a", "a\n", "a\n\n", "\na", "a\nb", "a\nb\n", "b\na", "ab", "a\n\nb"];
+        for (i, q) in queries.iter().enumerate() {
+            assert_eq!(m.answer(q), None, "{q:?} isn't kept yet");
+            m.keep(q, &i.to_string());
+        }
+        for (i, q) in queries.iter().enumerate() {
+            assert_eq!(m.answer(q), Some(i.to_string()), "{q:?}");
+        }
+        assert_eq!(m.answer("c"), None);
+        assert_eq!(m.answer("a\nc"), None);
     }
 
     /// A value the model gives that no program builds (`Bytes` holding

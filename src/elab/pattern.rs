@@ -956,7 +956,7 @@ impl Elab {
             self.compile(cx, defaults, expected, tail)
         };
         cx.facts.truncate(saved);
-        Tm::Case(Rc::new(cx.var(occ)), Rc::new(CaseTm { branches: vec![], lits: branches, default: Some(default) }))
+        Tm::Case(Rc::new(cx.var(occ)), Rc::new(CaseTm { branches: vec![], lits: branches, default: Some(default), moot: Vec::new() }))
     }
 
     /// The constructor a pattern's name means: one of the type of the value
@@ -1079,6 +1079,8 @@ impl Elab {
         let occ_static = self.local_static(cx, occ);
         let ctors = self.g.tys[tid.0 as usize].ctors.clone();
         let mut branches = Vec::new();
+        // Per arm, the variables that hold no resource there (#664).
+        let mut moot = Vec::new();
         for c in ctors {
             let start = cx.lvl();
             let fields = self.g.cons[c.0 as usize].fields.clone();
@@ -1089,7 +1091,9 @@ impl Elab {
             for (n, m, _, fty) in &fields {
                 let ty = eval(&self.g, &crate::core::Env::from(env.clone()), fty);
                 let mult = if *m == Mult::Zero { Mult::Zero } else { Mult::Many };
+                let whole = cx.var(occ);
                 let l = cx.bind(&format!("${n}"), ty, mult);
+                cx.locals[l].part_of = Some(Rc::new(whole));
                 cx.locals[l].sub = sub;
                 cx.locals[l].sub_cond = sub_cond;
                 cx.locals[l].comptime = occ_static;
@@ -1255,10 +1259,8 @@ impl Elab {
                         env[occ] = Val::Con(c, all.clone());
                         let ty = eval(&self.g, &crate::core::Env::from(env), &tm);
                         let new = quote(&self.g, cx.lvl(), &ty);
-                        if let Some(f) = self.cur_fn {
-                            if self.type_linear(&tm) && self.never_linear(&new) {
-                                self.moot_in_arm.insert((f, occ, c, l));
-                            }
+                        if self.type_linear(&tm) && self.never_linear(&new) {
+                            moot.push((c, l));
                         }
                         let saved = (cx.locals[l].ty.clone(), cx.locals[l].refined.clone());
                         if mentions_level_from(&new, cx.lvl(), l) {
@@ -1291,7 +1293,7 @@ impl Elab {
             cx.truncate(start);
             branches.push((c, fields.len(), body));
         }
-        Tm::Case(Rc::new(scrut), Rc::new(CaseTm { branches, lits: vec![], default: None }))
+        Tm::Case(Rc::new(scrut), Rc::new(CaseTm { branches, lits: vec![], default: None, moot }))
     }
 }
 

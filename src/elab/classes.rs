@@ -679,30 +679,41 @@ pub(crate) fn applied_arity(e: &Expr, param: &str) -> usize {
     best
 }
 
-/// The type variables of a class function's types other than the class's
-/// own (`a` and `b` of `fn map g xs : g~(a -> b), xs~f a`), in order.
-fn method_vars(tys: &[&Expr], params: &[String], out: &mut Vec<String>) {
-    fn go(e: &Expr, param: &[String], out: &mut Vec<String>) {
+/// The type variables of a class function's types, in order: `a` and `b`
+/// of `fn map g xs : g~(a -> b), xs~f a`. Not `params`, the names bound
+/// there (the class's parameters, the function's own: `n` of `r~Box n`),
+/// nor a value in scope (`twice` of `r~Box (twice n)`), as for any
+/// signature. A refined function type's parameter is bound in its result's
+/// type.
+fn method_vars(tys: &[&Expr], params: &[String], is_value: &dyn Fn(&str) -> bool, out: &mut Vec<String>) {
+    fn go(e: &Expr, param: &[String], is_value: &dyn Fn(&str) -> bool, out: &mut Vec<String>) {
         match &e.kind {
-            ExprKind::Var(v) if !param.contains(v) && !out.contains(v) => out.push(v.clone()),
+            ExprKind::Var(v) if !param.contains(v) && !out.contains(v) && !is_value(v) => out.push(v.clone()),
             ExprKind::App(a, b) | ExprKind::Arrow(a, b) | ExprKind::Binary(_, a, b) => {
-                go(a, param, out);
-                go(b, param, out);
+                go(a, param, is_value, out);
+                go(b, param, is_value, out);
             }
-            ExprKind::Tuple(xs) | ExprKind::List(xs) => xs.iter().for_each(|x| go(x, param, out)),
-            ExprKind::Refine(r) => r.types().into_iter().for_each(|t| go(t, param, out)),
+            ExprKind::Tuple(xs) | ExprKind::List(xs) => xs.iter().for_each(|x| go(x, param, is_value, out)),
+            ExprKind::Refine(r) => {
+                go(&r.dom, param, is_value, out);
+                if let Some((_, t)) = &r.arrow {
+                    let mut inner = param.to_vec();
+                    inner.extend(r.param.iter().map(|p| p.name.clone()));
+                    go(t, &inner, is_value, out);
+                }
+            }
             _ => {}
         }
     }
     for t in tys {
-        go(t, params, out);
+        go(t, params, is_value, out);
     }
 }
 
 /// The class function's own type variables that would be captured by the
 /// instance's names (its parameters, or its type's variables), each given a
 /// fresh name: `b` in `g~(a -> b)` when the instance names a parameter `b`.
-fn hygiene(cs: &[Constraint], params: &[String], taken: &[String]) -> HashMap<String, String> {
+fn hygiene(cs: &[Constraint], params: &[String], is_value: &dyn Fn(&str) -> bool, taken: &[String]) -> HashMap<String, String> {
     let tys: Vec<&Expr> = cs
         .iter()
         .filter_map(|c| match c {
@@ -710,8 +721,14 @@ fn hygiene(cs: &[Constraint], params: &[String], taken: &[String]) -> HashMap<St
             _ => None,
         })
         .collect();
+    // The names it types are its parameters and result, not variables.
+    let mut bound = params.to_vec();
+    bound.extend(cs.iter().filter_map(|c| match c {
+        Constraint::Typed { name, .. } => Some(name.name.clone()),
+        _ => None,
+    }));
     let mut own = Vec::new();
-    method_vars(&tys, params, &mut own);
+    method_vars(&tys, &bound, is_value, &mut own);
     let mut map = HashMap::new();
     for v in own.iter().filter(|v| taken.contains(v)) {
         let mut k = 1;
@@ -768,6 +785,13 @@ fn pinned_named(iparams: &[Ident], params: &[Ident], skip: &[usize], subst_ty: &
 }
 
 impl Elab {
+    /// Whether `n`, in a type written in this module, is a value (a
+    /// function, a constant) rather than a type variable: declared in it,
+    /// imported, or a name generated for one.
+    fn names_value(&self, n: &str) -> bool {
+        n.starts_with('$') || self.local_names.contains_key(n) || self.resolve(n, false).is_some() || self.qualifier(n).is_some()
+    }
+
     /// An instance's member's parameters that are the class's (#161):
     /// each `name~ghost Type` and `name == T`, `T` the instance's type for
     /// it. A use passes the instance's type there, as its own body does.
@@ -1496,7 +1520,8 @@ impl Elab {
                     // implicit, erased parameter of type `Type` each (M25).
                     let mut own = Vec::new();
                     let refs: Vec<&Expr> = tys.iter().flatten().chain(std::iter::once(&rty)).collect();
-                    method_vars(&refs, &pnames, &mut own);
+                    let bound: Vec<String> = pnames.iter().cloned().chain(params.iter().map(|p| p.name.clone())).collect();
+                    method_vars(&refs, &bound, &|n| self.names_value(n), &mut own);
                     let ren: HashMap<String, String> = own.iter().map(|v| (v.clone(), format!("'{v}"))).collect();
                     let to_q = |n: &str, s: Span| ren.get(n).map(|m| var(m, s));
                     let none = |_: &str, _: Span| None;
@@ -1505,6 +1530,23 @@ impl Elab {
                     let mut fty = qrw.expr(&frw.expr(&rty, &[]), &[]);
                     for (t, p) in tys.into_iter().zip(params).rev() {
                         fty = match t {
+                            // A parameter a later type mentions (`n` of
+                            // `r~Box n`) is named there, as in the
+                            // function's own type: the field's type depends
+                            // on it.
+                            Some(t) if super::decls::mentions_free(&fty, &p.name) => {
+                                let span = t.span;
+                                Expr {
+                                    kind: ExprKind::Refine(Box::new(ast::RefineTy {
+                                        param: Some(p.clone()),
+                                        own: false,
+                                        dom: qrw.expr(&frw.expr(&t, &[]), &[]),
+                                        arrow: Some((None, fty)),
+                                        preds: Vec::new(),
+                                    })),
+                                    span,
+                                }
+                            }
                             Some(t) => {
                                 let span = t.span;
                                 Expr { kind: ExprKind::Arrow(Box::new(qrw.expr(&frw.expr(&t, &[]), &[])), Box::new(fty)), span }
@@ -2241,7 +2283,7 @@ impl Elab {
         }
         let inst_ix = self.pending_insts.len();
         let mut head_vars = Vec::new();
-        method_vars(&tys.iter().collect::<Vec<_>>(), &[], &mut head_vars);
+        method_vars(&tys.iter().collect::<Vec<_>>(), &[], &|n| self.names_value(n), &mut head_vars);
         let gen = |n: &str| format!("{text}.{n}");
         // Each member's name in this instance.
         let mut rename: HashMap<String, String> = HashMap::new();
@@ -2477,7 +2519,7 @@ impl Elab {
                         }
                         r => r.clone(),
                     };
-                    let constraints = &rename_vars(constraints, &hygiene(constraints, &cparams, &taken));
+                    let constraints = &rename_vars(constraints, &hygiene(constraints, &cparams, &|n| self.names_value(n), &taken));
                     let mut cs = ctx_preds.clone();
                     let theirs = at_instance(constraints, &map, &|c| trw.constraints(&srw.constraints(c, &[]), &[]));
                     cs.extend(self.shown_here(foreign.as_deref(), constraints, theirs, span));
@@ -2618,7 +2660,7 @@ impl Elab {
                     let constraints = &untyped(constraints, &pinned);
                     let mut taken: Vec<String> = all_iparams.iter().map(|p| p.name.clone()).collect();
                     taken.extend(head_vars.iter().cloned());
-                    let hyg = hygiene(constraints, &cparams, &taken);
+                    let hyg = hygiene(constraints, &cparams, &|n| self.names_value(n), &taken);
                     let constraints = &rename_vars(constraints, &hyg);
                     let mut map: HashMap<String, String> = params.iter().zip(iparams.iter()).map(|(a, b)| (a.name.clone(), b.name.clone())).collect();
                     map.extend(hyg);
@@ -3281,6 +3323,7 @@ impl Elab {
         if let (true, HeadKey::Ty(t), Some(f)) = (is_debug, key, members.get("debug")) {
             self.g.well_known.debug_insts.push((t, *f));
         }
+        self.dicts_to_describe.push(def);
         self.instances.entry((class, key)).or_default().push(InstInfo {
             class,
             def,
@@ -4044,21 +4087,24 @@ impl Elab {
     /// A default an instance takes from another module's class, sealed
     /// there (#338), that `t` calls: directly, or as a class's function at
     /// a known instance.
-    pub fn hidden_default_in(&self, t: &Tm) -> Option<&DefaultCopy> {
-        fn go<'a>(e: &'a Elab, t: &Tm, found: &mut Option<&'a DefaultCopy>) {
+    pub fn hidden_default_in(&self, t: &Tm) -> Option<(DefId, Option<DefId>, &DefaultCopy)> {
+        type Found<'a> = Option<(DefId, Option<DefId>, &'a DefaultCopy)>;
+        fn go<'a>(e: &'a Elab, t: &Tm, found: &mut Found<'a>) {
             if found.is_some() {
                 return;
             }
+            // The default's copy, and the class's function called to reach it.
             let direct = match t {
-                Tm::Def(d) => Some(*d),
-                Tm::App(..) => crate::native::ir::known_instance(&e.g, t).and_then(|x| match x.spine().0 {
-                    Tm::Def(f) => Some(*f),
+                Tm::Def(d) => Some((*d, None)),
+                Tm::App(..) => crate::native::ir::known_instance(&e.g, t).and_then(|x| match (x.spine().0, t.head()) {
+                    (Tm::Def(f), Tm::Def(c)) => Some((*f, Some(*c))),
+                    (Tm::Def(f), _) => Some((*f, None)),
                     _ => None,
                 }),
                 _ => None,
             };
-            if let Some(c) = direct.and_then(|d| e.copy_defs.get(&d)).filter(|c| c.hidden) {
-                *found = Some(c);
+            if let Some((d, via, c)) = direct.and_then(|(d, via)| e.copy_defs.get(&d).map(|c| (d, via, c))).filter(|(_, _, c)| c.hidden) {
+                *found = Some((d, via, c));
                 return;
             }
             t.each_sub(|x, _| go(e, x, found));
@@ -4558,7 +4604,7 @@ impl Elab {
                             }
                         };
                         let case = |g: Tm| {
-                            Tm::Case(Rc::new(v.clone()), Rc::new(CaseTm { branches: vec![(c, n, g)], lits: Vec::new(), default: Some(tru.clone()) }))
+                            Tm::Case(Rc::new(v.clone()), Rc::new(CaseTm { branches: vec![(c, n, g)], lits: Vec::new(), default: Some(tru.clone()), moot: Vec::new() }))
                         };
                         for g in goals {
                             out.push(match g {

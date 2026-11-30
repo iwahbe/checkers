@@ -377,3 +377,30 @@ fn next x -> r : x~deep 2000, r~Int, r == x + 1
     assert!(check().is_empty(), "the next build reuses it");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A key's digest only finds its entry: each digest in it stands for a
+/// text kept beside the values, which a build compares with its own. A
+/// kept text that differs (as one that collided with the build's, kept
+/// first, would) makes the build compute its values again rather than
+/// reuse another key's.
+#[test]
+fn a_digest_is_confirmed_by_its_text() {
+    let dir = scratch("confirmed");
+    std::fs::write(dir.join("p.ck"), program("7", "x + 1")).unwrap();
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "[7, 7, 7]\n1\n");
+    assert!(computed.iter().any(|c| c == "LIST"), "the first build computes `LIST`: {computed:?}");
+
+    let texts = dir.join(".checkers/known/texts");
+    let kept: Vec<PathBuf> = std::fs::read_dir(&texts).expect("the texts of the keys are kept").map(|e| e.unwrap().path()).collect();
+    assert!(!kept.is_empty(), "the texts of the keys are kept");
+    for p in &kept {
+        let mut text = std::fs::read(p).unwrap();
+        text.push(b'\n');
+        std::fs::write(p, text).unwrap();
+    }
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "[7, 7, 7]\n1\n");
+    assert!(computed.iter().any(|c| c == "LIST"), "no kept text matches: `LIST` is computed again, but computed {computed:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

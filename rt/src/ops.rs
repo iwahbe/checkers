@@ -143,6 +143,8 @@ enum Step {
     Equal(bool),
     /// Equal so far: two constructors or tuples alike with this many fields.
     Fields(usize),
+    /// Bags with their counts alike: their values, entry by entry.
+    Entries,
     /// Arrays of one length stored differently: element by element.
     Elems,
 }
@@ -176,6 +178,14 @@ fn equal_from(a: W, b: W, todo: &mut Todo) -> Result<bool, &'static str> {
             Step::Equal(true) => {}
             Step::Equal(false) => return Ok(false),
             Step::Elems => todo.push(Pending::Elems(a, b, 0)),
+            Step::Entries => {
+                // The bags hold their values: borrowed, nothing to release.
+                if let (Some(Obj::Bag(x)), Some(Obj::Bag(y))) = (obj(a), obj(b)) {
+                    for (e, f) in x.iter().zip(y.iter()).rev() {
+                        todo.push(Pending::Pair(e.value, f.value));
+                    }
+                }
+            }
             Step::Fields(n) => {
                 // The first field next, the others after it in order; equal
                 // words that aren't references or capabilities can be skipped.
@@ -239,7 +249,13 @@ fn equal_step(a: W, b: W) -> Result<Step, &'static str> {
         }
         K_RUST => match (obj(a), obj(b)) {
             (Some(Obj::Decimal(x)), Some(Obj::Decimal(y))) => x == y,
-            (Some(Obj::Bag(x)), Some(Obj::Bag(y))) => x == y,
+            // Both in `order`, so equal bags' entries are in one order.
+            (Some(Obj::Bag(x)), Some(Obj::Bag(y))) => {
+                if x.len() != y.len() || x.iter().zip(y.iter()).any(|(e, f)| e.count != f.count) {
+                    return Ok(Step::Equal(false));
+                }
+                return Ok(Step::Entries);
+            }
             (Some(Obj::IoErr(x)), Some(Obj::IoErr(y))) => x == y,
             (Some(Obj::File(_)), _) => return Err("files"),
             (Some(Obj::Fs(_)), _) => return Err("capabilities"),
@@ -249,6 +265,146 @@ fn equal_step(a: W, b: W) -> Result<Step, &'static str> {
         },
         _ => false,
     }))
+}
+
+/// A total order of values of one type, consistent with `equal`: `Equal`
+/// exactly where `equal` gives `true`, and `Err` where it does. A bag keeps
+/// its values in it. Numbers by value; constructors by their order in the
+/// type, then their fields; tuples by their components; arrays, strings and
+/// bytes element by element, however they are stored, a shorter one first
+/// where one begins the other; bags entry by entry, each its value then
+/// how many times it is there. What is left to compare is a list on the
+/// heap, as for `equal`.
+pub fn order(a: W, b: W) -> Result<std::cmp::Ordering, &'static str> {
+    use std::cmp::Ordering::Equal;
+    // Decided without the parts (numbers, say): nothing allocated.
+    if let Cmp::Then(o) = order_step(a, b)? {
+        return Ok(o);
+    }
+    let mut todo = vec![Cmp::Pair(a, b)];
+    let mut held: Vec<W> = Vec::new();
+    let r = loop {
+        let (a, b) = match todo.pop() {
+            None => break Ok(Equal),
+            Some(Cmp::Then(Equal)) => continue,
+            Some(Cmp::Then(o)) => break Ok(o),
+            Some(Cmp::Pair(a, b)) => (a, b),
+            Some(Cmp::Elems(a, b, i, n)) => {
+                if i == n {
+                    continue;
+                }
+                todo.push(Cmp::Elems(a, b, i + 1, n));
+                let (x, y) = (crate::array::get(a, i), crate::array::get(b, i));
+                held.push(x);
+                held.push(y);
+                (x, y)
+            }
+        };
+        match order_step(a, b) {
+            Err(e) => break Err(e),
+            Ok(Cmp::Then(o)) if o != Equal => break Ok(o),
+            Ok(Cmp::Then(_)) => {}
+            Ok(Cmp::Pair(a, b)) => {
+                // Constructors or tuples alike: their fields, first to last.
+                for i in (0..nfields(a)).rev() {
+                    todo.push(Cmp::Pair(slot(a, i), slot(b, i)));
+                }
+            }
+            Ok(Cmp::Elems(a, b, _, _)) => {
+                if is_kind(a, K_RUST) {
+                    // Bags: entry by entry, then the shorter first.
+                    let (Some(Obj::Bag(x)), Some(Obj::Bag(y))) = (obj(a), obj(b)) else { break Ok(Equal) };
+                    todo.push(Cmp::Then(x.len().cmp(&y.len())));
+                    for (e, f) in x.iter().zip(y.iter()).rev() {
+                        todo.push(Cmp::Then(e.count.cmp(&f.count)));
+                        todo.push(Cmp::Pair(e.value, f.value));
+                    }
+                } else {
+                    let (n, m) = (crate::array::len(a), crate::array::len(b));
+                    todo.push(Cmp::Then(n.cmp(&m)));
+                    todo.push(Cmp::Elems(a, b, 0, n.min(m)));
+                }
+            }
+        }
+    };
+    for w in held {
+        drop_w(w);
+    }
+    r
+}
+
+/// What `order` has left to do, and what one step of it finds.
+#[derive(Clone, Copy)]
+enum Cmp {
+    /// Compare these (a step: constructors or tuples alike, by fields).
+    Pair(W, W),
+    /// Compare two arrays' elements from this index to this one (a step:
+    /// arrays, or bags, by their parts).
+    Elems(W, W, usize, usize),
+    /// This decides, unless it is `Equal` (a step: decided so far).
+    Then(std::cmp::Ordering),
+}
+
+/// Compare `a` and `b` as far as they can be without their parts.
+fn order_step(a: W, b: W) -> Result<Cmp, &'static str> {
+    use std::cmp::Ordering::Equal;
+    // Where `equal` decides without the parts, so does this.
+    let decided = |o: std::cmp::Ordering| Ok(Cmp::Then(o));
+    // Small integers, and strings or bytes, at once.
+    if is_int(a) && is_int(b) {
+        return decided(int_of(a).cmp(&int_of(b)));
+    }
+    if is_ptr(a) && is_ptr(b) && kind(a) == K_BYTES && kind(b) == K_BYTES {
+        return decided(blob(a).cmp(blob(b)));
+    }
+    match equal_step(a, b)? {
+        Step::Equal(true) => return decided(Equal),
+        Step::Fields(_) => return Ok(Cmp::Pair(a, b)),
+        Step::Elems | Step::Entries => return Ok(Cmp::Elems(a, b, 0, 0)),
+        Step::Equal(false) => {}
+    }
+    // Different: by what kind of value each is, then within the kind.
+    let rank = |w: W| -> u8 {
+        if is_num(w) {
+            0
+        } else if con_of(w).is_some() {
+            1
+        } else if is_ptr(w) && kind(w) == K_TUPLE {
+            2
+        } else if is_ptr(w) && crate::array::is_array(w) {
+            3
+        } else {
+            match obj(w) {
+                Some(Obj::Decimal(_)) => 4,
+                Some(Obj::Bag(_)) => 5,
+                Some(Obj::IoErr(_)) => 6,
+                _ => 7,
+            }
+        }
+    };
+    let (ra, rb) = (rank(a), rank(b));
+    if ra != rb {
+        return decided(ra.cmp(&rb));
+    }
+    match ra {
+        0 => decided(num_of(a).cmp(&num_of(b))),
+        1 => {
+            let by = con_of(a).cmp(&con_of(b));
+            if by != Equal {
+                return decided(by);
+            }
+            decided(nfields(a).cmp(&nfields(b)))
+        }
+        2 => decided(nfields(a).cmp(&nfields(b))),
+        // Different lengths, or stored alike and different.
+        3 => Ok(Cmp::Elems(a, b, 0, 0)),
+        _ => match (obj(a), obj(b)) {
+            (Some(Obj::Decimal(x)), Some(Obj::Decimal(y))) => decided(x.cmp_value(y)),
+            (Some(Obj::Bag(_)), Some(Obj::Bag(_))) => Ok(Cmp::Elems(a, b, 0, 0)),
+            (Some(Obj::IoErr(x)), Some(Obj::IoErr(y))) => decided(x.cmp(y)),
+            _ => decided(Equal),
+        },
+    }
 }
 
 fn is_cap(w: W) -> bool {
@@ -518,9 +674,9 @@ enum Show<'a> {
     List(W, TyRef<'a>, bool),
     /// An array's elements from this index on.
     Elems(W, usize, TyRef<'a>),
-    /// A bag's values from entry `i`'s `j`th time on, by type (`None`: by
-    /// their keys); `first` as for lists.
-    Bag(W, usize, usize, Option<TyRef<'a>>, bool),
+    /// A bag's values from entry `i`'s `j`th time on, by type; `first` as
+    /// for lists.
+    Bag(W, usize, usize, TyRef<'a>, bool),
     /// A new reference, held until what came before it is written.
     Release(W),
 }
@@ -578,16 +734,8 @@ impl<'a> Shower<'a> {
                 if !first {
                     self.out.push_str(", ");
                 }
-                match elem {
-                    None => {
-                        self.out.push_str(&e.key);
-                        self.todo.push(Show::Bag(w, i, j + 1, None, false));
-                    }
-                    Some(elem) => {
-                        self.todo.push(Show::Bag(w, i, j + 1, Some(elem.clone()), false));
-                        self.todo.push(Show::Val(e.value, 0, elem));
-                    }
-                }
+                self.todo.push(Show::Bag(w, i, j + 1, elem.clone(), false));
+                self.todo.push(Show::Val(e.value, 0, elem));
             }
         }
     }
@@ -659,7 +807,7 @@ impl<'a> Shower<'a> {
             TyKind::Bag if matches!(obj(w), Some(Obj::Bag(_))) => {
                 self.out.push_str("<Bag {");
                 self.todo.push(Show::Text("}>"));
-                self.todo.push(Show::Bag(w, 0, 0, Some(ty.arg(0)), true));
+                self.todo.push(Show::Bag(w, 0, 0, ty.arg(0), true));
                 return true;
             }
             TyKind::Array if crate::array::is_array(w) => {
@@ -788,7 +936,7 @@ impl<'a> Shower<'a> {
                 Some(Obj::Bag(_)) => {
                     self.out.push_str("<Bag {");
                     self.todo.push(Show::Text("}>"));
-                    self.todo.push(Show::Bag(w, 0, 0, None, true));
+                    self.todo.push(Show::Bag(w, 0, 0, TyRef::Borrowed(&crate::desc::UNKNOWN), true));
                     return;
                 }
                 Some(Obj::File(_)) => "<File>".into(),

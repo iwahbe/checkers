@@ -1,6 +1,8 @@
 //! `==` never compares functions, nor capabilities, cowns, futures, files
 //! or process handles (#614), nor values of a type that isn't known to
-//! compare: one computed from a value, or holding such types without end.
+//! compare: one computed from a value, or holding such types without end;
+//! nor values with a ghost field (#818): the prover compares such a
+//! field, but it isn't kept when the program runs.
 //!
 //! (a) `==`/`!=` in compiled code (function bodies, `check`s) on a type that
 //! is or contains a function type, or one that isn't known, is E0263. A
@@ -48,7 +50,7 @@ impl reach::Holds for Comparable {
                 Some(a) => Look::Parts(vec![a.clone()]),
                 None => Look::Leaf,
             },
-            Val::TyCon(id, _) if e.no_equality(*id).is_some() => Look::Hit,
+            Val::TyCon(id, _) if e.no_equality(*id).is_some() || e.ghost_field(*id).is_some() => Look::Hit,
             Val::TupleTy(ts) => Look::Parts(ts.to_vec()),
             Val::TyCon(id, args) => Look::Fields(*id, args.to_vec()),
             // A type parameter, one applied, or a class's type at one: what
@@ -105,19 +107,60 @@ impl Elab {
         }
     }
 
-    /// What a type that can't be compared is, or contains: "it is a
-    /// function type", "it contains a capability, `Term`".
-    fn why_not(&self, names: &[Name], lvl: usize, ty: &Val, bad: &Val) -> String {
-        let what = |v: &Val| match self.force(v) {
-            Val::TyCon(id, _) => self.no_equality(id).unwrap_or("a function"),
-            _ => "a function",
+    /// A field of `id`'s constructors that isn't kept when the program
+    /// runs, though the prover's `==` compares it (#818): one of
+    /// multiplicity 0 (`ghost`, or implicit), whose value isn't a type.
+    /// The prover keeps no type-valued field, so neither compares those.
+    pub(super) fn ghost_field(&self, id: TyId) -> Option<(ConId, usize)> {
+        let ti = &self.g.tys[id.0 as usize];
+        if ti.is_abstract {
+            return None;
+        }
+        let is_kind = |mut t: &Tm| loop {
+            match t {
+                Tm::Univ(_) => return true,
+                Tm::Pi(_, _, _, _, b, _) => t = b,
+                _ => return false,
+            }
         };
-        if matches!(self.force(ty), Val::Pi(..)) {
-            "it is a function type".to_string()
-        } else if tm_eq(&quote(&self.g, lvl, ty), &quote(&self.g, lvl, bad)) {
-            format!("it is {}", what(bad))
+        ti.ctors.iter().find_map(|c| {
+            let fields = &self.g.cons[c.0 as usize].fields;
+            fields.iter().position(|f| f.1 == Mult::Zero && !is_kind(&f.3)).map(|i| (*c, i))
+        })
+    }
+
+    /// A type's ghost field, as a message names it: "field `tag`", or
+    /// "constructor `Line`'s field `n`" for a type with several.
+    fn ghost_field_shown(&self, id: TyId) -> Option<String> {
+        let (c, i) = self.ghost_field(id)?;
+        let ci = &self.g.cons[c.0 as usize];
+        let field = &ci.fields[i].0;
+        Some(if self.g.tys[id.0 as usize].ctors.len() == 1 {
+            format!("field `{field}`")
         } else {
-            format!("it contains {}, `{}`", what(bad), crate::core::show_marked(&self.g, names, &quote(&self.g, lvl, bad)))
+            format!("constructor `{}`'s field `{field}`", ci.name)
+        })
+    }
+
+    /// What a type that can't be compared is, or contains: "it is a
+    /// function type", "it contains a capability, `Term`", "it has a ghost
+    /// field `tag` is ghost, …".
+    fn why_not(&self, names: &[Name], lvl: usize, ty: &Val, bad: &Val) -> String {
+        let (what, ghost) = match self.force(bad) {
+            Val::TyCon(id, _) => match self.no_equality(id) {
+                Some(w) => (w, None),
+                None => ("a function", self.ghost_field_shown(id)),
+            },
+            _ => ("a function", None),
+        };
+        let shown = || crate::core::show_marked(&self.g, names, &quote(&self.g, lvl, bad));
+        let same = tm_eq(&quote(&self.g, lvl, ty), &quote(&self.g, lvl, bad));
+        match ghost {
+            Some(field) if same => format!("its {field} is ghost, and isn't kept when the program runs"),
+            Some(field) => format!("it contains `{}`, whose {field} is ghost, and isn't kept when the program runs", shown()),
+            None if matches!(self.force(ty), Val::Pi(..)) => "it is a function type".to_string(),
+            None if same => format!("it is {what}"),
+            None => format!("it contains {what}, `{}`", shown()),
         }
     }
 
@@ -219,28 +262,37 @@ impl Elab {
 
     /// (a): a `==` or `!=` in compiled code.
     pub(super) fn solve_comparable(&mut self, d: &Deferred) {
-        let names = d.names.to_vec();
-        let shown = crate::core::show_marked(&self.g, &names, &quote(&self.g, d.lvl, &d.ty));
-        let why = match self.check_comparable(&d.ty, d.lvl, d.owner) {
+        let bad = match self.check_comparable(&d.ty, d.lvl, d.owner) {
             Ok(reqs) => {
                 if let Some(owner) = d.owner {
                     self.require(owner, reqs, None);
                 }
                 return;
             }
-            Err(Bad::NoEq(f)) => {
+            Err(bad) => bad,
+        };
+        // The names in scope, only for a message: copying them at every
+        // comparison would take time growing with the square of the locals.
+        let names = d.names.to_vec();
+        let shown = crate::core::show_marked(&self.g, &names, &quote(&self.g, d.lvl, &d.ty));
+        let why = match bad {
+            Bad::NoEq(f) => {
                 let why = self.why_not(&names, d.lvl, &d.ty, &f);
                 let mut diag = Diagnostic::error("E0263", format!("{} can't compare `{shown}`: {why}", d.what), d.span)
                     .with_label(format!("has type `{shown}`"));
-                if matches!(self.force(&f), Val::Pi(..)) {
-                    diag = diag.with_help("compare what the functions return instead, such as `f x == g x`");
+                match self.force(&f) {
+                    Val::Pi(..) => diag = diag.with_help("compare what the functions return instead, such as `f x == g x`"),
+                    Val::TyCon(id, _) if self.no_equality(id).is_none() => {
+                        diag = diag.with_help("compare the fields that are kept when the program runs instead")
+                    }
+                    _ => {}
                 }
                 self.err(diag);
                 return;
             }
-            Err(Bad::Unknown(t, o)) => self.unknown_why(&names, d.lvl, &d.ty, &t, &o),
-            Err(Bad::Unsure(t)) => self.unsure_why(&names, d.lvl, &t),
-            Err(Bad::Var(t)) => self.var_why(&names, d.lvl, &d.ty, &t),
+            Bad::Unknown(t, o) => self.unknown_why(&names, d.lvl, &d.ty, &t, &o),
+            Bad::Unsure(t) => self.unsure_why(&names, d.lvl, &t),
+            Bad::Var(t) => self.var_why(&names, d.lvl, &d.ty, &t),
         };
         self.err(Diagnostic::error("E0263", format!("{} can't compare `{shown}`: {why}", d.what), d.span).with_label(format!("has type `{shown}`")));
     }
@@ -262,9 +314,40 @@ impl Elab {
         Some(eval(&self.g, &crate::core::Env::from(args.to_vec()), &r.ty))
     }
 
+    /// `std.bag`'s builtins count values with `==` (§13.2): each compares
+    /// values of its type parameters, as a function whose body uses `==` on
+    /// them does.
+    fn bag_reqs(&mut self) {
+        let bag: Vec<DefId> = (0..self.g.defs.len())
+            .filter(|&i| {
+                let d = &self.g.defs[i];
+                &*d.module == "std.bag" && d.body.is_none() && !self.eq_reqs.contains_key(&DefId(i as u32))
+            })
+            .map(|i| DefId(i as u32))
+            .collect();
+        for d in bag {
+            // Its leading binders that are types.
+            let mut reqs = Vec::new();
+            let mut v = eval(&self.g, &crate::core::Env::new(), &self.g.defs[d.0 as usize].ty);
+            let mut k = 0;
+            while let Val::Pi(_, _, _, dom, c, _) = self.force(&v) {
+                if matches!(self.force(&dom), Val::Univ(_)) {
+                    reqs.push((quote(&self.g, k + 1, &Val::var(k)), k + 1));
+                }
+                v = apply_closure(&self.g, &c, Val::var(k));
+                k += 1;
+            }
+            // A signature not elaborated yet: at a later call.
+            if !reqs.is_empty() {
+                self.require(d, reqs, None);
+            }
+        }
+    }
+
     /// (b): close the requirements over this module's uses of generic
     /// functions and dictionaries, then check every use.
     pub(super) fn resolve_insts(&mut self) {
+        self.bag_reqs();
         let mut uses = std::mem::take(&mut self.insts);
         uses.extend(std::mem::take(&mut self.dict_insts));
         self.resolve_descs(&uses);
@@ -287,13 +370,13 @@ impl Elab {
         for i in &uses {
             for r in self.eq_reqs.get(&i.callee).cloned().unwrap_or_default() {
                 let Some(at) = self.req_at(&r, i) else { continue };
+                let Err(bad) = self.check_comparable(&at, i.lvl, i.caller) else { continue };
                 let names = i.names.to_vec();
-                let bad = match self.check_comparable(&at, i.lvl, i.caller) {
-                    Ok(_) => continue,
-                    Err(Bad::NoEq(f)) => self.why_not(&names, i.lvl, &at, &f),
-                    Err(Bad::Var(t)) => self.var_why(&names, i.lvl, &at, &t),
-                    Err(Bad::Unsure(t)) => self.unsure_why(&names, i.lvl, &t),
-                    Err(Bad::Unknown(t, o)) => self.unknown_why(&names, i.lvl, &at, &t, &o),
+                let bad = match bad {
+                    Bad::NoEq(f) => self.why_not(&names, i.lvl, &at, &f),
+                    Bad::Var(t) => self.var_why(&names, i.lvl, &at, &t),
+                    Bad::Unsure(t) => self.unsure_why(&names, i.lvl, &t),
+                    Bad::Unknown(t, o) => self.unknown_why(&names, i.lvl, &at, &t, &o),
                 };
                 let param = crate::core::show_marked(&self.g, &self.binder_names(i.callee)[..r.n], &r.ty);
                 if !reported.insert((i.span.start, i.span.end, param.clone())) {

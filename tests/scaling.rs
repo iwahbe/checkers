@@ -379,6 +379,10 @@ fn a_chain_of_class_calls_in_lets_checks_in_linear_time_and_memory() {
 /// it, and 8,000 lets took 6.7 times as long as 2,000 (6.6 s and 1.0 s).
 /// Looked up in a map from each name to the levels of the locals of that
 /// name, 1.8 times as long (16,000 take 3.0 times the time of 4,000).
+/// Each `==` then copied the names of every local in scope, for a message
+/// it might give: 16,000 lets took 13 times as long as 4,000 (8.3 s and
+/// 0.63 s, release). Copied only for a message, 3.1 times (1.55 s and
+/// 0.50 s to elaborate).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_chain_of_lets_using_a_global_name_checks_in_linear_time_and_memory() {
@@ -512,4 +516,36 @@ fn a_proved_obligation_keeps_nothing_of_its_query() {
         heap_large / 1024,
         per / query
     );
+}
+
+/// A module of n records, each with an instance of a class, a type
+/// alias, a constant and a function using them, independent of each other.
+/// Each group of the declaration order (a declaration's head, or its body)
+/// walked every declaration of the module to find its own, every function
+/// needed every instance's dictionary (an edge for each pair), the
+/// positivity check asked of every type whether each other type's fields
+/// mention it, and the instances' descriptors were looked at again after
+/// each group: 2,000 of each took 18 times as long as 500 (13.4 s and
+/// 0.74 s for the types phase, release). Now each group visits its own
+/// declarations, and 2,000 take 2.8 times as long as 500 (0.48 s and
+/// 0.17 s).
+#[test]
+fn independent_declarations_check_in_linear_time() {
+    let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-decls", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let time = |n: usize| {
+        let name = format!("decls{n}");
+        let mut s = format!("module {name}\n\nexport class Size a\n    fn size x -> r : x~a, r~Int\n");
+        for i in 0..n {
+            s += &format!(
+                "\nexport record R{i}\n    a{i}~Int\n\ninstance Size R{i}\n    fn size x\n        x.a{i}\n\n\
+                 export type Small{i} = n~Int, 0 <= n, n <= {i}\n\nexport let C{i} = {i}\n\n\
+                 export fn f{i} k -> r : k~R{i}, r~Int\n    size k + C{i}\n"
+            );
+        }
+        source_time(&dir, &name, &s)
+    };
+    let (small, large) = (time(500), time(2000));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(large < 8.0 * small.max(20.0), "500 of each declaration took {small:.0} ms, 2000 took {large:.0} ms");
 }

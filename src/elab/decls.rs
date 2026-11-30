@@ -44,6 +44,15 @@ pub struct Sig {
     pub ty_teqs: Vec<super::tyeq::TypeTeq>,
 }
 
+/// Some of a module's declarations, by index, each with what it registered,
+/// in the module's order.
+type Sel = [(usize, Option<Sym>)];
+
+/// The declarations `sel` selects, with what each registered.
+fn decls_of<'a>(m: &'a ast::Module, sel: &'a Sel) -> impl Iterator<Item = (&'a ast::Decl, &'a Option<Sym>)> {
+    sel.iter().map(|(k, id)| (&m.decls[*k], id))
+}
+
 impl Elab {
     pub fn elab_module(&mut self, name: &str, m: &ast::Module, is_stdlib: bool) {
         if self.loading.iter().any(|n| n == name) {
@@ -72,8 +81,28 @@ impl Elab {
         self.phase_type_params(m, &ids);
         self.register_module_type_bases();
         // Declarations in the order of what they use, not of the file (#557).
-        let dicts: Vec<usize> =
-            self.decl_origin.iter().enumerate().filter(|(_, o)| matches!(o, super::classes::Origin::InstDict(_))).map(|(k, _)| k).collect();
+        // Each instance's dictionary, with its class's record if the class
+        // is this module's.
+        let records: HashMap<TyId, usize> =
+            ids.iter().enumerate().filter_map(|(k, id)| if let Some(Sym::Ty(t)) = id { Some((*t, k)) } else { None }).collect();
+        let dicts: Vec<(usize, Option<usize>)> = self
+            .decl_origin
+            .iter()
+            .enumerate()
+            .filter_map(|(k, o)| match o {
+                super::classes::Origin::InstDict(ix) => Some((k, *ix)),
+                _ => None,
+            })
+            .map(|(k, ix)| {
+                let p = &self.pending_insts[ix];
+                let class = p.class.or_else(|| match self.resolve(&p.class_name, true) {
+                    Some(Sym::Ty(t)) => Some(t),
+                    _ => None,
+                });
+                let own = class.filter(|t| self.class_defs.get(t).is_some_and(|c| c.module == self.cur));
+                (k, own.and_then(|t| records.get(&t).copied()))
+            })
+            .collect();
         let classes: Vec<(String, Vec<String>)> = self
             .class_defs
             .values()
@@ -82,10 +111,11 @@ impl Elab {
             .collect();
         // A default's copy at an instance after the default (#338): which
         // of its references are at the class's parameter is known there.
+        let default_of: HashMap<&str, usize> = self.default_decls.iter().map(|(j, key)| (key.as_str(), *j)).collect();
         let after: Vec<(usize, usize)> = self
             .default_copies
             .iter()
-            .filter_map(|(k, c)| self.default_decls.iter().find(|(_, key)| **key == c.key).map(|(j, _)| (*k, *j)))
+            .filter_map(|(k, c)| default_of.get(c.key.as_str()).map(|j| (*k, *j)))
             .collect();
         let plan = super::order::plan(m, &dicts, &classes, &after);
         for chain in &plan.cycles {
@@ -107,10 +137,12 @@ impl Elab {
         }
         let mut sigs: HashMap<usize, Sig> = HashMap::new();
         for group in &plan.groups {
-            let keep: HashSet<usize> = group.iter().map(|n| match n {
-                super::order::Node::Head(k) | super::order::Node::Body(k) => *k,
-            }).collect();
-            let mask: Vec<Option<Sym>> = ids.iter().enumerate().map(|(k, s)| if keep.contains(&k) { *s } else { None }).collect();
+            // The group's declarations alone, in the module's order: each
+            // phase visits these, not the whole module (#926).
+            let mut keep: Vec<usize> = group.iter().map(|n| n.decl()).collect();
+            keep.sort_unstable();
+            keep.dedup();
+            let mask: Vec<(usize, Option<Sym>)> = keep.into_iter().filter(|k| ids[*k].is_some()).map(|k| (k, ids[k])).collect();
             match group[0] {
                 super::order::Node::Head(k) => match &m.decls[k].kind {
                     DeclKind::Enum { .. } | DeclKind::Record { .. } | DeclKind::Alias { .. } => {
@@ -134,11 +166,13 @@ impl Elab {
                         self.settle_type_fn(d);
                     }
                 }
+                super::order::Node::Dicts(_) => unreachable!("a plan's groups don't hold the dictionaries' node"),
             }
         }
         self.elab_class_type_preds();
         self.phase_positivity(m, &ids);
-        self.phase_bodies(m, &ids, HashMap::new(), true);
+        let all: Vec<(usize, Option<Sym>)> = ids.iter().copied().enumerate().collect();
+        self.phase_bodies(m, &all, HashMap::new(), true);
         self.retry_late();
         // Those that couldn't be proved before the module's end.
         for d in self.module_fns.clone() {
@@ -371,6 +405,13 @@ impl Elab {
         self.module_pkg.get(m).cloned().unwrap_or_else(|| ".".to_string())
     }
 
+    /// Can the module being checked change module `m`: is `m` in its
+    /// package? Advice to change a declaration is given only where it can
+    /// (SPEC §6 rule 7).
+    pub fn can_change(&self, m: &str) -> bool {
+        self.package_of(m) == self.package_of(&self.cur)
+    }
+
     // ── name resolution ─────────────────────────────────────────────────────
 
     pub fn resolve(&self, name: &str, type_pos: bool) -> Option<Sym> {
@@ -540,7 +581,9 @@ impl Elab {
         if name.start == name.end {
             return;
         }
-        let text = self.sources.get(&self.cur).map(|f| f.text.clone()).unwrap_or_default();
+        // The source borrowed, not copied: a copy for each declaration is the
+        // module's text times its declarations (#926).
+        let text: &str = self.sources.get(&self.cur).map(|f| &f.text[..]).unwrap_or_default();
         let start = d.span.start as usize;
         let body = match &d.kind {
             DeclKind::Fn { body, decreasing, .. } => Some(decreasing.as_ref().map(|e| e.span.start).unwrap_or(body.span.start)),
@@ -1070,8 +1113,8 @@ impl Elab {
     /// they call have their signatures (#136). Each may rely on those before it.
     /// The refinements of the parameters' types come first (`lo >= 0` from
     /// `lo~Nat`, every typing's): they are conditions as the predicates are.
-    fn phase_type_conds(&mut self, m: &ast::Module, ids: &[Option<Sym>]) {
-        for (d, id) in m.decls.iter().zip(ids) {
+    fn phase_type_conds(&mut self, m: &ast::Module, sel: &Sel) {
+        for (d, id) in decls_of(m, sel) {
             let (tname, params, cs) = match &d.kind {
                 DeclKind::Enum { name, params, constraints, .. } | DeclKind::Record { name, params, constraints, .. } => (name, params, constraints),
                 _ => continue,
@@ -1162,8 +1205,8 @@ impl Elab {
         cx
     }
 
-    fn phase_aliases(&mut self, m: &ast::Module, ids: &[Option<Sym>]) {
-        for (d, id) in m.decls.iter().zip(ids) {
+    fn phase_aliases(&mut self, m: &ast::Module, sel: &Sel) {
+        for (d, id) in decls_of(m, sel) {
             let DeclKind::Alias { name: alias_name, params, constraints } = &d.kind else { continue };
             let Some(Sym::Def(did)) = id else { continue };
             self.g.fuel.set(DEFAULT_FUEL);
@@ -1240,8 +1283,8 @@ impl Elab {
         }
     }
 
-    fn phase_ctors(&mut self, m: &ast::Module, ids: &[Option<Sym>]) {
-        for (d, id) in m.decls.iter().zip(ids) {
+    fn phase_ctors(&mut self, m: &ast::Module, sel: &Sel) {
+        for (d, id) in decls_of(m, sel) {
             let Some(Sym::Ty(tid)) = id else { continue };
             let ctors = self.g.tys[tid.0 as usize].ctors.clone();
             match &d.kind {
@@ -1347,12 +1390,29 @@ impl Elab {
             fields.push((Rc::from(a.as_str()), Mult::Zero, Icit::Impl, mv));
         }
         let is_class = self.class_defs.contains_key(&tid);
+        let methods = self.class_defs.get(&tid).map(|c| c.methods()).unwrap_or_default();
         for n in names {
             let (ty, mult) = match Self::typed_constraint(cs, &n.name) {
-                Some((e, m)) => {
+                Some((e, m)) if is_class => {
                     // A class's function (#385): its implied clauses are
                     // implicit parameters of its field, as of the function.
-                    let ty = if is_class { self.member_type(&mut cx, e) } else { self.elab_type(&mut cx, e) };
+                    // Its type is the function's signature, which its
+                    // reading function's signature checks as a signature
+                    // (§9.3): a parameter's type's equations and conditions
+                    // hold there, and are asked at calls (#899). So they
+                    // aren't asked of the field too.
+                    let sig = methods.contains(&n.name);
+                    let saved = if sig { Some((self.ty_cond_defer.replace(Vec::new()), std::mem::replace(&mut self.sig_types, true))) } else { None };
+                    let ty = self.member_type(&mut cx, e);
+                    if let Some((defer, sig_types)) = saved {
+                        (self.ty_cond_defer, self.sig_types) = (defer, sig_types);
+                    }
+                    let mult = Self::mult_of(m);
+                    let ty = if mult == Mult::One { self.own_type(&cx, ty, e.span) } else { ty };
+                    (ty, mult)
+                }
+                Some((e, m)) => {
+                    let ty = self.elab_type(&mut cx, e);
                     let mult = Self::mult_of(m);
                     let ty = if mult == Mult::One { self.own_type(&cx, ty, e.span) } else { ty };
                     (ty, mult)
@@ -1541,16 +1601,17 @@ impl Elab {
         let tys: Vec<TyId> = ids.iter().flatten().filter_map(|s| if let Sym::Ty(t) = s { Some(*t) } else { None }).collect();
         self.polarity_fixpoint(&tys);
         self.check_polarity_marks(m, ids);
-        let rejected = self.check_strict_positivity(m, ids);
-        self.check_recursive_types_have_values(m, ids, &rejected);
+        let all = self.module_fields(&tys);
+        let groups = self.type_groups(&tys, &all);
+        let rejected = self.check_strict_positivity(m, ids, &all, &groups);
+        self.check_recursive_types_have_values(m, ids, &rejected, &groups);
     }
 
     /// E0367 (#666). A type already rejected by E0354 gets no second error.
-    fn check_recursive_types_have_values(&mut self, m: &ast::Module, ids: &[Option<Sym>], rejected: &BTreeSet<TyId>) {
-        let tys: Vec<TyId> = ids.iter().flatten().filter_map(|s| if let Sym::Ty(t) = s { Some(*t) } else { None }).collect();
+    fn check_recursive_types_have_values(&mut self, m: &ast::Module, ids: &[Option<Sym>], rejected: &BTreeSet<TyId>, groups: &TypeGroups) {
         for (d, id) in m.decls.iter().zip(ids) {
             let Some(Sym::Ty(tid)) = id else { continue };
-            if rejected.contains(tid) || self.has_values(*tid) || !self.is_recursive(*tid, &tys) {
+            if rejected.contains(tid) || self.has_values(*tid) || !groups.recursive.contains(tid) {
                 continue;
             }
             let ti = &self.g.tys[tid.0 as usize];
@@ -1566,27 +1627,6 @@ impl Elab {
                     .with_help(help),
             );
         }
-    }
-
-    /// Does `tid` reach itself through the field types of `tys`, the types
-    /// of its module? A cycle can't leave the module that declares it.
-    fn is_recursive(&self, tid: TyId, tys: &[TyId]) -> bool {
-        let mentions = |from: TyId, to: TyId| self.g.tys[from.0 as usize].ctors.iter().any(|c| self.fields_with_eqs(*c).iter().any(|t| occurs_ty(t, to)));
-        let mut seen = BTreeSet::new();
-        let mut stack = vec![tid];
-        while let Some(from) = stack.pop() {
-            for &to in tys {
-                if mentions(from, to) {
-                    if to == tid {
-                        return true;
-                    }
-                    if seen.insert(to) {
-                        stack.push(to);
-                    }
-                }
-            }
-        }
-        false
     }
 
     /// Does `tid` have a value when each of its parameters has one? This is
@@ -1746,11 +1786,10 @@ impl Elab {
     /// `Pair Nat (j~Nat, i < j)` is a `Pair Nat (j~Nat, i <= j)` as `(Nat,
     /// (j~Nat, i < j))` is a `(Nat, (j~Nat, i <= j))` (#554). An abstract
     /// type's marks are what the rest of the module sees.
-    fn group_polarity(&mut self, ids: &[Option<Sym>]) {
-        let tys: Vec<TyId> = ids
+    fn group_polarity(&mut self, sel: &Sel) {
+        let tys: Vec<TyId> = sel
             .iter()
-            .flatten()
-            .filter_map(|s| if let Sym::Ty(t) = s { Some(*t) } else { None })
+            .filter_map(|(_, s)| if let Some(Sym::Ty(t)) = s { Some(*t) } else { None })
             .filter(|t| !self.g.tys[t.0 as usize].is_abstract)
             .collect();
         self.polarity_fixpoint(&tys);
@@ -1833,6 +1872,7 @@ impl Elab {
     fn fields_with_eqs(&self, c: ConId) -> Vec<Tm> {
         let ci = &self.g.cons[c.0 as usize];
         let n = ci.fields.len();
+        let depth = self.g.arity_ty(ci.ty) + n;
         let mut eqs = Vec::new();
         for q in self.ty_teqs.get(&ci.ty).into_iter().flatten() {
             let up = |t: &Tm| crate::core::rename_free(t, 0, &|j| j + n);
@@ -1860,23 +1900,114 @@ impl Elab {
             .iter()
             .enumerate()
             .map(|(i, f)| {
-                let t = crate::core::rename_free(&f.3, 0, &|j| j + (n - i));
+                let t = self.unfold_types(&crate::core::rename_free(&f.3, 0, &|j| j + (n - i)), depth, &mut Vec::new());
                 if classes.is_empty() { t } else { put_classes(&t, 0, &classes, &mut Vec::new()) }
             })
             .collect()
     }
 
+    /// `t`, over `depth` variables, with each definition in it that gives
+    /// a type unfolded, wherever it is: an alias stands for its definition
+    /// (SPEC §5.2), so `f~Takes` with `type Takes = f~(Bad -> Nat)` holds
+    /// `Bad` to the left of an `->`. A definition that gives something else
+    /// (a function a refinement calls) is left as it is. `open` holds the
+    /// definitions being unfolded that can reach themselves: a recursive
+    /// type function stuck on a variable is left as it is inside its own
+    /// unfolding, so the unfolding ends; the checks take such a call as
+    /// possibly using its arguments negatively.
+    fn unfold_types(&self, t: &Tm, depth: usize, open: &mut Vec<DefId>) -> Tm {
+        if let Some(d) = crate::core::head_def(t) {
+            let info = &self.g.defs[d.0 as usize];
+            // A class's type is what an instance gives, not known while the
+            // type is checked (SPEC §9.8): it is left as it is.
+            if !open.contains(&d) && info.body.is_some() && crate::core::is_type_former(&info.ty) && self.g.assoc_def(d).is_none() {
+                let v = force(&self.g, eval(&self.g, &self.g.id_env(depth), t));
+                if !matches!(&v, Val::Neutral(Head::Def(e), _) if *e == d) {
+                    let u = quote(&self.g, depth, &v);
+                    let recursive = self.reaches_itself(d);
+                    if recursive {
+                        open.push(d);
+                    }
+                    let r = self.unfold_types(&u, depth, open);
+                    if recursive {
+                        open.pop();
+                    }
+                    return r;
+                }
+            }
+        }
+        t.map_sub(|x, k| self.unfold_types(x, depth + k, open))
+    }
+
+    /// The first definition in `t`, over `depth` variables, that gives a
+    /// type in which `me` isn't strictly positive once unfolded.
+    fn hiding_def(&self, t: &Tm, depth: usize, me: TyId) -> Option<DefId> {
+        // An inline refinement has no name to give.
+        if let Some(d) = crate::core::head_def(t).filter(|d| !crate::core::is_anon_alias(&self.g, *d)) {
+            let u = self.unfold_types(t, depth, &mut Vec::new());
+            if crate::core::head_def(&u) != Some(d) && !self.ty_positive(&u, me) {
+                return Some(d);
+            }
+        }
+        let mut found = None;
+        t.any_sub(|x, k| {
+            found = self.hiding_def(x, depth + k, me);
+            found.is_some()
+        });
+        found
+    }
+
+    /// Does definition `d`'s body reach `d` through the definitions it
+    /// mentions?
+    fn reaches_itself(&self, d: DefId) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![d];
+        while let Some(x) = stack.pop() {
+            let mut out = Vec::new();
+            if let Some(b) = &self.g.defs[x.0 as usize].body {
+                crate::core::defs_in(b, &mut out);
+            }
+            for y in out {
+                if y == d {
+                    return true;
+                }
+                if seen.insert(y) {
+                    stack.push(y);
+                }
+            }
+        }
+        false
+    }
+
     /// The types of the module's types that hold each other, each group
     /// a strongly connected component of "has a field that mentions".
-    fn type_groups(&self, tys: &[TyId], fields: &HashMap<TyId, Vec<Vec<Tm>>>) -> Vec<Vec<TyId>> {
+    /// The edges are found from the types each field mentions, so the
+    /// time is the fields' size, not that times the module's types (#926).
+    fn type_groups(&self, tys: &[TyId], fields: &HashMap<TyId, Vec<Vec<Tm>>>) -> TypeGroups {
+        let at: HashMap<TyId, usize> = tys.iter().enumerate().map(|(k, t)| (*t, k)).collect();
+        let mut recursive = HashSet::new();
         let edges: Vec<Vec<usize>> = tys
             .iter()
             .map(|from| {
-                let fs = &fields[from];
-                (0..tys.len()).filter(|&k| fs.iter().flatten().any(|t| occurs_ty(t, tys[k]))).collect()
+                let mut named = Vec::new();
+                fields[from].iter().flatten().for_each(|t| tys_in(t, &mut named));
+                let mut to: Vec<usize> = named.iter().filter_map(|t| at.get(t).copied()).collect();
+                to.sort_unstable();
+                to.dedup();
+                if named.contains(from) {
+                    recursive.insert(*from);
+                }
+                to
             })
             .collect();
-        super::order::sccs(&edges).into_iter().map(|g| g.into_iter().map(|k| tys[k]).collect()).collect()
+        let mut group = HashMap::new();
+        for (g, members) in super::order::sccs(&edges).into_iter().enumerate() {
+            if members.len() > 1 {
+                recursive.extend(members.iter().map(|k| tys[*k]));
+            }
+            group.extend(members.into_iter().map(|k| (tys[k], g)));
+        }
+        TypeGroups { group, recursive }
     }
 
     /// Each constructor's field types with its equations put in
@@ -1888,24 +2019,31 @@ impl Elab {
     /// Strict positivity of each type in the constructors of the types
     /// declared with it that hold each other (SPEC §5.2), its own
     /// included, with their equations put in. Gives the types that fail it.
-    fn check_strict_positivity(&mut self, m: &ast::Module, ids: &[Option<Sym>]) -> BTreeSet<TyId> {
-        let tys: Vec<TyId> = ids.iter().flatten().filter_map(|s| if let Sym::Ty(t) = s { Some(*t) } else { None }).collect();
-        let all = self.module_fields(&tys);
-        let group_of: HashMap<TyId, Vec<TyId>> = self.type_groups(&tys, &all).into_iter().flat_map(|g| g.clone().into_iter().map(move |t| (t, g.clone()))).collect();
+    fn check_strict_positivity(
+        &mut self,
+        m: &ast::Module,
+        ids: &[Option<Sym>],
+        all: &HashMap<TyId, Vec<Vec<Tm>>>,
+        groups: &TypeGroups,
+    ) -> BTreeSet<TyId> {
         let mut rejected = BTreeSet::new();
         for (d, id) in m.decls.iter().zip(ids) {
             let Some(Sym::Ty(tid)) = id else { continue };
             let ctors = self.g.tys[tid.0 as usize].ctors.clone();
-            // The type itself first, then the others of its group in order.
-            let mut group = vec![*tid];
-            group.extend(group_of[tid].iter().filter(|t| *t != tid));
-            group[1..].sort();
             let holder = self.g.tys[tid.0 as usize].name.clone();
             for (ci, c) in ctors.iter().enumerate() {
                 let fields = self.g.cons[c.0 as usize].fields.clone();
                 let n = fields.len();
                 for (fi, (fname, _, _, written)) in fields.iter().enumerate() {
                     let t = &all[tid][ci][fi];
+                    // The types of its group the field mentions (one it
+                    // doesn't is positive in it): the type itself first,
+                    // then the others in order.
+                    let mut group = Vec::new();
+                    tys_in(t, &mut group);
+                    group.retain(|x| groups.group.get(x) == groups.group.get(tid));
+                    group.sort_by_key(|x| (x != tid, *x));
+                    group.dedup();
                     let Some(&me) = group.iter().find(|me| !self.ty_positive(t, **me)) else { continue };
                     let name = self.g.tys[me.0 as usize].name.clone();
                     let field = if me == *tid { format!("field `{fname}`") } else { format!("field `{fname}` of `{holder}`") };
@@ -1919,22 +2057,34 @@ impl Elab {
                         // Inside a type constructor that doesn't promise positivity.
                         Some(h) => {
                             let hi = &self.g.tys[h.0 as usize];
-                            let help = if hi.is_abstract {
-                                format!("a recursive type may appear only directly or in a parameter marked `+`; `{}`'s module can mark it `+` if `{}` only holds values of it", hi.name, hi.name)
+                            let diag = Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{}`, which may use it in a negative position", hi.name), d.span);
+                            if !hi.is_abstract {
+                                diag.with_help(format!("a recursive type may appear only where it is strictly positive; `{}` uses that parameter to the left of an `->`", hi.name))
                             } else {
-                                format!("a recursive type may appear only where it is strictly positive; `{}` uses that parameter to the left of an `->`", hi.name)
-                            };
-                            Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{}`, which may use it in a negative position", hi.name), d.span)
-                                .with_help(help)
+                                let diag = diag.with_note(format!("a recursive type may appear only directly or in a parameter marked `+`, and `{}`'s parameter has no mark", hi.name));
+                                if self.can_change(&hi.module) {
+                                    diag.with_help(format!("`{}`'s module can mark it `+` if `{}` only holds values of it", hi.name, hi.name))
+                                } else {
+                                    diag
+                                }
+                            }
                         }
                         None if me == *tid => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in {field}"), d.span)
                             .with_help("a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent"),
                         None => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in {field}"), d.span)
                             .with_help(format!("`{name}` holds `{holder}`, so it may not appear to the left of `->` in `{holder}`'s constructors, as in its own; this would make the logic inconsistent")),
                     }};
-                    // The field's type as written doesn't show it: the
-                    // constructor's equations do.
-                    let diag = if group.iter().all(|me| self.ty_positive(written, *me)) {
+                    // The field's type as written, its definitions
+                    // unfolded, doesn't show it: the constructor's
+                    // equations do.
+                    let depth = self.g.arity_ty(*tid) + fi;
+                    // A definition in the field's type gives a type that fails.
+                    let diag = match self.hiding_def(written, depth, me) {
+                        Some(h) => diag.with_note(format!("field `{fname}`'s type is checked with `{}` unfolded to its definition", self.g.defs[h.0 as usize].name)),
+                        None => diag,
+                    };
+                    let written = self.unfold_types(written, depth, &mut Vec::new());
+                    let diag = if group.iter().all(|me| self.ty_positive(&written, *me)) {
                         let texts: Vec<String> =
                             self.ty_teqs.get(tid).into_iter().flatten().chain(self.con_teqs.get(c).into_iter().flatten()).map(|q| format!("`{}`", q.text)).collect();
                         let con = self.g.cons[c.0 as usize].name.clone();
@@ -2105,8 +2255,8 @@ impl Elab {
         }
     }
 
-    fn phase_consts(&mut self, m: &ast::Module, ids: &[Option<Sym>]) {
-        for (d, id) in m.decls.iter().zip(ids) {
+    fn phase_consts(&mut self, m: &ast::Module, sel: &Sel) {
+        for (d, id) in decls_of(m, sel) {
             let DeclKind::Const { name, value } = &d.kind else { continue };
             let Some(Sym::Def(did)) = id else { continue };
             self.g.fuel.set(DEFAULT_FUEL);
@@ -2219,6 +2369,7 @@ impl Elab {
         // A type written here is checked against its conditions with every
         // precondition known, wherever it is written (#136).
         let saved_defer = self.ty_cond_defer.replace(Vec::new());
+        let saved_sig_types = std::mem::replace(&mut self.sig_types, true);
         let obligations_from = self.obligations.len();
         let mut cx = Cx::default();
         let mut binders = Vec::new();
@@ -2381,6 +2532,7 @@ impl Elab {
             Some((l, cx.locals[l].ty.clone()))
         });
         let deferred = std::mem::replace(&mut self.ty_cond_defer, saved_defer).unwrap_or_default();
+        self.sig_types = saved_sig_types;
         // Types' equations on their parameters (#209): where a parameter's
         // type has one, at any depth, it holds (a value of it exists).
         let mut ty_givens = Vec::new();
@@ -2511,8 +2663,8 @@ impl Elab {
             self.ask_vacuity(&cx, kind, &name, at, conds, None);
         }
         self.in_spec += 1;
-        for (span, tid, env) in deferred {
-            self.oblige_ty_conds(&cx, span, tid, env);
+        for d in deferred {
+            self.oblige_deferred_cond(&cx, d);
         }
         self.in_spec -= 1;
         cx.facts.truncate(facts_before);
@@ -2608,9 +2760,10 @@ impl Elab {
         t
     }
 
-    fn phase_signatures(&mut self, m: &ast::Module, ids: &[Option<Sym>]) -> HashMap<usize, Sig> {
+    fn phase_signatures(&mut self, m: &ast::Module, sel: &Sel) -> HashMap<usize, Sig> {
         let mut sigs = HashMap::new();
-        for (k, (d, id)) in m.decls.iter().zip(ids).enumerate() {
+        for &(k, ref id) in sel {
+            let d = &m.decls[k];
             let Some(Sym::Def(did)) = id else { continue };
             self.g.fuel.set(DEFAULT_FUEL);
             self.sig_inst = self.sig_inst_of(k);
@@ -2804,8 +2957,9 @@ impl Elab {
         sigs
     }
 
-    fn phase_bodies(&mut self, m: &ast::Module, ids: &[Option<Sym>], mut sigs: HashMap<usize, Sig>, checks: bool) {
-        for (k, (d, id)) in m.decls.iter().zip(ids).enumerate() {
+    fn phase_bodies(&mut self, m: &ast::Module, sel: &Sel, mut sigs: HashMap<usize, Sig>, checks: bool) {
+        for &(k, ref id) in sel {
+            let d = &m.decls[k];
             self.g.fuel.set(DEFAULT_FUEL);
             // A body's type equations hold in it alone (#209).
             self.givens.clear();
@@ -2934,12 +3088,17 @@ impl Elab {
                 _ => {}
             }
         }
+        // A body's type equations hold in it alone (#209): not in what is
+        // checked after it.
+        self.givens.clear();
+        self.g.fuel.set(DEFAULT_FUEL);
         // Once every body in the module is checked, every dictionary its
         // instances build is known (#225).
         if checks {
             self.class_call_obligations();
             self.alias_dict_obligations();
             self.distinct_cown_obligations();
+            self.settled_metas = self.g.metas.borrow().len();
             for (cx, t, span) in std::mem::take(&mut self.pending_par) {
                 self.check_par_component(&cx, &t, span);
             }
@@ -2949,8 +3108,9 @@ impl Elab {
 
     /// A lemma's statement (its `let`s and `ensures`), before any body, so a
     /// `have` may use a lemma declared later.
-    fn phase_lemma_statements(&mut self, m: &ast::Module, ids: &[Option<Sym>], sigs: &mut HashMap<usize, Sig>) {
-        for (k, (d, id)) in m.decls.iter().zip(ids).enumerate() {
+    fn phase_lemma_statements(&mut self, m: &ast::Module, sel: &Sel, sigs: &mut HashMap<usize, Sig>) {
+        for &(k, ref id) in sel {
+            let d = &m.decls[k];
             let DeclKind::Lemma { name, lets, ensures, decreasing, .. } = &d.kind else { continue };
             let Some(Sym::Def(did)) = id else { continue };
             let Some(sig) = sigs.get(&k) else { continue };
@@ -3064,8 +3224,9 @@ impl Elab {
     /// Every function's `decreasing` measure, before any body, so calls to
     /// functions defined later can be checked against it (§5.3). A lemma's
     /// is checked with its statement, where its `let`s are in scope.
-    fn phase_measures(&mut self, m: &ast::Module, ids: &[Option<Sym>], sigs: &HashMap<usize, Sig>) {
-        for (k, (d, id)) in m.decls.iter().zip(ids).enumerate() {
+    fn phase_measures(&mut self, m: &ast::Module, sel: &Sel, sigs: &HashMap<usize, Sig>) {
+        for &(k, ref id) in sel {
+            let d = &m.decls[k];
             let DeclKind::Fn { decreasing: Some(e), .. } = &d.kind else { continue };
             let (Some(Sym::Def(did)), Some(sig)) = (id, sigs.get(&k)) else { continue };
             self.g.fuel.set(DEFAULT_FUEL);
@@ -3185,7 +3346,7 @@ pub(crate) fn mentions_free(e: &Expr, name: &str) -> bool {
 /// Whether `name` occurs free in `e`, anywhere in it (a `match`, a
 /// lambda, a block): a predicate mentioning a function's result is its
 /// postcondition.
-fn mentions(e: &Expr, name: &str) -> bool {
+pub(super) fn mentions(e: &Expr, name: &str) -> bool {
     super::classes::mentions_var(e, name)
 }
 
@@ -3250,6 +3411,25 @@ fn put_classes(t: &Tm, k: usize, classes: &[Vec<Tm>], open: &mut Vec<usize>) -> 
         }
         _ => t.map_sub(|x, n| put_classes(x, k + n, classes, open)),
     }
+}
+
+/// The types of a module that hold each other (`Elab::type_groups`).
+struct TypeGroups {
+    /// Each type's strongly connected component of "has a field that
+    /// mentions", by number.
+    group: HashMap<TyId, usize>,
+    /// The types that reach themselves through their fields: a cycle can't
+    /// leave the module that declares it.
+    recursive: HashSet<TyId>,
+}
+
+/// The type constructors `t` mentions (each where `occurs_ty` finds it),
+/// added to `out`.
+fn tys_in(t: &Tm, out: &mut Vec<TyId>) {
+    if let Tm::TyCon(x) | Tm::TyConApp(x, _) = t {
+        out.push(*x);
+    }
+    t.each_sub(|x, _| tys_in(x, out));
 }
 
 pub fn occurs_ty(t: &Tm, me: TyId) -> bool {

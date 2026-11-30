@@ -424,3 +424,43 @@ fn a_runtime_error_names_the_function_the_program_called() {
         }
     }
 }
+
+/// An abstract type's parameter without a polarity mark: the `help:` to mark
+/// it `+` is given only in the type's own package, which can change its
+/// module; elsewhere the `note:` stays (SPEC §7.5).
+#[test]
+fn another_packages_unmarked_parameter_gets_no_help() {
+    let w = World::new("polarity");
+    w.write(
+        "lib/cell.ck",
+        "module cell\n\nexport abstract record Cell v : v~Type\n    item~v\n\nexport fn widen c -> d : c~Cell Nat, d~Cell Int\n    c\n",
+    );
+    w.write("prog/p.ck", "module p\n\nimport lib.cell (Cell)\n\nfn widen c -> d : c~Cell Nat, d~Cell Int\n    c\n");
+    let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "error[E0262]: type mismatch: expected `Cell Int`, found `Cell Nat`\n --> <lib>/cell.ck:7:5\n  |\n7 |     c\n  |     ^ this expression has type `Cell Nat`\n  = note: `Cell`'s parameter has no polarity mark, so `Nat` and `Int` must match exactly\n  = help: if `Cell` only holds values of its parameter, its module can mark it `+`\n\n\
+         error[E0262]: type mismatch: expected `Cell Int`, found `Cell Nat`\n --> p.ck:6:5\n  |\n6 |     c\n  |     ^ this expression has type `Cell Nat`\n  = note: `Cell`'s parameter has no polarity mark, so `Nat` and `Int` must match exactly\n\n\
+         p.ck: 2 errors, 0 warnings\n"
+    );
+}
+
+/// A recursive type held by another package's abstract type whose parameter
+/// has no polarity mark: the `help:` to mark it `+` is given only in the
+/// type's own package, which can change its module; elsewhere the `note:`
+/// stays (SPEC §5.2).
+#[test]
+fn another_packages_unmarked_holder_gets_no_help() {
+    let w = World::new("positivity");
+    w.write("lib/boxes.ck", "module boxes\n\nexport abstract record Box v : v~Type\n    item~v\n\nexport enum Tree\n    Leaf\n    Node b : b~Box Tree\n");
+    w.write("prog/p.ck", "module p\n\nimport lib.boxes (Box)\n\nexport enum Tree\n    Leaf\n    Node b : b~Box Tree\n");
+    let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "error[E0354]: `Tree` occurs in field `b` as an argument of `Box`, which may use it in a negative position\n --> <lib>/boxes.ck:6:1\n  |\n6 | export enum Tree\n  | ^^^^^^^^^^^^^^^^\n  = note: a recursive type may appear only directly or in a parameter marked `+`, and `Box`'s parameter has no mark\n  = help: `Box`'s module can mark it `+` if `Box` only holds values of it\n\n\
+         error[E0354]: `Tree` occurs in field `b` as an argument of `Box`, which may use it in a negative position\n --> p.ck:5:1\n  |\n5 | export enum Tree\n  | ^^^^^^^^^^^^^^^^\n  = note: a recursive type may appear only directly or in a parameter marked `+`, and `Box`'s parameter has no mark\n\n\
+         p.ck: 2 errors, 0 warnings\n"
+    );
+}

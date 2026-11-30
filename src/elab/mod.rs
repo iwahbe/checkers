@@ -15,6 +15,8 @@ mod expr;
 mod descr;
 mod eq;
 mod interval;
+mod join;
+pub use join::shown_fact;
 pub use interval::CODEGEN_WORK;
 pub mod index;
 pub(crate) mod order;
@@ -180,12 +182,27 @@ pub struct Local {
     /// the part of a value a pattern takes. None for a bound local and for
     /// one defined by a value alone.
     pub def: Option<Rc<Tm>>,
+    /// For a bound local that is a part of a value taken apart (a field a
+    /// `match` takes, a `try`'s payload): the term of that value, over the
+    /// locals before it. What its value refers to, it may refer to.
+    pub part_of: Option<Rc<Tm>>,
     /// What it is known to be at compile time, once asked
     /// (`Elab::known_local`).
     pub known: std::cell::OnceCell<Option<Rc<Tm>>>,
     /// The bound locals its value refers to, by level, outermost first,
     /// once asked (`Elab::local_refers`).
     pub refers: std::cell::OnceCell<Rc<[usize]>>,
+}
+
+/// A type application whose conditions on its parameters are asked later
+/// (`Elab::ty_cond_defer`): with the context it was written in, whose locals
+/// after the signature's are a function type's own parameters (#949).
+#[derive(Clone)]
+pub struct DeferredCond {
+    pub span: Span,
+    pub tid: TyId,
+    pub env: Vec<Val>,
+    pub cx: Cx,
 }
 
 #[derive(Clone, Default)]
@@ -212,6 +229,11 @@ pub struct Cx {
     /// name is looked up in scope (`lookup`, `Scope::count`) in time
     /// logarithmic in the number of names, not linear in the locals.
     named: crate::pmap::PMap<Name, PVec<usize>>,
+    /// The levels of the defined locals holding each value made of others
+    /// (`crate::core::shared_node`), outermost first: a value one holds is
+    /// quoted as its name (`held`), so a chain of `let`s isn't the whole
+    /// chain again at each one.
+    holding: crate::pmap::PMap<usize, PVec<usize>>,
 }
 
 impl Scope for Cx {
@@ -251,15 +273,20 @@ impl Cx {
         self.bound.push(l);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, known: Default::default(), refers: Default::default() });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default(), refers: Default::default() });
         l
     }
     pub fn define(&mut self, name: &str, ty: Val, val: Val, mult: Mult) -> usize {
         let l = self.lvl();
+        if let Some(k) = crate::core::shared_node(&val) {
+            let mut ls = self.holding.get(&k).cloned().unwrap_or_default();
+            ls.push(l);
+            self.holding.insert(k, ls);
+        }
         self.env.push(val);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, known: Default::default(), refers: Default::default() });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default(), refers: Default::default() });
         l
     }
     /// `define`, by term `def` (over the locals before it) whose value is `val`.
@@ -288,6 +315,15 @@ impl Cx {
             } else {
                 self.named.insert(name, ls);
             }
+            if let Some(k) = crate::core::shared_node(&self.env[l]) {
+                let mut ls = self.holding.get(&k).cloned().unwrap_or_default();
+                ls.pop();
+                if ls.is_empty() {
+                    self.holding.remove(&k);
+                } else {
+                    self.holding.insert(k, ls);
+                }
+            }
         }
         self.env.truncate(n);
         self.names.truncate(n);
@@ -299,6 +335,18 @@ impl Cx {
         while self.facts.last().is_some_and(|(l, _)| *l > n) {
             self.facts.pop();
         }
+    }
+    /// The innermost defined local holding `v` itself (a copy of its
+    /// value, not an equal one), if any.
+    pub fn held(&self, v: &Val) -> Option<usize> {
+        let k = crate::core::shared_node(v)?;
+        self.holding.get(&k)?.last().copied()
+    }
+    /// `v` quoted at this context's level, each value a local holds in it
+    /// as that local (`held`); `v` itself as it is, even if one holds it.
+    pub fn quote_held(&self, g: &crate::core::Globals, v: &Val) -> Tm {
+        let own = crate::core::shared_node(v);
+        crate::core::quote_by(g, self.lvl(), v, &|x: &Val| self.held(x).filter(|_| own.is_none() || crate::core::shared_node(x) != own))
     }
     pub fn assume(&mut self, fact: Val) {
         self.facts.push((self.locals.len(), fact));
@@ -719,7 +767,7 @@ pub struct Mark {
 }
 
 /// Each module's key (`verify::module_keys`), by module name.
-pub type ModuleKeys = std::rc::Rc<HashMap<String, String>>;
+pub type ModuleKeys = std::rc::Rc<HashMap<String, crate::verify::ModuleKey>>;
 
 pub struct Elab {
     pub g: Globals,
@@ -766,8 +814,9 @@ pub struct Elab {
     pub arith_results: Vec<ArithResult>,
     /// The anonymous refinement made for each range (#616).
     pub ranges: HashMap<(Option<i128>, Option<i128>), DefId>,
-    /// Inferred `if`s and `match`es whose branches' ranges join (#616).
-    pub joins: HashMap<MetaId, interval::Join>,
+    /// Inferred `if`s and `match`es: the branches checked so far, whose
+    /// types join (§7.5).
+    pub joins: HashMap<MetaId, Vec<join::JoinBranch>>,
     /// The type `check` inferred for what it checked, if it did.
     pub last_checked: Option<Val>,
     /// An arithmetic operation's operands' own types (#616).
@@ -828,7 +877,9 @@ pub struct Elab {
     pub ty_param_typings: HashMap<TyId, Vec<(usize, Tm, usize, Span)>>,
     /// While a signature's types are elaborated, the type applications whose
     /// conditions are checked once all its preconditions are known (#136).
-    pub ty_cond_defer: Option<Vec<(Span, TyId, Vec<Val>)>>,
+    pub ty_cond_defer: Option<Vec<DeferredCond>>,
+    /// Elaborating a signature's types (`ty_cond_defer` is then set too).
+    pub sig_types: bool,
     /// Refinement aliases' predicates, over the alias's parameters then its binder.
     pub alias_preds: HashMap<DefId, Vec<Pred>>,
     /// Functions' bounds from their signatures, for `Globals::bounds` once
@@ -856,6 +907,10 @@ pub struct Elab {
     pub ill_sorted: std::cell::Cell<usize>,
     /// The name a refinement alias binds (`n` in `type Big = n~Int, …`).
     pub alias_subject: HashMap<DefId, Name>,
+    /// Type equations an inline refinement's alias carries (a function
+    /// type's parameter's, SPEC §9.3): wanted of each value checked against
+    /// it, never the prover's.
+    pub alias_teqs: HashMap<DefId, Vec<tyeq::AliasTeq>>,
     /// The result type of a function whose result type isn't written.
     pub result_metas: HashMap<MetaId, DefId>,
     /// The function whose argument is being checked, for messages (#579).
@@ -879,6 +934,9 @@ pub struct Elab {
     /// The type parameters each function needs described (#170): the
     /// function its requirement comes from, and the parameter's name there.
     pub desc_reqs: HashMap<DefId, BTreeMap<usize, EqReq>>,
+    /// This module's instances' dictionaries whose descriptors aren't yet
+    /// found from their bodies: each is looked at once its body is known.
+    pub dicts_to_describe: Vec<DefId>,
     /// This module's uses of generic functions, resolved after its bodies.
     pub insts: Vec<Inst>,
     /// Each dictionary built from an instance in compiled code, as a use of
@@ -954,13 +1012,6 @@ pub struct Elab {
     /// `own`: its type and the level it was bound at, so the usage check
     /// can tell, once metas are solved, whether it may be a resource (#672 b).
     pub lam_domains: HashMap<usize, (Val, usize)>,
-    /// A variable whose type may be a resource but, in an arm of a `match`
-    /// on a variable, is refined to one that holds none (#664): the
-    /// function, the matched variable's level, the arm's constructor and
-    /// the variable's level. The usage check lets it go unused there.
-    /// Ordered, so that an arm's variables are found without going through
-    /// every variable in scope.
-    pub moot_in_arm: BTreeSet<(DefId, usize, ConId, usize)>,
     /// A `match` arm's resource names, bound as ghosts for its guard: the
     /// guard's span, for E0408.
     pub guard_vars: HashMap<(DefId, String), Span>,
@@ -1062,6 +1113,12 @@ pub struct Elab {
     /// `when`s naming two or more cowns, obliged once the module's bodies
     /// are checked (§8.5).
     pub pending_distinct: Vec<cowns::PendingDistinct>,
+    /// Facts about new cowns decided once the module's types are known
+    /// (§7.1).
+    pub pending_new: Vec<cowns::PendingNew>,
+    /// How many unknowns there were once the last module's bodies were
+    /// checked: those of them still unsolved, nothing fixes (§7.1).
+    pub settled_metas: usize,
     /// The components of `par`, each with its context and where it is
     /// written: checked to be pure once the module's bodies are checked and
     /// their types known (§8.6).
@@ -1236,6 +1293,7 @@ impl Elab {
             ty_conds: HashMap::new(),
             ty_param_typings: HashMap::new(),
             ty_cond_defer: None,
+            sig_types: false,
             ty_teqs: HashMap::new(),
             alias_preds: HashMap::new(),
             bounds: HashMap::new(),
@@ -1247,6 +1305,7 @@ impl Elab {
             ill_sorted: std::cell::Cell::new(0),
             proving: std::cell::RefCell::new(HashSet::new()),
             alias_subject: HashMap::new(),
+            alias_teqs: HashMap::new(),
             result_metas: HashMap::new(),
             arg_of: None,
             in_spec: 0,
@@ -1256,6 +1315,7 @@ impl Elab {
             ghost_uses: HashMap::new(),
             eq_reqs: HashMap::new(),
             desc_reqs: HashMap::new(),
+            dicts_to_describe: Vec::new(),
             insts: Vec::new(),
             dict_insts: Vec::new(),
             pending_inst: None,
@@ -1281,7 +1341,6 @@ impl Elab {
             local_spans: HashMap::new(),
             binder_spans: HashMap::new(),
             lam_domains: HashMap::new(),
-            moot_in_arm: BTreeSet::new(),
             guard_vars: HashMap::new(),
             stdlib_mode: false,
             map_elem_sub: None,
@@ -1313,6 +1372,8 @@ impl Elab {
             refined_inst_fns: HashSet::new(),
             pending_class_pres: Vec::new(),
             pending_distinct: Vec::new(),
+            pending_new: Vec::new(),
+            settled_metas: 0,
             pending_par: Vec::new(),
             effect_count: 0,
             class_calls: Vec::new(),
@@ -3630,6 +3691,9 @@ fn touches(t: &Tm, g: &Globals, defs: &HashSet<DefId>, tys: &HashSet<TyId>) -> b
 pub struct Sealed {
     pub def: DefId,
     pub via: Option<Tm>,
+    /// The class's function a call of which at a known instance is `def`:
+    /// the prover is given its postconditions there too.
+    pub class_fn: Option<DefId>,
 }
 
 /// The functions sealed by another module (#537) that `t` depends on: in
@@ -3642,15 +3706,15 @@ pub fn collect_sealed(t: &Tm, g: &Globals, cur: &str, out: &mut Vec<Sealed>) {
 /// `collect_sealed` under `via`, with the transparent instance functions
 /// whose bodies were looked into.
 fn sealed_in(t: &Tm, g: &Globals, cur: &str, via: Option<&Tm>, out: &mut Vec<Sealed>, seen: &mut Vec<DefId>) {
-    let push = |d: DefId, out: &mut Vec<Sealed>| {
+    let push = |d: DefId, class_fn: Option<DefId>, out: &mut Vec<Sealed>| {
         if !out.iter().any(|s| s.def == d) {
-            out.push(Sealed { def: d, via: via.cloned() });
+            out.push(Sealed { def: d, via: via.cloned(), class_fn });
         }
     };
     if let Tm::Def(d) = t {
         let info = &g.defs[d.0 as usize];
         if info.sealed && *info.module != *cur {
-            push(*d, out);
+            push(*d, None, out);
         }
     }
     // A class's function at a known instance is that instance's function,
@@ -3660,7 +3724,11 @@ fn sealed_in(t: &Tm, g: &Globals, cur: &str, via: Option<&Tm>, out: &mut Vec<Sea
             if let (Tm::Def(f), _) = direct.spine() {
                 let info = &g.defs[f.0 as usize];
                 if info.sealed && *info.module != *cur {
-                    push(*f, out);
+                    let class_fn = match t.head() {
+                        Tm::Def(c) => Some(*c),
+                        _ => None,
+                    };
+                    push(*f, class_fn, out);
                 } else if !info.sealed && *info.module != *cur {
                     // A `transparent` one's body: what it calls of its
                     // module may be sealed (#246), reached through this call.

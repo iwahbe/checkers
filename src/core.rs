@@ -208,6 +208,16 @@ pub struct CaseTm {
     pub branches: Vec<(ConId, usize, Tm)>,
     pub lits: Vec<(Lit, Tm)>,
     pub default: Option<Tm>,
+    /// For the usage check (§8.4), as `App`'s `Mult`: in the arm of each
+    /// constructor, the variables in scope (by level) whose types, refined
+    /// there, hold no resource though they may elsewhere. Only a `match` on
+    /// a variable refines the types of the variables in scope (#664), so
+    /// only its compilation fills this; every other `match` (an `if`, a
+    /// `try`, a test the prover reads) frees none. Zonking keeps it; any
+    /// other rebuild (quoting, renaming, staging, substitution) empties it,
+    /// since its levels wouldn't hold there. The usage check reads it only
+    /// in the term the elaborator built.
+    pub moot: Vec<(ConId, usize)>,
 }
 
 impl Tm {
@@ -267,6 +277,7 @@ impl Tm {
                     branches: c.branches.iter().map(|(k, n, b)| (*k, *n, f(b, *n))).collect(),
                     lits: c.lits.iter().map(|(l, b)| (l.clone(), f(b, 0))).collect(),
                     default: c.default.as_ref().map(|b| f(b, 0)),
+                    moot: Vec::new(),
                 }),
             ),
         }
@@ -540,6 +551,23 @@ pub struct WellKnown {
 pub const DEFAULT_FUEL: u64 = 200_000;
 
 impl Globals {
+    /// The definitions builtin `d`'s code in the runtime calls, besides
+    /// the functions passed to it: the printer, `std.string`'s `debug`,
+    /// calls each type's own `Debug` instance (§9.11). Running `d` runs
+    /// them, so what `d` reaches, they reach too.
+    pub fn runtime_callees(&self, d: DefId) -> Vec<DefId> {
+        let printer = match self.well_known.debug {
+            Some(p) => p == d,
+            // Before it is looked up (`resolve_descs`): by its name.
+            None => self.defs.get(d.0 as usize).is_some_and(|i| &*i.module == "std.string" && &*i.name == "debug" && i.body.is_none()),
+        };
+        if printer {
+            self.well_known.debug_insts.iter().map(|(_, f)| *f).collect()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// The environment of `l` locals in which each is its own variable,
     /// for evaluating a term under them: a prefix of the longest one asked
     /// for so far, which is kept, so each costs about what the length
@@ -1523,6 +1551,29 @@ fn prim_value(g: &Globals, p: &Prim, args: &[Val]) -> Option<Val> {
 // ── quoting ──────────────────────────────────────────────────────────────────
 
 pub fn quote(g: &Globals, l: usize, v: &Val) -> Tm {
+    quote_by(g, l, v, &|_: &Val| None)
+}
+
+/// Where a value is held, for `quote_by`: the identity of the node a copy
+/// of it shares, for a value made of others (an application, a stuck
+/// primitive, a constructor or tuple with fields). A copy of a value (a
+/// local's, read by a variable) shares its node, so the identity says it is
+/// the same value without looking at it.
+pub fn shared_node(v: &Val) -> Option<usize> {
+    match v {
+        Val::Neutral(_, sp) if !sp.is_empty() => Some(Rc::as_ptr(sp) as usize),
+        Val::Neutral(Head::Prim(_, args), _) if !args.is_empty() => Some(Rc::as_ptr(args) as *const u8 as usize),
+        Val::TyCon(_, xs) | Val::Con(_, xs) | Val::TupleTy(xs) | Val::Tuple(xs) if !xs.is_empty() => Some(Rc::as_ptr(xs) as *const u8 as usize),
+        _ => None,
+    }
+}
+
+/// `quote`, where a value `held` gives a level for (a local holding it) is
+/// that local: a `let`'s value is its name, not the whole value again.
+pub fn quote_by<F: Fn(&Val) -> Option<usize>>(g: &Globals, l: usize, v: &Val, held: &F) -> Tm {
+    if let Some(x) = held(v).filter(|x| *x < l) {
+        return Tm::Var(l - x - 1);
+    }
     if let Val::Known(k) = v {
         return Tm::Known(k.clone());
     }
@@ -1532,50 +1583,51 @@ pub fn quote(g: &Globals, l: usize, v: &Val) -> Tm {
                 Head::Var(x) => Tm::Var(l - x - 1),
                 Head::Meta(m) => Tm::Meta(m),
                 Head::Def(d) => Tm::Def(d),
-                Head::Prim(p, args) => Tm::PrimApp(p, args.iter().map(|a| quote(g, l, a)).collect()),
+                Head::Prim(p, args) => Tm::PrimApp(p, args.iter().map(|a| quote_by(g, l, a, held)).collect()),
             };
             for e in sp.iter() {
                 t = match e {
-                    Elim::App(a, i) => Tm::App(Rc::new(t), Rc::new(quote(g, l, a)), *i, Mult::Many, Pos::NONE),
+                    Elim::App(a, i) => Tm::App(Rc::new(t), Rc::new(quote_by(g, l, a, held)), *i, Mult::Many, Pos::NONE),
                     Elim::Proj(i, r) => Tm::Proj(Rc::new(t), *i, *r),
                     Elim::Field(c, i) => Tm::Field(Rc::new(t), *c, *i, Pos::NONE),
-                    Elim::Case(c, env) => Tm::Case(Rc::new(t), quote_case(g, l, c, env)),
+                    Elim::Case(c, env) => Tm::Case(Rc::new(t), quote_case(g, l, c, env, held)),
                 };
             }
             t
         }
-        Val::Lam(x, m, i, c) => Tm::Lam(x, m, i, Rc::new(quote(g, l + 1, &apply_closure(g, &c, Val::var(l))))),
+        Val::Lam(x, m, i, c) => Tm::Lam(x, m, i, Rc::new(quote_by(g, l + 1, &apply_closure(g, &c, Val::var(l)), held))),
         Val::Pi(x, m, i, a, c, o) => Tm::Pi(
             x,
             m,
             i,
-            Rc::new(quote(g, l, &a)),
-            Rc::new(quote(g, l + 1, &apply_closure(g, &c, Val::var(l)))),
+            Rc::new(quote_by(g, l, &a, held)),
+            Rc::new(quote_by(g, l + 1, &apply_closure(g, &c, Val::var(l)), held)),
             o,
         ),
         Val::Univ(u) => Tm::Univ(u),
-        Val::TyCon(t, args) => Tm::TyConApp(t, args.iter().map(|a| quote(g, l, a)).collect()),
-        Val::Con(c, args) => Tm::ConApp(c, args.iter().map(|a| quote(g, l, a)).collect()),
+        Val::TyCon(t, args) => Tm::TyConApp(t, args.iter().map(|a| quote_by(g, l, a, held)).collect()),
+        Val::Con(c, args) => Tm::ConApp(c, args.iter().map(|a| quote_by(g, l, a, held)).collect()),
         Val::Lit(x) => Tm::Lit(x),
-        Val::TupleTy(vs) => Tm::TupleTy(vs.iter().map(|a| quote(g, l, a)).collect()),
-        Val::Tuple(vs) => Tm::Tuple(vs.iter().map(|a| quote(g, l, a)).collect()),
+        Val::TupleTy(vs) => Tm::TupleTy(vs.iter().map(|a| quote_by(g, l, a, held)).collect()),
+        Val::Tuple(vs) => Tm::Tuple(vs.iter().map(|a| quote_by(g, l, a, held)).collect()),
         Val::Known(k) => Tm::Known(k),
         Val::Error => Tm::Error,
     }
 }
 
-fn quote_case(g: &Globals, l: usize, c: &Rc<CaseTm>, env: &Env) -> Rc<CaseTm> {
+fn quote_case<F: Fn(&Val) -> Option<usize>>(g: &Globals, l: usize, c: &Rc<CaseTm>, env: &Env, held: &F) -> Rc<CaseTm> {
     let qb = |n: usize, body: &Tm| {
         let mut e = env.clone();
         for k in 0..n {
             e.push(Val::var(l + k));
         }
-        quote(g, l + n, &eval(g, &e, body))
+        quote_by(g, l + n, &eval(g, &e, body), held)
     };
     Rc::new(CaseTm {
         branches: c.branches.iter().map(|(cid, n, b)| (*cid, *n, qb(*n, b))).collect(),
         lits: c.lits.iter().map(|(lit, b)| (lit.clone(), qb(0, b))).collect(),
         default: c.default.as_ref().map(|b| qb(0, b)),
+        moot: Vec::new(),
     })
 }
 
@@ -1794,6 +1846,7 @@ fn rename_case(g: &Globals, m: MetaId, p: &PartialRenaming, c: &Rc<CaseTm>, env:
         branches: c.branches.iter().map(|(cid, n, b)| Ok((*cid, *n, rb(*n, b)?))).collect::<Result<_, _>>()?,
         lits: c.lits.iter().map(|(lit, b)| Ok((lit.clone(), rb(0, b)?))).collect::<Result<_, _>>()?,
         default: c.default.as_ref().map(|b| rb(0, b)).transpose()?,
+        moot: Vec::new(),
     }))
 }
 
@@ -1826,8 +1879,8 @@ fn unify_sp(g: &Globals, l: usize, a: &[Elim], b: &[Elim]) -> Result<(), UnifyEr
             (Elim::Proj(i, a), Elim::Proj(j, b)) if i == j && a == b => {}
             (Elim::Field(c1, i), Elim::Field(c2, j)) if c1 == c2 && i == j => {}
             (Elim::Case(c1, e1), Elim::Case(c2, e2)) => {
-                let q1 = quote_case(g, l, c1, e1);
-                let q2 = quote_case(g, l, c2, e2);
+                let q1 = quote_case(g, l, c1, e1, &|_: &Val| None);
+                let q2 = quote_case(g, l, c2, e2, &|_: &Val| None);
                 if !tm_eq(&Tm::Case(Rc::new(Tm::Error), q1), &Tm::Case(Rc::new(Tm::Error), q2)) {
                     return Err(UnifyError::Mismatch);
                 }
@@ -2414,7 +2467,7 @@ fn show_arrow<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm) -> String 
     };
     let anon_dom = matches!(head_def(a), Some(d) if is_anon_alias(g, d));
     match i {
-        Icit::Expl if anon_dom && *m != Mult::Zero => format!("{mul}{dom} -> {cod}"),
+        Icit::Expl if anon_dom => format!("{mul}{dom} -> {cod}"),
         // A dictionary (`$d0`, #615): its class clause alone.
         Icit::Impl if x.starts_with("$d") => format!("{{{dom}}} -> {cod}"),
         Icit::Impl => format!("{{{x2}~{mul}{dom}}} -> {cod}"),
@@ -2752,6 +2805,8 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
                             branches: c.branches.iter().zip(nb).map(|((k, n, b), x)| (*k, *n, x.unwrap_or_else(|| b.clone()))).collect(),
                             lits: c.lits.iter().zip(nl).map(|((v, b), x)| (v.clone(), x.unwrap_or_else(|| b.clone()))).collect(),
                             default: c.default.as_ref().zip(nd).map(|(b, x)| x.unwrap_or_else(|| b.clone())),
+                            // Metas filled in: the same variables.
+                            moot: c.moot.clone(),
                         }),
                     )
                 })
