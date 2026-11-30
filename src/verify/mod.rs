@@ -2075,18 +2075,26 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     if let Some(n) = facts_note(e, o).filter(|_| !matches!(o.kind, ObKind::Uncovered { .. })) {
         d = d.with_note(n);
     }
-    // Sealed functions from other modules (#537) are only known by their contracts.
+    // Sealed functions from other modules (#537): what the prover knows
+    // of the first it can't see into, by how its calls are translated (a
+    // builtin may be translated exactly).
     let mut sealed = Vec::new();
     let lvl = o.ctx.len();
     crate::elab::collect_sealed(&quote(&e.g, lvl, &o.goal), &e.g, &o.module, &mut sealed);
+    sealed.retain(|s| !smt::known(e, &o.module, s.def, s.class_fn).sees_into());
     let names: Vec<crate::core::Name> = o.ctx.iter().map(|l| l.name.clone()).collect();
+    // What the prover is given of a function it can't see into.
+    let knows = |d, class_fn, whose: &str| match smt::known(e, &o.module, d, class_fn) {
+        smt::Known::Postconditions => format!("here the prover knows only {whose} postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`"),
+        _ => format!("{whose} signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`"),
+    };
     // A class's default another module seals (#338).
-    let hidden_default = sealed.is_empty().then(|| e.hidden_default_in(&quote(&e.g, lvl, &o.goal))).flatten().map(|c| {
-        format!(
-            "`{}` at `{}` is the default of class `{}`, sealed in `{}`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`",
-            c.name, c.at, c.class, c.module
-        )
-    });
+    let hidden_default = sealed
+        .is_empty()
+        .then(|| e.hidden_default_in(&quote(&e.g, lvl, &o.goal)))
+        .flatten()
+        .filter(|(d, via, _)| !smt::known(e, &o.module, *d, *via).sees_into())
+        .map(|(d, via, c)| format!("`{}` at `{}` is the default of class `{}`, sealed in `{}`: {}", c.name, c.at, c.class, c.module, knows(d, via, "its")));
     let sealed_note = sealed.first().map(|s| {
         let info = &e.g.defs[s.def.0 as usize];
         let (subject, plural, hidden) = e.sealed_subject(&o.module, s, &names);
@@ -2095,9 +2103,9 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
         if hidden {
             let uses = if plural { "use" } else { "uses" };
             let how = if info.body.is_none() { "built into it" } else { "sealed there" };
-            format!("{subject} {uses} a private function of `{}`, {how}: here the prover knows only that function's postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`", info.module)
+            format!("{subject} {uses} a private function of `{}`, {how}: {}", info.module, knows(s.def, s.class_fn, "that function's"))
         } else {
-            format!("{subject} is {how} `{}`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`", info.module)
+            format!("{subject} is {how} `{}`: {}", info.module, knows(s.def, s.class_fn, "its"))
         }
     });
     let sealed_note = sealed_note.or(hidden_default);
