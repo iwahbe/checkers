@@ -169,10 +169,6 @@ fn tuple_sel(n: usize, k: usize) -> String {
 /// slow for Z3.
 const DATA_DEPTH: usize = 2;
 
-/// How deep the bodies of functions with a `forall` precondition are
-/// followed, inside a reflected body, for the calls reached in them
-/// (`reached_posts`).
-const REACHED_DEPTH: usize = 3;
 
 /// What a de Bruijn variable stands for during translation.
 #[derive(Clone)]
@@ -236,6 +232,10 @@ struct PostUse {
     /// call but can't be a guard, so its postcondition holds where the call
     /// is reached.
     path: Vec<String>,
+    /// Where the callee has a `forall` precondition and a body the solver
+    /// sees: what the calls in its body give where this call is reached,
+    /// its `reached_fn` (the name, and applied to the arguments).
+    reached: Option<(String, String)>,
 }
 
 /// What it takes to reflect only some definitions: the declarations that
@@ -854,6 +854,7 @@ struct Delta {
     dict_args: Vec<(String, Vec<Ent>)>,
     axioms: Vec<(String, String)>,
     body_axioms: Vec<(String, String)>,
+    reached_defs: Vec<(String, (String, Vec<String>))>,
     asserts: Vec<String>,
     consts: Vec<String>,
     /// The sorts its recognizers are applied at: each query that uses the
@@ -944,6 +945,8 @@ pub struct Builder<'a> {
     /// The conditions of the `match` arms (and `if` branches) around the
     /// term being translated, inside the fact, goal or reflected body.
     path: Vec<String>,
+    /// Each `reached_fn` defined: its definition, and the others it uses.
+    reached_defs: BTreeMap<String, (String, Vec<String>)>,
     /// Placeholders for binders whose bodies are being translated (`binders`).
     binder_marks: usize,
     /// Function values given to a local function as fresh constants (`select`).
@@ -1017,6 +1020,7 @@ impl<'a> Builder<'a> {
             def_refs: HashMap::new(),
             lam_depth: 0,
             path: Vec::new(),
+            reached_defs: BTreeMap::new(),
             binder_marks: 0,
             ctx: Vec::new(),
             ctx_src: Vec::new(),
@@ -1105,6 +1109,7 @@ impl<'a> Builder<'a> {
                     std::mem::take(&mut self.consts),
                     std::mem::take(&mut self.tested),
                     std::mem::take(&mut self.body_axioms),
+                    std::mem::take(&mut self.reached_defs),
                 );
                 let known_before: HashSet<String> = self.known.keys().cloned().collect();
                 let dict_before: HashSet<String> = self.dict_args.keys().cloned().collect();
@@ -1122,6 +1127,7 @@ impl<'a> Builder<'a> {
                     consts: std::mem::replace(&mut self.consts, saved.8),
                     tested: std::mem::replace(&mut self.tested, saved.9).into_iter().collect(),
                     body_axioms: std::mem::replace(&mut self.body_axioms, saved.10).into_iter().collect(),
+                    reached_defs: std::mem::replace(&mut self.reached_defs, saved.11).into_iter().collect(),
                 };
                 self.inst_queue = saved.5;
                 defs.0.borrow_mut().insert(inst.clone(), (r.clone(), d.clone()));
@@ -1151,6 +1157,9 @@ impl<'a> Builder<'a> {
         }
         for (k, v) in d.body_axioms {
             self.body_axioms.entry(k).or_insert(v);
+        }
+        for (k, v) in d.reached_defs {
+            self.reached_defs.entry(k).or_insert(v);
         }
         for a in d.asserts {
             if !self.asserts.contains(&a) {
@@ -3813,7 +3822,7 @@ impl<'a> Builder<'a> {
                     if (has_post || nat) && !self.post_gathered(&key) {
                         post_env.push(Ent::Term(app.clone(), rs.clone()));
                         let path = self.path.clone();
-                        self.gather_post(&key, PostUse { def: d, env: post_env, nat, parts: Vec::new(), path });
+                        self.gather_post(&key, PostUse { def: d, env: post_env, nat, parts: Vec::new(), path, reached: None });
                     }
                 }
                 return Ok((app, rs));
@@ -3845,7 +3854,7 @@ impl<'a> Builder<'a> {
                     if (has_post || !parts.is_empty()) && !self.post_gathered(&key) {
                         post_env.push(Ent::Term(app.clone(), rs.clone()));
                         let path = self.path.clone();
-                        self.gather_post(&key, PostUse { def: d, env: post_env, nat: false, parts, path });
+                        self.gather_post(&key, PostUse { def: d, env: post_env, nat: false, parts, path, reached: None });
                     }
                 }
                 return Ok((app, rs));
@@ -3856,7 +3865,7 @@ impl<'a> Builder<'a> {
         if effect.is_none() && !self.insts.contains_key(&inst) && !self.funs.contains_key(&name) {
             if self.reflected(d) && !opaque_dict {
                 self.insts.insert(inst.clone(), None);
-                self.inst_queue.push(inst);
+                self.inst_queue.push(inst.clone());
             } else {
                 let mut arg_sorts = Vec::new();
                 for e in &post_env {
@@ -3870,6 +3879,7 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+        let pure = effect.is_none();
         let app = match effect {
             Some(c) => {
                 self.funs.entry(c.clone()).or_insert_with(|| format!("(declare-fun {c} () {})", rs.render(self.e)));
@@ -3907,12 +3917,16 @@ impl<'a> Builder<'a> {
                 };
             }
             // A function with a `forall` precondition: the calls in its body
-            // are reached where this one is (`reached_posts`).
-            let expands = self.forall_pre(d) && self.reflected(d);
-            if (has_post || nat || expands || !parts.is_empty()) && !self.post_gathered(&key) {
+            // are reached where this one is (`reached_fn`).
+            let reached = (pure && self.forall_pre(d) && self.insts.contains_key(&inst)).then(|| {
+                let f = self.reached_fn(&inst);
+                let at = if vals.is_empty() { f.clone() } else { format!("({f} {})", vals.join(" ")) };
+                (f, at)
+            });
+            if (has_post || nat || reached.is_some() || !parts.is_empty()) && !self.post_gathered(&key) {
                 post_env.push(Ent::Term(app.clone(), rs.clone()));
                 let path = self.path.clone();
-                self.gather_post(&key, PostUse { def: d, env: post_env, nat, parts, path });
+                self.gather_post(&key, PostUse { def: d, env: post_env, nat, parts, path, reached });
             }
         }
         Ok((app, rs))
@@ -4203,6 +4217,18 @@ impl<'a> Builder<'a> {
                 }
             }
             self.insts.insert(inst, r.ok());
+        }
+        // A `reached_fn` whose definition couldn't be translated gives nothing.
+        let fns: Vec<Inst> = self.insts.keys().filter(|i| self.forall_pre(i.def)).cloned().collect();
+        for inst in fns {
+            let name = self.reached_fn(&inst);
+            if self.reached_defs.contains_key(&name) {
+                continue;
+            }
+            if let Ok((_, params, _)) = self.inst_sig(&inst) {
+                let binds: Vec<String> = params.iter().map(|(n, s)| format!("({n} {})", s.render(self.e))).collect();
+                self.reached_defs.insert(name.clone(), (format!("(define-fun {name} ({}) Bool true)", binds.join(" ")), Vec::new()));
+            }
         }
         let mut decls = Vec::new();
         let mut opaque = Vec::new();
@@ -4544,11 +4570,16 @@ impl<'a> Builder<'a> {
         let guard = self.domain(inst, &env);
         let mut posts = std::mem::replace(&mut self.body_posts, saved_posts).map(|p| p.0).unwrap_or_default();
         self.path = saved_path;
+        // A definition with a `forall` precondition of its own: what its
+        // body's calls give where a call of it is reached (`reached_fn`).
+        if self.forall_pre(inst.def) {
+            self.define_reached(inst, &params, &posts);
+        }
         // A call whose postcondition holds where it is reached is reached in
         // the body where the definition's parameters are of their types and
         // its preconditions hold: the call was proved there. In a definition
-        // with a `forall` precondition of its own, its postcondition is given
-        // where a call of the definition is reached instead (`reached_posts`).
+        // with a `forall` precondition of its own, where a call of it is
+        // reached instead (`define_reached`).
         if posts.iter().any(|p| self.forall_pre(p.def)) {
             let own = self.reached(inst.def, &env);
             posts.retain_mut(|p| {
@@ -4559,19 +4590,6 @@ impl<'a> Builder<'a> {
                 p.path.splice(0..0, own.iter().cloned());
                 true
             });
-            // The calls in the bodies of the functions so called are reached too.
-            let mut todo: Vec<usize> = (0..posts.len()).filter(|&k| self.forall_pre(posts[k].def)).collect();
-            for _ in 0..REACHED_DEPTH {
-                let mut next = Vec::new();
-                for k in todo {
-                    let p = posts[k].clone();
-                    for q in self.reached_posts(&p) {
-                        next.push(posts.len());
-                        posts.push(q);
-                    }
-                }
-                todo = next;
-            }
         }
         self.in_def = saved;
         let (mut bt, bs) = r_body?;
@@ -4648,7 +4666,7 @@ impl<'a> Builder<'a> {
         let spec = self.e.specs.get(&def).cloned().unwrap_or_default();
         let mut penv = env.to_vec();
         penv.push(Ent::Opaque("the result".into()));
-        let mut out = self.arg_domains(&PostUse { def, env: penv.clone(), nat: false, parts: Vec::new(), path: Vec::new() });
+        let mut out = self.arg_domains(&PostUse { def, env: penv.clone(), nat: false, parts: Vec::new(), path: Vec::new(), reached: None });
         // Calls in the preconditions are not the body's.
         let saved = self.body_posts.take();
         let mut ok = true;
@@ -4672,49 +4690,93 @@ impl<'a> Builder<'a> {
         !self.in_def || (self.body_posts.is_some() && self.lam_depth == 0)
     }
 
-    /// The postconditions of the calls in the body of `p`'s callee, which has
-    /// a `forall` precondition, at `p`'s arguments, where `p` is reached: the
-    /// body is reached where the call is, and so are its calls (§9.9). Only
-    /// those of callees with a `forall` precondition of their own: a quantified
-    /// fact (`body_post_axioms`) gives the others wherever the body is
-    /// unfolded. Not of a call of the callee itself, or of a function calling
-    /// it back, whose body would be reached again, without end.
-    fn reached_posts(&mut self, p: &PostUse) -> Vec<PostUse> {
-        let d = p.def;
-        if !self.forall_pre(d) || !self.reflected(d) {
-            return Vec::new();
-        }
-        let Some(guard) = self.post_guard(p) else { return Vec::new() };
-        let Some(mut body) = self.e.g.defs[d.0 as usize].body.clone() else { return Vec::new() };
-        // Its arguments, without the result.
-        let args = &p.env[..p.env.len().saturating_sub(1)];
-        for _ in 0..args.len() {
-            match body {
-                Tm::Lam(_, _, _, b) => body = (*b).clone(),
-                _ => return Vec::new(),
-            }
-        }
-        let saved_def = std::mem::replace(&mut self.in_def, true);
-        let saved_posts = self.body_posts.replace((Vec::new(), HashSet::new()));
-        let saved_path = std::mem::take(&mut self.path);
-        let saved_depth = std::mem::replace(&mut self.lam_depth, 0);
-        let r = self.term(args, &body);
-        let posts = std::mem::replace(&mut self.body_posts, saved_posts).map(|p| p.0).unwrap_or_default();
-        self.path = saved_path;
-        self.lam_depth = saved_depth;
-        self.in_def = saved_def;
-        if r.is_err() {
-            return Vec::new();
-        }
-        let mut out = Vec::new();
-        for mut q in posts {
-            if !self.forall_pre(q.def) || q.def == d || self.reaches(q.def, d) {
+    /// The function of an instance of a definition with a `forall`
+    /// precondition and a body the solver sees, over its parameters: what
+    /// the calls in its body give, each where the body reaches it. The body
+    /// is reached where a call of it is, and so are its calls, though the
+    /// `forall` that proves them can't guard them (§9.9): a call of it that
+    /// is reached gives this function at its arguments. Calls with a `forall`
+    /// precondition of their own only: a quantified fact (`body_post_axioms`)
+    /// gives the others wherever the body is unfolded. One function for each
+    /// instance, its calls' given by theirs: no larger than the bodies.
+    fn reached_fn(&self, inst: &Inst) -> String {
+        format!("|{}#reached|", self.inst_name(inst).trim_matches('|'))
+    }
+
+    /// Define `reached_fn` for `inst`, from the postconditions of the calls
+    /// in its body (`posts`, over its parameters `params`). Not those of a
+    /// call of itself, or of a function calling it back: the functions
+    /// refer to each other only down the call graph, so each is defined
+    /// before those using it, without recursion.
+    fn define_reached(&mut self, inst: &Inst, params: &[(String, Sort)], posts: &[PostUse]) {
+        let name = self.reached_fn(inst);
+        let mut parts = Vec::new();
+        let mut uses = Vec::new();
+        let saved = self.body_posts.take();
+        for p in posts {
+            if !self.forall_pre(p.def) || p.def == inst.def || self.reaches(p.def, inst.def) {
                 continue;
             }
-            q.path.splice(0..0, guard.iter().cloned());
-            out.push(q);
+            let Some(pres) = self.post_guard(p) else { continue };
+            let goals = self.post_goals(p);
+            if let Some((f, _)) = &p.reached {
+                uses.push(f.clone());
+            }
+            parts.extend(goals.into_iter().map(|g| implies(&pres, g)));
+        }
+        self.body_posts = saved;
+        dedup(&mut parts);
+        let body = match parts.len() {
+            0 => "true".to_string(),
+            1 => parts.pop().unwrap_or_default(),
+            _ => format!("(and {})", parts.join(" ")),
+        };
+        let binds: Vec<String> = params.iter().map(|(n, s)| format!("({n} {})", s.render(self.e))).collect();
+        self.reached_defs.insert(name.clone(), (format!("(define-fun {name} ({}) Bool {body})", binds.join(" ")), uses));
+    }
+
+    /// The `reached_fn`s' definitions, each after those it uses.
+    fn reached_text(&self) -> String {
+        fn visit(n: &str, defs: &BTreeMap<String, (String, Vec<String>)>, done: &mut HashSet<String>, out: &mut String) {
+            if !done.insert(n.to_string()) {
+                return;
+            }
+            let Some((d, uses)) = defs.get(n) else { return };
+            for u in uses {
+                visit(u, defs, done, out);
+            }
+            *out += d;
+            *out += "\n";
+        }
+        let mut done = HashSet::new();
+        let mut out = String::new();
+        for n in self.reached_defs.keys() {
+            visit(n, &self.reached_defs, &mut done, &mut out);
         }
         out
+    }
+
+    /// What a gathered call's postcondition says of its result, where its
+    /// guard holds: the postconditions, a `Nat` result, what its type says,
+    /// and what the calls in its body give (`reached_fn`).
+    fn post_goals(&mut self, p: &PostUse) -> Vec<String> {
+        let spec = self.e.specs.get(&p.def).cloned().unwrap_or_default();
+        let mut goals = Vec::new();
+        if p.nat {
+            if let Some(Ent::Term(r, _)) = p.env.last() {
+                goals.push(format!("(>= {r} 0)"));
+            }
+        }
+        for pred in spec.preds.iter().filter(|x| x.is_post) {
+            if let Ok(t) = self.prop(&p.env, &pred.tm) {
+                goals.push(t);
+            }
+        }
+        goals.extend(p.parts.iter().cloned());
+        if let Some((_, at)) = &p.reached {
+            goals.push(at.clone());
+        }
+        goals
     }
 
     /// `d` has a `forall` precondition (#632): proved at each call, but no
@@ -4791,22 +4853,10 @@ impl<'a> Builder<'a> {
             if p.def == def || self.reaches(p.def, def) {
                 continue;
             }
-            let spec = self.e.specs.get(&p.def).cloned().unwrap_or_default();
             let mut pres = self.arg_domains(&p);
             let Some(guard) = self.post_guard(&p) else { continue };
             pres.extend(guard);
-            let mut goals = Vec::new();
-            if p.nat {
-                if let Some(Ent::Term(r, _)) = p.env.last() {
-                    goals.push(format!("(>= {r} 0)"));
-                }
-            }
-            for pred in spec.preds.iter().filter(|x| x.is_post) {
-                if let Ok(t) = self.prop(&p.env, &pred.tm) {
-                    goals.push(t);
-                }
-            }
-            goals.extend(p.parts);
+            let mut goals = self.post_goals(&p);
             dedup(&mut pres);
             dedup(&mut goals);
             if goals.is_empty() {
@@ -4868,37 +4918,12 @@ impl<'a> Builder<'a> {
             rounds += 1;
             let posts = std::mem::take(&mut self.posts);
             for p in posts {
-                // A call reached in the body of a function with a `forall`
-                // precondition, where its call is reached.
-                for q in self.reached_posts(&p) {
-                    let app = match q.env.last() {
-                        Some(Ent::Term(a, _)) => a.clone(),
-                        _ => continue,
-                    };
-                    let key = format!("{app} if {}", q.path.join(" "));
-                    if self.post_seen.insert(key) {
-                        self.posts.push(q);
-                    }
-                }
-                let spec = self.e.specs.get(&p.def).cloned().unwrap_or_default();
                 // The postcondition holds where the precondition does: a
                 // `forall` precondition is proved at the call (#632), and Z3
                 // can't use it in a guard without instantiating it, so where
                 // the call is reached instead.
                 let Some(pres) = self.post_guard(&p) else { continue };
-                let mut goals = Vec::new();
-                if p.nat {
-                    if let Some(Ent::Term(r, _)) = p.env.last() {
-                        goals.push(format!("(>= {r} 0)"));
-                    }
-                }
-                for pred in spec.preds.iter().filter(|x| x.is_post) {
-                    if let Ok(t) = self.prop(&p.env, &pred.tm) {
-                        goals.push(t);
-                    }
-                }
-                goals.extend(p.parts);
-                for t in goals {
+                for t in self.post_goals(&p) {
                     self.asserts.push(implies(&pres, t));
                 }
             }
@@ -5026,6 +5051,10 @@ impl<'a> Builder<'a> {
             text += "\n";
         }
         let defs_end = text.len();
+        // After the definitions they mention, each after those it uses: in
+        // every variant of the query, as what they say is true of the
+        // functions whether Z3 sees their bodies or not.
+        text += &self.reached_text();
         let mut axioms = String::new();
         for a in self.axioms.values() {
             axioms += &format!("(assert {a})\n");
