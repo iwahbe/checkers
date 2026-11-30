@@ -3323,6 +3323,7 @@ impl Elab {
         if let (true, HeadKey::Ty(t), Some(f)) = (is_debug, key, members.get("debug")) {
             self.g.well_known.debug_insts.push((t, *f));
         }
+        self.dicts_to_describe.push(def);
         self.instances.entry((class, key)).or_default().push(InstInfo {
             class,
             def,
