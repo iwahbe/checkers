@@ -326,6 +326,40 @@ pub extern "C" fn ck_concat_all(base: W, acc: W) -> W {
     crate::array::concat_all(&parts)
 }
 
+// `s ++ f xs` made tail recursion keeps what goes before the call's result:
+// for a string, bytes or array, the value so far, appended to in place; for
+// a list, whose `++` would copy the list so far, the pieces, the last first.
+// It starts as the empty list either way.
+
+/// The accumulator `acc` (owned) with the piece `s` (borrowed) after it.
+#[no_mangle]
+pub extern "C" fn ck_concat_after(acc: W, s: W) -> W {
+    if crate::array::is_array(s) {
+        if con_of(acc) == prog().known.nil {
+            return dup(s);
+        }
+        return ck_concat_own(acc, s);
+    }
+    cons(dup(s), acc)
+}
+
+/// What the accumulator `acc` (owned) holds `++ x` (borrowed), in time
+/// proportional to the result.
+#[no_mangle]
+pub extern "C" fn ck_concat_after_all(acc: W, x: W) -> W {
+    if crate::array::is_array(acc) {
+        return ck_concat_own(acc, x);
+    }
+    let mut r = dup(x);
+    for p in list_items(acc) {
+        let q = ck_concat(p, r);
+        drop_w(r);
+        r = q;
+    }
+    drop_w(acc);
+    r
+}
+
 #[inline(never)]
 fn concat_own(a: W, b: W) -> W {
     if crate::array::is_array(a) {
@@ -630,9 +664,10 @@ impl<'a> Shower<'a> {
             }
             TyKind::Array if crate::array::is_array(w) => {
                 let elem = ty.arg(0);
-                // An array of bytes by its element type, not by how it is stored.
-                if elem.with(Ty::layout) == crate::array::Layout::U8 && is_kind(w, K_BYTES) {
-                    self.out.push_str(&show_bytes(blob(w)));
+                // An array of bytes by its element type, not by how it is
+                // stored: its elements read by its header (§14, *Arrays*).
+                if elem.with(Ty::layout) == crate::array::Layout::U8 {
+                    self.out.push_str(&show_bytes(&crate::builtins::b(w)));
                     return true;
                 }
                 self.out.push('[');

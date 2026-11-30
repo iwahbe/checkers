@@ -1,0 +1,13 @@
+error[E0264]: `applied` compares values of type `f Int` with `==`, so `f Int` can't be `Endo Int`: it contains a function, `Int -> Int`
+  --> eq_caller_decides.ck:20:5
+   |
+20 |     applied (endo n) (endo n)
+   |     ^^^^^^^ `f Int` is `Endo Int` here
+
+error[E0264]: `items` compares values of type `Holder.Item a` with `==`, so `Holder.Item a` can't be `Int -> Int`: it is a function type
+  --> eq_caller_decides.ck:46:5
+   |
+46 |     items x x
+   |     ^^^^^ `Holder.Item a` is `Int -> Int` here
+
+eq_caller_decides.ck: 2 errors, 0 warnings

@@ -3044,17 +3044,13 @@ impl Elab {
         for base in &tys {
         let peeled = self.peel(base);
         if let Some((alias, args)) = self.refined_alias(&peeled) {
-            let preds = self.alias_preds.get(&alias).cloned().unwrap_or_default();
-            let mut names = self.alias_param_names(cx, alias, &args);
-            if let Some(subj) = self.alias_subject.get(&alias) {
-                names.push((subj.to_string(), x.to_string()));
-            }
-            for p in &preds {
-                let mut env = args.clone();
+            for c in self.alias_chain(Some(cx), alias, args) {
+                let text = super::rename_words(&c.pred.text, &self.alias_names(cx, c.alias, &c.args, x));
+                let notes = c.notes(&text);
+                let mut env = c.args;
                 env.push(Val::var(l));
-                let goal = self.inst_pred(p, env);
-                let text = super::rename_words(&p.text, &names);
-                self.oblige(cx, span, ObKind::ClassType { name: name.clone(), given: given.clone() }, text, goal, None);
+                let goal = self.inst_pred(&c.pred, env);
+                self.oblige_noted(cx, span, ObKind::ClassType { name: name.clone(), given: given.clone() }, text, goal, notes);
             }
         }
         }
@@ -4218,11 +4214,14 @@ impl Elab {
             let v = self.inst_pred(&p, env.clone());
             cx.assume(v);
         }
+        // Each of the instance's type equations follows from the class's
+        // (§9.3: a precondition), modulo them: the prover never sees one.
+        self.inst_teqs_implied(sig, &csig, &env, rlvl, &class, &member, &note);
         // Each of the instance's preconditions follows from the class's.
         for p in pres(sig) {
             let goal = self.inst_pred(&p, env.clone());
             let span = if p.span.start < p.span.end { p.span } else { header };
-            self.oblige(&cx, span, kind(true), p.text.clone(), goal, None);
+            self.oblige_noted(&cx, span, kind(true), p.text.clone(), goal, super::refine::inherited(&p.text, &p.via));
         }
         // Refinements inside its parameters' types (a refinement at the
         // top is a precondition, above): every value of the class's type
@@ -4252,7 +4251,7 @@ impl Elab {
         }
         for p in posts(&csig) {
             let goal = self.inst_pred(&p, env.clone());
-            self.oblige(&cx, header, kind(false), p.text.clone(), goal, None);
+            self.oblige_noted(&cx, header, kind(false), p.text.clone(), goal, super::refine::inherited(&p.text, &p.via));
         }
         // And the refinements inside its type: every value of the
         // instance's result type is one of the class's.
@@ -4264,6 +4263,47 @@ impl Elab {
         }
         self.cur_fn = saved;
         None
+    }
+
+    /// E0371 for a type equation of an instance's signature that the
+    /// class's signature at the instance doesn't imply: the class's own
+    /// equations and its parameters' types' equations hold, and the
+    /// instance's must follow from them, modulo them (as a call's wanted
+    /// equation is solved, `solve_wanted`). `env`: the class's binders,
+    /// then the result; `lvl`, their number.
+    #[allow(clippy::too_many_arguments)]
+    fn inst_teqs_implied(&mut self, sig: &super::decls::Sig, csig: &super::decls::Sig, env: &[Val], lvl: usize, class: &str, member: &str, note: &str) {
+        if sig.teqs.is_empty() {
+            return;
+        }
+        let norm = |e: &Self, v: &Val| {
+            let r = e.reduce_assoc(lvl + 1, &quote(&e.g, lvl + 1, v));
+            eval(&e.g, &(0..lvl + 1).map(Val::var).collect::<crate::core::Env>(), &r)
+        };
+        let at = |e: &Self, t: &Tm| norm(e, &e.inst_tm(t, env));
+        let mut givens: Vec<super::tyeq::Given> = csig.teqs.iter().map(|q| super::tyeq::Given { a: at(self, &q.lhs), b: at(self, &q.rhs), text: q.text.clone() }).collect();
+        // Its parameters' types' equations, at their types' arguments there.
+        for t in &csig.ty_teqs {
+            let args = crate::core::Env::from(t.args.iter().map(|a| self.inst_tm(a, env)).collect::<Vec<_>>());
+            let (a, b) = (eval(&self.g, &args, &t.q.lhs), eval(&self.g, &args, &t.q.rhs));
+            givens.push(super::tyeq::Given { a: norm(self, &a), b: norm(self, &b), text: t.q.text.clone() });
+        }
+        for q in &sig.teqs {
+            let (l, r) = (at(self, &q.lhs), at(self, &q.rhs));
+            if self.exact(lvl + 1, &l, &r) {
+                continue;
+            }
+            let (a, b) = (self.rep_deep_in(&givens, lvl + 1, &l), self.rep_deep_in(&givens, lvl + 1, &r));
+            if self.exact(lvl + 1, &a, &b) {
+                continue;
+            }
+            self.err(
+                Diagnostic::error("E0371", format!("`{member}` requires `{}`, which class `{class}` doesn't", q.text), q.span)
+                    .with_label("not implied by the class's signature")
+                    .with_note(note.to_string())
+                    .with_help(format!("a call through class `{class}` needn't establish it: remove it")),
+            );
+        }
     }
 }
 
@@ -4429,17 +4469,20 @@ impl Elab {
         if let Some((d, args)) = self.refined_alias(&pt) {
             if !self.same_refinement(lvl, &pt, &pb) {
                 let vv = eval(&self.g, &crate::core::Env::from(env.to_vec()), v);
-                let preds = self.alias_preds.get(&d).cloned().unwrap_or_default();
                 // The predicates at this use's arguments where they are
-                // closed values: `n < 7` for `Below 7`, not `n < k`.
+                // closed values: `n < 7` for `Below 7`, not `n < k`; a base
+                // alias's about this alias's subject.
                 let closed = args.iter().all(|a| !mentions_from(&quote(&self.g, lvl, a), lvl));
-                let names = if closed { self.alias_param_names(&Cx::default(), d, &args) } else { Vec::new() };
-                return Ok(preds
-                    .iter()
-                    .map(|p| {
-                        let mut e = args.clone();
+                let subject = self.alias_subject.get(&d).map_or_else(|| "x".to_string(), |x| x.to_string());
+                let shown = Cx::default();
+                return Ok(self
+                    .alias_chain(closed.then_some(&shown), d, args)
+                    .into_iter()
+                    .map(|c| {
+                        let names = self.alias_names(&shown, c.alias, if closed { &c.args } else { &[] }, &subject);
+                        let mut e = c.args;
                         e.push(vv.clone());
-                        AliasGoal::Value(quote(&self.g, lvl, &self.inst_pred(p, e)), rename_words(&p.text, &names), d)
+                        AliasGoal::Value(quote(&self.g, lvl, &self.inst_pred(&c.pred, e)), rename_words(&c.pred.text, &names), d, c.path)
                     })
                     .collect());
             }
@@ -4519,7 +4562,7 @@ impl Elab {
                         };
                         for g in goals {
                             out.push(match g {
-                                AliasGoal::Value(g, text, d) => AliasGoal::Value(case(g), text, d),
+                                AliasGoal::Value(g, text, d, path) => AliasGoal::Value(case(g), text, d, path),
                                 AliasGoal::Part { t, b, inst, each, .. } => {
                                     let each = each.map(|(gs, text)| (gs.into_iter().map(case).collect(), text));
                                     AliasGoal::Part { t, b, inst, each, inside: true }
@@ -4543,13 +4586,13 @@ impl Elab {
     /// about a value inside the result. `None` where a part isn't reached
     /// so (under a recursive type, or a function).
     #[allow(clippy::type_complexity)]
-    pub(super) fn alias_goals_pub(&self, env: &[Val], v: &Tm, t: &Val, b: &Val) -> Option<Vec<(Tm, String, DefId, bool)>> {
+    pub(super) fn alias_goals_pub(&self, env: &[Val], v: &Tm, t: &Val, b: &Val) -> Option<Vec<(Tm, String, DefId, bool, Rc<[String]>)>> {
         let goals = self.alias_goals(env, env.len(), v, t, b, None, &mut Vec::new()).ok()?;
         let inside = !self.alias_at_top(env.len(), t, b);
         goals
             .into_iter()
             .map(|g| match g {
-                AliasGoal::Value(g, text, d) => Some((g, text, d, inside)),
+                AliasGoal::Value(g, text, d, path) => Some((g, text, d, inside, path)),
                 AliasGoal::Part { .. } => None,
             })
             .collect()
@@ -4598,7 +4641,7 @@ impl Elab {
         let mut direct = true;
         for g in self.alias_goals(&inner, outer, &Tm::Var(0), &a1[0], &a2[0], None, seen).ok()? {
             let (gs, text) = match g {
-                AliasGoal::Value(g, text, d) => {
+                AliasGoal::Value(g, text, d, _) => {
                     let s = self.alias_subject.get(&d).cloned();
                     direct &= !matches!(g, Tm::Case(..) | Tm::Proj(..)) && s.is_some() && (subject.is_none() || subject == s);
                     subject = subject.or(s);
@@ -4761,7 +4804,7 @@ impl Elab {
         };
         for goal in goals {
             match goal {
-                AliasGoal::Value(g, text, d) => {
+                AliasGoal::Value(g, text, d, path) => {
                     // The result itself is shown as the call; a value inside
                     // it (a tuple's part, `Some`'s) by the alias's own name.
                     let inside = !top;
@@ -4773,7 +4816,8 @@ impl Elab {
                         _ => text,
                     };
                     let goal = self.eval(&cx, &g);
-                    self.oblige(&cx, span, kind(None, inside, None), text, goal, None);
+                    let notes = super::refine::inherited(&text, &path);
+                    self.oblige_noted(&cx, span, kind(None, inside, None), text, goal, notes);
                 }
                 AliasGoal::Part { t, b, inst, each, inside } => {
                     let whole = t.as_ref().zip(b.as_ref()).map(|(t, b)| (self.show_val(&cx, t), self.show_val(&cx, b)));
@@ -5037,8 +5081,9 @@ impl Elab {
 /// of it, where the same type at the alias's base isn't (`alias_goals`).
 enum AliasGoal {
     /// A goal about the value (under `match`es reaching the part), the
-    /// predicate as written, and the alias.
-    Value(Tm, String, DefId),
+    /// predicate as written, the alias, and the aliases from the one the
+    /// predicate is written in to it (`ChainPred::path`).
+    Value(Tm, String, DefId, Rc<[String]>),
     /// A part a finite walk doesn't reach (a recursive type, a function),
     /// inside the value or the value itself: its type at the alias and at
     /// the base (if they say nothing of values the walk bound), the

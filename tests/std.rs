@@ -140,3 +140,18 @@ fn a_standard_library_file_reports_once() {
     assert_eq!(err.matches("error[E0260]").count(), 1, "{err}");
     assert_eq!(err.matches("error[E0450]").count(), 1, "{err}");
 }
+
+/// A total function may not call a `partial` function of the standard
+/// library, as it may not call one of its own module (E0302).
+#[test]
+fn a_standard_library_partial_function() {
+    let (std_dir, prog) = scratch("partial");
+    append(&std_dir.join("list.ck"), "\nexport partial fn down n -> r : n~Int, r~Int\n    if n <= 0 then 0 else down (n - 1)\n");
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.list\n\nfn total n -> r : n~Int, r~Int\n    list.down n\n").unwrap();
+    let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "error[E0302]: `down` is `partial`, so `total` cannot call it\n --> p.ck:6:5\n  |\n6 |     list.down n\n  |     ^^^^^^^^^\n  = help: mark `total` as `partial fn` too\n\np.ck: 1 error, 0 warnings\n"
+    );
+}
