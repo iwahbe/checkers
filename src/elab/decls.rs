@@ -405,6 +405,13 @@ impl Elab {
         self.module_pkg.get(m).cloned().unwrap_or_else(|| ".".to_string())
     }
 
+    /// Can the module being checked change module `m`: is `m` in its
+    /// package? Advice to change a declaration is given only where it can
+    /// (SPEC §6 rule 7).
+    pub fn can_change(&self, m: &str) -> bool {
+        self.package_of(m) == self.package_of(&self.cur)
+    }
+
     // ── name resolution ─────────────────────────────────────────────────────
 
     pub fn resolve(&self, name: &str, type_pos: bool) -> Option<Sym> {
@@ -1865,6 +1872,7 @@ impl Elab {
     fn fields_with_eqs(&self, c: ConId) -> Vec<Tm> {
         let ci = &self.g.cons[c.0 as usize];
         let n = ci.fields.len();
+        let depth = self.g.arity_ty(ci.ty) + n;
         let mut eqs = Vec::new();
         for q in self.ty_teqs.get(&ci.ty).into_iter().flatten() {
             let up = |t: &Tm| crate::core::rename_free(t, 0, &|j| j + n);
@@ -1892,10 +1900,83 @@ impl Elab {
             .iter()
             .enumerate()
             .map(|(i, f)| {
-                let t = crate::core::rename_free(&f.3, 0, &|j| j + (n - i));
+                let t = self.unfold_types(&crate::core::rename_free(&f.3, 0, &|j| j + (n - i)), depth, &mut Vec::new());
                 if classes.is_empty() { t } else { put_classes(&t, 0, &classes, &mut Vec::new()) }
             })
             .collect()
+    }
+
+    /// `t`, over `depth` variables, with each definition in it that gives
+    /// a type unfolded, wherever it is: an alias stands for its definition
+    /// (SPEC §5.2), so `f~Takes` with `type Takes = f~(Bad -> Nat)` holds
+    /// `Bad` to the left of an `->`. A definition that gives something else
+    /// (a function a refinement calls) is left as it is. `open` holds the
+    /// definitions being unfolded that can reach themselves: a recursive
+    /// type function stuck on a variable is left as it is inside its own
+    /// unfolding, so the unfolding ends; the checks take such a call as
+    /// possibly using its arguments negatively.
+    fn unfold_types(&self, t: &Tm, depth: usize, open: &mut Vec<DefId>) -> Tm {
+        if let Some(d) = crate::core::head_def(t) {
+            let info = &self.g.defs[d.0 as usize];
+            // A class's type is what an instance gives, not known while the
+            // type is checked (SPEC §9.8): it is left as it is.
+            if !open.contains(&d) && info.body.is_some() && crate::core::is_type_former(&info.ty) && self.g.assoc_def(d).is_none() {
+                let v = force(&self.g, eval(&self.g, &self.g.id_env(depth), t));
+                if !matches!(&v, Val::Neutral(Head::Def(e), _) if *e == d) {
+                    let u = quote(&self.g, depth, &v);
+                    let recursive = self.reaches_itself(d);
+                    if recursive {
+                        open.push(d);
+                    }
+                    let r = self.unfold_types(&u, depth, open);
+                    if recursive {
+                        open.pop();
+                    }
+                    return r;
+                }
+            }
+        }
+        t.map_sub(|x, k| self.unfold_types(x, depth + k, open))
+    }
+
+    /// The first definition in `t`, over `depth` variables, that gives a
+    /// type in which `me` isn't strictly positive once unfolded.
+    fn hiding_def(&self, t: &Tm, depth: usize, me: TyId) -> Option<DefId> {
+        // An inline refinement has no name to give.
+        if let Some(d) = crate::core::head_def(t).filter(|d| !crate::core::is_anon_alias(&self.g, *d)) {
+            let u = self.unfold_types(t, depth, &mut Vec::new());
+            if crate::core::head_def(&u) != Some(d) && !self.ty_positive(&u, me) {
+                return Some(d);
+            }
+        }
+        let mut found = None;
+        t.any_sub(|x, k| {
+            found = self.hiding_def(x, depth + k, me);
+            found.is_some()
+        });
+        found
+    }
+
+    /// Does definition `d`'s body reach `d` through the definitions it
+    /// mentions?
+    fn reaches_itself(&self, d: DefId) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![d];
+        while let Some(x) = stack.pop() {
+            let mut out = Vec::new();
+            if let Some(b) = &self.g.defs[x.0 as usize].body {
+                crate::core::defs_in(b, &mut out);
+            }
+            for y in out {
+                if y == d {
+                    return true;
+                }
+                if seen.insert(y) {
+                    stack.push(y);
+                }
+            }
+        }
+        false
     }
 
     /// The types of the module's types that hold each other, each group
@@ -1976,22 +2057,34 @@ impl Elab {
                         // Inside a type constructor that doesn't promise positivity.
                         Some(h) => {
                             let hi = &self.g.tys[h.0 as usize];
-                            let help = if hi.is_abstract {
-                                format!("a recursive type may appear only directly or in a parameter marked `+`; `{}`'s module can mark it `+` if `{}` only holds values of it", hi.name, hi.name)
+                            let diag = Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{}`, which may use it in a negative position", hi.name), d.span);
+                            if !hi.is_abstract {
+                                diag.with_help(format!("a recursive type may appear only where it is strictly positive; `{}` uses that parameter to the left of an `->`", hi.name))
                             } else {
-                                format!("a recursive type may appear only where it is strictly positive; `{}` uses that parameter to the left of an `->`", hi.name)
-                            };
-                            Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{}`, which may use it in a negative position", hi.name), d.span)
-                                .with_help(help)
+                                let diag = diag.with_note(format!("a recursive type may appear only directly or in a parameter marked `+`, and `{}`'s parameter has no mark", hi.name));
+                                if self.can_change(&hi.module) {
+                                    diag.with_help(format!("`{}`'s module can mark it `+` if `{}` only holds values of it", hi.name, hi.name))
+                                } else {
+                                    diag
+                                }
+                            }
                         }
                         None if me == *tid => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in {field}"), d.span)
                             .with_help("a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent"),
                         None => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in {field}"), d.span)
                             .with_help(format!("`{name}` holds `{holder}`, so it may not appear to the left of `->` in `{holder}`'s constructors, as in its own; this would make the logic inconsistent")),
                     }};
-                    // The field's type as written doesn't show it: the
-                    // constructor's equations do.
-                    let diag = if group.iter().all(|me| self.ty_positive(written, *me)) {
+                    // The field's type as written, its definitions
+                    // unfolded, doesn't show it: the constructor's
+                    // equations do.
+                    let depth = self.g.arity_ty(*tid) + fi;
+                    // A definition in the field's type gives a type that fails.
+                    let diag = match self.hiding_def(written, depth, me) {
+                        Some(h) => diag.with_note(format!("field `{fname}`'s type is checked with `{}` unfolded to its definition", self.g.defs[h.0 as usize].name)),
+                        None => diag,
+                    };
+                    let written = self.unfold_types(written, depth, &mut Vec::new());
+                    let diag = if group.iter().all(|me| self.ty_positive(&written, *me)) {
                         let texts: Vec<String> =
                             self.ty_teqs.get(tid).into_iter().flatten().chain(self.con_teqs.get(c).into_iter().flatten()).map(|q| format!("`{}`", q.text)).collect();
                         let con = self.g.cons[c.0 as usize].name.clone();
@@ -3253,7 +3346,7 @@ pub(crate) fn mentions_free(e: &Expr, name: &str) -> bool {
 /// Whether `name` occurs free in `e`, anywhere in it (a `match`, a
 /// lambda, a block): a predicate mentioning a function's result is its
 /// postcondition.
-fn mentions(e: &Expr, name: &str) -> bool {
+pub(super) fn mentions(e: &Expr, name: &str) -> bool {
     super::classes::mentions_var(e, name)
 }
 

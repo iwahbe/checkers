@@ -907,6 +907,10 @@ pub struct Elab {
     pub ill_sorted: std::cell::Cell<usize>,
     /// The name a refinement alias binds (`n` in `type Big = n~Int, …`).
     pub alias_subject: HashMap<DefId, Name>,
+    /// Type equations an inline refinement's alias carries (a function
+    /// type's parameter's, SPEC §9.3): wanted of each value checked against
+    /// it, never the prover's.
+    pub alias_teqs: HashMap<DefId, Vec<tyeq::AliasTeq>>,
     /// The result type of a function whose result type isn't written.
     pub result_metas: HashMap<MetaId, DefId>,
     /// The function whose argument is being checked, for messages (#579).
@@ -1008,13 +1012,6 @@ pub struct Elab {
     /// `own`: its type and the level it was bound at, so the usage check
     /// can tell, once metas are solved, whether it may be a resource (#672 b).
     pub lam_domains: HashMap<usize, (Val, usize)>,
-    /// A variable whose type may be a resource but, in an arm of a `match`
-    /// on a variable, is refined to one that holds none (#664): the
-    /// function, the matched variable's level, the arm's constructor and
-    /// the variable's level. The usage check lets it go unused there.
-    /// Ordered, so that an arm's variables are found without going through
-    /// every variable in scope.
-    pub moot_in_arm: BTreeSet<(DefId, usize, ConId, usize)>,
     /// A `match` arm's resource names, bound as ghosts for its guard: the
     /// guard's span, for E0408.
     pub guard_vars: HashMap<(DefId, String), Span>,
@@ -1308,6 +1305,7 @@ impl Elab {
             ill_sorted: std::cell::Cell::new(0),
             proving: std::cell::RefCell::new(HashSet::new()),
             alias_subject: HashMap::new(),
+            alias_teqs: HashMap::new(),
             result_metas: HashMap::new(),
             arg_of: None,
             in_spec: 0,
@@ -1343,7 +1341,6 @@ impl Elab {
             local_spans: HashMap::new(),
             binder_spans: HashMap::new(),
             lam_domains: HashMap::new(),
-            moot_in_arm: BTreeSet::new(),
             guard_vars: HashMap::new(),
             stdlib_mode: false,
             map_elem_sub: None,

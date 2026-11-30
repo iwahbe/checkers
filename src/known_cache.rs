@@ -1184,7 +1184,7 @@ impl KnownCache {
                     "S" => {
                         let (nb, nl, nd) = (count(rest)?, count(toks.next()?)?, toks.next()? == "1");
                         let x = self.read_tm(g, toks)?;
-                        let mut c = CaseTm { branches: Vec::new(), lits: Vec::new(), default: None };
+                        let mut c = CaseTm { branches: Vec::new(), lits: Vec::new(), default: None, moot: Vec::new() };
                         for _ in 0..nb {
                             let k = con(self, toks.next()?)?;
                             let n = count(toks.next()?)?;

@@ -202,6 +202,14 @@ impl Elab {
                 };
                 let pty = anon.as_ref().map_or_else(|| (**a).clone(), |(base, _)| base.clone());
                 let l = cx.bind(&name, pty, *m);
+                // Its type equations hold in the body (SPEC §9.3).
+                let givens_before = match self.refined_alias(a) {
+                    Some((d, args)) if anon.is_some() => {
+                        let eqs = self.alias_givens(d, &args, &Val::var(l));
+                        self.assume_teqs(eqs)
+                    }
+                    _ => self.givens.len(),
+                };
                 if let Some((_, preds)) = anon {
                     for c in preds {
                         let mut env = c.args;
@@ -233,6 +241,7 @@ impl Elab {
                 };
                 self.post_target = saved_post;
                 self.fn_result = saved_result;
+                self.givens.truncate(givens_before);
                 cx.pop();
                 let lam = Tm::Lam(nm, *m, Icit::Expl, Rc::new(t));
                 // A closure that holds what must be used exactly once, where
@@ -1045,7 +1054,7 @@ impl Elab {
 
     pub fn if_tm(&self, c: Tm, t: Tm, f: Tm) -> Tm {
         let (Some(tc), Some(fc)) = (self.g.well_known.true_con, self.g.well_known.false_con) else { return Tm::Error };
-        Tm::Case(Rc::new(c), Rc::new(CaseTm { branches: vec![(fc, 0, f), (tc, 0, t)], lits: vec![], default: None }))
+        Tm::Case(Rc::new(c), Rc::new(CaseTm { branches: vec![(fc, 0, f), (tc, 0, t)], lits: vec![], default: None, moot: Vec::new() }))
     }
 
     pub fn bool_lit(&self, b: bool) -> Tm {
@@ -2575,6 +2584,8 @@ impl Elab {
                 let av = self.eval(cx, &at);
                 if let Some((d, args)) = pre {
                     let callee = self.arg_of.clone().unwrap_or_else(|| "the function".into());
+                    // Its type equations (SPEC §9.3), at this argument.
+                    self.want_alias_teqs(cx, d, &args, &av, from.to(a.span), &callee);
                     for c in self.alias_chain(Some(cx), d, args) {
                         let notes = c.notes(&c.pred.text);
                         let mut env = c.args;
@@ -3461,7 +3472,7 @@ impl Elab {
         let _ = ok_first;
         let mut branches = vec![(ok_con, ok_n, ok_body), (err_con, err_n, err_body)];
         branches.sort_by_key(|b| self.g.cons[b.0 .0 as usize].tag);
-        Tm::Case(Rc::new(it), Rc::new(CaseTm { branches, lits: vec![], default: None }))
+        Tm::Case(Rc::new(it), Rc::new(CaseTm { branches, lits: vec![], default: None, moot: Vec::new() }))
     }
     /// `let pat = t` (t already elaborated) followed by the rest of the block.
     #[allow(clippy::too_many_arguments)]
