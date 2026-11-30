@@ -36,6 +36,23 @@ pub struct TypeTeq {
     pub q: TyEq,
 }
 
+/// A type equation a function type's parameter carries (SPEC §9.3): its
+/// sides over the alias's parameters then its binder, as a refinement
+/// alias's predicates are.
+#[derive(Clone, Debug)]
+pub struct AliasTeq {
+    pub lhs: Tm,
+    pub rhs: Tm,
+    pub text: String,
+    /// The type whose header's equation it is (`Same`), if not the
+    /// function's own.
+    pub ty: Option<String>,
+    /// The parameters its text names, each over the same binders.
+    pub params: Vec<(String, Tm)>,
+    /// As the function type shows it: the arguments given put in.
+    pub shown: String,
+}
+
 /// An equation a use must meet, once its types are known.
 pub struct Wanted {
     pub lvl: usize,
@@ -57,6 +74,11 @@ pub enum WantedKind {
     /// parameter the equation fixes, if one side is one; the function it is
     /// an argument of, if any.
     Build { con: String, tid: TyId, args: Vec<Val>, fixes: Option<(usize, bool)>, taken_by: Option<String> },
+    /// A function `value` whose type's parameter `param` carries the
+    /// equation, passed where a function is expected that may be called
+    /// with any `param` (of which `assumed` hold), by `taken_by` if it is
+    /// an argument.
+    Passed { value: String, taken_by: Option<String>, param: String, assumed: Vec<String> },
 }
 
 /// An equation that holds in the scope being checked.
@@ -507,6 +529,98 @@ impl Elab {
         }
     }
 
+    /// The equations alias `alias` at `args` carries (a function type's
+    /// parameter's), for a value `v` checked against it at `span`: wanted,
+    /// as a call of `callee` asks its own.
+    pub fn want_alias_teqs(&mut self, cx: &Cx, alias: DefId, args: &[Val], v: &Val, span: Span, callee: &str) {
+        let Some(qs) = self.alias_teqs.get(&alias).cloned() else { return };
+        let mut env = args.to_vec();
+        env.push(v.clone());
+        for q in qs {
+            let params = q.params.iter().map(|(n, t)| (n.clone(), self.inst_tm(t, &env))).collect();
+            let (lhs, rhs) = (self.inst_tm(&q.lhs, &env), self.inst_tm(&q.rhs, &env));
+            self.wanted.push(Wanted {
+                lvl: cx.lvl(),
+                names: cx.names(),
+                lhs,
+                rhs,
+                span,
+                text: q.text.clone(),
+                kind: WantedKind::Call { callee: q.ty.clone().unwrap_or_else(|| callee.to_string()), params },
+                owner: self.cur_fn,
+                givens: self.givens.clone(),
+            });
+        }
+    }
+
+    /// The equations alias `alias` at `args` carries, of a value `v`: what
+    /// holds of it (a lambda's parameter's, in its body).
+    pub fn alias_givens(&self, alias: DefId, args: &[Val], v: &Val) -> Vec<(Val, Val, String)> {
+        let mut env = args.to_vec();
+        env.push(v.clone());
+        self.alias_teqs.get(&alias).into_iter().flatten().map(|q| (self.inst_tm(&q.lhs, &env), self.inst_tm(&q.rhs, &env), q.text.clone())).collect()
+    }
+
+    /// A function or constructor `h` used as a value, given its first
+    /// `given` arguments `env` (each a value over `l` locals, the rest
+    /// unknown): the equations about binder `k`, the last binder they name,
+    /// as its function type's parameter carries them, over the `l` locals
+    /// and the parameter (`Val::var(l)`), shown in `cx` with it named `x`.
+    pub fn carried_teqs(&self, h: &Tm, env: &[Val], k: usize, cx: &Cx, x: &Name) -> Vec<AliasTeq> {
+        let l = cx.lvl();
+        let (names, teqs, ty_teqs, slots): (Vec<Name>, Vec<TyEq>, Vec<TypeTeq>, usize) = match h {
+            Tm::Def(d) => match self.specs.get(d) {
+                Some(s) => (s.binder_names.clone(), s.teqs.clone(), s.ty_teqs.clone(), s.n_binders + 1),
+                None => return Vec::new(),
+            },
+            Tm::Con(c) => {
+                let ci = &self.g.cons[c.0 as usize];
+                let names = self.g.tys[ci.ty.0 as usize].params.iter().map(|p| p.0.clone()).chain(ci.fields.iter().map(|f| f.0.clone())).collect();
+                (names, self.con_teqs.get(c).cloned().unwrap_or_default(), Vec::new(), self.g.arity_con(*c))
+            }
+            _ => return Vec::new(),
+        };
+        if teqs.is_empty() && ty_teqs.is_empty() {
+            return Vec::new();
+        }
+        let named = |text: &str, n: &Name| super::rename_words(text, &[(n.to_string(), "\u{0}".into())]).contains('\u{0}');
+        let last_named = |text: &str| names.iter().rposition(|n| named(text, n));
+        let mut e = env.to_vec();
+        e.push(Val::var(l));
+        while e.len() < slots {
+            e.push(Val::Error);
+        }
+        let ns = [x.clone()];
+        let shown = |t: &Tm| show(&self.g, &Under(cx, &ns), t);
+        let mut out = Vec::new();
+        for q in teqs.iter().filter(|q| last_named(&q.text) == Some(k)) {
+            let (lhs, rhs) = (quote(&self.g, l + 1, &self.inst_tm(&q.lhs, &e)), quote(&self.g, l + 1, &self.inst_tm(&q.rhs, &e)));
+            let params = names.iter().enumerate().filter(|(_, n)| named(&q.text, n)).map(|(j, n)| (n.to_string(), quote(&self.g, l + 1, &e[j]))).collect();
+            let shown = format!("{} == {}", shown(&lhs), shown(&rhs));
+            out.push(AliasTeq { lhs, rhs, text: q.text.clone(), ty: None, params, shown });
+        }
+        // Its parameters' types' equations (`ps~List (Same t Int)`), at the
+        // binders their arguments mention: the last one's.
+        for t in &ty_teqs {
+            let mut free = std::collections::BTreeSet::new();
+            for a in &t.args {
+                crate::core::free_vars(a, 0, &mut free);
+            }
+            let last = free.iter().filter(|i| **i < slots && **i > 0).map(|i| slots - 1 - i).max();
+            if last != Some(k) {
+                continue;
+            }
+            let args: Vec<Val> = t.args.iter().map(|a| self.inst_tm(a, &e)).collect();
+            let at = |side: &Tm| quote(&self.g, l + 1, &self.inst_tm(side, &args));
+            let (lhs, rhs) = (at(&t.q.lhs), at(&t.q.rhs));
+            let ti = &self.g.tys[t.tid.0 as usize];
+            let params = ti.params.iter().zip(&args).filter(|((n, _), _)| named(&t.q.text, n)).map(|((n, _), a)| (n.to_string(), quote(&self.g, l + 1, a))).collect();
+            let shown = format!("{} == {}", shown(&lhs), shown(&rhs));
+            out.push(AliasTeq { lhs, rhs, text: t.q.text.clone(), ty: Some(ti.name.to_string()), params, shown });
+        }
+        out
+    }
+
     pub fn want_con_teqs(&mut self, cx: &Cx, c: ConId, args: &[Rc<Tm>], span: Span) {
         let tid = self.g.cons[c.0 as usize].ty;
         if !self.con_teqs.contains_key(&c) && !self.ty_teqs.contains_key(&tid) {
@@ -742,6 +856,18 @@ impl Elab {
                     parts.join(" and ")
                 };
                 Diagnostic::error("E0294", format!("`{callee}` needs `{}`, but here {here}", w.text), w.span)
+            }
+            WantedKind::Passed { value, taken_by, param, assumed } => {
+                let caller = match taken_by {
+                    Some(f) => format!("`{f}` may call it"),
+                    None => "it may be called".to_string(),
+                };
+                let such = if assumed.is_empty() {
+                    String::new()
+                } else {
+                    format!(" such that {}", assumed.iter().map(|a| format!("`{a}`")).collect::<Vec<_>>().join(" and "))
+                };
+                Diagnostic::error("E0294", format!("`{value}` needs `{}`, but {caller} with any `{param}`{such}", w.text), w.span)
             }
             WantedKind::Build { con, tid, args, fixes, taken_by } => {
                 let expected = self.show_at(w, &Val::TyCon(*tid, args.clone().into()));

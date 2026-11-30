@@ -39,6 +39,86 @@ type Tx<T> = Result<T, Outside>;
 /// A call that shows values of a type (§9.11) at a type the prover can't
 /// tell from others of its sort.
 const NO_DESC: &str = "showing values of a type the prover can't name";
+const VALUE_TYPE: &str = "a type computed from a value the prover can't see";
+
+/// A builtin with a meaning of its own in the solver, translated exactly.
+#[derive(Clone, Copy)]
+enum Exact {
+    /// `std.bag.of`: a list's counts, as a recursive definition.
+    BagOf,
+    /// `std.bag.count`: a count read from the bag.
+    BagCount,
+    /// `std.bag.sum`: counts added.
+    BagSum,
+    /// `std.utf8.encode`, `std.string.bytes`: a string is already its
+    /// UTF-8 bytes.
+    Bytes,
+    /// `std.prelude.array_rest`: the slice after the first element.
+    ArrayRest,
+    /// `std.bytes.matches_at`: the Rust primitive, exactly.
+    MatchesAt,
+}
+
+fn exact(e: &Elab, d: DefId) -> Option<Exact> {
+    let info = &e.g.defs[d.0 as usize];
+    if info.body.is_some() {
+        return None;
+    }
+    Some(match (&*info.module, &*info.name) {
+        ("std.bag", "of") => Exact::BagOf,
+        ("std.bag", "count") => Exact::BagCount,
+        ("std.bag", "sum") => Exact::BagSum,
+        ("std.utf8", "encode") | ("std.string", "bytes") => Exact::Bytes,
+        ("std.prelude", "array_rest") => Exact::ArrayRest,
+        ("std.bytes", "matches_at") => Exact::MatchesAt,
+        _ => return None,
+    })
+}
+
+/// What the prover is given of a function at its calls, by how they are
+/// translated.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Known {
+    /// A builtin with a meaning of its own in the solver.
+    Exactly,
+    /// Its definition (`define-fun-rec`, or a constant's value).
+    Reflected,
+    /// Uninterpreted, with its postconditions at each call.
+    Postconditions,
+    /// Uninterpreted, with nothing but its type.
+    Opaque,
+}
+
+impl Known {
+    /// Whether the prover sees what the function computes.
+    pub fn sees_into(self) -> bool {
+        matches!(self, Known::Exactly | Known::Reflected)
+    }
+}
+
+/// Whether `d`'s definition is visible to the solver in a query of module
+/// `user` (#506).
+fn visible(e: &Elab, user: &str, d: DefId) -> bool {
+    let info = &e.g.defs[d.0 as usize];
+    // `opaque` covers `partial` functions and builtins.
+    info.body.is_some() && !info.opaque && ((*info.module == *user && !e.hidden_copy(d)) || e.transparent.contains(&d))
+}
+
+/// What a query of module `user` is given of `d` at its calls; `class_fn`
+/// is the class's function where `d` is its instance's, called through it
+/// (`member_app` gives that function's postconditions too).
+pub fn known(e: &Elab, user: &str, d: DefId, class_fn: Option<DefId>) -> Known {
+    let posts = |d: DefId| e.specs.get(&d).is_some_and(|s| s.preds.iter().any(|p| p.is_post));
+    if exact(e, d).is_some() {
+        Known::Exactly
+    } else if visible(e, user, d) {
+        Known::Reflected
+    } else if posts(d) || class_fn.is_some_and(posts) {
+        Known::Postconditions
+    } else {
+        Known::Opaque
+    }
+}
 
 fn out<T>(why: impl Into<String>) -> Tx<T> {
     Err(Outside(why.into()))
@@ -896,6 +976,44 @@ thread_local! {
     static TABLES: std::cell::RefCell<(u64, BTreeMap<String, Table>)> = const { std::cell::RefCell::new((0, BTreeMap::new())) };
 }
 
+/// Each 32-bit hash's different function texts, in the order first named.
+type FunBuckets = HashMap<u32, Vec<Box<str>>>;
+
+thread_local! {
+    /// The functions `known_fun` has named, for the elaborator they were
+    /// made with: by a hash of a function's text, each different text with
+    /// it, in the order first named. The hash only picks the bucket; the
+    /// text decides, so two different functions never share a name.
+    static FUN_NAMES: std::cell::RefCell<(u64, FunBuckets)> = std::cell::RefCell::new((0, HashMap::new()));
+}
+
+/// The SMT name of the closed function whose text (binder names dropped)
+/// is `text`, for the elaborator numbered `uid`: `fn#` and the text's hash,
+/// and `.i` when it is the `i`-th different text with that hash (rare).
+/// Names are the same for every builder of one elaborator on a thread,
+/// as the definitions they share (`Defs`, `TABLES`) need.
+fn fun_name(uid: u64, text: String) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hs);
+    let h = hs.finish() as u32;
+    let i = FUN_NAMES.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.0 != uid {
+            *t = (uid, HashMap::new());
+        }
+        let bucket = t.1.entry(h).or_default();
+        match bucket.iter().position(|x| **x == *text) {
+            Some(i) => i,
+            None => {
+                bucket.push(text.into_boxed_str());
+                bucket.len() - 1
+            }
+        }
+    });
+    if i == 0 { format!("fn#{h:08x}") } else { format!("fn#{h:08x}.{i}") }
+}
+
 pub struct Builder<'a> {
     e: &'a Elab,
     defs: Option<&'a Defs>,
@@ -905,6 +1023,12 @@ pub struct Builder<'a> {
     sorts: BTreeMap<String, usize>,
     /// Types with a field whose type can't be a sort (opaque to Z3).
     computed: HashMap<TyId, bool>,
+    /// Functions whose signatures' types need their value arguments known
+    /// (`sorts_need_values`).
+    need_values: HashMap<DefId, bool>,
+    /// The keys of `known` that are values a call's instance was picked by,
+    /// not functions.
+    known_values: HashSet<String>,
     /// Uninterpreted functions: name → declaration.
     funs: BTreeMap<String, String>,
     /// A local function's type, over the locals before it (#580).
@@ -946,6 +1070,10 @@ pub struct Builder<'a> {
     /// Translating the reflected body of `define`: its calls'
     /// postconditions, and the calls they are of (`body_post_axioms`).
     body_posts: Option<(Vec<PostUse>, HashSet<String>)>,
+    /// Translating the body of a lambda in the query (not inside a reflected
+    /// body, a lambda or a `forall`): its calls' postconditions, and the
+    /// calls they are of, stated over the lambda's parameters (`lam_axioms`).
+    lam_posts: Option<(Vec<PostUse>, HashSet<String>)>,
     /// Give the postconditions of calls in reflected bodies (#343): for an
     /// obligation's queries, not for the questions the prover asks itself
     /// (which functions end everywhere, a measure's guess).
@@ -1007,6 +1135,8 @@ impl<'a> Builder<'a> {
             tuples: HashSet::new(),
             sorts: BTreeMap::new(),
             computed: HashMap::new(),
+            need_values: HashMap::new(),
+            known_values: HashSet::new(),
             funs: BTreeMap::new(),
             fun_tys: BTreeMap::new(),
             insts: BTreeMap::new(),
@@ -1028,6 +1158,7 @@ impl<'a> Builder<'a> {
             concats: HashMap::new(),
             in_def: false,
             body_posts: None,
+            lam_posts: None,
             bodies: false,
             def_refs: HashMap::new(),
             lam_depth: 0,
@@ -1213,6 +1344,24 @@ impl<'a> Builder<'a> {
             }
             _ => false,
         }
+    }
+
+    /// Whether the function type `t` (over `inner`) takes only values, none
+    /// of them erased or a class's dictionary: a function the prover can
+    /// apply (a function of types is outside the fragment, §7.3).
+    fn values_only(&self, inner: &[Ent], t: &Tm) -> bool {
+        let mut n = inner.len();
+        let mut t = self.zonk(n, t);
+        let mut any = false;
+        while let Tm::Pi(_, m, _, a, b, _) = t {
+            if m == Mult::Zero || self.is_type(&a) || self.is_kind(&a) || self.is_dict_ty(&a) {
+                return false;
+            }
+            any = true;
+            n += 1;
+            t = self.zonk(n, &b);
+        }
+        any
     }
 
     /// Is this binder's type a kind like `Type -> Type` (a type
@@ -1429,6 +1578,26 @@ impl<'a> Builder<'a> {
         let e = self.e;
         let wk = &e.g.well_known;
         let z = self.zonk(env.len(), t);
+        // The known values a call's instance was picked by, put in: the
+        // types computed from them are the types they compute (§7.3).
+        let n = env.len();
+        let z = if env.iter().enumerate().any(|(k, e)| matches!(e, Ent::Known(key) if self.known_values.contains(key)) && occurs(&z, n - 1 - k)) {
+            let empty = crate::core::Env::new();
+            let venv: Vec<Val> = env
+                .iter()
+                .enumerate()
+                .map(|(k, e)| match e {
+                    Ent::Known(key) if self.known_values.contains(key) => match self.known.get(key) {
+                        Some(tm) => eval(&self.e.g, &empty, tm),
+                        None => Val::var(k),
+                    },
+                    _ => Val::var(k),
+                })
+                .collect();
+            quote(&self.e.g, n, &eval(&self.e.g, &crate::core::Env::from(venv), &z))
+        } else {
+            z
+        };
         let t = &z;
         // A type equal to another by a type equation in scope (#209): its
         // representative's sort, so both sides have one sort. The equations
@@ -2116,8 +2285,19 @@ impl<'a> Builder<'a> {
         // A program local's facts hold everywhere, wherever it is first met
         // (a reflected body, a quantified axiom's guard).
         let saved = std::mem::replace(&mut self.in_def, false);
-        let r = self.declare_local(lvl);
+        let r = self.apart(|b| b.declare_local(lvl));
         self.in_def = saved;
+        r
+    }
+
+    /// `f`, a translation of its own (a local's facts, a definition, a
+    /// constructor's invariants, over their own variables), run where a
+    /// lambda's calls are being gathered (`lam_posts`): its calls are not
+    /// the lambda's.
+    fn apart<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = self.lam_posts.take();
+        let r = f(self);
+        self.lam_posts = saved;
         r
     }
 
@@ -2525,7 +2705,7 @@ impl<'a> Builder<'a> {
                 let tm = quote(&self.e.g, n + fields.len(), &eval(&self.e.g, &vals, &inv.tm));
                 let saved = self.in_def;
                 self.in_def = true;
-                if let Ok((t, Sort::Bool)) = self.term(&ext, &tm) {
+                if let Ok((t, Sort::Bool)) = self.apart(|b| b.term(&ext, &tm)) {
                     if !facts.contains(&t) {
                         facts.push(t);
                     }
@@ -2803,6 +2983,10 @@ impl<'a> Builder<'a> {
             Tm::Var(i) => match self.resolve(env, *i)? {
                 Ent::Term(n, s) => Ok((n, s)),
                 Ent::Ty(..) | Ent::TyFun(..) | Ent::TyVar(_) => out("a type used as a value"),
+                Ent::Known(k) if self.known_values.contains(&k) => {
+                    let tm = self.known.get(&k).cloned().ok_or_else(|| Outside(VALUE_TYPE.into()))?;
+                    self.term(&[], &tm)
+                }
                 Ent::Known(_) => out("a function used as a value"),
                 Ent::Opaque(w) => out(format!("a value the prover can't see ({w})")),
             },
@@ -3359,11 +3543,21 @@ impl<'a> Builder<'a> {
             return out("a lambda with more parameters than its type");
         }
         let saved = self.in_def;
+        // A lambda of the query: its calls' postconditions hold of every
+        // value of its parameters (`lam_axioms`).
+        let top = !saved && self.lam_depth == 0;
+        let saved_posts = if top { self.lam_posts.replace((Vec::new(), HashSet::new())) } else { None };
         self.in_def = true;
         self.lam_depth += 1;
         let r = self.term(&inner, &body);
         self.lam_depth -= 1;
         self.in_def = saved;
+        if top {
+            let posts = std::mem::replace(&mut self.lam_posts, saved_posts).map(|p| p.0).unwrap_or_default();
+            if r.is_ok() {
+                self.lam_axioms(posts, &names, &ps, &d);
+            }
+        }
         let (bt, _) = r?;
         let mut v = bt;
         for (n, s) in names.iter().zip(&ps).rev() {
@@ -3583,12 +3777,7 @@ impl<'a> Builder<'a> {
 
     /// Should `d`'s definition be visible to the solver (#506)?
     fn reflected(&self, d: DefId) -> bool {
-        let info = &self.e.g.defs[d.0 as usize];
-        // `opaque` covers `partial` functions and builtins.
-        info.body.is_some()
-            && !info.opaque
-            && ((*info.module == *self.user && !self.e.hidden_copy(d)) || self.e.transparent.contains(&d))
-            && !self.large_constant(d)
+        visible(self.e, &self.user, d) && !self.large_constant(d)
     }
 
     /// A constant whose value is `array.from_list` of a list literal, its
@@ -3658,7 +3847,7 @@ impl<'a> Builder<'a> {
 
     fn table_fresh(&mut self, d: DefId, rs: &Sort) -> Tx<Option<(String, Sort)>> {
         let info = &self.e.g.defs[d.0 as usize];
-        if matches!(info.ty, Tm::Pi(..)) || info.opaque || !((*info.module == *self.user && !self.e.hidden_copy(d)) || self.e.transparent.contains(&d)) {
+        if matches!(info.ty, Tm::Pi(..)) || !visible(self.e, &self.user, d) {
             return Ok(None);
         }
         let Some(body) = info.body.clone() else { return Ok(None) };
@@ -3772,10 +3961,23 @@ impl<'a> Builder<'a> {
         let mut k = 0;
         while let Tm::Pi(_, _, _, a, b, _) = t.clone() {
             let Some((arg, _)) = args.get(k) else {
-                return out(match self.e.hidden_home(&self.user, &qualified) {
+                // A named function or a partial application as a value
+                // (§7.3): one applying it, given values for the parameters
+                // it is not given.
+                let partial = match self.e.hidden_home(&self.user, &qualified) {
                     Some(home) => format!("a partial application of a private function of `{home}`"),
                     None => format!("a partial application of `{}`", info.name),
-                });
+                };
+                if effect.is_some() || !self.values_only(&inner, &t) {
+                    return out(partial);
+                }
+                let Ok(want @ Sort::Fun(..)) = self.sort_of(&inner, &t) else { return out(partial) };
+                let mut tm = Tm::Def(d);
+                for (a, m) in args {
+                    let icit = if *m == Mult::Zero { crate::core::Icit::Impl } else { crate::core::Icit::Expl };
+                    tm = Tm::App(Rc::new(tm), Rc::new(a.clone()), icit, *m, crate::core::Pos::NONE);
+                }
+                return Ok((self.fun_value(env, &tm, &want)?, want));
             };
             let a = if computed {
                 let v = crate::core::eval(&self.e.g, &crate::core::Env::from(type_vals.clone()), &a);
@@ -3914,6 +4116,18 @@ impl<'a> Builder<'a> {
                     k += 1;
                     continue;
                 }
+                // A value the types after it are computed from, in a
+                // function whose types have no sorts without it: known, it
+                // picks the instance, as a known function does.
+                if occurs(&b, 0) && self.sorts_need_values(d) {
+                    let key = self.known_value(env, arg).ok_or_else(|| Outside(VALUE_TYPE.into()))?;
+                    funs.push(key.clone());
+                    inner.push(Ent::Known(key.clone()));
+                    post_env.push(Ent::Known(key));
+                    t = (*b).clone();
+                    k += 1;
+                    continue;
+                }
                 let ps = self.sort_of(&inner, &a)?;
                 let (at, s) = self.term(env, arg)?;
                 self.expect(&s, &ps)?;
@@ -3933,35 +4147,35 @@ impl<'a> Builder<'a> {
         }
         let rs = self.sort_of(&inner, &t)?;
         // Builtins with a meaning in the solver.
-        match qualified.as_str() {
-            "std.bag.of" => {
+        match exact(self.e, d) {
+            Some(Exact::BagOf) => {
                 let elem = tys.first().cloned().unwrap_or(Sort::Int);
                 let f = self.ensure_bag_of(&elem)?;
                 return Ok((format!("({f} {})", vals.join(" ")), Sort::Bag(Box::new(elem))));
             }
-            "std.bag.count" => return Ok((format!("(select {} {})", vals[1], vals[0]), Sort::Int)),
-            "std.bag.sum" => {
+            Some(Exact::BagCount) => return Ok((format!("(select {} {})", vals[1], vals[0]), Sort::Int)),
+            Some(Exact::BagSum) => {
                 let elem = tys.first().cloned().unwrap_or(Sort::Int);
                 return Ok((format!("((_ map (+ (Int Int) Int)) {} {})", vals[0], vals[1]), Sort::Bag(Box::new(elem))));
             }
             // A string is already its UTF-8 bytes.
-            "std.utf8.encode" | "std.string.bytes" => return Ok((vals[0].clone(), Sort::Seq(Box::new(Sort::Int)))),
+            Some(Exact::Bytes) => return Ok((vals[0].clone(), Sort::Seq(Box::new(Sort::Int)))),
             // An array but its first element: the slice after it, as the
             // runtime's primitive makes it, so a sequence pattern's rest is
             // known (`x :: rest` on `b"ab" ++ post` leaves `b"b" ++ post`, #232).
-            "std.prelude.array_rest" => {
+            Some(Exact::ArrayRest) => {
                 let xs = &vals[0];
                 return Ok((format!("(seq.extract {xs} 1 (- (seq.len {xs}) 1))"), rs));
             }
             // `word` occurs in `src` at `i` (the Rust primitive, exactly).
-            "std.bytes.matches_at" => {
+            Some(Exact::MatchesAt) => {
                 let (src, i, w) = (&vals[0], &vals[1], &vals[2]);
                 return Ok((
                     format!("(and (<= (+ {i} (seq.len {w})) (seq.len {src})) (= (seq.extract {src} {i} (seq.len {w})) {w}))"),
                     Sort::Bool,
                 ));
             }
-            _ => {}
+            None => {}
         }
         // A constant array of literals (a table): its length and each
         // element, as facts (#638).
@@ -4548,6 +4762,63 @@ impl<'a> Builder<'a> {
         Ok(Some(key))
     }
 
+    /// If `arg` (under `env`) is a value known at compile time (a closed
+    /// term, or a local that is one), its key.
+    fn known_value(&mut self, env: &[Ent], arg: &Tm) -> Option<String> {
+        let key = self.known_fun(env, arg)?;
+        self.known_values.insert(key.clone());
+        Some(key)
+    }
+
+    /// Do the types in `d`'s signature have sorts only where its value
+    /// arguments they are computed from are known (`r~Array (pick b)`)? Then
+    /// those arguments pick its instance (§7.3).
+    fn sorts_need_values(&mut self, d: DefId) -> bool {
+        if let Some(r) = self.need_values.get(&d) {
+            return *r;
+        }
+        let saved = (self.sorts.clone(), self.datatypes.clone(), self.tuples.clone());
+        let mut env: Vec<Ent> = Vec::new();
+        // Each value parameter's level.
+        let mut values: Vec<usize> = Vec::new();
+        let mut t = self.e.g.defs[d.0 as usize].ty.clone();
+        let mut r = false;
+        // Whether a type that has no sort mentions a value parameter.
+        let on_value = |t: &Tm, n: usize, values: &[usize]| values.iter().any(|l| occurs(t, n - 1 - l));
+        loop {
+            let (a, b) = match &t {
+                Tm::Pi(_, _, _, a, b, _) => ((**a).clone(), Some((**b).clone())),
+                _ => (t.clone(), None),
+            };
+            let n = env.len();
+            let a = self.zonk(n, &a);
+            if b.is_some() && self.is_kind(&a) {
+                env.push(Ent::TyVar(format!("T{n}")));
+            } else if b.is_some() && self.is_type(&a) {
+                env.push(Ent::Ty(Sort::Unin(format!("T{n}"), Vec::new()), None));
+            } else if b.is_some() && (self.is_dict_ty(&a) || matches!(self.zonk(n, &a), Tm::Pi(..))) {
+                env.push(Ent::Opaque("function".into()));
+            } else {
+                match self.sort_of(&env, &a) {
+                    Ok(s) => env.push(Ent::Term(String::new(), s)),
+                    Err(_) if n > 0 && on_value(&a, n, &values) => {
+                        r = true;
+                        break;
+                    }
+                    Err(_) => env.push(Ent::Opaque("parameter".into())),
+                }
+                values.push(n);
+            }
+            match b {
+                Some(b) => t = b,
+                None => break,
+            }
+        }
+        (self.sorts, self.datatypes, self.tuples) = saved;
+        self.need_values.insert(d, r);
+        r
+    }
+
     fn known_fun(&mut self, env: &[Ent], arg: &Tm) -> Option<String> {
         let arg = self.zonk(env.len(), arg);
         if let Tm::Var(i) = &arg {
@@ -4570,8 +4841,6 @@ impl<'a> Builder<'a> {
                 format!("{}.{}", info.module, info.name)
             }
             _ => {
-                use std::hash::{Hash, Hasher};
-                let mut hs = std::collections::hash_map::DefaultHasher::new();
                 // Binder names don't matter: `\x -> …` written twice is one function.
                 let mut text = format!("{arg:?}");
                 for binder in ["Lam(\"", "Pi(\"", "Let(\""] {
@@ -4587,11 +4856,11 @@ impl<'a> Builder<'a> {
                     out_ += rest;
                     text = out_;
                 }
-                text.hash(&mut hs);
+                let key = fun_name(self.e.uid, text);
                 if std::env::var_os("CHECKERS_KNOWN_DUMP").is_some() {
-                    eprintln!("KNOWN {:08x} {arg:?}", hs.clone().finish() as u32);
+                    eprintln!("KNOWN {key} {arg:?}");
                 }
-                format!("fn#{:08x}", hs.finish() as u32)
+                key
             }
         };
         self.known.insert(key.clone(), arg);
@@ -4715,6 +4984,11 @@ impl<'a> Builder<'a> {
                 } else {
                     env.push(Ent::Known(key));
                 }
+            } else if occurs(&b, 0) && self.sorts_need_values(inst.def) {
+                // A value picking the instance (`def_app`).
+                let key = inst.funs.get(fk).cloned().ok_or_else(|| Outside(VALUE_TYPE.into()))?;
+                fk += 1;
+                env.push(Ent::Known(key));
             } else {
                 let s = self.sort_of(&env, &a)?;
                 let n = format!("p{k}");
@@ -4752,6 +5026,10 @@ impl<'a> Builder<'a> {
     }
 
     fn define(&mut self, inst: &Inst) -> Tx<Defn> {
+        self.apart(|b| b.define_apart(inst))
+    }
+
+    fn define_apart(&mut self, inst: &Inst) -> Tx<Defn> {
         let name = self.inst_name(inst);
         let (env, params, r) = self.inst_sig(inst)?;
         let mut body = self.e.g.defs[inst.def.0 as usize].body.clone().ok_or_else(|| Outside("no body".into()))?;
@@ -4886,7 +5164,7 @@ impl<'a> Builder<'a> {
     /// facts, or in the reflected body being translated (`body_posts`),
     /// outside a lambda, whose variables aren't the body's parameters.
     fn gathers_posts(&self) -> bool {
-        !self.in_def || (self.body_posts.is_some() && self.lam_depth == 0)
+        !self.in_def || (self.lam_posts.is_some() && self.lam_depth == 1) || (self.body_posts.is_some() && self.lam_depth == 0)
     }
 
     /// The function of an instance of a definition with a `forall`
@@ -5010,14 +5288,23 @@ impl<'a> Builder<'a> {
 
     /// The postcondition of the call `app` is gathered already.
     fn post_gathered(&self, app: &str) -> bool {
-        match &self.body_posts {
-            Some((_, seen)) if self.in_def => seen.contains(app),
+        match (&self.lam_posts, &self.body_posts) {
+            (Some((_, seen)), _) if self.in_def && self.lam_depth == 1 => seen.contains(app),
+            (_, Some((_, seen))) if self.in_def => seen.contains(app),
             _ => self.post_seen.contains(app),
         }
     }
 
     /// Gather the postcondition of the call `app`.
     fn gather_post(&mut self, app: &str, p: PostUse) {
+        if self.in_def && self.lam_depth == 1 {
+            if let Some((posts, seen)) = &mut self.lam_posts {
+                if seen.insert(app.to_string()) {
+                    posts.push(p);
+                }
+                return;
+            }
+        }
         match &mut self.body_posts {
             Some((posts, seen)) if self.in_def => {
                 if seen.insert(app.to_string()) {
@@ -5052,19 +5339,64 @@ impl<'a> Builder<'a> {
             if p.def == def || self.reaches(p.def, def) {
                 continue;
             }
-            let mut pres = self.arg_domains(&p);
-            let Some(guard) = self.post_guard(&p) else { continue };
-            pres.extend(guard);
-            let mut goals = self.post_goals(&p);
-            dedup(&mut pres);
-            dedup(&mut goals);
-            if goals.is_empty() {
-                continue;
-            }
-            let goal = if goals.len() == 1 { goals.pop().unwrap_or_default() } else { format!("(and {})", goals.join(" ")) };
-            let body = implies(&pres, goal);
+            let Some(body) = self.post_implication(&p) else { continue };
             let axiom = if params.is_empty() { body } else { format!("(forall ({}) (! {body} :pattern ({app})))", binds.join(" ")) };
             self.body_axioms.insert(format!("{}#post{k}", name.trim_matches('|')), axiom);
+        }
+        self.in_def = saved;
+    }
+
+    /// What a gathered call's postcondition says, translated as a body's
+    /// conditions are (in `in_def`): where its guard holds (`post_guard`)
+    /// and its arguments are of its parameters' types, what it says of its
+    /// result (`post_goals`). None if there is nothing to say or a
+    /// precondition is outside the fragment.
+    fn post_implication(&mut self, p: &PostUse) -> Option<String> {
+        let mut pres = self.arg_domains(p);
+        pres.extend(self.post_guard(p)?);
+        let mut goals = self.post_goals(p);
+        dedup(&mut pres);
+        dedup(&mut goals);
+        if goals.is_empty() {
+            return None;
+        }
+        let goal = if goals.len() == 1 { goals.pop().unwrap_or_default() } else { format!("(and {})", goals.join(" ")) };
+        Some(implies(&pres, goal))
+    }
+
+    /// The postconditions of the calls in the body of a lambda of the query
+    /// (`lam_posts`), as facts for every value of its parameters `names`
+    /// (with sorts `sorts`), each guarded by its call: wherever Z3 applies
+    /// the lambda (a named function or a partial application as a value, an
+    /// `if` choosing between functions), the call it makes has the callee's
+    /// postcondition, as a call written out does (§7.1).
+    fn lam_axioms(&mut self, posts: Vec<PostUse>, names: &[String], sorts: &[Sort], mark: &str) {
+        let saved = std::mem::replace(&mut self.in_def, true);
+        for p in posts {
+            // A callee with a `forall` precondition: its postcondition's
+            // guard is where the call is reached, inside the lambda.
+            if self.forall_pre(p.def) {
+                continue;
+            }
+            let Some(Ent::Term(app, _)) = p.env.last().cloned() else { continue };
+            let Some(body) = self.post_implication(&p) else { continue };
+            // Over the parameters the call is given; Z3's patterns name
+            // every variable they bind.
+            let binds: Vec<String> =
+                names.iter().zip(sorts).filter(|(n, _)| app.contains(n.as_str())).map(|(n, s)| format!("({n} {})", s.render(self.e))).collect();
+            let axiom = if binds.is_empty() {
+                body
+            } else if pattern_term(&app) {
+                format!("(forall ({}) (! {body} :pattern ({app})))", binds.join(" "))
+            } else {
+                // A call Z3 can't take as a pattern (given a lambda, or
+                // arithmetic): no fact about it.
+                continue;
+            };
+            let axiom = name_binders(&axiom, mark);
+            if self.fact_seen.insert(axiom.clone()) {
+                self.asserts.push(axiom);
+            }
         }
         self.in_def = saved;
     }
@@ -5371,6 +5703,14 @@ fn dict_over_vars(t: &Tm) -> Option<(Tm, usize)> {
 }
 
 /// No variable of `t` reaches outside `depth` enclosing binders.
+/// Does variable `i` occur in `t`?
+fn occurs(t: &Tm, i: usize) -> bool {
+    match t {
+        Tm::Var(j) => *j == i,
+        _ => t.any_sub(|x, n| occurs(x, i + n)),
+    }
+}
+
 fn closed(t: &Tm, depth: usize) -> bool {
     match t {
         Tm::Var(i) => *i < depth,

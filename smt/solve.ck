@@ -30,7 +30,7 @@ module solve
 import std.array
 import std.list
 import term (Term, Context, ConstOf, Var, App, Let, Lam)
-import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq)
+import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Data)
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
@@ -39,10 +39,13 @@ import cert (Linear, EqLe, EqGe, Split)
 import euf
 import lia
 
-# How much work `solve` may do, in its own units (#72, design 5): here, one
-# unit per term looked at, per clause made, per literal numbered, and in the
+# How much work `solve` may do, in its own units (#72, design 5): one unit
+# per term looked at, per clause made, per literal numbered, and in the
 # search per clause looked at in propagation, per literal looked at in
-# conflict analysis, and per variable looked at to decide.
+# conflict analysis, and per variable looked at to decide; the theory
+# checks charge by the size of what they walk (`term.size`) and, in
+# arithmetic, by the length of its numbers (`lia.walk`, and `lia`'s rows).
+# Charges are bounds up to a constant factor, not counts of machine steps.
 export record Limits
     work~Nat
 
@@ -221,10 +224,12 @@ fn rounds p goal lim inputs known shapes budget round -> r : p~Prepared c, goal~
 record Steps
     buckets~Array (List Step), len buckets >= 1
     count~Nat
+    # The steps' sizes summed (`step_size`): what growing the table costs.
+    weight~Nat
 
 # A table sized for `n` steps, as `Atoms` is (`buckets_for`).
 fn steps_for n -> r : n~Nat, r~Steps
-    Steps (array.repeat (buckets_for n 1) []) 0
+    Steps (array.repeat (buckets_for n 1) []) 0 0
 
 # A hash of a step: equal steps have equal hashes.
 fn step_hash s -> h : s~Step, h~Nat
@@ -232,7 +237,7 @@ fn step_hash s -> h : s~Step, h~Nat
         Fact k            -> mix 1 k
         NotGoal           -> 2
         Structure t which -> mix (mix 3 (hash t 3)) which
-        Resolve _ hints   -> mix 4 (list.length hints)
+        Resolve cl hints  -> hash_nats hints (hash_lits cl (mix 4 (list.length hints)))
         Refl a            -> mix 5 (hash a 3)
         Symm a b          -> mix (mix 6 (hash a 3)) (hash b 3)
         Trans a b d       -> mix (mix (mix 7 (hash a 3)) (hash b 3)) (hash d 3)
@@ -242,7 +247,7 @@ fn step_hash s -> h : s~Step, h~Nat
         Distinct t u      -> mix (mix 11 (hash t 3)) (hash u 3)
         Inject t u j      -> mix (mix (mix 12 (hash t 3)) (hash u 3)) j
         Shape x k         -> mix (mix 13 (hash x 3)) k
-        Linear ls ks      -> mix (mix 14 (list.length ls)) (list.length ks)
+        Linear ls ks      -> hash_nats ks (hash_lits ls 14)
         EqLe a b          -> mix (mix 15 (hash a 3)) (hash b 3)
         EqGe a b          -> mix (mix 16 (hash a 3)) (hash b 3)
         Split a b         -> mix (mix 17 (hash a 3)) (hash b 3)
@@ -250,9 +255,21 @@ fn step_hash s -> h : s~Step, h~Nat
         IteThen t         -> mix 19 (hash t 3)
         IteElse t         -> mix 20 (hash t 3)
 
+fn hash_lits ls h -> r : ls~List Lit, h~Nat, r~Nat
+    match ls
+        []        -> h
+        l :: rest -> hash_lits rest (mix (mix h (if l.pos then 1 else 0)) (hash l.atom 3))
+
+fn hash_nats ns h -> r : ns~List Nat, h~Nat, r~Nat
+    match ns
+        []        -> h
+        n :: rest -> hash_nats rest (mix h n)
+
 # The steps of `steps` that aren't in `known` or before them in `steps`, in
-# order, and `known` with them added, within `budget`: a unit per step and
-# per step of its bucket it is compared with.
+# order, and `known` with them added, within `budget`: for each step, its
+# size (`step_size`: hashing it), a unit, and the sizes of the steps of its
+# bucket (comparing it with each); and when the table grows, the sizes of
+# all its steps (hashing each again).
 record Fresh
     steps~List Step
     known~Steps
@@ -264,27 +281,58 @@ fn fresh_of steps known acc budget -> r : steps~List Step, known~Steps, acc~List
     match steps
         []        -> Fresh (list.reverse acc) known budget True
         s :: rest ->
-            let n = len known.buckets
-            let b = step_hash s % n
-            let bucket = known.buckets[b]
-            let cost = 1 + list.length bucket
-            if cost > budget
+            let z = step_size s
+            if z > budget
                 Fresh [] known 0 False
-            else if list.contains bucket s
-                fresh_of rest known acc (budget - cost)
             else
-                let added = Steps (array.set known.buckets b (s :: bucket)) (known.count + 1)
-                if added.count <= n
-                    fresh_of rest added (s :: acc) (budget - cost)
-                else if cost + added.count > budget
+                let n = len known.buckets
+                let b = step_hash s % n
+                let bucket = known.buckets[b]
+                let cost = z + 1 + steps_size bucket
+                if cost > budget
                     Fresh [] known 0 False
+                else if list.contains bucket s
+                    fresh_of rest known acc (budget - cost)
                 else
-                    fresh_of rest (grown added) (s :: acc) (budget - cost - added.count)
+                    let added = Steps (array.set known.buckets b (s :: bucket)) (known.count + 1) (known.weight + z)
+                    if added.count <= n
+                        fresh_of rest added (s :: acc) (budget - cost)
+                    else if cost + added.weight > budget
+                        Fresh [] known 0 False
+                    else
+                        fresh_of rest (grown added) (s :: acc) (budget - cost - added.weight)
 
-# The table's steps in a table with twice the buckets: a unit per step
-# (charged by `fresh_of`).
+# The table's steps in a table with twice the buckets: each step hashed
+# again (charged by `fresh_of`, at the table's weight).
 fn grown known -> r : known~Steps, r~Steps
-    insert_all (flatten (array.to_list known.buckets)) (Steps (array.repeat (2 * len known.buckets) []) 0)
+    insert_all (flatten (array.to_list known.buckets)) (Steps (array.repeat (2 * len known.buckets) []) 0 known.weight)
+
+fn steps_size ss -> r : ss~List Step, r~Nat
+    match ss
+        []        -> 0
+        s :: rest -> step_size s + steps_size rest
+
+# A step's size: a unit, its terms' sizes and its literals' (`term.size`),
+# and its numbers. What hashing it or comparing it with another costs.
+fn step_size s -> r : s~Step, r~Nat
+    match s
+        Fact _           -> 1
+        NotGoal          -> 1
+        Structure t _    -> 1 + term.size t
+        Resolve cl hints -> 1 + lits_size cl + list.length hints
+        Refl a           -> 1 + term.size a
+        Symm a b         -> 1 + term.size a + term.size b
+        Trans a b d      -> 1 + term.size a + term.size b + term.size d
+        Cong _ xs ys     -> 1 + term.sizes xs + term.sizes ys
+        Linear ls ks     -> 1 + lits_size ls + list.length ks
+        EqLe a b         -> 1 + term.size a + term.size b
+        EqGe a b         -> 1 + term.size a + term.size b
+        Split a b        -> 1 + term.size a + term.size b
+        SelCon t _       -> 1 + term.size t
+        IsCon t _        -> 1 + term.size t
+        Distinct t u     -> 1 + term.size t + term.size u
+        Inject t u _     -> 1 + term.size t + term.size u
+        Shape x _        -> 1 + term.size x
 
 fn flatten xss -> r : xss~List (List Step), r~List Step
     match xss
@@ -296,7 +344,7 @@ fn insert_all steps known -> r : steps~List Step, known~Steps, r~Steps
         []        -> known
         s :: rest ->
             let b = step_hash s % len known.buckets
-            insert_all rest (Steps (array.set known.buckets b (s :: known.buckets[b])) (known.count + 1))
+            insert_all rest (Steps (array.set known.buckets b (s :: known.buckets[b])) (known.count + 1) known.weight)
 
 # The next round, with the steps `fresh` added, from the work `left`: a
 # unit for the round, and the clauses' (`step_inputs`).
@@ -749,10 +797,9 @@ fn differing ks ls -> r : ks~List Nat, ls~List Nat, r~List (Nat, Nat)
         (k :: kr, l :: lr) -> if k == l then differing kr lr else (k, l) :: differing kr lr
         _                  -> []
 
-# Each step as an input: its clause and the step, within `budget`, a unit
-# per step and per application and leaf of its clause's atoms
-# (`cert.step_clause` builds them, and `Shape`'s finds its subject's sort);
-# `None` if a step has no clause.
+# Each step as an input: its clause and the step, within `budget`, each
+# charged before its clause is made (`step_cost`); `None` if a step has no
+# clause.
 fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step, budget~Nat, r~Option Made,
                                           match r
                                               Some m -> m.left <= budget
@@ -760,16 +807,66 @@ fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step,
     match steps
         []        -> Some (Made [] budget True)
         s :: rest ->
-            match cert.step_clause c goal s
-                Some cl ->
-                    let cost = 1 + term.sizes (cert.atoms cl)
-                    if cost > budget
-                        Some (Made [] 0 False)
-                    else
+            let cost = step_cost c goal s
+            if cost > budget
+                Some (Made [] 0 False)
+            else
+                match cert.step_clause c goal s
+                    Some cl ->
                         match step_inputs c goal rest (budget - cost)
                             Some more -> Some (Made (Input cl s :: more.inputs) more.left more.done)
                             None      -> None
-                None    -> None
+                    None    -> None
+
+# What making step `s`'s clause costs (`cert.step_clause`): a unit, and
+# about the size (`term.size`) of each atom it builds (not all of it for a
+# `Structure` of a term under a `let`, #919); for `Linear`, also
+# `cert.farkas`'s check (`lia.farkas_cost`); for `Shape`, finding its
+# subject's sort. The cost is found by walking the step's terms, which is
+# no longer than the cost; so when the work left falls short, at most that
+# walk was done unpaid. `step_inputs` is given only the steps the theory
+# checks make, never `Fact`, `NotGoal` or `Resolve`: their arms are there
+# only so that the function is total over `Step`.
+fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
+    match s
+        Fact k           ->
+            match list.head (list.drop k (term.facts c))
+                Some f -> 1 + k + term.size f
+                None   -> 1 + k
+        NotGoal          -> 1 + term.size goal
+        Structure t _    -> 1 + 2 * term.size t
+        Resolve cl hints -> 1 + lits_size cl + list.length hints
+        Refl a           -> 2 + 2 * term.size a
+        Symm a b         -> 3 + 2 * (term.size a + term.size b)
+        Trans a b d      -> 4 + 2 * (term.size a + term.size b + term.size d)
+        Cong _ xs ys     -> 4 + 3 * (term.sizes xs + term.sizes ys)
+        Linear ls ks     -> 1 + lits_size ls + list.length ks + lia.farkas_cost ls ks
+        EqLe a b         -> 3 + 2 * (term.size a + term.size b)
+        EqGe a b         -> 3 + 2 * (term.size a + term.size b)
+        Split a b        -> 4 + 3 * (term.size a + term.size b)
+        SelCon t j       -> 3 + j + 2 * term.size t
+        IsCon t _        -> 2 + term.size t
+        Distinct t u     -> 2 + term.size t + term.size u
+        Inject t u j     -> 3 + j + 2 * (term.size t + term.size u)
+        Shape x k        ->
+            let n = term.size x
+            1 + k + n + (3 + fields_of c x k) * (1 + n)
+
+fn lits_size ls -> r : ls~List Lit, r~Nat
+    match ls
+        []        -> 0
+        l :: rest -> term.size l.atom + lits_size rest
+
+# How many fields constructor `k` of `x`'s datatype has (0 if `x` isn't of
+# a datatype).
+fn fields_of c x k -> r : c~Context, x~Term, k~Nat, r~Nat
+    let sig = term.signature c
+    match term.sort_of sig [] x
+        Ok (Data d _) ->
+            match term.ctor sig d k
+                Some con -> list.length con.fields
+                None     -> 0
+        _             -> 0
 
 # ── Arithmetic ───────────────────────────────────────────────────────────────
 # An assignment equality found consistent, checked against linear integer
@@ -812,64 +909,77 @@ enum Origin
     Class k l step : k~Nat, l~Nat, step~Step
 
 # The atoms read: the literals for `lia` (in reverse), the integer
-# equalities assigned false, and the cost.
+# equalities assigned false, the work left, and whether it sufficed.
 record Read
     lits~List (Lit, Origin)
     unequal~List (Term, Term)
-    cost~Nat
+    left~Nat
+    done~Bool
 
 # The assignment `values` of `atoms`, its e-graph `g` (from `equality`),
-# checked against arithmetic within `budget`. Charged: reading each atom
-# (`reading_atom`); per literal a unit, its walk's square and its walk
-# (`lia.walk`: its constraint made, and its opaque terms added); two units
-# per opaque term (grouping it into classes, numbering it for `lia`),
-# three per term of the e-graph (the tables of `classes` and
-# `renumbered`), and three per literal given to `lia` (making it, and
-# matching a conflict's to their origins); `lia.refute_numbered`'s work;
-# the square of the conflict's literals (`contradictory`); the
-# explanations' work (`euf.explain`); and, for each equality assigned
-# false, a unit, its sides' walks squared, and their sizes (their opaque
-# terms looked up). The reading, the constraints and the tables, before
-# `lia`, are charged after they are made (#919). Not charged: the
+# checked against arithmetic within `budget`, each stage charged before it
+# runs, but for the walk that finds its cost (no longer than the cost, but
+# for a long numeral's words, `term.numeral_words`, #919): reading each atom (`reading_atom`); per literal a unit, its walk's
+# square (`lia.walk`: its constraint made) and its opaque terms' sizes
+# (`euf.add` walks each); twice the e-graph's terms and a unit per opaque
+# term (the tables of `classes`); then, for the class literals and the
+# numbering (`renumbered`), ten units per pair of a class, the e-graph's
+# terms, a unit per opaque term and per literal given, and the literals'
+# sizes (`origins` compares a conflict's literals with them); then
+# `lia.refute_numbered`'s work; for a conflict, its literals' count times
+# their sizes (`contradictory`) and the explanations' work (`euf.explain`);
+# where there is none, each `Split`'s check (`splits`). Not charged: the
 # e-graph's closure inside `add`, as for `equality`.
 fn arithmetic c g atoms values budget -> r : c~Context, g~euf.Egraph, atoms~Array Term, values~Array Bool, budget~Nat,
                                              r~Arith, r.left <= budget
-    let s = read c atoms values 0 (Read [] [] 0)
+    let s = read c atoms values 0 (Read [] [] budget True)
     let given = list.reverse s.lits
-    let (g1, ns, ts) = opaque g given [] []
-    let cl = classes g1 ts
-    let lits = given ++ class_lits cl.pairs
-    let (numbered, n) = renumbered (ns ++ class_numbered cl.pairs) (array.repeat (euf.size g1) None) 0 []
-    let cost = s.cost + reading given + 2 * list.length ts + 3 * euf.size g1 + 3 * list.length lits
-    if cost > budget
+    let o = if s.done then opaque g given [] [] s.left else Opaque g [] [] 0 False
+    # The tables of `classes`, before it.
+    let grouping = 2 * euf.size o.graph + list.length o.terms
+    if not o.done or grouping > o.left
         Arith [] False True (Some OutOfWork) 0
     else
-        let found = lia.refute_numbered numbered n (budget - cost)
-        match found.found
-            Conflict ls ks ->
-                let first = conflict_steps g1 lits ls ks found.left
-                match first.stop
-                    Some why -> Arith [] False True (Some why) first.left
-                    None     -> Arith first.steps True (euf.complete g1) None first.left
-            Feasible       ->
-                let sp = splits g1 cl.marked s.unequal [] found.left
-                if sp.done
-                    Arith sp.steps False (euf.complete g1) None sp.left
-                else
-                    Arith [] False True (Some OutOfWork) 0
-            NoWork         -> Arith [] False True (Some OutOfWork) 0
-            Refused        ->
-                # Not expected: `lia` checks its conflicts with
-                # `cert.farkas`. A bug if it happens; never an answer.
-                Arith [] False True (Some (Unsupported "a combination of comparisons `cert.farkas` refuses")) found.left
+        let cl = classes o.graph o.terms
+        # Making the class literals and their constraints, and numbering
+        # every constraint's terms again (the table and each term), before
+        # they are made; then matching a conflict's literals to their
+        # origins (`origins`: each literal given compared with those of the
+        # conflict, at its size).
+        let making = 10 * list.length cl.pairs + euf.size o.graph + list.length o.terms + list.length given
+                     + sizes_of given + pair_sizes cl.pairs
+        if making > o.left - grouping
+            Arith [] False True (Some OutOfWork) 0
+        else
+            let lits = given ++ class_lits cl.pairs
+            let (numbered, n) = renumbered (o.numbered ++ class_numbered cl.pairs) (array.repeat (euf.size o.graph) None) 0 []
+            let found = lia.refute_numbered numbered n (o.left - grouping - making)
+            match found.found
+                Conflict ls ks ->
+                    let first = conflict_steps o.graph lits ls ks found.left
+                    match first.stop
+                        Some why -> Arith [] False True (Some why) first.left
+                        None     -> Arith first.steps True (euf.complete o.graph) None first.left
+                Feasible       ->
+                    let sp = splits o.graph cl.marked s.unequal [] found.left
+                    if sp.done
+                        Arith sp.steps False (euf.complete o.graph) None sp.left
+                    else
+                        Arith [] False True (Some OutOfWork) 0
+                NoWork         -> Arith [] False True (Some OutOfWork) 0
+                Refused        ->
+                    # Not expected: `lia` checks its conflicts with
+                    # `cert.farkas`. A bug if it happens; never an answer.
+                    Arith [] False True (Some (Unsupported "a combination of comparisons `cert.farkas` refuses")) found.left
 
 # The steps a conflict `ls`, `ks` found among `lits` gives: those giving
 # each literal that isn't an atom (`derived`), and the `Linear` step,
 # unless `ls` has a literal and its negation (`contradictory`).
 fn conflict_steps g lits ls ks budget -> r : g~euf.Egraph, lits~List (Lit, Origin), ls~List Lit, ks~List Nat,
                                              budget~Nat, r~Shared, r.left <= budget
-    # Looking for a literal and its negation among `ls`.
-    let pairs = list.length ls * list.length ls
+    # Looking for a literal and its negation among `ls`: each literal
+    # compared with each after it, at its size.
+    let pairs = list.length ls * (1 + lit_sizes ls)
     if pairs > budget
         Shared [] (Some OutOfWork) 0
     else
@@ -878,38 +988,48 @@ fn conflict_steps g lits ls ks budget -> r : g~euf.Egraph, lits~List (Lit, Origi
             Some _ -> shared
             None   -> Shared (shared.steps ++ (if contradictory ls then [] else [Linear ls ks])) None shared.left
 
-# The atoms from `v` on, read.
+# The atoms from `v` on, read, each charged before it is read
+# (`reading_atom`).
 fn read c atoms values v acc -> r : c~Context, atoms~Array Term, values~Array Bool, v~Nat, v <= len atoms, acc~Read,
-                                    r~Read
+                                    r~Read, r.left <= acc.left
     decreasing len atoms - v
-    if v < len atoms
+    if v < len atoms and acc.done
         let t = atoms[v]
         let b = v < len values and values[v]
-        let cost = acc.cost + reading_atom t
-        let next = if lia.walk t > 1
-            Read ((Lit b t, Assigned) :: acc.lits) acc.unequal cost
+        let cost = reading_atom t
+        if cost > acc.left
+            Read [] [] 0 False
         else
-            match integer_sides c t
-                Some (x, y) ->
-                    if not b
-                        Read acc.lits ((x, y) :: acc.unequal) cost
-                    else if opaque_term x and opaque_term y
-                        Read acc.lits acc.unequal cost
-                    else
-                        let both = [(Lit True (ge x y), Implied (EqGe x y)), (Lit True (le x y), Implied (EqLe x y))]
-                        Read (both ++ acc.lits) acc.unequal cost
-                None        -> Read acc.lits acc.unequal cost
-        read c atoms values (v + 1) next
+            let left = acc.left - cost
+            let next = if lia.walk t > 1
+                Read ((Lit b t, Assigned) :: acc.lits) acc.unequal left True
+            else
+                match integer_sides c t
+                    Some (x, y) ->
+                        if not b
+                            Read acc.lits ((x, y) :: acc.unequal) left True
+                        else if opaque_term x and opaque_term y
+                            Read acc.lits acc.unequal left True
+                        else
+                            let both = [(Lit True (ge x y), Implied (EqGe x y)), (Lit True (le x y), Implied (EqLe x y))]
+                            Read (both ++ acc.lits) acc.unequal left True
+                    None        -> Read acc.lits acc.unequal left True
+            read c atoms values (v + 1) next
     else
         acc
 
 # What reading atom `t` costs: a unit and its walk (`lia.walk`: whether
 # it is a comparison); for an equality, its left side's size (`term.size`:
-# its sort found) and its sides' walks (whether each is one term to
-# arithmetic).
+# its sort found), its sides' sizes, and their walks squared (whether each
+# is one term to arithmetic, `opaque_term`: `cert.sum_of`, which appends
+# at each `+` and `-`, and a comparison of the side with itself). The cost
+# is found by walks no longer than it.
 fn reading_atom t -> r : t~Term, r~Nat
     match t
-        App (Prim Eq) [x, y] -> 2 + term.size x + lia.walk_sum x + lia.walk_sum y
+        App (Prim Eq) [x, y] ->
+            let w = lia.walk_sum x
+            let v = lia.walk_sum y
+            2 + 2 * term.size x + term.size y + w * w + v * v
         _                    -> 1 + lia.walk t
 
 # An equality's sides, if they are `Int`s.
@@ -928,29 +1048,38 @@ fn le a b -> t : a~Term, b~Term, t~Term
 fn ge a b -> t : a~Term, b~Term, t~Term
     App (Prim term.Ge) [a, b]
 
-# What making the literals' constraints costs: per literal a unit, its
-# walk's square and its walk (`lia.walk`: its constraint made, and its
-# opaque terms added).
-fn reading ls -> r : ls~List (Lit, Origin), r~Nat
-    match ls
-        []             -> 0
-        (l, _) :: rest ->
-            let w = lia.walk l.atom
-            1 + w * w + w + reading rest
+# The literals' constraints made and their opaque terms added, within the
+# work left.
+record Opaque
+    graph~euf.Egraph
+    numbered~List lia.Numbered
+    terms~List (Term, Nat)
+    left~Nat
+    done~Bool
 
 # Each literal's constraint (`cert.constraints`), its opaque terms added
 # to `g` and numbered by it (`lia.Numbered`), and each occurrence of an
-# opaque term with its number, in order.
-fn opaque g ls ns acc -> r : g~euf.Egraph, ls~List (Lit, Origin), ns~List lia.Numbered, acc~List (Term, Nat),
-                             r~(euf.Egraph, List lia.Numbered, List (Term, Nat))
+# opaque term with its number, in order. Charged before each: a unit and
+# the walk's square (`lia.walk`) for the constraint, then each opaque
+# term's size (`euf.add` walks it).
+fn opaque g ls ns acc budget -> r : g~euf.Egraph, ls~List (Lit, Origin), ns~List lia.Numbered, acc~List (Term, Nat),
+                                    budget~Nat, r~Opaque, r.left <= budget
     match ls
-        []             -> (g, list.reverse ns, list.reverse acc)
+        []             -> Opaque g (list.reverse ns) (list.reverse acc) budget True
         (l, _) :: rest ->
-            match cert.constraints l
-                Some [k] ->
-                    let (g1, ts, more) = added g k.terms [] acc
-                    opaque g1 rest (lia.Numbered l ts k.bound :: ns) more
-                _        -> opaque g rest ns acc
+            let w = lia.walk l.atom
+            if 1 + w * w > budget
+                Opaque g [] [] 0 False
+            else
+                match cert.constraints l
+                    Some [k] ->
+                        let adding = term.sizes (list.map (\(t, _) -> t) k.terms)
+                        if 1 + w * w + adding > budget
+                            Opaque g [] [] 0 False
+                        else
+                            let (g1, ts, more) = added g k.terms [] acc
+                            opaque g1 rest (lia.Numbered l ts k.bound :: ns) more (budget - 1 - w * w - adding)
+                    _        -> opaque g rest ns acc (budget - 1 - w * w)
 
 fn added g ts nums acc -> r : g~euf.Egraph, ts~List (Term, Int), nums~List (Nat, Int), acc~List (Term, Nat),
                               r~(euf.Egraph, List (Nat, Int), List (Term, Nat))
@@ -959,6 +1088,19 @@ fn added g ts nums acc -> r : g~euf.Egraph, ts~List (Term, Int), nums~List (Nat,
         (t, j) :: rest ->
             let (g1, k) = euf.add g t
             added g1 rest ((k, j) :: nums) ((t, k) :: acc)
+
+# The sizes of the class literals `class_lits` makes from `pairs`: two
+# per pair, each a comparison of its two terms.
+fn pair_sizes pairs -> r : pairs~List (Term, Nat, Term, Nat), r~Nat
+    match pairs
+        []                   -> 0
+        (t, _, u, _) :: rest -> 2 * (1 + term.size t + term.size u) + pair_sizes rest
+
+# The literals' sizes summed (`term.size` of each atom).
+fn sizes_of ls -> r : ls~List (Lit, Origin), r~Nat
+    match ls
+        []             -> 0
+        (l, _) :: rest -> term.size l.atom + sizes_of rest
 
 # The constraints of `class_lits`' literals, in the same order: `t <= u` is
 # `t - u <= 0`, `t >= u` is `u - t <= 0`.
@@ -1023,6 +1165,11 @@ fn class_lits pairs -> r : pairs~List (Term, Nat, Term, Nat), r~List (Lit, Origi
         (t, k, u, l) :: rest -> (Lit True (le t u), Class k l (EqLe t u)) :: (Lit True (ge t u), Class k l (EqGe t u))
                                     :: class_lits rest
 
+fn lit_sizes ls -> r : ls~List Lit, r~Nat
+    match ls
+        []        -> 0
+        l :: rest -> term.size l.atom + lit_sizes rest
+
 # The origins of `ls`, the literals of a conflict: `lia` keeps the order
 # of the literals given, so each is the first of those left that is it.
 fn origins lits ls -> r : lits~List (Lit, Origin), ls~List Lit, r~List Origin
@@ -1076,8 +1223,12 @@ fn splits g marked eqs acc budget -> r : g~euf.Egraph, marked~Array (Option (Ter
     match eqs
         []             -> Splits (list.reverse acc) budget True
         (a, b) :: rest ->
+            # `a - b` made (its walk squared), its terms collected (each
+            # compared with those before it, at its size), and its opaque
+            # terms looked up (their sizes).
             let w = lia.walk_sum a + lia.walk_sum b
-            let cost = 1 + w * w + term.size a + term.size b
+            let z = term.size a + term.size b
+            let cost = 1 + w * w + w * z + z
             if cost > budget
                 Splits [] 0 False
             else

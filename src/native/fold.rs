@@ -479,7 +479,7 @@ fn write_key(ir: &Ir, out: &mut String) -> bool {
         Ir::Lit(Lit::Big(s)) => write!(out, "{s}").unwrap(),
         Ir::Lit(Lit::Str(s)) => write!(out, "{s:?}").unwrap(),
         Ir::Lit(Lit::Bytes(b)) => write!(out, "b{b:?}").unwrap(),
-        Ir::Static(v, id) => write!(out, "#{:x}", v.hash_of(*id)).unwrap(),
+        Ir::Static(v, id) => write!(out, "#{}", crate::native::lower::Static::name(v, *id)).unwrap(),
         Ir::Erased => out.push('_'),
         Ir::Global(d) => write!(out, "g{}", d.0).unwrap(),
         Ir::Con(c, xs) => {

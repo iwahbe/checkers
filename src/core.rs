@@ -536,6 +536,23 @@ pub struct WellKnown {
 pub const DEFAULT_FUEL: u64 = 200_000;
 
 impl Globals {
+    /// The definitions builtin `d`'s code in the runtime calls, besides
+    /// the functions passed to it: the printer, `std.string`'s `debug`,
+    /// calls each type's own `Debug` instance (§9.11). Running `d` runs
+    /// them, so what `d` reaches, they reach too.
+    pub fn runtime_callees(&self, d: DefId) -> Vec<DefId> {
+        let printer = match self.well_known.debug {
+            Some(p) => p == d,
+            // Before it is looked up (`resolve_descs`): by its name.
+            None => self.defs.get(d.0 as usize).is_some_and(|i| &*i.module == "std.string" && &*i.name == "debug" && i.body.is_none()),
+        };
+        if printer {
+            self.well_known.debug_insts.iter().map(|(_, f)| *f).collect()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// The environment of `l` locals in which each is its own variable,
     /// for evaluating a term under them: a prefix of the longest one asked
     /// for so far, which is kept, so each costs about what the length
@@ -2419,7 +2436,7 @@ fn show_arrow<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm) -> String 
     };
     let anon_dom = matches!(head_def(a), Some(d) if is_anon_alias(g, d));
     match i {
-        Icit::Expl if anon_dom && *m != Mult::Zero => format!("{mul}{dom} -> {cod}"),
+        Icit::Expl if anon_dom => format!("{mul}{dom} -> {cod}"),
         // A dictionary (`$d0`, #615): its class clause alone.
         Icit::Impl if x.starts_with("$d") => format!("{{{dom}}} -> {cod}"),
         Icit::Impl => format!("{{{x2}~{mul}{dom}}} -> {cod}"),
