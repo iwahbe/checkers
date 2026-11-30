@@ -1405,7 +1405,7 @@ Cown invariants (§8.5) need no runtime support: inside `when l = log`, `l` has 
 
 ### 13.6 Run tests
 
-A run test is `tests/run/NAME.args`: its first line is the program to run (relative to `tests/run/`, so `../../examples/wc.ck` runs an example), and each further line is one argument. `cargo test` runs it with the `checkers` binary (`checkers run --threads 1`), the working directory `tests/run/`, standard input from `NAME.in` (empty if absent) and the environment variables `NAME.env` sets (a `VAR=value` on each line; `CHECKERS_RC_CHECK=1` shows how many objects a program keeps), and compares standard output, standard error and the exit code with `NAME.out`.
+A run test is `tests/run/NAME.args`: its first line is the program to run (relative to `tests/run/`, so `../../examples/wc.ck` runs an example), and each further line is one argument. `cargo test` runs it with the `checkers` binary (`checkers run --threads 1`), the working directory `tests/run/`, standard input from `NAME.in` (empty if absent) and the environment variables `NAME.env` sets (a `VAR=value` on each line; `CHECKERS_RC_CHECK=1` shows how many objects a program keeps), and compares standard output, standard error and the exit code with `NAME.out`. Every `.ck` file directly in `tests/run/` is a program some `.args` runs (its first line): a module the programs import goes in a subdirectory (`tests/run/known/`), and `cargo test` fails for a file no case runs, naming it. The same holds for stress tests in `tests/stress/` (§13.5).
 
 ### 13.7 Performance
 
