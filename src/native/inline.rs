@@ -142,12 +142,15 @@ impl Inliner<'_> {
         let Ir::Call(h, args) = s else { return None };
         let Ir::Global(f) = &**h else { return None };
         let code = self.code.get(&f.0)?;
-        if lambdas(code).0 != args.len() || args.is_empty() || self.is_recursive(f.0) {
+        let n = lambdas(code).0;
+        if n != args.len() || args.is_empty() || self.is_recursive(f.0) {
             return None;
         }
-        // Not recursive: rewriting it doesn't come back here.
+        // Not recursive: rewriting it doesn't come back here. Its
+        // parameters are the lambdas of its code before; rewriting may
+        // bring more to the top, which stay in the body.
         let code = self.definition(f.0)?;
-        let (_, body) = lambdas(&code);
+        let body = super::lower::under_lams(&code, n);
         if size(body, limit + 1) > limit {
             return None;
         }

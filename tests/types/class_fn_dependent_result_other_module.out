@@ -1,0 +1,7 @@
+error[E0201]: type mismatch: expected `Box 1`, found `Box 2`
+  --> class_fn_dependent_result_other_module.ck:19:5
+   |
+19 |     Make.make 2 x
+   |     ^^^^^^^^^^^^^ this expression has type `Box 2`
+
+class_fn_dependent_result_other_module.ck: 1 error, 0 warnings

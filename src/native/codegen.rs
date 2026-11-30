@@ -54,12 +54,16 @@ const RUNTIME: &[(&str, usize, bool)] = &[
     ("ck_nomatch", 2, true),
     ("ck_caf", 2, true),
     ("ck_apply", 3, true),
+    ("ck_apply_tail", 3, true),
     ("ck_when", 4, true),
     ("ck_par", 2, true),
     ("ck_tuple_flat", 1, true),
     ("ck_tuple_rest", 2, true),
     ("ck_type_apply", 2, true),
 ];
+
+// The runtime's `TailCall` holds as many arguments as code takes.
+const _: () = assert!(MAX_ARITY == checkers_rt::apply::MAX_ARITY);
 
 fn flags() -> MemFlagsData {
     MemFlagsData::trusted()
@@ -86,10 +90,14 @@ pub struct Gen<'p, M: Module> {
     /// Static data objects laid out so far, for naming the next.
     statics: usize,
     /// Where each value laid out as static data is, by its hash.
-    placed: HashMap<u128, Placed>,
+    placed: HashMap<crate::known::Name, Placed>,
     /// Raw bytes (messages, digits).
     raw: HashMap<Vec<u8>, DataId>,
     pub invoke: FuncId,
+    /// `ck_tail_invoke` (`define_tail_invoke`), once a call in tail
+    /// position goes through the runtime, and whether it is defined.
+    tail_invoke: Option<FuncId>,
+    tail_invoke_defined: bool,
     /// The functions for numbers within 128 bits (`Wide`) declared so far,
     /// and those of them defined.
     wides: HashMap<Wide, FuncId>,
@@ -539,6 +547,8 @@ impl<'p, M: Module> Gen<'p, M> {
             placed: HashMap::new(),
             raw: HashMap::new(),
             invoke,
+            tail_invoke: None,
+            tail_invoke_defined: false,
             wides: HashMap::new(),
             wides_defined: HashSet::new(),
             true_w: nul(wk.true_con),
@@ -632,11 +642,11 @@ impl<'p, M: Module> Gen<'p, M> {
         Some(self.statik(&v, id))
     }
 
-    fn statik(&mut self, v: &Static, id: u32) -> Placed {
+    fn statik(&mut self, v: &std::sync::Arc<Static>, id: u32) -> Placed {
         if let SNode::Word(x) = v.node(id) {
             return Placed::Word(*x);
         }
-        if let Some(p) = self.placed.get(&v.hash_of(id)) {
+        if let Some(p) = self.placed.get(&Static::name(v, id)) {
             return *p;
         }
         let data = self.m.declare_data(&format!("ckd_{}", self.statics), Linkage::Local, true, false).expect("declare static data");
@@ -646,7 +656,7 @@ impl<'p, M: Module> Gen<'p, M> {
         let mut relocs: Vec<(usize, DataId, u32)> = Vec::new();
         let mut at: HashMap<u32, Placed> = HashMap::new();
         for x in v.reachable(id) {
-            let h = v.hash_of(x);
+            let h = Static::name(v, x);
             let placed = match v.node(x) {
                 SNode::Word(w) => Placed::Word(*w),
                 _ if self.placed.contains_key(&h) => self.placed[&h],
@@ -830,6 +840,10 @@ impl<'p, M: Module> Gen<'p, M> {
         if !self.invoke_defined {
             self.define_invoke(&mut fctx, &mut ctx);
             self.invoke_defined = true;
+        }
+        if let (Some(id), false) = (self.tail_invoke, self.tail_invoke_defined) {
+            self.define_tail_invoke(&mut fctx, &mut ctx, id);
+            self.tail_invoke_defined = true;
         }
     }
 
@@ -1821,7 +1835,10 @@ impl<'p, M: Module> Gen<'p, M> {
     }
 
     /// `f a1 … an`: through the code pointer if `f` is a closure taking
-    /// exactly `n` arguments, else through the runtime.
+    /// exactly `n` arguments, else through the runtime. In tail position the
+    /// runtime makes every call but the last (`ck_apply_tail`), and the last
+    /// is a tail call (`ck_tail_invoke`), so that a call is a tail call
+    /// whatever function value it applies (§14 *Calls*).
     fn apply(&mut self, b: &mut FunctionBuilder, st: &mut St, f: Value, args: &[Value], mode: Mode) {
         let n = args.len();
         let check = b.create_block();
@@ -1856,8 +1873,37 @@ impl<'p, M: Module> Gen<'p, M> {
         b.switch_to_block(slow);
         let p = self.array(b, args);
         let nn = b.ins().iconst(I64, n as i64);
+        if let Mode::Tail(1) = mode {
+            let t = self.call1(b, st, "ck_apply_tail", &[f, p, nn]);
+            // `checkers_rt::apply::TailCall`: the code, the closure, how
+            // many arguments, the arguments.
+            let code = b.ins().load(I64, flags(), t, 0);
+            let env = b.ins().load(I64, flags(), t, 8);
+            let call = b.create_block();
+            let value = b.create_block();
+            b.ins().brif(code, call, &[], value, &[]);
+            b.switch_to_block(value);
+            b.ins().return_(&[env]);
+            b.switch_to_block(call);
+            let k = b.ins().load(I64, flags(), t, 16);
+            let xs = b.ins().iadd_imm_s(t, 24);
+            let id = self.tail_invoke();
+            let r = self.fref(b, st, id);
+            b.ins().return_call(r, &[code, env, xs, k]);
+            return;
+        }
         let x = self.call1(b, st, "ck_apply", &[f, p, nn]);
         self.finish(b, st, &mode, x);
+    }
+
+    /// `ck_tail_invoke`, declared the first time it is called.
+    fn tail_invoke(&mut self) -> FuncId {
+        if let Some(id) = self.tail_invoke {
+            return id;
+        }
+        let id = self.m.declare_function("ck_tail_invoke", Linkage::Local, &tail_sig(3)).expect("declare ck_tail_invoke");
+        self.tail_invoke = Some(id);
+        id
     }
 
     fn bool_of(&self, b: &mut FunctionBuilder, c: Value) -> Value {
@@ -3012,6 +3058,46 @@ impl<'p, M: Module> Gen<'p, M> {
             b.finalize(self.m.isa().frontend_config());
         }
         self.m.define_function(self.invoke, ctx).expect("define invoke");
+        self.m.clear_context(ctx);
+    }
+
+    /// `ck_tail_invoke(code, env, args, n)`, in the `tail` convention: a
+    /// tail call of `code(env, args…)`, so a call in tail position that
+    /// went through the runtime (`ck_apply_tail`) still ends in one. Its
+    /// arguments are read before the call, so they may be where nothing
+    /// else keeps them for longer (the runtime's `TailCall`).
+    fn define_tail_invoke(&mut self, fctx: &mut FunctionBuilderContext, ctx: &mut cranelift_codegen::Context, id: FuncId) {
+        ctx.func.signature = tail_sig(3);
+        ctx.func.name = ir::UserFuncName::user(2, 0);
+        {
+            let mut b = FunctionBuilder::new(&mut ctx.func, fctx);
+            let entry = b.create_block();
+            b.append_block_params_for_function_params(entry);
+            b.switch_to_block(entry);
+            let ps = b.block_params(entry).to_vec();
+            let (code, env, args, n) = (ps[0], ps[1], ps[2], ps[3]);
+            let bad = b.create_block();
+            let blocks: Vec<_> = (0..=self.max_arity).map(|_| b.create_block()).collect();
+            let calls: Vec<_> = blocks.iter().map(|blk| b.func.dfg.block_call(*blk, &[])).collect();
+            let def = b.func.dfg.block_call(bad, &[]);
+            let jt = b.create_jump_table(ir::JumpTableData::new(def, &calls));
+            let n32 = b.ins().ireduce(I32, n);
+            b.ins().br_table(n32, jt);
+            for (k, blk) in blocks.iter().enumerate() {
+                b.switch_to_block(*blk);
+                let mut vs = vec![env];
+                for j in 0..k {
+                    vs.push(b.ins().load(I64, flags(), args, (8 * j) as i32));
+                }
+                let sig = b.import_signature(tail_sig(k));
+                b.ins().return_call_indirect(sig, code, &vs);
+            }
+            b.switch_to_block(bad);
+            b.ins().trap(ir::TrapCode::user(1).unwrap());
+            b.seal_all_blocks();
+            b.finalize(self.m.isa().frontend_config());
+        }
+        self.m.define_function(id, ctx).expect("define ck_tail_invoke");
         self.m.clear_context(ctx);
     }
 
