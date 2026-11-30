@@ -20,6 +20,21 @@ use std::collections::{HashMap, HashSet};
 pub enum Node {
     Head(usize),
     Body(usize),
+    /// Every instance's dictionary, which any function or lemma may need:
+    /// each needs this one node, and it needs them all, rather than each
+    /// needing each (functions times instances edges, #926). Never in a
+    /// group of `Plan`.
+    Dicts,
+}
+
+impl Node {
+    /// The declaration a head or body is of.
+    pub fn decl(self) -> usize {
+        match self {
+            Node::Head(k) | Node::Body(k) => k,
+            Node::Dicts => unreachable!("the dictionaries' node is no declaration's"),
+        }
+    }
 }
 
 /// The checking order, as groups (a group is several mutually recursive
@@ -160,11 +175,13 @@ pub fn plan(m: &ast::Module, dicts: &[usize], classes: &[(String, Vec<String>)],
     // whose body is in the runtime: the prelude's `valid_utf8`, which
     // `String`'s field uses, comes before `String`'s own instances (#170).
     let builtin = |k: usize| matches!(&m.decls[k].kind, DeclKind::Fn { body, .. } if super::decls::is_builtin(body));
-    for k in 0..m.decls.len() {
-        if has_body(k) && !dicts.contains(&k) && !builtin(k) {
-            for &d in dicts {
-                edges.entry(Node::Head(k)).or_default().insert(Node::Head(d));
-                edges.entry(Node::Body(k)).or_default().insert(Node::Head(d));
+    let is_dict: HashSet<usize> = dicts.iter().copied().collect();
+    if !dicts.is_empty() {
+        edges.entry(Node::Dicts).or_default().extend(dicts.iter().map(|d| Node::Head(*d)));
+        for k in 0..m.decls.len() {
+            if has_body(k) && !is_dict.contains(&k) && !builtin(k) {
+                edges.entry(Node::Head(k)).or_default().insert(Node::Dicts);
+                edges.entry(Node::Body(k)).or_default().insert(Node::Dicts);
             }
         }
     }
@@ -211,11 +228,17 @@ pub fn plan(m: &ast::Module, dicts: &[usize], classes: &[(String, Vec<String>)],
     }
     let is_alias = |n: &Node| matches!(n, Node::Head(k) if matches!(m.decls[*k].kind, DeclKind::Alias { .. }));
     let mut plan = Plan { groups: Vec::new(), cycles: Vec::new() };
-    for scc in sccs {
+    for mut scc in sccs {
+        // The dictionaries' node only stands for its edges.
+        let with_dicts = scc.clone();
+        scc.retain(|n| *n != Node::Dicts);
+        if scc.is_empty() {
+            continue;
+        }
         let cyclic = scc.len() > 1 || edges.get(&scc[0]).is_some_and(|e| e.contains(&scc[0]));
         let all_types = scc.iter().all(|n| matches!(n, Node::Head(k) if is_type(*k)));
         if cyclic && !all_types {
-            plan.cycles.push(cycle_in(&scc, &edges));
+            plan.cycles.push(cycle_in(&with_dicts, &edges));
         }
         // Types may be mutually recursive, but only through an `enum` or a
         // `record`: an alias that needs itself through aliases alone
@@ -245,6 +268,20 @@ pub fn plan(m: &ast::Module, dicts: &[usize], classes: &[(String, Vec<String>)],
 /// A chain of declarations through an SCC, back to its start.
 fn cycle_in(scc: &[Node], edges: &HashMap<Node, HashSet<Node>>) -> Vec<usize> {
     let members: HashSet<Node> = scc.iter().copied().collect();
+    // What a node needs, the dictionaries' node replaced by what it needs.
+    let next_of = |n: Node| -> Vec<Node> {
+        let mut next: Vec<Node> = Vec::new();
+        for x in edges.get(&n).into_iter().flatten() {
+            if *x == Node::Dicts {
+                next.extend(edges.get(x).into_iter().flatten().copied().filter(|y| members.contains(y)));
+            } else if members.contains(x) {
+                next.push(*x);
+            }
+        }
+        next.sort();
+        next.dedup();
+        next
+    };
     let start = *scc.iter().min().unwrap();
     // Breadth-first from start back to start, within the SCC.
     let mut prev: HashMap<Node, Node> = HashMap::new();
@@ -252,9 +289,7 @@ fn cycle_in(scc: &[Node], edges: &HashMap<Node, HashSet<Node>>) -> Vec<usize> {
     let mut seen = HashSet::from([start]);
     let mut end = None;
     'search: while let Some(n) = queue.pop_front() {
-        let mut next: Vec<Node> = edges.get(&n).map(|e| e.iter().copied().filter(|x| members.contains(x)).collect()).unwrap_or_default();
-        next.sort();
-        for x in next {
+        for x in next_of(n) {
             // Prefer a chain through other declarations to a self-reference.
             if x == start && (n != start || scc.len() == 1) {
                 end = Some(n);
@@ -266,9 +301,8 @@ fn cycle_in(scc: &[Node], edges: &HashMap<Node, HashSet<Node>>) -> Vec<usize> {
             }
         }
     }
-    let idx = |n: Node| match n {
-        Node::Head(k) | Node::Body(k) => k,
-    };
+    // The dictionaries' node is never on the path: `next_of` steps over it.
+    let idx = Node::decl;
     let mut chain = vec![idx(start)];
     let mut n = end.unwrap_or(start);
     let mut back = Vec::new();

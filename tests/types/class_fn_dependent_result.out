@@ -1,0 +1,19 @@
+error[E0201]: type mismatch: expected `Box 4`, found `Box 3`
+  --> class_fn_dependent_result.ck:54:5
+   |
+54 |     f 3 x
+   |     ^^^^^ this expression has type `Box 3`
+
+error[E0201]: type mismatch: expected `Box 3`, found `Box 2`
+  --> class_fn_dependent_result.ck:57:14
+   |
+57 |     by_box 3 b
+   |              ^ this expression has type `Box 2`
+
+error[E0201]: type mismatch: expected `(n~Int) -> Tagged (n + 1)`, found `(n~Int) -> Tagged n`
+  --> class_fn_dependent_result.ck:63:11
+   |
+63 |     by_fn same x
+   |           ^^^^ this expression has type `(n~Int) -> Tagged n`
+
+class_fn_dependent_result.ck: 3 errors, 0 warnings
