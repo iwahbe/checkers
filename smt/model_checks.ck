@@ -10,7 +10,7 @@ module model_checks
 
 import std.list
 import smtlib (Query)
-import term (Sort, Int, Bool, Arr, Unin, Data, Context, Term, Var, App, Prim, Con, Num, Boolean, And, Axiom, Def, Recursive, ConstArr, Select, Div, SeqNth, Sel)
+import term (Sort, Int, Bool, Seq, Arr, Unin, Data, Param, Context, Term, Var, App, Prim, Con, Num, Boolean, And, Axiom, Def, Recursive, ConstArr, Select, Div, SeqNth, Sel)
 import model (Value, Truth, Integer, Sequence, Constructed, Element, ArrayElem, Model, Domain, UpTo, Countable, Unsized, Form)
 import model (Unknown, NotGiven, LambdaNotGiven, OutOfFuel, NotTerminating, WrongSort, IllSorted)
 import models
@@ -541,9 +541,11 @@ check refuted_marked NO_LAM
 # ── `refutes` with a definition's store ─────────────────────────────────────
 
 # A definition storing into an array indexed by an uninterpreted sort, never
-# called: refused where that sort's domain is `Unsized` (the normal forms
-# have no store there), taken where it is `Countable`. One storing at a
-# `Bool` index, a listed sort, is taken.
+# called: `defs_store_normal` refuses it where that sort's domain is
+# `Unsized` (the normal forms have no store there), and takes it where it
+# is `Countable`. One storing at a `Bool` index, a listed sort, it takes.
+# `refutes` refuses all three, since each computes with an array
+# (`defs_array_free`, below).
 let STORE_U = b"(set-logic ALL)(declare-sort U 0)(define-fun put ((a (Array U Int)) (u U)) (Array U Int) (store a u 1))(assert (not false))(check-sat)"
 let STORE_BOOL = b"(set-logic ALL)(define-fun put ((a (Array Bool Int))) (Array Bool Int) (store a true 1))(assert (not false))(check-sat)"
 
@@ -552,9 +554,11 @@ let UNSIZED = model_with (\_ _ -> None) NO_ARRAYS (\_ _ -> Unsized) 10
 check not (model.defs_store_normal (context STORE_U) UNSIZED)
 check not (model.refutes (context STORE_U) (goal STORE_U) UNSIZED)
 check model.defs_store_normal (context STORE_U) NOTHING
-check model.refutes (context STORE_U) (goal STORE_U) NOTHING
+check not (model.defs_array_free (context STORE_U))
+check not (model.refutes (context STORE_U) (goal STORE_U) NOTHING)
 check model.defs_store_normal (context STORE_BOOL) UNSIZED
-check model.refutes (context STORE_BOOL) (goal STORE_BOOL) UNSIZED
+check not (model.defs_array_free (context STORE_BOOL))
+check not (model.refutes (context STORE_BOOL) (goal STORE_BOOL) UNSIZED)
 
 # Constant arrays over an uninterpreted index: named by their constants,
 # as at every index sort, so different constants are different arrays (no
@@ -1238,6 +1242,90 @@ check not (model.buildable (context LAM_FACT) NOTHING (fact LAM_FACT 0))
 check not (model.buildable (context LAM_GOAL) NOTHING (goal LAM_GOAL))
 check model.buildable (context NO_LAM) NOTHING (goal NO_LAM)
 check model.buildable (context X) UNSIZED (fact X 0)
+
+# ── `defs_array_free`: a definition that computes with an array ─────────────
+
+# `refutes` refuses a definition with a subterm, a variable included, whose
+# sort contains an array sort: at an array sort `completed_base` has fewer
+# values than SMT-LIB. Each query gives `x`, says `x` is 1 and asks
+# `false`, so with `X_IS_1` only the definition can make `refutes` false.
+fn with_def def -> src : def~Bytes, src~Bytes
+    b"(set-logic ALL)(declare-datatypes ((D 0)) (((da) (db))))(declare-const x Int)" ++ def ++ b"(assert (= x 1))(assert (not false))(check-sat)"
+
+# Reads an array at an `Opaque` index sort: ends at every constant array.
+let READS_OPAQUE = with_def b"(define-fun-rec g ((a (Array D Int))) Int (ite (= (select a da) (select a db)) 0 (+ 1 (g a))))"
+# Reads an array at `Int`: ends at every array with finitely many stores.
+let READS_INT = with_def b"(define-fun-rec g ((a (Array Int Int)) (i Int)) Int (ite (= (select a i) (select a (+ i 1))) 0 (let ((y (g a (+ i 1)))) (+ (* y y) 1))))"
+let SELECT_DECLARED = with_def b"(declare-const k (Array D Int))(define-fun h ((y Int)) Int (select k da))"
+let THROUGH_FIELD = with_def b"(declare-datatypes ((R 0)) (((mk (arr (Array D Int))))))(define-fun h ((r R)) Int (ite (is-mk r) 0 1))"
+let ARRAYS_EQUAL = with_def b"(declare-const k1 (Array D Int))(declare-const k2 (Array D Int))(define-fun h ((y Int)) Bool (= k1 k2))"
+let SELECT_INT = with_def b"(define-fun h ((a (Array Int Int))) Int (select a 0))"
+# An array parameter the body never mentions can't change what it gives.
+let UNUSED = with_def b"(define-fun h ((b Bool) (a (Array D Int))) Int (ite b 0 1))"
+let NO_ARRAY = with_def b"(define-fun h ((y Int)) Int (+ y 1))"
+# An array met only in a `let`'s binding, and as a `let`-bound variable.
+let LET_BINDING = with_def b"(define-fun h ((y Int)) Int (let ((a ((as const (Array Int Int)) y))) y))"
+let LET_VARIABLE = with_def b"(define-fun h ((y Int)) Int (let ((a ((as const (Array Int Int)) y))) (select a 0)))"
+# A recursive definition without arrays, marked terminating: refuted.
+let RECURSIVE = with_def b"(define-fun-rec r ((y Int)) Int (ite (<= y 0) 0 (r (- y 1))))"
+
+check not (model.defs_array_free (context READS_OPAQUE))
+check not (model.defs_array_free (context READS_INT))
+check not (model.defs_array_free (context SELECT_DECLARED))
+check not (model.defs_array_free (context THROUGH_FIELD))
+check not (model.defs_array_free (context ARRAYS_EQUAL))
+check not (model.defs_array_free (context SELECT_INT))
+check not (model.defs_array_free (context LET_BINDING))
+check not (model.defs_array_free (context LET_VARIABLE))
+check not (model.refutes (context SELECT_INT) (goal SELECT_INT) X_IS_1)
+# Marked terminating, so that only the arrays make `refutes` false.
+check not (model.refutes (marked READS_OPAQUE) (goal READS_OPAQUE) X_IS_1)
+check not (model.refutes (marked READS_INT) (goal READS_INT) X_IS_1)
+check model.refutes (marked RECURSIVE) (goal RECURSIVE) X_IS_1
+check term.defs (context UNUSED) != [] and model.defs_array_free (context UNUSED)
+check model.refutes (context UNUSED) (goal UNUSED) X_IS_1
+check term.defs (context NO_ARRAY) != [] and model.defs_array_free (context NO_ARRAY)
+check model.refutes (context NO_ARRAY) (goal NO_ARRAY) X_IS_1
+
+# `array_free` looks through sequences and datatypes' fields, at their
+# arguments; an uninterpreted sort, and a datatype at an argument no field
+# uses, are array-free whatever their arguments; a `Param` is refused.
+let LIST = b"(set-logic ALL)(declare-datatypes ((L 0)) (((nil) (cons (hd Int) (tl L)))))(assert (not false))(check-sat)"
+let OPT = b"(set-logic ALL)(declare-datatypes ((Opt 1)) ((par (T) ((none) (some (val T))))))(assert (not false))(check-sat)"
+let PHANTOM = b"(set-logic ALL)(declare-datatypes ((Ph 1)) ((par (T) ((ph (n Int))))))(assert (not false))(check-sat)"
+let APPLIED = b"(set-logic ALL)(declare-sort P 1)(assert (not false))(check-sat)"
+# A mutually recursive pair, the array in the second.
+let PAIR = b"(set-logic ALL)(declare-datatypes ((A 0) (B 0)) (((a0) (a1 (ab B))) ((b0) (b1 (barr (Array Int Int))))))(assert (not false))(check-sat)"
+# `T1 = m1 T2 T2`, …, `T20 = m20 Int Int`: each walked once, not once per
+# route (2^20 routes).
+let DIAMOND = b"(set-logic ALL)(declare-datatypes ((T20 0)) (((m20 (a20 Int) (b20 Int)))))(declare-datatypes ((T19 0)) (((m19 (a19 T20) (b19 T20)))))(declare-datatypes ((T18 0)) (((m18 (a18 T19) (b18 T19)))))(declare-datatypes ((T17 0)) (((m17 (a17 T18) (b17 T18)))))(declare-datatypes ((T16 0)) (((m16 (a16 T17) (b16 T17)))))(declare-datatypes ((T15 0)) (((m15 (a15 T16) (b15 T16)))))(declare-datatypes ((T14 0)) (((m14 (a14 T15) (b14 T15)))))(declare-datatypes ((T13 0)) (((m13 (a13 T14) (b13 T14)))))(declare-datatypes ((T12 0)) (((m12 (a12 T13) (b12 T13)))))(declare-datatypes ((T11 0)) (((m11 (a11 T12) (b11 T12)))))(declare-datatypes ((T10 0)) (((m10 (a10 T11) (b10 T11)))))(declare-datatypes ((T9 0)) (((m9 (a9 T10) (b9 T10)))))(declare-datatypes ((T8 0)) (((m8 (a8 T9) (b8 T9)))))(declare-datatypes ((T7 0)) (((m7 (a7 T8) (b7 T8)))))(declare-datatypes ((T6 0)) (((m6 (a6 T7) (b6 T7)))))(declare-datatypes ((T5 0)) (((m5 (a5 T6) (b5 T6)))))(declare-datatypes ((T4 0)) (((m4 (a4 T5) (b4 T5)))))(declare-datatypes ((T3 0)) (((m3 (a3 T4) (b3 T4)))))(declare-datatypes ((T2 0)) (((m2 (a2 T3) (b2 T3)))))(declare-datatypes ((T1 0)) (((m1 (a1 T2) (b1 T2)))))(assert (not false))(check-sat)"
+# `N A` has a field `N (N A)`: infinitely many sorts, so the walk runs out
+# of steps and refuses, though no value holds an array.
+let NONREGULAR = b"(set-logic ALL)(declare-datatypes ((N 1)) ((par (A) ((nnil) (ncons (h A) (t (N (N A))))))))(assert (not false))(check-sat)"
+
+fn sig_of src -> sig : src~Bytes, sig~term.Sig
+    term.signature (context src)
+
+fn seqs n s -> r : n~Nat, s~Sort, r~Sort
+    if n == 0 then s else Seq (seqs (n - 1) s)
+
+check model.array_free (sig_of NO_ARRAY) Int
+check not (model.array_free (sig_of NO_ARRAY) (Arr Int Int))
+check not (model.array_free (sig_of NO_ARRAY) (Seq (Arr (Data 0 []) Int)))
+check not (model.array_free (sig_of THROUGH_FIELD) (Data 1 []))
+check len (sig_of LIST).datatypes == 1 and model.array_free (sig_of LIST) (Data 0 [])
+check len (sig_of OPT).datatypes == 1 and model.array_free (sig_of OPT) (Data 0 [Int])
+check not (model.array_free (sig_of OPT) (Data 0 [Arr Int Int]))
+check len (sig_of PHANTOM).datatypes == 1 and model.array_free (sig_of PHANTOM) (Data 0 [Arr Int Int])
+check len (sig_of APPLIED).sorts == 1 and model.array_free (sig_of APPLIED) (Unin 0 [Arr Int Int])
+check len (sig_of PAIR).datatypes == 2 and not (model.array_free (sig_of PAIR) (Data 0 []))
+check len (sig_of DIAMOND).datatypes == 20 and model.array_free (sig_of DIAMOND) (Data 19 [])
+check len (sig_of NONREGULAR).datatypes == 1 and not (model.array_free (sig_of NONREGULAR) (Data 0 [Int]))
+check not (model.array_free (sig_of NO_ARRAY) (Param 0))
+# Each `Seq` and the `Int` is a step: 1024 steps for 1023 `Seq`s, the
+# bound, and one more for 1024.
+check model.array_free (sig_of NO_ARRAY) (seqs 1023 Int)
+check not (model.array_free (sig_of NO_ARRAY) (seqs 1024 Int))
 
 # The completed model of `K`: each definition answers its body's value
 # within `fuel_of`'s levels, here 3 at every call, and the rest of the

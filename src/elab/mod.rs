@@ -194,6 +194,17 @@ pub struct Local {
     pub refers: std::cell::OnceCell<Rc<[usize]>>,
 }
 
+/// A type application whose conditions on its parameters are asked later
+/// (`Elab::ty_cond_defer`): with the context it was written in, whose locals
+/// after the signature's are a function type's own parameters (#949).
+#[derive(Clone)]
+pub struct DeferredCond {
+    pub span: Span,
+    pub tid: TyId,
+    pub env: Vec<Val>,
+    pub cx: Cx,
+}
+
 #[derive(Clone, Default)]
 pub struct Cx {
     /// The locals' values. Each part of a context is persistent, so a copy
@@ -223,6 +234,10 @@ pub struct Cx {
     /// quoted as its name (`held`), so a chain of `let`s isn't the whole
     /// chain again at each one.
     holding: crate::pmap::PMap<usize, PVec<usize>>,
+    /// In the proof of a lemma that concludes a `forall`, the levels of its
+    /// variables (#635): the goal's fresh values, at which a `forall` in
+    /// scope is given (#912).
+    pub goal_vars: Vec<usize>,
 }
 
 impl Scope for Cx {
@@ -597,6 +612,9 @@ pub struct Obligation {
     /// The type equations in scope (#209): each type with a representative,
     /// and it. The prover sees every such type as its representative.
     pub reps: Vec<(Val, Val)>,
+    /// The levels of the values a `forall` goal is proved at, in the proof
+    /// of a lemma that concludes one (`Cx::goal_vars`).
+    pub fresh: Vec<usize>,
 }
 
 /// An obligation kept to be made later, only if it turns out to be one: a
@@ -866,7 +884,9 @@ pub struct Elab {
     pub ty_param_typings: HashMap<TyId, Vec<(usize, Tm, usize, Span)>>,
     /// While a signature's types are elaborated, the type applications whose
     /// conditions are checked once all its preconditions are known (#136).
-    pub ty_cond_defer: Option<Vec<(Span, TyId, Vec<Val>)>>,
+    pub ty_cond_defer: Option<Vec<DeferredCond>>,
+    /// Elaborating a signature's types (`ty_cond_defer` is then set too).
+    pub sig_types: bool,
     /// Refinement aliases' predicates, over the alias's parameters then its binder.
     pub alias_preds: HashMap<DefId, Vec<Pred>>,
     /// Functions' bounds from their signatures, for `Globals::bounds` once
@@ -999,13 +1019,6 @@ pub struct Elab {
     /// `own`: its type and the level it was bound at, so the usage check
     /// can tell, once metas are solved, whether it may be a resource (#672 b).
     pub lam_domains: HashMap<usize, (Val, usize)>,
-    /// A variable whose type may be a resource but, in an arm of a `match`
-    /// on a variable, is refined to one that holds none (#664): the
-    /// function, the matched variable's level, the arm's constructor and
-    /// the variable's level. The usage check lets it go unused there.
-    /// Ordered, so that an arm's variables are found without going through
-    /// every variable in scope.
-    pub moot_in_arm: BTreeSet<(DefId, usize, ConId, usize)>,
     /// A `match` arm's resource names, bound as ghosts for its guard: the
     /// guard's span, for E0408.
     pub guard_vars: HashMap<(DefId, String), Span>,
@@ -1287,6 +1300,7 @@ impl Elab {
             ty_conds: HashMap::new(),
             ty_param_typings: HashMap::new(),
             ty_cond_defer: None,
+            sig_types: false,
             ty_teqs: HashMap::new(),
             alias_preds: HashMap::new(),
             bounds: HashMap::new(),
@@ -1334,7 +1348,6 @@ impl Elab {
             local_spans: HashMap::new(),
             binder_spans: HashMap::new(),
             lam_domains: HashMap::new(),
-            moot_in_arm: BTreeSet::new(),
             guard_vars: HashMap::new(),
             stdlib_mode: false,
             map_elem_sub: None,
@@ -2789,7 +2802,7 @@ impl Elab {
             .collect();
         let facts = cx.facts.iter().map(|(_, v)| rep(cx.lvl(), v)).collect();
         let goal = rep(cx.lvl(), &goal);
-        Obligation { module: module.to_string(), span, kind, text, ctx, facts, goal, only_if_nat, owner, reps: self.rep_pairs_in(givens), notes: Vec::new() }
+        Obligation { module: module.to_string(), span, kind, text, ctx, facts, goal, only_if_nat, owner, reps: self.rep_pairs_in(givens), notes: Vec::new(), fresh: cx.goal_vars.clone() }
     }
 
     /// Whether branches here are asked about (#633 d): the program's own
