@@ -27,8 +27,8 @@
 # every input, so the corpus scripts and golden tests pass it.) Without it a
 # call of a definition is not determined. The summary says how many of the
 # queries that hold have definitions, how many a `lambda`, and how many a
-# definition storing at an index sort the normal forms can't store at,
-# which `model.refutes` refuses.
+# store at an index sort the normal forms can't store at, in a definition,
+# a fact or the goal, which `model.refutes` refuses.
 #
 # Each query is counted once, in the first of these that applies:
 #
@@ -263,10 +263,11 @@ fn check_with terminating q make printed_own why -> o : terminating~Bool, q~Quer
                                 Some u ->
                                     let (kind, detail) = why c u
                                     Undetermined kind detail
-                                None   -> Holds (term.defs c != []) lambda (not (model.defs_store_normal c m))
+                                None   -> Holds (term.defs c != []) lambda (stores_refused c m q.goal)
                         # `refutes` takes a model where every assertion holds, unless
-                        # there is a `lambda`, an unmarked definition, or a definition's
-                        # store the normal forms have no store for.
+                        # there is a `lambda`, an unmarked definition, or a store the
+                        # normal forms have no store for, in a definition, a fact or
+                        # the goal.
                         let refutable =
                             match verdict
                                 Holds _ False False -> model.defs_run c
@@ -563,7 +564,7 @@ export fn report terminating xs -> r : terminating~Bool, xs~List (Bytes, Outcome
         ++ b"      (" ++ smtlib.numeral (n is_holds_defs) ++ b" of them with definitions, " ++ defs_how terminating ++ b")\n"
         ++ b"      (" ++ smtlib.numeral (n is_holds_lambda) ++ b" of them with a `lambda`, which `refutes` refuses)\n"
         ++ b"      (" ++ smtlib.numeral (n is_holds_stores)
-        ++ b" of them with a definition storing at an index sort the normal forms can't store at, which `refutes` refuses)\n"
+        ++ b" of them with a store at an index sort the normal forms can't store at, in a definition, a fact or the goal, which `refutes` refuses)\n"
         ++ line (n is_open) b"not determined by what Z3 printed, by the first reason:"
         ++ reason_lines (reasons xs [])
         ++ line (n is_disagrees) b"where `refutes` disagrees (listed above)"
@@ -657,6 +658,12 @@ fn own_lines c m printed_own why -> r : c~Context, m~model.Model, printed_own~Li
 fn name_of sig f -> r : sig~term.Sig, f~Nat, r~Bytes
     if f < len sig.funs then sig.funs[f].name else b"?"
 
+# Whether `refutes` refuses for a store the normal forms can't make: in a
+# definition (`model.defs_store_normal`), a fact or the goal
+# (`model.buildable`).
+fn stores_refused c m goal -> r : c~Context, m~model.Model, goal~term.Term, r~Bool
+    not (model.defs_store_normal c m and model.buildable c m goal and list.all (\t -> model.buildable c m t) (term.facts c))
+
 # Whether any of `ds` is recursive: only those take a termination mark.
 fn has_recursive ds -> r : ds~List (Nat, term.Def), r~Bool
     match ds
@@ -677,8 +684,8 @@ fn refutes_text c goal m -> r : c~Context, goal~term.Term, m~model.Model, r~Byte
         b"no (a `lambda`)"
     else if not (model.defs_run c)
         b"no (recursive definitions not taken as terminating)"
-    else if not (model.defs_store_normal c m)
-        b"no (a definition stores at an index sort the normal forms can't store at)"
+    else if stores_refused c m goal
+        b"no (a store at an index sort the normal forms can't store at, in a definition, a fact or the goal)"
     else
         b"no"
 

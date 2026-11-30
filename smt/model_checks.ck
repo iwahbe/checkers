@@ -1198,3 +1198,63 @@ lemma down_more l : l~Nat, 3 <= l, model.unfolded k_marked KM (k_def 2) [Integer
     ensures model.unfolds_within k_marked KM (k_def 2) [Integer 3] l
     proof
         have model.unfolds_within_more k_marked KM (k_def 2) [Integer 3] 3 l
+
+# ── `buildable`: a fact's store; the completed model ────────────────────────
+
+# `f` never reads its argument, so unfolding gives the fact a value even
+# where the store in it has none: with `U` `Unsized`, the normal forms
+# have no store at `U`. In the meaning `f`'s argument, and so the fact,
+# then has no value, so `refutes` refuses the fact (`buildable`). With `U`
+# `Countable` the store has a normal form, and the query is refuted.
+let IGNORED = b"(set-logic ALL)(declare-sort U 0)(declare-const a (Array U Int))(declare-const u U)(define-fun f ((x (Array U Int))) Int 0)(assert (= (f (store a u 1)) 0))(assert (not false))(check-sat)"
+
+fn ig_normal m -> n : m~Model, n~Model
+    model.normal_arrays (term.signature (context IGNORED)) m
+
+check model.eval_unfolding (context IGNORED) (ig_normal UNSIZED) (fact IGNORED 0) == Ok (Truth True)
+check not (model.buildable (context IGNORED) UNSIZED (fact IGNORED 0))
+check not (model.refutes (context IGNORED) (goal IGNORED) UNSIZED)
+check model.eval (context IGNORED) (model.completed (context IGNORED) UNSIZED (\_ _ -> 1)) (fact IGNORED 0) == Err (NotGiven (Prim term.Store))
+check model.buildable (context IGNORED) NOTHING (fact IGNORED 0)
+check model.refutes (context IGNORED) (goal IGNORED) NOTHING
+
+# A `lambda` is never buildable; a term without one or a store is.
+check not (model.buildable (context LAM_FACT) NOTHING (fact LAM_FACT 0))
+check not (model.buildable (context LAM_GOAL) NOTHING (goal LAM_GOAL))
+check model.buildable (context NO_LAM) NOTHING (goal NO_LAM)
+check model.buildable (context X) UNSIZED (fact X 0)
+
+# The completed model of `K`: each definition answers its body's value
+# within `fuel_of`'s levels, here 3 at every call, and the rest of the
+# base completion's answers are kept.
+fn def_axiom src i -> a : src~Bytes, i~Nat, a~Axiom
+    let (n, d) = def_at src i
+    model.definition_axiom n d
+
+fn k_completed -> m : m~Model
+    model.completed k_marked KM (\_ _ -> 3)
+
+check k_completed.funs (k_def 0) [Integer 1] == Some (Integer 2)
+check k_completed.funs (k_def 1) [Integer 1] == Some (Integer 4)
+check k_completed.funs (k_def 2) [Integer 3] == Some (Integer 0)
+check k_completed.funs 0 [Integer 2] == k_base.funs 0 [Integer 2]
+# Every fact holds in it, read as the model gives it (`AsGiven`).
+check model.holds_all k_marked k_completed (facts K)
+# Each definition's equation, at a value of its parameter.
+check model.holds_at k_marked k_completed (def_axiom K 1) [Integer 1]
+check model.holds_at k_marked k_completed (def_axiom K 2) [Integer 3]
+
+# The refinement into the completed model, used from here at the fact
+# that reads the kept answer: the checks above show its premises but
+# `terminates`.
+check model.buildable k_marked KM (fact K 0)
+
+lemma kept_completed fuel_of : fuel_of~(Nat -> List Value -> Nat), model.buildable k_marked KM (fact K 0),
+                               model.eval_unfolding k_marked k_normal (fact K 0) == Ok (Truth True),
+                               terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs k_marked) (n, d),
+                                            model.values_of_sorts k_marked (model.completed_base k_marked KM) (term.var_sorts d.params) vs,
+                                            model.unfolds_within k_marked KM n vs (fuel_of n vs))
+    ensures model.holds k_marked (model.completed k_marked KM fuel_of) (fact K 0)
+    proof
+        have model.completed_refines k_marked KM fuel_of (fact K 0) (Truth True)
+        have model.holds_is k_marked (model.completed k_marked KM fuel_of) (fact K 0)
