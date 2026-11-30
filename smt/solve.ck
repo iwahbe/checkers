@@ -816,26 +816,29 @@ record Read
 # The assignment `values` of `atoms`, its e-graph `g` (from `equality`),
 # checked against arithmetic within `budget`. Charged: reading each atom
 # (`reading_atom`); per literal a unit, its walk's square and its walk
-# (`lia.walk`: its constraint made again, and its opaque terms added); a
-# unit per opaque term, and twice the e-graph's terms (the tables of
-# `classes`); `lia.refute`'s work; a unit per literal given, matching the
-# conflict's to their origins; the square of the conflict's literals
-# (`contradictory`); the explanations' work (`euf.explain`); and, for each
-# equality assigned false, a unit, its sides' walks squared, and their
-# sizes (their opaque terms looked up). Not charged: the e-graph's closure
-# inside `add`, as for `equality`.
+# (`lia.walk`: its constraint made, and its opaque terms added); two units
+# per opaque term (grouping it into classes, numbering it for `lia`),
+# three per term of the e-graph (the tables of `classes` and
+# `renumbered`), and three per literal given to `lia` (making it, and
+# matching a conflict's to their origins); `lia.refute_numbered`'s work;
+# the square of the conflict's literals (`contradictory`); the
+# explanations' work (`euf.explain`); and, for each equality assigned
+# false, a unit, its sides' walks squared, and their sizes (their opaque
+# terms looked up). Not charged: the e-graph's closure inside `add`, as
+# for `equality`.
 fn arithmetic c g atoms values budget -> r : c~Context, g~euf.Egraph, atoms~Array Term, values~Array Bool, budget~Nat,
                                              r~Arith, r.left <= budget
     let s = read c atoms values 0 (Read [] [] 0)
     let given = list.reverse s.lits
-    let (g1, ts) = opaque g given []
+    let (g1, ns, ts) = opaque g given [] []
     let cl = classes g1 ts
     let lits = given ++ class_lits cl.pairs
-    let cost = s.cost + reading given + list.length ts + 2 * euf.size g1 + list.length lits
+    let (numbered, n) = renumbered (ns ++ class_numbered cl.pairs) (array.repeat (euf.size g1) None) 0 []
+    let cost = s.cost + reading given + 2 * list.length ts + 3 * euf.size g1 + 3 * list.length lits
     if cost > budget
         Arith [] False True (Some OutOfWork) 0
     else
-        let found = lia.refute (list.map (\(l, _) -> l) lits) (budget - cost)
+        let found = lia.refute_numbered numbered n (budget - cost)
         match found.found
             Conflict ls ks ->
                 let first = conflict_steps g1 lits ls ks found.left
@@ -877,33 +880,31 @@ fn read c atoms values v acc -> r : c~Context, atoms~Array Term, values~Array Bo
         let t = atoms[v]
         let b = v < len values and values[v]
         let cost = acc.cost + reading_atom t
-        let next = match cert.constraints (Lit b t)
-            Some _ -> Read ((Lit b t, Assigned) :: acc.lits) acc.unequal cost
-            None   ->
-                match integer_sides c t
-                    Some (x, y) ->
-                        if not b
-                            Read acc.lits ((x, y) :: acc.unequal) cost
-                        else if opaque_term x and opaque_term y
-                            Read acc.lits acc.unequal cost
-                        else
-                            let both = [(Lit True (ge x y), Implied (EqGe x y)), (Lit True (le x y), Implied (EqLe x y))]
-                            Read (both ++ acc.lits) acc.unequal cost
-                    None        -> Read acc.lits acc.unequal cost
+        let next = if lia.walk t > 1
+            Read ((Lit b t, Assigned) :: acc.lits) acc.unequal cost
+        else
+            match integer_sides c t
+                Some (x, y) ->
+                    if not b
+                        Read acc.lits ((x, y) :: acc.unequal) cost
+                    else if opaque_term x and opaque_term y
+                        Read acc.lits acc.unequal cost
+                    else
+                        let both = [(Lit True (ge x y), Implied (EqGe x y)), (Lit True (le x y), Implied (EqLe x y))]
+                        Read (both ++ acc.lits) acc.unequal cost
+                None        -> Read acc.lits acc.unequal cost
         read c atoms values (v + 1) next
     else
         acc
 
-# What reading atom `t` costs: a unit; for a comparison, the square of its
-# walk (`lia.walk`: its constraint made); for an equality, its left side's
-# size (`term.size`: its sort found) and its sides' walks (whether each is
-# one term to arithmetic).
+# What reading atom `t` costs: a unit and its walk (`lia.walk`: whether
+# it is a comparison); for an equality, its left side's size (`term.size`:
+# its sort found) and its sides' walks (whether each is one term to
+# arithmetic).
 fn reading_atom t -> r : t~Term, r~Nat
     match t
-        App (Prim Eq) [x, y] -> 1 + term.size x + lia.walk_sum x + lia.walk_sum y
-        _                    ->
-            let w = lia.walk t
-            1 + w * w
+        App (Prim Eq) [x, y] -> 2 + term.size x + lia.walk_sum x + lia.walk_sum y
+        _                    -> 1 + lia.walk t
 
 # An equality's sides, if they are `Int`s.
 fn integer_sides c t -> r : c~Context, t~Term, r~Option (Term, Term)
@@ -921,8 +922,8 @@ fn le a b -> t : a~Term, b~Term, t~Term
 fn ge a b -> t : a~Term, b~Term, t~Term
     App (Prim term.Ge) [a, b]
 
-# What reading the literals again costs: per literal a unit, its walk's
-# square and its walk (`lia.walk`: its constraint made again, and its
+# What making the literals' constraints costs: per literal a unit, its
+# walk's square and its walk (`lia.walk`: its constraint made, and its
 # opaque terms added).
 fn reading ls -> r : ls~List (Lit, Origin), r~Nat
     match ls
@@ -931,29 +932,60 @@ fn reading ls -> r : ls~List (Lit, Origin), r~Nat
             let w = lia.walk l.atom
             1 + w * w + w + reading rest
 
-# The opaque terms of the literals' constraints added to `g`, each
-# occurrence with its number, in order.
-fn opaque g ls acc -> r : g~euf.Egraph, ls~List (Lit, Origin), acc~List (Term, Nat), r~(euf.Egraph, List (Term, Nat))
+# Each literal's constraint (`cert.constraints`), its opaque terms added
+# to `g` and numbered by it (`lia.Numbered`), and each occurrence of an
+# opaque term with its number, in order.
+fn opaque g ls ns acc -> r : g~euf.Egraph, ls~List (Lit, Origin), ns~List lia.Numbered, acc~List (Term, Nat),
+                             r~(euf.Egraph, List lia.Numbered, List (Term, Nat))
     match ls
-        []             -> (g, list.reverse acc)
+        []             -> (g, list.reverse ns, list.reverse acc)
         (l, _) :: rest ->
             match cert.constraints l
-                Some ks ->
-                    let (g1, more) = added g (constraint_terms ks) acc
-                    opaque g1 rest more
-                None    -> opaque g rest acc
+                Some [k] ->
+                    let (g1, ts, more) = added g k.terms [] acc
+                    opaque g1 rest (lia.Numbered l ts k.bound :: ns) more
+                _        -> opaque g rest ns acc
 
-fn constraint_terms ks -> r : ks~List cert.Constraint, r~List Term
-    match ks
-        []        -> []
-        k :: rest -> list.map (\(t, _) -> t) k.terms ++ constraint_terms rest
-
-fn added g ts acc -> r : g~euf.Egraph, ts~List Term, acc~List (Term, Nat), r~(euf.Egraph, List (Term, Nat))
+fn added g ts nums acc -> r : g~euf.Egraph, ts~List (Term, Int), nums~List (Nat, Int), acc~List (Term, Nat),
+                              r~(euf.Egraph, List (Nat, Int), List (Term, Nat))
     match ts
-        []        -> (g, acc)
-        t :: rest ->
+        []             -> (g, list.reverse nums, acc)
+        (t, j) :: rest ->
             let (g1, k) = euf.add g t
-            added g1 rest ((t, k) :: acc)
+            added g1 rest ((k, j) :: nums) ((t, k) :: acc)
+
+# The constraints of `class_lits`' literals, in the same order: `t <= u` is
+# `t - u <= 0`, `t >= u` is `u - t <= 0`.
+fn class_numbered pairs -> r : pairs~List (Term, Nat, Term, Nat), r~List lia.Numbered
+    match pairs
+        []                   -> []
+        (t, k, u, l) :: rest ->
+            let both = [lia.Numbered (Lit True (le t u)) [(k, 1), (l, -1)] 0, lia.Numbered (Lit True (ge t u)) [(l, 1), (k, -1)] 0]
+            both ++ class_numbered rest
+
+# The constraints with their terms numbered again from `next`, in the
+# order met, through `index` (the e-graph's numbers to the new ones); and
+# how many numbers there are.
+fn renumbered ns index next acc -> r : ns~List lia.Numbered, index~Array (Option Nat), next~Nat, acc~List lia.Numbered,
+                                       r~(List lia.Numbered, Nat)
+    match ns
+        []        -> (list.reverse acc, next)
+        x :: rest ->
+            let (ts, index1, next1) = renumber_terms x.terms index next []
+            renumbered rest index1 next1 (lia.Numbered x.lit ts x.bound :: acc)
+
+fn renumber_terms ts index next acc -> r : ts~List (Nat, Int), index~Array (Option Nat), next~Nat, acc~List (Nat, Int),
+                                           r~(List (Nat, Int), Array (Option Nat), Nat)
+    match ts
+        []             -> (list.reverse acc, index, next)
+        (k, j) :: rest ->
+            if k < len index
+                match index[k]
+                    Some i -> renumber_terms rest index next ((i, j) :: acc)
+                    None   -> renumber_terms rest (array.set index k (Some next)) (next + 1) ((next, j) :: acc)
+            else
+                # Not expected: every number is the e-graph's. Kept apart.
+                renumber_terms rest index (next + 1) ((next, j) :: acc)
 
 # The classes of the opaque terms: for each class with more than one, its
 # first term and each other (`pairs`), and, by number, which terms are in

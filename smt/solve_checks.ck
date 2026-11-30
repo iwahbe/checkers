@@ -216,15 +216,15 @@ fn upto i n -> r : i~Nat, n~Nat, i <= n, r~List Nat
 # again each round and told from new ones by their hash (`fresh_of`), in 3
 # rounds whatever the size. The work grows with the square of the size, as
 # the search's does for as many clauses of two literals with no datatype
-# at all: 6422, 20282, 70644, 261070 and 1001993 at 25, 50, 100, 200 and
+# at all: 6500, 20435, 70947, 261673 and 1003196 at 25, 50, 100, 200 and
 # 400 (`check [worked (one_class 25) 10000000, …] == []` shows them). It is
 # charged, so a smaller budget runs out rather than running on: with one
 # unit less than it used, the same query runs out.
 let ONE_CLASS = one_class 200
 
 check solved ONE_CLASS 1000000 == Proved
-check worked ONE_CLASS 1000000 == 261070
-check solved ONE_CLASS 261069 == GaveUp OutOfWork
+check worked ONE_CLASS 1000000 == 261673
+check solved ONE_CLASS 261672 == GaveUp OutOfWork
 
 # Running out of work at any point is `OutOfWork`, never `Incomplete`: a
 # selector of a datatype of two constructors, with no tester, at every

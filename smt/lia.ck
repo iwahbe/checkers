@@ -18,15 +18,14 @@
 # reasoning is done beyond `<` becoming `<= -1`.
 #
 # **Work**, each charged before it is done; what would pass the work left
-# ends the search (`NoWork`, nothing left). Reading the literals: a unit for
-# each, and three times the square of its walk (`walk`: its constraint made
-# twice, by `cert.constraints`, and its terms sorted). Numbering the terms:
-# for each term of each constraint, a unit per term numbered before it. Each
-# round: a unit, a unit per row, term and coefficient (finding a conflict),
-# a unit per term numbered, four per row, term and coefficient of the rows
-# with terms (counting each term's signs, choosing one, and sorting the rows
-# by its coefficient), and for each row it makes from `x` and `y`, a unit
-# and twice their terms and coefficients (merging them, and dividing). A
+# ends the search (`NoWork`, nothing left). Making the rows: per literal a
+# unit and the square of its terms (sorting them); `refute` first makes
+# the constraints and numbers their terms (`refute`). Each round: a unit
+# and a unit per row, term and coefficient (finding a conflict), a unit per
+# term numbered, and two per row, term and coefficient of the rows with
+# terms (counting each term's signs, choosing one, and sorting the rows by
+# its coefficient); and for each row it makes from `x` and `y`, a unit and
+# twice their terms and coefficients (merging them, and dividing). A
 # conflict found: the square of one more than its literals' walks, for
 # `cert.farkas`'s check of it.
 
@@ -65,6 +64,16 @@ record Row
     bound~Int
     how~List (Nat, Nat)
 
+# A literal with its constraint (`cert.constraints`), its terms numbered:
+# `k * x_i` for each `(i, k)` of `terms` (a number may occur more than
+# once), at most `bound`, `x_i` the `i`th term of the search. The numbers
+# only tell terms apart: a conflict is checked on the literals themselves
+# (`cert.farkas`).
+export record Numbered
+    lit~Lit
+    terms~List (Nat, Int)
+    bound~Int
+
 # The terms of the constraints, numbered in the order met: the `i`th is
 # `names[count - 1 - i]`.
 record Names
@@ -72,28 +81,38 @@ record Names
     count~Nat
 
 # A conflict among the literals `ls` (those with constraints), or why there
-# is none, within `work`.
+# is none, within `work`: their constraints made (a unit per literal and
+# the square of its walk, `walk`) and their terms numbered (for each term
+# of each constraint, a unit per term numbered before it), then
+# `refute_numbered`.
 export fn refute ls work -> r : ls~List Lit, work~Nat, r~Searched, r.left <= work
     let cost = reading ls
     if cost > work
         Searched NoWork 0
     else
-        let used = comparisons ls
-        let (names, rows) = rows_of used 0 (Names [] 0) []
-        let more = numbering used names.count
+        let (names, ns, more) = numbered_all ls (Names [] 0) [] 0
         if cost + more > work
             Searched NoWork 0
         else
-            eliminate used names.count rows (work - cost - more)
+            refute_numbered ns names.count (work - cost - more)
 
-# What reading `ls` costs: a unit for each literal, and for a comparison
-# three times the square of its walk (`walk`).
+# A conflict among `ns`, their terms numbered below `n`, or why there is
+# none, within `work`.
+export fn refute_numbered ns n work -> r : ns~List Numbered, n~Nat, work~Nat, r~Searched, r.left <= work
+    let cost = rows_cost ns
+    if cost > work
+        Searched NoWork 0
+    else
+        eliminate (list.map (\x -> x.lit) ns) n (rows_of ns 0 []) (work - cost)
+
+# What reading `ls` costs: a unit for each literal, and the square of its
+# walk.
 fn reading ls -> r : ls~List Lit, r~Nat
     match ls
         []        -> 0
         l :: rest ->
             let w = walk l.atom
-            1 + 3 * w * w + reading rest
+            1 + w * w + reading rest
 
 # How many applications `cert.constraints` and `cert.sum_of` look at in
 # `t`: the comparison, `+`, `-`, `*` and numerals, and each other term as
@@ -115,36 +134,18 @@ export fn walk_sum t -> r : t~Term, r~Nat
         App (Prim Neg) [a]    -> 1 + walk_sum a
         _                     -> 1
 
-# What numbering the terms of `ls` costs, `n` of them: for each term of
-# each constraint, a unit per term numbered before it (at most `n`).
-fn numbering ls n -> r : ls~List Lit, n~Nat, r~Nat
+# The literals with one constraint each, in order, numbered, and what
+# numbering cost.
+fn numbered_all ls names acc cost -> r : ls~List Lit, names~Names, acc~List Numbered, cost~Nat,
+                                         r~(Names, List Numbered, Nat)
     match ls
-        []        -> 0
-        l :: rest ->
-            match cert.constraints l
-                Some [k] -> list.length k.terms * (n + 1) + numbering rest n
-                _        -> numbering rest n
-
-# The literals with one constraint each (`cert.constraints`), in order.
-fn comparisons ls -> r : ls~List Lit, r~List Lit
-    match ls
-        []        -> []
-        l :: rest ->
-            match cert.constraints l
-                Some [_] -> l :: comparisons rest
-                _        -> comparisons rest
-
-# Each literal's row (the `i`th first): its constraint, made from it alone,
-# its terms numbered.
-fn rows_of ls i names acc -> r : ls~List Lit, i~Nat, names~Names, acc~List Row, r~(Names, List Row)
-    match ls
-        []        -> (names, list.reverse acc)
+        []        -> (names, list.reverse acc, cost)
         l :: rest ->
             match cert.constraints l
                 Some [k] ->
                     let (more, ts) = numbered k.terms names []
-                    rows_of rest (i + 1) more (normal (Row (collected ts) k.bound [(i, 1)]) :: acc)
-                _        -> rows_of rest (i + 1) names acc
+                    numbered_all rest more (Numbered l ts k.bound :: acc) (cost + list.length k.terms * (names.count + 1))
+                _        -> numbered_all rest names acc cost
 
 fn numbered ts names acc -> r : ts~List (Term, Int), names~Names, acc~List (Nat, Int), r~(Names, List (Nat, Int))
     match ts
@@ -159,6 +160,21 @@ fn index_of ts t n -> r : ts~List Term, t~Term, n~Nat, r~Option Nat
     match ts
         []        -> None
         u :: rest -> if n == 0 then None else if u == t then Some (n - 1) else index_of rest t (n - 1)
+
+# What making the rows costs: per literal a unit and the square of its
+# terms (sorting them).
+fn rows_cost ns -> r : ns~List Numbered, r~Nat
+    match ns
+        []        -> 0
+        x :: rest ->
+            let k = list.length x.terms
+            1 + k * k + rows_cost rest
+
+# Each literal's row (the `i`th first): its constraint alone, in order.
+fn rows_of ns i acc -> r : ns~List Numbered, i~Nat, acc~List Row, r~List Row
+    match ns
+        []        -> list.reverse acc
+        x :: rest -> rows_of rest (i + 1) (normal (Row (collected x.terms) x.bound [(i, 1)]) :: acc)
 
 # `ts` in increasing order of number, each number once, its coefficients
 # added.
@@ -190,7 +206,7 @@ fn eliminate ls n rows left -> r : ls~List Lit, n~Nat, rows~List Row, left~Nat, 
                 let live = keep (\x -> x.terms != []) rows
                 # Counting each term's signs, choosing one, and sorting the
                 # rows by its coefficient.
-                let looked = scan + n + 4 * size live
+                let looked = scan + n + 2 * size live
                 if looked > left
                     Searched NoWork 0
                 else
@@ -198,14 +214,27 @@ fn eliminate ls n rows left -> r : ls~List Lit, n~Nat, rows~List Row, left~Nat, 
                     match best pos neg 0 None
                         None   -> Searched Feasible (left - looked)
                         Some t ->
-                            let up = keep (\x -> coefficient x.terms t > 0) live
-                            let down = keep (\x -> coefficient x.terms t < 0) live
-                            let rest = keep (\x -> coefficient x.terms t == 0) live
+                            let (up, down, rest) = sorted_by t live [] [] []
                             let cost = looked + making up down
                             if cost > left
                                 Searched NoWork 0
                             else
                                 eliminate ls n (rest ++ pairs t up down) (left - cost)
+
+# The rows by the sign of term `t`'s coefficient: positive, negative, and
+# 0, each in order.
+fn sorted_by t rows up down rest -> r : t~Nat, rows~List Row, up~List Row, down~List Row, rest~List Row,
+                                        r~(List Row, List Row, List Row)
+    match rows
+        []        -> (list.reverse up, list.reverse down, list.reverse rest)
+        x :: more ->
+            let k = coefficient x.terms t
+            if k > 0
+                sorted_by t more (x :: up) down rest
+            else if k < 0
+                sorted_by t more up (x :: down) rest
+            else
+                sorted_by t more up down (x :: rest)
 
 # The literals of `ls` that `how` names (`ls`'s first is the `i`th), and
 # their coefficients, as a `Linear` step names them.
