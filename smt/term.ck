@@ -126,10 +126,12 @@ export enum Term
     Lam name s body : name~Name, s~Sort, body~Term
 
 # How many nodes `t` has: applications, leaves, and a `let`'s or a
-# `lambda`'s with what is under them. What a walk of it costs (finding its
-# sort, comparing it, adding it to an e-graph), for the solver's work.
+# `lambda`'s with what is under them, a numeral counted by its words of 63
+# bits. What a walk of it costs (finding its sort, comparing it, hashing
+# it, adding it to an e-graph), for the solver's work.
 export fn size t -> n : t~Term, n~Nat
     match t
+        App (Num k) [] -> numeral_words k
         App _ args     -> 1 + sizes args
         Let binds body -> 1 + bound_sizes binds + size body
         Lam _ _ body   -> 1 + size body
@@ -139,6 +141,11 @@ export fn sizes ts -> n : ts~List Term, n~Nat
     match ts
         []        -> 0
         t :: rest -> size t + sizes rest
+
+# How many words of 63 bits `k` takes (1 for 0).
+fn numeral_words k -> n : k~Nat, n~Nat
+    decreasing k
+    if k < 9223372036854775808 then 1 else 1 + numeral_words (k / 9223372036854775808)
 
 fn bound_sizes bs -> n : bs~List (Name, Term), n~Nat
     match bs
