@@ -1884,10 +1884,8 @@ impl Elab {
             let measured = |d: DefId| self.specs.get(&d).is_some_and(|s| s.measure.is_some());
             match (measured(c.caller), measured(c.callee)) {
                 (true, true) => self.measure_obligation(&c.cx, c.callee, &c.args, c.span, c.head_span, None),
-                (false, false) => {
-                    if self.notes_rec_call(c.caller, c.callee) {
-                        self.note_rec_call_at(&c.cx, c.caller, c.callee, c.args, c.span, None);
-                    }
+                (false, false) if self.notes_rec_call(c.caller, c.callee) => {
+                    self.note_rec_call_at(&c.cx, c.caller, c.callee, c.args, c.span, None);
                 }
                 _ => {}
             }
