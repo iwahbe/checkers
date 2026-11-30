@@ -4,13 +4,13 @@ module value_eq_tuple
 # comparing values with a tuple is a precondition, a postcondition or an
 # invariant.
 fn by_pre p -> n : p~(Int, Int), p == (1, 2), n~Int
-    p.0
+    1
 
 fn by_post -> r : r~(Int, Int), r == (1, 2)
     (1, 2)
 
 lemma by_lemma p : p~(Int, Int), (1, 2) == p
-    ensures p.1 == 2
+    ensures p == (1, 2)
 
 record ByInvariant
     p~(Int, Int), p == (0, 0)
