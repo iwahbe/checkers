@@ -86,7 +86,7 @@ pub struct Gen<'p, M: Module> {
     /// Static data objects laid out so far, for naming the next.
     statics: usize,
     /// Where each value laid out as static data is, by its hash.
-    placed: HashMap<u128, Placed>,
+    placed: HashMap<crate::known::Name, Placed>,
     /// Raw bytes (messages, digits).
     raw: HashMap<Vec<u8>, DataId>,
     pub invoke: FuncId,
@@ -632,11 +632,11 @@ impl<'p, M: Module> Gen<'p, M> {
         Some(self.statik(&v, id))
     }
 
-    fn statik(&mut self, v: &Static, id: u32) -> Placed {
+    fn statik(&mut self, v: &std::sync::Arc<Static>, id: u32) -> Placed {
         if let SNode::Word(x) = v.node(id) {
             return Placed::Word(*x);
         }
-        if let Some(p) = self.placed.get(&v.hash_of(id)) {
+        if let Some(p) = self.placed.get(&Static::name(v, id)) {
             return *p;
         }
         let data = self.m.declare_data(&format!("ckd_{}", self.statics), Linkage::Local, true, false).expect("declare static data");
@@ -646,7 +646,7 @@ impl<'p, M: Module> Gen<'p, M> {
         let mut relocs: Vec<(usize, DataId, u32)> = Vec::new();
         let mut at: HashMap<u32, Placed> = HashMap::new();
         for x in v.reachable(id) {
-            let h = v.hash_of(x);
+            let h = Static::name(v, x);
             let placed = match v.node(x) {
                 SNode::Word(w) => Placed::Word(*w),
                 _ if self.placed.contains_key(&h) => self.placed[&h],

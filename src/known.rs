@@ -87,6 +87,107 @@ pub fn hash128(f: impl Fn(&mut dyn Hasher)) -> u128 {
     (run(0) as u128) << 64 | run(1) as u128
 }
 
+/// A graph of hash-consed values (`Known`, native code's `Static`), which
+/// `Names` names exactly.
+pub trait Graph: Send + Sync + 'static {
+    /// The hash of node `id`'s value.
+    fn hash_of(&self, id: u32) -> u128;
+    /// Are node `x` of `a` and node `y` of `b` the same value?
+    fn same(a: &Self, x: u32, b: &Self, y: u32) -> bool;
+    /// The names of its nodes found already.
+    fn memo(&self) -> &Memo;
+}
+
+/// The names of a graph's nodes found already (`Names::name`): a copy of
+/// a graph starts with none.
+#[derive(Default)]
+pub struct Memo(std::sync::Mutex<FxMap<u32, u32>>);
+
+impl Clone for Memo {
+    fn clone(&self) -> Memo {
+        Memo::default()
+    }
+}
+
+/// A value's name: equal values have one, different values different
+/// ones (§8.9), so a key may hold it in a value's place. Its hash, and
+/// which of the different values with that hash it is, in the order they
+/// were first named: `0` unless two different values hash alike, so a
+/// name is shown as its hash alone.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Name {
+    pub hash: u128,
+    pub index: u32,
+}
+
+impl std::fmt::Display for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:032x}", self.hash)?;
+        if self.index > 0 {
+            write!(f, ".{}", self.index)?;
+        }
+        Ok(())
+    }
+}
+
+/// The values of one kind of graph named so far: by hash, each different
+/// value with it (a graph and its node, kept so a value named again is
+/// compared with it, never with a hash alone).
+pub struct Names<G>(std::sync::LazyLock<std::sync::Mutex<NameTable<G>>>);
+
+/// Each hash's different values: a graph and its node.
+type NameTable<G> = FxMap<u128, Vec<(Arc<G>, u32)>>;
+
+impl<G: Graph> Default for Names<G> {
+    fn default() -> Names<G> {
+        Names::new()
+    }
+}
+
+impl<G: Graph> Names<G> {
+    pub const fn new() -> Names<G> {
+        Names(std::sync::LazyLock::new(Default::default))
+    }
+
+    /// The name of node `id` of `g`: the hash picks the values it may be,
+    /// and comparing the whole values says which.
+    pub fn name(&self, g: &Arc<G>, id: u32) -> Name {
+        let hash = g.hash_of(id);
+        if let Some(&index) = g.memo().0.lock().unwrap().get(&id) {
+            return Name { hash, index };
+        }
+        let index = {
+            let mut table = self.0.lock().unwrap();
+            let values = table.entry(hash).or_default();
+            match values.iter().position(|(h, y)| G::same(h, *y, g, id)) {
+                Some(k) => k as u32,
+                None => {
+                    values.push((g.clone(), id));
+                    values.len() as u32 - 1
+                }
+            }
+        };
+        g.memo().0.lock().unwrap().insert(id, index);
+        Name { hash, index }
+    }
+}
+
+static KNOWN_NAMES: Names<Known> = Names::new();
+
+impl Graph for Known {
+    fn hash_of(&self, id: u32) -> u128 {
+        self.hashes[id as usize]
+    }
+
+    fn same(a: &Known, x: u32, b: &Known, y: u32) -> bool {
+        Known::same(a, x, b, y)
+    }
+
+    fn memo(&self) -> &Memo {
+        &self.names
+    }
+}
+
 /// A node: a value whose parts are earlier nodes of the same graph.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Node {
@@ -140,6 +241,7 @@ pub struct Known {
     /// Each node's hash, of its value (not of its position): equal values
     /// in different graphs hash alike.
     hashes: Vec<u128>,
+    names: Memo,
 }
 
 impl Known {
@@ -347,8 +449,9 @@ impl Known {
 }
 
 /// A known value: a graph and one of its nodes. Shown for debugging (and
-/// in keys made from terms' `Debug` form) by its hash, so equal values
-/// print alike, and a value of any size in a few characters.
+/// in keys made from terms' `Debug` form) by its name, so equal values
+/// print alike and different values differently, and a value of any size
+/// in a few characters.
 #[derive(Clone)]
 pub struct Value {
     pub graph: Arc<Known>,
@@ -381,6 +484,11 @@ impl Value {
         self.graph.hash_of(self.id)
     }
 
+    /// Its name: one for equal values, different for different ones.
+    pub fn name(&self) -> Name {
+        KNOWN_NAMES.name(&self.graph, self.id)
+    }
+
     pub fn show(&self, g: &Globals, p: u8) -> String {
         self.graph.show(g, self.id, p)
     }
@@ -407,7 +515,7 @@ impl Value {
 
 impl std::fmt::Debug for Value {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Known#{:032x}", self.hash())
+        write!(f, "Known#{}", self.name())
     }
 }
 
@@ -513,7 +621,7 @@ impl Builder {
             });
             hashes.push(v);
         }
-        Known { nodes: self.nodes, hashes }
+        Known { nodes: self.nodes, hashes, names: Memo::default() }
     }
 }
 
@@ -553,6 +661,38 @@ mod tests {
         };
         assert_ne!(hash(Node::Int(x)), hash(Node::Int(y)));
         assert_ne!(hash(Node::Big(BigInt::from(x) << 64)), hash(Node::Big(BigInt::from(y) << 64)));
+    }
+
+    /// A graph of numbers that all hash alike.
+    struct Alike(Vec<i64>, Memo);
+
+    impl Graph for Alike {
+        fn hash_of(&self, _: u32) -> u128 {
+            7
+        }
+        fn same(a: &Alike, x: u32, b: &Alike, y: u32) -> bool {
+            a.0[x as usize] == b.0[y as usize]
+        }
+        fn memo(&self) -> &Memo {
+            &self.1
+        }
+    }
+
+    /// Values that hash alike have names of their own; equal ones, in any
+    /// graph, one name.
+    #[test]
+    fn names_compare_values_not_hashes() {
+        static NAMES: Names<Alike> = Names::new();
+        let a = Arc::new(Alike(vec![1, 2], Memo::default()));
+        let b = Arc::new(Alike(vec![2, 3, 1], Memo::default()));
+        let (one, two) = (NAMES.name(&a, 0), NAMES.name(&a, 1));
+        assert_ne!(one, two);
+        assert_eq!(NAMES.name(&b, 0), two);
+        assert_eq!(NAMES.name(&b, 2), one);
+        assert_eq!(NAMES.name(&a, 1), two);
+        let three = NAMES.name(&b, 1);
+        assert!(three != one && three != two);
+        assert_eq!(format!("{one}"), format!("{:032x}", 7));
     }
 
     #[test]
