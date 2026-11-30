@@ -1689,6 +1689,27 @@ impl Elab {
                 let np = params.len();
                 for (j, p) in params.iter().enumerate() {
                     let Some(pol) = p.polarity else { continue };
+                    if let Some((c, q)) = self.param_equation(*tid, j) {
+                        let mark = if pol == ast::Polarity::Pos { "+" } else { "-" };
+                        let x = &p.name.name;
+                        let (msg, note) = match c {
+                            Some(c) => (
+                                format!("`{name}` marks `{mark}{x}`, but constructor `{}` fixes `{x}` with `{}`", self.g.cons[c.0 as usize].name, q.text),
+                                format!("a value of `{name}` says which type `{x}` is, so it must match exactly"),
+                            ),
+                            None => (
+                                format!("`{name}` marks `{mark}{x}`, but its equation `{}` mentions `{x}`", q.text),
+                                format!("`{}` holds only of identical types, so `{x}` must match exactly", q.text),
+                            ),
+                        };
+                        self.err(
+                            Diagnostic::error("E0359", msg, p.name.span)
+                                .with_label(format!("declared `{mark}` here"))
+                                .with_note(note)
+                                .with_help("remove the mark"),
+                        );
+                        continue;
+                    }
                     let ctors = self.g.tys[tid.0 as usize].ctors.clone();
                     'ctors: for c in ctors {
                         let names: Vec<Name> = self.g.cons[c.0 as usize].fields.iter().map(|f| f.0.clone()).collect();
@@ -1781,6 +1802,26 @@ impl Elab {
             }
             self.g.tys[tid.0 as usize].positive = pos;
         }
+    }
+
+    /// A type equation of `tid` that mentions parameter `p`: one of its
+    /// header's (with `None`), else the first of a constructor's. Such a
+    /// parameter is invariant (SPEC §7.5): equal types are identical
+    /// (§9.3), and a constructor's equation fixes the parameter for its
+    /// values.
+    pub fn param_equation(&self, tid: TyId, p: usize) -> Option<(Option<ConId>, super::tyeq::TyEq)> {
+        let np = self.g.arity_ty(tid);
+        let mentions = |q: &super::tyeq::TyEq, idx: usize| occurs_var(&q.lhs, idx) || occurs_var(&q.rhs, idx);
+        // The header's are over the parameters.
+        if let Some(q) = self.ty_teqs.get(&tid).and_then(|qs| qs.iter().find(|q| mentions(q, np - 1 - p))) {
+            return Some((None, q.clone()));
+        }
+        self.g.tys[tid.0 as usize].ctors.iter().find_map(|c| {
+            let teqs = self.con_teqs.get(c)?;
+            // Over the type's parameters, then the constructor's fields.
+            let idx = np + self.g.cons[c.0 as usize].fields.len() - 1 - p;
+            teqs.iter().find(|q| mentions(q, idx)).map(|q| (Some(*c), q.clone()))
+        })
     }
 
     /// The types of constructor `c`'s fields as its `match` arms see them
