@@ -1683,7 +1683,8 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
             (_, Some(f)) => format!("not ({f})"),
             _ => s,
         };
-        if !shown.contains(&s) && !s.contains('$') {
+        // `True` says nothing (a fact about new cowns of different types).
+        if !shown.contains(&s) && !s.contains('$') && crate::core::plain(&s) != "True" {
             shown.push(s);
         }
     }
