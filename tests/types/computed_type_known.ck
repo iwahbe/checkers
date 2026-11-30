@@ -42,3 +42,10 @@ record Held
 
 fn by_field h -> r : h~Held, r~Nat
     at_most h.xs 0
+
+# A body computing from the value: the instance's body, at it.
+fn sized b x -> r : b~Bool, x~pick b, r~Array (pick b)
+    if b then array.repeat 2 x else array.repeat 1 x
+
+fn by_body n -> r : n~U8, r~Nat
+    at_most (sized True n) 2
