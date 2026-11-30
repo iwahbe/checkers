@@ -1054,7 +1054,7 @@ impl Elab {
 
     pub fn if_tm(&self, c: Tm, t: Tm, f: Tm) -> Tm {
         let (Some(tc), Some(fc)) = (self.g.well_known.true_con, self.g.well_known.false_con) else { return Tm::Error };
-        Tm::Case(Rc::new(c), Rc::new(CaseTm { branches: vec![(fc, 0, f), (tc, 0, t)], lits: vec![], default: None }))
+        Tm::Case(Rc::new(c), Rc::new(CaseTm { branches: vec![(fc, 0, f), (tc, 0, t)], lits: vec![], default: None, moot: Vec::new() }))
     }
 
     pub fn bool_lit(&self, b: bool) -> Tm {
@@ -1591,6 +1591,45 @@ impl Elab {
         }
     }
 
+    /// A deferred type application's conditions (`DeferredCond`), in the
+    /// signature's context `cx`, every precondition known. The application
+    /// may be under binders of its own, a function type's parameters
+    /// (`g~(n~Nat -> Box (n + 1))`): those are bound again after the
+    /// signature's locals, with their types and the facts known of them
+    /// where it was written, so its conditions are asked for every value of
+    /// them (#949).
+    pub fn oblige_deferred_cond(&mut self, cx: &Cx, d: DeferredCond) {
+        let at = &d.cx;
+        // The locals the two contexts share: the same bindings, not merely
+        // locals at the same levels (a function type's parameter takes the
+        // level of a later parameter of the signature).
+        let base = (0..at.lvl().min(cx.lvl()))
+            .take_while(|&k| Rc::ptr_eq(&at.locals[k].name, &cx.locals[k].name))
+            .count();
+        if base == at.lvl() {
+            return self.oblige_ty_conds(cx, d.span, d.tid, d.env);
+        }
+        // A value over `at`'s first `n` locals, with those after `base`
+        // moved to after `cx`'s.
+        let l = cx.lvl();
+        let moved = |g: &crate::core::Globals, n: usize, v: &Val| -> Val {
+            let env: crate::core::Env = (0..n).map(|k| Val::var(if k < base { k } else { l + k - base })).collect::<Vec<_>>().into();
+            eval(g, &env, &quote(g, n, v))
+        };
+        let mut inner = cx.clone();
+        for k in base..at.lvl() {
+            let ty = moved(&self.g, k, &at.locals[k].ty);
+            inner.bind(&at.locals[k].name, ty, Mult::Zero);
+        }
+        for (len, f) in at.facts.iter() {
+            if *len > base {
+                inner.assume(moved(&self.g, at.lvl(), f));
+            }
+        }
+        let env = d.env.iter().map(|v| moved(&self.g, at.lvl(), v)).collect();
+        self.oblige_ty_conds(&inner, d.span, d.tid, env);
+    }
+
     /// Preconditions of a call and invariants of a constructor application (§7.1).
     fn call_obligations(&mut self, cx: &Cx, t: &Tm, span: Span, head_span: Span, typed: bool) {
         self.spec_calls(cx, t, span);
@@ -1645,7 +1684,7 @@ impl Elab {
             Tm::TyCon(tid) => {
                 // Its type equations (#209), outside a signature (which
                 // asks them of its result's type only).
-                if self.ty_cond_defer.is_none() && args.len() >= self.g.tys[tid.0 as usize].params.len() {
+                if !self.sig_types && args.len() >= self.g.tys[tid.0 as usize].params.len() {
                     if let Some(teqs) = self.ty_teqs.get(tid).cloned() {
                         let env: Vec<Val> = args.iter().map(|a| self.eval(cx, a)).collect();
                         for q in teqs {
@@ -1660,7 +1699,7 @@ impl Elab {
                 }
                 let env: Vec<Val> = args.iter().map(|a| self.eval(cx, a)).collect();
                 if let Some(d) = &mut self.ty_cond_defer {
-                    d.push((span, *tid, env));
+                    d.push(DeferredCond { span, tid: *tid, env, cx: cx.clone() });
                     return;
                 }
                 self.oblige_ty_conds(cx, span, *tid, env);
@@ -2147,7 +2186,8 @@ impl Elab {
         let mut body = pi.clone();
         while let Tm::Pi(name, _, _, dom, b, _) = &body {
             let dv = self.eval(cx, dom);
-            cx.bind(name, dv, Mult::Many);
+            let l = cx.bind(name, dv, Mult::Many);
+            cx.goal_vars.push(l);
             body = (**b).clone();
         }
         // `p implies q`: assume `p`, prove `q`.
@@ -2259,7 +2299,7 @@ impl Elab {
         }
     }
 
-    /// `l a b x y` for a lemma `l` of two parameters that concludes a
+    /// `l a b x y` for a lemma `l` of two parameters whose conclusion has a
     /// `forall`: `l a b`, and `[x, y]` (#635). Otherwise `e` and none.
     fn forall_lemma_args<'e>(&self, cx: &Cx, e: &'e Expr) -> (&'e Expr, Vec<&'e Expr>) {
         let mut spine = Vec::new();
@@ -2279,7 +2319,12 @@ impl Elab {
         };
         let Some(Sym::Def(d)) = sym else { return (e, Vec::new()) };
         let Some(spec) = self.specs.get(&d) else { return (e, Vec::new()) };
-        let concludes_forall = spec.ensures.as_ref().is_some_and(|p| matches!(p.tm, Tm::PrimApp(Prim::Forall, _)));
+        // A `forall` anywhere in the conclusion (#912): `fill_forall` finds
+        // those in its positive places.
+        fn has_forall(t: &Tm) -> bool {
+            matches!(t, Tm::PrimApp(Prim::Forall, _)) || t.any_sub(|x, _| has_forall(x))
+        }
+        let concludes_forall = spec.ensures.as_ref().is_some_and(|p| has_forall(&p.tm));
         let n = spec.n_binders - spec.n_implicit - spec.inner.len();
         if !concludes_forall || spine.len() <= n {
             return (e, Vec::new());
@@ -3433,7 +3478,7 @@ impl Elab {
         let _ = ok_first;
         let mut branches = vec![(ok_con, ok_n, ok_body), (err_con, err_n, err_body)];
         branches.sort_by_key(|b| self.g.cons[b.0 .0 as usize].tag);
-        Tm::Case(Rc::new(it), Rc::new(CaseTm { branches, lits: vec![], default: None }))
+        Tm::Case(Rc::new(it), Rc::new(CaseTm { branches, lits: vec![], default: None, moot: Vec::new() }))
     }
     /// `let pat = t` (t already elaborated) followed by the rest of the block.
     #[allow(clippy::too_many_arguments)]

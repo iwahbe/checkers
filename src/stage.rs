@@ -624,7 +624,7 @@ impl<'g> Stager<'g> {
             Some(d) => Some(self.pe(d, env, lvl)?.tm()),
             None => None,
         };
-        Ok(R::D(Tm::Case(Rc::new(st), Rc::new(CaseTm { branches, lits, default }))))
+        Ok(R::D(Tm::Case(Rc::new(st), Rc::new(CaseTm { branches, lits, default, moot: Vec::new() }))))
     }
 }
 
