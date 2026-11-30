@@ -10,7 +10,7 @@ module model_checks
 
 import std.list
 import smtlib (Query)
-import term (Sort, Int, Bool, Arr, Unin, Data, Context, Term, Var, App, Prim, Con, Num, Boolean, And, Axiom, Def, Recursive, ConstArr, Select, Div, SeqNth, Sel)
+import term (Sort, Int, Bool, Seq, Arr, Unin, Data, Context, Term, Var, App, Prim, Con, Num, Boolean, And, Axiom, Def, Recursive, ConstArr, Select, Div, SeqNth, Sel)
 import model (Value, Truth, Integer, Sequence, Constructed, Element, ArrayElem, Model, Domain, UpTo, Countable, Unsized, Form)
 import model (Unknown, NotGiven, LambdaNotGiven, OutOfFuel, NotTerminating, WrongSort, IllSorted)
 import models
@@ -541,9 +541,11 @@ check refuted_marked NO_LAM
 # ── `refutes` with a definition's store ─────────────────────────────────────
 
 # A definition storing into an array indexed by an uninterpreted sort, never
-# called: refused where that sort's domain is `Unsized` (the normal forms
-# have no store there), taken where it is `Countable`. One storing at a
-# `Bool` index, a listed sort, is taken.
+# called: `defs_store_normal` refuses it where that sort's domain is
+# `Unsized` (the normal forms have no store there), and takes it where it
+# is `Countable`. One storing at a `Bool` index, a listed sort, it takes.
+# `refutes` refuses all three, since each computes with an array
+# (`defs_array_free`, below).
 let STORE_U = b"(set-logic ALL)(declare-sort U 0)(define-fun put ((a (Array U Int)) (u U)) (Array U Int) (store a u 1))(assert (not false))(check-sat)"
 let STORE_BOOL = b"(set-logic ALL)(define-fun put ((a (Array Bool Int))) (Array Bool Int) (store a true 1))(assert (not false))(check-sat)"
 
@@ -552,9 +554,10 @@ let UNSIZED = model_with (\_ _ -> None) NO_ARRAYS (\_ _ -> Unsized) 10
 check not (model.defs_store_normal (context STORE_U) UNSIZED)
 check not (model.refutes (context STORE_U) (goal STORE_U) UNSIZED)
 check model.defs_store_normal (context STORE_U) NOTHING
-check model.refutes (context STORE_U) (goal STORE_U) NOTHING
+check not (model.refutes (context STORE_U) (goal STORE_U) NOTHING)
 check model.defs_store_normal (context STORE_BOOL) UNSIZED
-check model.refutes (context STORE_BOOL) (goal STORE_BOOL) UNSIZED
+check not (model.defs_array_free (context STORE_BOOL))
+check not (model.refutes (context STORE_BOOL) (goal STORE_BOOL) UNSIZED)
 
 # Constant arrays over an uninterpreted index: named by their constants,
 # as at every index sort, so different constants are different arrays (no
@@ -1238,6 +1241,54 @@ check not (model.buildable (context LAM_FACT) NOTHING (fact LAM_FACT 0))
 check not (model.buildable (context LAM_GOAL) NOTHING (goal LAM_GOAL))
 check model.buildable (context NO_LAM) NOTHING (goal NO_LAM)
 check model.buildable (context X) UNSIZED (fact X 0)
+
+# ── `defs_array_free`: a definition that computes with an array ─────────────
+
+# `refutes` refuses a definition with a subterm, a variable included, whose
+# sort contains an array sort: at an array sort `completed_base` has fewer
+# values than SMT-LIB. Each query gives `x`, says `x` is 1 and asks
+# `false`, so with `X_IS_1` only the definition can make `refutes` false.
+fn with_def def -> src : def~Bytes, src~Bytes
+    b"(set-logic ALL)(declare-datatypes ((D 0)) (((da) (db))))(declare-const x Int)" ++ def ++ b"(assert (= x 1))(assert (not false))(check-sat)"
+
+# Reads an array at an `Opaque` index sort: ends at every constant array.
+let READS_OPAQUE = with_def b"(define-fun-rec g ((a (Array D Int))) Int (ite (= (select a da) (select a db)) 0 (+ 1 (g a))))"
+# Reads an array at `Int`: ends at every array with finitely many stores.
+let READS_INT = with_def b"(define-fun-rec g ((a (Array Int Int)) (i Int)) Int (ite (= (select a i) (select a (+ i 1))) 0 (let ((y (g a (+ i 1)))) (+ (* y y) 1))))"
+let SELECT_DECLARED = with_def b"(declare-const k (Array D Int))(define-fun h ((y Int)) Int (select k da))"
+let THROUGH_FIELD = with_def b"(declare-datatypes ((R 0)) (((mk (arr (Array D Int))))))(define-fun h ((r R)) Int (ite (is-mk r) 0 1))"
+let ARRAYS_EQUAL = with_def b"(declare-const k1 (Array D Int))(declare-const k2 (Array D Int))(define-fun h ((y Int)) Bool (= k1 k2))"
+let SELECT_INT = with_def b"(define-fun h ((a (Array Int Int))) Int (select a 0))"
+# An array parameter the body never mentions can't change what it gives.
+let UNUSED = with_def b"(define-fun h ((b Bool) (a (Array D Int))) Int (ite b 0 1))"
+let NO_ARRAY = with_def b"(define-fun h ((y Int)) Int (+ y 1))"
+
+check not (model.defs_array_free (context READS_OPAQUE))
+check not (model.defs_array_free (context READS_INT))
+check not (model.defs_array_free (context SELECT_DECLARED))
+check not (model.defs_array_free (context THROUGH_FIELD))
+check not (model.defs_array_free (context ARRAYS_EQUAL))
+check not (model.defs_array_free (context SELECT_INT))
+check not (model.refutes (context SELECT_INT) (goal SELECT_INT) X_IS_1)
+check term.defs (context UNUSED) != [] and model.defs_array_free (context UNUSED)
+check model.refutes (context UNUSED) (goal UNUSED) X_IS_1
+check term.defs (context NO_ARRAY) != [] and model.defs_array_free (context NO_ARRAY)
+check model.refutes (context NO_ARRAY) (goal NO_ARRAY) X_IS_1
+
+# `array_free` looks through sequences and datatypes' fields; a datatype
+# met again isn't walked again; a sort deeper than `SORT_DEPTH` is refused.
+let LIST = b"(set-logic ALL)(declare-datatypes ((L 0)) (((nil) (cons (hd Int) (tl L)))))(assert (not false))(check-sat)"
+
+fn seqs n s -> r : n~Nat, s~Sort, r~Sort
+    if n == 0 then s else Seq (seqs (n - 1) s)
+
+check model.array_free (term.signature (context NO_ARRAY)) Int
+check not (model.array_free (term.signature (context NO_ARRAY)) (Arr Int Int))
+check not (model.array_free (term.signature (context NO_ARRAY)) (Seq (Arr (Data 0 []) Int)))
+check not (model.array_free (term.signature (context THROUGH_FIELD)) (Data 1 []))
+check len (term.signature (context LIST)).datatypes == 1 and model.array_free (term.signature (context LIST)) (Data 0 [])
+check model.array_free (term.signature (context NO_ARRAY)) (seqs 63 Int)
+check not (model.array_free (term.signature (context NO_ARRAY)) (seqs 64 Int))
 
 # The completed model of `K`: each definition answers its body's value
 # within `fuel_of`'s levels, here 3 at every call, and the rest of the
