@@ -179,6 +179,50 @@ impl Elab {
         (self.based_class_type(a) || self.based_class_type(b)) && self.same_type(&self.force(a), &self.force(b))
     }
 
+    /// What a value of refinement alias `alias` applied to `args` satisfies
+    /// (§7.1): its predicates and those of the type it refines, transitively
+    /// (`U8`'s are `Nat`'s `n >= 0` and its own `n < 256`), the base's first,
+    /// as later ones may rely on them. A base that is one of the alias's
+    /// arguments (`a` of `(x~a, contains xs x)`) is followed too, at the
+    /// argument given. The aliases are shown with their arguments where
+    /// `cx` is given, by name alone otherwise.
+    pub fn alias_chain(&self, cx: Option<&Cx>, alias: DefId, args: Vec<Val>) -> Vec<ChainPred> {
+        let mut links = Vec::new();
+        let sp = args.iter().map(|a| Elim::App(a.clone(), Icit::Expl)).collect();
+        let mut v = Val::Neutral(Head::Def(alias), Rc::new(sp));
+        // An alias's cycles are errors (#557), so the chain ends; the bound
+        // only guards against one already reported.
+        for _ in 0..64 {
+            if let Some(link) = self.refined_alias(&v) {
+                links.push(link);
+            }
+            match unfold(&self.g, &v) {
+                Some(u) => v = force_meta(&self.g, u),
+                None => break,
+            }
+        }
+        let shown: Vec<String> = links.iter().map(|(d, args)| self.show_link(cx, *d, args)).collect();
+        let mut out = Vec::new();
+        for (k, (d, args)) in links.into_iter().enumerate().rev() {
+            let path: Rc<[String]> = shown[..=k].iter().rev().cloned().collect();
+            for p in self.alias_preds.get(&d).into_iter().flatten() {
+                out.push(ChainPred { alias: d, pred: p.clone(), args: args.clone(), path: path.clone() });
+            }
+        }
+        out
+    }
+
+    /// A refinement alias applied to arguments, as written (`Bounded 0 10`,
+    /// `(x~Nat, contains xs x)`).
+    fn show_link(&self, cx: Option<&Cx>, d: DefId, args: &[Val]) -> String {
+        let name = self.g.defs[d.0 as usize].name.to_string();
+        let Some(cx) = cx.filter(|_| !args.is_empty()) else { return name };
+        if is_anon_alias(&self.g, d) {
+            return rename_words(&name, &self.alias_param_names(cx, d, args));
+        }
+        std::iter::once(name).chain(args.iter().map(|a| self.shown_operand(cx, a))).collect::<Vec<_>>().join(" ")
+    }
+
     /// Is `v` a refinement alias written directly (not reached through a meta)?
     pub fn is_direct_alias(&self, v: &Val) -> bool {
         matches!(v, Val::Neutral(Head::Def(d), _) if self.alias_preds.contains_key(d))
@@ -526,18 +570,18 @@ impl Elab {
     /// For any value of `sub`, the predicates of `sup` (#575, #579).
     fn weaken_obligation(&mut self, cx: &mut Cx, sub: &Val, sup: &Val, role: WeakenRole, w: &Walk) {
         let Some((alias, args)) = self.refined_alias(sup) else { return };
-        let Some(preds) = self.alias_preds.get(&alias).cloned() else { return };
         let name = self.alias_subject.get(&alias).cloned().unwrap_or_else(|| Rc::from("x"));
         let (sub_s, sup_s) = (self.show_refined(cx, sub), self.show_refined(cx, sup));
         let l = cx.lvl();
         cx.bind(&name, sub.clone(), Mult::Zero);
-        for p in &preds {
-            let mut env = args.clone();
+        for c in self.alias_chain(Some(cx), alias, args) {
+            let text = rename_words(&c.pred.text, &self.alias_names(cx, c.alias, &c.args, &name));
+            let notes = c.notes(&text);
+            let mut env = c.args;
             env.push(Val::var(l));
-            let goal = self.inst_pred(p, env);
+            let goal = self.inst_pred(&c.pred, env);
             let kind = w.kind.clone().unwrap_or_else(|| ObKind::Weaken { role, value: w.value.clone(), sub: sub_s.clone(), sup: sup_s.clone(), callee: w.callee.clone() });
-            let text = rename_words(&p.text, &self.alias_param_names(cx, alias, &args));
-            self.oblige(cx, w.span, kind, text, goal, None);
+            self.oblige_noted(cx, w.span, kind, text, goal, notes);
         }
         cx.pop();
     }
@@ -545,24 +589,20 @@ impl Elab {
     /// The obligations for a value `v` checked against refinement alias
     /// `alias` applied to `args` (#554).
     pub fn refined_obligation(&mut self, cx: &Cx, alias: DefId, args: Vec<Val>, v: Val, span: Span) {
-        if Some(alias) == self.g.well_known.nat && self.nat_by_closure(cx, &v) {
-            return; // #609 (c)
-        }
-        let Some(preds) = self.alias_preds.get(&alias).cloned() else { return };
         let name = self.g.defs[alias.0 as usize].name.to_string();
         let value = self.src_text(span);
-        // The predicates in this use's names: `p <= 100`, not `n <= 100`.
-        let mut names = self.alias_param_names(cx, alias, &args);
-        if let Some(x) = self.alias_subject.get(&alias) {
-            let shown = if value.contains(' ') { format!("({value})") } else { value.clone() };
-            names.push((x.to_string(), shown));
-        }
-        for p in &preds {
-            let mut env = args.clone();
+        let shown = if value.contains(' ') { format!("({value})") } else { value.clone() };
+        for c in self.alias_chain(Some(cx), alias, args) {
+            if Some(c.alias) == self.g.well_known.nat && self.nat_by_closure(cx, &v) {
+                continue; // #609 (c)
+            }
+            // The predicates in this use's names: `p <= 100`, not `n <= 100`.
+            let text = rename_words(&c.pred.text, &self.alias_names(cx, c.alias, &c.args, &shown));
+            let notes = c.notes(&text);
+            let mut env = c.args;
             env.push(v.clone());
-            let goal = self.inst_pred(p, env);
-            let text = rename_words(&p.text, &names);
-            self.oblige(cx, span, ObKind::Refined { alias: name.clone(), value: value.clone() }, text, goal, None);
+            let goal = self.inst_pred(&c.pred, env);
+            self.oblige_noted(cx, span, ObKind::Refined { alias: name.clone(), value: value.clone() }, text, goal, notes);
         }
     }
 
@@ -978,4 +1018,35 @@ impl Elab {
         let text = if shown.len() <= 2 * p.text.len() + 8 { shown } else { p.text.clone() };
         Pred { tm, text, ..p.clone() }
     }
+}
+
+/// One predicate of a refinement alias's chain (`alias_chain`).
+pub struct ChainPred {
+    /// The alias it is written in, and that alias's arguments: it is a term
+    /// over them and the value.
+    pub alias: DefId,
+    pub pred: Pred,
+    pub args: Vec<Val>,
+    /// The aliases from the one it is written in to the one asked about,
+    /// as shown (`Small`, `Mid`): more than one if it is inherited.
+    pub path: Rc<[String]>,
+}
+
+impl ChainPred {
+    /// Where the predicate, shown as `text`, comes from, if inherited: a
+    /// note for each alias the chain passes through.
+    pub fn notes(&self, text: &str) -> Vec<String> {
+        inherited(text, &self.path)
+    }
+}
+
+/// Notes on where an inherited predicate comes from: "`r < 10` comes from
+/// `Small`, which `Mid` refines", then a note for each further alias.
+pub fn inherited(text: &str, path: &[String]) -> Vec<String> {
+    let Some((first, rest)) = path.split_first() else { return Vec::new() };
+    let Some(next) = rest.first() else { return Vec::new() };
+    let text = crate::elab::first_line(text);
+    let mut notes = vec![format!("`{text}` comes from `{first}`, which `{next}` refines")];
+    notes.extend(rest.windows(2).map(|w| format!("`{}` refines `{}`", w[1], w[0])));
+    notes
 }

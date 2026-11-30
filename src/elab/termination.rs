@@ -283,11 +283,19 @@ impl Elab {
         let inst = |e: &Elab, ps: &[Pred], env: &[Val]| ps.iter().map(|p| e.inst_pred(p, env.to_vec())).collect::<Vec<Val>>();
         match h {
             Tm::Def(d) => {
-                if let Some(preds) = self.alias_preds.get(d).cloned() {
+                if self.alias_preds.contains_key(d) {
                     let base = crate::core::unfold(&self.g, v).unwrap_or(Val::Error);
                     let l = cx.bind("_", base, Mult::Zero);
-                    env.push(Val::var(l));
-                    return inst(self, &preds, &env);
+                    // Its base aliases' conditions too (§7.1).
+                    return self
+                        .alias_chain(None, *d, env)
+                        .into_iter()
+                        .map(|c| {
+                            let mut env = c.args;
+                            env.push(Val::var(l));
+                            self.inst_pred(&c.pred, env)
+                        })
+                        .collect();
                 }
                 let Some(spec) = self.specs.get(d).cloned() else { return Vec::new() };
                 if env.len() != spec.n_binders {

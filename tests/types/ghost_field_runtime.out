@@ -1,0 +1,50 @@
+error[E0403]: `g` is a `ghost` field of `R`: it may only appear in types and constraints, but `by_field` reads it at runtime
+  --> ghost_field_runtime.ck:19:5
+   |
+19 |     r.g
+   |     ^^^ read at runtime here
+   = help: remove `ghost` from the field if the value is needed at runtime
+
+error[E0403]: `k` is the `ghost` field `g` of `R`: it may only appear in types and constraints, but `by_match` uses it at runtime
+  --> ghost_field_runtime.ck:23:18
+   |
+23 |         R _ k -> k
+   |                  ^ used at runtime here
+   = help: remove `ghost` from the field if the value is needed at runtime
+
+error[E0403]: `g` is a `ghost` field of `R`: it may only appear in types and constraints, but `by_guard` uses it at runtime
+  --> ghost_field_runtime.ck:27:18
+   |
+27 |         R n g if g > 0 -> n
+   |                  ^ used at runtime here
+   = help: remove `ghost` from the field if the value is needed at runtime
+
+error[E0403]: `g` is a `ghost` field of `R`: it may only appear in types and constraints, but `by_closure` reads it at runtime
+  --> ghost_field_runtime.ck:31:15
+   |
+31 |     \x -> x + r.g
+   |               ^^^ read at runtime here
+   = help: remove `ghost` from the field if the value is needed at runtime
+
+error[E0403]: `g` is a `ghost` field of `R`: it may only appear in types and constraints, but `by_let` uses it at runtime
+  --> ghost_field_runtime.ck:35:5
+   |
+35 |     g
+   |     ^ used at runtime here
+   = help: remove `ghost` from the field if the value is needed at runtime
+
+error[E0403]: `g` is a `ghost` field of `R`: it may only appear in types and constraints, but `by_nested` matches on it at runtime
+  --> ghost_field_runtime.ck:39:13
+   |
+39 |         R _ 0 -> 0
+   |             ^ matched at runtime here
+   = help: remove `ghost` from the field if the value is needed at runtime
+
+error[E0403]: `t` is a `ghost` field of `Box`: it may only appear in types and constraints, but `by_param` reads it at runtime
+  --> ghost_field_runtime.ck:43:5
+   |
+43 |     b.t
+   |     ^^^ read at runtime here
+   = help: remove `ghost` from the field if the value is needed at runtime
+
+ghost_field_runtime.ck: 7 errors, 0 warnings
