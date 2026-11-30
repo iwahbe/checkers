@@ -166,7 +166,7 @@ impl Elab {
         let hit = |e: &Elab, t: &Val| e.is_cown(t).is_some_and(|w| !e.types_apart(&w, u));
         match self.reach(&CanHold { hit: &hit, unknown: true, by_head: false, settled }, lvl, ty).0 {
             super::reach::Found::Nothing => false,
-            super::reach::Found::Hit(_) | super::reach::Found::Unsure(_) => true,
+            super::reach::Found::Hit(_) | super::reach::Found::Unsure(_) | super::reach::Found::Unknown(..) => true,
         }
     }
 
