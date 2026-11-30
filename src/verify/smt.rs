@@ -976,6 +976,44 @@ thread_local! {
     static TABLES: std::cell::RefCell<(u64, BTreeMap<String, Table>)> = const { std::cell::RefCell::new((0, BTreeMap::new())) };
 }
 
+/// Each 32-bit hash's different function texts, in the order first named.
+type FunBuckets = HashMap<u32, Vec<Box<str>>>;
+
+thread_local! {
+    /// The functions `known_fun` has named, for the elaborator they were
+    /// made with: by a hash of a function's text, each different text with
+    /// it, in the order first named. The hash only picks the bucket; the
+    /// text decides, so two different functions never share a name.
+    static FUN_NAMES: std::cell::RefCell<(u64, FunBuckets)> = std::cell::RefCell::new((0, HashMap::new()));
+}
+
+/// The SMT name of the closed function whose text (binder names dropped)
+/// is `text`, for the elaborator numbered `uid`: `fn#` and the text's hash,
+/// and `.i` when it is the `i`-th different text with that hash (rare).
+/// Names are the same for every builder of one elaborator on a thread,
+/// as the definitions they share (`Defs`, `TABLES`) need.
+fn fun_name(uid: u64, text: String) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hs);
+    let h = hs.finish() as u32;
+    let i = FUN_NAMES.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.0 != uid {
+            *t = (uid, HashMap::new());
+        }
+        let bucket = t.1.entry(h).or_default();
+        match bucket.iter().position(|x| **x == *text) {
+            Some(i) => i,
+            None => {
+                bucket.push(text.into_boxed_str());
+                bucket.len() - 1
+            }
+        }
+    });
+    if i == 0 { format!("fn#{h:08x}") } else { format!("fn#{h:08x}.{i}") }
+}
+
 pub struct Builder<'a> {
     e: &'a Elab,
     defs: Option<&'a Defs>,
@@ -4803,8 +4841,6 @@ impl<'a> Builder<'a> {
                 format!("{}.{}", info.module, info.name)
             }
             _ => {
-                use std::hash::{Hash, Hasher};
-                let mut hs = std::collections::hash_map::DefaultHasher::new();
                 // Binder names don't matter: `\x -> …` written twice is one function.
                 let mut text = format!("{arg:?}");
                 for binder in ["Lam(\"", "Pi(\"", "Let(\""] {
@@ -4820,11 +4856,11 @@ impl<'a> Builder<'a> {
                     out_ += rest;
                     text = out_;
                 }
-                text.hash(&mut hs);
+                let key = fun_name(self.e.uid, text);
                 if std::env::var_os("CHECKERS_KNOWN_DUMP").is_some() {
-                    eprintln!("KNOWN {:08x} {arg:?}", hs.clone().finish() as u32);
+                    eprintln!("KNOWN {key} {arg:?}");
                 }
-                format!("fn#{:08x}", hs.finish() as u32)
+                key
             }
         };
         self.known.insert(key.clone(), arg);
