@@ -392,6 +392,7 @@ impl Elab {
             if metas.iter().all(|m| m.partial || m.decreasing) {
                 // `decreasing` measures are proof obligations at each call in the group (§5.3).
                 let total: Vec<DefId> = members.iter().zip(&metas).filter(|(_, m)| !m.partial).map(|(d, _)| *d).collect();
+                v.errors.extend(self.measure_lengths(&total));
                 v.measured.push(total.clone());
                 // A recursive use that isn't a full call can't have its measure checked.
                 for c in calls.iter().filter(|c| total.contains(&c.caller) && members.contains(&c.callee)) {
@@ -594,6 +595,44 @@ impl Elab {
 }
 
 impl Elab {
+    /// A group that calls each other shares one measure, so its written
+    /// measures must have the same number of parts (§5.3): E0304 at the
+    /// first, in the source, whose length differs from the first's.
+    fn measure_lengths(&self, group: &[DefId]) -> Option<Diagnostic> {
+        let mut measured: Vec<(DefId, usize, String, Span)> = group
+            .iter()
+            .filter_map(|d| self.specs.get(d)?.measure.as_ref().map(|(c, t, sp)| (*d, c.len(), t.clone(), *sp)))
+            .collect();
+        measured.sort_by_key(|m| m.3.start);
+        let first = measured.first()?.clone();
+        let odd = measured.iter().find(|m| m.1 != first.1)?.clone();
+        let meta = |d: DefId| self.fn_meta.get(&d).cloned().unwrap_or_default();
+        let names: Vec<String> = measured.iter().map(|m| format!("`{}`", meta(m.0).name)).collect();
+        let names = match names.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+            _ => names.concat(),
+        };
+        let verb = if measured.iter().all(|m| !meta(m.0).is_fn) { "use" } else { "call" };
+        let parts = |k: usize| if k == 1 { "1 part".to_string() } else { format!("{k} parts") };
+        // The shorter measure, padded with zeros to the longer's length.
+        let (short, long) = if first.1 < odd.1 { (&first, &odd) } else { (&odd, &first) };
+        let inner = match short.2.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+            Some(t) if short.1 > 1 => t.to_string(),
+            _ => short.2.clone(),
+        };
+        let padded = format!("({inner}{})", ", 0".repeat(long.1 - short.1));
+        Some(
+            Diagnostic::error("E0304", format!("{names} {verb} each other, so their measures must have the same number of parts"), odd.3)
+                .with_label(parts(odd.1))
+                .with_note(format!("`{}`'s measure, `{}`, has {}", meta(first.0).name, first.2, parts(first.1)))
+                .with_help(format!(
+                    "give `{}`'s measure {} too, such as `decreasing {padded}`",
+                    meta(short.0).name,
+                    parts(long.1)
+                )),
+        )
+    }
+
     /// Set up guessing a measure for a recursive group with none written
     /// (#641): every member a total function, every recursive call a full
     /// call, and candidates for each. False if it can't be.

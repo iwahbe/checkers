@@ -1898,7 +1898,8 @@ impl Elab {
         self.saturated_heads.insert(head_span);
         let Some(caller) = self.cur_fn else { return };
         let (Some(cs), Some(ks)) = (self.specs.get(&caller).cloned(), self.specs.get(&callee).cloned()) else { return };
-        let (Some((mine, text)), Some((theirs, _))) = (cs.measure, ks.measure) else { return };
+        let (Some((mine, text, _)), Some((theirs, _, _))) = (cs.measure, ks.measure) else { return };
+        // Measures of different lengths can't be compared: E0304 at the group.
         if mine.len() != theirs.len() || self.in_spec > 0 {
             return;
         }

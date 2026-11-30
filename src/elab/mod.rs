@@ -604,8 +604,8 @@ pub struct Spec {
     /// A lemma's `let`s (each over the binders and earlier lets) and its `ensures`.
     pub lets: Vec<Tm>,
     pub ensures: Option<Pred>,
-    /// `decreasing e` / `decreasing (a, b)`: components over the binders, and the text.
-    pub measure: Option<(Vec<Tm>, String)>,
+    /// `decreasing e` / `decreasing (a, b)`: components over the binders, its text and where it is.
+    pub measure: Option<(Vec<Tm>, String, Span)>,
     /// Parameters whose refinements mention later parameters (#102).
     pub late: Vec<Late>,
     /// Explicit parameter `k` is a function whose precondition is a
