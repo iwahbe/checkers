@@ -7265,7 +7265,7 @@ lemma oks_reversed c m rs ss : c~Context, m~Model, rs~List (Result Value Unknown
         have list.append_nil (list.reverse ss)
 
 lemma definition_keys ds f : ds~List (Nat, Def), f~Nat, not (list.contains (list.keys ds) f)
-    ensures definition ds f == None
+    ensures term.definition ds f == None
     proof
         match ds
             []             -> auto
@@ -8104,7 +8104,7 @@ lemma keys_listed ds n d : ds~List (Nat, Def), n~Nat, d~Def, list.contains ds (n
 
 # Where no number is defined twice, a listed definition is its number's.
 lemma definition_unique ds n d : ds~List (Nat, Def), n~Nat, d~Def, list.unique (list.keys ds), list.contains ds (n, d)
-    ensures definition ds n == Some d
+    ensures term.definition ds n == Some d
     proof
         match ds
             []             -> auto
