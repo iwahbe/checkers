@@ -3356,6 +3356,113 @@ impl<'a> Builder<'a> {
         Ok((bs == Sort::Bool).then_some((bt, guards)))
     }
 
+    /// `a and b`, `a or b` and `a implies b` (a `Case` on a `Bool` with a
+    /// literal branch): which, and `a` and `b`.
+    fn connective<'t>(&self, t: &'t Tm) -> Option<(Conn, &'t Tm, &'t Tm)> {
+        let Tm::Case(s, c) = t else { return None };
+        if c.branches.len() != 2 || !c.lits.is_empty() || c.default.is_some() {
+            return None;
+        }
+        let wk = self.wk();
+        let br = |k: Option<ConId>| c.branches.iter().find(|b| Some(b.0) == k).map(|b| &b.2);
+        let (tb, fb) = (br(wk.true_con)?, br(wk.false_con)?);
+        let lit = |x: &Tm| match x {
+            Tm::ConApp(k, a) if a.is_empty() => Some(Some(*k) == wk.true_con),
+            _ => None,
+        };
+        match (lit(tb), lit(fb)) {
+            (_, Some(false)) => Some((Conn::And, s, tb)),
+            (_, Some(true)) => Some((Conn::Implies, s, tb)),
+            (Some(true), _) => Some((Conn::Or, s, fb)),
+            _ => None,
+        }
+    }
+
+    /// The goal `t` with each `forall` in a positive place (the goal, under
+    /// `and` or `or`, after `implies`) at fresh values (#632, #912), whose
+    /// names and sorts are added to `sets`. What the whole goal's values
+    /// must satisfy to be in its variables' types is added to `facts`; a
+    /// `forall` inside, true of every value outside them, holds where they
+    /// are.
+    fn goal_at_fresh(&mut self, lvl: usize, t: &Tm, whole: bool, sets: &mut Vec<(Vec<String>, Vec<Sort>)>, facts: &mut Vec<String>) -> Tx<String> {
+        if let Tm::PrimApp(Prim::Forall, a) = t {
+            if let [pi] = a.as_slice() {
+                let sorts = self.forall_sorts(lvl, pi)?;
+                let first = sets.iter().map(|s| s.0.len()).sum::<usize>();
+                let names: Vec<String> = (0..sorts.len()).map(|k| format!("|forall.{}|", first + k)).collect();
+                let mut shown_names = Vec::new();
+                let mut pt = pi;
+                while let Tm::Pi(x, _, _, _, b, _) = pt {
+                    shown_names.push(x.to_string());
+                    pt = b;
+                }
+                for (k, (n, s)) in names.iter().zip(&sorts).enumerate() {
+                    self.consts.push(format!("(declare-const {n} {})", s.render(self.e)));
+                    if let Some(x) = shown_names.get(k) {
+                        self.shown.push((n.clone(), x.clone()));
+                        if *s == Sort::Str {
+                            self.string_vars.push(n.clone());
+                        }
+                    }
+                }
+                let (g, domain) = self.forall_body_at(lvl, pi, &names, &sorts)?.ok_or_else(|| Outside("a `forall`".into()))?;
+                sets.push((names, sorts));
+                if whole {
+                    facts.extend(domain);
+                    return Ok(g);
+                }
+                return Ok(implies(&domain, g));
+            }
+        }
+        if has_forall(t) {
+            if let Some((conn, a, b)) = self.connective(t) {
+                let b = self.goal_at_fresh(lvl, b, false, sets, facts)?;
+                return Ok(match conn {
+                    Conn::And => format!("(and {} {b})", self.goal_at_fresh(lvl, a, false, sets, facts)?),
+                    Conn::Or => format!("(or {} {b})", self.goal_at_fresh(lvl, a, false, sets, facts)?),
+                    Conn::Implies => format!("(=> {} {b})", self.bool_ctx(lvl, a)?),
+                });
+            }
+        }
+        self.bool_ctx(lvl, t)
+    }
+
+    /// `t`, a `Bool` over the obligation's locals.
+    fn bool_ctx(&mut self, lvl: usize, t: &Tm) -> Tx<String> {
+        let (g, s) = self.term_ctx(lvl, t)?;
+        if s != Sort::Bool {
+            return out("a goal that is not a `Bool`");
+        }
+        Ok(g)
+    }
+
+    /// A fact with a `forall` in it: each `forall` in a positive place
+    /// given at each of `sets`' values over the same types, never as a
+    /// quantified formula (#632, #912); one given at none is `true`. `None`
+    /// for a `forall` in any other place.
+    fn fact_at_fresh(&mut self, lvl: usize, t: &Tm, sets: &[(Vec<String>, Vec<Sort>)]) -> Option<String> {
+        if let Tm::PrimApp(Prim::Forall, a) = t {
+            let [pi] = a.as_slice() else { return None };
+            let at: Vec<String> = sets.iter().filter_map(|(n, s)| self.premise_at(lvl, pi, n, s)).collect();
+            return Some(match at.len() {
+                0 => "true".to_string(),
+                1 => at.into_iter().next().unwrap_or_default(),
+                _ => format!("(and {})", at.join(" ")),
+            });
+        }
+        if !has_forall(t) {
+            return self.bool_ctx(lvl, t).ok();
+        }
+        let (conn, a, b) = self.connective(t)?;
+        let b = self.fact_at_fresh(lvl, b, sets)?;
+        Some(match conn {
+            Conn::And => format!("(and {} {b})", self.fact_at_fresh(lvl, a, sets)?),
+            Conn::Or => format!("(or {} {b})", self.fact_at_fresh(lvl, a, sets)?),
+            Conn::Implies if !has_forall(a) => format!("(=> {} {b})", self.bool_ctx(lvl, a).ok()?),
+            Conn::Implies => return None,
+        })
+    }
+
     /// A `forall` premise at the values `forall_body_at` gave it: its body
     /// where they are in its variables' types.
     fn premise_at(&mut self, lvl: usize, pi: &Tm, names: &[String], sorts: &[Sort]) -> Option<String> {
@@ -5483,51 +5590,32 @@ impl<'a> Builder<'a> {
         let lvl = ob.ctx.len();
         let goal_tm = quote(&self.e.g, lvl, &ob.goal);
         let mut facts = Vec::new();
-        // Proving a `forall` (#632): its body, at fresh values; a `forall`
-        // in scope over the same types is given at those values (how a
-        // function passes its own hypothesis on).
-        let (goal, gs) = match &goal_tm {
-            Tm::PrimApp(Prim::Forall, a) if a.len() == 1 => {
-                let sorts = self.forall_sorts(lvl, &a[0])?;
-                let names: Vec<String> = (0..sorts.len()).map(|k| format!("|forall.{k}|")).collect();
-                let mut shown_names = Vec::new();
-                let mut pt = &a[0];
-                while let Tm::Pi(x, _, _, _, b, _) = pt {
-                    shown_names.push(x.to_string());
-                    pt = b;
-                }
-                for (k, (n, s)) in names.iter().zip(&sorts).enumerate() {
-                    self.consts.push(format!("(declare-const {n} {})", s.render(self.e)));
-                    if let Some(x) = shown_names.get(k) {
-                        self.shown.push((n.clone(), x.clone()));
-                        if *s == Sort::Str {
-                            self.string_vars.push(n.clone());
-                        }
-                    }
-                }
-                let (g, domain) = self.forall_body_at(lvl, &a[0], &names, &sorts)?.ok_or_else(|| Outside("a `forall`".into()))?;
-                // The fresh values are in the variables' types.
-                facts.extend(domain);
-                for f in &ob.facts {
-                    if let Tm::PrimApp(Prim::Forall, fa) = quote(&self.e.g, lvl, f) {
-                        if fa.len() == 1 {
-                            if let Some(b) = self.premise_at(lvl, &fa[0], &names, &sorts) {
-                                facts.push(b);
-                            }
-                        }
-                    }
-                }
-                (g, Sort::Bool)
+        // Proving a `forall` (#632), the whole goal or in a positive place in
+        // it (#912): its body, at fresh values. A `forall` in scope over the
+        // same types is given at those values (how a function passes its
+        // own hypothesis on), and at the variables of a lemma's `forall`
+        // its proof has in scope.
+        let mut sets = Vec::new();
+        if !ob.fresh.is_empty() {
+            let mut names = Vec::new();
+            let mut sorts = Vec::new();
+            for &l in &ob.fresh {
+                let (n, s) = self.term_ctx(lvl, &Tm::Var(lvl - 1 - l))?;
+                names.push(n);
+                sorts.push(s);
             }
-            _ => {
-                let (g, s) = self.term_ctx(lvl, &goal_tm)?;
-                match self.extensional(lvl, &goal_tm, &ob.facts)? {
-                    Some((ext, at)) => {
-                        facts.extend(at);
-                        (format!("(or {g} {ext})"), s)
-                    }
-                    None => (g, s),
+            sets.push((names, sorts));
+        }
+        let (goal, gs) = if has_forall(&goal_tm) {
+            (self.goal_at_fresh(lvl, &goal_tm, true, &mut sets, &mut facts)?, Sort::Bool)
+        } else {
+            let (g, s) = self.term_ctx(lvl, &goal_tm)?;
+            match self.extensional(lvl, &goal_tm, &ob.facts)? {
+                Some((ext, at)) => {
+                    facts.extend(at);
+                    (format!("(or {g} {ext})"), s)
                 }
+                None => (g, s),
             }
         };
         if gs != Sort::Bool {
@@ -5538,14 +5626,20 @@ impl<'a> Builder<'a> {
         let mut foralls = false;
         for (k, f) in ob.facts.iter().enumerate() {
             let tm = quote(&self.e.g, lvl, f);
-            // A `forall` is used only by name, with `have` (#632), except
-            // to check a counterexample.
-            if has_forall(&tm) && !self.foralls {
+            // A `forall` is used only by name, with `have` (#632), and at
+            // the goal's fresh values (#912), except to check a
+            // counterexample: the rest of the fact is given.
+            let r = if has_forall(&tm) && !self.foralls {
                 foralls = true;
-                continue;
-            }
+                match self.fact_at_fresh(lvl, &tm, &sets) {
+                    Some(t) => Ok((t, Sort::Bool)),
+                    None => continue,
+                }
+            } else {
+                self.term_ctx(lvl, &tm)
+            };
             // A fact the solver can't see is simply not assumed.
-            match self.term_ctx(lvl, &tm) {
+            match r {
                 Ok((t, Sort::Bool)) if self.named => facts.push(format!("(! {t} :named |fact.{k}|)")),
                 Ok((t, Sort::Bool)) => facts.push(t),
                 Ok(_) => {}
@@ -5840,6 +5934,14 @@ fn implies(guards: &[String], t: String) -> String {
         [g] => format!("(=> {g} {t})"),
         _ => format!("(=> (and {}) {t})", guards.join(" ")),
     }
+}
+
+/// A connective of `Bool`s, as a `Case` (`Builder::connective`).
+#[derive(Clone, Copy)]
+enum Conn {
+    And,
+    Or,
+    Implies,
 }
 
 fn has_forall(t: &Tm) -> bool {
