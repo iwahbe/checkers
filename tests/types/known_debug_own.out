@@ -1,0 +1,9 @@
+error[E0450]: `auto` cannot prove `WIDTH == 10`
+  --> known_debug_own.ck:29:9
+   |
+29 |         auto
+   |         ^^^^ the goal here
+   = note: facts in scope: `WIDTH == 3`
+   = help: split into cases with `match`, or add facts with `have`
+
+known_debug_own.ck: 1 error, 0 warnings

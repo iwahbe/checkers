@@ -39,6 +39,7 @@ type Tx<T> = Result<T, Outside>;
 /// A call that shows values of a type (§9.11) at a type the prover can't
 /// tell from others of its sort.
 const NO_DESC: &str = "showing values of a type the prover can't name";
+const VALUE_TYPE: &str = "a type computed from a value the prover can't see";
 
 fn out<T>(why: impl Into<String>) -> Tx<T> {
     Err(Outside(why.into()))
@@ -905,6 +906,12 @@ pub struct Builder<'a> {
     sorts: BTreeMap<String, usize>,
     /// Types with a field whose type can't be a sort (opaque to Z3).
     computed: HashMap<TyId, bool>,
+    /// Functions whose signatures' types need their value arguments known
+    /// (`sorts_need_values`).
+    need_values: HashMap<DefId, bool>,
+    /// The keys of `known` that are values a call's instance was picked by,
+    /// not functions.
+    known_values: HashSet<String>,
     /// Uninterpreted functions: name → declaration.
     funs: BTreeMap<String, String>,
     /// A local function's type, over the locals before it (#580).
@@ -1011,6 +1018,8 @@ impl<'a> Builder<'a> {
             tuples: HashSet::new(),
             sorts: BTreeMap::new(),
             computed: HashMap::new(),
+            need_values: HashMap::new(),
+            known_values: HashSet::new(),
             funs: BTreeMap::new(),
             fun_tys: BTreeMap::new(),
             insts: BTreeMap::new(),
@@ -1452,6 +1461,26 @@ impl<'a> Builder<'a> {
         let e = self.e;
         let wk = &e.g.well_known;
         let z = self.zonk(env.len(), t);
+        // The known values a call's instance was picked by, put in: the
+        // types computed from them are the types they compute (§7.3).
+        let n = env.len();
+        let z = if env.iter().enumerate().any(|(k, e)| matches!(e, Ent::Known(key) if self.known_values.contains(key)) && occurs(&z, n - 1 - k)) {
+            let empty = crate::core::Env::new();
+            let venv: Vec<Val> = env
+                .iter()
+                .enumerate()
+                .map(|(k, e)| match e {
+                    Ent::Known(key) if self.known_values.contains(key) => match self.known.get(key) {
+                        Some(tm) => eval(&self.e.g, &empty, tm),
+                        None => Val::var(k),
+                    },
+                    _ => Val::var(k),
+                })
+                .collect();
+            quote(&self.e.g, n, &eval(&self.e.g, &crate::core::Env::from(venv), &z))
+        } else {
+            z
+        };
         let t = &z;
         // A type equal to another by a type equation in scope (#209): its
         // representative's sort, so both sides have one sort. The equations
@@ -2837,6 +2866,10 @@ impl<'a> Builder<'a> {
             Tm::Var(i) => match self.resolve(env, *i)? {
                 Ent::Term(n, s) => Ok((n, s)),
                 Ent::Ty(..) | Ent::TyFun(..) | Ent::TyVar(_) => out("a type used as a value"),
+                Ent::Known(k) if self.known_values.contains(&k) => {
+                    let tm = self.known.get(&k).cloned().ok_or_else(|| Outside(VALUE_TYPE.into()))?;
+                    self.term(&[], &tm)
+                }
                 Ent::Known(_) => out("a function used as a value"),
                 Ent::Opaque(w) => out(format!("a value the prover can't see ({w})")),
             },
@@ -3971,6 +4004,18 @@ impl<'a> Builder<'a> {
                     k += 1;
                     continue;
                 }
+                // A value the types after it are computed from, in a
+                // function whose types have no sorts without it: known, it
+                // picks the instance, as a known function does.
+                if occurs(&b, 0) && self.sorts_need_values(d) {
+                    let key = self.known_value(env, arg).ok_or_else(|| Outside(VALUE_TYPE.into()))?;
+                    funs.push(key.clone());
+                    inner.push(Ent::Known(key.clone()));
+                    post_env.push(Ent::Known(key));
+                    t = (*b).clone();
+                    k += 1;
+                    continue;
+                }
                 let ps = self.sort_of(&inner, &a)?;
                 let (at, s) = self.term(env, arg)?;
                 self.expect(&s, &ps)?;
@@ -4605,6 +4650,63 @@ impl<'a> Builder<'a> {
         Ok(Some(key))
     }
 
+    /// If `arg` (under `env`) is a value known at compile time (a closed
+    /// term, or a local that is one), its key.
+    fn known_value(&mut self, env: &[Ent], arg: &Tm) -> Option<String> {
+        let key = self.known_fun(env, arg)?;
+        self.known_values.insert(key.clone());
+        Some(key)
+    }
+
+    /// Do the types in `d`'s signature have sorts only where its value
+    /// arguments they are computed from are known (`r~Array (pick b)`)? Then
+    /// those arguments pick its instance (§7.3).
+    fn sorts_need_values(&mut self, d: DefId) -> bool {
+        if let Some(r) = self.need_values.get(&d) {
+            return *r;
+        }
+        let saved = (self.sorts.clone(), self.datatypes.clone(), self.tuples.clone());
+        let mut env: Vec<Ent> = Vec::new();
+        // Each value parameter's level.
+        let mut values: Vec<usize> = Vec::new();
+        let mut t = self.e.g.defs[d.0 as usize].ty.clone();
+        let mut r = false;
+        // Whether a type that has no sort mentions a value parameter.
+        let on_value = |t: &Tm, n: usize, values: &[usize]| values.iter().any(|l| occurs(t, n - 1 - l));
+        loop {
+            let (a, b) = match &t {
+                Tm::Pi(_, _, _, a, b, _) => ((**a).clone(), Some((**b).clone())),
+                _ => (t.clone(), None),
+            };
+            let n = env.len();
+            let a = self.zonk(n, &a);
+            if b.is_some() && self.is_kind(&a) {
+                env.push(Ent::TyVar(format!("T{n}")));
+            } else if b.is_some() && self.is_type(&a) {
+                env.push(Ent::Ty(Sort::Unin(format!("T{n}"), Vec::new()), None));
+            } else if b.is_some() && (self.is_dict_ty(&a) || matches!(self.zonk(n, &a), Tm::Pi(..))) {
+                env.push(Ent::Opaque("function".into()));
+            } else {
+                match self.sort_of(&env, &a) {
+                    Ok(s) => env.push(Ent::Term(String::new(), s)),
+                    Err(_) if n > 0 && on_value(&a, n, &values) => {
+                        r = true;
+                        break;
+                    }
+                    Err(_) => env.push(Ent::Opaque("parameter".into())),
+                }
+                values.push(n);
+            }
+            match b {
+                Some(b) => t = b,
+                None => break,
+            }
+        }
+        (self.sorts, self.datatypes, self.tuples) = saved;
+        self.need_values.insert(d, r);
+        r
+    }
+
     fn known_fun(&mut self, env: &[Ent], arg: &Tm) -> Option<String> {
         let arg = self.zonk(env.len(), arg);
         if let Tm::Var(i) = &arg {
@@ -4772,6 +4874,11 @@ impl<'a> Builder<'a> {
                 } else {
                     env.push(Ent::Known(key));
                 }
+            } else if occurs(&b, 0) && self.sorts_need_values(inst.def) {
+                // A value picking the instance (`def_app`).
+                let key = inst.funs.get(fk).cloned().ok_or_else(|| Outside(VALUE_TYPE.into()))?;
+                fk += 1;
+                env.push(Ent::Known(key));
             } else {
                 let s = self.sort_of(&env, &a)?;
                 let n = format!("p{k}");
@@ -5486,6 +5593,14 @@ fn dict_over_vars(t: &Tm) -> Option<(Tm, usize)> {
 }
 
 /// No variable of `t` reaches outside `depth` enclosing binders.
+/// Does variable `i` occur in `t`?
+fn occurs(t: &Tm, i: usize) -> bool {
+    match t {
+        Tm::Var(j) => *j == i,
+        _ => t.any_sub(|x, n| occurs(x, i + n)),
+    }
+}
+
 fn closed(t: &Tm, depth: usize) -> bool {
     match t {
         Tm::Var(i) => *i < depth,
