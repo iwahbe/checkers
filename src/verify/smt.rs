@@ -976,12 +976,15 @@ thread_local! {
     static TABLES: std::cell::RefCell<(u64, BTreeMap<String, Table>)> = const { std::cell::RefCell::new((0, BTreeMap::new())) };
 }
 
+/// Each 32-bit hash's different function texts, in the order first named.
+type FunBuckets = HashMap<u32, Vec<Box<str>>>;
+
 thread_local! {
     /// The functions `known_fun` has named, for the elaborator they were
     /// made with: by a hash of a function's text, each different text with
     /// it, in the order first named. The hash only picks the bucket; the
     /// text decides, so two different functions never share a name.
-    static FUN_NAMES: std::cell::RefCell<(u64, HashMap<u32, Vec<Box<str>>>)> = std::cell::RefCell::new((0, HashMap::new()));
+    static FUN_NAMES: std::cell::RefCell<(u64, FunBuckets)> = std::cell::RefCell::new((0, HashMap::new()));
 }
 
 /// The SMT name of the closed function whose text (binder names dropped)
