@@ -489,6 +489,8 @@ pub fn concat_own(a: W, b: W) -> W {
         if p.is_null() {
             crate::fatal("out of memory");
         }
+        // The grown object's memory, which `realloc` may have copied it to.
+        crate::word::allocated(size);
         let a = p as W;
         set_room(a, new);
         a

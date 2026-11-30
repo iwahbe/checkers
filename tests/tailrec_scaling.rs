@@ -1,17 +1,23 @@
 //! `++` after a recursive call, made tail recursion (SPEC §14, `f.acc`),
-//! takes time in proportion to the result: four times the pieces take about
-//! four times as long, not sixteen, for strings, bytes, arrays and lists,
+//! does work in proportion to the result: four times the pieces take about
+//! four times the memory, not sixteen, for strings, bytes, arrays and lists,
 //! with the call on either side of `++`.
+//!
+//! The work is measured as the bytes of memory the program's objects are
+//! given (`CHECKERS_ALLOCATED=1`), not as time: it is exact and the same in
+//! every run, where the time of a run of a few milliseconds isn't (#961).
+//! Each `++` that copies a value copies it into memory it is given, new or
+//! grown, so copying the value so far at each step shows as quadratic memory.
 
 use std::path::Path;
 use std::process::Command;
 
 /// A program appending `n` pieces after a recursive call (or, `right`,
-/// before it), `reps` times. `ty` is the type, `base` the base case's
-/// value, `piece` the piece and `len` the length of a value `v` of the type.
-/// The count goes through `blackbox`, so the pieces are appended when the
-/// program runs, not when it is compiled.
-fn program(ty: &str, base: &str, piece: &str, len: &str, right: bool, n: usize, reps: usize) -> String {
+/// before it). `ty` is the type, `base` the base case's value, `piece` the
+/// piece and `len` the length of a value `v` of the type. The count goes
+/// through `blackbox`, so the pieces are appended when the program runs, not
+/// when it is compiled.
+fn program(ty: &str, base: &str, piece: &str, len: &str, right: bool, n: usize) -> String {
     let step = if right { "piece ++ build (n - 1) piece" } else { "build (n - 1) piece ++ piece" };
     format!(
         "module grow
@@ -28,21 +34,17 @@ fn build n piece -> r : n~Nat, piece~{ty}, r~{ty}
 fn length v -> k : v~{ty}, k~Nat
     {len}
 
-fn total k piece -> t : k~Nat, piece~{ty}, t~Nat
-    if k == 0 then 0 else length (build (blackbox {n}) piece) + total (k - 1) piece
-
 export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug (total {reps} {piece})) sys.term
+    terminal.print_line (debug (length (build (blackbox {n}) {piece}))) sys.term
     Success
 "
     )
 }
 
-/// The time the program for `n` pieces takes to run, in seconds: the
-/// fastest of three runs, the least disturbed by other tests.
-fn run_time(dir: &Path, case: &Case, n: usize) -> f64 {
+/// The bytes of memory the program for `n` pieces gives its objects.
+fn allocated(dir: &Path, case: &Case, n: usize) -> u64 {
     let name = format!("{}{n}", case.name);
-    std::fs::write(dir.join(format!("{name}.ck")), program(case.ty, case.base, case.piece, case.len, case.right, n, REPS)).unwrap();
+    std::fs::write(dir.join(format!("{name}.ck")), program(case.ty, case.base, case.piece, case.len, case.right, n)).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
         .args(["build", &format!("{name}.ck"), "-o", &name])
         .current_dir(dir)
@@ -50,19 +52,15 @@ fn run_time(dir: &Path, case: &Case, n: usize) -> f64 {
         .output()
         .expect("run ckc");
     assert!(out.status.success(), "{name}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    (0..3)
-        .map(|_| {
-            let start = std::time::Instant::now();
-            let out = Command::new(dir.join(&name)).env("CHECKERS_THREADS", "1").output().expect("run the program");
-            let t = start.elapsed().as_secs_f64();
-            let shown = String::from_utf8_lossy(&out.stdout);
-            assert_eq!(shown.trim(), (REPS * case.each * (n + case.base_len)).to_string(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
-            t
-        })
-        .fold(f64::INFINITY, f64::min)
+    let out = Command::new(dir.join(&name)).env("CHECKERS_THREADS", "1").env("CHECKERS_ALLOCATED", "1").output().expect("run the program");
+    let (shown, err) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert_eq!(shown.trim(), (case.each * (n + case.base_len)).to_string(), "{name}: {err}");
+    err.lines()
+        .find_map(|l| l.strip_prefix("checkers runtime: ")?.strip_suffix(" bytes allocated"))
+        .unwrap_or_else(|| panic!("{name}: no count of bytes allocated in\n{err}"))
+        .parse()
+        .unwrap()
 }
-
-const REPS: usize = 5;
 
 struct Case {
     name: &'static str,
@@ -78,22 +76,17 @@ struct Case {
     right: bool,
 }
 
-/// Four times the pieces may take at most ten times as long: quadratic work
-/// takes sixteen times. (Times below 20 ms don't count.)
+/// Four times the pieces may take at most eight times the memory: work
+/// that copies the value so far at each step takes sixteen times, and work
+/// in proportion to the result four, or up to eight where memory that
+/// doubles as it grows happens to double once more.
 fn assert_linear(case: Case, small: usize) {
     let dir = std::env::temp_dir().join(format!("checkers-tailrec-scaling-{}-{}", std::process::id(), case.name));
     std::fs::create_dir_all(&dir).unwrap();
-    let t_small = run_time(&dir, &case, small);
-    let t_large = run_time(&dir, &case, 4 * small);
+    let a_small = allocated(&dir, &case, small);
+    let a_large = allocated(&dir, &case, 4 * small);
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(
-        t_large < 10.0 * t_small.max(0.02),
-        "{}: {small} pieces took {:.0} ms, {} took {:.0} ms",
-        case.name,
-        t_small * 1000.0,
-        4 * small,
-        t_large * 1000.0
-    );
+    assert!(a_large < 8 * a_small, "{}: {small} pieces allocated {a_small} bytes, {} allocated {a_large}", case.name, 4 * small);
 }
 
 #[test]
