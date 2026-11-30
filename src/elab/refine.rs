@@ -595,11 +595,15 @@ impl Elab {
                 .with_label(format!("{what} has type `{f}`"))
                 .with_note(format!("a cown's contents type must match exactly: `{gf}` and `{ge}` differ, and a behaviour on either side could write a value the other doesn't allow"))
                 .with_help(format!("create the cown with the type `{e}`")),
-            // The value fixes the parameter: a constructor's type equation.
+            // A type equation mentions the parameter: the type's own, or
+            // a constructor's, which the value fixes.
             (Variance::Inv, Via::Ty(t, k)) if self.param_equation(t, k).is_some() => {
                 let (c, q) = self.param_equation(t, k).unwrap();
-                d.with_label(format!("{what} has type `{f}`"))
-                    .with_note(format!("constructor `{}` of `{}` fixes its parameter with `{}`, so `{gf}` and `{ge}` must match exactly", self.g.cons[c.0 as usize].name, ty(t), q.text))
+                let note = match c {
+                    Some(c) => format!("constructor `{}` of `{}` fixes its parameter with `{}`, so `{gf}` and `{ge}` must match exactly", self.g.cons[c.0 as usize].name, ty(t), q.text),
+                    None => format!("`{}` needs `{}`, which holds only of identical types, so `{gf}` and `{ge}` must match exactly", ty(t), q.text),
+                };
+                d.with_label(format!("{what} has type `{f}`")).with_note(note)
             }
             (Variance::Inv, Via::Ty(t, _)) if self.g.tys[t.0 as usize].is_abstract => d
                 .with_label(format!("{what} has type `{f}`"))

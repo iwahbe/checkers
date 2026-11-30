@@ -39,3 +39,32 @@ export enum M t : t~Type
 export enum R
     Leaf
     Node m : m~M R
+
+# A type's own equation: equal types are identical, so a `Same Nat Nat`
+# is no `Same Int Nat`, where `a == b` doesn't hold.
+export record Same a b : a == b
+    tag~Int
+
+export fn cast p x -> r : p~Same a b, x~a, r~b
+    x
+
+export fn cast_all ps x -> r : ps~List (Same a b), x~a, r~b
+    x
+
+export fn pass ps -> qs : ps~List (Same a b), qs~List (Same a b)
+    ps
+
+export fn nat_same -> s : s~Same Nat Nat
+    Same 0
+
+export fn direct -> r : r~Nat
+    cast nat_same (-5)                          # error E0262
+
+export fn in_list -> r : r~Nat
+    cast_all [nat_same] (-5)                    # error E0262
+
+export fn through_identity -> r : r~Nat
+    cast_all (pass [nat_same]) (-5)             # error E0262
+
+export abstract record Both +a b : a == b       # error E0359
+    tag~Int
