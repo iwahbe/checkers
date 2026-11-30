@@ -6842,7 +6842,6 @@ lemma completed_gives_def c m fuel_of f d vs : c~Context, m~Model, fuel_of~(Nat 
                 have of_sort c b d.result u
                 have completed_fun_def c m fuel_of f d vs u
                 have of_sort_same c cm b d.result u
-                have sig.funs[f].result == d.result
                 have answers_with c cm sig.funs[f].result (cm.funs f vs)
             Err _ -> auto
 
@@ -7075,7 +7074,6 @@ lemma body_levels c b j k e1 e2 senv t u : c~Context, b~Model, j~Nat, k~Nat, e1~
         else
             let lj = level Unfolding c b (j - 1)
             let lk = level Unfolding c b k
-            have (level Unfolding c b j).value e1 senv t == value lj Unfolding c b e1 senv t
             have envs_refine_self e2
             if j - 1 <= k
                 have levels_more c b b (j - 1) k
@@ -7190,27 +7188,19 @@ lemma meaning_call j lc c m fuel_of senv t f args r1 r2 s found : j~Nat, lc~Lowe
                             Ok u ->
                                 have sort_here c senv t == Ok d.result
                                 have given c cm d.result (Fun f) (cm.funs f vs2) == Ok u
-                                have call lc AsGiven c cm senv t f r2 == Ok u
                                 have agree_env r1 r2 vs2
                                 have all_known_oks r2 vs2
-                                have list.reverse r2 == list.reverse (list.map (\v -> Ok v) vs2)
                                 have body_levels c b j (fuel_of f vs2) (list.reverse r1) (list.reverse r2) (term.binder_env d.params) d.body u
-                                if unfolds d
-                                    have call lb Unfolding c b senv t f r1 == lb.value (list.reverse r1) (term.binder_env d.params) d.body
-                                else
-                                    have call lb Unfolding c b senv t f r1 == Err NotTerminating
+                                if unfolds d then auto else auto
                     Err _  -> auto
             None   ->
                 have call_read lb Unfolding c b senv t f r1
                 have known_agree r1 r2
                 match (all_known r1, all_known r2)
                     (Ok vs1, Ok vs2) ->
-                        have vs1 == vs2
                         have completed_fun_none c m fuel_of f vs1
                         have given_same c m fuel_of s (Fun f) (b.funs f vs1)
                         have sort_here c senv t == Ok s
-                        have call lb Unfolding c b senv t f r1 == given c b s (Fun f) (b.funs f vs1)
-                        have call lc AsGiven c cm senv t f r2 == given c cm s (Fun f) (cm.funs f vs1)
                     _                -> auto
 
 # Two models that say the same but at functions.
@@ -7512,10 +7502,8 @@ export lemma completed_refines c m fuel_of t v : c~Context, m~Model, fuel_of~(Na
             Ok s ->
                 let x = value (level Unfolding c b b.fuel) Unfolding c b [] [] t
                 let y = value (level AsGiven c cm cm.fuel) AsGiven c cm [] [] t
-                have x == Ok v
                 have completed_has_value c m fuel_of t s
                 have eval_is c cm t
-                have eval c cm t == y
                 have meaning_value b.fuel (level AsGiven c cm cm.fuel) c m fuel_of [] [] [] t s
                 have agree_ok x y v
 
@@ -7711,7 +7699,6 @@ export lemma completed_defines c m fuel_of goal n d vs : c~Context, m~Model, fue
                     have body_total c m fuel_of d vs
                     let y = value lc AsGiven c cm e env d.body
                     have agree_ok (value (level Unfolding c b (fuel_of n vs)) Unfolding c b e env d.body) y u
-                    have y == Ok u
                     have equation_true lc c cm e env n ps d.body vs d.result u
         else
             auto
