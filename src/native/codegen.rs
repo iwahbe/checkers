@@ -44,6 +44,8 @@ const RUNTIME: &[(&str, usize, bool)] = &[
     ("ck_concat_own", 2, true),
     ("ck_concat_all", 2, true),
     ("ck_concat_push", 2, true),
+    ("ck_concat_after", 2, true),
+    ("ck_concat_after_all", 2, true),
     ("ck_len", 1, true),
     ("ck_index", 3, true),
     ("ck_big_lit", 2, true),
@@ -73,6 +75,8 @@ pub struct Gen<'p, M: Module> {
     invoke_defined: bool,
     funcs: Vec<FuncId>,
     rt: HashMap<&'static str, FuncId>,
+    /// The runtime's strings of one ASCII character (`ck_ascii`).
+    ascii: DataId,
     /// Global closure of a function (definitions, wrappers).
     closures: HashMap<u32, DataId>,
     /// Constants' slots, by definition.
@@ -516,6 +520,7 @@ impl<'p, M: Module> Gen<'p, M> {
         }
         is.returns.push(AbiParam::new(I64));
         let invoke = m.declare_function("ck_invoke", linkage, &is).expect("declare invoke");
+        let ascii = m.declare_data("ck_ascii", Linkage::Import, true, false).expect("declare the ASCII strings");
         let wk = &g.well_known;
         let nul = |c: Option<crate::core::ConId>| c.map_or(0, |c| w::nullary(c.0) as i64);
         Gen {
@@ -526,6 +531,7 @@ impl<'p, M: Module> Gen<'p, M> {
             invoke_defined: linkage == Linkage::Import,
             funcs,
             rt,
+            ascii,
             closures: HashMap::new(),
             slots: HashMap::new(),
             lits: HashMap::new(),
@@ -1553,15 +1559,31 @@ impl<'p, M: Module> Gen<'p, M> {
     /// `op args`, then `drops` dropped.
     fn borrow_e(&mut self, b: &mut FunctionBuilder, st: &mut St, op: BOp, args: &[E], drops: &[V]) -> Value {
         let vs: Vec<Value> = args.iter().map(|a| self.val(b, st, a)).collect();
-        if let (BOp::Prim(Op::Concat, _), Some(given)) = (op, Self::gives_left(args, drops)) {
-            // The last use of the left side: `++` takes it, so a string
-            // or array no one else holds is appended to in place.
-            let x = self.call1(b, st, "ck_concat_own", &[vs[0], vs[1]]);
-            for d in drops.iter().filter(|d| **d != given) {
-                let dv = self.var(b, st, *d);
-                self.drop_v(b, st, dv);
+        let takes = match op {
+            BOp::Prim(Op::Concat, _) => Some("ck_concat_own"),
+            BOp::ConcatAfter => Some("ck_concat_after"),
+            BOp::ConcatAfterAll => Some("ck_concat_after_all"),
+            _ => None,
+        };
+        if let Some(sym) = takes {
+            let given = Self::gives_left(args, drops);
+            if given.is_some() || sym != "ck_concat_own" {
+                // The last use of the left side: `++` takes it, so a string
+                // or array no one else holds is appended to in place. The
+                // accumulators always take theirs: given one more reference
+                // if this isn't its last use.
+                if given.is_none() {
+                    self.dup(b, st, vs[0]);
+                }
+                // `ConcatAfter`'s accumulator is, but for its first piece, a
+                // string being built: appended to as `++` appends.
+                let x = if sym == "ck_concat_after_all" { self.call1(b, st, sym, &[vs[0], vs[1]]) } else { self.concat_own(b, st, sym, vs[0], vs[1]) };
+                for d in drops.iter().filter(|d| Some(**d) != given) {
+                    let dv = self.var(b, st, *d);
+                    self.drop_v(b, st, dv);
+                }
+                return x;
             }
-            return x;
         }
         let mut ds: Vec<Value> = drops.iter().map(|d| self.var(b, st, *d)).collect();
         let x = match op {
@@ -1581,6 +1603,94 @@ impl<'p, M: Module> Gen<'p, M> {
             self.drop_v(b, st, d);
         }
         x
+    }
+
+    /// `a ++ b`, `a` owned and `b` borrowed: the runtime's `slow`
+    /// (`ck_concat_own`, or `ck_concat_after`), except in its common case,
+    /// inline. That is bytes or a string `a` that no one else
+    /// holds, not a slice, with room for a few bytes of bytes or a string
+    /// `b` after its own: `b`'s bytes are stored after `a`'s, one at a time,
+    /// and `a` is the result, longer. A string built a piece at a time (a
+    /// digit, a character) is then appended to without a call.
+    fn concat_own(&mut self, b: &mut FunctionBuilder, st: &mut St, sym: &str, x: Value, y: Value) -> Value {
+        /// The most bytes of `y` copied inline; longer ones go to the runtime,
+        /// which copies them with `memcpy`.
+        const INLINE: i64 = 16;
+        let slow = b.create_block();
+        b.set_cold_block(slow);
+        let done = b.create_block();
+        let r = b.append_block_param(done, I64);
+        let ptrs = b.create_block();
+        let kinds = b.create_block();
+        let mine = b.create_block();
+        let fits = b.create_block();
+        let head = b.create_block();
+        let i = b.append_block_param(head, I64);
+        let step = b.create_block();
+        let end = b.create_block();
+        let px = Self::is_ptr(b, x);
+        b.ins().brif(px, ptrs, &[], slow, &[]);
+        b.switch_to_block(ptrs);
+        let py = Self::is_ptr(b, y);
+        let other = b.ins().icmp(IntCC::NotEqual, x, y);
+        let both = b.ins().band(py, other);
+        b.ins().brif(both, kinds, &[], slow, &[]);
+        b.switch_to_block(kinds);
+        let ix = b.ins().load(I64, flags(), x, 8);
+        let iy = b.ins().load(I64, flags(), y, 8);
+        let kx = b.ins().band_imm_s(ix, 0xff);
+        let ky = b.ins().band_imm_s(iy, 0xff);
+        let bx = b.ins().icmp_imm_s(IntCC::Equal, kx, w::K_BYTES as i64);
+        let by = b.ins().icmp_imm_s(IntCC::Equal, ky, w::K_BYTES as i64);
+        let bytes = b.ins().band(bx, by);
+        b.ins().brif(bytes, mine, &[], slow, &[]);
+        // No other reference, and its bytes after its header.
+        b.switch_to_block(mine);
+        let rc = b.ins().atomic_load(I64, flags(), x);
+        let one = b.ins().icmp_imm_s(IntCC::Equal, rc, 1);
+        let sliced = b.ins().load(I64, flags(), x, (w::HDR + 8) as i32);
+        let whole = b.ins().icmp_imm_s(IntCC::Equal, sliced, 0);
+        let own = b.ins().band(one, whole);
+        b.ins().brif(own, fits, &[], slow, &[]);
+        // Room for `y`'s bytes: the header's (`array::room`), in words, or
+        // else what `x`'s length needs, rounded up to a word.
+        b.switch_to_block(fits);
+        let n = b.ins().load(I64, flags(), x, w::HDR as i32);
+        let m = b.ins().load(I64, flags(), y, w::HDR as i32);
+        let sh = b.ins().ushr_imm_s(ix, 8);
+        let words = b.ins().band_imm_s(sh, 0xff_ffff);
+        let recorded = b.ins().ishl_imm_s(words, 3);
+        let up = b.ins().iadd_imm_s(n, 7);
+        let needed = b.ins().band_imm_s(up, !7);
+        let has = b.ins().icmp_imm_s(IntCC::NotEqual, words, 0);
+        let room = b.ins().select(has, recorded, needed);
+        let total = b.ins().iadd(n, m);
+        let fit = b.ins().icmp(IntCC::UnsignedLessThanOrEqual, total, room);
+        let few = b.ins().icmp_imm_s(IntCC::UnsignedLessThanOrEqual, m, INLINE);
+        let ok = b.ins().band(fit, few);
+        let src = self.elements(b, y);
+        let dst = b.ins().iadd(x, n);
+        let zero = b.ins().iconst(I64, 0);
+        b.ins().brif(ok, head, &[BlockArg::Value(zero)], slow, &[]);
+        // Byte `i` of `y` after `x`'s `n`.
+        b.switch_to_block(head);
+        let more = b.ins().icmp(IntCC::UnsignedLessThan, i, m);
+        b.ins().brif(more, step, &[], end, &[]);
+        b.switch_to_block(step);
+        let from = b.ins().iadd(src, i);
+        let byte = b.ins().uload8(I64, flags(), from, 0);
+        let to = b.ins().iadd(dst, i);
+        b.ins().istore8(flags(), byte, to, (w::HDR + 16) as i32);
+        let next = b.ins().iadd_imm_s(i, 1);
+        b.ins().jump(head, &[BlockArg::Value(next)]);
+        b.switch_to_block(end);
+        b.ins().store(flags(), total, x, w::HDR as i32);
+        b.ins().jump(done, &[BlockArg::Value(x)]);
+        b.switch_to_block(slow);
+        let s = self.call1(b, st, sym, &[x, y]);
+        b.ins().jump(done, &[BlockArg::Value(s)]);
+        b.switch_to_block(done);
+        r
     }
 
     /// The values of `drops` that are among `args`, taken out of `drops`.
@@ -2381,9 +2491,37 @@ impl<'p, M: Module> Gen<'p, M> {
                 b.ins().store(flags(), a[2], at, w::HDR as i32 - 4);
                 b.ins().iconst(I64, w::UNIT as i64)
             }
+            // The string of an ASCII character is the runtime's, shared:
+            // its address, inline.
+            BOp::Builtin("ckb_from_char") if a.len() == 1 => {
+                let fast = b.create_block();
+                let slow = b.create_block();
+                b.set_cold_block(slow);
+                let done = b.create_block();
+                let r = b.append_block_param(done, I64);
+                // The word of a character `c` below 128 is `2c + 1`, below 257.
+                let below = b.ins().icmp_imm_s(IntCC::UnsignedLessThan, a[0], 257);
+                let low = b.ins().band_imm_s(a[0], 1);
+                let tag = b.ins().icmp_imm_s(IntCC::NotEqual, low, 0);
+                let ok = b.ins().band(below, tag);
+                b.ins().brif(ok, fast, &[], slow, &[]);
+                b.switch_to_block(fast);
+                let c = b.ins().ushr_imm_s(a[0], 1);
+                let off = b.ins().imul_imm_s(c, checkers_rt::word::ASCII_STRIDE as i64);
+                let d = self.ascii;
+                let base = self.addr(b, st, d);
+                let s = b.ins().iadd(base, off);
+                b.ins().jump(done, &[BlockArg::Value(s)]);
+                b.switch_to_block(slow);
+                let s = self.call_array(b, st, "ckb_from_char", a);
+                b.ins().jump(done, &[BlockArg::Value(s)]);
+                b.switch_to_block(done);
+                r
+            }
             BOp::Builtin(sym) => self.call_array(b, st, sym, a),
             BOp::ConcatPush => self.call1(b, st, "ck_concat_push", &[a[0], a[1]]),
             BOp::ConcatAll => self.call1(b, st, "ck_concat_all", &[a[0], a[1]]),
+            BOp::ConcatAfter | BOp::ConcatAfterAll => unreachable!("an accumulator taken in `borrow_e`"),
             BOp::Prim(p, nat) => self.prim(b, st, p, nat, a, &[], None),
         }
     }
@@ -2524,7 +2662,7 @@ impl<'p, M: Module> Gen<'p, M> {
             ),
             Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => self.compare(b, st, p, a[0], a[1], o, drops),
             _ => {
-                let r = self.other_prim(b, st, p, nat, a, o);
+                let r = self.other_prim(b, st, p, a, o);
                 for d in drops {
                     self.drop_v(b, st, *d);
                 }
@@ -2534,7 +2672,7 @@ impl<'p, M: Module> Gen<'p, M> {
     }
 
     /// The primitives that aren't on integers.
-    fn other_prim(&mut self, b: &mut FunctionBuilder, st: &mut St, p: Op, nat: bool, a: &[Value], o: Value) -> Value {
+    fn other_prim(&mut self, b: &mut FunctionBuilder, st: &mut St, p: Op, a: &[Value], o: Value) -> Value {
         match p {
             Op::Concat => self.call1(b, st, "ck_concat", &[a[0], a[1]]),
             Op::TypeApply => self.call1(b, st, "ck_type_apply", &[a[0], a[1]]),
@@ -2581,8 +2719,10 @@ impl<'p, M: Module> Gen<'p, M> {
             Op::Index => {
                 // Inline: a small index into bytes, or into an array of
                 // words (#624), in bounds. Packed arrays and everything
-                // else go to the runtime. An `Array U8` (`nat` here) is
-                // always bytes: no need to check.
+                // else go to the runtime. Reading goes by the header, an
+                // `Array U8`'s too: one whose element type is a refinement
+                // implying `U8`'s, or computed from a value, may be stored
+                // as words (§14, *Arrays*).
                 let slow = b.create_block();
                 b.set_cold_block(slow);
                 let done = b.create_block();
@@ -2594,10 +2734,7 @@ impl<'p, M: Module> Gen<'p, M> {
                 b.switch_to_block(kinds);
                 let i = b.ins().sshr_imm_s(a[1], 1);
                 let facts = st.arrays.get(&a[0]).copied();
-                let (bytes_at, words_at) = if nat {
-                    b.ins().jump(bytes, &[]);
-                    (facts.map(|f| f.data), None)
-                } else if let Some(f) = facts {
+                let (bytes_at, words_at) = if let Some(f) = facts {
                     let some = b.create_block();
                     b.ins().brif(f.data, some, &[], slow, &[]);
                     b.switch_to_block(some);

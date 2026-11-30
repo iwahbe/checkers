@@ -136,7 +136,7 @@ A future may be joined any number of times, each join getting its value; a futur
 expr ::= 'par' '(' expr ',' expr { ',' expr } ')'
 ```
 
-`par (e1, e2, …)` evaluates the components of a tuple of two or more (E0115) in parallel and gives the tuple. The components must be pure: no capabilities, no `partial` calls. To the prover `par t` is just `t`, so a function using `par` keeps its proofs and can be used in specifications.
+`par (e1, e2, …)` evaluates the components of a tuple of two or more (E0115) in parallel and gives the tuple. The components must be pure: a component may not use a capability, a `Sched`, a file or a process handle, itself or through a local that holds one (a closure that captured one), E0409; nor call or mention a `partial` function, itself or through a local, E0302. For effects in parallel, use `future.fork` and `future.join`. To the prover `par t` is just `t`, so a function using `par` keeps its proofs and can be used in specifications.
 
 ```checkers
 fn fib n -> r : n~Nat, r~Nat

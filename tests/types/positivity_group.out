@@ -1,0 +1,15 @@
+error[E0354]: `A` occurs in a negative position in field `f` of `B`
+ --> positivity_group.ck:7:1
+  |
+7 | enum B
+  | ^^^^^^
+  = help: `A` holds `B`, so it may not appear to the left of `->` in `B`'s constructors, as in its own; this would make the logic inconsistent
+
+error[E0354]: `C` occurs in a negative position in field `f` of `E`
+  --> positivity_group.ck:17:1
+   |
+17 | enum E
+   | ^^^^^^
+   = help: `C` holds `E`, so it may not appear to the left of `->` in `E`'s constructors, as in its own; this would make the logic inconsistent
+
+positivity_group.ck: 2 errors, 0 warnings

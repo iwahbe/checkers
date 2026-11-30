@@ -1,3 +1,0 @@
-;; work 3055
-unsat
-(error "line 41 column 28: model is not available")

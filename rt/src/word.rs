@@ -283,14 +283,19 @@ fn new_blob(kind: u64, b: &[u8]) -> W {
 /// A bytes object of one byte in the program's data, never freed: its
 /// header, its length, `0` (not a slice), its byte.
 #[repr(C, align(8))]
-struct OneByte {
+pub struct OneByte {
     rc: AtomicI64,
     words: [u64; 4],
 }
 
+/// The bytes between one ASCII character's string and the next in `ASCII`.
+pub const ASCII_STRIDE: usize = std::mem::size_of::<OneByte>();
+
 /// The strings of one ASCII character, shared: making one allocates
-/// nothing, and dropping it frees nothing.
-static ASCII: [OneByte; 128] = {
+/// nothing, and dropping it frees nothing. Native code finds the string of
+/// a character it knows is ASCII at `ck_ascii + ASCII_STRIDE * c`.
+#[export_name = "ck_ascii"]
+pub static ASCII: [OneByte; 128] = {
     let mut a = [const { OneByte { rc: AtomicI64::new(STATIC_RC), words: [K_BYTES, 1, 0, 0] } }; 128];
     let mut i = 0;
     while i < 128 {

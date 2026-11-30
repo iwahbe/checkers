@@ -9,12 +9,15 @@
 //!                         NAME.out is its stdout, stderr and exit code, from
 //!                         the `ckc` binary (`ckc run --threads 1`), with the
 //!                         environment variables NAME.env sets (`VAR=value` lines).
+//!                         Every .ck file in tests/run/ is some case's program:
+//!                         modules they import go in subdirectories.
 //! tests/stress/NAME.args → as a run test, but with 8 threads, several times
 //!                         (CHECKERS_STRESS_RUNS, default 10): once through the
 //!                         JIT, then from one built executable, each in a fresh
 //!                         process; stdout lines are
 //!                         compared sorted, since behaviours that share no cown
 //!                         may print in any order (SPEC §13.5, #566, #559).
+//!                         Every .ck file in tests/stress/ is some case's program.
 //! tests/complete/NAME.ck → each `‸` in it is a cursor: NAME.out is what
 //!                         `ckc complete` offers there (§15.5, #626), readably.
 //! tests/json/NAME.ck   → NAME.out is `ckc check --json` on it (§15.5), with
@@ -842,6 +845,24 @@ fn golden() {
             }
             let _ = fs::remove_dir_all(&dir);
             compare_as(root, &path, &path.with_extension("out"), &actual, update, &mut failures);
+            (1, failures)
+        });
+    }
+
+    // Every program in tests/run/ and tests/stress/ is run by a case: a
+    // `.ck` file no `.args` names on its first line would never be run.
+    for (section, dir) in [(6, "run"), (7, "stress")] {
+        pool.add((section, usize::MAX), format!("tests/{dir} cases"), move |_| {
+            let dir = root.join("tests").join(dir);
+            let run: Vec<PathBuf> = files_with(&dir, "args")
+                .iter()
+                .filter_map(|args| fs::read_to_string(args).unwrap().lines().next().and_then(|p| dir.join(p).canonicalize().ok()))
+                .collect();
+            let failures = ck_files(&dir)
+                .into_iter()
+                .filter(|ck| !run.contains(&ck.canonicalize().unwrap()))
+                .map(|ck| format!("── {}: no `.args` runs it (a module the cases import goes in a subdirectory) ──", ck.strip_prefix(root).unwrap().display()))
+                .collect();
             (1, failures)
         });
     }

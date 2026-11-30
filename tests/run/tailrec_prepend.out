@@ -1,0 +1,17 @@
+-- stdout
+xxxxx
+ab.ababab.>
+b"abababab"
+[-1, -1, -1, 300, 7]
+["p", "q", "p", "q"]
+[1, 2, 1, 2, 1, 2, 0]
+[5, 3, 1]
+100000
+149999
+200002
+100002 -1 7
+200000
+200001
+-- stderr
+checkers runtime: 0 objects live at exit
+-- exit 0
