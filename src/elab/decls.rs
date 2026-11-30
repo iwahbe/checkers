@@ -81,8 +81,28 @@ impl Elab {
         self.phase_type_params(m, &ids);
         self.register_module_type_bases();
         // Declarations in the order of what they use, not of the file (#557).
-        let dicts: Vec<usize> =
-            self.decl_origin.iter().enumerate().filter(|(_, o)| matches!(o, super::classes::Origin::InstDict(_))).map(|(k, _)| k).collect();
+        // Each instance's dictionary, with its class's record if the class
+        // is this module's.
+        let records: HashMap<TyId, usize> =
+            ids.iter().enumerate().filter_map(|(k, id)| if let Some(Sym::Ty(t)) = id { Some((*t, k)) } else { None }).collect();
+        let dicts: Vec<(usize, Option<usize>)> = self
+            .decl_origin
+            .iter()
+            .enumerate()
+            .filter_map(|(k, o)| match o {
+                super::classes::Origin::InstDict(ix) => Some((k, *ix)),
+                _ => None,
+            })
+            .map(|(k, ix)| {
+                let p = &self.pending_insts[ix];
+                let class = p.class.or_else(|| match self.resolve(&p.class_name, true) {
+                    Some(Sym::Ty(t)) => Some(t),
+                    _ => None,
+                });
+                let own = class.filter(|t| self.class_defs.get(t).is_some_and(|c| c.module == self.cur));
+                (k, own.and_then(|t| records.get(&t).copied()))
+            })
+            .collect();
         let classes: Vec<(String, Vec<String>)> = self
             .class_defs
             .values()
@@ -146,7 +166,7 @@ impl Elab {
                         self.settle_type_fn(d);
                     }
                 }
-                super::order::Node::Dicts => unreachable!("a plan's groups don't hold the dictionaries' node"),
+                super::order::Node::Dicts(_) => unreachable!("a plan's groups don't hold the dictionaries' node"),
             }
         }
         self.elab_class_type_preds();

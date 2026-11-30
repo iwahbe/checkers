@@ -1,5 +1,6 @@
 # bag.ck — finite multisets. The prover sees a `Bag a` as an
 # array from values to counts, so facts about permutations need no quantifiers.
+# Values are counted by `==`, so the element type must be one `==` compares.
 module std.bag
 
 # A finite multiset of values of type `a`.
@@ -9,7 +10,7 @@ export abstract enum Bag a : a~Type
 export fn of xs -> b : xs~List a, b~Bag a
     __builtin
 
-# How many times `x` occurs in `b`.
+# How many of `b`'s values equal `x`.
 export fn count x b -> n : x~a, b~Bag a, n~Nat
     __builtin
 
