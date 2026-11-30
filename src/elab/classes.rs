@@ -4286,7 +4286,7 @@ impl Elab {
             eval(&e.g, &(0..lvl + 1).map(Val::var).collect::<crate::core::Env>(), &r)
         };
         let givens: Vec<super::tyeq::Given> =
-            csig.teqs.iter().chain(&csig.given_teqs).map(|q| super::tyeq::Given { a: at(self, &q.lhs), b: at(self, &q.rhs), text: q.text.clone() }).collect();
+            csig.teqs.iter().map(|q| super::tyeq::Given { a: at(self, &q.lhs), b: at(self, &q.rhs), text: q.text.clone() }).collect();
         for q in &sig.teqs {
             let (l, r) = (at(self, &q.lhs), at(self, &q.rhs));
             if self.exact(lvl + 1, &l, &r) {
