@@ -54,7 +54,7 @@ fn two_below c -> r : c~Bool, not c, r~Int
 fn by_match o -> r : o~Option Int, r~Int
     let f = match o
         Some _ -> above
-        None -> below
+        None   -> below
     f 5
 
 fn small x -> r : x~Int, r~Int, r < 10

@@ -1,0 +1,34 @@
+error[E0450]: cannot prove `not (c) implies x > 0`, required to call `f`
+  --> join_fn_branches.ck:30:7
+   |
+30 |     f 0
+   |       ^ `f` requires `not (c) implies x > 0`
+   = note: counterexample: c = False
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `c implies x > 3`, required to call `(if c then above else below)`
+  --> join_fn_branches.ck:43:34
+   |
+43 |     (if c then above else below) 2
+   |                                  ^ `(if c then above else below)` requires `c implies x > 3`
+   = note: counterexample: c = True
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `not (c) implies x < 6`, required to call `(if c then above else below)`
+  --> join_fn_branches.ck:47:34
+   |
+47 |     (if c then above else below) 7
+   |                                  ^ `(if c then above else below)` requires `not (c) implies x < 6`
+   = note: counterexample: c = False
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove that `f` returns a `(y~Int, y < 10)`
+  --> join_fn_branches.ck:80:12
+   |
+80 |     inside f
+   |            ^ its result is a `(r~Int, r <= 9 or 21 <= r)`, which must be a `(y~Int, y < 10)`
+   = note: it needs `y < 10`
+   = note: counterexample: y = 21
+   = help: pass a function whose result is always a `(y~Int, y < 10)`
+
+join_fn_branches.ck: 4 errors, 0 warnings
