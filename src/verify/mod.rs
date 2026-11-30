@@ -1260,6 +1260,9 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
         }
         combos = acc;
     }
+    // The group shares one measure, so its members' have one length
+    // (§5.3): every call compares them.
+    combos.retain(|c| c.iter().all(|m| m.0.len() == c[0].0.len()));
     let idx = |d| gr.members.iter().position(|m| *m == d).unwrap_or(0);
     let wk = &e.g.well_known;
     let (Some(tc), Some(fc)) = (wk.true_con, wk.false_con) else { return false };
@@ -1288,9 +1291,6 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
         let mut same = Vec::new();
         for c in &gr.calls {
             let (mine, theirs) = (&combo[idx(c.caller)], &combo[idx(c.callee)]);
-            if mine.0.len() != theirs.0.len() {
-                continue;
-            }
             let lvl = c.ob.ctx.len();
             let n_caller = e.specs.get(&c.caller).map_or(0, |s| s.n_binders);
             let here: crate::core::Env = (0..n_caller).map(Val::var).collect::<crate::core::Env>();
@@ -1440,8 +1440,12 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
                 return false;
             }
             let who = if names.len() == 1 { format!("{} terminates", names[0]) } else { format!("{} terminate", names.join(", ")) };
+            let label = match gr.calls.iter().find(|c| c.ob.span == at) {
+                Some(c) if e.sig_uses.contains(&(gr.module.clone(), at)) => format!("used in `{}`'s signature", e.g.defs[c.caller.0 as usize].name),
+                _ => "recursive call".to_string(),
+            };
             let mut d = Diagnostic::error("E0301", format!("cannot show that {who}: no measure found that every recursive call makes smaller"), at)
-                .with_label("recursive call");
+                .with_label(label);
             if let Some(ObKind::Measure { via: Some(v), .. }) = gr.calls.iter().find(|c| c.ob.span == at).map(|c| &c.ob.kind) {
                 d = d.with_note(v.clone());
             }

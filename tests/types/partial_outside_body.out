@@ -1,0 +1,64 @@
+error[E0302]: `spin` is `partial` (it may not terminate), so it cannot be used in a type or proof
+  --> partial_outside_body.ck:10:27
+   |
+10 | fn by_pre n -> r : n~Int, spin n == 0, r~Int
+   |                           ^^^^
+   = help: types and proofs may use only functions that terminate
+
+error[E0302]: `spin` is `partial` (it may not terminate), so it cannot be used in a type or proof
+  --> partial_outside_body.ck:13:48
+   |
+13 | partial fn by_post n -> r : n~Int, r~Int, r == spin n
+   |                                                ^^^^
+   = help: types and proofs may use only functions that terminate
+
+error[E0302]: `spin` is `partial` (it may not terminate), so it cannot be used in a type or proof
+  --> partial_outside_body.ck:16:31
+   |
+16 | fn by_type x -> r : x~(n~Int, spin n == 0), r~Int
+   |                               ^^^^
+   = help: types and proofs may use only functions that terminate
+
+error[E0302]: `spin` is `partial` (it may not terminate), so it cannot be used in a type or proof
+  --> partial_outside_body.ck:19:20
+   |
+19 | type Spun = n~Int, spin n == 0
+   |                    ^^^^
+   = help: types and proofs may use only functions that terminate
+
+error[E0302]: `spin` is `partial` (it may not terminate), so it cannot be used in a type or proof
+  --> partial_outside_body.ck:22:13
+   |
+22 |     ensures spin n == 0
+   |             ^^^^
+   = help: types and proofs may use only functions that terminate
+
+error[E0302]: `spin` is `partial` (it may not terminate), so it cannot be used in a type or proof
+  --> partial_outside_body.ck:25:10
+   |
+25 |     have spin n == 0
+   |          ^^^^
+   = help: types and proofs may use only functions that terminate
+
+error[E0302]: `spin` is `partial` (it may not terminate), so it cannot be used in a type or proof
+  --> partial_outside_body.ck:32:11
+   |
+32 |     keep (spin n) n
+   |           ^^^^
+   = help: types and proofs may use only functions that terminate
+
+error[E0302]: `spin` is `partial` (it may not terminate), so a constant's value cannot use it
+  --> partial_outside_body.ck:34:15
+   |
+34 | let BY_CALL = spin 0
+   |               ^^^^
+   = help: a constant's value is computed while compiling, so it may use only functions that terminate
+
+error[E0302]: `spin` is `partial` (it may not terminate), so a constant's value cannot use it
+  --> partial_outside_body.ck:39:22
+   |
+39 | let BY_VALUE = Table spin
+   |                      ^^^^
+   = help: a constant's value is computed while compiling, so it may use only functions that terminate
+
+partial_outside_body.ck: 9 errors, 0 warnings

@@ -840,18 +840,43 @@ impl Elab {
 
     /// Record a reference to a definition, of this module or another (for
     /// termination: a total function may refer to no `partial` one, wherever
-    /// it is defined; only the module's own take part in its recursion).
+    /// it is defined; only the module's own take part in its recursion). A
+    /// signature's references are its function's: a postcondition naming
+    /// `f` makes `f`'s postcondition a fact wherever this one is, so it is
+    /// recursion as much as a call in a body is.
+    ///
+    /// Only a `partial` function's compiled code may refer to a `partial`
+    /// definition (§5.3). A function body's references are calls, which
+    /// termination checks (`termination_verdict`); every other reference
+    /// to one, wherever it is (a signature, a type, a proof, a `have`, an
+    /// erased argument, a constant's value, a `check`), is E0302 here.
     fn note_reference(&mut self, d: DefId, span: Span) {
-        if self.in_check {
-            if let Some(f) = self.fn_meta.get(&d).filter(|f| f.partial) {
-                let name = f.name.clone();
-                self.err(
-                    Diagnostic::error("E0302", format!("`{name}` is `partial` (it may not terminate), so a `check` cannot call it"), span)
-                        .with_help("a `check` runs while compiling, so it may call only functions that terminate"),
-                );
-            }
+        let logic = self.in_spec > 0 || self.in_proof > 0 || self.in_erased > 0 || self.in_have > 0;
+        if !logic && !self.in_check && self.cur_fn.is_some() {
+            self.note_call(d, span);
+            return;
         }
-        let Some(caller) = self.cur_fn else { return };
+        let Some(f) = self.fn_meta.get(&d).filter(|f| f.partial) else {
+            self.note_call(d, span);
+            return;
+        };
+        let name = f.name.clone();
+        let (what, help) = if self.in_check {
+            ("a `check` cannot call it", "a `check` runs while compiling, so it may call only functions that terminate")
+        } else if logic {
+            ("it cannot be used in a type or proof", "types and proofs may use only functions that terminate")
+        } else {
+            ("a constant's value cannot use it", "a constant's value is computed while compiling, so it may use only functions that terminate")
+        };
+        self.err(Diagnostic::error("E0302", format!("`{name}` is `partial` (it may not terminate), so {what}"), span).with_help(help));
+    }
+
+    /// A reference recorded for termination (`note_reference`).
+    fn note_call(&mut self, d: DefId, span: Span) {
+        let Some(caller) = self.cur_fn.or(self.sig_owner) else { return };
+        if self.cur_fn.is_none() {
+            self.sig_uses.insert((self.cur.clone(), span));
+        }
         let (args, conds) = match self.map_elem_sub.take() {
             Some(e) => (vec![Some(e.p)], e.cond.map(|c| (0, c)).into_iter().collect()),
             None => (vec![], vec![]),
@@ -1494,7 +1519,13 @@ impl Elab {
                 self.want_call_teqs(cx, *d, t, &args, span);
                 let Some(spec) = self.specs.get(d) else { return };
                 let (n, measured, pres) = (spec.n_binders, spec.measure.is_some(), spec.preds.iter().any(|p| !p.is_post));
-                if args.len() >= n {
+                // In a signature: kept until the measures are known.
+                if let (None, Some(caller), true) = (self.cur_fn, self.sig_owner, args.len() >= n) {
+                    self.saturated_heads.insert(head_span);
+                    self.sig_uses.insert((self.cur.clone(), span));
+                    let args: Vec<Val> = args[..n].iter().map(|a| self.eval(cx, a)).collect();
+                    self.sig_calls.push(SigCall { caller, callee: *d, cx: cx.clone(), args, span, head_span });
+                } else if args.len() >= n {
                     let caller_measured = self.cur_fn.and_then(|c| self.specs.get(&c)).is_some_and(|s| s.measure.is_some());
                     if measured && caller_measured {
                         let env: Vec<Val> = args[..n].iter().map(|a| self.eval(cx, a)).collect();
@@ -1844,13 +1875,35 @@ impl Elab {
     /// A call of `callee` from a function with a measure: the callee's measure at
     /// the arguments must be lexicographically below the caller's (§5.3).
     /// Kept only if both turn out to be in one recursive group.
+    /// The measure obligations of the calls in the signatures just
+    /// elaborated, whose functions' measures are now known.
+    pub fn sig_measure_obligations(&mut self) {
+        let saved = (self.cur_fn, self.in_spec);
+        for c in std::mem::take(&mut self.sig_calls) {
+            (self.cur_fn, self.in_spec) = (Some(c.caller), 0);
+            let measured = |d: DefId| self.specs.get(&d).is_some_and(|s| s.measure.is_some());
+            match (measured(c.caller), measured(c.callee)) {
+                (true, true) => self.measure_obligation(&c.cx, c.callee, &c.args, c.span, c.head_span, None),
+                (false, false) => {
+                    if self.notes_rec_call(c.caller, c.callee) {
+                        self.note_rec_call_at(&c.cx, c.caller, c.callee, c.args, c.span, None);
+                    }
+                }
+                _ => {}
+            }
+        }
+        (self.cur_fn, self.in_spec) = saved;
+    }
+
     pub(super) fn measure_obligation(&mut self, cx: &Cx, callee: DefId, args: &[Val], span: Span, head_span: Span, via: Option<String>) {
         self.saturated_heads.insert(head_span);
         let Some(caller) = self.cur_fn else { return };
         let (Some(cs), Some(ks)) = (self.specs.get(&caller).cloned(), self.specs.get(&callee).cloned()) else { return };
-        let (Some((mine, text)), Some((theirs, _))) = (cs.measure, ks.measure) else { return };
-        // A call in a type or a specification is a call too (§5.3): the
-        // prover assumes its postcondition, and the type checker may run it.
+        let (Some((mine, text, _)), Some((theirs, _, _))) = (cs.measure, ks.measure) else { return };
+        // Measures of different lengths can't be compared: E0304 at the
+        // group. A call in a type or a specification is a call too (§5.3):
+        // the prover assumes its postcondition, and the type checker may
+        // run it.
         if mine.len() != theirs.len() {
             return;
         }
@@ -3100,7 +3153,9 @@ impl Elab {
             }
             Stmt::Have(h) => {
                 let saved = cx.facts.len();
+                self.in_have += 1;
                 self.have(cx, h);
+                self.in_have -= 1;
                 let t = self.block_from(cx, rest, result, expected, tail);
                 cx.facts.truncate(saved);
                 t

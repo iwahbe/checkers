@@ -123,6 +123,7 @@ impl Elab {
                         sigs.extend(self.phase_signatures(m, &mask));
                         self.phase_lemma_statements(m, &mask, &mut sigs);
                         self.phase_measures(m, &mask, &sigs);
+                        self.sig_measure_obligations();
                     }
                 },
                 super::order::Node::Body(k) => {
@@ -2498,7 +2499,9 @@ impl Elab {
                         let explicit = params.iter().map(|p| p.name.clone()).collect();
                         self.sig_vacuity = Some((VacuityKind::Pre { params: explicit, lemma: false }, name.name.clone(), name.span));
                     }
+                    self.sig_owner = Some(*did);
                     let mut sig = self.signature(params, result.as_ref(), constraints);
+                    self.sig_owner = None;
                     let sig_failed = self.diags.len() > diags_before;
                     if name.name == "main" && d.export != Export::No && self.root.as_deref() == Some(self.cur.as_str()) {
                         self.check_main(&sig, name.span);
@@ -2599,7 +2602,9 @@ impl Elab {
                         let explicit = params.iter().map(|p| p.name.clone()).collect();
                         self.sig_vacuity = Some((VacuityKind::Pre { params: explicit, lemma: true }, name.name.clone(), name.span));
                     }
+                    self.sig_owner = Some(*did);
                     let sig = self.signature(params, None, constraints);
+                    self.sig_owner = None;
                     self.fn_meta.insert(
                         *did,
                         FnMeta {
@@ -2849,7 +2854,7 @@ impl Elab {
                 self.cur_fn = saved;
                 let n = sig.binders.len();
                 let comps = comps.iter().map(|t| quote(&self.g, n, &self.eval(&cx, t))).collect();
-                (comps, self.src_text(e.span))
+                (comps, self.src_text(e.span), e.span)
             });
             // A lemma may conclude a `forall` (#635), positively.
             if let Some(bad) = super::expr::negative_forall(ensures, true) {
@@ -2950,7 +2955,7 @@ impl Elab {
             self.solve_deferred();
             let text = self.src_text(e.span);
             if let Some(spec) = self.specs.get_mut(did) {
-                spec.measure = Some((comps, text));
+                spec.measure = Some((comps, text, e.span));
             }
             self.cur_fn = None;
         }
