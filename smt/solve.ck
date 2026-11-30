@@ -261,7 +261,7 @@ fn grown known -> r : known~Steps, r~Steps
 
 fn flatten xss -> r : xss~List (List Step), r~List Step
     match xss
-        []          -> []
+        []         -> []
         xs :: rest -> xs ++ flatten rest
 
 fn insert_all steps known -> r : steps~List Step, known~Steps, r~Steps

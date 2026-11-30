@@ -1,4 +1,4 @@
 -- stdout
-unknown: the Boolean structure has a satisfying assignment that equality, congruence and datatypes don't rule out (not a model)
+unknown: the Boolean structure has a satisfying assignment that equality, congruence and the datatype steps don't rule out (not a model; the datatype steps leave out that some tester holds, and acyclicity)
 -- stderr
 -- exit 0
