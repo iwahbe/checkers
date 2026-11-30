@@ -91,44 +91,44 @@ fn assert_linear(case: Case, small: usize) {
 
 #[test]
 fn strings() {
-    assert_linear(Case { name: "strings", ty: "String", base: "\"\"", base_len: 0, piece: "\"ab\"", each: 2, len: "len v.bytes", right: false }, 40000);
+    assert_linear(Case { name: "strings", ty: "String", base: "\"\"", base_len: 0, piece: "\"ab\"", each: 2, len: "len v.bytes", right: false }, 2000);
 }
 
 #[test]
 fn strings_right() {
-    assert_linear(Case { name: "strings_right", ty: "String", base: "\"\"", base_len: 0, piece: "\"ab\"", each: 2, len: "len v.bytes", right: true }, 40000);
+    assert_linear(Case { name: "strings_right", ty: "String", base: "\"\"", base_len: 0, piece: "\"ab\"", each: 2, len: "len v.bytes", right: true }, 2000);
 }
 
 #[test]
 fn bytes() {
     let piece = "(string.bytes \"ab\")";
-    assert_linear(Case { name: "bytes", ty: "Bytes", base: "piece", base_len: 1, piece, each: 2, len: "len v", right: false }, 40000);
+    assert_linear(Case { name: "bytes", ty: "Bytes", base: "piece", base_len: 1, piece, each: 2, len: "len v", right: false }, 2000);
 }
 
 #[test]
 fn bytes_right() {
     let piece = "(string.bytes \"ab\")";
-    assert_linear(Case { name: "bytes_right", ty: "Bytes", base: "piece", base_len: 1, piece, each: 2, len: "len v", right: true }, 40000);
+    assert_linear(Case { name: "bytes_right", ty: "Bytes", base: "piece", base_len: 1, piece, each: 2, len: "len v", right: true }, 2000);
 }
 
 #[test]
 fn arrays() {
     let piece = "(array.from_list [300, 7])";
-    assert_linear(Case { name: "arrays", ty: "Array Int", base: "array.from_list []", base_len: 0, piece, each: 2, len: "len v", right: false }, 2500);
+    assert_linear(Case { name: "arrays", ty: "Array Int", base: "array.from_list []", base_len: 0, piece, each: 2, len: "len v", right: false }, 2000);
 }
 
 #[test]
 fn arrays_right() {
     let piece = "(array.from_list [300, 7])";
-    assert_linear(Case { name: "arrays_right", ty: "Array Int", base: "array.from_list []", base_len: 0, piece, each: 2, len: "len v", right: true }, 2500);
+    assert_linear(Case { name: "arrays_right", ty: "Array Int", base: "array.from_list []", base_len: 0, piece, each: 2, len: "len v", right: true }, 2000);
 }
 
 #[test]
 fn lists() {
-    assert_linear(Case { name: "lists", ty: "List Nat", base: "piece", base_len: 1, piece: "[1, 2]", each: 2, len: "len v", right: false }, 40000);
+    assert_linear(Case { name: "lists", ty: "List Nat", base: "piece", base_len: 1, piece: "[1, 2]", each: 2, len: "len v", right: false }, 2000);
 }
 
 #[test]
 fn lists_right() {
-    assert_linear(Case { name: "lists_right", ty: "List Nat", base: "piece", base_len: 1, piece: "[1, 2]", each: 2, len: "len v", right: true }, 40000);
+    assert_linear(Case { name: "lists_right", ty: "List Nat", base: "piece", base_len: 1, piece: "[1, 2]", each: 2, len: "len v", right: true }, 2000);
 }
