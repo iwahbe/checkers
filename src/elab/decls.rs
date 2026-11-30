@@ -1879,7 +1879,9 @@ impl Elab {
     fn unfold_types(&self, t: &Tm, depth: usize, open: &mut Vec<DefId>) -> Tm {
         if let Some(d) = crate::core::head_def(t) {
             let info = &self.g.defs[d.0 as usize];
-            if !open.contains(&d) && info.body.is_some() && crate::core::is_type_former(&info.ty) {
+            // A class's type is what an instance gives, not known while the
+            // type is checked (SPEC §9.8): it is left as it is.
+            if !open.contains(&d) && info.body.is_some() && crate::core::is_type_former(&info.ty) && self.g.assoc_def(d).is_none() {
                 let v = force(&self.g, eval(&self.g, &self.g.id_env(depth), t));
                 if !matches!(&v, Val::Neutral(Head::Def(e), _) if *e == d) {
                     let u = quote(&self.g, depth, &v);
