@@ -3668,7 +3668,7 @@ export lemma sorts_reverse sig env ts ss : sig~Sig, env~List Sort, ts~List Term,
 
 # The sorts of an append are the sorts of its parts.
 export lemma sorts_append sig env xs ys sx sy : sig~Sig, env~List Sort, xs~List Term, ys~List Term, sx~List Sort, sy~List Sort,
-                                               sorts_of sig env xs == Ok sx, sorts_of sig env ys == Ok sy
+                                                sorts_of sig env xs == Ok sx, sorts_of sig env ys == Ok sy
     ensures sorts_of sig env (xs ++ ys) == Ok (sx ++ sy)
     proof
         match xs

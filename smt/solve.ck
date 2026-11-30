@@ -29,6 +29,7 @@ import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq)
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
+import cert (Unfold, IteThen, IteElse)
 import cert (Linear, EqLe, EqGe, Split)
 import euf
 
@@ -222,6 +223,9 @@ fn step_hash s -> h : s~Step, h~Nat
         EqLe a b          -> mix (mix 15 (hash a 3)) (hash b 3)
         EqGe a b          -> mix (mix 16 (hash a 3)) (hash b 3)
         Split a b         -> mix (mix 17 (hash a 3)) (hash b 3)
+        Unfold n args     -> hash_all args 2 (mix 18 n)
+        IteThen t         -> mix 19 (hash t 3)
+        IteElse t         -> mix 20 (hash t 3)
 
 # The steps of `steps` that aren't in `known` or before them in `steps`, in
 # order, and `known` with them added, within `budget`: a unit per step and

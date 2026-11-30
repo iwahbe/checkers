@@ -13,7 +13,7 @@ import std.list
 import smtlib (Query)
 import term (Sort, Term, Context, Var, App, Prim, Num, Boolean, Fun, Con, Is, Sel, Eq)
 import cert (Refutation, Lit, Fact, NotGoal, Structure, Resolve, Refl, Symm, Trans, Cong, Linear, EqLe, EqGe, Split)
-import cert (SelCon, IsCon, Distinct, Inject, Shape)
+import cert (SelCon, IsCon, Distinct, Inject, Shape, Unfold, IteThen, IteElse)
 import model (Model, Value, Truth, Element, ArrayElem, Countable, Constructed)
 import solve (Limits, Proved, GaveUp, Incomplete)
 
@@ -568,3 +568,112 @@ check model.holds (context SHAPED) NIL_M (App (Is 0 1) [TL_XS])
 check model.holds_all (context SHAPED) CONS_3 (term.facts (context SHAPED))
 check list.all (\t -> model.has_value (context SHAPED) CONS_3 t) (cert.terms (context SHAPED) (goal SHAPED) (Refutation SHAPED_STEPS))
 check model.holds (context SHAPED) CONS_3 (goal SHAPED)
+
+# ── Definitions ──────────────────────────────────────────────────────────────
+
+# `len` is the 0th function, defined over `L Int` (datatype 0). The goal:
+# the length of `nil` is 0.
+let LEN = b"(set-logic ALL)(declare-datatypes ((L 1)) ((par (T) ((nil) (cons (hd T) (tl (L T)))))))(define-fun-rec len ((xs (L Int))) Int (ite (is-nil xs) 0 (+ 1 (len (tl xs)))))(assert (not (= (len (as nil (L Int))) 0)))(check-sat)"
+let LEN_NIL = App (Fun 0) [NIL]
+let ZERO = App (Num 0) []
+let IS_NIL_NIL = App (Is 0 0) [NIL]
+# `len`'s body with `nil` put in for `xs`.
+let LEN_BODY_NIL = App (Prim term.Ite) [IS_NIL_NIL, ZERO, App (Prim term.Add) [App (Num 1) [], App (Fun 0) [App (Sel 0 1 1) [NIL]]]]
+# `(= (len nil) body[nil])`, `[not (is-nil nil), (= body[nil] 0)]`,
+# `[(is-nil nil)]`, then the two equalities chained.
+let LEN_STEPS = [NotGoal, Unfold 0 [NIL], IteThen LEN_BODY_NIL, IsCon NIL 0, Trans LEN_NIL LEN_BODY_NIL ZERO,
+                 Resolve [] [0, 1, 3, 2, 4]]
+
+check query LEN != None
+check checks LEN LEN_STEPS
+check cert.step_clause (context LEN) (goal LEN) (Unfold 0 [NIL]) == Some [Lit True (cert.eq LEN_NIL LEN_BODY_NIL)]
+check cert.step_clause (context LEN) (goal LEN) (IteThen LEN_BODY_NIL)
+    == Some [Lit False IS_NIL_NIL, Lit True (cert.eq LEN_BODY_NIL ZERO)]
+check cert.step_clause (context LEN) (goal LEN) (IteElse LEN_BODY_NIL)
+    == Some [Lit True IS_NIL_NIL, Lit True (cert.eq LEN_BODY_NIL (App (Prim term.Add) [App (Num 1) [], App (Fun 0) [App (Sel 0 1 1) [NIL]]]))]
+# Without the unfolding, or with the other branch: not accepted.
+check not (checks LEN [NotGoal, IteThen LEN_BODY_NIL, IsCon NIL 0, Trans LEN_NIL LEN_BODY_NIL ZERO, Resolve [] [0, 2, 1, 3]])
+check not (checks LEN [NotGoal, Unfold 0 [NIL], IteElse LEN_BODY_NIL, IsCon NIL 0, Trans LEN_NIL LEN_BODY_NIL ZERO,
+                       Resolve [] [0, 1, 3, 2, 4]])
+# A function that isn't defined, or the wrong number of arguments: no
+# clause.
+check cert.step_clause (context LEN) (goal LEN) (Unfold 1 [NIL]) == None
+check cert.step_clause (context LEN) (goal LEN) (Unfold 0 []) == None
+check cert.step_clause (context LEN) (goal LEN) (Unfold 0 [NIL, NIL]) == None
+# An argument of the wrong sort: a clause, but its atom isn't a closed
+# `Bool` term, so `run` refuses the step.
+check cert.step_clause (context LEN) (goal LEN) (Unfold 0 [ZERO]) != None
+check cert.run (context LEN) (goal LEN) [] [Unfold 0 [ZERO]] == None
+check cert.run (context LEN) (goal LEN) [] [Unfold 0 [NIL]] != None
+# An `ite` step at a term that isn't an `ite`.
+check cert.step_clause (context LEN) (goal LEN) (IteThen LEN_NIL) == None
+check cert.step_clause (context LEN) (goal LEN) (IteElse ZERO) == None
+
+# A model meeting `checks_sound`'s premises for `LEN_STEPS`: `len` is 0 at
+# every list, and a selector at another constructor's value gives `nil`
+# (`tl`) or 0 (`hd`). Every term used has a value, and `len`'s equation
+# holds at the value of each closed subterm of the terms used; `len` has
+# one parameter, so at any other number of values `holds_at` asks nothing
+# (`values_of_sorts` is false). It has no facts, and the goal holds.
+fn len_model n -> m : n~Int, m~Model
+    let wrong = \_ _ j _ _ -> if j == 0 then Some (model.Integer 0) else Some (Constructed 0 [])
+    model.without_arrays (\_ _ -> Some (model.Integer n)) (\_ -> None) (\_ -> None) (\_ _ _ -> None) wrong (\_ _ -> Countable) 10
+
+let LEN_M = len_model 0
+let LEN_TERMS = cert.terms (context LEN) (goal LEN) (Refutation LEN_STEPS)
+
+fn len_holds_at t -> r : t~Term, r~Bool
+    match (model.eval (context LEN) LEN_M t, term.definition (term.defs (context LEN)) 0)
+        (Ok v, Some d) -> model.holds_at (context LEN) LEN_M (model.definition_axiom 0 d) [v]
+        _              -> False
+
+check term.facts (context LEN) == [] and term.axioms (context LEN) == []
+check list.all (\t -> model.has_value (context LEN) LEN_M t) LEN_TERMS
+check list.all len_holds_at (term.closed_subterms LEN_TERMS)
+check list.contains (term.closed_subterms LEN_TERMS) NIL
+check model.holds (context LEN) LEN_M (goal LEN)
+# A model where `len` doesn't meet its equation at `nil`: there `Unfold`'s
+# clause is false, so the premise is needed.
+check model.fails (context LEN) (len_model 1) (cert.eq LEN_NIL LEN_BODY_NIL)
+
+# A definition with a `lambda` in its body, and one called with a `lambda`
+# argument: no clause. `k` is the 0th function, `g` the 1st.
+let LAMBDAS = b"(set-logic ALL)(define-fun k ((x Int)) (Array Int Int) (lambda ((y Int)) x))(define-fun g ((a (Array Int Int))) Int (select a 0))(assert (not (= (g (lambda ((y Int)) 1)) 1)))(check-sat)"
+
+fn lambda_arg t -> r : t~Term, r~Term
+    match t
+        App _ [App _ [a], _] -> a
+        _                    -> t
+
+check query LAMBDAS != None
+check cert.step_clause (context LAMBDAS) (goal LAMBDAS) (Unfold 0 [App (Num 1) []]) == None
+check cert.step_clause (context LAMBDAS) (goal LAMBDAS) (Unfold 1 [lambda_arg (goal LAMBDAS)]) == None
+check cert.step_clause (context LAMBDAS) (goal LAMBDAS) (Unfold 1 [App (Fun 0) [App (Num 1) []]]) != None
+
+# `term.instance_of` puts each argument at its parameter's index under the
+# body's binders: under a `let`, and under a `lambda`. `h`'s parameters are
+# `a` and `b`; the instance at 5 and 7 is the same term written out.
+let INSTANCES = b"(set-logic ALL)(define-fun h ((a Int) (b Int)) Int (let ((c (+ a 1))) (select (lambda ((y Int)) (+ y (+ a c))) b)))(assert (not (= (let ((c (+ 5 1))) (select (lambda ((y Int)) (+ y (+ 5 c))) 7)) 0)))(check-sat)"
+
+fn first_side t -> r : t~Term, r~Term
+    match t
+        App _ [a, _] -> a
+        _            -> t
+
+fn h_instance -> r : r~Option Term
+    match term.definition (term.defs (context INSTANCES)) 0
+        Some d -> Some (term.instance_of d.body [App (Num 5) [], App (Num 7) []])
+        None   -> None
+
+check query INSTANCES != None
+check h_instance == Some (first_side (goal INSTANCES))
+
+# The first of two definitions of one function is the one `Unfold` uses. A
+# context never has two (`term.defs` numbers its definitions in order), so
+# this is `term.definition` itself.
+fn def_of body -> d : body~Term, d~term.Def
+    term.Def b"f" [] term.Int body False term.Plain
+
+check term.definition [(0, def_of ZERO), (0, def_of (App (Num 1) []))] 0 == Some (def_of ZERO)
+check term.definition [(1, def_of ZERO), (0, def_of (App (Num 1) []))] 0 == Some (def_of (App (Num 1) []))
+check term.definition [(1, def_of ZERO)] 0 == None

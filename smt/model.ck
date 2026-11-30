@@ -6922,8 +6922,8 @@ lemma evals_of_sorts c m ts ss vs : c~Context, m~Model, ts~List Term, ss~List So
             _                    -> auto
 
 lemma apply_fun_call low mode c m env senv t n args : low~Lower, mode~Mode, c~Context, m~Model,
-                                                     env~List (Result Value Unknown), senv~List Sort, t~Term, n~Nat,
-                                                     args~List Term
+                                                      env~List (Result Value Unknown), senv~List Sort, t~Term, n~Nat,
+                                                      args~List Term
     ensures apply low mode c m env senv t (Fun n) args == call low mode c m senv t n (values low mode c m env senv args)
 
 # A call, as the model gives it: its answer at its arguments' values, if
@@ -7015,8 +7015,8 @@ export lemma instance_meaning c m n d args vs : c~Context, m~Model, n~Nat, d~Def
                 have value low AsGiven c m env benv (App (Prim Eq) [lhs, d.body]) == Ok (Truth True)
                 have eq_meaning c m call_ inst
                 match (given c m d.result (Fun n) (m.funs n vs), value low AsGiven c m env benv d.body)
-                    (Ok x, Ok y) -> have equal (Ok x) (Ok y) == Ok (Truth (x == y))
-                    (Err e, _)   -> have equal (Err e) (value low AsGiven c m env benv d.body) == Err e
+                    (Ok x, Ok y)  -> have equal (Ok x) (Ok y) == Ok (Truth (x == y))
+                    (Err e, _)    -> have equal (Err e) (value low AsGiven c m env benv d.body) == Err e
                     (Ok x, Err e) -> have equal (Ok x) (Err e) == Err e
             Err _    -> auto
 
