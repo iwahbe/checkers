@@ -672,10 +672,18 @@ impl Elab {
                 };
                 d.with_label(format!("{what} has type `{f}`")).with_note(note)
             }
-            (Variance::Inv, Via::Ty(t, _)) if self.g.tys[t.0 as usize].is_abstract => d
-                .with_label(format!("{what} has type `{f}`"))
-                .with_note(format!("`{}`'s parameter has no polarity mark, so `{gf}` and `{ge}` must match exactly", ty(t)))
-                .with_help(format!("if `{}` only holds values of its parameter, its module can mark it `+`", ty(t))),
+            (Variance::Inv, Via::Ty(t, _)) if self.g.tys[t.0 as usize].is_abstract => {
+                let d = d
+                    .with_label(format!("{what} has type `{f}`"))
+                    .with_note(format!("`{}`'s parameter has no polarity mark, so `{gf}` and `{ge}` must match exactly", ty(t)));
+                // Advice to change the type's module only where the user
+                // can: in its own package (SPEC §6 rule 7).
+                if self.package_of(&self.g.tys[t.0 as usize].module) == self.package_of(&self.cur) {
+                    d.with_help(format!("if `{}` only holds values of its parameter, its module can mark it `+`", ty(t)))
+                } else {
+                    d
+                }
+            }
             (Variance::Inv, _) => d
                 .with_label(format!("{what} has type `{f}`"))
                 .with_note(format!("`{gf}` and `{ge}` must match exactly here: the type is used both as input and as output"))
