@@ -4,15 +4,18 @@
 //!
 //! - Numbers join by the hull of their ranges (#616), keeping any other
 //!   refinement as the disjunction of the values' predicates.
-//! - A refinement joins by the disjunction of the predicates; a type
-//!   without one in a place has none there in the join.
+//! - A refinement joins by the disjunction of the predicates, each under
+//!   its branch's path condition (where it is about values in scope at the
+//!   join); a type without one in a place, and without a condition, leaves
+//!   none there.
 //! - A type constructor's arguments join where it is covariant in them,
 //!   meet where it is contravariant, and must be the same where it is
 //!   invariant (no join otherwise).
 //! - A function type: a function that may be any of them. Its parameter
 //!   meets: each one's preconditions, under that branch's path condition
 //!   where it is about values in scope at the join, otherwise as they
-//!   are; its result joins: the disjunction of the postconditions.
+//!   are; its result joins: the disjunction of the postconditions, each
+//!   under its branch's condition.
 
 use super::interval::Range;
 use super::refine::Variance;
@@ -124,9 +127,17 @@ impl Elab {
     fn path_condition(&self, cx: &Cx, bcx: &Cx, facts: usize) -> Vec<(Val, String)> {
         let mut out = Vec::new();
         for (_, f) in bcx.facts.iter().skip(facts) {
-            if !self.val_in_scope(f, bcx.lvl(), cx.lvl()) {
-                continue;
-            }
+            let f = if self.val_in_scope(f, bcx.lvl(), cx.lvl()) {
+                f.clone()
+            } else {
+                // A `match` arm's equation (`o == Some x`) binds the
+                // pattern's names: outside the arm, which constructor it is.
+                match self.con_test(bcx, f, cx) {
+                    Some(t) => t,
+                    None => continue,
+                }
+            };
+            let f = &f;
             let text = shown_fact(self.show_val(cx, f));
             // A fact about a name the program never wrote.
             if text.contains('$') {
@@ -135,6 +146,31 @@ impl Elab {
             out.push((f.clone(), text));
         }
         out
+    }
+
+    /// For a fact `v == C …` of branch context `bcx` whose `v` is in `cx`:
+    /// that `v` is a `C`, a `match` on it, over `cx`.
+    fn con_test(&self, bcx: &Cx, f: &Val, cx: &Cx) -> Option<Val> {
+        let Val::Neutral(Head::Prim(Prim::Eq, args), sp) = f else { return None };
+        let (Some(v), Some(Val::Con(c, all)), true) = (args.first(), args.get(1), sp.is_empty()) else { return None };
+        if !self.val_in_scope(v, bcx.lvl(), cx.lvl()) {
+            return None;
+        }
+        let n = self.g.cons[c.0 as usize].fields.len();
+        // Where every other constructor has no fields, as `v != None` says.
+        let params: Vec<Val> = all[..all.len().saturating_sub(n)].to_vec();
+        let others: Vec<ConId> = self.g.tys[self.g.cons[c.0 as usize].ty.0 as usize].ctors.iter().copied().filter(|o| o != c).collect();
+        if others.iter().all(|o| self.g.cons[o.0 as usize].fields.is_empty()) && params.iter().all(|p| self.val_in_scope(p, bcx.lvl(), cx.lvl())) {
+            let tests = others.into_iter().map(|o| Self::prim_val(Prim::Ne, vec![v.clone(), Val::Con(o, params.clone().into())]));
+            // A type of one constructor: nothing to test.
+            return tests.reduce(|a, b| {
+                let (a, b) = (quote(&self.g, cx.lvl(), &a), quote(&self.g, cx.lvl(), &b));
+                self.eval(cx, &self.if_tm(a, b, self.bool_lit(false)))
+            });
+        }
+        let case = CaseTm { branches: vec![(*c, n, self.bool_lit(true))], lits: Vec::new(), default: Some(self.bool_lit(false)) };
+        let test = Tm::Case(Rc::new(quote(&self.g, cx.lvl(), v)), Rc::new(case));
+        Some(Self::prim_val(Prim::Eq, vec![self.eval(cx, &test), self.bool_val(true)]))
     }
 
     /// The join (`Co`) or meet (`Contra`) of `sides`' types, which unify, in
@@ -178,7 +214,7 @@ impl Elab {
             let mut others: Vec<Vec<Layer>> = layers.into_iter().map(|ls| ls.into_iter().filter(|x| !x.range).collect()).collect();
             // Where the hull holds more than the ranges do (`n <= 9` and
             // `n >= 21`), each value's range is part of what it says.
-            if pol == Variance::Co && !contiguous(&rs) {
+            if pol == Variance::Co && (!contiguous(&rs) || known.iter().any(|s| !s.guard.is_empty())) {
                 let nat = crate::core::is_nat(&self.g, &base);
                 for (ls, r) in others.iter_mut().zip(&rs) {
                     let env = crate::core::Env::from(vec![subj.clone()]);
@@ -211,18 +247,25 @@ impl Elab {
         let mut out: Vec<(Tm, String)> = Vec::new();
         match pol {
             Variance::Co => {
-                if layers.iter().any(|ls| ls.is_empty()) {
+                // Each side: its condition, then its predicates. One with
+                // neither may be any value: nothing to say.
+                let parts: Vec<Vec<(Tm, String)>> = sides
+                    .iter()
+                    .zip(&layers)
+                    .map(|(s, ls)| s.guard.iter().map(|(g, t)| (tm(g), t.clone())).chain(ls.iter().map(|x| (tm(&x.val), x.text.clone()))).collect())
+                    .collect();
+                if parts.iter().any(|p| p.is_empty()) {
                     return out;
                 }
                 let mut texts: Vec<String> = Vec::new();
                 let mut disj: Option<Tm> = None;
-                for ls in &layers {
-                    let conj = ls.iter().map(|x| tm(&x.val)).reduce(|a, b| self.if_tm(a, b, self.bool_lit(false))).expect("a predicate");
-                    let text = ls.iter().map(|x| operand(&x.text, &[" or ", " implies "])).collect::<Vec<_>>().join(" and ");
+                for p in parts {
+                    let text = p.iter().map(|(_, t)| operand(t, &[" or ", " implies "])).collect::<Vec<_>>().join(" and ");
                     if texts.contains(&text) {
                         continue;
                     }
                     texts.push(text);
+                    let conj = p.into_iter().map(|(t, _)| t).reduce(|a, b| self.if_tm(a, b, self.bool_lit(false))).expect("a predicate");
                     disj = Some(match disj {
                         None => conj,
                         Some(d) => self.if_tm(d, self.bool_lit(true), conj),

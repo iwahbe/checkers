@@ -1,7 +1,8 @@
 module join_refinements
 
 # An `if` whose type is inferred has its branches' join: refinements by the
-# disjunction of their predicates, at any depth, whichever branch is first.
+# disjunction of their predicates, each under its branch's condition, at any
+# depth, whichever branch is first.
 
 import std.cown (Cown)
 
@@ -10,6 +11,18 @@ type Odd = n~Int, n % 2 == 1
 
 fn either c e o -> r : c~Bool, e~Even, o~Odd, r~(n~Int, n % 2 == 0 or n % 2 == 1)
     let x = if c then e else o
+    x
+
+# The type says which branch gives what.
+fn pick c e o -> r : c~Bool, e~Even, o~Odd, r~Int, c implies r % 2 == 0
+    let x = if c then e else o
+    x
+
+# An arm's condition outside it: which constructor.
+fn by_match k e o -> r : k~Option Int, e~Even, o~Odd, r~Int, k == None implies r % 2 == 1
+    let x = match k
+        Some _ -> e
+        None   -> o
     x
 
 # E0450: an `Odd` may be the value.
@@ -34,9 +47,15 @@ fn lit c -> r : c~Bool, r~(n~Nat, 1 <= n, n <= 8)
 fn str s -> r : s~String, r~String
     s
 
-# E0201, showing the join.
+# E0201, showing the join, and an arm's condition.
 fn show_it c e o -> r : c~Bool, e~Even, o~Odd, r~String
     let x = if c then e else o
+    str x
+
+fn show_match k e o -> r : k~Option Int, e~Even, o~Odd, r~String
+    let x = match k
+        Some _ -> e
+        None   -> o
     str x
 
 # A cown's contents must match: no join, each branch against the first.

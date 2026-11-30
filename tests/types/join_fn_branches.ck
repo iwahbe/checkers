@@ -50,12 +50,26 @@ fn seven c -> r : c~Bool, r~Int
 fn two_below c -> r : c~Bool, not c, r~Int
     (if c then above else below) 2
 
-# An arm's pattern says nothing outside it: every arm's preconditions.
+# An arm's condition outside it is which constructor `o` is.
 fn by_match o -> r : o~Option Int, r~Int
     let f = match o
         Some _ -> above
         None   -> below
     f 5
+
+# E0450: `above 2` where `o` is a `Some`.
+fn by_match_two o -> r : o~Option Int, r~Int
+    let f = match o
+        Some _ -> above
+        None   -> below
+    f 2
+
+# Only `below` is called.
+fn by_match_none o -> r : o~Option Int, r~Int
+    let f = match o
+        Some _ -> above
+        None   -> below
+    if o == None then f 2 else 0
 
 fn small x -> r : x~Int, r~Int, r < 10
     0
