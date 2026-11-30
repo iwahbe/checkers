@@ -1,8 +1,0 @@
-(set-option :produce-unsat-cores true)
-(set-option :produce-models true)
-(set-option :timeout 60000)
-(set-option :reproducible-resource-limit 20000)
-(set-logic ALL)
-(assert (not false))
-(check-sat)
-(get-unsat-core)
