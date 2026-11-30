@@ -186,6 +186,10 @@ impl crate::known::Graph for Static {
         self.hashes[id as usize]
     }
 
+    fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
     fn parts(&self, id: u32) -> &[u32] {
         self.node(id).parts()
     }
