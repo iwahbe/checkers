@@ -568,3 +568,67 @@ check model.holds (context SHAPED) NIL_M (App (Is 0 1) [TL_XS])
 check model.holds_all (context SHAPED) CONS_3 (term.facts (context SHAPED))
 check list.all (\t -> model.has_value (context SHAPED) CONS_3 t) (cert.terms (context SHAPED) (goal SHAPED) (Refutation SHAPED_STEPS))
 check model.holds (context SHAPED) CONS_3 (goal SHAPED)
+
+# ── The `Invalid` theorem, from outside ─────────────────────────────────────
+# `smt.cert`'s theorems about a refuted query, used as a module that imports
+# them would: through exported statements only. A proof isn't given the
+# value of a closed computation such as `cert.checks (context AND) …` (a
+# value known at compile time reaches only a place that expects a
+# constant), so each lemma takes those facts as premises, and a `check`
+# beside it shows they hold.
+
+# `p` is `(+ n 1)`; the fact `(= (p 1) 2)` holds, and the goal is `false`.
+# Refuted in a model that says nothing, since unfolding needs no answer.
+let PLAIN = b"(set-logic ALL)(define-fun p ((n Int)) Int (+ n 1))(assert (= (p 1) 2))(assert (not false))(check-sat)"
+let SILENT = model.without_arrays (\_ _ -> None) (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check model.refutes (context PLAIN) (goal PLAIN) SILENT
+
+# The `Invalid` theorem at it: given that `p` terminates, the fact holds and
+# the goal is false in the completed model.
+lemma plain_invalid fuel_of : fuel_of~(Nat -> List Value -> Nat),
+                              refuted: model.refutes (context PLAIN) (goal PLAIN) SILENT,
+                              terminates: (forall n d vs : n~Nat, d~term.Def, vs~List Value, list.contains (term.defs (context PLAIN)) (n, d),
+                                           model.values_of_sorts (context PLAIN) (model.completed_base (context PLAIN) SILENT) (term.var_sorts d.params) vs,
+                                           model.unfolds_within (context PLAIN) SILENT n vs (fuel_of n vs))
+    ensures model.holds_all (context PLAIN) (model.completed (context PLAIN) SILENT fuel_of) (term.facts (context PLAIN))
+        and model.fails (context PLAIN) (model.completed (context PLAIN) SILENT fuel_of) (goal PLAIN)
+    proof
+        have cert.invalid_sound (context PLAIN) (goal PLAIN) SILENT fuel_of
+
+# `checks_sound`'s premises, met in the completed model of any model that
+# refutes `AND`, at `GOOD`'s terms: `AND` has no definitions, so
+# `terminates` asks nothing (`checks AND GOOD` and `term.defs (context AND)
+# == []` are `check`ed above).
+lemma and_premises m fuel_of : m~Model, fuel_of~(Nat -> List Value -> Nat),
+                               checked: cert.checks (context AND) (goal AND) (Refutation GOOD),
+                               no_defs: term.defs (context AND) == [],
+                               model.refutes (context AND) (goal AND) m,
+                               buildable: (forall t : t~Term, list.contains (cert.terms (context AND) (goal AND) (Refutation GOOD)) t,
+                                           model.buildable (context AND) m t)
+    ensures model.holds (context AND) (model.completed (context AND) m fuel_of) (goal AND)
+    proof
+        let c = context AND
+        let g = goal AND
+        let cm = model.completed c m fuel_of
+        have model.refutes_is c g m
+        have cert.invalid_sound c g m fuel_of
+        have cert.steps_booleans c g (Refutation GOOD)
+        have cert.completed_frame c g m fuel_of (cert.terms_of c g GOOD)
+        have cert.checks_sound c g (Refutation GOOD) cm
+
+# So no model refutes `AND` at which `GOOD`'s terms are buildable.
+lemma and_never_refuted m : m~Model,
+                            checked: cert.checks (context AND) (goal AND) (Refutation GOOD),
+                            no_defs: term.defs (context AND) == [],
+                            buildable: (forall t : t~Term, list.contains (cert.terms (context AND) (goal AND) (Refutation GOOD)) t,
+                                        model.buildable (context AND) m t)
+    ensures not (model.refutes (context AND) (goal AND) m)
+    proof
+        if model.refutes (context AND) (goal AND) m
+            have cert.never_both (context AND) (goal AND) (Refutation GOOD) m (\_ _ -> 0)
+        else
+            auto
+
+# The `buildable` premise is met, at a model that says nothing.
+check list.all (\t -> model.buildable (context AND) SILENT t) (cert.terms (context AND) (goal AND) (Refutation GOOD))

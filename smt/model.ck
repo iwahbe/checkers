@@ -130,7 +130,8 @@
 #   `terminates` (below, beside `completed_total`), is asked of every
 #   definition, a `define-fun` too. That a `define-fun` meets it is not
 #   yet proved: by `term.plain_bodies` its body applies only functions
-#   numbered below its own, so by induction on that number it would.
+#   numbered below its own, so by induction on that number it would
+#   (#984: `plain_fuel`, `plains_terminate`).
 #   `terminates` is asked at the values of `completed_base`, which at an
 #   array sort are fewer than SMT-LIB's arrays (see there). No lemma brings
 #   it to SMT-LIB's values, since nothing in Checkers speaks of them;
@@ -139,7 +140,13 @@
 #   a sort that contains an array sort, and at every sort that contains
 #   none, `completed_base`'s values are SMT-LIB's.
 #
-# Together: a query is never both `Valid` and `Invalid`.
+# Together: a query is never both `Valid` and `Invalid`
+# (`cert.never_both`), under two hypotheses: `terminates`, and that every
+# term of the certificate is `buildable` for the refuting model, which
+# `cert.checks` doesn't ask (a certificate with another term needs arrays
+# the normal forms don't name, #858). Not yet shown: that the certificates
+# `smt.solve` gives have only buildable terms when the query's are, which
+# `never_both` needs to speak of `solve`'s answers.
 #
 # Proved so far: both statements (`cert.checks_sound`, and
 # `cert.checks_sound_everywhere` from it and `total_has_value`), resting on
@@ -149,7 +156,10 @@
 # gives is of its term's sort in every model (`eval_of_sort`, and
 # `eval_constructed` at a datatype), and what a constructor's
 # application, a tester and a selector mean (`con_meaning`, `is_meaning`,
-# `sel_meaning`). The `Invalid` theorem is still owed; for it, so far: a
+# `sel_meaning`). The `Invalid` theorem (`cert.invalid_sound`, with
+# `terminates` its hypothesis), what `refutes` asks (`refutes_is`), the
+# frame at a certificate's terms (`cert.completed_frame`), and
+# `cert.never_both`. On the way: a
 # definite answer of unfolding is the answer at more fuel
 # (`unfolding_more_fuel`); the base completion (`completed_base`) keeps
 # every definite answer of unfolding in `normal_arrays`, where `refutes`
@@ -162,7 +172,9 @@
 # term a value (`completed_has_value`), and keeps every definite answer of
 # unfolding at a buildable term (`completed_refines`); given `terminates`
 # and `refutes c goal m`, it satisfies every definition's equation
-# (`completed_defines`).
+# (`completed_defines`). Its arrays satisfy the laws at every point
+# (`completed_arrays_ok`), and it answers every read and build of an array
+# but `lambda`'s at a storable sort (`completed_arrays_total`).
 #
 # `before` is a strict total order on values (`before_irreflexive`,
 # `before_transitive`, `before_total`). Every sort of a context without
@@ -1763,6 +1775,43 @@ export fn refutes c goal m -> r : c~Context, goal~Term, m~Model, r~Bool
         and defs_array_free c
         and buildable c m goal and all_buildable c m (term.facts c) and facts_hold_unfolding c n (term.facts c)
         and eval_unfolding c n goal == Ok (Truth False)
+
+# Some of what `refutes` asks, for the modules it is sealed from: the goal
+# is a closed `Bool` term, `c` has no axioms, and the goal and every fact
+# can be built (`buildable`) and, unfolding in `normal_arrays` of `m`,
+# every fact is true and the goal false. It is one direction: these don't
+# give `refutes`, which also asks `defs_run`, `without_lambda`,
+# `defs_store_normal` and `defs_array_free`, and this lemma doesn't state
+# them.
+export lemma refutes_is c goal m : c~Context, goal~Term, m~Model, refutes c goal m
+    ensures term.sort_of (term.signature c) [] goal == Ok Bool and term.axioms c == [] and buildable c m goal
+        and eval_unfolding c (normal_arrays (term.signature c) m) goal == Ok (Truth False)
+        and (forall t : t~Term, list.contains (term.facts c) t
+             implies buildable c m t and eval_unfolding c (normal_arrays (term.signature c) m) t == Ok (Truth True))
+    proof
+        have goal_bool c goal
+        have facts_all c m (normal_arrays (term.signature c) m) (term.facts c)
+
+lemma facts_all c m n ts : c~Context, m~Model, n~Model, ts~List Term, all_buildable c m ts, facts_hold_unfolding c n ts
+    ensures forall t : t~Term, list.contains ts t implies buildable c m t and eval_unfolding c n t == Ok (Truth True)
+    proof
+        have facts_listed c m n ts t
+
+lemma goal_bool c goal : c~Context, goal~Term, term.fact_ok c goal
+    ensures term.sort_of (term.signature c) [] goal == Ok Bool
+    proof
+        have term.fact_ok_def c goal
+        have term.check_term_def (term.signature c) [] goal Bool
+        match term.sort_of (term.signature c) [] goal
+            Ok s -> auto
+
+lemma facts_listed c m n ts t : c~Context, m~Model, n~Model, ts~List Term, t~Term, all_buildable c m ts,
+                                facts_hold_unfolding c n ts, list.contains ts t
+    ensures buildable c m t and eval_unfolding c n t == Ok (Truth True)
+    proof
+        match ts
+            []        -> auto
+            u :: rest -> if u == t then auto else have facts_listed c m n rest t
 
 # Whether no definition of `c` stores into an array whose index sort the
 # normal forms can't store at: `Opaque` for `m`'s domains (a datatype, an
@@ -7134,6 +7183,130 @@ lemma completed_stores c m fuel_of : c~Context, m~Model, fuel_of~(Nat -> List Va
             have completed_gives_arrays c m fuel_of s2 a2 a2 j2 j2 x2
         else
             auto
+
+# The completed model satisfies the array laws at every point, as
+# `normal_arrays` does (`normal_arrays_ok`). It keeps `normal_arrays`'
+# arrays, domains, reads and builds (`completed_is`, `completed_base_is`),
+# and names no `lambda`, so `lambda`'s law holds vacuously.
+export lemma completed_arrays_ok c m fuel_of : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat)
+    ensures forall s a b i j x env senv xs body : s~Sort, a~Nat, b~Nat, i~Value, j~Value, x~Value, env~List Value,
+                                                  senv~List Sort, xs~Sort, body~Term,
+                                                  arrays_ok_at c (completed c m fuel_of) s a b i j x env senv xs body
+    proof
+        have normal_arrays_ok c m
+        have completed_ok_at c m fuel_of s a b i j x env senv xs body
+
+# It answers every read and every build of an array but `lambda`'s where
+# the normal forms can store, as `normal_arrays_total`.
+export lemma completed_arrays_total c m fuel_of s a b i j x : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), s~Sort,
+                                                              a~Nat, b~Nat, i~Value, j~Value, x~Value,
+                                                              storable (term.signature c) m.domain s
+    ensures arrays_total_but_lambda c (completed c m fuel_of) s a b i j x
+    proof
+        have normal_arrays_total c m s a b i j x
+        have completed_gives_arrays c m fuel_of s a b i j x
+
+# A value is of a sort in the completed model exactly when it is in
+# `normal_arrays`: they have the same domains and arrays.
+lemma completed_of_sort c m fuel_of s v : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), s~Sort, v~Value
+    ensures of_sort c (completed c m fuel_of) s v == of_sort c (normal_arrays (term.signature c) m) s v
+    proof
+        have completed_array_in c m fuel_of
+        have of_sort_same c (completed c m fuel_of) (normal_arrays (term.signature c) m) s v
+
+# The laws at one point are `normal_arrays`' there.
+lemma completed_ok_at c m fuel_of s a b i j x env senv xs body : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat),
+                                                                 s~Sort, a~Nat, b~Nat, i~Value, j~Value, x~Value,
+                                                                 env~List Value, senv~List Sort, xs~Sort, body~Term,
+                                                                 arrays_ok_at c (normal_arrays (term.signature c) m) s a b i j x env senv xs body
+    ensures arrays_ok_at c (completed c m fuel_of) s a b i j x env senv xs body
+    proof
+        have completed_const_law c m fuel_of s x i
+        have completed_store_law c m fuel_of s a j x i
+        have completed_sum_law c m fuel_of s a b i
+        have completed_lambda_law c m fuel_of s env senv xs body i
+        have completed_ext_law c m fuel_of s a b
+
+# The completed model's array fields are `normal_arrays`', and it names no
+# `lambda`.
+lemma completed_fields c m fuel_of s k l i j x env senv xs body : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat),
+                                                                  s~Sort, k~Nat, l~Nat, i~Value, j~Value, x~Value,
+                                                                  env~List Value, senv~List Sort, xs~Sort, body~Term
+    ensures (completed c m fuel_of).array_in s k == (normal_arrays (term.signature c) m).array_in s k
+        and (completed c m fuel_of).select s k i == (normal_arrays (term.signature c) m).select s k i
+        and (completed c m fuel_of).const s x == (normal_arrays (term.signature c) m).const s x
+        and (completed c m fuel_of).store s k j x == (normal_arrays (term.signature c) m).store s k j x
+        and (completed c m fuel_of).sum s k l == (normal_arrays (term.signature c) m).sum s k l
+        and (completed c m fuel_of).lambda s env senv xs body == None
+        and (completed c m fuel_of).differ s k l == (normal_arrays (term.signature c) m).differ s k l
+    proof
+        have completed_is c m fuel_of 0 [] s k l i j x x env senv xs body 0 s [] 0 0 0 []
+        have completed_base_is c m s k l i j x x env senv xs body
+
+lemma completed_const_law c m fuel_of s x i : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), s~Sort, x~Value,
+                                              i~Value, const_law c (normal_arrays (term.signature c) m) s x i
+    ensures const_law c (completed c m fuel_of) s x i
+    proof
+        match s
+            Arr ix w ->
+                have completed_of_sort c m fuel_of ix i
+                have completed_of_sort c m fuel_of w x
+                match (normal_arrays (term.signature c) m).const s x
+                    Some k -> have completed_fields c m fuel_of s k k i i x [] [] s (term.Var 0)
+                    None   -> have completed_fields c m fuel_of s 0 0 i i x [] [] s (term.Var 0)
+            _        -> auto
+
+lemma completed_store_law c m fuel_of s k j x i : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), s~Sort, k~Nat,
+                                                  j~Value, x~Value, i~Value,
+                                                  store_law c (normal_arrays (term.signature c) m) s k j x i
+    ensures store_law c (completed c m fuel_of) s k j x i
+    proof
+        match s
+            Arr ix w ->
+                have completed_of_sort c m fuel_of ix i
+                have completed_of_sort c m fuel_of ix j
+                have completed_of_sort c m fuel_of w x
+                have completed_fields c m fuel_of s k k i j x [] [] s (term.Var 0)
+                have sorted_at c (completed c m fuel_of) s k j x == sorted_at c (normal_arrays (term.signature c) m) s k j x
+                match (normal_arrays (term.signature c) m).store s k j x
+                    Some l -> have completed_fields c m fuel_of s l l i j x [] [] s (term.Var 0)
+                    None   -> auto
+            _        -> auto
+
+lemma completed_sum_law c m fuel_of s a b i : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), s~Sort, a~Nat, b~Nat,
+                                              i~Value, sum_law c (normal_arrays (term.signature c) m) s a b i
+    ensures sum_law c (completed c m fuel_of) s a b i
+    proof
+        match s
+            Arr ix Int ->
+                have completed_of_sort c m fuel_of ix i
+                have completed_of_sort c m fuel_of Int (Integer 0)
+                have completed_fields c m fuel_of s a b i i (Integer 0) [] [] s (term.Var 0)
+                have completed_fields c m fuel_of s b a i i (Integer 0) [] [] s (term.Var 0)
+                have sorted_at c (completed c m fuel_of) s a i (Integer 0) == sorted_at c (normal_arrays (term.signature c) m) s a i (Integer 0)
+                match (normal_arrays (term.signature c) m).sum s a b
+                    Some l -> have completed_fields c m fuel_of s l l i i (Integer 0) [] [] s (term.Var 0)
+                    None   -> auto
+            _          -> auto
+
+lemma completed_lambda_law c m fuel_of s env senv xs body i : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat),
+                                                              s~Sort, env~List Value, senv~List Sort, xs~Sort,
+                                                              body~Term, i~Value
+    ensures lambda_law c (completed c m fuel_of) s env senv xs body i
+    proof
+        have completed_fields c m fuel_of s 0 0 i i i env senv xs body
+
+lemma completed_ext_law c m fuel_of s a b : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), s~Sort, a~Nat, b~Nat,
+                                            ext_law c (normal_arrays (term.signature c) m) s a b
+    ensures ext_law c (completed c m fuel_of) s a b
+    proof
+        match s
+            Arr ix w ->
+                let i = (normal_arrays (term.signature c) m).differ s a b
+                have completed_of_sort c m fuel_of ix i
+                have completed_fields c m fuel_of s a b i i i [] [] s (term.Var 0)
+                have completed_fields c m fuel_of s b a i i i [] [] s (term.Var 0)
+            _        -> auto
 
 # In the completed model every closed term of the context that it can
 # evaluate (`buildable`) has a value: it answers every read
