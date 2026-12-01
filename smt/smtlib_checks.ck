@@ -9,7 +9,7 @@ module smtlib_checks
 
 import std.list
 import term
-import smtlib (Query, Layout, One, Under, Both)
+import smtlib (Query, Layout, One, Under, Both, Unless)
 
 let HEAD = b"(set-logic ALL)\n(declare-const n Int)\n(declare-fun f (Int) Int)\n"
 let TAIL = b"(assert (not (>= (f 1) 0)))\n(check-sat)\n"
@@ -61,3 +61,34 @@ check rendered DIFFER (Some [One, One, Under (Both [One, One])]) == Some DIFFER
 # apart, though `(=> (>= n 0) (and (>= n 1) (>= n 2)))` would say the same.
 let FACTS = HEAD ++ b"(assert (=> (>= n 0) (>= n 1)))\n(assert (=> (>= n 0) (>= n 2)))\n" ++ TAIL
 check rendered FACTS (Some [One, One, Under (Both [One, One])]) == Some FACTS
+
+# `(ite (not A) false B)`, how `ckc` writes `A and B`, with an axiom in
+# `B`: a fact and an axiom, as `SPLIT` is, written back as it was.
+let UNLESS = HEAD ++ b"(assert (ite (not (>= n 0)) false " ++ AXIOM ++ b"))\n" ++ TAIL
+check commands UNLESS == Some 4
+check rendered UNLESS None == Some UNLESS
+check rendered UNLESS (Some [One, One, Both [One, One]]) == Some SPLIT
+check rendered SPLIT (Some [One, One, Unless One One]) == Some UNLESS
+
+# Under a premise: the premise stays where it was, outside the `ite`.
+let UNLESS_UNDER = HEAD ++ b"(assert (=> (>= n 1) (ite (not (>= n 0)) false " ++ AXIOM ++ b")))\n" ++ TAIL
+check commands UNLESS_UNDER == Some 4
+check rendered UNLESS_UNDER None == Some UNLESS_UNDER
+
+# Nested, as `A and (B and forall …)` is written.
+let UNLESS_TWICE = HEAD ++ b"(assert (ite (not (>= n 0)) false (ite (not (>= n 1)) false " ++ AXIOM ++ b")))\n" ++ TAIL
+check commands UNLESS_TWICE == Some 5
+check rendered UNLESS_TWICE None == Some UNLESS_TWICE
+
+# With no axiom in `B`, an ordinary fact: one command, as before.
+let UNLESS_FACT = HEAD ++ b"(assert (ite (not (>= n 0)) false (>= n 1)))\n" ++ TAIL
+check commands UNLESS_FACT == Some 3
+check rendered UNLESS_FACT None == Some UNLESS_FACT
+
+# Near shapes are refused: `or` and `implies` as `ckc` writes them,
+# `(ite A false B)`, a `forall` in `A`, and a name.
+check commands (HEAD ++ b"(assert (ite (not (>= n 0)) " ++ AXIOM ++ b" true))\n" ++ TAIL) == None
+check commands (HEAD ++ b"(assert (ite (not (>= n 0)) true " ++ AXIOM ++ b"))\n" ++ TAIL) == None
+check commands (HEAD ++ b"(assert (ite (>= n 0) false " ++ AXIOM ++ b"))\n" ++ TAIL) == None
+check commands (HEAD ++ b"(assert (ite (not " ++ AXIOM ++ b") false (>= n 0)))\n" ++ TAIL) == None
+check commands (HEAD ++ b"(assert (! (ite (not (>= n 0)) false " ++ AXIOM ++ b") :named a))\n" ++ TAIL) == None

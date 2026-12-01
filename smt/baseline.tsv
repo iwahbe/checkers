@@ -3438,9 +3438,9 @@ forall_conjunct/554ca181ed05a940	valid/unsat
 forall_conjunct/9eed8ff571c6b43b	valid/unsat
 forall_conjunct/a0bebb899286abc0	unknown(incomplete)/sat
 forall_conjunct/ab5d2b077af82170	unknown(incomplete)/sat
-forall_conjunct/b103832230d08ca3	unreadable/unsat
+forall_conjunct/b103832230d08ca3	unknown(incomplete)/unsat/unpatterned
 forall_conjunct/ef9dbc4f2b433f21	unknown(incomplete)/sat
-forall_conjunct/f9b3b8aa0be24e5a	unreadable/unsat
+forall_conjunct/f9b3b8aa0be24e5a	unknown(incomplete)/unsat/unpatterned
 forall_counterexample/142544c6662fddad	unknown(incomplete)/sat
 forall_counterexample/18a20f80a80e2fa5	unknown(incomplete)/unsat/unpatterned
 forall_counterexample/37f30a280030e529	unknown(incomplete)/sat/unpatterned
