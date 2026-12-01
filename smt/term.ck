@@ -3465,3 +3465,307 @@ export lemma def_of_context c n d : c~Context, n~Nat, d~Def, list.contains (defs
     proof
         have defs_well_sorted c
         have defs_ok_in_contains c (defs c) n d
+
+# ── Subterms and instances of definitions ────────────────────────────────────
+# What `smt.cert`'s `Unfold` step names (#893): the closed subterms of the
+# terms a refutation uses, at whose values `cert.checks_sound` asks for the
+# definitions' equations, and a definition's body with its arguments put
+# in.
+
+# Every subterm of `ts` reached through applications only, in order: each
+# term, then, if it is an application, the same of its arguments. A
+# variable, a `let` and a `lambda` are kept whole, and nothing under them is
+# listed (nothing under a binder; a `let`'s bound terms, which aren't under
+# it, aren't listed either).
+export transparent fn closed_subterms ts -> r : ts~List Term, r~List Term
+    match ts
+        []        -> []
+        t :: rest ->
+            match t
+                App _ args -> t :: closed_subterms args ++ closed_subterms rest
+                _          -> t :: closed_subterms rest
+
+# `body` with each of its parameters, bound outside it, replaced by its
+# argument: `Var (j + i)` under `j` binders of the body is the argument
+# that `Var i` names at the top (`Var 0` the last of `args`). The
+# arguments are put in unshifted: meant for closed ones.
+export transparent fn instance_of body args -> r : body~Term, args~List Term, r~Term
+    instance_at 0 (list.reverse args) body
+
+# `t`, under `j` binders of the body, with the arguments `rargs` (the last
+# first) put in. The `None` arm isn't reached for a body of its
+# definition's sort with as many arguments as parameters (`instance_sort`):
+# every variable of such a body is bound in it or names a parameter.
+export transparent fn instance_at j rargs t -> r : j~Nat, rargs~List Term, t~Term, r~Term
+    match t
+        Var i          ->
+            if i < j
+                t
+            else
+                match list.head (list.drop (i - j) rargs)
+                    Some a -> a
+                    None   -> Var (i - list.length rargs)
+        App h args     -> App h (instances_at j rargs args)
+        Let binds body -> Let (binds_at j rargs binds) (instance_at (j + list.length binds) rargs body)
+        Lam x s body   -> Lam x s (instance_at (j + 1) rargs body)
+
+export transparent fn instances_at j rargs ts -> r : j~Nat, rargs~List Term, ts~List Term, r~List Term
+    match ts
+        []        -> []
+        t :: rest -> instance_at j rargs t :: instances_at j rargs rest
+
+export transparent fn binds_at j rargs bs -> r : j~Nat, rargs~List Term, bs~List (Name, Term), r~List (Name, Term)
+    match bs
+        []             -> []
+        (n, t) :: rest -> (n, instance_at j rargs t) :: binds_at j rargs rest
+
+# The definition of the `n`-th function: the first in `ds`.
+export transparent fn definition ds n -> r : ds~List (Nat, Def), n~Nat, r~Option Def
+    match ds
+        []             -> None
+        (g, d) :: rest -> if g == n then Some d else definition rest n
+
+# The first definition is one of them.
+export lemma definition_listed ds n d : ds~List (Nat, Def), n~Nat, d~Def, definition ds n == Some d
+    ensures list.contains ds (n, d)
+    proof
+        match ds
+            []             -> auto
+            (g, e) :: rest -> if g == n then auto else have definition_listed rest n d
+
+# How many variables, applications, `let`s and `lambda`s `t` has: a
+# measure for inductions over terms through a `let`'s bound terms.
+export transparent fn measure t -> n : t~Term, n~Nat
+    match t
+        Var _          -> 1
+        App _ args     -> 1 + measures args
+        Let binds body -> 1 + binds_measure binds + measure body
+        Lam _ _ body   -> 1 + measure body
+
+export transparent fn measures ts -> n : ts~List Term, n~Nat
+    match ts
+        []        -> 0
+        t :: rest -> measure t + measures rest
+
+export transparent fn binds_measure bs -> n : bs~List (Name, Term), n~Nat
+    match bs
+        []             -> 0
+        (_, t) :: rest -> measure t + binds_measure rest
+
+export lemma bind_terms_measure bs : bs~List (Name, Term)
+    ensures measures (bind_terms bs) == binds_measure bs
+    proof
+        match bs
+            []        -> auto
+            _ :: rest -> have bind_terms_measure rest
+
+# A term's sort in an environment is its sort in a longer one: the
+# variables it uses are the environment's first.
+export lemma sort_weaken sig e1 e2 t s : sig~Sig, e1~List Sort, e2~List Sort, t~Term, s~Sort, sort_of sig e1 t == Ok s
+    ensures sort_of sig (e1 ++ e2) t == Ok s
+    proof
+        decreasing (measure t, 0)
+        match t
+            Var i          ->
+                have sort_of_var sig e1 i
+                have sort_of_var sig (e1 ++ e2) i
+                have list.head_drop i e1
+                have list.drop_append_within i e1 e2
+            App h args     ->
+                have sort_of_app sig e1 h args
+                have sort_of_app sig (e1 ++ e2) h args
+                match sorts_of sig e1 args
+                    Ok ss -> have sorts_weaken sig e1 e2 args ss
+            Let binds body ->
+                have sort_of_let sig e1 binds body
+                have sort_of_let sig (e1 ++ e2) binds body
+                match sorts_of sig e1 (bind_terms binds)
+                    Ok ss ->
+                        have bind_terms_measure binds
+                        have sorts_weaken sig e1 e2 (bind_terms binds) ss
+                        have list.append_assoc (list.reverse ss) e1 e2
+                        have sort_weaken sig (list.reverse ss ++ e1) e2 body s
+            Lam x u body   ->
+                have sort_of_lam sig e1 x u body
+                have sort_of_lam sig (e1 ++ e2) x u body
+                match sort_of sig (u :: e1) body
+                    Ok b -> have sort_weaken sig (u :: e1) e2 body b
+
+export lemma sorts_weaken sig e1 e2 ts ss : sig~Sig, e1~List Sort, e2~List Sort, ts~List Term, ss~List Sort,
+                                            sorts_of sig e1 ts == Ok ss
+    ensures sorts_of sig (e1 ++ e2) ts == Ok ss
+    proof
+        decreasing (measures ts, 1)
+        match ts
+            []        ->
+                have sorts_of_nil sig e1
+                have sorts_of_nil sig (e1 ++ e2)
+            t :: rest ->
+                have sorts_of_cons sig e1 t rest
+                have sorts_of_cons sig (e1 ++ e2) t rest
+                match (sort_of sig e1 t, sorts_of sig e1 rest)
+                    (Ok s, Ok sr) ->
+                        have sort_weaken sig e1 e2 t s
+                        have sorts_weaken sig e1 e2 rest sr
+
+# Dropping past the first list drops the rest from the second. Local
+# because `std.list` states `drop` into an append only within the first list
+# (#896).
+export lemma drop_past n xs ys : n~Nat, xs~List a, ys~List a, n >= list.length xs
+    ensures list.drop n (xs ++ ys) == list.drop (n - list.length xs) ys
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have drop_past (n - 1) rest ys
+
+# As many sorts as terms.
+export lemma sorts_length sig env ts ss : sig~Sig, env~List Sort, ts~List Term, ss~List Sort, sorts_of sig env ts == Ok ss
+    ensures list.length ss == list.length ts
+    proof
+        match ts
+            []        -> have sorts_of_nil sig env
+            t :: rest ->
+                have sorts_of_cons sig env t rest
+                match (sort_of sig env t, sorts_of sig env rest)
+                    (Ok _, Ok sr) -> have sorts_length sig env rest sr
+
+# The `i`-th term has the `i`-th sort.
+export lemma sorts_nth sig env ts ss i : sig~Sig, env~List Sort, ts~List Term, ss~List Sort, i~Nat, sorts_of sig env ts == Ok ss
+    ensures match (list.head (list.drop i ts), list.head (list.drop i ss))
+        (Some t, Some s) -> sort_of sig env t == Ok s
+        (None, None)     -> True
+        _                -> False
+    proof
+        match ts
+            []        -> have sorts_of_nil sig env
+            t :: rest ->
+                have sorts_of_cons sig env t rest
+                match (sort_of sig env t, sorts_of sig env rest)
+                    (Ok _, Ok sr) -> if i == 0 then auto else have sorts_nth sig env rest sr (i - 1)
+
+# The terms of a `let` with arguments put in are its terms with them put in.
+export lemma bind_terms_at j rargs bs : j~Nat, rargs~List Term, bs~List (Name, Term)
+    ensures bind_terms (binds_at j rargs bs) == instances_at j rargs (bind_terms bs)
+    proof
+        match bs
+            []        -> auto
+            _ :: rest -> have bind_terms_at j rargs rest
+
+# Putting closed arguments of sorts `ps` in for the variables past `e`
+# keeps a term's sort.
+export lemma instance_at_sort sig e ps rargs t s : sig~Sig, e~List Sort, ps~List Sort, rargs~List Term, t~Term, s~Sort,
+                                                   sorts_of sig [] rargs == Ok ps, sort_of sig (e ++ ps) t == Ok s
+    ensures sort_of sig e (instance_at (list.length e) rargs t) == Ok s
+    proof
+        decreasing (measure t, 0)
+        have sorts_length sig [] rargs ps
+        match t
+            Var i          ->
+                have sort_of_var sig (e ++ ps) i
+                have sort_of_var sig e i
+                have list.head_drop i e
+                if i < list.length e
+                    have list.drop_append_within i e ps
+                else
+                    have drop_past i e ps
+                    have sorts_nth sig [] rargs ps (i - list.length e)
+                    match list.head (list.drop (i - list.length e) rargs)
+                        Some a -> have sort_weaken sig [] e a s
+            App h args     ->
+                have sort_of_app sig (e ++ ps) h args
+                have sort_of_app sig e h (instances_at (list.length e) rargs args)
+                match sorts_of sig (e ++ ps) args
+                    Ok ss -> have instances_at_sorts sig e ps rargs args ss
+            Let binds body ->
+                have sort_of_let sig (e ++ ps) binds body
+                have sort_of_let sig e (binds_at (list.length e) rargs binds) (instance_at (list.length e + list.length binds) rargs body)
+                have bind_terms_at (list.length e) rargs binds
+                have bind_terms_measure binds
+                match sorts_of sig (e ++ ps) (bind_terms binds)
+                    Ok ss ->
+                        have instances_at_sorts sig e ps rargs (bind_terms binds) ss
+                        have sorts_length sig (e ++ ps) (bind_terms binds) ss
+                        have bind_terms_length binds
+                        have binds_at_length (list.length e) rargs binds
+                        have list.append_assoc (list.reverse ss) e ps
+                        have list.length_reverse ss
+                        have list.length_append (list.reverse ss) e
+                        have instance_at_sort sig (list.reverse ss ++ e) ps rargs body s
+            Lam x u body   ->
+                have sort_of_lam sig (e ++ ps) x u body
+                have sort_of_lam sig e x u (instance_at (list.length e + 1) rargs body)
+                match sort_of sig (u :: (e ++ ps)) body
+                    Ok b -> have instance_at_sort sig (u :: e) ps rargs body b
+
+export lemma instances_at_sorts sig e ps rargs ts ss : sig~Sig, e~List Sort, ps~List Sort, rargs~List Term, ts~List Term,
+                                                       ss~List Sort, sorts_of sig [] rargs == Ok ps,
+                                                       sorts_of sig (e ++ ps) ts == Ok ss
+    ensures sorts_of sig e (instances_at (list.length e) rargs ts) == Ok ss
+    proof
+        decreasing (measures ts, 1)
+        match ts
+            []        ->
+                have sorts_of_nil sig (e ++ ps)
+                have sorts_of_nil sig e
+            t :: rest ->
+                have sorts_of_cons sig (e ++ ps) t rest
+                have sorts_of_cons sig e (instance_at (list.length e) rargs t) (instances_at (list.length e) rargs rest)
+                match (sort_of sig (e ++ ps) t, sorts_of sig (e ++ ps) rest)
+                    (Ok s, Ok sr) ->
+                        have instance_at_sort sig e ps rargs t s
+                        have instances_at_sorts sig e ps rargs rest sr
+
+export lemma bind_terms_length bs : bs~List (Name, Term)
+    ensures list.length (bind_terms bs) == list.length bs
+    proof
+        match bs
+            []        -> auto
+            _ :: rest -> have bind_terms_length rest
+
+export lemma binds_at_length j rargs bs : j~Nat, rargs~List Term, bs~List (Name, Term)
+    ensures list.length (binds_at j rargs bs) == list.length bs and (binds_at j rargs bs == []) == (bs == [])
+    proof
+        match bs
+            []        -> auto
+            _ :: rest -> have binds_at_length j rargs rest
+
+# The sorts of a list reversed are its sorts reversed.
+export lemma sorts_reverse sig env ts ss : sig~Sig, env~List Sort, ts~List Term, ss~List Sort, sorts_of sig env ts == Ok ss
+    ensures sorts_of sig env (list.reverse ts) == Ok (list.reverse ss)
+    proof
+        match ts
+            []        -> have sorts_of_nil sig env
+            t :: rest ->
+                have sorts_of_cons sig env t rest
+                match (sort_of sig env t, sorts_of sig env rest)
+                    (Ok x, Ok sr) ->
+                        have sorts_reverse sig env rest sr
+                        have list.reverse_cons_append rest t []
+                        have list.reverse_cons_append sr x []
+                        have list.append_nil (list.reverse (t :: rest))
+                        have list.append_nil (list.reverse (x :: sr))
+                        have sorts_append sig env (list.reverse rest) [t] (list.reverse sr) [x]
+
+# The sorts of an append are the sorts of its parts.
+export lemma sorts_append sig env xs ys sx sy : sig~Sig, env~List Sort, xs~List Term, ys~List Term, sx~List Sort, sy~List Sort,
+                                                sorts_of sig env xs == Ok sx, sorts_of sig env ys == Ok sy
+    ensures sorts_of sig env (xs ++ ys) == Ok (sx ++ sy)
+    proof
+        match xs
+            []        -> have sorts_of_nil sig env
+            t :: rest ->
+                have sorts_of_cons sig env t rest
+                have sorts_of_cons sig env t (rest ++ ys)
+                match (sort_of sig env t, sorts_of sig env rest)
+                    (Ok _, Ok sr) -> have sorts_append sig env rest ys sr sy
+
+# An instance at closed arguments of their parameters' sorts has the
+# body's sort.
+export lemma instance_sort sig params body args s : sig~Sig, params~List (Name, Sort), body~Term, args~List Term, s~Sort,
+                                                    sort_of sig (binder_env params) body == Ok s,
+                                                    sorts_of sig [] args == Ok (var_sorts params)
+    ensures sort_of sig [] (instance_of body args) == Ok s
+    proof
+        have binder_env_def params
+        have sorts_reverse sig [] args (var_sorts params)
+        have instance_at_sort sig [] (binder_env params) (list.reverse args) body s

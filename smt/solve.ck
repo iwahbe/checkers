@@ -34,6 +34,7 @@ import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Da
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
+import cert (Unfold, IteThen, IteElse)
 import cert (Linear, EqLe, EqGe, Split, LenNonneg, LenUnit, LenConcat)
 import euf
 import lia
@@ -250,6 +251,9 @@ fn step_hash s -> h : s~Step, h~Nat
         EqLe a b          -> mix (mix 15 (hash a 3)) (hash b 3)
         EqGe a b          -> mix (mix 16 (hash a 3)) (hash b 3)
         Split a b         -> mix (mix 17 (hash a 3)) (hash b 3)
+        Unfold n args     -> hash_all args 2 (mix 22 n)
+        IteThen t         -> mix 23 (hash t 3)
+        IteElse t         -> mix 24 (hash t 3)
         LenNonneg t       -> mix 18 (hash t 3)
         LenUnit x         -> mix 20 (hash x 3)
         LenConcat xs      -> hash_all xs 2 21
@@ -332,6 +336,9 @@ fn step_size s -> r : s~Step, r~Nat
         Distinct t u     -> 1 + term.size t + term.size u
         Inject t u _     -> 1 + term.size t + term.size u
         Shape x _        -> 1 + term.size x
+        Unfold _ args    -> 1 + term.sizes args
+        IteThen t        -> 1 + term.size t
+        IteElse t        -> 1 + term.size t
         LenNonneg t      -> 1 + term.size t
         LenUnit x        -> 1 + term.size x
         LenConcat xs     -> 1 + term.sizes xs
@@ -824,7 +831,9 @@ fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step,
 # about the size (`term.size`) of each atom it builds (not all of it for a
 # `Structure` of a term under a `let`, #919); for `Linear`, also
 # `cert.farkas`'s check (`lia.farkas_cost`); for `Shape`, finding its
-# subject's sort. The cost is found by walking the step's terms, which is
+# subject's sort; for `Unfold`, finding the definition among the context's,
+# looking for a `lambda` in its body and arguments (all of them, under
+# binders too: `term.measure`), and the instance it builds. The cost is found by walking the step's terms, which is
 # no longer than the cost; so when the work left falls short, at most that
 # walk was done unpaid. `step_inputs` is given only the steps the theory
 # checks make, never `Fact`, `NotGoal` or `Resolve`: their arms are there
@@ -853,6 +862,13 @@ fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
         Shape x k        ->
             let n = term.size x
             1 + k + n + (3 + fields_of c x k) * (1 + n)
+        Unfold n args    ->
+            let ds = term.defs c
+            match term.definition ds n
+                Some d -> 2 + list.length ds + term.measure d.body + term.measures args + term.size (term.instance_of d.body args)
+                None   -> 1 + list.length ds
+        IteThen t        -> 3 + 2 * term.size t
+        IteElse t        -> 3 + 2 * term.size t
         LenNonneg t      -> 3 + 2 * term.size t
         LenUnit x        -> 5 + term.size x
         LenConcat xs     -> 4 + 3 * term.sizes xs + 2 * list.length xs
