@@ -41,7 +41,8 @@ import euf
 import lia
 
 # How much work `solve` may do, in its own units (#72, design 5): one unit
-# per term looked at, per clause made, per literal numbered, and in the
+# per term looked at, per clause made, per literal numbered, per atom and
+# per bucket when the atoms' table grows (`number_all`), and in the
 # search per clause looked at in propagation, per literal looked at in
 # conflict analysis, and per variable looked at to decide; the theory
 # checks charge by the size of what they walk (`term.size`) and, in
@@ -134,12 +135,17 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
 # since the last round (all of them in the first), the last of `inputs`;
 # the others' clauses are `done`, the last first, over the atoms of
 # `table`, which keep their numbers from round to round (`number_all`).
+# Clause `i` is input `i`'s (`refutation_of` relies on it): of the
+# lengths, that `done` and `fresh` together are as many as `inputs` is
+# stated.
 # `known` are the steps added so far, and `shapes` the `Shape`s the
 # query's terms may call for, found in the first round (`candidates`) and
 # never again. Every round spends work, so the rounds end.
 fn rounds p goal lim inputs fresh table done known shapes budget round -> r : p~Prepared c, goal~Term, lim~Limits,
                                                                               inputs~List Input, fresh~List Input,
                                                                               table~Atoms, done~List (List Nat),
+                                                                              list.length done + list.length fresh
+                                                                              == list.length inputs,
                                                                               known~Steps, shapes~List Candidate,
                                                                               budget~Nat, budget <= lim.work,
                                                                               round~Nat, r~Outcome c goal lim
@@ -149,6 +155,8 @@ fn rounds p goal lim inputs fresh table done known shapes budget round -> r : p~
     if not numbered.done
         Outcome (Unknown OutOfWork None) (lim.work - numbered.left) 0 round
     else
+        # Reversed in a walk as long as the clauses, which the search
+        # charges a unit each for before anything else (`start_units`).
         let clauses = list.reverse numbered.backwards
         let found = cdcl.search_clauses numbered.atoms.count clauses numbered.left
         let work = lim.work - found.left
@@ -200,7 +208,7 @@ fn rounds p goal lim inputs fresh table done known shapes budget round -> r : p~
                                                     if not more.done
                                                         Outcome (Unknown OutOfWork None) lim.work 0 round
                                                     else if found != [] or more.steps != []
-                                                        again p goal lim inputs numbered more.known cands.list (found ++ more.steps) more.left budget round
+                                                        again p goal lim inputs numbered.atoms numbered.backwards more.known cands.list (found ++ more.steps) more.left budget round
                                                     else if a.complete
                                                         Outcome (Unknown Incomplete None) (lim.work - more.left) 0 round
                                                     else
@@ -227,7 +235,7 @@ fn rounds p goal lim inputs fresh table done known shapes budget round -> r : p~
                                             if not more.done
                                                 Outcome (Unknown OutOfWork None) lim.work 0 round
                                             else
-                                                again p goal lim inputs numbered more.known cands.list (found ++ more.steps) more.left budget round
+                                                again p goal lim inputs numbered.atoms numbered.backwards more.known cands.list (found ++ more.steps) more.left budget round
             Failed what                   -> Outcome (Unknown (Unsupported ("the search erred: " ++ what)) None) work 0 round
             Exhausted                     -> Outcome (Unknown OutOfWork None) work 0 round
 
@@ -374,7 +382,7 @@ fn step_size s -> r : s~Step, r~Nat
         LenUnit x        -> 1 + term.size x
         LenConcat xs     -> 1 + term.sizes xs
 
-fn flatten xss -> r : xss~List (List Step), r~List Step
+fn flatten xss -> r : xss~List (List a), r~List a
     match xss
         []         -> []
         xs :: rest -> xs ++ flatten rest
@@ -391,13 +399,17 @@ fn insert_all steps known -> r : steps~List Step, known~Steps, r~Steps
                     insert_all rest (Steps (array.set bs b (s :: bucket)) (count + 1) weight)
 
 # The next round, with the steps `fresh` added, from the work `left`: a
-# unit for the round, and the clauses' (`step_inputs`).
-fn again p goal lim inputs numbered known shapes fresh left budget round -> r : p~Prepared c, goal~Term, lim~Limits,
-                                                                                inputs~List Input, numbered~Numbered,
-                                                                                known~Steps,
-                                                                                shapes~List Candidate, fresh~List Step, left~Nat,
-                                                                                budget~Nat, left <= budget, budget <= lim.work,
-                                                                                round~Nat, r~Outcome c goal lim
+# unit for the round, and the clauses' (`step_inputs`). `table` and `done`
+# are the atoms and the clauses (the last first) of `inputs` so far, kept
+# for the next round to number only the new inputs (`rounds`).
+fn again p goal lim inputs table done known shapes fresh left budget round -> r : p~Prepared c, goal~Term, lim~Limits,
+                                                                                  inputs~List Input, table~Atoms,
+                                                                                  done~List (List Nat),
+                                                                                  list.length done == list.length inputs,
+                                                                                  known~Steps,
+                                                                                  shapes~List Candidate, fresh~List Step, left~Nat,
+                                                                                  budget~Nat, left <= budget, budget <= lim.work,
+                                                                                  round~Nat, r~Outcome c goal lim
     decreasing (budget, 0)
     let c = p.context
     if left == 0
@@ -406,7 +418,8 @@ fn again p goal lim inputs numbered known shapes fresh left budget round -> r : 
         match step_inputs c goal fresh (left - 1)
             Some made ->
                 if made.done
-                    rounds p goal lim (inputs ++ made.inputs) made.inputs numbered.atoms numbered.backwards known shapes made.left (round + 1)
+                    have list.length_append inputs made.inputs
+                    rounds p goal lim (inputs ++ made.inputs) made.inputs table done known shapes made.left (round + 1)
                 else
                     Outcome (Unknown OutOfWork None) lim.work 0 round
             None      ->
@@ -562,7 +575,8 @@ lemma extends_trans a b c : a~List Term, b~List Term, c~List Term, extends a b, 
 
 # The clauses of the inputs, over numbered atoms (`cdcl`'s literals), the
 # last first (`backwards`), and the work left after numbering them: one
-# unit per literal. `done` is false if the work ran out first.
+# unit per literal, and the table's growth (`number_all`). `done` is false
+# if the work ran out first.
 record Numbered
     atoms~Atoms
     backwards~List (List Nat)
@@ -588,11 +602,14 @@ fn buckets_for n size -> r : n~Nat, size~Nat, size >= 1, r~Nat, r >= 1
 # (`rehash`: a unit per atom and per bucket). The atoms numbered before
 # keep their numbers (`extends`).
 fn number_all atoms inputs done budget -> r : atoms~Atoms, inputs~List Input, done~List (List Nat), budget~Nat,
-                                              r~Numbered, r.left <= budget, extends r.atoms.terms atoms.terms
+                                              r~Numbered, r.left <= budget, extends r.atoms.terms atoms.terms,
+                                              not r.done or list.length r.backwards == list.length done + list.length inputs
     match inputs
         []        -> Numbered atoms done budget True
         i :: rest ->
             let k = list.length i.lits
+            # `k` counts the literals, not the new atoms among them: the
+            # table may grow sooner than it needs to, never later.
             let grows = atoms.count + k > len atoms.buckets
             let size = if grows then buckets_for (atoms.count + k) (len atoms.buckets) else len atoms.buckets
             let cost = k + (if grows then atoms.count + size else 0)
@@ -608,12 +625,7 @@ fn number_all atoms inputs done budget -> r : atoms~Atoms, inputs~List Input, do
 # `atoms` in a table of `size` buckets: each atom hashed again, with its
 # number.
 fn rehash atoms size -> r : atoms~Atoms, size~Nat, size >= 1, r~Atoms, r.terms == atoms.terms
-    Atoms (rehashed (flat (array.to_list atoms.buckets)) (array.repeat size [])) atoms.terms atoms.count
-
-fn flat bss -> r : bss~List (List (Term, Nat)), r~List (Term, Nat)
-    match bss
-        []         -> []
-        bs :: rest -> bs ++ flat rest
+    Atoms (rehashed (flatten (array.to_list atoms.buckets)) (array.repeat size [])) atoms.terms atoms.count
 
 fn rehashed pairs bs -> r : pairs~List (Term, Nat), bs~Array (List (Term, Nat)), len bs >= 1,
                             r~Array (List (Term, Nat)), len r == len bs
@@ -644,7 +656,9 @@ record Numbering
     atoms~Atoms
     number~Nat
 
-# The number of atom `t`, given it if it has none.
+# The number of atom `t`, given it if it has none. Each new atom copies
+# the buckets (`array.set` while `atoms` still holds them, #987): O(number
+# of buckets), not charged, until #987 is fixed.
 fn atom_number atoms t -> r : atoms~Atoms, t~Term, r~Numbering, extends r.atoms.terms atoms.terms
     let b = hash t 3 % len atoms.buckets
     let bucket = atoms.buckets[b]
@@ -1991,3 +2005,21 @@ check FIRST.left == 1000 - (2 + 4) and len FIRST.atoms.buckets == 4
 check SECOND.left == 1000 - 2 and SECOND.atoms.count == 2
 check SECOND.backwards == (numbered_clauses [IN_X, IN_Y] 1000).backwards
 check SECOND.backwards == [[2, 0], [0, 2]]
+
+# A table with atoms grows: three new atoms after `FIRST`'s two, five in
+# four buckets, so it grows to sixteen first, charged the three literals,
+# the two atoms hashed again and the sixteen buckets. Every earlier atom
+# keeps its number; the new ones come after. One unit less, and the
+# growth is what runs out.
+let LE_1 = Lit True (App (Prim term.Le) [CX, App (Num 1) []])
+let LE_2 = Lit True (App (Prim term.Le) [CX, App (Num 2) []])
+let LE_3 = Lit True (App (Prim term.Le) [CX, App (Num 3) []])
+let IN_3 = Input [LE_1, LE_2, LE_3] (Fact 2)
+let GROWN = number_all FIRST.atoms [IN_3] FIRST.backwards 1000
+
+check GROWN.done and GROWN.left == 1000 - (3 + 2 + 16) and len GROWN.atoms.buckets == 16
+check list.map (\l -> (atom_number GROWN.atoms l.atom).number) [LE_X, LE_Y, LE_1, LE_2, LE_3] == [0, 1, 2, 3, 4]
+check (atom_number GROWN.atoms LE_X.atom).atoms.count == 5
+check GROWN.backwards == (numbered_clauses [IN_X, IN_3] 1000).backwards
+check (number_all FIRST.atoms [IN_3] FIRST.backwards (3 + 2 + 16)).done
+check not (number_all FIRST.atoms [IN_3] FIRST.backwards (3 + 2 + 15)).done
