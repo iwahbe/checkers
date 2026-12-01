@@ -13,7 +13,9 @@
 # out, equality's axioms as `Refl`, `Symm`, `Trans` and `Cong` steps, and
 # the search runs again with them (theory clauses on demand). The same
 # e-graph gives the datatype steps it calls for (`SelCon`, `IsCon`,
-# `Distinct`, `Inject`, `Shape`, #799), which go to the next round too. An
+# `Distinct`, `Inject`, `Shape`, #799), which go to the next round too, as
+# do the length steps of the sequences the atoms measure (`LenNonneg`,
+# `LenUnit`, `LenConcat`, #986), which arithmetic then uses. An
 # assignment equality doesn't rule out is checked against linear integer
 # arithmetic (`smt.lia`, #798): a conflict gives a `Linear` step, with the
 # `EqLe`, `EqGe` and e-graph steps giving its literals that aren't atoms;
@@ -30,7 +32,7 @@ module solve
 import std.array
 import std.list
 import term (Term, Context, ConstOf, Var, App, Let, Lam)
-import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Data)
+import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Data, SeqLen, SeqUnit, SeqConcat)
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
@@ -258,8 +260,8 @@ fn step_hash s -> h : s~Step, h~Nat
         EqGe a b          -> mix (mix 16 (hash a 3)) (hash b 3)
         Split a b         -> mix (mix 17 (hash a 3)) (hash b 3)
         LenNonneg t       -> mix 18 (hash t 3)
-        LenUnit x         -> mix 20 (hash x 3)
-        LenConcat xs      -> hash_all xs 2 21
+        LenUnit x         -> mix 19 (hash x 3)
+        LenConcat xs      -> hash_all xs 2 20
 
 fn hash_lits ls h -> r : ls~List Lit, h~Nat, r~Nat
     match ls
@@ -784,12 +786,14 @@ fn equality c atoms values shapes budget -> r : c~Context, atoms~Array Term, val
         if not p.done
             Assessed NoWork p.graph [] 0
         else
-            checked_graph c s p.graph u.pairs shapes p.left
+            checked_graph c atoms s p.graph u.pairs shapes p.left
 
-# The conflicts and datatype steps of the e-graph `g` of the atoms `s`,
-# `unequal` the numbers of the sides of the equalities assigned false.
-fn checked_graph c s g unequal shapes left -> r : c~Context, s~Kinds, g~euf.Egraph, unequal~List (Nat, Nat),
-                                                  shapes~List Candidate, left~Nat, r~Assessed, r.left <= left
+# The conflicts, datatype steps and length steps of the e-graph `g` of the
+# atoms `s`, `unequal` the numbers of the sides of the equalities assigned
+# false.
+fn checked_graph c atoms s g unequal shapes left -> r : c~Context, atoms~Array Term, s~Kinds, g~euf.Egraph,
+                                                        unequal~List (Nat, Nat), shapes~List Candidate, left~Nat,
+                                                        r~Assessed, r.left <= left
     let a = unequal_conflicts g unequal [] left
     let e = match a.found
         Conflicts first -> predicate_conflicts g s.holds s.fails first a.left
@@ -799,7 +803,11 @@ fn checked_graph c s g unequal shapes left -> r : c~Context, s~Kinds, g~euf.Egra
         Short  -> Assessed Short g [] e.left
         _      ->
             let d = datatypes c g s.holds shapes e.left
-            if d.done then Assessed e.found g d.steps d.left else Assessed NoWork g [] 0
+            if not d.done
+                Assessed NoWork g [] 0
+            else
+                let q = sequences_of (array.to_list atoms) d.left
+                if q.done then Assessed e.found g (d.steps ++ q.steps) q.left else Assessed NoWork g [] 0
 
 # How an explanation within the work left ended, for `Checked`: its steps,
 # or why there are none.
@@ -953,7 +961,7 @@ fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
             1 + k + ctors + term.sort_cost (term.signature c) [] x + (3 + fields) * (1 + n)
         LenNonneg t      -> 3 + 2 * term.size t
         LenUnit x        -> 5 + term.size x
-        LenConcat xs     -> 4 + 3 * term.sizes xs + 2 * list.length xs
+        LenConcat xs     -> 5 + 3 * term.sizes xs + 2 * list.length xs
 
 fn lits_size ls -> r : ls~List Lit, r~Nat
     match ls
@@ -1485,6 +1493,59 @@ fn candidate c h args -> r : c~Context, h~Head, args~List Term, r~Option Candida
         (Is _ k, [x])    -> Some (Candidate x k (Some (App h args)))
         (Sel d _ _, [x]) -> if one_constructor (term.signature c) d then Some (Candidate x 0 None) else None
         _                -> None
+
+# ── Sequence lengths ─────────────────────────────────────────────────────────
+# The length steps the atoms call for (#986): for each `(seq.len s)` among
+# the atoms and their subterms (not looking under a `let` or a `lambda`, as
+# `candidates`), `LenNonneg s`; and `LenUnit x` where `s` is `(seq.unit x)`,
+# `LenConcat xs` where `s` is `(seq.++ xs…)`. Arithmetic then has the
+# lengths as linear facts about the `seq.len` terms, which it takes as
+# opaque. Finite: each `s` is a subterm of the atoms; a `LenConcat`'s new
+# atoms are the lengths of its parts, subterms too, which the next round's
+# walk sees, one level a round; and `fresh_of` drops the steps already
+# added. Charged as `candidates` is: a unit per term looked at and per term
+# of its bucket in the table of those seen, and a unit per step made.
+
+# The length steps of `atoms`, within `budget`, in a table sized for them as
+# `Atoms` is (`buckets_for`).
+fn sequences_of atoms budget -> r : atoms~List Term, budget~Nat, r~Instances, r.left <= budget
+    sequences atoms (Seen (array.repeat (buckets_for (4 * list.length atoms) 1) [])) [] budget
+
+fn sequences todo seen acc budget -> r : todo~List Term, seen~Seen, acc~List Step, budget~Nat, r~Instances,
+                                         r.left <= budget
+    decreasing budget
+    match todo
+        []        -> Instances (list.reverse acc) budget True
+        t :: rest ->
+            let n = len seen.buckets
+            let b = if n == 0 then 0 else hash t 3 % n
+            let bucket = if b < n then seen.buckets[b] else []
+            let cost = 1 + list.length bucket
+            if cost > budget
+                Instances [] 0 False
+            else if list.contains bucket t or b >= n
+                sequences rest seen acc (budget - cost)
+            else
+                let more = Seen (array.set seen.buckets b (t :: bucket))
+                match t
+                    App h args ->
+                        let found = length_steps h args
+                        let k = list.length found
+                        if cost + k > budget
+                            Instances [] 0 False
+                        else
+                            sequences (args ++ rest) more (list.reverse found ++ acc) (budget - cost - k)
+                    _          -> sequences rest more acc (budget - cost)
+
+# The length steps `(h args…)` calls for, if it is a `seq.len`.
+fn length_steps h args -> r : h~Head, args~List Term, r~List Step
+    match (h, args)
+        (Prim SeqLen, [s]) ->
+            match s
+                App (Prim SeqUnit) [x]  -> [LenNonneg s, LenUnit x]
+                App (Prim SeqConcat) xs -> [LenNonneg s, LenConcat xs]
+                _                       -> [LenNonneg s]
+        _                  -> []
 
 fn one_constructor sig d -> r : sig~term.Sig, d~Nat, r~Bool
     d < len sig.datatypes and list.length sig.datatypes[d].ctors == 1
