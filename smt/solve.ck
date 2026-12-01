@@ -34,7 +34,7 @@ import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Da
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
-import cert (Linear, EqLe, EqGe, Split)
+import cert (Linear, EqLe, EqGe, Split, LenNonneg, LenUnit, LenConcat)
 import euf
 import lia
 
@@ -257,6 +257,9 @@ fn step_hash s -> h : s~Step, h~Nat
         EqLe a b          -> mix (mix 15 (hash a 3)) (hash b 3)
         EqGe a b          -> mix (mix 16 (hash a 3)) (hash b 3)
         Split a b         -> mix (mix 17 (hash a 3)) (hash b 3)
+        LenNonneg t       -> mix 18 (hash t 3)
+        LenUnit x         -> mix 20 (hash x 3)
+        LenConcat xs      -> hash_all xs 2 21
 
 fn hash_lits ls h -> r : ls~List Lit, h~Nat, r~Nat
     match ls
@@ -358,6 +361,9 @@ fn step_size s -> r : s~Step, r~Nat
         Distinct t u     -> 1 + term.size t + term.size u
         Inject t u _     -> 1 + term.size t + term.size u
         Shape x _        -> 1 + term.size x
+        LenNonneg t      -> 1 + term.size t
+        LenUnit x        -> 1 + term.size x
+        LenConcat xs     -> 1 + term.sizes xs
 
 fn flatten xss -> r : xss~List (List Step), r~List Step
     match xss
@@ -945,6 +951,9 @@ fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
             let n = term.size x
             let (fields, ctors) = fields_of c x k
             1 + k + ctors + term.sort_cost (term.signature c) [] x + (3 + fields) * (1 + n)
+        LenNonneg t      -> 3 + 2 * term.size t
+        LenUnit x        -> 5 + term.size x
+        LenConcat xs     -> 4 + 3 * term.sizes xs + 2 * list.length xs
 
 fn lits_size ls -> r : ls~List Lit, r~Nat
     match ls
