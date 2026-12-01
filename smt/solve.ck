@@ -1305,13 +1305,16 @@ fn opaque g ls ns acc budget -> r : g~euf.Egraph, ls~List (Lit, Origin), ns~List
 # the reached leaves' sizes summed and `m` how many, the e-graph has at
 # most `euf.leaf_count g + m` leaves at each: `s (euf.leaf_count g + m)`.
 fn adding_cost g ts -> r : g~euf.Egraph, ts~List Term, r~Nat
-    let (s, m) = leaves_in ts (0, 0)
-    term.sizes ts + (if m == 0 then 0 else s * (euf.leaf_count g + m))
+    term.sizes ts + adding_leaves g ts
 
 # `adding_cost g [t]`, `n` being `t`'s size, known already.
 fn adding_sized g t n -> r : g~euf.Egraph, t~Term, n~Nat, r~Nat
-    let (s, m) = leaves_in [t] (0, 0)
-    n + (if m == 0 then 0 else s * (euf.leaf_count g + m))
+    n + adding_leaves g [t]
+
+# `adding_cost`'s comparisons of leaves, without the sizes.
+fn adding_leaves g ts -> r : g~euf.Egraph, ts~List Term, r~Nat
+    let (s, m) = leaves_in ts (0, 0)
+    if m == 0 then 0 else s * (euf.leaf_count g + m)
 
 # What `euf.lookup` costs on each of `ts`: as `adding_cost`, but it adds
 # no leaf: `s (euf.leaf_count g)`.
@@ -1656,9 +1659,9 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 # last of them (`last`), and the sequences measured (`measured`). A later
 # round walks only the atoms after the first `walked`: they are the ones
 # walked before, since a round's inputs are the round before's and more
-# after them (`again` appends them) and `number_all` numbers atoms as
-# it first meets them, keeping their numbers; and each step they called for is among the
-# known steps (`fresh_of`). That is checked, not assumed: the atom at
+# after them (`again` appends them) and `number_all` numbers atoms as it
+# first meets them, keeping their numbers; and each step they called for
+# is among the known steps (`fresh_of`). That is checked, not assumed: the atom at
 # `walked - 1` must be `last`, else the round answers `Unsupported`
 # (`Unexpected`), never `Incomplete` with lengths unlooked at.
 record Walk
@@ -1815,7 +1818,7 @@ fn at_lengths xs acc -> r : xs~List Term, acc~(Measuring, Nat), r~(Measuring, Na
             at_lengths rest (m1, n + k)
 
 # For each measured sequence `s`, the length steps at the units and
-# concatenations of its class in the e-graph `g` (`within`): the e-graph
+# concatenations of its class in the e-graph `g` (`steps_within`): the e-graph
 # joins `(seq.len s)` to theirs, so arithmetic has them through an
 # equality such as `(= s (seq.++ a b))`. `s` is added to `g` first, so
 # that congruence finds its class where `s` is in no equality or
@@ -1825,16 +1828,18 @@ fn at_lengths xs acc -> r : xs~List Term, acc~(Measuring, Nat), r~(Measuring, Na
 # subterms of the round's atoms, each closed and of its sort (the
 # search's atoms are, `model.boolean`, as `run` asks); and the measured
 # sequences, subterms of the atoms too. So every unit and concatenation of
-# a class is too, and each step `within` makes at one is one `run`
+# a class is too, and each step `steps_within` makes at one is one `run`
 # accepts: `(seq.unit x)` of a closed term, or `(seq.++ xs…)` of at least
 # two of one sequence sort. Charged, per sequence: adding it
 # (`adding_cost`, its size the one stored) and comparing its class with
 # those looked in, done before the test, as `step_cost`'s walk is; and in
 # a new class, a unit per member and per step made, the steps made before
-# the test. Adding a sequence closes the e-graph within its fuel; if it
-# runs out (`euf.complete`), a merge may be missing: not expected (a new
-# node has no uses), and the pass ends (`complete` false), never
-# `Incomplete` with classes unlooked at.
+# the test. Adding a sequence closes the e-graph within its fuel; if
+# this addition runs out (`euf.complete` before it and not after), a
+# merge may be missing: not expected (a new node has no uses), and the
+# pass ends (`complete` false), never `Incomplete` with classes unlooked
+# at. An e-graph incomplete before (`equality`'s own merges) doesn't end
+# it.
 fn in_classes g measured roots acc budget -> r : g~euf.Egraph, measured~List (Term, Nat), roots~List Nat, acc~List Step,
                                                  budget~Nat, r~ClassSteps, r.left <= budget
     match measured
@@ -1846,31 +1851,48 @@ fn in_classes g measured roots acc budget -> r : g~euf.Egraph, measured~List (Te
             let looked = adding + list.length roots
             if looked > budget
                 ClassSteps [] 0 False True
-            else if not (euf.complete g1)
+            else if euf.complete g and not (euf.complete g1)
                 ClassSteps [] (budget - looked) False False
             else if list.contains roots k
                 in_classes g1 rest roots acc (budget - looked)
             else
                 let members = euf.members g1 k
-                let m = class_lengths g1 members (Measuring acc 0 [])
-                let cost = looked + list.length members + m.made
-                if cost > budget then ClassSteps [] 0 False True else in_classes g1 rest (k :: roots) m.steps (budget - cost)
+                let (steps, made) = class_lengths g1 members (acc, 0)
+                let cost = looked + list.length members + made
+                if cost > budget then ClassSteps [] 0 False True else in_classes g1 rest (k :: roots) steps (budget - cost)
 
 record ClassSteps
     steps~List Step
     left~Nat
     done~Bool
-    # Whether every addition's closure finished (`euf.complete`).
+    # Whether no addition lost the e-graph's completeness
+    # (`euf.complete`).
     complete~Bool
 
-# The length steps at the units and concatenations among `ks` (`within`),
-# onto `acc`.
-fn class_lengths g ks acc -> r : g~euf.Egraph, ks~List Nat, acc~Measuring, r~Measuring
+# The length steps at the units and concatenations among `ks`
+# (`steps_within`), onto `acc`.
+fn class_lengths g ks acc -> r : g~euf.Egraph, ks~List Nat, acc~(List Step, Nat), r~(List Step, Nat)
     match ks
         []        -> acc
-        k :: rest ->
-            let (m, _) = within (euf.term_of g k) acc
-            class_lengths g rest m
+        k :: rest -> class_lengths g rest (steps_within (euf.term_of g k) acc)
+
+# `within`'s steps alone, onto `acc` (the latest first, with how many
+# were made): no size (a member's isn't charged) and nothing recorded as
+# measured.
+fn steps_within s acc -> r : s~Term, acc~(List Step, Nat), r~(List Step, Nat)
+    let (steps, made) = acc
+    match s
+        App (Prim SeqUnit) [x]  -> (LenUnit x :: steps, made + 1)
+        App (Prim SeqConcat) xs -> steps_at_lengths xs (LenConcat xs :: steps, made + 1)
+        _                       -> acc
+
+# `at_length`'s steps alone at each of `xs`, onto `acc`.
+fn steps_at_lengths xs acc -> r : xs~List Term, acc~(List Step, Nat), r~(List Step, Nat)
+    match xs
+        []        -> acc
+        x :: rest ->
+            let (steps, made) = acc
+            steps_at_lengths rest (steps_within x (LenNonneg x :: steps, made + 1))
 
 fn one_constructor sig d -> r : sig~term.Sig, d~Nat, r~Bool
     d < len sig.datatypes and list.length sig.datatypes[d].ctors == 1
@@ -2227,14 +2249,19 @@ check (fresh_of [EqLe CX CY, EqGe CX CY, Split CX CY] (steps_for 1) [] 1000).lef
       == 1000 - 3 * (3 + 1) - (3 + 2 * 3) - 3 * 3
 check list.map (\s -> step_hash s % 2) [EqLe CX CY, EqGe CX CY, Split CX CY] == [0, 0, 0]
 
-# The length pass's charge on a concatenation nested `n` deep, of size
+# `sequences`' charge on a concatenation nested `n` deep, of size
 # `3 n + 1`, is linear in `n`: its `seq.len` a unit, its size twice (once
 # to compare it, once for `at_length`'s descent), and the `4 n + 1` steps
 # made (at each level `LenNonneg` and `LenConcat`, and the unit's
 # `LenNonneg` and `LenUnit`; and `LenNonneg` of the innermost). The same
 # `seq.len` again costs its size and one comparison of that size, and
-# makes no step; so does a part's, measured on the way (`2 n + 1` of
-# them). These pin the charge and the steps made, not the work done: a
+# makes no step; so does a part's, measured on the way (`2 n` of them;
+# `measured` has `s` too). These pin `sequences`' charge and the steps it
+# makes, not the work done, and not the round's: `in_classes` looks in
+# each measured sequence's class, a part's too, and makes the steps at
+# its units and concatenations again (`fresh_of` drops them, charged):
+# `2 n² + 2 n + 1` steps, measured at `n` 10, 20 and 40 (221, 841 and
+# 3281, charged 558, 2013 and 7623). And not the work: a
 # `check` sees values, and `at_length_steps`, the reference, is the
 # quadratic copy the accumulators replaced, which would pass them too.
 fn nest n -> t : n~Nat, t~Term
@@ -2256,8 +2283,9 @@ check list.length (sequences [DEEP, DEEP] [] [] 100000).measured == 2001
 check list.length (sequences [DEEP, App (Prim SeqLen) [nest 999]] [] [] 100000).steps == 4001
 
 # The next round: `LenConcat`'s atoms bring the length of every part, each
-# measured in this one, so no step is made again (rather than `2 n²` or
-# so, each part's own again).
+# measured in this one, so `sequences` makes no step again (rather than
+# each part's own again). This pins `sequences`, not the round:
+# `in_classes` makes each part's class's steps again in this round too.
 fn part_lengths n -> r : n~Nat, r~List Term
     decreasing n
     if n == 0 then [App (Prim SeqLen) [CX]] else App (Prim SeqLen) [nest (n - 1)] :: App (Prim SeqLen) [App (Prim SeqUnit) [CX]] :: part_lengths (n - 1)
@@ -2286,7 +2314,7 @@ fn each_steps xs -> r : xs~List Term, r~List Step
         x :: rest -> at_length_steps x ++ each_steps rest
 
 # The carried walk is checked: the atom at `walked - 1` must be the last
-# walked, else the round answers `Changed`.
+# walked, else the round answers `Unsupported` (`Unexpected`).
 let WALKED = Walk True 2 (Some CY) []
 
 check still_first (array.from_list [CX, CY, CX]) WALKED
