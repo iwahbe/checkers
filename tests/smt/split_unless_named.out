@@ -1,0 +1,4 @@
+-- stdout
+(error "line 4 column 12: an assertion of facts and `forall`s joined by `and` or `(ite (not A) false …)` is in the subset `ckc` writes only without a name: it is read as several assertions")
+-- stderr
+-- exit 1
