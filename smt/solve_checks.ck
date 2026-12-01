@@ -233,15 +233,15 @@ fn upto i n -> r : i~Nat, n~Nat, i <= n, r~List Nat
 # again each round and told from new ones by their hash (`fresh_of`), in 3
 # rounds whatever the size. The work grows with the square of the size, as
 # the search's does for as many clauses of two literals with no datatype
-# at all: 9626, 26641, 84645, 286793 and 1053675 at 25, 50, 100, 200 and
+# at all: 9845, 27081, 85525, 288553 and 1057195 at 25, 50, 100, 200 and
 # 400 (`check [worked (one_class 25) 10000000, …] == []` shows them). It is
 # charged, so a smaller budget runs out rather than running on: with one
 # unit less than it used, the same query runs out.
 let ONE_CLASS = one_class 200
 
 check solved ONE_CLASS 1000000 == Proved
-check worked ONE_CLASS 1000000 == 286793
-check solved ONE_CLASS 286792 == GaveUp OutOfWork
+check worked ONE_CLASS 1000000 == 288553
+check solved ONE_CLASS 288552 == GaveUp OutOfWork
 
 # Running out of work at any point is `OutOfWork`, never `Incomplete`: a
 # selector of a datatype of two constructors, with no tester, at every
@@ -268,7 +268,7 @@ check not_out SELECTOR 0 SELECTOR_WORK == []
 
 # `f` applied 16 times, in a comparison: adding it to the e-graph walks it
 # (`adding_cost`, its size).
-check worked (bounded 16) 100000 == 653
+check worked (bounded 16) 100000 == 651
 
 # `(f (let ((a x)) a))`-like terms: `let`s are leaves of the e-graph, each
 # compared with every leaf there is (`adding_cost`).
@@ -282,35 +282,35 @@ fn summed_leaves n -> b : n~Nat, b~Bytes
 let FIVE_LEAVES = ints (b"(assert (<= " ++ summed_leaves 5 ++ b" 0))") (b"(< " ++ summed_leaves 5 ++ b" 1)")
 
 check solved FIVE_LEAVES 100000 == Proved
-check worked FIVE_LEAVES 100000 == 2509
+check worked FIVE_LEAVES 100000 == 2507
 
 # An equality assigned false between a `let` leaf's application and `y`:
 # `Split` looks its terms up (`lookup_cost`).
 let SPLIT_LEAF = ints (b"(assert (<= " ++ let_leaf 1 ++ b" y))(assert (<= y " ++ let_leaf 1 ++ b"))") (b"(= " ++ let_leaf 1 ++ b" y)")
 
 check solved SPLIT_LEAF 100000 == Proved
-check worked SPLIT_LEAF 100000 == 1748
+check worked SPLIT_LEAF 100000 == 1731
 
 # A datatype of six constructors: `Shape x 0`, triggered by its tester,
 # counts them (`step_cost`).
 let SIX = b"(set-logic ALL)(declare-datatypes ((C 0)) (((c0 (v Int)) (c1) (c2) (c3) (c4) (c5))))(declare-const x C)(assert (is-c0 x))(assert (not (= x (c0 (v x)))))(check-sat)"
 
 check solved SIX 100000 == Proved
-check worked SIX 100000 == 119
+check worked SIX 100000 == 117
 
 # The same with a `let` as the subject: looking it up for `Shape`
 # compares it with every leaf (`lookup_cost`).
 let SIX_LEAF = b"(set-logic ALL)(declare-datatypes ((C 0)) (((c0 (v Int)) (c1) (c2) (c3) (c4) (c5))))(declare-const x C)(assert (is-c0 (let ((b x)) b)))(assert (not (= (let ((b x)) b) (c0 (v (let ((b x)) b))))))(check-sat)"
 
 check solved SIX_LEAF 100000 == Proved
-check worked SIX_LEAF 100000 == 186
+check worked SIX_LEAF 100000 == 184
 
 # A field of sort `Bool`: the equality `SelCon` names is a connective, so
 # its structure is added, its sort found first (`bool_structure`).
 let FLAG = b"(set-logic ALL)(declare-datatypes ((B 0)) (((mk (flag Bool)))))(declare-const x B)(declare-const p Bool)(assert (= x (mk p)))(assert (not (= (flag x) p)))(check-sat)"
 
 check solved FLAG 100000 == Proved
-check worked FLAG 100000 == 825
+check worked FLAG 100000 == 784
 
 # Equalities between selections from terms of a deep sort: finding their
 # sort (`term.sort_cost`: the selector's field instantiated) costs more as
@@ -324,17 +324,17 @@ fn boxed n -> src : n~Nat, src~Bytes
         ++ boxes n ++ b")(declare-const r " ++ boxes n ++ b")(assert (= (unbox p) (unbox q)))(assert (= (unbox q) (unbox r)))(assert (not (= (unbox p) (unbox r))))(check-sat)"
 
 check solved (boxed 1) 100000 == Proved and solved (boxed 8) 100000 == Proved
-check worked (boxed 1) 100000 == 246 and worked (boxed 8) 100000 == 288
+check worked (boxed 1) 100000 == 243 and worked (boxed 8) 100000 == 285
 
 # A predicate true of one application and false of another whose arguments
 # are equal: comparing them adds the arguments again (`congruence`).
-check worked (euf b"(assert (= a b))(assert (p (f (f (f (f a))))))" b"(p (f (f (f (f b)))))") 100000 == 618
+check worked (euf b"(assert (= a b))(assert (p (f (f (f (f a))))))" b"(p (f (f (f (f b)))))") 100000 == 654
 
 # A long multiplier: `10^30 x <= 5` and `x >= 1`.
 let LONG_MULTIPLIER = ints b"(assert (<= (* 1000000000000000000000000000000 x) 5))" b"(< x 1)"
 
 check solved LONG_MULTIPLIER 100000 == Proved
-check worked LONG_MULTIPLIER 100000 == 416
+check worked LONG_MULTIPLIER 100000 == 414
 
 # ── Small inputs stay cheap ──────────────────────────────────────────────────
 # Each proved within a bound that the size of what is written gives: no
@@ -342,7 +342,7 @@ check worked LONG_MULTIPLIER 100000 == 416
 # cost.
 
 # Eight factors 2 of `x`, and Horner's form seven deep: each a word, a few
-# dozen nodes, two rounds (621 and 921).
+# dozen nodes, two rounds (619 and 919).
 fn times_two n -> b : n~Nat, b~Bytes
     decreasing n
     if n == 0 then b"x" else b"(* 2 " ++ times_two (n - 1) ++ b")"
@@ -357,7 +357,7 @@ fn below b -> src : b~Bytes, src~Bytes
 check solved (below (times_two 8)) 1000000 == Proved and worked (below (times_two 8)) 1000000 < 1000
 check solved (below (horner 7)) 1000000 == Proved and worked (below (horner 7)) 1000000 < 1000
 
-# A sum of 30 constants, bounded twice (10379): `cert.collect` compares each
+# A sum of 30 constants, bounded twice (10377): `cert.collect` compares each
 # of the conflict's 60 terms with those collected before it, which is
 # quadratic, and `cert.farkas` runs it twice, when arithmetic checks its
 # conflict and when the step's clause is made (`lia.farkas_cost`, about
@@ -371,8 +371,8 @@ let THIRTY = b"(set-logic ALL)" ++ bytes.concat (list.map (\i -> b"(declare-cons
 
 check solved THIRTY 1000000 == Proved and worked THIRTY 1000000 < 12000
 
-# Five `let` leaves (2509), above; and a numeral of 100 digits, six words,
-# so 36 an operation (2973).
+# Five `let` leaves (2507), above; and a numeral of 100 digits, six words,
+# so 36 an operation (2971).
 let HUNDRED_DIGITS = b"1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
 let LONG_BOUND = ints (b"(assert (<= x " ++ HUNDRED_DIGITS ++ b"))") (b"(< x (+ " ++ HUNDRED_DIGITS ++ b" 1))")
 
