@@ -192,3 +192,18 @@ check lia.farkas_cost BOTH_SIDES [1, WORD_PAST] == lia.farkas_cost BOTH_SIDES [1
 # (`made`), numbering their terms, making the rows (sorting each one's 30
 # terms), the elimination, and `cert.farkas`'s check of the conflict.
 check (lia.refute [yes (op Le (sum_of 30) (int 0)), yes (op Ge (sum_of 30) (int 1))] 1000000).left == 1000000 - 10581
+
+# A product of two sums is a term `cert.sum_of` keeps whole, which
+# `cert.collect` compares at its size: `S <= 0` and `S >= 1`, `S` four such
+# products `(* A x_j)` with `A` a sum of 10 terms (19 nodes; a product of
+# 21), have 8 terms of 21 nodes each, 8 * 21 in all (the sums of the
+# terms' sizes, `s`), each operation a word's (`c`, 1). (Counting a
+# product as one node, as an opaque term is, gave `s` 8.)
+fn products n -> t : n~Nat, t~Term
+    decreasing n
+    if n <= 1 then op Mul (sum_of 10) (var 1) else op Add (op Mul (sum_of 10) (var n)) (products (n - 1))
+
+let NONLINEAR = [yes (op Le (products 4) (int 0)), yes (op Ge (products 4) (int 1))]
+check term.size (op Mul (sum_of 10) (var 1)) == 21
+check lia.farkas_cost NONLINEAR [1, 1]
+      == lia.made (op Le (products 4) (int 0)) + lia.made (op Ge (products 4) (int 1)) + 2 + 8 * (1 + 8 * 21 + 2 * 1)

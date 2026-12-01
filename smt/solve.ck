@@ -561,18 +561,18 @@ fn number_lits atoms lits done -> r : atoms~Atoms, lits~List Lit, done~List Nat,
 
 # The number of atom `t`, given it if it has none.
 fn atom_number atoms t -> r : atoms~Atoms, t~Term, r~(Atoms, Nat)
-    # Taken apart, so that `array.set` updates the buckets in place.
-    match atoms
-        Atoms bs terms count ->
-            let n = len bs
-            if n == 0
-                (Atoms bs terms count, 0)
-            else
-                let b = hash t 3 % n
-                let bucket = bs[b]
-                match find bucket t
-                    Some v -> (Atoms bs terms count, v)
-                    None   -> (Atoms (array.set bs b ((t, count) :: bucket)) (t :: terms) (count + 1), count)
+    let n = len atoms.buckets
+    if n == 0
+        (atoms, 0)
+    else
+        let b = hash t 3 % n
+        let bucket = atoms.buckets[b]
+        match find bucket t
+            Some v -> (atoms, v)
+            None   ->
+                let v = atoms.count
+                let buckets = array.set atoms.buckets b ((t, v) :: bucket)
+                (Atoms buckets (t :: atoms.terms) (v + 1), v)
 
 fn find bucket t -> r : bucket~List (Term, Nat), t~Term, r~Option Nat
     match bucket

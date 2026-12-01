@@ -121,7 +121,9 @@ fn reading ls -> r : ls~List Lit, r~Nat
 
 # What `cert.sum_of` and `cert.constraints` do with a term, counted
 # (`shape`): the nodes they visit (each other term than `+`, `-`, `*`, a
-# negation or a numeral is one, an opaque term, not looked into); the
+# negation or a numeral is one, an opaque term, not looked into); those
+# not inside a term of the sum (`loose`: a product of two sums is a term,
+# kept whole, whose nodes are visited but counted as one here); the
 # terms of the sum they make; the terms they append or scale on the way
 # (`xs ++ ys` at each `+` walks `xs`, `-` and a negation also scale, a
 # product by a constant scales); `b` such that every coefficient and
@@ -131,6 +133,7 @@ fn reading ls -> r : ls~List Lit, r~Nat
 # words (`cost`).
 record Walked
     nodes~Nat
+    loose~Nat
     terms~Nat
     appended~Nat
     bits~Nat
@@ -154,28 +157,30 @@ fn shape t -> r : t~Term, r~Walked
         App (Prim Sub) [a, b] -> joined (shape a) (shape b) True
         App (Prim Neg) [a]    ->
             let x = shape a
-            Walked (1 + x.nodes) x.terms (x.appended + x.terms) x.bits x.top
+            Walked (1 + x.nodes) (1 + x.loose) x.terms (x.appended + x.terms) x.bits x.top
         App (Prim Mul) [a, b] ->
             let x = shape a
             let y = shape b
             let top = larger (larger x.top y.top) (x.bits + y.bits)
             if x.terms == 0
-                Walked (1 + x.nodes + y.nodes) y.terms (x.appended + y.appended + y.terms) (x.bits + y.bits) top
+                Walked (1 + x.nodes + y.nodes) (1 + x.loose + y.loose) y.terms (x.appended + y.appended + y.terms) (x.bits + y.bits) top
             else if y.terms == 0
-                Walked (1 + x.nodes + y.nodes) x.terms (x.appended + y.appended + x.terms) (x.bits + y.bits) top
+                Walked (1 + x.nodes + y.nodes) (1 + x.loose + y.loose) x.terms (x.appended + y.appended + x.terms) (x.bits + y.bits) top
             else
-                Walked (1 + x.nodes + y.nodes) 1 (x.appended + y.appended) 0 (larger x.top y.top)
+                # A term kept whole, as one that isn't arithmetic is: its
+                # nodes are walked, and it is compared at its size.
+                Walked (1 + x.nodes + y.nodes) 1 1 (x.appended + y.appended) 0 (larger x.top y.top)
         App (Num k) []        ->
             let b = term.numeral_bits k
-            Walked 1 0 0 b b
-        _                     -> Walked 1 1 0 0 0
+            Walked 1 1 0 0 b b
+        _                     -> Walked 1 1 1 0 0 0
 
 # Two sides added (`xs ++ ys`), or subtracted or compared (`xs ++ scale
 # (-1) ys`).
 fn joined x y minus -> r : x~Walked, y~Walked, minus~Bool, r~Walked
     let more = x.terms + (if minus then y.terms else 0)
     let appended = x.appended + y.appended + more
-    Walked (1 + x.nodes + y.nodes) (x.terms + y.terms) appended (larger x.bits y.bits) (larger x.top y.top)
+    Walked (1 + x.nodes + y.nodes) (1 + x.loose + y.loose) (x.terms + y.terms) appended (larger x.bits y.bits) (larger x.top y.top)
 
 # A comparison's constraint (`cert.at_most` of its sides), the comparison a
 # node; none for another term.
@@ -185,7 +190,7 @@ fn compared t -> r : t~Term, r~Walked
         App (Prim Lt) [a, b] -> joined (shape a) (shape b) True
         App (Prim Ge) [a, b] -> joined (shape a) (shape b) True
         App (Prim Gt) [a, b] -> joined (shape a) (shape b) True
-        _                    -> Walked 0 0 0 0 0
+        _                    -> Walked 0 0 0 0 0 0
 
 # What walking `t` costs, as `cert.constraints` does: its nodes, each an
 # operation on its numbers (`cost`). 1 for a term that isn't a comparison.
@@ -199,11 +204,7 @@ export fn made t -> r : t~Term, r~Nat
     let w = compared t
     larger 1 (w.nodes + w.appended) * cost w
 
-# `walk` and `made` for a sum `t` (`cert.sum_of t`), and its terms.
-export fn walk_sum t -> r : t~Term, r~Nat
-    let w = shape t
-    w.nodes * cost w
-
+# `made` for a sum `t` (`cert.sum_of t`), and its terms.
 export fn made_sum t -> r : t~Term, r~Nat
     let w = shape t
     (w.nodes + w.appended) * cost w
@@ -355,7 +356,8 @@ fn chosen ls how i -> r : ls~List Lit, how~List (Nat, Nat), i~Nat, r~(List Lit, 
 # each compared with those collected before it, at most their sizes, and
 # its coefficient added); and looking at the sums. With `T` the terms and
 # `s` their sizes (the literals' sizes `z` but for the nodes of their
-# arithmetic, `n`: `z - n + T`), each operation on numbers costing at most
+# arithmetic outside the terms, `n` (`loose`): `z - n + T`; a product of
+# two sums is a term and counts at its size), each operation on numbers costing at most
 # `c`, `term.words_cost` of the longer of the literals' longest number and
 # the longest multiplier (multiplying numbers of `w` and `v` words costs
 # `w v`, adding the products `w + v`): `Σ made + |ls| + T (1 + s + 2 c)`.
@@ -374,7 +376,7 @@ fn constraints_cost ls making terms nodes top -> r : ls~List Lit, making~Nat, te
         []        -> (making, terms, nodes, top)
         l :: rest ->
             let w = compared l.atom
-            constraints_cost rest (making + made l.atom) (terms + w.terms) (nodes + w.nodes) (larger top w.top)
+            constraints_cost rest (making + made l.atom) (terms + w.terms) (nodes + w.loose) (larger top w.top)
 
 fn sizes ls -> r : ls~List Lit, r~Nat
     match ls
