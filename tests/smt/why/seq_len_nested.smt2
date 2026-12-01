@@ -1,5 +1,5 @@
-; A concatenation inside a concatenation: the inner one's length is a part
-; the outer `LenConcat` names, so a later round adds its own.
+; A concatenation inside a concatenation: the steps at the outer one's parts
+; follow them down, so the inner one's `LenConcat` comes in the same round.
 (set-logic ALL)
 (declare-const a (Seq Int))
 (declare-const b (Seq Int))

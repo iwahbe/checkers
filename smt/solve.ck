@@ -125,7 +125,7 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
     if not made.done
         Outcome (Unknown OutOfWork None) spent 0 0
     else
-        rounds p goal lim made.inputs (steps_for (lits_in made.inputs 0)) [] (Walk (Seen (array.repeat 1 []) 0) 0 []) made.left 1
+        rounds p goal lim made.inputs (steps_for (lits_in made.inputs 0)) [] (Walk (Seen (array.repeat 1 []) 0) 0 None []) made.left 1
 
 # The search over `inputs`, and, while what it finds is an assignment that
 # equality or arithmetic rules out, or that calls for datatype steps,
@@ -134,8 +134,9 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
 # theory steps, which
 # `cert.checks` checks like any other step. `known` are the steps added so
 # far, and `shapes` the `Shape`s the query's terms may call for, found in
-# the first round (`candidates`) and never again; `lengths` the atoms the
-# length pass has walked, so that it walks each term once (`sequences_of`).
+# the first round (`candidates`) and never again; `lengths` the terms the
+# length pass has looked at, so that a term costs its full walk once
+# (`sequences_of`).
 # Every round spends work, so the rounds end.
 fn rounds p goal lim inputs known shapes lengths budget round -> r : p~Prepared c, goal~Term, lim~Limits, inputs~List Input,
                                                                      known~Steps, shapes~List Candidate, lengths~Walk,
@@ -201,6 +202,8 @@ fn rounds p goal lim inputs known shapes lengths budget round -> r : p~Prepared 
                             Short           ->
                                 Outcome (Unknown (Unsupported "an explanation of an equality ran out of fuel") None) (lim.work - checked.left) 0 round
                             NoWork          -> Outcome (Unknown OutOfWork None) (lim.work - checked.left) 0 round
+                            Changed         ->
+                                Outcome (Unknown (Unsupported "the atoms the length pass walked changed between rounds") None) (lim.work - checked.left) 0 round
                             Conflicts steps ->
                                 let f = fresh_of steps known [] checked.left
                                 if not f.done
@@ -622,6 +625,9 @@ enum Found
     # An explanation that ran out of its fuel (`euf.Explanation.complete`).
     Short
     NoWork
+    # The atoms the length pass walked in earlier rounds aren't the first
+    # of this round's (`Walk`): not expected; a bug if it happens.
+    Changed
 
 record Checked
     found~Found
@@ -710,15 +716,16 @@ record Assessed
 
 # The assignment `values` of `atoms`, checked against equality within
 # `budget`, the datatype steps its e-graph calls for (`datatypes`, with the
-# `Shape`s of `shapes`), and the length steps of the atoms not walked
+# `Shape`s of `shapes`), and the length steps of the terms not looked at
 # before and of the classes of the sequences measured (`sequences_of`,
 # from `lengths`, which it gives back). Charged: four units per atom
 # (looking at it, adding the terms it brings, at most two, and merging at
 # most once), a unit per pair of applications compared, the explanations'
 # work (`euf.explain`: a unit per pair explained and per step made), and the
-# datatype and length passes'. Not charged: the e-graph's closure inside `add` and
-# `merge`, which its own fuel bounds (`count² + 1` per call, `count` the
-# terms added). Running out leaves no work (`NoWork`, `left` 0).
+# datatype and length passes'. Not charged: the e-graph's closure inside
+# `add` and `merge`, which its own fuel bounds (`count² + 1` per call,
+# `count` the terms added). Running out leaves no work (`NoWork`, `left`
+# 0).
 fn equality c atoms values shapes lengths budget -> r : c~Context, atoms~Array Term, values~Array Bool, shapes~List Candidate,
                                                         lengths~Walk, budget~Nat, r~Assessed, r.left <= budget
     if 4 * len atoms > budget
@@ -743,7 +750,12 @@ fn equality c atoms values shapes lengths budget -> r : c~Context, atoms~Array T
                     Assessed NoWork g [] lengths 0
                 else
                     let q = sequences_of g atoms lengths d.left
-                    if q.done then Assessed e.found g (d.steps ++ q.steps) q.lengths q.left else Assessed NoWork g [] lengths 0
+                    if q.changed
+                        Assessed Changed g [] lengths q.left
+                    else if q.done
+                        Assessed e.found g (d.steps ++ q.steps) q.lengths q.left
+                    else
+                        Assessed NoWork g [] lengths 0
 
 # How an explanation within the work left ended, for `Checked`: its steps,
 # or why there are none.
@@ -1367,7 +1379,10 @@ fn candidate c h args -> r : c~Context, h~Head, args~List Term, r~Option Candida
 
 # The terms looked at, in a table by `hash`, each with its hash, as `Atoms`
 # keeps the atoms; `count` of them. It has at least half as many buckets as
-# terms (`walk` grows it).
+# terms (`walk` grows it). A third table beside `Atoms` and `Steps`, not
+# one shared: each keeps a different entry beside its key (an atom's
+# number; a step, no term; a term's hash, to regrow without hashing again),
+# and `std` has no hash table to share.
 record Seen
     buckets~Array (List (Term, Nat)), len buckets >= 1
     count~Nat
@@ -1382,14 +1397,11 @@ record Walked
 
 # The distinct applications among the atoms `atoms` and their subterms,
 # through applications (not looking under a `let` or a `lambda`), within
-# `budget`: what the passes that look at the round's terms walk
-# (`candidates`, `sequences`). Charged, each before it is done: a unit per
-# atom and per bucket of the table of those seen, sized for them as `Atoms`
-# is (`buckets_for`); per term looked at, the nodes `hash` reads (`hashed`:
-# three levels down), and its size (`term.size`) for each term of its
-# bucket it is compared with (comparing terms walks them whole, and terms
-# that share their top three levels fall in one bucket); and, where the
-# table doubles, a unit per term it holds and per new bucket.
+# `budget`, in a table of their own: `candidates`' walk in the first round.
+# The length pass walks with the same function (`walk`) and a table it
+# keeps across rounds (`Walk`), so the first round walks the atoms twice,
+# once for each. Charged: a unit per atom and per bucket before the table
+# is built (here; the length pass charges its own), and `walk`'s.
 fn applications atoms budget -> r : atoms~Array Term, budget~Nat, r~Walked, r.left <= budget
     let size = buckets_for (4 * len atoms) 1
     let first = 1 + len atoms + size
@@ -1398,32 +1410,54 @@ fn applications atoms budget -> r : atoms~Array Term, budget~Nat, r~Walked, r.le
     else
         walk (array.to_list atoms) (Seen (array.repeat size []) 0) [] (budget - first)
 
+# The distinct applications among `todo` and their subterms not in
+# `seen`, through applications, within `budget`, and the table with them.
+# Charged per term looked at: the nodes `hash` reads (`hashed`), a unit per
+# term of its bucket whose kept hash is compared, and its size for each of
+# those with its hash, compared whole (`term.size`, computed only then);
+# and, where the table doubles, a unit per term it holds and per new
+# bucket.
 fn walk todo seen acc budget -> r : todo~List Term, seen~Seen, acc~List Term, budget~Nat, r~Walked, r.left <= budget
     decreasing budget
     match todo
         []        -> Walked (list.reverse acc) seen budget True
         t :: rest ->
-            # Taken apart, so that `array.set` updates the buckets in place.
+            # Taken apart, and `bs` not read after `array.set`, so that it
+            # updates the buckets in place.
             match seen
                 Seen bs count ->
+                    let n = len bs
+                    # `hash` reads the term's top three levels, `hashed t 3`
+                    # nodes, before the budget test, as `step_cost`'s walk
+                    # is done before its: one item of about the cost then
+                    # charged.
                     let h = hash t 3
-                    let b = h % len bs
-                    let bucket = bs[b]
-                    let cost = hashed t 3 + term.size t * list.length bucket
-                    if cost > budget
+                    let bucket = bs[h % n]
+                    # Hashes first: the terms compared whole are only those
+                    # with `t`'s hash.
+                    let same = with_hash bucket h
+                    let compared = if same == [] then 0 else term.size t * list.length same
+                    let looked = hashed t 3 + list.length bucket + compared
+                    if looked > budget
                         Walked [] (Seen bs count) 0 False
-                    else if list.any (\(u, _) -> u == t) bucket
-                        walk rest (Seen bs count) acc (budget - cost)
+                    else if list.any (\(u, _) -> u == t) same
+                        walk rest (Seen bs count) acc (budget - looked)
                     else
-                        let added = Seen (array.set bs b ((t, h) :: bucket)) (count + 1)
-                        let growing = if count + 1 > 2 * len bs then count + 1 + 2 * len bs else 0
-                        if cost + growing > budget
+                        let growing = if count + 1 > 2 * n then count + 1 + 2 * n else 0
+                        if looked + growing > budget
                             Walked [] (Seen bs count) 0 False
                         else
-                            let more = if growing > 0 then regrown added (2 * len bs) else added
+                            let added = Seen (array.set bs (h % n) ((t, h) :: bucket)) (count + 1)
+                            let more = if growing > 0 then regrown added (2 * n) else added
                             match t
-                                App _ args -> walk (args ++ rest) more (t :: acc) (budget - cost - growing)
-                                _          -> walk rest more acc (budget - cost - growing)
+                                App _ args -> walk (args ++ rest) more (t :: acc) (budget - looked - growing)
+                                _          -> walk rest more acc (budget - looked - growing)
+
+# The entries of `bucket` whose kept hash is `h`.
+fn with_hash bucket h -> r : bucket~List (Term, Nat), h~Nat, r~List (Term, Nat)
+    match bucket
+        []             -> []
+        (t, k) :: rest -> if k == h then (t, k) :: with_hash rest h else with_hash rest h
 
 # The table `seen` with `n` buckets, each term in the bucket its kept hash
 # names.
@@ -1447,7 +1481,8 @@ fn place entries bs -> r : entries~List (Term, Nat), bs~Array (List (Term, Nat))
 # ── Sequence lengths ─────────────────────────────────────────────────────────
 # The length steps the atoms call for (#986). For each `(seq.len s)` among
 # the atoms and their subterms (`applications`: not under a `let` or a
-# `lambda`), walked once in the whole search (`Walk`):
+# `lambda`), each round, a term looked at before costing only its lookup
+# (`Walk`):
 #
 # - `LenNonneg s`, and the steps at `s`'s parts (`within`): `LenUnit x` if
 #   `s` is `(seq.unit x)`; if it is `(seq.++ xs…)`, `LenConcat xs` and, for
@@ -1468,55 +1503,74 @@ fn place entries bs -> r : entries~List (Term, Nat), bs~Array (List (Term, Nat))
 # application and per step made, and `in_classes`'.
 
 # The length pass's walk so far, carried from round to round: the terms it
-# has looked at (`seen`), and how many of the atoms (`walked`). Why
-# skipping the first `walked` atoms of a later round loses nothing: a round's
-# inputs are the round before's and more after them (`again` appends
-# them), and `numbered_clauses` numbers atoms as it first meets them in the
-# inputs, in order, so the first `walked` atoms of a later round are the
-# ones walked before; and each step they called for is among the known
-# steps already (`fresh_of`). This is not a refinement: nothing in the
-# types says `inputs` only grows, or how `numbered_clauses` numbers. Were it
-# false, a step would be missed, never a wrong answer given: every step's
-# clause is `cert.step_clause`'s, and a refutation is answered only once
-# `cert.checks` accepts it. `sequences_of` also takes no atom past the
-# end, should `walked` ever be more than there are.
+# has looked at (`seen`), how many of the atoms (`walked`), the last of
+# them (`last`), and the sequences whose length they have (`measured`). A
+# later round walks only the atoms after the first `walked`: they are the
+# ones walked before, since a round's inputs are the round before's and
+# more after them (`again` appends them) and `numbered_clauses` numbers
+# atoms as it first meets them; and each step they called for is among the
+# known steps (`fresh_of`). That is checked, not assumed: the atom at
+# `walked - 1` must be `last`, else the round answers `Unsupported`
+# (`Changed`), never `Incomplete` with lengths unlooked at.
 record Walk
     seen~Seen
     walked~Nat
-    # The sequences whose length the atoms walked have, `s` of each
-    # `(seq.len s)`.
+    last~Option Term
+    # `s` of each `(seq.len s)` among the terms looked at.
     measured~List Term
 
-# The length steps of the atoms `atoms` from `lengths.walked` on, within
-# `budget`, and the walk with them.
+# The length steps of the atoms `atoms` after those walked before, within
+# `budget`, and the walk with them; `changed` if those aren't this round's
+# first atoms.
 record Lengths
     steps~List Step
     lengths~Walk
     left~Nat
     done~Bool
+    changed~Bool
 
 fn sequences_of g atoms lengths budget -> r : g~euf.Egraph, atoms~Array Term, lengths~Walk, budget~Nat, r~Lengths,
                                               r.left <= budget
-    let fresh = if lengths.walked <= len atoms then len atoms - lengths.walked else 0
-    if 1 + fresh > budget
-        Lengths [] lengths 0 False
+    # Checking the last atom walked: comparing it whole.
+    let checking = match lengths.last
+        Some t -> term.size t
+        None   -> 0
+    if checking > budget
+        Lengths [] lengths 0 False False
+    else if not (still_first atoms lengths)
+        Lengths [] lengths (budget - checking) False True
     else
-        let w = walk (from_index atoms lengths.walked []) lengths.seen [] (budget - 1 - fresh)
-        if not w.done
-            Lengths [] lengths 0 False
+        # The atoms walked now, listed; and a copy of the table: the walk
+        # is given it shared (`lengths` is kept for the answers that don't
+        # use the walk), so its first `array.set` copies the buckets, and
+        # the later ones update in place (`CHECKERS_NATIVE_DUMP=1`).
+        let fresh = len atoms - lengths.walked
+        let first = checking + 1 + fresh + len lengths.seen.buckets
+        if first > budget
+            Lengths [] lengths 0 False False
         else
-            let q = sequences w.apps [] [] w.left
-            if not q.done
-                Lengths [] lengths 0 False
+            let w = walk (array.to_list (array.slice atoms lengths.walked (len atoms))) lengths.seen [] (budget - first)
+            if not w.done
+                Lengths [] lengths 0 False False
             else
-                let measured = q.measured ++ lengths.measured
-                let k = in_classes g measured [] q.left
-                if k.done then Lengths (q.steps ++ k.steps) (Walk w.seen (len atoms) measured) k.left True else Lengths [] lengths 0 False
+                let q = sequences w.apps [] [] w.left
+                if not q.done
+                    Lengths [] lengths 0 False False
+                else
+                    let measured = q.measured ++ lengths.measured
+                    let k = in_classes g measured [] [] q.left
+                    let last = if len atoms == 0 then None else Some atoms[len atoms - 1]
+                    if k.done
+                        Lengths (q.steps ++ k.steps) (Walk w.seen (len atoms) last measured) k.left True False
+                    else
+                        Lengths [] lengths 0 False False
 
-# `atoms[k]`, `atoms[k + 1]` and on, in order.
-fn from_index atoms k acc -> r : atoms~Array Term, k~Nat, acc~List Term, r~List Term
-    decreasing if k < len atoms then len atoms - k else 0
-    if k < len atoms then from_index atoms (k + 1) (atoms[k] :: acc) else list.reverse acc
+# Whether the atoms walked before are the first of `atoms`: `walked` of
+# them, the last of them `last`.
+fn still_first atoms lengths -> r : atoms~Array Term, lengths~Walk, r~Bool, r implies lengths.walked <= len atoms
+    match lengths.last
+        Some t -> lengths.walked >= 1 and lengths.walked <= len atoms and atoms[lengths.walked - 1] == t
+        None   -> lengths.walked == 0
 
 record Measured
     steps~List Step
@@ -1531,12 +1585,11 @@ fn sequences apps acc measured budget -> r : apps~List Term, acc~List Step, meas
     match apps
         []        -> Measured (list.reverse acc) measured budget True
         t :: rest ->
-            let found = match t
-                App (Prim SeqLen) [s] -> at_length s
-                _                     -> []
-            let more = match t
-                App (Prim SeqLen) [s] -> s :: measured
-                _                     -> measured
+            # `at_length`'s steps are made before the test, as
+            # `step_cost`'s walk is.
+            let (found, more) = match t
+                App (Prim SeqLen) [s] -> (at_length s, s :: measured)
+                _                     -> ([], measured)
             let cost = 1 + list.length found
             if cost > budget
                 Measured [] [] 0 False
@@ -1565,28 +1618,42 @@ fn at_lengths xs -> r : xs~List Term, r~List Step
 # For each measured sequence `s` in the e-graph `g`, the length steps at
 # the units and concatenations of its class (`within`): the e-graph joins
 # `(seq.len s)` to theirs, so arithmetic has them through an equality such
-# as `(= s (seq.++ a b))`. `g` is this round's, `equality`'s: the sides of
-# the equalities and the predicates the assignment makes true or false,
-# and their subterms, all subterms of the round's atoms, each closed and of
-# its sort (the search's atoms are, `model.boolean`, as `run` asks). So
-# every unit and concatenation of a class is too, and each step `within`
-# makes at one is one `run` accepts: `(seq.unit x)` of a closed term, or
-# `(seq.++ xs…)` of at least two of one sequence sort. Charged: per sequence, its size for looking it
-# up (`euf.lookup`), and a unit per member of its class and per step made.
-fn in_classes g measured acc budget -> r : g~euf.Egraph, measured~List Term, acc~List Step, budget~Nat, r~Instances,
-                                           r.left <= budget
+# as `(= s (seq.++ a b))`. Each class once a round (`roots`, those looked
+# in). `g` is this round's, `equality`'s: the sides of the equalities and
+# the predicates the assignment makes true or false, and their subterms,
+# all subterms of the round's atoms, each closed and of its sort (the
+# search's atoms are, `model.boolean`, as `run` asks). So every unit and
+# concatenation of a class is too, and each step `within` makes at one is
+# one `run` accepts: `(seq.unit x)` of a closed term, or `(seq.++ xs…)` of
+# at least two of one sequence sort. Charged, per sequence: looking it up
+# and comparing its class with those looked in (`euf.lookup`, done before
+# the test, as `step_cost`'s walk is); and in a new class, a unit per
+# member and per step made, `within`'s steps made before the test.
+fn in_classes g measured roots acc budget -> r : g~euf.Egraph, measured~List Term, roots~List Nat, acc~List Step,
+                                                 budget~Nat, r~Instances, r.left <= budget
     match measured
         []        -> Instances (list.reverse acc) budget True
         s :: rest ->
-            let members = match euf.lookup g s
-                Some k -> euf.members g k
-                None   -> []
-            let found = class_steps_of g members []
-            let cost = term.size s + list.length members + list.length found
-            if cost > budget
+            let root = match euf.lookup g s
+                Some k -> Some (euf.find g k)
+                None   -> None
+            let looked = term.size s + list.length roots
+            if looked > budget
                 Instances [] 0 False
             else
-                in_classes g rest (list.reverse found ++ acc) (budget - cost)
+                match root
+                    Some k ->
+                        if list.contains roots k
+                            in_classes g rest roots acc (budget - looked)
+                        else
+                            let members = euf.members g k
+                            let found = class_steps_of g members []
+                            let cost = looked + list.length members + list.length found
+                            if cost > budget
+                                Instances [] 0 False
+                            else
+                                in_classes g rest (k :: roots) (list.reverse found ++ acc) (budget - cost)
+                    None   -> in_classes g rest roots acc (budget - looked)
 
 fn class_steps_of g ks acc -> r : g~euf.Egraph, ks~List Nat, acc~List Step, r~List Step
     match ks
