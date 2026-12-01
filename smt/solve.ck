@@ -1974,3 +1974,20 @@ check step_size STEP == 3
 check (fresh_of [EqLe CX CY, EqGe CX CY, Split CX CY] (steps_for 1) [] 1000).left
       == 1000 - 3 * (3 + 1) - (3 + 2 * 3) - 3 * 3
 check list.map (\s -> step_hash s % 2) [EqLe CX CY, EqGe CX CY, Split CX CY] == [0, 0, 0]
+
+# The numbering kept (`number_all`): the inputs numbered in two calls, the
+# first from a table of one bucket, give the clauses one call gives. The
+# first call's two literals make the table grow to four buckets first (two
+# units for the literals, four for the buckets, none for the atoms, which
+# it has none of); the second's two fit, and cost their two units.
+let LE_Y = Lit True (App (Prim term.Le) [CY, App (Num 0) []])
+let IN_X = Input [LE_X, LE_Y] (Fact 0)
+let IN_Y = Input [LE_Y, LE_X] (Fact 1)
+let FIRST = number_all (atoms_for 0) [IN_X] [] 1000
+let SECOND = number_all FIRST.atoms [IN_Y] FIRST.backwards 1000
+
+check len (atoms_for 0).buckets == 1
+check FIRST.left == 1000 - (2 + 4) and len FIRST.atoms.buckets == 4
+check SECOND.left == 1000 - 2 and SECOND.atoms.count == 2
+check SECOND.backwards == (numbered_clauses [IN_X, IN_Y] 1000).backwards
+check SECOND.backwards == [[2, 0], [0, 2]]
