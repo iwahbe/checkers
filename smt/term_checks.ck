@@ -8,7 +8,7 @@
 module term_checks
 
 import smtlib (Query)
-import term (Sort, Int, Bool, Arr, Data, Param, Sig, Context)
+import term (Sort, Int, Bool, Arr, Data, Param, Sig, Context, App, Num, Lam, Var, Con, Sel, Fun)
 import term (Witness, WTrue, WZero, WEmpty, WElement, WConst, WParam, WCon, WOf)
 
 fn context src -> c : src~Bytes, c~Context
@@ -99,3 +99,24 @@ check not (fits 1 0 (WOf 2 []) L)
 check not (fits 0 0 (WOf 0 []) P)
 check not (fits 2 0 (WCon 1 [WZero, WOf 2 []]) L)
 check not (fits 3 0 (WOf 1 [WTrue]) (Data 1 [Int]))
+
+# ── What walking a term costs (`term.size`, `term.sort_cost`) ────────────────
+
+# A numeral costs what an operation on it costs (`term.number_cost`): 10^99
+# takes 329 bits, six words of 63, so 36.
+check term.size (App (Num 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000) []) == 36
+# A `lambda`'s name and sort count: `(lambda ((v Int)) v)` as an array
+# from `Int` to `Int` is the node, its name, its sort (3) and `v`.
+check term.size (Lam b"v" (Arr Int Int) (Var 0)) == 1 + 1 + 3 + 1
+# A constructor's sorts count: `(box nil)`, `box` of `Box L`, is the node,
+# its sort argument `L` (1) and `nil` (1, with no sorts).
+check term.size (App (Con 1 0 [Data 2 []]) [App (Con 2 0 []) []]) == 1 + 1 + 1
+
+# Finding a sort costs more as the sorts grow: `(unbox y)` with `y` a `Box`
+# of `Box`es four deep. `y`: a unit and its head (1). `unbox`: a unit, the
+# argument's sort (5) compared, and the field's sort (1) instantiated with
+# it (`1 * (1 + 5)`). With `z` a `Box Int`, the argument's sort is 2.
+let DEEP = term.signature (context (b"(set-logic ALL)" ++ BOX_DECL ++ b"(declare-const y (Box (Box (Box (Box Int)))))(declare-const z (Box Int))(assert (not false))(check-sat)"))
+
+check term.sort_cost DEEP [] (App (Sel 0 0 0) [App (Fun 0) []]) == 1 + 2 + (1 + 5 + 1 * (1 + 5))
+check term.sort_cost DEEP [] (App (Sel 0 0 0) [App (Fun 1) []]) == 1 + 2 + (1 + 2 + 1 * (1 + 2))

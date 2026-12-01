@@ -139,3 +139,71 @@ let NUMBERED = [Numbered (yes (op Le X (int 0))) [(0, 1)] 0, Numbered (yes (op G
 
 check (lia.refute_numbered NUMBERED 1 10000).found == Conflict [yes (op Le X (int 0)), yes (op Ge X (int 1))] [1, 1]
 check (lia.refute_numbered NUMBERED 1 3).found == NoWork
+
+# ── What walking a term costs ────────────────────────────────────────────────
+
+# A product of `n` factors `k` of `x`: `(* k (* k … (* k x)))`.
+fn product k n -> t : k~Nat, n~Nat, t~Term
+    decreasing n
+    if n == 0 then X else op Mul (int k) (product k (n - 1))
+
+# Horner's form of depth `n`: `(+ (* 10 (+ (* 10 … x) 7)) 7)`.
+fn horner n -> t : n~Nat, t~Term
+    decreasing n
+    if n == 0 then X else op Add (op Mul (int 10) (horner (n - 1))) (int 7)
+
+# A product is as long as its factors together, in bits: eight factors 2
+# (2 bits each) of `x` (none: its coefficient is 1) take 16 bits, one word.
+# `walk` counts the nodes, 8 products, 8 numerals, `x`, the `0` and the
+# comparison: 19 at a word's cost, 1. (Counting each factor as a word gave
+# 8 words, 19 * 64.)
+check lia.walk (op Le (product 2 8) (int 0)) == 19
+# Seven levels of Horner's form: 7 * 4 bits (each level multiplies by 10,
+# 4 bits), one word; 29 nodes, the `0` and the comparison.
+check lia.walk (op Le (horner 7) (int 0)) == 31
+# A long product is long: four factors 2^62 (63 bits each) of `x` take 252
+# bits, four words: its 9 nodes, the `0` and the comparison cost 16 each.
+# (The longest factor's words alone gave 1.)
+check lia.walk (op Le (product 4611686018427387904 4) (int 0)) == 11 * 16
+
+# Making the constraint appends at each `+` (`cert.sum_of`: `xs ++ ys`
+# walks `xs`) and scales the right side of the comparison: a sum of 30
+# terms nested to the right (each `+` appends one term) compared with `0`
+# (its 30 terms appended): 61 nodes and 59 terms appended, at a word's
+# cost.
+fn sum_of n -> t : n~Nat, t~Term
+    decreasing n
+    if n <= 1 then var 1 else op Add (var n) (sum_of (n - 1))
+
+check lia.made (op Le (sum_of 30) (int 0)) == 61 + 59
+check lia.walk (op Le (sum_of 30) (int 0)) == 61
+
+# One model for numbers (`term.number_cost`): a unit within 2^63, four for
+# two words, and so on; no step but the words'.
+check term.number_cost 9223372036854775807 == 1
+check term.number_cost 9223372036854775808 == 4
+check term.number_cost LONG == 4
+# `cert.farkas`'s check: `x <= 0` and `x >= 1` have a term each, which it
+# multiplies and adds; with the multipliers `[1, 2^63]` the products take
+# two words (4) rather than one.
+check lia.farkas_cost BOTH_SIDES [1, WORD_PAST] == lia.farkas_cost BOTH_SIDES [1, 1] + 2 * 2 * (4 - 1)
+
+# All of `refute`'s charges on one input, pinned: making the constraints
+# (`made`), numbering their terms, making the rows (sorting each one's 30
+# terms), the elimination, and `cert.farkas`'s check of the conflict.
+check (lia.refute [yes (op Le (sum_of 30) (int 0)), yes (op Ge (sum_of 30) (int 1))] 1000000).left == 1000000 - 10581
+
+# A product of two sums is a term `cert.sum_of` keeps whole, which
+# `cert.collect` compares at its size: `S <= 0` and `S >= 1`, `S` four such
+# products `(* A x_j)` with `A` a sum of 10 terms (19 nodes; a product of
+# 21), have 8 terms of 21 nodes each, 8 * 21 in all (the sums of the
+# terms' sizes, `s`), each operation a word's (`c`, 1). (Counting a
+# product as one node, as an opaque term is, gave `s` 8.)
+fn products n -> t : n~Nat, t~Term
+    decreasing n
+    if n <= 1 then op Mul (sum_of 10) (var 1) else op Add (op Mul (sum_of 10) (var n)) (products (n - 1))
+
+let NONLINEAR = [yes (op Le (products 4) (int 0)), yes (op Ge (products 4) (int 1))]
+check term.size (op Mul (sum_of 10) (var 1)) == 21
+check lia.farkas_cost NONLINEAR [1, 1]
+      == lia.made (op Le (products 4) (int 0)) + lia.made (op Ge (products 4) (int 1)) + 2 + 8 * (1 + 8 * 21 + 2 * 1)
