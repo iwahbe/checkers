@@ -3,7 +3,7 @@
 
     scripts/smt-generate.py OURS COUNT [SEED]
 
-Writes COUNT random queries in the subset `ckc` writes, a seventh of each
+Writes COUNT random queries in the subset `ckc` writes, an eighth of each
 kind: propositional (Boolean constants under `and`, `or`, `not`, `=>`, `ite`
 and `=`); also with `let` and with uninterpreted functions and integer
 comparisons as atoms (an atom under a `let` is one of its own); equalities
@@ -18,7 +18,10 @@ arithmetic, #798); linear constraints (`linear`: sums of integer constants
 times numerals, compared with numerals and with each other); and
 difference constraints over applications (`exchange`: `(f x)` for `x` of
 a declared sort compared only by equalities, beside integer constants, for
-the equalities arithmetic takes from the e-graph). It answers each with
+the equalities arithmetic takes from the e-graph); and sequence lengths
+(`lengths`: sequences of integers, their units and concatenations, and
+atoms that compare their lengths with each other and with numerals, for the
+length steps, #986). It answers each with
 OURS (`smt/main.ck` built: `OURS < QUERY`) and with `z3 -in`, prints how
 many got each pair of answers, and exits 1, printing those queries, if
 OURS answered `unsat` where Z3 did not; if, for a propositional, an
@@ -32,7 +35,7 @@ and an exchange query needs no other); or if `OURS why` doesn't say
 `unsat` and OURS doesn't is counted, not an error: the datatype steps
 leave out that some tester holds and acyclicity (`x` is never
 `(cons a x)`); nor is a linear query, which may have only a rational
-solution. For each query OURS refutes it also asks `OURS why` how many
+solution, nor a lengths query, which may too. For each query OURS refutes it also asks `OURS why` how many
 clauses the refutation learned (none when unit propagation alone refutes
 it; at least one when the search needed a decision), and prints how many
 needed one and the largest refutations.
@@ -303,6 +306,41 @@ def exchange_query(rng):
     return "\n".join(lines) + "\n"
 
 
+def lengths_query(rng):
+    """Lengths of sequences of integers: `(seq.len t)` for `t` a sequence
+    constant, a unit, or a concatenation of two or three of those, compared
+    with each other and with numerals."""
+    ss = [f"s{i}" for i in range(rng.randint(1, 3))]
+    lines = ["(set-logic ALL)"] + [f"(declare-const {n} (Seq Int))" for n in ss] + ["(declare-const x Int)"]
+
+    def part():
+        return rng.choice(ss) if rng.random() < 0.7 else f"(seq.unit {rng.choice(['x', '0', '1'])})"
+
+    def seq():
+        k = rng.random()
+        if k < 0.4:
+            return part()
+        return "(seq.++ " + " ".join(part() for _ in range(rng.randint(2, 3))) + ")"
+
+    def length():
+        return f"(seq.len {seq()})"
+
+    def side():
+        t = length()
+        return f"(+ {t} {length()})" if rng.random() < 0.3 else t
+
+    atoms = []
+    for _ in range(rng.randint(2, 6)):
+        rhs = str(rng.randint(0, 4)) if rng.random() < 0.5 else side()
+        atoms.append(f"({rng.choice(['<=', '<', '>=', '>', '='])} {side()} {rhs})")
+    facts = [formula(rng, atoms, rng.randint(0, 2), False) for _ in range(rng.randint(1, 4))]
+    for fct in facts:
+        lines.append(f"(assert {fct})")
+    lines.append(f"(assert (not {formula(rng, atoms, rng.randint(0, 2), False)}))")
+    lines.append("(check-sat)")
+    return "\n".join(lines) + "\n"
+
+
 def main():
     if len(sys.argv) not in (3, 4):
         print(__doc__, file=sys.stderr)
@@ -311,9 +349,9 @@ def main():
     rng = random.Random(int(sys.argv[3]) if len(sys.argv) == 4 else 0)
     pairs = {}
     bad = []
-    kinds = ["propositional", "functions", "equality", "datatypes", "difference", "linear", "exchange"]
+    kinds = ["propositional", "functions", "equality", "datatypes", "difference", "linear", "exchange", "lengths"]
     makers = {"equality": equality_query, "datatypes": datatype_query, "difference": difference_query,
-              "linear": linear_query, "exchange": exchange_query}
+              "linear": linear_query, "exchange": exchange_query, "lengths": lengths_query}
     learned = {k: [] for k in kinds}
     for i in range(count):
         kind = kinds[i % len(kinds)]

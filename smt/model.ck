@@ -157,11 +157,11 @@
 # `eval_constructed` at a datatype), and what a constructor's
 # application, a tester and a selector mean (`con_meaning`, `is_meaning`,
 # `sel_meaning`); and three length facts of sequences (`len_nonneg`,
-# `len_unit`, `len_concat`). The `Invalid` theorem (`cert.invalid_sound`, with
-# `terminates` its hypothesis), what `refutes` asks (`refutes_is`), the
-# frame at a certificate's terms (`cert.completed_frame`), and
-# `cert.never_both`. On the way: a
-# definite answer of unfolding is the answer at more fuel
+# `len_unit`, `len_concat`). The `Invalid` theorem (`cert.invalid_sound`,
+# with `terminates` its hypothesis), what `refutes` asks (`refutes_is`),
+# the frame at a certificate's terms (`cert.completed_frame`), and
+# `cert.never_both`. On the way: a definite answer of unfolding is the
+# answer at more fuel
 # (`unfolding_more_fuel`); the base completion (`completed_base`) keeps
 # every definite answer of unfolding in `normal_arrays`, where `refutes`
 # evaluates (`completed_base_refines`); a definition's body that gives
@@ -2988,10 +2988,9 @@ lemma num_value low mode c m env senv n : low~Lower, mode~Mode, c~Context, m~Mod
 
 # ── Sequence lengths ─────────────────────────────────────────────────────────
 # What `smt.cert`'s length steps (`LenNonneg`, `LenUnit`, `LenConcat`)
-# rely on: each step's one atom is true wherever it has a
-# value. A sequence is a `Sequence` of values, and `seq.len` its
-# `list.length`, so these hold in every model, and `checks_sound` needs no
-# premise for them.
+# rely on: each step's one atom is true wherever it has a value. A
+# sequence is a `Sequence` of values, and `seq.len` its `list.length`, so
+# these hold in every model, and `checks_sound` needs no premise for them.
 
 # `(seq.len s)`.
 export transparent fn len_of s -> t : s~Term, t~Term
