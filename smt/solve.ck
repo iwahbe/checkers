@@ -41,8 +41,9 @@ import euf
 import lia
 
 # How much work `solve` may do, in its own units (#72, design 5): one unit
-# per term looked at, per clause made, per literal numbered, per atom and
-# per bucket when the atoms' table grows (`number_all`), and in the
+# per term looked at, per clause made, per literal numbered, a new atom's
+# sort (`sorting`), per atom and per bucket when the atoms' table grows
+# (`number_all`), and in the
 # search per clause looked at in propagation, per literal looked at in
 # conflict analysis, and per variable looked at to decide; the theory
 # checks charge by the size of what they walk (`term.size`) and, in
@@ -143,7 +144,8 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
 # never again. Every round spends work, so the rounds end.
 fn rounds p goal lim inputs fresh table done known shapes budget round -> r : p~Prepared c, goal~Term, lim~Limits,
                                                                               inputs~List Input, fresh~List Input,
-                                                                              table~Atoms, done~List (List Nat),
+                                                                              table~Atoms, kept c table,
+                                                                              done~List (List Nat),
                                                                               list.length done + list.length fresh
                                                                               == list.length inputs,
                                                                               known~Steps, shapes~List Candidate,
@@ -160,12 +162,12 @@ fn rounds p goal lim inputs fresh table done known shapes budget round -> r : p~
         let clauses = list.reverse numbered.backwards
         let found = cdcl.search_clauses numbered.atoms.count clauses numbered.left
         let work = lim.work - found.left
-        let atoms = array.from_list (list.reverse numbered.atoms.terms)
-        let sorts = array.from_list (list.reverse numbered.atoms.sorts)
-        have list.length_reverse numbered.atoms.terms
-        have list.length_reverse numbered.atoms.sorts
         match found.ended
             Unsatisfiable derived learned ->
+                # The atoms by number: a walk of them, once, as the query
+                # ends here, no longer than the literals numbered, each
+                # charged a unit.
+                let atoms = array.from_list (list.reverse numbered.atoms.terms)
                 let refutation = refutation_of inputs atoms derived
                 if cert.checks c goal refutation
                     Outcome (Valid refutation) work learned round
@@ -177,6 +179,13 @@ fn rounds p goal lim inputs fresh table done known shapes budget round -> r : p~
                     # answer.
                     Outcome (Unknown (Unsupported "a refutation `cert.checks` rejects") None) work learned round
             Satisfied values              ->
+                # The atoms and their sorts by number: walks as long as
+                # the atoms, which `equality` charges four units each for
+                # (`equality_cost`) before it reads them.
+                let atoms = array.from_list (list.reverse numbered.atoms.terms)
+                let sorts = array.from_list (list.reverse numbered.atoms.sorts)
+                have list.length_reverse numbered.atoms.terms
+                have list.length_reverse numbered.atoms.sorts
                 let vals = array.from_list values
                 if not (satisfies vals clauses)
                     # The search says every clause is satisfied, and
@@ -406,7 +415,7 @@ fn insert_all steps known -> r : steps~List Step, known~Steps, r~Steps
 # are the atoms and the clauses (the last first) of `inputs` so far, kept
 # for the next round to number only the new inputs (`rounds`).
 fn again p goal lim inputs table done known shapes fresh left budget round -> r : p~Prepared c, goal~Term, lim~Limits,
-                                                                                  inputs~List Input, table~Atoms,
+                                                                                  inputs~List Input, table~Atoms, kept c table,
                                                                                   done~List (List Nat),
                                                                                   list.length done == list.length inputs,
                                                                                   known~Steps,
@@ -447,6 +456,9 @@ fn satisfies values clauses -> r : values~Array Bool, clauses~List (List Nat), r
 # when these can't all be satisfied, unless it runs out of work, and may
 # refute it when they can (by equality). That is measured
 # (`scripts/smt-propositional.py`, `scripts/smt-generate.py`), not proved.
+# Numbering them finds and charges each equality atom's sort, as `solve`
+# does (`atom_number`), though no theory check reads it here: within the
+# same `lim`, there are none where `solve` would run out of work numbering.
 export record Clauses
     atoms~Nat
     clauses~List (List Nat)
@@ -581,10 +593,21 @@ lemma extends_trans a b c : a~List Term, b~List Term, c~List Term, extends a b, 
                 []        -> auto
                 _ :: rest -> have extends_trans rest b c
 
+# Whether each of `atoms`' sorts is its atom's under `c`
+# (`sort_of_sides`): `sorts[i]` is `terms[i]`'s.
+fn kept c atoms -> r : c~Context, atoms~Atoms, r~Bool
+    sorted_as c atoms.terms atoms.sorts
+
+fn sorted_as c ts ss -> r : c~Context, ts~List Term, ss~List (Option term.Sort), r~Bool
+    match (ts, ss)
+        ([], [])           -> True
+        (t :: tr, s :: sr) -> s == sort_of_sides c t and sorted_as c tr sr
+        _                  -> False
+
 # The clauses of the inputs, over numbered atoms (`cdcl`'s literals), the
 # last first (`backwards`), and the work left after numbering them: one
-# unit per literal, and the table's growth (`number_all`). `done` is false
-# if the work ran out first.
+# unit per literal, a new atom's sort (`atom_number`), and the table's
+# growth (`number_all`). `done` is false if the work ran out first.
 record Numbered
     atoms~Atoms
     backwards~List (List Nat)
@@ -611,6 +634,7 @@ fn buckets_for n size -> r : n~Nat, size~Nat, size >= 1, r~Nat, r >= 1
 # per bucket). The atoms numbered before keep their numbers (`extends`).
 fn number_all c atoms inputs done budget -> r : c~Context, atoms~Atoms, inputs~List Input, done~List (List Nat),
                                                 budget~Nat, r~Numbered, r.left <= budget, extends r.atoms.terms atoms.terms,
+                                                not (kept c atoms) or kept c r.atoms,
                                                 not r.done or list.length r.backwards == list.length done + list.length inputs
     match inputs
         []        -> Numbered atoms done budget True
@@ -635,7 +659,8 @@ fn number_all c atoms inputs done budget -> r : c~Context, atoms~Atoms, inputs~L
 
 # `atoms` in a table of `size` buckets: each atom hashed again, with its
 # number.
-fn rehash atoms size -> r : atoms~Atoms, size~Nat, size >= 1, r~Atoms, r.terms == atoms.terms
+fn rehash atoms size -> r : atoms~Atoms, size~Nat, size >= 1, r~Atoms, r.terms == atoms.terms,
+                            r.sorts == atoms.sorts
     Atoms (rehashed (flatten (array.to_list atoms.buckets)) (array.repeat size [])) atoms.terms atoms.count atoms.sorts
 
 fn rehashed pairs bs -> r : pairs~List (Term, Nat), bs~Array (List (Term, Nat)), len bs >= 1,
@@ -655,7 +680,8 @@ record Given
     done~Bool
 
 fn number_lits c atoms lits done budget -> r : c~Context, atoms~Atoms, lits~List Lit, done~List Nat, budget~Nat, r~Given,
-                                               r.left <= budget, extends r.atoms.terms atoms.terms
+                                               r.left <= budget, extends r.atoms.terms atoms.terms,
+                                               not (kept c atoms) or kept c r.atoms
     match lits
         []        -> Given atoms (list.reverse done) budget True
         l :: rest ->
@@ -681,7 +707,10 @@ record Numbering
 # atom copies the buckets (`array.set` while `atoms` still holds them,
 # #987): O(number of buckets), not charged, until #987 is fixed.
 fn atom_number c atoms t budget -> r : c~Context, atoms~Atoms, t~Term, budget~Nat, r~Numbering, r.left <= budget,
-                                       extends r.atoms.terms atoms.terms
+                                       extends r.atoms.terms atoms.terms,
+                                       r.atoms.sorts == atoms.sorts
+                                       or r.atoms.sorts == sort_of_sides c t :: atoms.sorts,
+                                       not (kept c atoms) or kept c r.atoms
     let b = hash t 3 % len atoms.buckets
     let bucket = atoms.buckets[b]
     match find bucket t
@@ -1863,13 +1892,13 @@ fn bool_structure c todo acc budget -> r : c~Context, todo~List Step, acc~List S
         []        -> Instances acc budget True
         s :: rest ->
             # The equality's sort found first (`term.sort_cost`).
-            let sorting = match named_equality s
+            let finding = match named_equality s
                 Some (App (Prim Eq) [x, _]) -> term.sort_cost (term.signature c) [] x
                 _                           -> 0
             let more = match bool_equality c s
                 Some p -> [Structure p 0, Structure p 1, Structure p 2, Structure p 3]
                 None   -> []
-            let cost = 1 + sorting + list.length more
+            let cost = 1 + finding + list.length more
             if cost > budget then Instances [] 0 False else bool_structure c rest (more ++ acc) (budget - cost)
 
 # The equality a `SelCon` or an `Inject` names, if its sides are `Bool`s.
@@ -1898,9 +1927,7 @@ fn named_equality s -> r : s~Step, r~Option Term
         _            -> None
 
 fn is_bool_equality c t -> r : c~Context, t~Term, r~Bool
-    match t
-        App (Prim Eq) [x, _] -> term.sort_of (term.signature c) [] x == Ok term.Bool
-        _                    -> False
+    sort_of_sides c t == Some term.Bool
 
 # ── The refutation ───────────────────────────────────────────────────────────
 
@@ -2063,3 +2090,36 @@ let TWICE = number_all term.empty (atoms_for 2) [Input [EQ_XY] (Fact 0), Input [
 
 check sorting term.empty (cert.eq CX CY) >= 1
 check TWICE.left == 1000 - 2 - sorting term.empty (cert.eq CX CY) and TWICE.atoms.sorts == [None]
+
+# The sorts kept, by kind: `Int`, `Bool`, and a datatype's, under a
+# context with a datatype `D` and a constant `x` of it; `None` for an
+# atom that isn't an equality.
+let WITH_D = match term.context [term.DeclareDatatypes [term.Datatype b"D" [] [term.Ctor b"mk" []]], term.DeclareFun (term.FunDecl b"x" [] (term.Data 0 []) term.Constant)]
+    Ok c  -> c
+    Err _ -> term.empty
+let EQ_INT = cert.eq (App (Num 1) []) (App (Num 2) [])
+let EQ_BOOL = cert.eq (App (Boolean True) []) (App (Boolean False) [])
+let EQ_D = cert.eq (App (Fun 0) []) (App (Fun 0) [])
+let KINDS = number_all WITH_D (atoms_for 4) [Input [Lit True EQ_INT, Lit True EQ_BOOL, Lit True EQ_D, LE_X] (Fact 0)] [] 1000
+
+check KINDS.done and KINDS.atoms.sorts == [None, Some (term.Data 0 []), Some term.Bool, Some term.Int]
+check kept WITH_D KINDS.atoms
+
+# Reading an equality charges its sides only if they are `Int`s.
+check reading_atom EQ_INT None == 2
+check reading_atom EQ_INT (Some term.Int) == 2 + term.size (App (Num 1) []) + term.size (App (Num 2) []) + lia.made_sum (App (Num 1) []) + lia.made_sum (App (Num 2) [])
+check reading_atom EQ_INT (Some term.Int) > 2
+
+# A known equality atom costs its literal's unit and nothing more, in a
+# later `number_all` too.
+let AGAIN = number_all term.empty TWICE.atoms [Input [EQ_XY] (Fact 2)] TWICE.backwards 1000
+
+check AGAIN.left == 1000 - 1 and AGAIN.atoms.count == 1
+
+# Growing keeps the sorts.
+check (rehash KINDS.atoms 64).sorts == KINDS.atoms.sorts
+
+# Running out exactly at the sort: one unit less than the literal and the
+# sort, and numbering stops.
+check (number_all term.empty (atoms_for 1) [Input [EQ_XY] (Fact 0)] [] (1 + sorting term.empty (cert.eq CX CY))).done
+check not (number_all term.empty (atoms_for 1) [Input [EQ_XY] (Fact 0)] [] (sorting term.empty (cert.eq CX CY))).done
