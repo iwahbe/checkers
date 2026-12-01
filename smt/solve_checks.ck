@@ -233,15 +233,15 @@ fn upto i n -> r : i~Nat, n~Nat, i <= n, r~List Nat
 # again each round and told from new ones by their hash (`fresh_of`), in 3
 # rounds whatever the size. The work grows with the square of the size, as
 # the search's does for as many clauses of two literals with no datatype
-# at all: 10413, 28156, 87578, 292810 and 1065430 at 25, 50, 100, 200 and
+# at all: 10155, 27623, 86495, 290627 and 1061047 at 25, 50, 100, 200 and
 # 400 (`check [worked (one_class 25) 10000000, …] == []` shows them). It is
 # charged, so a smaller budget runs out rather than running on: with one
 # unit less than it used, the same query runs out.
 let ONE_CLASS = one_class 200
 
 check solved ONE_CLASS 1000000 == Proved
-check worked ONE_CLASS 1000000 == 292810
-check solved ONE_CLASS 292809 == GaveUp OutOfWork
+check worked ONE_CLASS 1000000 == 290627
+check solved ONE_CLASS 290626 == GaveUp OutOfWork
 
 # Running out of work at any point is `OutOfWork`, never `Incomplete`: a
 # selector of a datatype of two constructors, with no tester, at every
@@ -289,28 +289,28 @@ check worked FIVE_LEAVES 100000 == 2561
 let SPLIT_LEAF = ints (b"(assert (<= " ++ let_leaf 1 ++ b" y))(assert (<= y " ++ let_leaf 1 ++ b"))") (b"(= " ++ let_leaf 1 ++ b" y)")
 
 check solved SPLIT_LEAF 100000 == Proved
-check worked SPLIT_LEAF 100000 == 1793
+check worked SPLIT_LEAF 100000 == 1753
 
 # A datatype of six constructors: `Shape x 0`, triggered by its tester,
 # counts them (`step_cost`).
 let SIX = b"(set-logic ALL)(declare-datatypes ((C 0)) (((c0 (v Int)) (c1) (c2) (c3) (c4) (c5))))(declare-const x C)(assert (is-c0 x))(assert (not (= x (c0 (v x)))))(check-sat)"
 
 check solved SIX 100000 == Proved
-check worked SIX 100000 == 129
+check worked SIX 100000 == 121
 
 # The same with a `let` as the subject: looking it up for `Shape`
 # compares it with every leaf (`lookup_cost`).
 let SIX_LEAF = b"(set-logic ALL)(declare-datatypes ((C 0)) (((c0 (v Int)) (c1) (c2) (c3) (c4) (c5))))(declare-const x C)(assert (is-c0 (let ((b x)) b)))(assert (not (= (let ((b x)) b) (c0 (v (let ((b x)) b))))))(check-sat)"
 
 check solved SIX_LEAF 100000 == Proved
-check worked SIX_LEAF 100000 == 199
+check worked SIX_LEAF 100000 == 182
 
 # A field of sort `Bool`: the equality `SelCon` names is a connective, so
 # its structure is added, its sort found first (`bool_structure`).
 let FLAG = b"(set-logic ALL)(declare-datatypes ((B 0)) (((mk (flag Bool)))))(declare-const x B)(declare-const p Bool)(assert (= x (mk p)))(assert (not (= (flag x) p)))(check-sat)"
 
 check solved FLAG 100000 == Proved
-check worked FLAG 100000 == 833
+check worked FLAG 100000 == 824
 
 # Equalities between selections from terms of a deep sort: finding their
 # sort (`term.sort_cost`: the selector's field instantiated) costs more as
@@ -324,11 +324,11 @@ fn boxed n -> src : n~Nat, src~Bytes
         ++ boxes n ++ b")(declare-const r " ++ boxes n ++ b")(assert (= (unbox p) (unbox q)))(assert (= (unbox q) (unbox r)))(assert (not (= (unbox p) (unbox r))))(check-sat)"
 
 check solved (boxed 1) 100000 == Proved and solved (boxed 8) 100000 == Proved
-check worked (boxed 1) 100000 == 244 and worked (boxed 8) 100000 == 286
+check worked (boxed 1) 100000 == 250 and worked (boxed 8) 100000 == 292
 
 # A predicate true of one application and false of another whose arguments
 # are equal: comparing them adds the arguments again (`congruence`).
-check worked (euf b"(assert (= a b))(assert (p (f (f (f (f a))))))" b"(p (f (f (f (f b)))))") 100000 == 673
+check worked (euf b"(assert (= a b))(assert (p (f (f (f (f a))))))" b"(p (f (f (f (f b)))))") 100000 == 728
 
 # A long multiplier: `10^30 x <= 5` and `x >= 1`.
 let LONG_MULTIPLIER = ints b"(assert (<= (* 1000000000000000000000000000000 x) 5))" b"(< x 1)"
