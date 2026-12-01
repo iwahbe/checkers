@@ -216,15 +216,15 @@ fn upto i n -> r : i~Nat, n~Nat, i <= n, r~List Nat
 # again each round and told from new ones by their hash (`fresh_of`), in 3
 # rounds whatever the size. The work grows with the square of the size, as
 # the search's does for as many clauses of two literals with no datatype
-# at all: 8405, 24134, 79212, 276586 and 1032934 at 25, 50, 100, 200 and
+# at all: 10735, 28317, 88394, 294752 and 1069914 at 25, 50, 100, 200 and
 # 400 (`check [worked (one_class 25) 10000000, …] == []` shows them). It is
 # charged, so a smaller budget runs out rather than running on: with one
 # unit less than it used, the same query runs out.
 let ONE_CLASS = one_class 200
 
 check solved ONE_CLASS 1000000 == Proved
-check worked ONE_CLASS 1000000 == 276586
-check solved ONE_CLASS 276585 == GaveUp OutOfWork
+check worked ONE_CLASS 1000000 == 294752
+check solved ONE_CLASS 294751 == GaveUp OutOfWork
 
 # Running out of work at any point is `OutOfWork`, never `Incomplete`: a
 # selector of a datatype of two constructors, with no tester, at every
@@ -244,3 +244,16 @@ fn not_out src lim top -> r : src~Bytes, lim~Nat, top~Nat, lim <= top, r~List Na
 
 check solved SELECTOR 1000000 == Proved
 check not_out SELECTOR 0 SELECTOR_WORK == []
+
+# ── Sequence lengths ─────────────────────────────────────────────────────────
+
+# Running out of work at any point is `OutOfWork`, never `Incomplete`, at
+# every budget below the one each needs: a length through a nested
+# concatenation and an equality, and one the lengths allow.
+let NESTED = b"(set-logic ALL)(declare-const s (Seq Int))(declare-const a (Seq Int))(declare-const b (Seq Int))(assert (= s (seq.++ (seq.++ a b) (seq.unit 1))))(assert (< (seq.len s) (+ (seq.len a) 1)))(assert (not false))(check-sat)"
+let LONGER = b"(set-logic ALL)(declare-const a (Seq Int))(declare-const b (Seq Int))(assert (> (seq.len (seq.++ a b)) (seq.len a)))(assert (not false))(check-sat)"
+
+check solved NESTED 100000 == Proved
+check not_out NESTED 0 (worked NESTED 100000) == []
+check solved LONGER 100000 == GaveUp Incomplete
+check not_out LONGER 0 (worked LONGER 100000) == []
