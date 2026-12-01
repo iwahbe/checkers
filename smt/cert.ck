@@ -12,10 +12,11 @@
 # constructor's application, different constructors differ, one
 # constructor's equal applications have equal fields, a value's shape from
 # its tester), a definition's equation at closed arguments, an `ite` term
-# equal to one of its branches, or a clause that unit propagation on
-# clauses before it shows to follow (in the style of LRAT: the step names
-# the clauses, in the order propagation uses them). `checks` checks every
-# step.
+# equal to one of its branches, a length fact of sequences (a length is
+# never negative, a unit's is 1, a concatenation's the sum of its parts'),
+# or a clause that unit propagation on clauses before it shows to follow
+# (in the style of LRAT: the step names the clauses, in the order
+# propagation uses them). `checks` checks every step.
 #
 # `checks_sound` is the theorem the solver rests on (#72, design 1; the
 # statement decided on #84 and #86): if `checks` accepts a refutation, the
@@ -52,7 +53,7 @@ module cert
 import std.list
 import term (Term, Context, Axiom, Def, Sort, Head, App, Prim, Eq, Num, Add, Sub, Neg, Mul, Lt, Le, Gt, Ge)
 import term (Connective, ConstOf, NotOf, AndOf, OrOf, ImpliesOf, IteOf, IffOf)
-import term (Sig, Con, Is, Sel, Data, Fun, Ite)
+import term (Sig, Con, Is, Sel, Data, Fun, Ite, SeqUnit, SeqConcat)
 import model (Model, Value, ArrayElem, Integer, Truth, Constructed)
 
 # ── Refutations ──────────────────────────────────────────────────────────────
@@ -148,6 +149,19 @@ export enum Step
     IteThen t            : t~Term
     # `[p, (= t b)]`: `t` is `(ite p a b)`.
     IteElse t            : t~Term
+    # ── Sequences ──
+    # The length facts. Each clause is fixed by the terms the step names.
+    # That its atom is well-sorted (`s` a sequence; at least two `xs`, all
+    # of one sequence sort) is `run`'s
+    # `model.booleans`, as for every step.
+    #
+    # `[(>= (seq.len s) 0)]`.
+    LenNonneg s          : s~Term
+    # `[(= (seq.len (seq.unit x)) 1)]`.
+    LenUnit x            : x~Term
+    # `[(= (seq.len (seq.++ x_0 … x_{n-1})) (+ (seq.len x_0) (+ … (seq.len x_{n-1}))))]`
+    # (`model.lengths`).
+    LenConcat xs         : xs~List Term
 
 # The steps; the last one adds the empty clause.
 export record Refutation
@@ -350,6 +364,9 @@ export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, 
             match t
                 App (Prim Ite) [p, _, b] -> Some [yes p, yes (eq t b)]
                 _                        -> None
+        LenNonneg s       -> Some [yes (App (Prim Ge) [model.len_of s, App (Num 0) []])]
+        LenUnit x         -> Some [yes (eq (model.len_of (App (Prim SeqUnit) [x])) (App (Num 1) []))]
+        LenConcat xs      -> Some [yes (eq (model.len_of (App (Prim SeqConcat) xs)) (model.lengths xs))]
 
 # The terms the steps use: the atoms of the clauses they add.
 export transparent fn terms_of c goal steps -> ts : c~Context, goal~Term, steps~List Step, ts~List Term
@@ -1198,6 +1215,9 @@ lemma step_sound c goal m db s cl used : c~Context, goal~Term, m~Model, db~List 
                 match t
                     App (Prim Ite) [p, a, b] -> have ite_else_sound c m p a b
                     _                        -> auto
+            LenNonneg t          -> have model.len_nonneg c m t
+            LenUnit x            -> have model.len_unit c m x
+            LenConcat xs         -> have model.len_concat c m xs
 
 # Running the steps from true clauses adds only true clauses, where the goal
 # isn't true.

@@ -16,7 +16,7 @@ import std.list
 import smtlib (Query)
 import term (Sort, Term, Context, Var, App, Prim, Num, Boolean, Fun, Con, Is, Sel, Eq, Lam)
 import cert (Refutation, Lit, Fact, NotGoal, Structure, Resolve, Refl, Symm, Trans, Cong, Linear, EqLe, EqGe, Split)
-import cert (SelCon, IsCon, Distinct, Inject, Shape, Unfold, IteThen, IteElse)
+import cert (SelCon, IsCon, Distinct, Inject, Shape, Unfold, IteThen, IteElse, LenNonneg, LenUnit, LenConcat)
 import model (Model, Value, Truth, Element, ArrayElem, Countable, Constructed)
 import solve (Limits, Proved, GaveUp, Incomplete)
 
@@ -707,6 +707,55 @@ fn def_of body -> d : body~Term, d~term.Def
 check term.definition [(0, def_of ZERO), (0, def_of (App (Num 1) []))] 0 == Some (def_of ZERO)
 check term.definition [(1, def_of ZERO), (0, def_of (App (Num 1) []))] 0 == Some (def_of (App (Num 1) []))
 check term.definition [(1, def_of ZERO)] 0 == None
+
+# ── Sequence lengths ─────────────────────────────────────────────────────────
+
+# `a` is the 0th function, `b` the 1st, both sequences of `Int`. The fact
+# says `a ++ b` is shorter than `a`, which no lengths allow.
+let SEQ = b"(set-logic ALL)(declare-const a (Seq Int))(declare-const b (Seq Int))(assert (< (seq.len (seq.++ a b)) (seq.len a)))(assert (not false))(check-sat)"
+let SA = App (Fun 0) []
+let SB = App (Fun 1) []
+let AB = App (Prim term.SeqConcat) [SA, SB]
+let LEN_AB = model.len_of AB
+let AB_IS = cert.eq LEN_AB (model.lengths [SA, SB])
+
+# `LenConcat` gives `len (a ++ b) = len a + len b`, and `LenNonneg` that
+# `len b >= 0`; so `len (a ++ b) >= len a`, against the fact.
+check checks SEQ [Fact 0, LenConcat [SA, SB], EqGe LEN_AB (model.lengths [SA, SB]), LenNonneg SB,
+                  Linear [yes (op term.Lt LEN_AB (model.len_of SA)), yes (op term.Ge LEN_AB (model.lengths [SA, SB])),
+                          yes (op term.Ge (model.len_of SB) (int 0))] [1, 1, 1],
+                  Resolve [] [0, 1, 2, 3, 4]]
+# Without `len b >= 0` the lengths could add up: no refutation.
+check not (checks SEQ [Fact 0, LenConcat [SA, SB], EqGe LEN_AB (model.lengths [SA, SB]),
+                       Linear [yes (op term.Lt LEN_AB (model.len_of SA)), yes (op term.Ge LEN_AB (model.lengths [SA, SB]))] [1, 1],
+                       Resolve [] [0, 1, 2, 3]])
+
+# Each step is accepted at well-sorted terms…
+fn accepted src steps -> r : src~Bytes, steps~List cert.Step, r~Bool
+    cert.run (context src) (goal src) [] steps != None
+
+check accepted SEQ [LenNonneg SA, LenNonneg AB]
+check accepted SEQ [LenUnit (int 3), LenUnit SA, LenConcat [SA, SB], LenConcat [SA, SB, SA], LenConcat [AB, SB]]
+# … and refused where its atom has no sort: a length of an `Int`, a
+# concatenation of fewer than
+# two sequences (so `model.lengths` of one term or none is never in an
+# accepted clause), or of sequences of different sorts.
+check not (accepted SEQ [LenNonneg (int 3)])
+check not (accepted SEQ [LenConcat [SA]])
+check not (accepted SEQ [LenConcat []])
+check not (accepted SEQ [LenConcat [SA, App (Prim term.SeqUnit) [SA]]])
+
+# In a model with `a` = `[1, 2]` and `b` = `[3]`, each step's clause holds,
+# its atom with a value…
+let SEQ_M = model.without_arrays (\f _ -> if f == 0 then Some (model.Sequence [model.Integer 1, model.Integer 2]) else Some (model.Sequence [model.Integer 3])) (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check holds_with SEQ SEQ_M (LenNonneg SA) and holds_with SEQ SEQ_M (LenNonneg AB)
+check holds_with SEQ SEQ_M (LenUnit (int 3)) and holds_with SEQ SEQ_M (LenUnit SA)
+check holds_with SEQ SEQ_M (LenConcat [SA, SB]) and holds_with SEQ SEQ_M (LenConcat [SA, SB, SA])
+check model.eval (context SEQ) SEQ_M LEN_AB == Ok (model.Integer 3)
+# … and a clause built wrongly, a concatenation's length off by one, is
+# false there.
+check model.fails (context SEQ) SEQ_M (cert.eq LEN_AB (op term.Add (model.lengths [SA, SB]) (int 1)))
 
 # ── The `Invalid` theorem, from outside ─────────────────────────────────────
 # `smt.cert`'s theorems about a refuted query, used as a module that imports

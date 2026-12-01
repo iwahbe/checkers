@@ -35,7 +35,7 @@ import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
 import cert (Unfold, IteThen, IteElse)
-import cert (Linear, EqLe, EqGe, Split)
+import cert (Linear, EqLe, EqGe, Split, LenNonneg, LenUnit, LenConcat)
 import euf
 import lia
 
@@ -251,9 +251,12 @@ fn step_hash s -> h : s~Step, h~Nat
         EqLe a b          -> mix (mix 15 (hash a 3)) (hash b 3)
         EqGe a b          -> mix (mix 16 (hash a 3)) (hash b 3)
         Split a b         -> mix (mix 17 (hash a 3)) (hash b 3)
-        Unfold n args     -> hash_all args 2 (mix 18 n)
-        IteThen t         -> mix 19 (hash t 3)
-        IteElse t         -> mix 20 (hash t 3)
+        Unfold n args     -> hash_all args 2 (mix 22 n)
+        IteThen t         -> mix 23 (hash t 3)
+        IteElse t         -> mix 24 (hash t 3)
+        LenNonneg t       -> mix 18 (hash t 3)
+        LenUnit x         -> mix 20 (hash x 3)
+        LenConcat xs      -> hash_all xs 2 21
 
 fn hash_lits ls h -> r : ls~List Lit, h~Nat, r~Nat
     match ls
@@ -336,6 +339,9 @@ fn step_size s -> r : s~Step, r~Nat
         Unfold _ args    -> 1 + term.sizes args
         IteThen t        -> 1 + term.size t
         IteElse t        -> 1 + term.size t
+        LenNonneg t      -> 1 + term.size t
+        LenUnit x        -> 1 + term.size x
+        LenConcat xs     -> 1 + term.sizes xs
 
 fn flatten xss -> r : xss~List (List Step), r~List Step
     match xss
@@ -863,6 +869,9 @@ fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
                 None   -> 1 + list.length ds
         IteThen t        -> 3 + 2 * term.size t
         IteElse t        -> 3 + 2 * term.size t
+        LenNonneg t      -> 3 + 2 * term.size t
+        LenUnit x        -> 5 + term.size x
+        LenConcat xs     -> 4 + 3 * term.sizes xs + 2 * list.length xs
 
 fn lits_size ls -> r : ls~List Lit, r~Nat
     match ls

@@ -158,7 +158,8 @@
 # gives is of its term's sort in every model (`eval_of_sort`, and
 # `eval_constructed` at a datatype), and what a constructor's
 # application, a tester and a selector mean (`con_meaning`, `is_meaning`,
-# `sel_meaning`). The `Invalid` theorem (`cert.invalid_sound`, with
+# `sel_meaning`); and three length facts of sequences (`len_nonneg`,
+# `len_unit`, `len_concat`). The `Invalid` theorem (`cert.invalid_sound`, with
 # `terminates` its hypothesis), what `refutes` asks (`refutes_is`), the
 # frame at a certificate's terms (`cert.completed_frame`), and
 # `cert.never_both`. On the way: a
@@ -2975,6 +2976,122 @@ lemma num_value low mode c m env senv n : low~Lower, mode~Mode, c~Context, m~Mod
     ensures value low mode c m env senv (App (Num n) []) == Ok (Integer n)
     proof
         have app_value low mode c m env senv (Num n) []
+
+# ── Sequence lengths ─────────────────────────────────────────────────────────
+# What `smt.cert`'s length steps (`LenNonneg`, `LenUnit`, `LenConcat`)
+# rely on: each step's one atom is true wherever it has a
+# value. A sequence is a `Sequence` of values, and `seq.len` its
+# `list.length`, so these hold in every model, and `checks_sound` needs no
+# premise for them.
+
+# `(seq.len s)`.
+export transparent fn len_of s -> t : s~Term, t~Term
+    App (Prim SeqLen) [s]
+
+# The lengths of `xs` added, right-nested:
+# `(+ (seq.len x_0) (+ … (seq.len x_{n-1})))`; `(seq.len x)` for one term,
+# and `0` for none. `LenConcat`'s clause has at least two: `seq.++` of fewer
+# has no sort, so `smt.cert`'s `run` refuses the step (`model.booleans`),
+# and the cases of one term and of none are never in an accepted clause
+# (`cert_checks` shows it).
+export transparent fn lengths xs -> t : xs~List Term, t~Term
+    match xs
+        []        -> App (Num 0) []
+        [x]       -> len_of x
+        x :: rest -> App (Prim Add) [len_of x, lengths rest]
+
+# A sequence's length is never negative, wherever the atom has a value.
+export lemma len_nonneg c m s : c~Context, m~Model, s~Term, has_value c m (App (Prim Ge) [len_of s, App (Num 0) []])
+    ensures holds c m (App (Prim Ge) [len_of s, App (Num 0) []])
+    proof
+        let t = App (Prim Ge) [len_of s, App (Num 0) []]
+        have eval_is c m t
+        have nonneg_value (level AsGiven c m m.fuel) AsGiven c m [] [] s
+
+# A unit sequence has length 1, wherever the atom has a value.
+export lemma len_unit c m x : c~Context, m~Model, x~Term,
+                              has_value c m (App (Prim Eq) [len_of (App (Prim SeqUnit) [x]), App (Num 1) []])
+    ensures holds c m (App (Prim Eq) [len_of (App (Prim SeqUnit) [x]), App (Num 1) []])
+    proof
+        let t = App (Prim Eq) [len_of (App (Prim SeqUnit) [x]), App (Num 1) []]
+        have eval_is c m t
+        have unit_value (level AsGiven c m m.fuel) AsGiven c m [] [] x
+
+# A concatenation's length is the sum of its parts', wherever the atom has
+# a value.
+export lemma len_concat c m xs : c~Context, m~Model, xs~List Term,
+                                 has_value c m (App (Prim Eq) [len_of (App (Prim SeqConcat) xs), lengths xs])
+    ensures holds c m (App (Prim Eq) [len_of (App (Prim SeqConcat) xs), lengths xs])
+    proof
+        let t = App (Prim Eq) [len_of (App (Prim SeqConcat) xs), lengths xs]
+        have eval_is c m t
+        have concat_value (level AsGiven c m m.fuel) AsGiven c m [] [] xs
+
+# `(seq.len s)` is the length of `s`'s items.
+lemma len_value low mode c m env senv s : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                          senv~List Sort, s~Term
+    ensures value low mode c m env senv (len_of s)
+        == match items (value low mode c m env senv s)
+            Ok xs -> Ok (Integer (list.length xs))
+            Err e -> Err e
+    proof
+        have app_value low mode c m env senv (Prim SeqLen) [s]
+
+lemma nonneg_value low mode c m env senv s : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                             senv~List Sort, s~Term
+    ensures match value low mode c m env senv (App (Prim Ge) [len_of s, App (Num 0) []])
+        Ok v  -> v == Truth True
+        Err _ -> True
+    proof
+        have app_value low mode c m env senv (Prim Ge) [len_of s, App (Num 0) []]
+        have len_value low mode c m env senv s
+        have num_value low mode c m env senv 0
+
+lemma unit_value low mode c m env senv x : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                           senv~List Sort, x~Term
+    ensures match value low mode c m env senv (App (Prim Eq) [len_of (App (Prim SeqUnit) [x]), App (Num 1) []])
+        Ok v  -> v == Truth True
+        Err _ -> True
+    proof
+        have app_value low mode c m env senv (Prim SeqUnit) [x]
+        have len_value low mode c m env senv (App (Prim SeqUnit) [x])
+        have num_value low mode c m env senv 1
+        have app_value low mode c m env senv (Prim Eq) [len_of (App (Prim SeqUnit) [x]), App (Num 1) []]
+
+lemma concat_value low mode c m env senv xs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                              senv~List Sort, xs~List Term
+    ensures match value low mode c m env senv (App (Prim Eq) [len_of (App (Prim SeqConcat) xs), lengths xs])
+        Ok v  -> v == Truth True
+        Err _ -> True
+    proof
+        have app_value low mode c m env senv (Prim SeqConcat) xs
+        have len_value low mode c m env senv (App (Prim SeqConcat) xs)
+        have lengths_value low mode c m env senv xs
+        have app_value low mode c m env senv (Prim Eq) [len_of (App (Prim SeqConcat) xs), lengths xs]
+
+# Where the parts' items are all known, `lengths` is the length of their
+# concatenation.
+lemma lengths_value low mode c m env senv xs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                               senv~List Sort, xs~List Term
+    ensures match concat_all (values low mode c m env senv xs)
+        Ok ys -> value low mode c m env senv (lengths xs) == Ok (Integer (list.length ys))
+        Err _ -> True
+    proof
+        match xs
+            []        -> have num_value low mode c m env senv 0
+            x :: rest ->
+                have len_value low mode c m env senv x
+                match items (value low mode c m env senv x)
+                    Ok zs ->
+                        match rest
+                            []     -> have list.append_nil zs
+                            _ :: _ ->
+                                have lengths_value low mode c m env senv rest
+                                have app_value low mode c m env senv (Prim Add) [len_of x, lengths rest]
+                                match concat_all (values low mode c m env senv rest)
+                                    Ok ws -> have list.length_append zs ws
+                                    Err _ -> auto
+                    Err _ -> auto
 
 # Congruence: one head applied to arguments of the same sorts, whose
 # values (or lack of one) are the same, gives the same value (or the same
