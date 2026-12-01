@@ -31,7 +31,7 @@ export fn reason why -> r : why~Reason, r~Bytes
         OutOfWork        -> b"out of work"
         Unsupported what -> b"unsupported: " ++ string.bytes what
         Incomplete       ->
-            b"the Boolean structure has a satisfying assignment that no check rules out (not a model): equality and congruence; the datatype steps, without that some tester holds or acyclicity; and rational combinations of the comparisons, with `<` as `<= -1` and equalities given to arithmetic, none taken from it"
+            b"the Boolean structure has a satisfying assignment that no check rules out (not a model): equality and congruence; the datatype steps, without that some tester holds or acyclicity; sequences' lengths (none negative, a unit's 1, a concatenation's its parts' sum); and rational combinations of the comparisons, with `<` as `<= -1` and equalities given to arithmetic, none taken from it"
 
 # `why` as one word, for files that list rows.
 export fn key why -> r : why~Reason, r~String

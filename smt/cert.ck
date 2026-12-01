@@ -12,9 +12,10 @@
 # constructor's application, different constructors differ, one
 # constructor's equal applications have equal fields, a value's shape from
 # its tester), a length fact of sequences (a length is never negative, a
-# unit's is 1, a concatenation's the sum of its parts'), or a clause that unit propagation on clauses before it shows
-# to follow (in the style of LRAT: the step names the clauses, in the order
-# propagation uses them). `checks` checks every step.
+# unit's is 1, a concatenation's the sum of its parts'), or a clause that
+# unit propagation on clauses before it shows to follow (in the style of
+# LRAT: the step names the clauses, in the order propagation uses them).
+# `checks` checks every step.
 #
 # `checks_sound` is the theorem the solver rests on (#72, design 1; the
 # statement decided on #84 and #86): if `checks` accepts a refutation, the
@@ -128,15 +129,14 @@ export enum Step
     # ── Sequences ──
     # The length facts. Each clause is fixed by the terms the step names.
     # That its atom is well-sorted (`s` a sequence; at least two `xs`, all
-    # of one sequence sort) is `run`'s
-    # `model.booleans`, as for every step.
+    # of one sequence sort) is `run`'s `model.booleans`, as for every step.
     #
     # `[(>= (seq.len s) 0)]`.
     LenNonneg s          : s~Term
     # `[(= (seq.len (seq.unit x)) 1)]`.
     LenUnit x            : x~Term
-    # `[(= (seq.len (seq.++ x_0 … x_{n-1})) (+ (seq.len x_0) (+ … (seq.len x_{n-1}))))]`
-    # (`model.lengths`).
+    # `[(= (seq.len (seq.++ x_0 … x_{n-1}))
+    #     (+ (seq.len x_0) (+ … (seq.len x_{n-1}))))]` (`model.lengths`).
     LenConcat xs         : xs~List Term
 
 # The steps; the last one adds the empty clause.

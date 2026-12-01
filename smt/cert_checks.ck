@@ -586,10 +586,18 @@ check checks SEQ [Fact 0, LenConcat [SA, SB], EqGe LEN_AB (model.lengths [SA, SB
                   Linear [yes (op term.Lt LEN_AB (model.len_of SA)), yes (op term.Ge LEN_AB (model.lengths [SA, SB])),
                           yes (op term.Ge (model.len_of SB) (int 0))] [1, 1, 1],
                   Resolve [] [0, 1, 2, 3, 4]]
-# Without `len b >= 0` the lengths could add up: no refutation.
+# Without `LenNonneg`'s `len b >= 0`, the linear combination of the other
+# two literals doesn't cancel: `Linear` is refused, and so the refutation.
 check not (checks SEQ [Fact 0, LenConcat [SA, SB], EqGe LEN_AB (model.lengths [SA, SB]),
                        Linear [yes (op term.Lt LEN_AB (model.len_of SA)), yes (op term.Ge LEN_AB (model.lengths [SA, SB]))] [1, 1],
                        Resolve [] [0, 1, 2, 3]])
+
+# `LenUnit` in a refutation: the fact says a unit's length isn't 1.
+let UNIT_SRC = b"(set-logic ALL)(declare-const x Int)(assert (not (= (seq.len (seq.unit x)) 1)))(assert (not false))(check-sat)"
+let UNIT_EQ = cert.eq (model.len_of (App (Prim term.SeqUnit) [App (Fun 0) []])) (int 1)
+
+check checks UNIT_SRC [Fact 0, Structure (App (Prim term.Not) [UNIT_EQ]) 0, LenUnit (App (Fun 0) []), Resolve [] [0, 1, 2]]
+check not (checks UNIT_SRC [Fact 0, Structure (App (Prim term.Not) [UNIT_EQ]) 0, Resolve [] [0, 1]])
 
 # Each step is accepted at well-sorted terms…
 fn accepted src steps -> r : src~Bytes, steps~List cert.Step, r~Bool
@@ -597,11 +605,14 @@ fn accepted src steps -> r : src~Bytes, steps~List cert.Step, r~Bool
 
 check accepted SEQ [LenNonneg SA, LenNonneg AB]
 check accepted SEQ [LenUnit (int 3), LenUnit SA, LenConcat [SA, SB], LenConcat [SA, SB, SA], LenConcat [AB, SB]]
-# … and refused where its atom has no sort: a length of an `Int`, a
-# concatenation of fewer than
-# two sequences (so `model.lengths` of one term or none is never in an
-# accepted clause), or of sequences of different sorts.
+# … and refused where its atom has no sort: a length of an `Int`, an
+# open term, a concatenation of fewer than two sequences (so
+# `model.lengths` of one term or none is never in an accepted clause), or of
+# sequences of different sorts, or whose first part isn't a sequence.
 check not (accepted SEQ [LenNonneg (int 3)])
+check not (accepted SEQ [LenNonneg (Var 0)])
+check not (accepted SEQ [LenUnit (Var 0)])
+check not (accepted SEQ [LenConcat [int 3, SA]])
 check not (accepted SEQ [LenConcat [SA]])
 check not (accepted SEQ [LenConcat []])
 check not (accepted SEQ [LenConcat [SA, App (Prim term.SeqUnit) [SA]]])
@@ -613,6 +624,7 @@ let SEQ_M = model.without_arrays (\f _ -> if f == 0 then Some (model.Sequence [m
 check holds_with SEQ SEQ_M (LenNonneg SA) and holds_with SEQ SEQ_M (LenNonneg AB)
 check holds_with SEQ SEQ_M (LenUnit (int 3)) and holds_with SEQ SEQ_M (LenUnit SA)
 check holds_with SEQ SEQ_M (LenConcat [SA, SB]) and holds_with SEQ SEQ_M (LenConcat [SA, SB, SA])
+check holds_with SEQ SEQ_M (LenConcat [AB, SB])
 check model.eval (context SEQ) SEQ_M LEN_AB == Ok (model.Integer 3)
 # … and a clause built wrongly, a concatenation's length off by one, is
 # false there.
