@@ -11,7 +11,8 @@
 # instance of an axiom of datatypes (a selector or tester at a
 # constructor's application, different constructors differ, one
 # constructor's equal applications have equal fields, a value's shape from
-# its tester), or a clause that unit propagation on clauses before it shows
+# its tester), a length fact of sequences (a length is never negative, a
+# unit's is 1, a concatenation's the sum of its parts'), or a clause that unit propagation on clauses before it shows
 # to follow (in the style of LRAT: the step names the clauses, in the order
 # propagation uses them). `checks` checks every step.
 #
@@ -43,7 +44,7 @@ module cert
 import std.list
 import term (Term, Context, Axiom, Def, Sort, Head, App, Prim, Eq, Num, Add, Sub, Neg, Mul, Lt, Le, Gt, Ge)
 import term (Connective, ConstOf, NotOf, AndOf, OrOf, ImpliesOf, IteOf, IffOf)
-import term (Sig, Con, Is, Sel, Data)
+import term (Sig, Con, Is, Sel, Data, SeqUnit, SeqConcat)
 import model (Model, Value, ArrayElem, Integer, Truth, Constructed)
 
 # ── Refutations ──────────────────────────────────────────────────────────────
@@ -124,6 +125,19 @@ export enum Step
     # `wrong_sel`'s answers there (`checks_sound_everywhere`: a total model
     # gives them).
     Shape x k            : x~Term, k~Nat
+    # ── Sequences ──
+    # The length facts. Each clause is fixed by the terms the step names.
+    # That its atom is well-sorted (`s` a sequence; at least two `xs`, all
+    # of one sequence sort) is `run`'s
+    # `model.booleans`, as for every step.
+    #
+    # `[(>= (seq.len s) 0)]`.
+    LenNonneg s          : s~Term
+    # `[(= (seq.len (seq.unit x)) 1)]`.
+    LenUnit x            : x~Term
+    # `[(= (seq.len (seq.++ x_0 … x_{n-1})) (+ (seq.len x_0) (+ … (seq.len x_{n-1}))))]`
+    # (`model.lengths`).
+    LenConcat xs         : xs~List Term
 
 # The steps; the last one adds the empty clause.
 export record Refutation
@@ -310,6 +324,9 @@ export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, 
                         None
                 _                                        -> None
         Shape x k         -> shape_clause (term.signature c) x k
+        LenNonneg s       -> Some [yes (App (Prim Ge) [model.len_of s, App (Num 0) []])]
+        LenUnit x         -> Some [yes (eq (model.len_of (App (Prim SeqUnit) [x])) (App (Num 1) []))]
+        LenConcat xs      -> Some [yes (eq (model.len_of (App (Prim SeqConcat) xs)) (model.lengths xs))]
 
 # The terms the steps use: the atoms of the clauses they add.
 export transparent fn terms_of c goal steps -> ts : c~Context, goal~Term, steps~List Step, ts~List Term
@@ -995,6 +1012,9 @@ lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List
                             _                -> auto
                     _                                        -> auto
             Shape x k            -> have shape_sound c m x k cl
+            LenNonneg t          -> have model.len_nonneg c m t
+            LenUnit x            -> have model.len_unit c m x
+            LenConcat xs         -> have model.len_concat c m xs
 
 # Running the steps from true clauses adds only true clauses, where the goal
 # isn't true.
