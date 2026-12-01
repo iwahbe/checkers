@@ -125,32 +125,90 @@ export enum Term
     Let binds body  : binds~List (Name, Term), body~Term
     Lam name s body : name~Name, s~Sort, body~Term
 
-# How many nodes `t` has: applications, leaves, and a `let`'s or a
-# `lambda`'s with what is under them, a numeral counted by its words of 63
-# bits. What a walk of it costs (finding its sort, comparing it, hashing
-# it, adding it to an e-graph), for the solver's work.
+# What a walk of `t` costs (finding its sort, comparing it, hashing it,
+# adding it to an e-graph), for the solver's work: a unit per node, and
+# what a node holds besides: a `let`'s names and a `lambda`'s name and
+# sort, a head's sorts (a constructor's, a constant array's, an empty
+# sequence's), and a numeral what an operation on it costs
+# (`number_cost`: counting its words divides once a word, each division as
+# long as the numeral).
 export fn size t -> n : t~Term, n~Nat
     match t
-        App (Num k) [] -> numeral_words k
-        App _ args     -> 1 + sizes args
-        Let binds body -> 1 + bound_sizes binds + size body
-        Lam _ _ body   -> 1 + size body
-        Var _          -> 1
+        App (Num k) []  -> number_cost k
+        App h args      -> 1 + head_size h + sizes args
+        Let binds body  -> 1 + bound_sizes binds + size body
+        Lam name s body -> 1 + len name + sort_size s + size body
+        Var _           -> 1
 
 export fn sizes ts -> n : ts~List Term, n~Nat
     match ts
         []        -> 0
         t :: rest -> size t + sizes rest
 
-# How many words of 63 bits `k` takes (1 for 0).
-fn numeral_words k -> n : k~Nat, n~Nat
+fn head_size h -> n : h~Head, n~Nat
+    match h
+        Con _ _ args -> sort_sizes args
+        ConstArr s   -> sort_size s
+        EmptySeq s   -> sort_size s
+        _            -> 0
+
+# How many nodes sort `s` has.
+fn sort_size s -> n : s~Sort, n~Nat
+    match s
+        Seq e       -> 1 + sort_size e
+        Arr i v     -> 1 + sort_size i + sort_size v
+        Data _ args -> 1 + sort_sizes args
+        Unin _ args -> 1 + sort_sizes args
+        _           -> 1
+
+fn sort_sizes ss -> n : ss~List Sort, n~Nat
+    match ss
+        []        -> 0
+        s :: rest -> sort_size s + sort_sizes rest
+
+# The solver's one model of what numbers cost (`Int` is unbounded): an
+# operation on a number of `w` words of 63 bits costs `w²` (`words_cost`),
+# as a bound up to a constant factor. That bounds the word operations of
+# multiplying or dividing two numbers of `w` words (schoolbook), and of their
+# greatest common divisor (Euclid's algorithm on `w`-word numbers takes
+# `O(w²)` word operations in all); adding and comparing take `w`. Below
+# 2^63, where the runtime keeps a number as an immediate (63 bits, signed),
+# a unit.
+export fn words_cost w -> n : w~Nat, n~Nat
+    w * w
+
+# What an operation on `k` costs (`words_cost` of its words).
+export fn number_cost k -> n : k~Nat, n~Nat
+    words_cost (numeral_words k)
+
+let WORD = 9223372036854775808
+
+# How many words of 63 bits `k` takes (1 for 0). Counting them divides by
+# 2^63 once a word, each division as long as `k`: `number_cost k`.
+export fn numeral_words k -> n : k~Nat, n~Nat, n >= 1
     decreasing k
-    if k < 9223372036854775808 then 1 else 1 + numeral_words (k / 9223372036854775808)
+    if k < WORD then 1 else 1 + numeral_words (k / WORD)
+
+# How many bits `k` takes (1 for 0): 63 a word but the last, and the last
+# word's own. Counting them costs `number_cost k` and at most 63 halvings
+# of a word.
+export fn numeral_bits k -> n : k~Nat, n~Nat, n >= 1
+    decreasing k
+    if k < WORD then word_bits k else 63 + numeral_bits (k / WORD)
+
+fn word_bits k -> n : k~Nat, n~Nat, n >= 1
+    decreasing k
+    if k < 2 then 1 else 1 + word_bits (k / 2)
+
+# How many words of 63 bits `b` bits take (1 for none).
+export fn bits_words b -> n : b~Nat, n~Nat, n >= 1
+    decreasing b
+    if b <= 63 then 1 else 1 + bits_words (b - 63)
 
 fn bound_sizes bs -> n : bs~List (Name, Term), n~Nat
     match bs
-        []             -> 0
-        (_, t) :: rest -> size t + bound_sizes rest
+        []                -> 0
+        (name, t) :: rest -> len name + size t + bound_sizes rest
 
 # ── Definitions and axioms ───────────────────────────────────────────────────
 
@@ -481,6 +539,111 @@ fn bound_sorts sig env bs -> r : sig~Sig, env~List Sort, bs~List (Name, Term), r
             let s = try sort_of sig env t
             let ss = try bound_sorts sig env rest
             Ok (s :: ss)
+
+# What `sort_of sig env t` costs, as a bound up to a constant factor: a
+# unit per node, and per application what `apply_sort` looks at, compares
+# and builds (`apply_cost`); a variable's index (finding it in `env`), a
+# `let`'s bindings (extending `env`), a `lambda`'s sort (checking it). Found
+# by finding the sorts as `sort_of` does, which costs no more than this.
+export fn sort_cost sig env t -> n : sig~Sig, env~List Sort, t~Term, n~Nat
+    (sorted sig env t).cost
+
+record Sorted
+    sort~Result Sort Problem
+    cost~Nat
+
+record SortedAll
+    sorts~Result (List Sort) Problem
+    cost~Nat
+
+fn sorted sig env t -> r : sig~Sig, env~List Sort, t~Term, r~Sorted
+    match t
+        Var i          ->
+            match list.head (list.drop i env)
+                Some s -> Sorted (Ok s) (1 + i)
+                None   -> Sorted (Err (Unbound i)) (1 + i)
+        App h args     ->
+            let ss = sorted_all sig env args
+            match ss.sorts
+                Ok found -> Sorted (apply_sort sig h found) (1 + ss.cost + apply_cost sig h found)
+                Err e    -> Sorted (Err e) (1 + ss.cost)
+        Let binds body ->
+            if binds == []
+                Sorted (Err EmptyLet) 1
+            else
+                let bs = sorted_binds sig env binds
+                match bs.sorts
+                    Ok ss ->
+                        let b = sorted sig (list.reverse ss ++ env) body
+                        Sorted b.sort (1 + list.length binds + bs.cost + b.cost)
+                    Err e -> Sorted (Err e) (1 + bs.cost)
+        Lam _ s body   ->
+            let checking = 1 + sort_size s
+            match check_sort sig 0 s
+                Ok _  ->
+                    let b = sorted sig (s :: env) body
+                    match b.sort
+                        Ok bs -> Sorted (Ok (Arr s bs)) (checking + b.cost)
+                        Err e -> Sorted (Err e) (checking + b.cost)
+                Err e -> Sorted (Err e) checking
+
+fn sorted_all sig env ts -> r : sig~Sig, env~List Sort, ts~List Term, r~SortedAll
+    match ts
+        []        -> SortedAll (Ok []) 0
+        t :: rest ->
+            let a = sorted sig env t
+            match a.sort
+                Ok s  ->
+                    let more = sorted_all sig env rest
+                    match more.sorts
+                        Ok ss -> SortedAll (Ok (s :: ss)) (a.cost + more.cost)
+                        Err e -> SortedAll (Err e) (a.cost + more.cost)
+                Err e -> SortedAll (Err e) a.cost
+
+fn sorted_binds sig env bs -> r : sig~Sig, env~List Sort, bs~List (Name, Term), r~SortedAll
+    match bs
+        []             -> SortedAll (Ok []) 0
+        (_, t) :: rest ->
+            let a = sorted sig env t
+            match a.sort
+                Ok s  ->
+                    let more = sorted_binds sig env rest
+                    match more.sorts
+                        Ok ss -> SortedAll (Ok (s :: ss)) (a.cost + more.cost)
+                        Err e -> SortedAll (Err e) (a.cost + more.cost)
+                Err e -> SortedAll (Err e) a.cost
+
+# What `apply_sort sig h found` costs: a unit; the sorts `found` (compared
+# with those the head wants); for a constructor, finding it (`k`), checking
+# its sort's arguments, and its fields' sorts instantiated with them (each
+# field's size times the arguments'); for a selector, finding it and its
+# field's sort instantiated; for a constant array or an empty sequence,
+# checking its sort.
+fn apply_cost sig h found -> n : sig~Sig, h~Head, found~List Sort, n~Nat
+    let compared = sort_sizes found
+    match h
+        Con d k args ->
+            let fields = match ctor sig d k
+                Some c -> field_sizes c.fields
+                None   -> 0
+            1 + k + compared + sort_sizes args + fields * (1 + sort_sizes args)
+        Is _ k       -> 1 + k + compared
+        Sel d k j    ->
+            let field = match ctor sig d k
+                Some c ->
+                    match list.head (list.drop j c.fields)
+                        Some f -> sort_size f.sort
+                        None   -> 0
+                None   -> 0
+            1 + k + j + compared + field * (1 + compared)
+        ConstArr s   -> 1 + 2 * sort_size s + compared
+        EmptySeq s   -> 1 + sort_size s + compared
+        _            -> 1 + compared
+
+fn field_sizes fs -> n : fs~List Field, n~Nat
+    match fs
+        []        -> 0
+        f :: rest -> 1 + sort_size f.sort + field_sizes rest
 
 # Whether `t` has sort `want` in `sig` and `env`.
 export fn check_term sig env t want -> r : sig~Sig, env~List Sort, t~Term, want~Sort, r~Result Unit Problem
