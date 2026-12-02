@@ -341,11 +341,40 @@ pub struct Focus {
 }
 
 impl Focus {
-    /// Reflect the definitions `terms` mention; leave the rest
+    /// Reflect the definitions `terms` mention, and with `reach` the ones
+    /// their bodies reach that can't recurse (a `bind` given a lambda,
+    /// copied for it), which Z3 unfolds only finitely; leave the rest
     /// uninterpreted. `None` if that is all or none of them.
-    fn mentioned_in(&self, terms: &str) -> Option<String> {
-        let named: HashSet<&str> = symbols(terms).collect();
-        let (on, off): (Vec<_>, Vec<_>) = self.group.iter().partition(|(n, ..)| named.contains(n.trim_matches('|')));
+    fn mentioned_in(&self, terms: &str, reach: bool) -> Option<String> {
+        let index: HashMap<&str, usize> = self.group.iter().enumerate().map(|(k, g)| (g.0.trim_matches('|'), k)).collect();
+        let calls: Vec<BTreeSet<usize>> =
+            self.group.iter().map(|g| symbols(&g.2).filter_map(|n| index.get(n).copied()).collect()).collect();
+        // A definition recurses when it reaches itself.
+        let recurses = |k: usize| {
+            let mut seen = vec![false; calls.len()];
+            let mut stack: Vec<usize> = calls[k].iter().copied().collect();
+            while let Some(j) = stack.pop() {
+                if j == k {
+                    return true;
+                }
+                if !std::mem::replace(&mut seen[j], true) {
+                    stack.extend(calls[j].iter().copied());
+                }
+            }
+            false
+        };
+        let mut on_set: BTreeSet<usize> = symbols(terms).filter_map(|n| index.get(n).copied()).collect();
+        let mut stack: Vec<usize> = if reach { on_set.iter().copied().collect() } else { Vec::new() };
+        while let Some(k) = stack.pop() {
+            for &j in &calls[k] {
+                if !on_set.contains(&j) && !recurses(j) {
+                    on_set.insert(j);
+                    stack.push(j);
+                }
+            }
+        }
+        let (on, off): (Vec<_>, Vec<_>) = self.group.iter().enumerate().partition(|(k, _)| on_set.contains(k));
+        let (on, off): (Vec<_>, Vec<_>) = (on.into_iter().map(|(_, g)| g).collect(), off.into_iter().map(|(_, g)| g).collect());
         if on.is_empty() || off.is_empty() {
             return None;
         }
@@ -5800,8 +5829,8 @@ impl<'a> Builder<'a> {
             format!("{}{decls}{}{}", &text[..defs_at], &text[defs_end..body_at], &text[split + axioms.len()..])
         });
         let with_defs = |d: String| format!("{}{d}{}{}", &text[..defs_at], &text[defs_end..split], &text[split + axioms.len()..]);
-        let focused = focus.mentioned_in(&goal).map(with_defs);
-        let premised = focus.mentioned_in(&facts.join("\n")).map(with_defs);
+        let focused = focus.mentioned_in(&goal, false).map(with_defs);
+        let premised = focus.mentioned_in(&facts.join("\n"), true).map(with_defs);
         // Tables' elements go only in the full query: the weaker ones first
         // try without them, and most proofs about a table need only its
         // length (#638).

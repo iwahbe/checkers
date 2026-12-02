@@ -11,7 +11,7 @@ Every example on these pages is compiled when the site is built. An example mark
 3. [Modules and packages](modules.md): files, imports, exports, sealing, and packages with dependencies.
 4. [Declarations](declarations.md): functions, enums, records, type aliases, constants, `check`, and the order they are checked in.
 5. [Types and constraints](types.md): constraint lists, the built-in types, refinements, function types, generics, `ghost`, `own` and `comptime`.
-6. [Expressions](expressions.md): blocks, `let`, application, operators, `if`, lambdas, `try`, and what each evaluates to.
+6. [Expressions](expressions.md): blocks, `let`, application, operators, `if`, lambdas, `do` blocks, and what each evaluates to.
 7. [Patterns and `match`](patterns.md): patterns, guards, which cases a `match` must cover, and arms that never run.
 8. [Recursion and termination](termination.md): structural recursion, `decreasing`, guessed measures, and `partial`.
 9. [Proofs](proofs.md): obligations, the facts the prover knows, lemmas, `have`, `forall`, and what a proof rests on.

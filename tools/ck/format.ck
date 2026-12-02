@@ -538,9 +538,10 @@ fn newlines ls acc -> r : ls~List Bytes, acc~List Bytes, r~List Bytes
 
 # Format a file: its text in the one style, or why it can't be read.
 export fn format src -> r : src~Bytes, r~Result SyntaxError Bytes
-    let lines = try syntax.lex src
-    let placed = try syntax.layout lines
-    let kept = blanks placed None False []
-    let es = entries kept [] 0 0 []
-    let outs = render kept (targets es es) 0 0 0 [] (fresh 0 False False) []
-    Ok (lines_text (finish outs None []))
+    do
+        lines <- syntax.lex src
+        placed <- syntax.layout lines
+        let kept = blanks placed None False []
+        let es = entries kept [] 0 0 []
+        let outs = render kept (targets es es) 0 0 0 [] (fresh 0 False False) []
+        Ok (lines_text (finish outs None []))

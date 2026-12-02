@@ -242,6 +242,8 @@ impl<'a> RawLexer<'a> {
             (Tok::Op(Op::Ge), 2)
         } else if two(b'-', b'>') {
             (Tok::Arrow, 2)
+        } else if two(b'<', b'-') {
+            (Tok::LArrow, 2)
         } else {
             let t = match c {
                 b'+' => Tok::Op(Op::Add),

@@ -7,9 +7,10 @@ fn walk xs -> r : xs~List Int, r~Result Int Unit
         []        -> Ok ()
         _ :: rest -> walk rest
 
-fn by_try xs -> r : xs~List Int, r~Result Int Unit
-    let _ = try walk xs
-    Ok ()
+fn by_do xs -> r : xs~List Int, r~Result Int Unit
+    do
+        walk xs
+        Ok ()
 
-lemma walked xs : xs~List Int, by_try xs == Ok ()
+lemma walked xs : xs~List Int, by_do xs == Ok ()
     ensures walk xs == Ok ()

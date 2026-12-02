@@ -40,8 +40,10 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0122` | a keyword where a name belongs |
 | `E0123` | `ghost`, `comptime`, or `own` other than on a function type's parameter, written inside a type |
 | `E0124` | a class's type with parameters (`type Elem b`) |
-| `E0125` | a block (`match`, `when`, a multi-line `if`, `let`) inside brackets, where lines continue |
+| `E0125` | a block (`match`, `when`, `do`, a multi-line `if`, `let`) inside brackets, where lines continue |
 | `E0126` | a `forall` clause that mentions none of its variables, before any clause but their types, so the `forall` would have no conclusion |
+| `E0127` | `<-` outside a `do` block |
+| `E0128` | a `do` block that ends with a bind |
 
 ## Names and types
 
@@ -66,9 +68,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0225` | a declaration's head depends on itself |
 | `E0226` | two imports with the same qualifier |
 | `E0227` | an import from a package that isn't a declared dependency |
-| `E0230` | `try` where the block's value isn't the function's result |
-| `E0231` | `try` on something other than a `Result` or `Option` |
-| `E0232` | `try` in a function whose result can't carry the error |
+| `E0235` | a `do` block's line that isn't a computation of the block's monad, or a `do` block where no computation is expected |
 | `E0240` | a `match`, or a pattern, doesn't cover a case that can occur |
 | `E0241` | a constructor of another type in a pattern |
 | `E0242` | a constructor pattern with the wrong number of fields |

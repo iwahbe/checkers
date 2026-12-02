@@ -724,23 +724,24 @@ partial fn paths_in ss acc -> r : ss~List Span, acc~List String, r~List String
 # lower-case or a capitalised name, §9.1), not be a keyword, and not be a
 # name any of those files has already.
 partial fn rename w es new docs c -> r : w~Where, es~List Entry, new~String, docs~List Doc, c~Caps, r~Result String Json
-    let checked = try prepare_rename w es c
-    let old = match name_at w.doc.path w.line w.col es
-        Some e -> name_text w.doc.text e.at
-        None   -> ""
-    let places = everywhere w es
-    let paths = paths_in places []
-    let taken = taken_in paths new es docs c
-    if not (same_case old new)
-        Err ("`" ++ new ++ "` isn't a name like `" ++ old ++ "`: " ++ (if upper_first old then "start it with a capital letter" else "start it with a lower-case letter or `_`") ++ ", then letters, digits and `_`")
-    else if list.contains syntax.KEYWORDS (string.bytes new)
-        Err ("`" ++ new ++ "` is a keyword")
-    else if new == old
-        Ok (rpc.obj [("changes", rpc.obj [])])
-    else
-        match taken
-            Some p -> Err ("`" ++ new ++ "` is already a name in " ++ p ++ ": renaming to it could change what a name refers to")
-            None   -> Ok (rpc.obj [("changes", rpc.obj (edits_by paths places new docs c))])
+    do
+        prepare_rename w es c
+        let old = match name_at w.doc.path w.line w.col es
+            Some e -> name_text w.doc.text e.at
+            None   -> ""
+        let places = everywhere w es
+        let paths = paths_in places []
+        let taken = taken_in paths new es docs c
+        if not (same_case old new)
+            Err ("`" ++ new ++ "` isn't a name like `" ++ old ++ "`: " ++ (if upper_first old then "start it with a capital letter" else "start it with a lower-case letter or `_`") ++ ", then letters, digits and `_`")
+        else if list.contains syntax.KEYWORDS (string.bytes new)
+            Err ("`" ++ new ++ "` is a keyword")
+        else if new == old
+            Ok (rpc.obj [("changes", rpc.obj [])])
+        else
+            match taken
+                Some p -> Err ("`" ++ new ++ "` is already a name in " ++ p ++ ": renaming to it could change what a name refers to")
+                None   -> Ok (rpc.obj [("changes", rpc.obj (edits_by paths places new docs c))])
 
 # The first of `paths` that already has `name` as a name.
 partial fn taken_in paths name es docs c -> r : paths~List String, name~String, es~List Entry, docs~List Doc, c~Caps,

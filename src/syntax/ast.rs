@@ -257,6 +257,11 @@ pub enum Stmt {
     HaveType(Ident, Expr),
     /// A bare expression line that is not the block's last; must be `Unit` (#527)
     Expr(Expr),
+    /// `pat <- e` in a `do` block: `bind e (\pat -> rest)` (#1008).
+    Bind(Pattern, Expr),
+    /// A bare line of a `do` block but its last: `bind e (\_ -> rest)`,
+    /// its result of any type thrown away.
+    Then(Expr),
     /// `let t = T`, binding a type `ghost`: what an instance's function has
     /// for a class's parameter it takes explicitly (`t~ghost Type`, #161).
     /// Never parsed; made when an instance is read.
@@ -321,8 +326,10 @@ pub enum ExprKind {
     If(Box<Expr>, Box<Expr>, Box<Expr>),
     Match(Box<Expr>, Vec<Arm>),
     Lambda(Vec<Pattern>, Box<Expr>),
-    Try(Box<Expr>),
     Block(Block),
+    /// `do` and its block (#1008): `Stmt::Bind` and `Stmt::Then` lines
+    /// join computations with the `Monad` class's `bind`.
+    Do(Block),
     Auto,
     Admit,
     /// `par (e1, …, en)` (#522)

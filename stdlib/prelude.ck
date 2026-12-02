@@ -432,6 +432,13 @@ instance Functor Option
             None   -> None
             Some x -> Some (g x)
 
+# `g` applied to the value; an error stays as it is.
+instance Functor (Result e)
+    transparent fn fmap g r
+        match r
+            Ok x  -> Ok (g x)
+            Err e -> Err e
+
 # ── Sequences ────────────────────────────────────────────────────────────────
 # On a type with a `Seq` instance other than `List`, `[]` in a `match` means
 # `uncons` gave `None`, and `x :: rest` that it gave `Some (x, rest)`.

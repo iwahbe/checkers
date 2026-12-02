@@ -18,13 +18,15 @@ fn bump r -> s : r~Result String Int, s~Result String Int
 check bump (Ok 1) == Ok 2
 check bump (Err "no") == Err "no"
 
-# `try` keeps the error, the first parameter, and binds the value.
+# A `do` block keeps the error, the first parameter, and binds the value.
 fn twice r -> s : r~Result String Int, s~Result String Int
-    let x = try r
-    Ok (2 * x)
+    do
+        x <- r
+        Ok (2 * x)
 
 check twice (Ok 4) == Ok 8
 
 fn other_error r -> s : r~Result String Int, s~Result Int Int
-    let x = try r
-    Ok x
+    do
+        x <- r
+        Ok x

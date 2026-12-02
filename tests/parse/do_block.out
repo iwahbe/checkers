@@ -1,0 +1,11 @@
+(module do_block)
+(fn lines (a b)
+  (do
+      (<- x a)
+      (<- (tuple p q) (b x))
+      (then a)
+      (let y (+ x p))
+      (<- z (block
+        (let w (* y 2))
+        (b w)))
+      (pure (tuple y z))))
