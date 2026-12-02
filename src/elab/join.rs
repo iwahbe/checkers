@@ -172,7 +172,7 @@ impl Elab {
         // A test the prover reads, never run: its arms use no variable, and
         // no variable's type is refined in them, so none is freed there.
         let case =
-            CaseTm { branches: vec![(*c, n, self.bool_lit(true))], lits: Vec::new(), default: Some(self.bool_lit(false)), moot: Vec::new() };
+            CaseTm { branches: vec![(*c, n, self.bool_lit(true))], lits: Vec::new(), default: Some(self.bool_lit(false)), moot: Vec::new(), arms: Vec::new() };
         let test = Tm::Case(Rc::new(quote(&self.g, cx.lvl(), v)), Rc::new(case));
         Some(Self::prim_val(Prim::Eq, vec![self.eval(cx, &test), self.bool_val(true)]))
     }

@@ -210,7 +210,8 @@ impl Elab {
                 let ft = self.check(cx, f, expected, tail);
                 self.once_through.truncate(through);
                 cx.facts.truncate(saved);
-                self.if_tm(ct, tt, ft)
+                // Where each branch is, for the usage check (§8.4).
+                self.if_tm_at(ct, tt, ft, vec![vec![f.span], vec![t.span]])
             }
             (ExprKind::Match(s, arms), _) => {
                 let arms_in = arms.iter().map(|a| (a.pat.clone(), a.guard.as_ref(), ArmBody::Expr(&a.body))).collect();
@@ -1117,8 +1118,13 @@ impl Elab {
     }
 
     pub fn if_tm(&self, c: Tm, t: Tm, f: Tm) -> Tm {
+        self.if_tm_at(c, t, f, Vec::new())
+    }
+
+    /// `if_tm`, with where its branches are (`CaseTm::arms`: `else`, then `then`).
+    fn if_tm_at(&self, c: Tm, t: Tm, f: Tm, arms: Vec<Vec<crate::source::Span>>) -> Tm {
         let (Some(tc), Some(fc)) = (self.g.well_known.true_con, self.g.well_known.false_con) else { return Tm::Error };
-        Tm::Case(Rc::new(c), Rc::new(CaseTm { branches: vec![(fc, 0, f), (tc, 0, t)], lits: vec![], default: None, moot: Vec::new() }))
+        Tm::Case(Rc::new(c), Rc::new(CaseTm { branches: vec![(fc, 0, f), (tc, 0, t)], lits: vec![], default: None, moot: Vec::new(), arms }))
     }
 
     pub fn bool_lit(&self, b: bool) -> Tm {
