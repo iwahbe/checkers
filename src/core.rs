@@ -1909,15 +1909,27 @@ fn rename(g: &Globals, m: MetaId, p: &PartialRenaming, v: &Val) -> Result<Tm, Un
 /// Pruning: `?m2 x y`, where `y` is out of the solution's scope, can only
 /// not depend on `y`. So `?m2 := λx y. ?m3 x`, and the solution mentions
 /// `?m3 x` (an unknown made inside a `match` arm, in a type the `match`
-/// has outside it). `None` when every argument is in scope, or one isn't a
-/// variable (then nothing is pruned).
+/// has outside it). An argument that isn't a variable is kept: `?m2 x y
+/// Unit`, an arm's unknown type constructor applied to a type, is
+/// `?m3 x Unit`. `None` when every variable is in scope, or the spine
+/// isn't all arguments, or an argument that isn't a variable mentions one
+/// out of scope (then nothing is pruned).
 fn prune(g: &Globals, m2: MetaId, sp: &[Elim], p: &PartialRenaming) -> Option<(MetaId, Vec<Elim>)> {
     let mut keep = Vec::new();
     for e in sp {
         match e {
             Elim::App(a, i) => match force(g, a.clone()) {
                 Val::Neutral(Head::Var(x), s) if s.is_empty() => keep.push((p.ren.contains_key(&x), *i, a.clone())),
-                _ => return None,
+                // Kept only if it is in scope itself: otherwise nothing
+                // can be solved, so nothing is pruned.
+                _ => {
+                    let mut fv = std::collections::BTreeSet::new();
+                    free_vars(&quote(g, p.cod, a), 0, &mut fv);
+                    if !fv.iter().all(|x| p.ren.contains_key(&(p.cod - 1 - x))) {
+                        return None;
+                    }
+                    keep.push((true, *i, a.clone()))
+                }
             },
             _ => return None,
         }
@@ -1948,7 +1960,7 @@ fn prune(g: &Globals, m2: MetaId, sp: &[Elim], p: &PartialRenaming) -> Option<(M
 
 /// An unknown whose spine mentions variables at or above `outer` (a
 /// lambda's parameters, for its inferred result type) solved by one that
-/// doesn't, when the spine is all variables: the result type then can't
+/// doesn't, when the spine is all arguments: the result type then can't
 /// depend on the parameters, so the lambda can be applied to anything,
 /// not only to distinct variables.
 pub fn strengthen(g: &Globals, v: &Val, outer: usize) -> Val {
@@ -1965,7 +1977,7 @@ pub fn strengthen(g: &Globals, v: &Val, outer: usize) -> Val {
 
 /// Each unsolved unknown in `t` (a term over `l` variables) applied to the
 /// variable at level `x` solved by one that isn't, when its spine is all
-/// variables: what `t` says can then no longer depend on `x` through an
+/// arguments: what `t` says can then no longer depend on `x` through an
 /// unknown that nothing determined (an implicit argument a function type's
 /// predicate left open must not make it look like a postcondition, #576).
 pub fn forget_var(g: &Globals, l: usize, t: &Tm, x: usize) {

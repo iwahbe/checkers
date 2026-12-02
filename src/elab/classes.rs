@@ -3375,6 +3375,9 @@ impl Elab {
                     Val::TyCon(t, args) if args.last().is_some_and(|a| matches!(a, Val::Neutral(Head::Var(v), sp) if *v == lvl + 1000 && sp.is_empty())) => {
                         Shape::Known(HeadKey::Ty(t), args[..args.len() - 1].to_vec())
                     }
+                    // `\y -> ?m y`: not known yet (an unknown pruned of a
+                    // `match` arm's locals).
+                    Val::Neutral(Head::Meta(_), _) => Shape::Unknown,
                     _ => Shape::Other,
                 }
             }
