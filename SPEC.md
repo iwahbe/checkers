@@ -526,7 +526,7 @@ terminal.print_line "done" term
 
 ### 8.4 Resources: linear, threaded through actions (#516, #658, #1008)
 
-A resource is an open, stateful thing that must be released: an open `File`, a `Child` process. It has multiplicity 1, implied by its type (#533), and must be consumed exactly once, as must any value that contains one. A generic function accepts a resource only through an `own` parameter (`v~own a`, #545). Forgetting to `close` a file or `wait` for a child is a compile error, which proves, for free, that the shell reaps every child it spawns.
+A resource is an open, stateful thing that must be released: an open `File`, a `Child` process. It has multiplicity 1, implied by its type (#533), and must be consumed exactly once, as must any value that contains one. A generic function accepts a resource only through an `own` parameter (`v~own a`, #545). A `match` on a name that holds one consumes it in each arm on its own, whatever the other arms do: an arm takes it apart (its patterns' names are its parts) or uses it whole (a name the arm binds to the whole value, or the name matched on), not both. In `match ks` with arms `[a, b] -> both a b` and `other -> all other`, each path uses `ks` once (#1031). Forgetting to `close` a file or `wait` for a child is a compile error, which proves, for free, that the shell reaps every child it spawns.
 
 Operations on a resource consume it and give a fresh one together with their result, `(result, resource)`, with the resource last. A `do` block's line takes the pair apart and rebinds the resource's name:
 

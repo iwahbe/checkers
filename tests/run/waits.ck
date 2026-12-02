@@ -93,10 +93,9 @@ export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io E
                     terminal.print_line (shown z) term
                     terminal.print_line (shown w) term
                     pure Success
-            []                                                       -> failed term
-            k :: rest                                                ->
+            other                                                    ->
                 do
-                    cleanup (k :: rest)
+                    cleanup other
                     failed term
 
 fn failed term -> r : term~Term, r~Io ExitCode
