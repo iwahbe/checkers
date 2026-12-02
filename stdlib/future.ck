@@ -30,7 +30,7 @@ export fn ready v -> f : v~own a, f~Future a
     __builtin
 
 # Runs `act` as a behaviour of its own and gives the future of its result.
-export fn fork sched act -> r : sched~Sched, act~Io a, r~Io (Future a)
+export fn fork sched act -> r : sched~Sched, act~own (Io a), r~Io (Future a)
     __builtin
 
 # The value of a future, or the values of a tuple of futures, once they are

@@ -1944,6 +1944,8 @@ impl<'a> Builder<'a> {
     fn ty_sort(&mut self, env: &[Ent], id: TyId, args: &[Tm]) -> Tx<Sort> {
         let e = self.e;
         let wk = &e.g.well_known;
+        // An action run exactly once is an action (§8.4).
+        let id = if Some(id) == wk.io_once { wk.io.unwrap_or(id) } else { id };
         if Some(id) == wk.int {
             return Ok(Sort::Int);
         }
