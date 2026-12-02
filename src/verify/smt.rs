@@ -961,6 +961,14 @@ impl Query {
     }
 }
 
+/// The type a membership predicate is of (`dom_pred`): a datatype at its
+/// arguments' sorts, or an array of an element type and sort.
+#[derive(Clone, Copy)]
+enum DomOf<'t> {
+    Data(TyId, &'t [Sort]),
+    Array(&'t Tm, &'t Sort),
+}
+
 /// What defining an instance added to a builder, so another builder for the
 /// same module can reuse the translation (M12: the definitions are the same
 /// for every obligation; translating them was most of a cached check).
@@ -2603,7 +2611,7 @@ impl<'a> Builder<'a> {
     /// and nor is one `DATA_DEPTH` datatypes deep (a value deeper has its
     /// facts where the program names it, by a pattern or a field). Without
     /// `top`, only what is said of the parts.
-    fn type_terms(&mut self, env: &[Ent], ty: &Tm, x: &str, xs: &Sort, inside: Option<&mut Vec<String>>, top: bool) -> Vec<String> {
+    fn type_terms(&mut self, env: &[Ent], ty: &Tm, x: &str, xs: &Sort, mut inside: Option<&mut Vec<String>>, top: bool) -> Vec<String> {
         let mut out = Vec::new();
         // A function's refinements are its own (`fun_axiom`, #630).
         if matches!(xs, Sort::Fun(..)) {
@@ -2654,6 +2662,26 @@ impl<'a> Builder<'a> {
             }
             _ => ty,
         };
+        // A string is its bytes (§7.3): what its field's type says of them.
+        if let (Tm::TyCon(id), Sort::Seq(_), Some(bytes)) = (&shape, xs, self.e.g.well_known.bytes) {
+            if Some(*id) == self.e.g.well_known.string {
+                let ts = self.type_terms(env, &Tm::Def(bytes), x, xs, inside.as_deref_mut(), true);
+                add(&mut out, ts);
+            }
+        }
+        // An array's elements are members of their type, however many.
+        if let (Tm::TyConApp(id, targs), Sort::Seq(es)) = (&shape, xs) {
+            if Some(*id) == self.e.g.well_known.array && inside.as_ref().is_none_or(|i| i.is_empty()) {
+                if let Some(ety) = targs.first() {
+                    if let Some(p) = self.dom_pred(env, &shape, DomOf::Array(ety, es), xs) {
+                        if inside.is_none() && !self.in_dom_body {
+                            self.dom_guards.insert(p.clone());
+                        }
+                        out.push(format!("({p} {x})"));
+                    }
+                }
+            }
+        }
         match (&shape, xs) {
             (Tm::TupleTy(ts), Sort::Tuple(ss)) => {
                 let mut inside = inside;
@@ -2679,7 +2707,7 @@ impl<'a> Builder<'a> {
                 // list's every element): what a guard asks, and what a
                 // value the program names has.
                 if inside.as_ref().is_none_or(|i| i.is_empty()) {
-                    if let Some(p) = self.dom_pred(env, &shape, *id, sargs, xs) {
+                    if let Some(p) = self.dom_pred(env, &shape, DomOf::Data(*id, sargs), xs) {
                         if inside.is_none() && !self.in_dom_body {
                             self.dom_guards.insert(p.clone());
                         }
@@ -2913,7 +2941,7 @@ impl<'a> Builder<'a> {
     /// mentions a value the query has as a local, which a definition can't
     /// name. Refinements of its parts (`List Nat`) and invariants are not
     /// part of it.
-    fn dom_pred(&mut self, env: &[Ent], ty: &Tm, id: TyId, sargs: &[Sort], xs: &Sort) -> Option<String> {
+    fn dom_pred(&mut self, env: &[Ent], ty: &Tm, of: DomOf, xs: &Sort) -> Option<String> {
         let key = format!("{}{}", self.type_key(env, ty, 0)?, xs.render(self.e));
         if let Some(r) = self.dom_memo.get(&key) {
             return r.clone();
@@ -2922,7 +2950,10 @@ impl<'a> Builder<'a> {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             key.hash(&mut h);
-            let tname = &self.e.g.tys[id.0 as usize].name;
+            let tname = match of {
+                DomOf::Data(id, _) => self.e.g.tys[id.0 as usize].name.to_string(),
+                DomOf::Array(..) => "Array".into(),
+            };
             format!("|in-#{}.{:016x}|", tname.replace('|', "_"), h.finish())
         };
         let outer = self.dom_probe.is_empty();
@@ -2931,7 +2962,7 @@ impl<'a> Builder<'a> {
                 return None;
             }
             self.dom_probe.push(key.clone());
-            let said = !self.dom_body(env, ty, id, sargs).is_empty();
+            let said = !self.dom_body(env, ty, of).is_empty();
             self.dom_probe.pop();
             if !said {
                 // Saying nothing where the types being probed say nothing;
@@ -2953,7 +2984,10 @@ impl<'a> Builder<'a> {
         }
         self.dom_quiet.clear();
         self.dom_memo.insert(key, Some(name.clone()));
-        let axioms = self.dom_axioms(env, ty, id, sargs, xs, &name);
+        let axioms = match of {
+            DomOf::Data(id, sargs) => self.dom_axioms(env, ty, id, sargs, xs, &name),
+            DomOf::Array(ety, es) => self.array_dom_axioms(env, ety, es, xs, &name),
+        };
         self.doms.insert(name.clone(), (format!("(declare-fun {name} ({}) Bool)", xs.render(self.e)), axioms));
         Some(name)
     }
@@ -3080,7 +3114,49 @@ impl<'a> Builder<'a> {
         Some(out)
     }
 
-    fn dom_body(&mut self, env: &[Ent], ty: &Tm, id: TyId, sargs: &[Sort]) -> Vec<String> {
+    /// What `array_dom_axioms` says of an array's element `at`.
+    fn element_terms(&mut self, env: &[Ent], ety: &Tm, es: &Sort, at: &str) -> Vec<String> {
+        let saved = std::mem::replace(&mut self.in_def, true);
+        let saved_body = std::mem::replace(&mut self.in_dom_body, true);
+        let r = self.apart(|b| b.type_terms(env, ety, at, es, None, true));
+        self.in_def = saved;
+        self.in_dom_body = saved_body;
+        r
+    }
+
+    /// The membership predicate `p` of an array type (sort `xs`) whose
+    /// elements are of type `ety` (sort `es`), as facts at the terms Z3
+    /// has: a member's elements are members of `ety`, where an element is
+    /// read; and the arrays built of members (a unit, `++`, a slice, the
+    /// empty one) are members.
+    fn array_dom_axioms(&mut self, env: &[Ent], ety: &Tm, es: &Sort, xs: &Sort, p: &str) -> Vec<String> {
+        let s = xs.render(self.e);
+        let e = es.render(self.e);
+        let conj = |xs: &[String]| match xs.len() {
+            0 => "true".to_string(),
+            1 => xs[0].clone(),
+            _ => format!("(and {})", xs.join(" ")),
+        };
+        let at = "(seq.nth |dom.x| |dom.i|)";
+        let down = self.element_terms(env, ety, es, at);
+        let unit = self.element_terms(env, ety, es, "|dom.e|");
+        vec![
+            format!(
+                "(forall ((|dom.x| {s}) (|dom.i| Int)) (! (=> (and ({p} |dom.x|) (<= 0 |dom.i|) (< |dom.i| (seq.len |dom.x|))) {}) :pattern (({p} |dom.x|) {at})))",
+                conj(&down)
+            ),
+            format!("(forall ((|dom.e| {e})) (! (=> {} ({p} (seq.unit |dom.e|))) :pattern ((seq.unit |dom.e|))))", conj(&unit)),
+            format!("(forall ((|dom.x| {s}) (|dom.y| {s})) (! (=> (and ({p} |dom.x|) ({p} |dom.y|)) ({p} (seq.++ |dom.x| |dom.y|))) :pattern ((seq.++ |dom.x| |dom.y|))))"),
+            format!("(forall ((|dom.x| {s}) (|dom.i| Int) (|dom.n| Int)) (! (=> ({p} |dom.x|) ({p} (seq.extract |dom.x| |dom.i| |dom.n|))) :pattern ((seq.extract |dom.x| |dom.i| |dom.n|))))"),
+            format!("({p} (as seq.empty {s}))"),
+        ]
+    }
+
+    fn dom_body(&mut self, env: &[Ent], ty: &Tm, of: DomOf) -> Vec<String> {
+        let (id, sargs) = match of {
+            DomOf::Data(id, sargs) => (id, sargs),
+            DomOf::Array(ety, es) => return self.element_terms(env, ety, es, "(seq.nth |dom.x| |dom.i|)"),
+        };
         let saved = std::mem::replace(&mut self.in_def, true);
         let saved_body = std::mem::replace(&mut self.in_dom_body, true);
         let r = self.apart(|b| b.field_terms(env, ty, "|dom.x|", id, sargs, None));
