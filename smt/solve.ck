@@ -1340,7 +1340,9 @@ record Read
 # numbering (`renumbered`), ten units per pair of a class, the e-graph's
 # terms, a unit per opaque term and per literal given, and the literals'
 # sizes (`origins` compares a conflict's literals with them); then
-# `lia.refute_numbered`'s work; for each conflict it found (every one of
+# `root_first`'s work (the root literals' pass first in round 1, and
+# picking them out of `given` if it found the conflicts, a unit each),
+# then `lia.refute_numbered`'s; for each conflict it found (every one of
 # the pass that found one, in order), its literals' count times their
 # sizes (`contradictory`) and the explanations' work (`euf.explain`), and
 # for each after the first, matching its literals to their origins again
@@ -1371,13 +1373,25 @@ fn arithmetic units g atoms sorts values budget -> r : units~Array Bool, g~euf.E
         else
             let lits = given ++ class_lits cl.pairs
             let (numbered, n) = renumbered (o.numbered ++ class_numbered cl.pairs) (array.repeat (euf.size o.graph) None) 0 []
-            let found = root_first o.rooted numbered n (euf.size o.graph) (o.left - grouping - making)
+            let tried = root_first o.rooted numbered n (euf.size o.graph) (o.left - grouping - making)
+            let found = tried.searched
             match found.found
                 Conflict first more ->
-                    let all = conflicts_steps o.graph lits first more found.left
-                    match all.stop
-                        Some why -> Arith [] False True (Some why) all.left
-                        None     -> Arith all.steps True (euf.complete o.graph) None all.left
+                    # A conflict of the root pass is matched with the root
+                    # literals alone (`origins`): an atom the search assigned
+                    # can equal an `EqLe` or `EqGe` of a root equality, and
+                    # matched with the first, the conflict's clause would
+                    # hold a literal the search can flip. Picking them out
+                    # is a walk of `given`, a unit each.
+                    let picking = if tried.root then list.length given else 0
+                    if picking > found.left
+                        Arith [] False True (Some OutOfWork) 0
+                    else
+                        let from = if tried.root then roots_of given (list.reverse s.roots) else lits
+                        let all = conflicts_steps o.graph from first more (found.left - picking)
+                        match all.stop
+                            Some why -> Arith [] False True (Some why) all.left
+                            None     -> Arith all.steps True (euf.complete o.graph) None all.left
                 Feasible            ->
                     let sp = splits o.graph cl.marked s.unequal [] found.left
                     if sp.done
@@ -1446,25 +1460,36 @@ fn later_steps g lits matching cs backwards budget -> r : g~euf.Egraph, lits~Lis
 # literals' terms again among themselves (`renumbered`): an entry for
 # each of the e-graph's `size` terms and a unit for each term of theirs.
 fn root_first rooted numbered n size budget -> r : rooted~List lia.Numbered, numbered~List lia.Numbered, n~Nat,
-                                                   size~Nat, budget~Nat, r~lia.Searched, r.left <= budget
+                                                   size~Nat, budget~Nat, r~Tried, r.searched.left <= budget
     match rooted
-        []     -> lia.refute_numbered numbered n budget
+        []     -> Tried (lia.refute_numbered numbered n budget) False
         _ :: _ ->
             let counting = list.length rooted + list.length numbered
             if counting > budget
-                lia.Searched lia.NoWork 0
+                Tried (lia.Searched lia.NoWork 0) False
             else if list.length rooted >= list.length numbered
-                lia.refute_numbered numbered n (budget - counting)
+                Tried (lia.refute_numbered numbered n (budget - counting)) False
             else
                 let numbering = size + terms_in rooted
                 if counting + numbering > budget
-                    lia.Searched lia.NoWork 0
+                    Tried (lia.Searched lia.NoWork 0) False
                 else
                     let (ns, count) = renumbered rooted (array.repeat size None) 0 []
                     let first = lia.refute_numbered ns count (budget - counting - numbering)
                     match first.found
-                        Feasible -> lia.refute_numbered numbered n first.left
-                        _        -> first
+                        Feasible -> Tried (lia.refute_numbered numbered n first.left) False
+                        _        -> Tried first True
+
+# What `root_first` found, and whether the root pass found it (`root`).
+record Tried
+    searched~lia.Searched
+    root~Bool
+
+# The literals of `ls` whose flag in `rs` is set, in order.
+fn roots_of ls rs -> r : ls~List (Lit, Origin), rs~List Bool, r~List (Lit, Origin)
+    match (ls, rs)
+        (l :: more, b :: flags) -> if b then l :: roots_of more flags else roots_of more flags
+        _                       -> []
 
 # How many terms `ns` have, together.
 fn terms_in ns -> r : ns~List lia.Numbered, r~Nat
@@ -2923,14 +2948,24 @@ let R_OTHER = lia.Numbered (Lit True (App (Prim term.Le) [CY, App (Num 5) []])) 
 fn spent ns n budget -> r : ns~List lia.Numbered, n~Nat, budget~Nat, r~Nat
     budget - (lia.refute_numbered ns n budget).left
 let ROOT_FEASIBLE = root_first [R_LE] [R_LE, R_GE, R_OTHER] 2 2 10000
-check ROOT_FEASIBLE.found == (lia.refute_numbered [R_LE, R_GE, R_OTHER] 2 10000).found
-      and ROOT_FEASIBLE.left == 10000 - 4 - 3 - spent [R_LE] 1 10000 - spent [R_LE, R_GE, R_OTHER] 2 10000
+check ROOT_FEASIBLE.searched.found == (lia.refute_numbered [R_LE, R_GE, R_OTHER] 2 10000).found
+      and not ROOT_FEASIBLE.root and ROOT_FEASIBLE.searched.left == 10000 - 4 - 3 - spent [R_LE] 1 10000 - spent [R_LE, R_GE, R_OTHER] 2 10000
 let ROOT_CONFLICT = root_first [R_LE, R_GE] [R_LE, R_GE, R_OTHER] 2 2 10000
-check ROOT_CONFLICT.found == (lia.refute_numbered [R_LE, R_GE] 1 10000).found
-      and ROOT_CONFLICT.left == 10000 - 5 - 4 - spent [R_LE, R_GE] 1 10000
+check ROOT_CONFLICT.root and ROOT_CONFLICT.searched.found == (lia.refute_numbered [R_LE, R_GE] 1 10000).found
+      and ROOT_CONFLICT.searched.left == 10000 - 5 - 4 - spent [R_LE, R_GE] 1 10000
 # No root literals, or all of them: the one pass, with no root pass's
 # charges (counting only when there are some).
-check root_first [] [R_LE, R_GE] 1 1 10000 == lia.refute_numbered [R_LE, R_GE] 1 10000
-check (root_first [R_LE, R_GE] [R_LE, R_GE] 1 1 10000).left + 4 == (lia.refute_numbered [R_LE, R_GE] 1 10000).left
+check root_first [] [R_LE, R_GE] 1 1 10000 == Tried (lia.refute_numbered [R_LE, R_GE] 1 10000) False
+check (root_first [R_LE, R_GE] [R_LE, R_GE] 1 1 10000).searched.left + 4 == (lia.refute_numbered [R_LE, R_GE] 1 10000).left
 # The roots of `units_of`: atom `l / 2` of each unit clause.
 check array.to_list (units_of [[1], [2, 5], [4]] (array.repeat 4 False)) == [True, False, True, False]
+# A literal given twice, as an atom the search assigned and as the `EqGe`
+# of a root equality: matched with every literal given, the conflict's is
+# the first, the search's, and its clause holds a literal the search can
+# flip; matched with the root literals alone (`roots_of`), it is the
+# `EqGe`, whose step comes first.
+let SHARED = Lit True (App (Prim term.Ge) [CX, CY])
+let SHARED_LITS = [(SHARED, Assigned), (SHARED, Implied (EqGe CX CY))]
+check roots_of SHARED_LITS [False, True] == [(SHARED, Implied (EqGe CX CY))]
+check (conflict_steps euf.empty SHARED_LITS [SHARED] [1] 1000).steps == [Linear [SHARED] [1]]
+check (conflict_steps euf.empty (roots_of SHARED_LITS [False, True]) [SHARED] [1] 1000).steps == [EqGe CX CY, Linear [SHARED] [1]]

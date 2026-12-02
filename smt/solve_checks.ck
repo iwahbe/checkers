@@ -422,8 +422,8 @@ fn chain_links k d bounded -> src : k~Nat, d~Nat, k >= 1, k <= d + 1, bounded~Bo
     else
         b""
 
-check [worked (chain 3 True) 1000000, worked (chain 7 True) 1000000, worked (chain 10 True) 1000000] == [4367, 13783, 23751]
-check [worked (chain 10 False) 1000000, worked (chain 20 False) 1000000] == [19982, 64631]
+check [worked (chain 3 True) 1000000, worked (chain 7 True) 1000000, worked (chain 10 True) 1000000] == [4387, 13827, 23813]
+check [worked (chain 10 False) 1000000, worked (chain 20 False) 1000000] == [20024, 64713]
 check solved (chain 7 True) 1000000 == Proved and solved (chain 10 True) 1000000 == Proved and solved (chain 20 False) 1000000 == Proved
 
 # ── Sequence lengths ─────────────────────────────────────────────────────────
@@ -487,4 +487,4 @@ fn rounds_of src work -> n : src~Bytes, work~Nat, n~Nat
     (solve.solve (solve.prepare (context src)) (goal src) (Limits work)).rounds
 
 check solved THROUGH_GOAL 100000 == Proved and rounds_of THROUGH_GOAL 100000 == 2
-check worked THROUGH_GOAL 100000 == 1903
+check worked THROUGH_GOAL 100000 == 1912
