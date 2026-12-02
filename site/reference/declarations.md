@@ -209,7 +209,7 @@ check PRIMES != []
 check ::= 'check' expr NL
 ```
 
-A `check` is a test that runs when the module is compiled: the expression, a `Bool`, is evaluated, and the program doesn't compile if it is `False` (E0260) or stops with a run-time error (E0261). A `check` gets no capabilities, so it can't have effects.
+A `check` is a test that runs when the module is compiled: the expression, a `Bool`, is evaluated, and the program doesn't compile if it is `False` (E0260) or stops with a run-time error (E0261). A `check` gets no capabilities and runs no action, so it can't have effects.
 
 ```checkers,compile_fail,E0260
 fn double x -> y : x~Int, y~Int

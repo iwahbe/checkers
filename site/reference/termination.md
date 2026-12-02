@@ -112,7 +112,7 @@ fn collatz n -> r : n~Nat, r~Nat
 
 ## `partial`
 
-A function declared `partial fn` need not finish: a server's loop, an interpreter, `collatz`. It is checked like any other function, except for termination. A function that isn't partial can't call a partial one, nor can a `par` component (E0302), and specifications and proofs can't mention one, so nothing that is proved depends on code that may not finish. `main` may be `partial`.
+A function declared `partial fn` need not finish: a server's loop (a function whose action reads a request, answers it, and runs its own action again until the input ends), an interpreter, `collatz`. It is checked like any other function, except for termination. A function that isn't partial can't call a partial one, nor can a `par` component (E0302), and specifications and proofs can't mention one, so nothing that is proved depends on code that may not finish. `main` may be `partial`.
 
 ```checkers
 partial fn collatz n -> r : n~Nat, r~Nat
