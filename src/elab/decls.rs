@@ -803,13 +803,14 @@ impl Elab {
             ("std.future", "Future") => wk.future = Some(tid),
             ("std.cown", "Cown") => wk.cown = Some(tid),
             ("std.cown", "Sched") => wk.sched = Some(tid),
+            ("std.io", "Io") => wk.io = Some(tid),
             _ => {}
         }
     }
 
     /// `main` is `fn main args sys -> code : args~List String, sys~System,
-    /// code~ExitCode` (#517; `code` may be a `Future ExitCode`): what isn't
-    /// written is that, what is must agree (E0366).
+    /// code~Io ExitCode` (#517, §8.2): what isn't written is that, what is
+    /// must agree (E0366).
     fn check_main(&mut self, sig: &Sig, at: Span) {
         let params: Vec<(Name, Val)> =
             (sig.n_implicit..sig.binders.len()).filter(|k| !sig.inner.contains(k)).map(|k| (sig.binders[k].0.clone(), self.eval(&sig.cx, &sig.binders[k].3))).collect();
@@ -906,9 +907,10 @@ impl Elab {
                 }
             }
         }
-        let future = wk.future.map(|f| Val::TyCon(f, vec![exit.clone()].into()));
-        if unify(&self.g, lvl, &exit, res).is_err() && !future.is_some_and(|f| unify(&self.g, lvl, &f, res).is_ok()) {
-            wrong.push(format!("`{result_name}` is `{}`, not `ExitCode`", self.show_val(cx, res)));
+        // An action giving the exit code (§8.2).
+        let action = self.ty_val(wk.io, vec![exit]);
+        if unify(&self.g, lvl, &action, res).is_err() {
+            wrong.push(format!("`{result_name}` is `{}`, not `Io ExitCode`", self.show_val(cx, res)));
         }
         wrong
     }
@@ -919,7 +921,7 @@ impl Elab {
         for w in &wrong[1..] {
             d = d.with_note(w.clone());
         }
-        d = d.with_note("`main` is `fn main args sys -> code : args~List String, sys~System, code~ExitCode` (or a `Future ExitCode`); a type left out is that one");
+        d = d.with_note("`main` is `fn main args sys -> code : args~List String, sys~System, code~Io ExitCode`; a type left out is that one");
         self.err(match help {
             Some(h) => d.with_help(h),
             None => d,
@@ -2851,7 +2853,10 @@ impl Elab {
                             "`__builtin` bodies are only allowed in the standard library",
                             body.result.span,
                         ));
-                    } else if builtin && checkers_rt::builtins::symbol(&format!("{}.{}", self.cur, name.name)).is_none() {
+                    } else if builtin
+                        && checkers_rt::builtins::symbol(&format!("{}.{}", self.cur, name.name)).is_none()
+                        && !crate::native::ir::COMPILED.contains(&format!("{}.{}", self.cur, name.name).as_str())
+                    {
                         self.err(
                             Diagnostic::error(
                                 "E0361",

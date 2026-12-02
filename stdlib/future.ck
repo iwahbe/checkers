@@ -1,6 +1,7 @@
 # future.ck — values computed by behaviours: `fork` and `join` (SPEC §8.6).
 module std.future
 
+import std.io (Io)
 import std.cown (Sched)
 
 # A value that a behaviour will produce. Waiting for it (`join`) holds no
@@ -28,14 +29,13 @@ export transparent fn values ts -> t : ts~Types, t~Type
 export fn ready v -> f : v~own a, f~Future a
     __builtin
 
-# Runs `f` as a behaviour of its own and gives the future of its result.
-# `f` may use resources from where it is made: it is called exactly once.
-export fn fork sched f -> r : sched~Sched, f~own (Unit -> a), r~Future a
+# Runs `act` as a behaviour of its own and gives the future of its result.
+export fn fork sched act -> r : sched~Sched, act~Io a, r~Io (Future a)
     __builtin
 
 # The value of a future, or the values of a tuple of futures, once they are
 # filled: `let (x, y) = join (a, b)`. Until then the behaviour waits,
 # keeping its cowns, and its thread runs others. A future may be joined
 # more than once; one holding a resource, exactly once.
-export fn join x -> v : x~own futures ts, v~values ts
+export fn join x -> v : x~own futures ts, v~Io (values ts)
     __builtin

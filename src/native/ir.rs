@@ -415,6 +415,13 @@ impl<'g> Compiler<'g> {
                 if let (Prim::Par, [Tm::Tuple(xs)]) = (p, &args[..]) {
                     return Ir::Par(xs.iter().map(|x| self.compile(x)).collect());
                 }
+                // `when` is an action (§8.5): run on the world, it schedules
+                // its body.
+                if let Prim::When = p {
+                    let mut xs: Vec<Arc<Ir>> = args.iter().map(|a| Arc::new(shift(&self.compile(a), 1, 0))).collect();
+                    xs.push(Arc::new(Ir::Var(0)));
+                    return Ir::Lam(self.owner, Arc::new(Ir::Prim(Op::When, xs, false)));
+                }
                 // A call with effects is the call (§7.1).
                 if let (Prim::Effect(_), [x]) = (p, &args[..]) {
                     return self.go(x);
@@ -966,6 +973,9 @@ pub fn stored<'t>(g: &Globals, mut t: &'t Tm) -> &'t Tm {
 /// The body to run for `d`: staged, generated (numbered after `g.defs`), or
 /// elaborated.
 pub fn body_of(g: &Globals, staged: Option<&crate::stage::Staged>, d: DefId) -> Option<Tm> {
+    if let Some(b) = action_body(g, d) {
+        return Some(b);
+    }
     let n = g.defs.len();
     if let Some(s) = staged {
         if (d.0 as usize) >= n {
@@ -976,6 +986,41 @@ pub fn body_of(g: &Globals, staged: Option<&crate::stage::Staged>, d: DefId) -> 
         }
     }
     g.defs.get(d.0 as usize).and_then(|i| i.body.clone())
+}
+
+/// The builtins compiled from code the compiler writes, not called in the
+/// runtime: `Io`'s `pure` and `bind` (§8). An action is a function of the
+/// world, so that a chain of `bind`s is code run in order once inlined.
+pub const COMPILED: [&str; 2] = ["std.io.Monad Io.pure", "std.io.Monad Io.bind"];
+
+/// The code of one of `COMPILED`: `pure x` is `\w -> x`, and `bind act k`
+/// is `\w -> k (act w) w`, after the parameters its type gives it.
+fn action_body(g: &Globals, d: DefId) -> Option<Tm> {
+    let info = g.defs.get(d.0 as usize)?;
+    if &*info.module != "std.io" || info.body.is_some() {
+        return None;
+    }
+    let bind = match &*info.name {
+        "Monad Io.pure" => false,
+        "Monad Io.bind" => true,
+        _ => return None,
+    };
+    let mut binders = Vec::new();
+    let mut t = &info.ty;
+    while let Tm::Pi(x, m, i, _, b, _) = t {
+        binders.push((x.clone(), *m, *i));
+        t = b;
+    }
+    // The run-time parameters, the last ones: `x`, or `act` and `k`.
+    let app = |f: Tm, a: Tm| Tm::App(Rc::new(f), Rc::new(a), Icit::Expl, Mult::Many, crate::core::Pos::NONE);
+    let body = if bind {
+        // Under the parameters and `w`: `w` is 0, `k` 1, `act` 2.
+        app(app(Tm::Var(1), app(Tm::Var(2), Tm::Var(0))), Tm::Var(0))
+    } else {
+        Tm::Var(1)
+    };
+    let body = Tm::Lam(Rc::from("w"), Mult::Many, Icit::Expl, Rc::new(body));
+    Some(binders.into_iter().rev().fold(body, |b, (x, m, i)| Tm::Lam(x, m, i, Rc::new(b))))
 }
 
 /// The definitions code refers to.

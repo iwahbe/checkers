@@ -36,6 +36,9 @@ pub type W = u64;
 
 pub const ERASED: W = 0;
 pub const UNIT: W = 4;
+/// The world an action runs on (`std.io.World`): only the runtime makes one,
+/// for `main`'s action, a behaviour's and a fork's.
+pub const WORLD: W = UNIT;
 /// A constant (CAF) slot that hasn't been computed.
 pub const UNSET: W = 6;
 

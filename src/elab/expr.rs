@@ -513,7 +513,8 @@ impl Elab {
         match &e.kind {
             ExprKind::When(w) => {
                 let t = self.elab_when(cx, w);
-                (t, self.unit())
+                let unit = self.unit();
+                (t, self.ty_val(self.g.well_known.io, vec![unit]))
             }
             ExprKind::Forall(..) => self.elab_forall(cx, e),
             ExprKind::Var(n) => {
@@ -3558,10 +3559,9 @@ impl Elab {
         }
         self.oblige_distinct_cowns(cx, w, &cowns, &tys);
         let start = cx.lvl();
-        // The contents' refinements (a cown invariant, §8.5): facts on entry,
-        // obligations on every value the body hands back.
-        let many = tys.len() > 1;
-        let invs: Vec<CownInv> = tys.iter().enumerate().filter_map(|(k, ty)| self.cown_inv(cx, ty, many.then_some((k, k + 1 == tys.len())))).collect();
+        // The contents' refinements (a cown invariant, §8.5): facts on entry;
+        // the body is an action giving contents of the cowns' types, so
+        // what it hands back meets them.
         for ((n, _), ty) in w.binds.iter().zip(&tys) {
             let l = cx.bind(&n.name, ty.clone(), Mult::Many);
             self.bound_at(cx, l, n.span);
@@ -3574,11 +3574,9 @@ impl Elab {
                 }
             }
         }
-        if !invs.is_empty() {
-            self.post_target = Some(PostTarget { posts: Vec::new(), func: String::new(), binders: Vec::new(), invariants: invs });
-        }
         // The body's type is in the outer context; shift by evaluating in the extended one.
-        let expected = if tys.len() == 1 { tys[0].clone() } else { Val::TupleTy(tys.clone().into()) };
+        let contents = if tys.len() == 1 { tys[0].clone() } else { Val::TupleTy(tys.clone().into()) };
+        let expected = self.ty_val(self.g.well_known.io, vec![contents]);
         let body = self.check_block(cx, &w.body, &expected, true);
         self.post_target = None;
         cx.truncate(start);

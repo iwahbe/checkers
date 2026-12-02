@@ -29,9 +29,8 @@ fn system() -> W {
 fn exit_code(r: W, owner: u32) -> i32 {
     let k = prog().known;
     let mut r = r;
-    // `main` runs as a behaviour (#610), whose future holds its result, which
-    // may itself be a `Future ExitCode` (#517).
-    while let Some(Obj::Future(cell)) = obj(r) {
+    // `main` runs as a behaviour (#610), whose future holds its result.
+    if let Some(Obj::Future(cell)) = obj(r) {
         let v = std::mem::replace(&mut *cell.v.lock().unwrap(), UNSET);
         if v == UNSET {
             error(owner, "`main`'s future was never filled");
@@ -74,7 +73,8 @@ pub fn run_main(desc: &str, invoke: Invoke, debug: u64, main: W, owner: u32, arg
     let argv = list(args.iter().map(|a| new_str(a)).collect());
     // `main` is a behaviour like any other (#610): on one thread too, its
     // waits let the others run.
-    let r = crate::behav::start_main(dup(main), vec![argv, system()]);
+    // `main` gives an action, run on the world.
+    let r = crate::behav::start_main(dup(main), vec![argv, system(), WORLD]);
     if threads > 1 {
         crate::behav::finish_pool();
     } else {

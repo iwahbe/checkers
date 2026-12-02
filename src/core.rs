@@ -531,6 +531,9 @@ pub struct WellKnown {
     pub future: Option<TyId>,
     pub cown: Option<TyId>,
     pub sched: Option<TyId>,
+    /// `std.io`'s `Io`, an action (§8): a builtin returning one takes the
+    /// world too, in native code.
+    pub io: Option<TyId>,
     /// `std.string`'s `debug`, the derived `Debug` (#126).
     pub debug: Option<DefId>,
     /// Hand-written `instance Debug T`: the type and the instance's
