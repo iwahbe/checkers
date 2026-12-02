@@ -1,4 +1,7 @@
+-- stdout
 (Some "⊃", Some "¹", Some "²", Some "³")
 (Some " ", Some " ", Some " ")
 <p>²  </p>
 
+-- stderr
+-- exit 0
