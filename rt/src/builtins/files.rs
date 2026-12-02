@@ -49,18 +49,14 @@ builtin!(ckb_files_write, |a| match path(a[2], &b(a[0])) {
     }
 });
 
-// `dir`, opened beneath `fs` now and held open (`crate::confine`).
+// `dir` as a path in `fs`; nothing is opened (`crate::confine`).
 builtin!(ckb_files_within, |a| {
     let parent = match obj(a[1]) {
         Some(Obj::Fs(root)) => Some(root.clone()),
         _ if a[1] == CAP_FS => None,
         _ => bug("expected a file system capability"),
     };
-    let dir = b(a[0]).to_vec();
-    blocking(move || match Root::open(parent.as_deref(), &dir) {
-        Ok(root) => ok(new_obj(Obj::Fs(std::sync::Arc::new(root)))),
-        Err(e) => err(describe_io(&e)),
-    })
+    new_obj(Obj::Fs(std::sync::Arc::new(Root::new(parent, &b(a[0])))))
 });
 
 builtin!(ckb_files_describe, |a| match obj(a[0]) {

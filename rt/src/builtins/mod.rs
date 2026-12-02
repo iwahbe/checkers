@@ -103,7 +103,6 @@ pub const EFFECTS: &[&str] = &[
     "std.files.read_rest",
     "std.files.write_bytes",
     "std.files.flush",
-    "std.files.within",
     "std.future.fork",
     "std.future.join",
     "std.proc.exec",

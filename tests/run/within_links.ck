@@ -47,14 +47,6 @@ fn create path fs term -> r : path~String, fs~Fs, term~Term, r~Io Unit
                     terminal.print_line ("create " ++ path ++ ": ok") term
             Err e -> terminal.print_line ("create " ++ path ++ ": " ++ files.describe e) term
 
-# `files.within dir fs`, then `read what path` in the `Fs` it gives.
-fn read_within what dir path fs term -> r : what~String, dir~String, path~String, fs~Fs, term~Term, r~Io Unit
-    do
-        res <- files.within (string.bytes dir) fs
-        match res
-            Ok inner -> read what path inner term
-            Err e    -> terminal.print_line (what ++ ": " ++ files.describe e) term
-
 fn setup -> s : s~String
     "rm -rf links.tmp && mkdir -p links.tmp/root/sub links.tmp/outside"
         ++ " && echo secret > links.tmp/outside/secret.txt"
@@ -75,9 +67,11 @@ fn setup -> s : s~String
         ++ " && ln -s root links.tmp/alias"
         ++ " && ln -s \"$PWD/links.tmp/alias/sub/inside.txt\" links.tmp/root/around"
 
-# Each operation in `root`, confined to `links.tmp/root`.
-fn checks root fs term -> r : root~Fs, fs~Fs, term~Term, r~Io Unit
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
+        let System { term, fs, proc = p } = sys
+        report "setup" (proc.exec b"sh" [b"-c", string.bytes setup] p) term
+        let root = files.within b"links.tmp/root" fs
         # Leaving the directory: refused.
         read "relative" "relative/secret.txt" root term
         read "absolute" "absolute/secret.txt" root term
@@ -93,9 +87,9 @@ fn checks root fs term -> r : root~Fs, fs~Fs, term~Term, r~Io Unit
         report "list relative" (files.list b"relative" root) term
         report "create_dirs relative/new" (files.create_dirs b"relative/new" root) term
         report "create_dirs sub/nested/new" (files.create_dirs b"sub/nested/new" root) term
-        read_within "within relative" "relative" "secret.txt" root term
-        read_within "within .." ".." "outside/secret.txt" root term
-        read_within "within missing" "missing" "x" root term
+        read "within relative" "secret.txt" (files.within b"relative" root) term
+        read "within .." "outside/secret.txt" (files.within b".." root) term
+        read "within missing" "x" (files.within b"missing" root) term
         read "a path with .." "sub/../to_file" root term
         # Nothing was made outside it.
         report "outside/made.txt" (files.read b"links.tmp/outside/made.txt" fs) term
@@ -106,7 +100,7 @@ fn checks root fs term -> r : root~Fs, fs~Fs, term~Term, r~Io Unit
         read "up" "sub/up" root term
         read "absolute_in" "absolute_in/inside.txt" root term
         read "around" "around" root term
-        read_within "within to_sub" "to_sub" "inside.txt" root term
+        read "within to_sub" "inside.txt" (files.within b"to_sub" root) term
         report "list to_sub" (files.list b"to_sub" root) term
         report "write to_new" (files.write b"to_new" b"new" root) term
         read "sub/nothing.txt" "sub/nothing.txt" root term
@@ -114,20 +108,15 @@ fn checks root fs term -> r : root~Fs, fs~Fs, term~Term, r~Io Unit
         report "list sub/a/b" (files.list b"sub/a/b" root) term
         open "to_sub/inside.txt" root term
         create "to_sub/created.txt" root term
-        # A directory is opened when `within` runs: one not there yet is an
-        # error, and one made since is opened.
-        read_within "later, before" "later" "x" root term
+        # A directory made after `within`: reached once it is there.
+        let later = files.within b"later" root
+        read "later, before" "x" later term
         report "create_dirs later" (files.create_dirs b"later" root) term
         report "write later/x" (files.write b"later/x" b"x" root) term
-        read_within "later, after" "later" "x" root term
-
-export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
-    do
-        let System { term, fs, proc = p } = sys
-        report "setup" (proc.exec b"sh" [b"-c", string.bytes setup] p) term
-        opened <- files.within b"links.tmp/root" fs
-        match opened
-            Ok root -> checks root fs term
-            Err e   -> terminal.print_line ("root: " ++ files.describe e) term
+        read "later, after" "x" later term
+        # Each operation finds the directory again: a link put in its place
+        # that leads out is refused.
+        report "replace later" (proc.exec b"sh" [b"-c", b"rm -rf links.tmp/root/later && ln -s ../outside links.tmp/root/later"] p) term
+        read "later, a link out" "secret.txt" later term
         report "cleanup" (proc.exec b"rm" [b"-rf", b"links.tmp"] p) term
         pure Success

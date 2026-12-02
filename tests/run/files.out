@@ -7,6 +7,5 @@ ok
 b"bytes!"
 b"one\n"
 Permission denied (outside the directory this capability allows)
-missing: No such file or directory
 -- stderr
 -- exit 0

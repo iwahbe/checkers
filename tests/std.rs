@@ -229,7 +229,6 @@ fn only_builtins_with_effects_reach_the_world() {
         "crate::poll",
         "blocking(",
         "Place::",
-        "Root::",
     ];
     // Each top-level item of the builtins' modules, by what it defines: a
     // builtin's symbol (`builtin!(ckb_files_read, …`) or a function's name.
