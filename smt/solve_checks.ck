@@ -353,7 +353,9 @@ check worked LONG_MULTIPLIER 100000 == 446
 # cost.
 
 # Eight factors 2 of `x`, and Horner's form seven deep: each a word, a few
-# dozen nodes, two rounds (619 and 919).
+# dozen nodes, two rounds (678 and 1002). Horner's form, pinned: 919 at
+# 2c977867, 21 more for telling the input rows apart (`lia.distinct`,
+# #1021), 62 more for #1026's scan of `seq.len` terms.
 fn times_two n -> b : n~Nat, b~Bytes
     decreasing n
     if n == 0 then b"x" else b"(* 2 " ++ times_two (n - 1) ++ b")"
@@ -366,7 +368,7 @@ fn below b -> src : b~Bytes, src~Bytes
     ints (b"(assert (<= " ++ b ++ b" 0))") (b"(< " ++ b ++ b" 1)")
 
 check solved (below (times_two 8)) 1000000 == Proved and worked (below (times_two 8)) 1000000 < 1000
-check solved (below (horner 7)) 1000000 == Proved and worked (below (horner 7)) 1000000 < 1000
+check solved (below (horner 7)) 1000000 == Proved and worked (below (horner 7)) 1000000 == 1002
 
 # A sum of 30 constants, bounded twice (10611): `cert.collect` compares each
 # of the conflict's 60 terms with those collected before it, which is
