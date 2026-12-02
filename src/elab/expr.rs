@@ -3432,6 +3432,7 @@ impl Elab {
     #[allow(clippy::too_many_arguments)]
     fn lambda_against(&mut self, cx: &mut Cx, span: Span, pats: &[ast::Pattern], body: ArmBody, pi: (Mult, &Val, &Closure, bool), exp: &Val, tail: bool) -> Tm {
         let (m, a, c, once) = pi;
+        let do_line = matches!(body, ArmBody::Rest(..));
         let map_sub = self.map_elem_sub.take();
         let p = &pats[0];
         let (name, simple) = match &p.kind {
@@ -3516,6 +3517,34 @@ impl Elab {
         // A closure that holds what must be used exactly once, where
         // a function that may be called any number of times is
         // expected (§8.4).
+        if !once && do_line {
+            if let Some(x) = self.holds_once(cx, &lam, 0) {
+                // A resource live across a `do` block's line, at a monad
+                // whose `bind` may run the rest of the block any number of
+                // times, or not at all (§8.4).
+                let rty = apply_closure(&self.g, c, Val::Error);
+                let monad = match self.split_monadic(cx, &rty, span) {
+                    Some((mo, _)) => self.show_monad(cx, &mo),
+                    None => self.show_val(cx, &rty),
+                };
+                self.err(
+                    Diagnostic::error("E0401", format!("`{x}` is held across this line, but the `do` block's monad, `{monad}`, may not run the rest of the block exactly once"), span)
+                        .with_label(format!("`{x}` is used after this line"))
+                        .with_help(format!("a resource may be held across a line only where the monad's `bind` takes its continuation `own`, as `Io`'s does; use `{x}` before this line, or after the block")),
+                );
+                // Reported here, not again by the usage check.
+                if let Some(f) = self.cur_fn {
+                    let mut fv = std::collections::BTreeSet::new();
+                    crate::core::free_vars(&lam, 0, &mut fv);
+                    for l in fv.into_iter().filter_map(|i| cx.lvl().checked_sub(i + 1)) {
+                        if cx.locals[l].mult == Mult::One {
+                            self.part_reported.insert((f, cx.locals[l].name.to_string()));
+                        }
+                    }
+                }
+                return lam;
+            }
+        }
         if !once && self.holds_once(cx, &lam, 0).is_some() {
             let given = match quote(&self.g, cx.lvl(), exp) {
                 Tm::Pi(x, m, i, a, b, _) => self.eval(cx, &Tm::Pi(x, m, i, a, b, true)),
@@ -3593,7 +3622,22 @@ impl Elab {
         // Not a monad's computation: reported once, for the block (E0235).
         let _ = unify(&self.g, cx.lvl(), expected, &rty);
         let (at, aty) = self.infer(cx, act);
+        // At an instance whose `bind` takes the line `own` (an action that
+        // holds a resource, §8.4), and its continuation, so that what the
+        // block holds may be live across the line.
+        let mut fty = fty;
+        if let Val::Pi(_, _, _, dom, ..) = self.force(&fty) {
+            let _ = unify(&self.g, cx.lvl(), &dom, &aty);
+        }
+        if let Some(own) = self.instance_own_param(cx, bind, &f, &fty, 0) {
+            fty = own;
+        }
         let (f1, ty1) = if self.line_fits(cx, act, &aty) { self.apply_tm(cx, f, fty, at, &aty, act.span) } else { (Tm::Error, Val::Error) };
+        let ty1 = self.instance_own_param(cx, bind, &f1, &ty1, 1).unwrap_or(ty1);
+        let kmult = match self.force(&ty1) {
+            Val::Pi(_, km, ..) => km,
+            _ => Mult::Many,
+        };
         let Val::Pi(_, m, Icit::Expl, a, c, once) = (match self.force(&ty1) {
             Val::Pi(_, _, _, kdom, _, _) => self.force(&kdom),
             _ => Val::Error,
@@ -3612,7 +3656,7 @@ impl Elab {
         };
         let kexp = Val::Pi(Rc::from("_"), m, Icit::Expl, a.clone(), c.clone(), once);
         let k = self.lambda_against(cx, pat.span, std::slice::from_ref(pat), ArmBody::Rest(rest, result), (m, &a, &c, once), &kexp, false);
-        Tm::App(Rc::new(f1), Rc::new(k), Icit::Expl, Mult::Many, crate::core::Pos::new(act.span))
+        Tm::App(Rc::new(f1), Rc::new(k), Icit::Expl, kmult, crate::core::Pos::new(act.span))
     }
 
     /// Whether a `do` block's line of type `aty` may be a computation of
