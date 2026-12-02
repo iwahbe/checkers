@@ -49,18 +49,18 @@ builtin!(ckb_files_write, |a| match path(a[2], &b(a[0])) {
     }
 });
 
-// `dir` as a path in `fs`, opened beneath it now if it is there, else the
-// first time it is used and there; held open after that (`crate::confine`).
+// `dir`, opened beneath `fs` now and held open (`crate::confine`).
 builtin!(ckb_files_within, |a| {
     let parent = match obj(a[1]) {
         Some(Obj::Fs(root)) => Some(root.clone()),
         _ if a[1] == CAP_FS => None,
         _ => bug("expected a file system capability"),
     };
-    let root = std::sync::Arc::new(Root::new(parent, &b(a[0])));
-    let r = root.clone();
-    blocking(move || r.try_open());
-    new_obj(Obj::Fs(root))
+    let dir = b(a[0]).to_vec();
+    blocking(move || match Root::open(parent.as_deref(), &dir) {
+        Ok(root) => ok(new_obj(Obj::Fs(std::sync::Arc::new(root)))),
+        Err(e) => err(describe_io(&e)),
+    })
 });
 
 builtin!(ckb_files_describe, |a| match obj(a[0]) {

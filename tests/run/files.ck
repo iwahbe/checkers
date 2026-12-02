@@ -22,6 +22,18 @@ partial fn print_lines f term -> u : f~File, term~Term, u~Io Unit
                     terminal.print_line ("error: " ++ files.describe e) term
                     report (files.close f) term
 
+# Reading in an `Fs` confined to `data`: inside it, and above it.
+fn read_data data term -> u : data~Fs, term~Term, u~Io Unit
+    do
+        one <- files.read b"one.txt" data
+        match one
+            Ok b  -> terminal.print_line (debug b) term
+            Err e -> terminal.print_line (files.describe e) term
+        outside <- files.read b"../wc_stdin.in" data
+        match outside
+            Ok b  -> terminal.print_line (debug b) term
+            Err e -> terminal.print_line (files.describe e) term
+
 fn report act term -> u : act~own (Io (Result IoError Unit)), term~Term, u~Io Unit
     do
         r <- act
@@ -49,13 +61,12 @@ export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io E
         match whole
             Ok b  -> terminal.print_line (debug b) term
             Err e -> terminal.print_line (files.describe e) term
-        let data = files.within b"data" fs
-        one <- files.read b"one.txt" data
-        match one
-            Ok b  -> terminal.print_line (debug b) term
-            Err e -> terminal.print_line (files.describe e) term
-        outside <- files.read b"../wc_stdin.in" data
-        match outside
-            Ok b  -> terminal.print_line (debug b) term
-            Err e -> terminal.print_line (files.describe e) term
+        opened <- files.within b"data" fs
+        match opened
+            Ok data -> read_data data term
+            Err e   -> terminal.print_line (files.describe e) term
+        opened <- files.within b"missing" fs
+        match opened
+            Ok _  -> terminal.print_line "missing: opened" term
+            Err e -> terminal.print_line ("missing: " ++ files.describe e) term
         pure Success

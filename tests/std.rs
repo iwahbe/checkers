@@ -205,3 +205,96 @@ fn every_builtin_with_an_effect_returns_an_action() {
     }
     assert!(wrong.is_empty(), "builtins and actions disagree: {wrong:#?}");
 }
+
+/// No builtin without an effect reaches the world outside the program
+/// (SPEC §8.1): the code a builtin outside the runtime's list of effects
+/// runs, followed through the functions of the builtins' modules it calls,
+/// uses none of the runtime's ways out to the operating system, the clock
+/// or the scheduler. So evaluating a call of one, in pure code or while a
+/// program is compiled, touches nothing outside it.
+#[test]
+fn only_builtins_with_effects_reach_the_world() {
+    const WAYS_OUT: &[&str] = &[
+        "std::env",
+        "std::fs",
+        "std::net",
+        "std::process",
+        "std::thread",
+        "std::time",
+        "libc::",
+        "crate::behav",
+        "crate::confine",
+        "crate::fiber",
+        "crate::io",
+        "crate::poll",
+        "blocking(",
+        "Place::",
+        "Root::",
+    ];
+    // Each top-level item of the builtins' modules, by what it defines: a
+    // builtin's symbol (`builtin!(ckb_files_read, …`) or a function's name.
+    // Comments are left out: they may name a way out they don't take.
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("rt/src/builtins");
+    let mut items: Vec<(String, String)> = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        let mut current = false;
+        for line in text.lines() {
+            let code = line.split("//").next().unwrap();
+            let defined = code.strip_prefix("builtin!(").map(|r| r.split(',').next().unwrap().trim().to_string()).or_else(|| {
+                let r = code.trim_start_matches("pub(crate) ").trim_start_matches("pub ").trim_start_matches("unsafe ");
+                r.strip_prefix("fn ").map(|r| r.split(['(', '<']).next().unwrap().to_string())
+            });
+            if let Some(name) = defined {
+                items.push((name, code.to_string()));
+                current = true;
+            } else if !code.starts_with([' ', '}', ')']) && !code.is_empty() {
+                // Another item (`const`, `use`, `impl`, `mod`): not a body.
+                current = false;
+            } else if current {
+                let body = &mut items.last_mut().unwrap().1;
+                body.push('\n');
+                body.push_str(code);
+            }
+        }
+    }
+    // Whether `text` calls the function `name`: `name(` not preceded by a
+    // name's character or a `.` (a method of the same name).
+    let calls = |text: &str, name: &str| {
+        let pat = format!("{name}(");
+        text.match_indices(&pat).any(|(i, _)| !text[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.'))
+    };
+    let mut wrong = Vec::new();
+    for (name, sym, _) in checkers_rt::builtins::all() {
+        if checkers_rt::builtins::EFFECTS.contains(name) {
+            continue;
+        }
+        // The items it reaches, each with the item it was reached from.
+        let mut reached: Vec<(String, usize)> = vec![(sym.to_string(), usize::MAX)];
+        let mut k = 0;
+        while k < reached.len() {
+            let here = reached[k].0.clone();
+            for (_, text) in items.iter().filter(|(n, _)| *n == here) {
+                if let Some(way) = WAYS_OUT.iter().find(|w| text.contains(*w)) {
+                    let mut path = vec![here.clone()];
+                    let mut j = reached[k].1;
+                    while j != usize::MAX {
+                        path.push(reached[j].0.clone());
+                        j = reached[j].1;
+                    }
+                    path.reverse();
+                    wrong.push(format!("{name}: `{way}` in {}", path.join(" → ")));
+                }
+                for (callee, _) in &items {
+                    if !reached.iter().any(|(r, _)| r == callee) && calls(text, callee) {
+                        reached.push((callee.clone(), k));
+                    }
+                }
+            }
+            k += 1;
+        }
+    }
+    wrong.sort();
+    wrong.dedup();
+    assert!(wrong.is_empty(), "builtins without effects that reach the world: {wrong:#?}");
+}

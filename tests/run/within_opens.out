@@ -1,0 +1,4 @@
+-- stdout
+b"old\n"
+-- stderr
+-- exit 0

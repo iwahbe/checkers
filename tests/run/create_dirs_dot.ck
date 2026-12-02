@@ -33,9 +33,13 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         report "./dirs.tmp/d/e/./." (files.create_dirs b"./dirs.tmp/d/e/./." fs) term
         report "dirs.tmp/a/. again" (files.create_dirs b"dirs.tmp/a/." fs) term
         report "." (files.create_dirs b"." fs) term
-        let inside = files.within b"dirs.tmp" fs
-        report "within: f/." (files.create_dirs b"f/." inside) term
-        report "within: ../g/." (files.create_dirs b"../g/." inside) term
+        opened <- files.within b"dirs.tmp" fs
+        match opened
+            Ok inside ->
+                do
+                    report "within: f/." (files.create_dirs b"f/." inside) term
+                    report "within: ../g/." (files.create_dirs b"../g/." inside) term
+            Err e     -> terminal.print_line ("within: " ++ files.describe e) term
         d <- is_dir "dirs.tmp/a" fs
         terminal.print_line d term
         d <- is_dir "dirs.tmp/b/c" fs

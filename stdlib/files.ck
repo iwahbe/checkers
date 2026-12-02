@@ -9,7 +9,7 @@ module std.files
 import std.io (Io)
 
 # The authority to use the file system (copied on use); part of `System`.
-# `within` confines one to a directory.
+# `within` gives one confined to a directory.
 export abstract enum Fs
 # An open file: a resource, used exactly once and closed with `close`.
 # Functions that use a `File` give it back for the next use.
@@ -26,13 +26,13 @@ export fn read path fs -> r : path~Bytes, fs~Fs, r~Io (Result IoError Bytes)
 export fn write path contents fs -> r : path~Bytes, contents~Bytes, fs~Fs, r~Io (Result IoError Unit)
     __builtin
 
-# An `Fs` that reaches only `dir` and what is inside it: its paths are
-# relative to `dir`, and an absolute path or one with `..` fails. It follows
-# a symbolic link that stays inside `dir`, and refuses a path whose
-# resolution leaves it. `dir` is opened when it is there, now or at the first
-# operation after, and stays that directory; until then every operation
-# fails, saying why.
-export fn within dir fs -> r : dir~Bytes, fs~Fs, r~Fs
+# Open the directory at `dir`, giving an `Fs` that reaches only it and what
+# is inside it: its paths are relative to `dir`, and an absolute path or one
+# with `..` fails. It follows a symbolic link that stays inside `dir`, and
+# refuses a path whose resolution leaves it. It stays on the directory opened,
+# whatever is moved or replaced at `dir` later. An error if `dir` isn't a
+# directory, or leads out of `fs`.
+export fn within dir fs -> r : dir~Bytes, fs~Fs, r~Io (Result IoError Fs)
     __builtin
 
 # The error in words, as the operating system gives it.

@@ -140,7 +140,7 @@ When the program runs, the actions of a `do` block run in the order it writes th
 
 A closure that captured an authority may also be called any number of times, passed to `list.map`, returned or stored; each call with the same argument is the same action. Only a closure or an action that holds a resource must be used exactly once ([One-shot closures and actions](#one-shot-closures-and-actions)).
 
-**Attenuation.** An authority can be narrowed: `files.within dir fs` is an `Fs` that reaches only `dir` (absolute paths and `..` are refused, and so is a symbolic link that leads out of it). Passing a narrowed capability bounds what a function can do.
+**Attenuation.** An authority can be narrowed: `files.within dir fs` is an action that opens `dir` and gives an `Fs` that reaches only that directory (absolute paths and `..` are refused, and so is a symbolic link that leads out of it), or the error if `dir` can't be opened. Passing a narrowed capability bounds what a function can do.
 
 ## Resources
 
