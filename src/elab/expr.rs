@@ -316,8 +316,8 @@ impl Elab {
                 // Checked, so that the element type is the expected one (#554).
                 let elem = args[0].clone();
                 let start = self.once_lifted.len();
-                let lt = self.check_part(cx, l, &elem);
-                let rt = self.check_part(cx, r, &exp);
+                let mut ts = self.check_parts(cx, &[&**l, &**r], &[elem.clone(), exp.clone()]).into_iter();
+                let (lt, rt) = (ts.next().unwrap_or(Tm::Error), ts.next().unwrap_or(Tm::Error));
                 let et = quote(&self.g, cx.lvl(), &elem);
                 let t = match self.g.well_known.cons {
                     Some(c) => Tm::ConApp(c, vec![et, lt, rt]),
@@ -335,7 +335,8 @@ impl Elab {
             (ExprKind::List(items), Val::TyCon(id, args)) if Some(*id) == self.g.well_known.list => {
                 let elem = args[0].clone();
                 let start = self.once_lifted.len();
-                let ts: Vec<Tm> = items.iter().map(|it| self.check_part(cx, it, &elem)).collect();
+                let parts: Vec<&Expr> = items.iter().collect();
+                let ts = self.check_parts(cx, &parts, &vec![elem.clone(); items.len()]);
                 let t = self.list_tm(cx, &elem, ts);
                 let parts = self.once_lifted.split_off(start);
                 if !parts.is_empty() {
@@ -346,8 +347,9 @@ impl Elab {
             }
             (ExprKind::Tuple(items), Val::TupleTy(tys)) if items.len() == tys.len() => {
                 let start = self.once_lifted.len();
-                let ts = items.iter().zip(tys.iter().cloned()).map(|(it, t)| self.check_part(cx, it, &t)).collect();
-                let t = Tm::Tuple(ts);
+                let parts: Vec<&Expr> = items.iter().collect();
+                let tys_v: Vec<Val> = tys.iter().cloned().collect();
+                let t = Tm::Tuple(self.check_parts(cx, &parts, &tys_v));
                 let parts = self.once_lifted.split_off(start);
                 if !parts.is_empty() {
                     let given = Val::TupleTy(
@@ -1666,22 +1668,36 @@ impl Elab {
     /// mention them outside a function type. One that a function type
     /// mentions is left to be decided in order, as before.
     fn joined_params(&self, cx: &Cx, ty: &Val, args: &[&Expr], ready: &HashMap<usize, (Tm, Val)>, start: usize) -> Vec<MetaId> {
-        let mut count: Vec<(MetaId, usize)> = Vec::new();
-        let mut in_fn: Vec<MetaId> = Vec::new();
+        let mut doms = Vec::new();
         let mut r = ty.clone();
         for k in 0..args.len() {
             let Val::Pi(_, _, Icit::Expl, dom, c, _) = self.force(&r) else { break };
-            let q = quote(&self.g, cx.lvl() + k, &dom);
+            doms.push((quote(&self.g, cx.lvl() + k, &dom), !ready.contains_key(&k)));
+            r = apply_closure(&self.g, &c, Val::var(cx.lvl() + k));
+        }
+        self.shared_unknowns(&doms, start)
+    }
+
+    /// The type parameters (unknowns made since `start`, still unsolved)
+    /// that two or more of the values given the types `doms` decide: those
+    /// they mention outside a function type. A value whose flag is false is
+    /// already checked, and decides nothing. One that a function type
+    /// mentions is left to be decided in order, since a join could ask a
+    /// function to accept more than it does.
+    fn shared_unknowns(&self, doms: &[(Tm, bool)], start: usize) -> Vec<MetaId> {
+        let mut count: Vec<(MetaId, usize)> = Vec::new();
+        let mut in_fn: Vec<MetaId> = Vec::new();
+        for (q, open) in doms {
             let mut ms = Vec::new();
-            metas_in(&q, &mut ms);
+            metas_in(q, &mut ms);
             ms.retain(|m| {
                 m.0 as usize >= start
                     && self.g.meta(*m).is_none()
                     && self.g.meta_origins.borrow().get(m).is_some_and(|o| o.is_type && o.arity == 0)
             });
-            if has_pi(&q) {
+            if has_pi(q) {
                 in_fn.extend(ms);
-            } else if !ready.contains_key(&k) {
+            } else if *open {
                 for m in ms {
                     match count.iter_mut().find(|(x, _)| *x == m) {
                         Some((_, n)) => *n += 1,
@@ -1689,9 +1705,31 @@ impl Elab {
                     }
                 }
             }
-            r = apply_closure(&self.g, &c, Val::var(cx.lvl() + k));
         }
         count.into_iter().filter(|(m, n)| *n >= 2 && !in_fn.contains(m)).map(|(m, _)| m).collect()
+    }
+
+    /// The parts of a literal (a list's elements, a tuple's items, `x ::
+    /// xs`), each checked against its type in `tys`. A type parameter still
+    /// unknown that two or more of these types mention is decided by all
+    /// the parts together, as their join (§7.5), not by the first: each
+    /// part is checked against an unknown of its own for it, as an argument
+    /// deciding a call's type parameter with others is.
+    fn check_parts(&mut self, cx: &mut Cx, items: &[&Expr], tys: &[Val]) -> Vec<Tm> {
+        let doms: Vec<(Tm, bool)> = tys.iter().map(|t| (quote(&self.g, cx.lvl(), t), true)).collect();
+        let joined = self.shared_unknowns(&doms, 0);
+        let mut ts = Vec::new();
+        let mut joins = Vec::new();
+        for (it, ty) in items.iter().zip(tys) {
+            let (own, metas) = self.own_unknowns(cx, ty, &joined);
+            let t = self.check_part(cx, it, &own);
+            if !metas.is_empty() {
+                joins.push(JoinArg { span: it.span, dom: ty.clone(), own, tm: t.clone(), metas });
+            }
+            ts.push(t);
+        }
+        self.join_args(cx, &joined, joins);
+        ts
     }
 
     /// `dom` with each of the unknowns `joined` it mentions, still unsolved,
