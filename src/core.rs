@@ -571,6 +571,42 @@ impl Globals {
         }
     }
 
+    /// Whether `t` can be computed when compiling (§8.9): no definition it
+    /// reaches, through definitions' bodies and the runtime's callees, is
+    /// a `partial` function (which may not end) or a builtin that runs only
+    /// when the program does (`run_time_only`), and nothing it reaches
+    /// waits on a cown. `fine` holds definitions already found to reach
+    /// none of these; on success, every definition reached joins it.
+    pub fn computable(&self, t: &Tm, fine: &mut std::collections::HashSet<DefId>) -> bool {
+        fn waits(t: &Tm) -> bool {
+            matches!(t, Tm::PrimApp(Prim::When, _)) || t.any_sub(|x, _| waits(x))
+        }
+        if waits(t) {
+            return false;
+        }
+        let mut todo = Vec::new();
+        defs_in(t, &mut todo);
+        let mut seen = std::collections::HashSet::new();
+        while let Some(d) = todo.pop() {
+            if fine.contains(&d) || !seen.insert(d) {
+                continue;
+            }
+            let Some(info) = self.defs.get(d.0 as usize) else { return false };
+            if info.opaque && info.body.is_some() || self.run_time_only.borrow().contains(&d) {
+                return false;
+            }
+            if let Some(b) = &info.body {
+                if waits(b) {
+                    return false;
+                }
+                defs_in(b, &mut todo);
+            }
+            todo.extend(self.runtime_callees(d));
+        }
+        fine.extend(seen);
+        true
+    }
+
     /// Whether builtin `d`'s code in the runtime reads the program's types:
     /// the printer, `std.string`'s `debug`, shows a value by the type its
     /// descriptor names, by the type's number in the program (§9.11). Running

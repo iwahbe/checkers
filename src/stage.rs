@@ -79,6 +79,7 @@ pub fn stage_program(g: &Globals) -> (Staged, Vec<Failure>) {
         wanted: HashSet::new(),
         spec_ids: HashMap::new(),
         specs: Vec::new(),
+        computable: HashSet::new(),
     };
     let mut out = Staged::default();
     let mut errs = Vec::new();
@@ -118,6 +119,9 @@ struct Stager<'g> {
     spec_ids: HashMap<String, usize>,
     /// Generated functions: name and body (filled when its expansion ends).
     specs: Vec<(String, Option<Tm>)>,
+    /// Definitions found to reach nothing that is never computed when
+    /// compiling (`Globals::computable`).
+    computable: HashSet<DefId>,
 }
 
 const MAX_DEPTH: usize = 10_000;
@@ -221,7 +225,7 @@ impl<'g> Stager<'g> {
                     out.push(r.tm());
                 }
                 let t = Tm::PrimApp(p.clone(), out);
-                if all && closed(&t, 0) {
+                if all && closed(&t, 0) && self.g.computable(&t, &mut self.computable) {
                     match self.compute(&t) {
                         Some(v) => R::S(v),
                         None => R::D(t),
@@ -368,13 +372,13 @@ impl<'g> Stager<'g> {
             all &= matches!(r, R::S(_));
             args.push((r.tm(), *i, *m));
         }
-        let partial = matches!(h, Tm::Def(d) if { let i = &self.g.defs[d.0 as usize]; i.opaque && i.body.is_some() });
         let mut out = head.tm();
         for (a, i, m) in args {
             out = Tm::App(Rc::new(out), Rc::new(a), i, m, crate::core::Pos::NONE);
         }
-        // Everything known, and the callee ends (not `partial`): compute it.
-        if all && !partial && closed(&out, 0) {
+        // Everything known, and nothing the call reaches is kept for run
+        // time (a `partial` function, `blackbox`): compute it.
+        if all && closed(&out, 0) && self.g.computable(&out, &mut self.computable) {
             let erased = erase_types(&out);
             let ty = self.result_type(&out);
             return Ok(match self.compute_as(&erased, ty.as_ref()) {
