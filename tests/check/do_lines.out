@@ -20,10 +20,10 @@ error[E0125]: a `do` block can't be inside brackets
    = help: bind it on a line before this one, `let x = do`, and use `x` here
 
 error[E0127]: `<-` binds a computation's result only in a `do` block
-  --> do_lines.ck:21:7
+  --> do_lines.ck:21:6
    |
-21 |     x <- 1
-   |       ^^ not in a `do` block
+21 |     x<-1
+   |      ^^ not in a `do` block
    = help: write `do` at the end of the line before this block, or `let x = …` for a value that is not a computation
 
 do_lines.ck: 4 errors, 0 warnings
