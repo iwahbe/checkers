@@ -23,17 +23,16 @@ export class Monad m
 
 # Function extensionality: functions that agree at every argument are
 # equal. An axiom: true of every function, but not provable, since a
-# `forall` reaches the prover only through `have`. The prover compares
-# functions at every value of their parameter's representation, so `a`
-# can't be a refined type such as `Nat`: two functions equal at every `Nat`
-# may differ at `-1`.
+# `forall` reaches the prover only through `have`. Functions are compared
+# at the values of their parameter's type, so it holds at a refined type
+# such as `Nat` too: two functions equal at every `Nat` are equal.
 export lemma funext k1 k2 : k1~(a -> b), k2~(a -> b), same: forall x : x~a, k1 x == k2 x
     ensures k1 == k2
     proof
         __builtin
 
 # `bind` gives equal computations for continuations that agree at every
-# value, at any monad. From `funext`, so `a` can't be a refined type.
+# value, at any monad. From `funext`.
 export lemma bind_ext mx k1 k2 : Monad m, mx~m a, k1~(a -> m b), k2~(a -> m b), same: forall x : x~a, k1 x == k2 x
     ensures bind mx k1 == bind mx k2
     proof

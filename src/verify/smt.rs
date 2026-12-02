@@ -2891,6 +2891,287 @@ impl<'a> Builder<'a> {
         out
     }
 
+    /// Whether values of sort `s` hold a function anywhere `==` looks: a
+    /// function, a tuple's part, a datatype's field.
+    fn holds_fun(&mut self, s: &Sort) -> bool {
+        let mut seen = Vec::new();
+        self.holds_fun_in(s, &mut seen)
+    }
+
+    fn holds_fun_in(&mut self, s: &Sort, seen: &mut Vec<Sort>) -> bool {
+        match s {
+            Sort::Fun(..) => true,
+            Sort::Tuple(ss) => ss.iter().any(|x| self.holds_fun_in(x, seen)),
+            Sort::Seq(x) | Sort::Bag(x) => self.holds_fun_in(x, seen),
+            Sort::Data(id, sargs) => {
+                if seen.contains(s) {
+                    return false;
+                }
+                seen.push(s.clone());
+                if sargs.iter().any(|x| self.holds_fun_in(x, seen)) {
+                    return true;
+                }
+                let senv = self.sort_env(*id, sargs);
+                let ctors = self.e.g.tys[id.0 as usize].ctors.clone();
+                for c in ctors {
+                    let Ok(fs) = self.con_fields(c, &senv) else { return true };
+                    if fs.iter().any(|(_, f)| self.holds_fun_in(f, seen)) {
+                        return true;
+                    }
+                }
+                false
+            }
+            Sort::Int | Sort::Bool | Sort::Str | Sort::Unin(..) => false,
+        }
+    }
+
+    /// A value of sort `s`, the same in every query: what a function value
+    /// gives outside its domain (`restrict`).
+    fn dflt(&mut self, s: &Sort) -> String {
+        match s {
+            Sort::Int => "0".into(),
+            Sort::Bool => "false".into(),
+            Sort::Str | Sort::Seq(_) => format!("(as seq.empty {})", s.render(self.e)),
+            Sort::Bag(_) => format!("((as const {}) 0)", s.render(self.e)),
+            Sort::Fun(_, r) => {
+                let d = self.dflt(r);
+                format!("((as const {}) {d})", s.render(self.e))
+            }
+            Sort::Data(..) | Sort::Tuple(_) | Sort::Unin(..) => {
+                let r = s.render(self.e);
+                let n = sym(&format!("dflt#{r}"));
+                self.funs.entry(n.clone()).or_insert_with(|| format!("(declare-fun {n} () {r})"));
+                n
+            }
+        }
+    }
+
+    /// The value `x` (sort `s`) of type `ty` (over `env`) as a value of
+    /// that type (§7.3): a function is equal to another where they agree
+    /// at every value of its parameter's type, so it is written as giving
+    /// `dflt` outside them, and `==` on values holding functions compares
+    /// them so. Its parts too: a tuple's, a datatype's fields. `x` itself
+    /// where it holds no function, or none with a domain smaller than its
+    /// sort.
+    fn restrict(&mut self, env: &[Ent], ty: &Tm, x: &str, s: &Sort) -> Tx<String> {
+        if !self.holds_fun(s) {
+            return Ok(x.to_string());
+        }
+        let ty = if has_meta(ty) { self.zonk(env.len(), ty) } else { ty.clone() };
+        let shape = self.type_shape(env, &ty);
+        match (&shape, s) {
+            (Tm::Pi(..), Sort::Fun(..)) => self.restrict_fun(env, &shape, x, s),
+            (Tm::TupleTy(ts), Sort::Tuple(ss)) if ts.len() == ss.len() => {
+                let mut parts = Vec::new();
+                let mut changed = false;
+                for (k, (t, ps)) in ts.iter().zip(ss).enumerate() {
+                    let part = format!("({} {x})", tuple_sel(ss.len(), k));
+                    let r = self.restrict(env, t, &part, ps)?;
+                    changed |= r != part;
+                    parts.push(r);
+                }
+                if !changed {
+                    return Ok(x.to_string());
+                }
+                self.tuples.insert(ss.len());
+                Ok(format!("((as {} {}) {})", tuple_con(ss.len()), s.render(self.e), parts.join(" ")))
+            }
+            (_, Sort::Data(id, sargs)) => self.restrict_data(env, &shape, x, *id, sargs, s),
+            // An array's elements, each restricted.
+            (Tm::TyConApp(id, targs), Sort::Seq(es)) if Some(*id) == self.e.g.well_known.array && targs.len() == 1 => {
+                let d = self.binder_mark();
+                let v = format!("|lam{d}.0|");
+                let saved = std::mem::replace(&mut self.in_def, true);
+                let r = self.restrict(env, &targs[0], &v, es);
+                self.in_def = saved;
+                let r = r?;
+                if r == v {
+                    return Ok(x.to_string());
+                }
+                Ok(name_binders(&format!("(seq.map (lambda (({v} {})) {r}) {x})", es.render(self.e)), &d))
+            }
+            _ => out("a comparison of values holding functions of a type the prover can't take apart"),
+        }
+    }
+
+    /// `ty` through the aliases it is written with.
+    fn type_shape(&mut self, env: &[Ent], ty: &Tm) -> Tm {
+        match ty.head() {
+            Tm::Def(_) => {
+                let n = env.len();
+                let vars = (0..n).map(Val::var).collect::<crate::core::Env>();
+                let v = eval(&self.e.g, &vars, ty);
+                let v = match crate::core::class_type_at(&self.e.g, &v) {
+                    Some(v) => v,
+                    None => v,
+                };
+                quote(&self.e.g, n, &force(&self.e.g, v))
+            }
+            _ => ty.clone(),
+        }
+    }
+
+    /// `restrict` of a function `x` of type `ty` (a Π): applied to values
+    /// of its parameters' types, its result restricted; `dflt` elsewhere.
+    fn restrict_fun(&mut self, env: &[Ent], ty: &Tm, x: &str, s: &Sort) -> Tx<String> {
+        let d = self.binder_mark();
+        let mut inner = env.to_vec();
+        let mut guards = Vec::new();
+        let mut vars: Vec<(String, Sort)> = Vec::new();
+        let mut t = ty.clone();
+        let mut sort = s.clone();
+        let saved = std::mem::replace(&mut self.in_def, true);
+        let r = (|| -> Tx<String> {
+            while let Sort::Fun(ps, rs) = sort.clone() {
+                let t2 = self.type_shape(&inner, &t);
+                let Tm::Pi(_, m, _, dom, cod, _) = t2 else { return out("a function value of a type that is not a function type") };
+                if m == Mult::Zero {
+                    return out("a comparison of polymorphic functions");
+                }
+                let v = format!("|lam{d}.{}|", vars.len());
+                guards.extend(self.domain_terms(&inner, &dom, &v, &ps));
+                vars.push((v.clone(), (*ps).clone()));
+                inner.push(Ent::Term(v, (*ps).clone()));
+                t = (*cod).clone();
+                sort = *rs;
+            }
+            let mut app = x.to_string();
+            for (v, _) in &vars {
+                app = format!("(select {app} {v})");
+            }
+            let body = self.restrict(&inner, &t, &app, &sort)?;
+            if guards.is_empty() && body == app {
+                return Ok(x.to_string());
+            }
+            let body = if guards.is_empty() {
+                body
+            } else {
+                let g = if guards.len() == 1 { guards[0].clone() } else { format!("(and {})", guards.join(" ")) };
+                let dl = self.dflt(&sort);
+                format!("(ite {g} {body} {dl})")
+            };
+            let mut v = body;
+            for (n, ps) in vars.iter().rev() {
+                v = format!("(lambda (({n} {})) {v})", ps.render(self.e));
+            }
+            Ok(name_binders(&v, &d))
+        })();
+        self.in_def = saved;
+        r
+    }
+
+    /// `restrict` of a datatype's value: each constructor's fields
+    /// restricted, by a function of the type (it may recur, a list's tail),
+    /// defined by an axiom at its applications.
+    fn restrict_data(&mut self, env: &[Ent], ty: &Tm, x: &str, id: TyId, sargs: &[Sort], s: &Sort) -> Tx<String> {
+        let Some(key) = self.type_key(env, ty, 0) else {
+            return out("a comparison of values holding functions of a type computed from a value");
+        };
+        let key = format!("{key}{}", s.render(self.e));
+        let name = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            key.hash(&mut h);
+            let tname = &self.e.g.tys[id.0 as usize].name;
+            format!("|restrict#{}.{:016x}|", tname.replace('|', "_"), h.finish())
+        };
+        let sr = s.render(self.e);
+        if self.funs.contains_key(&name) {
+            return Ok(format!("({name} {x})"));
+        }
+        self.funs.insert(name.clone(), format!("(declare-fun {name} ({sr}) {sr})"));
+        let (h, mut args) = ty.spine_cloned();
+        if let Tm::TyConApp(_, v) = h {
+            let mut all = v.clone();
+            all.extend(args);
+            args = all;
+        }
+        let n = env.len();
+        let vars = (0..n).map(Val::var).collect::<crate::core::Env>();
+        let params: Vec<Val> = args.iter().map(|a| eval(&self.e.g, &vars, a)).collect();
+        let senv = self.sort_env(id, sargs);
+        let ctors = self.e.g.tys[id.0 as usize].ctors.clone();
+        let rx = "|rx|";
+        let saved = std::mem::replace(&mut self.in_def, true);
+        let r = (|| -> Tx<String> {
+            let mut cases: Vec<(ConId, String)> = Vec::new();
+            for &c in &ctors {
+                let fs = self.con_fields(c, &senv)?;
+                let fields = self.e.g.cons[c.0 as usize].fields.clone();
+                let mut ext = env.to_vec();
+                let mut vals = params.clone();
+                let mut parts = Vec::new();
+                let mut changed = false;
+                for (k, f) in fields.iter().enumerate() {
+                    match fs.iter().find(|(i, _)| *i == k) {
+                        Some((_, fsort)) => {
+                            let sel = format!("({} {rx})", sel_sym(self.e, c, k));
+                            let fty = quote(&self.e.g, n + k, &eval(&self.e.g, &crate::core::Env::from(vals.clone()), &f.3));
+                            let r = self.restrict(&ext, &fty, &sel, fsort)?;
+                            changed |= r != sel;
+                            parts.push(r);
+                            ext.push(Ent::Term(sel, fsort.clone()));
+                        }
+                        None => {
+                            let fs2 = self.type_field_sort(c, k, &senv);
+                            ext.push(Ent::Ty(fs2, None));
+                        }
+                    }
+                    vals.push(Val::var(n + k));
+                }
+                let built = if !changed {
+                    rx.to_string()
+                } else {
+                    format!("((as {} {sr}) {})", con_sym(self.e, c), parts.join(" "))
+                };
+                cases.push((c, built));
+            }
+            let mut body = cases.last().map(|c| c.1.clone()).unwrap_or_else(|| rx.to_string());
+            if cases.len() > 1 {
+                self.tested.insert(Sort::Data(id, sargs.to_vec()));
+            }
+            for (c, b) in cases.iter().rev().skip(1) {
+                if *b != body {
+                    body = format!("(ite ({} {rx}) {b} {body})", tester(self.e, *c));
+                }
+            }
+            Ok(body)
+        })();
+        self.in_def = saved;
+        let body = match r {
+            Ok(b) => b,
+            Err(e) => {
+                self.funs.remove(&name);
+                return Err(e);
+            }
+        };
+        self.axioms.insert(name.clone(), format!("(forall (({rx} {sr})) (! (= ({name} {rx}) {body}) :pattern (({name} {rx}))))"));
+        Ok(format!("({name} {x})"))
+    }
+
+    /// `==` or `!=` on values of type `args[2]` holding functions: both
+    /// sides restricted to it (`restrict`). `None` where they hold none.
+    fn eq_at(&mut self, env: &[Ent], p: &Prim, args: &[Tm]) -> Tx<Option<(String, Sort)>> {
+        let ty = &args[2];
+        let Ok(s) = self.sort_of(env, ty) else { return Ok(None) };
+        if !self.holds_fun(&s) {
+            return Ok(None);
+        }
+        let mut sides = Vec::new();
+        for a in &args[..2] {
+            let t = if matches!(s, Sort::Fun(..)) {
+                self.fun_value(env, a, &s)?
+            } else {
+                let (t, ts) = self.term(env, a)?;
+                self.expect(&ts, &s)?;
+                t
+            };
+            sides.push(self.restrict(env, ty, &t, &s)?);
+        }
+        let eq = format!("(= {} {})", sides[0], sides[1]);
+        Ok(Some((if *p == Prim::Ne { format!("(not {eq})") } else { eq }, Sort::Bool)))
+    }
+
     /// The membership predicate of a type parameter's sort (§7.3, #1069):
     /// in a generic proof, the parameter's values are those the program
     /// names, not every value of its sort. At an instance it is the type's
@@ -3827,7 +4108,7 @@ impl<'a> Builder<'a> {
     /// conclude that two sequences are equal from their elements.
     fn extensional(&mut self, lvl: usize, goal: &Tm, facts: &[Val]) -> Tx<Option<(String, Vec<String>)>> {
         let Tm::PrimApp(Prim::Eq, sides) = goal else { return Ok(None) };
-        if sides.len() != 2 {
+        if sides.len() < 2 {
             return Ok(None);
         }
         let (a, sa) = self.term_ctx(lvl, &sides[0])?;
@@ -4499,6 +4780,11 @@ impl<'a> Builder<'a> {
                     // specialized symbol would be unrelated to the same call
                     // made with the function as a value, as inside a body
                     // where the lambda mentions the body's variables.
+                    // A function given to one Z3 can't see into is restricted
+                    // to the parameter's type in the call (§7.3), so
+                    // functions equal there give equal results. What the
+                    // callee promises of it holds of it as it is: of the
+                    // same function.
                     let as_value = if !dict && !opaque && !self.reflected(d) {
                         let want = self.sort_of(&inner, &a)?;
                         self.fun_value(env, arg, &want).ok().map(|fv| (fv, want))
@@ -4507,7 +4793,8 @@ impl<'a> Builder<'a> {
                     };
                     if let Some((fv, want)) = as_value {
                         funs.push("*".into());
-                        vals.push(fv.clone());
+                        let at = self.restrict(&inner, &a, &fv, &want).unwrap_or_else(|_| fv.clone());
+                        vals.push(at);
                         inner.push(Ent::Term(fv.clone(), want.clone()));
                         post_env.push(Ent::Term(fv, want));
                         t = (*b).clone();
@@ -4534,7 +4821,8 @@ impl<'a> Builder<'a> {
                             self.fun_value(env, arg, &want)?
                         };
                         funs.push("*".into());
-                        vals.push(fv.clone());
+                        let at = if opaque { self.restrict(&inner, &a, &fv, &want).unwrap_or_else(|_| fv.clone()) } else { fv.clone() };
+                        vals.push(at);
                         inner.push(Ent::Term(fv.clone(), want.clone()));
                         post_env.push(Ent::Term(fv, want));
                         t = (*b).clone();
@@ -4768,8 +5056,15 @@ impl<'a> Builder<'a> {
     }
 
     fn prim(&mut self, env: &[Ent], p: &Prim, args: &[Tm]) -> Tx<(String, Sort)> {
+        // `==` at a type holding functions compares them at their
+        // parameters' types (§7.3).
+        if matches!(p, Prim::Eq | Prim::Ne) && args.len() == 3 {
+            if let Some(r) = self.eq_at(env, p, args)? {
+                return Ok(r);
+            }
+        }
         let mut ts = Vec::new();
-        let n = if matches!(p, Prim::Sub | Prim::Index) { 2 } else { args.len() };
+        let n = if matches!(p, Prim::Sub | Prim::Index | Prim::Eq | Prim::Ne) { 2 } else { args.len() };
         for a in &args[..n.min(args.len())] {
             ts.push(self.term(env, a)?);
         }
@@ -4784,7 +5079,17 @@ impl<'a> Builder<'a> {
                     self.expect(s, &Sort::Int)?;
                 }
             }
-            Prim::Eq | Prim::Ne | Prim::Concat => self.expect(&ts[1].1, &ts[0].1)?,
+            Prim::Eq | Prim::Ne | Prim::Concat => {
+                self.expect(&ts[1].1, &ts[0].1)?;
+                // Of a type the prover can't restrict to (`eq_at`), values
+                // holding functions aren't compared.
+                if matches!(p, Prim::Eq | Prim::Ne) && args.len() == 3 {
+                    let s = ts[0].1.clone();
+                    if self.holds_fun(&s) {
+                        return out("a comparison of values holding functions of a type the prover can't see");
+                    }
+                }
+            }
             Prim::Index => self.expect(&ts[1].1, &Sort::Int)?,
             _ => {}
         }

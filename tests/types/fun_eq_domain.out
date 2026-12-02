@@ -1,0 +1,39 @@
+error[E0450]: cannot prove lemma `as_nat_ne`
+  --> fun_eq_domain.ck:18:13
+   |
+18 |     ensures ident != id_int
+   |             ^^^^^^^^^^^^^^^ `ident != id_int`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+warning[W022]: this condition is always true
+  --> fun_eq_domain.ck:33:20
+   |
+33 |     Cons (\x -> if x >= 0 then x else 5) Nil
+   |                    ^^^^^^ `x >= 0` can't be false here
+   = help: remove the `if`, keeping its first branch
+
+error[E0450]: cannot prove lemma `in_list_ne`
+  --> fun_eq_domain.ck:39:13
+   |
+39 |     ensures nats () != ints ()
+   |             ^^^^^^^^^^^^^^^^^^ `nats () != ints ()`
+   = note: Z3 gave up (unknown)
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `in_record_ne`
+  --> fun_eq_domain.ck:49:13
+   |
+49 |     ensures h != Handler h.name h.run
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^ `h != Handler h.name h.run`
+   = note: counterexample: h = Handler "\u{2}" (const 2)
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `in_array_ne`
+  --> fun_eq_domain.ck:55:13
+   |
+55 |     ensures [ident] != [clamp]
+   |             ^^^^^^^^^^^^^^^^^^ `[ident] != [clamp]`
+   = note: Z3 gave up (unknown)
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+fun_eq_domain.ck: 4 errors, 1 warning

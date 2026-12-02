@@ -174,9 +174,6 @@ impl Elab {
         self.phase_positivity(m, &ids);
         let all: Vec<(usize, Option<Sym>)> = ids.iter().copied().enumerate().collect();
         self.phase_bodies(m, &all, HashMap::new(), true);
-        // Every proof in the module is elaborated: its declarations'
-        // extensional type parameters are known (§7.3).
-        self.settle_extensional();
         self.retry_late();
         // Those that couldn't be proved before the module's end.
         for d in self.module_fns.clone() {

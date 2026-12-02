@@ -427,7 +427,7 @@ impl U<'_> {
             Tm::PrimApp(p, v) => {
                 let mut c = self.zero();
                 // The type `Nat` subtraction and indexing carry is erased.
-                let n = if matches!(p, Prim::Sub | Prim::Index) { 2 } else { v.len() };
+                let n = if matches!(p, Prim::Sub | Prim::Index | Prim::Eq | Prim::Ne) { 2 } else { v.len() };
                 for x in v.iter().take(n) {
                     let cx = self.go(x);
                     add(&mut c, &cx);

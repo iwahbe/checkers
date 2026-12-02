@@ -12,7 +12,6 @@ mod effects;
 pub mod complete;
 mod decls;
 mod expr;
-mod extensional;
 mod descr;
 mod eq;
 mod interval;
@@ -1016,17 +1015,6 @@ pub struct Elab {
     pub givens: Vec<tyeq::Given>,
     /// Type equations uses must meet, waiting for their types (#209).
     pub wanted: Vec<tyeq::Wanted>,
-    /// Each declaration's type parameters a premise is quantified over
-    /// (`extensional`, §7.3).
-    pub neg_params: HashMap<DefId, Rc<BTreeSet<usize>>>,
-    /// Extensional type parameters (§7.3): where a declaration's premises
-    /// about them are used at every value of their representation; why,
-    /// where it is so through another declaration's.
-    pub extensional: HashMap<DefId, BTreeMap<usize, Option<extensional::ExtWhy>>>,
-    /// Lemmas assumed rather than proved here (axioms, a class's lemmas).
-    pub ext_assumed: Vec<DefId>,
-    /// Uses of declarations with negative type parameters, in this module.
-    pub ext_uses: Vec<extensional::ExtUse>,
     /// A type's conditions on its parameters, over the parameters (#136):
     /// obligations where the type is applied, facts in its fields.
     pub ty_conds: HashMap<TyId, Vec<Pred>>,
@@ -1489,10 +1477,6 @@ impl Elab {
             con_teqs: HashMap::new(),
             givens: Vec::new(),
             wanted: Vec::new(),
-            neg_params: HashMap::new(),
-            extensional: HashMap::new(),
-            ext_assumed: Vec::new(),
-            ext_uses: Vec::new(),
             ty_conds: HashMap::new(),
             ty_param_typings: HashMap::new(),
             ty_cond_defer: None,
