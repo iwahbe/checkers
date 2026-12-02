@@ -322,7 +322,9 @@ impl<'a> RawLexer<'a> {
             self.err("unterminated escape", esc_start, self.pos);
             return None;
         };
-        self.pos += 1;
+        // The whole character after the backslash, however many bytes it is.
+        let ch = self.text[self.pos..].chars().next().unwrap();
+        self.pos += ch.len_utf8();
         let v = match c {
             b'n' => 0x0a,
             b'r' => 0x0d,
@@ -377,7 +379,7 @@ impl<'a> RawLexer<'a> {
                 v
             }
             _ => {
-                self.err(format!("unknown escape `\\{}`", c as char), esc_start, self.pos);
+                self.err(format!("unknown escape `\\{ch}`"), esc_start, self.pos);
                 return None;
             }
         };

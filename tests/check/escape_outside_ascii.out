@@ -1,0 +1,49 @@
+error[E0001]: unknown escape `\é`
+ --> escape_outside_ascii.ck:5:10
+  |
+5 | let S = "\é"
+  |          ^^
+
+error[E0001]: unknown escape `\é`
+ --> escape_outside_ascii.ck:6:11
+  |
+6 | let C = c'\é'
+  |           ^^
+
+error[E0001]: unknown escape `\é`
+ --> escape_outside_ascii.ck:7:10
+  |
+7 | let B = '\é'
+  |          ^^
+
+error[E0001]: unknown escape `\é`
+ --> escape_outside_ascii.ck:8:11
+  |
+8 | let Y = b"\é"
+  |           ^^
+
+error[E0001]: unknown escape `\é`
+ --> escape_outside_ascii.ck:9:16
+  |
+9 | let T = format"\é"
+  |                ^^
+
+error[E0001]: unknown escape `\😀`
+  --> escape_outside_ascii.ck:10:10
+   |
+10 | let W = "\😀 after"
+   |          ^^
+
+error[E0001]: `\x` must be followed by two hex digits
+  --> escape_outside_ascii.ck:11:10
+   |
+11 | let X = "\x1é"
+   |          ^^
+
+error[E0001]: expected `{` after `\u`
+  --> escape_outside_ascii.ck:12:10
+   |
+12 | let U = "\ué"
+   |          ^^
+
+escape_outside_ascii.ck: 8 errors, 0 warnings
