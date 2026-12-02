@@ -15,7 +15,7 @@ import std.bytes
 import std.list
 import smtlib (Query)
 import term (Term, Context, App, Boolean, Let, Var, Fun)
-import cert (Step, Linear)
+import cert (Step, Linear, Cong, LenConcat)
 import solve (Limits, Proved, GaveUp, Incomplete, OutOfWork, Valid)
 
 fn query src -> q : src~Bytes, q~Option Query
@@ -244,15 +244,15 @@ fn upto i n -> r : i~Nat, n~Nat, i <= n, r~List Nat
 # again each round and told from new ones by their hash (`fresh_of`), in 3
 # rounds whatever the size. The work grows with the square of the size, as
 # the search's does for as many clauses of two literals with no datatype
-# at all: 9460, 26296, 83940, 285368 and 1050810 at 25, 50, 100, 200 and
+# at all: 10118, 27629, 86623, 290751 and 1061593 at 25, 50, 100, 200 and
 # 400 (`check [worked (one_class 25) 10000000, …] == []` shows them). It is
 # charged, so a smaller budget runs out rather than running on: with one
 # unit less than it used, the same query runs out.
 let ONE_CLASS = one_class 200
 
 check solved ONE_CLASS 1000000 == Proved
-check worked ONE_CLASS 1000000 == 285368
-check solved ONE_CLASS 285367 == GaveUp OutOfWork
+check worked ONE_CLASS 1000000 == 290751
+check solved ONE_CLASS 290750 == GaveUp OutOfWork
 
 # Running out of work at any point is `OutOfWork`, never `Incomplete`: a
 # selector of a datatype of two constructors, with no tester, at every
@@ -279,7 +279,7 @@ check not_out SELECTOR 0 SELECTOR_WORK == []
 
 # `f` applied 16 times, in a comparison: adding it to the e-graph walks it
 # (`adding_cost`, its size).
-check worked (bounded 16) 100000 == 672
+check worked (bounded 16) 100000 == 710
 
 # `(f (let ((a x)) a))`-like terms: `let`s are leaves of the e-graph, each
 # compared with every leaf there is (`adding_cost`).
@@ -293,35 +293,35 @@ fn summed_leaves n -> b : n~Nat, b~Bytes
 let FIVE_LEAVES = ints (b"(assert (<= " ++ summed_leaves 5 ++ b" 0))") (b"(< " ++ summed_leaves 5 ++ b" 1)")
 
 check solved FIVE_LEAVES 100000 == Proved
-check worked FIVE_LEAVES 100000 == 2544
+check worked FIVE_LEAVES 100000 == 2576
 
 # An equality assigned false between a `let` leaf's application and `y`:
 # `Split` looks its terms up (`lookup_cost`).
 let SPLIT_LEAF = ints (b"(assert (<= " ++ let_leaf 1 ++ b" y))(assert (<= y " ++ let_leaf 1 ++ b"))") (b"(= " ++ let_leaf 1 ++ b" y)")
 
 check solved SPLIT_LEAF 100000 == Proved
-check worked SPLIT_LEAF 100000 == 1653
+check worked SPLIT_LEAF 100000 == 1681
 
 # A datatype of six constructors: `Shape x 0`, triggered by its tester,
 # counts them (`step_cost`).
 let SIX = b"(set-logic ALL)(declare-datatypes ((C 0)) (((c0 (v Int)) (c1) (c2) (c3) (c4) (c5))))(declare-const x C)(assert (is-c0 x))(assert (not (= x (c0 (v x)))))(check-sat)"
 
 check solved SIX 100000 == Proved
-check worked SIX 100000 == 109
+check worked SIX 100000 == 116
 
 # The same with a `let` as the subject: looking it up for `Shape`
 # compares it with every leaf (`lookup_cost`).
 let SIX_LEAF = b"(set-logic ALL)(declare-datatypes ((C 0)) (((c0 (v Int)) (c1) (c2) (c3) (c4) (c5))))(declare-const x C)(assert (is-c0 (let ((b x)) b)))(assert (not (= (let ((b x)) b) (c0 (v (let ((b x)) b))))))(check-sat)"
 
 check solved SIX_LEAF 100000 == Proved
-check worked SIX_LEAF 100000 == 171
+check worked SIX_LEAF 100000 == 178
 
 # A field of sort `Bool`: the equality `SelCon` names is a connective, so
 # its structure is added, its sort found first (`bool_structure`).
 let FLAG = b"(set-logic ALL)(declare-datatypes ((B 0)) (((mk (flag Bool)))))(declare-const x B)(declare-const p Bool)(assert (= x (mk p)))(assert (not (= (flag x) p)))(check-sat)"
 
 check solved FLAG 100000 == Proved
-check worked FLAG 100000 == 769
+check worked FLAG 100000 == 872
 
 # Equalities between selections from terms of a deep sort: finding their
 # sort (`term.sort_cost`: the selector's field instantiated) costs more as
@@ -335,17 +335,17 @@ fn boxed n -> src : n~Nat, src~Bytes
         ++ boxes n ++ b")(declare-const r " ++ boxes n ++ b")(assert (= (unbox p) (unbox q)))(assert (= (unbox q) (unbox r)))(assert (not (= (unbox p) (unbox r))))(check-sat)"
 
 check solved (boxed 1) 100000 == Proved and solved (boxed 8) 100000 == Proved
-check worked (boxed 1) 100000 == 249 and worked (boxed 8) 100000 == 291
+check worked (boxed 1) 100000 == 279 and worked (boxed 8) 100000 == 321
 
 # A predicate true of one application and false of another whose arguments
 # are equal: comparing them adds the arguments again (`congruence`).
-check worked (euf b"(assert (= a b))(assert (p (f (f (f (f a))))))" b"(p (f (f (f (f b)))))") 100000 == 709
+check worked (euf b"(assert (= a b))(assert (p (f (f (f (f a))))))" b"(p (f (f (f (f b)))))") 100000 == 889
 
 # A long multiplier: `10^30 x <= 5` and `x >= 1`.
 let LONG_MULTIPLIER = ints b"(assert (<= (* 1000000000000000000000000000000 x) 5))" b"(< x 1)"
 
 check solved LONG_MULTIPLIER 100000 == Proved
-check worked LONG_MULTIPLIER 100000 == 438
+check worked LONG_MULTIPLIER 100000 == 446
 
 # ── Small inputs stay cheap ──────────────────────────────────────────────────
 # Each proved within a bound that the size of what is written gives: no
@@ -368,7 +368,7 @@ fn below b -> src : b~Bytes, src~Bytes
 check solved (below (times_two 8)) 1000000 == Proved and worked (below (times_two 8)) 1000000 < 1000
 check solved (below (horner 7)) 1000000 == Proved and worked (below (horner 7)) 1000000 < 1000
 
-# A sum of 30 constants, bounded twice (10377): `cert.collect` compares each
+# A sum of 30 constants, bounded twice (10611): `cert.collect` compares each
 # of the conflict's 60 terms with those collected before it, which is
 # quadratic, and `cert.farkas` runs it twice, when arithmetic checks its
 # conflict and when the step's clause is made (`lia.farkas_cost`, about
@@ -382,15 +382,15 @@ let THIRTY = b"(set-logic ALL)" ++ bytes.concat (list.map (\i -> b"(declare-cons
 
 check solved THIRTY 1000000 == Proved and worked THIRTY 1000000 < 12000
 
-# Five `let` leaves (2544), above; and a numeral of 100 digits, six words,
-# so 36 an operation (3062). Of that, 91 is the input rows told apart
+# Five `let` leaves (2576), above; and a numeral of 100 digits, six words,
+# so 36 an operation (3070). Of that, 91 is the input rows told apart
 # (`lia.distinct`): two rows weighed by the numeral. The point stands: a
 # row's numbers cost linearly in their words, not squared again.
 let HUNDRED_DIGITS = b"1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
 let LONG_BOUND = ints (b"(assert (<= x " ++ HUNDRED_DIGITS ++ b"))") (b"(< x (+ " ++ HUNDRED_DIGITS ++ b" 1))")
 
 check worked FIVE_LEAVES 1000000 < 3000
-check solved LONG_BOUND 1000000 == Proved and worked LONG_BOUND 1000000 == 3062
+check solved LONG_BOUND 1000000 == Proved and worked LONG_BOUND 1000000 == 3070
 
 # A chain of integer equalities (#998): `x0 >= 0`; for `k` in `1..d`,
 # `y_k = 1` and `x_k = x_(k-1) + y_k`, with `x_k >= 0` and `y_k >= 0` if
@@ -419,8 +419,8 @@ fn chain_links k d bounded -> src : k~Nat, d~Nat, k >= 1, k <= d + 1, bounded~Bo
     else
         b""
 
-check [worked (chain 3 True) 1000000, worked (chain 7 True) 1000000, worked (chain 10 True) 1000000] == [8463, 50908, 118885]
-check [worked (chain 10 False) 1000000, worked (chain 20 False) 1000000] == [107668, 652903]
+check [worked (chain 3 True) 1000000, worked (chain 7 True) 1000000, worked (chain 10 True) 1000000] == [8643, 51580, 120094]
+check [worked (chain 10 False) 1000000, worked (chain 20 False) 1000000] == [108877, 656942]
 check solved (chain 7 True) 1000000 == Proved and solved (chain 10 True) 1000000 == Proved and solved (chain 20 False) 1000000 == Proved
 
 # ── Sequence lengths ─────────────────────────────────────────────────────────
@@ -438,5 +438,35 @@ check not_out LONGER 0 (worked LONGER 100000) == []
 
 # Their work, pinned: dropping any charge of the length pass, those of
 # the class lookups made before giving up among them, changes it.
-check worked NESTED 100000 == 5107
-check worked LONGER 100000 == 1629
+check worked NESTED 100000 == 8154
+check worked LONGER 100000 == 1614
+
+# The gate after a round equality ruled out (`seq_len_class_after_conflict`):
+# the refutation's steps are in the order the rounds added them, and the
+# congruence of `f`, that round's, comes before the gate's `LenConcat`.
+let AFTER_CONFLICT = b"(set-logic ALL)(declare-fun f ((Seq Int)) Int)(declare-const s (Seq Int))(declare-const a (Seq Int))(declare-const b (Seq Int))(assert (= a b))(assert (= s (seq.++ a b)))(assert (or (< (seq.len s) (seq.len a)) (not (= (f a) (f b)))))(assert (not false))(check-sat)"
+
+fn steps_of src -> r : src~Bytes, r~List Step
+    match (solve.solve (solve.prepare (context src)) (goal src) (Limits 100000)).answer
+        Valid refutation -> refutation.steps
+        _                -> []
+
+# Where the first step `p` holds is among `steps`, counted from `i`.
+fn first_where p steps i -> r : p~(Step -> Bool), steps~List Step, i~Nat, r~Nat
+    match steps
+        []        -> i
+        s :: rest -> if p s then i else first_where p rest (i + 1)
+
+fn is_congruence_of_f s -> r : s~Step, r~Bool
+    match s
+        Cong (Fun 0) _ _ -> True
+        _                -> False
+
+fn is_concat_length s -> r : s~Step, r~Bool
+    match s
+        LenConcat _ -> True
+        _           -> False
+
+check solved AFTER_CONFLICT 100000 == Proved
+check first_where is_congruence_of_f (steps_of AFTER_CONFLICT) 0 < first_where is_concat_length (steps_of AFTER_CONFLICT) 0
+      and first_where is_concat_length (steps_of AFTER_CONFLICT) 0 < list.length (steps_of AFTER_CONFLICT)
