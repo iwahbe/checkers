@@ -46,7 +46,7 @@ fn open_none fs -> k : fs~Fs, k~Io (Int -> Io Unit)
 # A closure that closes a file it opens, once it is opened.
 fn open_later fs -> k : fs~Fs, k~Io (own (Int -> Io Unit))
     do
-        r <- files.open "x" fs
+        r <- files.open b"x" fs
         match r
             Ok f  -> pure (later f)
             Err _ -> pure (\_ -> pure ())

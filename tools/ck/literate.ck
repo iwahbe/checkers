@@ -26,7 +26,7 @@ import std.list
 import ck.syntax (Tok, Line, Name, Upper, Number, Literal, Punct, Comment)
 import ck.syntax
 import ck.jsonrpc as rpc
-import ck.text (as_string)
+import ck.text (as_string, readable)
 
 # ── Bytes ────────────────────────────────────────────────────────────────────
 
@@ -580,7 +580,7 @@ record Outcome
 # own), and `ckc`'s flags. The blocks are given to `ckc` as an overlay
 # (#601), not written there.
 export record Compiler
-    ckc~String
+    ckc~Bytes
     work~String
     flags~List String
 
@@ -602,9 +602,9 @@ partial fn compile c s all fs p -> r : c~Compiler, s~Sample, all~Bytes, fs~Fs, p
         []           -> 0
     if fail
         do
-            ran <- proc.run c.ckc (c.flags ++ ["check", "--overlay", "-", file]) all p
+            ran <- proc.run c.ckc (list.map string.bytes (c.flags ++ ["check", "--overlay", "-", file])) all p
             match ran
-                Err e  -> pure (Outcome [Warning "W032" ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e) start ""] b"")
+                Err e  -> pure (Outcome [Warning "W032" ("could not run `" ++ readable c.ckc ++ "`: " ++ files.describe e) start ""] b"")
                 Ok out ->
                     let report = without_dir (bytes.concat [out.stdout, out.stderr]) (string.bytes (c.work ++ "/"))
                     let code = expected_error s.info
@@ -616,9 +616,9 @@ partial fn compile c s all fs p -> r : c~Compiler, s~Sample, all~Bytes, fs~Fs, p
                         pure (Outcome [] report)
     else
         do
-            ran <- proc.run c.ckc (c.flags ++ ["check", "--json", "--overlay", "-", file]) all p
+            ran <- proc.run c.ckc (list.map string.bytes (c.flags ++ ["check", "--json", "--overlay", "-", file])) all p
             match ran
-                Err e  -> pure (Outcome [Warning "W032" ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e) start ""] b"")
+                Err e  -> pure (Outcome [Warning "W032" ("could not run `" ++ readable c.ckc ++ "`: " ++ files.describe e) start ""] b"")
                 Ok out ->
                     let ws = diagnostics s (lines_of out.stdout)
                     if ws != [] or has_attr s.info b"no_run" or not (has_main s)
@@ -631,9 +631,9 @@ partial fn run c s file all p -> r : c~Compiler, s~Sample, file~String, all~Byte
         (_, at) :: _ -> at
         []           -> 0
     do
-        ran <- proc.run c.ckc (c.flags ++ ["run", "--overlay", "-", "--threads", "1", file]) all p
+        ran <- proc.run c.ckc (list.map string.bytes (c.flags ++ ["run", "--overlay", "-", "--threads", "1", file])) all p
         match ran
-            Err e  -> pure (Outcome [Warning "W034" ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e) start ""] b"")
+            Err e  -> pure (Outcome [Warning "W034" ("could not run `" ++ readable c.ckc ++ "`: " ++ files.describe e) start ""] b"")
             Ok out ->
                 let output = without_dir (bytes.concat [out.stdout, out.stderr]) (string.bytes (c.work ++ "/"))
                 if out.code == 0

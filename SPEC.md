@@ -555,7 +555,7 @@ input <- terminal.stdin term
 (body, input) <- files.read_exactly 52 input   # (Result IoError Bytes, File)
 files.close input
 
-spawned <- proc.spawn "ckc" ["check", "--json", path] (Streams Discard Pipe Inherit) p
+spawned <- proc.spawn b"ckc" [b"check", b"--json", path] (Streams Discard Pipe Inherit) p
 match spawned
     Ok (Spawned child () out ()) ->            # out~File: only stdout is piped
         do
@@ -585,7 +585,7 @@ record Spawned ss : ss~Streams
 
 So a program gets a `File` for each stream it piped and nothing to handle for the others, and the checker makes it close each one.
 
-`proc.run "ckc" args input p` does the same in one call and returns `Output { code, stdout, stderr }`.
+`proc.run b"ckc" args input p` does the same in one call and returns `Output { code, stdout, stderr }`.
 
 ### 8.5 Concurrency: cowns and `when` (#529)
 
@@ -633,8 +633,8 @@ let (a, b, c) = par (f x, g y, h z)
 **Effectful: `fork` and `join` (#658, #662).** Functions of `std.future`, both returning actions:
 
 ```
-a <- future.fork sched (files.read "a.txt" fs)
-b <- future.fork sched (files.read "b.txt" fs)
+a <- future.fork sched (files.read b"a.txt" fs)
+b <- future.fork sched (files.read b"b.txt" fs)
 (x, y) <- future.join (a, b)
 combine x y
 ```
@@ -1456,6 +1456,8 @@ A failure prints a runtime error that names the failing operation and the functi
 
 `main` receives the command-line arguments after the file name, as `List Bytes`: each argument's bytes as the operating system gives them, however the program is run (`ckc run`, `checkers run`, or the executable `ckc build` writes). The runtime doesn't assume they are UTF-8 and never changes them; a program that wants text decodes them itself, `string.from_utf8 b` giving `Some` the argument `b` as a `String`, or `None` when it isn't UTF-8, for the program to report. It also receives the root `System` (§8.2), and gives the action the runtime runs; what it gives is the exit code. `term` reads standard input and writes standard output and error; `fs` is the process's file system with relative paths resolved against the current directory, and `files.within dir fs` confines it to `dir` (absolute paths and `..` are then refused). A symbolic link that stays inside `dir`, relative or absolute, may be followed; any path whose resolution leaves `dir` is refused, whether through `..`, a link or a link to a link, and for every operation (reading, writing, opening, creating, listing, creating directories, `within`). The check is the resolution itself, with nothing checked before a file is opened that could change before it is: each path is resolved beneath `dir`, held open, one component at a time, no link followed but by the runtime. An absolute link's target is walked from `/` the same way, opening nothing but directories on the way, and is followed only if it reaches `dir` itself (the same directory, whatever the path) and then stays beneath it. `within` names `dir` as a path in `fs`: it is opened, beneath `fs`, when it is there (at `within`, or at the first operation after it), and kept open from then on; until then each operation fails with the reason it can't be opened. `clock` reads the monotonic clock and sleeps (`std.time`, §8.2). Operations on `net` are not implemented yet.
 
+**What the operating system gives and takes is bytes.** Every standard-library function that passes a name, a path or a value to the operating system takes it as `Bytes`, and every one that gets one from it gives `Bytes`, as the operating system has them: `main`'s arguments; a path in `std.files` (`read`, `write`, `open`, `create`, `create_dirs`, `list`, `within`) and the name of each `Entry` that `files.list` gives; an environment variable's name and value, and the executable's path (`env.get`, `env.executable`); a program and its arguments (`proc.exec`, `proc.run`, `proc.spawn`). The runtime never decodes them, never replaces a byte, and never gives `None` or an error in place of a value it has, so a name `files.list` gives names its file, and an argument a program was given can be passed on as it is. A program that wants text decodes with `string.from_utf8`, and writes a `String` where bytes are wanted with `string.bytes`; a literal path is written `b"…"`. Text the program writes (`terminal.print_line`, `files.write_line`) stays `String`: it is the program's own, and its bytes are written as they are. A name the operating system can't hold (with a zero byte; an environment variable's name that is empty or has `=`) is an error from the call that passes it (`files.read b"a\x00"` gives `Err`), or not set (`env.get`).
+
 `IoError` values describe the operating-system error, as in `No such file or directory`. `terminal.read_line term` and `files.read_line` return a line's bytes as they are, without its `\n`; nothing is decoded.
 
 No error of reading a `File`, or of finishing one open for writing, is lost. `files.read_line f`'s action gives `(Ok (Some line), f)` for a line, `(Ok None, f)` only at the end, and `(Err e, f)` when reading fails, the file given back each time for the program to close. `terminal.read_line term` reads standard input the same way, giving `Ok (Some line)`, `Ok None` only at the end, and `Err e` when reading fails; `Term` is an authority, not a resource (§8.1), so nothing is given back. `files.close f` consumes the file, and its action gives `Result IoError Unit`. For a file or pipe open for writing it writes out what is buffered, then closes the descriptor, and gives the first error of the two: an error the operating system reports only when a file is closed (as a network file system may) is reported too. Closing standard output's `File` closes the handle, not the stream: it writes out the stream's buffer and gives that error. Closing a file open for reading, standard input or standard error gives `Ok ()`.
@@ -1597,7 +1599,7 @@ The build tool is an ordinary program, compiled ahead of time, so starting it co
 
 ### 15.2 How the build tool drives the compiler (#592)
 
-The build tool starts `ckc` as a process with its own standard streams (`proc.exec`): `checkers check FILE` is `ckc check FILE`, and its exit code is `ckc`'s. In a package's directory it first resolves the dependencies and adds `--package` and `--uses` (#608). The formatter does not involve the compiler at all: it reads bytes and writes bytes, one file at a time.
+The build tool starts `ckc` as a process with its own standard streams (`proc.exec`): `checkers check FILE` is `ckc check FILE`, and its exit code is `ckc`'s. Its arguments are passed on as their bytes, never decoded: a program's arguments after `checkers run FILE` reach it as they were given, and an argument of `ckc`'s own that isn't UTF-8 is `ckc`'s error (§15.1). `checkers fmt` takes its paths as bytes too, so it formats a file whatever its name. In a package's directory it first resolves the dependencies and adds `--package` and `--uses` (#608). The formatter does not involve the compiler at all: it reads bytes and writes bytes, one file at a time.
 
 ### 15.3 Standard library additions (#582)
 
@@ -1775,8 +1777,8 @@ The standard library is these modules. Its scope is still to be settled; until t
 | `std.io` | built in + Checkers | `Io` (abstract, covariant: an action, §8.1), `World` (what an action runs on, which only the runtime has), and `instance Monad Io`, its laws axioms; `instance Functor Io`, its laws proved; `IoResult e a` (an action that may fail, a record of an `Io (Result e a)`), `instance Monad (IoResult e)` and `instance Functor (IoResult e)` with their laws proved, `lift`, `from`, `fail`, `catch` (§8.1) | exists |
 | `std.system` | — | `System`, `ExitCode`, the authority types | exists |
 | `std.terminal` | builtin | each an action (§8.1): `Term`, `print_line`, `eprint_line`, `write`, `write_bytes`, `read_line`, `read_all`, `stdin`, `stdout`, `stderr` | exists |
-| `std.files` | builtin | each an action (§8.1) but `within` and `describe`: `Fs`, `File`, `IoError`, `Entry`, `read`, `write`, `list`, `create_dirs`, `open`, `create`, `close`, `read_line`, `write_line`, `read_some`, `read_exactly`, `read_rest`, `write_bytes`, `flush`, `within`, `describe` | exists |
-| `std.env`, `std.proc` | builtin + Checkers | `get`, `executable`; `exec`, `run`, `spawn`, `wait`, `killer`, `kill`, `Child`, `Killer`, `Output`, `Stream`, `Streams`, `Spawned`, `pipe_end` | exist |
+| `std.files` | builtin | each an action (§8.1) but `within` and `describe`, every path `Bytes` (§13.4): `Fs`, `File`, `IoError`, `Entry` (`name~Bytes`, `dir~Bool`), `read`, `write`, `list`, `create_dirs`, `open`, `create`, `close`, `read_line`, `write_line`, `read_some`, `read_exactly`, `read_rest`, `write_bytes`, `flush`, `within`, `describe` | exists |
+| `std.env`, `std.proc` | builtin + Checkers | names, values, paths, programs and arguments as `Bytes` (§13.4): `get`, `executable`; `exec`, `run`, `spawn`, `wait`, `killer`, `kill`, `Child`, `Killer`, `Output`, `Stream`, `Streams`, `Spawned`, `pipe_end` | exist |
 | `std.cown`, `std.future`, `std.actor` | builtin + Checkers | `Cown`, `new`; `Future`, `Types`, `futures`, `values`, `ready`, `fork`, `join`; `Actor`, `new`, `send` | exist |
 
 Not in the standard library: formats other than JSON, Markdown and HTML's escaping, networking (`Net` waits for a program that needs it), command-line parsing, and anything else a package can provide.

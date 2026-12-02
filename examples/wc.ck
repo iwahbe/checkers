@@ -13,7 +13,8 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.files (Fs, File, IoError)
-import std.string (format, debug, from_utf8)
+import std.string (format)
+import std.string
 
 record Counts
     lines~Nat
@@ -62,8 +63,9 @@ partial fn count_file f in_word acc -> r : f~File, in_word~Bool, acc~Counts, r~I
                     files.close f
                     pure (Err e)
 
-fn render c name -> s : c~Counts, name~String, s~String
-    format"{c.lines} {c.words} {c.bytes} {name}"
+# A line of the report: the counts, then the file's name, as its bytes.
+fn render c name -> s : c~Counts, name~Bytes, s~Bytes
+    string.bytes (format"{c.lines} {c.words} {c.bytes} ") ++ name ++ b"\n"
 
 export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { fs, term } = sys
@@ -75,7 +77,7 @@ export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io E
                 match counted
                     Ok c  ->
                         do
-                            terminal.print_line (render c "") term
+                            terminal.write_bytes (render c b"") term
                             pure Success
                     Err e ->
                         do
@@ -84,32 +86,33 @@ export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io E
         paths ->
             report paths Success fs term
 
-# Each file counted in turn; a path that can't be counted, or isn't UTF-8,
-# is reported and the rest are still counted.
 partial fn report paths status fs term -> code : paths~List Bytes, status~ExitCode,
                                                  fs~Fs, term~Term, code~Io ExitCode
     match paths
-        []          -> pure status
-        arg :: rest ->
-            match from_utf8 arg
-                None      ->
-                    do
-                        terminal.eprint_line ("wc: the argument " ++ debug arg ++ " isn't UTF-8") term
-                        report rest (Failure 1) fs term
-                Some path ->
-                    do
-                        counted <- try_count path fs
-                        match counted
-                            Ok c  ->
-                                do
-                                    terminal.print_line (render c path) term
-                                    report rest status fs term
-                            Err e ->
-                                do
-                                    terminal.eprint_line ("wc: " ++ path ++ ": " ++ files.describe e) term
-                                    report rest (Failure 1) fs term
+        []           -> pure status
+        path :: rest ->
+            do
+                counted <- try_count path fs
+                match counted
+                    Ok c  ->
+                        do
+                            terminal.write_bytes (render c path) term
+                            report rest status fs term
+                    Err e ->
+                        do
+                            eprint_bytes (b"wc: " ++ path ++ b": " ++ string.bytes (files.describe e)) term
+                            report rest (Failure 1) fs term
 
-partial fn try_count path fs -> r : path~String, fs~Fs, r~Io (Result IoError Counts)
+# Write `msg` and a newline to standard error: a path in it as its bytes,
+# whatever they are.
+fn eprint_bytes msg term -> r : msg~Bytes, term~Term, r~Io Unit
+    do
+        out <- terminal.stderr term
+        (_, out) <- files.write_bytes (msg ++ b"\n") out
+        files.close out
+        pure ()
+
+partial fn try_count path fs -> r : path~Bytes, fs~Fs, r~Io (Result IoError Counts)
     do
         opened <- files.open path fs
         match opened
@@ -118,7 +121,7 @@ partial fn try_count path fs -> r : path~String, fs~Fs, r~Io (Result IoError Cou
 
 check count b"hello world\nbye\n" == Counts 2 3 16
 check count b"" == Counts 0 0 0
-check render (Counts 1 2 3) "f.txt" == "1 2 3 f.txt"
+check render (Counts 1 2 3) b"f.txt" == b"1 2 3 f.txt\n"
 check ends_in_word b"ab" False
 check not (ends_in_word b"ab " True)
 check ends_in_word b"" True

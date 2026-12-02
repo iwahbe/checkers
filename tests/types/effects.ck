@@ -6,7 +6,7 @@ import std.files (File)
 import std.cown (Cown, Sched)
 import std.future (Future)
 
-fn bind_on_authority path fs -> r : path~String, fs~files.Fs, r~Io Nat
+fn bind_on_authority path fs -> r : path~Bytes, fs~files.Fs, r~Io Nat
     do
         (contents, fs) <- files.read path fs
         pure 0

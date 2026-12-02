@@ -5,10 +5,11 @@ import std.io (Io)
 import std.system (Proc)
 import std.files (IoError, File)
 
-# Run `program` with `args`, sharing this program's standard input, output
+# Run `program` with `args`, each given to the operating system as its bytes
+# are, sharing this program's standard input, output
 # and error, and wait for it: its exit code (128 + the signal, if a signal
 # ended it). A `program` without a `/` is looked up on `PATH`.
-export fn exec program args p -> r : program~String, args~List String, p~Proc, r~Io (Result IoError Nat)
+export fn exec program args p -> r : program~Bytes, args~List Bytes, p~Proc, r~Io (Result IoError Nat)
     __builtin
 
 # What a child finished with.
@@ -20,7 +21,7 @@ export record Output
 # Run `program` with `input` as its standard input, and wait for it: its exit
 # code and everything it wrote. Its input is written while its output is
 # read, so a child that fills a pipe can't stall.
-export fn run program args input p -> r : program~String, args~List String, input~Bytes, p~Proc,
+export fn run program args input p -> r : program~Bytes, args~List Bytes, input~Bytes, p~Proc,
                                           r~Io (Result IoError Output)
     __builtin
 
@@ -55,7 +56,7 @@ export record Spawned ss : ss~ghost Streams
 
 # Start `program`; `Inherit` shares this program's stream, `Discard` connects
 # the stream to nothing.
-export fn spawn program args ss p -> r : program~String, args~List String, ss~Streams, p~Proc,
+export fn spawn program args ss p -> r : program~Bytes, args~List Bytes, ss~Streams, p~Proc,
                                          r~Io (Result IoError (Spawned ss))
     __builtin
 

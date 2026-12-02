@@ -1,7 +1,10 @@
-//! Builtins of the process environment (`std.env`).
+//! Builtins of the process environment (`std.env`). Names, values and paths
+//! are the operating system's bytes, never decoded (§13.4).
 
 #[allow(unused_imports)]
 use super::*;
+use std::ffi::OsStr;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 /// Each builtin: its standard-library name, symbol and function.
 pub const TABLE: &[Builtin] = &[
@@ -9,15 +12,19 @@ pub const TABLE: &[Builtin] = &[
     ("std.env.executable", "ckb_env_executable", ckb_env_executable),
 ];
 
-builtin!(ckb_env_get, |a| match std::env::var(s(a[0])) {
-    Ok(v) => some(new_str(&v)),
-    Err(_) => none(),
+// A name that can't be set (empty, or with `=` or a NUL byte) is not set.
+builtin!(ckb_env_get, |a| {
+    let name = b(a[0]);
+    if name.is_empty() || name.contains(&b'=') || name.contains(&0) {
+        return none();
+    }
+    match std::env::var_os(OsStr::from_bytes(&name)) {
+        Some(v) => some(new_bytes(&v.into_vec())),
+        None => none(),
+    }
 });
 
 builtin!(ckb_env_executable, |_a| match std::env::current_exe() {
-    Ok(p) => match p.to_str() {
-        Some(t) => some(new_str(t)),
-        None => none(),
-    },
+    Ok(p) => some(new_bytes(&p.into_os_string().into_vec())),
     Err(_) => none(),
 });

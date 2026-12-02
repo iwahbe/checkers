@@ -8,7 +8,7 @@ import std.io (Io)
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { proc } = sys
     do
-        r <- proc.exec "true" [] proc
+        r <- proc.exec b"true" [] proc
         match r
             Ok _  -> pure Success
             Err _ -> pure (Failure 1)

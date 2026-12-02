@@ -27,7 +27,7 @@ pub const TABLE: &[Builtin] = &[
 
 // Calls on paths run without holding a behaviour's thread (#607).
 
-builtin!(ckb_files_read, |a| match path(a[1], s(a[0])) {
+builtin!(ckb_files_read, |a| match path(a[1], &b(a[0])) {
     Err(e) => err(e),
     Ok(p) => blocking(move || match p.open().and_then(|mut f| {
         let mut v = Vec::new();
@@ -38,7 +38,7 @@ builtin!(ckb_files_read, |a| match path(a[1], s(a[0])) {
     }),
 });
 
-builtin!(ckb_files_write, |a| match path(a[2], s(a[0])) {
+builtin!(ckb_files_write, |a| match path(a[2], &b(a[0])) {
     Err(e) => err(e),
     Ok(p) => {
         let contents = b(a[1]).to_vec();
@@ -57,7 +57,7 @@ builtin!(ckb_files_within, |a| {
         _ if a[1] == CAP_FS => None,
         _ => bug("expected a file system capability"),
     };
-    let root = std::sync::Arc::new(Root::new(parent, s(a[0])));
+    let root = std::sync::Arc::new(Root::new(parent, &b(a[0])));
     let r = root.clone();
     blocking(move || r.try_open());
     new_obj(Obj::Fs(root))
@@ -68,12 +68,12 @@ builtin!(ckb_files_describe, |a| match obj(a[0]) {
     _ => bug("expected an IoError"),
 });
 
-builtin!(ckb_files_open, |a| match path(a[1], s(a[0])) {
+builtin!(ckb_files_open, |a| match path(a[1], &b(a[0])) {
     Err(e) => err(e),
     Ok(p) => blocking(move || file_result(p.open(), false)),
 });
 
-builtin!(ckb_files_create, |a| match path(a[1], s(a[0])) {
+builtin!(ckb_files_create, |a| match path(a[1], &b(a[0])) {
     Err(e) => err(e),
     Ok(p) => blocking(move || file_result(p.create(), true)),
 });
@@ -176,7 +176,7 @@ builtin!(ckb_files_flush, |a| {
     new_tuple(&[r, dup(a[0])])
 });
 
-builtin!(ckb_files_create_dirs, |a| match path(a[1], s(a[0])) {
+builtin!(ckb_files_create_dirs, |a| match path(a[1], &b(a[0])) {
     Err(e) => err(e),
     Ok(p) => blocking(move || match p.create_dirs() {
         Ok(()) => ok(UNIT),
@@ -184,7 +184,7 @@ builtin!(ckb_files_create_dirs, |a| match path(a[1], s(a[0])) {
     }),
 });
 
-builtin!(ckb_files_list, |a| match path(a[1], s(a[0])) {
+builtin!(ckb_files_list, |a| match path(a[1], &b(a[0])) {
     Err(e) => err(e),
     Ok(p) => blocking(move || match p.list() {
         Err(e) => err(describe_io(&e)),
