@@ -548,6 +548,9 @@ impl Elab {
             PatKind::Unit => Column::Unit,
             PatKind::Lit(_) | PatKind::Neg(_) => Column::Lit,
             _ => match self.seq_column(cx, &rows, occ) {
+                // Literals among sequence patterns: the literals are tested
+                // first, and the sequence patterns in each of their cases.
+                Some(_) if Self::any_lit(&rows, occ) => Column::Lit,
                 Some(m) => Column::Seq(m),
                 None => Column::Con,
             },
@@ -883,9 +886,20 @@ impl Elab {
         })
     }
 
+    /// Does a row match occurrence `occ` with a literal?
+    fn any_lit(rows: &[Row], occ: usize) -> bool {
+        rows.iter().flat_map(|r| r.pats.iter()).any(|(o, p)| *o == occ && matches!(p.kind, PatKind::Lit(_) | PatKind::Neg(_)))
+    }
+
+    /// Test occurrence `occ` against the rows' literals. On a type with a
+    /// `Seq` instance, rows may match it with sequence patterns too (§9.8):
+    /// those rows stay, with their patterns, in every case (each literal's
+    /// and the default), and are tested there, in their order among the
+    /// rows, after the literal.
     fn compile_lit(&mut self, cx: &mut Cx, rows: Vec<Row>, occ: usize, expected: &Val, tail: bool) -> Tm {
         let occ_ty = cx.ty_of(occ);
         let mut lits: Vec<Lit> = Vec::new();
+        let mut others: Vec<Pattern> = Vec::new();
         for r in &rows {
             if let Some((_, p)) = r.pats.iter().find(|(o, _)| *o == occ) {
                 match self.lit_of(p) {
@@ -905,30 +919,40 @@ impl Elab {
                             lits.push(l);
                         }
                     }
-                    None => {
-                        self.pat_err(Diagnostic::error(
-                            "E0245",
-                            "this pattern doesn't match the type of the value: the other arms match literals",
-                            p.span,
-                        ));
-                    }
+                    None => others.push(p.clone()),
                 }
             }
         }
+        // Known now that the literals have given the value its type.
+        let seq = self.seq_column(cx, &rows, occ).is_some();
+        let is_seq = |p: &Pattern| seq && matches!(p.kind, PatKind::List(_) | PatKind::Cons(..));
+        for p in others.iter().filter(|p| !is_seq(p)) {
+            self.pat_err(Diagnostic::error(
+                "E0245",
+                "this pattern doesn't match the type of the value: the other arms match literals",
+                p.span,
+            ));
+        }
+        // Rows in every case: those that don't test `occ`, and those that
+        // test it with a sequence pattern, kept.
+        let every = |r: &Row| match r.pats.iter().find(|(o, _)| *o == occ) {
+            None => true,
+            Some((_, p)) => is_seq(p),
+        };
         let mut branches = Vec::new();
         for lit in &lits {
             let mut rs = Vec::new();
             for r in &rows {
                 let mut r = r.clone();
-                match r.pats.iter().position(|(o, _)| *o == occ) {
-                    Some(i) => {
-                        let same = self.lit_of(&r.pats[i].1).map(|(l, _)| l == *lit).unwrap_or(false);
-                        if same {
-                            r.pats.remove(i);
-                            rs.push(r);
-                        }
-                    }
-                    None => rs.push(r),
+                if every(&r) {
+                    rs.push(r);
+                    continue;
+                }
+                let i = r.pats.iter().position(|(o, _)| *o == occ).unwrap();
+                let same = self.lit_of(&r.pats[i].1).map(|(l, _)| l == *lit).unwrap_or(false);
+                if same {
+                    r.pats.remove(i);
+                    rs.push(r);
                 }
             }
             let saved = cx.facts.len();
@@ -943,7 +967,7 @@ impl Elab {
             let occ_val = cx.env[occ].clone();
             cx.assume(Self::prim_val(Prim::Ne, vec![occ_val, Val::Lit(lit.clone())]));
         }
-        let defaults: Vec<Row> = rows.iter().filter(|r| !r.pats.iter().any(|(o, _)| *o == occ)).cloned().collect();
+        let defaults: Vec<Row> = rows.iter().filter(|r| every(r)).cloned().collect();
         let default = if defaults.is_empty() {
             let w = self.render_path();
             let tyname = self.show_val(cx, &occ_ty);
@@ -1339,6 +1363,26 @@ impl Elab {
         true
     }
 
+    /// E0201 at a tuple pattern or `()` for occurrence `occ`, whose type
+    /// is neither, as if it were the first arm's.
+    fn mismatched_pattern(&mut self, cx: &Cx, occ: usize, p: &Pattern) {
+        let ty = cx.ty_of(occ);
+        let want = match &p.kind {
+            PatKind::Unit => self.unit(),
+            PatKind::Tuple(ps) => {
+                let mut outer = cx.clone();
+                outer.truncate(occ);
+                Val::TupleTy(ps.iter().map(|_| self.fresh_meta_val(&outer)).collect())
+            }
+            _ => Val::Error,
+        };
+        if self.unify_at(cx, &ty, &want, p.span, "this pattern") {
+            // Unreachable: `occ` has a type with a `Seq` instance.
+            self.pat_err(Diagnostic::error("E0201", "this pattern doesn't match the type of the value", p.span));
+        }
+        self.pm.bad = true;
+    }
+
     /// `Seq.size` of occurrence `occ`, a measure to guess for the
     /// function (§5.3): `call`, `uncons` applied to it, with `size` for
     /// `uncons` (the two take the same implicit arguments).
@@ -1399,7 +1443,12 @@ impl Elab {
                         pair(items[0].clone(), rest)
                     }
                     PatKind::Cons(ref h, ref t) => pair((**h).clone(), (**t).clone()),
-                    _ => unreachable!("mixed_seq ruled out other patterns"),
+                    // Literals were tested before (`compile_lit`), constructors
+                    // are E0248: a tuple or `()`, of another type.
+                    _ => {
+                        self.mismatched_pattern(cx, occ, &p);
+                        continue;
+                    }
                 };
                 r.pats.insert(i, (u, q));
             }

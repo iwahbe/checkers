@@ -1,0 +1,38 @@
+error[E0201]: type mismatch: expected `String`, found `(_, _)`
+ --> seq_literal_mix_errors.ck:9:9
+  |
+9 |         (a, b) -> 1
+  |         ^^^^^^ this pattern has type `(_, _)`
+
+error[E0201]: type mismatch: expected `String`, found `Unit`
+  --> seq_literal_mix_errors.ck:15:9
+   |
+15 |         ()     -> 1
+   |         ^^ this pattern has type `Unit`
+
+error[E0245]: this pattern doesn't match the type of the value: the other arms match literals
+  --> seq_literal_mix_errors.ck:22:9
+   |
+22 |         (a, b) -> 2
+   |         ^^^^^^
+
+error[E0201]: type mismatch: expected `String`, found `(_, _)`
+  --> seq_literal_mix_errors.ck:22:9
+   |
+22 |         (a, b) -> 2
+   |         ^^^^^^ this pattern has type `(_, _)`
+
+error[E0201]: type mismatch: expected `List Char`, found `String`
+  --> seq_literal_mix_errors.ck:28:9
+   |
+28 |         "abc" -> 1
+   |         ^^^^^ this pattern has type `String`
+
+warning[W021]: this arm never matches
+  --> seq_literal_mix_errors.ck:28:9
+   |
+28 |         "abc" -> 1
+   |         ^^^^^ the arms above already match every value it would
+   = help: remove it
+
+seq_literal_mix_errors.ck: 5 errors, 1 warning
