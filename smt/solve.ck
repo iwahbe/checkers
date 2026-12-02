@@ -1325,8 +1325,9 @@ record Read
 # numbering (`renumbered`), ten units per pair of a class, the e-graph's
 # terms, a unit per opaque term and per literal given, and the literals'
 # sizes (`origins` compares a conflict's literals with them); then
-# `lia.refute_numbered`'s work; for a conflict, its literals' count times
-# their sizes (`contradictory`) and the explanations' work (`euf.explain`);
+# `lia.refute_numbered`'s work; for each conflict it found (every one of
+# the pass that found one, in order), its literals' count times their
+# sizes (`contradictory`) and the explanations' work (`euf.explain`);
 # where there is none, each `Split`'s check (`splits`). Not charged: the
 # e-graph's closure inside `add`, as for `equality`.
 fn arithmetic g atoms sorts values budget -> r : g~euf.Egraph, atoms~Array Term, sorts~Array (Option term.Sort),
@@ -1355,19 +1356,19 @@ fn arithmetic g atoms sorts values budget -> r : g~euf.Egraph, atoms~Array Term,
             let (numbered, n) = renumbered (o.numbered ++ class_numbered cl.pairs) (array.repeat (euf.size o.graph) None) 0 []
             let found = lia.refute_numbered numbered n (o.left - grouping - making)
             match found.found
-                Conflict ls ks ->
-                    let first = conflict_steps o.graph lits ls ks found.left
-                    match first.stop
-                        Some why -> Arith [] False True (Some why) first.left
-                        None     -> Arith first.steps True (euf.complete o.graph) None first.left
-                Feasible       ->
+                Conflict first more ->
+                    let all = conflicts_steps o.graph lits (first :: more) [] found.left
+                    match all.stop
+                        Some why -> Arith [] False True (Some why) all.left
+                        None     -> Arith all.steps True (euf.complete o.graph) None all.left
+                Feasible            ->
                     let sp = splits o.graph cl.marked s.unequal [] found.left
                     if sp.done
                         Arith sp.steps False (euf.complete o.graph) None sp.left
                     else
                         Arith [] False True (Some OutOfWork) 0
-                NoWork         -> Arith [] False True (Some OutOfWork) 0
-                Refused        ->
+                NoWork              -> Arith [] False True (Some OutOfWork) 0
+                Refused             ->
                     # Not expected: `lia` checks its conflicts with
                     # `cert.farkas`. A bug if it happens; never an answer.
                     Arith [] False True (Some (Unsupported "a combination of comparisons `cert.farkas` refuses")) found.left
@@ -1375,6 +1376,19 @@ fn arithmetic g atoms sorts values budget -> r : g~euf.Egraph, atoms~Array Term,
 # The steps a conflict `ls`, `ks` found among `lits` gives: those giving
 # each literal that isn't an atom (`derived`), and the `Linear` step,
 # unless `ls` has a literal and its negation (`contradictory`).
+# The steps of each conflict `lia` found in a pass (#998), in its order:
+# each one's, as `conflict_steps` charges them, after those of the ones
+# before.
+fn conflicts_steps g lits cs acc budget -> r : g~euf.Egraph, lits~List (Lit, Origin), cs~List lia.Combination, acc~List Step,
+                                               budget~Nat, r~Shared, r.left <= budget
+    match cs
+        []        -> Shared acc None budget
+        c :: rest ->
+            let one = conflict_steps g lits c.lits c.ks budget
+            match one.stop
+                Some _ -> one
+                None   -> conflicts_steps g lits rest (acc ++ one.steps) one.left
+
 fn conflict_steps g lits ls ks budget -> r : g~euf.Egraph, lits~List (Lit, Origin), ls~List Lit, ks~List Nat,
                                              budget~Nat, r~Shared, r.left <= budget
     # Looking for a literal and its negation among `ls`: each literal
@@ -2608,3 +2622,16 @@ let HOLDS = App (Fun 0) []
 let PREDICATE = base_of WITH_P base_for [HOLDS] [None] 1000
 check is_predicate HOLDS and PREDICATE.done and PREDICATE.base.sides == [Single 0]
 check PREDICATE.left == 1000 - adding_cost euf.empty [HOLDS]
+
+# Every conflict of a pass becomes steps (`conflicts_steps`), in `lia`'s
+# order: `y <= 0`, `x - y <= 0`, `x <= 0` and `x >= 1` give two, each its
+# `Linear` step (`lia_checks` has how they are found).
+let TWO_WAYS = [Lit True (App (Prim term.Le) [CY, App (Num 0) []]), Lit True (App (Prim term.Le) [App (Prim term.Sub) [CX, CY], App (Num 0) []]),
+                Lit True (App (Prim term.Le) [CX, App (Num 0) []]), Lit True (App (Prim term.Ge) [CX, App (Num 1) []])]
+let TWO_WAYS_STEPS = match (lia.refute TWO_WAYS 10000).found
+    Conflict first more -> (conflicts_steps euf.empty (list.map (\l -> (l, Assigned)) TWO_WAYS) (first :: more) [] 10000).steps
+    _                   -> []
+check TWO_WAYS_STEPS
+      == [Linear [Lit True (App (Prim term.Le) [CX, App (Num 0) []]), Lit True (App (Prim term.Ge) [CX, App (Num 1) []])] [1, 1],
+          Linear [Lit True (App (Prim term.Le) [CY, App (Num 0) []]), Lit True (App (Prim term.Le) [App (Prim term.Sub) [CX, CY], App (Num 0) []]),
+                  Lit True (App (Prim term.Ge) [CX, App (Num 1) []])] [1, 1, 1]]

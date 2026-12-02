@@ -14,8 +14,9 @@
 # Every new row is divided by the greatest common divisor of its numbers,
 # and of the input rows, and of each round's new rows, one direction keeps
 # only its tightest (`distinct`).
-# A row with no terms and a negative bound is a conflict; one with a bound
-# that isn't negative says nothing and is dropped. When no row has a term
+# A row with no terms and a negative bound is a conflict, and every one a
+# pass finds is handed on (`Conflict`); one with a bound that isn't
+# negative says nothing and is dropped. When no row has a term
 # left, the constraints have a rational solution (`Feasible`): no integer
 # reasoning is done beyond `<` becoming `<= -1`.
 #
@@ -37,8 +38,8 @@
 # the weight of the rows with terms (counting each term's signs, choosing
 # one, and sorting the rows by its coefficient); and what combining the rows
 # with the term positive with those where it is negative costs (`making`),
-# and telling the new rows apart (`distinct`). A conflict found: picking its literals, and `cert.farkas`'s check of it
-# (`farkas_cost`).
+# and telling the new rows apart (`distinct`). Each conflict found:
+# picking its literals, and `cert.farkas`'s check of it (`farkas_cost`).
 
 module lia
 
@@ -47,11 +48,21 @@ import std.list
 import term (Term, App, Prim, Num, Le, Lt, Ge, Gt, Add, Sub, Mul, Neg)
 import cert (Lit, Constraint)
 
+# Literals that can't all be true, and how: `cert.farkas` accepts their constraints
+# multiplied by `ks`.
+export record Combination
+    lits~List Lit
+    ks~List Nat, cert.farkas lits ks
+
 # What the search found.
 export enum Found
-    # `ls` can't all be true: `cert.farkas` accepts their constraints
-    # multiplied by `ks`.
-    Conflict ls ks : ls~List Lit, ks~List Nat, cert.farkas ls ks
+    # Every conflict of the pass that found one (#998): each row without
+    # terms and with a negative bound there, in the order of the rows, as
+    # the literals it combines; `first` is the first of them, `more` the
+    # others. Each is charged as the first is (picking its literals and
+    # `cert.farkas`'s check); work running out among `more` keeps those
+    # found so far.
+    Conflict first more : first~Combination, more~List Combination
     # No combination gives `0 <= c` with `c < 0`: the constraints have a
     # rational solution.
     Feasible
@@ -292,8 +303,9 @@ fn eliminate ls n rows left -> r : ls~List Lit, n~Nat, rows~List Row, left~Nat, 
     if scan > left
         Searched NoWork 0
     else
-        match list.head (keep (\x -> x.terms == [] and x.bound < 0) rows)
-            Some row ->
+        let contradictory = keep (\x -> x.terms == [] and x.bound < 0) rows
+        match contradictory
+            row :: others ->
                 # Picking the literals: `ls` and `how` walked once.
                 let picking = scan + list.length ls + list.length row.how
                 if picking > left
@@ -304,10 +316,14 @@ fn eliminate ls n rows left -> r : ls~List Lit, n~Nat, rows~List Row, left~Nat, 
                     if picking + testing > left
                         Searched NoWork 0
                     else if cert.farkas picked ks
-                        Searched (Conflict picked ks) (left - picking - testing)
+                        let m = combinations ls others [] (left - picking - testing)
+                        if m.refused
+                            Searched Refused m.left
+                        else
+                            Searched (Conflict (Combination picked ks) m.found) m.left
                     else
                         Searched Refused (left - picking - testing)
-            None     ->
+            []            ->
                 let live = keep (\x -> x.terms != []) rows
                 # Counting each term's signs, choosing one, and sorting the
                 # rows by its coefficient.
@@ -339,10 +355,10 @@ fn eliminate ls n rows left -> r : ls~List Lit, n~Nat, rows~List Row, left~Nat, 
 # each elimination: along a chain of equalities the rows multiply. The
 # rows found are kept in a table hashed on their direction, as `Atoms` and
 # `Steps` keep theirs in `smt.solve`, and leave in the order they came: a
-# row that replaces a looser one takes its place. Of the rows without
-# terms, which don't enter the table, only the one with the least negative
-# bound stays (the next round's scan finds it, a conflict); those whose
-# bound isn't negative say nothing and are dropped.
+# row that replaces a looser one takes its place. Rows without terms
+# don't enter the table: each with a negative bound stays, a conflict the
+# next round's scan finds (each a refutation `Conflict` hands on); those
+# whose bound isn't negative say nothing and are dropped.
 #
 # The input rows are told apart once, before the first round
 # (`refute_numbered`). What isn't dropped: a new row that repeats a row the
@@ -378,36 +394,33 @@ fn distinct rows budget -> r : rows~List Row, budget~Nat, r~Kept, r.left <= budg
         if making > budget
             Kept [] 0 False
         else
-            let t = entered rows 0 (Table (array.repeat size [])) None (budget - making)
+            let t = entered rows 0 (Table (array.repeat size [])) [] (budget - making)
             if t.done
-                let least = match t.least
-                    Some e -> [e]
-                    None   -> []
-                let entries = list.sort_as (\(p, _) -> p) (gathered (array.to_list t.table.buckets) ++ least)
+                let entries = list.sort_as (\(p, _) -> p) (gathered (array.to_list t.table.buckets) ++ t.negative)
                 Kept (list.map (\(_, x) -> x) entries) t.left True
             else
                 Kept [] 0 False
 
 record Entered
     table~Table
-    # The row without terms with the least negative bound so far, and its
-    # place.
-    least~Option (Nat, Row)
+    # The rows without terms with a negative bound so far, and their
+    # places, the last first.
+    negative~List (Nat, Row)
     left~Nat
     done~Bool
 
 # `rows` entered in `table`, the first the `p`th met.
-fn entered rows p table least budget -> r : rows~List Row, p~Nat, table~Table, least~Option (Nat, Row), budget~Nat,
-                                            r~Entered, r.left <= budget
+fn entered rows p table negative budget -> r : rows~List Row, p~Nat, table~Table, negative~List (Nat, Row), budget~Nat,
+                                               r~Entered, r.left <= budget
     match rows
-        []        -> Entered table least budget True
+        []        -> Entered table negative budget True
         x :: rest ->
             if x.terms == []
                 let cost = 1 + weight x
                 if cost > budget
-                    Entered table least 0 False
+                    Entered table negative 0 False
                 else
-                    entered rest (p + 1) table (lower p x least) (budget - cost)
+                    entered rest (p + 1) table (if x.bound < 0 then (p, x) :: negative else negative) (budget - cost)
             else
                 # Taken apart, so that `array.set` updates the buckets in
                 # place.
@@ -418,20 +431,9 @@ fn entered rows p table least budget -> r : rows~List Row, p~Nat, table~Table, l
                         let bucket = bs[b]
                         let cost = 1 + weight x + entries_weight bucket
                         if cost > budget
-                            Entered table least 0 False
+                            Entered table negative 0 False
                         else
-                            entered rest (p + 1) (Table (array.set bs b (placed p x d bucket))) least (budget - cost)
-
-# `least` with the `p`th row `x`, which has no terms: in its place if its
-# bound is negative and less (the first of the least stays); a bound that
-# isn't negative says nothing.
-fn lower p x least -> r : p~Nat, x~Row, least~Option (Nat, Row), r~Option (Nat, Row)
-    if x.bound >= 0
-        least
-    else
-        match least
-            Some (_, y) -> if x.bound < y.bound then Some (p, x) else least
-            None        -> Some (p, x)
+                            entered rest (p + 1) (Table (array.set bs b (placed p x d bucket))) negative (budget - cost)
 
 # `bucket` with the `p`th row `x`, of direction `d`: in place of the row of
 # that direction if `x` is tighter, left out if that row is as tight,
@@ -481,6 +483,32 @@ let ROW_BUCKETS = 1048573
 
 fn row_mix h x -> r : h~Nat, x~Nat, r~Nat
     (h * 31 + x) % ROW_BUCKETS
+
+# The combinations of the contradictory rows after the first, in order,
+# each charged as the first: picking its literals (`ls` and its `how`
+# walked once) and `cert.farkas`'s check. Work running out keeps those
+# found so far; one `cert.farkas` refuses is a bug here (`refused`).
+record More
+    found~List Combination
+    refused~Bool
+    left~Nat
+
+fn combinations ls rows acc left -> r : ls~List Lit, rows~List Row, acc~List Combination, left~Nat, r~More, r.left <= left
+    match rows
+        []        -> More (list.reverse acc) False left
+        x :: rest ->
+            let picking = list.length ls + list.length x.how
+            if picking > left
+                More (list.reverse acc) False left
+            else
+                let (picked, ks) = chosen ls x.how 0
+                let testing = farkas_cost picked ks
+                if picking + testing > left
+                    More (list.reverse acc) False left
+                else if cert.farkas picked ks
+                    combinations ls rest (Combination picked ks :: acc) (left - picking - testing)
+                else
+                    More [] True (left - picking - testing)
 
 # The rows by the sign of term `t`'s coefficient: positive, negative, and
 # 0, each in order.
@@ -739,10 +767,10 @@ check as_tight R_TIGHTER R_DOUBLE and not (as_tight R_DOUBLE R_TIGHTER)
 check (distinct [R_DOUBLE, R_SAME, R_OTHER] 1000).rows == [R_DOUBLE, R_OTHER]
 check (distinct [R_DOUBLE, R_OTHER, R_TIGHTER] 1000).rows == [R_TIGHTER, R_OTHER]
 # Of rows without terms, a bound that isn't negative says nothing and is
-# dropped; of the negative ones, the least stays (the first of the least).
+# dropped; every negative one stays, in order (each a conflict).
 check (distinct [Row [] 1 [], Row [] (0 - 1) []] 1000).rows == [Row [] (0 - 1) []]
 check (distinct [Row [] (0 - 2) [(0, 1)], Row [] (0 - 3) [(1, 1)], Row [] (0 - 3) [(2, 1)], Row [] 0 [(3, 1)]] 1000).rows
-      == [Row [] (0 - 3) [(1, 1)]]
+      == [Row [] (0 - 2) [(0, 1)], Row [] (0 - 3) [(1, 1)], Row [] (0 - 3) [(2, 1)]]
 # The charge, pinned: making the table of 7 buckets and sorting 3 rows,
 # 7 + 3 (1 + 2); each row's unit and weight, and its bucket's weights.
 let DISTINCT_WORK = 39

@@ -6,7 +6,7 @@
 module lia_checks
 
 import std.list
-import term (Term, App, Prim, Num, Fun, Le, Lt, Ge, Gt, Add, Mul, Neg)
+import term (Term, App, Prim, Num, Fun, Le, Lt, Ge, Gt, Add, Sub, Mul, Neg)
 import cert (Lit)
 import lia (Conflict, Feasible, NoWork, Numbered)
 
@@ -36,11 +36,18 @@ fn conflicts ls -> r : ls~List Lit, r~Bool
         Conflict _ _ -> True
         _            -> False
 
+# Every conflict the pass found: each one's literals and coefficients, in
+# order.
+fn conflicts_of ls work -> r : ls~List Lit, work~Nat, r~List (List Lit, List Nat)
+    match found ls work
+        Conflict first more -> list.map (\c -> (c.lits, c.ks)) (first :: more)
+        _                   -> []
+
 # The literals and coefficients of the conflict found, if one is.
 fn conflict_of ls -> r : ls~List Lit, r~Option (List Lit, List Nat)
     match found ls 10000
-        Conflict picked ks -> Some (picked, ks)
-        _                  -> None
+        Conflict first _ -> Some (first.lits, first.ks)
+        _                -> None
 
 # `x <= 0` and `x >= 1`.
 let BOTH_SIDES = [yes (op Le X (int 0)), yes (op Ge X (int 1))]
@@ -105,7 +112,9 @@ fn negated k -> ls : k~Nat, ls~List Lit
 # `[1, k]`.
 fn left_if_found ls k -> r : ls~List Lit, k~Nat, r~Option Nat
     let run = lia.refute ls 100000
-    if run.found == Conflict ls [1, k] then Some run.left else None
+    match run.found
+        Conflict first _ -> if first.lits == ls and first.ks == [1, k] then Some run.left else None
+        _                -> None
 
 let SMALL = 2
 let WORD_LAST = 9223372036854775807
@@ -137,7 +146,9 @@ check less (at POSITIVE 3) (at POSITIVE 0) and less (at NEGATIVE 3) (at NEGATIVE
 # their terms numbered (`x` is 0). `x <= 0` and `x >= 1`.
 let NUMBERED = [Numbered (yes (op Le X (int 0))) [(0, 1)] 0, Numbered (yes (op Ge X (int 1))) [(0, -1)] (-1)]
 
-check (lia.refute_numbered NUMBERED 1 10000).found == Conflict [yes (op Le X (int 0)), yes (op Ge X (int 1))] [1, 1]
+check match (lia.refute_numbered NUMBERED 1 10000).found
+    Conflict first more -> first.lits == [yes (op Le X (int 0)), yes (op Ge X (int 1))] and first.ks == [1, 1] and more == []
+    _                   -> False
 check (lia.refute_numbered NUMBERED 1 3).found == NoWork
 
 # ── What walking a term costs ────────────────────────────────────────────────
@@ -208,3 +219,23 @@ let NONLINEAR = [yes (op Le (products 4) (int 0)), yes (op Ge (products 4) (int 
 check term.size (op Mul (sum_of 10) (var 1)) == 21
 check lia.farkas_cost NONLINEAR [1, 1]
       == lia.made (op Le (products 4) (int 0)) + lia.made (op Ge (products 4) (int 1)) + 2 + 8 * (1 + 8 * 21 + 2 * 1)
+
+# Every conflict of the pass that finds one (#998): `y <= 0`, `x - y <= 0`,
+# `x <= 0` and `x >= 1`. Eliminating `y` makes `x <= 0` again (kept apart
+# from the input's, which the round keeps from before); eliminating `x`
+# then gives two rows `0 <= -1`, handed on in the order of the rows: the
+# input's `x <= 0` with `x >= 1`, then the one made through `y`.
+let TWO_WAYS = [yes (op Le Y (int 0)), yes (op Le (op Sub X Y) (int 0)), yes (op Le X (int 0)), yes (op Ge X (int 1))]
+let FIRST_WAY = ([yes (op Le X (int 0)), yes (op Ge X (int 1))], [1, 1])
+let SECOND_LITS = [yes (op Le Y (int 0)), yes (op Le (op Sub X Y) (int 0)), yes (op Ge X (int 1))]
+let SECOND_WAY = (SECOND_LITS, [1, 1, 1])
+check conflicts_of TWO_WAYS 10000 == [FIRST_WAY, SECOND_WAY]
+# Each is charged as the first: picking its literals (the 4 given and its
+# 3 multipliers walked) and `cert.farkas`'s check. Work running out among
+# the others keeps those found so far.
+let TWO_WAYS_WORK = 405
+let SECOND_WORK = 4 + 3 + lia.farkas_cost SECOND_LITS [1, 1, 1]
+check (lia.refute TWO_WAYS 10000).left == 10000 - TWO_WAYS_WORK
+check conflicts_of TWO_WAYS TWO_WAYS_WORK == [FIRST_WAY, SECOND_WAY]
+check conflicts_of TWO_WAYS (TWO_WAYS_WORK - 1) == [FIRST_WAY]
+check conflicts_of TWO_WAYS (TWO_WAYS_WORK - SECOND_WORK) == [FIRST_WAY]
