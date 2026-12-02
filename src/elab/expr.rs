@@ -3627,7 +3627,7 @@ impl Elab {
         if name == "_" && self.val_linear(&ty) {
             self.report_dropped(cx, &ty, span);
         }
-        let mult = self.named_mult(cx, name, &ty, span, declared);
+        let mult = self.named_mult_from(cx, name, &ty, span, declared, &t);
         let v = self.eval(cx, &t);
         let tyt = quote(&self.g, cx.lvl(), &ty);
         let l = cx.define_by(name, ty, v, mult, t.clone());

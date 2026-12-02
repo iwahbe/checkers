@@ -75,6 +75,9 @@ struct U<'a> {
     /// are being checked: whether their parts are used is decided at each
     /// one's `match`, not in a `match` inside its arm.
     matching: BTreeSet<usize>,
+    /// For an E0402 found at a `match` on a named variable: the variable and
+    /// the constructors of the arms that don't use the binder reported.
+    unused_in: Option<(String, Vec<String>)>,
 }
 
 /// What a term uses at run time.
@@ -163,7 +166,8 @@ impl U<'_> {
             };
             let d = match (mixed, c) {
                 (true, _) => {
-                    Diagnostic::error("E0402", format!("{held}, but `{fname}` {verbs} it on some paths and not on others"), span).with_help(if func {
+                    let unused = self.unused_in.take().map(|(on, cons)| format!("`{fname}` doesn't {verb} it when `{on}` is {}", alternatives(&cons)));
+                    Diagnostic::error("E0402", format!("{held}, but `{fname}` {verbs} it on some paths and not on others"), span).with_notes(unused).with_help(if func {
                         if action { "run it exactly once on every path" } else { "call it exactly once on every path" }
                     } else {
                         "a resource must be used exactly once on every path, e.g. closed in every branch"
@@ -276,6 +280,7 @@ impl U<'_> {
                 format!("`{name}` is `own`, but `{fname}` uses it on some paths and not on others"),
                 span,
             )
+            .with_notes(self.unused_in.take().map(|(on, cons)| format!("`{fname}` doesn't use it when `{on}` is {}", alternatives(&cons))))
             .with_help("an `own` value must be used exactly once on every path"),
             (_, false, c) if b.lambda && b.span.is_some() && resource.is_none() && self.cown_target(lvl).is_none() => Diagnostic::error(
                 "E0401",
@@ -364,6 +369,23 @@ impl U<'_> {
             Some(("new", "std.actor")) => Some("an actor's state".into()),
             _ => None,
         }
+    }
+
+    /// For a `match` on a named variable (`on`) whose arms differ in using
+    /// the binder at `lvl`: that variable's name and the constructors of
+    /// the arms that don't use it, if every such arm is a constructor's.
+    fn unused_arms(&self, on: Option<usize>, lvl: usize, results: &[Counts], moots: &[Vec<usize>], arms: &[Option<ConId>]) -> Option<(String, Vec<String>)> {
+        let name = &self.binders[on?].name;
+        if name.starts_with('$') {
+            return None;
+        }
+        let mut cons = Vec::new();
+        for ((r, m), arm) in results.iter().zip(moots).zip(arms) {
+            if count(r, lvl) == Count::Zero && !m.contains(&lvl) {
+                cons.push(self.e.g.cons[arm.as_ref()?.0 as usize].name.to_string());
+            }
+        }
+        Some((name.clone(), cons))
     }
 
     fn go(&mut self, t: &Tm) -> Counts {
@@ -611,6 +633,9 @@ impl U<'_> {
         let mut results: Vec<Counts> = Vec::new();
         // Per result, the variables that hold no resource in that arm.
         let mut moots: Vec<Vec<usize>> = Vec::new();
+        // Per result, the constructor its arm matches, if it is a
+        // constructor's arm.
+        let mut arms: Vec<Option<ConId>> = Vec::new();
         for (con, n, body) in &c.branches {
             if matches!(body, Tm::Error) {
                 continue;
@@ -644,16 +669,19 @@ impl U<'_> {
             }
             results.push(r);
             moots.push(moot);
+            arms.push(Some(*con));
         }
         for (_, body) in &c.lits {
             if !matches!(body, Tm::Error) {
                 results.push(self.go(body));
                 moots.push(Vec::new());
+                arms.push(None);
             }
         }
         if let Some(d) = c.default.as_ref().filter(|d| !matches!(d, Tm::Error)) {
             results.push(self.go(d));
             moots.push(Vec::new());
+            arms.push(None);
         }
         if let Some(on) = on.filter(|_| outer) {
             self.matching.remove(&on);
@@ -689,7 +717,9 @@ impl U<'_> {
                 let has_one = all.contains(&Count::One);
                 let has_zero = all.contains(&Count::Zero);
                 if has_one && has_zero {
+                    self.unused_in = self.unused_arms(on, lvl, &results, &moots, &arms);
                     self.report(lvl, Count::One, true);
+                    self.unused_in = None;
                 }
             }
             let k = all.iter().copied().max().unwrap_or(Count::Zero);
@@ -698,6 +728,16 @@ impl U<'_> {
             }
         }
         out
+    }
+}
+
+/// `` `A` ``, `` `A` or `B` ``, `` `A`, `B` or `C` ``.
+fn alternatives(names: &[String]) -> String {
+    let quoted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+    match quoted.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        None => String::new(),
     }
 }
 
@@ -735,7 +775,7 @@ fn head_is_con(t: &Tm) -> bool {
 
 /// Check the body (a λ over the function's parameters) of `did`.
 pub fn check_fn(e: &mut Elab, did: DefId, body: &Tm) {
-    let mut u = U { e, did, binders: Vec::new(), reported: false, copied_by: Default::default(), result_holds: Default::default(), ghost_reads: Vec::new(), matching: BTreeSet::new() };
+    let mut u = U { e, did, binders: Vec::new(), reported: false, copied_by: Default::default(), result_holds: Default::default(), ghost_reads: Vec::new(), matching: BTreeSet::new(), unused_in: None };
     // The function's own parameters; a lambda after them is a closure it
     // returns, which may be called any number of times (#658).
     let limit = u.e.fn_meta.get(&did).map_or(usize::MAX, |m| m.n_binders());

@@ -604,7 +604,7 @@ impl Elab {
             let t = cx.var(*occ);
             // A `ghost` field's value is `ghost` under any name (§2).
             let declared = if cx.locals[*occ].mult == Mult::Zero { Mult::Zero } else { Mult::Many };
-            let mult = self.named_mult(cx, name, &ty, *at, declared);
+            let mult = self.named_mult_from(cx, name, &ty, *at, declared, &t);
             let l = cx.define_by(name, ty, v, mult, t.clone());
             cx.locals[l].sub = cx.locals[*occ].sub;
             cx.locals[l].sub_cond = cx.locals[*occ].sub_cond;
