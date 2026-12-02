@@ -1,50 +1,57 @@
 error[E0270]: `n` of `power` must be known at compile time
-  --> comptime_params.ck:13:11
+  --> comptime_params.ck:14:11
    |
-13 |     power n x
+14 |     power n x
    |           ^ this depends on a value only known when the program runs
    = help: pass a literal, a constant, or a `comptime` parameter of the calling function
 
 error[E0271]: `power` is a compile-time function, so it must be called with all its arguments
-  --> comptime_params.ck:17:9
+  --> comptime_params.ck:18:9
    |
-17 |     map (power 2) xs
+18 |     map (power 2) xs
    |         ^^^^^^^^^
    = help: it is expanded where it is called; wrap the call in a lambda to pass it as a value, e.g. `\x -> f 2 x`
 
 error[E0271]: `power` is a compile-time function, so it must be called with all its arguments
-  --> comptime_params.ck:20:5
+  --> comptime_params.ck:21:5
    |
-20 |     power
+21 |     power
    |     ^^^^^
    = help: it is expanded where it is called; wrap the call in a lambda to pass it as a value, e.g. `\x -> f 2 x`
 
 error[E0272]: a `partial` function can't have `comptime` parameters
-  --> comptime_params.ck:27:12
+  --> comptime_params.ck:28:12
    |
-27 | partial fn spin n : n~comptime Nat
+28 | partial fn spin n : n~comptime Nat
    |            ^^^^
    = help: compile-time code must end: only total functions take `comptime` parameters
 
 error[E0272]: a lemma can't have `comptime` parameters
-  --> comptime_params.ck:30:7
+  --> comptime_params.ck:31:7
    |
-30 | lemma about n : n~comptime Nat
+31 | lemma about n : n~comptime Nat
    |       ^^^^^
    = help: a lemma is never run, so its parameters need no stage; remove `comptime`
 
 error[E0271]: `power` is a compile-time function, so it must be called with all its arguments
-  --> comptime_params.ck:41:16
+  --> comptime_params.ck:42:16
    |
-41 |     (if c then power else power) 2 x
+42 |     (if c then power else power) 2 x
    |                ^^^^^
    = help: it is expanded where it is called; wrap the call in a lambda to pass it as a value, e.g. `\x -> f 2 x`
 
 error[E0271]: `power` is a compile-time function, so it must be called with all its arguments
-  --> comptime_params.ck:41:27
+  --> comptime_params.ck:42:27
    |
-41 |     (if c then power else power) 2 x
+42 |     (if c then power else power) 2 x
    |                           ^^^^^
    = help: it is expanded where it is called; wrap the call in a lambda to pass it as a value, e.g. `\x -> f 2 x`
 
-comptime_params.ck: 7 errors, 0 warnings
+error[E0270]: `n` of `power` must be known at compile time
+  --> comptime_params.ck:50:11
+   |
+50 |     power (hidden 2) x
+   |           ^^^^^^^^^^ this depends on a value only known when the program runs
+   = help: pass a literal, a constant, or a `comptime` parameter of the calling function
+
+comptime_params.ck: 8 errors, 0 warnings
