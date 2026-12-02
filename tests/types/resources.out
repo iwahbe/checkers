@@ -10,7 +10,10 @@ error[E0402]: `f` holds a resource (`File`), but `closed_on_one_path` uses it on
    |
 19 |             Ok f  -> if b then close f else pure ()
    |                ^
-   = note: `closed_on_one_path` doesn't use it when `b` is `False`
+  ::: resources.ck:19:45
+   |
+19 |             Ok f  -> if b then close f else pure ()
+   |                                             ^^^^^^^ `closed_on_one_path` doesn't use `f` here
    = help: a resource must be used exactly once on every path, e.g. closed in every branch
 
 error[E0404]: this drops a resource of type `File`
