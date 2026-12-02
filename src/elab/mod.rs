@@ -869,6 +869,47 @@ pub type ModuleKeys = std::rc::Rc<HashMap<String, crate::verify::ModuleKey>>;
 /// position.
 pub type OwnLost = (Val, Val, Tm, Span, bool);
 
+/// An argument being checked (§8.4, E0401): where it is passed.
+#[derive(Clone)]
+pub struct ArgDest {
+    pub span: Span,
+    /// The function it is passed to, as written.
+    pub callee: String,
+    /// The parameter's name, if it has one.
+    pub param: Option<String>,
+    /// The function, if it is a constructor (`Tm::Con`) or a global
+    /// function (`Tm::Def`): its parameter's type as declared.
+    pub head: Option<Tm>,
+    /// The argument's place among the call's explicit ones.
+    pub k: usize,
+}
+
+/// A value given `own` (§8.4) where a type that decides nothing itself
+/// has none: a callee's type parameter (`Some`'s `x~a`) decided by the
+/// type expected of the call, an item of a tuple or a list, a lambda's
+/// result. What holds it (the call, the tuple or list, the lambda) has
+/// `own` there in turn, and the loss is reported there, at the type that
+/// decided it; or here, if what holds it can't be.
+pub struct OnceLift {
+    /// The argument's place among the call's explicit ones; `None` for a
+    /// part (an item, a lambda's result).
+    pub k: Option<usize>,
+    /// The argument's or part's span (an `if`'s, for its branch); a
+    /// lambda's for its result.
+    pub span: Span,
+    /// Its type, at `cx`.
+    pub given: Val,
+    pub cx: Cx,
+    /// What is reported here if what holds it can't be: the expected type,
+    /// the given one, the term, its span, whether it is in tail position;
+    /// where it is passed; whether a tail position is the function's result.
+    pub lost: OwnLost,
+    pub dest: Option<ArgDest>,
+    pub fn_result: bool,
+    /// Where it is: the `if` or `match` it is a branch of, if it is one.
+    pub at: Span,
+}
+
 pub struct Elab {
     pub g: Globals,
     pub modules: HashMap<String, ModuleInfo>,
@@ -1289,10 +1330,28 @@ pub struct Elab {
     /// Variables a field read or index of was reported for dropping part of
     /// them (E0406, E0407): the usage check says nothing more about them.
     pub part_reported: HashSet<(DefId, String)>,
-    /// The argument being checked: its span, the function it is passed to
-    /// and the parameter's name, if it has one; the constructor, if the
-    /// function is one.
-    pub arg_dest: Option<(Span, String, Option<String>, Option<ConId>)>,
+    /// The argument being checked, and where it is passed.
+    pub arg_dest: Option<ArgDest>,
+    /// The item of a tuple or a list (or an operand of `::`) being checked
+    /// against the type expected of it: its span.
+    pub once_part: Option<Span>,
+    /// A branch of an `if` or a `match`, or a block's result, and the
+    /// expression it is the value of: it is where that expression is
+    /// (an argument, an item), innermost last.
+    pub once_through: Vec<(Span, Span)>,
+    /// Checking a lambda's body against the type expected of it: the
+    /// lambda's span. A tail position there is its result.
+    pub lam_body: Option<Span>,
+    /// Values given `own` where what holds them is to blame (`OnceLift`),
+    /// innermost last.
+    pub once_lifted: Vec<OnceLift>,
+    /// A call checked against the type expected of it (`presolve_result`),
+    /// one of whose arguments has `own` under a type parameter that type
+    /// decided: its span, its type with that `own`, and the arguments.
+    pub once_call: Option<(Span, Val, Vec<OnceLift>)>,
+    /// Reporting a loss of `own` where it was found (`OnceLift`), not
+    /// where what holds it is.
+    pub no_lift: bool,
     /// The types of the values a `do` block's line's call of a named
     /// function is given, for what its parameter binds (§8.5).
     pub do_line_given: Option<Vec<Val>>,
@@ -1539,6 +1598,12 @@ impl Elab {
             class_types_at_inst: HashSet::new(),
             part_reported: HashSet::new(),
             arg_dest: None,
+            once_part: None,
+            once_through: Vec::new(),
+            lam_body: None,
+            once_lifted: Vec::new(),
+            once_call: None,
+            no_lift: false,
             do_line_given: None,
             own_later: None,
             own_tyvars: Vec::new(),
@@ -2806,6 +2871,41 @@ impl Elab {
     /// is: E0401. `held`: what the closure holds, if it is one made here.
     /// `tail`: it is the function's result.
     pub fn once_into_many(&mut self, cx: &Cx, expected: &Val, given: &Val, t: &Tm, span: Span, tail: bool) {
+        // A branch is where the `if` or `match` is.
+        let mut at = span;
+        while let Some(&(_, outer)) = self.once_through.iter().rev().find(|(b, _)| *b == at) {
+            at = outer;
+        }
+        // What holds it, and so has `own` there in turn, may be to blame:
+        // reported there (`OnceLift`).
+        if !self.no_lift {
+            let dest = self.arg_dest.clone().filter(|d| d.span == at);
+            let lam = self.lam_body.filter(|_| tail && !self.fn_result);
+            let holder = if let Some(lam) = lam {
+                // A lambda's result (a curried lambda's inner one shares
+                // its span: checked first).
+                Some((None, lam, span))
+            } else if let Some(d) = &dest {
+                // An argument with `own` only under a type parameter of the
+                // callee (`Some`'s `x~a`): what decided it is to blame.
+                d.head.as_ref().filter(|h| self.param_once(h, d.k, given, cx).is_none()).map(|_| (Some(d.k), at, at))
+            } else {
+                (self.once_part == Some(at)).then_some((None, at, at))
+            };
+            if let Some((k, holder, at)) = holder {
+                self.once_lifted.push(OnceLift {
+                    k,
+                    span: holder,
+                    given: given.clone(),
+                    cx: cx.clone(),
+                    lost: (expected.clone(), given.clone(), t.clone(), span, tail),
+                    dest,
+                    fn_result: self.fn_result,
+                    at,
+                });
+                return;
+            }
+        }
         let shown = self.show_val(cx, expected);
         // A closure made here: what it holds.
         let held = if matches!(t, Tm::Lam(..)) { self.holds_once(cx, t, 0) } else { None };
@@ -2843,17 +2943,17 @@ impl Elab {
                 "the function it holds must be called exactly once",
             ),
         };
-        let dest = self.arg_dest.clone().filter(|(s, ..)| *s == span);
+        let dest = self.arg_dest.clone().filter(|d| d.span == at);
         let fname = self.cur_fn.and_then(|f| self.fn_meta.get(&f)).map(|m| (m.name.clone(), m.result.clone()));
         let (place, help) = match (dest, tail && self.fn_result, fname) {
-            (Some((_, callee, param, con)), _, _) => {
+            (Some(ArgDest { callee, param, head, k, .. }), _, _) => {
                 let p = param.unwrap_or_else(|| "f".into());
-                if let Some(c) = con {
-                    // The message shows the field at this use's type; the
-                    // help, what to write in the declaration: the field as
-                    // declared (`Unit -> a` of `Later a`), with `own` where
-                    // it is needed (§8.4).
-                    let once = self.field_once(c, &p, given, cx).unwrap_or(once);
+                // The message shows the parameter at this use's type; the
+                // help, what to write in the declaration: the parameter as
+                // declared (`Unit -> a` of `Later a`), with `own` where it
+                // is needed (§8.4).
+                let once = head.as_ref().and_then(|h| self.param_once(h, k, given, cx)).unwrap_or(once);
+                if matches!(head, Some(Tm::Con(_))) {
                     (
                         format!("`{callee}`'s field `{p}` is `{shown}`, {}", may.replace("it may call", "may be called").replace("it may run", "may be run")),
                         format!("declare the field `{p}~{once}`; then a `{callee}` holds a resource, used exactly once"),
@@ -2887,21 +2987,160 @@ impl Elab {
         }
     }
 
-    /// The field `p` of constructor `c` as its type declares it, with
-    /// `own` wherever `given`, the argument's type at `cx`, has it there:
-    /// shown over the type's parameters and earlier fields. `None` if the
-    /// field as declared has no function type where `given` is `own`.
-    fn field_once(&self, c: ConId, p: &str, given: &Val, cx: &Cx) -> Option<String> {
-        let con = &self.g.cons[c.0 as usize];
-        let j = con.fields.iter().position(|f| f.0.as_ref() == p && f.2 == Icit::Expl)?;
-        let mut names: Vec<Name> = self.g.tys[con.ty.0 as usize].params.iter().map(|x| x.0.clone()).collect();
-        names.extend(con.fields[..j].iter().map(|f| f.0.clone()));
-        let declared = &con.fields[j].3;
+    /// The `k`th explicit parameter of `head` (a constructor's field, a
+    /// global function's parameter) as declared, with `own` wherever
+    /// `given`, the argument's type at `cx`, has it there: shown over the
+    /// parameters before it (a type's parameters and earlier fields).
+    /// `None` if the parameter as declared has no function type where
+    /// `given` is `own`: it is lost under a type parameter (`Some`'s
+    /// `x~a`).
+    fn param_once(&self, head: &Tm, k: usize, given: &Val, cx: &Cx) -> Option<String> {
+        let sig = self.declared_type(head)?;
+        let mut names: Vec<Name> = Vec::new();
+        let mut t = &sig;
+        let mut n = 0;
+        let declared = loop {
+            let Tm::Pi(x, _, i, d, b, _) = t else { return None };
+            if *i == Icit::Expl {
+                if n == k {
+                    break d;
+                }
+                n += 1;
+            }
+            names.push(x.clone());
+            t = b;
+        };
         let given = quote(&self.g, cx.lvl(), given);
         let (shown, once) = (show_marked(&self.g, &names, declared), show_marked(&self.g, &names, &self.or_once_tm(declared, &given)));
-        // Lost under a type parameter (`Some`'s `x~a`): what decided it is
-        // to blame, not the field.
         (shown != once).then_some(once)
+    }
+
+    /// The type of a constructor or a global function, as declared.
+    fn declared_type(&self, head: &Tm) -> Option<Tm> {
+        match head {
+            Tm::Con(c) => Some(self.con_type(*c)),
+            Tm::Def(d) => Some(self.g.defs[d.0 as usize].ty.clone()),
+            _ => None,
+        }
+    }
+
+    /// The type of `t`, a call of a constructor or a global function whose
+    /// type is `ty`, with `own` wherever an argument of `lifted` has it
+    /// under one of the callee's type parameters: the result type at the
+    /// type parameters those arguments give (`Option (own (Unit -> Io
+    /// Unit))` for `Some k`). `None` if that adds no `own`.
+    pub fn lift_call(&self, cx: &Cx, t: &Tm, ty: &Val, lifted: &[OnceLift]) -> Option<Val> {
+        let (head, spine) = t.spine();
+        let sig = self.declared_type(head)?;
+        let sig = eval(&self.g, &Env::new(), &sig);
+        // Each parameter that isn't explicit stands for itself (a level
+        // no local has) while the arguments' types are matched against
+        // their parameters' as declared.
+        let base = cx.lvl() + (1 << 32);
+        let mut binds: Vec<Option<Val>> = vec![None; spine.len()];
+        let mut cur = sig.clone();
+        let mut k = 0;
+        for (j, a) in spine.iter().enumerate() {
+            let Val::Pi(_, _, i, dom, c, _) = self.force(&cur) else { return None };
+            let v = if i == Icit::Expl {
+                for l in lifted.iter().filter(|l| l.k == Some(k)) {
+                    self.bind_params(cx, &dom, &l.given, cx.lvl(), base, &mut binds);
+                }
+                k += 1;
+                self.eval(cx, a)
+            } else {
+                Val::var(base + j)
+            };
+            cur = apply_closure(&self.g, &c, v);
+        }
+        if binds.iter().all(Option::is_none) {
+            return None;
+        }
+        let mut cur = sig;
+        for (j, a) in spine.iter().enumerate() {
+            let Val::Pi(_, _, _, _, c, _) = self.force(&cur) else { return None };
+            let v = binds[j].clone().unwrap_or_else(|| self.eval(cx, a));
+            cur = apply_closure(&self.g, &c, v);
+        }
+        let lifted = self.eval(cx, &self.or_once(cx.lvl(), ty, &cur));
+        self.once_lost(cx.lvl(), &lifted, ty).then_some(lifted)
+    }
+
+    /// Match `declared`, a parameter's type over the callee's parameters
+    /// (levels from `base`), against `given`, the argument's type: each
+    /// parameter that `declared` is, somewhere, takes what `given` has
+    /// there (into `binds`, by position).
+    fn bind_params(&self, cx: &Cx, declared: &Val, given: &Val, lvl: usize, base: usize, binds: &mut [Option<Val>]) {
+        match (self.force(declared), self.force(given)) {
+            (Val::Neutral(Head::Var(l), sp), g) if sp.is_empty() && l >= base && l - base < binds.len() => {
+                // Not what a binder inside the type gives (`a` of `x~a ->
+                // a`, matched under it).
+                if lvl > cx.lvl() {
+                    let mut fv = BTreeSet::new();
+                    crate::core::free_vars(&quote(&self.g, lvl, &g), 0, &mut fv);
+                    if fv.iter().any(|i| lvl - 1 - i >= cx.lvl()) {
+                        return;
+                    }
+                }
+                let j = l - base;
+                binds[j] = Some(match binds[j].take() {
+                    Some(b) => self.eval(cx, &self.or_once(cx.lvl(), &b, &g)),
+                    None => g,
+                });
+            }
+            (Val::Pi(_, _, _, _, c1, _), Val::Pi(_, _, _, _, c2, _)) => {
+                let v = Val::var(lvl);
+                self.bind_params(cx, &apply_closure(&self.g, &c1, v.clone()), &apply_closure(&self.g, &c2, v), lvl + 1, base, binds);
+            }
+            (Val::TyCon(a, x1), Val::TyCon(b, x2)) if (a == b || self.g.same_action(a, b)) && x1.len() == x2.len() => {
+                for (x, y) in x1.iter().zip(x2.iter()) {
+                    self.bind_params(cx, x, y, lvl, base, binds);
+                }
+            }
+            (Val::TupleTy(x1), Val::TupleTy(x2)) if x1.len() == x2.len() => {
+                for (x, y) in x1.iter().zip(x2.iter()) {
+                    self.bind_params(cx, x, y, lvl, base, binds);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `base` with `own` wherever one of `givens` has it.
+    pub fn or_once_all(&self, cx: &Cx, base: &Val, givens: impl IntoIterator<Item = Val>) -> Val {
+        givens.into_iter().fold(base.clone(), |acc, g| {
+            let q = self.or_once(cx.lvl(), &acc, &g);
+            self.eval(cx, &q)
+        })
+    }
+
+    /// What holds the values of `lifted` (`OnceLift`): its type `given`,
+    /// with `own` where they have it, where `expected` is expected. The
+    /// loss is reported for it, or, if it has none, for each of them,
+    /// where it was found.
+    #[allow(clippy::too_many_arguments)]
+    pub fn once_holder(&mut self, cx: &Cx, expected: &Val, given: &Val, t: &Tm, span: Span, tail: bool, lifted: Vec<OnceLift>) {
+        if self.once_lost(cx.lvl(), given, expected) {
+            self.once_into_many(cx, expected, given, t, span, tail);
+        } else {
+            self.once_unlifted(lifted);
+        }
+    }
+
+    /// Report each of `lifted` where it was found (`OnceLift`).
+    pub fn once_unlifted(&mut self, lifted: Vec<OnceLift>) {
+        for l in lifted {
+            let saved = (std::mem::replace(&mut self.arg_dest, l.dest), std::mem::replace(&mut self.fn_result, l.fn_result), std::mem::replace(&mut self.no_lift, true));
+            let (expected, given, t, span, tail) = l.lost;
+            // Where it was found: a branch is still where its `if` is.
+            let through = self.once_through.len();
+            if span != l.at {
+                self.once_through.push((span, l.at));
+            }
+            self.once_into_many(&l.cx, &expected, &given, &t, span, tail);
+            self.once_through.truncate(through);
+            (self.arg_dest, self.fn_result, self.no_lift) = saved;
+        }
     }
 
     /// `or_once` on terms: `a`, as written, with `own` wherever `b`, a type
@@ -2914,8 +3153,26 @@ impl Elab {
                 Tm::TyConApp(id, x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once_tm(x, y)).collect())
             }
             (Tm::TupleTy(x1), Tm::TupleTy(x2)) if x1.len() == x2.len() => Tm::TupleTy(x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once_tm(x, y)).collect()),
+            // A type constructor applied as written (`Option (Unit -> Int)`).
+            (Tm::App(..), Tm::TyConApp(id2, x2)) if a.spine().1.len() == x2.len() => self.or_once_app(a, *id2, x2).unwrap_or_else(|| a.clone()),
             _ => a.clone(),
         }
+    }
+
+    /// `or_once_tm` of `a`, a type constructor applied to `x2.len()`
+    /// arguments as written, and the type constructor `id2` applied to
+    /// `x2`.
+    fn or_once_app(&self, a: &Tm, id2: TyId, x2: &[Tm]) -> Option<Tm> {
+        let Tm::App(f, x, i, m, pos) = a else { return None };
+        let (last, before) = x2.split_last()?;
+        let f = match &**f {
+            Tm::TyCon(id) if before.is_empty() && (*id == id2 || self.g.same_action(*id, id2)) => {
+                Tm::TyCon(if *id != id2 { self.g.well_known.io_once.unwrap_or(*id) } else { *id })
+            }
+            f if !before.is_empty() => self.or_once_app(f, id2, before)?,
+            _ => return None,
+        };
+        Some(Tm::App(Rc::new(f), Rc::new(self.or_once_tm(x, last)), *i, *m, *pos))
     }
 
     /// Is `given` a function to call exactly once (`own (a -> b)`, §8.4)
