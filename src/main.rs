@@ -92,6 +92,14 @@ USAGE:
 ";
 
 fn main() -> ExitCode {
+    // A child serving Z3 to the `ckc` that started it (§7.2).
+    if std::env::args().nth(1).as_deref() == Some(checkers::verify::SERVE_Z3) {
+        return ExitCode::from(checkers::verify::serve_z3());
+    }
+    // Z3 runs in children of this process, so a crash in Z3 isn't ours.
+    if let Ok(exe) = std::env::current_exe() {
+        checkers::verify::solve_in_children(exe);
+    }
     let peak_heap = std::env::var_os("CHECKERS_PEAK_HEAP").is_some();
     // Counted from here: what was allocated before isn't freed after.
     COUNTING.store(peak_heap, Relaxed);
