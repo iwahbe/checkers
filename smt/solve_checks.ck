@@ -383,12 +383,14 @@ let THIRTY = b"(set-logic ALL)" ++ bytes.concat (list.map (\i -> b"(declare-cons
 check solved THIRTY 1000000 == Proved and worked THIRTY 1000000 < 12000
 
 # Five `let` leaves (2598), above; and a numeral of 100 digits, six words,
-# so 36 an operation (2975).
+# so 36 an operation (3064). Of that, 89 is the input rows told apart
+# (`lia.distinct`): two rows weighed by the numeral. The point stands: a
+# row's numbers cost linearly in their words, not squared again.
 let HUNDRED_DIGITS = b"1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
 let LONG_BOUND = ints (b"(assert (<= x " ++ HUNDRED_DIGITS ++ b"))") (b"(< x (+ " ++ HUNDRED_DIGITS ++ b" 1))")
 
 check worked FIVE_LEAVES 1000000 < 3000
-check solved LONG_BOUND 1000000 == Proved and worked LONG_BOUND 1000000 < 3000
+check solved LONG_BOUND 1000000 == Proved and worked LONG_BOUND 1000000 == 3064
 
 # A chain of integer equalities (#998): `x0 >= 0`; for `k` in `1..d`,
 # `y_k = 1` and `x_k = x_(k-1) + y_k`, with `x_k >= 0` and `y_k >= 0` if
