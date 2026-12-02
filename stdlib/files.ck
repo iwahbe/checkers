@@ -87,7 +87,7 @@ export fn flush f -> r : f~File, r~Io (Result IoError Unit, File)
 
 # Create the directory `dir` and any of its parents that are missing; a
 # directory that already exists is fine.
-export fn create_dirs dir fs -> r : dir~Io String, fs~Fs, r~Result IoError Unit
+export fn create_dirs dir fs -> r : dir~String, fs~Fs, r~Io (Result IoError Unit)
     __builtin
 
 # An entry of a directory: its name and whether it is a directory.
@@ -96,5 +96,5 @@ export record Entry
     dir~Bool
 
 # The entries of a directory, sorted by name, without `.` and `..`.
-export fn list dir fs -> r : dir~Io String, fs~Fs, r~Result IoError (List Entry)
+export fn list dir fs -> r : dir~String, fs~Fs, r~Io (Result IoError (List Entry))
     __builtin

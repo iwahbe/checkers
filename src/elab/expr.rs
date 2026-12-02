@@ -3627,7 +3627,24 @@ impl Elab {
         let rty = apply_closure(&self.g, &kc, Val::Error);
         // Not a monad's computation: reported once, for the block (E0235).
         let _ = unify(&self.g, cx.lvl(), expected, &rty);
-        let (at, aty) = self.infer(cx, act);
+        // A `match`, `if` or block as a line: checked against a computation
+        // of the block's monad, where it is known, so that its branches
+        // need not decide it each by itself.
+        let block = self.do_monad.clone().filter(|m| !matches!(self.force(m), Val::Neutral(Head::Meta(_), _)));
+        let (at, aty) = match block {
+            Some(mo) if matches!(act.kind, ExprKind::Match(..) | ExprKind::If(..) | ExprKind::Block(..)) => {
+                let a = self.fresh_meta_val(cx);
+                let ty = crate::core::app(&self.g, mo, a, Icit::Expl);
+                // `Io`'s `bind` takes its line `own`: a branch may hold a
+                // resource (§8.4).
+                let ty = match self.force(&ty) {
+                    Val::TyCon(t, xs) if Some(t) == self.g.well_known.io && self.g.well_known.io_once.is_some() => Val::TyCon(self.g.well_known.io_once.unwrap(), xs),
+                    ty => ty,
+                };
+                (self.check(cx, act, &ty, false), ty)
+            }
+            _ => self.infer(cx, act),
+        };
         // At an instance whose `bind` takes the line `own` (an action that
         // holds a resource, §8.4), and its continuation, so that what the
         // block holds may be live across the line.

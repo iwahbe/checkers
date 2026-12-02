@@ -11,29 +11,40 @@ import std.files (Fs, IoError)
 import std.string (debug)
 import std.proc
 
-fn report what r term : what~String, r~Result IoError a, term~Term
-    match r
-        Ok _  -> terminal.print_line (what ++ ": ok") term
-        Err e -> terminal.print_line (what ++ ": " ++ files.describe e) term
+# What an action gave: that it succeeded, or why not.
+fn report what act term -> r : what~String, act~Io (Result IoError a), term~Term, r~Io Unit
+    do
+        res <- act
+        match res
+            Ok _  -> terminal.print_line (what ++ ": ok") term
+            Err e -> terminal.print_line (what ++ ": " ++ files.describe e) term
 
-fn read what path fs term : what~String, path~String, fs~Fs, term~Term
-    match files.read path fs
-        Ok b  -> terminal.print_line (what ++ ": " ++ debug b) term
-        Err e -> terminal.print_line (what ++ ": " ++ files.describe e) term
+fn read what path fs term -> r : what~String, path~String, fs~Fs, term~Term, r~Io Unit
+    do
+        res <- files.read path fs
+        match res
+            Ok b  -> terminal.print_line (what ++ ": " ++ debug b) term
+            Err e -> terminal.print_line (what ++ ": " ++ files.describe e) term
 
-fn open path fs term : path~String, fs~Fs, term~Term
-    match files.open path fs
-        Ok f  ->
-            let _ = files.close f
-            terminal.print_line ("open " ++ path ++ ": ok") term
-        Err e -> terminal.print_line ("open " ++ path ++ ": " ++ files.describe e) term
+fn open path fs term -> r : path~String, fs~Fs, term~Term, r~Io Unit
+    do
+        res <- files.open path fs
+        match res
+            Ok f  ->
+                do
+                    files.close f
+                    terminal.print_line ("open " ++ path ++ ": ok") term
+            Err e -> terminal.print_line ("open " ++ path ++ ": " ++ files.describe e) term
 
-fn create path fs term : path~String, fs~Fs, term~Term
-    match files.create path fs
-        Ok f  ->
-            let _ = files.close f
-            terminal.print_line ("create " ++ path ++ ": ok") term
-        Err e -> terminal.print_line ("create " ++ path ++ ": " ++ files.describe e) term
+fn create path fs term -> r : path~String, fs~Fs, term~Term, r~Io Unit
+    do
+        res <- files.create path fs
+        match res
+            Ok f  ->
+                do
+                    files.close f
+                    terminal.print_line ("create " ++ path ++ ": ok") term
+            Err e -> terminal.print_line ("create " ++ path ++ ": " ++ files.describe e) term
 
 fn setup -> s : s~String
     "rm -rf links.tmp && mkdir -p links.tmp/root/sub links.tmp/outside"
@@ -59,7 +70,7 @@ export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     do
         let System { term, fs, proc = p } = sys
         report "setup" (proc.exec "sh" ["-c", setup] p) term
-        root <- files.within "links.tmp/root" fs
+        let root = files.within "links.tmp/root" fs
         # Leaving the directory: refused.
         read "relative" "relative/secret.txt" root term
         read "absolute" "absolute/secret.txt" root term
@@ -97,7 +108,7 @@ export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
         open "to_sub/inside.txt" root term
         create "to_sub/created.txt" root term
         # A directory made after `within`: reached once it is there.
-        later <- files.within "later" root
+        let later = files.within "later" root
         read "later, before" "x" later term
         report "create_dirs later" (files.create_dirs "later" root) term
         report "write later/x" (files.write "later/x" b"x" root) term

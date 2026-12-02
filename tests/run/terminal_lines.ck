@@ -9,13 +9,16 @@ import std.terminal (Term)
 import std.files
 import std.string (debug)
 
-partial fn lines term : term~Term
-    match terminal.read_line term
-        Ok (Some l) ->
-            terminal.print_line (debug l) term
-            lines term
-        Ok None     -> terminal.print_line "the end" term
-        Err e       -> terminal.print_line ("read failed: " ++ files.describe e) term
+partial fn lines term -> r : term~Term, r~Io Unit
+    do
+        line <- terminal.read_line term
+        match line
+            Ok (Some l) ->
+                do
+                    terminal.print_line (debug l) term
+                    lines term
+            Ok None     -> terminal.print_line "the end" term
+            Err e       -> terminal.print_line ("read failed: " ++ files.describe e) term
 
 export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     do

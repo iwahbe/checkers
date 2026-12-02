@@ -7,16 +7,15 @@ import std.io (Io)
 import std.cown (Cown, Sched)
 import std.terminal (Term)
 
-fn exchange x y sched -> r : x~Cown String, y~Cown String, x != y, sched~Sched, r~Unit
+fn exchange x y sched -> r : x~Cown String, y~Cown String, x != y, sched~Sched, r~Io Unit
     when a = x, b = y using sched
-        (b, a)
-    ()
+        pure (b, a)
 
-fn show x y term sched -> r : x~Cown String, y~Cown String, x != y, term~Term, sched~Sched, r~Unit
+fn show x y term sched -> r : x~Cown String, y~Cown String, x != y, term~Term, sched~Sched, r~Io Unit
     when a = x, b = y using sched
-        terminal.print_line (a ++ " " ++ b) term
-        (a, b)
-    ()
+        do
+            terminal.print_line (a ++ " " ++ b) term
+            pure (a, b)
 
 export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     do

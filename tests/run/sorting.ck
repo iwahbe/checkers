@@ -35,7 +35,7 @@ instance Ord Person
             else
                 auto
 
-fn show xs term -> r : xs~List a, term~Term, r~Unit
+fn show xs term -> r : xs~List a, term~Term, r~Io Unit
     terminal.print_line (debug xs) term
 
 fn names ps -> r : ps~List Person, r~List String

@@ -12,7 +12,7 @@ import std.terminal
 import std.string (debug)
 import std.hint (blackbox)
 
-fn line s term : s~String, term~Term
+fn line s term -> r : s~String, term~Term, r~Io Unit
     terminal.print_line s term
 
 fn quotient x y -> r : x~Int, y~Int, y != 0, r~Int
@@ -30,19 +30,21 @@ fn ops x y -> s : x~Int, y~Int, s~String
     let divs = if y == 0 then "-" else paired x y ++ " " ++ debug (quotient x y) ++ " " ++ debug (remainder x y)
     sums ++ " | " ++ order ++ " | " ++ divs
 
-fn with_each x ys term : x~Int, ys~List Int, term~Term
+fn with_each x ys term -> r : x~Int, ys~List Int, term~Term, r~Io Unit
     match ys
-        []        -> ()
+        []        -> pure ()
         y :: rest ->
-            line (debug x ++ " " ++ debug y ++ ": " ++ ops x y) term
-            with_each x rest term
+            do
+                line (debug x ++ " " ++ debug y ++ ": " ++ ops x y) term
+                with_each x rest term
 
-fn pairs xs ys term : xs~List Int, ys~List Int, term~Term
+fn pairs xs ys term -> r : xs~List Int, ys~List Int, term~Term, r~Io Unit
     match xs
-        []        -> ()
+        []        -> pure ()
         x :: rest ->
-            with_each x ys term
-            pairs rest ys term
+            do
+                with_each x ys term
+                pairs rest ys term
 
 # `2^k`, computed: equal to a literal, though a different object.
 fn power k -> r : k~Nat, r~Int

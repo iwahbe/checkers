@@ -1,49 +1,49 @@
 error[E0406]: reading `lines` would drop the rest of this `One`, and `out` holds a resource
-  --> resource_parts.ck:17:7
+  --> resource_parts.ck:18:7
    |
-17 |     t.lines
+18 |     t.lines
    |       ^^^^^ reading a field uses the whole record
    = help: take it apart with `match` (`One out lines -> …`) and use `out` too
 
 error[E0406]: reading `a` would drop the rest of this `Two`, and `b` holds a resource
-  --> resource_parts.ck:20:13
+  --> resource_parts.ck:21:13
    |
-20 |     close t.a
+21 |     close t.a
    |             ^ reading a field uses the whole record
    = help: take it apart with `match` (`Two a b -> …`) and use `b` too
 
 error[E0406]: reading `lines` would drop the rest of this `One`, and `out` holds a resource
-  --> resource_parts.ck:23:13
+  --> resource_parts.ck:24:13
    |
-23 |     One f t.lines
+24 |     One f t.lines
    |             ^^^^^ reading a field uses the whole record
    = help: take it apart with `match` (`One out lines -> …`) and use `out` too
 
 error[E0407]: indexing would drop the array's other elements, and each is a resource (`File`)
-  --> resource_parts.ck:26:11
+  --> resource_parts.ck:27:11
    |
-26 |     close a[0]
+27 |     close a[0]
    |           ^^^^ indexing uses the whole array
    = help: keep the resources in a `List` and take it apart with `match`, using each one
 
 error[E0408]: this guard uses `g`, a resource, which the arm's body needs
-  --> resource_parts.ck:68:14
+  --> resource_parts.ck:69:14
    |
-68 |         g if ready g -> close g
+69 |         g if ready g -> close g
    |              ^^^^^^^ the guard runs before the body, so it can't use the resource
    = help: test `g` inside the arm's body instead, with `if` or another `match`
 
-error[E0401]: `close_it` is `own (_ -> Unit)`, a function to call exactly once, but `captured` never calls it
-  --> resource_parts.ck:74:9
+error[E0401]: `close_it` is `own (_ -> own (Io Unit))`, a function to call exactly once, but `captured` never calls it
+  --> resource_parts.ck:75:9
    |
-74 |     let close_it = \u -> close f
+75 |     let close_it = \u -> close f
    |         ^^^^^^^^
    = help: call it, or pass it on
 
 error[E0406]: reading `lines` would drop the rest of this `One`, and `out` holds a resource
-  --> resource_parts.ck:79:15
+  --> resource_parts.ck:80:15
    |
-79 |     let n = t.lines
+80 |     let n = t.lines
    |               ^^^^^ reading a field uses the whole record
    = help: take it apart with `match` (`One out lines -> …`) and use `out` too
 

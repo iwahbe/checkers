@@ -10,7 +10,7 @@ import std.terminal (Term)
 import std.terminal
 import std.string (debug)
 
-fn line s term : s~String, term~Term
+fn line s term -> r : s~String, term~Term, r~Io Unit
     terminal.print_line s term
 
 fn ops x y -> s : x~Int, y~Int, s~String
@@ -18,19 +18,21 @@ fn ops x y -> s : x~Int, y~Int, s~String
     let order = debug (x < y) ++ " " ++ debug (x <= y) ++ " " ++ debug (x == y) ++ " " ++ debug (x != y)
     sums ++ " " ++ order
 
-fn with_each x ys term : x~Int, ys~List Int, term~Term
+fn with_each x ys term -> r : x~Int, ys~List Int, term~Term, r~Io Unit
     match ys
-        []        -> ()
+        []        -> pure ()
         y :: rest ->
-            line (debug x ++ " " ++ debug y ++ ": " ++ ops x y) term
-            with_each x rest term
+            do
+                line (debug x ++ " " ++ debug y ++ ": " ++ ops x y) term
+                with_each x rest term
 
-fn pairs xs ys term : xs~List Int, ys~List Int, term~Term
+fn pairs xs ys term -> r : xs~List Int, ys~List Int, term~Term, r~Io Unit
     match xs
-        []        -> ()
+        []        -> pure ()
         x :: rest ->
-            with_each x ys term
-            pairs rest ys term
+            do
+                with_each x ys term
+                pairs rest ys term
 
 # One operand a constant: only the other is tested.
 fn by_constants x -> s : x~Int, s~String
@@ -59,14 +61,15 @@ fn by_rem x -> r : x~Int, r~Int
     let m = x % 1000
     m * m + m
 
-fn each xs term : xs~List Int, term~Term
+fn each xs term -> r : xs~List Int, term~Term, r~Io Unit
     match xs
-        []        -> ()
+        []        -> pure ()
         x :: rest ->
-            let s = by_constants x ++ " " ++ debug (negate x)
-            let t = debug (by_eq x) ++ " " ++ debug (by_ne x) ++ " " ++ debug (by_literal x) ++ " " ++ debug (by_rem x)
-            line (debug x ++ ": " ++ s ++ " " ++ t) term
-            each rest term
+            do
+                let s = by_constants x ++ " " ++ debug (negate x)
+                let t = debug (by_eq x) ++ " " ++ debug (by_ne x) ++ " " ++ debug (by_literal x) ++ " " ++ debug (by_rem x)
+                line (debug x ++ ": " ++ s ++ " " ++ t) term
+                each rest term
 
 fn down n -> s : n~Nat, s~String
     if n >= 1 then debug (n - 1) ++ " " ++ debug (n - n) else "0"

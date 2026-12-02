@@ -12,7 +12,7 @@ import std.array
 import std.list
 import std.string (debug)
 
-fn show x term -> r : x~a, term~Term, r~Unit
+fn show x term -> r : x~a, term~Term, r~Io Unit
     terminal.print_line (debug x) term
 
 fn by_u8 n x -> r : n~Nat, x~U8, r~Array U8

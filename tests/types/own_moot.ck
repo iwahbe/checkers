@@ -6,6 +6,7 @@ module own_moot
 
 import std.files (File)
 import std.files
+import std.io (Io)
 
 enum Shape
     One
@@ -17,17 +18,20 @@ fn handle s -> t : s~Shape, t~Type
         One  -> File
         Many -> Unit
 
-fn twice f -> r : f~(Unit -> Unit), r~Unit
-    f (f ())
+fn twice f -> r : f~(Unit -> Io Unit), r~Io Unit
+    do
+        f ()
+        f ()
 
 # The type of `k` takes its parameter `own`, since `handle s` may be a
-# `File`; at `Many` it is `Unit -> Unit`.
-fn each s -> k : s~Shape, k~(handle s -> Unit)
+# `File`; at `Many` it is `Unit -> Io Unit`.
+fn each s -> k : s~Shape, k~(handle s -> Io Unit)
     match s
         One  -> \f -> close f
-        Many -> \u -> u
+        Many -> \u -> pure u
 
-check twice (each Many) == ()
+fn twice_many -> r : r~Io Unit
+    twice (each Many)
 
 fn apply x f -> r : x~own a, f~own (v~own a -> b), r~b
     f x
@@ -35,13 +39,13 @@ fn apply x f -> r : x~own a, f~own (v~own a -> b), r~b
 # At `Nat`, the closure's parameter may be used twice.
 check apply 3 (\n -> n * n) == 9
 
-fn close_both f g -> r : f~File, g~File, r~Unit
-    apply f $ \h ->
+fn close_both f g -> r : f~File, g~File, r~Io Unit
+    apply f $ \h -> do
         close h
         close g
 
-fn close_twice f -> r : f~File, r~Unit
-    apply f $ \h ->
+fn close_twice f -> r : f~File, r~Io Unit
+    apply f $ \h -> do
         close h
         close h
 
@@ -52,6 +56,7 @@ fn on_file f -> r : f~(v~own File -> Unit), r~Unit
     ()
 
 # Close `f`, whatever closing gives.
-fn close f : f~File
-    let _ = files.close f
-    ()
+fn close f -> r : f~File, r~Io Unit
+    do
+        files.close f
+        pure ()
