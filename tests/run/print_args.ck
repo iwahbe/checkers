@@ -1,0 +1,13 @@
+module print_args
+
+# `main` gets the command-line arguments after the file name.
+
+import std.system (System, ExitCode)
+import std.io (Io)
+import std.string (debug)
+import std.terminal
+
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug args) sys.term
+        pure Success

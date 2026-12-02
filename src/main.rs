@@ -97,7 +97,7 @@ fn main() -> ExitCode {
     COUNTING.store(peak_heap, Relaxed);
     // The elaborator recurses deeply, so everything runs on a big stack.
     let code = checkers::with_big_stack(|| {
-        let args: Vec<String> = std::env::args().skip(1).collect();
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
         cli(&args)
     });
     if peak_heap {
@@ -119,10 +119,30 @@ fn use_cache(path: &str) {
     checkers::verify::set_std_cache(std::env::var_os("CHECKERS_STD_CACHE").filter(|d| !d.is_empty()).map(Into::into));
 }
 
-fn cli(args: &[String]) -> u8 {
+/// `ckc`'s own argument `a` that isn't UTF-8 (§15.1).
+fn not_utf8(a: &std::ffi::OsStr) -> u8 {
+    let mut shown = String::new();
+    for c in a.as_encoded_bytes().utf8_chunks() {
+        shown.push_str(c.valid());
+        for b in c.invalid() {
+            shown.push_str(&format!("\\x{b:02x}"));
+        }
+    }
+    eprintln!("error: argument `{shown}` isn't UTF-8");
+    2
+}
+
+fn cli(os_args: &[std::ffi::OsString]) -> u8 {
+    // A program's arguments that aren't UTF-8 get replacement characters
+    // (§13.4), as the runtime's entry gives them to a built executable.
+    let args: Vec<String> = os_args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     // Options before the file (after it, arguments are the program's):
     // `--no-cache`, and the packages of this build (#608).
     let first_file = args.iter().position(|a| a.ends_with(".ck")).unwrap_or(args.len());
+    // Up to the file, every argument is `ckc`'s own.
+    if let Some(a) = os_args[..(first_file + 1).min(args.len())].iter().find(|a| a.to_str().is_none()) {
+        return not_utf8(a);
+    }
     let mut kept: Vec<String> = Vec::new();
     let mut pkgs = checkers::elab::stdlib::Packages::default();
     let mut uses: Vec<(String, Vec<String>)> = Vec::new();
@@ -171,6 +191,12 @@ fn cli(args: &[String]) -> u8 {
             }
         }
         pkgs.uses.insert(k, list);
+    }
+    // After the file, the arguments are the program's for `run` only.
+    if kept.first().map(String::as_str) != Some("run") {
+        if let Some(a) = os_args.iter().skip(first_file + 1).find(|a| a.to_str().is_none()) {
+            return not_utf8(a);
+        }
     }
     checkers::elab::stdlib::set_packages(pkgs);
     let args = kept;
