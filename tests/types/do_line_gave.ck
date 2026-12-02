@@ -40,6 +40,11 @@ fn by_instance x -> r : x~Int, r~Opt Nat
         y <- som x
         Som (y - 1) ()
 
+fn too_far_by_instance x -> r : x~Int, r~Opt Nat
+    do
+        y <- som x
+        Som (y - 2) ()
+
 # `List`'s `bind` passes the rest on: nothing is known of what it binds.
 fn by_element xs -> r : xs~List Int, r~List Nat
     do

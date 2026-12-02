@@ -1,18 +1,27 @@
 error[E0450]: cannot prove that this `Nat` subtraction stays at or above zero
-  --> do_line_gave.ck:47:10
+  --> do_line_gave.ck:46:13
    |
-47 |         [x - 1]
+46 |         Som (y - 2) ()
+   |             ^^^^^^^ `-` on `Nat` needs the left side to be at least the right
+   = note: facts in scope: `(som x) == (Som y _)`
+   = note: counterexample: x = 1, y = 1
+   = help: check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result
+
+error[E0450]: cannot prove that this `Nat` subtraction stays at or above zero
+  --> do_line_gave.ck:52:10
+   |
+52 |         [x - 1]
    |          ^^^^^ `-` on `Nat` needs the left side to be at least the right
    = note: counterexample: x = 0
    = help: check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result
 
 error[E0450]: cannot prove that this `Nat` subtraction stays at or above zero
-  --> do_line_gave.ck:52:12
+  --> do_line_gave.ck:57:12
    |
-52 |         Ok (y - 2)
+57 |         Ok (y - 2)
    |            ^^^^^^^ `-` on `Nat` needs the left side to be at least the right
    = note: facts in scope: `(above_one x) == (Ok y)`
    = note: counterexample: x = 1, y = 1
    = help: check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result
 
-do_line_gave.ck: 2 errors, 0 warnings
+do_line_gave.ck: 3 errors, 0 warnings
