@@ -178,8 +178,8 @@ impl Elab {
                     let neg = self.negative_params(o);
                     for p in params.into_iter().filter(|p| neg.contains(p)) {
                         let set = self.extensional.entry(o).or_default();
-                        if !set.contains_key(&p) {
-                            set.insert(p, Some(ExtWhy { callee: x.callee, binder: k }));
+                        if let std::collections::btree_map::Entry::Vacant(e) = set.entry(p) {
+                            e.insert(Some(ExtWhy { callee: x.callee, binder: k }));
                             changed = true;
                         }
                     }
@@ -334,14 +334,12 @@ impl Elab {
                 for c in info.ctors.clone() {
                     let fields = self.g.cons[c.0 as usize].fields.clone();
                     let mut env: Vec<Val> = args.to_vec();
-                    let mut l = lvl;
-                    for (_, _, _, ft) in fields {
+                    for (l, (_, _, _, ft)) in (lvl..).zip(fields) {
                         let fv = eval(&self.g, &crate::core::Env::from(env.clone()), &ft);
                         if let Some(b) = self.inexact(&fv, l, owner_n, names, params, seen) {
                             return Some(Inexact { part: show(&v), why: if b.why == "is a refinement" { "has a field of a refined type" } else { b.why } });
                         }
                         env.push(Val::var(l));
-                        l += 1;
                     }
                 }
                 None
