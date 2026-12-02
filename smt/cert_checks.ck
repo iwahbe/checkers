@@ -650,6 +650,8 @@ check accepted DIV [DivMod DX (-3), ModNonneg DX (-3), ModBelow DX (-3), DivMod 
 # … and refused at `k` 0 (no clause) and at a term that isn't an `Int`.
 check not (accepted DIV [DivMod DX 0]) and not (accepted DIV [ModNonneg DX 0]) and not (accepted DIV [ModBelow DX 0])
 check not (accepted DIV [DivMod DS 3]) and not (accepted DIV [ModNonneg DS 3]) and not (accepted DIV [ModBelow DS 3])
+# … and at an open term: `Var 0` is no closed `Int`.
+check not (accepted DIV [DivMod (Var 0) 3]) and not (accepted DIV [ModNonneg (Var 0) 3]) and not (accepted DIV [ModBelow (Var 0) 3])
 
 # `k` is written as `(- 3)` where it is negative, as the query writes it,
 # and the bound is `|k| - 1`.

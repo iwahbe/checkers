@@ -1,4 +1,4 @@
 -- stdout
-valid: 6 steps, 0 learned, 3 rounds
+valid: 27 steps, 0 learned, 8 rounds
 -- stderr
 -- exit 0

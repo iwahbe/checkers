@@ -258,13 +258,16 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                                                                 Some why -> Outcome (Unknown why None) (lim.work - x.left) 0 round
                                                                 None     ->
                                                                     let d = divisions atoms x.left
-                                                                    let deep = if d.done then fresh_of (x.steps ++ d.steps) more.known [] d.left else Fresh [] more.known 0 False
-                                                                    if not deep.done
+                                                                    if not d.done
                                                                         Outcome (Unknown OutOfWork None) lim.work 0 round
-                                                                    else if deep.steps != []
-                                                                        again p goal lim inputs numbered.atoms based.base numbered.backwards deep.known cands.list checked.lengths deep.steps deep.left budget round
                                                                     else
-                                                                        Outcome (Unknown Incomplete None) (lim.work - deep.left) 0 round
+                                                                        let deep = fresh_of (x.steps ++ d.steps) more.known [] d.left
+                                                                        if not deep.done
+                                                                            Outcome (Unknown OutOfWork None) lim.work 0 round
+                                                                        else if deep.steps != []
+                                                                            again p goal lim inputs numbered.atoms based.base numbered.backwards deep.known cands.list checked.lengths deep.steps deep.left budget round
+                                                                        else
+                                                                            Outcome (Unknown Incomplete None) (lim.work - deep.left) 0 round
                                                         else
                                                             Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - more.left) 0 round
                                 Short           ->
@@ -495,10 +498,10 @@ fn again p goal lim inputs table base done known shapes lengths fresh left budge
                 else
                     Outcome (Unknown OutOfWork None) lim.work 0 round
             None      ->
-                # Not expected: equality, datatypes, the length pass and
-                # arithmetic make their steps from the e-graph's terms and
-                # the assignment's atoms, closed and of their sorts. A bug if
-                # it happens; never an answer.
+                # Not expected: equality, datatypes, the length pass, the
+                # division steps and arithmetic make their steps from the
+                # e-graph's terms and the assignment's atoms, closed and of
+                # their sorts. A bug if it happens; never an answer.
                 Outcome (Unknown (Unsupported "a step a theory check made has no clause") None) (lim.work - left) 0 round
 
 # Whether every clause has a literal true under `values` (atom `v`'s value
@@ -1267,10 +1270,11 @@ fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
         LenNonneg t      -> 3 + 2 * term.size t
         LenUnit x        -> 5 + term.size x
         LenConcat xs     -> 5 + 3 * term.sizes xs + 2 * list.length xs
-        # The atoms' nodes: `x` twice and the numeral three times in
-        # `DivMod`'s, each once in the others' (with `0`, and `|k| - 1`
-        # the numeral's size at most).
-        DivMod x k       -> 5 + 2 * term.size x + 3 * term.size (model.numeral k)
+        # A unit and the atom's nodes: `x` and the numeral three times
+        # each in `DivMod`'s, with `=`, `+`, `*`, `div` and `mod`; once
+        # each in the others', with the comparison, `mod`, and `0` or the
+        # bound `|k| - 1` (a numeral, its size at most the divisor's).
+        DivMod x k       -> 6 + 3 * term.size x + 3 * term.size (model.numeral k)
         ModNonneg x k    -> 4 + term.size x + term.size (model.numeral k)
         ModBelow x k     -> 3 + term.size x + 2 * term.size (model.numeral k)
 
@@ -1930,12 +1934,18 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 # `(* k (div x k))` apart, `k` a numeral). Made only in a round that
 # would otherwise give up, as `in_classes`' steps are, and the rounds go
 # on with those that are new (`fresh_of`). Finite: the steps name only
-# `div` and `mod` terms the atoms have, and their new atoms make none.
+# `div` and `mod` terms the atoms have, and their atoms have no other
+# (only the same `x` and `k`, whose steps `fresh_of` drops as known).
 # `div` and `mod` by a term, and those under a `let` or a `lambda`, stay
-# opaque. Charged: `walk`'s, a unit per term, and for each `div` or `mod`
-# by a numeral, the size of the term per step made.
+# opaque. Each round that would give up walks every atom and makes the
+# steps again, those made before dropped by `fresh_of`: measured on the
+# corpus, the walks and steps cost 4.30M units of 402.80M, and those
+# made again 0.60M of them (#1054): too little to carry the walk from
+# round to round. Charged: `applications`' (a unit per atom, and per term
+# walked), and for each `div` or `mod` by a numeral, the size of the term
+# per step made.
 fn divisions atoms budget -> r : atoms~Array Term, budget~Nat, r~Instances, r.left <= budget
-    let w = walk (array.to_list atoms) [] budget
+    let w = applications atoms budget
     if w.done then divided w.apps [] w.left else Instances [] 0 False
 
 fn divided apps acc budget -> r : apps~List Term, acc~List Step, budget~Nat, r~Instances, r.left <= budget

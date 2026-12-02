@@ -12,7 +12,9 @@
 # constructor's application, different constructors differ, one
 # constructor's equal applications have equal fields, a value's shape from
 # its tester), a length fact of sequences (a length is never negative, a
-# unit's is 1, a concatenation's the sum of its parts'), or a clause that
+# unit's is 1, a concatenation's the sum of its parts'), a fact of `div`
+# and `mod` by a nonzero numeral `k` (the dividend is `k` times the
+# quotient plus the remainder, which is from 0 to `|k| - 1`), or a clause that
 # unit propagation on clauses before it shows to follow (in the style of
 # LRAT: the step names the clauses, in the order propagation uses them).
 # `checks` checks every step.
