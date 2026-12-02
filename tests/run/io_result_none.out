@@ -1,0 +1,5 @@
+-- stdout
+a number:
+no input
+-- stderr
+-- exit 1
