@@ -3818,6 +3818,11 @@ impl Elab {
                     let _ = unify(&self.g, r.lvl, &r.meta, &v);
                 }
                 Err(why) if why == "unknown" && !last => self.inst_reqs.push(r),
+                // Not found for a type with unknowns in it: reported at the
+                // end, when the module's other errors are, which those
+                // unknowns may follow from (a type constructor solved as
+                // `\x -> ?a` by a comparison that is about to fail).
+                Err(_) if !last && r.tys.iter().any(|t| !self.unknowns(r.lvl, t).is_empty()) => self.inst_reqs.push(r),
                 // In an instance's signature, a class's function whose type
                 // its arguments don't tell is the instance's own (#146).
                 Err(why) if why == "unknown" && self.use_fallback(&r) => {}
