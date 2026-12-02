@@ -19,9 +19,10 @@ times numerals, compared with numerals and with each other); and
 difference constraints over applications (`exchange`: `(f x)` for `x` of
 a declared sort compared only by equalities, beside integer constants, for
 the equalities arithmetic takes from the e-graph); and sequence lengths
-(`lengths`: sequences of integers, their units and concatenations, and
-atoms that compare their lengths with each other and with numerals, for the
-length steps, #986). It answers each with
+(`lengths`: sequences of integers, their units and concatenations,
+nested, and atoms that compare their lengths with each other and with
+numerals or equate a sequence with such a term, for the length steps,
+#986). It answers each with
 OURS (`smt/main.ck` built: `OURS < QUERY`) and with `z3 -in`, prints how
 many got each pair of answers, and exits 1, printing those queries, if
 OURS answered `unsat` where Z3 did not; if, for a propositional, an
@@ -308,19 +309,17 @@ def exchange_query(rng):
 
 def lengths_query(rng):
     """Lengths of sequences of integers: `(seq.len t)` for `t` a sequence
-    constant, a unit, or a concatenation of two or three of those, compared
-    with each other and with numerals."""
+    constant, a unit, or a concatenation of two or three of those, nested
+    up to two deep, compared with each other and with numerals; and
+    equalities between a sequence constant and such a term."""
     ss = [f"s{i}" for i in range(rng.randint(1, 3))]
     lines = ["(set-logic ALL)"] + [f"(declare-const {n} (Seq Int))" for n in ss] + ["(declare-const x Int)"]
 
-    def part():
-        return rng.choice(ss) if rng.random() < 0.7 else f"(seq.unit {rng.choice(['x', '0', '1'])})"
-
-    def seq():
+    def seq(depth=2):
         k = rng.random()
-        if k < 0.4:
-            return part()
-        return "(seq.++ " + " ".join(part() for _ in range(rng.randint(2, 3))) + ")"
+        if depth == 0 or k < 0.4:
+            return rng.choice(ss) if rng.random() < 0.7 else f"(seq.unit {rng.choice(['x', '0', '1'])})"
+        return "(seq.++ " + " ".join(seq(depth - 1) for _ in range(rng.randint(2, 3))) + ")"
 
     def length():
         return f"(seq.len {seq()})"
@@ -331,6 +330,9 @@ def lengths_query(rng):
 
     atoms = []
     for _ in range(rng.randint(2, 6)):
+        if rng.random() < 0.2:
+            atoms.append(f"(= {rng.choice(ss)} {seq()})")
+            continue
         rhs = str(rng.randint(0, 4)) if rng.random() < 0.5 else side()
         atoms.append(f"({rng.choice(['<=', '<', '>=', '>', '='])} {side()} {rhs})")
     facts = [formula(rng, atoms, rng.randint(0, 2), False) for _ in range(rng.randint(1, 4))]
