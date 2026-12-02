@@ -1,11 +1,12 @@
 module oneshot_declared_type
 
 # A function to call exactly once (`own (Unit -> Int)`) given where a type
-# parameter is expected (`Some`'s field `x~a`, `wrap`'s `x~a`), a tuple's
+# parameter is expected (`Some`'s field `x~a`, `wrap`'s `x~own a`), a tuple's
 # item or a list's element, or as a lambda's result: what decided that
 # type (a declared result, a parameter's or a field's type) is to blame,
 # not the field or parameter, which takes any type. The error is reported
-# at what holds the function, whose type has `own` there.
+# at what holds the function, whose type has `own` there; a branch of an
+# `if` is where the `if` is.
 
 record Pair a b
     fst~a
@@ -22,6 +23,9 @@ fn by_two_params k -> r : k~own (Unit -> Int), r~Pair (Unit -> Int) Int
 
 fn by_param k -> r : k~own (Unit -> Int), r~Int
     take (Some k)
+
+fn by_branch c k -> r : c~Bool, k~own (Unit -> Int), r~Int
+    take (if c then Some k else None)
 
 fn by_field k -> r : k~own (Unit -> Int), r~Box
     Box (Some k)
