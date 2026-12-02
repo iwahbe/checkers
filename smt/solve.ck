@@ -38,7 +38,7 @@ import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Da
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
-import cert (Linear, EqLe, EqGe, Split, LenNonneg, LenUnit, LenConcat, Refl, Symm, Trans)
+import cert (Linear, EqLe, EqGe, Split, LenNonneg, LenUnit, LenConcat)
 import euf
 import lia
 
@@ -125,6 +125,11 @@ export record Outcome c goal lim : c~ghost Context, goal~ghost Term, lim~ghost L
 
 # A pure function of its arguments: the same answer whatever else was solved.
 export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome c goal lim
+    solve_from p goal lim (Walk True 0 None [])
+
+# `solve`, its length walk starting from `lengths` (`solve`'s has walked
+# nothing; a check gives it one that has, to reach `Unexpected`).
+fn solve_from p goal lim lengths -> r : p~Prepared c, goal~Term, lim~Limits, lengths~Walk, r~Outcome c goal lim
     let c = p.context
     let made = gather c goal lim.work
     # What making the clauses used.
@@ -133,7 +138,7 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
         Outcome (Unknown OutOfWork None) spent 0 0
     else
         let lits = lits_in made.inputs 0
-        rounds p goal lim made.inputs made.inputs (atoms_for lits) base_for [] (steps_for lits) [] (Walk True 0 None []) made.left 1
+        rounds p goal lim made.inputs made.inputs (atoms_for lits) base_for [] (steps_for lits) [] lengths made.left 1
 
 # The search over `inputs`, and, while what it finds is an assignment that
 # equality or arithmetic rules out, or that calls for datatype steps,
@@ -245,18 +250,16 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                                                             again p goal lim inputs numbered.atoms based.base numbered.backwards more.known cands.list checked.lengths (found ++ more.steps) more.left budget round
                                                         else if a.complete
                                                             let x = in_classes checked.graph checked.lengths.measured [] [] more.left
-                                                            if not x.complete
-                                                                Outcome (Unknown (Unsupported "the e-graph's closure ran out of fuel adding a measured sequence") None) (lim.work - x.left) 0 round
-                                                            else if not x.done
-                                                                Outcome (Unknown OutOfWork None) lim.work 0 round
-                                                            else
-                                                                let deep = fresh_of x.steps more.known [] x.left
-                                                                if not deep.done
-                                                                    Outcome (Unknown OutOfWork None) lim.work 0 round
-                                                                else if deep.steps != []
-                                                                    again p goal lim inputs numbered.atoms based.base numbered.backwards deep.known cands.list checked.lengths deep.steps deep.left budget round
-                                                                else
-                                                                    Outcome (Unknown Incomplete None) (lim.work - deep.left) 0 round
+                                                            match ended x
+                                                                Some why -> Outcome (Unknown why None) (lim.work - x.left) 0 round
+                                                                None     ->
+                                                                    let deep = fresh_of x.steps more.known [] x.left
+                                                                    if not deep.done
+                                                                        Outcome (Unknown OutOfWork None) lim.work 0 round
+                                                                    else if deep.steps != []
+                                                                        again p goal lim inputs numbered.atoms based.base numbered.backwards deep.known cands.list checked.lengths deep.steps deep.left budget round
+                                                                    else
+                                                                        Outcome (Unknown Incomplete None) (lim.work - deep.left) 0 round
                                                         else
                                                             Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - more.left) 0 round
                                 Short           ->
@@ -464,18 +467,15 @@ fn again p goal lim inputs table base done known shapes lengths fresh left budge
                                                                                                round~Nat, r~Outcome c goal lim
     decreasing (budget, 0)
     let c = p.context
-    # Where the length pass is off, each new step is looked at, a unit
-    # each, for one that brings a `seq.len` (`measuring`).
-    let looking = if lengths.active then 0 else list.length fresh
-    if left <= looking
+    if left == 0
         Outcome (Unknown OutOfWork None) lim.work 0 round
     else
-        let walk = if lengths.active then lengths else measuring lengths (list.any brings_lengths fresh)
-        match step_inputs c goal fresh (left - looking - 1)
+        match step_inputs c goal fresh (left - 1)
             Some made ->
-                if made.done
+                let t = if made.done then turned lengths made.inputs made.left else Turned lengths 0 False
+                if t.done
                     have list.length_append inputs made.inputs
-                    rounds p goal lim (inputs ++ made.inputs) made.inputs table base done known shapes walk made.left (round + 1)
+                    rounds p goal lim (inputs ++ made.inputs) made.inputs table base done known shapes t.lengths t.left (round + 1)
                 else
                     Outcome (Unknown OutOfWork None) lim.work 0 round
             None      ->
@@ -1844,7 +1844,7 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 # `fresh_of` drops the steps already added. Charged: `walk`'s;
 # `sequences`' (a unit per application and per step made, and each
 # measured sequence's size and its comparisons with those measured
-# before); and `in_classes`'.
+# before); `in_classes`'; and, while the walk is off, `turned`'s.
 
 # The length pass's walk so far, carried from round to round: whether it
 # runs (`active`), how many of the atoms it has walked (`walked`), the
@@ -1858,8 +1858,9 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 # `Unsupported` (`Unexpected`), never `Incomplete` with lengths unlooked
 # at.
 record Walk
-    # False where the first round's atoms have no `seq.len`: then no
-    # round's have, and the pass is not run (`measuring`).
+    # False where the atoms walked so far have no `seq.len` (the first
+    # round's, `measuring`): the pass is not run until a new step's clause
+    # has one (`turned`).
     active~Bool
     walked~Nat
     last~Option Term
@@ -1879,44 +1880,42 @@ record Lengths
 
 # The walk `lengths`, run only if `measures`: the first round's atoms have
 # a `seq.len` (`candidates` saw them all). A later round's atoms are those
-# and the new steps' (`again`), and only a step that `brings_lengths` can
-# bring a `seq.len`: `again` turns the walk on for one (`measuring` again),
-# so the pass is never off where an atom has a `seq.len`. An inactive walk
-# has walked nothing (`sequences_of` leaves it as it was), so the walk
-# turned on starts from the first atom.
+# and the new steps', and `again` looks in those for a `seq.len` while the
+# walk is off, turning it on for one (`turned`): so the pass is never off
+# where an atom has a `seq.len`. An inactive walk has walked nothing
+# (`sequences_of` leaves it as it was), so the walk turned on starts from
+# the first atom.
 fn measuring lengths measures -> r : lengths~Walk, measures~Bool, r~Walk
     match lengths
         Walk _ walked last measured -> Walk measures walked last measured
 
-# Whether the clause of `step` may have a `seq.len` its atoms don't: the
-# length steps, whose clauses name lengths. Every other step's clause is
-# made of terms the atoms have, or of those under a head that isn't
-# `seq.len` (an equality, a comparison, a constructor, a selector, a
-# tester), or is input (a fact, the goal and their structure, which
-# `candidates` walked in the first round). A step added later must say
-# here which it is.
-fn brings_lengths step -> r : step~Step, r~Bool
-    match step
-        Fact _        -> False
-        NotGoal       -> False
-        Structure _ _ -> False
-        Resolve _ _   -> False
-        Refl _        -> False
-        Symm _ _      -> False
-        Trans _ _ _   -> False
-        Cong _ _ _    -> False
-        Linear _ _    -> False
-        EqLe _ _      -> False
-        EqGe _ _      -> False
-        Split _ _     -> False
-        SelCon _ _    -> False
-        IsCon _ _     -> False
-        Distinct _ _  -> False
-        Inject _ _ _  -> False
-        Shape _ _     -> False
-        LenNonneg _   -> True
-        LenUnit _     -> True
-        LenConcat _   -> True
+# The walk `lengths`, turned on if it is off and the clauses of `inputs`,
+# a round's new steps', have a `seq.len` (not under a `let` or a
+# `lambda`, as `candidates` sees them): the next round's walk then
+# measures it. Charged while the walk is off: `walk`'s, a unit per term of
+# the clauses' atoms looked at. On, it is given back as it is, uncharged.
+fn turned lengths inputs budget -> r : lengths~Walk, inputs~List Input, budget~Nat, r~Turned, r.left <= budget
+    if lengths.active
+        Turned lengths budget True
+    else
+        let w = walk (atoms_of inputs []) [] budget
+        if w.done then Turned (measuring lengths (list.any is_length w.apps)) w.left True else Turned lengths 0 False
+
+record Turned
+    lengths~Walk
+    left~Nat
+    done~Bool
+
+# The atoms of the clauses of `inputs`, onto `acc`.
+fn atoms_of inputs acc -> r : inputs~List Input, acc~List Term, r~List Term
+    match inputs
+        []        -> acc
+        i :: rest -> atoms_of rest (list.map (\l -> l.atom) i.lits ++ acc)
+
+fn is_length t -> r : t~Term, r~Bool
+    match t
+        App (Prim SeqLen) _ -> True
+        _                   -> False
 
 # The length steps of this round's new atoms. Charged: checking the
 # last atom walked (comparing it whole) and a unit per atom left to walk,
@@ -1982,13 +1981,20 @@ fn sequences apps acc measured budget -> r : apps~List Term, acc~List Step, meas
                     if cost > budget then Measured [] [] 0 False else sequences rest (list.reverse made ++ acc) (if before then measured else (s, n) :: measured) (budget - cost)
                 _                     -> if budget == 0 then Measured [] [] 0 False else sequences rest acc measured (budget - 1)
 
-# The steps at a written `(seq.len s)`: `LenNonneg s`, and `LenUnit x` if
-# `s` is `(seq.unit x)`, `LenConcat xs` if it is `(seq.++ xs…)`.
+# The steps at a written `(seq.len s)`: `LenNonneg s`, and `s`'s own
+# (`own_step`).
 fn top_steps s -> r : s~Term, r~List Step
+    match own_step s
+        Some step -> [LenNonneg s, step]
+        None      -> [LenNonneg s]
+
+# The step at `s` as a unit or a concatenation: `LenUnit x` if `s` is
+# `(seq.unit x)`, `LenConcat xs` if it is `(seq.++ xs…)`.
+fn own_step s -> r : s~Term, r~Option Step
     match s
-        App (Prim SeqUnit) [x]  -> [LenNonneg s, LenUnit x]
-        App (Prim SeqConcat) xs -> [LenNonneg s, LenConcat xs]
-        _                       -> [LenNonneg s]
+        App (Prim SeqUnit) [x]  -> Some (LenUnit x)
+        App (Prim SeqConcat) xs -> Some (LenConcat xs)
+        _                       -> None
 
 # Whether `s`, of size `n`, is among `measured`, and what finding out
 # costs, added to `acc`: a unit per entry, and `n` for comparing `s` with
@@ -2058,6 +2064,17 @@ record ClassSteps
     # (`euf.complete`).
     complete~Bool
 
+# How `in_classes` ended, where it ended the round: a closure out of fuel
+# (`Unsupported`, tested first: then `done` is false too), or the work out
+# (`OutOfWork`, `left` 0); `None` where it ended with its steps.
+fn ended x -> r : x~ClassSteps, r~Option GiveUp
+    if not x.complete
+        Some (Unsupported "the e-graph's closure ran out of fuel adding a measured sequence")
+    else if not x.done
+        Some OutOfWork
+    else
+        None
+
 # The length steps at the units and concatenations among `ks`
 # (`member_steps`), onto `acc`.
 fn class_lengths g ks acc -> r : g~euf.Egraph, ks~List Nat, acc~(List Step, Nat), r~(List Step, Nat)
@@ -2066,8 +2083,8 @@ fn class_lengths g ks acc -> r : g~euf.Egraph, ks~List Nat, acc~(List Step, Nat)
         k :: rest -> class_lengths g rest (member_steps (euf.term_of g k) acc)
 
 # The length step at a class member `s`, onto `acc` (the latest first,
-# with how many were made): `LenUnit x` if `s` is `(seq.unit x)`,
-# `LenConcat xs` if `s` is `(seq.++ xs…)`. Its parts' are not made here:
+# with how many were made): `s`'s own (`own_step`), the step `top_steps`
+# makes besides `LenNonneg`. Its parts' are not made here:
 # `LenConcat`'s clause has their lengths, which a later round's walk
 # measures, and the gate after it looks in their classes. Following them
 # down here was measured against this on the corpus (#986): not a `valid`
@@ -2075,10 +2092,9 @@ fn class_lengths g ks acc -> r : g~euf.Egraph, ks~List Nat, acc~(List Step, Nat)
 # drops. No size is computed: a member's isn't charged.
 fn member_steps s acc -> r : s~Term, acc~(List Step, Nat), r~(List Step, Nat)
     let (steps, made) = acc
-    match s
-        App (Prim SeqUnit) [x]  -> (LenUnit x :: steps, made + 1)
-        App (Prim SeqConcat) xs -> (LenConcat xs :: steps, made + 1)
-        _                       -> acc
+    match own_step s
+        Some step -> (step :: steps, made + 1)
+        None      -> acc
 
 fn one_constructor sig d -> r : sig~term.Sig, d~Nat, r~Bool
     d < len sig.datatypes and list.length sig.datatypes[d].ctors == 1
@@ -2465,8 +2481,11 @@ check NESTED.left == 100000 - adding_sized euf.empty (nest 1000) 3001 - (1 + 1)
 # each concatenation and at the unit, none at `x`; charged, per level,
 # adding it (the first adds the whole nest, the others find it) and
 # comparing its class with those looked in before, and a unit for its one
-# member and one for its step: 20607 in all, the comparisons (`roots`)
-# the only part that grows with the square of the levels.
+# member and one for its step: 20607 in all. Of that, 15253 is adding the
+# levels (each its size, found or not: the sum of the sizes, which grows
+# with the square of the levels), 5151 comparing the classes with those
+# looked in (`roots`, which grows the same way), and 203 the members and
+# steps.
 fn levels n -> r : n~Nat, r~List (Term, Nat)
     decreasing n
     if n == 0 then [(CX, 1)] else (nest n, term.size (nest n)) :: levels (n - 1)
@@ -2495,12 +2514,24 @@ fn part_lengths n -> r : n~Nat, r~List Term
 check (sequences (part_lengths 100) [] (sequences (part_lengths 100) [] [] 10000000).measured 10000000).steps == []
 
 # A walk off (the first round's atoms have no `seq.len`) has walked
-# nothing; turned on (`measuring`, as `again` does for a step that
-# `brings_lengths`), it walks every atom from the first.
-check (sequences_of (array.from_list [DEEP]) (measuring (Walk False 0 None []) True) 100000).steps == top_steps (nest 1000)
-check (sequences_of (array.from_list [DEEP]) (Walk False 0 None []) 100000).steps == []
-check brings_lengths (LenNonneg CX) and brings_lengths (LenUnit CX) and brings_lengths (LenConcat [CX, CY])
-check not (brings_lengths (Split CX CY)) and not (brings_lengths (Refl CX)) and not (brings_lengths NotGoal)
+# nothing and makes no step. A new step's clause with a `seq.len` turns
+# it on (`turned`, as `again` does), charged a unit per term of the
+# clause's atoms: `(= (seq.len x) (seq.len y))` has five. One without
+# leaves it off, charged the same way; one on is given back uncharged.
+# Turned on, the next round's walk measures from the first atom.
+let OFF = Walk False 0 None []
+let LEN_X = App (Prim SeqLen) [CX]
+let LEN_Y = App (Prim SeqLen) [CY]
+let LEN_CONG = Input [Lit True (cert.eq LEN_X LEN_Y)] (Cong (Prim SeqLen) [CX] [CY])
+let PLAIN = Input [Lit True (cert.eq CX CY)] (Cong (Fun 7) [CX] [CY])
+let ON = turned OFF [LEN_CONG] 1000
+
+check (sequences_of (array.from_list [DEEP]) OFF 100000).steps == []
+check ON.done and ON.lengths.active and ON.left == 1000 - 5
+check (turned OFF [PLAIN] 1000).done and not (turned OFF [PLAIN] 1000).lengths.active and (turned OFF [PLAIN] 1000).left == 1000 - 3
+check (turned (Walk True 0 None []) [LEN_CONG] 1000).left == 1000
+check not (turned OFF [LEN_CONG] 4).done
+check (sequences_of (array.from_list [cert.eq LEN_X LEN_Y]) ON.lengths 1000).steps == [LenNonneg CX, LenNonneg CY]
 
 # The carried walk is checked: the atom at `walked - 1` must be the last
 # walked, else the round answers `Unsupported` (`Unexpected`).
@@ -2511,6 +2542,36 @@ check not (still_first (array.from_list [CY, CX]) WALKED)
 check not (still_first (array.from_list [CY]) WALKED)
 check (sequences_of (array.from_list [CY, CX]) WALKED 1000).unexpected != None
 check (sequences_of (array.from_list [CX, CY, CX]) WALKED 1000).unexpected == None
+
+# Through `rounds`: a walk said to have walked an atom the first round
+# doesn't have answers `Unsupported` there, where the walk that has
+# walked nothing proves `(<= 0 (seq.len s))`.
+let WITH_S = match term.context [term.DeclareFun (term.FunDecl b"s" [] (term.Seq term.Int) term.Constant)]
+    Ok c  -> c
+    Err _ -> term.empty
+let S_NONNEG = App (Prim term.Le) [App (Num 0) [], App (Prim SeqLen) [App (Fun 0) []]]
+
+check verdict (solve_from (prepare WITH_S) S_NONNEG (Limits 100000) (Walk True 0 None [])).answer == Proved
+check verdict (solve_from (prepare WITH_S) S_NONNEG (Limits 100000) WALKED).answer
+      == GaveUp (Unsupported "the atoms the length pass walked changed between rounds")
+
+# The switch in `again`: with the walk off and a new step whose clause has
+# a `seq.len` (`(= (seq.len s) (seq.len t))`, a congruence), the next
+# round's walk measures `s` and `t` and their `LenNonneg`s take two more
+# rounds: 4 rounds, where a walk left off ends after 2.
+let WITH_ST = match term.context [term.DeclareFun (term.FunDecl b"s" [] (term.Seq term.Int) term.Constant), term.DeclareFun (term.FunDecl b"t" [] (term.Seq term.Int) term.Constant)]
+    Ok c  -> c
+    Err _ -> term.empty
+let LEN_STEP = Cong (Prim SeqLen) [App (Fun 0) []] [App (Fun 1) []]
+let SWITCHED = again (prepare WITH_ST) (App (Boolean False) []) (Limits 100000) [] (atoms_for 0) base_for [] (steps_for 0) [] OFF [LEN_STEP] 100000 100000 1
+
+check SWITCHED.rounds == 4
+
+# How the gate ends: the closure out of fuel first (`complete` false, and
+# `done` with it), then the work out, else on with the steps.
+check ended (ClassSteps [] 5 False False) == Some (Unsupported "the e-graph's closure ran out of fuel adding a measured sequence")
+check ended (ClassSteps [] 0 False True) == Some OutOfWork
+check ended (ClassSteps [LenUnit CX] 7 True True) == None
 
 # Each class once: `CX` and `CY` in one class, both measured; the
 # second is found among the classes looked in (`roots`), adding it and
