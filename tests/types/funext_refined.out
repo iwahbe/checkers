@@ -1,0 +1,32 @@
+error[E0458]: `funext` can't be used where `a` is `Nat`
+  --> funext_refined.ck:19:14
+   |
+19 |         have funext ident clamp
+   |              ^^^^^^^^^^^^^^^^^^ `a` is `Nat` here
+   = note: `funext` concludes about functions over `a` from a `forall` over `a`, and the prover compares functions at every value of their parameter's representation, which has values `Nat` leaves out
+
+error[E0458]: `wrapped` can't be used where `a` is `Nat`
+  --> funext_refined.ck:36:14
+   |
+36 |         have wrapped ident clamp
+   |              ^^^^^^^^^^^^^^^^^^^ `a` is `Nat` here
+   = note: `wrapped` gives its `a` to `funext`'s `a`
+   = note: `funext` concludes about functions over `a` from a `forall` over `a`, and the prover compares functions at every value of their parameter's representation, which has values `Nat` leaves out
+
+error[E0458]: `bind_ext` can't be used where `a` is `Nat`
+  --> funext_refined.ck:42:14
+   |
+42 |         have bind_ext mx (\x -> Some (ident x)) (\x -> Some (clamp x))
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `a` is `Nat` here
+   = note: `bind_ext` gives its `a` to `funext`'s `a`
+   = note: `funext` concludes about functions over `a` from a `forall` over `a`, and the prover compares functions at every value of their parameter's representation, which has values `Nat` leaves out
+
+error[E0458]: `funext` can't be used where `a` is `Option Nat`
+  --> funext_refined.ck:72:14
+   |
+72 |         have funext k1 k2
+   |              ^^^^^^^^^^^^ `a` is `Option Nat` here
+   = note: `funext` concludes about functions over `a` from a `forall` over `a`, and the prover compares functions at every value of their parameter's representation, which has values `Option Nat` leaves out
+   = note: `Nat` is a refinement
+
+funext_refined.ck: 4 errors, 0 warnings

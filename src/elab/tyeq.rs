@@ -497,6 +497,8 @@ impl Elab {
     /// once the use's types are known. Those about arguments not given yet
     /// are wanted where they are given.
     pub fn want_call_teqs(&mut self, cx: &Cx, d: DefId, call: &Tm, args: &[Rc<Tm>], span: Span) {
+        // Its extensional type parameters (§7.3), once known.
+        self.note_ext_use(cx, d, args, span);
         let Some(spec) = self.specs.get(&d) else { return };
         if spec.teqs.is_empty() && spec.ty_teqs.is_empty() {
             return;

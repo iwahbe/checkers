@@ -48,6 +48,7 @@ src/elab/cowns.rs    a `when`'s cowns differ (§8.5): the obligation, types that
 src/elab/qualify.rs  names in diagnostics: two declarations (or locals) of one name told apart, as the module refers to each (§6 rule 8); another package's private declarations never named (§6 rule 9)
 src/elab/effects.rs  calls with effects (§7.1): given a capability or a `Sched`, each a value of its own to the prover (`Prim::Effect`); builtins never run when compiling (those with effects, `std.hint.blackbox`)
 src/elab/eq.rs       `==` never compares functions: in compiled code, and through type parameters (#614)
+src/elab/extensional.rs type parameters a proof may conclude about at every value of their representation (`funext`, §7.3): a refined type given for one is E0458
 src/elab/descr.rs    showing values by type (#170): which type parameters get descriptors, closed over calls; E0293
 src/doc.rs           `ckc doc FILE`: a module's exported declarations and descriptions as JSON lines (§15.6, #623)
 src/elab/termination.rs  structural recursion over call-graph SCCs (§5.3)
