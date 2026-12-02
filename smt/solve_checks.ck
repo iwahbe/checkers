@@ -87,6 +87,17 @@ check solved (euf b"(assert (= (f a) (f b)))" b"(= a b)") 10000 == GaveUp Incomp
 # `=` between `Bool`s stays a connective: `(= (p a) (p b))` and `(p a)`
 # give `(p b)` by the Boolean structure alone.
 check solved (euf b"(assert (= (p a) (p b)))(assert (p a))" b"(p b)") 10000 == Proved
+
+# The rounds the search took.
+fn rounds_in src work -> n : src~Bytes, work~Nat, n~Nat
+    (solve.solve (solve.prepare (context src)) (goal src) (Limits work)).rounds
+
+# An equality true in one round and false in the next: the first round's
+# assignment makes `a = b` (or `a = c`) true, equality rules it out, and
+# the next round's has it false. The e-graph each round starts from has
+# none of the round before's merges.
+let FLIPS = euf b"(assert (or (= a b) (= a c)))(assert (not (= (f a) (f b))))" b"(= (f a) (f c))"
+check solved FLIPS 10000 == Proved and rounds_in FLIPS 10000 == 3
 check learned (euf b"(assert (= (p a) (p b)))(assert (p a))" b"(p b)") 10000 == 0
 # A gap of keeping it a connective: congruence over `Bool` arguments.
 # `p = q` and `f p != f q` contradict, but `(= p q)` is not an equality

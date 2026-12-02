@@ -138,12 +138,6 @@ fn incomplete g -> r : g~Egraph, r~Egraph, r.count == g.count
 fn node g k -> r : g~Egraph, k~Nat, r~Option Node
     get g.nodes k
 
-# The e-graph of a pair `enter` or `union` gives: for their
-# postconditions.
-export transparent fn graph_of p -> r : p~(Egraph, x), r~Egraph
-    match p
-        (g, _) -> g
-
 # The term numbered `k`.
 export fn term_of g k -> t : g~Egraph, k~Nat, t~Term
     match node g k
@@ -326,7 +320,9 @@ fn settle g ks fuel -> r : g~Egraph, ks~List Nat, fuel~Nat, r~Egraph, r.count ==
     let (g1, todo) = enter g ks
     close g1 todo fuel
 
-fn enter g ks -> r : g~Egraph, ks~List Nat, r~(Egraph, List (Nat, Nat, Why)), (graph_of r).count == g.count
+fn enter g ks -> r : g~Egraph, ks~List Nat, r~(Egraph, List (Nat, Nat, Why)),
+                     match r
+                         (h, _) -> h.count == g.count
     match ks
         []        -> (g, [])
         k :: rest ->
@@ -349,7 +345,9 @@ fn congruent g k s cands -> r : g~Egraph, k~Nat, s~(Head, List Nat), cands~List 
 # One merge: the smaller class joins the larger. Its terms move, the proof
 # forest gets the edge `a`–`b`, and the uses of the smaller class are
 # entered again under their new signatures.
-fn union g a b why -> r : g~Egraph, a~Nat, b~Nat, why~Why, r~(Egraph, List (Nat, Nat, Why)), (graph_of r).count == g.count
+fn union g a b why -> r : g~Egraph, a~Nat, b~Nat, why~Why, r~(Egraph, List (Nat, Nat, Why)),
+                          match r
+                              (h, _) -> h.count == g.count
     let ra = find g a
     let rb = find g b
     let ma = get_or g.members ra []
@@ -361,10 +359,12 @@ fn union g a b why -> r : g~Egraph, a~Nat, b~Nat, why~Why, r~(Egraph, List (Nat,
 
 # `a`'s class `ra` (terms `ma`) joins `b`'s class `rb` (terms `mb`).
 fn join g a b ra rb ma mb why -> r : g~Egraph, a~Nat, b~Nat, ra~Nat, rb~Nat, ma~List Nat, mb~List Nat, why~Why,
-                                     r~(Egraph, List (Nat, Nat, Why)), (graph_of r).count == g.count
-    # If rerooting runs out of fuel (only if the forest has a cycle), the
-    # old edge from `a` is lost: explanations through it come out short, so
-    # the e-graph says it is incomplete.
+                                     r~(Egraph, List (Nat, Nat, Why)),
+                                     match r
+                                         (h, _) -> h.count == g.count
+                                         # If rerooting runs out of fuel (only if the forest has a cycle), the
+                                         # old edge from `a` is lost: explanations through it come out short, so
+                                         # the e-graph says it is incomplete.
     let (turned_around, rerooted) = match reroot g.forest a (g.count + 1)
         Some f -> (f, True)
         None   -> (g.forest, False)

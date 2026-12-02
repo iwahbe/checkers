@@ -144,7 +144,8 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
 # never again. Every round spends work, so the rounds end.
 fn rounds p goal lim inputs fresh table base done known shapes budget round -> r : p~Prepared c, goal~Term, lim~Limits,
                                                                                    inputs~List Input, fresh~List Input,
-                                                                                   table~Atoms, kept c table, base~Base,
+                                                                                   table~Atoms, kept c table, base~Base, extends table.terms base.terms,
+                                                                                   shaped c base.terms base.sides,
                                                                                    done~List (List Nat),
                                                                                    list.length done + list.length fresh
                                                                                    == list.length inputs,
@@ -195,21 +196,20 @@ fn rounds p goal lim inputs fresh table base done known shapes budget round -> r
                     let cands = if round == 1 then candidates_of c (array.to_list atoms) found.left else Cands shapes found.left True
                     if not cands.done
                         Outcome (Unknown OutOfWork None) lim.work 0 round
-                    else if base.count > numbered.atoms.count
-                        # Not expected: `base` has the atoms of an
-                        # earlier table, which `numbered.atoms` extends. A
-                        # bug if it happens; never an answer.
-                        Outcome (Unknown (Unsupported "the atoms' e-graph has atoms their table hasn't") None) lim.work 0 round
                     else
-                        let based = based_on base numbered.atoms.terms numbered.atoms.sorts numbered.atoms.count cands.left
+                        have extends_trans numbered.atoms.terms table.terms base.terms
+                        let based = based_on c base numbered.atoms.terms numbered.atoms.sorts numbered.atoms.count cands.left
                         if not based.done
                             Outcome (Unknown OutOfWork None) lim.work 0 round
                         else
-                            # By number, as `atoms`: a walk as long as
-                            # the atoms, covered by `equality_cost`.
-                            let sides = array.from_list (list.reverse based.base.sides)
+                            # By number, as `atoms` (`based.base.terms` is
+                            # `numbered.atoms.terms`): a walk as long as the
+                            # atoms, before `equality` tests its budget, like
+                            # the walks for `atoms`, `sorts` and `vals`; its
+                            # four units per atom cover them.
+                            let numbers = array.from_list (list.reverse based.base.sides)
                             have list.length_reverse based.base.sides
-                            let checked = equality c atoms based.base.graph sides vals cands.list based.left
+                            let checked = equality c atoms based.base.graph numbers vals cands.list based.left
                             match checked.found
                                 Consistent      ->
                                     let a = arithmetic checked.graph atoms sorts vals checked.left
@@ -430,7 +430,8 @@ fn insert_all steps known -> r : steps~List Step, known~Steps, r~Steps
 # are the atoms and the clauses (the last first) of `inputs` so far, kept
 # for the next round to number only the new inputs (`rounds`).
 fn again p goal lim inputs table base done known shapes fresh left budget round -> r : p~Prepared c, goal~Term, lim~Limits,
-                                                                                       inputs~List Input, table~Atoms, kept c table, base~Base,
+                                                                                       inputs~List Input, table~Atoms, kept c table, base~Base, extends table.terms base.terms,
+                                                                                       shaped c base.terms base.sides,
                                                                                        done~List (List Nat),
                                                                                        list.length done == list.length inputs,
                                                                                        known~Steps,
@@ -795,8 +796,12 @@ enum Found
     Short
     NoWork
     # An atom's side that isn't a term of the atoms' e-graph (`Base`).
-    # Not expected: `based_on` adds every side it numbers, but that isn't
-    # stated (#1002). A bug if it happens; never an answer, and never a
+    # An exit for a fact that can't be stated yet, not a check standing
+    # for a proof the code needs (`euf.merge` has no precondition on its
+    # numbers): that `based_on` gives only numbers of its e-graph's terms
+    # needs a postcondition of `euf.add`, which #1002 stops. When it is
+    # fixed, that bound is a postcondition of `based_on`, and `Stray`,
+    # `Kinds.stray` and `split`'s `n` go. Never an answer, and never a
     # merge skipped.
     Stray
 
@@ -887,46 +892,89 @@ fn sort_of_sides c t -> r : c~Context, t~Term, r~Option term.Sort
 # it changes, `O(log size)` per `put`, as a `put` costs anyway; and that
 # is inside `euf.merge`'s closure, not charged, which its fuel bounds.
 # `sides` has an entry for each atom, the last numbered first.
-# Not stated: that each number of `sides` is one of `graph`'s terms, which
-# `euf.add` can't say yet (#1002), and that `graph` has no merge, which
-# `euf` has no way to say yet (#1003). `equality` relies on both: it checks the first
-# (`Stray`, never an answer); the second only `based_on`'s use of
-# `euf.add` alone gives.
+# `terms` are the atoms it has, the last numbered first: `rounds` keeps
+# them a tail of the table's (`extends`), and each of `sides` fits the atom
+# at its place (`shaped`). Not stated: that each number of `sides` is one
+# of `graph`'s terms, which `euf.add` can't say yet (#1002), so
+# `equality` ends at one that isn't (`Stray`); and that `graph` has no
+# merge, which `euf` has no way to say yet (#1003) and holds because
+# `based_on` only adds to it.
 record Base
     graph~euf.Egraph
+    terms~List Term
     sides~List Sides
-    count~Nat, count == list.length sides
+    count~Nat, count == list.length sides, count == list.length terms
 
 # An atom's terms in the e-graph: an equality's sides (not `Bool`s), a
-# predicate, or neither (any other atom).
+# predicate, or neither (any other atom). A predicate's number is read only
+# to tell it is a term of the e-graph (`Stray`); its term is there for
+# congruence.
 enum Sides
     Pair a b : a~Nat, b~Nat
     Single k : k~Nat
     Neither
 
 fn base_for -> r : r~Base
-    Base euf.empty [] 0
+    Base euf.empty [] [] 0
+
+# Whether `e` is what `based_on` gives for atom `t` under `c`: an
+# equality's sides (not `Bool`s) a `Pair`, a predicate a `Single`, any
+# other atom `Neither`. Not what their numbers are (#1002).
+fn fits c t e -> r : c~Context, t~Term, e~Sides, r~Bool
+    match sides t (sort_of_sides c t)
+        Some _ ->
+            match e
+                Pair _ _ -> True
+                _        -> False
+        None   ->
+            if is_predicate t
+                match e
+                    Single _ -> True
+                    _        -> False
+            else
+                e == Neither
+
+# Whether each of `es` fits the atom at the same place of `ts`.
+fn shaped c ts es -> r : c~Context, ts~List Term, es~List Sides, r~Bool
+    match (ts, es)
+        ([], [])           -> True
+        (t :: tr, e :: er) -> fits c t e and shaped c tr er
+        _                  -> False
+
+# Whether `new` is `old`, or longer: an `extends` is never shorter.
+lemma extends_length new old : new~List Term, old~List Term, extends new old
+    ensures new == old or list.length old < list.length new
+    proof
+        if new == old
+            auto
+        else
+            match new
+                []        -> auto
+                _ :: rest -> have extends_length rest old
 
 # `base` with the terms of the atoms of `ts` it hasn't added, and the work
 # left (`done` if it sufficed). `ts` and `ss` are the atoms and their
 # sorts, the last numbered first, `n` of them, ending with those of
 # `base`. Each atom's terms are charged before they are added
 # (`adding_cost`, against the leaves the e-graph has then): once, in the
-# round that first checks the atom.
+# round that first checks the atom. It recurses before it adds, as deep as
+# the atoms new to `base`, as `number_all` numbers them.
 record Extended
     base~Base
     left~Nat
     done~Bool
 
-fn based_on base ts ss n budget -> r : base~Base, ts~List Term, ss~List (Option term.Sort), n~Nat,
-                                       n == list.length ts, list.length ss == n, base.count <= n, budget~Nat, r~Extended,
-                                       r.left <= budget, not r.done or r.base.count == n
+fn based_on c base ts ss n budget -> r : c~Context, base~Base, shaped c base.terms base.sides, ts~List Term,
+                                         extends ts base.terms, ss~List (Option term.Sort), sorted_as c ts ss, n~Nat,
+                                         n == list.length ts, list.length ss == n, budget~Nat, r~Extended, r.left <= budget,
+                                         not r.done or r.base.terms == ts and shaped c ts r.base.sides
+    have extends_length ts base.terms
     if n == base.count
         Extended base budget True
     else
         match (ts, ss)
             (t :: tr, s :: sr) ->
-                let e = based_on base tr sr (n - 1) budget
+                let e = based_on c base tr sr (n - 1) budget
                 if not e.done
                     e
                 else
@@ -939,7 +987,7 @@ fn based_on base ts ss n budget -> r : base~Base, ts~List Term, ss~List (Option 
                             else
                                 let (g1, a) = euf.add g x
                                 let (g2, b) = euf.add g1 y
-                                Extended (Base g2 (Pair a b :: e.base.sides) (e.base.count + 1)) (e.left - cost) True
+                                Extended (Base g2 (t :: e.base.terms) (Pair a b :: e.base.sides) (e.base.count + 1)) (e.left - cost) True
                         None        ->
                             if is_predicate t
                                 let cost = adding_cost g [t]
@@ -947,9 +995,9 @@ fn based_on base ts ss n budget -> r : base~Base, ts~List Term, ss~List (Option 
                                     Extended e.base 0 False
                                 else
                                     let (g1, k) = euf.add g t
-                                    Extended (Base g1 (Single k :: e.base.sides) (e.base.count + 1)) (e.left - cost) True
+                                    Extended (Base g1 (t :: e.base.terms) (Single k :: e.base.sides) (e.base.count + 1)) (e.left - cost) True
                             else
-                                Extended (Base g (Neither :: e.base.sides) (e.base.count + 1)) e.left True
+                                Extended (Base g (t :: e.base.terms) (Neither :: e.base.sides) (e.base.count + 1)) e.left True
             _                  -> Extended base 0 False
 
 # The equalities assigned true merged, in order.
@@ -2182,25 +2230,44 @@ check not (number_all term.empty (atoms_for 1) [Input [EQ_XY] (Fact 0)] [] (sort
 
 # The atoms' terms in the e-graph (`based_on`): an equality's sides, not a
 # `Bool` equality's or a comparison's, each term once (`x` of `(= x x)`).
-let BASE = based_on base_for KINDS.atoms.terms KINDS.atoms.sorts KINDS.atoms.count 1000
+# `based_on` where its preconditions hold.
+fn base_of c base ts ss budget -> r : c~Context, base~Base, ts~List Term, ss~List (Option term.Sort), budget~Nat, r~Extended
+    if shaped c base.terms base.sides and extends ts base.terms and sorted_as c ts ss and list.length ss == list.length ts
+        based_on c base ts ss (list.length ts) budget
+    else
+        Extended base 0 False
+
+let BASE = base_of WITH_D base_for KINDS.atoms.terms KINDS.atoms.sorts 1000
 check BASE.done and BASE.base.count == 4 and euf.size BASE.base.graph == 3
 check BASE.base.sides == [Neither, Pair 2 2, Neither, Pair 0 1]
 check BASE.left == 1000 - adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - adding_cost euf.empty [App (Fun 0) [], App (Fun 0) []]
 # The next round: the atoms already there cost nothing, a new one its
 # terms, and its sides that are there keep their numbers.
-check BASE.base.count <= 4 and (based_on BASE.base KINDS.atoms.terms KINDS.atoms.sorts 4 1000).left == 1000
+check (base_of WITH_D BASE.base KINDS.atoms.terms KINDS.atoms.sorts 1000).left == 1000
 let EQ_13 = cert.eq (App (Num 1) []) (App (Num 3) [])
-let NEXT = if BASE.base.count <= 5 then based_on BASE.base (EQ_13 :: KINDS.atoms.terms) (Some term.Int :: KINDS.atoms.sorts) 5 1000 else Extended base_for 0 False
+let NEXT = base_of WITH_D BASE.base (EQ_13 :: KINDS.atoms.terms) (Some term.Int :: KINDS.atoms.sorts) 1000
 check NEXT.done and NEXT.base.sides == Pair 0 3 :: BASE.base.sides and euf.size NEXT.base.graph == 4
 check NEXT.left == 1000 - adding_cost BASE.base.graph [App (Num 1) [], App (Num 3) []]
 # A round's merges stay out of the base the next round starts from.
 check euf.equal (merged BASE.base.graph [(0, 1, EQ_INT)]) 0 1 and not (euf.equal BASE.base.graph 0 1)
 # Running out exactly at an atom's terms.
-check (based_on base_for [EQ_INT] [Some term.Int] 1 (adding_cost euf.empty [App (Num 1) [], App (Num 2) []])).done
-check not (based_on base_for [EQ_INT] [Some term.Int] 1 (adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - 1)).done
+check (base_of WITH_D base_for [EQ_INT] [Some term.Int] (adding_cost euf.empty [App (Num 1) [], App (Num 2) []])).done
+check not (base_of WITH_D base_for [EQ_INT] [Some term.Int] (adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - 1)).done
 # A side that isn't a term of the e-graph ends the check (`Stray`), and
 # isn't merged.
 let STRAY_ATOMS = array.from_list [EQ_INT]
 let STRAY_SIDES = array.from_list [Pair 5 6]
 check len STRAY_SIDES == len STRAY_ATOMS
       and (equality WITH_D STRAY_ATOMS euf.empty STRAY_SIDES (array.from_list [True]) [] 1000).found == Stray
+# The same through an equality assigned false, whose sides aren't merged
+# but compared.
+check len STRAY_SIDES == len STRAY_ATOMS
+      and (equality WITH_D STRAY_ATOMS euf.empty STRAY_SIDES (array.from_list [False]) [] 1000).found == Stray
+# A predicate (`p`, a `Bool` constant) is added as itself (`Single`).
+let WITH_P = match term.context [term.DeclareFun (term.FunDecl b"p" [] term.Bool term.Constant)]
+    Ok c  -> c
+    Err _ -> term.empty
+let HOLDS = App (Fun 0) []
+let PREDICATE = base_of WITH_P base_for [HOLDS] [None] 1000
+check is_predicate HOLDS and PREDICATE.done and PREDICATE.base.sides == [Single 0]
+check PREDICATE.left == 1000 - adding_cost euf.empty [HOLDS]
