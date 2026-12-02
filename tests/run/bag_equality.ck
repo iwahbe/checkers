@@ -17,12 +17,13 @@ fn present xs ys -> n : xs~Array Nat, ys~Array Nat, xs == ys, n~Nat, n == 1
 fn words n -> r : n~Nat, r~Array Nat
     array.from_list [n, 2]
 
-fn shown xs ys term : xs~Array Nat, ys~Array Nat, xs == ys, term~Term
-    terminal.print_line (debug (present xs ys)) term
-    terminal.print_line (debug (bag.of [xs, ys])) term
+fn shown xs ys term -> r : xs~Array Nat, ys~Array Nat, xs == ys, term~Term, r~Io Unit
+    do
+        terminal.print_line (debug (present xs ys)) term
+        terminal.print_line (debug (bag.of [xs, ys])) term
 
-fn same xs ys term : xs~Array Nat, ys~Array Nat, term~Term
-    if xs == ys then shown xs ys term else ()
+fn same xs ys term -> r : xs~Array Nat, ys~Array Nat, term~Term, r~Io Unit
+    if xs == ys then shown xs ys term else pure ()
 
 # Its elements are shown in order of their values.
 export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode

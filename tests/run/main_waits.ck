@@ -14,27 +14,33 @@ import std.string (debug)
 import std.proc (Streams, Spawned, Pipe, Discard)
 
 # Write a line to the file and close it.
-fn send w : w~File
-    let (_, w) = files.write_line "ping" w
-    let _ = files.close w
-    ()
+fn send w -> r : w~File, r~Io Unit
+    do
+        (_, w) <- files.write_line "ping" w
+        files.close w
+        pure ()
 
 export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { term, proc = p, sched } = sys
-    match proc.spawn "cat" [] (Streams Pipe Pipe Discard) p
-        Err e                              ->
-            terminal.print_line ("spawn failed: " ++ files.describe e) term
-            Failure 1
-        Ok (Spawned child input output ()) ->
-            let _ = future.fork sched $ \_ ->
-                send input
-            let (line, output) = files.read_line output
-            let _ = files.close output
-            let _ = proc.wait child
-            match line
-                Ok (Some l) ->
-                    terminal.print_line ("main read: " ++ debug l) term
-                    Success
-                _           ->
-                    terminal.print_line "main read nothing" term
-                    Failure 1
+    do
+        spawned <- proc.spawn "cat" [] (Streams Pipe Pipe Discard) p
+        match spawned
+            Err e                              ->
+                do
+                    terminal.print_line ("spawn failed: " ++ files.describe e) term
+                    pure (Failure 1)
+            Ok (Spawned child input output ()) ->
+                do
+                    future.fork sched (send input)
+                    (line, output) <- files.read_line output
+                    files.close output
+                    proc.wait child
+                    match line
+                        Ok (Some l) ->
+                            do
+                                terminal.print_line ("main read: " ++ debug l) term
+                                pure Success
+                        _           ->
+                            do
+                                terminal.print_line "main read nothing" term
+                                pure (Failure 1)

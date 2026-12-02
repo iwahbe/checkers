@@ -15,27 +15,30 @@ let WIDE = [-18446744073709551616, -9223372036854775809, -9223372036854775808, 9
             18446744073709551616, -1000000000000000000000000000000, 1000000000000000000000000000000]
 
 # `m` at `k` exponents from `e` up, one per line.
-fn upto m e k term -> r : m~Int, e~Int, k~Nat, term~Term, r~Unit
+fn upto m e k term -> r : m~Int, e~Int, k~Nat, term~Term, r~Io Unit
     if k > 0
-        terminal.print_line (decimal.render (decimal.scaled m e)) term
-        upto m (e + 1) (k - 1) term
-    else
-        ()
-
-fn each ms term -> r : ms~List Int, term~Term, r~Unit
-    match ms
-        []        -> ()
-        m :: rest ->
-            upto m (-45) 91 term
-            at m WIDE term
-            each rest term
-
-fn at m es term -> r : m~Int, es~List Int, term~Term, r~Unit
-    match es
-        []        -> ()
-        e :: rest ->
+        do
             terminal.print_line (decimal.render (decimal.scaled m e)) term
-            at m rest term
+            upto m (e + 1) (k - 1) term
+    else
+        pure ()
+
+fn each ms term -> r : ms~List Int, term~Term, r~Io Unit
+    match ms
+        []        -> pure ()
+        m :: rest ->
+            do
+                upto m (-45) 91 term
+                at m WIDE term
+                each rest term
+
+fn at m es term -> r : m~Int, es~List Int, term~Term, r~Io Unit
+    match es
+        []        -> pure ()
+        e :: rest ->
+            do
+                terminal.print_line (decimal.render (decimal.scaled m e)) term
+                at m rest term
 
 export fn main args sys -> code
     do

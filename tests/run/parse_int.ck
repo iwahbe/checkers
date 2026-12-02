@@ -16,11 +16,12 @@ fn shown r -> t : Seq s, r~Result NumberError (Int, s), t~String
         Ok (n, rest) -> display n [] ++ ", " ++ debug (Seq.size rest) ++ " left"
         Err e        -> debug e
 
-fn both b term -> r : b~Bytes, term~Term, r~Unit
-    terminal.print_line (shown (Parsable.parse b Int Int)) term
-    terminal.print_line (shown (Parsable.parse (array.to_list b) Int Int)) term
+fn both b term -> r : b~Bytes, term~Term, r~Io Unit
+    do
+        terminal.print_line (shown (Parsable.parse b Int Int)) term
+        terminal.print_line (shown (Parsable.parse (array.to_list b) Int Int)) term
 
-fn back n term -> r : n~Int, term~Term, r~Unit
+fn back n term -> r : n~Int, term~Term, r~Io Unit
     terminal.print_line (shown (Parsable.parse (display n [] ++ ")") Int Int)) term
 
 export fn main args sys -> code

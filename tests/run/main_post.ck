@@ -5,5 +5,5 @@ module main_post
 import std.system (System, ExitCode)
 import std.io (Io)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode, code == Failure 4
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode, code == pure (Failure 4)
     pure (Failure 4)

@@ -12,7 +12,7 @@ import std.array
 import std.list
 import std.string (debug)
 
-fn show x term -> r : x~a, term~Term, r~Unit
+fn show x term -> r : x~a, term~Term, r~Io Unit
     terminal.print_line (debug x) term
 
 fn bytes_of args -> r : args~List String, r~List Bytes
@@ -22,12 +22,13 @@ fn bytes_of args -> r : args~List String, r~List Bytes
 fn compare xs ys -> r : Ord a, xs~a, ys~a, r~String
     if xs < ys then "<" else if ys < xs then ">" else "=="
 
-fn pairs bs term -> r : bs~List Bytes, term~Term, r~Unit
+fn pairs bs term -> r : bs~List Bytes, term~Term, r~Io Unit
     match bs
         x :: y :: rest ->
-            terminal.print_line (debug x ++ " " ++ compare x y ++ " " ++ debug y) term
-            pairs rest term
-        _              -> ()
+            do
+                terminal.print_line (debug x ++ " " ++ compare x y ++ " " ++ debug y) term
+                pairs rest term
+        _              -> pure ()
 
 # `n` sevens, stored a byte each.
 fn sevens n -> r : n~Nat, r~Bytes, len r == n

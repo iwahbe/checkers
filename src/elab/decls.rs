@@ -2845,7 +2845,7 @@ impl Elab {
                         self.resource_vars.insert((*did, name), (span, shown));
                     }
                     let builtin = is_builtin(body);
-                    if builtin && (self.signature_effects(*did) || self.never_known(*did)) {
+                    if builtin && self.never_known(*did) {
                         self.g.run_time_only.borrow_mut().insert(*did);
                     }
                     if builtin && !self.stdlib_mode {

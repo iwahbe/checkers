@@ -1041,7 +1041,6 @@ impl KnownCache {
             Tm::PrimApp(op, ts) => {
                 let name = match op {
                     Prim::Builtin(n) => format!("B{}", escape(n)),
-                    Prim::Effect(n) => format!("X{n}"),
                     op => format!("{op:?}"),
                 };
                 tok(out, &format!("R{}", ts.len()));
@@ -1153,8 +1152,6 @@ impl KnownCache {
                         let name = toks.next()?;
                         let op = if let Some(n) = name.strip_prefix('B') {
                             Prim::Builtin(unescape(n).into())
-                        } else if let Some(n) = name.strip_prefix('X') {
-                            Prim::Effect(n.parse().ok()?)
                         } else {
                             prim_named(name)?
                         };

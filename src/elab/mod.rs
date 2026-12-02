@@ -183,15 +183,12 @@ pub struct Local {
     /// one defined by a value alone.
     pub def: Option<Rc<Tm>>,
     /// For a bound local that is a part of a value taken apart (a field a
-    /// `match` takes, a `try`'s payload): the term of that value, over the
-    /// locals before it. What its value refers to, it may refer to.
+    /// `match` takes): the term of that value, over the locals before it.
+    /// What its value refers to, it may refer to.
     pub part_of: Option<Rc<Tm>>,
     /// What it is known to be at compile time, once asked
     /// (`Elab::known_local`).
     pub known: std::cell::OnceCell<Option<Rc<Tm>>>,
-    /// The bound locals its value refers to, by level, outermost first,
-    /// once asked (`Elab::local_refers`).
-    pub refers: std::cell::OnceCell<Rc<[usize]>>,
 }
 
 /// A type application whose conditions on its parameters are asked later
@@ -277,7 +274,7 @@ impl Cx {
         self.bound.push(l);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default(), refers: Default::default() });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default() });
         l
     }
     pub fn define(&mut self, name: &str, ty: Val, val: Val, mult: Mult) -> usize {
@@ -290,7 +287,7 @@ impl Cx {
         self.env.push(val);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default(), refers: Default::default() });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default() });
         l
     }
     /// `define`, by term `def` (over the locals before it) whose value is `val`.
@@ -1147,8 +1144,6 @@ pub struct Elab {
     /// written: checked to be pure once the module's bodies are checked and
     /// their types known (§8.6).
     pub pending_par: Vec<(Cx, Tm, Span)>,
-    /// Calls with effects numbered so far (`Prim::Effect`, §7.1).
-    pub effect_count: u32,
     /// Calls of classes' functions, and dictionaries found through a
     /// refinement alias, to check at the end of the module (#226).
     pub class_calls: Vec<PendingPre>,
@@ -1193,6 +1188,9 @@ pub struct Elab {
     /// The argument being checked: its span, the function it is passed to
     /// and the parameter's name, if it has one.
     pub arg_dest: Option<(Span, String, Option<String>, bool)>,
+    /// The types of the values a `do` block's line's call of a named
+    /// function is given, for what its parameter binds (§8.5).
+    pub do_line_given: Option<Vec<Val>>,
     /// In a function's body, the type variables (by level) of its `own`
     /// parameters: each may be a resource there (§8.4).
     pub own_tyvars: Vec<usize>,
@@ -1407,7 +1405,6 @@ impl Elab {
             pending_new: Vec::new(),
             settled_metas: 0,
             pending_par: Vec::new(),
-            effect_count: 0,
             class_calls: Vec::new(),
             alias_dicts: Vec::new(),
             class_value_uses: Vec::new(),
@@ -1428,6 +1425,7 @@ impl Elab {
             class_types_at_inst: HashSet::new(),
             part_reported: HashSet::new(),
             arg_dest: None,
+            do_line_given: None,
             own_tyvars: Vec::new(),
             fn_result: false,
             lam_doms: None,
@@ -2499,6 +2497,11 @@ impl Elab {
                 ty
             }
         }
+    }
+
+    /// Whether `ty` is an action, `Io a` or `own (Io a)`.
+    pub fn is_action(&self, ty: &Val) -> bool {
+        matches!(self.force(ty), Val::TyCon(t, _) if Some(t) == self.g.well_known.io || Some(t) == self.g.well_known.io_once)
     }
 
     /// `ty`, an action (`Io a`), run exactly once: `own (Io a)`; `None` if

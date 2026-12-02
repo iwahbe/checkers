@@ -16,9 +16,10 @@ fn shown r -> t : Seq s, r~Result DecimalError (Decimal, s), t~String
         Ok (d, rest) -> decimal.render d ++ ", " ++ debug (Seq.size rest) ++ " left"
         Err e        -> debug e
 
-fn both b term -> r : b~Bytes, term~Term, r~Unit
-    terminal.print_line (shown (Parsable.parse b Decimal Int)) term
-    terminal.print_line (shown (Parsable.parse (array.to_list b) Decimal Int)) term
+fn both b term -> r : b~Bytes, term~Term, r~Io Unit
+    do
+        terminal.print_line (shown (Parsable.parse b Decimal Int)) term
+        terminal.print_line (shown (Parsable.parse (array.to_list b) Decimal Int)) term
 
 export fn main args sys -> code
     do

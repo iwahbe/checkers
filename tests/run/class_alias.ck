@@ -35,11 +35,12 @@ fn twice u -> n : u~Int, n~Nat
     made u + made u
 
 export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
-    let term = sys.term
-    terminal.print_line (debug (at_nat 5)) term
-    terminal.print_line (debug (at_nat (-5))) term
-    terminal.print_line (debug (twice 3)) term
-    match Read.read 3 Nat
-        Some v -> terminal.print_line (debug v) term
-        None   -> terminal.print_line "none" term
-    Success
+    do
+        let term = sys.term
+        terminal.print_line (debug (at_nat 5)) term
+        terminal.print_line (debug (at_nat (-5))) term
+        terminal.print_line (debug (twice 3)) term
+        match Read.read 3 Nat
+            Some v -> terminal.print_line (debug v) term
+            None   -> terminal.print_line "none" term
+        pure Success

@@ -116,7 +116,7 @@ impl Op {
             Prim::Index => Op::Index,
             Prim::Par => Op::Par,
             Prim::When => Op::When,
-            Prim::Builtin(_) | Prim::Forall | Prim::Effect(_) => return None,
+            Prim::Builtin(_) | Prim::Forall => return None,
         })
     }
 }
@@ -421,10 +421,6 @@ impl<'g> Compiler<'g> {
                     let mut xs: Vec<Arc<Ir>> = args.iter().map(|a| Arc::new(shift(&self.compile(a), 1, 0))).collect();
                     xs.push(Arc::new(Ir::Var(0)));
                     return Ir::Lam(self.owner, Arc::new(Ir::Prim(Op::When, xs, false)));
-                }
-                // A call with effects is the call (§7.1).
-                if let (Prim::Effect(_), [x]) = (p, &args[..]) {
-                    return self.go(x);
                 }
                 // The flag: `Nat` subtraction (checked), or indexing an
                 // `Array U8`, whose element is a byte (#624).

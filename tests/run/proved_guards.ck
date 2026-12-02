@@ -25,25 +25,26 @@ fn positive a b -> r : a~Int, b~Int, 1 <= b, r~Int
 fn byte_at bs i -> r : bs~Bytes, i~Nat, i < len bs, r~Nat
     bs[i] * bs[i] + bs[i] * 2 + i
 
-fn swap x y sched -> r : x~Cown Nat, y~Cown Nat, x != y, sched~Sched, r~Unit
+fn swap x y sched -> r : x~Cown Nat, y~Cown Nat, x != y, sched~Sched, r~Io Unit
     when a = x, b = y using sched
-        (b + 1, a + 1)
-    ()
+        pure (b + 1, a + 1)
 
-fn line n term : n~Int, term~Term
+fn line n term -> r : n~Int, term~Term, r~Io Unit
     terminal.print_line (debug n) term
 
 export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { term, sched } = sys
-    # Given through `blackbox`, or the calls would be computed when compiling.
-    line (nat_less (blackbox 10) (blackbox 3)) term
-    line (nonzero (blackbox 17) (blackbox (-5))) term
-    line (positive (blackbox 17) (blackbox 5)) term
-    line (byte_at b"abc" (blackbox 1)) term
-    let c = cown.new 1 sched
-    let d = cown.new 2 sched
-    swap c d sched
-    when a = c, b = d using sched
-        terminal.print_line (debug a ++ " " ++ debug b) term
-        (a, b)
-    Success
+    do
+        # Given through `blackbox`, or the calls would be computed when compiling.
+        line (nat_less (blackbox 10) (blackbox 3)) term
+        line (nonzero (blackbox 17) (blackbox (-5))) term
+        line (positive (blackbox 17) (blackbox 5)) term
+        line (byte_at b"abc" (blackbox 1)) term
+        c <- cown.new 1 sched
+        d <- cown.new 2 sched
+        swap c d sched
+        when a = c, b = d using sched
+            do
+                terminal.print_line (debug a ++ " " ++ debug b) term
+                pure (a, b)
+        pure Success

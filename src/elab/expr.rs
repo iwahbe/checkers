@@ -1388,8 +1388,6 @@ impl Elab {
         if !self.check_comptime_call(cx, &t, &args, e.span) {
             return (Tm::Error, Val::Error);
         }
-        // A call with effects is a value of its own (§7.1).
-        let t = self.mark_effects(cx, t, &ty, (&ft, &fty));
         let ty = self.partial_once(cx, &t, applied, ty);
         (t, ty)
     }
@@ -3433,6 +3431,7 @@ impl Elab {
     fn lambda_against(&mut self, cx: &mut Cx, span: Span, pats: &[ast::Pattern], body: ArmBody, pi: (Mult, &Val, &Closure, bool), exp: &Val, tail: bool) -> Tm {
         let (m, a, c, once) = pi;
         let do_line = matches!(body, ArmBody::Rest(..));
+        let given = if do_line { self.do_line_given.take() } else { None };
         let map_sub = self.map_elem_sub.take();
         let p = &pats[0];
         let (name, simple) = match &p.kind {
@@ -3487,6 +3486,13 @@ impl Elab {
         }
         cx.locals[l].sub = map_sub.map(|e| e.p);
         cx.locals[l].sub_cond = map_sub.and_then(|e| e.cond);
+        // The cowns a call's action makes are new (§8.5): the rest of the
+        // block is built before the action runs, so every cown in scope
+        // existed before.
+        if let Some(given) = given {
+            let ty = cx.locals[l].ty.clone();
+            self.assume_new_cowns(cx, &Val::var(l), &ty, &given, l);
+        }
         if simple && name != "_" {
             self.bound_at(cx, l, p.span);
         }
@@ -3632,7 +3638,7 @@ impl Elab {
         if let Some(own) = self.instance_own_param(cx, bind, &f, &fty, 0) {
             fty = own;
         }
-        let (f1, ty1) = if self.line_fits(cx, act, &aty) { self.apply_tm(cx, f, fty, at, &aty, act.span) } else { (Tm::Error, Val::Error) };
+        let (f1, ty1) = if self.line_fits(cx, act, &aty) { self.apply_tm(cx, f, fty, at.clone(), &aty, act.span) } else { (Tm::Error, Val::Error) };
         let ty1 = self.instance_own_param(cx, bind, &f1, &ty1, 1).unwrap_or(ty1);
         let kmult = match self.force(&ty1) {
             Val::Pi(_, km, ..) => km,
@@ -3655,6 +3661,9 @@ impl Elab {
             return Tm::Error;
         };
         let kexp = Val::Pi(Rc::from("_"), m, Icit::Expl, a.clone(), c.clone(), once);
+        // What the line's action gives: new cowns, where it is a call of a
+        // named function (§8.5).
+        self.do_line_given = if self.is_action(&aty) { self.action_given(cx, &at) } else { None };
         let k = self.lambda_against(cx, pat.span, std::slice::from_ref(pat), ArmBody::Rest(rest, result), (m, &a, &c, once), &kexp, false);
         Tm::App(Rc::new(f1), Rc::new(k), Icit::Expl, kmult, crate::core::Pos::new(act.span))
     }

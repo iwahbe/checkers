@@ -318,16 +318,17 @@ impl Elab {
         }
     }
 
-    /// The facts about `v`, the value of a call with effects of type `ty`
-    /// given values of types `given` (§7.1): each cown in it of a type no
-    /// value given can reach differs from every cown of its type in scope.
+    /// The facts about `v`, of type `ty`, what a `do` block's line binds of
+    /// the action a call made given values of types `given` (§8.5): each
+    /// cown in it of a type no value given can reach differs from every cown
+    /// of its type in the first `scope` locals, those in scope at the line.
     ///
     /// Where a type in question still has an unknown in it, the fact waits
     /// for the module's types to be known (`decide_new_cowns`): an unknown
     /// in an argument's type may turn out to be a cown's, and two content
     /// types may turn out to be one. An unknown for it stands in the facts
     /// in scope until then.
-    pub(super) fn assume_new_cowns(&mut self, cx: &mut Cx, v: &Val, ty: &Val, given: &[Val]) {
+    pub(super) fn assume_new_cowns(&mut self, cx: &mut Cx, v: &Val, ty: &Val, given: &[Val], scope: usize) {
         let lvl = cx.lvl();
         let unknown = |e: &Elab, t: &Val| has_meta(&quote(&e.g, lvl, t));
         let mut mine = Vec::new();
@@ -346,8 +347,9 @@ impl Elab {
         if new.is_empty() {
             return;
         }
+        let scope_lvl = scope;
         let mut scope = Vec::new();
-        for k in 0..lvl {
+        for k in 0..scope_lvl {
             if matches!(self.force(&cx.locals[k].ty), Val::Univ(_) | Val::Pi(..)) {
                 continue;
             }

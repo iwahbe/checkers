@@ -12,10 +12,12 @@ import std.bytes
 import std.string (debug)
 
 partial fn show_run program args input p term -> r : program~String, args~List String, input~Bytes,
-                                                     p~Proc, term~Term, r~Unit
-    match proc.run program args input p
-        Ok o  -> terminal.print_line ("code " ++ debug o.code ++ ", out " ++ debug o.stdout ++ ", err " ++ debug o.stderr) term
-        Err e -> terminal.print_line ("can't run " ++ program ++ ": " ++ files.describe e) term
+                                                     p~Proc, term~Term, r~Io Unit
+    do
+        ran <- proc.run program args input p
+        match ran
+            Ok o  -> terminal.print_line ("code " ++ debug o.code ++ ", out " ++ debug o.stdout ++ ", err " ++ debug o.stderr) term
+            Err e -> terminal.print_line ("can't run " ++ program ++ ": " ++ files.describe e) term
 
 # A child that writes far more than a pipe holds, while its input is still
 # being written: `run` reads and writes at once, so nothing stalls.
@@ -28,27 +30,40 @@ fn blocks n -> bs : n~Nat, bs~List Bytes
 
 export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { term, proc = p } = sys
-    show_run "tr" ["a-z", "A-Z"] b"shout\n" p term
-    show_run "sh" ["-c", "echo out; echo err >&2; exit 3"] b"" p term
-    show_run "no-such-program-checkers" [] b"" p term
-    match proc.run "sh" ["-c", "cat; echo done >&2"] (big 16384) p
-        Ok o  -> terminal.print_line ("big: " ++ debug (len o.stdout) ++ " out, " ++ debug (len o.stderr) ++ " err") term
-        Err e -> terminal.print_line (files.describe e) term
-    # Both directions piped; standard error shared with this program.
-    match proc.spawn "sh" ["-c", "read x; echo got $x; echo to stderr >&2"] (Streams Pipe Pipe Inherit) p
-        Ok (Spawned child to from ()) ->
-            let (_, to) = files.write_line "hello" to
-            let _ = files.close to
-            let (got, from) = files.read_rest from
-            let _ = files.close from
-            terminal.print_line (debug got ++ ", " ++ debug (proc.wait child)) term
-        Err e                         -> terminal.print_line (files.describe e) term
-    # Output discarded; only the exit code.
-    match proc.spawn "sh" ["-c", "echo nobody sees this; exit 5"] (Streams Discard Discard Discard) p
-        Ok (Spawned child () () ()) -> terminal.print_line ("discarded, " ++ debug (proc.wait child)) term
-        Err e                       -> terminal.print_line (files.describe e) term
-    # Output shared with this program, after what it has printed so far.
-    match proc.spawn "echo" ["inherited"] (Streams Inherit Inherit Inherit) p
-        Ok (Spawned child () () ()) -> terminal.print_line ("then " ++ debug (proc.wait child)) term
-        Err e                       -> terminal.print_line (files.describe e) term
-    Success
+    do
+        show_run "tr" ["a-z", "A-Z"] b"shout\n" p term
+        show_run "sh" ["-c", "echo out; echo err >&2; exit 3"] b"" p term
+        show_run "no-such-program-checkers" [] b"" p term
+        ran <- proc.run "sh" ["-c", "cat; echo done >&2"] (big 16384) p
+        match ran
+            Ok o  -> terminal.print_line ("big: " ++ debug (len o.stdout) ++ " out, " ++ debug (len o.stderr) ++ " err") term
+            Err e -> terminal.print_line (files.describe e) term
+        # Both directions piped; standard error shared with this program.
+        both <- proc.spawn "sh" ["-c", "read x; echo got $x; echo to stderr >&2"] (Streams Pipe Pipe Inherit) p
+        match both
+            Ok (Spawned child to from ()) ->
+                do
+                    (_, to) <- files.write_line "hello" to
+                    files.close to
+                    (got, from) <- files.read_rest from
+                    files.close from
+                    waited <- proc.wait child
+                    terminal.print_line (debug got ++ ", " ++ debug waited) term
+            Err e                         -> terminal.print_line (files.describe e) term
+        # Output discarded; only the exit code.
+        discarded <- proc.spawn "sh" ["-c", "echo nobody sees this; exit 5"] (Streams Discard Discard Discard) p
+        match discarded
+            Ok (Spawned child () () ()) ->
+                do
+                    waited <- proc.wait child
+                    terminal.print_line ("discarded, " ++ debug waited) term
+            Err e                       -> terminal.print_line (files.describe e) term
+        # Output shared with this program, after what it has printed so far.
+        inherited <- proc.spawn "echo" ["inherited"] (Streams Inherit Inherit Inherit) p
+        match inherited
+            Ok (Spawned child () () ()) ->
+                do
+                    waited <- proc.wait child
+                    terminal.print_line ("then " ++ debug waited) term
+            Err e                       -> terminal.print_line (files.describe e) term
+        pure Success

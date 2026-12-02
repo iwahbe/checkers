@@ -10,7 +10,7 @@ import std.terminal
 import std.array
 import std.string (debug)
 
-fn show xs term -> r : xs~Array a, term~Term, r~Unit
+fn show xs term -> r : xs~Array a, term~Term, r~Io Unit
     terminal.print_line (debug (array.to_list xs) ++ " as " ++ debug xs) term
 
 # Generic: the element type is a parameter, so its layout comes from the
