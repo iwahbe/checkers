@@ -1345,7 +1345,7 @@ impl Elab {
                         // The instance isn't known yet, and one of the
                         // class's takes this argument `own`: the argument
                         // first, which may decide it (`bind act k`).
-                        None if !ready.contains_key(&k) && self.some_instance_owns(d, k) => {
+                        None if !ready.contains_key(&k) && matches!(self.force(&ty), Val::Pi(_, Mult::Many, ..)) && self.some_instance_owns(d, k) => {
                             let r = self.infer(cx, a);
                             if let Val::Pi(_, _, Icit::Expl, dom, ..) = self.force(&ty) {
                                 let _ = unify(&self.g, cx.lvl(), &dom, &r.1);
