@@ -4242,6 +4242,9 @@ impl Elab {
                         (true, Mult::One, Mult::Many, Val::TyCon(a, xs), Val::TyCon(b, _)) if Some(a) == self.g.well_known.io_once && Some(b) == self.g.well_known.io => {
                             (Rc::new(Val::TyCon(b, xs)), Mult::Many)
                         }
+                        // So may any other parameter: used exactly once, it
+                        // may be given a resource (`pure x` at `Io`).
+                        (true, Mult::One, Mult::Many, _, _) => (d1.clone(), Mult::Many),
                         _ => (d1.clone(), *m1),
                     };
                     let own_differs = self.once_lost(lvl, &compared, d2) || self.once_lost(lvl, d2, &compared);

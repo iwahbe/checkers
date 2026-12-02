@@ -1749,6 +1749,12 @@ impl Elab {
                             *changed = true;
                             (Mult::Many, Rc::new(Tm::TyConApp(*io, xs.clone())))
                         }
+                        // Any other parameter used exactly once (`pure x`
+                        // at `Io`).
+                        (Icit::Expl, Mult::Many, Mult::One, _, _) => {
+                            *changed = true;
+                            (Mult::Many, da.clone())
+                        }
                         _ => (*ma, da.clone()),
                     };
                     Tm::Pi(x.clone(), m, *ia, d, Rc::new(relax(eb, ab, changed, io_once)), *o)

@@ -20,12 +20,12 @@ export abstract enum Io +a
 # in every other way.
 enum IoOnce a
 
-# `pure x` does nothing and gives `x`; `bind act k` runs `act`, then the
-# action `k` makes of what it gave. `k` is called exactly once, so it may
-# hold a resource. The laws are axioms: actions are equal when they do the
+# `pure x` does nothing and gives `x`, which may be a resource; `bind act
+# k` runs `act`, then the action `k` makes of what it gave. `k` is called
+# exactly once, so it may hold a resource. The laws are axioms: actions are equal when they do the
 # same, and the prover sees nothing of what an action does.
 instance Monad Io
-    fn pure x
+    fn pure x -> r : x~own a, r~Io a
         __builtin
     fn bind act k -> r : act~own (Io a), k~own (a -> Io b), r~Io b
         __builtin
