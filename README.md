@@ -71,7 +71,7 @@ cargo test                                    # unit + golden tests
 UPDATE_GOLDEN=1 cargo test --test golden      # accept new golden output (review the diff!)
 ```
 
-Golden tests live in `tests/parse/` (syntax tree), `tests/check/` (parse diagnostics) and `tests/types/` (type-checker contract: accepted and rejected programs): each `NAME.ck` has a `NAME.out`. `tests/run/NAME.args` runs a program (first line) with arguments (other lines) and stdin `NAME.in`; `NAME.out` holds its stdout, stderr and exit code (SPEC §13.6). Every file in `examples/` must check with no diagnostics.
+Golden tests live in `tests/parse/` (syntax tree), `tests/check/` (parse diagnostics) and `tests/types/` (type-checker contract: accepted and rejected programs): each `NAME.ck` has a `NAME.out`. `tests/run/NAME.args` runs a program (first line) with arguments (other lines) and stdin `NAME.in`, with `ckc run --threads 1`; `NAME.out` holds its stdout, stderr and exit code (SPEC §13.6). Tests of the compiler use `ckc` directly; tests of the tools written in Checkers (`tests/fmt/`, `tests/tool/`, `tests/doc/`, `tests/lsp/`) use `checkers` (SPEC §12). Every file in `examples/` must check with no diagnostics.
 
 ## CI and releases
 

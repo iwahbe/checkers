@@ -42,10 +42,7 @@ fn branch_later_twice file c -> r : file~File, c~Bool, r~Io Unit
 fn done file -> k : file~File, k~Io (Unit -> Io Unit)
     do
         close file
-        pure ignore
-
-fn ignore u -> r : u~Unit, r~Io Unit
-    pure ()
+        pure (\_ -> pure ())
 
 # Close `f`, whatever closing gives.
 fn close f -> r : f~File, r~Io Unit

@@ -10,18 +10,18 @@ error[E0201]: type mismatch: expected `Nat`, found `Unit`
 15 |         () -> 1
    |         ^^ this pattern has type `Unit`
 
-error[E0241]: `Some` is a constructor of `Option`, but the value being matched has type `Int`
+error[E0241]: `Some` is a constructor of `Option`, but the value being matched has type `Nat`
   --> literal_wrong_pattern.ck:21:9
    |
 21 |         Some _ -> 1
-   |         ^^^^^^ expected a `Int` pattern
+   |         ^^^^^^ expected a `Nat` pattern
 
-error[E0241]: `Nil` is a constructor of `List`, but the value being matched has type `Int`
+error[E0241]: `Nil` is a constructor of `List`, but the value being matched has type `Nat`
   --> literal_wrong_pattern.ck:27:9
    |
 27 |         [] -> 1
-   |         ^^ expected a `Int` pattern
-   = help: `[]` and `x :: rest` take apart a list, or a value of a type with a `Seq` instance; `Int` has none
+   |         ^^ expected a `Nat` pattern
+   = help: `[]` and `x :: rest` take apart a list, or a value of a type with a `Seq` instance; `Nat` has none
 
 error[E0201]: type mismatch: expected `String`, found `(_, _)`
   --> literal_wrong_pattern.ck:33:9

@@ -1,0 +1,8 @@
+error[E0201]: type mismatch: expected `Bytes`, found `String`
+  --> bytes_from_string_unimported.ck:10:10
+   |
+10 |     take s
+   |          ^ this expression has type `String`
+   = help: `string.bytes s` gives its bytes, with `import std.string`
+
+bytes_from_string_unimported.ck: 1 error, 0 warnings
