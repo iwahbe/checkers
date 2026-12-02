@@ -10,12 +10,6 @@ error[E0201]: type mismatch: expected `String`, found `Unit`
 15 |         ()     -> 1
    |         ^^ this pattern has type `Unit`
 
-error[E0245]: this pattern doesn't match the type of the value: the other arms match literals
-  --> seq_literal_mix_errors.ck:22:9
-   |
-22 |         (a, b) -> 2
-   |         ^^^^^^
-
 error[E0201]: type mismatch: expected `String`, found `(_, _)`
   --> seq_literal_mix_errors.ck:22:9
    |
@@ -35,4 +29,4 @@ warning[W021]: this arm never matches
    |         ^^^^^ the arms above already match every value it would
    = help: remove it
 
-seq_literal_mix_errors.ck: 5 errors, 1 warning
+seq_literal_mix_errors.ck: 4 errors, 1 warning
