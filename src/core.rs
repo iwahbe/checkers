@@ -1758,7 +1758,9 @@ pub enum UnifyError {
 #[derive(Debug, Clone)]
 pub struct MetaOrigin {
     pub name: Name,
-    pub owner: Option<Name>,
+    pub owner: Option<Marked>,
+    /// The use it was made at: its module, and where the name used is.
+    pub at: Option<(Name, u32)>,
     pub spine: usize,
     /// Its parameter is a type (`a~Type`) or a type constructor (arity > 0).
     pub is_type: bool,
@@ -2440,6 +2442,17 @@ pub enum Marked {
     /// `avoid` has bit `k - 1` set when a local of the context is named
     /// this name followed by `k` (`a1`): a number to show it by isn't one.
     Var { level: u32, at: Option<u32>, hidden_by: Option<Option<u32>>, avoid: u64 },
+    /// An unknown (`?a`, its name marked without the `?`): two of one
+    /// name in a diagnostic are told apart (§6 rule 8).
+    Meta(MetaId),
+}
+
+/// `m`, named `name`, marked for a diagnostic whatever is being shown.
+pub fn mark(m: Marked, name: &str) -> String {
+    let was = MARKING.with(|c| c.replace(true));
+    let s = global(m, name);
+    MARKING.with(|c| c.set(was));
+    s
 }
 
 fn global(m: Marked, name: &str) -> String {
@@ -2450,6 +2463,7 @@ fn global(m: Marked, name: &str) -> String {
         Marked::Def(d) => format!("d{}", d.0),
         Marked::Ty(t) => format!("t{}", t.0),
         Marked::Con(c) => format!("c{}", c.0),
+        Marked::Meta(m) => format!("m{}", m.0),
         Marked::Var { level, at, hidden_by, avoid } => {
             let pos = |a: Option<u32>| a.map_or("-".to_string(), |a| a.to_string());
             match hidden_by {
@@ -2525,6 +2539,7 @@ pub fn unmark(s: &str, name: &mut dyn FnMut(Marked, &str) -> String) -> String {
                 "d" => Marked::Def(DefId(id.parse().ok()?)),
                 "t" => Marked::Ty(TyId(id.parse().ok()?)),
                 "c" => Marked::Con(ConId(id.parse().ok()?)),
+                "m" => Marked::Meta(MetaId(id.parse().ok()?)),
                 "v" => {
                     let mut p = id.split('.');
                     let pos = |a: &str| if a == "-" { Some(None) } else { a.parse().ok().map(Some) };
@@ -2648,7 +2663,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             // An unknown the checker has not worked out yet: by the
             // parameter it stands for (#627), else `_`.
             None => match g.meta_origins.borrow().get(m) {
-                Some(o) => format!("?{}", o.name),
+                Some(o) => format!("?{}", global(Marked::Meta(*m), &o.name)),
                 None => "_".into(),
             },
         },
@@ -2688,10 +2703,10 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
                     // to its own arguments (`?f Int`).
                     let Some(o) = g.meta_origins.borrow().get(m).cloned() else { return "_".into() };
                     let own: Vec<_> = args.iter().skip(o.spine).collect();
+                    let mut s = format!("?{}", global(Marked::Meta(*m), &o.name));
                     if own.is_empty() {
-                        return format!("?{}", o.name);
+                        return s;
                     }
-                    let mut s = format!("?{}", o.name);
                     for a in own {
                         s += " ";
                         s += &show_prec(g, ns, a, 2);
