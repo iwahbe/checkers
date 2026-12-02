@@ -3753,9 +3753,76 @@ impl Elab {
     /// E0235: a line of the monad `line` in a `do` block of the monad
     /// `block`.
     pub(super) fn monads_differ(&mut self, cx: &Cx, line: &Val, block: &Val, shown: &str, span: Span) -> Diagnostic {
+        let convert = self.converters(cx, line, block);
         let (line, block) = (self.show_monad(cx, line), self.show_monad(cx, block));
-        Diagnostic::error("E0235", format!("this line is a computation of `{line}`, but the `do` block's monad is `{block}`"), span)
-            .with_label(format!("this is {} `{shown}`", super::tyeq::article(shown)))
+        let d = Diagnostic::error("E0235", format!("this line is a computation of `{line}`, but the `do` block's monad is `{block}`"), span)
+            .with_label(format!("this is {} `{shown}`", super::tyeq::article(shown)));
+        if convert.is_empty() {
+            return d;
+        }
+        let fs: Vec<String> = convert.iter().map(|f| format!("`{f}`")).collect();
+        d.with_help(format!("{} makes a computation of `{line}` one of `{block}`: write `{} (…)`", fs.join(" or "), convert[0]))
+    }
+
+    /// The functions that convert a computation of the monad `line` to one
+    /// of the monad `block` (`io.lift`, `io.from`), as this module refers
+    /// to them: those that the module declaring `block`'s type exports, or
+    /// else `line`'s, of one explicit parameter, `L … a -> B … a` for every
+    /// `a`. In the order of their names.
+    fn converters(&self, cx: &Cx, line: &Val, block: &Val) -> Vec<String> {
+        let io = |id: TyId| if Some(id) == self.g.well_known.io_once { self.g.well_known.io.unwrap_or(id) } else { id };
+        let head = |m: &Val| match self.force(&crate::core::app(&self.g, m.clone(), Val::var(cx.lvl()), Icit::Expl)) {
+            Val::TyCon(id, _) => Some(io(id)),
+            _ => None,
+        };
+        let (Some(l), Some(b)) = (head(line), head(block)) else { return Vec::new() };
+        if l == b {
+            return Vec::new();
+        }
+        let homes = [self.g.tys[b.0 as usize].module.to_string(), self.g.tys[l.0 as usize].module.to_string()];
+        for home in homes {
+            let Some(mi) = self.modules.get(&home) else { continue };
+            let mut names: Vec<&String> = mi.values.keys().filter(|n| home == self.cur || mi.exported_values.contains(*n)).collect();
+            names.sort();
+            let found: Vec<String> = names
+                .into_iter()
+                .filter_map(|n| match mi.values.get(n) {
+                    Some(Sym::Def(d)) if self.converts(cx, *d, l, b) => Some(self.referred_as(&self.cur, crate::core::Marked::Def(*d), n).0),
+                    _ => None,
+                })
+                .collect();
+            if !found.is_empty() {
+                return found;
+            }
+        }
+        Vec::new()
+    }
+
+    /// Whether `d`'s type is `L … a -> B … a`, for every `a`: one explicit
+    /// parameter, a computation of the type constructor `l`, and a result
+    /// of `b` giving the same `a`.
+    fn converts(&self, cx: &Cx, d: DefId, l: TyId, b: TyId) -> bool {
+        let io = |id: TyId| if Some(id) == self.g.well_known.io_once { self.g.well_known.io.unwrap_or(id) } else { id };
+        let mut lvl = cx.lvl();
+        let mut ty = eval(&self.g, &crate::core::Env::new(), &self.g.defs[d.0 as usize].ty);
+        let (dom, res) = loop {
+            match self.force(&ty) {
+                Val::Pi(_, _, Icit::Impl, _, c, _) => {
+                    ty = apply_closure(&self.g, &c, Val::var(lvl));
+                    lvl += 1;
+                }
+                Val::Pi(_, _, Icit::Expl, dom, c, _) => break (self.force(&dom), self.force(&apply_closure(&self.g, &c, Val::var(lvl)))),
+                _ => return false,
+            }
+        };
+        let last = |v: &Val, want: TyId| match v {
+            Val::TyCon(id, args) if io(*id) == want => match args.last().map(|a| self.force(a)) {
+                Some(Val::Neutral(Head::Var(x), sp)) if sp.is_empty() => Some(x),
+                _ => None,
+            },
+            _ => None,
+        };
+        matches!((last(&dom, l), last(&res, b)), (Some(x), Some(y)) if x == y)
     }
 
     /// A monad, a type constructor of one parameter, as written: `Result

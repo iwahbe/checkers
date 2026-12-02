@@ -156,7 +156,7 @@ A `do` block joins **computations** of one monad: values of a type with an insta
 - `let x = e` binds a plain value, as in any block, and `have` adds a fact.
 - An `if` or a `match` is a line, or the last line, when each of its branches is a computation: a `do` block of its own, or `pure v`.
 
-The monad is the one the block's type names, else its first line's, and every line is a computation of it: a line of another monad, or one that is no computation (`x <- n + 1`, where `let` is meant), is E0235. A `<-` outside a `do` block is E0127, and the last line can't be a `<-` (E0128).
+The monad is the one the block's type names, else its first line's, and every line is a computation of it: a line of another monad, or one that is no computation (`x <- n + 1`, where `let` is meant), is E0235. Nothing converts a line for you: where the module of the block's monad (or the line's) has a function that converts one to the other, the error's `help:` names it, as `io.lift` for an `Io` line in a block of `IoResult e` ([Actions that may fail](effects.md#actions-that-may-fail)). A `<-` outside a `do` block is E0127, and the last line can't be a `<-` (E0128).
 
 `pure x` is the computation that gives `x` and does nothing else (`Ok x` at `Result e`, `Some x` at `Option`, the action that does nothing at `Io`). Each `x <- e` and the lines after it are `bind e (\x -> …)`, the class's `bind`: a refinement of `e`'s result holds of `x`, and the proofs of the lines after it know which case `bind` took.
 
