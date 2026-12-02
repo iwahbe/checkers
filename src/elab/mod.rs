@@ -3467,8 +3467,9 @@ impl Elab {
     }
 
     /// Does `t` (over the first `at` locals of `cx`, under `depth` more
-    /// binders) use only compile-time values, with no effects or `partial`
-    /// calls, so that staging can compute it?
+    /// binders) use only compile-time values, reaching nothing never
+    /// computed when compiling (`Globals::computable`: a `partial`
+    /// function, `blackbox`, a `when`), so that staging can compute it?
     pub fn tm_static(&self, cx: &Cx, t: &Tm, depth: usize, at: usize) -> bool {
         let go = |x: &Tm, d: usize| self.tm_static(cx, x, d, at);
         match t {
