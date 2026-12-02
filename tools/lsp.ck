@@ -276,7 +276,7 @@ partial fn of_path path ds -> r : path~String, ds~List Diag, r~List Diag
 # `shutdown` hasn't been answered: publish the diagnostics, or take the index
 # and answer the requests waiting for it.
 partial fn publish phase acc g root docs c -> r : phase~String, acc~Acc, g~Nat, root~String, docs~List Doc, c~Caps,
-                                                 r~Io Unit
+                                                  r~Io Unit
     let sched = c.sched
     when sh = c.shared, turn = c.out using sched
         let before = root_in root sh.roots
@@ -460,7 +460,7 @@ partial fn kill_all ks -> r : ks~List (String, Killer), r~Io Unit
 # Each behaviour owns the child and its output, and hands them to the next;
 # the last closes and waits for them (#643 k: a cown can't hold them).
 partial fn step o ch acc g root docs c -> r : o~File, ch~Child, acc~Acc, g~Nat, root~String, docs~List Doc, c~Caps,
-                                            r~Io Unit
+                                              r~Io Unit
     let sched = c.sched
     do
         future.fork sched $ do
@@ -712,7 +712,7 @@ partial fn reply msg c -> r : msg~Json, c~Caps, r~Io Unit
 # package (`ckc index`, with the open documents as an overlay), read in a
 # behaviour of its own.
 partial fn with_package id w docs c f -> r : id~Json, w~Where, docs~List Doc, c~Caps,
-                                            f~(List Entry -> Io (Result String Json)), r~Io Unit
+                                             f~(List Entry -> Io (Result String Json)), r~Io Unit
     let args = c.flags ++ ["index", "--overlay", "-", w.doc.path]
     do
         spawned <- proc.spawn c.ckc args (Streams Pipe Pipe Discard) c.proc
@@ -770,7 +770,7 @@ partial fn paths_in ss acc -> r : ss~List Span, acc~List String, r~List String
 # lower-case or a capitalised name, §9.1), not be a keyword, and not be a
 # name any of those files has already.
 partial fn rename w es new docs c -> r : w~Where, es~List Entry, new~String, docs~List Doc, c~Caps,
-                                        r~Io (Result String Json)
+                                         r~Io (Result String Json)
     match prepare_rename w es c
         Err msg -> pure (Err msg)
         Ok _    ->

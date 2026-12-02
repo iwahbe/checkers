@@ -732,7 +732,7 @@ fn line_of x -> r : x~(Bytes, Nat), r~Bytes
         (l, _) -> bytes.concat [l, b"\n"]
 
 partial fn compile_all c ss all fs p -> r : c~Compiler, ss~List Sample, all~Bytes, fs~Fs, p~Proc,
-                                          r~Io (List (Sample, Outcome))
+                                            r~Io (List (Sample, Outcome))
     match ss
         s :: rest ->
             do
