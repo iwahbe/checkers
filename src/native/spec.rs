@@ -363,7 +363,7 @@ fn mark_body(t: &Tm, owner: Option<DefId>) -> Tm {
 /// parameters). A call with fewer arguments computes nothing but a
 /// closure. Erased here without specialization, which doesn't change what
 /// code computes: so native code takes at least these.
-fn arity(g: &Globals, cx: SpecCx, d: DefId) -> Option<usize> {
+pub fn arity(g: &Globals, cx: SpecCx, d: DefId) -> Option<usize> {
     if let Some(n) = cx.table.borrow().arities.get(&d.0) {
         return *n;
     }

@@ -772,9 +772,9 @@ block       ::= { stmt NL } expr NL
 stmt        ::= 'let' pattern '=' ( expr | NL INDENT block DEDENT )
               | 'have' expr                                  -- lemma application; adds its conclusion
               | 'have' lname '~' type                        -- a typing (#660)
-              | expr                                         -- #527: must have type Unit
+              | expr                                         -- #527: must have type Unit (in a `do` block, any action)
 expr        ::= 'when' lname '=' expr { ',' lname '=' expr } 'using' lname NL
-                INDENT block DEDENT                          -- schedules a behaviour; type Unit
+                INDENT block DEDENT                          -- an action, `Io ()`: running it schedules a behaviour (§8.5)
               | 'if' expr 'then' expr 'else' expr
               | 'if' expr NL INDENT block DEDENT
                 'else' ( 'if' … | NL INDENT block DEDENT )   -- `else if` chains; `else` is required
