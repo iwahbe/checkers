@@ -34,39 +34,43 @@ error[E0450]: cannot prove that every `Odd` is a `Even`
   --> tycon_var_invariant.ck:26:22
    |
 26 |     if c then a else b                          # error E0450: `b` is no `m Even`
-   |                      ^ `b` holds `Odd` values where `Even` values are expected
+   |                      ^ `b` holds `Odd` values where exactly `Even` values are expected
+   = note: nothing says how `m` uses its argument, so `Odd` and `Even` must match exactly
    = note: it needs `n % 2 == 0`
    = note: facts in scope: `not (c)`
    = note: counterexample: c = False, n = 1
-   = help: give the values the type `Even` where they are built, so that each is checked there
+   = help: give the value the type `m Even` where it is built
 
 error[E0450]: cannot prove that every `Even` is a `Odd`
   --> tycon_var_invariant.ck:26:22
    |
 26 |     if c then a else b                          # error E0450: `b` is no `m Even`
-   |                      ^ `b` holds `Even` values where `Odd` values are expected
+   |                      ^ `b` holds `Odd` values where exactly `Even` values are expected
+   = note: nothing says how `m` uses its argument, so `Odd` and `Even` must match exactly
    = note: it needs `n % 2 == 1`
    = note: facts in scope: `not (c)`
    = note: counterexample: c = False, n = 0
-   = help: give the values the type `Odd` where they are built, so that each is checked there
+   = help: give the value the type `m Even` where it is built
 
 error[E0450]: cannot prove that every `Odd` is a `Even`
   --> tycon_var_invariant.ck:32:12
    |
 32 |     both a b                                    # error E0450: `b` is no `m Even`
-   |            ^ `b` holds `Odd` values where `Even` values are expected
+   |            ^ `b` holds `Odd` values where exactly `Even` values are expected
+   = note: nothing says how `m` uses its argument, so `Odd` and `Even` must match exactly
    = note: it needs `n % 2 == 0`
    = note: counterexample: n = 1
-   = help: give the values the type `Even` where they are built, so that each is checked there
+   = help: give the value the type `m Even` where it is built
 
 error[E0450]: cannot prove that every `Even` is a `Odd`
   --> tycon_var_invariant.ck:32:12
    |
 32 |     both a b                                    # error E0450: `b` is no `m Even`
-   |            ^ `b` holds `Even` values where `Odd` values are expected
+   |            ^ `b` holds `Odd` values where exactly `Even` values are expected
+   = note: nothing says how `m` uses its argument, so `Odd` and `Even` must match exactly
    = note: it needs `n % 2 == 1`
    = note: counterexample: n = 0
-   = help: give the values the type `Odd` where they are built, so that each is checked there
+   = help: give the value the type `m Even` where it is built
 
 error[E0450]: cannot prove that `3` is a `Even` (`3 % 2 == 0`)
   --> tycon_var_invariant.ck:38:12
