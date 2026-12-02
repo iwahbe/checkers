@@ -3884,7 +3884,7 @@ joins/a55f57dc52c3e658	valid/unsat
 joins/b875242a23e13043	valid/unsat
 joins/c46a67820251f111	valid/unsat
 joins/d76ca2f1c741a276	valid/unsat
-joins/da5a69ba8eb1f8fe	unknown(out-of-work)/unsat
+joins/da5a69ba8eb1f8fe	unknown(incomplete)/unsat
 joins/e232cfc67f9621be	valid/unsat
 joins/e81aa5b0163733dc	unknown(incomplete)/sat/unpatterned
 joins/ea5d6b3cfe9c1989	unknown(incomplete)/sat/unpatterned
@@ -5675,7 +5675,7 @@ std.array/fd207815ced3f0d2	valid/unsat
 std.bytes/0f63df748e87ccfd	valid/unsat
 std.bytes/12b0e752b265232b	valid/unsat
 std.bytes/15234bca9bbab4a6	valid/unsat
-std.bytes/16cb3e44f2974eba	valid/unsat
+std.bytes/16cb3e44f2974eba	unknown(out-of-work)/unsat
 std.bytes/1907adad6a373dfa	valid/unsat
 std.bytes/22053c837691253c	valid/unsat
 std.bytes/2c96bc7c01bef696	unknown(incomplete)/sat
@@ -5814,7 +5814,7 @@ std.decimal/356a86ef3702e657	valid/unsat
 std.decimal/36e084677c751616	unknown(incomplete)/unsat
 std.decimal/3726b77a88a3eb53	unknown(incomplete)/unsat
 std.decimal/37509868cc7e9fda	unknown(out-of-work)/unsat
-std.decimal/3773658082ffef31	unknown(out-of-work)/unsat
+std.decimal/3773658082ffef31	valid/unsat
 std.decimal/3881fac786e6e63e	valid/unsat
 std.decimal/38842998f437d1e2	unknown(incomplete)/sat
 std.decimal/3a62070ceb24c88d	unknown(incomplete)/unsat
@@ -6004,14 +6004,14 @@ std.decimal/cfe7e36501ae7cab	unknown(incomplete)/unsat
 std.decimal/d09e3b686ff7ef99	unknown(incomplete)/unsat
 std.decimal/d165a2808a4aceb7	unknown(incomplete)/unsat
 std.decimal/d2044fcd313f9927	unknown(incomplete)/unsat
-std.decimal/d23905f7d80efd00	unknown(out-of-work)/unsat
-std.decimal/d2d6eab76a62e0e1	unknown(incomplete)/unsat
+std.decimal/d23905f7d80efd00	unknown(incomplete)/unsat
+std.decimal/d2d6eab76a62e0e1	unknown(out-of-work)/unsat
 std.decimal/d316514b18bb9002	unknown(incomplete)/unsat
 std.decimal/d454f323f2e57cda	unknown(incomplete)/unknown
 std.decimal/d69ea833b673e063	valid/unsat
 std.decimal/d6e2c980979f4130	unknown(incomplete)/sat
 std.decimal/d805450651cf51cd	valid/unsat
-std.decimal/da796a8a9d401b8f	unknown(out-of-work)/unsat
+std.decimal/da796a8a9d401b8f	unknown(incomplete)/unsat
 std.decimal/dc56a8af3259fda7	unknown(incomplete)/unsat
 std.decimal/dc7a14defcdc9e3a	unknown(incomplete)/unsat
 std.decimal/dcbb838e033716da	unknown(out-of-work)/unsat
@@ -6117,7 +6117,7 @@ std.json/02fd7ef2ccc98931	unknown(out-of-work)/unsat
 std.json/031964226a700fa6	unknown(incomplete)/unsat
 std.json/0355a396d578a6e7	valid/unsat
 std.json/03877a20d2dd8dea	unknown(incomplete)/sat
-std.json/0394ff98458545e2	unknown(out-of-work)/unsat
+std.json/0394ff98458545e2	valid/unsat
 std.json/03b9a16fe81283e3	unknown(incomplete)/unsat
 std.json/03ec1ac6340df849	valid/unsat
 std.json/03f35b1aef15e09b	valid/unsat
@@ -6252,7 +6252,7 @@ std.json/205fb9e3ccfef48f	valid/unsat
 std.json/210228a9d69712dc	valid/unsat
 std.json/2108f6cb36d21734	unknown(incomplete)/unsat
 std.json/213aa918d8303ba5	unknown(out-of-work)/unsat
-std.json/2143dac4c3ebaa13	unknown(out-of-work)/unsat
+std.json/2143dac4c3ebaa13	valid/unsat
 std.json/2188608eb2195f77	valid/unsat
 std.json/21e6b895b5bc4c9a	valid/unsat
 std.json/21f601f48ab16321	unknown(incomplete)/sat
@@ -6540,7 +6540,7 @@ std.json/602f17ecb53f0ee6	unknown(incomplete)/unsat
 std.json/6044e19e92d6d367	unknown(incomplete)/unsat
 std.json/607d6b2b65c37737	unknown(out-of-work)/unsat
 std.json/60809bbb2b22e7a1	unknown(out-of-work)/unsat
-std.json/60995f392e9a1338	unknown(out-of-work)/unsat
+std.json/60995f392e9a1338	valid/unsat
 std.json/60c8014340c87c79	valid/unsat
 std.json/612cc16e63bcd905	unknown(incomplete)/unsat
 std.json/613119cd6a11ad41	unknown(incomplete)/sat
@@ -7052,7 +7052,7 @@ std.json/c54771a0e078c1d1	unknown(incomplete)/unsat
 std.json/c5528bac855ff758	unknown(out-of-work)/unsat
 std.json/c56e8021f2d17a34	valid/unsat
 std.json/c5731b8527a1a84f	unknown(incomplete)/sat
-std.json/c61f62464f35e581	unknown(out-of-work)/unsat
+std.json/c61f62464f35e581	valid/unsat
 std.json/c6dcc8060af0f3d2	valid/unsat
 std.json/c70461cef1a578d5	valid/unsat
 std.json/c7a2bf2ac464e5fc	unknown(incomplete)/unsat
