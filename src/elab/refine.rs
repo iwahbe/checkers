@@ -80,12 +80,15 @@ enum Step {
     Pop,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Via {
     Nothing,
     Fn,
     /// A type constructor's parameter: the type, the parameter's index.
     Ty(TyId, usize),
+    /// An argument of a type whose variance nothing declares (`m` in
+    /// `m Int`): its head, unapplied.
+    Applied(Val),
 }
 
 impl Elab {
@@ -105,6 +108,44 @@ impl Elab {
             }
             _ => None,
         }
+    }
+
+    /// `v` as a type applied to arguments at a head that declares no
+    /// variance: a type constructor parameter (`m` in `m Int`, §9.8), an
+    /// unsolved meta, or a definition that isn't unfolded. Nothing says how
+    /// it uses its arguments, so each is invariant (§7.5). The head (with
+    /// no arguments) and the arguments; `None` for anything else, a
+    /// refinement alias included.
+    pub fn applied_args(&self, v: &Val) -> Option<(Val, Vec<Val>)> {
+        match v {
+            Val::Neutral(h @ (Head::Var(_) | Head::Meta(_) | Head::Def(_)), sp) if !sp.is_empty() => {
+                if matches!(h, Head::Def(d) if self.alias_preds.contains_key(d)) {
+                    return None;
+                }
+                let args = sp
+                    .iter()
+                    .map(|e| match e {
+                        Elim::App(a, _) => Some(a.clone()),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<Val>>>()?;
+                Some((Val::Neutral(h.clone(), Rc::new(Vec::new())), args))
+            }
+            _ => None,
+        }
+    }
+
+    /// `e` and `f` as one head of unknown variance (`applied_args`)
+    /// applied to as many arguments: the head and the arguments' pairs.
+    pub fn applied_pairs(&self, e: &Val, f: &Val) -> Option<(Val, Vec<(Val, Val)>)> {
+        let ((h1, a1), (h2, a2)) = (self.applied_args(e)?, self.applied_args(f)?);
+        let same = match (&h1, &h2) {
+            (Val::Neutral(Head::Var(x), _), Val::Neutral(Head::Var(y), _)) => x == y,
+            (Val::Neutral(Head::Meta(x), _), Val::Neutral(Head::Meta(y), _)) => x == y,
+            (Val::Neutral(Head::Def(x), _), Val::Neutral(Head::Def(y), _)) => x == y,
+            _ => false,
+        };
+        (same && a1.len() == a2.len()).then(|| (h1, a1.into_iter().zip(a2).collect()))
     }
 
     /// Is `v` a class's type with a base type at a dictionary that is a
@@ -245,7 +286,11 @@ impl Elab {
                     work.push((apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1));
                     work.push(((*a).clone(), lvl));
                 }
-                _ => {}
+                p => {
+                    if let Some((_, args)) = self.applied_args(&p) {
+                        work.extend(args.into_iter().rev().map(|a| (a, lvl)));
+                    }
+                }
             }
         }
         false
@@ -317,7 +362,11 @@ impl Elab {
                     }
                 }
                 Val::TupleTy(parts) => work.extend(parts.iter().map(|p| (p.clone(), pol))),
-                _ => {}
+                v => {
+                    if let Some((_, args)) = self.applied_args(&v) {
+                        work.extend(args.into_iter().map(|a| (a, Variance::Inv)));
+                    }
+                }
             }
         }
         seen.0 && seen.1
@@ -449,7 +498,11 @@ impl Elab {
                     work.push((apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1, false));
                     work.push(((*a).clone(), lvl, false));
                 }
-                _ => {}
+                b => {
+                    if let Some((_, args)) = self.applied_args(&b) {
+                        work.extend(args.into_iter().rev().map(|a| (a, lvl, false)));
+                    }
+                }
             }
         }
         false
@@ -543,7 +596,7 @@ impl Elab {
                 let vs = self.variance(*t1);
                 for (k, (x, y)) in a1.iter().zip(a2.iter()).enumerate().rev() {
                     let v = vs.get(k).copied().unwrap_or(Variance::Inv);
-                    let via = if v == Variance::Co { via } else { Via::Ty(*t1, k) };
+                    let via = if v == Variance::Co { via.clone() } else { Via::Ty(*t1, k) };
                     work.push(pair(x, y, pol.then(v), via, in_result));
                 }
             }
@@ -556,7 +609,7 @@ impl Elab {
                     _ => None,
                 };
                 let (x, y) = crate::core::pair_parts(crate::core::flat_parts_by(x, parts), crate::core::flat_parts_by(y, parts), true)?;
-                work.extend(x.iter().zip(y.iter()).rev().map(|(a, b)| pair(a, b, pol, via, in_result)));
+                work.extend(x.iter().zip(y.iter()).rev().map(|(a, b)| pair(a, b, pol, via.clone(), in_result)));
             }
             (Val::Pi(x1, _, _, a1, c1, _), Val::Pi(x2, _, _, a2, c2, _)) => {
                 // The result is compared for arguments the caller may pass:
@@ -579,11 +632,17 @@ impl Elab {
                 let l = cx.lvl();
                 let (b1, b2) = (apply_closure(&self.g, c1, Val::var(l)), apply_closure(&self.g, c2, Val::var(l)));
                 work.push(Step::Pop);
-                work.push(pair(&b1, &b2, pol, via, true));
+                work.push(pair(&b1, &b2, pol, via.clone(), true));
                 work.push(Step::Bind(name, (**dom).clone()));
                 work.push(pair(a1, a2, pol.then(Variance::Contra), Via::Fn, false));
             }
-            _ => {}
+            _ => {
+                if let Some((head, args)) = self.applied_pairs(&e, &f) {
+                    for (x, y) in args.iter().rev() {
+                        work.push(pair(x, y, Variance::Inv, Via::Applied(head.clone()), in_result));
+                    }
+                }
+            }
         }
         None
     }
@@ -677,38 +736,42 @@ impl Elab {
             self.err(d);
             return;
         }
-        d = match (g.variance, g.via) {
-            (Variance::Inv, Via::Ty(t, _)) if Some(t) == self.g.well_known.cown => d
+        d = match (g.variance, &g.via) {
+            (Variance::Inv, Via::Ty(t, _)) if Some(*t) == self.g.well_known.cown => d
                 .with_label(format!("{what} has type `{f}`"))
                 .with_note(format!("a cown's contents type must match exactly: `{gf}` and `{ge}` differ, and a behaviour on either side could write a value the other doesn't allow"))
                 .with_help(format!("create the cown with the type `{e}`")),
             // A type equation mentions the parameter: the type's own, or
             // a constructor's, which the value fixes.
-            (Variance::Inv, Via::Ty(t, k)) if self.param_equation(t, k).is_some() => {
-                let (c, q) = self.param_equation(t, k).unwrap();
+            (Variance::Inv, Via::Ty(t, k)) if self.param_equation(*t, *k).is_some() => {
+                let (c, q) = self.param_equation(*t, *k).unwrap();
                 let note = match c {
-                    Some(c) => format!("constructor `{}` of `{}` fixes its parameter with `{}`, so `{gf}` and `{ge}` must match exactly", self.g.cons[c.0 as usize].name, ty(t), q.text),
-                    None => format!("`{}` needs `{}`, which holds only of identical types, so `{gf}` and `{ge}` must match exactly", ty(t), q.text),
+                    Some(c) => format!("constructor `{}` of `{}` fixes its parameter with `{}`, so `{gf}` and `{ge}` must match exactly", self.g.cons[c.0 as usize].name, ty(*t), q.text),
+                    None => format!("`{}` needs `{}`, which holds only of identical types, so `{gf}` and `{ge}` must match exactly", ty(*t), q.text),
                 };
                 d.with_label(format!("{what} has type `{f}`")).with_note(note)
             }
             (Variance::Inv, Via::Ty(t, _)) if self.g.tys[t.0 as usize].is_abstract => {
                 let d = d
                     .with_label(format!("{what} has type `{f}`"))
-                    .with_note(format!("`{}`'s parameter has no polarity mark, so `{gf}` and `{ge}` must match exactly", ty(t)));
+                    .with_note(format!("`{}`'s parameter has no polarity mark, so `{gf}` and `{ge}` must match exactly", ty(*t)));
                 if self.can_change(&self.g.tys[t.0 as usize].module) {
-                    d.with_help(format!("if `{}` only holds values of its parameter, its module can mark it `+`", ty(t)))
+                    d.with_help(format!("if `{}` only holds values of its parameter, its module can mark it `+`", ty(*t)))
                 } else {
                     d
                 }
             }
+            (Variance::Inv, Via::Applied(h)) => d
+                .with_label(format!("{what} has type `{f}`"))
+                .with_note(format!("nothing says how `{}` uses its argument, so `{gf}` and `{ge}` must match exactly", self.show_val(&g.cx, h)))
+                .with_help(format!("give the value the type `{e}` where it is built")),
             (Variance::Inv, _) => d
                 .with_label(format!("{what} has type `{f}`"))
                 .with_note(format!("`{gf}` and `{ge}` must match exactly here: the type is used both as input and as output"))
                 .with_help(format!("give the value the type `{e}` where it is built")),
             (Variance::Contra, Via::Ty(t, _)) => d
                 .with_label(format!("{what} has type `{f}`"))
-                .with_note(format!("`{}` is marked `-`: a `{f}` accepts only `{gf}` values, but is used where any `{ge}` may be given to it", ty(t)))
+                .with_note(format!("`{}` is marked `-`: a `{f}` accepts only `{gf}` values, but is used where any `{ge}` may be given to it", ty(*t)))
                 .with_help(format!("use a `{e}` here")),
             (Variance::Contra, _) => d
                 .with_label(format!("{what} has type `{f}`"))

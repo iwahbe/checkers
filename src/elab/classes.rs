@@ -4491,7 +4491,13 @@ impl Elab {
                     work.push((lvl + 1, apply_closure(&self.g, &c1, Val::var(lvl)), apply_closure(&self.g, &c2, Val::var(lvl)), co));
                     work.push((lvl, (*a1).clone(), (*a2).clone(), !co));
                 }
-                _ => {}
+                (x, y) => {
+                    // A head of unknown variance (`m` in `m T`): invariant.
+                    for (x, y) in self.applied_pairs(&x, &y).map(|(_, ps)| ps).unwrap_or_default() {
+                        work.push((lvl, x.clone(), y.clone(), co));
+                        work.push((lvl, x, y, !co));
+                    }
+                }
             }
         }
         false
@@ -4961,7 +4967,13 @@ impl Elab {
                     let (r1, r2) = (apply_closure(&self.g, &c1, Val::var(lvl)), apply_closure(&self.g, &c2, Val::var(lvl)));
                     next.push(at(Step::Res, &r1, &r2, co, lvl + 1));
                 }
-                _ => {}
+                (x, y) => {
+                    // A head of unknown variance (`m` in `m T`): invariant.
+                    for (x, y) in self.applied_pairs(&x, &y).map(|(_, ps)| ps).unwrap_or_default() {
+                        next.push(at(Step::Other, &x, &y, co, lvl));
+                        next.push(at(Step::Other, &x, &y, !co, lvl));
+                    }
+                }
             }
             work.extend(next.into_iter().rev());
         }

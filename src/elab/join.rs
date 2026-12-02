@@ -416,6 +416,22 @@ impl Elab {
                 let pi = Tm::Pi(Rc::from(x.as_str()), m, i, Rc::new(quote(&self.g, l, &dom)), Rc::new(cod), once);
                 Some(self.eval(cx, &pi))
             }
+            f0 if forced.iter().all(|f| self.applied_pairs(f0, f).is_some()) => {
+                // A head of unknown variance (`m` in `m Int`): each argument
+                // invariant (§7.5), the same in every branch.
+                let (head, args) = self.applied_args(f0)?;
+                let mut out = Vec::new();
+                for k in 0..args.len() {
+                    let parts: Vec<Side> = forced.iter().enumerate().map(|(j, f)| with(j, &self.applied_args(f).expect("checked above").1[k])).collect();
+                    out.push(self.join_at(cx, &parts, Variance::Inv, None)?);
+                }
+                let (Val::Neutral(h, _), Val::Neutral(_, sp)) = (head, f0) else { unreachable!() };
+                let sp = sp.iter().zip(out).map(|(e, a)| match e {
+                    Elim::App(_, i) => Elim::App(a, *i),
+                    _ => unreachable!(),
+                });
+                Some(Val::Neutral(h, Rc::new(sp.collect())))
+            }
             f0 => {
                 // No parts: the same type, but for aliases without refinements.
                 let same = forced.iter().all(|f| self.same_type(f0, f)) || forced.iter().all(|f| unify(&self.g, cx.lvl(), f0, f).is_ok() && !self.has_refined(cx, f));
