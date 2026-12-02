@@ -3783,12 +3783,8 @@ impl Elab {
                 );
                 // Reported here, not again by the usage check.
                 if let Some(f) = self.cur_fn {
-                    let mut fv = std::collections::BTreeSet::new();
-                    crate::core::free_vars(&lam, 0, &mut fv);
-                    for l in fv.into_iter().filter_map(|i| cx.lvl().checked_sub(i + 1)) {
-                        if cx.locals[l].mult == Mult::One {
-                            self.part_reported.insert((f, cx.locals[l].name.to_string()));
-                        }
+                    for l in self.held_once(cx, &lam, 0) {
+                        self.part_reported.insert((f, cx.locals[l].name.to_string()));
                     }
                 }
                 return lam;
