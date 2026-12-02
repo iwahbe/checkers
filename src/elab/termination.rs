@@ -198,11 +198,11 @@ impl Elab {
             // scrutinee's and its path condition a fact.
             Tm::Case(s, c) if lam == 0 => {
                 self.condition_apps_in(cx, path, arm, s, 0, out);
-                let sv = self.eval(cx, s);
+                let sv = self.fact(cx, s);
                 let is = |k: ConId| {
                     let (tt, ff) = (self.bool_lit(true), self.bool_lit(false));
                     let test = crate::core::CaseTm { branches: vec![(k, self.g.cons[k.0 as usize].fields.len(), tt)], lits: vec![], default: Some(ff), moot: Vec::new() };
-                    self.eval(cx, &Tm::Case(s.clone(), Rc::new(test)))
+                    self.fact(cx, &Tm::Case(s.clone(), Rc::new(test)))
                 };
                 let arm = |which: String, con: Option<ConId>, facts: Vec<Val>, fields: Vec<Val>, body: &Tm, out: &mut Vec<App>| {
                     let mut acx = cx.clone();

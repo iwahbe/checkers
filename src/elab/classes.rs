@@ -2968,7 +2968,7 @@ impl Elab {
                 // Whether they can all hold (E0457).
                 let mut all = cx.clone();
                 for p in &out {
-                    let v = self.eval(&all, &p.tm);
+                    let v = self.fact(&all, &p.tm);
                     all.assume(v);
                 }
                 let conds = out.iter().map(|p| Some(p.text.clone())).collect();
@@ -4310,7 +4310,7 @@ impl Elab {
         let kind = |pre: bool| kind_at(pre, None);
         let saved = self.cur_fn.take();
         for p in pres(&csig) {
-            let v = self.inst_pred(&p, env.clone());
+            let v = self.fact_pred(&p, env.clone());
             cx.assume(v);
         }
         // Each of the instance's type equations follows from the class's
@@ -4345,7 +4345,7 @@ impl Elab {
         let crty = self.eval(&cx, &csig.result);
         cx.bind(&rname, rty.clone(), Mult::Zero);
         for p in pres(sig).iter().chain(posts(sig).iter()) {
-            let v = self.inst_pred(p, env.clone());
+            let v = self.fact_pred(p, env.clone());
             cx.assume(v);
         }
         for p in posts(&csig) {
@@ -4878,7 +4878,7 @@ impl Elab {
                 env.truncate(spec.n_binders);
                 env.push(self.eval(&cx, &value));
                 for p in spec.preds.iter().filter(|p| !p.is_post) {
-                    let v = self.inst_pred(p, env.clone());
+                    let v = self.fact_pred(p, env.clone());
                     cx.assume(v);
                 }
             }

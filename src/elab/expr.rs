@@ -187,7 +187,7 @@ impl Elab {
             (ExprKind::If(c, t, f), _) => {
                 let b = self.bool_ty();
                 let ct = self.check(cx, c, &b, false);
-                let cv = self.eval(cx, &ct);
+                let cv = self.fact(cx, &ct);
                 let saved = cx.facts.len();
                 cx.assume(self.is_bool(cv.clone(), true));
                 self.probe(cx, c.span, ProbeKind::Then, t.span, saved);
@@ -1712,6 +1712,7 @@ impl Elab {
             let env: crate::core::Env = (0..n).map(|k| Val::var(if k < base { k } else { l + k - base })).collect::<Vec<_>>().into();
             eval(g, &env, &quote(g, n, v))
         };
+        let moved_fact = |g: &crate::core::Globals, n: usize, v: &Val| -> Val { self.stated(|| moved(g, n, v)) };
         let mut inner = cx.clone();
         for k in base..at.lvl() {
             let ty = moved(&self.g, k, &at.locals[k].ty);
@@ -1719,7 +1720,7 @@ impl Elab {
         }
         for (len, f) in at.facts.iter() {
             if *len > base {
-                inner.assume(moved(&self.g, at.lvl(), f));
+                inner.assume(moved_fact(&self.g, at.lvl(), f));
             }
         }
         let env = d.env.iter().map(|v| moved(&self.g, at.lvl(), v)).collect();
@@ -2177,7 +2178,7 @@ impl Elab {
                 }
                 Constraint::Pred(p) | Constraint::Named(_, p) => {
                     let t = self.check(cx, p, &b, false);
-                    let v = self.eval(cx, &t);
+                    let v = self.fact(cx, &t);
                     cx.assume(v);
                     preds.push(t);
                 }
@@ -2224,7 +2225,7 @@ impl Elab {
             );
             return;
         }
-        let v = self.eval(cx, &r);
+        let v = self.fact(cx, &r);
         cx.assume(v);
     }
 
@@ -2241,10 +2242,11 @@ impl Elab {
                             };
                             let at = self.check(cx, a, &dom, false);
                             let av = self.eval(cx, &at);
-                            v = apply_closure(&self.g, &clo, av);
+                            // The body, a fact, as stated (`stated`).
+                            v = self.stated(|| apply_closure(&self.g, &clo, av));
                         }
-                        other => {
-                            let body = quote(&self.g, cx.lvl(), &other);
+                        _ => {
+                            let body = quote(&self.g, cx.lvl(), &v);
                             return self.fill_forall(cx, &body, args, unfilled);
                         }
                     }
@@ -2294,7 +2296,7 @@ impl Elab {
                     let br = |k: Option<ConId>| c.branches.iter().find(|b| Some(b.0) == k).map(|b| b.2.clone());
                     match (br(true_con), br(self.g.well_known.false_con)) {
                         (Some(tb), Some(Tm::ConApp(k, a))) if Some(k) == true_con && a.is_empty() => {
-                            let p = self.eval(cx, s);
+                            let p = self.fact(cx, s);
                             cx.assume(p);
                             Some(tb)
                         }
@@ -2349,12 +2351,16 @@ impl Elab {
                         );
                         return;
                     }
-                    let mut env: Vec<Val> = args[..spec.n_binders].iter().map(|a| self.eval(cx, a)).collect();
-                    for l in &spec.lets {
-                        let v = eval(&self.g, &crate::core::Env::from(env.clone()), l);
-                        env.push(v);
-                    }
-                    let fact = self.inst_pred(ens, env);
+                    // The lemma's conclusion as it states it, at the
+                    // arguments as written (`stated`).
+                    let fact = self.stated(|| {
+                        let mut env: Vec<Val> = args[..spec.n_binders].iter().map(|a| self.eval(cx, a)).collect();
+                        for l in &spec.lets {
+                            let v = eval(&self.g, &crate::core::Env::from(env.clone()), l);
+                            env.push(v);
+                        }
+                        self.inst_pred(ens, env)
+                    });
                     if !extra.is_empty() {
                         let name = self.g.defs[d.0 as usize].name.to_string();
                         self.have_hyp(cx, e, &name, fact, &extra);
@@ -2369,10 +2375,14 @@ impl Elab {
         if !self.unify_at(cx, &b, &ty, e.span, "`have`") {
             return;
         }
+        // Proved as computed; assumed as stated: `have walk c 10000 ==
+        // 10000` is proved by computing it, and gives the prover the
+        // equation, not `True`.
         let v = self.eval(cx, &t);
         let text = self.src_text(e.span);
-        self.oblige(cx, e.span, ObKind::Have, text, v.clone(), None);
-        cx.assume(v);
+        self.oblige(cx, e.span, ObKind::Have, text, v, None);
+        let fact = self.fact(cx, &t);
+        cx.assume(fact);
     }
 
     /// `have x~T` (#660): `x`'s type is `T`. Checking `x` against `T` settles
@@ -2846,7 +2856,7 @@ impl Elab {
                 let b = self.bool_ty();
                 let lt = self.check(cx, l, &b, false);
                 // The right operand is only evaluated when the left one allows it.
-                let lv = self.eval(cx, &lt);
+                let lv = self.fact(cx, &lt);
                 let saved = cx.facts.len();
                 cx.assume(self.is_bool(lv, op != Op::Or));
                 let rt = self.check(cx, r, &b, false);
@@ -3515,7 +3525,7 @@ impl Elab {
             for c in preds {
                 let mut env = c.args;
                 env.push(Val::var(l));
-                let f = self.inst_pred(&c.pred, env);
+                let f = self.fact_pred(&c.pred, env);
                 cx.assume(f);
             }
         }
@@ -3887,7 +3897,7 @@ impl Elab {
                 for (p, args) in &inv.preds {
                     let mut env = args.clone();
                     env.push(Val::var(l));
-                    let f = self.inst_pred(p, env);
+                    let f = self.fact_pred(p, env);
                     cx.assume(f);
                 }
             }
