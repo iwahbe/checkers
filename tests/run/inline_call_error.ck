@@ -5,6 +5,7 @@ module inline_call_error
 # on an `admit`, so it is checked (§13.3).
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -20,7 +21,8 @@ fn less n -> r : n~Nat, r~Nat
 fn show n -> s : n~Nat, s~String
     debug (less n)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (show 3) sys.term
-    terminal.print_line (show 12) sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (show 3) sys.term
+        terminal.print_line (show 12) sys.term
+        pure Success

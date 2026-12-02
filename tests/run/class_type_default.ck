@@ -4,6 +4,7 @@ module class_type_default
 # values of it made and shown in generic code, at each instance's type.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.array
 import std.string (debug)
@@ -38,11 +39,12 @@ fn row x n -> r : Cell a, x~a, n~Nat, r~Array (Cell.Item a), len r == n
 fn shown x -> s : Cell a, x~a, s~String
     debug (array.to_list (row x 2))
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let t = sys.term
-    terminal.print_line (shown 7) t
-    terminal.print_line (shown "hi") t
-    terminal.print_line (shown (Box "b")) t
-    terminal.print_line (shown True) t
-    terminal.print_line (debug (Cell.item 3 ++ [9])) t
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let t = sys.term
+        terminal.print_line (shown 7) t
+        terminal.print_line (shown "hi") t
+        terminal.print_line (shown (Box "b")) t
+        terminal.print_line (shown True) t
+        terminal.print_line (debug (Cell.item 3 ++ [9])) t
+        pure Success

@@ -4,6 +4,7 @@
 module functor
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.array
@@ -31,12 +32,13 @@ lemma doubled_twice xs : Functor f, xs~f Int
 check doubled [1, 2] == [2, 4]
 check doubled (Two 3 4) == Two 6 8
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let t = sys.term
-    terminal.print_line (debug (doubled [1, 2, 3])) t
-    terminal.print_line (debug (doubled (Some 5))) t
-    terminal.print_line (debug (doubled (array.from_list [7, 8]))) t
-    let p = doubled (Two 10 20)
-    terminal.print_line (debug [p.first, p.second]) t
-    terminal.print_line (debug (fmap (\s -> s ++ "!") ["a", "b"])) t
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let t = sys.term
+        terminal.print_line (debug (doubled [1, 2, 3])) t
+        terminal.print_line (debug (doubled (Some 5))) t
+        terminal.print_line (debug (doubled (array.from_list [7, 8]))) t
+        let p = doubled (Two 10 20)
+        terminal.print_line (debug [p.first, p.second]) t
+        terminal.print_line (debug (fmap (\s -> s ++ "!") ["a", "b"])) t
+        pure Success

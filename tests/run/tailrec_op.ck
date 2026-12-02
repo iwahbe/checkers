@@ -4,6 +4,7 @@
 module tailrec_op
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.string (debug)
@@ -49,15 +50,16 @@ instance Add Diff
 fn diffs n -> r : n~Nat, r~Diff
     if n == 0 then Diff 0 else Diff n + diffs (n - 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    terminal.print_line (debug (sum 10000000)) term
-    terminal.print_line (debug (sum_left 10000000)) term
-    terminal.print_line (debug (product 30)) term
-    terminal.print_line (by_append 12) term
-    terminal.print_line (by_prepend 12) term
-    terminal.print_line (debug (lists 3)) term
-    terminal.print_line (debug (alternate 5)) term
-    terminal.print_line (debug (after 3 term)) term
-    terminal.print_line (debug (diffs 4).value) term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        terminal.print_line (debug (sum 10000000)) term
+        terminal.print_line (debug (sum_left 10000000)) term
+        terminal.print_line (debug (product 30)) term
+        terminal.print_line (by_append 12) term
+        terminal.print_line (by_prepend 12) term
+        terminal.print_line (debug (lists 3)) term
+        terminal.print_line (debug (alternate 5)) term
+        terminal.print_line (debug (after 3 term)) term
+        terminal.print_line (debug (diffs 4).value) term
+        pure Success

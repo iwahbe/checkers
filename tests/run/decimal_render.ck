@@ -4,6 +4,7 @@ module decimal_render
 # exponent from -45 to 45 and at exponents past 64 bits.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.decimal (Decimal)
 
@@ -37,6 +38,7 @@ fn at m es term -> r : m~Int, es~List Int, term~Term, r~Unit
             at m rest term
 
 export fn main args sys -> code
-    let System { term } = sys
-    each MANTISSAS term
-    Success
+    do
+        let System { term } = sys
+        each MANTISSAS term
+        pure Success

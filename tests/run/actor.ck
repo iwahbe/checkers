@@ -3,6 +3,7 @@ module actor_demo
 # An account actor whose balance never goes negative; messages run in order.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.actor (Actor)
 import std.future (Future)
 import std.terminal (Term)
@@ -21,10 +22,11 @@ fn report term b -> r : term~Term, b~Balance, r~Balance
     b
 
 export fn main args sys -> code : args~List String, sys~System, code~Future ExitCode
-    let System { term, sched } = sys
-    let acct = actor.new 10 sched
-    actor.send acct (deposit 5) sched
-    actor.send acct (withdraw 30) sched
-    actor.send acct (withdraw 12) sched
-    actor.send acct (report term) sched
-    future.ready Success
+    do
+        let System { term, sched } = sys
+        let acct = actor.new 10 sched
+        actor.send acct (deposit 5) sched
+        actor.send acct (withdraw 30) sched
+        actor.send acct (withdraw 12) sched
+        actor.send acct (report term) sched
+        future.ready Success

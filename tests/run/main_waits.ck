@@ -6,6 +6,7 @@ module main_waits
 
 import std.future
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.files
 import std.files (File)
@@ -18,7 +19,7 @@ fn send w : w~File
     let _ = files.close w
     ()
 
-export partial fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { term, proc = p, sched } = sys
     match proc.spawn "cat" [] (Streams Pipe Pipe Discard) p
         Err e                              ->

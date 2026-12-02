@@ -4,6 +4,7 @@
 module tree
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.markdown (Block, Inline, Span, Item, Paragraph, Heading, ThematicBreak, Quote, Bullets, Numbered, Code, Html,
                      Text, CodeSpan, Emph, Strong, Link, Image, RawHtml, SoftBreak, HardBreak)
@@ -71,9 +72,10 @@ fn def x -> r : x~markdown.Definition, r~(String, String)
 fn refr x -> r : x~markdown.Reference, r~(String, String)
     (x.label, slice x.span)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let d = markdown.parse SRC
-    terminal.write (blocks d.blocks 0) sys.term
-    terminal.print_line (debug (list.map def d.definitions)) sys.term
-    terminal.print_line (debug (list.map refr d.unresolved)) sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let d = markdown.parse SRC
+        terminal.write (blocks d.blocks 0) sys.term
+        terminal.print_line (debug (list.map def d.definitions)) sys.term
+        terminal.print_line (debug (list.map refr d.unresolved)) sys.term
+        pure Success

@@ -3,6 +3,7 @@ module tools_stdlib
 # The standard library additions for the build tool and formatter (#582).
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.files (Entry)
 import std.string
@@ -18,7 +19,7 @@ fn show_entries es term : es~List Entry, term~Term
             terminal.print_line (e.name ++ (if e.dir then "/" else "")) term
             show_entries rest term
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { term, fs, env = e, proc = p } = sys
     terminal.write "no newline, " term
     terminal.write_bytes b"then bytes\n" term

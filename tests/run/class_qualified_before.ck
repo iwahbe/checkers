@@ -4,6 +4,7 @@ module class_qualified_before
 # instance.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.string (debug)
 import std.terminal
 
@@ -17,6 +18,7 @@ instance Make Int
     fn make u
         u
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug five) sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug five) sys.term
+        pure Success

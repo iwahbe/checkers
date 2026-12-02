@@ -6,6 +6,7 @@ module join_shape
 import std.future (Future)
 import std.future
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -34,7 +35,7 @@ export fn join s x -> r : s~Shape, x~futures s a, r~values s a
         One  -> future.join x
         Many -> all x
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { sched, term } = sys
     let one = future.fork sched $ \_ ->
         20

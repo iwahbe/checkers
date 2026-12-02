@@ -6,6 +6,7 @@
 module tailrec_prepend
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.array
@@ -50,23 +51,24 @@ fn by_list n piece -> r : n~Nat, piece~List Nat, r~List Nat
 fn by_lists n -> r : n~Nat, r~List Nat
     if n == 0 then [] else (if n % 2 == 0 then [] else [n]) ++ by_lists (n - 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    # Given through `blackbox`, so the work is done when the program runs.
-    let k = blackbox 5
-    line (by_atom k) term
-    line (by_parity (k + 3) "ab") term
-    line (debug (by_bytes (k - 2) (string.bytes "ab"))) term
-    line (debug (array.to_list (by_array (k - 2) (array.from_list [300, 7]) (array.from_list [-1])))) term
-    line (debug (array.to_list (by_strings (k - 3) (array.from_list ["p", "q"])))) term
-    line (debug (by_list (k - 2) [1, 2])) term
-    line (debug (by_lists k)) term
-    let n = blackbox 100000
-    line (debug (len (by_atom n).bytes)) term
-    line (debug (len (by_parity n "ab").bytes)) term
-    line (debug (len (by_bytes n (string.bytes "ab")))) term
-    let a = by_array n (array.from_list [300, 7]) (array.from_list [-1])
-    line (debug (len a) ++ " " ++ (if n + 1 < len a then debug a[0] ++ " " ++ debug a[n + 1] else "?")) term
-    line (debug (len (by_strings n (array.from_list ["p", "q"])))) term
-    line (debug (len (by_list n [1, 2]))) term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        # Given through `blackbox`, so the work is done when the program runs.
+        let k = blackbox 5
+        line (by_atom k) term
+        line (by_parity (k + 3) "ab") term
+        line (debug (by_bytes (k - 2) (string.bytes "ab"))) term
+        line (debug (array.to_list (by_array (k - 2) (array.from_list [300, 7]) (array.from_list [-1])))) term
+        line (debug (array.to_list (by_strings (k - 3) (array.from_list ["p", "q"])))) term
+        line (debug (by_list (k - 2) [1, 2])) term
+        line (debug (by_lists k)) term
+        let n = blackbox 100000
+        line (debug (len (by_atom n).bytes)) term
+        line (debug (len (by_parity n "ab").bytes)) term
+        line (debug (len (by_bytes n (string.bytes "ab")))) term
+        let a = by_array n (array.from_list [300, 7]) (array.from_list [-1])
+        line (debug (len a) ++ " " ++ (if n + 1 < len a then debug a[0] ++ " " ++ debug a[n + 1] else "?")) term
+        line (debug (len (by_strings n (array.from_list ["p", "q"])))) term
+        line (debug (len (by_list n [1, 2]))) term
+        pure Success

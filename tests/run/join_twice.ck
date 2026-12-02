@@ -2,10 +2,11 @@
 module join_twice
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.future (Future)
 import std.terminal
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { term, sched } = sys
     let a = future.fork sched $ \_ ->
         "shared"

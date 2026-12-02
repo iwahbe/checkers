@@ -3,13 +3,14 @@
 #   wc               counts stdin
 #   wc FILE...       counts each file; exits with Failure 1 if any can't be read
 #
-# Effects go through capabilities (SPEC §8). `fs` and `term` are authority
-# capabilities: they can be used as often as needed and need no threading.
+# Effects are actions (SPEC §8), joined in `do` blocks, and they need
+# capabilities: `fs` and `term` are authorities, used as often as needed.
 # Input is read a block at a time, so any size can be counted.
 
 module wc
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.files (Fs, File, IoError)
 import std.string (format)
@@ -45,53 +46,67 @@ fn ends_in_word src in_word : src~Bytes, in_word~Bool
 let BLOCK = 65536
 
 # Count the rest of `f`, a block at a time, from the counts so far.
-partial fn count_file f in_word acc -> r : f~File, in_word~Bool, acc~Counts, r~Result IoError Counts
-    let (block, f) = files.read_some BLOCK f
-    match block
-        Ok b  ->
-            if len b == 0
-                let _ = files.close f
-                Ok acc
-            else
-                count_file f (ends_in_word b in_word) (count_from b 0 in_word acc)
-        Err e ->
-            let _ = files.close f
-            Err e
+partial fn count_file f in_word acc -> r : f~File, in_word~Bool, acc~Counts, r~Io (Result IoError Counts)
+    do
+        (block, f) <- files.read_some BLOCK f
+        match block
+            Ok b  ->
+                if len b == 0
+                    do
+                        files.close f
+                        pure (Ok acc)
+                else
+                    count_file f (ends_in_word b in_word) (count_from b 0 in_word acc)
+            Err e ->
+                do
+                    files.close f
+                    pure (Err e)
 
 fn render c name -> s : c~Counts, name~String, s~String
     format"{c.lines} {c.words} {c.bytes} {name}"
 
-export partial fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { fs, term } = sys
     match args
         []    ->
-            match count_file (terminal.stdin term) False (Counts 0 0 0)
-                Ok c  ->
-                    terminal.print_line (render c "") term
-                    Success
-                Err e ->
-                    terminal.eprint_line ("wc: " ++ files.describe e) term
-                    Failure 1
+            do
+                input <- terminal.stdin term
+                counted <- count_file input False (Counts 0 0 0)
+                match counted
+                    Ok c  ->
+                        do
+                            terminal.print_line (render c "") term
+                            pure Success
+                    Err e ->
+                        do
+                            terminal.eprint_line ("wc: " ++ files.describe e) term
+                            pure (Failure 1)
         paths ->
             report paths Success fs term
 
 partial fn report paths status fs term -> code : paths~List String, status~ExitCode,
-                                                 fs~Fs, term~Term, code~ExitCode
+                                                 fs~Fs, term~Term, code~Io ExitCode
     match paths
-        []           -> status
+        []           -> pure status
         path :: rest ->
-            match try_count path fs
-                Ok c  ->
-                    terminal.print_line (render c path) term
-                    report rest status fs term
-                Err e ->
-                    terminal.eprint_line ("wc: " ++ path ++ ": " ++ files.describe e) term
-                    report rest (Failure 1) fs term
+            do
+                counted <- try_count path fs
+                match counted
+                    Ok c  ->
+                        do
+                            terminal.print_line (render c path) term
+                            report rest status fs term
+                    Err e ->
+                        do
+                            terminal.eprint_line ("wc: " ++ path ++ ": " ++ files.describe e) term
+                            report rest (Failure 1) fs term
 
-partial fn try_count path fs -> r : path~String, fs~Fs, r~Result IoError Counts
-    match files.open path fs
-        Ok f  -> count_file f False (Counts 0 0 0)
-        Err e -> Err e
+partial fn try_count path fs -> r : path~String, fs~Fs, r~Io (Result IoError Counts)
+    do
+        opened <- files.open path fs
+        match opened
+            Ok f  -> count_file f False (Counts 0 0 0)
+            Err e -> pure (Err e)
 
 check count b"hello world\nbye\n" == Counts 2 3 16
 check count b"" == Counts 0 0 0

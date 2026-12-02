@@ -7,6 +7,7 @@ module monadic_bind
 # once per step, is a loop, running a million steps in constant stack.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 import std.hint (blackbox)
@@ -44,10 +45,11 @@ fn walk n acc -> m : n~Nat, acc~Int, m~Act Int
     decreasing n
     if n == 0 then pure acc else bind (step acc) (\x -> walk (n - 1) x)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let s = blackbox 1
-    terminal.print_line (debug ((by_lambdas s).run ())) sys.term
-    terminal.print_line (debug ((by_names s).run ())) sys.term
-    terminal.print_line (debug ((by_actions s).run ())) sys.term
-    terminal.print_line (debug ((walk (blackbox 1000000) 0).run ())) sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let s = blackbox 1
+        terminal.print_line (debug ((by_lambdas s).run ())) sys.term
+        terminal.print_line (debug ((by_names s).run ())) sys.term
+        terminal.print_line (debug ((by_actions s).run ())) sys.term
+        terminal.print_line (debug ((walk (blackbox 1000000) 0).run ())) sys.term
+        pure Success

@@ -4,12 +4,13 @@
 module kill
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.proc (Streams, Spawned, Discard)
 import std.terminal
 import std.files
 import std.string (debug)
 
-export partial fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { term, proc = p } = sys
     match proc.spawn "sleep" ["60"] (Streams Discard Discard Discard) p
         Err e                       ->

@@ -8,6 +8,7 @@ module loop_code
 # of an array of words.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 import std.array
@@ -25,9 +26,10 @@ fn sum xs i acc -> r : xs~Array Int, i~Nat, i <= len xs, acc~Int, r~Int
     decreasing len xs - i
     if i < len xs then sum xs (i + 1) (acc + xs[i]) else acc
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug (walk (blackbox b"abc") (blackbox b"abd") (blackbox 0))) sys.term
-    terminal.print_line (debug (same (blackbox b"abc") (blackbox b"abd") (blackbox 0))) sys.term
-    let xs = blackbox (array.from_list [1, 2, 3])
-    terminal.print_line (debug (sum xs (blackbox 0) (blackbox 0))) sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug (walk (blackbox b"abc") (blackbox b"abd") (blackbox 0))) sys.term
+        terminal.print_line (debug (same (blackbox b"abc") (blackbox b"abd") (blackbox 0))) sys.term
+        let xs = blackbox (array.from_list [1, 2, 3])
+        terminal.print_line (debug (sum xs (blackbox 0) (blackbox 0))) sys.term
+        pure Success

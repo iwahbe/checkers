@@ -3,6 +3,7 @@ module arith
 # Arbitrary-precision numbers (#500) and Euclidean division (§13.2).
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 
@@ -15,12 +16,13 @@ fn pow b e -> r : b~Int, e~Nat, r~Int
 fn line s term : s~String, term~Term
     terminal.print_line s term
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    line (debug (pow 2 200)) term
-    line (debug (pow 2 200 - pow 2 200 + 1)) term
-    line (debug (pow (-3) 41)) term
-    line (debug (-7 / 2) ++ " " ++ debug (-7 % 2)) term
-    line (debug (7 / 2) ++ " " ++ debug (7 % 2)) term
-    line (debug (pow 10 30 > pow 10 29)) term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        line (debug (pow 2 200)) term
+        line (debug (pow 2 200 - pow 2 200 + 1)) term
+        line (debug (pow (-3) 41)) term
+        line (debug (-7 / 2) ++ " " ++ debug (-7 % 2)) term
+        line (debug (7 / 2) ++ " " ++ debug (7 % 2)) term
+        line (debug (pow 10 30 > pow 10 29)) term
+        pure Success

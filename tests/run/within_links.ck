@@ -5,6 +5,7 @@ module within_links
 # resolution leaves it, for every operation on paths.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.files (Fs, IoError)
 import std.string (debug)
@@ -54,51 +55,52 @@ fn setup -> s : s~String
         ++ " && ln -s root links.tmp/alias"
         ++ " && ln -s \"$PWD/links.tmp/alias/sub/inside.txt\" links.tmp/root/around"
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let System { term, fs, proc = p } = sys
-    report "setup" (proc.exec "sh" ["-c", setup] p) term
-    let root = files.within "links.tmp/root" fs
-    # Leaving the directory: refused.
-    read "relative" "relative/secret.txt" root term
-    read "absolute" "absolute/secret.txt" root term
-    read "through" "through/secret.txt" root term
-    read "nested" "sub/nested/secret.txt" root term
-    read "dotdot" "dotdot/secret.txt" root term
-    read "chain" "chain/secret.txt" root term
-    read "loop" "loop" root term
-    open "relative/secret.txt" root term
-    create "relative/made.txt" root term
-    create "dangling" root term
-    report "write dangling" (files.write "dangling" b"x" root) term
-    report "list relative" (files.list "relative" root) term
-    report "create_dirs relative/new" (files.create_dirs "relative/new" root) term
-    report "create_dirs sub/nested/new" (files.create_dirs "sub/nested/new" root) term
-    read "within relative" "secret.txt" (files.within "relative" root) term
-    read "within .." "outside/secret.txt" (files.within ".." root) term
-    read "within missing" "x" (files.within "missing" root) term
-    read "a path with .." "sub/../to_file" root term
-    # Nothing was made outside it.
-    report "outside/made.txt" (files.read "links.tmp/outside/made.txt" fs) term
-    report "outside/new" (files.list "links.tmp/outside/new" fs) term
-    # Staying inside: followed.
-    read "to_sub" "to_sub/inside.txt" root term
-    read "to_file" "to_file" root term
-    read "up" "sub/up" root term
-    read "absolute_in" "absolute_in/inside.txt" root term
-    read "around" "around" root term
-    read "within to_sub" "inside.txt" (files.within "to_sub" root) term
-    report "list to_sub" (files.list "to_sub" root) term
-    report "write to_new" (files.write "to_new" b"new" root) term
-    read "sub/nothing.txt" "sub/nothing.txt" root term
-    report "create_dirs to_sub/a/b" (files.create_dirs "to_sub/a/b" root) term
-    report "list sub/a/b" (files.list "sub/a/b" root) term
-    open "to_sub/inside.txt" root term
-    create "to_sub/created.txt" root term
-    # A directory made after `within`: reached once it is there.
-    let later = files.within "later" root
-    read "later, before" "x" later term
-    report "create_dirs later" (files.create_dirs "later" root) term
-    report "write later/x" (files.write "later/x" b"x" root) term
-    read "later, after" "x" later term
-    report "cleanup" (proc.exec "rm" ["-rf", "links.tmp"] p) term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let System { term, fs, proc = p } = sys
+        report "setup" (proc.exec "sh" ["-c", setup] p) term
+        root <- files.within "links.tmp/root" fs
+        # Leaving the directory: refused.
+        read "relative" "relative/secret.txt" root term
+        read "absolute" "absolute/secret.txt" root term
+        read "through" "through/secret.txt" root term
+        read "nested" "sub/nested/secret.txt" root term
+        read "dotdot" "dotdot/secret.txt" root term
+        read "chain" "chain/secret.txt" root term
+        read "loop" "loop" root term
+        open "relative/secret.txt" root term
+        create "relative/made.txt" root term
+        create "dangling" root term
+        report "write dangling" (files.write "dangling" b"x" root) term
+        report "list relative" (files.list "relative" root) term
+        report "create_dirs relative/new" (files.create_dirs "relative/new" root) term
+        report "create_dirs sub/nested/new" (files.create_dirs "sub/nested/new" root) term
+        read "within relative" "secret.txt" (files.within "relative" root) term
+        read "within .." "outside/secret.txt" (files.within ".." root) term
+        read "within missing" "x" (files.within "missing" root) term
+        read "a path with .." "sub/../to_file" root term
+        # Nothing was made outside it.
+        report "outside/made.txt" (files.read "links.tmp/outside/made.txt" fs) term
+        report "outside/new" (files.list "links.tmp/outside/new" fs) term
+        # Staying inside: followed.
+        read "to_sub" "to_sub/inside.txt" root term
+        read "to_file" "to_file" root term
+        read "up" "sub/up" root term
+        read "absolute_in" "absolute_in/inside.txt" root term
+        read "around" "around" root term
+        read "within to_sub" "inside.txt" (files.within "to_sub" root) term
+        report "list to_sub" (files.list "to_sub" root) term
+        report "write to_new" (files.write "to_new" b"new" root) term
+        read "sub/nothing.txt" "sub/nothing.txt" root term
+        report "create_dirs to_sub/a/b" (files.create_dirs "to_sub/a/b" root) term
+        report "list sub/a/b" (files.list "sub/a/b" root) term
+        open "to_sub/inside.txt" root term
+        create "to_sub/created.txt" root term
+        # A directory made after `within`: reached once it is there.
+        later <- files.within "later" root
+        read "later, before" "x" later term
+        report "create_dirs later" (files.create_dirs "later" root) term
+        report "write later/x" (files.write "later/x" b"x" root) term
+        read "later, after" "x" later term
+        report "cleanup" (proc.exec "rm" ["-rf", "links.tmp"] p) term
+        pure Success

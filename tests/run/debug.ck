@@ -4,6 +4,7 @@ module debug
 # the top included; functions as `<function>`.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 
@@ -31,6 +32,7 @@ fn show_all term : term~Term
     terminal.print_line (debug (None)) term
     terminal.print_line (debug same) term
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    show_all sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        show_all sys.term
+        pure Success

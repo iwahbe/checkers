@@ -8,6 +8,7 @@ module folded
 # given through `blackbox`, known only when the program runs.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.string (debug)
 import std.terminal (Term)
 import std.math
@@ -33,9 +34,10 @@ fn by_hand x -> r : x~Int, r~Int
 fn line n sys : n~Int, sys~System
     terminal.print_line (debug n) sys.term
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    line (under (blackbox 5)) sys
-    line (under_number (blackbox 4000000)) sys
-    line (by_call (blackbox 10)) sys
-    line (by_hand (blackbox 10)) sys
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        line (under (blackbox 5)) sys
+        line (under_number (blackbox 4000000)) sys
+        line (by_call (blackbox 10)) sys
+        line (by_hand (blackbox 10)) sys
+        pure Success

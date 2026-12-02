@@ -9,6 +9,7 @@ module unboxed_results
 # because it rests on an `admit`, §13.3), and arguments with effects.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 
@@ -110,7 +111,7 @@ fn order a b -> r : a~Int, b~Int, r~Option (Int, Int)
 fn line s term : s~String, term~Term
     terminal.print_line s term
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let term = sys.term
     line (by_sum [1, 2, 3]) term
     line (by_sum [4]) term

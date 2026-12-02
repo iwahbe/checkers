@@ -5,6 +5,7 @@
 module tailrec_append
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.array
@@ -41,20 +42,21 @@ fn by_strings n piece -> r : n~Nat, piece~Array String, r~Array String
 fn by_list n piece -> r : n~Nat, piece~List Nat, r~List Nat
     if n == 0 then [0] else by_list (n - 1) piece ++ piece
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    line (by_atom 5) term
-    line (by_parity 8 "ab") term
-    line (debug (by_bytes 3 (string.bytes "ab"))) term
-    line (debug (array.to_list (by_array 3 (array.from_list [-1]) (array.from_list [300, 7])))) term
-    line (debug (array.to_list (by_strings 2 (array.from_list ["p", "q"])))) term
-    line (debug (by_list 3 [1, 2])) term
-    let n = 100000
-    line (debug (len (by_atom n).bytes)) term
-    line (debug (len (by_parity n "ab").bytes)) term
-    line (debug (len (by_bytes n (string.bytes "ab")))) term
-    let a = by_array n (array.from_list [-1]) (array.from_list [300, 7])
-    line (debug (len a) ++ " " ++ (if 2 * n < len a then debug a[0] ++ " " ++ debug a[2 * n] else "?")) term
-    line (debug (len (by_strings n (array.from_list ["p", "q"])))) term
-    line (debug (len (by_list n [1, 2]))) term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        line (by_atom 5) term
+        line (by_parity 8 "ab") term
+        line (debug (by_bytes 3 (string.bytes "ab"))) term
+        line (debug (array.to_list (by_array 3 (array.from_list [-1]) (array.from_list [300, 7])))) term
+        line (debug (array.to_list (by_strings 2 (array.from_list ["p", "q"])))) term
+        line (debug (by_list 3 [1, 2])) term
+        let n = 100000
+        line (debug (len (by_atom n).bytes)) term
+        line (debug (len (by_parity n "ab").bytes)) term
+        line (debug (len (by_bytes n (string.bytes "ab")))) term
+        let a = by_array n (array.from_list [-1]) (array.from_list [300, 7])
+        line (debug (len a) ++ " " ++ (if 2 * n < len a then debug a[0] ++ " " ++ debug a[2 * n] else "?")) term
+        line (debug (len (by_strings n (array.from_list ["p", "q"])))) term
+        line (debug (len (by_list n [1, 2]))) term
+        pure Success

@@ -4,6 +4,7 @@ module file_errors
 # file either way, and `close` reports what it couldn't write out.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.files (File, IoError)
 import std.proc (Streams, Spawned, Pipe, Discard)
@@ -27,7 +28,7 @@ partial fn lines what f term : what~String, f~File, term~Term
             terminal.print_line (what ++ ": read failed: " ++ files.describe e) term
             closed what (files.close f) term
 
-export partial fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { fs, term, proc = p } = sys
     let _ = files.write "errors.tmp" b"one\nbad \xff\nlast" fs
     match files.open "errors.tmp" fs

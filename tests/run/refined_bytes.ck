@@ -6,6 +6,7 @@ module refined_bytes
 # in a loop too, showing it, and builtins taking `Bytes` give its elements.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.string (debug)
 import std.terminal
 import std.array
@@ -25,12 +26,13 @@ fn sum_from xs i acc -> r : xs~Bytes, i~Nat, i <= len xs, acc~Nat, r~Nat
 fn show xs -> r : xs~Bytes, r~String
     debug xs
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let xs = halves 3 200
-    terminal.print_line (debug (first xs)) sys.term
-    terminal.print_line (debug (sum_from xs 0 0)) sys.term
-    terminal.print_line (show xs) sys.term
-    terminal.print_line (debug (string.from_utf8 (halves 2 104))) sys.term
-    terminal.write_bytes (halves 2 33) sys.term
-    terminal.print_line "" sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let xs = halves 3 200
+        terminal.print_line (debug (first xs)) sys.term
+        terminal.print_line (debug (sum_from xs 0 0)) sys.term
+        terminal.print_line (show xs) sys.term
+        terminal.print_line (debug (string.from_utf8 (halves 2 104))) sys.term
+        terminal.write_bytes (halves 2 33) sys.term
+        terminal.print_line "" sys.term
+        pure Success

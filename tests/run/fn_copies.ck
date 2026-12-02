@@ -5,6 +5,7 @@ module fn_copies
 # (§14): the results are those of calling it through a closure.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 
@@ -55,17 +56,18 @@ fn between a f b -> r : a~Int, f~(Int -> Int), b~Int, r~Int
 fn line s term : s~String, term~Term
     terminal.print_line s term
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    let n = len args + 5
-    line (debug (twice digit [1, 2, 3])) term
-    line (debug (twice digit [12])) term
-    line (debug (twice (\xs -> below n xs) [4, 6])) term
-    line (debug (twice (below n) [3, 4])) term
-    line (debug (count digit [1, 2, 3, 40, 5])) term
-    line (debug (count (\xs -> below n xs) [1, 2, 3, 4])) term
-    line (debug (grow 3 (\y -> y + n) 0)) term
-    line (debug (grow 30 (\y -> y + 1) 0)) term
-    line (debug (by_index (\m self -> if m == 0 then 1 else m * self (m - 1)) 10)) term
-    line (debug (between (say "a" 1 term) (\x -> x * n) (say "b" 2 term))) term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        let n = len args + 5
+        line (debug (twice digit [1, 2, 3])) term
+        line (debug (twice digit [12])) term
+        line (debug (twice (\xs -> below n xs) [4, 6])) term
+        line (debug (twice (below n) [3, 4])) term
+        line (debug (count digit [1, 2, 3, 40, 5])) term
+        line (debug (count (\xs -> below n xs) [1, 2, 3, 4])) term
+        line (debug (grow 3 (\y -> y + n) 0)) term
+        line (debug (grow 30 (\y -> y + 1) 0)) term
+        line (debug (by_index (\m self -> if m == 0 then 1 else m * self (m - 1)) 10)) term
+        line (debug (between (say "a" 1 term) (\x -> x * n) (say "b" 2 term))) term
+        pure Success

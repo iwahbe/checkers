@@ -3,6 +3,7 @@
 module tailrec_con
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.list (length)
@@ -47,10 +48,11 @@ fn after n term -> r : n~Nat, term~Term, r~Chain
 fn before n term -> r : n~Nat, term~Term, r~List Nat
     if n == 0 then [] else noisy n term :: before (n - 1) term
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    terminal.print_line (debug (length (build 10000000))) term
-    terminal.print_line (debug (walk (insert_all [5, 2, 8, 1, 9, 3, 7] Leaf))) term
-    terminal.print_line (debug (after 3 term)) term
-    terminal.print_line (debug (before 3 term)) term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        terminal.print_line (debug (length (build 10000000))) term
+        terminal.print_line (debug (walk (insert_all [5, 2, 8, 1, 9, 3, 7] Leaf))) term
+        terminal.print_line (debug (after 3 term)) term
+        terminal.print_line (debug (before 3 term)) term
+        pure Success

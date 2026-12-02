@@ -5,6 +5,7 @@
 module array_order
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.array
@@ -37,19 +38,20 @@ fn sevens n -> r : n~Nat, r~Bytes, len r == n
 fn last_is xs x -> r : xs~Array U32, len xs > 0, x~U32, r~Array U32
     array.set xs (len xs - 1) x
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let t = sys.term
-    let bs = bytes_of args
-    pairs bs t
-    show (list.sort bs) t
-    show (array.sort (array.from_list bs)) t
-    let long = sevens (100 + list.length args)
-    let wide = last_is long 70000
-    terminal.print_line (compare long wide) t
-    terminal.print_line (compare wide long) t
-    terminal.print_line (compare long (last_is wide 7)) t
-    terminal.print_line (compare (last_is long 6) (last_is wide 7)) t
-    let ns = [array.from_list [3, 1], array.from_list [-2, 5, 0], array.from_list [3], array.from_list []]
-    show (list.sort ns) t
-    terminal.print_line (compare (array.from_list ns) (array.from_list (list.sort ns))) t
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let t = sys.term
+        let bs = bytes_of args
+        pairs bs t
+        show (list.sort bs) t
+        show (array.sort (array.from_list bs)) t
+        let long = sevens (100 + list.length args)
+        let wide = last_is long 70000
+        terminal.print_line (compare long wide) t
+        terminal.print_line (compare wide long) t
+        terminal.print_line (compare long (last_is wide 7)) t
+        terminal.print_line (compare (last_is long 6) (last_is wide 7)) t
+        let ns = [array.from_list [3, 1], array.from_list [-2, 5, 0], array.from_list [3], array.from_list []]
+        show (list.sort ns) t
+        terminal.print_line (compare (array.from_list ns) (array.from_list (list.sort ns))) t
+        pure Success

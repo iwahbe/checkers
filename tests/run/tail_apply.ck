@@ -6,6 +6,7 @@
 module tail_apply
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 import std.hint (blackbox)
@@ -27,9 +28,10 @@ partial fn pap_over_next u n -> f : u~Unit, n~Nat, f~(Int -> Int)
     let m = blackbox n
     by_pap_over m
 
-export partial fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let steps = blackbox 1000000
-    terminal.print_line (debug (by_pap steps 0 ())) sys.term
-    terminal.print_line (debug (by_over steps 0)) sys.term
-    terminal.print_line (debug (by_pap_over steps 0)) sys.term
-    Success
+export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let steps = blackbox 1000000
+        terminal.print_line (debug (by_pap steps 0 ())) sys.term
+        terminal.print_line (debug (by_over steps 0)) sys.term
+        terminal.print_line (debug (by_pap_over steps 0)) sys.term
+        pure Success

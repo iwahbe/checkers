@@ -7,6 +7,7 @@ module proved_guards
 # into its caller.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.cown (Cown, Sched)
 import std.string (debug)
 import std.terminal (Term)
@@ -32,7 +33,7 @@ fn swap x y sched -> r : x~Cown Nat, y~Cown Nat, x != y, sched~Sched, r~Unit
 fn line n term : n~Int, term~Term
     terminal.print_line (debug n) term
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { term, sched } = sys
     # Given through `blackbox`, or the calls would be computed when compiling.
     line (nat_less (blackbox 10) (blackbox 3)) term

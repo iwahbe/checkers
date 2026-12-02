@@ -4,6 +4,7 @@ module known_deep
 # data in the program: laid out without recursion, and read when it runs.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 
@@ -23,6 +24,7 @@ fn sum c acc -> n : c~Chain, acc~Nat, n~Nat
         End      -> acc
         Link r k -> sum r (acc + k)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug (sum (known (grow End 1000000)) 0)) sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug (sum (known (grow End 1000000)) 0)) sys.term
+        pure Success

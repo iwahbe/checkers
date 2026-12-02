@@ -5,6 +5,7 @@ module join_values
 import std.future (Future)
 import std.future
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -13,7 +14,7 @@ fn sum xs -> n : xs~List Nat, n~Nat
         []        -> 0
         x :: rest -> x + sum rest
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { sched, term } = sys
     let a = future.fork sched $ \_ ->
         sum [1, 2, 3]

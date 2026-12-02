@@ -4,6 +4,7 @@ module const_call
 # before or after it (found 11/06/2026: its type was silently unknown).
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 
@@ -18,6 +19,7 @@ fn shout s -> t : s~String, t~String
 
 check ANSWER == 42
 
-export partial fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug ANSWER ++ " " ++ GREETING) sys.term
-    Success
+export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug ANSWER ++ " " ++ GREETING) sys.term
+        pure Success

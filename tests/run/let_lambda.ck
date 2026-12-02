@@ -6,6 +6,7 @@ module let_lambda
 # applied to it.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -26,16 +27,17 @@ fn by_match a o -> r : a~Int, o~Option Int, r~(Int -> Int)
         None   -> \x -> x - a
         Some p -> \x -> x - a - p
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let n = len args
-    let f = by_number (n + 1)
-    terminal.print_line (debug (f 100)) sys.term
-    terminal.print_line (debug (by_number (n + 1) 100)) sys.term
-    terminal.print_line (debug (by_number 1 100)) sys.term
-    terminal.print_line (debug (by_none (n + 100))) sys.term
-    let g = by_variable (n + 1)
-    terminal.print_line (debug (g 100)) sys.term
-    terminal.print_line (debug (by_variable (n + 1) 100)) sys.term
-    terminal.print_line (debug (by_match n (Some 1) 10)) sys.term
-    terminal.print_line (debug (by_match n None 10)) sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let n = len args
+        let f = by_number (n + 1)
+        terminal.print_line (debug (f 100)) sys.term
+        terminal.print_line (debug (by_number (n + 1) 100)) sys.term
+        terminal.print_line (debug (by_number 1 100)) sys.term
+        terminal.print_line (debug (by_none (n + 100))) sys.term
+        let g = by_variable (n + 1)
+        terminal.print_line (debug (g 100)) sys.term
+        terminal.print_line (debug (by_variable (n + 1) 100)) sys.term
+        terminal.print_line (debug (by_match n (Some 1) 10)) sys.term
+        terminal.print_line (debug (by_match n None 10)) sys.term
+        pure Success

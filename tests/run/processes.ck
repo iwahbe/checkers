@@ -4,6 +4,7 @@
 module processes
 
 import std.system (System, ExitCode, Proc)
+import std.io (Io)
 import std.terminal (Term)
 import std.files (IoError)
 import std.proc (Streams, Spawned, Inherit, Pipe, Discard)
@@ -25,7 +26,7 @@ fn blocks n -> bs : n~Nat, bs~List Bytes
     decreasing n
     if n == 0 then [] else b"0123456789abcdef" :: blocks (n - 1)
 
-export partial fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { term, proc = p } = sys
     show_run "tr" ["a-z", "A-Z"] b"shout\n" p term
     show_run "sh" ["-c", "echo out; echo err >&2; exit 3"] b"" p term

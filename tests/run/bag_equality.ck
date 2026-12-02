@@ -1,6 +1,7 @@
 module bag_equality
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.string (debug)
 import std.terminal (Term)
 import std.bag
@@ -24,8 +25,9 @@ fn same xs ys term : xs~Array Nat, ys~Array Nat, term~Term
     if xs == ys then shown xs ys term else ()
 
 # Its elements are shown in order of their values.
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    same (blackbox b"\x01\x02") (words (blackbox 1)) sys.term
-    terminal.print_line (debug (bag.of [blackbox 10, 9, 10])) sys.term
-    terminal.print_line (debug (bag.sum (bag.of [blackbox 10]) (bag.of [9]) == bag.of [9, 10])) sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        same (blackbox b"\x01\x02") (words (blackbox 1)) sys.term
+        terminal.print_line (debug (bag.of [blackbox 10, 9, 10])) sys.term
+        terminal.print_line (debug (bag.sum (bag.of [blackbox 10]) (bag.of [9]) == bag.of [9, 10])) sys.term
+        pure Success

@@ -4,6 +4,7 @@ module parse_combinators
 # brackets, whose bracketed rule refers to itself through `fix`.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.parse (consumed, suffix_trans, satisfy, at_end, map, both, or_else, optional, many, many1, sep_by1, chain_left, complete,
                   fix)
@@ -73,21 +74,22 @@ fn tree r -> s : r~Result Unit (Expr, Bytes), s~String
         Err _        -> "no expression"
 
 export fn main args sys -> code
-    let System { term } = sys
-    terminal.print_line (debug (digit b"7x")) term
-    terminal.print_line (debug (number b"123x")) term
-    terminal.print_line (debug (optional plus b"+1")) term
-    terminal.print_line (debug (optional plus b"1")) term
-    terminal.print_line (debug (many digit b"12x")) term
-    terminal.print_line (debug (many digit b"x")) term
-    terminal.print_line (debug (many1 digit b"x")) term
-    terminal.print_line (debug (both digit plus b"1+")) term
-    terminal.print_line (debug (or_else plus digit b"5")) term
-    terminal.print_line (debug (sep_by1 number comma b"1,22,333;")) term
-    terminal.print_line (debug (chain_left number plus (\a b -> a + b) b"1+2+3")) term
-    terminal.print_line (debug (complete number () b"42")) term
-    terminal.print_line (debug (complete number () b"42x")) term
-    terminal.print_line (debug (at_end () b"")) term
-    terminal.print_line (tree (sum b"1+(2+3)+4")) term
-    terminal.print_line (tree (sum b"(1+2")) term
-    Success
+    do
+        let System { term } = sys
+        terminal.print_line (debug (digit b"7x")) term
+        terminal.print_line (debug (number b"123x")) term
+        terminal.print_line (debug (optional plus b"+1")) term
+        terminal.print_line (debug (optional plus b"1")) term
+        terminal.print_line (debug (many digit b"12x")) term
+        terminal.print_line (debug (many digit b"x")) term
+        terminal.print_line (debug (many1 digit b"x")) term
+        terminal.print_line (debug (both digit plus b"1+")) term
+        terminal.print_line (debug (or_else plus digit b"5")) term
+        terminal.print_line (debug (sep_by1 number comma b"1,22,333;")) term
+        terminal.print_line (debug (chain_left number plus (\a b -> a + b) b"1+2+3")) term
+        terminal.print_line (debug (complete number () b"42")) term
+        terminal.print_line (debug (complete number () b"42x")) term
+        terminal.print_line (debug (at_end () b"")) term
+        terminal.print_line (tree (sum b"1+(2+3)+4")) term
+        terminal.print_line (tree (sum b"(1+2")) term
+        pure Success

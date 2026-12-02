@@ -3,6 +3,7 @@
 module deep_behaviour
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.list (map, length)
 import std.future (Future)
@@ -14,7 +15,7 @@ fn upto n -> xs : n~Nat, xs~List Nat
         0 -> []
         _ -> n :: upto (n - 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { term, sched } = sys
     let r = future.fork sched $ \_ ->
         length (map (+ 1) (upto 1000000))

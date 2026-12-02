@@ -8,6 +8,7 @@ module inline_call
 # gives.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.terminal (Term)
 import std.string (debug)
@@ -42,15 +43,16 @@ fn is_none o -> r : o~Option Int, r~Bool
         Some _ -> False
 
 export fn main args sys -> code
-    let System { term } = sys
-    terminal.print_line (debug (by_tail 3 4)) term
-    terminal.print_line (debug (by_arg 5 2)) term
-    terminal.print_line (debug (nested 9 7 3)) term
-    terminal.print_line (smaller "pear" "apple") term
-    terminal.print_line (debug (list.map (\n -> smaller n 2) [1, 2, 3])) term
-    terminal.print_line (debug (twice (say "once" 4 term))) term
-    terminal.print_line (debug (list.map twice [1, 2])) term
-    terminal.print_line (debug (first (say "a" 1 term) (say "b" 2 term))) term
-    terminal.print_line (debug (is_none None)) term
-    terminal.print_line (debug (is_none (Some 1))) term
-    Success
+    do
+        let System { term } = sys
+        terminal.print_line (debug (by_tail 3 4)) term
+        terminal.print_line (debug (by_arg 5 2)) term
+        terminal.print_line (debug (nested 9 7 3)) term
+        terminal.print_line (smaller "pear" "apple") term
+        terminal.print_line (debug (list.map (\n -> smaller n 2) [1, 2, 3])) term
+        terminal.print_line (debug (twice (say "once" 4 term))) term
+        terminal.print_line (debug (list.map twice [1, 2])) term
+        terminal.print_line (debug (first (say "a" 1 term) (say "b" 2 term))) term
+        terminal.print_line (debug (is_none None)) term
+        terminal.print_line (debug (is_none (Some 1))) term
+        pure Success

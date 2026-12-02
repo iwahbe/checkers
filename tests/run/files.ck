@@ -3,6 +3,7 @@ module files_test
 # File operations (§8.3, §8.4, §13.4).
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.files (Fs, File, IoError)
 import std.string (debug)
@@ -23,7 +24,7 @@ fn report r term : r~Result IoError Unit, term~Term
         Ok _  -> terminal.print_line "ok" term
         Err e -> terminal.print_line ("error: " ++ files.describe e) term
 
-export partial fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { fs, term } = sys
     match files.create "lines.tmp" fs
         Ok out ->

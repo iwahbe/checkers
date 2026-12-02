@@ -5,6 +5,7 @@
 module small_int_edges
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.string (debug)
@@ -70,10 +71,11 @@ fn each xs term : xs~List Int, term~Term
 fn down n -> s : n~Nat, s~String
     if n >= 1 then debug (n - 1) ++ " " ++ debug (n - n) else "0"
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    let edges = [0, 1, -3, 2147483648, -2147483648, 3037000500, 4611686018427387903, -4611686018427387904, 4611686018427387904, -4611686018427387905]
-    pairs edges edges term
-    each (edges ++ [3, 9223372036854775807, -9223372036854775808]) term
-    line (down 1 ++ " " ++ down 4611686018427387903 ++ " " ++ down 4611686018427387904) term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        let edges = [0, 1, -3, 2147483648, -2147483648, 3037000500, 4611686018427387903, -4611686018427387904, 4611686018427387904, -4611686018427387905]
+        pairs edges edges term
+        each (edges ++ [3, 9223372036854775807, -9223372036854775808]) term
+        line (down 1 ++ " " ++ down 4611686018427387903 ++ " " ++ down 4611686018427387904) term
+        pure Success

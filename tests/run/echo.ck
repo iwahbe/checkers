@@ -3,6 +3,7 @@ module echo
 # Number the lines of standard input; `partial` because input may not end.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.files
 import std.string (debug)
@@ -17,7 +18,7 @@ partial fn number n term : n~Nat, term~Term
         Ok None     -> ()
         Err e       -> terminal.eprint_line (files.describe e) term
 
-export partial fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     number 1 sys.term
     match args
         [] -> Success

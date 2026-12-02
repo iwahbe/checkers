@@ -6,6 +6,7 @@
 module wide_int_edges
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.string (debug)
@@ -51,12 +52,13 @@ fn power k -> r : k~Nat, r~Int
 fn down a b -> s : a~Nat, b~Nat, s~String
     if a >= b then debug (a - b) else "below"
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    # Given through `blackbox`, or the operations would be computed when
-    # compiling.
-    let edges = blackbox [0, 7, -7, 4611686018427387904, -4611686018427387905, 9223372036854775808, -9223372036854775808, 18446744073709551616, -18446744073709551616, 170141183460469231731687303715884105727, -170141183460469231731687303715884105728, 170141183460469231731687303715884105728]
-    pairs edges edges term
-    line (debug (power (blackbox 64) == 18446744073709551616) ++ " " ++ debug (power (blackbox 127) - 1 == 170141183460469231731687303715884105727) ++ " " ++ debug (power (blackbox 100) / power 50)) term
-    line (down (blackbox 18446744073709551616) 9223372036854775808 ++ " " ++ down (blackbox 9223372036854775808) 18446744073709551616 ++ " " ++ down (blackbox 340282366920938463463374607431768211456) 1) term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        # Given through `blackbox`, or the operations would be computed when
+        # compiling.
+        let edges = blackbox [0, 7, -7, 4611686018427387904, -4611686018427387905, 9223372036854775808, -9223372036854775808, 18446744073709551616, -18446744073709551616, 170141183460469231731687303715884105727, -170141183460469231731687303715884105728, 170141183460469231731687303715884105728]
+        pairs edges edges term
+        line (debug (power (blackbox 64) == 18446744073709551616) ++ " " ++ debug (power (blackbox 127) - 1 == 170141183460469231731687303715884105727) ++ " " ++ debug (power (blackbox 100) / power 50)) term
+        line (down (blackbox 18446744073709551616) 9223372036854775808 ++ " " ++ down (blackbox 9223372036854775808) 18446744073709551616 ++ " " ++ down (blackbox 340282366920938463463374607431768211456) 1) term
+        pure Success

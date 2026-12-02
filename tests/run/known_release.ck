@@ -6,6 +6,7 @@ module known_release
 # the same.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.string (debug)
 import std.terminal (Term)
 
@@ -15,6 +16,7 @@ fn spin n -> r : n~Nat, r~Int
 
 let FAR = spin 20000000
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug FAR) sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug FAR) sys.term
+        pure Success
