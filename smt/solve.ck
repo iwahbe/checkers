@@ -889,7 +889,7 @@ fn sort_of_sides c t -> r : c~Context, t~Term, r~Option term.Sort
 # `sides` has an entry for each atom, the last numbered first.
 # Not stated: that each number of `sides` is one of `graph`'s terms, which
 # `euf.add` can't say yet (#1002), and that `graph` has no merge, which
-# `euf` has no way to say. `equality` relies on both: it checks the first
+# `euf` has no way to say yet (#1003). `equality` relies on both: it checks the first
 # (`Stray`, never an answer); the second only `based_on`'s use of
 # `euf.add` alone gives.
 record Base
