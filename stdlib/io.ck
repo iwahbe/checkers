@@ -13,6 +13,11 @@ export abstract enum World
 # function of the world.
 export abstract enum Io +a
 
+# An action to run exactly once, written `own (Io a)`: one that holds a
+# resource (an open file, a function to call exactly once). It is an `Io a`
+# in every other way.
+enum IoOnce a
+
 # `pure x` does nothing and gives `x`; `bind act k` runs `act`, then the
 # action `k` makes of what it gave. `k` is called exactly once, so it may
 # hold a resource. The laws are axioms: actions are equal when they do the
@@ -20,7 +25,7 @@ export abstract enum Io +a
 instance Monad Io
     fn pure x
         __builtin
-    fn bind act k -> r : act~Io a, k~own (a -> Io b), r~Io b
+    fn bind act k -> r : act~own (Io a), k~own (a -> Io b), r~Io b
         __builtin
     lemma left_id x k
         proof

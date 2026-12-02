@@ -804,6 +804,7 @@ impl Elab {
             ("std.cown", "Cown") => wk.cown = Some(tid),
             ("std.cown", "Sched") => wk.sched = Some(tid),
             ("std.io", "Io") => wk.io = Some(tid),
+            ("std.io", "IoOnce") => wk.io_once = Some(tid),
             _ => {}
         }
     }
@@ -2344,7 +2345,7 @@ impl Elab {
             Tm::Pi(x, m, i @ Icit::Impl, a, b, o) => (x, *m, i, a.clone(), b, o),
             Tm::Pi(x, m, i, a, b, o) if !mults.is_empty() => match mults[0] {
                 Mult::Many => (x, *m, i, a.clone(), b, o),
-                Mult::One => (x, Mult::One, i, self.fn_type(cx, a).map_or_else(|| a.clone(), Rc::new), b, o),
+                Mult::One => (x, Mult::One, i, self.action_type(cx, a).or_else(|| self.fn_type(cx, a)).map_or_else(|| a.clone(), Rc::new), b, o),
                 m => (x, m, i, a.clone(), b, o),
             },
             _ => return t.clone(),

@@ -534,6 +534,9 @@ pub struct WellKnown {
     /// `std.io`'s `Io`, an action (§8): a builtin returning one takes the
     /// world too, in native code.
     pub io: Option<TyId>,
+    /// `own (Io a)`, an action that holds a resource, run exactly once:
+    /// the same type as `Io a` but for that (`std.io`'s `IoOnce`).
+    pub io_once: Option<TyId>,
     /// `std.string`'s `debug`, the derived `Debug` (#126).
     pub debug: Option<DefId>,
     /// Hand-written `instance Debug T`: the type and the instance's
@@ -554,6 +557,12 @@ pub struct WellKnown {
 pub const DEFAULT_FUEL: u64 = 200_000;
 
 impl Globals {
+    /// Whether `a` and `b` are `Io` and `own (Io a)`, either way round.
+    pub fn same_action(&self, a: TyId, b: TyId) -> bool {
+        let (io, once) = (self.well_known.io, self.well_known.io_once);
+        io.is_some() && once.is_some() && (Some(a) == io && Some(b) == once || Some(a) == once && Some(b) == io)
+    }
+
     /// The definitions builtin `d`'s code in the runtime calls, besides
     /// the functions passed to it: the printer, `std.string`'s `debug`,
     /// calls each type's own `Debug` instance (§9.11). Running `d` runs
@@ -1862,7 +1871,14 @@ pub fn resolve_meta(g: &Globals, gamma: usize, m: MetaId, sp: &[Elim], rhs: &Val
 
 fn solve(g: &Globals, gamma: usize, m: MetaId, sp: &[Elim], rhs: &Val) -> Result<(), UnifyError> {
     let (pren, icits) = invert(g, gamma, sp)?;
-    let body = rename(g, m, &pren, rhs)?;
+    let mut body = rename(g, m, &pren, rhs)?;
+    // A type constructor found from an action run exactly once is `Io`'s:
+    // `own` is the value's, not the monad's (§8.4).
+    if let Tm::TyConApp(t, xs) = &body {
+        if !icits.is_empty() && Some(*t) == g.well_known.io_once {
+            body = Tm::TyConApp(g.well_known.io.unwrap_or(*t), xs.clone());
+        }
+    }
     let mut t = body;
     for (k, i) in icits.iter().enumerate().rev() {
         t = Tm::Lam(Rc::from(format!("x{k}")), Mult::Many, *i, Rc::new(t));
@@ -2033,6 +2049,9 @@ fn unify_whnf(g: &Globals, l: usize, a: &Val, b: &Val) -> Result<(), UnifyError>
             unify(g, l + 1, &apply_closure(g, c1, Val::var(l)), &apply_closure(g, c2, Val::var(l)))
         }
         (Val::Univ(x), Val::Univ(y)) if x == y => Ok(()),
+        // An action holding a resource is an action (`own (Io a)`, §8.4):
+        // which one may be given where is the usage check's.
+        (Val::TyCon(t1, a1), Val::TyCon(t2, a2)) if t1 != t2 && g.same_action(*t1, *t2) => unify_many(g, l, a1, a2),
         (Val::TyCon(t1, a1), Val::TyCon(t2, a2)) if t1 == t2 => {
             // A type's header's dictionaries (#385) are fixed by its other
             // arguments: one instance per class and types (coherence). Two
@@ -2469,6 +2488,8 @@ fn show_arrow<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm) -> String 
     ns.pop();
     let mul = match m {
         Mult::Zero => "ghost ",
+        // An action to run exactly once says so itself.
+        Mult::One if matches!(&**a, Tm::TyConApp(t, _) if Some(*t) == g.well_known.io_once) => "",
         Mult::One => "own ",
         Mult::Many => "",
     };
@@ -2592,6 +2613,10 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
         Tm::Field(x, c, i, _) => {
             let f = &g.cons[c.0 as usize].fields[*i].0;
             format!("{}.{f}", show_prec(g, ns, x, 2))
+        }
+        Tm::TyConApp(ty, args) if Some(*ty) == g.well_known.io_once && args.len() == 1 => {
+            let io = g.well_known.io.map_or("Io".into(), |io| global(Marked::Ty(io), &g.tys[io.0 as usize].name));
+            format!("own ({io} {})", show_prec(g, ns, &args[0], 2))
         }
         Tm::TyConApp(ty, args) => {
             let ti = &g.tys[ty.0 as usize];

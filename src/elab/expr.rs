@@ -413,7 +413,7 @@ impl Elab {
                 }
                 // A function used exactly once, where one that may be called
                 // any number of times is expected (§8.4).
-                if self.once_lost(cx.lvl(), &ty, expected) && !self.join_once(cx, expected, &ty) {
+                if self.once_lost(cx.lvl(), &ty, expected) && !self.join_once(cx, expected, &ty) && !(tail && self.held_by_caller(cx.lvl(), &ty, expected)) {
                     self.once_into_many(cx, expected, &ty, &t, e.span, tail);
                 }
                 // A refinement inside a type argument is never gained (#554).
@@ -514,7 +514,11 @@ impl Elab {
             ExprKind::When(w) => {
                 let t = self.elab_when(cx, w);
                 let unit = self.unit();
-                (t, self.ty_val(self.g.well_known.io, vec![unit]))
+                // A body that uses a resource moves it into the behaviour:
+                // the action holds it (§8.5).
+                let holds = matches!(&t, Tm::PrimApp(_, xs) if xs.iter().any(|x| self.holds_once(cx, x, 0).is_some()));
+                let io = if holds { self.g.well_known.io_once } else { self.g.well_known.io };
+                (t, self.ty_val(io, vec![unit]))
             }
             ExprKind::Forall(..) => self.elab_forall(cx, e),
             ExprKind::Var(n) => {
@@ -603,6 +607,10 @@ impl Elab {
             // `own (a -> b)`: a function used exactly once (§8.4).
             ExprKind::Own(x) => {
                 let t = self.elab_type(cx, x);
+                // `own (Io a)`: an action run exactly once.
+                if let Some(a) = self.action_type(cx, &t) {
+                    return (a, Val::Univ(0));
+                }
                 match self.fn_type(cx, &t) {
                     Some(f) => (f, Val::Univ(0)),
                     None => {
@@ -1107,7 +1115,106 @@ impl Elab {
         let saved_checks = std::mem::replace(&mut self.head_checks_aliases, false);
         let r = self.elab_app_inner(cx, e, want);
         self.head_checks_aliases = saved_checks;
-        r
+        self.action_holding(cx, r)
+    }
+
+    /// `ty`, the type of `t`, a use of class function `f` given its
+    /// implicit arguments and `k` explicit ones, with its next parameter
+    /// `own` where the instance at the class's types, known by now, takes
+    /// it `own` (a function to call exactly once, an action to run exactly
+    /// once, §9.8); `None` where nothing changes.
+    fn instance_own_param(&self, cx: &Cx, f: DefId, t: &Tm, ty: &Val, k: usize) -> Option<Val> {
+        let layout = self.method_layout(f)?;
+        let Val::Pi(x, Mult::Many, Icit::Expl, dom, clo, o) = self.force(ty) else { return None };
+        // The class's first type: a type constructor, given a variable if
+        // it takes one (`Io`).
+        let (_, spine) = t.spine();
+        let b = layout.pos_of(0)?;
+        let arg = spine.get(b)?;
+        let mut v = self.eval(cx, arg);
+        let mut at = cx.lvl();
+        loop {
+            match self.force(&v) {
+                Val::Lam(_, _, _, c) => {
+                    v = apply_closure(&self.g, &c, Val::var(at));
+                    at += 1;
+                }
+                _ => break,
+            }
+        }
+        let Val::TyCon(head, _) = self.force(&v) else { return None };
+        let inst = self.instances.get(&(layout.class, super::classes::HeadKey::Ty(head)))?.first()?;
+        let mine = *inst.members.get(&*self.g.defs[f.0 as usize].name)?;
+        // The instance's `k`th explicit parameter.
+        let mut ity = eval(&self.g, &crate::core::Env::new(), &self.g.defs[mine.0 as usize].ty);
+        let mut lvl = 0;
+        let mut n = 0;
+        let (m, idom) = loop {
+            let Val::Pi(_, m, i, d, c, _) = self.force(&ity) else { return None };
+            if i == Icit::Expl {
+                if n == k {
+                    break (m, d);
+                }
+                n += 1;
+            }
+            ity = apply_closure(&self.g, &c, Val::var(lvl));
+            lvl += 1;
+        };
+        if m != Mult::One {
+            return None;
+        }
+        let once = match self.force(&idom) {
+            Val::Pi(.., true) => self.fn_type(cx, &quote(&self.g, cx.lvl(), &dom))?,
+            Val::TyCon(id, _) if Some(id) == self.g.well_known.io_once => self.action_type(cx, &quote(&self.g, cx.lvl(), &dom))?,
+            _ => return None,
+        };
+        Some(Val::Pi(x, Mult::One, Icit::Expl, Rc::new(self.eval(cx, &once)), clo, o))
+    }
+
+    /// Whether some instance of class function `f`'s class takes its `k`th
+    /// explicit parameter `own` (§9.8).
+    fn some_instance_owns(&self, f: DefId, k: usize) -> bool {
+        let Some(layout) = self.method_layout(f) else { return false };
+        let name = &*self.g.defs[f.0 as usize].name;
+        self.instances.iter().filter(|((c, _), _)| *c == layout.class).flat_map(|(_, is)| is.iter()).any(|inst| {
+            let Some(mine) = inst.members.get(name) else { return false };
+            let mut t = &self.g.defs[mine.0 as usize].ty;
+            let mut n = 0;
+            while let Tm::Pi(_, m, i, _, b, _) = t {
+                if *i == Icit::Expl {
+                    if n == k {
+                        return *m == Mult::One;
+                    }
+                    n += 1;
+                }
+                t = b;
+            }
+            false
+        })
+    }
+
+    /// A call giving an action, given a resource (or a function to call
+    /// exactly once, itself or as an argument): the action holds it, so it
+    /// is run exactly once, `own (Io a)` (§8.4). An action is a function of
+    /// the world, so the call is a partial application.
+    fn action_holding(&self, cx: &Cx, (t, ty): (Tm, Val)) -> (Tm, Val) {
+        let Some(once) = self.g.well_known.io_once else { return (t, ty) };
+        let Val::TyCon(id, args) = self.force(&ty) else { return (t, ty) };
+        if Some(id) != self.g.well_known.io {
+            return (t, ty);
+        }
+        let mut head = &t;
+        let mut holds = false;
+        while let Tm::App(f, a, _, m, _) = head {
+            holds |= *m != Mult::Zero && self.holds_once(cx, a, 0).is_some();
+            head = f;
+        }
+        holds |= self.holds_once(cx, head, 0).is_some();
+        if holds {
+            (t, Val::TyCon(once, args))
+        } else {
+            (t, ty)
+        }
     }
 
     fn elab_app_inner(&mut self, cx: &mut Cx, e: &Expr, want: Option<Val>) -> (Tm, Val) {
@@ -1304,6 +1411,31 @@ impl Elab {
                 Some(c) => self.g.cons[c.0 as usize].fields.iter().filter(|f| f.2 == Icit::Expl).nth(k).map(|f| f.0.to_string()),
                 None => callee_def.and_then(|d| self.fn_meta.get(&d)).and_then(|m| m.params.get(k)).map(|p| p.0.clone()),
             };
+            // A class's function at a known instance whose own signature
+            // takes this argument `own` (§9.8): it is given as the
+            // instance's parameter, to use exactly once.
+            if let Some(d) = callee_def {
+                if expected.is_none() && join.is_none() {
+                    (t, ty) = self.insert(cx, t, ty);
+                    match self.instance_own_param(cx, d, &t, &ty, k) {
+                        Some(own) => ty = own,
+                        // The instance isn't known yet, and one of the
+                        // class's takes this argument `own`: the argument
+                        // first, which may decide it (`bind act k`).
+                        None if !ready.contains_key(&k) && self.some_instance_owns(d, k) => {
+                            let r = self.infer(cx, a);
+                            if let Val::Pi(_, _, Icit::Expl, dom, ..) = self.force(&ty) {
+                                let _ = unify(&self.g, cx.lvl(), &dom, &r.1);
+                            }
+                            ready.insert(k, r);
+                            if let Some(own) = self.instance_own_param(cx, d, &t, &ty, k) {
+                                ty = own;
+                            }
+                        }
+                        None => {}
+                    }
+                }
+            }
             let saved_dest = self.arg_dest.replace((a.span, self.src_text(head.span), param, callee_con.is_some()));
             let (t2, ty2) = self.apply_one_as(cx, t, ty, head.span, a, expected, elem, ready.remove(&k));
             self.arg_dest = saved_dest;
