@@ -3391,14 +3391,13 @@ impl Elab {
                         && unify(&self.g, cx.lvl(), &unit, &ty).is_err())
                 {
                     let shown = self.show_val(cx, &ty);
-                    self.err(
-                        Diagnostic::error(
-                            "E0215",
-                            format!("this line produces a `{shown}`, which would be thrown away"),
-                            e.span,
-                        )
-                        .with_help("only calls returning `Unit` can stand alone; write `let _ = …` to discard a value, or make it the block's last line"),
-                    );
+                    // An action does nothing until it is run (§8.1).
+                    let help = if self.is_action(&ty) {
+                        "an action runs only where a `do` block joins it to the others: write `do` before this block's lines"
+                    } else {
+                        "only calls returning `Unit` can stand alone; write `let _ = …` to discard a value, or make it the block's last line"
+                    };
+                    self.err(Diagnostic::error("E0215", format!("this line produces a `{shown}`, which would be thrown away"), e.span).with_help(help));
                 }
                 let v = self.eval(cx, &t);
                 cx.define("_", unit, v, Mult::Many);
