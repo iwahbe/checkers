@@ -746,6 +746,8 @@ Blank and comment-only lines are ignored for layout.
 | `b"…"` | `Bytes` | `b"null"`, escapes as strings plus `\xNN` |
 | `tag"…"` | its formatter's `Result` (§9.10) | `page"<p>{name}</p>"` |
 
+A literal is on one line: the escapes are only those listed, and a `\` at the end of a line escapes nothing, so a literal still open at the end of its line is unterminated (E0001), and the next line is lexed afresh.
+
 **Keywords:** `module import as export abstract transparent fn enum record type let lemma ensures proof have auto admit check match if then else and or implies decreasing partial ghost own comptime when using par do`. `not` is an ordinary prelude function.
 
 **`<-` (#1008)** is one token, a `do` block's bind (§9.2), wherever it is written: `x<-1` and `x <- 1` are both a bind, and `x < -1` a comparison.
