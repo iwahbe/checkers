@@ -431,6 +431,10 @@ pub struct Globals {
     pub metas: RefCell<Vec<MetaEntry>>,
     /// The implicit parameters unknowns stand for, for messages (#627).
     pub meta_origins: RefCell<HashMap<MetaId, MetaOrigin>>,
+    /// The unknowns that stand for an operator's function where its
+    /// operands' type wasn't known (a number's or a class's, §9.8):
+    /// filled in with their operands as written, not computed (`zonk_metas`).
+    pub op_metas: RefCell<std::collections::HashSet<MetaId>>,
     /// Remaining δ-unfoldings before evaluation stops unfolding (guards against
     /// non-terminating definitions whose termination isn't checked yet).
     pub fuel: Cell<u64>,
@@ -643,6 +647,7 @@ impl Globals {
             cons: Vec::new(),
             metas: RefCell::new(Vec::new()),
             meta_origins: RefCell::new(HashMap::new()),
+            op_metas: RefCell::new(std::collections::HashSet::new()),
             fuel: Cell::new(DEFAULT_FUEL),
             well_known: WellKnown::default(),
             postponed: RefCell::new(Vec::new()),
@@ -2966,7 +2971,10 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
     fn go(g: &Globals, l: usize, t: &Tm) -> Option<Tm> {
         let h = t.head();
         if let Tm::Meta(m) = h {
-            if g.meta(*m).is_some() {
+            if let Some(sol) = g.meta(*m) {
+                if g.op_metas.borrow().contains(m) {
+                    return Some(fill_operator(g, l, t, sol));
+                }
                 return Some(fix_mults(g, &quote(g, l, &eval(g, &g.id_env(l), t))));
             }
         }
@@ -3023,6 +3031,42 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
         }
     }
     go(g, l, t).unwrap_or_else(|| t.clone())
+}
+
+/// An operator's unknown function applied to its arguments (the locals in
+/// scope, then the operands), `t`, filled in with `sol`: its arguments are
+/// put in as they are written, zonked, not evaluated, so an operand keeps
+/// its `let`s and calls (`Globals::op_metas`).
+fn fill_operator(g: &Globals, l: usize, t: &Tm, sol: Val) -> Tm {
+    let mut args = Vec::new();
+    let mut h = t;
+    while let Tm::App(f, a, i, _, _) = h {
+        args.push((a.clone(), *i));
+        h = f;
+    }
+    args.reverse();
+    let k = args.len();
+    let v = args.iter().enumerate().fold(sol, |v, (j, (_, i))| app(g, v, Val::var(l + j), *i));
+    let body = fix_mults(g, &quote(g, l + k, &v));
+    let zonked: Vec<Tm> = args.iter().map(|(a, _)| zonk_metas(g, l, a)).collect();
+    subst_last(&body, 0, l, &zonked)
+}
+
+/// `t`, a term over `l + args.len()` variables under `depth` binders, with
+/// the last `args.len()` of them replaced by `args` (terms over `l`).
+fn subst_last(t: &Tm, depth: usize, l: usize, args: &[Tm]) -> Tm {
+    let k = args.len();
+    match t {
+        Tm::Var(i) if *i >= depth => {
+            let level = l + k - 1 - (i - depth);
+            if level >= l {
+                rename_free(&args[level - l], 0, &|j| j + depth)
+            } else {
+                Tm::Var(i - k)
+            }
+        }
+        _ => t.map_sub(|x, n| subst_last(x, depth + n, l, args)),
+    }
 }
 
 /// A quoted application of a definition, with each argument's multiplicity

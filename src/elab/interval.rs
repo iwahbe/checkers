@@ -591,6 +591,17 @@ impl Elab {
 
     /// The type of `lt op rt` (#616): `ty` is the operands' shared
     /// type, `lty` and `rty` their own.
+    /// The type of `-x` for a number `x` of type `ty`: its bounds, negated.
+    pub fn neg_type(&mut self, ty: &Val) -> Val {
+        match self.type_range(ty) {
+            Some(r) if r.lo.is_some() || r.hi.is_some() => {
+                let neg = |b: Option<i128>| b.and_then(|b| b.checked_neg());
+                self.range_type(Range { lo: neg(r.hi), hi: neg(r.lo) })
+            }
+            _ => self.int(),
+        }
+    }
+
     pub fn arith_type(&mut self, op: Prim, lc: Option<i128>, rc: Option<i128>, ty: &Val, lty: &Val, rty: &Val) -> Val {
         let nat_sub = op == Prim::Sub && crate::core::is_nat(&self.g, ty);
         match (self.operand_range(lc, lty), self.operand_range(rc, rty)) {

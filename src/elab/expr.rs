@@ -689,18 +689,33 @@ impl Elab {
                     let (f, fty) = self.insert(cx, f, fty);
                     return self.apply_tm(cx, f, fty, t, &xty, x.span);
                 }
+                // Its type not known yet: `neg` or the built-in negation,
+                // decided once it is (§9.8).
+                if self.maybe_class_type(&xty) {
+                    let head = self.fresh_meta(cx);
+                    let Tm::Meta(meta) = head.head() else { unreachable!() };
+                    let meta = *meta;
+                    self.g.op_metas.borrow_mut().insert(meta);
+                    let result = self.fresh_meta_val(cx);
+                    let site = OpSite { op: SiteOp::Neg, meta, head: head.clone(), cx: cx.clone(), span: e.span, result: Some(result.clone()) };
+                    self.deferred.push(Deferred {
+                        givens: self.givens.clone(),
+                        ty: xty,
+                        kind: OpClass::Numeric,
+                        span: e.span,
+                        what: "`-`".into(),
+                        lvl: cx.lvl(),
+                        names: cx.names(),
+                        owner: self.cur_fn,
+                        lit: None,
+                        site: Some(site),
+                    });
+                    return (Tm::App(Rc::new(head), Rc::new(t), Icit::Expl, Mult::Many, crate::core::Pos::new(e.span)), result);
+                }
                 if !self.unify_at(cx, &int, &xty, x.span, "this expression") {
                     return (Tm::Error, int);
                 }
-                // The operand's bounds, negated (#616).
-                let ty = match self.type_range(&xty) {
-                    Some(r) if r.lo.is_some() || r.hi.is_some() => {
-                        let neg = |b: Option<i128>| b.and_then(|b| b.checked_neg());
-                        self.range_type(super::interval::Range { lo: neg(r.hi), hi: neg(r.lo) })
-                    }
-                    _ => int,
-                };
-                (Tm::PrimApp(Prim::Neg, vec![t]), ty)
+                (Tm::PrimApp(Prim::Neg, vec![t]), self.neg_type(&xty))
             }
             ExprKind::OpRef(op) => {
                 let a = format!("$a{}", cx.lvl());
@@ -1096,6 +1111,7 @@ impl Elab {
                     names: cx.names(),
                     owner: self.cur_fn,
                     lit: Some((cx.clone(), t.clone())),
+                    site: None,
                 });
                 (t, mv)
             }
@@ -1327,6 +1343,7 @@ impl Elab {
                         names: cx.names(),
                         owner: self.cur_fn,
                         lit: None,
+                        site: None,
                     });
                     let r = (Tm::PrimApp(Prim::Len, vec![at]), self.nat());
                     return self.apply_rest(cx, r, &args[1..], e.span);
@@ -3205,12 +3222,12 @@ impl Elab {
     }
 
     /// Whether `op` on `ty` is a class's function (M24).
-    fn has_class_operator(&mut self, cx: &Cx, op: Op, ty: &Val) -> bool {
+    pub(super) fn has_class_operator(&mut self, cx: &Cx, op: Op, ty: &Val) -> bool {
         Self::class_op(op).is_some_and(|(class, method, _, _)| self.operator_method(cx, class, method, ty).is_some())
     }
 
     /// `lt op rt`, both of type `lty`, through a class's function (M24).
-    fn class_operator_tms(&mut self, cx: &mut Cx, op: Op, lt: Tm, rt: Tm, lty: &Val, span: Span) -> Option<(Tm, Val)> {
+    pub(super) fn class_operator_tms(&mut self, cx: &mut Cx, op: Op, lt: Tm, rt: Tm, lty: &Val, span: Span) -> Option<(Tm, Val)> {
         let (class, method, swap, negate) = Self::class_op(op)?;
         let m = self.operator_method(cx, class, method, lty)?;
         let (f, fty) = self.sym_term(cx, Sym::Def(m), span);
@@ -3259,6 +3276,15 @@ impl Elab {
                     Op::Concat => (Prim::Concat, Some(OpClass::Concat), None),
                     _ => unreachable!(),
                 };
+                // The operands' type not known yet, and not only a number's
+                // (a literal's): a number's or a class's function, decided
+                // once it is (§9.8).
+                let site = (Self::class_op(op).is_some() && self.maybe_class_type(&lty)).then(|| {
+                    let head = self.fresh_meta(cx);
+                    let Tm::Meta(meta) = head.head() else { unreachable!() };
+                    self.g.op_metas.borrow_mut().insert(*meta);
+                    OpSite { op: SiteOp::Binary(op), meta: *meta, head, cx: cx.clone(), span, result: None }
+                });
                 if let Some(kind) = class {
                     self.deferred.push(Deferred {
                         givens: self.givens.clone(),
@@ -3270,6 +3296,7 @@ impl Elab {
                         names: cx.names(),
                         owner: self.cur_fn,
                         lit: None,
+                        site: site.clone(),
                     });
                 }
                 if op == Op::EqEq {
@@ -3290,6 +3317,7 @@ impl Elab {
                         names: cx.names(),
                         owner: self.cur_fn,
                         lit: None,
+                        site: None,
                     });
                 }
                 // Only the obligations need the operands' values: evaluating
@@ -3322,10 +3350,27 @@ impl Elab {
                     // number type (#616).
                     (None, Some(OpClass::Numeric)) => {
                         let (a, b) = self.operand_types.take().unwrap_or_else(|| (lty.clone(), lty.clone()));
-                        self.arith_result(cx, prim.clone(), &args[0], &args[1], &lty, &a, &b, span)
+                        let r = self.arith_result(cx, prim.clone(), &args[0], &args[1], &lty, &a, &b, span);
+                        if let Some(site) = &site {
+                            if let Some(ar) = self.arith_results.last_mut() {
+                                ar.site = Some(site.meta);
+                            }
+                            if let Some(d) = self.deferred.iter_mut().rev().find(|d| d.site.as_ref().is_some_and(|s| s.meta == site.meta)) {
+                                d.site.as_mut().unwrap().result = Some(r.clone());
+                            }
+                        }
+                        r
                     }
                     (None, _) => lty,
                 };
+                if let Some(site) = site {
+                    let mut args = args;
+                    let pos = crate::core::Pos::new(span);
+                    let rt = args.swap_remove(1);
+                    let lt = args.swap_remove(0);
+                    let f = Tm::App(Rc::new(site.head), Rc::new(lt), Icit::Expl, Mult::Many, pos);
+                    return (Tm::App(Rc::new(f), Rc::new(rt), Icit::Expl, Mult::Many, pos), result);
+                }
                 (Tm::PrimApp(prim, args), result)
             }
         }

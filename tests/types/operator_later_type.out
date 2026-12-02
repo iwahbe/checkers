@@ -1,0 +1,7 @@
+error[E0210]: `*` needs numbers (`Nat` or `Int`), but this is `V`
+  --> operator_later_type.ck:44:19
+   |
+44 |     let f = \p -> p * p
+   |                   ^^^^^ has type `V`
+
+operator_later_type.ck: 1 error, 0 warnings
