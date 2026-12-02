@@ -44,7 +44,7 @@ These words are reserved and can't be used as names:
 module  import  as  export  abstract  transparent
 fn  enum  record  type  let  class  instance
 lemma  ensures  proof  have  auto  admit  check  forall
-match  if  then  else  try  and  or  implies
+match  if  then  else  do  and  or  implies
 decreasing  partial  ghost  own  comptime
 when  using  par
 ```
@@ -101,12 +101,12 @@ page "{x}"              # `page` applied to the string `{x}`
 
 ```text
 +  -  *  /  %  ++  ::  ==  !=  <  <=  >  >=  $  .
-->  =  ~  :  ,  |  \  (  )  [  ]  {  }
+->  <-  =  ~  :  ,  |  \  (  )  [  ]  {  }
 ```
 
 `and`, `or` and `implies` are operators written as keywords. Each operator's meaning and precedence is in [Expressions](expressions.md#operators).
 
-The lexer takes the longest token it can, so `->`, `<=` and `++` are single tokens; `x<-1` is `x < -1`.
+The lexer takes the longest token it can, so `->`, `<-`, `<=` and `++` are single tokens: `x<-1` is a bind in a [`do` block](expressions.md#do-blocks), and `x < -1` a comparison.
 
 ## Glued and spaced `.`, `[` and `-`
 

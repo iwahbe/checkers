@@ -474,7 +474,6 @@ fn respan(e: &Expr, s: Span) -> Expr {
         ExprKind::Index(a, b) => ExprKind::Index(go(a), go(b)),
         ExprKind::Neg(a) => ExprKind::Neg(go(a)),
         ExprKind::Own(a) => ExprKind::Own(go(a)),
-        ExprKind::Try(a) => ExprKind::Try(go(a)),
         ExprKind::SectionL(op, a) => ExprKind::SectionL(*op, go(a)),
         ExprKind::SectionR(op, a) => ExprKind::SectionR(*op, go(a)),
         ExprKind::Field(a, f) => ExprKind::Field(go(a), id(f)),
@@ -515,7 +514,6 @@ fn map_expr_spans(e: &Expr, at: &mut dyn FnMut(Span) -> Span) -> Expr {
         ExprKind::Index(a, b) => ExprKind::Index(Box::new(map_expr_spans(a, at)), Box::new(map_expr_spans(b, at))),
         ExprKind::Neg(a) => ExprKind::Neg(Box::new(map_expr_spans(a, at))),
         ExprKind::Own(a) => ExprKind::Own(Box::new(map_expr_spans(a, at))),
-        ExprKind::Try(a) => ExprKind::Try(Box::new(map_expr_spans(a, at))),
         ExprKind::SectionL(op, a) => ExprKind::SectionL(*op, Box::new(map_expr_spans(a, at))),
         ExprKind::SectionR(op, a) => ExprKind::SectionR(*op, Box::new(map_expr_spans(a, at))),
         ExprKind::Field(a, f) => ExprKind::Field(Box::new(map_expr_spans(a, at)), id(f, at)),
@@ -556,6 +554,7 @@ fn map_expr_spans(e: &Expr, at: &mut dyn FnMut(Span) -> Span) -> Expr {
             span: at(w.span),
         }),
         ExprKind::Block(b) => ExprKind::Block(map_block_spans(b, at)),
+        ExprKind::Do(b) => ExprKind::Do(map_block_spans(b, at)),
         ExprKind::Template(t, ps) => ExprKind::Template(
             Box::new(map_expr_spans(t, at)),
             ps.iter()
@@ -600,6 +599,8 @@ fn map_block_spans(b: &Block, at: &mut dyn FnMut(Span) -> Span) -> Block {
             Stmt::Have(e) => Stmt::Have(map_expr_spans(e, at)),
             Stmt::HaveType(x, t) => Stmt::HaveType(Ident { name: x.name.clone(), span: at(x.span) }, map_expr_spans(t, at)),
             Stmt::Expr(e) => Stmt::Expr(map_expr_spans(e, at)),
+            Stmt::Then(e) => Stmt::Then(map_expr_spans(e, at)),
+            Stmt::Bind(p, e) => Stmt::Bind(map_pat_spans(p, at), map_expr_spans(e, at)),
             Stmt::GhostLet(x, e) => Stmt::GhostLet(Ident { name: x.name.clone(), span: at(x.span) }, map_expr_spans(e, at)),
         })
         .collect();
@@ -846,7 +847,7 @@ fn block(e: Expr) -> Block {
 }
 
 /// The names a pattern binds.
-fn pat_binds(p: &Pattern, out: &mut Vec<String>) {
+pub(super) fn pat_binds(p: &Pattern, out: &mut Vec<String>) {
     match &p.kind {
         PatKind::Var(n) => out.push(n.clone()),
         PatKind::Con(_, ps) | PatKind::Tuple(ps) | PatKind::List(ps) | PatKind::Or(ps) => ps.iter().for_each(|q| pat_binds(q, out)),
@@ -944,7 +945,6 @@ impl Rewrite<'_> {
             ExprKind::Own(a) => ExprKind::Own(go(a)),
             ExprKind::SectionL(op, a) => ExprKind::SectionL(*op, go(a)),
             ExprKind::SectionR(op, a) => ExprKind::SectionR(*op, go(a)),
-            ExprKind::Try(a) => ExprKind::Try(go(a)),
             ExprKind::If(a, b, c) => ExprKind::If(go(a), go(b), go(c)),
             ExprKind::Match(s, arms) => {
                 let arms = arms
@@ -990,6 +990,7 @@ impl Rewrite<'_> {
                 ExprKind::When(ast::When { binds, sched: w.sched.clone(), body: self.block(&w.body, &b), span: w.span })
             }
             ExprKind::Block(blk) => ExprKind::Block(self.block(blk, bound)),
+            ExprKind::Do(blk) => ExprKind::Do(self.block(blk, bound)),
             ExprKind::Template(t, ps) => ExprKind::Template(go(t), map_pieces(ps, |x| self.expr(x, bound), None)),
             _ => e.kind.clone(),
         };
@@ -1024,6 +1025,12 @@ impl Rewrite<'_> {
                     pat_binds(p, &mut b);
                     Stmt::Let(self.pat(p), e)
                 }
+                Stmt::Bind(p, e) => {
+                    let e = self.expr(e, &b);
+                    pat_binds(p, &mut b);
+                    Stmt::Bind(self.pat(p), e)
+                }
+                Stmt::Then(e) => Stmt::Then(self.expr(e, &b)),
                 Stmt::Have(e) => Stmt::Have(self.expr(e, &b)),
                 Stmt::HaveType(x, t) => Stmt::HaveType(x.clone(), self.expr(t, &b)),
                 Stmt::Expr(e) => Stmt::Expr(self.expr(e, &b)),

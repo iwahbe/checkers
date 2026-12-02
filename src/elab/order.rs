@@ -568,11 +568,11 @@ impl Refs {
         let mark = self.1.stack.len();
         for s in &b.stmts {
             match s {
-                Stmt::Let(p, e) => {
+                Stmt::Let(p, e) | Stmt::Bind(p, e) => {
                     self.walk(e, false);
                     self.bind_pat(p);
                 }
-                Stmt::Have(e) | Stmt::Expr(e) => self.walk(e, false),
+                Stmt::Have(e) | Stmt::Expr(e) | Stmt::Then(e) => self.walk(e, false),
                 // `x` is a local: only the type refers to declarations.
                 Stmt::HaveType(_, t) => self.walk(t, false),
                 Stmt::GhostLet(x, e) => {
@@ -611,7 +611,7 @@ impl Refs {
                 go(self, a);
                 go(self, b);
             }
-            ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::SectionL(_, a) | ExprKind::SectionR(_, a) | ExprKind::Try(a) => go(self, a),
+            ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::SectionL(_, a) | ExprKind::SectionR(_, a) => go(self, a),
             ExprKind::Refine(r) => {
                 for x in r.binders() {
                     self.1.push(x);
@@ -663,7 +663,7 @@ impl Refs {
                 }
                 self.walk_constraints(cs);
             }
-            ExprKind::Block(b) => self.walk_block(b),
+            ExprKind::Block(b) | ExprKind::Do(b) => self.walk_block(b),
             ExprKind::Template(t, ps) => {
                 go(self, t);
                 ps.iter().flat_map(|p| p.exprs()).for_each(|x| go(self, x));

@@ -31,10 +31,6 @@ fn by_tuple term -> r : term~Term, r~Unit
     match (\_ -> terminal.read_line term, 0)
         (g, _) -> need (g ()) (g ())
 
-fn by_try term n -> r : term~Term, n~Nat, r~Option Unit
-    let g = try (if n == 0 then Some (\_ -> terminal.read_line term) else None)
-    Some (need (g ()) (g ()))
-
 record Box a
     item~a
 

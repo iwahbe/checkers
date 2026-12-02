@@ -1242,6 +1242,10 @@ pub struct Elab {
     pub cur_hyps: Vec<(String, Val)>,
     /// The span of the name being elaborated (for a dictionary's errors).
     pub name_span: Span,
+    /// The monad of the `do` block being checked (#1008), for messages.
+    pub do_monad: Option<Val>,
+    /// Its last line, whose mismatch with the block's monad is E0235.
+    pub do_last: Option<Span>,
     /// Text for spans standing for code written in another module (a class's
     /// signatures in an instance, #615): module, start, end → text.
     pub text_override: HashMap<(String, u32, u32), String>,
@@ -1444,6 +1448,8 @@ impl Elab {
             forall_ok: 0,
             cur_hyps: Vec::new(),
             name_span: Span::default(),
+            do_monad: None,
+            do_last: None,
             text_override: HashMap::new(),
             synthetic: HashMap::new(),
             blamed: HashSet::new(),
@@ -1848,6 +1854,18 @@ impl Elab {
                 };
                 if unknowns.iter().any(|m| self.follows_error(m)) {
                     return false;
+                }
+                // A `do` block's last line of another monad (#1008).
+                if let (Some(last), Some(block)) = (self.do_last, self.do_monad.clone()) {
+                    if last == span {
+                        if let Some((line, _)) = self.split_monadic(cx, actual, span) {
+                            if unify(&self.g, cx.lvl(), &block, &line).is_err() {
+                                let d = self.monads_differ(cx, &line, &block, &a, span);
+                                self.err(d);
+                                return false;
+                            }
+                        }
+                    }
                 }
                 self.blamed.extend(unknowns.iter().copied());
                 let mut d = Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{a}`"), span)
@@ -3863,7 +3881,7 @@ pub fn source_text(src: &str, span: Span, lines: bool) -> String {
 pub fn has_block(e: &crate::syntax::ast::Expr) -> bool {
     use crate::syntax::ast::ExprKind;
     match &e.kind {
-        ExprKind::Match(..) | ExprKind::Block(_) | ExprKind::When(_) => true,
+        ExprKind::Match(..) | ExprKind::Block(_) | ExprKind::Do(_) | ExprKind::When(_) => true,
         ExprKind::If(_, t, f) => has_block(t) || has_block(f),
         _ => false,
     }

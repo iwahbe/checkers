@@ -40,7 +40,7 @@ A lowercase name is a local (a parameter, a `let`, a pattern variable) or a func
 
 A function is applied by writing its arguments after it, separated by spaces: `f x y`. Application associates to the left, so `f x y` is `(f x) y`: every function takes its parameters one at a time, and applying it to fewer than all of them gives a function of the rest. Constructors are applied the same way (`Some x`, `Rect 2 3`).
 
-Application binds tighter than every operator except a glued `.` and `[` ([Lexical structure](lexical.md#glued-and-spaced-and)): `f x + g y` is `(f x) + (g y)`, and `f p.x` is `f (p.x)`. An argument that is itself an application, an operator expression, an `if`, a `match`, a lambda or a `try` needs parentheses, or `$`. A `match`, a multi-line `if`, or a lambda whose body needs a block (a `let`), can't be in parentheses, since no block can start inside brackets ([Layout](lexical.md#layout)): it follows `$`, or is bound first with `let`.
+Application binds tighter than every operator except a glued `.` and `[` ([Lexical structure](lexical.md#glued-and-spaced-and)): `f x + g y` is `(f x) + (g y)`, and `f p.x` is `f (p.x)`. An argument that is itself an application, an operator expression, an `if`, a `match` or a lambda needs parentheses, or `$`. A `match`, a `do` block, a multi-line `if`, or a lambda whose body needs a block (a `let`), can't be in parentheses, since no block can start inside brackets ([Layout](lexical.md#layout)): it follows `$`, or is bound first with `let`.
 
 `f -1` passes `-1` to `f`: a `-` glued to what follows, with a space before it, is a sign ([Lexical structure](lexical.md#signs)). `f - 1` and `f-1` subtract.
 
@@ -142,22 +142,31 @@ A lambda may use the locals around it. Its body extends as far right as possible
 
 A lambda that uses a resource is a **one-shot closure**, of type `own (a -> b)`: it must be called exactly once ([Capabilities](effects.md#one-shot-closures)).
 
-## `try`
+## `do` blocks
 
 ```text
-expr ::= 'try' expr
+expr    ::= 'do' NL INDENT doblock DEDENT
+doblock ::= { dostmt NL } expr NL
+dostmt  ::= pattern '<-' expr | 'let' pattern '=' expr | 'have' expr | expr
 ```
 
-`try e`, where `e` is a `Result e2 a` or an `Option a`, gives the `Ok` or `Some` value; on `Err x` or `None` it returns that from the enclosing function at once. So the function's result type must be a `Result` with the same error type, or an `Option` (E0232). The value of `try` must be used where the enclosing block's value is the function's result: in a `let` of the function's body, not inside a lambda or another expression whose value is used elsewhere (E0230). `try` on anything else is E0231.
+A `do` block joins **computations** of one monad: values of a type with an instance of the prelude's class `Monad` ([Classes](classes.md)), such as `Option a` (a value, or none), `Result e a` (a value, or the error `e`), `List a` (any number of values), or a program's own. The block is a computation of the same monad, and its last line is its value.
+
+- `x <- e` runs the computation `e` and binds its result to `x` for the lines after it. At `Result e`, an `Err` stops the block, which is then that `Err`; an `Ok` passes its value on. At `Option`, `None` stops it.
+- A line `e` on its own runs `e` and throws its result away, whatever its type.
+- `let x = e` binds a plain value, as in any block, and `have` adds a fact.
+
+`pure x` is the computation that gives `x` and does nothing else (`Ok x` at `Result e`, `Some x` at `Option`). Each `x <- e` and the lines after it are `bind e (\x -> …)`, the class's `bind`: a refinement of `e`'s result holds of `x`, and the proofs of the lines after it know which case `bind` took.
 
 ```checkers
-fn parse_digit c -> r : c~U8, r~Result String Nat
+fn parse_digit c -> r : c~U8, r~Result String (n~Nat, n < 10)
     if '0' <= c and c <= '9' then Ok (c - '0') else Err "not a digit"
 
 fn parse_two a b -> r : a~U8, b~U8, r~Result String Nat
-    let x = try parse_digit a
-    let y = try parse_digit b
-    Ok (x * 10 + y)
+    do
+        x <- parse_digit a
+        y <- parse_digit b
+        pure (x * 10 + y)
 
 check parse_two '4' '2' == Ok 42
 check parse_two '4' 'x' == Err "not a digit"

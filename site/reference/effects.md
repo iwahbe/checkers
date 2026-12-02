@@ -53,9 +53,10 @@ import std.files (Fs, IoError)
 import std.files
 
 fn both a b fs -> r : a~String, b~String, fs~Fs, r~Result IoError (Bytes, Bytes)
-    let x = try files.read a fs
-    let y = try files.read b fs
-    Ok (x, y)
+    do
+        x <- files.read a fs
+        y <- files.read b fs
+        pure (x, y)
 ```
 
 Two uses of one authority are independent to the prover: the compiler gives each use a token of its own, so no two calls receive the same argument and neither can be proved equal to the other. When the program runs, the calls happen in program order. The cost is that nothing can be proved about the order of effects through an authority (that a read after a write returns what was written).
@@ -95,7 +96,7 @@ The rules, each with its error:
 | an array of resources isn't indexed: that would drop the other elements (use a `List`, taken apart with `match`) | E0407 |
 | not used in a `match` guard, which runs before the arm's body | E0408 |
 
-A `try` that returns early ([Expressions](expressions.md#try)) is a path like any other: a resource in scope must already be used there. Specifications and proofs may mention resources freely; they use nothing.
+A `do` block's line binds as a `let` does ([Expressions](expressions.md#do-blocks)): a resource it binds is used exactly once, and a line can't drop one. Specifications and proofs may mention resources freely; they use nothing.
 
 ### Threading a resource
 
