@@ -444,7 +444,7 @@ export lemma parse_digits b : b~Bytes, len b > 0, char.is_digit b[0]
 
 # One or more digits at the front of `xs`, as many as there are, and what
 # follows them.
-fn natural xs -> r : Seq s, Token (Seq.Elem s) Int, xs~s, r~Result (Nat, s) NumberError, consumed r xs
+fn natural xs -> r : Seq s, Token (Seq.Elem s) Int, xs~s, r~Result NumberError (Nat, s), consumed r xs
     match xs
         x :: rest ->
             let c = token x Int

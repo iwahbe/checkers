@@ -1,4 +1,4 @@
-error[E0201]: type mismatch: expected `Result Bytes IoError`, found `(_, _)`
+error[E0201]: type mismatch: expected `Result IoError Bytes`, found `(_, _)`
  --> effects.ck:9:9
   |
 9 |     let (contents, fs) = files.read path fs

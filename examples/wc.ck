@@ -45,7 +45,7 @@ fn ends_in_word src in_word : src~Bytes, in_word~Bool
 let BLOCK = 65536
 
 # Count the rest of `f`, a block at a time, from the counts so far.
-partial fn count_file f in_word acc -> r : f~File, in_word~Bool, acc~Counts, r~Result Counts IoError
+partial fn count_file f in_word acc -> r : f~File, in_word~Bool, acc~Counts, r~Result IoError Counts
     let (block, f) = files.read_some BLOCK f
     match block
         Ok b  ->
@@ -88,7 +88,7 @@ partial fn report paths status fs term -> code : paths~List String, status~ExitC
                     terminal.eprint_line ("wc: " ++ path ++ ": " ++ files.describe e) term
                     report rest (Failure 1) fs term
 
-partial fn try_count path fs -> r : path~String, fs~Fs, r~Result Counts IoError
+partial fn try_count path fs -> r : path~String, fs~Fs, r~Result IoError Counts
     match files.open path fs
         Ok f  -> count_file f False (Counts 0 0 0)
         Err e -> Err e

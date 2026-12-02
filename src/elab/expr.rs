@@ -3399,10 +3399,12 @@ impl Elab {
             }
         };
         let (Some(ok_con), Some(err_con)) = (ok_con, err_con) else { return Tm::Error };
+        // `Result e a` has its error first, `Option a` only its value.
+        let (err_ty, ok_ty) = if is_result { (Some(payload[0].clone()), payload[1].clone()) } else { (None, payload[0].clone()) };
         // The enclosing result must be a Result with the same error type (or an Option).
         let ret_payload = self.fresh_meta_val(cx);
-        let ret = if is_result {
-            self.ty_val(wk.result, vec![ret_payload.clone(), payload[1].clone()])
+        let ret = if let Some(e) = &err_ty {
+            self.ty_val(wk.result, vec![e.clone(), ret_payload.clone()])
         } else {
             self.ty_val(wk.option, vec![ret_payload.clone()])
         };
@@ -3410,8 +3412,8 @@ impl Elab {
         // type is not the function's, so don't constrain it.
         if tail && unify(&self.g, cx.lvl(), expected, &ret).is_err() {
             let e = self.show_val(cx, expected);
-            let what = if is_result {
-                format!("`Result _ {}`", self.show_val(cx, &payload[1]))
+            let what = if let Some(e) = &err_ty {
+                format!("`Result {} _`", self.show_val(cx, e))
             } else {
                 "`Option _`".to_string()
             };
@@ -3425,7 +3427,7 @@ impl Elab {
             );
         }
         // Ok/Some branch: bind the payload, then the pattern.
-        let payload_ty = payload[0].clone();
+        let payload_ty = ok_ty.clone();
         let okv = format!("$ok{}", cx.lvl());
         let it_val = self.eval(cx, &it);
         let l = cx.bind(&okv, payload_ty, Mult::Many);
@@ -3448,10 +3450,10 @@ impl Elab {
         cx.pop();
         // Err/None branch: rebuild the error in the enclosing type.
         let rp = quote(&self.g, cx.lvl(), &ret_payload);
-        let (err_n, err_body) = if is_result {
-            let et = quote(&self.g, cx.lvl() + 1, &payload[1]);
+        let (err_n, err_body) = if let Some(e) = &err_ty {
+            let et = quote(&self.g, cx.lvl() + 1, e);
             let rp1 = quote(&self.g, cx.lvl() + 1, &ret_payload);
-            (1, Tm::ConApp(err_con, vec![rp1, et, Tm::Var(0)]))
+            (1, Tm::ConApp(err_con, vec![et, rp1, Tm::Var(0)]))
         } else {
             (0, Tm::ConApp(err_con, vec![rp]))
         };
@@ -3459,8 +3461,8 @@ impl Elab {
         if tail && self.post_target.is_some() {
             let saved = cx.facts.len();
             let it_val = self.eval(cx, &it);
-            if is_result {
-                let l = cx.bind("$err", payload[1].clone(), Mult::Many);
+            if let Some(e) = &err_ty {
+                let l = cx.bind("$err", e.clone(), Mult::Many);
                 let mut args = payload.to_vec();
                 args.push(Val::var(l));
                 cx.assume(Self::prim_val(Prim::Eq, vec![it_val, Val::Con(err_con, args.into())]));

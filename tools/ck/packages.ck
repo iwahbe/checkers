@@ -143,7 +143,7 @@ partial fn clone url rev tmp c -> r : url~String, rev~String, tmp~String, c~Caps
 # `name` at version `v`: its directory and commit. `known` is the commit if
 # the lock file or the cache already says which it is.
 export partial fn fetch name url v known c -> r : name~PackageName, url~String, v~Version, known~Option String,
-                                                  c~Caps, r~Result (String, String) String
+                                                  c~Caps, r~Result String (String, String)
     match cache c
         Err e    -> Err e
         Ok cache ->
@@ -165,7 +165,7 @@ partial fn announce name url v c -> r : name~PackageName, url~String, v~Version,
     terminal.eprint_line ("checkers: fetching " ++ name ++ " " ++ manifest.show v ++ " from " ++ url) c.term
 
 partial fn fetch_into name url v k base c -> r : name~PackageName, url~String, v~Version, k~String,
-                                                 base~String, c~Caps, r~Result (String, String) String
+                                                 base~String, c~Caps, r~Result String (String, String)
     let tmp = base ++ "/.fetching"
     announce name url v c
     if not (run "mkdir" ["-p", base] c)
@@ -181,7 +181,7 @@ partial fn fetch_into name url v k base c -> r : name~PackageName, url~String, v
 
 partial fn fetch_tag name url v base remembered c -> r : name~PackageName, url~String, v~Version,
                                                          base~String, remembered~String, c~Caps,
-                                                         r~Result (String, String) String
+                                                         r~Result String (String, String)
     let tmp = base ++ "/.fetching"
     announce name url v c
     if not (run "mkdir" ["-p", base] c)
@@ -201,7 +201,7 @@ partial fn fetch_tag name url v base remembered c -> r : name~PackageName, url~S
 
 # Move a checkout into the cache under its commit, and remember the tag's commit.
 partial fn settle name tmp base k remembered c -> r : name~PackageName, tmp~String, base~String, k~String,
-                                                      remembered~String, c~Caps, r~Result (String, String) String
+                                                      remembered~String, c~Caps, r~Result String (String, String)
     let dir = base ++ "/" ++ k
     let placed = if exists dir c then run "rm" ["-rf", tmp] c else run "mv" [tmp, dir] c
     if placed
@@ -269,7 +269,7 @@ partial fn locked lock name url v -> r : lock~List Locked, name~PackageName, url
                 PinnedGit u w k -> if l.name == name and u == url and w == v then Some k else locked rest name url v
                 PinnedPath _    -> locked rest name url v
 
-export partial fn read_manifest dir c -> r : dir~String, c~Caps, r~Result Manifest String
+export partial fn read_manifest dir c -> r : dir~String, c~Caps, r~Result String Manifest
     let path = if dir == "." then "checkers.json" else dir ++ "/checkers.json"
     match files.read path c.fs
         Err e   -> Err (path ++ ": " ++ files.describe e)
@@ -287,7 +287,7 @@ export let TOOLCHAIN = Version 0 1 0
 # Visit every package version reached from `todo` (Go's minimal version
 # selection reads every manifest it reaches).
 partial fn visit root todo nodes lock c -> r : root~String, todo~List Need, nodes~List Node, lock~List Locked,
-                                               c~Caps, r~Result (List Node) String
+                                               c~Caps, r~Result String (List Node)
     match todo
         []        -> Ok nodes
         n :: rest ->
@@ -313,7 +313,7 @@ partial fn visit root todo nodes lock c -> r : root~String, todo~List Need, node
                                             visit root (rest ++ needs m dir) (Node name dir p m n.by :: nodes) lock c
 
 # Where the needed package is, fetching it if it's from git.
-partial fn place n lock c -> r : n~Need, lock~List Locked, c~Caps, r~Result (String, Pinned) String
+partial fn place n lock c -> r : n~Need, lock~List Locked, c~Caps, r~Result String (String, Pinned)
     match n.dep.source
         Path p    ->
             let dir = join n.base p
@@ -331,7 +331,7 @@ partial fn shown_at n -> s : n~Node, s~String
 
 # The chosen node for `name`: the highest version reached (git), or the
 # only one (path). An error if two major versions are needed.
-partial fn choose nodes name best -> r : nodes~List Node, name~PackageName, best~Option Node, r~Result Node String
+partial fn choose nodes name best -> r : nodes~List Node, name~PackageName, best~Option Node, r~Result String Node
     match nodes
         []        ->
             match best
@@ -366,7 +366,7 @@ partial fn has ps name -> r : ps~List Package, name~PackageName, r~Bool
 # The packages of the build: reached from the root through the chosen
 # versions only.
 partial fn build_list todo nodes acc -> r : todo~List PackageName, nodes~List Node, acc~List Package,
-                                            r~Result (List Package) String
+                                            r~Result String (List Package)
     match todo
         []           -> Ok acc
         name :: rest ->
@@ -384,7 +384,7 @@ export record Build
     root~Manifest
     packages~List Package
 
-partial fn read_lock root c -> r : root~String, c~Caps, r~Result (List Locked) String
+partial fn read_lock root c -> r : root~String, c~Caps, r~Result String (List Locked)
     let path = join root "checkers.lock"
     match files.read path c.fs
         Err _   -> Ok []
@@ -417,7 +417,7 @@ partial fn pins ps acc -> r : ps~List Package, acc~List Locked, r~List Locked
         p :: rest -> pins rest (insert (Locked p.name p.pin) acc)
 
 # Write `checkers.lock` if it changed.
-partial fn write_lock root ps c -> r : root~String, ps~List Package, c~Caps, r~Result Unit String
+partial fn write_lock root ps c -> r : root~String, ps~List Package, c~Caps, r~Result String Unit
     let path = join root "checkers.lock"
     let text = string.bytes (manifest.render_lock (pins ps []))
     let old = match files.read path c.fs
@@ -432,12 +432,12 @@ partial fn write_lock root ps c -> r : root~String, ps~List Package, c~Caps, r~R
 
 # Read `checkers.json` in the current directory, resolve and fetch its
 # dependencies, and update `checkers.lock`.
-export partial fn resolve c -> r : c~Caps, r~Result Build String
+export partial fn resolve c -> r : c~Caps, r~Result String Build
     resolve_in "." c
 
 # The same for the package in `root`. Paths in its manifest and lock are
 # relative to `root`; its packages' directories, to the current directory.
-export partial fn resolve_in root c -> r : root~String, c~Caps, r~Result Build String
+export partial fn resolve_in root c -> r : root~String, c~Caps, r~Result String Build
     match read_manifest root c
         Err e -> Err e
         Ok m  ->

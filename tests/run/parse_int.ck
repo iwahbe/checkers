@@ -10,7 +10,7 @@ import std.array
 import std.parse (Parsable)
 import std.string (NumberError, debug, display)
 
-fn shown r -> t : Seq s, r~Result (Int, s) NumberError, t~String
+fn shown r -> t : Seq s, r~Result NumberError (Int, s), t~String
     match r
         Ok (n, rest) -> display n [] ++ ", " ++ debug (Seq.size rest) ++ " left"
         Err e        -> debug e

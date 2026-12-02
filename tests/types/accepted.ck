@@ -65,10 +65,10 @@ fn zip_len xs ys -> n : xs~List a, ys~List b, n~Nat
         (_ :: xr, _ :: yr) -> 1 + zip_len xr yr
         _                  -> 0
 
-fn parse_digit b -> r : b~U8, r~Result Nat String
+fn parse_digit b -> r : b~U8, r~Result String Nat
     if '0' <= b and b <= '9' then Ok (b - '0') else Err "not a digit"
 
-fn parse_two a b -> r : a~U8, b~U8, r~Result Nat String
+fn parse_two a b -> r : a~U8, b~U8, r~Result String Nat
     let x = try parse_digit a
     let y = try parse_digit b
     Ok (x * 10 + y)

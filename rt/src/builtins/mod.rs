@@ -176,7 +176,7 @@ pub(crate) fn io_message(e: &std::io::Error) -> String {
 }
 
 /// A line read from a stream (`crate::io::read_line_bytes`), as
-/// `Result (Option Bytes) IoError`.
+/// `Result IoError (Option Bytes)`.
 pub(crate) fn line_result(r: std::io::Result<Option<Vec<u8>>>) -> W {
     match r {
         Ok(Some(l)) => ok(some(new_bytes(&l))),

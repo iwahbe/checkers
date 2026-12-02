@@ -187,7 +187,7 @@ partial fn page title name root label side body -> r : title~String, name~String
 # Write `name`.md (`text`) and `name`.html into `dir`.
 partial fn write_page dir name text root label side body fs -> r : dir~String, name~String, text~Bytes, root~String,
                                                                    label~String, side~Bytes, body~Bytes, fs~Fs,
-                                                                   r~Result Unit String
+                                                                   r~Result String Unit
     let title = match lit.title text
         Some t -> as_string t
         None   -> name
@@ -279,7 +279,7 @@ partial fn module_of lines file -> r : lines~List Bytes, file~String, r~Module
         []     -> Module "" "" [] [] file []
 
 # The module in `file`, as `ckc doc` reads it.
-partial fn read_module ckc file p -> r : ckc~String, file~String, p~Proc, r~Result Module String
+partial fn read_module ckc file p -> r : ckc~String, file~String, p~Proc, r~Result String Module
     match proc.run ckc ["doc", file] b"" p
         Err e  -> Err ("could not run `" ++ ckc ++ "`: " ++ files.describe e)
         Ok out ->
@@ -507,7 +507,7 @@ partial fn module_lines package ms -> r : package~PackageName, ms~List Module, r
             line :: module_lines package rest
 
 partial fn read_all ckc dir rels p acc -> r : ckc~String, dir~String, rels~List String, p~Proc,
-                                              acc~List Module, r~Result (List Module) String
+                                              acc~List Module, r~Result String (List Module)
     match rels
         []          -> Ok (list.reverse acc)
         rel :: rest ->
@@ -634,7 +634,7 @@ partial fn write_modules out package ts ms root label cx fs p term -> r : out~St
                                                                           ts~List Target, ms~List Module,
                                                                           root~String, label~String, cx~Context,
                                                                           fs~Fs, p~Proc, term~Term,
-                                                                          r~Result Unit String
+                                                                          r~Result String Unit
     match ms
         []        -> Ok ()
         m :: rest ->
@@ -677,7 +677,7 @@ partial fn with_slash root -> r : root~String, r~String
 
 # The package's name: `--name`, else the name in `DIR/checkers.json`, else
 # `DIR`'s last part (#669).
-partial fn package_name a fs -> r : a~DocArgs, fs~Fs, r~Result PackageName String
+partial fn package_name a fs -> r : a~DocArgs, fs~Fs, r~Result String PackageName
     let path = join_path a.dir "checkers.json"
     if a.name != ""
         valid_package a.name
@@ -689,7 +689,7 @@ partial fn package_name a fs -> r : a~DocArgs, fs~Fs, r~Result PackageName Strin
                     Ok m  -> Ok m.name
                     Err p -> Err (manifest.describe path text p)
 
-fn valid_package name -> r : name~String, r~Result PackageName String
+fn valid_package name -> r : name~String, r~Result String PackageName
     if manifest.valid_name name
         Ok name
     else
@@ -698,7 +698,7 @@ fn valid_package name -> r : name~String, r~Result PackageName String
 
 # The flags that give `ckc` the dependencies `DIR/checkers.json` declares
 # (§16.4), for the code blocks; none without a manifest or dependencies.
-partial fn dependency_flags dir c -> r : dir~String, c~Caps, r~Result (List String) String
+partial fn dependency_flags dir c -> r : dir~String, c~Caps, r~Result String (List String)
     match files.read (join_path dir "checkers.json") c.fs
         Err _ -> Ok []
         Ok _  ->
@@ -772,7 +772,7 @@ partial fn slashes b i acc -> r : b~Bytes, i~Nat, acc~List Nat, r~List Nat
     if i >= len b then acc else if b[i] == '/' then slashes b (i + 1) (i :: acc) else slashes b (i + 1) acc
 
 partial fn render_pages src out pages cx fs p term -> r : src~String, out~String, pages~List String, cx~Context,
-                                                          fs~Fs, p~Proc, term~Term, r~Result Unit String
+                                                          fs~Fs, p~Proc, term~Term, r~Result String Unit
     match pages
         []          -> Ok ()
         rel :: rest ->
