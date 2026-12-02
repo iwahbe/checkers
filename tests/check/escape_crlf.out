@@ -1,0 +1,7 @@
+error[E0001]: unterminated string literal
+ --> escape_crlf.ck:3:9
+  |
+3 | let S = "a\
+  |         ^^^
+
+escape_crlf.ck: 1 error, 0 warnings
