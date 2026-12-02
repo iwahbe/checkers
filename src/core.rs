@@ -564,15 +564,26 @@ impl Globals {
     /// calls each type's own `Debug` instance (§9.11). Running `d` runs
     /// them, so what `d` reaches, they reach too.
     pub fn runtime_callees(&self, d: DefId) -> Vec<DefId> {
-        let printer = match self.well_known.debug {
-            Some(p) => p == d,
-            // Before it is looked up (`resolve_descs`): by its name.
-            None => self.defs.get(d.0 as usize).is_some_and(|i| &*i.module == "std.string" && &*i.name == "debug" && i.body.is_none()),
-        };
-        if printer {
+        if self.is_printer(d) {
             self.well_known.debug_insts.iter().map(|(_, f)| *f).collect()
         } else {
             Vec::new()
+        }
+    }
+
+    /// Whether builtin `d`'s code in the runtime reads the program's types:
+    /// the printer, `std.string`'s `debug`, shows a value by the type its
+    /// descriptor names, by the type's number in the program (§9.11). Running
+    /// `d` reads every type, each by its number.
+    pub fn reads_types(&self, d: DefId) -> bool {
+        self.is_printer(d)
+    }
+
+    fn is_printer(&self, d: DefId) -> bool {
+        match self.well_known.debug {
+            Some(p) => p == d,
+            // Before it is looked up (`resolve_descs`): by its name.
+            None => self.defs.get(d.0 as usize).is_some_and(|i| &*i.module == "std.string" && &*i.name == "debug" && i.body.is_none()),
         }
     }
 
