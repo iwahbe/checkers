@@ -230,16 +230,23 @@ impl Elab {
     // ── imports ─────────────────────────────────────────────────────────────
 
     fn imports(&mut self, m: &ast::Module, name: &str) {
-        if name != "std.prelude" {
-            self.load_stdlib("std.prelude");
-            let p = &self.modules["std.prelude"];
+        // The prelude: what these modules export, every module has. Each
+        // imports the ones before it. A name two of them export is the
+        // first's (`assoc` is `Monoid`'s; `Monad.assoc` names the other).
+        for prelude in super::stdlib::PRELUDE.iter().take_while(|p| **p != name) {
+            self.load_stdlib(prelude);
+            let p = &self.modules[*prelude];
             let ts: Vec<(String, Sym)> =
                 p.exported_types.iter().map(|n| (n.clone(), p.types[n])).collect();
             let vs: Vec<(String, Sym)> =
                 p.exported_values.iter().map(|n| (n.clone(), p.values[n])).collect();
             let me = self.modules.get_mut(name).unwrap();
-            me.import_types.extend(ts);
-            me.import_values.extend(vs);
+            for (n, sym) in ts {
+                me.import_types.entry(n).or_insert(sym);
+            }
+            for (n, sym) in vs {
+                me.import_values.entry(n).or_insert(sym);
+            }
         }
         // A template's calls are of `std.string`'s classes (#132), which
         // it may use without importing them.
@@ -445,9 +452,9 @@ impl Elab {
         let mut imported: Vec<&String> = self.module().qualifiers.values().collect();
         imported.sort();
         imported.dedup();
-        let prelude = "std.prelude".to_string();
-        let prelude = (self.cur != prelude).then_some(&prelude);
-        imported.into_iter().chain(prelude).find(|m| self.declares_privately(m, name)).cloned()
+        let preludes: Vec<String> =
+            super::stdlib::PRELUDE.iter().take_while(|p| **p != self.cur).map(|p| p.to_string()).collect();
+        imported.into_iter().chain(&preludes).find(|m| self.declares_privately(m, name)).cloned()
     }
 
     /// A `help:` for `name`, a function of a class in scope that isn't in

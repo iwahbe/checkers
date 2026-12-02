@@ -435,7 +435,7 @@ partial fn ctor_targets owner a cs -> r : owner~String, a~String, cs~List Item, 
 # The modules an unqualified name may come from in `m`, in order: `m`, the
 # imports that bring it in, the prelude.
 partial fn sources m name -> r : m~Module, name~String, r~List String
-    m.name :: (list.map (\i -> i.source) (bringing m.imports name) ++ ["std.prelude"])
+    m.name :: (list.map (\i -> i.source) (bringing m.imports name) ++ ["std.prelude", "std.monad"])
 
 partial fn bringing is name -> r : is~List Import, name~String, r~List Import
     match is
@@ -555,10 +555,12 @@ fn named_in owner n -> r : owner~String, n~String, r~(String, String)
 partial fn import_scope i -> r : i~Import, r~List (String, String)
     (i.used, i.source) :: list.map (named_in i.source) i.names
 
-# The prelude's names, if it is among `ms`.
+# The prelude's names: those of its modules among `ms`.
 partial fn prelude_scope ms -> r : ms~List Module, r~List (String, String)
     match ms
-        m :: rest -> if m.name == "std.prelude" then flatten (list.map (decl_scope m.name) m.decls) else prelude_scope rest
+        m :: rest ->
+            let here = if m.name == "std.prelude" or m.name == "std.monad" then flatten (list.map (decl_scope m.name) m.decls) else []
+            here ++ prelude_scope rest
         []        -> []
 
 partial fn decl_scope owner d -> r : owner~String, d~Item, r~List (String, String)

@@ -4210,9 +4210,31 @@ impl Elab {
         loop {
             let (a, b) = (force_meta(&self.g, mine.clone()), force_meta(&self.g, theirs.clone()));
             match (&a, &b) {
-                (Val::Pi(x, m1, i1, d1, c1, _), Val::Pi(_, m2, i2, d2, c2, _)) => {
+                (Val::Pi(x, m1, i1, d1, c1, o1), Val::Pi(_, m2, i2, d2, c2, o2)) => {
+                    // A result that is a function: `own` as the class has it.
+                    if o1 != o2 {
+                        let (mine_s, theirs_s) = (self.show_val(&cx, &a), self.show_val(&cx, &b));
+                        let span = result.as_ref().map_or(header, |r| type_span(&r.name));
+                        self.err(
+                            Diagnostic::error("E0365", format!("`{member}`'s result doesn't match class `{class}`"), span)
+                                .with_label(format!("`{rname}` is `{mine_s}` here, `{theirs_s}` in the class"))
+                                .with_help("an instance's signature has the class's types at the instance's type; it may only refine them")
+                                .with_note(note),
+                        );
+                        return Some(class_ty);
+                    }
                     let explicit = *i1 == Icit::Expl;
-                    if m1 != m2 || i1 != i2 || unify(&self.g, lvl, d1, d2).is_err() {
+                    // A parameter of a function type may be `own` here
+                    // where the class's isn't (§9.8): it asks less of
+                    // callers.
+                    let (compared, m1c) = match (explicit, m1, m2, force_meta(&self.g, (**d1).clone()), force_meta(&self.g, (**d2).clone())) {
+                        (true, Mult::One, Mult::Many, Val::Pi(y, m, i, dom, c, true), Val::Pi(.., false)) => {
+                            (Rc::new(Val::Pi(y, m, i, dom, c, false)), Mult::Many)
+                        }
+                        _ => (d1.clone(), *m1),
+                    };
+                    let own_differs = self.once_lost(lvl, &compared, d2) || self.once_lost(lvl, d2, &compared);
+                    if m1c != *m2 || i1 != i2 || own_differs || unify(&self.g, lvl, &compared, d2).is_err() {
                         let (span, what) = if explicit {
                             (type_span(x), format!("parameter `{x}`"))
                         } else {
@@ -4221,6 +4243,7 @@ impl Elab {
                         let (mine_s, theirs_s) = (self.show_val(&cx, d1), self.show_val(&cx, d2));
                         let shown = |m: &Mult, s: &str| match m {
                             Mult::Zero => format!("ghost {s}"),
+                            Mult::One if s.starts_with("own ") => s.to_string(),
                             Mult::One => format!("own {s}"),
                             _ => s.to_string(),
                         };
@@ -4245,7 +4268,8 @@ impl Elab {
                     return Some(class_ty);
                 }
                 _ => {
-                    if unify(&self.g, lvl, &a, &b).is_err() {
+                    let own_differs = self.once_lost(lvl, &a, &b) || self.once_lost(lvl, &b, &a);
+                    if own_differs || unify(&self.g, lvl, &a, &b).is_err() {
                         let (mine_s, theirs_s) = (self.show_val(&cx, &a), self.show_val(&cx, &b));
                         let span = result.as_ref().map_or(header, |r| type_span(&r.name));
                         self.err(

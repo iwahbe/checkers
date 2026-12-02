@@ -1714,6 +1714,34 @@ impl Elab {
         Some(eval(&self.g, &cx.env(), &t))
     }
 
+    /// An instance's function `actual`, in its dictionary where the class's
+    /// type `expected` is: a parameter whose type in the class is a
+    /// function type without `own` may be `own` in the instance (§9.8). Its
+    /// type with each such parameter as the class has it; `None` where
+    /// there is none.
+    pub fn own_params_as_class(&self, cx: &Cx, expected: &Val, actual: &Val) -> Option<Val> {
+        fn relax(e: &Tm, a: &Tm, changed: &mut bool) -> Tm {
+            match (e, a) {
+                (Tm::Pi(_, me, ie, de, eb, _), Tm::Pi(x, ma, ia, da, ab, o)) if ie == ia => {
+                    let (m, d) = match (*ia, *me, *ma, &**de, &**da) {
+                        (Icit::Expl, Mult::Many, Mult::One, Tm::Pi(.., false), Tm::Pi(y, m, i, dd, db, true)) => {
+                            *changed = true;
+                            (Mult::Many, Rc::new(Tm::Pi(y.clone(), *m, *i, dd.clone(), db.clone(), false)))
+                        }
+                        _ => (*ma, da.clone()),
+                    };
+                    Tm::Pi(x.clone(), m, *ia, d, Rc::new(relax(eb, ab, changed)), *o)
+                }
+                _ => a.clone(),
+            }
+        }
+        let (Val::Pi(..), Val::Pi(..)) = (self.force(expected), self.force(actual)) else { return None };
+        let l = cx.lvl();
+        let mut changed = false;
+        let t = relax(&quote(&self.g, l, expected), &quote(&self.g, l, actual), &mut changed);
+        changed.then(|| eval(&self.g, &cx.env(), &t))
+    }
+
     /// `own` on a function type's parameter is implied by the parameter's
     /// type (#533), decided where the arrow is written: a type still being
     /// computed there (`values s a`) may be a resource, so it is `own`. Once

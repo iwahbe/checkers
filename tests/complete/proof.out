@@ -22,16 +22,22 @@ replaces 11:26-11:26
   add_zero           lemma           lemma add_zero x : Add a, x~a  (documented)
   antisym            lemma           lemma antisym x y : x~a, y~a, le x y, le y x  (documented)
   assoc              lemma           lemma assoc x y z : Add a, x~a, y~a, z~a  (documented)
+  bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
+  bind_ext           lemma           export lemma bind_ext mx k1 k2 : Monad m, mx~m a, k1~(a -> m b), k2~(a -> m b), same: forall x : x~a, k1 x == k2 x  (documented)
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
   fmap_comp          lemma           lemma fmap_comp g h xs : g~(b -> c), h~(a -> b), xs~f a  (documented)
   fmap_id            lemma           lemma fmap_id xs : xs~f a  (documented)
+  funext             lemma           export lemma funext k1 k2 : k1~(a -> b), k2~(a -> b), same: forall x : x~a, k1 x == k2 x  (documented)
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
+  left_id            lemma           lemma left_id x k : x~a, k~(a -> m b)  (documented)
   len                function        
   list               module          module std.list
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
+  pure               function        fn pure x -> r : x~a, r~m a  (documented)
   refl               lemma           export lemma refl x : Ord a, x~a  (documented)
+  right_id           lemma           lemma right_id mx : mx~m a  (documented)
   size               function        fn size xs -> n : xs~s, n~Nat  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   total              lemma           lemma total x y : x~a, y~a  (documented)
@@ -47,6 +53,7 @@ replaces 17:14-17:14
   twice              lemma           lemma twice xs : xs~List Int  (documented)
   Add                class           export class Add a  (documented)
   Functor            class           export class Functor f  (documented)
+  Monad              class           export class Monad m  (documented)
   Monoid             class           export class Monoid a  (documented)
   Mul                class           export class Mul a  (documented)
   Neg                class           export class Neg a  (documented)
@@ -56,10 +63,14 @@ replaces 17:14-17:14
   add_zero           lemma           lemma add_zero x : Add a, x~a  (documented)
   antisym            lemma           lemma antisym x y : x~a, y~a, le x y, le y x  (documented)
   assoc              lemma           lemma assoc x y z : Add a, x~a, y~a, z~a  (documented)
+  bind_ext           lemma           export lemma bind_ext mx k1 k2 : Monad m, mx~m a, k1~(a -> m b), k2~(a -> m b), same: forall x : x~a, k1 x == k2 x  (documented)
   fmap_comp          lemma           lemma fmap_comp g h xs : g~(b -> c), h~(a -> b), xs~f a  (documented)
   fmap_id            lemma           lemma fmap_id xs : xs~f a  (documented)
+  funext             lemma           export lemma funext k1 k2 : k1~(a -> b), k2~(a -> b), same: forall x : x~a, k1 x == k2 x  (documented)
+  left_id            lemma           lemma left_id x k : x~a, k~(a -> m b)  (documented)
   list               module          module std.list
   refl               lemma           export lemma refl x : Ord a, x~a  (documented)
+  right_id           lemma           lemma right_id mx : mx~m a  (documented)
   total              lemma           lemma total x y : x~a, y~a  (documented)
   trans              lemma           lemma trans x y z : x~a, y~a, z~a, le x y, le y z  (documented)
   zero_add           lemma           lemma zero_add x : Add a, x~a  (documented)
@@ -89,16 +100,22 @@ replaces 23:9-23:9
   add_zero           lemma           lemma add_zero x : Add a, x~a  (documented)
   antisym            lemma           lemma antisym x y : x~a, y~a, le x y, le y x  (documented)
   assoc              lemma           lemma assoc x y z : Add a, x~a, y~a, z~a  (documented)
+  bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
+  bind_ext           lemma           export lemma bind_ext mx k1 k2 : Monad m, mx~m a, k1~(a -> m b), k2~(a -> m b), same: forall x : x~a, k1 x == k2 x  (documented)
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
   fmap_comp          lemma           lemma fmap_comp g h xs : g~(b -> c), h~(a -> b), xs~f a  (documented)
   fmap_id            lemma           lemma fmap_id xs : xs~f a  (documented)
+  funext             lemma           export lemma funext k1 k2 : k1~(a -> b), k2~(a -> b), same: forall x : x~a, k1 x == k2 x  (documented)
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
+  left_id            lemma           lemma left_id x k : x~a, k~(a -> m b)  (documented)
   len                function        
   list               module          module std.list
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
+  pure               function        fn pure x -> r : x~a, r~m a  (documented)
   refl               lemma           export lemma refl x : Ord a, x~a  (documented)
+  right_id           lemma           lemma right_id mx : mx~m a  (documented)
   size               function        fn size xs -> n : xs~s, n~Nat  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   total              lemma           lemma total x y : x~a, y~a  (documented)

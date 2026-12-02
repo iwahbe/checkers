@@ -402,6 +402,12 @@ impl Elab {
                 if let Some(u) = &unrefined {
                     let _ = unify(&self.g, cx.lvl(), u, &shared);
                 }
+                // An instance's function in its dictionary may take `own` a
+                // function the class's takes without it (§9.8).
+                let shared = match self.refined_in_dict(t.head()) {
+                    true => self.own_params_as_class(cx, expected, &shared).unwrap_or(shared),
+                    false => shared,
+                };
                 if !self.unify_at(cx, expected, &shared, e.span, "this expression") {
                     return Tm::Error;
                 }
