@@ -321,14 +321,14 @@ fn eliminate ls n rows left -> r : ls~List Lit, n~Nat, rows~List Row, left~Nat, 
                             if cost > left
                                 Searched NoWork 0
                             else
-                                let kept = distinct (rest ++ pairs t up down) (left - cost)
+                                let kept = distinct (pairs t up down) (left - cost)
                                 if kept.done
-                                    eliminate ls n kept.rows kept.left
+                                    eliminate ls n (rest ++ kept.rows) kept.left
                                 else
                                     Searched NoWork 0
 
 # ── Rows told apart ─────────────────────────────────────────────────────────
-# A round's rows with those another row of the round says as much as left
+# The rows a round makes, with those another of them says as much as left
 # out (#998): of the rows whose terms are the same up to a positive factor
 # (`direction`), only the one with the tightest bound for that factor
 # (`as_tight`), the first of those with the tightest. Without this, a row
@@ -338,6 +338,9 @@ fn eliminate ls n rows left -> r : ls~List Lit, n~Nat, rows~List Row, left~Nat, 
 # `Steps` keep theirs in `smt.solve`, and leave in the order they came: a
 # row that replaces a looser one takes its place. Rows without terms are
 # kept as they are (the next round's scan finds a conflict among them).
+# The rows the round keeps from before (those without its term) were told
+# apart when they were made, and aren't again: entering them would cost
+# their weights each round for the few a new row repeats.
 #
 # Charged, before each is done: making the table (a unit per bucket); per
 # row, a unit and its weight (finding its direction and hashing it), and

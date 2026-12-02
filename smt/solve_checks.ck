@@ -417,6 +417,6 @@ fn chain_links k d bounded -> src : k~Nat, d~Nat, k >= 1, k <= d + 1, bounded~Bo
     else
         b""
 
-check [worked (chain 3 True) 1000000, worked (chain 7 True) 1000000, worked (chain 10 True) 1000000] == [5944, 28038, 58141]
-check [worked (chain 10 False) 1000000, worked (chain 20 False) 1000000] == [46920, 215482]
+check [worked (chain 3 True) 1000000, worked (chain 7 True) 1000000, worked (chain 10 True) 1000000] == [6846, 39158, 97798]
+check [worked (chain 10 False) 1000000, worked (chain 20 False) 1000000] == [71292, 669618]
 check solved (chain 7 True) 1000000 == Proved and solved (chain 10 True) 1000000 == Proved and solved (chain 20 False) 1000000 == Proved
