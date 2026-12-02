@@ -14,6 +14,7 @@ replaces 1:68-1:70
   I8                 function        
   Int                type            
   List               type            
+  Monad              type            
   Monoid             type            
   Mul                type            
   Nat                function        
@@ -39,15 +40,21 @@ replaces 1:68-1:70
   add_zero           function        
   antisym            function        
   assoc              function        
+  bind               function        
+  bind_ext           function        
   fmap               function        
   fmap_comp          function        
   fmap_id            function        
+  funext             function        
   le                 function        
+  left_id            function        
   len                function        
   mul                function        
   neg                function        
   not                function        
+  pure               function        
   refl               function        
+  right_id           function        
   size               function        
   sub                function        
   total              function        

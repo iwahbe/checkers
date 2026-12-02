@@ -231,7 +231,8 @@ impl Elab {
 
     fn imports(&mut self, m: &ast::Module, name: &str) {
         // The prelude: what these modules export, every module has. Each
-        // imports the ones before it.
+        // imports the ones before it. A name two of them export is the
+        // first's (`assoc` is `Monoid`'s; `Monad.assoc` names the other).
         for prelude in super::stdlib::PRELUDE.iter().take_while(|p| **p != name) {
             self.load_stdlib(prelude);
             let p = &self.modules[*prelude];
@@ -240,8 +241,12 @@ impl Elab {
             let vs: Vec<(String, Sym)> =
                 p.exported_values.iter().map(|n| (n.clone(), p.values[n])).collect();
             let me = self.modules.get_mut(name).unwrap();
-            me.import_types.extend(ts);
-            me.import_values.extend(vs);
+            for (n, sym) in ts {
+                me.import_types.entry(n).or_insert(sym);
+            }
+            for (n, sym) in vs {
+                me.import_values.entry(n).or_insert(sym);
+            }
         }
         // A template's calls are of `std.string`'s classes (#132), which
         // it may use without importing them.
