@@ -355,25 +355,35 @@ fn eliminate ls n rows left -> r : ls~List Lit, n~Nat, rows~List Row, left~Nat, 
 # each elimination: along a chain of equalities the rows multiply. The
 # rows found are kept in a table hashed on their direction, as `Atoms` and
 # `Steps` keep theirs in `smt.solve`, and leave in the order they came: a
-# row that replaces a looser one takes its place. Rows without terms
-# don't enter the table: each with a negative bound stays, a conflict the
-# next round's scan finds (each a refutation `Conflict` hands on); those
-# whose bound isn't negative say nothing and are dropped.
+# row that replaces a looser one takes its place. Of the rows without
+# terms, those whose bound isn't negative say nothing and are dropped;
+# each with a negative bound is a conflict the next round's scan finds,
+# which `Conflict` hands on, and stays unless one made by the same
+# combination of the inputs (its `how`) is already there: they are hashed
+# on that.
 #
 # The input rows are told apart once, before the first round
-# (`refute_numbered`). What isn't dropped: a new row that repeats a row the
-# round keeps from before (one without its term), and a row that repeats
-# one of an earlier round that was since paired away. Entering the kept
-# rows each round would cost their weights again, for the few a new row
-# repeats.
+# (`refute_numbered`); `smt.solve` gives the assigned literals before
+# those from the e-graph's classes, so on a tie an assigned literal is the
+# one kept. What isn't dropped: a new row that repeats a row the round
+# keeps from before (one without its term), and a row that repeats one of
+# an earlier round that was since paired away. Entering the kept rows each
+# round would cost their weights again, for the few a new row repeats.
+# With no new row or one nothing is told apart, so a single row without
+# terms and a bound that isn't negative stays; the next scan's `live`
+# leaves it out.
 #
-# Charged, before each is done: making the table (a unit per bucket); per
-# row, a unit and its weight (finding its direction and hashing it), and
-# for a row with terms, the weights of the rows of its bucket (comparing it
-# with each); then putting the rows back in order (a merge sort: per row,
-# the bits of their count). With no new row or one, there is nothing to
-# tell apart and nothing is charged. Running out ends it (`done` false,
-# nothing left).
+# Charged, before each is done, but for the walk that finds the charge (a
+# row's direction or `how`, its hash, and its bucket's weight, which is no
+# longer than the charge): making the table (a unit per bucket); per row,
+# a unit and its weight, and the weights of the rows of its bucket
+# (comparing it with each); then putting the rows back in order (a merge
+# sort: per row, the bits of their count). With no new row or one, nothing
+# is charged. Running out ends it (`done` false, nothing left).
+#
+# `row_mix` and `gathered` repeat `smt.euf`'s `mix` and `smt.solve`'s
+# `flatten`: sharing them would mean exporting them from a module both
+# use, which this leaves alone.
 record Kept
     rows~List Row
     left~Nat
@@ -394,58 +404,63 @@ fn distinct rows budget -> r : rows~List Row, budget~Nat, r~Kept, r.left <= budg
         if making > budget
             Kept [] 0 False
         else
-            let t = entered rows 0 (Table (array.repeat size [])) [] (budget - making)
+            let t = entered rows 0 (Table (array.repeat size [])) (budget - making)
             if t.done
-                let entries = list.sort_as (\(p, _) -> p) (gathered (array.to_list t.table.buckets) ++ t.negative)
+                let entries = list.sort_as (\(p, _) -> p) (gathered (array.to_list t.table.buckets))
                 Kept (list.map (\(_, x) -> x) entries) t.left True
             else
                 Kept [] 0 False
 
 record Entered
     table~Table
-    # The rows without terms with a negative bound so far, and their
-    # places, the last first.
-    negative~List (Nat, Row)
     left~Nat
     done~Bool
 
 # `rows` entered in `table`, the first the `p`th met.
-fn entered rows p table negative budget -> r : rows~List Row, p~Nat, table~Table, negative~List (Nat, Row), budget~Nat,
-                                               r~Entered, r.left <= budget
+fn entered rows p table budget -> r : rows~List Row, p~Nat, table~Table, budget~Nat, r~Entered, r.left <= budget
     match rows
-        []        -> Entered table negative budget True
+        []        -> Entered table budget True
         x :: rest ->
-            if x.terms == []
+            if x.terms == [] and x.bound >= 0
                 let cost = 1 + weight x
                 if cost > budget
-                    Entered table negative 0 False
+                    Entered table 0 False
                 else
-                    entered rest (p + 1) table (if x.bound < 0 then (p, x) :: negative else negative) (budget - cost)
+                    entered rest (p + 1) table (budget - cost)
             else
                 # Taken apart, so that `array.set` updates the buckets in
                 # place.
                 match table
                     Table bs ->
                         let d = direction x.terms
-                        let b = direction_hash d % len bs
+                        let b = (if d == [] then how_hash x.how else direction_hash d) % len bs
                         let bucket = bs[b]
                         let cost = 1 + weight x + entries_weight bucket
                         if cost > budget
-                            Entered table negative 0 False
+                            Entered table 0 False
                         else
-                            entered rest (p + 1) (Table (array.set bs b (placed p x d bucket))) negative (budget - cost)
+                            entered rest (p + 1) (Table (array.set bs b (placed p x d bucket))) (budget - cost)
 
 # `bucket` with the `p`th row `x`, of direction `d`: in place of the row of
 # that direction if `x` is tighter, left out if that row is as tight,
-# added if there is none.
+# added if there is none. A row without terms (a conflict) is left out if
+# one of the same `how` is there, and added otherwise.
 fn placed p x d bucket -> r : p~Nat, x~Row, d~List (Nat, Int), bucket~List (Nat, Row), r~List (Nat, Row)
     match bucket
         []             -> [(p, x)]
         (q, y) :: rest ->
-            if direction y.terms == d
+            if d == []
+                if y.terms == [] and y.how == x.how then bucket else (q, y) :: placed p x d rest
+            else if direction y.terms == d
                 if as_tight y x then bucket else (q, x) :: rest
             else
                 (q, y) :: placed p x d rest
+
+# A hash of a combination of the inputs (`how`), for a row without terms.
+fn how_hash hs -> r : hs~List (Nat, Nat), r~Nat
+    match hs
+        []             -> 3
+        (i, k) :: rest -> row_mix (row_mix (how_hash rest) i) k
 
 fn entries_weight es -> r : es~List (Nat, Row), r~Nat
     match es
@@ -804,3 +819,7 @@ check (distinct [Row [(0, 1)] 1 [(0, 1)], Row [(5, 1)] 2 [(1, 1)]] 1000).rows ==
 check distinct [] 7 == Kept [] 7 True and distinct [R_SAME] 7 == Kept [R_SAME] 7 True
 # The table alone costs more than the budget: nothing left.
 check not (distinct [R_DOUBLE, R_SAME] 5).done
+# Two conflicts made by the same combination of the inputs (one `how`):
+# the second is left out; another combination stays.
+check (distinct [Row [] (0 - 1) [(0, 1), (1, 1)], Row [] (0 - 1) [(0, 1), (1, 1)], Row [] (0 - 1) [(0, 1), (2, 1)]] 1000).rows
+      == [Row [] (0 - 1) [(0, 1), (1, 1)], Row [] (0 - 1) [(0, 1), (2, 1)]]

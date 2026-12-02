@@ -1,6 +1,6 @@
 ; The web at n = 4 (`x1 + ... + x4 > 20` against `0 <= xi <= 5`): one
 ; `lia` conflict, a refutation of five steps. It pins that refutation;
-; `lia_web_out` is the web at n = 14, proved now that a row made twice is
+; `lia_web_wide` is the web at n = 14, proved now that a row made twice is
 ; kept once; the rows' growth running out of work is `lia_checks`.
 (set-logic ALL)
 (declare-const x1 Int)

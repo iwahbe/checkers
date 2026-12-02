@@ -239,3 +239,9 @@ check (lia.refute TWO_WAYS 10000).left == 10000 - TWO_WAYS_WORK
 check conflicts_of TWO_WAYS TWO_WAYS_WORK == [FIRST_WAY, SECOND_WAY]
 check conflicts_of TWO_WAYS (TWO_WAYS_WORK - 1) == [FIRST_WAY]
 check conflicts_of TWO_WAYS (TWO_WAYS_WORK - SECOND_WORK) == [FIRST_WAY]
+
+# Input rows told apart (`distinct`, once): `x <= 0` and `2 x <= 0` are one
+# direction, as tight, so the first stays and the conflict with `x >= 1`
+# cites it, not `2 x <= 0` (which would need the multipliers `[1, 2]`).
+check conflict_of [yes (op Le X (int 0)), yes (op Le (op Mul (int 2) X) (int 0)), yes (op Ge X (int 1))]
+      == Some ([yes (op Le X (int 0)), yes (op Ge X (int 1))], [1, 1])
