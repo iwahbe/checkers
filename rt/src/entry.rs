@@ -68,6 +68,8 @@ pub fn run_main(desc: &str, invoke: Invoke, debug: u64, main: W, owner: u32, arg
     }
     let track = std::env::var_os("CHECKERS_RC_CHECK").is_some();
     TRACK.store(track, std::sync::atomic::Ordering::Relaxed);
+    let count_allocated = std::env::var_os("CHECKERS_ALLOCATED").is_some();
+    COUNT_ALLOCATED.store(count_allocated, std::sync::atomic::Ordering::Relaxed);
     crate::behav::start_pool(threads);
     let argv = list(args.iter().map(|a| new_str(a)).collect());
     // `main` is a behaviour like any other (#610): on one thread too, its
@@ -83,6 +85,9 @@ pub fn run_main(desc: &str, invoke: Invoke, debug: u64, main: W, owner: u32, arg
     if track {
         // Constants keep their values for good.
         eprintln!("checkers runtime: {} objects live at exit", LIVE.load(std::sync::atomic::Ordering::Relaxed));
+    }
+    if count_allocated {
+        eprintln!("checkers runtime: {} bytes allocated", ALLOCATED.load(std::sync::atomic::Ordering::Relaxed));
     }
     code
 }
