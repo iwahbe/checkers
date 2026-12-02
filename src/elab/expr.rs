@@ -3399,7 +3399,7 @@ impl Elab {
                     } else {
                         "only calls returning `Unit` can stand alone; write `let _ = …` to discard a value, or make it the block's last line"
                     };
-                    self.err(Diagnostic::error("E0215", format!("this line produces a `{shown}`, which would be thrown away"), e.span).with_help(help));
+                    self.err(Diagnostic::error("E0215", format!("this line produces {} `{shown}`, which would be thrown away", super::tyeq::article(&shown)), e.span).with_help(help));
                 }
                 let v = self.eval(cx, &t);
                 cx.define("_", unit, v, Mult::Many);
