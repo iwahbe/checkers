@@ -112,6 +112,7 @@ module sums
 
 import std.system (System, ExitCode)
 import std.io (Io)
+import std.terminal (Term)
 import std.future (Future)
 
 fn sum xs -> n : xs~List Nat, n~Nat
@@ -119,18 +120,26 @@ fn sum xs -> n : xs~List Nat, n~Nat
         []        -> 0
         x :: rest -> x + sum rest
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
-    let sched = sys.sched
+# Says which part it sums, then sums it.
+fn part name xs term -> r : name~String, xs~List Nat, term~Term, r~Io Nat
     do
-        a <- future.fork sched (pure (sum [1, 2, 3]))
+        terminal.print_line ("summing " ++ name) term
+        pure (sum xs)
+
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    let System { term, sched } = sys
+    do
+        a <- future.fork sched (part "left" [1, 2, 3] term)
         b <- future.fork sched $ do
-            let s = sum [4, 5, 6]
-            pure s
+            n <- part "right" [4, 5, 6] term
+            pure (n * 2)
         (x, y) <- future.join (a, b)
-        pure (if x + y == 21 then Success else Failure 1)
+        pure (if x + y == 36 then Success else Failure 1)
 ```
 
 The action given to `fork` is [run once](effects.md#one-shot-closures-and-actions), so it may hold a resource, which moves into the behaviour. A longer action follows `$`: `future.fork sched $ do`, followed by the block.
+
+Only running an action is left to the behaviour; building it is done where it is written. `future.fork sched (pure (sum xs))` sums `xs` before it forks, as an argument is evaluated before the call; in `part` above, the sum comes after the line that prints, so the behaviour computes it. Pure work is made parallel with `par`.
 
 **Still no deadlock.** A future is filled only by its own `fork`, whose action holds no cowns, and that action can only wait for futures that existed before it. So waits never form a cycle, and a `join` always ends, even in a `when` body. What waiting costs is time: while a `when` body waits, the behaviours queued on its cowns wait too.
 
