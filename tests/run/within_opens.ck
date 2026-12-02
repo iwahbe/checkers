@@ -4,11 +4,10 @@ module within_opens
 # action is made, and the `Fs` it gives stays on that directory after
 # another is put in its place.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Proc)
 import std.io (Io)
 import std.terminal (Term)
 import std.files (Fs)
-import std.proc (Proc)
 import std.string (debug)
 import std.proc
 
