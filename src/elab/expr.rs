@@ -812,12 +812,14 @@ impl Elab {
         if n == "__class_lemma" {
             // A class's lemma: assumed, each instance proving it (#615).
             if self.proof_goal.is_some() && self.cur_fn.is_some_and(|d| self.class_lemmas.contains(&d)) {
+                self.note_assumed();
                 return (Tm::Tuple(vec![]), self.unit());
             }
         }
         if n == "__builtin" {
             // In a standard-library proof: an axiom about a primitive (#552).
             if self.stdlib_mode && self.proof_goal.is_some() {
+                self.note_assumed();
                 return (Tm::Tuple(vec![]), self.unit());
             }
             self.err(Diagnostic::error("E0356", "`__builtin` bodies are only allowed in the standard library", span));
