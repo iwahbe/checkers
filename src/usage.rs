@@ -424,12 +424,20 @@ impl U<'_> {
                 }
                 c
             }
-            Tm::Case(s, c) => {
-                let mut cs = self.go(s);
-                let cb = self.case(c);
-                add(&mut cs, &cb);
-                cs
-            }
+            // A `match` on a variable: each arm uses it on its own (§8.4),
+            // taken apart or whole.
+            Tm::Case(s, c) => match &**s {
+                Tm::Var(i) if self.binders[self.binders.len() - 1 - i].mult != Mult::Zero => {
+                    let lvl = self.binders.len() - 1 - i;
+                    self.case(c, Some(lvl))
+                }
+                _ => {
+                    let mut cs = self.go(s);
+                    let cb = self.case(c, None);
+                    add(&mut cs, &cb);
+                    cs
+                }
+            },
             // Types and globals are erased or contain no locals.
             _ => self.zero(),
         }
@@ -570,7 +578,11 @@ impl U<'_> {
         c
     }
 
-    fn case(&mut self, c: &CaseTm) -> Counts {
+    /// A `match`'s arms. `on`: the variable matched on, if it is one (its
+    /// level): an arm uses it once by taking it apart (using its fields, or
+    /// neither them nor it), and as often as it uses it whole besides. Each
+    /// arm decides for itself, whatever the others do with its parts.
+    fn case(&mut self, c: &CaseTm, on: Option<usize>) -> Counts {
         let mut results: Vec<Counts> = Vec::new();
         // Per result, the variables that hold no resource in that arm.
         let mut moots: Vec<Vec<usize>> = Vec::new();
@@ -601,21 +613,22 @@ impl U<'_> {
                 }
             }
             self.binders.truncate(start);
-            r.uses.split_off(&start);
+            let parts = r.uses.split_off(&start);
+            if let Some(on) = on {
+                self.taken_apart(&mut r, on, parts.values().any(|x| *x != Count::Zero));
+            }
             for l in &moot {
                 self.binders[*l].mult = Mult::One;
             }
             results.push(r);
             moots.push(moot);
         }
-        for (_, body) in &c.lits {
-            if !matches!(body, Tm::Error) {
-                results.push(self.go(body));
-                moots.push(Vec::new());
+        for body in c.lits.iter().map(|(_, b)| b).chain(&c.default).filter(|b| !matches!(b, Tm::Error)) {
+            let mut r = self.go(body);
+            if let Some(on) = on {
+                self.taken_apart(&mut r, on, false);
             }
-        }
-        if let Some(d) = c.default.as_ref().filter(|d| !matches!(d, Tm::Error)) {
-            results.push(self.go(d));
+            results.push(r);
             moots.push(Vec::new());
         }
         // Branches without code (errors already reported) don't constrain usage.
@@ -655,6 +668,25 @@ impl U<'_> {
             }
         }
         out
+    }
+}
+
+impl U<'_> {
+    /// An arm's uses of the variable `on` it matches on: once if it uses
+    /// its fields (`parts`), and as often as it uses it whole besides. An
+    /// arm that uses neither has used it once too, by matching it: a value
+    /// used exactly once is consumed there.
+    fn taken_apart(&self, r: &mut Counts, on: usize, parts: bool) {
+        let whole = count(r, on);
+        let mut n = whole.add(if parts { Count::One } else { Count::Zero });
+        if n == Count::Zero && self.binders[on].mult == Mult::One {
+            n = Count::One;
+        }
+        if n == Count::Zero {
+            r.uses.remove(&on);
+        } else {
+            r.uses.insert(on, n);
+        }
     }
 }
 
