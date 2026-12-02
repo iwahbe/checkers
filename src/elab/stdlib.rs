@@ -13,6 +13,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
+/// The modules whose exports every module has without an import, in the
+/// order they are loaded: each has those before it.
+pub const PRELUDE: [&str; 2] = ["std.prelude", "std.monad"];
+
 /// The packages of this build (#594, #608): set once from `ckc`'s
 /// `--package` and `--uses` flags.
 #[derive(Default, Clone, Debug)]

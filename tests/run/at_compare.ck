@@ -6,6 +6,7 @@ module at_compare
 # too big to be inlined themselves.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.string (debug)
 import std.terminal (Term)
 import std.hint (blackbox)
@@ -32,11 +33,12 @@ fn line a b sys : a~Int, b~Int, sys~System
     let s = debug (pick a b) ++ " " ++ debug (pick_int a b) ++ " " ++ debug (step a b) ++ " " ++ debug (step_int a b)
     terminal.print_line s sys.term
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    # Given through `blackbox`, or the calls would be computed when compiling.
-    line (blackbox 3) (blackbox 4) sys
-    line (blackbox 4) (blackbox 3) sys
-    line (blackbox (-5)) (blackbox (-5)) sys
-    line (blackbox 4611686018427387904) (blackbox 4611686018427387903) sys
-    line (blackbox (-4611686018427387905)) (blackbox 0) sys
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        # Given through `blackbox`, or the calls would be computed when compiling.
+        line (blackbox 3) (blackbox 4) sys
+        line (blackbox 4) (blackbox 3) sys
+        line (blackbox (-5)) (blackbox (-5)) sys
+        line (blackbox 4611686018427387904) (blackbox 4611686018427387903) sys
+        line (blackbox (-4611686018427387905)) (blackbox 0) sys
+        pure Success

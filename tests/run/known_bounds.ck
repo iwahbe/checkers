@@ -7,6 +7,7 @@ module known_bounds
 # a function of this module.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.string (debug)
 import std.terminal (Term)
 import std.math
@@ -68,16 +69,17 @@ fn with_number a -> r : a~U8, r~Int
 fn line n sys : n~Int, sys~System
     terminal.print_line (debug n) sys.term
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    # Given through `blackbox`, or the calls would be computed when compiling.
-    line (by_call (blackbox 4294967295) (blackbox 4294967295)) sys
-    line (by_literal (blackbox 4294967295) (blackbox 0)) sys
-    line (by_name (blackbox 999) (blackbox 999)) sys
-    line (by_number (blackbox 0) (blackbox 999)) sys
-    line (call_std (blackbox 255) (blackbox 0)) sys
-    line (call_own (blackbox 0) (blackbox 255)) sys
-    line (call_module (blackbox 255) (blackbox 1)) sys
-    line (by_bytes (blackbox 255) (blackbox 255)) sys
-    line (with_name (blackbox 255)) sys
-    line (with_number (blackbox 0)) sys
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        # Given through `blackbox`, or the calls would be computed when compiling.
+        line (by_call (blackbox 4294967295) (blackbox 4294967295)) sys
+        line (by_literal (blackbox 4294967295) (blackbox 0)) sys
+        line (by_name (blackbox 999) (blackbox 999)) sys
+        line (by_number (blackbox 0) (blackbox 999)) sys
+        line (call_std (blackbox 255) (blackbox 0)) sys
+        line (call_own (blackbox 0) (blackbox 255)) sys
+        line (call_module (blackbox 255) (blackbox 1)) sys
+        line (by_bytes (blackbox 255) (blackbox 255)) sys
+        line (with_name (blackbox 255)) sys
+        line (with_number (blackbox 0)) sys
+        pure Success

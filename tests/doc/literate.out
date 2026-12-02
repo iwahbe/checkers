@@ -8,16 +8,16 @@ warning[W030]: no symbol `nothing.here` to link to
   --> tests/doc/literate/index.md:5:37
 
 warning[W033]: this block compiles, but is marked `compile_fail`
-  --> tests/doc/literate/index.md:47:1
+  --> tests/doc/literate/index.md:49:1
 
 warning[W033]: this block fails, but not with E0201
-  --> tests/doc/literate/index.md:53:1
+  --> tests/doc/literate/index.md:55:1
 
 warning[W032]: this code has E0201: type mismatch: expected `Nat`, found `String`
-  --> tests/doc/literate/index.md:63:5
+  --> tests/doc/literate/index.md:65:5
 
 warning[W034]: this block's `main` exits with code 3
-  --> tests/doc/literate/index.md:67:1
+  --> tests/doc/literate/index.md:69:1
 
 -- exit 0
 == OUT/index.html
@@ -44,11 +44,13 @@ below, <a href="docs/latest/std/prelude.html#enum-option">Option</a> and <a href
 <pre><code class="language-checkers"><span class="kw">module</span> hello
 
 <span class="kw">import</span> std.system (<span class="ty">System</span>, <span class="ty">ExitCode</span>)
+<span class="kw">import</span> std.io (<span class="ty">Io</span>)
 <span class="kw">import</span> std.terminal
 
-<span class="kw">export</span> <span class="kw">fn</span> main args sys -&gt; code : args~<span class="ty">List</span> <span class="ty">String</span>, sys~<span class="ty">System</span>, code~<span class="ty">ExitCode</span>
-    terminal.print_line <span class="st">&quot;hello from a block&quot;</span> sys.term
-    <span class="ty">Success</span>
+<span class="kw">export</span> <span class="kw">fn</span> main args sys -&gt; code : args~<span class="ty">List</span> <span class="ty">Bytes</span>, sys~<span class="ty">System</span>, code~<span class="ty">Io</span> <span class="ty">ExitCode</span>
+    <span class="kw">do</span>
+        terminal.print_line <span class="st">&quot;hello from a block&quot;</span> sys.term
+        pure <span class="ty">Success</span>
 </code></pre>
 <pre class="output"><code>hello from a block
 </code></pre>
@@ -100,21 +102,26 @@ other.ck: 1 error, 0 warnings
 <pre><code class="language-checkers"><span class="kw">module</span> failing
 
 <span class="kw">import</span> std.system (<span class="ty">System</span>, <span class="ty">ExitCode</span>)
+<span class="kw">import</span> std.io (<span class="ty">Io</span>)
 
-<span class="kw">export</span> <span class="kw">fn</span> main args sys -&gt; code : args~<span class="ty">List</span> <span class="ty">String</span>, sys~<span class="ty">System</span>, code~<span class="ty">ExitCode</span>
-    <span class="ty">Failure</span> <span class="nu">3</span>
+<span class="kw">export</span> <span class="kw">fn</span> main args sys -&gt; code : args~<span class="ty">List</span> <span class="ty">Bytes</span>, sys~<span class="ty">System</span>, code~<span class="ty">Io</span> <span class="ty">ExitCode</span>
+    pure (<span class="ty">Failure</span> <span class="nu">3</span>)
 </code></pre>
 <pre><code class="language-checkers"><span class="kw">module</span> waits
 
 <span class="kw">import</span> std.system (<span class="ty">System</span>, <span class="ty">ExitCode</span>)
+<span class="kw">import</span> std.io (<span class="ty">Io</span>)
 <span class="kw">import</span> std.terminal
 
-<span class="kw">export</span> <span class="kw">fn</span> main args sys -&gt; code : args~<span class="ty">List</span> <span class="ty">String</span>, sys~<span class="ty">System</span>, code~<span class="ty">ExitCode</span>
-    <span class="kw">match</span> terminal.read_line sys.term
-        <span class="ty">Ok</span> (<span class="ty">Some</span> l) -&gt;
-            terminal.write_bytes l sys.term
-            <span class="ty">Success</span>
-        _           -&gt; <span class="ty">Failure</span> <span class="nu">1</span>
+<span class="kw">export</span> <span class="kw">fn</span> main args sys -&gt; code : args~<span class="ty">List</span> <span class="ty">Bytes</span>, sys~<span class="ty">System</span>, code~<span class="ty">Io</span> <span class="ty">ExitCode</span>
+    <span class="kw">do</span>
+        line &lt;- terminal.read_line sys.term
+        <span class="kw">match</span> line
+            <span class="ty">Ok</span> (<span class="ty">Some</span> l) -&gt;
+                <span class="kw">do</span>
+                    terminal.write_bytes l sys.term
+                    pure <span class="ty">Success</span>
+            _           -&gt; pure (<span class="ty">Failure</span> <span class="nu">1</span>)
 </code></pre>
 <pre><code class="language-checkers"><span class="kw">fn</span> only a signature -&gt; r : r~<span class="ty">Nat</span>
 </code></pre>
@@ -150,11 +157,13 @@ A block with `main` runs, and its output follows it:
 module hello
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line "hello from a block" sys.term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        terminal.print_line "hello from a block" sys.term
+        pure Success
 ```
 
 A block without a `module` line gets a hidden one; `#!` lines are compiled but
@@ -198,23 +207,28 @@ fn f x -> y : x~Nat, y~Nat
 module failing
 
 import std.system (System, ExitCode)
+import std.io (Io)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    Failure 3
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    pure (Failure 3)
 ```
 
 ```checkers,no_run
 module waits
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    match terminal.read_line sys.term
-        Ok (Some l) ->
-            terminal.write_bytes l sys.term
-            Success
-        _           -> Failure 1
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        line <- terminal.read_line sys.term
+        match line
+            Ok (Some l) ->
+                do
+                    terminal.write_bytes l sys.term
+                    pure Success
+            _           -> pure (Failure 1)
 ```
 
 ```checkers,ignore

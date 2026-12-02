@@ -145,7 +145,7 @@ instance Parsable Decimal Int
             []        -> Err NotFound
 
 # A number without its sign, negated if `neg`.
-fn unsigned xs neg -> r : Seq s, Token (Seq.Elem s) Int, xs~s, neg~Bool, r~Result (Decimal, s) DecimalError,
+fn unsigned xs neg -> r : Seq s, Token (Seq.Elem s) Int, xs~s, neg~Bool, r~Result DecimalError (Decimal, s),
                           match r
                               Ok (_, rest) -> suffix rest xs and Seq.size rest < Seq.size xs
                               Err _        -> True

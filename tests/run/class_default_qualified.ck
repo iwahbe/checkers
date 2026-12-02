@@ -4,6 +4,7 @@ module class_default_qualified
 # function, as `f` is; at another type it goes through the dictionary.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -24,7 +25,8 @@ instance Size Bool
     fn size b
         1
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let shown = [doubled 7, doubled True, with_int True]
-    terminal.print_line (debug shown) sys.term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let shown = [doubled 7, doubled True, with_int True]
+        terminal.print_line (debug shown) sys.term
+        pure Success

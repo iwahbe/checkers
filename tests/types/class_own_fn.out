@@ -1,0 +1,8 @@
+error[E0401]: `k` is `own (Int -> Io Unit)`, a function to call exactly once, but `Call Int.call` may call it more than once
+  --> class_own_fn.ck:20:15
+   |
+20 |     fn call x k
+   |               ^
+   = help: a function of type `own (…)` is used up by its call
+
+class_own_fn.ck: 1 error, 0 warnings

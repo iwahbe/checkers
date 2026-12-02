@@ -6,6 +6,7 @@ module monoid_fold
 # print the same.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (format)
 import std.hint (blackbox)
@@ -68,14 +69,15 @@ fn repeat_pair xs k acc -> r : xs~List Pair, k~Nat, acc~Pair, r~Pair
         let s = fold_pair xs (Pair 0 0)
         repeat_pair xs (k - 1) (Pair (acc.a + s.a) (acc.b + s.b))
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term } = sys
     # Given through `blackbox`, so the work is done when the program runs,
     # not when it is compiled.
     let xs = numbers (blackbox 100000) []
     let ps = pairs xs
     let (n, p) = match args
-        ["mono"] -> (repeat_int xs 100 0, repeat_pair ps 100 (Pair 0 0))
-        _        -> (repeat xs 100 zero, repeat ps 100 zero)
-    terminal.print_line format"{n} {p.a} {p.b}" term
-    Success
+        [b"mono"] -> (repeat_int xs 100 0, repeat_pair ps 100 (Pair 0 0))
+        _         -> (repeat xs 100 zero, repeat ps 100 zero)
+    do
+        terminal.print_line format"{n} {p.a} {p.b}" term
+        pure Success

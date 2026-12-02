@@ -7,6 +7,7 @@ module folded_lambda_shared
 # `pick` and `by_hand` load the same objects.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 import std.hint (blackbox)
@@ -24,12 +25,13 @@ let TWO = wrap [2]
 fn by_hand b -> p : b~Bool, p~(List Int -> List Int, Int)
     if b then ONE else TWO
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let (f, _) = pick (blackbox True)
-    let (g, _) = by_hand (blackbox False)
-    terminal.print_line (debug (f [3, 4])) sys.term
-    terminal.print_line (debug (g [3, 4])) sys.term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let (f, _) = pick (blackbox True)
+        let (g, _) = by_hand (blackbox False)
+        terminal.print_line (debug (f [3, 4])) sys.term
+        terminal.print_line (debug (g [3, 4])) sys.term
+        pure Success
 
 fn onto xs acc -> ys : xs~List Int, acc~List Int, ys~List Int
     match xs

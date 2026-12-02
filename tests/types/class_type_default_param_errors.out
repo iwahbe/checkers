@@ -2,7 +2,7 @@ error[E0201]: type mismatch: expected `List a`, found `Wrapped.Items a`
   --> class_type_default_param_errors.ck:15:5
    |
 15 |     wrap x
-   |     ^^^^^^
+   |     ^^^^^^ this expression has type `Wrapped.Items a`
 
 error[E0284]: no instance of `Ord` for `Opaque`
   --> class_type_default_param_errors.ck:29:1

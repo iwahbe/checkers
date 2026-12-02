@@ -79,6 +79,50 @@ pub const OWNING: &[&str] = &["ckb_array_set", "ckb_array_rest", "ckb_string_res
 /// a `let` of one may be moved to where it is used (`float_in`, SPEC §14).
 pub const PURE: &[&str] = &["ckb_array_rest", "ckb_string_first", "ckb_string_rest"];
 
+/// The builtins with effects (SPEC §8): each reads or changes the world
+/// outside the program, the clock or the scheduler. In the standard library
+/// each returns an action, `Io t` (`tests/std.rs` checks), and in native
+/// code takes one more argument, the world (`WORLD`), which only the
+/// runtime has: so none runs while a program is compiled.
+pub const EFFECTS: &[&str] = &[
+    "std.cown.new",
+    "std.env.get",
+    "std.env.executable",
+    "std.files.read",
+    "std.files.write",
+    "std.files.open",
+    "std.files.create",
+    "std.files.close",
+    "std.files.read_line",
+    "std.files.write_line",
+    "std.files.list",
+    "std.files.create_dirs",
+    "std.files.read_some",
+    "std.files.read_exactly",
+    "std.files.read_rest",
+    "std.files.write_bytes",
+    "std.files.flush",
+    "std.future.fork",
+    "std.future.join",
+    "std.proc.exec",
+    "std.proc.run",
+    "std.proc.spawn",
+    "std.proc.wait",
+    "std.proc.killer",
+    "std.proc.kill",
+    "std.terminal.print_line",
+    "std.terminal.eprint_line",
+    "std.terminal.read_all",
+    "std.terminal.read_line",
+    "std.terminal.write",
+    "std.terminal.write_bytes",
+    "std.terminal.stdin",
+    "std.terminal.stdout",
+    "std.terminal.stderr",
+    "std.time.monotonic",
+    "std.time.sleep_ns",
+];
+
 /// Every builtin.
 pub fn all() -> impl Iterator<Item = &'static Builtin> {
     MODULES.iter().flat_map(|t| t.iter())
@@ -176,7 +220,7 @@ pub(crate) fn io_message(e: &std::io::Error) -> String {
 }
 
 /// A line read from a stream (`crate::io::read_line_bytes`), as
-/// `Result (Option Bytes) IoError`.
+/// `Result IoError (Option Bytes)`.
 pub(crate) fn line_result(r: std::io::Result<Option<Vec<u8>>>) -> W {
     match r {
         Ok(Some(l)) => ok(some(new_bytes(&l))),

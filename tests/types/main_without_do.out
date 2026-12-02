@@ -1,0 +1,15 @@
+error[E0366]: this isn't `main`'s signature
+ --> main_without_do.ck:9:11
+  |
+9 | export fn main args sys -> code : args~List Bytes, sys~System, code~ExitCode
+  |           ^^^^ `code` is `ExitCode`, not `Io ExitCode`
+  = note: `main` is `fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode`; a type left out is that one
+
+error[E0215]: this line produces an `Io Unit`, which would be thrown away
+  --> main_without_do.ck:10:5
+   |
+10 |     terminal.print_line "hello" sys.term
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: an action runs only where a `do` block joins it to the others: write `do` before this block's lines
+
+main_without_do.ck: 2 errors, 0 warnings

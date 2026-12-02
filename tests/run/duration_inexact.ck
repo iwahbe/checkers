@@ -4,12 +4,14 @@
 module duration_inexact
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (display)
 import std.time (secs, Minutes, Seconds, Hours)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (display (secs 100) [Minutes]) sys.term
-    terminal.print_line (display (secs 1) [Hours]) sys.term
-    terminal.print_line (display (secs 100) [Minutes, Seconds]) sys.term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (display (secs 100) [Minutes]) sys.term
+        terminal.print_line (display (secs 1) [Hours]) sys.term
+        terminal.print_line (display (secs 100) [Minutes, Seconds]) sys.term
+        pure Success

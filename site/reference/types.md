@@ -65,7 +65,7 @@ These are in the prelude, available in every module.
 | `Bytes` | `Array U8` |
 | `List a` | `[]`, or `x :: rest` |
 | `Option a` | `None`, or `Some x` |
-| `Result a e` | `Ok x`, or `Err e` |
+| `Result e a` | `Ok x`, or `Err e` |
 | `(a, b, …)` | tuples of two or more values |
 | `a -> b` | functions ([Function types](#function-types)) |
 | `Type` | types themselves |
@@ -143,7 +143,7 @@ check b"hi"[0] == 'h'
 
 ### `Option` and `Result`
 
-`Option a` is `None` or `Some x`; `Result a e` is `Ok x` or `Err e`. Both work with `try` ([Expressions](expressions.md#try)). They are ordinary enums of the prelude.
+`Option a` is `None` or `Some x`; `Result e a` is `Ok x` or `Err e`. Both are monads, whose computations a `do` block joins ([Expressions](expressions.md#do-blocks)), and `Functor`s, whose `fmap` maps the value. They are ordinary enums of the prelude.
 
 ### Tuples
 
@@ -286,7 +286,7 @@ Proofs are always ghost: a lemma, a `have`, and every predicate are erased.
 
 ### `own`
 
-An `own` variable has multiplicity 1: it is used exactly once on every path. Values that hold resources (open files, child processes) are always used so, whether written `own` or not ([Capabilities and resources](effects.md#resources)). `own` is written on a parameter whose type is a type parameter, `v~own a`, so that a generic function may be given a resource: without it, the function might copy or drop its argument, so passing it a resource is an error. On a type that is a resource already it is redundant (W010); on one that can never be a resource it is an error (E0358). On a function type, `f~own (Unit -> a)`, it is the type `own (Unit -> a)` of a function called exactly once, so it may be given a closure that uses a resource ([One-shot closures](effects.md#one-shot-closures)); `own (…)` may be written on a function type anywhere a type is, as in `Option (own (Unit -> a))`. On a function type's parameter, `(v~own a -> b)`, it says the function takes its argument once, so it may be given a function that takes a resource; a parameter whose type is a resource is taken once anyway. `ghost` and `comptime` can't be written inside a type, nor `own` there but on a function type or a function type's parameter (E0123).
+An `own` variable has multiplicity 1: it is used exactly once on every path. Values that hold resources (open files, child processes) are always used so, whether written `own` or not ([Actions and capabilities](effects.md#resources)). `own` is written on a parameter whose type is a type parameter, `v~own a`, so that a generic function may be given a resource: without it, the function might copy or drop its argument, so passing it a resource is an error. On a type that is a resource already it is redundant (W010); on one that can never be a resource it is an error (E0358). On a function type, `f~own (Unit -> a)`, it is the type `own (Unit -> a)` of a function called exactly once, so it may be given a closure that uses a resource ([One-shot closures and actions](effects.md#one-shot-closures-and-actions)); `own (…)` may be written on a function type anywhere a type is, as in `Option (own (Unit -> a))`. On an action's type it is the same: `act~own (Io a)` is an action run exactly once, so it may be given one that holds a resource, and `own (…)` may be written on an action type anywhere a type is too. On a function type's parameter, `(v~own a -> b)`, it says the function takes its argument once, so it may be given a function that takes a resource; a parameter whose type is a resource is taken once anyway. `ghost` and `comptime` can't be written inside a type, nor `own` there but on a function type, an action type or a function type's parameter (E0123).
 
 Every other variable has the default multiplicity: any number of times, including none.
 

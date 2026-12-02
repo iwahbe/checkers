@@ -797,6 +797,10 @@ impl<'a> Shower<'a> {
             }
         }
         match info.kind {
+            TyKind::Action => {
+                self.out.push_str("<action>");
+                return true;
+            }
             TyKind::List if is_list(w) => {
                 self.out.push('[');
                 self.todo.push(Show::Text("]"));

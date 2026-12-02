@@ -224,7 +224,7 @@ partial fn at src path msg -> r : src~Bytes, path~List String, msg~String, r~Pro
 
 partial fn string_field src fields path k -> r : src~Bytes, fields~List (String, Json),
                                                  path~List String, k~String,
-                                                 r~Result String Problem
+                                                 r~Result Problem String
     match field fields k
         Some (Str s) -> Ok s
         Some _       -> Err (at src (path ++ [k]) ("`" ++ k ++ "` must be a string"))
@@ -232,7 +232,7 @@ partial fn string_field src fields path k -> r : src~Bytes, fields~List (String,
 
 partial fn version_field src fields path k -> r : src~Bytes, fields~List (String, Json),
                                                   path~List String, k~String,
-                                                  r~Result Version Problem
+                                                  r~Result Problem Version
     match string_field src fields path k
         Err p -> Err p
         Ok s  ->
@@ -247,7 +247,7 @@ partial fn version_field src fields path k -> r : src~Bytes, fields~List (String
 partial fn not_a_name src path name -> r : src~Bytes, path~List String, name~String, r~Problem
     at src path ("`" ++ name ++ "` isn't a package name: lower-case letters, digits and `_`, starting with a letter; not `std`")
 
-partial fn dep src name spec -> r : src~Bytes, name~String, spec~Json, r~Result Dep Problem
+partial fn dep src name spec -> r : src~Bytes, name~String, spec~Json, r~Result Problem Dep
     let path = ["dependencies", name]
     if not (valid_name name) or name == "std"
         Err (not_a_name src path name)
@@ -260,7 +260,7 @@ partial fn dep src name spec -> r : src~Bytes, name~String, spec~Json, r~Result 
             _      -> Err (at src path ("`" ++ name ++ "` must be an object: { \"git\": URL, \"version\": \"1.2.0\" } or { \"path\": DIR }"))
 
 partial fn dep_source src name path fs -> r : src~Bytes, name~PackageName, path~List String,
-                                              fs~List (String, Json), r~Result Dep Problem
+                                              fs~List (String, Json), r~Result Problem Dep
     match (field fs "git", field fs "path")
         (Some _, Some _) -> Err (at src path ("`" ++ name ++ "` has both `git` and `path`"))
         (None, None)     -> Err (at src path ("`" ++ name ++ "` needs `git` and `version`, or `path`"))
@@ -280,7 +280,7 @@ partial fn dep_source src name path fs -> r : src~Bytes, name~PackageName, path~
                         Err p -> Err p
 
 partial fn deps src members acc -> r : src~Bytes, members~List (String, Json), acc~List Dep,
-                                       r~Result (List Dep) Problem
+                                       r~Result Problem (List Dep)
     match members
         []                -> Ok (list.reverse acc)
         (n, spec) :: rest ->
@@ -288,7 +288,7 @@ partial fn deps src members acc -> r : src~Bytes, members~List (String, Json), a
                 Ok d  -> deps src rest (d :: acc)
                 Err p -> Err p
 
-partial fn manifest src fields -> r : src~Bytes, fields~List (String, Json), r~Result Manifest Problem
+partial fn manifest src fields -> r : src~Bytes, fields~List (String, Json), r~Result Problem Manifest
     match unknown fields ["name", "version", "toolchain", "dependencies"]
         Some k -> Err (at src [k] ("unknown field `" ++ k ++ "`: the fields are `name`, `version`, `toolchain` and `dependencies`"))
         None   ->
@@ -311,7 +311,7 @@ partial fn manifest src fields -> r : src~Bytes, fields~List (String, Json), r~R
                                     Some _        -> Err (at src ["dependencies"] "`dependencies` must be an object")
 
 # Read `checkers.json`.
-export partial fn read src -> r : src~Bytes, r~Result Manifest Problem
+export partial fn read src -> r : src~Bytes, r~Result Problem Manifest
     match json.parse src
         Err e           -> Err (Problem e.pos (syntax e.kind))
         Ok (Obj fields) -> manifest src fields
@@ -319,7 +319,7 @@ export partial fn read src -> r : src~Bytes, r~Result Manifest Problem
 
 # ── The lock file ────────────────────────────────────────────────────────────
 
-partial fn pinned src name spec -> r : src~Bytes, name~String, spec~Json, r~Result Locked Problem
+partial fn pinned src name spec -> r : src~Bytes, name~String, spec~Json, r~Result Problem Locked
     let path = [name]
     if not (valid_name name) or name == "std"
         Err (not_a_name src path name)
@@ -337,7 +337,7 @@ partial fn pinned src name spec -> r : src~Bytes, name~String, spec~Json, r~Resu
             _      -> Err (at src path ("`" ++ name ++ "` must be an object"))
 
 partial fn pins src members acc -> r : src~Bytes, members~List (String, Json), acc~List Locked,
-                                       r~Result (List Locked) Problem
+                                       r~Result Problem (List Locked)
     match members
         []                -> Ok (list.reverse acc)
         (n, spec) :: rest ->
@@ -346,7 +346,7 @@ partial fn pins src members acc -> r : src~Bytes, members~List (String, Json), a
                 Err p -> Err p
 
 # Read `checkers.lock`.
-export partial fn read_lock src -> r : src~Bytes, r~Result (List Locked) Problem
+export partial fn read_lock src -> r : src~Bytes, r~Result Problem (List Locked)
     match json.parse src
         Err e           -> Err (Problem e.pos (syntax e.kind))
         Ok (Obj fields) -> pins src fields []

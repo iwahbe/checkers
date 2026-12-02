@@ -4,25 +4,33 @@
 module kill
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.proc (Streams, Spawned, Discard)
 import std.terminal
 import std.files
 import std.string (debug)
 
-export partial fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let System { term, proc = p } = sys
-    match proc.spawn "sleep" ["60"] (Streams Discard Discard Discard) p
-        Err e                       ->
-            terminal.print_line ("spawn failed: " ++ files.describe e) term
-            Failure 1
-        Ok (Spawned child () () ()) ->
-            let (child, k) = proc.killer child
-            proc.kill k
-            match proc.wait child
-                Ok n  ->
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let System { term, proc = p } = sys
+        spawned <- proc.spawn "sleep" ["60"] (Streams Discard Discard Discard) p
+        match spawned
+            Err e                       ->
+                do
+                    terminal.print_line ("spawn failed: " ++ files.describe e) term
+                    pure (Failure 1)
+            Ok (Spawned child () () ()) ->
+                do
+                    (child, k) <- proc.killer child
                     proc.kill k
-                    terminal.print_line ("exit " ++ debug n) term
-                    Success
-                Err e ->
-                    terminal.print_line ("wait failed: " ++ files.describe e) term
-                    Failure 1
+                    waited <- proc.wait child
+                    match waited
+                        Ok n  ->
+                            do
+                                proc.kill k
+                                terminal.print_line ("exit " ++ debug n) term
+                                pure Success
+                        Err e ->
+                            do
+                                terminal.print_line ("wait failed: " ++ files.describe e) term
+                                pure (Failure 1)

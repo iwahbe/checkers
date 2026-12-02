@@ -143,6 +143,14 @@ export lemma drop_append xs ys : xs~List a, ys~List a
     proof
         have drop_append_within (length xs) xs ys
 
+# Dropping at least `length xs` elements from `xs ++ ys` drops the rest from `ys`.
+export lemma drop_append_past n xs ys : n~Nat, xs~List a, ys~List a, n >= length xs
+    ensures drop n (xs ++ ys) == drop (n - length xs) ys
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have drop_append_past (n - 1) rest ys
+
 # The elements of `xs ++ ys` are those of `xs` and those of `ys`.
 export lemma bag_append xs ys : xs~List a, ys~List a
     ensures bag.of (xs ++ ys) == bag.sum (bag.of xs) (bag.of ys)

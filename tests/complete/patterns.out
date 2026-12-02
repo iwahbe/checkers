@@ -12,10 +12,12 @@ replaces 4:12-4:12
   future             module          
   hint               module          
   html               module          
+  io                 module          
   json               module          
   list               module          
   markdown           module          
   math               module          
+  monad              module          
   parse              module          
   prelude            module          
   proc               module          

@@ -1,10 +1,10 @@
 == line 7, column 15
 replaces 7:15-7:15
   x                  parameter       x : s
+  do                 keyword         
   if                 keyword         
   match              keyword         
   par                keyword         
-  try                keyword         
   is_polygon         function        fn is_polygon x -> b : x~s, b~Bool
   sides              function        fn sides x -> n : x~s, n~Nat
   Cons               constructor     Cons x xs : x~a, xs~List a  (of `List`)
@@ -17,12 +17,14 @@ replaces 7:15-7:15
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
   add                function        fn add x y -> r : x~a, y~a, r~a
+  bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
   len                function        
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
+  pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        fn size xs -> n : xs~s, n~Nat  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)

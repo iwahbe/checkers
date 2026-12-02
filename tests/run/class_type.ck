@@ -4,6 +4,7 @@ module class_type
 # class's type made in generic code, laid out as the instance's type is.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.array
 import std.string (debug)
@@ -49,15 +50,16 @@ instance Packed Bool
 fn row x n -> r : Packed a, x~a, n~Nat, r~Array (Packed.Elem a), len r == n
     array.repeat n (Packed.elem x)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let t = sys.term
-    terminal.print_line (display (Money 1250) [Cents]) t
-    terminal.print_line (display (Money 1250) [Whole]) t
-    terminal.print_line (display (Money 1250) []) t
-    terminal.print_line (display 7 []) t
-    let bytes = row 1 3
-    terminal.print_line (debug (array.to_list bytes)) t
-    terminal.print_line (debug bytes[2]) t
-    let strings = row True 2
-    terminal.print_line (debug (array.to_list strings)) t
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let t = sys.term
+        terminal.print_line (display (Money 1250) [Cents]) t
+        terminal.print_line (display (Money 1250) [Whole]) t
+        terminal.print_line (display (Money 1250) []) t
+        terminal.print_line (display 7 []) t
+        let bytes = row 1 3
+        terminal.print_line (debug (array.to_list bytes)) t
+        terminal.print_line (debug bytes[2]) t
+        let strings = row True 2
+        terminal.print_line (debug (array.to_list strings)) t
+        pure Success

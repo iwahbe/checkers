@@ -6,6 +6,7 @@ module unboxed_wide
 # result is a value.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 import std.hint (blackbox)
@@ -34,10 +35,11 @@ fn by_eight n -> r : n~Int, r~Int
 fn line s term : s~String, term~Term
     terminal.print_line s term
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    # Given through `blackbox`, or the calls would be computed when compiling.
-    line (debug (by_six (blackbox 1))) term
-    line (debug (by_seven (blackbox 1))) term
-    line (debug (by_eight (blackbox 1))) term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        # Given through `blackbox`, or the calls would be computed when compiling.
+        line (debug (by_six (blackbox 1))) term
+        line (debug (by_seven (blackbox 1))) term
+        line (debug (by_eight (blackbox 1))) term
+        pure Success

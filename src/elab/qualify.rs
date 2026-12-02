@@ -21,7 +21,7 @@ impl Elab {
             Marked::Def(d) => &self.g.defs[d.0 as usize].module,
             Marked::Ty(t) => &self.g.tys[t.0 as usize].module,
             Marked::Con(c) => &self.g.tys[self.g.cons[c.0 as usize].ty.0 as usize].module,
-            Marked::Var { .. } => "",
+            Marked::Var { .. } | Marked::Meta(_) => "",
         }
     }
 
@@ -33,7 +33,7 @@ impl Elab {
             Marked::Def(d) => (&self.g.defs[d.0 as usize].name, Sym::Def(d)),
             Marked::Ty(t) => (&self.g.tys[t.0 as usize].name, Sym::Ty(t)),
             Marked::Con(c) => (&self.g.cons[c.0 as usize].name, Sym::Con(c)),
-            Marked::Var { .. } => return false,
+            Marked::Var { .. } | Marked::Meta(_) => return false,
         };
         let home = self.home_of(m);
         if self.package_of(home) == self.package_of(module) {
@@ -122,14 +122,14 @@ impl Elab {
 
     /// How `module` refers to `m`, named `name`: unqualified, or with a
     /// qualifier, and whether that is unqualified.
-    fn referred_as(&self, module: &str, m: Marked, name: &str) -> (String, bool) {
+    pub(super) fn referred_as(&self, module: &str, m: Marked, name: &str) -> (String, bool) {
         let home = self.home_of(m).to_string();
         let Some(mi) = self.modules.get(module) else { return (format!("{home}.{name}"), false) };
         let sym = match m {
             Marked::Def(d) => Sym::Def(d),
             Marked::Ty(t) => Sym::Ty(t),
             Marked::Con(c) => Sym::Con(c),
-            Marked::Var { .. } => return (name.to_string(), true),
+            Marked::Var { .. } | Marked::Meta(_) => return (name.to_string(), true),
         };
         if [true, false].into_iter().any(|type_pos| in_scope(mi, name, type_pos) == Some(sym)) {
             return (name.to_string(), true);
@@ -152,14 +152,23 @@ impl Elab {
     ///
     /// A local hidden where the diagnostic is, by a later one of its name,
     /// is told apart too: shown with a number (`a1`), and a note says
-    /// where each is bound.
+    /// where each is bound. So is an unknown after the first of its name
+    /// (`?a1`); the note that says what the unknowns are says which call
+    /// each comes from.
     fn names_for(&self, module: &str, texts: &[&str]) -> (BTreeMap<Marked, String>, Option<String>, Vec<String>) {
         let mut by_name: BTreeMap<String, BTreeSet<Marked>> = BTreeMap::new();
         let mut vars: BTreeMap<String, BTreeMap<u32, Marked>> = BTreeMap::new();
+        // Unknowns in order of first appearance.
+        let mut metas: Vec<(Marked, String)> = Vec::new();
         let mut shown = BTreeMap::new();
         for t in texts {
             for (m, n) in marks(t) {
                 match m {
+                    Marked::Meta(_) => {
+                        if !metas.iter().any(|x| x.0 == m) {
+                            metas.push((m, n));
+                        }
+                    }
                     Marked::Var { level, .. } => {
                         vars.entry(n).or_default().insert(level, m);
                     }
@@ -175,6 +184,7 @@ impl Elab {
         }
         let mut helps = Vec::new();
         let notes = self.name_locals(module, texts, &vars, &mut shown);
+        name_unknowns(&metas, &mut shown);
         for (name, ms) in &by_name {
             // A record's constructor shares its type's name: one module's
             // declarations of a name are one name.
@@ -309,6 +319,27 @@ impl Elab {
         }
         let (shown, _, _) = self.names_for(module, &[s]);
         unmark(s, &mut |m, n| shown.get(&m).cloned().unwrap_or_else(|| n.to_string()))
+    }
+}
+
+/// Names for the unknowns marked in a diagnostic, in order of first
+/// appearance: the first of a name by it, each later one by it with the
+/// lowest number (`a1`) that is no other unknown's name there.
+fn name_unknowns(metas: &[(Marked, String)], shown: &mut BTreeMap<Marked, String>) {
+    let mut taken: BTreeSet<String> = metas.iter().map(|(_, n)| n.clone()).collect();
+    let mut first: BTreeSet<&str> = BTreeSet::new();
+    for (m, name) in metas {
+        if first.insert(name) {
+            shown.insert(*m, name.clone());
+            continue;
+        }
+        let mut k = 1;
+        while taken.contains(&format!("{name}{k}")) {
+            k += 1;
+        }
+        let renamed = format!("{name}{k}");
+        taken.insert(renamed.clone());
+        shown.insert(*m, renamed);
     }
 }
 

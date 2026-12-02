@@ -6,6 +6,7 @@ module waits
 
 import std.future
 import std.system (System, ExitCode, Proc)
+import std.io (Io)
 import std.terminal (Term)
 import std.files (File)
 import std.proc (Streams, Spawned, Pipe, Inherit, Child)
@@ -17,22 +18,28 @@ record Kid
     output~File
     child~Child
 
-partial fn kids n p -> r : n~Nat, p~Proc, r~List Kid
+partial fn kids n p -> r : n~Nat, p~Proc, r~Io (List Kid)
     if n == 0
-        []
+        pure []
     else
-        match proc.spawn "cat" [] (Streams Pipe Pipe Inherit) p
-            Ok (Spawned child i o ()) -> Kid i o child :: kids (n - 1) p
-            Err _                     -> []
+        do
+            spawned <- proc.spawn "cat" [] (Streams Pipe Pipe Inherit) p
+            match spawned
+                Ok (Spawned child i o ()) ->
+                    do
+                        rest <- kids (n - 1) p
+                        pure (Kid i o child :: rest)
+                Err _                     -> pure []
 
-partial fn cleanup ks : ks~List Kid
+partial fn cleanup ks -> r : ks~List Kid, r~Io Unit
     match ks
-        []                -> ()
+        []                -> pure ()
         Kid i o c :: rest ->
-            let _ = files.close i
-            let _ = files.close o
-            let _ = proc.wait c
-            cleanup rest
+            do
+                files.close i
+                files.close o
+                proc.wait c
+                cleanup rest
 
 # What a reader read, and the child's exit code.
 enum Slot
@@ -40,24 +47,27 @@ enum Slot
     Failed
 
 # Read the child's output to its end, then wait for it.
-partial fn read out child -> s : out~File, child~Child, s~Slot
-    let (text, out) = files.read_rest out
-    let _ = files.close out
-    let code = match proc.wait child
-        Ok n  -> n
-        Err _ -> 99
-    match text
-        Ok t  -> Read t code
-        Err _ -> Failed
+partial fn read out child -> s : out~File, child~Child, s~Io Slot
+    do
+        (text, out) <- files.read_rest out
+        files.close out
+        waited <- proc.wait child
+        let code = match waited
+            Ok n  -> n
+            Err _ -> 99
+        match text
+            Ok t  -> pure (Read t code)
+            Err _ -> pure Failed
 
 # Give each child its line, then close its input.
-partial fn feed ins n : ins~List File, n~Nat
+partial fn feed ins n -> r : ins~List File, n~Nat, r~Io Unit
     match ins
-        []        -> ()
+        []        -> pure ()
         w :: rest ->
-            let (_, w) = files.write_line ("line " ++ debug n) w
-            let _ = files.close w
-            feed rest (n + 1)
+            do
+                (_, w) <- files.write_line ("line " ++ debug n) w
+                files.close w
+                feed rest (n + 1)
 
 # What a slot holds, as text.
 fn shown s -> r : s~Slot, r~String
@@ -65,27 +75,31 @@ fn shown s -> r : s~Slot, r~String
         Read t code -> debug t ++ " " ++ debug code
         Failed      -> "failed"
 
-export partial fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, proc = p, sched } = sys
-    match kids 4 p
-        [Kid i1 o1 c1, Kid i2 o2 c2, Kid i3 o3 c3, Kid i4 o4 c4] ->
-            let a = future.fork sched $ \_ ->
-                read o1 c1
-            let b = future.fork sched $ \_ ->
-                read o2 c2
-            let c = future.fork sched $ \_ ->
-                read o3 c3
-            let d = future.fork sched $ \_ ->
-                read o4 c4
-            let _ = future.fork sched $ \_ ->
-                feed [i1, i2, i3, i4] 1
-            let (x, y, z, w) = future.join (a, b, c, d)
-            terminal.print_line (shown x) term
-            terminal.print_line (shown y) term
-            terminal.print_line (shown z) term
-            terminal.print_line (shown w) term
-            Success
-        other                                                    ->
-            cleanup other
-            terminal.eprint_line "could not start the children" term
-            Failure 1
+    do
+        ks <- kids 4 p
+        match ks
+            [Kid i1 o1 c1, Kid i2 o2 c2, Kid i3 o3 c3, Kid i4 o4 c4] ->
+                do
+                    a <- future.fork sched (read o1 c1)
+                    b <- future.fork sched (read o2 c2)
+                    c <- future.fork sched (read o3 c3)
+                    d <- future.fork sched (read o4 c4)
+                    future.fork sched (feed [i1, i2, i3, i4] 1)
+                    (x, y, z, w) <- future.join (a, b, c, d)
+                    terminal.print_line (shown x) term
+                    terminal.print_line (shown y) term
+                    terminal.print_line (shown z) term
+                    terminal.print_line (shown w) term
+                    pure Success
+            []                                                       -> failed term
+            k :: rest                                                ->
+                do
+                    cleanup (k :: rest)
+                    failed term
+
+fn failed term -> r : term~Term, r~Io ExitCode
+    do
+        terminal.eprint_line "could not start the children" term
+        pure (Failure 1)

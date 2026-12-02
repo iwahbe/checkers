@@ -5,41 +5,45 @@ module future_resource
 import std.files (Fs, File, IoError)
 import std.cown (Cown, Sched)
 import std.future (Future)
+import std.io (Io)
 
-fn done r : r~Result File IoError
+fn done r -> u : r~Result IoError File, u~Io Unit
     match r
         Ok f  -> close f
-        Err _ -> ()
+        Err _ -> pure ()
 
-partial fn never fs sched : fs~Fs, sched~Sched
-    let a = future.fork sched $ \_ ->
-        files.open "a.txt" fs
-    ()
+partial fn never fs sched -> u : fs~Fs, sched~Sched, u~Io Unit
+    do
+        a <- future.fork sched (files.open "a.txt" fs)
+        pure ()
 
-partial fn dropped fs sched : fs~Fs, sched~Sched
-    let _ = future.fork sched $ \_ ->
-        files.open "a.txt" fs
-    ()
+partial fn dropped fs sched -> u : fs~Fs, sched~Sched, u~Io Unit
+    do
+        _ <- future.fork sched (files.open "a.txt" fs)
+        pure ()
 
-partial fn twice fs sched : fs~Fs, sched~Sched
-    let a = future.fork sched $ \_ ->
-        files.open "a.txt" fs
-    done (future.join a)
-    done (future.join a)
+partial fn twice fs sched -> u : fs~Fs, sched~Sched, u~Io Unit
+    do
+        a <- future.fork sched (files.open "a.txt" fs)
+        r <- future.join a
+        done r
+        r <- future.join a
+        done r
 
-fn in_cown f s -> c : f~Future File, s~Sched, c~Cown (Future File)
+fn in_cown f s -> c : f~Future File, s~Sched, c~Io (Cown (Future File))
     cown.new f s
 
 # Joined once: fine. A future of plain values may be dropped.
-partial fn once fs sched : fs~Fs, sched~Sched
-    let a = future.fork sched $ \_ ->
-        files.open "a.txt" fs
-    done (future.join a)
-    let _ = future.fork sched $ \_ ->
-        1 + 1
-    ()
+partial fn once fs sched -> u : fs~Fs, sched~Sched, u~Io Unit
+    do
+        a <- future.fork sched (files.open "a.txt" fs)
+        r <- future.join a
+        done r
+        _ <- future.fork sched (pure (1 + 1))
+        pure ()
 
 # Close `f`, whatever closing gives.
-fn close f : f~File
-    let _ = files.close f
-    ()
+fn close f -> r : f~File, r~Io Unit
+    do
+        files.close f
+        pure ()

@@ -34,20 +34,22 @@ error[E0450]: cannot prove that every `Odd` is a `Even`
   --> join_refinements.ck:63:30
    |
 63 |     let x = if c then a else b
-   |                              ^ `b` holds `Odd` values where `Even` values are expected
+   |                              ^ `b` holds `Odd` values where exactly `Even` values are expected
+   = note: a cown's contents type must match exactly: `Odd` and `Even` differ, and a behaviour on either side could write a value the other doesn't allow
    = note: it needs `n % 2 == 0`
    = note: facts in scope: `not (c)`
    = note: counterexample: c = False, n = 1
-   = help: give the values the type `Even` where they are built, so that each is checked there
+   = help: create the cown with the type `Cown Even`
 
 error[E0450]: cannot prove that every `Even` is a `Odd`
   --> join_refinements.ck:63:30
    |
 63 |     let x = if c then a else b
-   |                              ^ `b` holds `Even` values where `Odd` values are expected
+   |                              ^ `b` holds `Odd` values where exactly `Even` values are expected
+   = note: a cown's contents type must match exactly: `Odd` and `Even` differ, and a behaviour on either side could write a value the other doesn't allow
    = note: it needs `n % 2 == 1`
    = note: facts in scope: `not (c)`
    = note: counterexample: c = False, n = 0
-   = help: give the values the type `Odd` where they are built, so that each is checked there
+   = help: create the cown with the type `Cown Even`
 
 join_refinements.ck: 6 errors, 0 warnings

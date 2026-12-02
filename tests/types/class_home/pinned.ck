@@ -7,4 +7,4 @@ export class Make a
 
 export class Parsable a s
     type Error
-    fn parse xs a -> r : Seq s, xs~s, a~ghost Type, r~Result (a, s) Error
+    fn parse xs a -> r : Seq s, xs~s, a~ghost Type, r~Result Error (a, s)

@@ -5,6 +5,7 @@ module debug_own
 # and inside other values (in parentheses where it has a space).
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (Debug, debug)
 
@@ -28,13 +29,14 @@ instance Debug Tag
 fn shown x -> s : x~a, s~String
     debug x
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let t = sys.term
-    terminal.print_line (debug (Secret 7)) t
-    terminal.print_line (shown (Secret 7)) t
-    terminal.print_line (shown [Some (Secret 1), None]) t
-    terminal.print_line (shown (Small, Big 3)) t
-    terminal.print_line (shown [Some Small, Some (Big 4)]) t
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let t = sys.term
+        terminal.print_line (debug (Secret 7)) t
+        terminal.print_line (shown (Secret 7)) t
+        terminal.print_line (shown [Some (Secret 1), None]) t
+        terminal.print_line (shown (Small, Big 3)) t
+        terminal.print_line (shown [Some Small, Some (Big 4)]) t
+        pure Success
 
 check shown (Some (Secret 1)) == "Some (Secret <hidden>)"

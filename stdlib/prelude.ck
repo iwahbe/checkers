@@ -37,8 +37,8 @@ export enum Option a : a~Type
     None
     Some x : x~a
 
-# A value of type `a` (`Ok`) or an error of type `e` (`Err`).
-export enum Result a e : a~Type, e~Type
+# An error of type `e` (`Err`) or a value of type `a` (`Ok`): the error comes first.
+export enum Result e a : e~Type, a~Type
     Ok x  : x~a
     Err x : x~e
 
@@ -431,6 +431,13 @@ instance Functor Option
         match o
             None   -> None
             Some x -> Some (g x)
+
+# `g` applied to the value; an error stays as it is.
+instance Functor (Result e)
+    transparent fn fmap g r
+        match r
+            Ok x  -> Ok (g x)
+            Err e -> Err e
 
 # ── Sequences ────────────────────────────────────────────────────────────────
 # On a type with a `Seq` instance other than `List`, `[]` in a `match` means

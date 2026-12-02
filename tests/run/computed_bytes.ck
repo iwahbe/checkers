@@ -6,6 +6,7 @@ module computed_bytes
 # the value is known when compiling or only when running.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.string (debug)
 import std.terminal
 import std.array
@@ -37,11 +38,12 @@ fn by_value b xs -> r : b~Bool, xs~Array (pick b), r~Int
         True  -> first xs + sum xs
         False -> 0
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let xs = thrice True 200
-    terminal.print_line (debug xs) sys.term
-    terminal.print_line (debug (first xs)) sys.term
-    terminal.print_line (debug (sum xs)) sys.term
-    let b = blackbox True
-    terminal.print_line (debug (by_value b (thrice b (two_hundred b)))) sys.term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let xs = thrice True 200
+        terminal.print_line (debug xs) sys.term
+        terminal.print_line (debug (first xs)) sys.term
+        terminal.print_line (debug (sum xs)) sys.term
+        let b = blackbox True
+        terminal.print_line (debug (by_value b (thrice b (two_hundred b)))) sys.term
+        pure Success

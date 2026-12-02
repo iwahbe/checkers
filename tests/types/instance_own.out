@@ -1,0 +1,31 @@
+error[E0401]: `k` is `own (a -> Twice b)`, a function to call exactly once, but `Chain Twice.after` may call it more than once
+  --> instance_own.ck:43:17
+   |
+43 |     fn after mx k -> r : mx~Twice a, k~own (a -> Twice b), r~Twice b
+   |                 ^
+   = help: a function of type `own (…)` is used up by its call
+
+error[E0404]: this drops a resource of type `Twice b`
+  --> instance_own.ck:44:13
+   |
+44 |         let _ = k mx.value
+   |             ^ a resource must be used exactly once
+   = help: bind it to a name, then close it or pass it on
+
+error[E0365]: `wrap`'s result doesn't match class `Chain`
+  --> instance_own.ck:58:43
+   |
+58 |     fn wrap f -> r : f~(Unit -> a), r~own (Unit -> Kept a)
+   |                                           ^^^^^^^^^^^^^^^^ `r` is `own (Unit -> Kept a)` here, `Unit -> Kept a` in the class
+   = note: class `Chain` declares `fn wrap f -> r : f~(Unit -> a), r~(Unit -> m a)`
+   = help: an instance's signature has the class's types at the instance's type; it may only refine them
+
+error[E0401]: `f` holds a resource (`File`), so it must be used exactly once, but `through` may use it more than once
+  --> instance_own.ck:65:12
+   |
+65 | fn through f -> r : Chain m, f~File, r~m File
+   |            ^
+   = note: `f` is passed to `give`, whose parameter is not `own`, so `give` may copy or drop it
+   = help: mark that parameter of `give` with `own` (as in `x~own a`) so it can take a resource
+
+instance_own.ck: 4 errors, 0 warnings

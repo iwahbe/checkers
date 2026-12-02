@@ -6,6 +6,7 @@ module decimal_parse
 # `decimal_parse generic` or `decimal_parse mono`; both print the same.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (format)
 import std.bytes
@@ -77,11 +78,12 @@ fn mono xs i n last -> r : xs~Bytes, i~Nat, i <= len xs, n~Nat, last~Decimal, r~
     else
         (n, last)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term } = sys
     let xs = input 150000 []
     let (n, last) = match args
-        ["mono"] -> mono xs 0 0 (scaled 0 0)
-        _        -> generic xs 0 (scaled 0 0)
-    terminal.print_line format"{n} numbers, the last {render last}" term
-    Success
+        [b"mono"] -> mono xs 0 0 (scaled 0 0)
+        _         -> generic xs 0 (scaled 0 0)
+    do
+        terminal.print_line format"{n} numbers, the last {render last}" term
+        pure Success

@@ -3,6 +3,7 @@
 module too_large_words
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.array
 import std.string (debug)
@@ -10,7 +11,8 @@ import std.string (debug)
 fn name i -> r : i~Nat, r~String
     debug i
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let xs = array.init 1152921504606846976 name
-    terminal.print_line (debug (len xs)) sys.term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let xs = array.init 1152921504606846976 name
+        terminal.print_line (debug (len xs)) sys.term
+        pure Success

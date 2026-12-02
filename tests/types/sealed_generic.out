@@ -1,0 +1,11 @@
+error[E0450]: cannot prove `r < 5`, the postcondition of `too_much`
+  --> sealed_generic.ck:19:38
+   |
+19 | fn too_much d -> r : d~Digit, r~Nat, r < 5
+   |                                      ^^^^^ promised here
+   = note: for the value returned on line 20: `same d`
+   = note: facts in scope: `d < 10`
+   = note: `same` is sealed in `sealed.generic`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+sealed_generic.ck: 1 error, 0 warnings

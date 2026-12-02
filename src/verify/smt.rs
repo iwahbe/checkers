@@ -248,7 +248,7 @@ fn tuple_sel(n: usize, k: usize) -> String {
 }
 
 /// How many datatypes deep `value_terms` looks into a value's fields:
-/// `Result (Parsed a src i) (Error src)` gives what `Parsed`'s fields say,
+/// `Result (Error src) (Parsed a src i)` gives what `Parsed`'s fields say,
 /// not what `Error`'s kind's do. Deeper facts made `std.json`'s proofs too
 /// slow for Z3.
 const DATA_DEPTH: usize = 2;
@@ -341,11 +341,40 @@ pub struct Focus {
 }
 
 impl Focus {
-    /// Reflect the definitions `terms` mention; leave the rest
+    /// Reflect the definitions `terms` mention, and with `reach` the ones
+    /// their bodies reach that can't recurse (a `bind` given a lambda,
+    /// copied for it), which Z3 unfolds only finitely; leave the rest
     /// uninterpreted. `None` if that is all or none of them.
-    fn mentioned_in(&self, terms: &str) -> Option<String> {
-        let named: HashSet<&str> = symbols(terms).collect();
-        let (on, off): (Vec<_>, Vec<_>) = self.group.iter().partition(|(n, ..)| named.contains(n.trim_matches('|')));
+    fn mentioned_in(&self, terms: &str, reach: bool) -> Option<String> {
+        let index: HashMap<&str, usize> = self.group.iter().enumerate().map(|(k, g)| (g.0.trim_matches('|'), k)).collect();
+        let calls: Vec<BTreeSet<usize>> =
+            self.group.iter().map(|g| symbols(&g.2).filter_map(|n| index.get(n).copied()).collect()).collect();
+        // A definition recurses when it reaches itself.
+        let recurses = |k: usize| {
+            let mut seen = vec![false; calls.len()];
+            let mut stack: Vec<usize> = calls[k].iter().copied().collect();
+            while let Some(j) = stack.pop() {
+                if j == k {
+                    return true;
+                }
+                if !std::mem::replace(&mut seen[j], true) {
+                    stack.extend(calls[j].iter().copied());
+                }
+            }
+            false
+        };
+        let mut on_set: BTreeSet<usize> = symbols(terms).filter_map(|n| index.get(n).copied()).collect();
+        let mut stack: Vec<usize> = if reach { on_set.iter().copied().collect() } else { Vec::new() };
+        while let Some(k) = stack.pop() {
+            for &j in &calls[k] {
+                if !on_set.contains(&j) && !recurses(j) {
+                    on_set.insert(j);
+                    stack.push(j);
+                }
+            }
+        }
+        let (on, off): (Vec<_>, Vec<_>) = self.group.iter().enumerate().partition(|(k, _)| on_set.contains(k));
+        let (on, off): (Vec<_>, Vec<_>) = (on.into_iter().map(|(_, g)| g).collect(), off.into_iter().map(|(_, g)| g).collect());
         if on.is_empty() || off.is_empty() {
             return None;
         }
@@ -1055,10 +1084,6 @@ pub struct Builder<'a> {
     body_axioms: BTreeMap<String, String>,
     posts: Vec<PostUse>,
     post_seen: HashSet<String>,
-    /// The constant a call with effects being translated is (`effect`).
-    effect: Option<String>,
-    /// The sort of each call with effects' constant made.
-    effect_sorts: HashMap<String, Sort>,
     /// Terms whose type's facts were asserted (once each).
     fact_seen: HashSet<String>,
     /// Each `++` of sequences in the query, by its term: its two operands
@@ -1151,8 +1176,6 @@ impl<'a> Builder<'a> {
             body_axioms: BTreeMap::new(),
             posts: Vec::new(),
             post_seen: HashSet::new(),
-            effect: None,
-            effect_sorts: HashMap::new(),
             fun_args: 0,
             fact_seen: HashSet::new(),
             concats: HashMap::new(),
@@ -1944,6 +1967,8 @@ impl<'a> Builder<'a> {
     fn ty_sort(&mut self, env: &[Ent], id: TyId, args: &[Tm]) -> Tx<Sort> {
         let e = self.e;
         let wk = &e.g.well_known;
+        // An action run exactly once is an action (§8.4).
+        let id = if Some(id) == wk.io_once { wk.io.unwrap_or(id) } else { id };
         if Some(id) == wk.int {
             return Ok(Sort::Int);
         }
@@ -2739,6 +2764,43 @@ impl<'a> Builder<'a> {
         Some(quote(&self.e.g, n, &v))
     }
 
+    /// The base of the type `ty`'s result at the arguments `args` (over
+    /// `env`): the result type as declared, its aliases unfolded, with the
+    /// arguments put in. The predicates of the declared aliases are the
+    /// callee's postconditions; what the base's own type says is not, where
+    /// it is a type parameter (`r~a` at a `Digit`): the call's type gives it
+    /// too (#916). `None` where its parameter types are computed.
+    fn result_base_at(&self, n: usize, ty: &Tm, args: &[(Tm, Mult)]) -> Option<Tm> {
+        let g = &self.e.g;
+        let mut v = eval(g, &crate::core::Env::new(), ty);
+        for k in 0..args.len() {
+            match force(g, v) {
+                Val::Pi(_, _, _, _, c, _) => v = crate::core::apply_closure(g, &c, Val::var(k)),
+                _ => return None,
+            }
+        }
+        let base = quote(g, args.len(), &force(g, v));
+        let vars = (0..n).map(Val::var).collect::<crate::core::Env>();
+        let at = args.iter().map(|(a, _)| eval(g, &vars, a)).collect::<crate::core::Env>();
+        Some(quote(g, n, &eval(g, &at, &base)))
+    }
+
+    /// What a value `x` of type `ty` satisfies at the top, beyond its sort
+    /// and not of its parts: a `Nat` is non-negative, a refinement alias's
+    /// predicates hold.
+    fn top_terms(&mut self, env: &[Ent], ty: &Tm, x: &str, xs: &Sort) -> Vec<String> {
+        let mut out = Vec::new();
+        if matches!(xs, Sort::Fun(..)) {
+            return out;
+        }
+        let ty = if has_meta(ty) { self.zonk(env.len(), ty) } else { ty.clone() };
+        if self.is_nat_tm(&ty) {
+            out.push(format!("(>= {x} 0)"));
+        }
+        out.extend(self.alias_terms(env, &ty, x, xs));
+        out
+    }
+
     /// The predicates declared on a class's type (#176), of `x` of type
     /// `ty`, when `ty` is that type read from a dictionary in scope.
     fn class_type_terms(&mut self, env: &[Ent], ty: &Tm, x: &str, xs: &Sort) -> Vec<String> {
@@ -2936,7 +2998,7 @@ impl<'a> Builder<'a> {
             Tm::Lit(l @ (Lit::Num(_) | Lit::Big(_))) => l.is_nonneg_int(),
             Tm::PrimApp(Prim::Add | Prim::Mul, xs) => xs.iter().all(|x| self.nonneg(x, stack)),
             Tm::PrimApp(Prim::Len, _) => true,
-            Tm::PrimApp(Prim::Par | Prim::Effect(_), xs) => xs.iter().all(|x| self.nonneg(x, stack)),
+            Tm::PrimApp(Prim::Par, xs) => xs.iter().all(|x| self.nonneg(x, stack)),
             Tm::Let(_, _, _, _, b) => self.nonneg(b, stack),
             Tm::Case(_, c) => {
                 c.branches.iter().all(|(_, _, b)| matches!(b, Tm::Error) || self.nonneg(b, stack))
@@ -3135,7 +3197,6 @@ impl<'a> Builder<'a> {
                 self.con_app(env, *c, &args)
             }
             Tm::PrimApp(Prim::Forall, args) if args.len() == 1 => self.forall(env, &args[0]),
-            Tm::PrimApp(Prim::Effect(id), args) if args.len() == 1 => self.effect(env, *id, &args[0]),
             Tm::PrimApp(p, args) => self.prim(env, p, args),
             Tm::Case(s, c) => self.case(env, s, c),
             Tm::Lam(..) => out("a lambda"),
@@ -4011,43 +4072,7 @@ impl<'a> Builder<'a> {
         !matches!(info.ty, Tm::Pi(..)) && info.body.as_ref().is_some_and(|b| tm_size(b, LARGE_CONSTANT) >= LARGE_CONSTANT)
     }
 
-    /// A call with effects (§7.1): outside a reflected body, a constant of
-    /// its own, `id`'s, with the callee's postconditions where `def_app`
-    /// can give them (`effect`); otherwise, the call itself, as the body
-    /// says (the body's callers' calls are values of their own).
-    fn effect(&mut self, env: &[Ent], id: u32, x: &Tm) -> Tx<(String, Sort)> {
-        let mut x = x;
-        while let Tm::PrimApp(Prim::Effect(_), a) = x {
-            match &a[..] {
-                [y] => x = y,
-                _ => break,
-            }
-        }
-        if self.in_def {
-            return self.term(env, x);
-        }
-        let name = format!("|effect#{id}|");
-        if let Some(s) = self.effect_sorts.get(&name) {
-            return Ok((name, s.clone()));
-        }
-        // Only a call of a named function, which `def_app` translates
-        // first, takes the constant: not a call inside a local function's
-        // arguments.
-        let flag = matches!(x.head(), Tm::Def(_)).then(|| name.clone());
-        let saved = std::mem::replace(&mut self.effect, flag);
-        let r = self.term(env, x);
-        self.effect = saved;
-        let (_, s) = r?;
-        if !self.funs.contains_key(&name) {
-            self.funs.insert(name.clone(), format!("(declare-fun {name} () {})", s.render(self.e)));
-        }
-        self.effect_sorts.insert(name.clone(), s.clone());
-        Ok((name, s))
-    }
-
     fn def_app(&mut self, env: &[Ent], d: DefId, args: &[(Tm, Mult)]) -> Tx<(String, Sort)> {
-        // A call with effects whose value is a constant of its own: this one.
-        let effect = self.effect.take();
         let info = &self.e.g.defs[d.0 as usize];
         let qualified = format!("{}.{}", info.module, info.name);
         let ty = info.ty.clone();
@@ -4075,7 +4100,7 @@ impl<'a> Builder<'a> {
                     Some(home) => format!("a partial application of a private function of `{home}`"),
                     None => format!("a partial application of `{}`", info.name),
                 };
-                if effect.is_some() || !self.values_only(&inner, &t) {
+                if !self.values_only(&inner, &t) {
                     return out(partial);
                 }
                 let Ok(want @ Sort::Fun(..)) = self.sort_of(&inner, &t) else { return out(partial) };
@@ -4346,7 +4371,7 @@ impl<'a> Builder<'a> {
         }
         let inst = Inst { def: d, tys: tys.clone(), funs: funs.clone(), descs };
         let name = self.inst_name(&inst);
-        if effect.is_none() && !self.insts.contains_key(&inst) && !self.funs.contains_key(&name) {
+        if !self.insts.contains_key(&inst) && !self.funs.contains_key(&name) {
             if self.reflected(d) && !opaque_dict {
                 self.insts.insert(inst.clone(), None);
                 self.inst_queue.push(inst.clone());
@@ -4363,15 +4388,7 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        let pure = effect.is_none();
-        let app = match effect {
-            Some(c) => {
-                self.funs.entry(c.clone()).or_insert_with(|| format!("(declare-fun {c} () {})", rs.render(self.e)));
-                c
-            }
-            None if vals.is_empty() => name,
-            None => format!("({name} {})", vals.join(" ")),
-        };
+        let app = if vals.is_empty() { name } else { format!("({name} {})", vals.join(" ")) };
         if self.gathers_posts() {
             // At a call on program values the result is a `Nat` where the
             // callee's precondition holds (outside it, a reflected body such
@@ -4399,10 +4416,19 @@ impl<'a> Builder<'a> {
                     Some(rt) => self.part_terms(env, &rt, &app, &rs),
                     None => self.part_terms(&post_env, &t, &app, &rs),
                 };
+                // The result's own refinement where a type argument gives it
+                // (`r~a` at a `Digit`, #916): its postconditions don't.
+                if let Some(base) = (!computed).then(|| self.result_base_at(env.len(), &info_ty, args)).flatten() {
+                    for p in self.top_terms(env, &base, &app, &rs) {
+                        if !parts.contains(&p) {
+                            parts.push(p);
+                        }
+                    }
+                }
             }
             // A function with a `forall` precondition: the calls in its body
             // are reached where this one is (`reached_fn`).
-            let reached = (pure && self.forall_pre(d) && self.insts.contains_key(&inst)).then(|| {
+            let reached = (self.forall_pre(d) && self.insts.contains_key(&inst)).then(|| {
                 let f = self.reached_fn(&inst);
                 let at = if vals.is_empty() { f.clone() } else { format!("({f} {})", vals.join(" ")) };
                 (f, at)
@@ -4535,7 +4561,6 @@ impl<'a> Builder<'a> {
                 None => format!("the builtin `{n}`"),
             }),
             Prim::Forall => out("a `forall`"),
-            Prim::Effect(_) => out("a call with effects"),
         }
     }
 
@@ -5752,8 +5777,8 @@ impl<'a> Builder<'a> {
             format!("{}{decls}{}{}", &text[..defs_at], &text[defs_end..body_at], &text[split + axioms.len()..])
         });
         let with_defs = |d: String| format!("{}{d}{}{}", &text[..defs_at], &text[defs_end..split], &text[split + axioms.len()..]);
-        let focused = focus.mentioned_in(&goal).map(with_defs);
-        let premised = focus.mentioned_in(&facts.join("\n")).map(with_defs);
+        let focused = focus.mentioned_in(&goal, false).map(with_defs);
+        let premised = focus.mentioned_in(&facts.join("\n"), true).map(with_defs);
         // Tables' elements go only in the full query: the weaker ones first
         // try without them, and most proofs about a table need only its
         // length (#638).

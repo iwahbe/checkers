@@ -3,6 +3,7 @@
 
 module ck.jsonrpc
 
+import std.io (Io)
 import std.files (File, IoError)
 import std.json (Json, Null, Bool, Num, Str, Arr, Obj)
 import std.decimal
@@ -111,44 +112,48 @@ export enum Incoming
     Closed
 
 # Read the headers up to the blank line: the content length, if one was given.
-partial fn headers found f -> r : found~Option Nat, f~File, r~(Option (Option Nat), File)
-    let (line, f) = files.read_line f
-    match line
-        # The stream can't be read any further, as for a body that can't.
-        Err _       -> (None, f)
-        Ok None     -> (None, f)
-        Ok (Some l) ->
-            let b = trimmed_end l
-            if len b == 0
-                (Some found, f)
-            else
-                match content_length l
-                    Some n -> headers (Some n) f
-                    None   -> headers found f
+partial fn headers found f -> r : found~Option Nat, f~File, r~Io (Option (Option Nat), File)
+    do
+        (line, f) <- files.read_line f
+        match line
+            # The stream can't be read any further, as for a body that can't.
+            Err _       -> pure (None, f)
+            Ok None     -> pure (None, f)
+            Ok (Some l) ->
+                let b = trimmed_end l
+                if len b == 0
+                    pure (Some found, f)
+                else
+                    match content_length l
+                        Some n -> headers (Some n) f
+                        None   -> headers found f
 
 # The next message on `f`.
-export partial fn read f -> r : f~File, r~(Incoming, File)
-    let (h, f) = headers None f
-    match h
-        None          -> (Closed, f)
-        Some None     -> (Malformed "a message without a Content-Length header", f)
-        Some (Some n) ->
-            let (body, f) = files.read_exactly n f
-            match body
-                Err _ -> (Closed, f)
-                Ok b  ->
-                    match json.parse b
-                        Ok v  -> (Message v, f)
-                        Err _ -> (Malformed "a message that isn't JSON", f)
+export partial fn read f -> r : f~File, r~Io (Incoming, File)
+    do
+        (h, f) <- headers None f
+        match h
+            None          -> pure (Closed, f)
+            Some None     -> pure (Malformed "a message without a Content-Length header", f)
+            Some (Some n) ->
+                do
+                    (body, f) <- files.read_exactly n f
+                    match body
+                        Err _ -> pure (Closed, f)
+                        Ok b  ->
+                            match json.parse b
+                                Ok v  -> pure (Message v, f)
+                                Err _ -> pure (Malformed "a message that isn't JSON", f)
 
 # Write `v` as a message, at once: the client is waiting for it.
-export fn write v f -> r : v~Json, f~File, r~(Result Unit IoError, File)
+export fn write v f -> r : v~Json, f~File, r~Io (Result IoError Unit, File)
     let body = string.bytes (json.render v)
     let head = string.bytes string.format"Content-Length: {len body}\r\n\r\n"
-    let (w, f) = files.write_bytes (bytes.concat [head, body]) f
-    match w
-        Ok _  -> files.flush f
-        Err e -> (Err e, f)
+    do
+        (w, f) <- files.write_bytes (bytes.concat [head, body]) f
+        match w
+            Ok _  -> files.flush f
+            Err e -> pure (Err e, f)
 
 export partial fn response id result -> j : id~Json, result~Json, j~Json
     obj [("jsonrpc", Str "2.0"), ("id", id), ("result", result)]

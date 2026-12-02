@@ -223,6 +223,12 @@ fn cons(cs: &[Constraint], depth: usize) -> String {
 }
 
 fn block(b: &Block, depth: usize) -> String {
+    block_as("block", b, depth)
+}
+
+/// A block's statements as `(head …)`; a plain block of one expression is
+/// that expression.
+fn block_as(head: &str, b: &Block, depth: usize) -> String {
     let mut parts = Vec::new();
     for s in &b.stmts {
         parts.push(match s {
@@ -231,14 +237,15 @@ fn block(b: &Block, depth: usize) -> String {
             Stmt::HaveType(x, t) => format!("(have-type {} {})", x.name, expr(t, depth + 1)),
             Stmt::GhostLet(x, e) => format!("(ghost-let {} {})", x.name, expr(e, depth + 1)),
             Stmt::Expr(e) => expr(e, depth + 1),
-
+            Stmt::Bind(p, e) => format!("(<- {} {})", pat(p), expr(e, depth + 1)),
+            Stmt::Then(e) => format!("(then {})", expr(e, depth + 1)),
         });
     }
     parts.push(expr(&b.result, depth + 1));
-    if parts.len() == 1 {
+    if parts.len() == 1 && head == "block" {
         return parts.pop().unwrap();
     }
-    format!("(do\n{}{})", ind(depth + 1), parts.join(&format!("\n{}", ind(depth + 1))))
+    format!("({head}\n{}{})", ind(depth + 1), parts.join(&format!("\n{}", ind(depth + 1))))
 }
 
 fn lit(l: &Lit) -> String {
@@ -338,8 +345,8 @@ pub fn expr(e: &Expr, depth: usize) -> String {
             ps.iter().map(pat).collect::<Vec<_>>().join(" "),
             expr(b, depth)
         ),
-        ExprKind::Try(x) => format!("(try {})", expr(x, depth)),
         ExprKind::Block(b) => block(b, depth),
+        ExprKind::Do(b) => block_as("do", b, depth),
         ExprKind::Auto => "auto".into(),
         ExprKind::Admit => "admit".into(),
         ExprKind::Error => "<error>".into(),

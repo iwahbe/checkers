@@ -155,3 +155,53 @@ fn a_standard_library_partial_function() {
         "error[E0302]: `down` is `partial`, so `total` cannot call it\n --> p.ck:6:5\n  |\n6 |     list.down n\n  |     ^^^^^^^^^\n  = help: mark `total` as `partial fn` too\n\np.ck: 1 error, 0 warnings\n"
     );
 }
+
+/// Every builtin with an effect returns an action, `Io t`, and every
+/// builtin that returns one has an effect (SPEC §8.1): the standard
+/// library's signatures agree with the runtime's list of them, so no
+/// builtin with an effect can be called, and none can run, while a program
+/// is compiled.
+#[test]
+fn every_builtin_with_an_effect_returns_an_action() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib");
+    let mut wrong = Vec::new();
+    let mut seen = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "ck") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let module = format!("std.{}", path.file_stem().unwrap().to_string_lossy());
+        let lines: Vec<&str> = text.lines().collect();
+        for (k, line) in lines.iter().enumerate() {
+            // A top-level function: its signature, to the line before its body.
+            let Some(rest) = line.strip_prefix("export fn ").or_else(|| line.strip_prefix("fn ")) else { continue };
+            let name = rest.split_whitespace().next().unwrap();
+            let mut sig = line.to_string();
+            let mut j = k + 1;
+            while j < lines.len() && lines[j].starts_with("        ") && !lines[j].trim_start().starts_with('#') {
+                sig.push_str(lines[j]);
+                j += 1;
+            }
+            if lines.get(j).is_none_or(|l| l.trim() != "__builtin") {
+                continue;
+            }
+            // The result's typing: `r~Io …` for the result named after `->`.
+            let result = sig.split("->").nth(1).and_then(|r| r.split_whitespace().next());
+            let action = result.is_some_and(|r| sig.contains(&format!("{r}~Io ")) || sig.contains(&format!("{r}~Io(")));
+            let full = format!("{module}.{name}");
+            let effect = checkers_rt::builtins::EFFECTS.contains(&full.as_str());
+            if action != effect {
+                wrong.push(format!("{full}: {}", if effect { "has an effect but returns no `Io`" } else { "returns `Io` but isn't in the runtime's EFFECTS" }));
+            }
+            seen.push(full);
+        }
+    }
+    for e in checkers_rt::builtins::EFFECTS {
+        if !seen.iter().any(|s| s == e) {
+            wrong.push(format!("{e}: in EFFECTS, but no such builtin in the standard library"));
+        }
+    }
+    assert!(wrong.is_empty(), "builtins and actions disagree: {wrong:#?}");
+}

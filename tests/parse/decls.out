@@ -31,7 +31,7 @@
   (: (xs~(List a)))
   (let n (len2 xs))
   (ensures (>= n 0))
-  (proof (do
+  (proof (block
       (have (nat_nonneg n))
       auto)))
 (lemma by_measure (n)

@@ -1,6 +1,8 @@
 # cown.ck — concurrent owners and the scheduler capability (SPEC §8.5).
 module std.cown
 
+import std.io (Io)
+
 # The capability to schedule behaviours (`when`, `fork`, `join`); part of
 # `System`.
 export abstract enum Sched
@@ -9,6 +11,6 @@ export abstract enum Sched
 # be copied and shared.
 export abstract enum Cown a : a~Type
 
-# A new cown owning `v`.
-export fn new v sched -> c : v~a, sched~Sched, c~Cown a
+# The action of making a new cown owning `v`: each run makes another.
+export fn new v sched -> c : v~a, sched~Sched, c~Io (Cown a)
     __builtin

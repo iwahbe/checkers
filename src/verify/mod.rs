@@ -287,17 +287,21 @@ pub(crate) fn kept_name(dir: &std::path::Path, text: &[u8]) -> Option<String> {
 /// modules it imports and those of the instances its checking chose, #272),
 /// the standard library's text (all of it: its modules give one another, and
 /// every module, the well-known types), the Z3 release and the `ckc`
-/// executable. None for a module without its text, or depending on one.
-/// Computed once per program, and again if more modules have been loaded
-/// since (a key read while checking names the modules loaded then).
+/// executable. None for a module without its text, or depending on one, and
+/// for one that is being loaded or depends on one that is: what it depends
+/// on isn't all known yet. Computed again whenever what they stand for may
+/// have changed (`Elab::deps_version`): a key read while checking is kept
+/// only while no module is loaded or begun or finished, and no dependency
+/// recorded, since.
 pub fn module_keys(e: &Elab) -> crate::elab::ModuleKeys {
-    if let Some((n, keys)) = &*e.module_keys.borrow() {
-        if *n == e.modules.len() {
+    let now = e.deps_version();
+    if let Some((at, keys)) = &*e.module_keys.borrow() {
+        if *at == now {
             return keys.clone();
         }
     }
     let keys = std::rc::Rc::new(compute_module_keys(e));
-    *e.module_keys.borrow_mut() = Some((e.modules.len(), keys.clone()));
+    *e.module_keys.borrow_mut() = Some((now, keys.clone()));
     keys
 }
 
@@ -323,14 +327,13 @@ fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, ModuleKey>
         names.entry((std, m.to_string())).or_insert_with(|| kept_name(dir, text.as_bytes())).clone()
     };
     let std_number = text_number(&std_text);
-    let edges = |m: &str| {
-        let imports = e.module_deps.get(m).into_iter().flatten();
-        let instances = e.instance_deps.get(m).into_iter().flatten();
-        imports.chain(instances).filter(|d| !is_std(d)).cloned().collect::<Vec<String>>()
-    };
+    let edges = |m: &str| e.deps_of(m).filter(|d| !is_std(d)).cloned().collect::<Vec<String>>();
     let mut keys = HashMap::new();
     'modules: for m in e.modules.keys() {
         let Some(text) = e.sources.get(m) else { continue };
+        if e.is_loading(m) {
+            continue;
+        }
         let std = is_std(m);
         // Everything it depends on; a cycle through instances is fine.
         let mut seen = BTreeSet::new();
@@ -345,6 +348,9 @@ fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, ModuleKey>
         let mut disk = (|| Some(format!("{MODULE_HEADER}\n{tool}\nstd {}\nmodule {m} {}\n", name(std, "", &std_text)?, name(std, m, &text.text)?)))();
         for d in &seen {
             let Some(f) = e.sources.get(d) else { continue 'modules };
+            if e.is_loading(d) {
+                continue 'modules;
+            }
             process += &format!("uses {d} {}\n", text_number(&f.text));
             disk = disk.and_then(|k| Some(format!("{k}uses {d} {}\n", name(std, d, &f.text)?)));
         }
@@ -1883,6 +1889,13 @@ fn headline(o: &Obligation) -> (String, String, String) {
             format!("this must be a `{alias}`"),
             format!("make it true first, e.g. with an `if`, or start from a value that is already a `{alias}`"),
         ),
+        // Each way, of two that must match (§7.5): what is held, and what
+        // is expected, whichever way fails.
+        ObKind::Weaken { exact: Some(x), value, sub, sup, .. } => (
+            format!("cannot prove that every `{sub}` is a `{sup}`"),
+            format!("`{value}` holds `{}` values where exactly `{}` values are expected", x.found, x.expected),
+            x.help.clone().unwrap_or_default(),
+        ),
         ObKind::Weaken { role: WeakenRole::Param, value, sub, callee, .. } => (
             format!("cannot prove that `{value}` can be called here"),
             match callee {
@@ -2111,7 +2124,10 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
             d = d.with_note(format!("it needs `{}`", crate::elab::first_line(&o.text)));
         }
     }
-    if let ObKind::Weaken { .. } = &o.kind {
+    if let ObKind::Weaken { exact, .. } = &o.kind {
+        if let Some(x) = exact {
+            d = d.with_note(x.note.clone());
+        }
         d = d.with_note(format!("it needs `{}`", crate::elab::first_line(&o.text)));
     }
     // Where an inherited predicate comes from (`type Mid = n~Small, …`).
@@ -2171,7 +2187,12 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     if let Some(n) = sealed_note {
         d = d.with_note(n);
     }
-    d.with_help(help)
+    // A headline with no obvious fix has an empty help.
+    if help.is_empty() {
+        d
+    } else {
+        d.with_help(help)
+    }
 }
 
 /// One obligation outside what the prover handles, or the same one for

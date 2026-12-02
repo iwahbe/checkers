@@ -4,6 +4,7 @@ module dict_copies
 # specialized to them (§14): the results are those of the generic code.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -27,12 +28,13 @@ fn nest n x -> r : Ord a, n~Nat, x~a, r~Bool
 fn twice g xs -> r : Functor f, g~(a -> a), xs~f a, r~f a
     fmap g (fmap g xs)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug (smallest 5 [3, 9, 1, 4])) sys.term
-    terminal.print_line (debug (smallest [2, 1] [[2, 0], [1, 5], [3]])) sys.term
-    terminal.print_line (show_smallest "q" ["x", "c", "m"]) sys.term
-    terminal.print_line (show_smallest (Some "b") [None, Some "a"]) sys.term
-    terminal.print_line (debug (nest 12 7)) sys.term
-    terminal.print_line (debug (twice (\x -> x * 3) [1, 2])) sys.term
-    terminal.print_line (debug (twice (\x -> x ++ "!") (Some "hi"))) sys.term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug (smallest 5 [3, 9, 1, 4])) sys.term
+        terminal.print_line (debug (smallest [2, 1] [[2, 0], [1, 5], [3]])) sys.term
+        terminal.print_line (show_smallest "q" ["x", "c", "m"]) sys.term
+        terminal.print_line (show_smallest (Some "b") [None, Some "a"]) sys.term
+        terminal.print_line (debug (nest 12 7)) sys.term
+        terminal.print_line (debug (twice (\x -> x * 3) [1, 2])) sys.term
+        terminal.print_line (debug (twice (\x -> x ++ "!") (Some "hi"))) sys.term
+        pure Success

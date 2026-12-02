@@ -6,6 +6,7 @@ module bounded_ints
 # Each function is too big to be inlined into its caller.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.string (debug)
 import std.terminal (Term)
 import std.hint (blackbox)
@@ -28,19 +29,20 @@ fn product a b -> r : a~I32, b~I32, r~Int
 fn line n sys : n~Int, sys~System
     terminal.print_line (debug n) sys.term
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    # Given through `blackbox`, or the calls would be computed when compiling.
-    line (add_bytes (blackbox 0) (blackbox 0) (blackbox 0) (blackbox 0)) sys
-    line (add_bytes (blackbox 255) (blackbox 255) (blackbox 255) (blackbox 255)) sys
-    line (spread (blackbox 0) (blackbox 0)) sys
-    line (spread (blackbox 999) (blackbox (-999))) sys
-    line (halves (blackbox 65535) (blackbox 1)) sys
-    line (halves (blackbox 65535) (blackbox 65535)) sys
-    line (halves (blackbox 65534) (blackbox 65535)) sys
-    line (halves (blackbox 0) (blackbox 7)) sys
-    line (take (blackbox 65535) (blackbox 255)) sys
-    line (take (blackbox 256) (blackbox 0)) sys
-    line (product (blackbox 2147483647) (blackbox 2147483647)) sys
-    line (product (blackbox (-2147483648)) (blackbox (-2147483648))) sys
-    line (product (blackbox (-2147483648)) (blackbox 2147483647)) sys
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        # Given through `blackbox`, or the calls would be computed when compiling.
+        line (add_bytes (blackbox 0) (blackbox 0) (blackbox 0) (blackbox 0)) sys
+        line (add_bytes (blackbox 255) (blackbox 255) (blackbox 255) (blackbox 255)) sys
+        line (spread (blackbox 0) (blackbox 0)) sys
+        line (spread (blackbox 999) (blackbox (-999))) sys
+        line (halves (blackbox 65535) (blackbox 1)) sys
+        line (halves (blackbox 65535) (blackbox 65535)) sys
+        line (halves (blackbox 65534) (blackbox 65535)) sys
+        line (halves (blackbox 0) (blackbox 7)) sys
+        line (take (blackbox 65535) (blackbox 255)) sys
+        line (take (blackbox 256) (blackbox 0)) sys
+        line (product (blackbox 2147483647) (blackbox 2147483647)) sys
+        line (product (blackbox (-2147483648)) (blackbox (-2147483648))) sys
+        line (product (blackbox (-2147483648)) (blackbox 2147483647)) sys
+        pure Success

@@ -12,6 +12,7 @@ mod effects;
 pub mod complete;
 mod decls;
 mod expr;
+mod extensional;
 mod descr;
 mod eq;
 mod interval;
@@ -125,6 +126,10 @@ pub struct CallRec {
     /// promise read from a body, decided once the module's bodies are
     /// checked; #102). Otherwise `args[i]` is `None`.
     pub conds: Vec<(usize, u32)>,
+    /// What brings it in, if the call isn't written there: a signature,
+    /// a type, or a constructor's invariants (`spec_calls`), as a note
+    /// names it (`the signature of `g``).
+    pub through: Option<String>,
 }
 
 /// Where a function value passed to a call gets its argument (#102): a
@@ -183,15 +188,12 @@ pub struct Local {
     /// one defined by a value alone.
     pub def: Option<Rc<Tm>>,
     /// For a bound local that is a part of a value taken apart (a field a
-    /// `match` takes, a `try`'s payload): the term of that value, over the
-    /// locals before it. What its value refers to, it may refer to.
+    /// `match` takes): the term of that value, over the locals before it.
+    /// What its value refers to, it may refer to.
     pub part_of: Option<Rc<Tm>>,
     /// What it is known to be at compile time, once asked
     /// (`Elab::known_local`).
     pub known: std::cell::OnceCell<Option<Rc<Tm>>>,
-    /// The bound locals its value refers to, by level, outermost first,
-    /// once asked (`Elab::local_refers`).
-    pub refers: std::cell::OnceCell<Rc<[usize]>>,
 }
 
 /// A type application whose conditions on its parameters are asked later
@@ -234,6 +236,11 @@ pub struct Cx {
     /// quoted as its name (`held`), so a chain of `let`s isn't the whole
     /// chain again at each one.
     holding: crate::pmap::PMap<usize, PVec<usize>>,
+    /// The levels of the defined locals holding each application, by its
+    /// idents' hash (`crate::core::spine_idents`), outermost first: an
+    /// application with more eliminations (`a1.count`) is the local with
+    /// them (`held_part`).
+    holding_apps: crate::pmap::PMap<u64, PVec<usize>>,
     /// In the proof of a lemma that concludes a `forall`, the levels of its
     /// variables (#635): the goal's fresh values, at which a `forall` in
     /// scope is given (#912).
@@ -277,7 +284,7 @@ impl Cx {
         self.bound.push(l);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default(), refers: Default::default() });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default() });
         l
     }
     pub fn define(&mut self, name: &str, ty: Val, val: Val, mult: Mult) -> usize {
@@ -287,10 +294,15 @@ impl Cx {
             ls.push(l);
             self.holding.insert(k, ls);
         }
+        if let Some(k) = app_key(&val) {
+            let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
+            ls.push(l);
+            self.holding_apps.insert(k, ls);
+        }
         self.env.push(val);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default(), refers: Default::default() });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default() });
         l
     }
     /// `define`, by term `def` (over the locals before it) whose value is `val`.
@@ -328,6 +340,15 @@ impl Cx {
                     self.holding.insert(k, ls);
                 }
             }
+            if let Some(k) = app_key(&self.env[l]) {
+                let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
+                ls.pop();
+                if ls.is_empty() {
+                    self.holding_apps.remove(&k);
+                } else {
+                    self.holding_apps.insert(k, ls);
+                }
+            }
         }
         self.env.truncate(n);
         self.names.truncate(n);
@@ -349,8 +370,31 @@ impl Cx {
     /// `v` quoted at this context's level, each value a local holds in it
     /// as that local (`held`); `v` itself as it is, even if one holds it.
     pub fn quote_held(&self, g: &crate::core::Globals, v: &Val) -> Tm {
-        let own = crate::core::shared_node(v);
-        crate::core::quote_by(g, self.lvl(), v, &|x: &Val| self.held(x).filter(|_| own.is_none() || crate::core::shared_node(x) != own))
+        crate::core::quote_by(g, self.lvl(), v, &Held { cx: self, own: crate::core::shared_node(v) })
+    }
+    /// The innermost defined local holding the longest proper prefix of
+    /// the application of `h` to `sp` (a copy of each of its parts), with
+    /// the prefix's length; not one holding `own`.
+    fn held_part(&self, h: &Head, sp: &[crate::core::Elim], own: Option<usize>) -> Option<(usize, usize)> {
+        use std::hash::{Hash, Hasher};
+        let ids = crate::core::spine_idents(h, sp);
+        // `ids[..=k]` is the application to `sp[..k]`.
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut keys = Vec::new();
+        for id in ids.iter().take(sp.len()) {
+            id.hash(&mut hasher);
+            keys.push(hasher.finish());
+        }
+        (1..keys.len()).rev().find_map(|k| {
+            let ls = self.holding_apps.get(&keys[k])?;
+            ls.iter().rev().copied().find(|&l| match &self.env[l] {
+                Val::Neutral(h2, sp2) => {
+                    sp2.len() == k && (own.is_none() || crate::core::shared_node(&self.env[l]) != own) && crate::core::spine_idents(h2, sp2) == ids[..=k]
+                }
+                _ => false,
+            })
+            .map(|l| (l, k))
+        })
     }
     pub fn assume(&mut self, fact: Val) {
         self.facts.push((self.locals.len(), fact));
@@ -365,6 +409,37 @@ impl Cx {
     /// The levels of the λ-bound locals, outermost first.
     pub fn bound(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
         self.bound.iter().copied()
+    }
+}
+
+/// The key of an application a local holds (`Cx::holding_apps`): the hash
+/// of its idents, if each of its parts has one.
+fn app_key(v: &Val) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let Val::Neutral(h, sp) = v else { return None };
+    let ids = crate::core::spine_idents(h, sp);
+    if sp.is_empty() || ids.len() != sp.len() + 1 {
+        return None;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for id in &ids {
+        id.hash(&mut hasher);
+    }
+    Some(hasher.finish())
+}
+
+/// The values the locals of `cx` hold, for `Cx::quote_held`: not `own`.
+struct Held<'a> {
+    cx: &'a Cx,
+    own: Option<usize>,
+}
+
+impl crate::core::Holds for Held<'_> {
+    fn whole(&self, x: &Val) -> Option<usize> {
+        self.cx.held(x).filter(|_| self.own.is_none() || crate::core::shared_node(x) != self.own)
+    }
+    fn part(&self, h: &Head, sp: &[crate::core::Elim]) -> Option<(usize, usize)> {
+        self.cx.held_part(h, sp, self.own)
     }
 }
 
@@ -467,8 +542,9 @@ pub enum ObKind {
     /// A value checked against a refinement alias from a type argument (#554).
     Refined { alias: String, value: String },
     /// A refinement replaced by another in a type (#575, #579): for any value
-    /// of `sub`, the predicates of `sup` hold.
-    Weaken { role: WeakenRole, value: String, sub: String, sup: String, callee: Option<String> },
+    /// of `sub`, the predicates of `sup` hold. `exact`: in an invariant
+    /// place, where the two must match, compared both ways.
+    Weaken { role: WeakenRole, value: String, sub: String, sup: String, callee: Option<String>, exact: Option<Box<Exact>> },
     /// A `when`'s cowns differ (§8.5): two of them as written. `held`: the
     /// first's binder, where both are written the same. `caller`: the
     /// function, where both are its parameters. `unlike`: their types, as
@@ -580,6 +656,17 @@ pub enum WeakenRole {
     Param,
     /// A function's result: it may return less than is promised.
     Result,
+}
+
+/// Two refinements in an invariant place (§7.5): each must imply the
+/// other. As shown: the found and the expected one, why they must match,
+/// and how to fix it, if there is an obvious way.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Exact {
+    pub found: String,
+    pub expected: String,
+    pub note: String,
+    pub help: Option<String>,
 }
 
 /// A local in an obligation's context.
@@ -776,6 +863,12 @@ pub struct Mark {
 /// Each module's key (`verify::module_keys`), by module name.
 pub type ModuleKeys = std::rc::Rc<HashMap<String, crate::verify::ModuleKey>>;
 
+/// A loss of `own` found checking an argument, reported only if the
+/// instance found later doesn't take that parameter `own`: the expected
+/// type, the argument's, its term, its span, and whether it is in tail
+/// position.
+pub type OwnLost = (Val, Val, Tm, Span, bool);
+
 pub struct Elab {
     pub g: Globals,
     pub modules: HashMap<String, ModuleInfo>,
@@ -806,12 +899,17 @@ pub struct Elab {
     pub base_dir: Option<std::path::PathBuf>,
     /// Imported program modules (not the standard library), dependencies first.
     pub user_modules: Vec<String>,
-    /// Each module's imports, by name (for #628's keys).
-    pub module_deps: HashMap<String, Vec<String>>,
+    /// Each module's imports, by name (for #628's keys; `add_import`).
+    module_deps: HashMap<String, Vec<String>>,
     /// The modules of the instances each module's checking chose, other
-    /// than its own (#628's keys, #272): an instance is found wherever its
-    /// module is loaded, so it may be in a module not imported.
-    pub instance_deps: HashMap<String, std::collections::BTreeSet<String>>,
+    /// than its own (#628's keys, #272; `add_instance_dep`): an instance is
+    /// found wherever its module is loaded, so it may be in a module not
+    /// imported.
+    instance_deps: HashMap<String, std::collections::BTreeSet<String>>,
+    /// Changes whenever what modules' keys stand for may have changed: a
+    /// module loaded, a dependency recorded, a module begun or finished
+    /// (`deps_version`).
+    deps_changes: usize,
     /// The package of each module of a dependency (#608); others are the
     /// program's own package, or `std`.
     pub module_pkg: HashMap<String, String>,
@@ -873,6 +971,17 @@ pub struct Elab {
     pub givens: Vec<tyeq::Given>,
     /// Type equations uses must meet, waiting for their types (#209).
     pub wanted: Vec<tyeq::Wanted>,
+    /// Each declaration's type parameters a premise is quantified over
+    /// (`extensional`, §7.3).
+    pub neg_params: HashMap<DefId, Rc<BTreeSet<usize>>>,
+    /// Extensional type parameters (§7.3): where a declaration's premises
+    /// about them are used at every value of their representation; why,
+    /// where it is so through another declaration's.
+    pub extensional: HashMap<DefId, BTreeMap<usize, Option<extensional::ExtWhy>>>,
+    /// Lemmas assumed rather than proved here (axioms, a class's lemmas).
+    pub ext_assumed: Vec<DefId>,
+    /// Uses of declarations with negative type parameters, in this module.
+    pub ext_uses: Vec<extensional::ExtUse>,
     /// A type's conditions on its parameters, over the parameters (#136):
     /// obligations where the type is applied, facts in its fields.
     pub ty_conds: HashMap<TyId, Vec<Pred>>,
@@ -903,9 +1012,9 @@ pub struct Elab {
     /// module's functions run at compile time only once it is proved
     /// (§8.9).
     pub module_proofs: std::cell::RefCell<HashMap<String, crate::verify::Verified>>,
-    /// Modules' keys (`verify::module_keys`), with how many modules were
-    /// loaded when they were computed.
-    pub module_keys: std::cell::RefCell<Option<(usize, ModuleKeys)>>,
+    /// Modules' keys (`verify::module_keys`), with the `deps_version` they
+    /// were computed at.
+    pub module_keys: std::cell::RefCell<Option<((usize, usize), ModuleKeys)>>,
     /// The modules being proved now: their functions don't run yet.
     pub proving: std::cell::RefCell<HashSet<String>>,
     /// Terms the prover's translator left out because their parts' sorts
@@ -1068,6 +1177,11 @@ pub struct Elab {
     /// at the class's default (#176), by name: the class's type as written
     /// (`Encoding.Unit`) and the type given (`Nat`).
     pub class_type_checks: HashMap<String, (String, String)>,
+    /// Each lemma's statement as elaborated once, before any body: the
+    /// context with its hypotheses and `let`s, and its `ensures`. Its proof
+    /// proves this statement, the one `have` uses, so a type nothing in it
+    /// fixes is one type in both (§8.5: such a type may be any type).
+    pub lemma_stmts: HashMap<DefId, (Cx, Pred)>,
     /// Those of a class's type with base types (#360), by lemma: the base
     /// types at the instance, the value's name, and whether it is the base
     /// types' own check.
@@ -1130,8 +1244,6 @@ pub struct Elab {
     /// written: checked to be pure once the module's bodies are checked and
     /// their types known (§8.6).
     pub pending_par: Vec<(Cx, Tm, Span)>,
-    /// Calls with effects numbered so far (`Prim::Effect`, §7.1).
-    pub effect_count: u32,
     /// Calls of classes' functions, and dictionaries found through a
     /// refinement alias, to check at the end of the module (#226).
     pub class_calls: Vec<PendingPre>,
@@ -1166,12 +1278,24 @@ pub struct Elab {
     /// Where an instance's head type stands for its class's parameter, by
     /// module and span start: an `own` there is the class's, not written.
     pub inst_heads: HashSet<(String, u32)>,
+    /// Where a class's function's types, at an instance's that takes the
+    /// class's signature, keep the class's spans, by module and span start:
+    /// an `own` there is the class's, judged where the class declares it.
+    pub class_types_at_inst: HashSet<(String, u32)>,
     /// Variables a field read or index of was reported for dropping part of
     /// them (E0406, E0407): the usage check says nothing more about them.
     pub part_reported: HashSet<(DefId, String)>,
     /// The argument being checked: its span, the function it is passed to
-    /// and the parameter's name, if it has one.
-    pub arg_dest: Option<(Span, String, Option<String>, bool)>,
+    /// and the parameter's name, if it has one; the constructor, if the
+    /// function is one.
+    pub arg_dest: Option<(Span, String, Option<String>, Option<ConId>)>,
+    /// The types of the values a `do` block's line's call of a named
+    /// function is given, for what its parameter binds (§8.5).
+    pub do_line_given: Option<Vec<Val>>,
+    /// An argument (its span) whose parameter a class's instance, not
+    /// known yet, may take `own`, and the loss of `own` found checking it,
+    /// reported only if the instance doesn't (`instance_own_param`).
+    pub own_later: Option<(Span, Option<OwnLost>)>,
     /// In a function's body, the type variables (by level) of its `own`
     /// parameters: each may be a resource there (§8.4).
     pub own_tyvars: Vec<usize>,
@@ -1221,6 +1345,10 @@ pub struct Elab {
     pub cur_hyps: Vec<(String, Val)>,
     /// The span of the name being elaborated (for a dictionary's errors).
     pub name_span: Span,
+    /// The monad of the `do` block being checked (#1008), for messages.
+    pub do_monad: Option<Val>,
+    /// Its last line, whose mismatch with the block's monad is E0235.
+    pub do_last: Option<Span>,
     /// Text for spans standing for code written in another module (a class's
     /// signatures in an instance, #615): module, start, end → text.
     pub text_override: HashMap<(String, u32, u32), String>,
@@ -1297,6 +1425,10 @@ impl Elab {
             con_teqs: HashMap::new(),
             givens: Vec::new(),
             wanted: Vec::new(),
+            neg_params: HashMap::new(),
+            extensional: HashMap::new(),
+            ext_assumed: Vec::new(),
+            ext_uses: Vec::new(),
             ty_conds: HashMap::new(),
             ty_param_typings: HashMap::new(),
             ty_cond_defer: None,
@@ -1382,7 +1514,6 @@ impl Elab {
             pending_new: Vec::new(),
             settled_metas: 0,
             pending_par: Vec::new(),
-            effect_count: 0,
             class_calls: Vec::new(),
             alias_dicts: Vec::new(),
             class_value_uses: Vec::new(),
@@ -1395,12 +1526,16 @@ impl Elab {
             pending_classes: Vec::new(),
             class_type_preds: HashMap::new(),
             class_type_checks: HashMap::new(),
+            lemma_stmts: HashMap::new(),
             class_type_bases_at: HashMap::new(),
             in_class_type_pred: None,
             class_mults: HashMap::new(),
             inst_heads: HashSet::new(),
+            class_types_at_inst: HashSet::new(),
             part_reported: HashSet::new(),
             arg_dest: None,
+            do_line_given: None,
+            own_later: None,
             own_tyvars: Vec::new(),
             fn_result: false,
             lam_doms: None,
@@ -1421,6 +1556,8 @@ impl Elab {
             forall_ok: 0,
             cur_hyps: Vec::new(),
             name_span: Span::default(),
+            do_monad: None,
+            do_last: None,
             text_override: HashMap::new(),
             synthetic: HashMap::new(),
             blamed: HashSet::new(),
@@ -1428,7 +1565,40 @@ impl Elab {
             completing: None,
             module_deps: HashMap::new(),
             instance_deps: HashMap::new(),
+            deps_changes: 0,
         }
+    }
+
+    /// Module `m` imports module `dep`.
+    pub fn add_import(&mut self, m: &str, dep: &str) {
+        self.module_deps.entry(m.to_string()).or_default().push(dep.to_string());
+        self.deps_changes += 1;
+    }
+
+    /// Module `m`'s checking chose an instance of module `dep`.
+    pub fn add_instance_dep(&mut self, m: &str, dep: &str) {
+        if self.instance_deps.entry(m.to_string()).or_default().insert(dep.to_string()) {
+            self.deps_changes += 1;
+        }
+    }
+
+    /// The modules `m` depends on directly: those it imports, and those of
+    /// the instances its checking chose.
+    pub fn deps_of<'a>(&'a self, m: &str) -> impl Iterator<Item = &'a String> + 'a {
+        let imports = self.module_deps.get(m).into_iter().flatten();
+        imports.chain(self.instance_deps.get(m).into_iter().flatten())
+    }
+
+    /// Is module `m` being loaded now? What it depends on isn't all known
+    /// until it is loaded.
+    pub fn is_loading(&self, m: &str) -> bool {
+        self.loading.iter().any(|l| l == m)
+    }
+
+    /// Different whenever modules' keys (`verify::module_keys`) may be:
+    /// more modules, a dependency recorded, a module begun or finished.
+    pub fn deps_version(&self) -> (usize, usize) {
+        (self.modules.len(), self.deps_changes)
     }
 
     pub fn err(&mut self, d: Diagnostic) {
@@ -1631,10 +1801,11 @@ impl Elab {
         let Tm::Meta(m) = h else { return };
         let f = head.head();
         let owner = match f {
-            Tm::Def(d) => Some(self.g.defs[d.0 as usize].name.clone()),
-            Tm::Con(c) => Some(self.g.cons[c.0 as usize].name.clone()),
+            Tm::Def(d) => Some(Marked::Def(*d)),
+            Tm::Con(c) => Some(Marked::Con(*c)),
             _ => None,
         };
+        let at = Some((Name::from(self.cur.as_str()), self.name_span.start));
         // A type (`Type`) or a type constructor (`Type -> Type`, M25).
         let mut arity = 0;
         let mut d = self.force(dom);
@@ -1648,7 +1819,7 @@ impl Elab {
                 _ => break false,
             }
         };
-        self.g.meta_origins.borrow_mut().insert(*m, crate::core::MetaOrigin { name: x.clone(), owner, spine, is_type, arity });
+        self.g.meta_origins.borrow_mut().insert(*m, crate::core::MetaOrigin { name: x.clone(), owner, at, spine, is_type, arity });
     }
 
     pub fn fresh_meta_val(&mut self, cx: &Cx) -> Val {
@@ -1689,6 +1860,46 @@ impl Elab {
         let l = cx.lvl();
         let t = relax(&quote(&self.g, l, expected), &quote(&self.g, l, actual))?;
         Some(eval(&self.g, &cx.env(), &t))
+    }
+
+    /// An instance's function `actual`, in its dictionary where the class's
+    /// type `expected` is: a parameter whose type in the class is a
+    /// function type without `own` may be `own` in the instance (§9.8). Its
+    /// type with each such parameter as the class has it; `None` where
+    /// there is none.
+    pub fn own_params_as_class(&self, cx: &Cx, expected: &Val, actual: &Val) -> Option<Val> {
+        let io_once = self.g.well_known.io_once;
+        fn relax(e: &Tm, a: &Tm, changed: &mut bool, io_once: Option<TyId>) -> Tm {
+            match (e, a) {
+                (Tm::Pi(_, me, ie, de, eb, _), Tm::Pi(x, ma, ia, da, ab, o)) if ie == ia => {
+                    let (m, d) = match (*ia, *me, *ma, &**de, &**da) {
+                        (Icit::Expl, Mult::Many, Mult::One, Tm::Pi(.., false), Tm::Pi(y, m, i, dd, db, true)) => {
+                            *changed = true;
+                            (Mult::Many, Rc::new(Tm::Pi(y.clone(), *m, *i, dd.clone(), db.clone(), false)))
+                        }
+                        // An action to run exactly once (`own (Io a)`).
+                        (Icit::Expl, Mult::Many, Mult::One, Tm::TyConApp(io, _), Tm::TyConApp(once, xs)) if *io != *once && io_once == Some(*once) => {
+                            *changed = true;
+                            (Mult::Many, Rc::new(Tm::TyConApp(*io, xs.clone())))
+                        }
+                        // Any other parameter used exactly once (`pure x`
+                        // at `Io`).
+                        (Icit::Expl, Mult::Many, Mult::One, _, _) => {
+                            *changed = true;
+                            (Mult::Many, da.clone())
+                        }
+                        _ => (*ma, da.clone()),
+                    };
+                    Tm::Pi(x.clone(), m, *ia, d, Rc::new(relax(eb, ab, changed, io_once)), *o)
+                }
+                _ => a.clone(),
+            }
+        }
+        let (Val::Pi(..), Val::Pi(..)) = (self.force(expected), self.force(actual)) else { return None };
+        let l = cx.lvl();
+        let mut changed = false;
+        let t = relax(&quote(&self.g, l, expected), &quote(&self.g, l, actual), &mut changed, io_once);
+        changed.then(|| eval(&self.g, &cx.env(), &t))
     }
 
     /// `own` on a function type's parameter is implied by the parameter's
@@ -1798,6 +2009,18 @@ impl Elab {
                 if unknowns.iter().any(|m| self.follows_error(m)) {
                     return false;
                 }
+                // A `do` block's last line of another monad (#1008).
+                if let (Some(last), Some(block)) = (self.do_last, self.do_monad.clone()) {
+                    if last == span {
+                        if let Some((line, _)) = self.split_monadic(cx, actual, span) {
+                            if unify(&self.g, cx.lvl(), &block, &line).is_err() {
+                                let d = self.monads_differ(cx, &line, &block, &a, span);
+                                self.err(d);
+                                return false;
+                            }
+                        }
+                    }
+                }
                 self.blamed.extend(unknowns.iter().copied());
                 let mut d = Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{a}`"), span)
                     .with_label(format!("{what} has type `{a}`"));
@@ -1874,36 +2097,51 @@ impl Elab {
 
     /// What the named unknowns in a message stand for (#627): "`?f` is
     /// `doubled`'s type parameter `f`, a type constructor like `List`", and
-    /// why `?f x` can't be the other type.
+    /// why `?f x` can't be the other type. Where one function is used more
+    /// than once among them, each use's are said apart, by where it is
+    /// ("`?a` is `nothing`'s type parameter `a` at its use on line 7,
+    /// column 6; `?a1` is …"). The unknowns are marked, so the
+    /// diagnostic tells apart two of one name (§6 rule 8).
     fn unknowns_note(&self, unknowns: &[MetaId], why: crate::core::UnifyError, e: &str, a: &str) -> Option<String> {
         let origins = self.g.meta_origins.borrow();
-        let named: Vec<&crate::core::MetaOrigin> = unknowns.iter().filter_map(|m| origins.get(m)).collect();
+        let named: Vec<(MetaId, &crate::core::MetaOrigin)> = unknowns.iter().filter_map(|m| origins.get(m).map(|o| (*m, o))).collect();
         if named.is_empty() {
             return None;
         }
-        // By function, in order of first appearance.
-        let mut groups: Vec<(Option<Name>, Vec<&crate::core::MetaOrigin>)> = Vec::new();
-        for o in &named {
-            match groups.iter_mut().find(|g| g.0 == o.owner) {
-                Some(g) => g.1.push(o),
-                None => groups.push((o.owner.clone(), vec![o])),
+        let shown = |m: MetaId, o: &crate::core::MetaOrigin| format!("`?{}`", crate::core::mark(Marked::Meta(m), &o.name));
+        // A function used more than once among them: its uses said apart.
+        let apart = |o: &crate::core::MetaOrigin| o.owner.is_some() && named.iter().any(|(_, p)| p.owner == o.owner && p.at != o.at);
+        // By function (and use, where said apart), in order of first appearance.
+        type Group<'a> = (Option<Marked>, Option<(Name, u32)>, Vec<(MetaId, &'a crate::core::MetaOrigin)>);
+        let mut groups: Vec<Group> = Vec::new();
+        for &(m, o) in &named {
+            let at = if apart(o) { o.at.clone() } else { None };
+            match groups.iter_mut().find(|g| g.0 == o.owner && g.1 == at) {
+                Some(g) => g.2.push((m, o)),
+                None => groups.push((o.owner, at, vec![(m, o)])),
             }
         }
+        // Each use's line, and column where another use is on its line.
+        let place = |at: &(Name, u32)| {
+            let f = self.sources.get(&*at.0)?;
+            let sp = self.real_span(&at.0, crate::source::Span { start: at.1, end: at.1 });
+            Some(f.line_col(sp.start))
+        };
+        let places: Vec<Option<(usize, usize)>> = groups.iter().map(|g| g.1.as_ref().and_then(place)).collect();
         let not_applied = match why {
-            crate::core::UnifyError::NotApplied(m) => origins.get(&m).map(|o| {
-                let shown = format!("?{}", o.name);
+            crate::core::UnifyError::NotApplied(m) => origins.get(&m).map(|_| {
                 // The side without the unknown.
-                if e.contains(&shown) { a.to_string() } else { e.to_string() }
+                if crate::core::marks(e).iter().any(|x| x.0 == Marked::Meta(m)) { a.to_string() } else { e.to_string() }
             }),
             crate::core::UnifyError::Mismatch => None,
         };
         let mut parts = Vec::new();
-        for (owner, os) in &groups {
-            let unk = os.iter().map(|o| format!("`?{}`", o.name)).collect::<Vec<_>>();
-            let params = os.iter().map(|o| format!("`{}`", o.name)).collect::<Vec<_>>();
-            let kind = if os.iter().all(|o| o.is_type) { "type parameter" } else { "implicit parameter" };
+        for (i, (owner, at, os)) in groups.iter().enumerate() {
+            let unk = os.iter().map(|(m, o)| shown(*m, o)).collect::<Vec<_>>();
+            let params = os.iter().map(|(_, o)| format!("`{}`", o.name)).collect::<Vec<_>>();
+            let kind = if os.iter().all(|(_, o)| o.is_type) { "type parameter" } else { "implicit parameter" };
             let whose = match owner {
-                Some(f) => format!("`{f}`'s "),
+                Some(f) => format!("`{}`'s ", crate::core::mark(*f, &self.marked_name(*f))),
                 None => String::new(),
             };
             let mut p = if os.len() == 1 {
@@ -1911,17 +2149,36 @@ impl Elab {
             } else {
                 format!("{} are {whose}{kind}s {}", and_list(&unk), and_list(&params))
             };
-            if os.len() == 1 && os[0].arity > 0 {
+            if at.is_some() {
+                p += &match places[i] {
+                    Some((line, col)) if places.iter().enumerate().any(|(j, q)| j != i && q.is_some_and(|q| q.0 == line)) => {
+                        format!(" at its use on line {line}, column {col}")
+                    }
+                    Some((line, _)) => format!(" at its use on line {line}"),
+                    None => String::new(),
+                };
+            }
+            if os.len() == 1 && os[0].1.arity > 0 {
                 p += ", a type constructor like `List`";
             }
             parts.push(p);
         }
         let mut note = parts.join("; ");
         if let Some(other) = not_applied {
-            let one = named.len() == 1 && named[0].arity > 0;
+            let one = named.len() == 1 && named[0].1.arity > 0;
             note += &if one { format!("; `{other}` isn't one applied to a type") } else { format!("; `{other}` isn't a type constructor applied to a type") };
         }
         Some(note)
+    }
+
+    /// The name `m` is declared with.
+    fn marked_name(&self, m: Marked) -> Name {
+        match m {
+            Marked::Def(d) => self.g.defs[d.0 as usize].name.clone(),
+            Marked::Ty(t) => self.g.tys[t.0 as usize].name.clone(),
+            Marked::Con(c) => self.g.cons[c.0 as usize].name.clone(),
+            Marked::Var { .. } | Marked::Meta(_) => Name::from(""),
+        }
     }
 }
 
@@ -2002,14 +2259,16 @@ impl Elab {
     /// A primitive resource (#533): implemented by the runtime as an open, stateful thing.
     fn is_primitive_resource(&self, t: TyId) -> bool {
         let ti = &self.g.tys[t.0 as usize];
-        matches!((&*ti.module, &*ti.name), ("std.files", "File") | ("std.proc", "Child"))
+        matches!((&*ti.module, &*ti.name), ("std.files", "File") | ("std.proc", "Child")) || Some(t) == self.g.well_known.io_once
     }
 
     /// A cown owns its contents; its handle may be shared (#533), and it can't
     /// hold a resource (#643 k). A future of a resource is a resource, joined
     /// exactly once (#643 l).
+    /// An action (`Io a`) holds none of what it gives: it gives it when it
+    /// runs (§8).
     fn is_owner(&self, t: TyId) -> bool {
-        Some(t) == self.g.well_known.cown
+        Some(t) == self.g.well_known.cown || Some(t) == self.g.well_known.io
     }
 
     /// Is a type declared with a resource in a constructor field (#533)? `Depends`
@@ -2284,8 +2543,16 @@ impl Elab {
     /// closure that holds one): then the closure is a resource, called
     /// exactly once (§8.4).
     pub fn holds_once(&self, cx: &Cx, t: &Tm, depth: usize) -> Option<Name> {
+        // What the value uses at run time: an erased argument (a type, an
+        // unknown's arguments) holds nothing.
+        fn runtime(t: &Tm) -> Tm {
+            match t {
+                Tm::App(f, _, i, Mult::Zero, p) => Tm::App(Rc::new(runtime(f)), Rc::new(Tm::Error), *i, Mult::Zero, *p),
+                _ => t.map_sub(|x, _| runtime(x)),
+            }
+        }
         let mut fv = std::collections::BTreeSet::new();
-        crate::core::free_vars(t, depth, &mut fv);
+        crate::core::free_vars(&runtime(t), depth, &mut fv);
         fv.into_iter()
             .filter_map(|i| cx.lvl().checked_sub(1 + i))
             .find(|l| cx.locals[*l].mult == Mult::One)
@@ -2412,12 +2679,32 @@ impl Elab {
     /// function type it makes a function used exactly once (`f~own (Unit ->
     /// a)` has the type `own (Unit -> a)`, §8.4); elsewhere `check_own`.
     pub fn own_type(&mut self, cx: &Cx, ty: Tm, span: Span) -> Tm {
+        if let Some(a) = self.action_type(cx, &ty) {
+            return a;
+        }
         match self.fn_type(cx, &ty) {
             Some(f) => f,
             None => {
                 self.check_own(cx, &ty, span);
                 ty
             }
+        }
+    }
+
+    /// Whether `ty` is an action, `Io a` or `own (Io a)`.
+    pub fn is_action(&self, ty: &Val) -> bool {
+        matches!(self.force(ty), Val::TyCon(t, _) if Some(t) == self.g.well_known.io || Some(t) == self.g.well_known.io_once)
+    }
+
+    /// `ty`, an action (`Io a`), run exactly once: `own (Io a)`; `None` if
+    /// it isn't an action.
+    pub fn action_type(&self, cx: &Cx, ty: &Tm) -> Option<Tm> {
+        let once = self.g.well_known.io_once?;
+        match self.force(&self.eval(cx, ty)) {
+            Val::TyCon(t, args) if Some(t) == self.g.well_known.io || t == once => {
+                Some(Tm::TyConApp(once, args.iter().map(|a| quote(&self.g, cx.lvl(), a)).collect()))
+            }
+            _ => None,
         }
     }
 
@@ -2440,6 +2727,11 @@ impl Elab {
     pub fn check_own(&mut self, cx: &Cx, ty: &Tm, span: Span) {
         // A class function's `own`, at an instance's type: not written there.
         if span.start >= SYNTHETIC || self.inst_heads.contains(&(self.cur.clone(), span.start)) {
+            return;
+        }
+        // The class's signature at an instance's type: its `own` is the
+        // class's, whatever the instance's type holds.
+        if self.instance_sig.is_some() && self.class_types_at_inst.contains(&(self.cur.clone(), span.start)) {
             return;
         }
         if self.type_linear(ty) {
@@ -2477,14 +2769,24 @@ impl Elab {
         match t {
             Tm::Var(i) if *i >= under => {
                 let lvl = cx.lvl() + under - 1 - i;
-                lvl < cx.locals.len()
-                    && match self.force(&cx.locals[lvl].ty) {
+                lvl < cx.locals.len() && {
+                    // A type constructor (`m~Type -> Type`, a class's
+                    // parameter) is as generic as a type variable: `m Int`
+                    // may hold a resource.
+                    let mut ty = self.force(&cx.locals[lvl].ty);
+                    let mut at = cx.lvl();
+                    while let Val::Pi(_, _, _, _, c, _) = ty {
+                        ty = self.force(&apply_closure(&self.g, &c, Val::var(at)));
+                        at += 1;
+                    }
+                    match ty {
                         Val::Univ(_) => true,
                         // A value holding types (`ts~Types`): a type computed
                         // from it is as generic as a type variable (#662).
                         Val::TyCon(id, _) => self.holds_types(id),
                         _ => false,
                     }
+                }
             }
             Tm::App(f, a, ..) => self.mentions_type_var(cx, f, under) || self.mentions_type_var(cx, a, under),
             Tm::TyConApp(_, v) | Tm::TupleTy(v) => v.iter().any(|a| self.mentions_type_var(cx, a, under)),
@@ -2515,6 +2817,11 @@ impl Elab {
                 "which it may call any number of times",
                 "it must be called exactly once",
             ),
+            (None, Val::TyCon(id, _)) if Some(id) == self.g.well_known.io_once => (
+                format!("this is `{}`: an action to run exactly once, as it holds a resource", self.show_val(cx, given)),
+                "which it may run any number of times",
+                "it must be run exactly once",
+            ),
             (None, Val::Pi(_, _, _, _, _, true)) => (
                 format!("this is `{}`: a function to call exactly once", self.show_val(cx, given)),
                 "which it may call any number of times",
@@ -2534,17 +2841,22 @@ impl Elab {
         let dest = self.arg_dest.clone().filter(|(s, ..)| *s == span);
         let fname = self.cur_fn.and_then(|f| self.fn_meta.get(&f)).map(|m| (m.name.clone(), m.result.clone()));
         let (place, help) = match (dest, tail && self.fn_result, fname) {
-            (Some((_, callee, param, field)), _, _) => {
+            (Some((_, callee, param, con)), _, _) => {
                 let p = param.unwrap_or_else(|| "f".into());
-                if field {
+                if let Some(c) = con {
+                    // The message shows the field at this use's type; the
+                    // help, what to write in the declaration: the field as
+                    // declared (`Unit -> a` of `Later a`), with `own` where
+                    // it is needed (§8.4).
+                    let once = self.field_once(c, &p, given, cx).unwrap_or(once);
                     (
-                        format!("`{callee}`'s field `{p}` is `{shown}`, {}", may.replace("it may call", "may be called")),
+                        format!("`{callee}`'s field `{p}` is `{shown}`, {}", may.replace("it may call", "may be called").replace("it may run", "may be run")),
                         format!("declare the field `{p}~{once}`; then a `{callee}` holds a resource, used exactly once"),
                     )
                 } else {
                     (
                         format!("`{callee}` takes `{shown}`, {may}"),
-                        format!("if `{callee}` calls it at most once, declare that parameter `{p}~{once}`"),
+                        format!("if `{callee}` {} it at most once, declare that parameter `{p}~{once}`", if may.contains("run") { "runs" } else { "calls" }),
                     )
                 }
             }
@@ -2555,7 +2867,7 @@ impl Elab {
                     format!("declare the result `{r}~{once}`, so that the caller calls it exactly once"),
                 )
             }
-            _ => (format!("a `{shown}` is expected here, {}", may.replace("it may call", "may be called")), format!("give it the type `{once}`")),
+            _ => (format!("a `{shown}` is expected here, {}", may.replace("it may call", "may be called").replace("it may run", "may be run")), format!("give it the type `{once}`")),
         };
         self.err(Diagnostic::error("E0401", format!("{what}, but {place}"), span).with_label(label).with_help(help));
         // What was given is reported here, not again by the usage check.
@@ -2567,6 +2879,37 @@ impl Elab {
                     self.part_reported.insert((f, cx.locals[l].name.to_string()));
                 }
             }
+        }
+    }
+
+    /// The field `p` of constructor `c` as its type declares it, with
+    /// `own` wherever `given`, the argument's type at `cx`, has it there:
+    /// shown over the type's parameters and earlier fields. `None` if the
+    /// field as declared has no function type where `given` is `own`.
+    fn field_once(&self, c: ConId, p: &str, given: &Val, cx: &Cx) -> Option<String> {
+        let con = &self.g.cons[c.0 as usize];
+        let j = con.fields.iter().position(|f| f.0.as_ref() == p && f.2 == Icit::Expl)?;
+        let mut names: Vec<Name> = self.g.tys[con.ty.0 as usize].params.iter().map(|x| x.0.clone()).collect();
+        names.extend(con.fields[..j].iter().map(|f| f.0.clone()));
+        let declared = &con.fields[j].3;
+        let given = quote(&self.g, cx.lvl(), given);
+        let (shown, once) = (show_marked(&self.g, &names, declared), show_marked(&self.g, &names, &self.or_once_tm(declared, &given)));
+        // Lost under a type parameter (`Some`'s `x~a`): what decided it is
+        // to blame, not the field.
+        (shown != once).then_some(once)
+    }
+
+    /// `or_once` on terms: `a`, as written, with `own` wherever `b`, a type
+    /// of the same shape, has it.
+    fn or_once_tm(&self, a: &Tm, b: &Tm) -> Tm {
+        match (a, b) {
+            (Tm::Pi(x, m, i, d, c1, o1), Tm::Pi(_, _, _, _, c2, o2)) => Tm::Pi(x.clone(), *m, *i, d.clone(), Rc::new(self.or_once_tm(c1, c2)), *o1 || *o2),
+            (Tm::TyConApp(id, x1), Tm::TyConApp(id2, x2)) if (id == id2 || self.g.same_action(*id, *id2)) && x1.len() == x2.len() => {
+                let id = if id != id2 { self.g.well_known.io_once.unwrap_or(*id) } else { *id };
+                Tm::TyConApp(id, x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once_tm(x, y)).collect())
+            }
+            (Tm::TupleTy(x1), Tm::TupleTy(x2)) if x1.len() == x2.len() => Tm::TupleTy(x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once_tm(x, y)).collect()),
+            _ => a.clone(),
         }
     }
 
@@ -2584,9 +2927,24 @@ impl Elab {
                         return true;
                     }
                     let v = Val::var(l);
-                    work.push((apply_closure(&self.g, &c1, v.clone()), apply_closure(&self.g, &c2, v), l + 1));
+                    let (r1, r2) = (apply_closure(&self.g, &c1, v.clone()), apply_closure(&self.g, &c2, v));
+                    // A result that holds a resource where one that may
+                    // not is expected: a call holds what the function and
+                    // its arguments hold, so the caller's call of either
+                    // holds it all the same (§8.4).
+                    match (self.force(&r1), self.force(&r2)) {
+                        (Val::TyCon(a, x1), Val::TyCon(b, x2)) if Some(a) == self.g.well_known.io_once && Some(b) == self.g.well_known.io => {
+                            work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (x.clone(), y.clone(), l + 1)));
+                        }
+                        _ => work.push((r1, r2, l + 1)),
+                    }
                 }
-                (Val::TyCon(a, x1), Val::TyCon(b, x2)) if a == b && x1.len() == x2.len() => {
+                (Val::TyCon(a, x1), Val::TyCon(b, x2)) if (a == b || self.g.same_action(a, b)) && x1.len() == x2.len() => {
+                    // An action to run exactly once where one that may be
+                    // run any number of times is expected.
+                    if a != b && Some(a) == self.g.well_known.io_once {
+                        return true;
+                    }
                     work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (x.clone(), y.clone(), l)));
                 }
                 (Val::TupleTy(x1), Val::TupleTy(x2)) if x1.len() == x2.len() => {
@@ -2596,6 +2954,19 @@ impl Elab {
             }
         }
         false
+    }
+
+    /// Is `given` an action holding a resource (`own (Io a)`) where
+    /// `expected` is an action like it but for that, as a function's or a
+    /// lambda's result? The action holds what the function is given or
+    /// holds, and its caller's call holds that in turn (§8.4).
+    pub fn held_by_caller(&self, lvl: usize, given: &Val, expected: &Val) -> bool {
+        match (self.force(given), self.force(expected)) {
+            (Val::TyCon(a, x1), Val::TyCon(b, x2)) if Some(a) == self.g.well_known.io_once && Some(b) == self.g.well_known.io => {
+                x1.iter().zip(x2.iter()).all(|(x, y)| !self.once_lost(lvl, x, y))
+            }
+            _ => false,
+        }
     }
 
     /// `a`, a function to call exactly once wherever `b` is one (the two
@@ -2615,7 +2986,8 @@ impl Elab {
                 let x = if fv.contains(&0) || m != Mult::Many { x } else { Rc::from("_") };
                 Tm::Pi(x, m, i, Rc::new(quote(&self.g, lvl, &d)), Rc::new(cod), o1 || o2)
             }
-            (Val::TyCon(id, x1), Val::TyCon(id2, x2)) if id == id2 && x1.len() == x2.len() => {
+            (Val::TyCon(id, x1), Val::TyCon(id2, x2)) if (id == id2 || self.g.same_action(id, id2)) && x1.len() == x2.len() => {
+                let id = if id != id2 { self.g.well_known.io_once.unwrap_or(id) } else { id };
                 Tm::TyConApp(id, x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once(lvl, x, y)).collect())
             }
             (Val::TupleTy(x1), Val::TupleTy(x2)) if x1.len() == x2.len() => {
@@ -2800,7 +3172,7 @@ impl Elab {
                 def: if cx.locals[l].bound { None } else { Some(rep(l, &cx.env[l])) },
             })
             .collect();
-        let facts = cx.facts.iter().map(|(_, v)| rep(cx.lvl(), v)).collect();
+        let facts = cx.facts.iter().map(|(_, v)| self.rep_deep_in_as(givens, cx.lvl(), v, true)).collect();
         let goal = rep(cx.lvl(), &goal);
         Obligation { module: module.to_string(), span, kind, text, ctx, facts, goal, only_if_nat, owner, reps: self.rep_pairs_in(givens), notes: Vec::new(), fresh: cx.goal_vars.clone() }
     }
@@ -3062,7 +3434,8 @@ impl Elab {
             return Vec::new();
         }
         let prefix = cx.env.prefix(at);
-        let args: Vec<Val> = args.iter().map(|a| eval(&self.g, &prefix, a)).collect();
+        // The predicates as stated, of the arguments as written.
+        let args: Vec<Val> = self.stated(|| args.iter().map(|a| eval(&self.g, &prefix, a)).collect());
         let shown = self.shown_operand(cx, &subject);
         self.alias_chain(Some(cx), *d, args)
             .into_iter()
@@ -3072,7 +3445,7 @@ impl Elab {
                 let text = rename_words(&c.pred.text, &self.alias_names(cx, c.alias, &c.args, &shown));
                 let mut env = c.args;
                 env.push(subject.clone());
-                (self.inst_pred(&c.pred, env), text, c.alias, c.path)
+                (self.fact_pred(&c.pred, env), text, c.alias, c.path)
             })
             .collect()
     }
@@ -3115,6 +3488,25 @@ impl Elab {
         eval(&self.g, &crate::core::Env::from(env), &p.tm)
     }
 
+    /// A fact in scope (§7.1) is the proposition as stated: `f` (which
+    /// evaluates it) run with no definition unfolded, so its calls stay
+    /// calls. Computing it could make it its truth value: `steps c 100000
+    /// == 100000` would be `True`, which tells the prover nothing. Forcing
+    /// the fact still computes it, where the type checker needs its value.
+    pub fn stated<T>(&self, f: impl FnOnce() -> T) -> T {
+        crate::core::without_delta(&self.g, f)
+    }
+
+    /// Term `t`, over `cx`, as a fact: `stated`.
+    pub fn fact(&self, cx: &Cx, t: &Tm) -> Val {
+        self.stated(|| self.eval(cx, t))
+    }
+
+    /// Predicate `p` at `env`, as a fact: `stated`.
+    pub fn fact_pred(&self, p: &Pred, env: Vec<Val>) -> Val {
+        self.stated(|| self.inst_pred(p, env))
+    }
+
     /// Is local `l` known at compile time (§8.9)? A `comptime` parameter or
     /// a field of one, or a `let` whose value is.
     pub fn local_static(&self, cx: &Cx, l: usize) -> bool {
@@ -3130,8 +3522,9 @@ impl Elab {
     }
 
     /// Does `t` (over the first `at` locals of `cx`, under `depth` more
-    /// binders) use only compile-time values, with no effects or `partial`
-    /// calls, so that staging can compute it?
+    /// binders) use only compile-time values, reaching nothing never
+    /// computed when compiling (`Globals::computable`: a `partial`
+    /// function, `blackbox`, a `when`), so that staging can compute it?
     pub fn tm_static(&self, cx: &Cx, t: &Tm, depth: usize, at: usize) -> bool {
         let go = |x: &Tm, d: usize| self.tm_static(cx, x, d, at);
         match t {
@@ -3140,11 +3533,7 @@ impl Elab {
                 Some(l) if l < at => self.local_static(cx, l),
                 _ => false,
             },
-            Tm::Def(d) => {
-                let info = &self.g.defs[d.0 as usize];
-                !(info.opaque && info.body.is_some()) && !self.g.run_time_only.borrow().contains(d)
-            }
-            Tm::PrimApp(Prim::When, _) => false,
+            Tm::Def(_) | Tm::PrimApp(Prim::When, _) => self.g.computable(t, &mut Default::default()),
             Tm::Pi(_, _, _, a, b, _) => go(a, depth) && go(b, depth + 1),
             Tm::Lam(_, _, _, b) => go(b, depth + 1),
             Tm::App(f, a, _, m, _) => go(f, depth) && (*m == Mult::Zero || go(a, depth)),
@@ -3797,7 +4186,7 @@ pub fn source_text(src: &str, span: Span, lines: bool) -> String {
 pub fn has_block(e: &crate::syntax::ast::Expr) -> bool {
     use crate::syntax::ast::ExprKind;
     match &e.kind {
-        ExprKind::Match(..) | ExprKind::Block(_) | ExprKind::When(_) => true,
+        ExprKind::Match(..) | ExprKind::Block(_) | ExprKind::Do(_) | ExprKind::When(_) => true,
         ExprKind::If(_, t, f) => has_block(t) || has_block(f),
         _ => false,
     }

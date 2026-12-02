@@ -16,7 +16,7 @@ replaces 10:33-10:33
   List               type            export enum List a : a~Type  (documented)
   Nat                type            export type Nat = n~Int, n >= 0  (documented)
   Option             type            export enum Option a : a~Type  (documented)
-  Result             type            export enum Result a e : a~Type, e~Type  (documented)
+  Result             type            export enum Result e a : e~Type, a~Type  (documented)
   String             type            export record String  (documented)
   Type               type            export abstract enum Type  (documented)
   U16                type            export type U16 = n~Nat, n < 65536  (documented)
@@ -38,7 +38,7 @@ replaces 13:29-13:29
   List               type            export enum List a : a~Type  (documented)
   Nat                type            export type Nat = n~Int, n >= 0  (documented)
   Option             type            export enum Option a : a~Type  (documented)
-  Result             type            export enum Result a e : a~Type, e~Type  (documented)
+  Result             type            export enum Result e a : e~Type, a~Type  (documented)
   String             type            export record String  (documented)
   Type               type            export abstract enum Type  (documented)
   U16                type            export type U16 = n~Nat, n < 65536  (documented)
@@ -65,6 +65,7 @@ replaces 16:33-16:33
   Cons               constructor     Cons x xs : x~a, xs~List a  (of `List`)
   Err                constructor     Err x : x~e  (of `Result`)
   Functor            class           export class Functor f  (documented)
+  Monad              class           export class Monad m  (documented)
   Monoid             class           export class Monoid a  (documented)
   Mul                class           export class Mul a  (documented)
   Neg                class           export class Neg a  (documented)
@@ -77,10 +78,12 @@ replaces 16:33-16:33
   String             constructor     export record String  (documented)
   Sub                class           export class Sub a  (documented)
   add                function        fn add x y -> r : x~a, y~a, r~a
+  bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
   len                function        
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
+  pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        fn size xs -> n : xs~s, n~Nat  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
@@ -101,7 +104,7 @@ replaces 20:10-20:10
   List               type            export enum List a : a~Type  (documented)
   Nat                type            export type Nat = n~Int, n >= 0  (documented)
   Option             type            export enum Option a : a~Type  (documented)
-  Result             type            export enum Result a e : a~Type, e~Type  (documented)
+  Result             type            export enum Result e a : e~Type, a~Type  (documented)
   String             type            export record String  (documented)
   Type               type            export abstract enum Type  (documented)
   U16                type            export type U16 = n~Nat, n < 65536  (documented)

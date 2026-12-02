@@ -4,6 +4,7 @@
 module self_tail_loop
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.string (debug)
@@ -16,8 +17,9 @@ fn count k acc -> r : k~Nat, acc~Nat, r~Nat
     decreasing k
     if k == 0 then acc else count (k - 1) (acc + k % 3)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    terminal.print_line (debug (swap "a" "b" 3) ++ " " ++ debug (swap "a" "b" 1000000)) term
-    terminal.print_line (debug (count 10000000 0)) term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        terminal.print_line (debug (swap "a" "b" 3) ++ " " ++ debug (swap "a" "b" 1000000)) term
+        terminal.print_line (debug (count 10000000 0)) term
+        pure Success

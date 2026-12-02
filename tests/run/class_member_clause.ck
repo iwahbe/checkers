@@ -5,6 +5,7 @@ module class_member_clause
 # function has the clause like any function with one.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -22,10 +23,11 @@ instance Weigh Int
 fn by_clause xs -> n : Seq s, xs~s, n~Int
     weigh 2 xs
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    terminal.print_line (debug (weigh True [1, 2, 3])) term
-    terminal.print_line (debug (weigh False [1, 2, 3])) term
-    terminal.print_line (debug (weigh 3 "ab")) term
-    terminal.print_line (debug (by_clause [True])) term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        terminal.print_line (debug (weigh True [1, 2, 3])) term
+        terminal.print_line (debug (weigh False [1, 2, 3])) term
+        terminal.print_line (debug (weigh 3 "ab")) term
+        terminal.print_line (debug (by_clause [True])) term
+        pure Success

@@ -6,6 +6,7 @@ module borrowed_params
 # left live at exit.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 import std.list
@@ -46,13 +47,14 @@ fn tests fs s -> r : fs~List (String -> Bool), s~String, r~List Bool
 fn add_to n m -> r : n~Int, m~Int, r~Int
     walk n 2 m
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    # Given through `blackbox`, or the calls would be computed when compiling.
-    let big = blackbox (9223372036854775807 * 4)
-    terminal.print_line (debug (walk big (blackbox 3) (blackbox 0))) sys.term
-    terminal.print_line (debug (walk (blackbox 5) (blackbox 4) (blackbox 1))) sys.term
-    terminal.print_line (debug (keep (blackbox "ab" ++ "cd") ["x"])) sys.term
-    terminal.print_line (debug (both (blackbox "lo" ++ "ng"))) sys.term
-    terminal.print_line (debug (tests [long, short] (blackbox "ab" ++ "cde"))) sys.term
-    terminal.print_line (debug (list.map (add_to big) [1, 2])) sys.term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        # Given through `blackbox`, or the calls would be computed when compiling.
+        let big = blackbox (9223372036854775807 * 4)
+        terminal.print_line (debug (walk big (blackbox 3) (blackbox 0))) sys.term
+        terminal.print_line (debug (walk (blackbox 5) (blackbox 4) (blackbox 1))) sys.term
+        terminal.print_line (debug (keep (blackbox "ab" ++ "cd") ["x"])) sys.term
+        terminal.print_line (debug (both (blackbox "lo" ++ "ng"))) sys.term
+        terminal.print_line (debug (tests [long, short] (blackbox "ab" ++ "cde"))) sys.term
+        terminal.print_line (debug (list.map (add_to big) [1, 2])) sys.term
+        pure Success

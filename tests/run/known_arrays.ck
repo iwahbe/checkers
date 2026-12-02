@@ -4,6 +4,7 @@ module known_arrays
 # lays them out: packed by their element type, or a word per element.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 import std.array
@@ -32,12 +33,13 @@ let WORDS = array.from_list ["one", "two"]
 
 let BYTES = bytes [1, 255]
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    terminal.print_line (debug (array.set SMALL 0 9) ++ " " ++ debug SMALL) term
-    terminal.print_line (debug FLAGS) term
-    terminal.print_line (debug SIGNED) term
-    terminal.print_line (debug LARGE) term
-    terminal.print_line (debug (WORDS ++ WORDS) ++ " " ++ debug WORDS) term
-    terminal.print_line (debug BYTES) term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        terminal.print_line (debug (array.set SMALL 0 9) ++ " " ++ debug SMALL) term
+        terminal.print_line (debug FLAGS) term
+        terminal.print_line (debug SIGNED) term
+        terminal.print_line (debug LARGE) term
+        terminal.print_line (debug (WORDS ++ WORDS) ++ " " ++ debug WORDS) term
+        terminal.print_line (debug BYTES) term
+        pure Success

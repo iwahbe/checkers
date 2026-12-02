@@ -23,3 +23,8 @@ lemma drop_has_head i xs : i~Nat, xs~List a, list.head (list.drop i xs) != None
     ensures i < list.length xs
     proof
         have list.head_drop i xs
+
+lemma drop_beyond n l r : n~Nat, l~List a, r~List a, n >= list.length l
+    ensures list.drop n (l ++ r) == list.drop (n - list.length l) r
+    proof
+        have list.drop_append_past n l r

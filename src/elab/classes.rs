@@ -474,7 +474,6 @@ fn respan(e: &Expr, s: Span) -> Expr {
         ExprKind::Index(a, b) => ExprKind::Index(go(a), go(b)),
         ExprKind::Neg(a) => ExprKind::Neg(go(a)),
         ExprKind::Own(a) => ExprKind::Own(go(a)),
-        ExprKind::Try(a) => ExprKind::Try(go(a)),
         ExprKind::SectionL(op, a) => ExprKind::SectionL(*op, go(a)),
         ExprKind::SectionR(op, a) => ExprKind::SectionR(*op, go(a)),
         ExprKind::Field(a, f) => ExprKind::Field(go(a), id(f)),
@@ -515,7 +514,6 @@ fn map_expr_spans(e: &Expr, at: &mut dyn FnMut(Span) -> Span) -> Expr {
         ExprKind::Index(a, b) => ExprKind::Index(Box::new(map_expr_spans(a, at)), Box::new(map_expr_spans(b, at))),
         ExprKind::Neg(a) => ExprKind::Neg(Box::new(map_expr_spans(a, at))),
         ExprKind::Own(a) => ExprKind::Own(Box::new(map_expr_spans(a, at))),
-        ExprKind::Try(a) => ExprKind::Try(Box::new(map_expr_spans(a, at))),
         ExprKind::SectionL(op, a) => ExprKind::SectionL(*op, Box::new(map_expr_spans(a, at))),
         ExprKind::SectionR(op, a) => ExprKind::SectionR(*op, Box::new(map_expr_spans(a, at))),
         ExprKind::Field(a, f) => ExprKind::Field(Box::new(map_expr_spans(a, at)), id(f, at)),
@@ -556,6 +554,7 @@ fn map_expr_spans(e: &Expr, at: &mut dyn FnMut(Span) -> Span) -> Expr {
             span: at(w.span),
         }),
         ExprKind::Block(b) => ExprKind::Block(map_block_spans(b, at)),
+        ExprKind::Do(b) => ExprKind::Do(map_block_spans(b, at)),
         ExprKind::Template(t, ps) => ExprKind::Template(
             Box::new(map_expr_spans(t, at)),
             ps.iter()
@@ -600,6 +599,8 @@ fn map_block_spans(b: &Block, at: &mut dyn FnMut(Span) -> Span) -> Block {
             Stmt::Have(e) => Stmt::Have(map_expr_spans(e, at)),
             Stmt::HaveType(x, t) => Stmt::HaveType(Ident { name: x.name.clone(), span: at(x.span) }, map_expr_spans(t, at)),
             Stmt::Expr(e) => Stmt::Expr(map_expr_spans(e, at)),
+            Stmt::Then(e) => Stmt::Then(map_expr_spans(e, at)),
+            Stmt::Bind(p, e) => Stmt::Bind(map_pat_spans(p, at), map_expr_spans(e, at)),
             Stmt::GhostLet(x, e) => Stmt::GhostLet(Ident { name: x.name.clone(), span: at(x.span) }, map_expr_spans(e, at)),
         })
         .collect();
@@ -846,7 +847,7 @@ fn block(e: Expr) -> Block {
 }
 
 /// The names a pattern binds.
-fn pat_binds(p: &Pattern, out: &mut Vec<String>) {
+pub(super) fn pat_binds(p: &Pattern, out: &mut Vec<String>) {
     match &p.kind {
         PatKind::Var(n) => out.push(n.clone()),
         PatKind::Con(_, ps) | PatKind::Tuple(ps) | PatKind::List(ps) | PatKind::Or(ps) => ps.iter().for_each(|q| pat_binds(q, out)),
@@ -944,7 +945,6 @@ impl Rewrite<'_> {
             ExprKind::Own(a) => ExprKind::Own(go(a)),
             ExprKind::SectionL(op, a) => ExprKind::SectionL(*op, go(a)),
             ExprKind::SectionR(op, a) => ExprKind::SectionR(*op, go(a)),
-            ExprKind::Try(a) => ExprKind::Try(go(a)),
             ExprKind::If(a, b, c) => ExprKind::If(go(a), go(b), go(c)),
             ExprKind::Match(s, arms) => {
                 let arms = arms
@@ -990,6 +990,7 @@ impl Rewrite<'_> {
                 ExprKind::When(ast::When { binds, sched: w.sched.clone(), body: self.block(&w.body, &b), span: w.span })
             }
             ExprKind::Block(blk) => ExprKind::Block(self.block(blk, bound)),
+            ExprKind::Do(blk) => ExprKind::Do(self.block(blk, bound)),
             ExprKind::Template(t, ps) => ExprKind::Template(go(t), map_pieces(ps, |x| self.expr(x, bound), None)),
             _ => e.kind.clone(),
         };
@@ -1024,6 +1025,12 @@ impl Rewrite<'_> {
                     pat_binds(p, &mut b);
                     Stmt::Let(self.pat(p), e)
                 }
+                Stmt::Bind(p, e) => {
+                    let e = self.expr(e, &b);
+                    pat_binds(p, &mut b);
+                    Stmt::Bind(self.pat(p), e)
+                }
+                Stmt::Then(e) => Stmt::Then(self.expr(e, &b)),
                 Stmt::Have(e) => Stmt::Have(self.expr(e, &b)),
                 Stmt::HaveType(x, t) => Stmt::HaveType(x.clone(), self.expr(t, &b)),
                 Stmt::Expr(e) => Stmt::Expr(self.expr(e, &b)),
@@ -1320,7 +1327,21 @@ impl Elab {
     /// A class's constraints for an instance member in another module:
     /// each shown at the member (`at`), with its own text.
     fn shown_here(&mut self, foreign: Option<&str>, original: &[Constraint], cs: Vec<Constraint>, at: Span) -> Vec<Constraint> {
-        let Some(m) = foreign else { return cs };
+        let Some(m) = foreign else {
+            // The class's types keep its spans: an `own` in them is the
+            // class's, judged where the class declares it.
+            let mut at = Vec::new();
+            for c in &cs {
+                if let Constraint::Typed { ty, .. } = c {
+                    map_expr_spans(ty, &mut |s| {
+                        at.push(s.start);
+                        s
+                    });
+                }
+            }
+            self.class_types_at_inst.extend(at.into_iter().map(|s| (self.cur.clone(), s)));
+            return cs;
+        };
         cs.iter()
             .zip(original)
             .enumerate()
@@ -2947,7 +2968,7 @@ impl Elab {
                 // Whether they can all hold (E0457).
                 let mut all = cx.clone();
                 for p in &out {
-                    let v = self.eval(&all, &p.tm);
+                    let v = self.fact(&all, &p.tm);
                     all.assume(v);
                 }
                 let conds = out.iter().map(|p| Some(p.text.clone())).collect();
@@ -3317,7 +3338,7 @@ impl Elab {
             self.inst_member_of.insert(*d, def);
             // Using the dictionary may rely on the lemmas (termination, #615).
             if self.def_class.get(d) == Some(&"lemma") {
-                self.calls.push(CallRec { caller: def, callee: *d, args: Vec::new(), same: Vec::new(), span: p.span, conds: Vec::new() });
+                self.calls.push(CallRec { caller: def, callee: *d, args: Vec::new(), same: Vec::new(), span: p.span, conds: Vec::new(), through: None });
             }
         }
         if let (true, HeadKey::Ty(t), Some(f)) = (is_debug, key, members.get("debug")) {
@@ -3462,7 +3483,8 @@ impl Elab {
         };
         // What this module's proofs may now depend on (#272).
         if inst.module != self.cur {
-            self.instance_deps.entry(self.cur.clone()).or_default().insert(inst.module.clone());
+            let cur = self.cur.clone();
+            self.add_instance_dep(&cur, &inst.module);
         }
         // The instance's variables, from the types.
         let mut bound: Vec<Option<Val>> = vec![None; inst.n_vars];
@@ -3544,7 +3566,7 @@ impl Elab {
         // Using an instance of this module: a call, for termination (#615).
         if inst.module == self.cur && !req.in_spec {
             if let Some(caller) = req.owner {
-                self.calls.push(CallRec { caller, callee: inst.def, args: Vec::new(), same: Vec::new(), span: req.span, conds: Vec::new() });
+                self.calls.push(CallRec { caller, callee: inst.def, args: Vec::new(), same: Vec::new(), span: req.span, conds: Vec::new(), through: None });
             }
         }
         Ok(t)
@@ -3796,15 +3818,23 @@ impl Elab {
                     let _ = unify(&self.g, r.lvl, &r.meta, &v);
                 }
                 Err(why) if why == "unknown" && !last => self.inst_reqs.push(r),
+                // Not found for a type with unknowns in it: reported at the
+                // end, when the module's other errors are, which those
+                // unknowns may follow from (a type constructor solved as
+                // `\x -> ?a` by a comparison that is about to fail).
+                Err(_) if !last && r.tys.iter().any(|t| !self.unknowns(r.lvl, t).is_empty()) => self.inst_reqs.push(r),
                 // In an instance's signature, a class's function whose type
                 // its arguments don't tell is the instance's own (#146).
                 Err(why) if why == "unknown" && self.use_fallback(&r) => {}
                 Err(why) => {
-                    // An unknown type in a reported mismatch, or compared with
-                    // an error, or a type with an error in it: that error's
-                    // (#627 c).
+                    // A type with an unknown in a reported mismatch, or
+                    // compared with an error, or a type with an error in it:
+                    // that error's (#627 c), whatever the search found. What
+                    // the unknown would have been decides the instance; what
+                    // the failed comparison left in its place (`\x -> ?a`
+                    // for a type constructor) is no type the program wrote.
                     let follows = r.tys.iter().any(|t| {
-                        (why == "unknown" && self.unknowns(r.lvl, t).iter().any(|m| self.follows_error(m)))
+                        self.unknowns(r.lvl, t).iter().any(|m| self.follows_error(m))
                             || (self.reported_error() && has_error(&zonk_metas(&self.g, r.lvl, &quote(&self.g, r.lvl, t))))
                     });
                     if follows {
@@ -4196,9 +4226,38 @@ impl Elab {
         loop {
             let (a, b) = (force_meta(&self.g, mine.clone()), force_meta(&self.g, theirs.clone()));
             match (&a, &b) {
-                (Val::Pi(x, m1, i1, d1, c1, _), Val::Pi(_, m2, i2, d2, c2, _)) => {
+                (Val::Pi(x, m1, i1, d1, c1, o1), Val::Pi(_, m2, i2, d2, c2, o2)) => {
+                    // A result that is a function: `own` as the class has it.
+                    if o1 != o2 {
+                        let (mine_s, theirs_s) = (self.show_val(&cx, &a), self.show_val(&cx, &b));
+                        let span = result.as_ref().map_or(header, |r| type_span(&r.name));
+                        self.err(
+                            Diagnostic::error("E0365", format!("`{member}`'s result doesn't match class `{class}`"), span)
+                                .with_label(format!("`{rname}` is `{mine_s}` here, `{theirs_s}` in the class"))
+                                .with_help("an instance's signature has the class's types at the instance's type; it may only refine them")
+                                .with_note(note),
+                        );
+                        return Some(class_ty);
+                    }
                     let explicit = *i1 == Icit::Expl;
-                    if m1 != m2 || i1 != i2 || unify(&self.g, lvl, d1, d2).is_err() {
+                    // A parameter of a function type may be `own` here
+                    // where the class's isn't (§9.8): it asks less of
+                    // callers.
+                    let (compared, m1c) = match (explicit, m1, m2, force_meta(&self.g, (**d1).clone()), force_meta(&self.g, (**d2).clone())) {
+                        (true, Mult::One, Mult::Many, Val::Pi(y, m, i, dom, c, true), Val::Pi(.., false)) => {
+                            (Rc::new(Val::Pi(y, m, i, dom, c, false)), Mult::Many)
+                        }
+                        // So may an action: `own (Io a)` (§8.4).
+                        (true, Mult::One, Mult::Many, Val::TyCon(a, xs), Val::TyCon(b, _)) if Some(a) == self.g.well_known.io_once && Some(b) == self.g.well_known.io => {
+                            (Rc::new(Val::TyCon(b, xs)), Mult::Many)
+                        }
+                        // So may any other parameter: used exactly once, it
+                        // may be given a resource (`pure x` at `Io`).
+                        (true, Mult::One, Mult::Many, _, _) => (d1.clone(), Mult::Many),
+                        _ => (d1.clone(), *m1),
+                    };
+                    let own_differs = self.once_lost(lvl, &compared, d2) || self.once_lost(lvl, d2, &compared);
+                    if m1c != *m2 || i1 != i2 || own_differs || unify(&self.g, lvl, &compared, d2).is_err() {
                         let (span, what) = if explicit {
                             (type_span(x), format!("parameter `{x}`"))
                         } else {
@@ -4207,6 +4266,7 @@ impl Elab {
                         let (mine_s, theirs_s) = (self.show_val(&cx, d1), self.show_val(&cx, d2));
                         let shown = |m: &Mult, s: &str| match m {
                             Mult::Zero => format!("ghost {s}"),
+                            Mult::One if s.starts_with("own ") => s.to_string(),
                             Mult::One => format!("own {s}"),
                             _ => s.to_string(),
                         };
@@ -4231,7 +4291,8 @@ impl Elab {
                     return Some(class_ty);
                 }
                 _ => {
-                    if unify(&self.g, lvl, &a, &b).is_err() {
+                    let own_differs = self.once_lost(lvl, &a, &b) || self.once_lost(lvl, &b, &a);
+                    if own_differs || unify(&self.g, lvl, &a, &b).is_err() {
                         let (mine_s, theirs_s) = (self.show_val(&cx, &a), self.show_val(&cx, &b));
                         let span = result.as_ref().map_or(header, |r| type_span(&r.name));
                         self.err(
@@ -4257,7 +4318,7 @@ impl Elab {
         let kind = |pre: bool| kind_at(pre, None);
         let saved = self.cur_fn.take();
         for p in pres(&csig) {
-            let v = self.inst_pred(&p, env.clone());
+            let v = self.fact_pred(&p, env.clone());
             cx.assume(v);
         }
         // Each of the instance's type equations follows from the class's
@@ -4292,7 +4353,7 @@ impl Elab {
         let crty = self.eval(&cx, &csig.result);
         cx.bind(&rname, rty.clone(), Mult::Zero);
         for p in pres(sig).iter().chain(posts(sig).iter()) {
-            let v = self.inst_pred(p, env.clone());
+            let v = self.fact_pred(p, env.clone());
             cx.assume(v);
         }
         for p in posts(&csig) {
@@ -4396,8 +4457,19 @@ pub(super) struct MethodLayout {
     pub arity: usize,
 }
 
+impl MethodLayout {
+    /// The binder that is the class's `k`th type.
+    pub fn pos_of(&self, k: usize) -> Option<usize> {
+        self.pos.iter().position(|p| *p == Some(k))
+    }
+}
+
 impl Elab {
     pub(super) fn method_layout(&self, f: DefId) -> Option<MethodLayout> {
+        self.method_layout_of(f)
+    }
+
+    fn method_layout_of(&self, f: DefId) -> Option<MethodLayout> {
         // Its dictionary is the binder its body reads the function from
         // (`$d.make …`): a clause of the function's own (`Seq s`) may be
         // bound before it, as when the class's type is a parameter.
@@ -4491,7 +4563,13 @@ impl Elab {
                     work.push((lvl + 1, apply_closure(&self.g, &c1, Val::var(lvl)), apply_closure(&self.g, &c2, Val::var(lvl)), co));
                     work.push((lvl, (*a1).clone(), (*a2).clone(), !co));
                 }
-                _ => {}
+                (x, y) => {
+                    // A head of unknown variance (`m` in `m T`): invariant.
+                    for (x, y) in self.applied_pairs(&x, &y).map(|(_, ps)| ps).unwrap_or_default() {
+                        work.push((lvl, x.clone(), y.clone(), co));
+                        work.push((lvl, x, y, !co));
+                    }
+                }
             }
         }
         false
@@ -4808,7 +4886,7 @@ impl Elab {
                 env.truncate(spec.n_binders);
                 env.push(self.eval(&cx, &value));
                 for p in spec.preds.iter().filter(|p| !p.is_post) {
-                    let v = self.inst_pred(p, env.clone());
+                    let v = self.fact_pred(p, env.clone());
                     cx.assume(v);
                 }
             }
@@ -4961,7 +5039,13 @@ impl Elab {
                     let (r1, r2) = (apply_closure(&self.g, &c1, Val::var(lvl)), apply_closure(&self.g, &c2, Val::var(lvl)));
                     next.push(at(Step::Res, &r1, &r2, co, lvl + 1));
                 }
-                _ => {}
+                (x, y) => {
+                    // A head of unknown variance (`m` in `m T`): invariant.
+                    for (x, y) in self.applied_pairs(&x, &y).map(|(_, ps)| ps).unwrap_or_default() {
+                        next.push(at(Step::Other, &x, &y, co, lvl));
+                        next.push(at(Step::Other, &x, &y, !co, lvl));
+                    }
+                }
             }
             work.extend(next.into_iter().rev());
         }
@@ -5241,3 +5325,4 @@ fn embeds(s: &Tm, t: &Tm) -> bool {
     }
     go(s, t, &mut HashMap::new())
 }
+

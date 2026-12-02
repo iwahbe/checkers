@@ -6,6 +6,7 @@ module array_loops
 # default arm). Each loop passes its arrays on unchanged.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 import std.array
@@ -50,23 +51,24 @@ fn small_tag n -> r : n~Int, r~Nat
 fn line n term : n~Int, term~Term
     terminal.print_line (debug n) term
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    let xs = blackbox b"abcdefgh"
-    let ys = blackbox b"abcdXfgh"
-    line (differ xs ys 0) term
-    line (differ xs xs 0) term
-    line (differ (bytes.slice xs 2 8) (bytes.slice ys 2 8) 0) term
-    line (differ b"" ys 0) term
-    line (total (blackbox (array.from_list [1, 2, 3, 40000000000000000000])) 0 0) term
-    line (total (blackbox (array.slice (array.from_list [5, 6, 7, 8]) 1 3)) 0 0) term
-    line (find_from xs 'e' 0) term
-    line (find_from (blackbox (array.from_list [10, 20, 30])) 30 0) term
-    line (find_from (blackbox (array.from_list [True, True, False])) False 0) term
-    line (find_from (blackbox (array.from_list ["a", "b"])) "c" 0) term
-    line (count_short (blackbox (array.from_list ["ab", "word", "three", "x"])) 0 0) term
-    line (small_tag (blackbox 0)) term
-    line (small_tag (blackbox 1)) term
-    line (small_tag (blackbox (-4))) term
-    line (small_tag (blackbox 9)) term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        let xs = blackbox b"abcdefgh"
+        let ys = blackbox b"abcdXfgh"
+        line (differ xs ys 0) term
+        line (differ xs xs 0) term
+        line (differ (bytes.slice xs 2 8) (bytes.slice ys 2 8) 0) term
+        line (differ b"" ys 0) term
+        line (total (blackbox (array.from_list [1, 2, 3, 40000000000000000000])) 0 0) term
+        line (total (blackbox (array.slice (array.from_list [5, 6, 7, 8]) 1 3)) 0 0) term
+        line (find_from xs 'e' 0) term
+        line (find_from (blackbox (array.from_list [10, 20, 30])) 30 0) term
+        line (find_from (blackbox (array.from_list [True, True, False])) False 0) term
+        line (find_from (blackbox (array.from_list ["a", "b"])) "c" 0) term
+        line (count_short (blackbox (array.from_list ["ab", "word", "three", "x"])) 0 0) term
+        line (small_tag (blackbox 0)) term
+        line (small_tag (blackbox 1)) term
+        line (small_tag (blackbox (-4))) term
+        line (small_tag (blackbox 9)) term
+        pure Success

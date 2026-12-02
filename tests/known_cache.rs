@@ -36,6 +36,7 @@ fn program(element: &str, other: &str) -> String {
         "module p
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -48,10 +49,11 @@ fn other x -> r : x~Nat, r~Nat
 
 let LIST = build 3
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug LIST) sys.term
-    terminal.print_line (debug (other (len args))) sys.term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug LIST) sys.term
+        terminal.print_line (debug (other (len args))) sys.term
+        pure Success
 "
     )
 }
@@ -92,6 +94,7 @@ fn folding(element: &str, other: &str) -> String {
         "module p
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -102,10 +105,11 @@ fn build n -> r : n~Nat, r~List Nat
 fn other x -> r : x~Nat, r~Nat
     {other}
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug (build 3)) sys.term
-    terminal.print_line (debug (other (len args))) sys.term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug (build 3)) sys.term
+        terminal.print_line (debug (other (len args))) sys.term
+        pure Success
 "
     )
 }
@@ -149,6 +153,7 @@ fn computed_type(base: &str, other: &str) -> String {
         "module p
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string
 
@@ -167,10 +172,11 @@ fn pick s x -> y : s~comptime String, x~walk (string.bytes s) 0, y~walk (string.
 fn other x -> r : x~Nat, r~Nat
     {other}
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (pick \"{text}{{\" \"kept\") sys.term
-    terminal.print_line (string.debug (other (len args))) sys.term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (pick \"{text}{{\" \"kept\") sys.term
+        terminal.print_line (string.debug (other (len args))) sys.term
+        pure Success
 "
     )
 }
@@ -230,6 +236,7 @@ fn closure(body: &str, other: &str) -> String {
         "module p
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 import std.hint (blackbox)
@@ -243,10 +250,11 @@ fn other x -> r : x~Nat, r~Nat
 
 let BY_TWO = adder 2
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug (BY_TWO (blackbox 3))) sys.term
-    terminal.print_line (debug (other (len args))) sys.term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug (BY_TWO (blackbox 3))) sys.term
+        terminal.print_line (debug (other (len args))) sys.term
+        pure Success
 "
     )
 }
@@ -279,12 +287,14 @@ fn closures_are_kept_across_builds() {
 
 /// Calls folding computes whose values are functions: a lambda's closure
 /// with the value it captured (`adder 2`), and a function given an
-/// argument (`plus 2`). And a function neither runs.
+/// argument (`plus 2`), each `main` keeps as a value. And a function
+/// neither runs.
 fn folded_functions(body: &str, other: &str) -> String {
     format!(
         "module p
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 import std.hint (blackbox)
@@ -304,11 +314,14 @@ fn pick b -> f : b~Bool, f~(Int -> Int)
 fn other x -> r : x~Nat, r~Nat
     {other}
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug ((pick (blackbox True)) 3)) sys.term
-    terminal.print_line (debug ((pick (blackbox False)) 3)) sys.term
-    terminal.print_line (debug (other (len args))) sys.term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    let f = pick (blackbox True)
+    let g = pick (blackbox False)
+    do
+        terminal.print_line (debug (f 3)) sys.term
+        terminal.print_line (debug (g 3)) sys.term
+        terminal.print_line (debug (other (len args))) sys.term
+        pure Success
 "
     )
 }
@@ -402,5 +415,58 @@ fn a_digest_is_confirmed_by_its_text() {
     let (out, computed) = run(&dir);
     assert_eq!(out, "[7, 7, 7]\n1\n");
     assert!(computed.iter().any(|c| c == "LIST"), "no kept text matches: `LIST` is computed again, but computed {computed:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A value shown when compiling, of type `name`, with `decls` before it:
+/// declarations that can change how the value is shown.
+fn shown(name: &str, decls: &str) -> String {
+    let names = if decls.contains("instance Debug") { "Debug, debug" } else { "debug" };
+    format!(
+        "module p
+
+import std.system (System, ExitCode)
+import std.io (Io)
+import std.terminal
+import std.string ({names})
+{decls}
+record {name}
+    n~Int
+
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug ({name} 5)) sys.term
+        terminal.print_line (debug [{name} 5]) sys.term
+        pure Success
+"
+    )
+}
+
+/// A value shown when compiling is shown by its type, which its type
+/// descriptor names by the type's number in the program (a one-field
+/// record is stored as its field, so the value names no constructor):
+/// what is kept is computed again when the type, its number, or its
+/// `Debug` changes.
+#[test]
+fn shown_values_follow_their_type() {
+    let dir = scratch("shown");
+    let build = |name: &str, decls: &str| {
+        std::fs::write(dir.join("p.ck"), shown(name, decls)).unwrap();
+        run(&dir).0
+    };
+    assert_eq!(build("Old", ""), "Old 5\n[Old 5]\n");
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "Old 5\n[Old 5]\n");
+    assert!(computed.is_empty(), "the next build reuses every value, but computed {computed:?}");
+    // Renamed.
+    assert_eq!(build("New", ""), "New 5\n[New 5]\n");
+    // Another type numbered before it, which takes its number.
+    assert_eq!(build("New", "\nrecord Old\n    n~Int\n"), "New 5\n[New 5]\n");
+    assert_eq!(build("Old", "\nrecord New\n    n~Int\n"), "Old 5\n[Old 5]\n");
+    // Its own `Debug`, added and edited.
+    let own = |text: &str| format!("\ninstance Debug Old\n    fn debug p\n        \"{text}\"\n");
+    assert_eq!(build("Old", &own("an old")), "an old\n[an old]\n");
+    assert_eq!(build("Old", &own("another")), "another\n[another]\n");
+    assert_eq!(build("Old", ""), "Old 5\n[Old 5]\n");
     let _ = std::fs::remove_dir_all(&dir);
 }

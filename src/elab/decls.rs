@@ -59,6 +59,7 @@ impl Elab {
             return;
         }
         self.loading.push(name.to_string());
+        self.deps_changes += 1;
         self.cur = name.to_string();
         self.stdlib_mode = is_stdlib;
         self.modules.insert(name.to_string(), ModuleInfo { name: name.to_string(), ..Default::default() });
@@ -173,6 +174,9 @@ impl Elab {
         self.phase_positivity(m, &ids);
         let all: Vec<(usize, Option<Sym>)> = ids.iter().copied().enumerate().collect();
         self.phase_bodies(m, &all, HashMap::new(), true);
+        // Every proof in the module is elaborated: its declarations'
+        // extensional type parameters are known (§7.3).
+        self.settle_extensional();
         self.retry_late();
         // Those that couldn't be proved before the module's end.
         for d in self.module_fns.clone() {
@@ -222,6 +226,7 @@ impl Elab {
         }
         self.g.known_disk.borrow_mut().sealed();
         self.loading.pop();
+        self.deps_changes += 1;
         if std::env::var_os("CHECKERS_ELAB_TIME").is_some() {
             eprintln!("{name}: {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
         }
@@ -230,16 +235,23 @@ impl Elab {
     // ── imports ─────────────────────────────────────────────────────────────
 
     fn imports(&mut self, m: &ast::Module, name: &str) {
-        if name != "std.prelude" {
-            self.load_stdlib("std.prelude");
-            let p = &self.modules["std.prelude"];
+        // The prelude: what these modules export, every module has. Each
+        // imports the ones before it. A name two of them export is the
+        // first's (`assoc` is `Monoid`'s; `Monad.assoc` names the other).
+        for prelude in super::stdlib::PRELUDE.iter().take_while(|p| **p != name) {
+            self.load_stdlib(prelude);
+            let p = &self.modules[*prelude];
             let ts: Vec<(String, Sym)> =
                 p.exported_types.iter().map(|n| (n.clone(), p.types[n])).collect();
             let vs: Vec<(String, Sym)> =
                 p.exported_values.iter().map(|n| (n.clone(), p.values[n])).collect();
             let me = self.modules.get_mut(name).unwrap();
-            me.import_types.extend(ts);
-            me.import_values.extend(vs);
+            for (n, sym) in ts {
+                me.import_types.entry(n).or_insert(sym);
+            }
+            for (n, sym) in vs {
+                me.import_values.entry(n).or_insert(sym);
+            }
         }
         // A template's calls are of `std.string`'s classes (#132), which
         // it may use without importing them.
@@ -296,7 +308,7 @@ impl Elab {
             let path = key;
             if found {
                 self.index_module(imp.path.span, &path);
-                self.module_deps.entry(name.to_string()).or_default().push(path.clone());
+                self.add_import(name, &path);
             }
             if !found {
                 let d = if from_std {
@@ -445,9 +457,9 @@ impl Elab {
         let mut imported: Vec<&String> = self.module().qualifiers.values().collect();
         imported.sort();
         imported.dedup();
-        let prelude = "std.prelude".to_string();
-        let prelude = (self.cur != prelude).then_some(&prelude);
-        imported.into_iter().chain(prelude).find(|m| self.declares_privately(m, name)).cloned()
+        let preludes: Vec<String> =
+            super::stdlib::PRELUDE.iter().take_while(|p| **p != self.cur).map(|p| p.to_string()).collect();
+        imported.into_iter().chain(&preludes).find(|m| self.declares_privately(m, name)).cloned()
     }
 
     /// A `help:` for `name`, a function of a class in scope that isn't in
@@ -796,13 +808,15 @@ impl Elab {
             ("std.future", "Future") => wk.future = Some(tid),
             ("std.cown", "Cown") => wk.cown = Some(tid),
             ("std.cown", "Sched") => wk.sched = Some(tid),
+            ("std.io", "Io") => wk.io = Some(tid),
+            ("std.io", "IoOnce") => wk.io_once = Some(tid),
             _ => {}
         }
     }
 
-    /// `main` is `fn main args sys -> code : args~List String, sys~System,
-    /// code~ExitCode` (#517; `code` may be a `Future ExitCode`): what isn't
-    /// written is that, what is must agree (E0366).
+    /// `main` is `fn main args sys -> code : args~List Bytes, sys~System,
+    /// code~Io ExitCode` (#517, §8.2): what isn't written is that, what is
+    /// must agree (E0366).
     fn check_main(&mut self, sig: &Sig, at: Span) {
         let params: Vec<(Name, Val)> =
             (sig.n_implicit..sig.binders.len()).filter(|k| !sig.inner.contains(k)).map(|k| (sig.binders[k].0.clone(), self.eval(&sig.cx, &sig.binders[k].3))).collect();
@@ -859,7 +873,7 @@ impl Elab {
     }
 
     /// Does a value of type `v` have to satisfy a predicate, of `v` or of an
-    /// alias it is defined with? `type Args = a~List String` only names its base.
+    /// alias it is defined with? `type Args = a~List Bytes` only names its base.
     fn has_precondition(&self, v: &Val) -> bool {
         let mut v = crate::core::force_meta(&self.g, v.clone());
         loop {
@@ -877,19 +891,20 @@ impl Elab {
     fn main_mismatches(&mut self, cx: &Cx, params: &[(Name, Val)], result_name: &str, res: &Val) -> Vec<String> {
         let ty = |e: &Self, m: &str, n: &str| e.g.tys.iter().position(|t| &*t.module == m && &*t.name == n).map(|i| Val::TyCon(TyId(i as u32), vec![].into()));
         let wk = self.g.well_known.clone();
-        let (Some(system), Some(exit), Some(string), Some(list)) =
-            (ty(self, "std.system", "System"), ty(self, "std.system", "ExitCode"), wk.string, wk.list)
+        let (Some(system), Some(exit), Some(_), Some(list)) =
+            (ty(self, "std.system", "System"), ty(self, "std.system", "ExitCode"), wk.bytes, wk.list)
         else {
             return Vec::new();
         };
-        let args = Val::TyCon(list, vec![Val::TyCon(string, vec![].into())].into());
+        // The arguments as the operating system gives them: bytes (§13.4).
+        let args = Val::TyCon(list, vec![self.bytes()].into());
         let lvl = cx.lvl();
         let mut wrong: Vec<String> = Vec::new();
         if params.len() != 2 {
             let plural = if params.len() == 1 { "" } else { "s" };
             wrong.push(format!("it takes {} parameter{plural}, not 2", params.len()));
         } else {
-            for ((name, have), (want, shown)) in params.iter().zip([(args, "List String"), (system, "System")]) {
+            for ((name, have), (want, shown)) in params.iter().zip([(args, "List Bytes"), (system, "System")]) {
                 if unify(&self.g, lvl, &want, have).is_err() {
                     let is = self.show_val(cx, have);
                     let why = if crate::core::plain(&is) == "Bool" { " (a name alone among the constraints is a condition, so a `Bool`)" } else { "" };
@@ -899,9 +914,10 @@ impl Elab {
                 }
             }
         }
-        let future = wk.future.map(|f| Val::TyCon(f, vec![exit.clone()].into()));
-        if unify(&self.g, lvl, &exit, res).is_err() && !future.is_some_and(|f| unify(&self.g, lvl, &f, res).is_ok()) {
-            wrong.push(format!("`{result_name}` is `{}`, not `ExitCode`", self.show_val(cx, res)));
+        // An action giving the exit code (§8.2).
+        let action = self.ty_val(wk.io, vec![exit]);
+        if unify(&self.g, lvl, &action, res).is_err() {
+            wrong.push(format!("`{result_name}` is `{}`, not `Io ExitCode`", self.show_val(cx, res)));
         }
         wrong
     }
@@ -912,7 +928,7 @@ impl Elab {
         for w in &wrong[1..] {
             d = d.with_note(w.clone());
         }
-        d = d.with_note("`main` is `fn main args sys -> code : args~List String, sys~System, code~ExitCode` (or a `Future ExitCode`); a type left out is that one");
+        d = d.with_note("`main` is `fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode`; a type left out is that one");
         self.err(match help {
             Some(h) => d.with_help(h),
             None => d,
@@ -1181,7 +1197,7 @@ impl Elab {
                         continue;
                     }
                     let p = self.elab_pred(&mut cx, e, false);
-                    let v = self.eval(&cx, &p.tm);
+                    let v = self.fact(&cx, &p.tm);
                     cx.assume(v);
                     preds.push(p);
                 }
@@ -1253,7 +1269,7 @@ impl Elab {
                 conds.push(Some(text));
             }
             for p in self.alias_preds.get(did).cloned().unwrap_or_default() {
-                let v = self.eval(&all, &p.tm);
+                let v = self.fact(&all, &p.tm);
                 all.assume(v);
                 conds.push(Some(p.text));
             }
@@ -1369,7 +1385,7 @@ impl Elab {
         let mut conds = Vec::new();
         // The type's conditions on its parameters hold in its fields (#136).
         for p in self.ty_conds.get(&tid).cloned().unwrap_or_default() {
-            let v = self.eval(&cx, &p.tm);
+            let v = self.fact(&cx, &p.tm);
             cx.assume(v);
             conds.push(Some(p.text));
         }
@@ -1430,8 +1446,8 @@ impl Elab {
                 let ti = &self.g.tys[tid.0 as usize];
                 format!("{}.{}.{}", ti.module, ti.name, n.name)
             };
-            let ty = match self.class_mults.get(&key) {
-                Some(mults) => mult_params(&ty, mults),
+            let ty = match self.class_mults.get(&key).cloned() {
+                Some(mults) => self.mult_params(&mut cx.clone(), &ty, &mults),
                 None => ty,
             };
             let v = self.eval(&cx, &ty);
@@ -1477,7 +1493,7 @@ impl Elab {
                         continue;
                     }
                     let p = self.elab_pred(&mut cx, e, false);
-                    let v = self.eval(&cx, &p.tm);
+                    let v = self.fact(&cx, &p.tm);
                     cx.assume(v);
                     invs.push((p.tm, p.text, p.span, cx.lvl(), None, p.via));
                 }
@@ -1496,7 +1512,7 @@ impl Elab {
                 continue;
             }
             let p = self.elab_pred(&mut cx, e, false);
-            let v = self.eval(&cx, &p.tm);
+            let v = self.fact(&cx, &p.tm);
             cx.assume(v);
             invs.push((p.tm, p.text, p.span, cx.lvl(), None, p.via));
         }
@@ -1521,7 +1537,7 @@ impl Elab {
         let mut all = cx.clone();
         all.facts.truncate(conds.len());
         for p in &preds {
-            let v = self.eval(&all, &p.tm);
+            let v = self.fact(&all, &p.tm);
             all.assume(v);
             conds.push(Some(p.text.clone()));
         }
@@ -2326,6 +2342,28 @@ impl Elab {
         t
     }
 
+    /// A class function's field type with its `own` and `ghost` parameters
+    /// marked: the explicit parameters after its implicit type parameters,
+    /// in order. An `own` parameter of a function type is that function,
+    /// to call exactly once (§8.4), as in the function's signature.
+    fn mult_params(&self, cx: &mut Cx, t: &Tm, mults: &[Mult]) -> Tm {
+        let (x, m, i, a, b, o) = match t {
+            Tm::Pi(x, m, i @ Icit::Impl, a, b, o) => (x, *m, i, a.clone(), b, o),
+            Tm::Pi(x, m, i, a, b, o) if !mults.is_empty() => match mults[0] {
+                Mult::Many => (x, *m, i, a.clone(), b, o),
+                Mult::One => (x, Mult::One, i, self.action_type(cx, a).or_else(|| self.fn_type(cx, a)).map_or_else(|| a.clone(), Rc::new), b, o),
+                m => (x, m, i, a.clone(), b, o),
+            },
+            _ => return t.clone(),
+        };
+        let rest = if *i == Icit::Impl { mults } else { &mults[1..] };
+        let v = self.eval(cx, &a);
+        cx.bind(x, v, Mult::Zero);
+        let b = self.mult_params(cx, b, rest);
+        cx.pop();
+        Tm::Pi(x.clone(), m, *i, a, Rc::new(b), *o)
+    }
+
     /// The implied clauses of the type `e` (#385), each bound in `cx` as a
     /// dictionary: their names and types, each over the locals before it.
     pub fn implied_into(&mut self, cx: &mut Cx, e: &Expr) -> Vec<(Name, Tm)> {
@@ -2589,7 +2627,7 @@ impl Elab {
         // the body gets its facts its own way, so these are dropped after.
         let facts_before = cx.facts.len();
         for p in &preds {
-            let v = self.eval(&cx, &p.tm);
+            let v = self.fact(&cx, &p.tm);
             cx.assume(v);
         }
         let mut hyps = Vec::new();
@@ -2638,7 +2676,7 @@ impl Elab {
                 if named {
                     self.forall_ok -= 1;
                 }
-                let v = self.eval(&cx, &p.tm);
+                let v = self.fact(&cx, &p.tm);
                 cx.assume(v);
                 preds.push(p);
             }
@@ -2653,7 +2691,7 @@ impl Elab {
         // The types' conditions, from the preconditions only.
         cx.facts.truncate(facts_before);
         for p in preds.iter().filter(|p| !p.is_post) {
-            let v = self.eval(&cx, &p.tm);
+            let v = self.fact(&cx, &p.tm);
             cx.assume(v);
         }
         // Whether the preconditions can all hold (E0457).
@@ -2813,7 +2851,7 @@ impl Elab {
                         self.resource_vars.insert((*did, name), (span, shown));
                     }
                     let builtin = is_builtin(body);
-                    if builtin && (self.signature_effects(*did) || self.never_known(*did)) {
+                    if builtin && self.never_known(*did) {
                         self.g.run_time_only.borrow_mut().insert(*did);
                     }
                     if builtin && !self.stdlib_mode {
@@ -2822,7 +2860,10 @@ impl Elab {
                             "`__builtin` bodies are only allowed in the standard library",
                             body.result.span,
                         ));
-                    } else if builtin && checkers_rt::builtins::symbol(&format!("{}.{}", self.cur, name.name)).is_none() {
+                    } else if builtin
+                        && checkers_rt::builtins::symbol(&format!("{}.{}", self.cur, name.name)).is_none()
+                        && !crate::native::ir::COMPILED.contains(&format!("{}.{}", self.cur, name.name).as_str())
+                    {
                         self.err(
                             Diagnostic::error(
                                 "E0361",
@@ -3041,11 +3082,20 @@ impl Elab {
                             continue;
                         }
                     }
-                    self.lemma_lets(&mut sig.cx, lets);
-                    self.forall_ok += 1;
-                    let ens = self.elab_pred(&mut sig.cx, ensures, false);
-                    self.forall_ok -= 1;
-                    self.solve_deferred();
+                    let ens = match self.lemma_stmts.remove(did) {
+                        Some((cx, ens)) => {
+                            sig.cx = cx;
+                            ens
+                        }
+                        None => {
+                            self.lemma_lets(&mut sig.cx, lets);
+                            self.forall_ok += 1;
+                            let ens = self.elab_pred(&mut sig.cx, ensures, false);
+                            self.forall_ok -= 1;
+                            self.solve_deferred();
+                            ens
+                        }
+                    };
                     let goal = self.eval(&sig.cx, &ens.tm);
                     match proof {
                         None => {
@@ -3129,7 +3179,7 @@ impl Elab {
             // They were elaborated with a (lemma-less) result in scope.
             let mut with_result = cx.clone();
             with_result.bind("_result", Val::Univ(0), Mult::Zero);
-            let hyps: Vec<Val> = sig.preds.iter().map(|p| self.eval(&with_result, &p.tm)).collect();
+            let hyps: Vec<Val> = sig.preds.iter().map(|p| self.fact(&with_result, &p.tm)).collect();
             for v in hyps {
                 cx.assume(v);
             }
@@ -3157,6 +3207,7 @@ impl Elab {
             let ens = self.elab_pred(&mut cx, ensures, true);
             self.forall_ok -= 1;
             self.solve_deferred();
+            self.lemma_stmts.insert(*did, (cx, ens.clone()));
             let spec = Spec {
                 preds: sig.preds.clone(),
                 n_binders: sig.binders.len(),
@@ -3213,7 +3264,7 @@ impl Elab {
         }
         self.assume_teqs(eqs);
         for (k, p) in sig.preds.iter().enumerate().filter(|(_, p)| !p.is_post) {
-            let v = eval(&self.g, &env, &p.tm);
+            let v = self.stated(|| eval(&self.g, &env, &p.tm));
             if let Some((n, _)) = sig.hyps.iter().find(|(_, i)| *i == k) {
                 self.cur_hyps.push((n.clone(), v.clone()));
             }
@@ -3467,19 +3518,6 @@ fn head_meta(t: &Tm) -> Option<MetaId> {
 fn case_arms(c: &CaseTm) -> impl Iterator<Item = (usize, &Tm)> {
     let branches = c.branches.iter().map(|(_, n, b)| (*n, b));
     branches.chain(c.lits.iter().map(|(_, b)| (0, b))).chain(c.default.iter().map(|b| (0, b)))
-}
-
-/// A class function's field type with its `own` and `ghost` parameters
-/// marked: the explicit parameters after its implicit type parameters, in order.
-fn mult_params(t: &Tm, mults: &[Mult]) -> Tm {
-    match t {
-        Tm::Pi(x, m, Icit::Impl, a, b, o) => Tm::Pi(x.clone(), *m, Icit::Impl, a.clone(), Rc::new(mult_params(b, mults)), *o),
-        Tm::Pi(x, m, i, a, b, o) if !mults.is_empty() => {
-            let m = if mults[0] == Mult::Many { *m } else { mults[0] };
-            Tm::Pi(x.clone(), m, *i, a.clone(), Rc::new(mult_params(b, &mults[1..])), *o)
-        }
-        _ => t.clone(),
-    }
 }
 
 /// `p` as a call `pred a0 a1 …` with the refinement's subject (`Var 0`) as

@@ -154,7 +154,7 @@ pub fn keywords(p: &Place) -> Vec<&'static str> {
             if p.proof {
                 k.extend(["auto", "admit"]);
             } else {
-                k.extend(["when", "try", "par"]);
+                k.extend(["when", "do", "par"]);
             }
             if *first {
                 k.push("decreasing");
@@ -165,7 +165,7 @@ pub fn keywords(p: &Place) -> Vec<&'static str> {
             if p.proof {
                 k.extend(["have", "auto", "admit"]);
             } else {
-                k.extend(["try", "par"]);
+                k.extend(["do", "par"]);
             }
         }
         PlaceKind::Cond => k.extend(["forall", "if", "match"]),

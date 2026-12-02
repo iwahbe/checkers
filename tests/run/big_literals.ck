@@ -3,6 +3,7 @@ module big_literals
 # Number literals of any size: `Int` and `Nat` have no fixed size.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 
@@ -37,14 +38,15 @@ check value * value / value == value
 fn line s term : s~String, term~Term
     terminal.print_line s term
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    line (debug value) term
-    line (debug above) term
-    line (debug (-170141183460469231731687303715884105728)) term
-    line (debug 0x1_0000_0000_0000_0000_0000_0000_0000_0000) term
-    line (name (pow 2 127)) term
-    line (name (pow 2 200)) term
-    line (name (-value - 1)) term
-    line (name 3) term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        line (debug value) term
+        line (debug above) term
+        line (debug (-170141183460469231731687303715884105728)) term
+        line (debug 0x1_0000_0000_0000_0000_0000_0000_0000_0000) term
+        line (name (pow 2 127)) term
+        line (name (pow 2 200)) term
+        line (name (-value - 1)) term
+        line (name 3) term
+        pure Success

@@ -6,13 +6,14 @@ module unboxed_results
 # literal results, records, a tuple whose last component is a tuple, a
 # value also needed whole, a function used as a closure, functions calling
 # each other in tail position, a failure (a division by zero, checked
-# because it rests on an `admit`, §13.3), and arguments with effects.
+# because it rests on an `admit`, §13.3), and arguments that actions gave.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 
-fn digit xs -> r : xs~List Int, r~Result (Int, List Int) String
+fn digit xs -> r : xs~List Int, r~Result String (Int, List Int)
     match xs
         []        -> Err "end"
         x :: rest -> if x < 10 then Ok (x, rest) else Err ("not a digit: " ++ debug x)
@@ -67,11 +68,11 @@ fn by_closure n -> s : n~Int, s~String
         None        -> "none"
 
 # Calling each other in tail position: one layout.
-fn even_steps n k -> r : n~Nat, k~Int, r~Result (Int, Int) Int
+fn even_steps n k -> r : n~Nat, k~Int, r~Result Int (Int, Int)
     decreasing n
     if n == 0 then Ok (k, 0) else odd_steps (n - 1) (k + 1)
 
-fn odd_steps n k -> r : n~Nat, k~Int, r~Result (Int, Int) Int
+fn odd_steps n k -> r : n~Nat, k~Int, r~Result Int (Int, Int)
     decreasing n
     if n == 0 then Err k else even_steps (n - 1) (k + 2)
 
@@ -100,36 +101,40 @@ fn by_failure xs -> s : xs~List Int, s~String
         Some (a, b) -> debug a ++ " " ++ debug b
         None        -> "none"
 
-fn say s n term -> r : s~String, n~Int, term~Term, r~Int
-    terminal.print_line s term
-    n
+fn say s n term -> r : s~String, n~Int, term~Term, r~Io Int
+    do
+        terminal.print_line s term
+        pure n
 
 fn order a b -> r : a~Int, b~Int, r~Option (Int, Int)
     if a > b then Some (a, b) else Some (b, a)
 
-fn line s term : s~String, term~Term
+fn line s term -> r : s~String, term~Term, r~Io Unit
     terminal.print_line s term
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let term = sys.term
-    line (by_sum [1, 2, 3]) term
-    line (by_sum [4]) term
-    line (by_sum [12]) term
-    line (by_sum []) term
-    line (debug (by_field 5)) term
-    line (by_three 1) term
-    line (by_rest 1) term
-    line (by_whole 8) term
-    line (by_whole 7) term
-    line (by_closure 10) term
-    line (by_closure 11) term
-    line (by_steps 1000001) term
-    line (by_steps 1000000) term
-    line (by_failure [1, 2]) term
-    line (by_failure [1, 2, 3]) term
-    let t = match order (say "a" 1 term) (say "b" 2 term)
-        Some (x, y) -> debug x ++ " " ++ debug y
-        None        -> "none"
-    line t term
-    line (by_failure [1, 2, 0]) term
-    Success
+    do
+        line (by_sum [1, 2, 3]) term
+        line (by_sum [4]) term
+        line (by_sum [12]) term
+        line (by_sum []) term
+        line (debug (by_field 5)) term
+        line (by_three 1) term
+        line (by_rest 1) term
+        line (by_whole 8) term
+        line (by_whole 7) term
+        line (by_closure 10) term
+        line (by_closure 11) term
+        line (by_steps 1000001) term
+        line (by_steps 1000000) term
+        line (by_failure [1, 2]) term
+        line (by_failure [1, 2, 3]) term
+        a <- say "a" 1 term
+        b <- say "b" 2 term
+        let t = match order a b
+            Some (x, y) -> debug x ++ " " ++ debug y
+            None        -> "none"
+        line t term
+        line (by_failure [1, 2, 0]) term
+        pure Success

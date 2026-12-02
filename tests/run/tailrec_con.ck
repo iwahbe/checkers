@@ -3,6 +3,7 @@
 module tailrec_con
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.list (length)
@@ -31,26 +32,42 @@ fn walk t -> r : t~Tree, r~List Nat
         Leaf       -> []
         Node l x r -> walk l ++ [x] ++ walk r
 
-fn noisy n term -> r : n~Nat, term~Term, r~Nat
-    terminal.print_line (debug n) term
-    n
+fn noisy n term -> r : n~Nat, term~Term, r~Io Nat
+    do
+        terminal.print_line (debug n) term
+        pure n
 
 enum Chain
     End
     Link rest x : rest~Chain, x~Nat
 
 # A field after the call that does something: it runs after the call.
-fn after n term -> r : n~Nat, term~Term, r~Chain
-    if n == 0 then End else Link (after (n - 1) term) (noisy n term)
+fn after n term -> r : n~Nat, term~Term, r~Io Chain
+    if n == 0
+        pure End
+    else
+        do
+            rest <- after (n - 1) term
+            x <- noisy n term
+            pure (Link rest x)
 
 # A field before the call: it runs before.
-fn before n term -> r : n~Nat, term~Term, r~List Nat
-    if n == 0 then [] else noisy n term :: before (n - 1) term
+fn before n term -> r : n~Nat, term~Term, r~Io (List Nat)
+    if n == 0
+        pure []
+    else
+        do
+            x <- noisy n term
+            rest <- before (n - 1) term
+            pure (x :: rest)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    terminal.print_line (debug (length (build 10000000))) term
-    terminal.print_line (debug (walk (insert_all [5, 2, 8, 1, 9, 3, 7] Leaf))) term
-    terminal.print_line (debug (after 3 term)) term
-    terminal.print_line (debug (before 3 term)) term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        terminal.print_line (debug (length (build 10000000))) term
+        terminal.print_line (debug (walk (insert_all [5, 2, 8, 1, 9, 3, 7] Leaf))) term
+        chain <- after 3 term
+        terminal.print_line (debug chain) term
+        numbers <- before 3 term
+        terminal.print_line (debug numbers) term
+        pure Success

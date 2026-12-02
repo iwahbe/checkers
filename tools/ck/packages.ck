@@ -5,6 +5,7 @@
 module ck.packages
 
 import std.system (Env, Proc)
+import std.io (Io)
 import std.terminal (Term)
 import std.files (Fs)
 import std.env
@@ -73,39 +74,49 @@ export partial fn join base d -> r : base~String, d~String, r~String
 
 # ── Running programs ─────────────────────────────────────────────────────────
 
-partial fn run program args c -> ok : program~String, args~List String, c~Caps, ok~Bool
-    match proc.exec program args c.proc
-        Ok n  -> n == 0
-        Err _ -> False
+partial fn run program args c -> ok : program~String, args~List String, c~Caps, ok~Io Bool
+    do
+        ran <- proc.exec program args c.proc
+        match ran
+            Ok n  -> pure (n == 0)
+            Err _ -> pure False
 
-partial fn exists dir c -> r : dir~String, c~Caps, r~Bool
-    match files.list dir c.fs
-        Ok _  -> True
-        Err _ -> False
+partial fn exists dir c -> r : dir~String, c~Caps, r~Io Bool
+    do
+        listed <- files.list dir c.fs
+        match listed
+            Ok _  -> pure True
+            Err _ -> pure False
 
 # The first line of a file.
 partial fn first_line b i -> r : b~Bytes, i~Nat, r~Nat
     if i < len b and b[i] != '\n' and b[i] != '\r' then first_line b (i + 1) else i
 
-partial fn read_line path c -> r : path~String, c~Caps, r~Option String
-    match files.read path c.fs
-        Ok b  ->
-            let s = piece b 0 (first_line b 0)
-            if s == "" then None else Some s
-        Err _ -> None
+partial fn read_line path c -> r : path~String, c~Caps, r~Io (Option String)
+    do
+        read <- files.read path c.fs
+        match read
+            Ok b  ->
+                let s = piece b 0 (first_line b 0)
+                pure (if s == "" then None else Some s)
+            Err _ -> pure None
 
 # ── Git ──────────────────────────────────────────────────────────────────────
 
 # `$XDG_CACHE_HOME/checkers/packages`, else `~/.cache/…`.
-export partial fn cache c -> r : c~Caps, r~Result String String
-    match env.get "XDG_CACHE_HOME" c.env
-        Some d -> if d != "" then Ok (d ++ "/checkers/packages") else home c
-        None   -> home c
+export partial fn cache c -> r : c~Caps, r~Io (Result String String)
+    do
+        xdg <- env.get "XDG_CACHE_HOME" c.env
+        match xdg
+            Some d -> if d != "" then pure (Ok (d ++ "/checkers/packages")) else home c
+            None   -> home c
 
-partial fn home c -> r : c~Caps, r~Result String String
-    match env.get "HOME" c.env
-        Some h -> Ok (h ++ "/.cache/checkers/packages")
-        None   -> Err "neither XDG_CACHE_HOME nor HOME is set, so there is nowhere to keep git dependencies"
+partial fn home c -> r : c~Caps, r~Io (Result String String)
+    do
+        found <- env.get "HOME" c.env
+        match found
+            Some h -> pure (Ok (h ++ "/.cache/checkers/packages"))
+            None   -> pure (Err "neither XDG_CACHE_HOME nor HOME is set, so there is nowhere to keep git dependencies")
 
 fn tag v -> s : v~Version, s~String
     "v" ++ manifest.show v
@@ -122,93 +133,122 @@ partial fn line_start b j -> r : b~Bytes, j~Nat, r~Nat
     if j > 0 and j <= len b and b[j - 1] != '\n' then line_start b (j - 1) else j
 
 # Run git: the first line of its output, or what it said went wrong.
-partial fn git args c -> r : args~List String, c~Caps, r~Result String String
-    match proc.run "git" args b"" c.proc
-        Err e -> Err ("can't run git: " ++ files.describe e)
-        Ok o  ->
-            if o.code == 0
-                Ok (piece o.stdout 0 (first_line o.stdout 0))
-            else
-                Err (last_line o.stderr)
+partial fn git args c -> r : args~List String, c~Caps, r~Io (Result String String)
+    do
+        ran <- proc.run "git" args b"" c.proc
+        match ran
+            Err e -> pure (Err ("can't run git: " ++ files.describe e))
+            Ok o  ->
+                if o.code == 0
+                    pure (Ok (piece o.stdout 0 (first_line o.stdout 0)))
+                else
+                    pure (Err (last_line o.stderr))
 
 # Clone `url` into `tmp` (replacing whatever is there) and check out `rev`.
-partial fn clone url rev tmp c -> r : url~String, rev~String, tmp~String, c~Caps, r~Result String String
-    if not (run "rm" ["-rf", tmp] c)
-        Err ("can't remove " ++ tmp)
-    else
-        match git ["clone", "--quiet", url, tmp] c
-            Err e -> Err e
-            Ok _  -> git ["-C", tmp, "-c", "advice.detachedHead=false", "checkout", "--quiet", rev] c
+partial fn clone url rev tmp c -> r : url~String, rev~String, tmp~String, c~Caps, r~Io (Result String String)
+    do
+        removed <- run "rm" ["-rf", tmp] c
+        if not removed
+            pure (Err ("can't remove " ++ tmp))
+        else
+            do
+                cloned <- git ["clone", "--quiet", url, tmp] c
+                match cloned
+                    Err e -> pure (Err e)
+                    Ok _  -> git ["-C", tmp, "-c", "advice.detachedHead=false", "checkout", "--quiet", rev] c
 
 # `name` at version `v`: its directory and commit. `known` is the commit if
 # the lock file or the cache already says which it is.
 export partial fn fetch name url v known c -> r : name~PackageName, url~String, v~Version, known~Option String,
-                                                  c~Caps, r~Result (String, String) String
-    match cache c
-        Err e    -> Err e
-        Ok cache ->
-            let base = cache ++ "/" ++ name
-            let remembered = base ++ "/" ++ tag v ++ ".commit"
-            let commit = match known
-                Some k -> Some k
-                None   -> read_line remembered c
-            match commit
-                Some k ->
-                    let dir = base ++ "/" ++ k
-                    if exists dir c
-                        Ok (dir, k)
-                    else
-                        fetch_into name url v k base c
-                None   -> fetch_tag name url v base remembered c
+                                                  c~Caps, r~Io (Result String (String, String))
+    do
+        cached <- cache c
+        match cached
+            Err e    -> pure (Err e)
+            Ok cache ->
+                let base = cache ++ "/" ++ name
+                let remembered = base ++ "/" ++ tag v ++ ".commit"
+                do
+                    commit <- match known
+                        Some k -> pure (Some k)
+                        None   -> read_line remembered c
+                    match commit
+                        Some k ->
+                            let dir = base ++ "/" ++ k
+                            do
+                                there <- exists dir c
+                                if there
+                                    pure (Ok (dir, k))
+                                else
+                                    fetch_into name url v k base c
+                        None   -> fetch_tag name url v base remembered c
 
-partial fn announce name url v c -> r : name~PackageName, url~String, v~Version, c~Caps, r~Unit
+partial fn announce name url v c -> r : name~PackageName, url~String, v~Version, c~Caps, r~Io Unit
     terminal.eprint_line ("checkers: fetching " ++ name ++ " " ++ manifest.show v ++ " from " ++ url) c.term
 
 partial fn fetch_into name url v k base c -> r : name~PackageName, url~String, v~Version, k~String,
-                                                 base~String, c~Caps, r~Result (String, String) String
+                                                 base~String, c~Caps, r~Io (Result String (String, String))
     let tmp = base ++ "/.fetching"
-    announce name url v c
-    if not (run "mkdir" ["-p", base] c)
-        Err ("can't create " ++ base)
-    else
-        match clone url k tmp c
-            Err e -> Err ("could not fetch `" ++ name ++ "` at commit " ++ k ++ " from " ++ url ++ ": " ++ e)
-            Ok _  ->
-                if run "mv" [tmp, base ++ "/" ++ k] c
-                    Ok (base ++ "/" ++ k, k)
-                else
-                    Err ("could not move `" ++ name ++ "` into " ++ base ++ "/" ++ k)
+    do
+        announce name url v c
+        made <- run "mkdir" ["-p", base] c
+        if not made
+            pure (Err ("can't create " ++ base))
+        else
+            do
+                cloned <- clone url k tmp c
+                match cloned
+                    Err e -> pure (Err ("could not fetch `" ++ name ++ "` at commit " ++ k ++ " from " ++ url ++ ": " ++ e))
+                    Ok _  ->
+                        do
+                            moved <- run "mv" [tmp, base ++ "/" ++ k] c
+                            if moved
+                                pure (Ok (base ++ "/" ++ k, k))
+                            else
+                                pure (Err ("could not move `" ++ name ++ "` into " ++ base ++ "/" ++ k))
 
 partial fn fetch_tag name url v base remembered c -> r : name~PackageName, url~String, v~Version,
                                                          base~String, remembered~String, c~Caps,
-                                                         r~Result (String, String) String
+                                                         r~Io (Result String (String, String))
     let tmp = base ++ "/.fetching"
-    announce name url v c
-    if not (run "mkdir" ["-p", base] c)
-        Err ("can't create " ++ base)
-    else
-        match clone url "HEAD" tmp c
-            Err e -> Err ("could not fetch `" ++ name ++ "` from " ++ url ++ ": " ++ e)
-            Ok _  ->
-                match git ["-C", tmp, "rev-parse", "--verify", "--quiet", "refs/tags/" ++ tag v ++ "^{commit}"] c
-                    Err _ ->
-                        let _ = run "rm" ["-rf", tmp] c
-                        Err ("`" ++ name ++ "`: " ++ url ++ " has no tag " ++ tag v)
-                    Ok k  ->
-                        match git ["-C", tmp, "-c", "advice.detachedHead=false", "checkout", "--quiet", k] c
-                            Err e -> Err ("`" ++ name ++ "`: can't check out " ++ tag v ++ ": " ++ e)
-                            Ok _  -> settle name tmp base k remembered c
+    do
+        announce name url v c
+        made <- run "mkdir" ["-p", base] c
+        if not made
+            pure (Err ("can't create " ++ base))
+        else
+            do
+                cloned <- clone url "HEAD" tmp c
+                match cloned
+                    Err e -> pure (Err ("could not fetch `" ++ name ++ "` from " ++ url ++ ": " ++ e))
+                    Ok _  ->
+                        do
+                            tagged <- git ["-C", tmp, "rev-parse", "--verify", "--quiet", "refs/tags/" ++ tag v ++ "^{commit}"] c
+                            match tagged
+                                Err _ ->
+                                    do
+                                        run "rm" ["-rf", tmp] c
+                                        pure (Err ("`" ++ name ++ "`: " ++ url ++ " has no tag " ++ tag v))
+                                Ok k  ->
+                                    do
+                                        out <- git ["-C", tmp, "-c", "advice.detachedHead=false", "checkout", "--quiet", k] c
+                                        match out
+                                            Err e -> pure (Err ("`" ++ name ++ "`: can't check out " ++ tag v ++ ": " ++ e))
+                                            Ok _  -> settle name tmp base k remembered c
 
 # Move a checkout into the cache under its commit, and remember the tag's commit.
 partial fn settle name tmp base k remembered c -> r : name~PackageName, tmp~String, base~String, k~String,
-                                                      remembered~String, c~Caps, r~Result (String, String) String
+                                                      remembered~String, c~Caps, r~Io (Result String (String, String))
     let dir = base ++ "/" ++ k
-    let placed = if exists dir c then run "rm" ["-rf", tmp] c else run "mv" [tmp, dir] c
-    if placed
-        let _ = files.write remembered (string.bytes (k ++ "\n")) c.fs
-        Ok (dir, k)
-    else
-        Err ("could not move `" ++ name ++ "` into " ++ dir)
+    do
+        there <- exists dir c
+        placed <- if there then run "rm" ["-rf", tmp] c else run "mv" [tmp, dir] c
+        if placed
+            do
+                files.write remembered (string.bytes (k ++ "\n")) c.fs
+                pure (Ok (dir, k))
+        else
+            pure (Err ("could not move `" ++ name ++ "` into " ++ dir))
 
 # ── Resolution ───────────────────────────────────────────────────────────────
 
@@ -269,14 +309,16 @@ partial fn locked lock name url v -> r : lock~List Locked, name~PackageName, url
                 PinnedGit u w k -> if l.name == name and u == url and w == v then Some k else locked rest name url v
                 PinnedPath _    -> locked rest name url v
 
-export partial fn read_manifest dir c -> r : dir~String, c~Caps, r~Result Manifest String
+export partial fn read_manifest dir c -> r : dir~String, c~Caps, r~Io (Result String Manifest)
     let path = if dir == "." then "checkers.json" else dir ++ "/checkers.json"
-    match files.read path c.fs
-        Err e   -> Err (path ++ ": " ++ files.describe e)
-        Ok text ->
-            match manifest.read text
-                Ok m  -> Ok m
-                Err p -> Err (manifest.describe path text p)
+    do
+        read <- files.read path c.fs
+        match read
+            Err e   -> pure (Err (path ++ ": " ++ files.describe e))
+            Ok text ->
+                match manifest.read text
+                    Ok m  -> pure (Ok m)
+                    Err p -> pure (Err (manifest.describe path text p))
 
 partial fn needs m base -> r : m~Manifest, base~String, r~List Need
     list.map (\d -> Need d base m.name) m.deps
@@ -287,41 +329,47 @@ export let TOOLCHAIN = Version 0 1 0
 # Visit every package version reached from `todo` (Go's minimal version
 # selection reads every manifest it reaches).
 partial fn visit root todo nodes lock c -> r : root~String, todo~List Need, nodes~List Node, lock~List Locked,
-                                               c~Caps, r~Result (List Node) String
+                                               c~Caps, r~Io (Result String (List Node))
     match todo
-        []        -> Ok nodes
+        []        -> pure (Ok nodes)
         n :: rest ->
             let name = n.dep.name
             let o = origin n.dep n.base
             match clash nodes name o
-                Some other -> Err ("two packages are called `" ++ name ++ "`: " ++ pin_origin other.pin ++ " (for `" ++ other.by ++ "`) and " ++ o ++ " (for `" ++ n.by ++ "`)")
+                Some other -> pure (Err ("two packages are called `" ++ name ++ "`: " ++ pin_origin other.pin ++ " (for `" ++ other.by ++ "`) and " ++ o ++ " (for `" ++ n.by ++ "`)"))
                 None       ->
-                    match place n lock c
-                        Err e       -> Err e
-                        Ok (dir, p) ->
-                            if visited nodes name p
-                                visit root rest nodes lock c
-                            else
-                                match read_manifest (join root dir) c
-                                    Err e -> Err e
-                                    Ok m  ->
-                                        if m.name != name
-                                            Err (dir ++ " is the package `" ++ m.name ++ "`, but `" ++ n.by ++ "` calls it `" ++ name ++ "`: a dependency's name must be its package's name")
-                                        else if manifest.older TOOLCHAIN m.toolchain
-                                            Err ("`" ++ name ++ "` needs checkers " ++ manifest.show m.toolchain ++ " or newer; this is " ++ manifest.show TOOLCHAIN)
-                                        else
-                                            visit root (rest ++ needs m dir) (Node name dir p m n.by :: nodes) lock c
+                    do
+                        placed <- place n lock c
+                        match placed
+                            Err e       -> pure (Err e)
+                            Ok (dir, p) ->
+                                if visited nodes name p
+                                    visit root rest nodes lock c
+                                else
+                                    do
+                                        read <- read_manifest (join root dir) c
+                                        match read
+                                            Err e -> pure (Err e)
+                                            Ok m  ->
+                                                if m.name != name
+                                                    pure (Err (dir ++ " is the package `" ++ m.name ++ "`, but `" ++ n.by ++ "` calls it `" ++ name ++ "`: a dependency's name must be its package's name"))
+                                                else if manifest.older TOOLCHAIN m.toolchain
+                                                    pure (Err ("`" ++ name ++ "` needs checkers " ++ manifest.show m.toolchain ++ " or newer; this is " ++ manifest.show TOOLCHAIN))
+                                                else
+                                                    visit root (rest ++ needs m dir) (Node name dir p m n.by :: nodes) lock c
 
 # Where the needed package is, fetching it if it's from git.
-partial fn place n lock c -> r : n~Need, lock~List Locked, c~Caps, r~Result (String, Pinned) String
+partial fn place n lock c -> r : n~Need, lock~List Locked, c~Caps, r~Io (Result String (String, Pinned))
     match n.dep.source
         Path p    ->
             let dir = join n.base p
-            Ok (dir, PinnedPath dir)
+            pure (Ok (dir, PinnedPath dir))
         Git url v ->
-            match fetch n.dep.name url v (locked lock n.dep.name url v) c
-                Ok (dir, k) -> Ok (dir, PinnedGit url v k)
-                Err e       -> Err e
+            do
+                fetched <- fetch n.dep.name url v (locked lock n.dep.name url v) c
+                match fetched
+                    Ok (dir, k) -> pure (Ok (dir, PinnedGit url v k))
+                    Err e       -> pure (Err e)
 
 # `1.0.0 (by `shared`)`.
 partial fn shown_at n -> s : n~Node, s~String
@@ -331,7 +379,7 @@ partial fn shown_at n -> s : n~Node, s~String
 
 # The chosen node for `name`: the highest version reached (git), or the
 # only one (path). An error if two major versions are needed.
-partial fn choose nodes name best -> r : nodes~List Node, name~PackageName, best~Option Node, r~Result Node String
+partial fn choose nodes name best -> r : nodes~List Node, name~PackageName, best~Option Node, r~Result String Node
     match nodes
         []        ->
             match best
@@ -366,7 +414,7 @@ partial fn has ps name -> r : ps~List Package, name~PackageName, r~Bool
 # The packages of the build: reached from the root through the chosen
 # versions only.
 partial fn build_list todo nodes acc -> r : todo~List PackageName, nodes~List Node, acc~List Package,
-                                            r~Result (List Package) String
+                                            r~Result String (List Package)
     match todo
         []           -> Ok acc
         name :: rest ->
@@ -384,14 +432,16 @@ export record Build
     root~Manifest
     packages~List Package
 
-partial fn read_lock root c -> r : root~String, c~Caps, r~Result (List Locked) String
+partial fn read_lock root c -> r : root~String, c~Caps, r~Io (Result String (List Locked))
     let path = join root "checkers.lock"
-    match files.read path c.fs
-        Err _   -> Ok []
-        Ok text ->
-            match manifest.read_lock text
-                Ok ls -> Ok ls
-                Err p -> Err (manifest.describe path text p)
+    do
+        read <- files.read path c.fs
+        match read
+            Err _   -> pure (Ok [])
+            Ok text ->
+                match manifest.read_lock text
+                    Ok ls -> pure (Ok ls)
+                    Err p -> pure (Err (manifest.describe path text p))
 
 partial fn insert p sorted -> r : p~Locked, sorted~List Locked, r~List Locked
     match sorted
@@ -417,46 +467,58 @@ partial fn pins ps acc -> r : ps~List Package, acc~List Locked, r~List Locked
         p :: rest -> pins rest (insert (Locked p.name p.pin) acc)
 
 # Write `checkers.lock` if it changed.
-partial fn write_lock root ps c -> r : root~String, ps~List Package, c~Caps, r~Result Unit String
+partial fn write_lock root ps c -> r : root~String, ps~List Package, c~Caps, r~Io (Result String Unit)
     let path = join root "checkers.lock"
     let text = string.bytes (manifest.render_lock (pins ps []))
-    let old = match files.read path c.fs
-        Ok b  -> b
-        Err _ -> b""
-    if old == text
-        Ok ()
-    else
-        match files.write path text c.fs
-            Ok _  -> Ok ()
-            Err e -> Err (path ++ ": " ++ files.describe e)
+    do
+        read <- files.read path c.fs
+        let old = match read
+            Ok b  -> b
+            Err _ -> b""
+        if old == text
+            pure (Ok ())
+        else
+            do
+                written <- files.write path text c.fs
+                match written
+                    Ok _  -> pure (Ok ())
+                    Err e -> pure (Err (path ++ ": " ++ files.describe e))
 
 # Read `checkers.json` in the current directory, resolve and fetch its
 # dependencies, and update `checkers.lock`.
-export partial fn resolve c -> r : c~Caps, r~Result Build String
+export partial fn resolve c -> r : c~Caps, r~Io (Result String Build)
     resolve_in "." c
 
 # The same for the package in `root`. Paths in its manifest and lock are
 # relative to `root`; its packages' directories, to the current directory.
-export partial fn resolve_in root c -> r : root~String, c~Caps, r~Result Build String
-    match read_manifest root c
-        Err e -> Err e
-        Ok m  ->
-            if manifest.older TOOLCHAIN m.toolchain
-                Err ("this package needs checkers " ++ manifest.show m.toolchain ++ " or newer; this is " ++ manifest.show TOOLCHAIN)
-            else
-                match read_lock root c
-                    Err e   -> Err e
-                    Ok lock ->
-                        match visit root (needs m ".") [] lock c
-                            Err e    -> Err e
-                            Ok nodes ->
-                                match build_list (list.map dep_name m.deps) nodes []
-                                    Err e -> Err e
-                                    Ok ps ->
-                                        let ps = reverse ps
-                                        match write_lock root ps c
-                                            Err e -> Err e
-                                            Ok _  -> Ok (Build m (list.map (from root) ps))
+export partial fn resolve_in root c -> r : root~String, c~Caps, r~Io (Result String Build)
+    do
+        read <- read_manifest root c
+        match read
+            Err e -> pure (Err e)
+            Ok m  ->
+                if manifest.older TOOLCHAIN m.toolchain
+                    pure (Err ("this package needs checkers " ++ manifest.show m.toolchain ++ " or newer; this is " ++ manifest.show TOOLCHAIN))
+                else
+                    do
+                        lock_read <- read_lock root c
+                        match lock_read
+                            Err e   -> pure (Err e)
+                            Ok lock ->
+                                do
+                                    reached <- visit root (needs m ".") [] lock c
+                                    match reached
+                                        Err e    -> pure (Err e)
+                                        Ok nodes ->
+                                            match build_list (list.map dep_name m.deps) nodes []
+                                                Err e -> pure (Err e)
+                                                Ok ps ->
+                                                    let ps = reverse ps
+                                                    do
+                                                        written <- write_lock root ps c
+                                                        match written
+                                                            Err e -> pure (Err e)
+                                                            Ok _  -> pure (Ok (Build m (list.map (from root) ps)))
 
 # A package whose directory is relative to `root`, with its directory
 # relative to the current directory.

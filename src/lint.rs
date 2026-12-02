@@ -288,12 +288,11 @@ impl Linter {
     fn block(&mut self, b: &Block) {
         for s in &b.stmts {
             match s {
-                Stmt::Let(p, e) => {
+                Stmt::Let(p, e) | Stmt::Bind(p, e) => {
                     self.pat(p);
                     self.expr(e);
                 }
-                Stmt::Have(e) | Stmt::Expr(e) | Stmt::HaveType(_, e) | Stmt::GhostLet(_, e) => self.expr(e),
-
+                Stmt::Have(e) | Stmt::Expr(e) | Stmt::Then(e) | Stmt::HaveType(_, e) | Stmt::GhostLet(_, e) => self.expr(e),
             }
         }
         self.expr(&b.result);
@@ -327,7 +326,7 @@ impl Linter {
                 self.expr(a);
                 self.expr(b);
             }
-            ExprKind::Neg(x) | ExprKind::Own(x) | ExprKind::SectionL(_, x) | ExprKind::SectionR(_, x) | ExprKind::Try(x) => self.expr(x),
+            ExprKind::Neg(x) | ExprKind::Own(x) | ExprKind::SectionL(_, x) | ExprKind::SectionR(_, x) => self.expr(x),
             ExprKind::Field(x, _) => self.expr(x),
             ExprKind::Forall(vs, cs) => {
                 vs.iter().for_each(|v| self.snake(v, "variable"));
@@ -356,7 +355,7 @@ impl Linter {
                 ps.iter().for_each(|p| self.pat(p));
                 self.expr(b);
             }
-            ExprKind::Block(b) => self.block(b),
+            ExprKind::Block(b) | ExprKind::Do(b) => self.block(b),
             ExprKind::Template(t, ps) => {
                 self.expr(t);
                 ps.iter().flat_map(|p| p.exprs()).for_each(|x| self.expr(x));

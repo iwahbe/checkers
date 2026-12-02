@@ -2,6 +2,7 @@
 module admitted
 
 import std.system (System, ExitCode)
+import std.io (Io)
 
 fn double n -> m : n~Nat, m~Nat, m == n + n
     n + n
@@ -11,6 +12,6 @@ lemma double_even n : n~Nat
     proof
         admit
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     have double_even 3
-    Success
+    pure Success

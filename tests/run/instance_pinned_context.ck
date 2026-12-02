@@ -5,6 +5,7 @@ module instance_pinned_context
 # erased there, so the instance builds on its context's instance.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -21,7 +22,8 @@ instance Make (List a) : Make a
             Some v -> Some [v]
             None   -> None
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    terminal.print_line (debug (Make.make 5 (List (List Int)))) term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        terminal.print_line (debug (Make.make 5 (List (List Int)))) term
+        pure Success

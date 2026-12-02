@@ -80,6 +80,11 @@ impl Elab {
     }
 
     pub fn check(&mut self, cx: &mut Cx, e: &Expr, expected: &Val, tail: bool) -> Tm {
+        // `f x $ y` is `f x y`, checked as the application is.
+        if let ExprKind::Binary(Op::Dollar, l, r) = &e.kind {
+            let app = mk(ExprKind::App(l.clone(), r.clone()), e.span);
+            return self.check(cx, &app, expected, tail);
+        }
         // A copied default's reference to a class's function (#338).
         if let ExprKind::Var(n) = &e.kind {
             if let Some(r) = self.default_ref(n) {
@@ -90,7 +95,7 @@ impl Elab {
         // A value the function returns: its postconditions must hold of it (§7.1).
         let returned = tail
             && self.post_target.is_some()
-            && !matches!(e.kind, ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Block(..) | ExprKind::Try(_));
+            && !matches!(e.kind, ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Block(..));
         // An `if`, `match` or block passes the expected type to each branch,
         // which meets any refinement in it; where refinements are not imposed
         // (an operator's operand, #554), the branches get the type without them.
@@ -176,90 +181,13 @@ impl Elab {
             // A branch whose type is inferred: its lambda's type is too,
             // below, from what it holds (§8.4).
             (ExprKind::Lambda(pats, body), Val::Pi(_, m, Icit::Expl, a, c, once)) if self.join_of(expected).is_none() => {
-                let map_sub = self.map_elem_sub.take();
-                let p = &pats[0];
-                let (name, simple) = match &p.kind {
-                    ast::PatKind::Var(n) => (n.clone(), true),
-                    ast::PatKind::Wild => ("_".to_string(), true),
-                    _ => (format!("$arg{}", cx.lvl()), false),
-                };
-                let v = Val::var(cx.lvl());
-                let nm = self.binder_name(&name, p.span);
-                // Whether `own` here means anything is decided once the
-                // parameter's type is known, by the usage check (#672 b).
-                if *m == Mult::One {
-                    self.lam_domains.insert(Rc::as_ptr(&nm) as *const u8 as usize, ((**a).clone(), cx.lvl()));
-                }
-                // A domain with an inline refinement (`(x~a, contains xs x)`,
-                // `(i~Nat, i < n)`): the parameter has its base type and the
-                // predicates as facts, so a type inferred from it (`map (\x
-                // -> x) xs`) doesn't gain the refinement.
-                let anon = match self.refined_alias(a) {
-                    Some((d, args)) if self.is_direct_alias(a) && is_anon_alias(&self.g, d) => {
-                        unfold(&self.g, a).map(|base| (base, self.alias_chain(None, d, args)))
-                    }
-                    _ => None,
-                };
-                let pty = anon.as_ref().map_or_else(|| (**a).clone(), |(base, _)| base.clone());
-                let l = cx.bind(&name, pty, *m);
-                // Its type equations hold in the body (SPEC §9.3).
-                let givens_before = match self.refined_alias(a) {
-                    Some((d, args)) if anon.is_some() => {
-                        let eqs = self.alias_givens(d, &args, &Val::var(l));
-                        self.assume_teqs(eqs)
-                    }
-                    _ => self.givens.len(),
-                };
-                if let Some((_, preds)) = anon {
-                    for c in preds {
-                        let mut env = c.args;
-                        env.push(Val::var(l));
-                        let f = self.inst_pred(&c.pred, env);
-                        cx.assume(f);
-                    }
-                }
-                cx.locals[l].sub = map_sub.map(|e| e.p);
-                cx.locals[l].sub_cond = map_sub.and_then(|e| e.cond);
-                if simple && name != "_" {
-                    self.bound_at(cx, l, p.span);
-                }
-                let body_ty = apply_closure(&self.g, c, v);
-                let rest: Expr = if pats.len() > 1 {
-                    mk(ExprKind::Lambda(pats[1..].to_vec(), body.clone()), e.span)
-                } else {
-                    (**body).clone()
-                };
-                // A lambda's results are not the function's.
-                let saved_post = self.post_target.take();
-                let saved_result = std::mem::replace(&mut self.fn_result, false);
-                let t = if simple {
-                    self.check(cx, &rest, &body_ty, true)
-                } else {
-                    let scrut = mk(ExprKind::Var(name.clone()), p.span);
-                    let arm = vec![(p.clone(), None, ArmBody::Expr(&rest))];
-                    self.elab_match(cx, &scrut, arm, Some(&body_ty), true, p.span).0
-                };
-                self.post_target = saved_post;
-                self.fn_result = saved_result;
-                self.givens.truncate(givens_before);
-                cx.pop();
-                let lam = Tm::Lam(nm, *m, Icit::Expl, Rc::new(t));
-                // A closure that holds what must be used exactly once, where
-                // a function that may be called any number of times is
-                // expected (§8.4).
-                if !*once && self.holds_once(cx, &lam, 0).is_some() {
-                    let given = match quote(&self.g, cx.lvl(), &exp) {
-                        Tm::Pi(x, m, i, a, b, _) => self.eval(cx, &Tm::Pi(x, m, i, a, b, true)),
-                        _ => exp.clone(),
-                    };
-                    self.once_into_many(cx, &exp, &given, &lam, e.span, tail);
-                }
-                lam
+                let (m, a, c, once) = (*m, (**a).clone(), c.clone(), *once);
+                self.lambda_against(cx, e.span, pats, ArmBody::Expr(body), (m, &a, &c, once), &exp, tail)
             }
             (ExprKind::If(c, t, f), _) => {
                 let b = self.bool_ty();
                 let ct = self.check(cx, c, &b, false);
-                let cv = self.eval(cx, &ct);
+                let cv = self.fact(cx, &ct);
                 let saved = cx.facts.len();
                 cx.assume(self.is_bool(cv.clone(), true));
                 self.probe(cx, c.span, ProbeKind::Then, t.span, saved);
@@ -276,12 +204,7 @@ impl Elab {
                 self.elab_match(cx, s, arms_in, Some(expected), tail, e.span).0
             }
             (ExprKind::Block(b), _) => self.check_block(cx, b, expected, tail),
-            (ExprKind::Try(x), _) => {
-                if !tail {
-                    self.try_not_tail(e.span);
-                }
-                self.check(cx, x, &exp, tail)
-            }
+            (ExprKind::Do(b), _) => self.check_do(cx, b, expected, e.span, tail),
             (ExprKind::Lit(ast::Lit::Int(s)), Val::TyCon(id, _))
                 if Some(*id) == self.g.well_known.int =>
             {
@@ -402,13 +325,23 @@ impl Elab {
                 if let Some(u) = &unrefined {
                     let _ = unify(&self.g, cx.lvl(), u, &shared);
                 }
+                // An instance's function in its dictionary may take `own` a
+                // function the class's takes without it (§9.8).
+                let shared = match self.refined_in_dict(t.head()) {
+                    true => self.own_params_as_class(cx, expected, &shared).unwrap_or(shared),
+                    false => shared,
+                };
                 if !self.unify_at(cx, expected, &shared, e.span, "this expression") {
                     return Tm::Error;
                 }
                 // A function used exactly once, where one that may be called
                 // any number of times is expected (§8.4).
-                if self.once_lost(cx.lvl(), &ty, expected) && !self.join_once(cx, expected, &ty) {
-                    self.once_into_many(cx, expected, &ty, &t, e.span, tail);
+                if self.once_lost(cx.lvl(), &ty, expected) && !self.join_once(cx, expected, &ty) && !(tail && self.held_by_caller(cx.lvl(), &ty, expected)) {
+                    match &mut self.own_later {
+                        // Decided once the instance is known.
+                        Some((s, skipped)) if s.start <= e.span.start && e.span.end <= s.end && skipped.is_none() => *skipped = Some((expected.clone(), ty.clone(), t.clone(), e.span, tail)),
+                        _ => self.once_into_many(cx, expected, &ty, &t, e.span, tail),
+                    }
                 }
                 // A refinement inside a type argument is never gained (#554).
                 // An instance's function with a signature of its own, in its
@@ -507,7 +440,12 @@ impl Elab {
         match &e.kind {
             ExprKind::When(w) => {
                 let t = self.elab_when(cx, w);
-                (t, self.unit())
+                let unit = self.unit();
+                // A body that uses a resource moves it into the behaviour:
+                // the action holds it (§8.5).
+                let holds = matches!(&t, Tm::PrimApp(_, xs) if xs.iter().any(|x| self.holds_once(cx, x, 0).is_some()));
+                let io = if holds { self.g.well_known.io_once } else { self.g.well_known.io };
+                (t, self.ty_val(io, vec![unit]))
             }
             ExprKind::Forall(..) => self.elab_forall(cx, e),
             ExprKind::Var(n) => {
@@ -596,6 +534,10 @@ impl Elab {
             // `own (a -> b)`: a function used exactly once (§8.4).
             ExprKind::Own(x) => {
                 let t = self.elab_type(cx, x);
+                // `own (Io a)`: an action run exactly once.
+                if let Some(a) = self.action_type(cx, &t) {
+                    return (a, Val::Univ(0));
+                }
                 match self.fn_type(cx, &t) {
                     Some(f) => (f, Val::Univ(0)),
                     None => {
@@ -752,6 +694,13 @@ impl Elab {
                 let saved_result = std::mem::replace(&mut self.fn_result, false);
                 let (bt, bty) = self.infer(cx, &body);
                 let bty = crate::core::strengthen(&self.g, &bty, start);
+                // An action holding a resource, as the lambda's result, is
+                // an action: each call holds what the lambda and its
+                // arguments hold (§8.4).
+                let bty = match (self.force(&bty), self.g.well_known.io) {
+                    (Val::TyCon(t, xs), Some(io)) if Some(t) == self.g.well_known.io_once => Val::TyCon(io, xs),
+                    _ => bty,
+                };
                 self.post_target = saved_post;
                 self.fn_result = saved_result;
                 let bty_t = quote(&self.g, cx.lvl(), &bty);
@@ -774,7 +723,12 @@ impl Elab {
                 let tyv = self.eval(cx, &ty);
                 (t, tyv)
             }
-            ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Block(..) | ExprKind::Try(..) => {
+            ExprKind::Do(_) => {
+                let mv = self.fresh_meta_val(cx);
+                let t = self.check(cx, e, &mv, false);
+                (t, mv)
+            }
+            ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Block(..) => {
                 // The type is the join of the branches' (§7.5).
                 let mv = self.fresh_meta_val(cx);
                 let m = match &mv {
@@ -858,12 +812,14 @@ impl Elab {
         if n == "__class_lemma" {
             // A class's lemma: assumed, each instance proving it (#615).
             if self.proof_goal.is_some() && self.cur_fn.is_some_and(|d| self.class_lemmas.contains(&d)) {
+                self.note_assumed();
                 return (Tm::Tuple(vec![]), self.unit());
             }
         }
         if n == "__builtin" {
             // In a standard-library proof: an axiom about a primitive (#552).
             if self.stdlib_mode && self.proof_goal.is_some() {
+                self.note_assumed();
                 return (Tm::Tuple(vec![]), self.unit());
             }
             self.err(Diagnostic::error("E0356", "`__builtin` bodies are only allowed in the standard library", span));
@@ -956,7 +912,7 @@ impl Elab {
             Some(e) => (vec![Some(e.p)], e.cond.map(|c| (0, c)).into_iter().collect()),
             None => (vec![], vec![]),
         };
-        self.calls.push(CallRec { caller, callee: d, args, same: Vec::new(), span, conds });
+        self.calls.push(CallRec { caller, callee: d, args, same: Vec::new(), span, conds, through: None });
     }
 
     pub fn sym_term(&mut self, _cx: &Cx, s: Sym, span: Span) -> (Tm, Val) {
@@ -1100,7 +1056,114 @@ impl Elab {
         let saved_checks = std::mem::replace(&mut self.head_checks_aliases, false);
         let r = self.elab_app_inner(cx, e, want);
         self.head_checks_aliases = saved_checks;
-        r
+        self.action_holding(cx, r)
+    }
+
+    /// `ty`, the type of `t`, a use of class function `f` given its
+    /// implicit arguments and `k` explicit ones, with its next parameter
+    /// `own` where the instance at the class's types, known by now, takes
+    /// it `own` (a function to call exactly once, an action to run exactly
+    /// once, §9.8); `None` where nothing changes.
+    fn instance_own_param(&self, cx: &Cx, f: DefId, t: &Tm, ty: &Val, k: usize) -> Option<Val> {
+        let layout = self.method_layout(f)?;
+        let Val::Pi(x, Mult::Many, Icit::Expl, dom, clo, o) = self.force(ty) else { return None };
+        // The class's first type: a type constructor, given a variable if
+        // it takes one (`Io`).
+        let (_, spine) = t.spine();
+        let b = layout.pos_of(0)?;
+        let arg = spine.get(b)?;
+        let mut v = self.eval(cx, arg);
+        let mut at = cx.lvl();
+        while let Val::Lam(_, _, _, c) = self.force(&v) {
+            v = apply_closure(&self.g, &c, Val::var(at));
+            at += 1;
+        }
+        let Val::TyCon(head, _) = self.force(&v) else { return None };
+        let inst = self.instances.get(&(layout.class, super::classes::HeadKey::Ty(head)))?.first()?;
+        let mine = *inst.members.get(&*self.g.defs[f.0 as usize].name)?;
+        // The instance's `k`th explicit parameter.
+        let mut ity = eval(&self.g, &crate::core::Env::new(), &self.g.defs[mine.0 as usize].ty);
+        let mut lvl = 0;
+        let mut n = 0;
+        let (m, idom) = loop {
+            let Val::Pi(_, m, i, d, c, _) = self.force(&ity) else { return None };
+            if i == Icit::Expl {
+                if n == k {
+                    break (m, d);
+                }
+                n += 1;
+            }
+            ity = apply_closure(&self.g, &c, Val::var(lvl));
+            lvl += 1;
+        };
+        if m != Mult::One {
+            return None;
+        }
+        let once = match self.force(&idom) {
+            Val::Pi(.., true) => self.fn_type(cx, &quote(&self.g, cx.lvl(), &dom))?,
+            Val::TyCon(id, _) if Some(id) == self.g.well_known.io_once => self.action_type(cx, &quote(&self.g, cx.lvl(), &dom))?,
+            // Any other parameter the instance takes `own`: a resource may
+            // be given to it.
+            _ => return Some(Val::Pi(x, Mult::One, Icit::Expl, dom, clo, o)),
+        };
+        Some(Val::Pi(x, Mult::One, Icit::Expl, Rc::new(self.eval(cx, &once)), clo, o))
+    }
+
+    /// `t`, a call, with its explicit argument `from_last` places before
+    /// its last one passed to a parameter used once.
+    fn arg_used_once(&self, t: &Tm, from_last: usize) -> Tm {
+        match t {
+            Tm::App(f, x, Icit::Expl, m, pos) if from_last == 0 => Tm::App(f.clone(), x.clone(), Icit::Expl, if *m == Mult::Zero { *m } else { Mult::One }, *pos),
+            Tm::App(f, x, Icit::Expl, m, pos) => Tm::App(Rc::new(self.arg_used_once(f, from_last - 1)), x.clone(), Icit::Expl, *m, *pos),
+            Tm::App(f, x, i, m, pos) => Tm::App(Rc::new(self.arg_used_once(f, from_last)), x.clone(), *i, *m, *pos),
+            other => other.clone(),
+        }
+    }
+
+    /// Whether some instance of class function `f`'s class takes its `k`th
+    /// explicit parameter `own` (§9.8).
+    fn some_instance_owns(&self, f: DefId, k: usize) -> bool {
+        let Some(layout) = self.method_layout(f) else { return false };
+        let name = &*self.g.defs[f.0 as usize].name;
+        self.instances.iter().filter(|((c, _), _)| *c == layout.class).flat_map(|(_, is)| is.iter()).any(|inst| {
+            let Some(mine) = inst.members.get(name) else { return false };
+            let mut t = &self.g.defs[mine.0 as usize].ty;
+            let mut n = 0;
+            while let Tm::Pi(_, m, i, _, b, _) = t {
+                if *i == Icit::Expl {
+                    if n == k {
+                        return *m == Mult::One;
+                    }
+                    n += 1;
+                }
+                t = b;
+            }
+            false
+        })
+    }
+
+    /// A call giving an action, given a resource (or a function to call
+    /// exactly once, itself or as an argument): the action holds it, so it
+    /// is run exactly once, `own (Io a)` (§8.4). An action is a function of
+    /// the world, so the call is a partial application.
+    fn action_holding(&self, cx: &Cx, (t, ty): (Tm, Val)) -> (Tm, Val) {
+        let Some(once) = self.g.well_known.io_once else { return (t, ty) };
+        let Val::TyCon(id, args) = self.force(&ty) else { return (t, ty) };
+        if Some(id) != self.g.well_known.io {
+            return (t, ty);
+        }
+        let mut head = &t;
+        let mut holds = false;
+        while let Tm::App(f, a, _, m, _) = head {
+            holds |= *m != Mult::Zero && self.holds_once(cx, a, 0).is_some();
+            head = f;
+        }
+        holds |= self.holds_once(cx, head, 0).is_some();
+        if holds {
+            (t, Val::TyCon(once, args))
+        } else {
+            (t, ty)
+        }
     }
 
     fn elab_app_inner(&mut self, cx: &mut Cx, e: &Expr, want: Option<Val>) -> (Tm, Val) {
@@ -1252,8 +1315,10 @@ impl Elab {
         let mut ty = fty.clone();
         let head_text = self.src_text(head.span);
         let saved_arg_of = self.arg_of.replace(head_text);
+        let mut pending_own = Vec::new();
         for (k, a) in args.iter().enumerate() {
             let mut expected = None;
+            let mut own_later = None;
             if let Some(l) = late.iter().find(|l| l.binder == super::expl_binder(n_implicit, &inner, k)) {
                 if !ready.contains_key(&k) && l.deps.iter().all(|j| super::expl_index(n_implicit, &inner, *j).is_some_and(|j| j < args.len())) {
                     let (t1, ty1, e) = self.late_expected(cx, t, ty, k, l, &late, &args, &mut ready);
@@ -1297,8 +1362,33 @@ impl Elab {
                 Some(c) => self.g.cons[c.0 as usize].fields.iter().filter(|f| f.2 == Icit::Expl).nth(k).map(|f| f.0.to_string()),
                 None => callee_def.and_then(|d| self.fn_meta.get(&d)).and_then(|m| m.params.get(k)).map(|p| p.0.clone()),
             };
-            let saved_dest = self.arg_dest.replace((a.span, self.src_text(head.span), param, callee_con.is_some()));
+            // A class's function at a known instance whose own signature
+            // takes this argument `own` (§9.8): it is given as the
+            // instance's parameter, to use exactly once.
+            if let Some(d) = callee_def {
+                if expected.is_none() && join.is_none() && self.some_instance_owns(d, k) {
+                    (t, ty) = self.insert(cx, t, ty);
+                    match self.instance_own_param(cx, d, &t, &ty, k) {
+                        Some(own) => ty = own,
+                        // The instance isn't known yet, and one of the
+                        // class's takes this argument `own`: whether a
+                        // resource may be given here is decided once the
+                        // argument decides the instance (`bind act k`).
+                        None if !ready.contains_key(&k) && matches!(self.force(&ty), Val::Pi(_, Mult::Many, ..)) => {
+                            own_later = Some((d, t.clone(), ty.clone()));
+                            self.own_later = Some((a.span, None));
+                        }
+                        None => {}
+                    }
+                }
+            }
+            let saved_dest = self.arg_dest.replace((a.span, self.src_text(head.span), param, callee_con));
             let (t2, ty2) = self.apply_one_as(cx, t, ty, head.span, a, expected, elem, ready.remove(&k));
+            // Given `own` where the instance, known now, takes it so: one
+            // use. Where it doesn't, the loss is reported now.
+            if let (Some((d, t0, ty0)), Some((_, skipped))) = (own_later.take(), self.own_later.take()) {
+                pending_own.push((k, d, t0, ty0, skipped));
+            }
             self.arg_dest = saved_dest;
             if let (Some((dom, own, metas)), Tm::App(_, at, Icit::Expl, ..)) = (join, &t2) {
                 joins.push(JoinArg { span: a.span, dom, own, tm: (**at).clone(), metas });
@@ -1309,6 +1399,16 @@ impl Elab {
             ty = ty2;
         }
         self.join_args(cx, &joined, joins);
+        // Given `own` where the instance, known now, takes it so: one use.
+        // Where it doesn't, the loss is reported now.
+        let mut t = t;
+        for (k, d, t0, ty0, skipped) in pending_own {
+            if self.instance_own_param(cx, d, &t0, &ty0, k).is_some() {
+                t = self.arg_used_once(&t, args.len() - 1 - k);
+            } else if let Some((exp, given, tm, span, tail)) = skipped {
+                self.once_into_many(cx, &exp, &given, &tm, span, tail);
+            }
+        }
         self.arg_of = saved_arg_of;
         self.name_span = head_name_span;
         let (t, ty) = self.insert(cx, t, ty);
@@ -1326,8 +1426,6 @@ impl Elab {
         if !self.check_comptime_call(cx, &t, &args, e.span) {
             return (Tm::Error, Val::Error);
         }
-        // A call with effects is a value of its own (§7.1).
-        let t = self.mark_effects(cx, t, &ty, (&ft, &fty));
         let ty = self.partial_once(cx, &t, applied, ty);
         (t, ty)
     }
@@ -1616,6 +1714,7 @@ impl Elab {
             let env: crate::core::Env = (0..n).map(|k| Val::var(if k < base { k } else { l + k - base })).collect::<Vec<_>>().into();
             eval(g, &env, &quote(g, n, v))
         };
+        let moved_fact = |g: &crate::core::Globals, n: usize, v: &Val| -> Val { self.stated(|| moved(g, n, v)) };
         let mut inner = cx.clone();
         for k in base..at.lvl() {
             let ty = moved(&self.g, k, &at.locals[k].ty);
@@ -1623,7 +1722,7 @@ impl Elab {
         }
         for (len, f) in at.facts.iter() {
             if *len > base {
-                inner.assume(moved(&self.g, at.lvl(), f));
+                inner.assume(moved_fact(&self.g, at.lvl(), f));
             }
         }
         let env = d.env.iter().map(|v| moved(&self.g, at.lvl(), v)).collect();
@@ -2081,7 +2180,7 @@ impl Elab {
                 }
                 Constraint::Pred(p) | Constraint::Named(_, p) => {
                     let t = self.check(cx, p, &b, false);
-                    let v = self.eval(cx, &t);
+                    let v = self.fact(cx, &t);
                     cx.assume(v);
                     preds.push(t);
                 }
@@ -2128,7 +2227,7 @@ impl Elab {
             );
             return;
         }
-        let v = self.eval(cx, &r);
+        let v = self.fact(cx, &r);
         cx.assume(v);
     }
 
@@ -2145,10 +2244,11 @@ impl Elab {
                             };
                             let at = self.check(cx, a, &dom, false);
                             let av = self.eval(cx, &at);
-                            v = apply_closure(&self.g, &clo, av);
+                            // The body, a fact, as stated (`stated`).
+                            v = self.stated(|| apply_closure(&self.g, &clo, av));
                         }
-                        other => {
-                            let body = quote(&self.g, cx.lvl(), &other);
+                        _ => {
+                            let body = quote(&self.g, cx.lvl(), &v);
                             return self.fill_forall(cx, &body, args, unfilled);
                         }
                     }
@@ -2198,7 +2298,7 @@ impl Elab {
                     let br = |k: Option<ConId>| c.branches.iter().find(|b| Some(b.0) == k).map(|b| b.2.clone());
                     match (br(true_con), br(self.g.well_known.false_con)) {
                         (Some(tb), Some(Tm::ConApp(k, a))) if Some(k) == true_con && a.is_empty() => {
-                            let p = self.eval(cx, s);
+                            let p = self.fact(cx, s);
                             cx.assume(p);
                             Some(tb)
                         }
@@ -2253,12 +2353,16 @@ impl Elab {
                         );
                         return;
                     }
-                    let mut env: Vec<Val> = args[..spec.n_binders].iter().map(|a| self.eval(cx, a)).collect();
-                    for l in &spec.lets {
-                        let v = eval(&self.g, &crate::core::Env::from(env.clone()), l);
-                        env.push(v);
-                    }
-                    let fact = self.inst_pred(ens, env);
+                    // The lemma's conclusion as it states it, at the
+                    // arguments as written (`stated`).
+                    let fact = self.stated(|| {
+                        let mut env: Vec<Val> = args[..spec.n_binders].iter().map(|a| self.eval(cx, a)).collect();
+                        for l in &spec.lets {
+                            let v = eval(&self.g, &crate::core::Env::from(env.clone()), l);
+                            env.push(v);
+                        }
+                        self.inst_pred(ens, env)
+                    });
                     if !extra.is_empty() {
                         let name = self.g.defs[d.0 as usize].name.to_string();
                         self.have_hyp(cx, e, &name, fact, &extra);
@@ -2273,10 +2377,14 @@ impl Elab {
         if !self.unify_at(cx, &b, &ty, e.span, "`have`") {
             return;
         }
+        // Proved as computed; assumed as stated: `have walk c 10000 ==
+        // 10000` is proved by computing it, and gives the prover the
+        // equation, not `True`.
         let v = self.eval(cx, &t);
         let text = self.src_text(e.span);
-        self.oblige(cx, e.span, ObKind::Have, text, v.clone(), None);
-        cx.assume(v);
+        self.oblige(cx, e.span, ObKind::Have, text, v, None);
+        let fact = self.fact(cx, &t);
+        cx.assume(fact);
     }
 
     /// `have x~T` (#660): `x`'s type is `T`. Checking `x` against `T` settles
@@ -2750,7 +2858,7 @@ impl Elab {
                 let b = self.bool_ty();
                 let lt = self.check(cx, l, &b, false);
                 // The right operand is only evaluated when the left one allows it.
-                let lv = self.eval(cx, &lt);
+                let lv = self.fact(cx, &lt);
                 let saved = cx.facts.len();
                 cx.assume(self.is_bool(lv, op != Op::Or));
                 let rt = self.check(cx, r, &b, false);
@@ -3253,9 +3361,6 @@ impl Elab {
         };
         match first {
             Stmt::Let(pat, rhs) => {
-                if let ExprKind::Try(inner) = &rhs.kind {
-                    return self.try_let(cx, pat, inner, rest, result, expected, tail, rhs.span);
-                }
                 match &pat.kind {
                     ast::PatKind::Var(_) | ast::PatKind::Wild => {
                         let name = match &pat.kind {
@@ -3287,6 +3392,11 @@ impl Elab {
                 cx.facts.truncate(saved);
                 t
             }
+            Stmt::Bind(pat, act) => self.bind_line(cx, pat, act, rest, result, expected),
+            Stmt::Then(act) => {
+                let wild = ast::Pattern { kind: ast::PatKind::Wild, span: act.span };
+                self.bind_line(cx, &wild, act, rest, result, expected)
+            }
             Stmt::Expr(e) => {
                 let unit = self.unit();
                 let (t, ty) = self.infer(cx, e);
@@ -3297,14 +3407,13 @@ impl Elab {
                         && unify(&self.g, cx.lvl(), &unit, &ty).is_err())
                 {
                     let shown = self.show_val(cx, &ty);
-                    self.err(
-                        Diagnostic::error(
-                            "E0215",
-                            format!("this line produces a `{shown}`, which would be thrown away"),
-                            e.span,
-                        )
-                        .with_help("only calls returning `Unit` can stand alone; write `let _ = …` to discard a value, or make it the block's last line"),
-                    );
+                    // An action does nothing until it is run (§8.1).
+                    let help = if self.is_action(&ty) {
+                        "an action runs only where a `do` block joins it to the others: write `do` before this block's lines"
+                    } else {
+                        "only calls returning `Unit` can stand alone; write `let _ = …` to discard a value, or make it the block's last line"
+                    };
+                    self.err(Diagnostic::error("E0215", format!("this line produces {} `{shown}`, which would be thrown away", super::tyeq::article(&shown)), e.span).with_help(help));
                 }
                 let v = self.eval(cx, &t);
                 cx.define("_", unit, v, Mult::Many);
@@ -3361,165 +3470,395 @@ impl Elab {
         Tm::Let(nm, mult, Rc::new(tyt), Rc::new(t), Rc::new(body))
     }
 
-    fn try_not_tail(&mut self, span: Span) {
-        self.err(
-            Diagnostic::error("E0230", "`try` can only be used where the block's value is the function's result", span)
-                .with_help("`try` returns the error from the enclosing function; use `match` here instead"),
-        );
+    /// A lambda `\pats -> body` checked against the function type `exp`,
+    /// `(x~a -> c x)` (`m`: the parameter's multiplicity; `once`: called
+    /// exactly once). `body` is the lambda's, or the rest of a `do` block
+    /// after a bind (one pattern).
+    #[allow(clippy::too_many_arguments)]
+    fn lambda_against(&mut self, cx: &mut Cx, span: Span, pats: &[ast::Pattern], body: ArmBody, pi: (Mult, &Val, &Closure, bool), exp: &Val, tail: bool) -> Tm {
+        let (m, a, c, once) = pi;
+        let do_line = matches!(body, ArmBody::Rest(..));
+        let given = if do_line { self.do_line_given.take() } else { None };
+        let map_sub = self.map_elem_sub.take();
+        let p = &pats[0];
+        let (name, simple) = match &p.kind {
+            ast::PatKind::Var(n) => (n.clone(), true),
+            ast::PatKind::Wild => ("_".to_string(), true),
+            _ => (format!("$arg{}", cx.lvl()), false),
+        };
+        let v = Val::var(cx.lvl());
+        let nm = self.binder_name(&name, p.span);
+        // Whether `own` here means anything is decided once the
+        // parameter's type is known, by the usage check (#672 b).
+        if m == Mult::One {
+            self.lam_domains.insert(Rc::as_ptr(&nm) as *const u8 as usize, (a.clone(), cx.lvl()));
+        }
+        // A domain with an inline refinement (`(x~a, contains xs x)`,
+        // `(i~Nat, i < n)`): the parameter has its base type and the
+        // predicates as facts, so a type inferred from it (`map (\x
+        // -> x) xs`) doesn't gain the refinement.
+        let anon = match self.refined_alias(a) {
+            Some((d, args)) if self.is_direct_alias(a) && is_anon_alias(&self.g, d) => {
+                unfold(&self.g, a).map(|base| (base, self.alias_chain(None, d, args)))
+            }
+            _ => None,
+        };
+        let pty = anon.as_ref().map_or_else(|| a.clone(), |(base, _)| base.clone());
+        // What a `do` block's line binds is a local as a `let`'s is: a
+        // resource is used exactly once, and `_` can't drop one (#533).
+        let m = match body {
+            ArmBody::Rest(..) if name == "_" && self.val_linear(&pty) => {
+                self.report_dropped(cx, &pty, p.span);
+                m
+            }
+            ArmBody::Rest(..) if simple => self.named_mult(cx, &name, &pty, p.span, m),
+            _ => m,
+        };
+        let l = cx.bind(&name, pty, m);
+        // Its type equations hold in the body (SPEC §9.3).
+        let givens_before = match self.refined_alias(a) {
+            Some((d, args)) if anon.is_some() => {
+                let eqs = self.alias_givens(d, &args, &Val::var(l));
+                self.assume_teqs(eqs)
+            }
+            _ => self.givens.len(),
+        };
+        if let Some((_, preds)) = anon {
+            for c in preds {
+                let mut env = c.args;
+                env.push(Val::var(l));
+                let f = self.fact_pred(&c.pred, env);
+                cx.assume(f);
+            }
+        }
+        cx.locals[l].sub = map_sub.map(|e| e.p);
+        cx.locals[l].sub_cond = map_sub.and_then(|e| e.cond);
+        // The cowns a call's action makes are new (§8.5): the rest of the
+        // block is built before the action runs, so every cown in scope
+        // existed before.
+        if let Some(given) = given {
+            let ty = cx.locals[l].ty.clone();
+            self.assume_new_cowns(cx, &Val::var(l), &ty, &given, l);
+        }
+        if simple && name != "_" {
+            self.bound_at(cx, l, p.span);
+        }
+        let body_ty = apply_closure(&self.g, c, v);
+        let more = match body {
+            ArmBody::Expr(b) if pats.len() > 1 => Some(mk(ExprKind::Lambda(pats[1..].to_vec(), Box::new(b.clone())), span)),
+            _ => None,
+        };
+        let rest = match (&more, body) {
+            (Some(l), _) => ArmBody::Expr(l),
+            (None, b) => b,
+        };
+        // A lambda's results are not the function's.
+        let saved_post = self.post_target.take();
+        let saved_result = std::mem::replace(&mut self.fn_result, false);
+        let t = if simple {
+            self.arm_body(cx, rest, &body_ty, true)
+        } else {
+            let scrut = mk(ExprKind::Var(name.clone()), p.span);
+            let arm = vec![(p.clone(), None, rest)];
+            self.elab_match(cx, &scrut, arm, Some(&body_ty), true, p.span).0
+        };
+        self.post_target = saved_post;
+        self.fn_result = saved_result;
+        self.givens.truncate(givens_before);
+        cx.pop();
+        let lam = Tm::Lam(nm, m, Icit::Expl, Rc::new(t));
+        // A closure that holds what must be used exactly once, where
+        // a function that may be called any number of times is
+        // expected (§8.4).
+        if !once && do_line {
+            if let Some(x) = self.holds_once(cx, &lam, 0) {
+                // A resource live across a `do` block's line, at a monad
+                // whose `bind` may run the rest of the block any number of
+                // times, or not at all (§8.4).
+                let rty = apply_closure(&self.g, c, Val::Error);
+                let monad = match self.split_monadic(cx, &rty, span) {
+                    Some((mo, _)) => self.show_monad(cx, &mo),
+                    None => self.show_val(cx, &rty),
+                };
+                self.err(
+                    Diagnostic::error("E0401", format!("`{x}` is held across this line, but the `do` block's monad, `{monad}`, may not run the rest of the block exactly once"), span)
+                        .with_label(format!("`{x}` is used after this line"))
+                        .with_help(format!("a resource may be held across a line only where the monad's `bind` takes its continuation `own`, as `Io`'s does; use `{x}` before this line, or after the block")),
+                );
+                // Reported here, not again by the usage check.
+                if let Some(f) = self.cur_fn {
+                    let mut fv = std::collections::BTreeSet::new();
+                    crate::core::free_vars(&lam, 0, &mut fv);
+                    for l in fv.into_iter().filter_map(|i| cx.lvl().checked_sub(i + 1)) {
+                        if cx.locals[l].mult == Mult::One {
+                            self.part_reported.insert((f, cx.locals[l].name.to_string()));
+                        }
+                    }
+                }
+                return lam;
+            }
+        }
+        if !once && self.holds_once(cx, &lam, 0).is_some() {
+            let given = match quote(&self.g, cx.lvl(), exp) {
+                Tm::Pi(x, m, i, a, b, _) => self.eval(cx, &Tm::Pi(x, m, i, a, b, true)),
+                _ => exp.clone(),
+            };
+            self.once_into_many(cx, exp, &given, &lam, span, tail);
+        }
+        lam
     }
 
+    /// `std.monad`'s `bind`, which a `do` block's lines are joined with
+    /// (#1008).
+    fn monad_bind(&self) -> Option<DefId> {
+        match self.modules.get("std.monad")?.values.get("bind") {
+            Some(Sym::Def(d)) => Some(*d),
+            _ => None,
+        }
+    }
+
+    /// `ty` as a computation `m a` of some monad `m`: `m` and `a`, unknowns
+    /// solved by unification, if it is one.
+    pub(super) fn split_monadic(&mut self, cx: &Cx, ty: &Val, span: Span) -> Option<(Val, Val)> {
+        let mt = self.fresh_meta(cx);
+        let at = self.fresh_meta(cx);
+        let ma = Tm::App(Rc::new(mt.clone()), Rc::new(at.clone()), Icit::Expl, Mult::Many, crate::core::Pos::new(span));
+        let mav = self.eval(cx, &ma);
+        unify(&self.g, cx.lvl(), &mav, ty).ok()?;
+        Some((self.eval(cx, &mt), self.eval(cx, &at)))
+    }
+
+    /// `do` and its block (#1008), of the type `expected`: a computation
+    /// `m a` of some monad `m`, its lines joined with `bind`.
+    fn check_do(&mut self, cx: &mut Cx, b: &ast::Block, expected: &Val, span: Span, tail: bool) -> Tm {
+        let kw = Span { start: span.start, end: span.start + 2 };
+        let monad = match self.split_monadic(cx, expected, kw) {
+            Some((m, _)) => Some(m),
+            None => {
+                if !matches!(self.force(expected), Val::Error) {
+                    let shown = self.show_val(cx, expected);
+                    self.err(
+                        Diagnostic::error("E0235", format!("a `do` block is a computation of a monad, but {} `{shown}` is expected here", super::tyeq::article(&shown)), kw)
+                            .with_label(format!("expected `{shown}`"))
+                            .with_help("a `do` block's value is a computation such as an `Option a` or a `Result e a`; for a plain value, write its lines without `do`"),
+                    );
+                }
+                None
+            }
+        };
+        let saved = std::mem::replace(&mut self.do_monad, monad);
+        let last = self.do_last.replace(b.result.span);
+        let t = self.block_from(cx, &b.stmts, &b.result, expected, tail);
+        self.do_monad = saved;
+        self.do_last = last;
+        t
+    }
+
+    /// A `do` block's line `pat <- act` (or a bare `act`, `pat` a `_`) and
+    /// the rest of the block: `bind act (\pat -> rest)`, the block of type
+    /// `expected` (#1008).
     #[allow(clippy::too_many_arguments)]
-    fn try_let(
-        &mut self,
-        cx: &mut Cx,
-        pat: &ast::Pattern,
-        inner: &Expr,
-        rest: &[Stmt],
-        result: &Expr,
-        expected: &Val,
-        tail: bool,
-        span: Span,
-    ) -> Tm {
-        if !tail {
-            self.try_not_tail(span);
+    fn bind_line(&mut self, cx: &mut Cx, pat: &ast::Pattern, act: &Expr, rest: &[Stmt], result: &Expr, expected: &Val) -> Tm {
+        let Some(bind) = self.monad_bind() else {
+            self.err(Diagnostic::error("E0235", "a `do` block needs the standard library's `Monad`, which isn't loaded", act.span));
+            return Tm::Error;
+        };
+        let (f, fty) = self.sym_term(cx, Sym::Def(bind), act.span);
+        self.name_span = act.span;
+        let (f, fty) = self.insert(cx, f, fty);
+        // The block is `bind`'s result, `m b`: that decides `m` first, so a
+        // line of another monad is told apart from it. `bind`'s type
+        // doesn't depend on its arguments.
+        let Val::Pi(_, _, _, _, c1, _) = self.force(&fty) else { return Tm::Error };
+        let Val::Pi(_, _, _, _, kc, _) = self.force(&apply_closure(&self.g, &c1, Val::Error)) else { return Tm::Error };
+        let rty = apply_closure(&self.g, &kc, Val::Error);
+        // Not a monad's computation: reported once, for the block (E0235).
+        let _ = unify(&self.g, cx.lvl(), expected, &rty);
+        // A `match`, `if` or block as a line: checked against a computation
+        // of the block's monad, where it is known, so that its branches
+        // need not decide it each by itself.
+        let block = self.do_monad.clone().filter(|m| !matches!(self.force(m), Val::Neutral(Head::Meta(_), _)));
+        let (at, aty) = match block {
+            Some(mo) if matches!(act.kind, ExprKind::Match(..) | ExprKind::If(..) | ExprKind::Block(..)) => {
+                let a = self.fresh_meta_val(cx);
+                let ty = crate::core::app(&self.g, mo, a, Icit::Expl);
+                // `Io`'s `bind` takes its line `own`: a branch may hold a
+                // resource (§8.4).
+                let ty = match self.force(&ty) {
+                    Val::TyCon(t, xs) if Some(t) == self.g.well_known.io && self.g.well_known.io_once.is_some() => Val::TyCon(self.g.well_known.io_once.unwrap(), xs),
+                    ty => ty,
+                };
+                (self.check(cx, act, &ty, false), ty)
+            }
+            _ => self.infer(cx, act),
+        };
+        // At an instance whose `bind` takes the line `own` (an action that
+        // holds a resource, §8.4), and its continuation, so that what the
+        // block holds may be live across the line.
+        let mut fty = fty;
+        if let Val::Pi(_, _, _, dom, ..) = self.force(&fty) {
+            let _ = unify(&self.g, cx.lvl(), &dom, &aty);
         }
-        let (it, ity) = self.infer(cx, inner);
-        let wk = self.g.well_known.clone();
-        let (ok_con, err_con, payload, is_result) = match self.force(&ity) {
-            Val::TyCon(t, args) if Some(t) == wk.result => (wk.ok, wk.err, args, true),
-            Val::TyCon(t, args) if Some(t) == wk.option => (wk.some, wk.none, args, false),
-            Val::Error => return Tm::Error,
-            other => {
-                let shown = self.show_val(cx, &other);
-                self.err(
-                    Diagnostic::error("E0231", format!("`try` needs a `Result` or `Option`, but this is `{shown}`"), inner.span)
-                        .with_label(format!("has type `{shown}`")),
-                );
-                return Tm::Error;
-            }
-        };
-        let (Some(ok_con), Some(err_con)) = (ok_con, err_con) else { return Tm::Error };
-        // The enclosing result must be a Result with the same error type (or an Option).
-        let ret_payload = self.fresh_meta_val(cx);
-        let ret = if is_result {
-            self.ty_val(wk.result, vec![ret_payload.clone(), payload[1].clone()])
-        } else {
-            self.ty_val(wk.option, vec![ret_payload.clone()])
-        };
-        // Outside tail position E0230 is already reported; the local block's
-        // type is not the function's, so don't constrain it.
-        if tail && unify(&self.g, cx.lvl(), expected, &ret).is_err() {
-            let e = self.show_val(cx, expected);
-            let what = if is_result {
-                format!("`Result _ {}`", self.show_val(cx, &payload[1]))
-            } else {
-                "`Option _`".to_string()
-            };
-            self.err(
-                Diagnostic::error(
-                    "E0232",
-                    format!("`try` returns early with the error, so the result here must be {what}, but it is `{e}`"),
-                    span,
-                )
-                .with_label("returns early from here"),
-            );
+        if let Some(own) = self.instance_own_param(cx, bind, &f, &fty, 0) {
+            fty = own;
         }
-        // Ok/Some branch: bind the payload, then the pattern.
-        let payload_ty = payload[0].clone();
-        let okv = format!("$ok{}", cx.lvl());
-        let it_val = self.eval(cx, &it);
-        let l = cx.bind(&okv, payload_ty, Mult::Many);
-        cx.locals[l].part_of = Some(Rc::new(it.clone()));
-        // On this path the value was `Ok x` / `Some x` (§7.1).
-        let mut ok_args: Vec<Val> = payload.to_vec();
-        ok_args.push(Val::var(l));
-        cx.assume(Self::prim_val(Prim::Eq, vec![it_val, Val::Con(ok_con, ok_args.into())]));
-        let ok_body = match &pat.kind {
-            ast::PatKind::Var(_) | ast::PatKind::Wild => {
-                let pty = cx.locals[cx.lvl() - 1].ty.clone();
-                self.let_pattern(cx, pat, Tm::Var(0), pty, rest, result, expected, tail)
-            }
-            _ => {
-                let scrut = mk(ExprKind::Var(okv.clone()), pat.span);
-                let arms = vec![(pat.clone(), None, ArmBody::Rest(rest, result))];
-                self.elab_match(cx, &scrut, arms, Some(expected), tail, pat.span).0
-            }
+        let (f1, ty1) = if self.line_fits(cx, act, &aty) { self.apply_tm(cx, f, fty, at.clone(), &aty, act.span) } else { (Tm::Error, Val::Error) };
+        let ty1 = self.instance_own_param(cx, bind, &f1, &ty1, 1).unwrap_or(ty1);
+        let kmult = match self.force(&ty1) {
+            Val::Pi(_, km, ..) => km,
+            _ => Mult::Many,
         };
-        cx.pop();
-        // Err/None branch: rebuild the error in the enclosing type.
-        let rp = quote(&self.g, cx.lvl(), &ret_payload);
-        let (err_n, err_body) = if is_result {
-            let et = quote(&self.g, cx.lvl() + 1, &payload[1]);
-            let rp1 = quote(&self.g, cx.lvl() + 1, &ret_payload);
-            (1, Tm::ConApp(err_con, vec![rp1, et, Tm::Var(0)]))
-        } else {
-            (0, Tm::ConApp(err_con, vec![rp]))
-        };
-        // The early return is a value the function returns, too.
-        if tail && self.post_target.is_some() {
-            let saved = cx.facts.len();
-            let it_val = self.eval(cx, &it);
-            if is_result {
-                let l = cx.bind("$err", payload[1].clone(), Mult::Many);
-                let mut args = payload.to_vec();
-                args.push(Val::var(l));
-                cx.assume(Self::prim_val(Prim::Eq, vec![it_val, Val::Con(err_con, args.into())]));
-                let v = self.eval(cx, &err_body);
-                self.oblige_posts_at(cx, v, span);
+        let Val::Pi(_, m, Icit::Expl, a, c, once) = (match self.force(&ty1) {
+            Val::Pi(_, _, _, kdom, _, _) => self.force(&kdom),
+            _ => Val::Error,
+        }) else {
+            // The rest is still checked, what the line binds unknown.
+            let mut names = Vec::new();
+            super::classes::pat_binds(pat, &mut names);
+            for n in &names {
+                cx.bind(n, Val::Error, Mult::Many);
+            }
+            let _ = self.block_from(cx, rest, result, expected, false);
+            for _ in &names {
                 cx.pop();
-            } else {
-                cx.assume(Self::prim_val(Prim::Eq, vec![it_val, Val::Con(err_con, vec![payload[0].clone()].into())]));
-                let v = self.eval(cx, &err_body);
-                self.oblige_posts_at(cx, v, span);
             }
-            cx.facts.truncate(saved);
-        }
-        let (ok_n, ok_first) = (1, true);
-        let _ = ok_first;
-        let mut branches = vec![(ok_con, ok_n, ok_body), (err_con, err_n, err_body)];
-        branches.sort_by_key(|b| self.g.cons[b.0 .0 as usize].tag);
-        Tm::Case(Rc::new(it), Rc::new(CaseTm { branches, lits: vec![], default: None, moot: Vec::new() }))
-    }
-    /// `let pat = t` (t already elaborated) followed by the rest of the block.
-    #[allow(clippy::too_many_arguments)]
-    fn let_pattern(
-        &mut self,
-        cx: &mut Cx,
-        pat: &ast::Pattern,
-        t: Tm,
-        ty: Val,
-        rest: &[Stmt],
-        result: &Expr,
-        expected: &Val,
-        tail: bool,
-    ) -> Tm {
-        let name = match &pat.kind {
-            ast::PatKind::Var(n) => n.clone(),
-            ast::PatKind::Wild => "_".to_string(),
-            _ => format!("$p{}", cx.lvl()),
+            return Tm::Error;
         };
-        if name == "_" && self.val_linear(&ty) {
-            self.report_dropped(cx, &ty, pat.span);
+        let kexp = Val::Pi(Rc::from("_"), m, Icit::Expl, a.clone(), c.clone(), once);
+        // What the line's action gives: new cowns, where it is a call of a
+        // named function (§8.5).
+        self.do_line_given = if self.is_action(&aty) { self.action_given(cx, &at) } else { None };
+        let k = self.lambda_against(cx, pat.span, std::slice::from_ref(pat), ArmBody::Rest(rest, result), (m, &a, &c, once), &kexp, false);
+        Tm::App(Rc::new(f1), Rc::new(k), Icit::Expl, kmult, crate::core::Pos::new(act.span))
+    }
+
+    /// Whether a `do` block's line of type `aty` may be a computation of
+    /// the block's monad; E0235 if it is plainly not one: of another monad,
+    /// or no computation. Anything else is for unification to report.
+    fn line_fits(&mut self, cx: &mut Cx, act: &Expr, aty: &Val) -> bool {
+        match self.force(aty) {
+            Val::Error => return false,
+            // Unification decides it.
+            Val::Neutral(Head::Meta(_), _) => return true,
+            _ => {}
         }
-        let mult = self.named_mult(cx, &name, &ty, pat.span, Mult::Many);
-        let v = self.eval(cx, &t);
-        let tyt = quote(&self.g, cx.lvl(), &ty);
-        cx.define_by(&name, ty, v, mult, t.clone());
-        let body = match &pat.kind {
-            ast::PatKind::Var(_) | ast::PatKind::Wild => self.block_from(cx, rest, result, expected, tail),
-            _ => {
-                let scrut = mk(ExprKind::Var(name.clone()), pat.span);
-                let arms = vec![(pat.clone(), None, ArmBody::Rest(rest, result))];
-                self.elab_match(cx, &scrut, arms, Some(expected), tail, pat.span).0
+        let shown = self.show_val(cx, aty);
+        let block = self.do_monad.clone().filter(|m| !matches!(self.force(m), Val::Neutral(Head::Meta(_), _)));
+        let d = match (self.split_monadic(cx, aty, act.span), block) {
+            (Some((line, _)), Some(block)) => {
+                if unify(&self.g, cx.lvl(), &block, &line).is_ok() {
+                    return true;
+                }
+                self.monads_differ(cx, &line, &block, &shown, act.span)
+            }
+            (Some(_), None) => return true,
+            (None, block) => {
+                let of = block.map(|b| format!(" of `{}`", self.show_monad(cx, &b))).unwrap_or_default();
+                let an = super::tyeq::article(&shown);
+                Diagnostic::error("E0235", format!("this line is {an} `{shown}`, not a computation{of}"), act.span)
+                    .with_label(format!("this is {an} `{shown}`"))
+                    .with_help("a `do` block's lines are computations; bind a plain value with `let x = …`")
             }
         };
-        cx.pop();
-        let nm = match &pat.kind {
-            ast::PatKind::Var(_) => self.binder_name(&name, pat.span),
-            _ => Rc::from(name.as_str()),
-        };
-        Tm::Let(nm, mult, Rc::new(tyt), Rc::new(t), Rc::new(body))
+        self.err(d);
+        false
     }
+
+    /// E0235: a line of the monad `line` in a `do` block of the monad
+    /// `block`.
+    pub(super) fn monads_differ(&mut self, cx: &Cx, line: &Val, block: &Val, shown: &str, span: Span) -> Diagnostic {
+        let convert = self.converters(cx, line, block);
+        let (line, block) = (self.show_monad(cx, line), self.show_monad(cx, block));
+        let d = Diagnostic::error("E0235", format!("this line is a computation of `{line}`, but the `do` block's monad is `{block}`"), span)
+            .with_label(format!("this is {} `{shown}`", super::tyeq::article(shown)));
+        if convert.is_empty() {
+            return d;
+        }
+        let fs: Vec<String> = convert.iter().map(|f| format!("`{f}`")).collect();
+        d.with_help(format!("{} makes a computation of `{line}` one of `{block}`: write `{} (…)`", fs.join(" or "), convert[0]))
+    }
+
+    /// The functions that convert a computation of the monad `line` to one
+    /// of the monad `block` (`io.lift`, `io.from`), as this module refers
+    /// to them: those that the module declaring `block`'s type exports, or
+    /// else `line`'s, of one explicit parameter, `L … a -> B … a` for every
+    /// `a`. In the order of their names.
+    fn converters(&self, cx: &Cx, line: &Val, block: &Val) -> Vec<String> {
+        let io = |id: TyId| if Some(id) == self.g.well_known.io_once { self.g.well_known.io.unwrap_or(id) } else { id };
+        let head = |m: &Val| match self.force(&crate::core::app(&self.g, m.clone(), Val::var(cx.lvl()), Icit::Expl)) {
+            Val::TyCon(id, _) => Some(io(id)),
+            _ => None,
+        };
+        let (Some(l), Some(b)) = (head(line), head(block)) else { return Vec::new() };
+        if l == b {
+            return Vec::new();
+        }
+        let homes = [self.g.tys[b.0 as usize].module.to_string(), self.g.tys[l.0 as usize].module.to_string()];
+        for home in homes {
+            let Some(mi) = self.modules.get(&home) else { continue };
+            let mut names: Vec<&String> = mi.values.keys().filter(|n| home == self.cur || mi.exported_values.contains(*n)).collect();
+            names.sort();
+            let found: Vec<String> = names
+                .into_iter()
+                .filter_map(|n| match mi.values.get(n) {
+                    Some(Sym::Def(d)) if self.converts(cx, *d, l, b) => Some(self.referred_as(&self.cur, crate::core::Marked::Def(*d), n).0),
+                    _ => None,
+                })
+                .collect();
+            if !found.is_empty() {
+                return found;
+            }
+        }
+        Vec::new()
+    }
+
+    /// Whether `d`'s type is `L … a -> B … a`, for every `a`: one explicit
+    /// parameter, a computation of the type constructor `l`, and a result
+    /// of `b` giving the same `a`.
+    fn converts(&self, cx: &Cx, d: DefId, l: TyId, b: TyId) -> bool {
+        let io = |id: TyId| if Some(id) == self.g.well_known.io_once { self.g.well_known.io.unwrap_or(id) } else { id };
+        let mut lvl = cx.lvl();
+        let mut ty = eval(&self.g, &crate::core::Env::new(), &self.g.defs[d.0 as usize].ty);
+        let (dom, res) = loop {
+            match self.force(&ty) {
+                Val::Pi(_, _, Icit::Impl, _, c, _) => {
+                    ty = apply_closure(&self.g, &c, Val::var(lvl));
+                    lvl += 1;
+                }
+                Val::Pi(_, _, Icit::Expl, dom, c, _) => break (self.force(&dom), self.force(&apply_closure(&self.g, &c, Val::var(lvl)))),
+                _ => return false,
+            }
+        };
+        let last = |v: &Val, want: TyId| match v {
+            Val::TyCon(id, args) if io(*id) == want => match args.last().map(|a| self.force(a)) {
+                Some(Val::Neutral(Head::Var(x), sp)) if sp.is_empty() => Some(x),
+                _ => None,
+            },
+            _ => None,
+        };
+        matches!((last(&dom, l), last(&res, b)), (Some(x), Some(y)) if x == y)
+    }
+
+    /// A monad, a type constructor of one parameter, as written: `Result
+    /// String`, not `\x -> Result String x`.
+    fn show_monad(&mut self, cx: &Cx, m: &Val) -> String {
+        let v = Val::var(cx.lvl());
+        if let Val::TyCon(id, args) = self.force(&crate::core::app(&self.g, m.clone(), v.clone(), Icit::Expl)) {
+            let is_v = |x: &Val| matches!(x, Val::Neutral(Head::Var(l), sp) if *l == cx.lvl() && sp.is_empty());
+            if let Some((last, init)) = args.split_last() {
+                let mentions = |x: &Val| {
+                    let mut fv = std::collections::BTreeSet::new();
+                    crate::core::free_vars(&quote(&self.g, cx.lvl() + 1, x), 0, &mut fv);
+                    fv.contains(&0)
+                };
+                if is_v(&self.force(last)) && !init.iter().any(mentions) {
+                    return self.show_val(cx, &Val::TyCon(id, init.to_vec().into()));
+                }
+            }
+        }
+        self.show_val(cx, m)
+    }
+
 
     // ── concurrency forms (§8.5–8.6) ────────────────────────────────────────
 
@@ -3550,10 +3889,9 @@ impl Elab {
         }
         self.oblige_distinct_cowns(cx, w, &cowns, &tys);
         let start = cx.lvl();
-        // The contents' refinements (a cown invariant, §8.5): facts on entry,
-        // obligations on every value the body hands back.
-        let many = tys.len() > 1;
-        let invs: Vec<CownInv> = tys.iter().enumerate().filter_map(|(k, ty)| self.cown_inv(cx, ty, many.then_some((k, k + 1 == tys.len())))).collect();
+        // The contents' refinements (a cown invariant, §8.5): facts on entry;
+        // the body is an action giving contents of the cowns' types, so
+        // what it hands back meets them.
         for ((n, _), ty) in w.binds.iter().zip(&tys) {
             let l = cx.bind(&n.name, ty.clone(), Mult::Many);
             self.bound_at(cx, l, n.span);
@@ -3561,16 +3899,14 @@ impl Elab {
                 for (p, args) in &inv.preds {
                     let mut env = args.clone();
                     env.push(Val::var(l));
-                    let f = self.inst_pred(p, env);
+                    let f = self.fact_pred(p, env);
                     cx.assume(f);
                 }
             }
         }
-        if !invs.is_empty() {
-            self.post_target = Some(PostTarget { posts: Vec::new(), func: String::new(), binders: Vec::new(), invariants: invs });
-        }
         // The body's type is in the outer context; shift by evaluating in the extended one.
-        let expected = if tys.len() == 1 { tys[0].clone() } else { Val::TupleTy(tys.clone().into()) };
+        let contents = if tys.len() == 1 { tys[0].clone() } else { Val::TupleTy(tys.clone().into()) };
+        let expected = self.ty_val(self.g.well_known.io, vec![contents]);
         let body = self.check_block(cx, &w.body, &expected, true);
         self.post_target = None;
         cx.truncate(start);
@@ -3628,7 +3964,7 @@ fn any_forall(e: &Expr) -> Option<Span> {
                 go(a, found);
                 go(b, found);
             }
-            ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::Field(a, _) | ExprKind::Try(a) | ExprKind::Lambda(_, a) => go(a, found),
+            ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::Field(a, _) | ExprKind::Lambda(_, a) => go(a, found),
             ExprKind::If(a, b, c) => {
                 go(a, found);
                 go(b, found);

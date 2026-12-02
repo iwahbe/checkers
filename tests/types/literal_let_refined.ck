@@ -4,6 +4,7 @@
 module literal_let_refined
 
 import std.cown (Cown, Sched)
+import std.io (Io)
 
 type Pos = n~Int, n > 0
 
@@ -63,6 +64,7 @@ fn by_operand_then x -> r : x~Pos, r~Bool
 fn keep c -> r : c~Cown Pos, r~Unit
     ()
 
-fn by_cown sched -> r : sched~Sched, r~Unit
-    let c = cown.new 0 sched
-    keep c
+fn by_cown sched -> r : sched~Sched, r~Io Unit
+    do
+        c <- cown.new 0 sched
+        pure (keep c)

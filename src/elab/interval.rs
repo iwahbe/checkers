@@ -441,7 +441,7 @@ impl Elab {
     pub fn module_proved(&self, m: &str) -> bool {
         // A module with errors isn't proved: its broken declarations'
         // obligations are set aside only once the program is checked.
-        if self.loading.iter().any(|l| l == m) || self.proving.borrow().contains(m) || self.diags.iter().any(|(at, d)| at == m && d.is_error()) {
+        if self.is_loading(m) || self.proving.borrow().contains(m) || self.diags.iter().any(|(at, d)| at == m && d.is_error()) {
             return false;
         }
         !crate::verify::proved(self, m).diags.iter().any(|d| d.is_error())

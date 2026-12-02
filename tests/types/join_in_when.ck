@@ -7,8 +7,10 @@ import std.future (Future)
 import std.future
 import std.cown (Cown, Sched)
 import std.cown
+import std.io (Io)
 
-fn add_later c f sched -> u : c~Cown Nat, f~Future Nat, sched~Sched, u~Unit
+fn add_later c f sched -> u : c~Cown Nat, f~Future Nat, sched~Sched, u~Io Unit
     when n = c using sched
-        n + future.join f
-    ()
+        do
+            m <- future.join f
+            pure (n + m)

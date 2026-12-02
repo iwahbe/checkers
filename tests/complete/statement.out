@@ -2,12 +2,12 @@
 replaces 19:5-19:5
   q                  variable        q : Point
   p                  parameter       p : Point
+  do                 keyword         
   have               keyword         
   if                 keyword         
   let                keyword         
   match              keyword         
   par                keyword         
-  try                keyword         
   when               keyword         
   after              function        fn after p -> n : p~Point, n~Int  (documented)
   arg                function        fn arg p -> n : p~Point, n~Int  (documented)
@@ -28,6 +28,7 @@ replaces 19:5-19:5
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
   add                function        fn add x y -> r : x~a, y~a, r~a
+  bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
   char               module          module std.char
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
@@ -35,6 +36,7 @@ replaces 19:5-19:5
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
+  pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        fn size xs -> n : xs~s, n~Nat  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
@@ -44,12 +46,12 @@ replaces 19:5-19:5
 replaces 24:5-24:7
   p                  parameter       p : Point
   decreasing         keyword         
+  do                 keyword         
   have               keyword         
   if                 keyword         
   let                keyword         
   match              keyword         
   par                keyword         
-  try                keyword         
   when               keyword         
   after              function        fn after p -> n : p~Point, n~Int  (documented)
   arg                function        fn arg p -> n : p~Point, n~Int  (documented)
@@ -70,6 +72,7 @@ replaces 24:5-24:7
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
   add                function        fn add x y -> r : x~a, y~a, r~a
+  bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
   char               module          module std.char
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
@@ -77,6 +80,7 @@ replaces 24:5-24:7
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
+  pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        fn size xs -> n : xs~s, n~Nat  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
@@ -85,10 +89,10 @@ replaces 24:5-24:7
 == line 28, column 10
 replaces 28:10-28:10
   p                  parameter       p : Point
+  do                 keyword         
   if                 keyword         
   match              keyword         
   par                keyword         
-  try                keyword         
   Point              constructor     record Point  (documented)
   after              function        fn after p -> n : p~Point, n~Int  (documented)
   arg                function        fn arg p -> n : p~Point, n~Int  (documented)
@@ -108,6 +112,7 @@ replaces 28:10-28:10
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
   add                function        fn add x y -> r : x~a, y~a, r~a
+  bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
   char               module          module std.char
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
@@ -115,6 +120,7 @@ replaces 28:10-28:10
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
+  pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        fn size xs -> n : xs~s, n~Nat  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
@@ -140,10 +146,10 @@ replaces 41:5-41:5
 replaces 46:11-46:11
   q                  variable        q : Point
   p                  parameter       p : Point
+  do                 keyword         
   if                 keyword         
   match              keyword         
   par                keyword         
-  try                keyword         
   after              function        fn after p -> n : p~Point, n~Int  (documented)
   arg                function        fn arg p -> n : p~Point, n~Int  (documented)
   branch             function        fn branch p -> n : p~Point, n~Int  (documented)
@@ -163,6 +169,7 @@ replaces 46:11-46:11
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
   add                function        fn add x y -> r : x~a, y~a, r~a
+  bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
   char               module          module std.char
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
@@ -170,6 +177,7 @@ replaces 46:11-46:11
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
+  pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        fn size xs -> n : xs~s, n~Nat  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)

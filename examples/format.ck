@@ -10,6 +10,7 @@
 module format
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.list (reverse)
 import std.char
@@ -90,6 +91,7 @@ check greet "Ada" 36 == "Ada is 36 years old"
 check fmt "{n} + {n} = {n}" 1 2 3 == "1 + 2 = 3"
 check fmt "no placeholders" == "no placeholders"
 
-export partial fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (greet "Ada" 36) sys.term
-    Success
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (greet "Ada" 36) sys.term
+        pure Success

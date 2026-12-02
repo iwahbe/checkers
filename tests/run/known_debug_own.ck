@@ -4,6 +4,7 @@ module known_debug_own
 # when it runs.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (Debug, debug)
 
@@ -16,7 +17,8 @@ instance Debug Meters
 
 let SHOWN = debug [Meters 1]
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line SHOWN sys.term
-    terminal.print_line (debug [Meters (len args + 1)]) sys.term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        terminal.print_line SHOWN sys.term
+        terminal.print_line (debug [Meters (len args + 1)]) sys.term
+        pure Success
