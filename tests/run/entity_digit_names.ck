@@ -11,7 +11,7 @@ import std.terminal
 import std.html
 import std.markdown
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug (html.entity "sup", html.entity "sup1", html.entity "sup2", html.entity "sup3")) sys.term
         terminal.print_line (debug (html.entity "emsp", html.entity "emsp13", html.entity "emsp14")) sys.term
