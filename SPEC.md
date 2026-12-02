@@ -503,14 +503,14 @@ A resource is an open, stateful thing that must be released: an open `File`, a `
 Operations on a resource consume it and return a fresh one together with their result, `(result, resource)`, with the resource last. A `let` takes the pair apart and rebinds the resource's name:
 
 ```
-let (line, f) = files.read_line f     # (Result (Option Bytes) IoError, File)
+let (line, f) = files.read_line f     # (Result IoError (Option Bytes), File)
 let (_, f) = files.write_bytes b f
-let closed = files.close f            # Result Unit IoError
+let closed = files.close f            # Result IoError Unit
 ```
 
 Because each operation consumes the previous token, the prover sees the operations in sequence; this is where ordering proofs about effects (§8.8) live.
 
-Resources are created from authorities, e.g. `files.open path fs` returns `Result File IoError`.
+Resources are created from authorities, e.g. `files.open path fs` returns `Result IoError File`.
 
 **Closures that hold a resource (#658, #471, #720).** A closure that uses a resource or an `own` value (a lambda, or a function applied to some of its arguments) is a resource. Its type says so: `own (a -> b)`, a function to call exactly once. The checker infers it (`let k = \_ -> close file` gives `k` the type `own (Unit -> Unit)`, and `close_with file`, for `fn close_with f n`, is an `own (Int -> Unit)`), and everything the rules for resources say holds of it, by its type:
 
@@ -526,19 +526,19 @@ Resources are created from authorities, e.g. `files.open path fs` returns `Resul
 ```
 let input = terminal.stdin term
 let (header, input) = files.read_line input       # Content-Length: 52
-let (body, input) = files.read_exactly 52 input   # (Result Bytes IoError, File)
+let (body, input) = files.read_exactly 52 input   # (Result IoError Bytes, File)
 let _ = files.close input
 
 match proc.spawn "ckc" ["check", "--json", path] (Streams Discard Pipe Inherit) p
     Ok (Spawned child () out ()) ->           # out~File: only stdout is piped
-        let (text, out) = files.read_rest out # (Result Bytes IoError, File)
+        let (text, out) = files.read_rest out # (Result IoError Bytes, File)
         let _ = files.close out
-        let code = proc.wait child            # consumes the Child: Result Nat IoError
+        let code = proc.wait child            # consumes the Child: Result IoError Nat
         …
     Err e                        -> …
 ```
 
-`std.terminal`'s `read_line`, `read_all`, `print_line`, `eprint_line`, `write` and `write_bytes` read and write the standard streams through `Term` itself, an authority, so no `File` is threaded: `terminal.read_line term` gives `Result (Option Bytes) IoError`, the same line, end and error as `files.read_line` on `terminal.stdin term` (§13.4).
+`std.terminal`'s `read_line`, `read_all`, `print_line`, `eprint_line`, `write` and `write_bytes` read and write the standard streams through `Term` itself, an authority, so no `File` is threaded: `terminal.read_line term` gives `Result IoError (Option Bytes)`, the same line, end and error as `files.read_line` on `terminal.stdin term` (§13.4).
 
 The fields of `Spawned ss` have types computed from `ss`:
 
@@ -872,7 +872,7 @@ All prelude types are immutable.
 | `Char` | refinement of `Nat` | Unicode scalar value (no surrogates) |
 | `(a, b, …)` | tuple | core Σ type; taken apart with patterns (`let (a, b) = p`) |
 | `Option a` | enum | `None`, `Some x` |
-| `Result a e` | enum | `Ok x`, `Err x`; works with `try` |
+| `Result e a` | enum | `Ok x`, `Err x`; the error first (`Result IoError Bytes`), so `Result e` is a type constructor of one parameter for a class's instance (§9.8, #1008); works with `try` |
 | `List a` | enum | `[]`, `x :: xs`, `[1, 2]` |
 | `Bytes` | `Array U8` (#624) | `b"…"`; packed, one byte per element |
 | `String` | record (#170): `bytes~Bytes, valid_utf8 bytes` | valid UTF-8 (#512); stored as its bytes (§14), so `s.bytes` and `string.bytes s` cost nothing; `String b` needs `valid_utf8 b`. Where a type is expected, `String` is the type, not its constructor |
@@ -1398,7 +1398,7 @@ A failure prints a runtime error that names the failing operation and the functi
 
 `IoError` values describe the operating-system error, as in `No such file or directory`. `terminal.read_line term` and `files.read_line` return a line's bytes as they are, without its `\n`; nothing is decoded.
 
-No error of reading a `File`, or of finishing one open for writing, is lost. `files.read_line f` gives `(Ok (Some line), f)` for a line, `(Ok None, f)` only at the end, and `(Err e, f)` when reading fails, the file given back each time for the program to close. `terminal.read_line term` reads standard input the same way, giving `Ok (Some line)`, `Ok None` only at the end, and `Err e` when reading fails; `Term` is an authority, not a resource (§8.1), so nothing is given back. `files.close f` consumes the file and gives `Result Unit IoError`. For a file or pipe open for writing it writes out what is buffered, then closes the descriptor, and gives the first error of the two: an error the operating system reports only when a file is closed (as a network file system may) is reported too. Closing standard output's `File` closes the handle, not the stream: it writes out the stream's buffer and gives that error. Closing a file open for reading, standard input or standard error gives `Ok ()`.
+No error of reading a `File`, or of finishing one open for writing, is lost. `files.read_line f` gives `(Ok (Some line), f)` for a line, `(Ok None, f)` only at the end, and `(Err e, f)` when reading fails, the file given back each time for the program to close. `terminal.read_line term` reads standard input the same way, giving `Ok (Some line)`, `Ok None` only at the end, and `Err e` when reading fails; `Term` is an authority, not a resource (§8.1), so nothing is given back. `files.close f` consumes the file and gives `Result IoError Unit`. For a file or pipe open for writing it writes out what is buffered, then closes the descriptor, and gives the first error of the two: an error the operating system reports only when a file is closed (as a network file system may) is reported too. Closing standard output's `File` closes the handle, not the stream: it writes out the stream's buffer and gives that error. Closing a file open for reading, standard input or standard error gives `Ok ()`.
 
 ### 13.5 Behaviours (#534; M7: #561, #566, #559, #562, #572)
 
@@ -1521,7 +1521,7 @@ As with `rustc` and `cargo`, there are two programs:
 tools/
   checkers.ck      `main`: the commands
   ck/syntax.ck     lexer and layout, keeping comments and blank lines: lines, logical lines and blocks
-  ck/format.ck     the formatter, a pure function: fn format src -> r : src~Bytes, r~Result Bytes SyntaxError
+  ck/format.ck     the formatter, a pure function: fn format src -> r : src~Bytes, r~Result SyntaxError Bytes
   ck/manifest.ck   reading checkers.json and checkers.lock, with line and column for problems (M14)
   ck/packages.ck   dependencies: path and git, minimal version selection, the lock file, `ckc`'s flags (M14)
   fmt.ck           `checkers fmt`: files, --check, standard input

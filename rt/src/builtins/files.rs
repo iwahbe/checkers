@@ -105,7 +105,7 @@ builtin!(ckb_files_write_line, |a| {
     new_tuple(&[UNIT, dup(a[1])])
 });
 
-/// A result and the file, as `(Result Bytes IoError, File)`.
+/// A result and the file, as `(Result IoError Bytes, File)`.
 fn bytes_and(r: std::io::Result<Vec<u8>>, f: W) -> W {
     let r = match r {
         Ok(v) => ok(new_bytes(&v)),

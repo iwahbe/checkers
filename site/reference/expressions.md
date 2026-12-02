@@ -148,13 +148,13 @@ A lambda that uses a resource is a **one-shot closure**, of type `own (a -> b)`:
 expr ::= 'try' expr
 ```
 
-`try e`, where `e` is a `Result a e2` or an `Option a`, gives the `Ok` or `Some` value; on `Err x` or `None` it returns that from the enclosing function at once. So the function's result type must be a `Result` with the same error type, or an `Option` (E0232). The value of `try` must be used where the enclosing block's value is the function's result: in a `let` of the function's body, not inside a lambda or another expression whose value is used elsewhere (E0230). `try` on anything else is E0231.
+`try e`, where `e` is a `Result e2 a` or an `Option a`, gives the `Ok` or `Some` value; on `Err x` or `None` it returns that from the enclosing function at once. So the function's result type must be a `Result` with the same error type, or an `Option` (E0232). The value of `try` must be used where the enclosing block's value is the function's result: in a `let` of the function's body, not inside a lambda or another expression whose value is used elsewhere (E0230). `try` on anything else is E0231.
 
 ```checkers
-fn parse_digit c -> r : c~U8, r~Result Nat String
+fn parse_digit c -> r : c~U8, r~Result String Nat
     if '0' <= c and c <= '9' then Ok (c - '0') else Err "not a digit"
 
-fn parse_two a b -> r : a~U8, b~U8, r~Result Nat String
+fn parse_two a b -> r : a~U8, b~U8, r~Result String Nat
     let x = try parse_digit a
     let y = try parse_digit b
     Ok (x * 10 + y)

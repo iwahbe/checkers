@@ -1,0 +1,7 @@
+error[E0232]: `try` returns early with the error, so the result here must be `Result String _`, but it is `Result Int Int`
+  --> result_error_first.ck:29:13
+   |
+29 |     let x = try r
+   |             ^^^^^ returns early from here
+
+result_error_first.ck: 1 error, 0 warnings

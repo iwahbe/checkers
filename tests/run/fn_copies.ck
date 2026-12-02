@@ -8,17 +8,17 @@ import std.system (System, ExitCode)
 import std.terminal (Term)
 import std.string (debug)
 
-fn digit xs -> r : xs~List Int, r~Result (Int, List Int) Unit
+fn digit xs -> r : xs~List Int, r~Result Unit (Int, List Int)
     match xs
         x :: rest -> if x < 10 then Ok (x, rest) else Err ()
         []        -> Err ()
 
-fn below n xs -> r : n~Int, xs~List Int, r~Result (Int, List Int) Unit
+fn below n xs -> r : n~Int, xs~List Int, r~Result Unit (Int, List Int)
     match xs
         x :: rest -> if x < n then Ok (x, rest) else Err ()
         []        -> Err ()
 
-fn twice p xs -> r : p~(List Int -> Result (Int, List Int) Unit), xs~List Int, r~Int
+fn twice p xs -> r : p~(List Int -> Result Unit (Int, List Int)), xs~List Int, r~Int
     match p xs
         Err _        -> 0
         Ok (a, rest) ->
@@ -27,7 +27,7 @@ fn twice p xs -> r : p~(List Int -> Result (Int, List Int) Unit), xs~List Int, r
                 Ok (b, _) -> a * 10 + b
 
 # Passed on to itself.
-fn count p xs -> r : p~(List Int -> Result (Int, List Int) Unit), xs~List Int, r~Int
+fn count p xs -> r : p~(List Int -> Result Unit (Int, List Int)), xs~List Int, r~Int
     decreasing len xs
     match xs
         []     -> 0

@@ -15,7 +15,7 @@ enum OneError
 instance Parsable One Int
     type Error = OneError
     fn parse xs a t -> r : Seq s, Token (Seq.Elem s) t, xs~s, a~ghost Type, t~ghost Type,
-                           r~Result (One, s) Error, consumed r xs,
+                           r~Result Error (One, s), consumed r xs,
                            match r
                                Ok (o, _) -> o.v == 1
                                Err _     -> True

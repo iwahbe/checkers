@@ -26,7 +26,7 @@ fn last xs -> r : xs~Array Int, r~Option Int
 fn positive n -> r : n~Int, r~Option Int
     if n > 0 then Some n else None
 
-fn digit n -> r : n~Int, r~Result Int String
+fn digit n -> r : n~Int, r~Result String Int
     if n >= 0 and n < 10 then Ok n else Err ("not a digit: " ++ debug n)
 
 fn by_option n -> s : n~Int, s~String

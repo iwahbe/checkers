@@ -6,7 +6,7 @@ import std.files (Fs, File, IoError)
 import std.cown (Cown, Sched)
 import std.future (Future)
 
-fn done r : r~Result File IoError
+fn done r : r~Result IoError File
     match r
         Ok f  -> close f
         Err _ -> ()

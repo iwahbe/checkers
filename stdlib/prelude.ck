@@ -37,8 +37,8 @@ export enum Option a : a~Type
     None
     Some x : x~a
 
-# A value of type `a` (`Ok`) or an error of type `e` (`Err`).
-export enum Result a e : a~Type, e~Type
+# An error of type `e` (`Err`) or a value of type `a` (`Ok`): the error comes first.
+export enum Result e a : e~Type, a~Type
     Ok x  : x~a
     Err x : x~e
 
