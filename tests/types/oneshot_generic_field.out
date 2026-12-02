@@ -1,0 +1,22 @@
+error[E0401]: this closure uses `file`, so it must be called exactly once, but `Later`'s field `run` is `Unit -> a`, which may be called any number of times
+  --> oneshot_generic_field.ck:17:23
+   |
+17 |     let later = Later (\_ -> close file)
+   |                       ^^^^^^^^^^^^^^^^^^ it must be called exactly once
+   = help: declare the field `run~own (Unit -> a)`; then a `Later` holds a resource, used exactly once
+
+error[E0401]: this closure uses `file`, so it must be called exactly once, but `Later`'s field `run` is `Unit -> a`, which may be called any number of times
+  --> oneshot_generic_field.ck:23:23
+   |
+23 |     let later = Later (\_ -> close file)
+   |                       ^^^^^^^^^^^^^^^^^^ it must be called exactly once
+   = help: declare the field `run~own (Unit -> a)`; then a `Later` holds a resource, used exactly once
+
+error[E0401]: this closure uses `x`, so it must be called exactly once, but `Later`'s field `run` is `Unit -> a`, which may be called any number of times
+  --> oneshot_generic_field.ck:27:23
+   |
+27 |     let later = Later (\_ -> x)
+   |                       ^^^^^^^^^ it must be called exactly once
+   = help: declare the field `run~own (Unit -> a)`; then a `Later` holds a resource, used exactly once
+
+oneshot_generic_field.ck: 3 errors, 0 warnings
