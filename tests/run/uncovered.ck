@@ -11,7 +11,7 @@ fn head xs -> r : xs~List Int, xs != [], r~Int
     match xs
         x :: _ -> x
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug (head [7, 8])) sys.term
         pure Success

@@ -31,7 +31,7 @@ fn down x k term -> r : x~Int, k~Nat, term~Term, r~Io Int
             line (debug (x / 2) ++ " % 7 = " ++ debug (x / 2 % 7)) term
             down (x / 2) (k - 1) term
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         # 2^61 to 2^63, past a word; 2^126 to 2^129, past 128 bits.

@@ -17,7 +17,7 @@ instance Debug Meters
 
 let SHOWN = debug [Meters 1]
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line SHOWN sys.term
         terminal.print_line (debug [Meters (len args + 1)]) sys.term

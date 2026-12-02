@@ -22,7 +22,7 @@ fn unbox b -> n : b~Box, n~Int
     match b
         Box n -> n
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         terminal.print_line (debug 340282366920938463463374607431768211457) term

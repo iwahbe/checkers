@@ -51,7 +51,7 @@ fn trail term xs -> ys : term~Term, xs~List Nat, ys~Io (List Nat)
         terminal.print_line ("trail " ++ debug (list.length xs) ++ " " ++ debug (first_three xs)) term
         pure xs
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, sched } = sys
     do
         t <- actor.new [] sched

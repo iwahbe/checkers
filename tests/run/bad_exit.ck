@@ -11,7 +11,7 @@ lemma code n : n~Nat
     proof
         admit
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         have code 300
         pure (Failure 300)

@@ -9,7 +9,7 @@ import std.terminal (Term)
 import std.future
 import std.time (now, since, sleep, secs)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, clock, sched } = sys
     do
         start <- now clock

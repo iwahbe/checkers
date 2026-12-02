@@ -24,7 +24,7 @@ fn sum lo n sched -> f : lo~Nat, n~Nat, sched~Sched, f~Io (Future Nat)
                 (x, y) <- future.join (l, r)
                 pure (x + y)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, sched } = sys
     do
         f <- sum 1 65536 sched

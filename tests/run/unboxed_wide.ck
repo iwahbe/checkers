@@ -35,7 +35,7 @@ fn by_eight n -> r : n~Int, r~Int
 fn line s term : s~String, term~Term
     terminal.print_line s term
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         # Given through `blackbox`, or the calls would be computed when compiling.

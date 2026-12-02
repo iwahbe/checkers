@@ -17,7 +17,7 @@ instance Debug Secret
     fn debug s
         "Secret <hidden>"
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug [Secret (blackbox 7)]) sys.term
         pure Success

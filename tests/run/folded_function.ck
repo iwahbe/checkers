@@ -43,7 +43,7 @@ let PLUS_TWENTY = plus 20
 fn by_hand_partial b -> f : b~Bool, f~(Int -> Int)
     if blackbox b then PLUS_TEN else PLUS_TWENTY
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug ((pick True) 3)) sys.term
         terminal.print_line (debug ((pick_partial False) 3)) sys.term

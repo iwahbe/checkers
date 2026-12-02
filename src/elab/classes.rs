@@ -3338,7 +3338,7 @@ impl Elab {
             self.inst_member_of.insert(*d, def);
             // Using the dictionary may rely on the lemmas (termination, #615).
             if self.def_class.get(d) == Some(&"lemma") {
-                self.calls.push(CallRec { caller: def, callee: *d, args: Vec::new(), same: Vec::new(), span: p.span, conds: Vec::new() });
+                self.calls.push(CallRec { caller: def, callee: *d, args: Vec::new(), same: Vec::new(), span: p.span, conds: Vec::new(), through: None });
             }
         }
         if let (true, HeadKey::Ty(t), Some(f)) = (is_debug, key, members.get("debug")) {
@@ -3569,7 +3569,7 @@ impl Elab {
         // Using an instance of this module: a call, for termination (#615).
         if inst.module == self.cur && !req.in_spec {
             if let Some(caller) = req.owner {
-                self.calls.push(CallRec { caller, callee: inst.def, args: Vec::new(), same: Vec::new(), span: req.span, conds: Vec::new() });
+                self.calls.push(CallRec { caller, callee: inst.def, args: Vec::new(), same: Vec::new(), span: req.span, conds: Vec::new(), through: None });
             }
         }
         Ok(t)
@@ -3821,15 +3821,23 @@ impl Elab {
                     let _ = unify(&self.g, r.lvl, &r.meta, &v);
                 }
                 Err(why) if why == "unknown" && !last => self.inst_reqs.push(r),
+                // Not found for a type with unknowns in it: reported at the
+                // end, when the module's other errors are, which those
+                // unknowns may follow from (a type constructor solved as
+                // `\x -> ?a` by a comparison that is about to fail).
+                Err(_) if !last && r.tys.iter().any(|t| !self.unknowns(r.lvl, t).is_empty()) => self.inst_reqs.push(r),
                 // In an instance's signature, a class's function whose type
                 // its arguments don't tell is the instance's own (#146).
                 Err(why) if why == "unknown" && self.use_fallback(&r) => {}
                 Err(why) => {
-                    // An unknown type in a reported mismatch, or compared with
-                    // an error, or a type with an error in it: that error's
-                    // (#627 c).
+                    // A type with an unknown in a reported mismatch, or
+                    // compared with an error, or a type with an error in it:
+                    // that error's (#627 c), whatever the search found. What
+                    // the unknown would have been decides the instance; what
+                    // the failed comparison left in its place (`\x -> ?a`
+                    // for a type constructor) is no type the program wrote.
                     let follows = r.tys.iter().any(|t| {
-                        (why == "unknown" && self.unknowns(r.lvl, t).iter().any(|m| self.follows_error(m)))
+                        self.unknowns(r.lvl, t).iter().any(|m| self.follows_error(m))
                             || (self.reported_error() && has_error(&zonk_metas(&self.g, r.lvl, &quote(&self.g, r.lvl, t))))
                     });
                     if follows {

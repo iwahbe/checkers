@@ -333,11 +333,11 @@ fn dump(e: &lower::E, d: usize) -> String {
 }
 
 /// Compile in memory and run `main` (`checkers run`): the exit code.
-pub fn run(g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, args: &[String], threads: usize) -> i32 {
+pub fn run(g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, args: &[Vec<u8>], threads: usize) -> i32 {
     run_in(jit_module(), g, staged, main, args, threads)
 }
 
-fn run_in(module: cranelift_jit::JITModule, g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, args: &[String], threads: usize) -> i32 {
+fn run_in(module: cranelift_jit::JITModule, g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, args: &[Vec<u8>], threads: usize) -> i32 {
     let p = prepare(g, staged, main, host_return_words());
     // The check (§8.9): a compiler bug, and the program doesn't run.
     if !p.residual.is_empty() {

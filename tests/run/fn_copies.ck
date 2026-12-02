@@ -57,7 +57,7 @@ fn between a f b -> r : a~Int, f~(Int -> Int), b~Int, r~Int
 fn line s term -> r : s~String, term~Term, r~Io Unit
     terminal.print_line s term
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         let n = len args + 5

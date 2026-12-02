@@ -19,7 +19,7 @@ fn total c xs -> n : c~comptime (Option Int), xs~List Int, n~Int
                 Some k -> k + total c rest
                 None   -> total c rest
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let xs = [len args, 2]
         terminal.print_line (debug (total (wrap 0) xs)) sys.term

@@ -130,18 +130,18 @@ impl Elab {
                             // On an arm's fields, which have no names here:
                             // the function's name and the arm.
                             let on_fields = arm.filter(|_| known && has_field(&app));
-                            let call = crate::core::show_marked(&self.g, &cx, if known && on_fields.is_none() { &app } else { h });
-                            let mut via = match &who {
-                                Who::Signature(f) => format!("the signature of {f} calls `{call}` here"),
-                                Who::Type(t) => format!("the type {t} calls `{call}` here"),
-                                Who::Constructor(c) => format!("the invariants of {c} call `{call}` here"),
+                            let call = crate::core::show_marked(&self.g, &cx, &by_names(&cx, if known && on_fields.is_none() { &app } else { h }));
+                            let (through, mut via) = match &who {
+                                Who::Signature(f) => (format!("the signature of {f}"), format!("the signature of {f} calls `{call}` here")),
+                                Who::Type(t) => (format!("the type {t}"), format!("the type {t} calls `{call}` here")),
+                                Who::Constructor(c) => (format!("the invariants of {c}"), format!("the invariants of {c} call `{call}` here")),
                             };
                             if let Some(c) = on_fields {
                                 // A list's `::`, as it is written.
                                 let con = if Some(c) == self.g.well_known.cons { "::".to_string() } else { crate::core::show_marked(&self.g, &cx, &Tm::Con(c)) };
                                 via.push_str(&format!(", in its arm for `{con}`"));
                             }
-                            self.spec_call(&cx, caller, *g, args, span, via);
+                            self.spec_call(&cx, caller, *g, args, span, through, via);
                         }
                     }
                     if known && self.has_conditions(h) {
@@ -332,11 +332,29 @@ impl Elab {
     /// A call of `callee` that a use by `caller` at `span` brings in with
     /// the conditions of what it uses (`spec_calls`): its arguments, if
     /// they are values there.
-    fn spec_call(&mut self, cx: &Cx, caller: DefId, callee: DefId, args: Option<Vec<Val>>, span: Span, via: String) {
-        self.calls.push(CallRec { caller, callee, args: Vec::new(), same: Vec::new(), span, conds: Vec::new() });
-        self.spec_vias.entry(span).or_insert_with(|| via.clone());
+    ///
+    /// It is checked structurally as a call written here is (§5.3): each
+    /// explicit argument that is a parameter of `caller`, or a strict part
+    /// of one, is recorded as such.
+    #[allow(clippy::too_many_arguments)]
+    fn spec_call(&mut self, cx: &Cx, caller: DefId, callee: DefId, args: Option<Vec<Val>>, span: Span, through: String, via: String) {
         let n = self.specs.get(&callee).map_or_else(|| self.fn_meta.get(&callee).map_or(0, |m| m.n_binders()), |s| s.n_binders);
-        let Some(args) = args.filter(|a| a.len() >= n) else { return };
+        let args = args.filter(|a| a.len() >= n);
+        let mut rec = CallRec { caller, callee, args: Vec::new(), same: Vec::new(), span, conds: Vec::new(), through: Some(through) };
+        if let (Some(args), Some(m)) = (&args, self.fn_meta.get(&callee)) {
+            for k in 0..m.params.len() {
+                let Some(v) = args.get(expl_binder(m.n_implicit, &m.inner, k)) else { break };
+                let (part, same) = arg_shape(cx, v);
+                if let Some((_, Some(c))) = part {
+                    rec.conds.push((k, c));
+                }
+                rec.args.push(part.map(|(p, _)| p));
+                rec.same.push(same);
+            }
+        }
+        self.calls.push(rec);
+        self.spec_vias.entry(span).or_insert_with(|| via.clone());
+        let Some(args) = args else { return };
         let measured = |d: DefId| self.specs.get(&d).is_some_and(|s| s.measure.is_some());
         let (mine, theirs) = (measured(caller), measured(callee));
         if mine && theirs {
@@ -839,7 +857,10 @@ impl Elab {
                 let note = (!cycle.is_empty() && turn.len() > 1).then(|| {
                     let steps: Vec<String> = turn
                         .iter()
-                        .map(|x| format!("`{}` calls `{}` on line {}", name_of(x.caller), name_of(x.callee), line(x.span)))
+                        .map(|x| match &x.through {
+                            Some(t) => format!("`{}` calls `{}` through {t} on line {}", name_of(x.caller), name_of(x.callee), line(x.span)),
+                            None => format!("`{}` calls `{}` on line {}", name_of(x.caller), name_of(x.callee), line(x.span)),
+                        })
                         .collect();
                     format!("the cycle: {}", steps.join(", then "))
                 });
@@ -1286,4 +1307,40 @@ struct App {
 /// Whether `t` reads a field (an arm's, in `condition_apps`).
 fn has_field(t: &Tm) -> bool {
     matches!(t, Tm::Field(..)) || t.any_sub(|x, _| has_field(x))
+}
+
+/// What an argument value `v` of a call a signature brings in is, as a
+/// call in the body sees its argument (`spec_call`): a strict part of
+/// parameter `p` if condition `c` holds (`(p, c)`), as a local bound to
+/// one is, or a field of one (an arm's, in a condition's `match`); and
+/// parameter `p` itself.
+fn arg_shape(cx: &Cx, v: &Val) -> (Option<(usize, Option<u32>)>, Option<usize>) {
+    let Val::Neutral(Head::Var(l), sp) = v else { return (None, None) };
+    let Some(x) = cx.locals.get(*l) else { return (None, None) };
+    if sp.is_empty() {
+        return (x.sub.map(|p| (p, x.sub_cond)), x.param);
+    }
+    if !sp.iter().all(|e| matches!(e, Elim::Field(..))) {
+        return (None, None);
+    }
+    let part = match (x.sub, x.param) {
+        (Some(p), _) => Some((p, x.sub_cond)),
+        (None, Some(p)) => Some((p, None)),
+        (None, None) => None,
+    };
+    (part, None)
+}
+
+/// `t`, over the locals of `cx`, with each field a pattern takes apart
+/// (a local named `$…`) shown by the name the pattern binds it to, the
+/// innermost local whose value it is.
+fn by_names(cx: &Cx, t: &Tm) -> Tm {
+    let n = cx.lvl();
+    crate::core::rename_free(t, 0, &|i| {
+        let Some(l) = n.checked_sub(i + 1).filter(|l| cx.locals[*l].name.starts_with('$')) else { return i };
+        let named = (l + 1..n).rev().find(|&k| {
+            !cx.locals[k].name.starts_with('$') && matches!(&cx.env[k], Val::Neutral(Head::Var(x), sp) if *x == l && sp.is_empty())
+        });
+        named.map_or(i, |k| n - k - 1)
+    })
 }

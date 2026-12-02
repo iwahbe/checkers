@@ -16,7 +16,7 @@ fn say s term -> n : s~String, term~Term, n~Io Nat
         terminal.print_line s term
         pure 1
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let term = sys.term
     let (a, b) = both (\_ -> say "x" term)
     do

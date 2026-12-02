@@ -39,7 +39,7 @@ export fn join s x -> r : s~Shape, x~futures s a, r~Io (values s a)
         One  -> future.join x
         Many -> all x
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let System { sched, term } = sys
         one <- future.fork sched (pure 20)

@@ -97,7 +97,7 @@ fn main() -> ExitCode {
     COUNTING.store(peak_heap, Relaxed);
     // The elaborator recurses deeply, so everything runs on a big stack.
     let code = checkers::with_big_stack(|| {
-        let args: Vec<String> = std::env::args().skip(1).collect();
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
         cli(&args)
     });
     if peak_heap {
@@ -119,11 +119,33 @@ fn use_cache(path: &str) {
     checkers::verify::set_std_cache(std::env::var_os("CHECKERS_STD_CACHE").filter(|d| !d.is_empty()).map(Into::into));
 }
 
-fn cli(args: &[String]) -> u8 {
+/// `ckc`'s own argument `a` that isn't UTF-8 (§15.1).
+fn not_utf8(a: &std::ffi::OsStr) -> u8 {
+    let mut shown = String::new();
+    for c in a.as_encoded_bytes().utf8_chunks() {
+        shown.push_str(c.valid());
+        for b in c.invalid() {
+            shown.push_str(&format!("\\x{b:02x}"));
+        }
+    }
+    eprintln!("error: argument `{shown}` isn't UTF-8");
+    2
+}
+
+fn cli(os_args: &[std::ffi::OsString]) -> u8 {
+    // `ckc`'s own arguments are UTF-8 (checked below); a program's are
+    // given to it as bytes (§13.4), so their text here is only counted.
+    let args: Vec<String> = os_args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     // Options before the file (after it, arguments are the program's):
     // `--no-cache`, and the packages of this build (#608).
     let first_file = args.iter().position(|a| a.ends_with(".ck")).unwrap_or(args.len());
+    // Up to the file, every argument is `ckc`'s own.
+    if let Some(a) = os_args[..(first_file + 1).min(args.len())].iter().find(|a| a.to_str().is_none()) {
+        return not_utf8(a);
+    }
     let mut kept: Vec<String> = Vec::new();
+    // Each kept argument's bytes: a program run gets them as they are (§13.4).
+    let mut kept_bytes: Vec<Vec<u8>> = Vec::new();
     let mut pkgs = checkers::elab::stdlib::Packages::default();
     let mut uses: Vec<(String, Vec<String>)> = Vec::new();
     let mut i = 0;
@@ -160,6 +182,7 @@ fn cli(args: &[String]) -> u8 {
             NO_CACHE.store(true, std::sync::atomic::Ordering::Relaxed);
         } else {
             kept.push(args[i].clone());
+            kept_bytes.push(os_args[i].as_encoded_bytes().to_vec());
         }
         i += 1;
     }
@@ -172,6 +195,12 @@ fn cli(args: &[String]) -> u8 {
         }
         pkgs.uses.insert(k, list);
     }
+    // After the file, the arguments are the program's for `run` only.
+    if kept.first().map(String::as_str) != Some("run") {
+        if let Some(a) = os_args.iter().skip(first_file + 1).find(|a| a.to_str().is_none()) {
+            return not_utf8(a);
+        }
+    }
     checkers::elab::stdlib::set_packages(pkgs);
     let args = kept;
     let args = &args[..];
@@ -183,7 +212,7 @@ fn cli(args: &[String]) -> u8 {
         }
     }
     let code = match args.first().map(String::as_str) {
-        Some("run") => return run(&args[1..]),
+        Some("run") => return run(&args[1..], &kept_bytes[1..]),
         Some("build") => return build(&args[1..]),
         Some("stage") => return stage(&args[1..]),
         Some("check") => check(&args[1..]),
@@ -234,7 +263,9 @@ fn checked(command: &str, args: &[String], shown: impl Fn(&checkers::Checked) ->
     0
 }
 
-fn run(args: &[String]) -> u8 {
+/// `ckc run`: `args` after the command, and the bytes of each, which the
+/// program gets after its file.
+fn run(args: &[String], bytes: &[Vec<u8>]) -> u8 {
     let mut threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let mut args = args;
     loop {
@@ -272,7 +303,9 @@ fn run(args: &[String]) -> u8 {
         Err(_) => return 2,
     };
     use_cache(path);
-    let ran = checkers::run(path, &text, &checkers::dir_of(path), &args[1..], threads);
+    // Options are taken from the front, so the program's are the last.
+    let program = &bytes[bytes.len() - (args.len() - 1)..];
+    let ran = checkers::run(path, &text, &checkers::dir_of(path), program, threads);
     eprint!("{}", ran.report);
     ran.code
 }

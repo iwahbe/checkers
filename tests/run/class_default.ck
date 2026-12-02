@@ -35,7 +35,7 @@ fn polygon x -> b : Shape s, x~s, b~Bool
 check is_polygon Square
 check not (is_polygon Line)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug (polygon Square) ++ " " ++ debug (polygon Line)) sys.term
         pure Success

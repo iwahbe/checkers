@@ -11,7 +11,7 @@ import std.string (debug)
 fn low i -> r : i~Nat, r~U32
     7
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let xs = array.init 4611686018427387904 low
         terminal.print_line (debug (len xs)) sys.term

@@ -12,6 +12,7 @@ import std.system (Env, Proc)
 import std.env
 import std.files
 import std.proc
+import std.string (debug)
 import std.string
 import std.bytes
 import fmt
@@ -153,11 +154,27 @@ partial fn language_server c sched -> code : c~Caps, sched~Sched, code~Io ExitCo
         ckc <- ckc_path c.env
         lsp.run ckc flags c.term c.fs c.proc sched
 
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
-    let System { term, fs, env = e, proc = p, sched } = sys
+# Each argument as text, or `Err b` with the first, `b`, that isn't UTF-8.
+fn texts args -> r : args~List Bytes, r~Result Bytes (List String)
     match args
-        ["lsp"] -> language_server (Caps fs e p term) sched
-        _       -> command args term fs e p
+        []        -> Ok []
+        b :: rest ->
+            match string.from_utf8 b
+                None   -> Err b
+                Some s ->
+                    match texts rest
+                        Ok ss -> Ok (s :: ss)
+                        Err e -> Err e
+
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    let System { term, fs, env = e, proc = p, sched } = sys
+    match texts args
+        Ok ["lsp"] -> language_server (Caps fs e p term) sched
+        Ok text    -> command text term fs e p
+        Err b      ->
+            do
+                terminal.eprint_line ("checkers: the argument " ++ debug b ++ " isn't UTF-8") term
+                pure (Failure 2)
 
 partial fn command args term fs e p -> code : args~List String, term~Term, fs~Fs, e~Env, p~Proc, code~Io ExitCode
     match args

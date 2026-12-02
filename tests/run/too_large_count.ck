@@ -8,7 +8,7 @@ import std.terminal
 import std.array
 import std.string (debug)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let xs = array.repeat 1000000000000000000000000000000 7
         terminal.print_line (debug (len xs)) sys.term

@@ -68,6 +68,6 @@ fn first xs -> r : xs~List Int, xs != [], r~Int
 fn negative n -> r : n~Nat, r~Bool
     if n < 0 then True else False
 
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let n = area (Square 2) + width (Size 1 2)
     pure (if first [sign ten, used_part n] > 0 and not (negative n) then Success else Failure 1)

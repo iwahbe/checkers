@@ -25,7 +25,7 @@ instance Size Bool
     fn size b
         1
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let shown = [doubled 7, doubled True, with_int True]
         terminal.print_line (debug shown) sys.term

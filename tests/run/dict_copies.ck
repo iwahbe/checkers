@@ -28,7 +28,7 @@ fn nest n x -> r : Ord a, n~Nat, x~a, r~Bool
 fn twice g xs -> r : Functor f, g~(a -> a), xs~f a, r~f a
     fmap g (fmap g xs)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug (smallest 5 [3, 9, 1, 4])) sys.term
         terminal.print_line (debug (smallest [2, 1] [[2, 0], [1, 5], [3]])) sys.term

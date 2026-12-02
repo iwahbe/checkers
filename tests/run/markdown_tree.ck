@@ -72,7 +72,7 @@ fn def x -> r : x~markdown.Definition, r~(String, String)
 fn refr x -> r : x~markdown.Reference, r~(String, String)
     (x.label, slice x.span)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let d = markdown.parse SRC
         terminal.write (blocks d.blocks 0) sys.term

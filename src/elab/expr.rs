@@ -910,7 +910,7 @@ impl Elab {
             Some(e) => (vec![Some(e.p)], e.cond.map(|c| (0, c)).into_iter().collect()),
             None => (vec![], vec![]),
         };
-        self.calls.push(CallRec { caller, callee: d, args, same: Vec::new(), span, conds });
+        self.calls.push(CallRec { caller, callee: d, args, same: Vec::new(), span, conds, through: None });
     }
 
     pub fn sym_term(&mut self, _cx: &Cx, s: Sym, span: Span) -> (Tm, Val) {

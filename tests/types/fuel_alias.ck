@@ -14,5 +14,5 @@ fn sum_to n acc -> r : n~Nat, acc~Nat, r~Nat
     else
         sum_to (n - 1) (acc + n)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     pure (if sum_to 3000000 0 == 4500001500000 then Success else Failure 1)

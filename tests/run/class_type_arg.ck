@@ -19,7 +19,7 @@ instance TryFrom String Bool
     fn try_from x t
         if x == "yes" then Some True else None
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         terminal.print_line (debug (try_from "123" Int)) term

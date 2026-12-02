@@ -33,7 +33,7 @@ fn apply_all steps x -> r : steps~List Step, x~Int, r~(String, Int)
             let (names, y) = apply_all rest (s.run x)
             (s.name ++ " " ++ names, y)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         terminal.print_line (debug (ADD_TEN 1)) term

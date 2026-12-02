@@ -22,7 +22,7 @@ fn append msg entries -> out : msg~String, entries~Log, out~Log
 fn new_log sched -> c : sched~Sched, c~Io (Cown Log)
     cown.new [] sched
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { sched, term } = sys
     do
         log <- new_log sched

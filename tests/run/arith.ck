@@ -16,7 +16,7 @@ fn pow b e -> r : b~Int, e~Nat, r~Int
 fn line s term : s~String, term~Term
     terminal.print_line s term
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         line (debug (pow 2 200)) term

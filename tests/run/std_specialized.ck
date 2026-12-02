@@ -10,7 +10,7 @@ import std.terminal
 import std.string (debug)
 import std.list
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug (list.take 2 args)) sys.term
         terminal.print_line (debug (list.length [1, 2, 3])) sys.term

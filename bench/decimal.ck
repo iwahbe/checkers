@@ -59,13 +59,13 @@ fn run write term -> code : write~(Nat -> String), term~Term, code~Io ExitCode
         terminal.print_line format"{t}" term
         pure Success
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term } = sys
     match args
-        ["builtin"] -> run (\n -> display n []) term
-        ["literal"] -> run (\n -> by_literal n) term
-        ["char"]    -> run (\n -> by_char n) term
-        _           ->
+        [b"builtin"] -> run (\n -> display n []) term
+        [b"literal"] -> run (\n -> by_literal n) term
+        [b"char"]    -> run (\n -> by_char n) term
+        _            ->
             do
                 terminal.eprint_line "usage: decimal builtin|literal|char" term
                 pure (Failure 2)

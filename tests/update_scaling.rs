@@ -41,7 +41,7 @@ fn walk t i -> r : t~Table, i~Nat, r~Table
         let (u, _) = step t i
         walk u (i - 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let n = blackbox {n}
         terminal.print_line (debug (walk (Table (array.repeat n 0) [] 0) n).count) sys.term
