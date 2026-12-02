@@ -1320,7 +1320,21 @@ impl Elab {
     /// A class's constraints for an instance member in another module:
     /// each shown at the member (`at`), with its own text.
     fn shown_here(&mut self, foreign: Option<&str>, original: &[Constraint], cs: Vec<Constraint>, at: Span) -> Vec<Constraint> {
-        let Some(m) = foreign else { return cs };
+        let Some(m) = foreign else {
+            // The class's types keep its spans: an `own` in them is the
+            // class's, judged where the class declares it.
+            let mut at = Vec::new();
+            for c in &cs {
+                if let Constraint::Typed { ty, .. } = c {
+                    map_expr_spans(ty, &mut |s| {
+                        at.push(s.start);
+                        s
+                    });
+                }
+            }
+            self.class_types_at_inst.extend(at.into_iter().map(|s| (self.cur.clone(), s)));
+            return cs;
+        };
         cs.iter()
             .zip(original)
             .enumerate()

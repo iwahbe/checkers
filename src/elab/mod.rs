@@ -1171,6 +1171,10 @@ pub struct Elab {
     /// Where an instance's head type stands for its class's parameter, by
     /// module and span start: an `own` there is the class's, not written.
     pub inst_heads: HashSet<(String, u32)>,
+    /// Where a class's function's types, at an instance's that takes the
+    /// class's signature, keep the class's spans, by module and span start:
+    /// an `own` there is the class's, judged where the class declares it.
+    pub class_types_at_inst: HashSet<(String, u32)>,
     /// Variables a field read or index of was reported for dropping part of
     /// them (E0406, E0407): the usage check says nothing more about them.
     pub part_reported: HashSet<(DefId, String)>,
@@ -1405,6 +1409,7 @@ impl Elab {
             in_class_type_pred: None,
             class_mults: HashMap::new(),
             inst_heads: HashSet::new(),
+            class_types_at_inst: HashSet::new(),
             part_reported: HashSet::new(),
             arg_dest: None,
             own_tyvars: Vec::new(),
@@ -2446,6 +2451,11 @@ impl Elab {
     pub fn check_own(&mut self, cx: &Cx, ty: &Tm, span: Span) {
         // A class function's `own`, at an instance's type: not written there.
         if span.start >= SYNTHETIC || self.inst_heads.contains(&(self.cur.clone(), span.start)) {
+            return;
+        }
+        // The class's signature at an instance's type: its `own` is the
+        // class's, whatever the instance's type holds.
+        if self.instance_sig.is_some() && self.class_types_at_inst.contains(&(self.cur.clone(), span.start)) {
             return;
         }
         if self.type_linear(ty) {
