@@ -1801,10 +1801,11 @@ impl Elab {
         let Tm::Meta(m) = h else { return };
         let f = head.head();
         let owner = match f {
-            Tm::Def(d) => Some(self.g.defs[d.0 as usize].name.clone()),
-            Tm::Con(c) => Some(self.g.cons[c.0 as usize].name.clone()),
+            Tm::Def(d) => Some(Marked::Def(*d)),
+            Tm::Con(c) => Some(Marked::Con(*c)),
             _ => None,
         };
+        let at = Some((Name::from(self.cur.as_str()), self.name_span.start));
         // A type (`Type`) or a type constructor (`Type -> Type`, M25).
         let mut arity = 0;
         let mut d = self.force(dom);
@@ -1818,7 +1819,7 @@ impl Elab {
                 _ => break false,
             }
         };
-        self.g.meta_origins.borrow_mut().insert(*m, crate::core::MetaOrigin { name: x.clone(), owner, spine, is_type, arity });
+        self.g.meta_origins.borrow_mut().insert(*m, crate::core::MetaOrigin { name: x.clone(), owner, at, spine, is_type, arity });
     }
 
     pub fn fresh_meta_val(&mut self, cx: &Cx) -> Val {
@@ -2096,36 +2097,51 @@ impl Elab {
 
     /// What the named unknowns in a message stand for (#627): "`?f` is
     /// `doubled`'s type parameter `f`, a type constructor like `List`", and
-    /// why `?f x` can't be the other type.
+    /// why `?f x` can't be the other type. Where one function is used more
+    /// than once among them, each use's are said apart, by where it is
+    /// ("`?a` is `nothing`'s type parameter `a` at its use on line 7,
+    /// column 6; `?a1` is …"). The unknowns are marked, so the
+    /// diagnostic tells apart two of one name (§6 rule 8).
     fn unknowns_note(&self, unknowns: &[MetaId], why: crate::core::UnifyError, e: &str, a: &str) -> Option<String> {
         let origins = self.g.meta_origins.borrow();
-        let named: Vec<&crate::core::MetaOrigin> = unknowns.iter().filter_map(|m| origins.get(m)).collect();
+        let named: Vec<(MetaId, &crate::core::MetaOrigin)> = unknowns.iter().filter_map(|m| origins.get(m).map(|o| (*m, o))).collect();
         if named.is_empty() {
             return None;
         }
-        // By function, in order of first appearance.
-        let mut groups: Vec<(Option<Name>, Vec<&crate::core::MetaOrigin>)> = Vec::new();
-        for o in &named {
-            match groups.iter_mut().find(|g| g.0 == o.owner) {
-                Some(g) => g.1.push(o),
-                None => groups.push((o.owner.clone(), vec![o])),
+        let shown = |m: MetaId, o: &crate::core::MetaOrigin| format!("`?{}`", crate::core::mark(Marked::Meta(m), &o.name));
+        // A function used more than once among them: its uses said apart.
+        let apart = |o: &crate::core::MetaOrigin| o.owner.is_some() && named.iter().any(|(_, p)| p.owner == o.owner && p.at != o.at);
+        // By function (and use, where said apart), in order of first appearance.
+        type Group<'a> = (Option<Marked>, Option<(Name, u32)>, Vec<(MetaId, &'a crate::core::MetaOrigin)>);
+        let mut groups: Vec<Group> = Vec::new();
+        for &(m, o) in &named {
+            let at = if apart(o) { o.at.clone() } else { None };
+            match groups.iter_mut().find(|g| g.0 == o.owner && g.1 == at) {
+                Some(g) => g.2.push((m, o)),
+                None => groups.push((o.owner, at, vec![(m, o)])),
             }
         }
+        // Each use's line, and column where another use is on its line.
+        let place = |at: &(Name, u32)| {
+            let f = self.sources.get(&*at.0)?;
+            let sp = self.real_span(&at.0, crate::source::Span { start: at.1, end: at.1 });
+            Some(f.line_col(sp.start))
+        };
+        let places: Vec<Option<(usize, usize)>> = groups.iter().map(|g| g.1.as_ref().and_then(place)).collect();
         let not_applied = match why {
-            crate::core::UnifyError::NotApplied(m) => origins.get(&m).map(|o| {
-                let shown = format!("?{}", o.name);
+            crate::core::UnifyError::NotApplied(m) => origins.get(&m).map(|_| {
                 // The side without the unknown.
-                if e.contains(&shown) { a.to_string() } else { e.to_string() }
+                if crate::core::marks(e).iter().any(|x| x.0 == Marked::Meta(m)) { a.to_string() } else { e.to_string() }
             }),
             crate::core::UnifyError::Mismatch => None,
         };
         let mut parts = Vec::new();
-        for (owner, os) in &groups {
-            let unk = os.iter().map(|o| format!("`?{}`", o.name)).collect::<Vec<_>>();
-            let params = os.iter().map(|o| format!("`{}`", o.name)).collect::<Vec<_>>();
-            let kind = if os.iter().all(|o| o.is_type) { "type parameter" } else { "implicit parameter" };
+        for (i, (owner, at, os)) in groups.iter().enumerate() {
+            let unk = os.iter().map(|(m, o)| shown(*m, o)).collect::<Vec<_>>();
+            let params = os.iter().map(|(_, o)| format!("`{}`", o.name)).collect::<Vec<_>>();
+            let kind = if os.iter().all(|(_, o)| o.is_type) { "type parameter" } else { "implicit parameter" };
             let whose = match owner {
-                Some(f) => format!("`{f}`'s "),
+                Some(f) => format!("`{}`'s ", crate::core::mark(*f, &self.marked_name(*f))),
                 None => String::new(),
             };
             let mut p = if os.len() == 1 {
@@ -2133,17 +2149,36 @@ impl Elab {
             } else {
                 format!("{} are {whose}{kind}s {}", and_list(&unk), and_list(&params))
             };
-            if os.len() == 1 && os[0].arity > 0 {
+            if at.is_some() {
+                p += &match places[i] {
+                    Some((line, col)) if places.iter().enumerate().any(|(j, q)| j != i && q.is_some_and(|q| q.0 == line)) => {
+                        format!(" at its use on line {line}, column {col}")
+                    }
+                    Some((line, _)) => format!(" at its use on line {line}"),
+                    None => String::new(),
+                };
+            }
+            if os.len() == 1 && os[0].1.arity > 0 {
                 p += ", a type constructor like `List`";
             }
             parts.push(p);
         }
         let mut note = parts.join("; ");
         if let Some(other) = not_applied {
-            let one = named.len() == 1 && named[0].arity > 0;
+            let one = named.len() == 1 && named[0].1.arity > 0;
             note += &if one { format!("; `{other}` isn't one applied to a type") } else { format!("; `{other}` isn't a type constructor applied to a type") };
         }
         Some(note)
+    }
+
+    /// The name `m` is declared with.
+    fn marked_name(&self, m: Marked) -> Name {
+        match m {
+            Marked::Def(d) => self.g.defs[d.0 as usize].name.clone(),
+            Marked::Ty(t) => self.g.tys[t.0 as usize].name.clone(),
+            Marked::Con(c) => self.g.cons[c.0 as usize].name.clone(),
+            Marked::Var { .. } | Marked::Meta(_) => Name::from(""),
+        }
     }
 }
 

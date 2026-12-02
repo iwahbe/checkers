@@ -1,0 +1,36 @@
+error[E0201]: type mismatch: expected `Int`, found `(Option ?a, Option ?a1)`
+  --> unknowns_same_name.ck:20:5
+   |
+20 |     (nothing (), nothing ())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^ this expression has type `(Option ?a, Option ?a1)`
+   = note: `?a` is `nothing`'s type parameter `a` at its use on line 20, column 6; `?a1` is `nothing`'s type parameter `a` at its use on line 20, column 18
+
+error[E0201]: type mismatch: expected `Int`, found `(Option ?a, Option ?a1)`
+  --> unknowns_same_name.ck:26:5
+   |
+26 |     (x, y)
+   |     ^^^^^^ this expression has type `(Option ?a, Option ?a1)`
+   = note: `?a` is `nothing`'s type parameter `a` at its use on line 24; `?a1` is `nothing`'s type parameter `a` at its use on line 25
+
+error[E0201]: type mismatch: expected `Int`, found `(Option ?a, Option ?a1)`
+  --> unknowns_same_name.ck:30:5
+   |
+30 |     (nothing (), none ())
+   |     ^^^^^^^^^^^^^^^^^^^^^ this expression has type `(Option ?a, Option ?a1)`
+   = note: `?a` is `nothing`'s type parameter `a`; `?a1` is `none`'s type parameter `a`
+
+error[E0201]: type mismatch: expected `Int`, found `((Option ?a, Option ?b), (Option ?a1, Option ?b1))`
+  --> unknowns_same_name.ck:34:5
+   |
+34 |     (empty (), empty ())
+   |     ^^^^^^^^^^^^^^^^^^^^ this expression has type `((Option ?a, Option ?b), (Option ?a1, Option ?b1))`
+   = note: `?a` and `?b` are `empty`'s type parameters `a` and `b` at its use on line 34, column 6; `?a1` and `?b1` are `empty`'s type parameters `a` and `b` at its use on line 34, column 16
+
+error[E0201]: type mismatch: expected `Int`, found `(Option ?a, Option ?a1, Option ?a2)`
+  --> unknowns_same_name.ck:38:5
+   |
+38 |     (nothing (), numbered (), nothing ())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this expression has type `(Option ?a, Option ?a1, Option ?a2)`
+   = note: `?a` is `nothing`'s type parameter `a` at its use on line 38, column 6; `?a1` is `numbered`'s type parameter `a1`; `?a2` is `nothing`'s type parameter `a` at its use on line 38, column 31
+
+unknowns_same_name.ck: 5 errors, 0 warnings
