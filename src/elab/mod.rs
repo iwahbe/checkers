@@ -2493,14 +2493,24 @@ impl Elab {
         match t {
             Tm::Var(i) if *i >= under => {
                 let lvl = cx.lvl() + under - 1 - i;
-                lvl < cx.locals.len()
-                    && match self.force(&cx.locals[lvl].ty) {
+                lvl < cx.locals.len() && {
+                    // A type constructor (`m~Type -> Type`, a class's
+                    // parameter) is as generic as a type variable: `m Int`
+                    // may hold a resource.
+                    let mut ty = self.force(&cx.locals[lvl].ty);
+                    let mut at = cx.lvl();
+                    while let Val::Pi(_, _, _, _, c, _) = ty {
+                        ty = self.force(&apply_closure(&self.g, &c, Val::var(at)));
+                        at += 1;
+                    }
+                    match ty {
                         Val::Univ(_) => true,
                         // A value holding types (`ts~Types`): a type computed
                         // from it is as generic as a type variable (#662).
                         Val::TyCon(id, _) => self.holds_types(id),
                         _ => false,
                     }
+                }
             }
             Tm::App(f, a, ..) => self.mentions_type_var(cx, f, under) || self.mentions_type_var(cx, a, under),
             Tm::TyConApp(_, v) | Tm::TupleTy(v) => v.iter().any(|a| self.mentions_type_var(cx, a, under)),

@@ -1,0 +1,8 @@
+error[E0358]: `own` on `List Int`, which holds no resource
+  --> class_own_at_instance.ck:27:31
+   |
+27 |     fn count xs -> r : xs~own List Int, r~Int
+   |                               ^^^^^^^^ `own` has no use here
+   = help: `own` is for generic parameters that may receive a resource, as in `v~own a`; remove it
+
+class_own_at_instance.ck: 1 error, 0 warnings

@@ -25,4 +25,4 @@ instance Count Option
 # An instance's own signature is its own: an `own` there is judged.
 instance Count List
     fn count xs -> r : xs~own List Int, r~Int
-        0
+        len xs
