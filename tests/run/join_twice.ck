@@ -2,18 +2,21 @@
 module join_twice
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.future (Future)
 import std.terminal
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let System { term, sched } = sys
-    let a = future.fork sched $ \_ ->
-        "shared"
-    let b = future.fork sched $ \_ ->
-        future.join a ++ " once"
-    let c = future.fork sched $ \_ ->
-        future.join a ++ " twice"
-    let (p, q) = future.join (b, c)
-    terminal.print_line p term
-    terminal.print_line q term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let System { term, sched } = sys
+        a <- future.fork sched (pure "shared")
+        b <- future.fork sched $ do
+            s <- future.join a
+            pure (s ++ " once")
+        c <- future.fork sched $ do
+            s <- future.join a
+            pure (s ++ " twice")
+        (p, q) <- future.join (b, c)
+        terminal.print_line p term
+        terminal.print_line q term
+        pure Success

@@ -183,15 +183,12 @@ pub struct Local {
     /// one defined by a value alone.
     pub def: Option<Rc<Tm>>,
     /// For a bound local that is a part of a value taken apart (a field a
-    /// `match` takes, a `try`'s payload): the term of that value, over the
-    /// locals before it. What its value refers to, it may refer to.
+    /// `match` takes): the term of that value, over the locals before it.
+    /// What its value refers to, it may refer to.
     pub part_of: Option<Rc<Tm>>,
     /// What it is known to be at compile time, once asked
     /// (`Elab::known_local`).
     pub known: std::cell::OnceCell<Option<Rc<Tm>>>,
-    /// The bound locals its value refers to, by level, outermost first,
-    /// once asked (`Elab::local_refers`).
-    pub refers: std::cell::OnceCell<Rc<[usize]>>,
 }
 
 /// A type application whose conditions on its parameters are asked later
@@ -277,7 +274,7 @@ impl Cx {
         self.bound.push(l);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default(), refers: Default::default() });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default() });
         l
     }
     pub fn define(&mut self, name: &str, ty: Val, val: Val, mult: Mult) -> usize {
@@ -290,7 +287,7 @@ impl Cx {
         self.env.push(val);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default(), refers: Default::default() });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default() });
         l
     }
     /// `define`, by term `def` (over the locals before it) whose value is `val`.
@@ -788,6 +785,12 @@ pub struct Mark {
 /// Each module's key (`verify::module_keys`), by module name.
 pub type ModuleKeys = std::rc::Rc<HashMap<String, crate::verify::ModuleKey>>;
 
+/// A loss of `own` found checking an argument, reported only if the
+/// instance found later doesn't take that parameter `own`: the expected
+/// type, the argument's, its term, its span, and whether it is in tail
+/// position.
+pub type OwnLost = (Val, Val, Tm, Span, bool);
+
 pub struct Elab {
     pub g: Globals,
     pub modules: HashMap<String, ModuleInfo>,
@@ -1147,8 +1150,6 @@ pub struct Elab {
     /// written: checked to be pure once the module's bodies are checked and
     /// their types known (§8.6).
     pub pending_par: Vec<(Cx, Tm, Span)>,
-    /// Calls with effects numbered so far (`Prim::Effect`, §7.1).
-    pub effect_count: u32,
     /// Calls of classes' functions, and dictionaries found through a
     /// refinement alias, to check at the end of the module (#226).
     pub class_calls: Vec<PendingPre>,
@@ -1193,6 +1194,13 @@ pub struct Elab {
     /// The argument being checked: its span, the function it is passed to
     /// and the parameter's name, if it has one.
     pub arg_dest: Option<(Span, String, Option<String>, bool)>,
+    /// The types of the values a `do` block's line's call of a named
+    /// function is given, for what its parameter binds (§8.5).
+    pub do_line_given: Option<Vec<Val>>,
+    /// An argument (its span) whose parameter a class's instance, not
+    /// known yet, may take `own`, and the loss of `own` found checking it,
+    /// reported only if the instance doesn't (`instance_own_param`).
+    pub own_later: Option<(Span, Option<OwnLost>)>,
     /// In a function's body, the type variables (by level) of its `own`
     /// parameters: each may be a resource there (§8.4).
     pub own_tyvars: Vec<usize>,
@@ -1407,7 +1415,6 @@ impl Elab {
             pending_new: Vec::new(),
             settled_metas: 0,
             pending_par: Vec::new(),
-            effect_count: 0,
             class_calls: Vec::new(),
             alias_dicts: Vec::new(),
             class_value_uses: Vec::new(),
@@ -1428,6 +1435,8 @@ impl Elab {
             class_types_at_inst: HashSet::new(),
             part_reported: HashSet::new(),
             arg_dest: None,
+            do_line_given: None,
+            own_later: None,
             own_tyvars: Vec::new(),
             fn_result: false,
             lam_doms: None,
@@ -1726,7 +1735,8 @@ impl Elab {
     /// type with each such parameter as the class has it; `None` where
     /// there is none.
     pub fn own_params_as_class(&self, cx: &Cx, expected: &Val, actual: &Val) -> Option<Val> {
-        fn relax(e: &Tm, a: &Tm, changed: &mut bool) -> Tm {
+        let io_once = self.g.well_known.io_once;
+        fn relax(e: &Tm, a: &Tm, changed: &mut bool, io_once: Option<TyId>) -> Tm {
             match (e, a) {
                 (Tm::Pi(_, me, ie, de, eb, _), Tm::Pi(x, ma, ia, da, ab, o)) if ie == ia => {
                     let (m, d) = match (*ia, *me, *ma, &**de, &**da) {
@@ -1734,9 +1744,20 @@ impl Elab {
                             *changed = true;
                             (Mult::Many, Rc::new(Tm::Pi(y.clone(), *m, *i, dd.clone(), db.clone(), false)))
                         }
+                        // An action to run exactly once (`own (Io a)`).
+                        (Icit::Expl, Mult::Many, Mult::One, Tm::TyConApp(io, _), Tm::TyConApp(once, xs)) if *io != *once && io_once == Some(*once) => {
+                            *changed = true;
+                            (Mult::Many, Rc::new(Tm::TyConApp(*io, xs.clone())))
+                        }
+                        // Any other parameter used exactly once (`pure x`
+                        // at `Io`).
+                        (Icit::Expl, Mult::Many, Mult::One, _, _) => {
+                            *changed = true;
+                            (Mult::Many, da.clone())
+                        }
                         _ => (*ma, da.clone()),
                     };
-                    Tm::Pi(x.clone(), m, *ia, d, Rc::new(relax(eb, ab, changed)), *o)
+                    Tm::Pi(x.clone(), m, *ia, d, Rc::new(relax(eb, ab, changed, io_once)), *o)
                 }
                 _ => a.clone(),
             }
@@ -1744,7 +1765,7 @@ impl Elab {
         let (Val::Pi(..), Val::Pi(..)) = (self.force(expected), self.force(actual)) else { return None };
         let l = cx.lvl();
         let mut changed = false;
-        let t = relax(&quote(&self.g, l, expected), &quote(&self.g, l, actual), &mut changed);
+        let t = relax(&quote(&self.g, l, expected), &quote(&self.g, l, actual), &mut changed, io_once);
         changed.then(|| eval(&self.g, &cx.env(), &t))
     }
 
@@ -2071,14 +2092,16 @@ impl Elab {
     /// A primitive resource (#533): implemented by the runtime as an open, stateful thing.
     fn is_primitive_resource(&self, t: TyId) -> bool {
         let ti = &self.g.tys[t.0 as usize];
-        matches!((&*ti.module, &*ti.name), ("std.files", "File") | ("std.proc", "Child"))
+        matches!((&*ti.module, &*ti.name), ("std.files", "File") | ("std.proc", "Child")) || Some(t) == self.g.well_known.io_once
     }
 
     /// A cown owns its contents; its handle may be shared (#533), and it can't
     /// hold a resource (#643 k). A future of a resource is a resource, joined
     /// exactly once (#643 l).
+    /// An action (`Io a`) holds none of what it gives: it gives it when it
+    /// runs (§8).
     fn is_owner(&self, t: TyId) -> bool {
-        Some(t) == self.g.well_known.cown
+        Some(t) == self.g.well_known.cown || Some(t) == self.g.well_known.io
     }
 
     /// Is a type declared with a resource in a constructor field (#533)? `Depends`
@@ -2353,8 +2376,16 @@ impl Elab {
     /// closure that holds one): then the closure is a resource, called
     /// exactly once (§8.4).
     pub fn holds_once(&self, cx: &Cx, t: &Tm, depth: usize) -> Option<Name> {
+        // What the value uses at run time: an erased argument (a type, an
+        // unknown's arguments) holds nothing.
+        fn runtime(t: &Tm) -> Tm {
+            match t {
+                Tm::App(f, _, i, Mult::Zero, p) => Tm::App(Rc::new(runtime(f)), Rc::new(Tm::Error), *i, Mult::Zero, *p),
+                _ => t.map_sub(|x, _| runtime(x)),
+            }
+        }
         let mut fv = std::collections::BTreeSet::new();
-        crate::core::free_vars(t, depth, &mut fv);
+        crate::core::free_vars(&runtime(t), depth, &mut fv);
         fv.into_iter()
             .filter_map(|i| cx.lvl().checked_sub(1 + i))
             .find(|l| cx.locals[*l].mult == Mult::One)
@@ -2481,12 +2512,32 @@ impl Elab {
     /// function type it makes a function used exactly once (`f~own (Unit ->
     /// a)` has the type `own (Unit -> a)`, §8.4); elsewhere `check_own`.
     pub fn own_type(&mut self, cx: &Cx, ty: Tm, span: Span) -> Tm {
+        if let Some(a) = self.action_type(cx, &ty) {
+            return a;
+        }
         match self.fn_type(cx, &ty) {
             Some(f) => f,
             None => {
                 self.check_own(cx, &ty, span);
                 ty
             }
+        }
+    }
+
+    /// Whether `ty` is an action, `Io a` or `own (Io a)`.
+    pub fn is_action(&self, ty: &Val) -> bool {
+        matches!(self.force(ty), Val::TyCon(t, _) if Some(t) == self.g.well_known.io || Some(t) == self.g.well_known.io_once)
+    }
+
+    /// `ty`, an action (`Io a`), run exactly once: `own (Io a)`; `None` if
+    /// it isn't an action.
+    pub fn action_type(&self, cx: &Cx, ty: &Tm) -> Option<Tm> {
+        let once = self.g.well_known.io_once?;
+        match self.force(&self.eval(cx, ty)) {
+            Val::TyCon(t, args) if Some(t) == self.g.well_known.io || t == once => {
+                Some(Tm::TyConApp(once, args.iter().map(|a| quote(&self.g, cx.lvl(), a)).collect()))
+            }
+            _ => None,
         }
     }
 
@@ -2599,6 +2650,11 @@ impl Elab {
                 "which it may call any number of times",
                 "it must be called exactly once",
             ),
+            (None, Val::TyCon(id, _)) if Some(id) == self.g.well_known.io_once => (
+                format!("this is `{}`: an action to run exactly once, as it holds a resource", self.show_val(cx, given)),
+                "which it may run any number of times",
+                "it must be run exactly once",
+            ),
             (None, Val::Pi(_, _, _, _, _, true)) => (
                 format!("this is `{}`: a function to call exactly once", self.show_val(cx, given)),
                 "which it may call any number of times",
@@ -2622,13 +2678,13 @@ impl Elab {
                 let p = param.unwrap_or_else(|| "f".into());
                 if field {
                     (
-                        format!("`{callee}`'s field `{p}` is `{shown}`, {}", may.replace("it may call", "may be called")),
+                        format!("`{callee}`'s field `{p}` is `{shown}`, {}", may.replace("it may call", "may be called").replace("it may run", "may be run")),
                         format!("declare the field `{p}~{once}`; then a `{callee}` holds a resource, used exactly once"),
                     )
                 } else {
                     (
                         format!("`{callee}` takes `{shown}`, {may}"),
-                        format!("if `{callee}` calls it at most once, declare that parameter `{p}~{once}`"),
+                        format!("if `{callee}` {} it at most once, declare that parameter `{p}~{once}`", if may.contains("run") { "runs" } else { "calls" }),
                     )
                 }
             }
@@ -2639,7 +2695,7 @@ impl Elab {
                     format!("declare the result `{r}~{once}`, so that the caller calls it exactly once"),
                 )
             }
-            _ => (format!("a `{shown}` is expected here, {}", may.replace("it may call", "may be called")), format!("give it the type `{once}`")),
+            _ => (format!("a `{shown}` is expected here, {}", may.replace("it may call", "may be called").replace("it may run", "may be run")), format!("give it the type `{once}`")),
         };
         self.err(Diagnostic::error("E0401", format!("{what}, but {place}"), span).with_label(label).with_help(help));
         // What was given is reported here, not again by the usage check.
@@ -2668,9 +2724,24 @@ impl Elab {
                         return true;
                     }
                     let v = Val::var(l);
-                    work.push((apply_closure(&self.g, &c1, v.clone()), apply_closure(&self.g, &c2, v), l + 1));
+                    let (r1, r2) = (apply_closure(&self.g, &c1, v.clone()), apply_closure(&self.g, &c2, v));
+                    // A result that holds a resource where one that may
+                    // not is expected: a call holds what the function and
+                    // its arguments hold, so the caller's call of either
+                    // holds it all the same (§8.4).
+                    match (self.force(&r1), self.force(&r2)) {
+                        (Val::TyCon(a, x1), Val::TyCon(b, x2)) if Some(a) == self.g.well_known.io_once && Some(b) == self.g.well_known.io => {
+                            work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (x.clone(), y.clone(), l + 1)));
+                        }
+                        _ => work.push((r1, r2, l + 1)),
+                    }
                 }
-                (Val::TyCon(a, x1), Val::TyCon(b, x2)) if a == b && x1.len() == x2.len() => {
+                (Val::TyCon(a, x1), Val::TyCon(b, x2)) if (a == b || self.g.same_action(a, b)) && x1.len() == x2.len() => {
+                    // An action to run exactly once where one that may be
+                    // run any number of times is expected.
+                    if a != b && Some(a) == self.g.well_known.io_once {
+                        return true;
+                    }
                     work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (x.clone(), y.clone(), l)));
                 }
                 (Val::TupleTy(x1), Val::TupleTy(x2)) if x1.len() == x2.len() => {
@@ -2680,6 +2751,19 @@ impl Elab {
             }
         }
         false
+    }
+
+    /// Is `given` an action holding a resource (`own (Io a)`) where
+    /// `expected` is an action like it but for that, as a function's or a
+    /// lambda's result? The action holds what the function is given or
+    /// holds, and its caller's call holds that in turn (§8.4).
+    pub fn held_by_caller(&self, lvl: usize, given: &Val, expected: &Val) -> bool {
+        match (self.force(given), self.force(expected)) {
+            (Val::TyCon(a, x1), Val::TyCon(b, x2)) if Some(a) == self.g.well_known.io_once && Some(b) == self.g.well_known.io => {
+                x1.iter().zip(x2.iter()).all(|(x, y)| !self.once_lost(lvl, x, y))
+            }
+            _ => false,
+        }
     }
 
     /// `a`, a function to call exactly once wherever `b` is one (the two
@@ -2699,7 +2783,8 @@ impl Elab {
                 let x = if fv.contains(&0) || m != Mult::Many { x } else { Rc::from("_") };
                 Tm::Pi(x, m, i, Rc::new(quote(&self.g, lvl, &d)), Rc::new(cod), o1 || o2)
             }
-            (Val::TyCon(id, x1), Val::TyCon(id2, x2)) if id == id2 && x1.len() == x2.len() => {
+            (Val::TyCon(id, x1), Val::TyCon(id2, x2)) if (id == id2 || self.g.same_action(id, id2)) && x1.len() == x2.len() => {
+                let id = if id != id2 { self.g.well_known.io_once.unwrap_or(id) } else { id };
                 Tm::TyConApp(id, x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once(lvl, x, y)).collect())
             }
             (Val::TupleTy(x1), Val::TupleTy(x2)) if x1.len() == x2.len() => {

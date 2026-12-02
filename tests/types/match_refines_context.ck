@@ -5,6 +5,7 @@ module match_refines_context
 
 import std.files (File)
 import std.files
+import std.io (Io)
 
 enum Shape
     One
@@ -62,17 +63,18 @@ fn handle s -> t : s~Shape, t~Type
         One  -> File
         Many -> Unit
 
-fn finish s h -> r : s~Shape, h~handle s, r~Unit
+fn finish s h -> r : s~Shape, h~handle s, r~Io Unit
     match s
         One  -> close h
-        Many -> ()
+        Many -> pure ()
 
-fn forget s h -> r : s~Shape, h~handle s, r~Unit
+fn forget s h -> r : s~Shape, h~handle s, r~Io Unit
     match s
-        One  -> ()
-        Many -> ()
+        One  -> pure ()
+        Many -> pure ()
 
 # Close `f`, whatever closing gives.
-fn close f : f~File
-    let _ = files.close f
-    ()
+fn close f -> r : f~File, r~Io Unit
+    do
+        files.close f
+        pure ()

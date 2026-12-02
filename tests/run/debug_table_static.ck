@@ -5,6 +5,7 @@ module debug_table_static
 # when the program starts. `Secret`'s own `debug` shows inside a list.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.string (Debug, debug)
 import std.terminal (Term)
 import std.hint (blackbox)
@@ -16,6 +17,7 @@ instance Debug Secret
     fn debug s
         "Secret <hidden>"
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug [Secret (blackbox 7)]) sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug [Secret (blackbox 7)]) sys.term
+        pure Success

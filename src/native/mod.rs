@@ -43,6 +43,9 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
             "array"
         } else if &*t.module == "std.bag" && &*t.name == "Bag" {
             "bag"
+        } else if id == wk.io || id == wk.io_once {
+            // An action is shown as nothing but that (§9.11).
+            "action"
         } else {
             "-"
         };
@@ -577,7 +580,8 @@ mod tests {
 
     /// A call is specialized on an argument known only once other code is
     /// folded, as on a literal (§8.9, tests/run/late_specialized.ck): both
-    /// of `main`'s calls of `scale` call a copy taking only `x`.
+    /// of `main`'s calls of `scale`, in the lines of its `do` block, call a
+    /// copy taking only `x`.
     #[test]
     fn late_known_arguments_are_specialized_on() {
         fn calls(e: &lower::E, out: &mut Vec<u32>) {
@@ -607,9 +611,20 @@ mod tests {
             }
         }
         funcs_of("late_specialized.ck", |p| {
+            // `main`'s calls, and those of the copies of `Io`'s `bind` its
+            // `do` block calls: its lines.
             let main = p.funcs.iter().find(|f| f.name == "main").expect("main");
             let mut out = Vec::new();
             calls(&main.body, &mut out);
+            let mut seen = std::collections::HashSet::new();
+            let mut k = 0;
+            while k < out.len() {
+                let g = out[k];
+                if p.funcs[g as usize].name == "Monad Io.bind" && seen.insert(g) {
+                    calls(&p.funcs[g as usize].body, &mut out);
+                }
+                k += 1;
+            }
             let scale: Vec<usize> = out.iter().map(|f| &p.funcs[*f as usize]).filter(|f| f.name == "scale").map(|f| f.params.len()).collect();
             assert_eq!(scale, [1, 1], "{}", dump(&main.body, 0));
             let copies: std::collections::HashSet<u32> = out.iter().copied().filter(|f| p.funcs[*f as usize].name == "scale").collect();

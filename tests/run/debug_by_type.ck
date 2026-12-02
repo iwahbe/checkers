@@ -9,6 +9,7 @@ module debug_by_type
 import std.array
 import std.bag
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (Debug, debug)
 
@@ -59,22 +60,23 @@ fn shown_in xs -> s : Functor f, xs~f String, s~String
 fn twice x -> s : x~a, s~String
     shown [x, x]
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let t = sys.term
-    terminal.print_line (debug (Meters 3)) t
-    terminal.print_line (shown (Box (Meters 5))) t
-    terminal.print_line (twice (Some (Meters 7))) t
-    terminal.print_line (shown (Meters 1, Box "x")) t
-    terminal.print_line (shown (array.from_list [Meters 1, Meters 2])) t
-    terminal.print_line (shown (Hidden (Box 4))) t
-    terminal.print_line (shown ["text", "é"]) t
-    terminal.print_line (shown (string.bytes "text")) t
-    terminal.print_line (shown (array.from_list [1, 2])) t
-    terminal.print_line (shown_label 3) t
-    terminal.print_line (shown_in (Some "x")) t
-    terminal.print_line (debug (ByField True "y", ByField False 2)) t
-    terminal.print_line (debug [by_param]) t
-    terminal.print_line (shown (bag.of ["a", "b", "a"])) t
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let t = sys.term
+        terminal.print_line (debug (Meters 3)) t
+        terminal.print_line (shown (Box (Meters 5))) t
+        terminal.print_line (twice (Some (Meters 7))) t
+        terminal.print_line (shown (Meters 1, Box "x")) t
+        terminal.print_line (shown (array.from_list [Meters 1, Meters 2])) t
+        terminal.print_line (shown (Hidden (Box 4))) t
+        terminal.print_line (shown ["text", "é"]) t
+        terminal.print_line (shown (string.bytes "text")) t
+        terminal.print_line (shown (array.from_list [1, 2])) t
+        terminal.print_line (shown_label 3) t
+        terminal.print_line (shown_in (Some "x")) t
+        terminal.print_line (debug (ByField True "y", ByField False 2)) t
+        terminal.print_line (debug [by_param]) t
+        terminal.print_line (shown (bag.of ["a", "b", "a"])) t
+        pure Success
 
 check shown (Box (Meters 2)) == "Box (Meters 2)" and twice "a" == "[\"a\", \"a\"]"

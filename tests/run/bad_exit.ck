@@ -4,12 +4,14 @@ module bad_exit
 # it (§13.3).
 
 import std.system (System, ExitCode)
+import std.io (Io)
 
 lemma code n : n~Nat
     ensures n < 256
     proof
         admit
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    have code 300
-    Failure 300
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        have code 300
+        pure (Failure 300)

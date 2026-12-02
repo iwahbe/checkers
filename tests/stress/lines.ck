@@ -5,8 +5,8 @@ module lines
 # split by another.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.cown (Cown, Sched)
-import std.future (Future)
 import std.terminal (Term)
 import std.string (debug)
 
@@ -17,18 +17,21 @@ fn rep k s -> r : k~Nat, s~String, r~String
     else
         s ++ rep (k - 1) s
 
-fn shout term sched k -> u : term~Term, sched~Sched, k~Nat, u~()
+fn shout term sched k -> u : term~Term, sched~Sched, k~Nat, u~Io Unit
     decreasing k
     if k == 0
-        ()
+        pure ()
     else
-        let c = cown.new k sched
-        when n = c using sched
-            terminal.print_line ("line " ++ debug n ++ " " ++ rep 200 "ab") term
-            n
-        shout term sched (k - 1)
+        do
+            c <- cown.new k sched
+            when n = c using sched
+                do
+                    terminal.print_line ("line " ++ debug n ++ " " ++ rep 200 "ab") term
+                    pure n
+            shout term sched (k - 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~Future ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { term, sched } = sys
-    shout term sched 40
-    future.ready Success
+    do
+        shout term sched 40
+        pure Success

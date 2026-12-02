@@ -33,11 +33,13 @@ target/release/ckc build tools/checkers.ck -o target/release/checkers
 module hello
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line "hello" sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line "hello" sys.term
+        pure Success
 ```
 
 ```sh

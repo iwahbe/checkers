@@ -1,50 +1,50 @@
 error[E0401]: `f` holds a resource (`File`), so it must be used exactly once, but `never_closed` never uses it
- --> resources.ck:9:12
-  |
-9 |         Ok f  -> ()
-  |            ^
-  = help: close it, or pass it on
+  --> resources.ck:12:16
+   |
+12 |             Ok f  -> pure ()
+   |                ^
+   = help: close it, or pass it on
 
 error[E0402]: `f` holds a resource (`File`), but `closed_on_one_path` uses it on some paths and not on others
-  --> resources.ck:14:12
+  --> resources.ck:19:16
    |
-14 |         Ok f  -> if b then close f else ()
-   |            ^
+19 |             Ok f  -> if b then close f else pure ()
+   |                ^
    = help: a resource must be used exactly once on every path, e.g. closed in every branch
 
 error[E0404]: this drops a resource of type `File`
-  --> resources.ck:19:9
+  --> resources.ck:29:13
    |
-19 |         (Ok _, Ok g) -> close g
-   |         ^^^^^^^^^^^^ a resource must be used exactly once
+29 |             (Ok _, Ok g) -> close g
+   |             ^^^^^^^^^^^^ a resource must be used exactly once
    = help: bind it to a name, then close it or pass it on
 
 error[E0404]: this drops a resource of type `File`
-  --> resources.ck:20:9
+  --> resources.ck:30:13
    |
-20 |         _            -> ()
-   |         ^ a resource must be used exactly once
+30 |             _            -> pure ()
+   |             ^ a resource must be used exactly once
    = help: bind it to a name, then close it or pass it on
 
 error[E0404]: this drops a resource of type `Result IoError File`
-  --> resources.ck:23:9
+  --> resources.ck:34:9
    |
-23 |     let _ = files.open path fs
+34 |         _ <- files.open path fs
    |         ^ a resource must be used exactly once
    = help: bind it to a name, then close it or pass it on
 
 error[E0401]: `f` holds a resource (`File`), so it must be used exactly once, but `closed_twice` may use it more than once
-  --> resources.ck:26:17
+  --> resources.ck:37:17
    |
-26 | fn closed_twice f : f~File
+37 | fn closed_twice f -> r : f~File, r~Io Unit
    |                 ^
-   = help: a resource can't be copied: each operation on it gives back the one to use next, `let (x, f) = op f`
+   = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
 
 error[E0401]: `f` holds a resource (`File`), so it must be used exactly once, but `never_closed_after_bind` never uses it
-  --> resources.ck:32:9
+  --> resources.ck:46:16
    |
-32 |         f <- files.open path fs
-   |         ^
+46 |             Ok f  -> pure ()
+   |                ^
    = help: close it, or pass it on
 
 resources.ck: 7 errors, 0 warnings

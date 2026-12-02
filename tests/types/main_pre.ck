@@ -2,6 +2,7 @@
 module main_pre
 
 import std.system (System, ExitCode)
+import std.io (Io)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode, args != []
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode, args != []
+    pure Success

@@ -719,11 +719,12 @@ impl Elab {
             Some(PatKind::Var(x)) if ps.len() == 2 => x.clone(),
             _ => "x".into(),
         };
+        // In a `do` block's line, the pattern is bound with `<-`.
+        let after = self.sources.get(&self.cur).and_then(|f| f.text.get(pat.span.end as usize..)).map(|t| t.trim_start().starts_with("<-")).unwrap_or(false);
+        let bound = if after { format!("{first} <- …") } else { format!("let {first} = …") };
         if let Some((_, d)) = self.diags.last_mut() {
             if d.code == "E0201" && d.span == pat.span && d.help.is_none() {
-                d.help = Some(format!(
-                    "`{name}` is not a resource, so an operation on it returns only its result: `let {first} = …`"
-                ));
+                d.help = Some(format!("`{name}` is not a resource, so an operation on it returns only its result: `{bound}`"));
             }
         }
     }

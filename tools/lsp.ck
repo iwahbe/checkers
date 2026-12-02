@@ -9,6 +9,7 @@
 module lsp
 
 import std.future
+import std.io (Io)
 import std.system (ExitCode, Proc)
 import std.terminal (Term)
 import std.files (Fs, File)
@@ -87,7 +88,7 @@ record Root
 record Pending
     id~Json
     path~String
-    f~(List Entry -> Result String Json)
+    f~(List Entry -> Io (Result String Json))
 
 # The main loop's state: the open documents, the last check's number, and
 # a way to end each document's check in progress.
@@ -129,13 +130,15 @@ partial fn without uri docs -> r : uri~String, docs~List Doc, r~List Doc
         d :: rest -> if d.uri == uri then without uri rest else d :: without uri rest
 
 # The text of a file: the open document's, else the file's on disk.
-partial fn text_of path docs fs -> r : path~String, docs~List Doc, fs~Fs, r~Bytes
+partial fn text_of path docs fs -> r : path~String, docs~List Doc, fs~Fs, r~Io Bytes
     match doc_at path docs
-        Some d -> d.text
+        Some d -> pure d.text
         None   ->
-            match files.read path fs
-                Ok b  -> b
-                Err _ -> b""
+            do
+                read <- files.read path fs
+                match read
+                    Ok b  -> pure b
+                    Err _ -> pure b""
 
 # ── Positions ────────────────────────────────────────────────────────────────
 
@@ -147,9 +150,19 @@ partial fn position text line col utf8 -> j : text~Bytes, line~Nat, col~Nat, utf
 partial fn range_of text s utf8 -> j : text~Bytes, s~Span, utf8~Bool, j~Json
     rpc.obj [("start", position text s.line s.col utf8), ("end", position text s.end_line s.end_col utf8)]
 
-partial fn location s docs fs utf8 -> j : s~Span, docs~List Doc, fs~Fs, utf8~Bool, j~Json
-    let t = if utf8 then b"" else text_of s.path docs fs
-    rpc.obj [("uri", Str (tx.uri_of s.path)), ("range", range_of t s utf8)]
+partial fn location s docs fs utf8 -> j : s~Span, docs~List Doc, fs~Fs, utf8~Bool, j~Io Json
+    do
+        t <- if utf8 then pure b"" else text_of s.path docs fs
+        pure (rpc.obj [("uri", Str (tx.uri_of s.path)), ("range", range_of t s utf8)])
+
+partial fn locations ss docs fs utf8 -> r : ss~List Span, docs~List Doc, fs~Fs, utf8~Bool, r~Io (List Json)
+    match ss
+        []        -> pure []
+        s :: rest ->
+            do
+                l <- location s docs fs utf8
+                ls <- locations rest docs fs utf8
+                pure (l :: ls)
 
 # The byte column of a request's position.
 partial fn byte_col text line ch utf8 -> c : text~Bytes, line~Nat, ch~Nat, utf8~Bool, c~Nat
@@ -202,32 +215,33 @@ record Acc
 
 # Read the compiler's lines until it ends, publishing after each phase.
 # Read the compiler's lines up to the end of a phase, or to its end.
-partial fn pump out acc g docs c -> r : out~File, acc~Acc, g~Nat, docs~List Doc, c~Caps, r~(Acc, File)
-    let (line, out) = files.read_line out
-    match line
-        # The compiler's output can't be read any further: as at its end.
-        Err _       -> (acc, out)
-        Ok None     -> (acc, out)
-        Ok (Some l) ->
-            match json.parse l
-                Err _ -> pump out acc g docs c
-                Ok j  ->
-                    let kind = str_or "kind" j
-                    if kind == "done"
-                        # Stop here: the phase is published by `step`.
-                        (Acc acc.diags acc.index (acc.phases + 1), out)
-                    else if kind == "diagnostic"
-                        match span_of j
-                            Some s ->
-                                let d = Diag s (str_or "phase" j) (diagnostic j)
-                                pump out (Acc (d :: acc.diags) acc.index acc.phases) g docs c
-                            None   -> pump out acc g docs c
-                    else if kind == "name" or kind == "token"
-                        match entry_of j
-                            Some e -> pump out (Acc acc.diags (e :: acc.index) acc.phases) g docs c
-                            None   -> pump out acc g docs c
-                    else
-                        pump out acc g docs c
+partial fn pump out acc g docs c -> r : out~File, acc~Acc, g~Nat, docs~List Doc, c~Caps, r~Io (Acc, File)
+    do
+        (line, out) <- files.read_line out
+        match line
+            # The compiler's output can't be read any further: as at its end.
+            Err _       -> pure (acc, out)
+            Ok None     -> pure (acc, out)
+            Ok (Some l) ->
+                match json.parse l
+                    Err _ -> pump out acc g docs c
+                    Ok j  ->
+                        let kind = str_or "kind" j
+                        if kind == "done"
+                            # Stop here: the phase is published by `step`.
+                            pure (Acc acc.diags acc.index (acc.phases + 1), out)
+                        else if kind == "diagnostic"
+                            match span_of j
+                                Some s ->
+                                    let d = Diag s (str_or "phase" j) (diagnostic j)
+                                    pump out (Acc (d :: acc.diags) acc.index acc.phases) g docs c
+                                None   -> pump out acc g docs c
+                        else if kind == "name" or kind == "token"
+                            match entry_of j
+                                Some e -> pump out (Acc acc.diags (e :: acc.index) acc.phases) g docs c
+                                None   -> pump out acc g docs c
+                        else
+                            pump out acc g docs c
 
 # A name or token of the compiler's index.
 partial fn entry_of j -> r : j~Json, r~Option Entry
@@ -261,55 +275,59 @@ partial fn of_path path ds -> r : path~String, ds~List Diag, r~List Diag
 # After a phase of check `g` of `root`, if it is still the root's latest and
 # `shutdown` hasn't been answered: publish the diagnostics, or take the index
 # and answer the requests waiting for it.
-partial fn publish phase acc g root docs c : phase~String, acc~Acc, g~Nat, root~String, docs~List Doc, c~Caps
+partial fn publish phase acc g root docs c -> r : phase~String, acc~Acc, g~Nat, root~String, docs~List Doc, c~Caps,
+                                                  r~Io Unit
     let sched = c.sched
     when sh = c.shared, turn = c.out using sched
         let before = root_in root sh.roots
         if sh.shutdown or before.gen != g
-            (sh, turn)
+            pure (sh, turn)
         else if phase == "index"
             # It covers the root's file only.
             let index = acc.index ++ not_in root sh.index
             let roots = Root root g True before.showing before.proofs :: other_roots root sh.roots
-            let o = terminal.stdout c.term
-            let (_, o) = answer_all (of_root root sh.pending) index o
-            let _ = files.close o
-            (Shared roots index (not_of_root root sh.pending) sh.shutdown, turn)
+            do
+                o <- terminal.stdout c.term
+                (_, o) <- answer_all (of_root root sh.pending) index o
+                files.close o
+                pure (Shared roots index (not_of_root root sh.pending) sh.shutdown, turn)
         else
             # Until this check's proofs are known, its root's last ones stay.
             let proofs = if phase == "proofs" then of_phase "proofs" acc.diags else before.proofs
             let showing = not_proof acc.diags ++ proofs
             let roots = Root root g before.indexed showing proofs :: other_roots root sh.roots
             let touched = paths_of showing (paths_of before.showing [])
-            let o = terminal.stdout c.term
-            let (_, o) = send_all touched (all_showing roots) docs c o
-            let _ = files.close o
-            (Shared roots sh.index sh.pending sh.shutdown, turn)
-    ()
+            do
+                o <- terminal.stdout c.term
+                (_, o) <- send_all touched (all_showing roots) docs c o
+                files.close o
+                pure (Shared roots sh.index sh.pending sh.shutdown, turn)
 
 # A check `g` of `root` ended without its index (the compiler failed): if it
 # is the root's latest and `shutdown` hasn't been answered, answer the
 # requests waiting for it with what there is.
-partial fn settle g root c : g~Nat, root~String, c~Caps
+partial fn settle g root c -> r : g~Nat, root~String, c~Caps, r~Io Unit
     let sched = c.sched
     when sh = c.shared, turn = c.out using sched
         let before = root_in root sh.roots
         if sh.shutdown or before.gen != g or before.indexed
-            (sh, turn)
+            pure (sh, turn)
         else
             let roots = Root root g True before.showing before.proofs :: other_roots root sh.roots
-            let o = terminal.stdout c.term
-            let (_, o) = answer_all (of_root root sh.pending) sh.index o
-            let _ = files.close o
-            (Shared roots sh.index (not_of_root root sh.pending) sh.shutdown, turn)
-    ()
+            do
+                o <- terminal.stdout c.term
+                (_, o) <- answer_all (of_root root sh.pending) sh.index o
+                files.close o
+                pure (Shared roots sh.index (not_of_root root sh.pending) sh.shutdown, turn)
 
-partial fn answer_all ps index o -> r : ps~List Pending, index~List Entry, o~File, r~((), File)
+partial fn answer_all ps index o -> r : ps~List Pending, index~List Entry, o~File, r~Io ((), File)
     match ps
-        []        -> ((), o)
+        []        -> pure ((), o)
         p :: rest ->
-            let (_, o) = rpc.write (respond p.id (p.f index)) o
-            answer_all rest index o
+            do
+                result <- p.f index
+                (_, o) <- rpc.write (respond p.id result) o
+                answer_all rest index o
 
 # The requests about `path`, oldest first.
 partial fn of_root path ps -> r : path~String, ps~List Pending, r~List Pending
@@ -361,15 +379,16 @@ partial fn of_phase phase ds -> r : phase~String, ds~List Diag, r~List Diag
 
 # `publishDiagnostics` for each path.
 partial fn send_all paths ds docs c o -> r : paths~List String, ds~List Diag, docs~List Doc, c~Caps, o~File,
-                                             r~((), File)
+                                             r~Io ((), File)
     match paths
-        []        -> ((), o)
+        []        -> pure ((), o)
         p :: rest ->
-            let t = if c.utf8 then b"" else text_of p docs c.fs
-            let items = list.map (\d -> with_range t d c.utf8) (of_path p ds)
-            let params = rpc.obj [("uri", Str (tx.uri_of p)), ("diagnostics", Arr items)]
-            let (_, o) = rpc.write (rpc.notification "textDocument/publishDiagnostics" params) o
-            send_all rest ds docs c o
+            do
+                t <- if c.utf8 then pure b"" else text_of p docs c.fs
+                let items = list.map (\d -> with_range t d c.utf8) (of_path p ds)
+                let params = rpc.obj [("uri", Str (tx.uri_of p)), ("diagnostics", Arr items)]
+                (_, o) <- rpc.write (rpc.notification "textDocument/publishDiagnostics" params) o
+                send_all rest ds docs c o
 
 partial fn with_range t d utf8 -> j : t~Bytes, d~Diag, utf8~Bool, j~Json
     match d.json
@@ -382,36 +401,41 @@ partial fn with_range t d utf8 -> j : t~Bytes, d~Diag, utf8~Bool, j~Json
 partial fn overlay docs -> j : docs~List Doc, j~Json
     rpc.obj (list.map (\d -> (d.path, Str (as_string d.text))) docs)
 
-partial fn feed input o -> r : input~Bytes, o~File, r~()
-    let (_, o) = files.write_bytes input o
-    let _ = files.close o
-    ()
+partial fn feed input o -> r : input~Bytes, o~File, r~Io ()
+    do
+        (_, o) <- files.write_bytes input o
+        files.close o
+        pure ()
 
 # Start a check of `doc`, killing its check in progress (#622 e).
-partial fn start doc st c -> r : doc~Doc, st~Server, c~Caps, r~Server
-    match killer_of doc.path st.killers
-        Some k -> proc.kill k
-        None   -> ()
+partial fn start doc st c -> r : doc~Doc, st~Server, c~Caps, r~Io Server
     let others = other_killers doc.path st.killers
     let g = st.gen + 1
     let sched = c.sched
     let path = doc.path
-    when sh = c.shared using sched
-        let before = root_in path sh.roots
-        let roots = Root path g False before.showing before.proofs :: other_roots path sh.roots
-        Shared roots sh.index sh.pending sh.shutdown
     let args = c.flags ++ ["check", "--json", "--overlay", "-", doc.path]
     let docs = st.docs
-    match proc.spawn c.ckc args (Streams Pipe Pipe Discard) c.proc
-        Err e                           ->
-            show_error ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e ++ "; set CKC to the compiler") c
-            settle g doc.path c
-            Server st.docs g others st.shutdown
-        Ok (Spawned child input out ()) ->
-            feed (string.bytes (json.render (overlay st.docs))) input
-            let (child, k) = proc.killer child
-            step out child (Acc [] [] 0) g doc.path docs c
-            Server st.docs g ((doc.path, k) :: others) st.shutdown
+    do
+        match killer_of doc.path st.killers
+            Some k -> proc.kill k
+            None   -> pure ()
+        when sh = c.shared using sched
+            let before = root_in path sh.roots
+            let roots = Root path g False before.showing before.proofs :: other_roots path sh.roots
+            pure (Shared roots sh.index sh.pending sh.shutdown)
+        spawned <- proc.spawn c.ckc args (Streams Pipe Pipe Discard) c.proc
+        match spawned
+            Err e                           ->
+                do
+                    show_error ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e ++ "; set CKC to the compiler") c
+                    settle g doc.path c
+                    pure (Server st.docs g others st.shutdown)
+            Ok (Spawned child input out ()) ->
+                do
+                    feed (string.bytes (json.render (overlay st.docs))) input
+                    (child, k) <- proc.killer child
+                    step out child (Acc [] [] 0) g doc.path docs c
+                    pure (Server st.docs g ((doc.path, k) :: others) st.shutdown)
 
 partial fn killer_of path ks -> r : path~String, ks~List (String, Killer), r~Option Killer
     match ks
@@ -423,34 +447,39 @@ partial fn other_killers path ks -> r : path~String, ks~List (String, Killer), r
         []             -> []
         (p, k) :: rest -> if p == path then other_killers path rest else (p, k) :: other_killers path rest
 
-partial fn kill_all ks : ks~List (String, Killer)
+partial fn kill_all ks -> r : ks~List (String, Killer), r~Io Unit
     match ks
-        []             -> ()
+        []             -> pure ()
         (_, k) :: rest ->
-            proc.kill k
-            kill_all rest
+            do
+                proc.kill k
+                kill_all rest
 
 # One phase of a check: read it, publish it, and go on in a new behaviour, so
 # the publication (on other cowns) needn't wait for the rest of the output.
 # Each behaviour owns the child and its output, and hands them to the next;
 # the last closes and waits for them (#643 k: a cown can't hold them).
-partial fn step o ch acc g root docs c : o~File, ch~Child, acc~Acc, g~Nat, root~String, docs~List Doc, c~Caps
+partial fn step o ch acc g root docs c -> r : o~File, ch~Child, acc~Acc, g~Nat, root~String, docs~List Doc, c~Caps,
+                                              r~Io Unit
     let sched = c.sched
-    let _ = future.fork sched $ \_ ->
-        let (acc2, o2) = pump o acc g docs c
-        if acc2.phases > acc.phases
-            publish (phase_name acc2.phases) acc2 g root docs c
-            step o2 ch acc2 g root docs c
-        else
-            let _ = files.close o2
-            let code = proc.wait ch
-            # 137: killed by a newer check.
-            match code
-                Ok n if acc2.phases == 0 and n != 137 ->
-                    show_error string.format"`{c.ckc}` stopped without checking (exit {n})" c
-                _ -> ()
-            if acc2.phases < 2 then settle g root c else ()
-    ()
+    do
+        future.fork sched $ do
+            (acc2, o2) <- pump o acc g docs c
+            if acc2.phases > acc.phases
+                do
+                    publish (phase_name acc2.phases) acc2 g root docs c
+                    step o2 ch acc2 g root docs c
+            else
+                do
+                    files.close o2
+                    code <- proc.wait ch
+                    # 137: killed by a newer check.
+                    match code
+                        Ok n if acc2.phases == 0 and n != 137 ->
+                            show_error string.format"`{c.ckc}` stopped without checking (exit {n})" c
+                        _ -> pure ()
+                    if acc2.phases < 2 then settle g root c else pure ()
+        pure ()
 
 fn phase_name n -> s : n~Nat, s~String
     if n == 1 then "types" else if n == 2 then "index" else if n == 3 then "checks" else "proofs"
@@ -493,22 +522,22 @@ partial fn hover w es c -> j : w~Where, es~List Entry, c~Caps, j~Json
             let md = rpc.obj [("kind", Str "markdown"), ("value", Str ("```checkers\n" ++ e.hover ++ "\n```" ++ doc))]
             rpc.obj [("contents", md), ("range", range_of w.doc.text e.at c.utf8)]
 
-partial fn definition w es docs c -> j : w~Where, es~List Entry, docs~List Doc, c~Caps, j~Json
+partial fn definition w es docs c -> j : w~Where, es~List Entry, docs~List Doc, c~Caps, j~Io Json
     match name_at w.doc.path w.line w.col es
         Some e ->
             match e.def
                 Some s -> location s docs c.fs c.utf8
-                None   -> Null
-        None   -> Null
+                None   -> pure Null
+        None   -> pure Null
 
 # Where the type of the name at the position is declared (#653).
-partial fn type_definition w es docs c -> j : w~Where, es~List Entry, docs~List Doc, c~Caps, j~Json
+partial fn type_definition w es docs c -> j : w~Where, es~List Entry, docs~List Doc, c~Caps, j~Io Json
     match name_at w.doc.path w.line w.col es
         Some e ->
             match e.type_def
                 Some s -> location s docs c.fs c.utf8
-                None   -> Null
-        None   -> Null
+                None   -> pure Null
+        None   -> pure Null
 
 # The places of the name at the position in this file, its declaration
 # first, each once.
@@ -578,8 +607,14 @@ partial fn word_bytes b i : b~Bytes, i~Nat
 # from a behaviour on the shared cown (which holds the index) and the
 # output: at once if the index has the file's latest check, else when it
 # does (#622 c).
-partial fn answer id path f c : id~Json, path~String, f~(List Entry -> Json), c~Caps
-    answer_or id path (\es -> Ok (f es)) c
+partial fn answer id path f c -> r : id~Json, path~String, f~(List Entry -> Io Json), c~Caps, r~Io Unit
+    answer_or id path (\es -> ok (f es)) c
+
+# What `act` gives, as a result that can't fail.
+fn ok act -> r : act~Io Json, r~Io (Result String Json)
+    do
+        j <- act
+        pure (Ok j)
 
 # The reply to request `id`: its result, or an error with a message the
 # editor shows (`RequestFailed`).
@@ -589,65 +624,69 @@ partial fn respond id r -> j : id~Json, r~Result String Json, j~Json
         Err msg -> rpc.error_response id (0 - 32803) msg
 
 # As `answer`, where `f` may fail with a message.
-partial fn answer_or id path f c : id~Json, path~String, f~(List Entry -> Result String Json), c~Caps
+partial fn answer_or id path f c -> r : id~Json, path~String, f~(List Entry -> Io (Result String Json)), c~Caps,
+                                        r~Io Unit
     let sched = c.sched
     when sh = c.shared, turn = c.out using sched
         if (root_in path sh.roots).indexed
-            let o = terminal.stdout c.term
-            let (_, o) = rpc.write (respond id (f sh.index)) o
-            let _ = files.close o
-            (sh, turn)
+            do
+                o <- terminal.stdout c.term
+                result <- f sh.index
+                (_, o) <- rpc.write (respond id result) o
+                files.close o
+                pure (sh, turn)
         else
-            (Shared sh.roots sh.index (Pending id path f :: sh.pending) sh.shutdown, turn)
-    ()
+            pure (Shared sh.roots sh.index (Pending id path f :: sh.pending) sh.shutdown, turn)
 
 # Tell the user something went wrong (`window/showMessage`), unless
 # `shutdown` has been answered.
-partial fn show_error message c : message~String, c~Caps
+partial fn show_error message c -> r : message~String, c~Caps, r~Io Unit
     let params = rpc.obj [("type", rpc.num 1), ("message", Str ("checkers: " ++ message))]
     let sched = c.sched
     when sh = c.shared, turn = c.out using sched
         if sh.shutdown
-            (sh, turn)
+            pure (sh, turn)
         else
-            let o = terminal.stdout c.term
-            let (_, o) = rpc.write (rpc.notification "window/showMessage" params) o
-            let _ = files.close o
-            (sh, turn)
-    ()
+            do
+                o <- terminal.stdout c.term
+                (_, o) <- rpc.write (rpc.notification "window/showMessage" params) o
+                files.close o
+                pure (sh, turn)
 
 # Answer `shutdown` (request `id`): first the requests still waiting for an
 # index, with what there is; after it, the server sends nothing but replies
 # to the requests before it (the checks are killed, and any phase already
 # read publishes nothing), so the client hears nothing after the answer.
-partial fn shut_down id c : id~Option Json, c~Caps
+partial fn shut_down id c -> r : id~Option Json, c~Caps, r~Io Unit
     let sched = c.sched
     when sh = c.shared, turn = c.out using sched
-        let o = terminal.stdout c.term
-        let (_, o) = answer_all (list.reverse sh.pending) sh.index o
-        let o =
-            match id
+        do
+            o <- terminal.stdout c.term
+            (_, o) <- answer_all (list.reverse sh.pending) sh.index o
+            o <- match id
                 Some i ->
-                    let (_, o) = rpc.write (rpc.response i Null) o
-                    o
-                None   -> o
-        let _ = files.close o
-        (Shared sh.roots sh.index [] True, turn)
-    ()
+                    do
+                        (_, o) <- rpc.write (rpc.response i Null) o
+                        pure o
+                None   -> pure o
+            files.close o
+            pure (Shared sh.roots sh.index [] True, turn)
 
 # The uses of the name under the cursor in the open files' indexes, and its
 # definition if `declaration` (#622 f).
 partial fn references w es declaration docs c -> j : w~Where, es~List Entry, declaration~Bool, docs~List Doc,
-                                                     c~Caps, j~Json
+                                                     c~Caps, j~Io Json
     match name_at w.doc.path w.line w.col es
         Some e ->
             match e.def
                 Some d ->
                     let uses = uses_of d (sort es) []
                     let all = if declaration then d :: uses else uses
-                    Arr (list.map (\s -> location s docs c.fs c.utf8) all)
-                None   -> Arr []
-        None   -> Null
+                    do
+                        ls <- locations all docs c.fs c.utf8
+                        pure (Arr ls)
+                None   -> pure (Arr [])
+        None   -> pure Null
 
 # The places of the names defined at `d` (but `d`), each once.
 partial fn uses_of d es acc -> r : d~Span, es~List Entry, acc~List Span, r~List Span
@@ -658,50 +697,57 @@ partial fn uses_of d es acc -> r : d~Span, es~List Entry, acc~List Span, r~List 
             uses_of d rest (if new then e.at :: acc else acc)
 
 # Reply with a value that needs no index, in order with the other replies.
-partial fn reply msg c : msg~Json, c~Caps
+partial fn reply msg c -> r : msg~Json, c~Caps, r~Io Unit
     let sched = c.sched
     when turn = c.out using sched
-        let o = terminal.stdout c.term
-        let (_, o) = rpc.write msg o
-        let _ = files.close o
-        turn
-    ()
+        do
+            o <- terminal.stdout c.term
+            (_, o) <- rpc.write msg o
+            files.close o
+            pure turn
 
 # ── The package's index (#648) ──────────────────────────────────────────────
 
 # Reply to request `id` with `f` of the index of every module of `w`'s
 # package (`ckc index`, with the open documents as an overlay), read in a
 # behaviour of its own.
-partial fn with_package id w docs c f : id~Json, w~Where, docs~List Doc, c~Caps, f~(List Entry -> Result String Json)
+partial fn with_package id w docs c f -> r : id~Json, w~Where, docs~List Doc, c~Caps,
+                                             f~(List Entry -> Io (Result String Json)), r~Io Unit
     let args = c.flags ++ ["index", "--overlay", "-", w.doc.path]
-    match proc.spawn c.ckc args (Streams Pipe Pipe Discard) c.proc
-        Err e                           ->
-            show_error ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e ++ "; set CKC to the compiler") c
-            reply (rpc.response id Null) c
-        Ok (Spawned child input out ()) ->
-            feed (string.bytes (json.render (overlay docs))) input
-            let sched = c.sched
-            let _ = future.fork sched $ \_ ->
-                let (es, o2) = read_entries out []
-                let _ = files.close o2
-                let _ = proc.wait child
-                reply (respond id (f es)) c
-            ()
+    do
+        spawned <- proc.spawn c.ckc args (Streams Pipe Pipe Discard) c.proc
+        match spawned
+            Err e                           ->
+                do
+                    show_error ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e ++ "; set CKC to the compiler") c
+                    reply (rpc.response id Null) c
+            Ok (Spawned child input out ()) ->
+                do
+                    feed (string.bytes (json.render (overlay docs))) input
+                    let sched = c.sched
+                    future.fork sched $ do
+                        (es, o2) <- read_entries out []
+                        files.close o2
+                        proc.wait child
+                        result <- f es
+                        reply (respond id result) c
+                    pure ()
 
 # The names `ckc index` writes.
-partial fn read_entries out acc -> r : out~File, acc~List Entry, r~(List Entry, File)
-    let (line, out) = files.read_line out
-    match line
-        # The compiler's output can't be read any further: as at its end.
-        Err _       -> (acc, out)
-        Ok None     -> (acc, out)
-        Ok (Some l) ->
-            match json.parse l
-                Ok j if str_or "kind" j == "name" ->
-                    match entry_of j
-                        Some e -> read_entries out (e :: acc)
-                        None   -> read_entries out acc
-                _ -> read_entries out acc
+partial fn read_entries out acc -> r : out~File, acc~List Entry, r~Io (List Entry, File)
+    do
+        (line, out) <- files.read_line out
+        match line
+            # The compiler's output can't be read any further: as at its end.
+            Err _       -> pure (acc, out)
+            Ok None     -> pure (acc, out)
+            Ok (Some l) ->
+                match json.parse l
+                    Ok j if str_or "kind" j == "name" ->
+                        match entry_of j
+                            Some e -> read_entries out (e :: acc)
+                            None   -> read_entries out acc
+                    _ -> read_entries out acc
 
 # The places of the name at `w` in every file of the package, its
 # declaration first, each once.
@@ -723,89 +769,105 @@ partial fn paths_in ss acc -> r : ss~List Span, acc~List String, r~List String
 # file's edits per path. The new name must be spelled as the old one is (a
 # lower-case or a capitalised name, §9.1), not be a keyword, and not be a
 # name any of those files has already.
-partial fn rename w es new docs c -> r : w~Where, es~List Entry, new~String, docs~List Doc, c~Caps, r~Result String Json
-    do
-        prepare_rename w es c
-        let old = match name_at w.doc.path w.line w.col es
-            Some e -> name_text w.doc.text e.at
-            None   -> ""
-        let places = everywhere w es
-        let paths = paths_in places []
-        let taken = taken_in paths new es docs c
-        if not (same_case old new)
-            Err ("`" ++ new ++ "` isn't a name like `" ++ old ++ "`: " ++ (if upper_first old then "start it with a capital letter" else "start it with a lower-case letter or `_`") ++ ", then letters, digits and `_`")
-        else if list.contains syntax.KEYWORDS (string.bytes new)
-            Err ("`" ++ new ++ "` is a keyword")
-        else if new == old
-            Ok (rpc.obj [("changes", rpc.obj [])])
-        else
-            match taken
-                Some p -> Err ("`" ++ new ++ "` is already a name in " ++ p ++ ": renaming to it could change what a name refers to")
-                None   -> Ok (rpc.obj [("changes", rpc.obj (edits_by paths places new docs c))])
+partial fn rename w es new docs c -> r : w~Where, es~List Entry, new~String, docs~List Doc, c~Caps,
+                                         r~Io (Result String Json)
+    match prepare_rename w es c
+        Err msg -> pure (Err msg)
+        Ok _    ->
+            let old = match name_at w.doc.path w.line w.col es
+                Some e -> name_text w.doc.text e.at
+                None   -> ""
+            let places = everywhere w es
+            let paths = paths_in places []
+            do
+                taken <- taken_in paths new es docs c
+                if not (same_case old new)
+                    pure (Err ("`" ++ new ++ "` isn't a name like `" ++ old ++ "`: " ++ (if upper_first old then "start it with a capital letter" else "start it with a lower-case letter or `_`") ++ ", then letters, digits and `_`"))
+                else if list.contains syntax.KEYWORDS (string.bytes new)
+                    pure (Err ("`" ++ new ++ "` is a keyword"))
+                else if new == old
+                    pure (Ok (rpc.obj [("changes", rpc.obj [])]))
+                else
+                    match taken
+                        Some p -> pure (Err ("`" ++ new ++ "` is already a name in " ++ p ++ ": renaming to it could change what a name refers to"))
+                        None   ->
+                            do
+                                edits <- edits_by paths places new docs c
+                                pure (Ok (rpc.obj [("changes", rpc.obj edits)]))
 
 # The first of `paths` that already has `name` as a name.
 partial fn taken_in paths name es docs c -> r : paths~List String, name~String, es~List Entry, docs~List Doc, c~Caps,
-                                                r~Option String
+                                                r~Io (Option String)
     match paths
-        []        -> None
-        p :: rest -> if named p (text_of p docs c.fs) name es then Some p else taken_in rest name es docs c
+        []        -> pure None
+        p :: rest ->
+            do
+                text <- text_of p docs c.fs
+                if named p text name es then pure (Some p) else taken_in rest name es docs c
 
 # For each path, its edits: `new` at each of the places in it.
 partial fn edits_by paths places new docs c -> r : paths~List String, places~List Span, new~String, docs~List Doc, c~Caps,
-                                                   r~List (String, Json)
+                                                   r~Io (List (String, Json))
     match paths
-        []        -> []
+        []        -> pure []
         p :: rest ->
-            let text = if c.utf8 then b"" else text_of p docs c.fs
-            let edits = list.map (\s -> rpc.obj [("range", range_of text s c.utf8), ("newText", Str new)]) (spans_in p places)
-            (tx.uri_of p, Arr edits) :: edits_by rest places new docs c
+            do
+                text <- if c.utf8 then pure b"" else text_of p docs c.fs
+                let edits = list.map (\s -> rpc.obj [("range", range_of text s c.utf8), ("newText", Str new)]) (spans_in p places)
+                others <- edits_by rest places new docs c
+                pure ((tx.uri_of p, Arr edits) :: others)
 
 # ── Completion (#626) ────────────────────────────────────────────────────────
 
 # Completion at `w`: `ckc complete` on the document, with the open documents
 # as an overlay, its output read in a behaviour of its own; it neither waits
 # for the document's check nor stops it.
-partial fn complete id w docs c : id~Json, w~Where, docs~List Doc, c~Caps
+partial fn complete id w docs c -> r : id~Json, w~Where, docs~List Doc, c~Caps, r~Io Unit
     let args = c.flags ++ ["complete", "--overlay", "-", w.doc.path, string.display w.line [], string.display w.col []]
-    match proc.spawn c.ckc args (Streams Pipe Pipe Discard) c.proc
-        Err e                           ->
-            show_error ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e ++ "; set CKC to the compiler") c
-            reply (rpc.response id Null) c
-        Ok (Spawned child input out ()) ->
-            feed (string.bytes (json.render (overlay docs))) input
-            let sched = c.sched
-            let text = w.doc.text
-            let _ = future.fork sched $ \_ ->
-                let (items, o2) = read_items out text c None [] 0
-                let _ = files.close o2
-                let _ = proc.wait child
-                let list = rpc.obj [("isIncomplete", Bool False), ("items", Arr items)]
-                reply (rpc.response id list) c
-            ()
+    do
+        spawned <- proc.spawn c.ckc args (Streams Pipe Pipe Discard) c.proc
+        match spawned
+            Err e                           ->
+                do
+                    show_error ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e ++ "; set CKC to the compiler") c
+                    reply (rpc.response id Null) c
+            Ok (Spawned child input out ()) ->
+                do
+                    feed (string.bytes (json.render (overlay docs))) input
+                    let sched = c.sched
+                    let text = w.doc.text
+                    future.fork sched $ do
+                        (items, o2) <- read_items out text c None [] 0
+                        files.close o2
+                        proc.wait child
+                        let list = rpc.obj [("isIncomplete", Bool False), ("items", Arr items)]
+                        reply (rpc.response id list) c
+                    pure ()
 
 # The candidates `ckc complete` writes, as completion items, in its order.
 partial fn read_items out text c range acc n -> r : out~File, text~Bytes, c~Caps, range~Option Json, acc~List Json,
-                                                    n~Nat, r~(List Json, File)
-    let (line, out) = files.read_line out
-    match line
-        # The compiler's output can't be read any further: as at its end.
-        Err _       -> (list.reverse acc, out)
-        Ok None     -> (list.reverse acc, out)
-        Ok (Some l) ->
-            match json.parse l
-                Err _ -> read_items out text c range acc n
-                Ok j  ->
-                    let kind = str_or "kind" j
-                    if kind == "complete"
-                        match (pair_at "start" j, pair_at "end" j)
-                            (Some (l1, c1), Some (l2, c2)) ->
-                                let r = rpc.obj [("start", position text l1 c1 c.utf8), ("end", position text l2 c2 c.utf8)]
-                                read_items out text c (Some r) acc n
-                            _                              -> read_items out text c range acc n
-                    else if kind == "candidate"
-                        read_items out text c range (item j range n :: acc) (n + 1)
-                    else
-                        read_items out text c range acc n
+                                                    n~Nat, r~Io (List Json, File)
+    do
+        (line, out) <- files.read_line out
+        match line
+            # The compiler's output can't be read any further: as at its end.
+            Err _       -> pure (list.reverse acc, out)
+            Ok None     -> pure (list.reverse acc, out)
+            Ok (Some l) ->
+                match json.parse l
+                    Err _ -> read_items out text c range acc n
+                    Ok j  ->
+                        let kind = str_or "kind" j
+                        if kind == "complete"
+                            match (pair_at "start" j, pair_at "end" j)
+                                (Some (l1, c1), Some (l2, c2)) ->
+                                    let r = rpc.obj [("start", position text l1 c1 c.utf8), ("end", position text l2 c2 c.utf8)]
+                                    read_items out text c (Some r) acc n
+                                _                              -> read_items out text c range acc n
+                        else if kind == "candidate"
+                            read_items out text c range (item j range n :: acc) (n + 1)
+                        else
+                            read_items out text c range acc n
 
 # A candidate as a completion item: it replaces the word being typed, and
 # is ordered as the compiler gave it.
@@ -1079,7 +1141,7 @@ partial fn last_text cs found -> r : cs~List Json, found~Option String, r~Option
                 None   -> last_text rest found
 
 # Handle one message; `None` when the server should stop, with its exit code.
-partial fn handle m st c -> r : m~Json, st~Server, c~Caps, r~(Server, Option ExitCode)
+partial fn handle m st c -> r : m~Json, st~Server, c~Caps, r~Io (Server, Option ExitCode)
     let method = match rpc.str_at ["method"] m
         Some x -> x
         None   -> ""
@@ -1090,133 +1152,149 @@ partial fn handle m st c -> r : m~Json, st~Server, c~Caps, r~(Server, Option Exi
     let docs = st.docs
     let keep = (st, None)
     if method == "exit"
-        (st, Some (if st.shutdown then Success else Failure 1))
+        pure (st, Some (if st.shutdown then Success else Failure 1))
     else if st.shutdown
         # After `shutdown`, a request is an error and a notification is ignored.
-        match id
-            Some i -> reply (rpc.error_response i (0 - 32600) "the server is shutting down") c
-            None   -> ()
-        keep
+        do
+            match id
+                Some i -> reply (rpc.error_response i (0 - 32600) "the server is shutting down") c
+                None   -> pure ()
+            pure keep
     else if method == "shutdown"
-        kill_all st.killers
-        shut_down id c
-        (Server st.docs st.gen [] True, None)
+        do
+            kill_all st.killers
+            shut_down id c
+            pure (Server st.docs st.gen [] True, None)
     else if method == "textDocument/didOpen" or method == "textDocument/didChange"
         let d = if method == "textDocument/didOpen" then opened params else changed params
         match d
             Some doc ->
                 let st2 = Server (doc :: without doc.uri st.docs) st.gen st.killers st.shutdown
-                (start doc st2 c, None)
-            None     -> keep
+                do
+                    st3 <- start doc st2 c
+                    pure (st3, None)
+            None     -> pure keep
     else if method == "textDocument/didClose"
         match rpc.str_at ["textDocument", "uri"] params
-            Some uri -> (Server (without uri st.docs) st.gen st.killers st.shutdown, None)
-            None     -> keep
+            Some uri -> pure (Server (without uri st.docs) st.gen st.killers st.shutdown, None)
+            None     -> pure keep
     else
         match id
-            None   -> keep
+            None   -> pure keep
             Some i ->
                 let utf8 = c.utf8
                 if method == "textDocument/hover" or method == "textDocument/definition"
                     or method == "textDocument/references" or method == "textDocument/typeDefinition"
                     or method == "textDocument/documentHighlight" or method == "textDocument/prepareRename"
                     or method == "textDocument/rename"
-                    match where_of params docs utf8
-                        Some w ->
-                            let path = w.doc.path
-                            if method == "textDocument/hover"
-                                answer i path (\es -> hover w es c) c
-                            else if method == "textDocument/definition"
-                                answer i path (\es -> definition w es docs c) c
-                            else if method == "textDocument/typeDefinition"
-                                answer i path (\es -> type_definition w es docs c) c
-                            else if method == "textDocument/documentHighlight"
-                                answer i path (\es -> highlights w es c) c
-                            else if method == "textDocument/prepareRename"
-                                with_package i w docs c (\es -> prepare_rename w es c)
-                            else if method == "textDocument/rename"
-                                let new = match rpc.str_at ["newName"] params
-                                    Some n -> n
-                                    None   -> ""
-                                with_package i w docs c (\es -> rename w es new docs c)
-                            else
-                                let decl = rpc.at ["context", "includeDeclaration"] params == Some (Bool True)
-                                with_package i w docs c (\es -> Ok (references w es decl docs c))
-                        None   -> reply (rpc.response i Null) c
-                    keep
+                    do
+                        match where_of params docs utf8
+                            Some w ->
+                                let path = w.doc.path
+                                if method == "textDocument/hover"
+                                    answer i path (\es -> pure (hover w es c)) c
+                                else if method == "textDocument/definition"
+                                    answer i path (\es -> definition w es docs c) c
+                                else if method == "textDocument/typeDefinition"
+                                    answer i path (\es -> type_definition w es docs c) c
+                                else if method == "textDocument/documentHighlight"
+                                    answer i path (\es -> pure (highlights w es c)) c
+                                else if method == "textDocument/prepareRename"
+                                    with_package i w docs c (\es -> pure (prepare_rename w es c))
+                                else if method == "textDocument/rename"
+                                    let new = match rpc.str_at ["newName"] params
+                                        Some n -> n
+                                        None   -> ""
+                                    with_package i w docs c (\es -> rename w es new docs c)
+                                else
+                                    let decl = rpc.at ["context", "includeDeclaration"] params == Some (Bool True)
+                                    with_package i w docs c (\es -> ok (references w es decl docs c))
+                            None   -> reply (rpc.response i Null) c
+                        pure keep
                 else if method == "textDocument/completion"
-                    match where_of params docs utf8
-                        Some w -> complete i w docs c
-                        None   -> reply (rpc.response i Null) c
-                    keep
+                    do
+                        match where_of params docs utf8
+                            Some w -> complete i w docs c
+                            None   -> reply (rpc.response i Null) c
+                        pure keep
                 else if method == "textDocument/onTypeFormatting"
-                    match (rpc.str_at ["textDocument", "uri"] params, rpc.nat_at ["position", "line"] params)
-                        (Some uri, Some line) ->
-                            match doc_of uri docs
-                                Some doc -> reply (rpc.response i (on_type doc line)) c
-                                None     -> reply (rpc.response i Null) c
-                        _                     -> reply (rpc.response i Null) c
-                    keep
+                    do
+                        match (rpc.str_at ["textDocument", "uri"] params, rpc.nat_at ["position", "line"] params)
+                            (Some uri, Some line) ->
+                                match doc_of uri docs
+                                    Some doc -> reply (rpc.response i (on_type doc line)) c
+                                    None     -> reply (rpc.response i Null) c
+                            _                     -> reply (rpc.response i Null) c
+                        pure keep
                 else if method == "textDocument/semanticTokens/full" or method == "textDocument/documentSymbol"
                     or method == "textDocument/formatting"
-                    match rpc.str_at ["textDocument", "uri"] params
-                        Some uri ->
-                            match doc_of uri docs
-                                Some doc ->
-                                    if method == "textDocument/semanticTokens/full"
-                                        answer i doc.path (\es -> semantic_tokens doc es c) c
-                                    else if method == "textDocument/documentSymbol"
-                                        answer i doc.path (\es -> symbols doc es c) c
-                                    else
-                                        reply (rpc.response i (formatting doc c)) c
-                                None     -> reply (rpc.response i Null) c
-                        None     -> reply (rpc.response i Null) c
-                    keep
+                    do
+                        match rpc.str_at ["textDocument", "uri"] params
+                            Some uri ->
+                                match doc_of uri docs
+                                    Some doc ->
+                                        if method == "textDocument/semanticTokens/full"
+                                            answer i doc.path (\es -> pure (semantic_tokens doc es c)) c
+                                        else if method == "textDocument/documentSymbol"
+                                            answer i doc.path (\es -> pure (symbols doc es c)) c
+                                        else
+                                            reply (rpc.response i (formatting doc c)) c
+                                    None     -> reply (rpc.response i Null) c
+                            None     -> reply (rpc.response i Null) c
+                        pure keep
                 else
-                    reply (rpc.error_response i (0 - 32601) ("unknown method `" ++ method ++ "`")) c
-                    keep
+                    do
+                        reply (rpc.error_response i (0 - 32601) ("unknown method `" ++ method ++ "`")) c
+                        pure keep
 
-partial fn serve input st c -> r : input~File, st~Server, c~Caps, r~(ExitCode, File)
-    let (m, input) = rpc.read input
-    match m
-        Closed      -> (Failure 1, input)
-        Malformed _ -> serve input st c
-        Message msg ->
-            let (st2, stop) = handle msg st c
-            match stop
-                Some code -> (code, input)
-                None      -> serve input st2 c
+partial fn serve input st c -> r : input~File, st~Server, c~Caps, r~Io (ExitCode, File)
+    do
+        (m, input) <- rpc.read input
+        match m
+            Closed      -> pure (Failure 1, input)
+            Malformed _ -> serve input st c
+            Message msg ->
+                do
+                    (st2, stop) <- handle msg st c
+                    match stop
+                        Some code -> pure (code, input)
+                        None      -> serve input st2 c
 
 # Wait for `initialize`, answer it, then serve.
-partial fn begin input c -> r : input~File, c~Caps, r~(ExitCode, File)
-    let (m, input) = rpc.read input
-    match m
-        Closed      -> (Failure 1, input)
-        Malformed _ -> begin input c
-        Message msg ->
-            match (rpc.str_at ["method"] msg, rpc.get "id" msg)
-                (Some "initialize", Some id) ->
-                    let params = match rpc.get "params" msg
-                        Some p -> p
-                        None   -> Null
-                    let utf8 = offers_utf8 params
-                    let c2 = Caps c.fs c.proc c.sched c.term c.out c.shared c.ckc c.flags utf8
-                    reply (rpc.response id (capabilities utf8)) c2
-                    serve input (Server [] 0 [] False) c2
-                (Some "exit", _)             -> (Failure 1, input)
-                (_, Some id)                 ->
-                    reply (rpc.error_response id (0 - 32002) "the server is not initialized") c
-                    begin input c
-                _                            -> begin input c
+partial fn begin input c -> r : input~File, c~Caps, r~Io (ExitCode, File)
+    do
+        (m, input) <- rpc.read input
+        match m
+            Closed      -> pure (Failure 1, input)
+            Malformed _ -> begin input c
+            Message msg ->
+                match (rpc.str_at ["method"] msg, rpc.get "id" msg)
+                    (Some "initialize", Some id) ->
+                        let params = match rpc.get "params" msg
+                            Some p -> p
+                            None   -> Null
+                        let utf8 = offers_utf8 params
+                        let c2 = Caps c.fs c.proc c.sched c.term c.out c.shared c.ckc c.flags utf8
+                        do
+                            reply (rpc.response id (capabilities utf8)) c2
+                            serve input (Server [] 0 [] False) c2
+                    (Some "exit", _)             -> pure (Failure 1, input)
+                    (_, Some id)                 ->
+                        do
+                            reply (rpc.error_response id (0 - 32002) "the server is not initialized") c
+                            begin input c
+                    _                            -> begin input c
 
 # `checkers lsp`: serve on standard input and output, running `ckc` (with
 # `flags`, a package's) for checks. `main` is a behaviour on its own fiber
 # (#610), so the checks' behaviours run while this loop waits for input.
 export partial fn run ckc flags term fs p sched -> code : ckc~String, flags~List String, term~Term, fs~Fs, p~Proc,
-                                                          sched~Sched, code~ExitCode
-    let out = cown.new () sched
-    let shared = cown.new (Shared [] [] [] False) sched
-    let c = Caps fs p sched term out shared ckc flags False
-    let (code, rest) = begin (terminal.stdin term) c
-    let _ = files.close rest
-    code
+                                                          sched~Sched, code~Io ExitCode
+    do
+        out <- cown.new () sched
+        shared <- cown.new (Shared [] [] [] False) sched
+        let c = Caps fs p sched term out shared ckc flags False
+        input <- terminal.stdin term
+        (code, rest) <- begin input c
+        files.close rest
+        pure code

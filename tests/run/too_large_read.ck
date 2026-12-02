@@ -4,17 +4,19 @@
 module too_large_read
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.files
 import std.bytes
 import std.string (debug)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let System { term } = sys
-    let input = terminal.stdin term
-    let (some, input) = files.read_some 1000000000000000000000000000000 input
-    let (rest, input) = files.read_exactly 1000000000000000000000000000000 input
-    let _ = files.close input
-    let found = bytes.matches_at b"abc" 1000000000000000000000000000000 b""
-    terminal.print_line (debug some ++ " " ++ debug rest ++ " " ++ debug found) term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let System { term } = sys
+        input <- terminal.stdin term
+        (some, input) <- files.read_some 1000000000000000000000000000000 input
+        (rest, input) <- files.read_exactly 1000000000000000000000000000000 input
+        _ <- files.close input
+        let found = bytes.matches_at b"abc" 1000000000000000000000000000000 b""
+        terminal.print_line (debug some ++ " " ++ debug rest ++ " " ++ debug found) term
+        pure Success

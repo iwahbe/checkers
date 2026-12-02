@@ -103,6 +103,9 @@ impl Elab {
             "Future" => Some("a future"),
             "File" => Some("a file"),
             "Child" | "Killer" => Some("a process handle"),
+            // An action is a function of the world (§8.1).
+            "Io" | "IoOnce" if &*ti.module == "std.io" => Some("an action"),
+            "World" if &*ti.module == "std.io" => Some("the world"),
             _ => Some("a capability"),
         }
     }
@@ -282,6 +285,9 @@ impl Elab {
                     .with_label(format!("has type `{shown}`"));
                 match self.force(&f) {
                     Val::Pi(..) => diag = diag.with_help("compare what the functions return instead, such as `f x == g x`"),
+                    Val::TyCon(id, _) if self.is_action(&Val::TyCon(id, vec![].into())) => {
+                        diag = diag.with_help("compare what the actions give instead: bind each with `<-` in a `do` block")
+                    }
                     Val::TyCon(id, _) if self.no_equality(id).is_none() => {
                         diag = diag.with_help("compare the fields that are kept when the program runs instead")
                     }

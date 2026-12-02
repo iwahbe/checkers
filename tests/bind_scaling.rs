@@ -4,6 +4,9 @@
 //! directly does, however many steps it takes, where a closure built for
 //! each `bind` would take memory in proportion to the steps.
 //!
+//! So does a loop of `Io` actions in a `do` block: `Io`'s `bind` passes
+//! the world along (SPEC §14).
+//!
 //! The work is measured as the bytes of memory the program's objects are
 //! given (`CHECKERS_ALLOCATED=1`), not as time: it is exact and the same in
 //! every run.
@@ -14,9 +17,31 @@ use std::process::Command;
 /// A program running `walk` for `n` steps, each adding one to a count, by
 /// actions chained with `bind` (`monadic`) or written directly. The count
 /// of steps goes through `blackbox`, so the steps are taken when the
-/// program runs, not when it is compiled.
-fn program(monadic: bool, n: usize) -> String {
-    let walk = if monadic {
+/// program runs, not when it is compiled. `main` names `Monad.pure`: the
+/// program's own `pure` is `Act`'s.
+fn program(kind: Kind, n: usize) -> String {
+    let walk = if kind == Kind::Io {
+        "fn walk n acc -> m : n~Nat, acc~Int, m~Io Int
+    decreasing n
+    if n == 0
+        pure acc
+    else
+        do
+            x <- pure (blackbox acc + 1)
+            walk (n - 1) x"
+    } else if kind == Kind::IoStep {
+        "fn step n -> m : n~Int, m~Io Int
+    pure (blackbox n + 1)
+
+fn walk n acc -> m : n~Nat, acc~Int, m~Io Int
+    decreasing n
+    if n == 0
+        pure acc
+    else
+        do
+            x <- step acc
+            walk (n - 1) x"
+    } else if kind == Kind::Act {
         "record Act a
     run~(Unit -> a)
 
@@ -43,27 +68,54 @@ fn run n -> r : n~Nat, r~Int
 fn run n -> r : n~Nat, r~Int
     walk n 0"
     };
+    let main = if matches!(kind, Kind::Io | Kind::IoStep) {
+        format!(
+            "    do
+        r <- walk (blackbox {n}) 0
+        terminal.print_line (debug r) sys.term
+        pure Success"
+        )
+    } else {
+        format!(
+            "    do
+        terminal.print_line (debug (run (blackbox {n}))) sys.term
+        Monad.pure Success"
+        )
+    };
     format!(
         "module walk
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 import std.hint (blackbox)
 
 {walk}
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug (run (blackbox {n}))) sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+{main}
 "
     )
 }
 
+/// How the loop is written.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    /// Directly, a function of numbers.
+    Direct,
+    /// With the program's own actions, `Act`, and its own `bind`.
+    Act,
+    /// With `Io`'s actions, in a `do` block.
+    Io,
+    /// With `Io`'s actions, each step an action a function gives.
+    IoStep,
+}
+
 /// The bytes of memory the program for `n` steps gives its objects.
-fn allocated(dir: &Path, monadic: bool, n: usize) -> u64 {
-    let name = format!("{}{n}", if monadic { "monadic" } else { "direct" });
-    std::fs::write(dir.join(format!("{name}.ck")), program(monadic, n)).unwrap();
+fn allocated(dir: &Path, kind: Kind, n: usize) -> u64 {
+    let name = format!("{kind:?}{n}").to_lowercase();
+    std::fs::write(dir.join(format!("{name}.ck")), program(kind, n)).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
         .args(["build", &format!("{name}.ck"), "-o", &name])
         .current_dir(dir)
@@ -87,9 +139,22 @@ fn allocated(dir: &Path, monadic: bool, n: usize) -> u64 {
 fn a_loop_of_actions_takes_no_memory_per_step() {
     let dir = std::env::temp_dir().join(format!("checkers-bind-scaling-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let direct = allocated(&dir, false, 1000);
-    let small = allocated(&dir, true, 1000);
-    let large = allocated(&dir, true, 4000);
+    let direct = allocated(&dir, Kind::Direct, 1000);
+    let small = allocated(&dir, Kind::Act, 1000);
+    let large = allocated(&dir, Kind::Act, 4000);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!((small, large), (direct, direct), "1000 steps allocated {small} bytes, 4000 allocated {large}; written directly, {direct}");
+}
+
+/// A loop of `Io` actions takes no memory per step either.
+#[test]
+fn a_loop_of_io_actions_takes_no_memory_per_step() {
+    let dir = std::env::temp_dir().join(format!("checkers-io-bind-scaling-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for kind in [Kind::Io, Kind::IoStep] {
+        let small = allocated(&dir, kind, 1000);
+        let large = allocated(&dir, kind, 4000);
+        assert_eq!(small, large, "{kind:?}: 1000 steps allocated {small} bytes, 4000 allocated {large}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

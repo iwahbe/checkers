@@ -1,28 +1,28 @@
 error[E0401]: `a` holds a resource (`Future (Result IoError File)`), so it must be used exactly once, but `never` never uses it
-  --> future_resource.ck:15:9
+  --> future_resource.ck:17:9
    |
-15 |     let a = future.fork sched $ \_ ->
+17 |         a <- future.fork sched (files.open "a.txt" fs)
    |         ^
    = help: join it: a future of a resource is one too, joined exactly once
 
 error[E0404]: this drops a resource of type `Future (Result IoError File)`
-  --> future_resource.ck:20:9
+  --> future_resource.ck:22:9
    |
-20 |     let _ = future.fork sched $ \_ ->
+22 |         _ <- future.fork sched (files.open "a.txt" fs)
    |         ^ a resource must be used exactly once
    = help: bind it to a name, then join it: a future of a resource is one too
 
 error[E0401]: `a` holds a resource (`Future (Result IoError File)`), so it must be used exactly once, but `twice` may use it more than once
-  --> future_resource.ck:25:9
+  --> future_resource.ck:27:9
    |
-25 |     let a = future.fork sched $ \_ ->
+27 |         a <- future.fork sched (files.open "a.txt" fs)
    |         ^
    = help: join it once: a future of a resource is one too, joined exactly once
 
 error[E0405]: `f` holds a resource (`Future File`), which can't be put in a cown
-  --> future_resource.ck:31:5
+  --> future_resource.ck:34:5
    |
-31 |     cown.new f s
+34 |     cown.new f s
    |     ^^^^^^^^^^^^
    = note: `f` is passed to `cown.new`; a cown's handle can be shared, so nothing would make sure what it holds is closed
    = help: keep the resource with one owner, passing it on through calls, `fork` and `join`; a cown may hold the rest of the state

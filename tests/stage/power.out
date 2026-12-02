@@ -9,6 +9,5 @@ fn from_let x =
     x * (x * (x * 1))
 
 fn read_and_square term =
-    let x = line_value (read_line term)
-    x * (x * 1)
+    bind (read_line term) (\l -> pure (let x = line_value l; x * (x * 1)))
 

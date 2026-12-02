@@ -11,6 +11,7 @@ module unboxed
 #   unboxed nested   results of nested constructors: `Some (Ok n, k)`
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 import std.bytes
@@ -123,11 +124,12 @@ fn all_steps n total -> r : n~Nat, total~Int, r~Int
 fn nested -> r : r~Int
     all_steps 300000 0
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let r = match args
         ["grammar"] -> grammar
         ["record"]  -> record_walk
         ["nested"]  -> nested
         _           -> -1
-    terminal.print_line (debug r) sys.term
-    if r < 0 then Failure 2 else Success
+    do
+        terminal.print_line (debug r) sys.term
+        pure (if r < 0 then Failure 2 else Success)

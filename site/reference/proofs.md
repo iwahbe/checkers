@@ -54,13 +54,13 @@ fn max_of xs -> m : xs~List Int, xs != [], m~Int
 
 **Functions of other modules** are sealed ([Modules](modules.md#sealing)): Z3 knows only their postconditions. A library therefore exports, as postconditions and lemmas, the facts its users need. A function exported `transparent` is known by its definition everywhere. A call of another module's function whose value is known at compile time (`array.count 7 (array.repeat 256 7)`) is known by that value, as a fact: the call's value, never the function's body.
 
-**Calls with effects** are known only by their postconditions. A call given a capability or a `Sched` (as an argument, or inside one), or calling a function that captured one, can return a different value each time: two lines read from the terminal, two new cowns. So each such call is a value of its own, and two of them are never known to be equal, wherever they are written.
+**Actions** are values the prover knows nothing about but their types ([Actions](effects.md#actions)). Every call is a function of its arguments, so the same call is the same action wherever it is written; what running it gives is the variable a `do` block's line binds, a value of its own, known only by the refinements of the action's type. Two lines read from the terminal, or two new cowns, are never known to be equal. `pure` and `bind` obey the monad laws, which the prover takes as axioms.
 
 **Constants** are known by their value. A constant array's length and elements are known as facts.
 
 **Values.** Numbers are Z3's integers; `String`s are their UTF-8 bytes, so `len`, `++` and encoding are exact; `Array`s and `Bytes` are sequences; enums, records, lists and tuples are datatypes; function values are functions Z3 can apply, and a lambda is known by its body.
 
-**Outside what Z3 handles**: behaviours (`when`) and polymorphic function values. An obligation that needs one is E0451; state what is needed as a lemma instead.
+**Outside what Z3 handles**: what behaviours and futures do (`when`, `fork`, `join`) and polymorphic function values. An obligation that needs one is E0451; state what is needed as a lemma instead.
 
 Z3 is limited by an amount of work, not by time, so whether an obligation is proved doesn't depend on the machine; and its answers are cached, so checking unchanged code again is fast.
 

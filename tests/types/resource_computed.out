@@ -1,34 +1,34 @@
 error[E0401]: `e` holds a resource (`Ends Pipe Inherit`), so it must be used exactly once, but `dropped` never uses it
-  --> resource_computed.ck:27:12
+  --> resource_computed.ck:28:12
    |
-27 | fn dropped e -> r : e~Ends Pipe Inherit, r~Unit
+28 | fn dropped e -> r : e~Ends Pipe Inherit, r~Unit
    |            ^
    = help: close it, or pass it on
 
 error[E0401]: `first` holds a resource (`File`), so it must be used exactly once, but `forgotten` never uses it
-  --> resource_computed.ck:37:16
+  --> resource_computed.ck:38:16
    |
-37 |     let Ends { first, second } = e
+38 |     let Ends { first, second } = e
    |                ^^^^^
    = help: close it, or pass it on
 
 error[E0401]: `second` holds a resource (`File`), so it must be used exactly once, but `wrong` never uses it
-  --> resource_computed.ck:42:23
+  --> resource_computed.ck:43:23
    |
-42 |     let Ends { first, second } = e
+43 |     let Ends { first, second } = e
    |                       ^^^^^^
    = help: close it, or pass it on
 
 error[E0201]: type mismatch: expected `File`, found `Unit`
-  --> resource_computed.ck:43:11
+  --> resource_computed.ck:44:11
    |
-43 |     close first
+44 |     close first
    |           ^^^^^ this expression has type `Unit`
 
 error[E0401]: `e` holds a resource (`Ends a b`), so it must be used exactly once, but `generic` never uses it
-  --> resource_computed.ck:46:16
+  --> resource_computed.ck:47:16
    |
-46 | fn generic a b e -> r : a~Stream, b~Stream, e~Ends a b, r~Unit
+47 | fn generic a b e -> r : a~Stream, b~Stream, e~Ends a b, r~Unit
    |                ^
    = help: close it, or pass it on
 

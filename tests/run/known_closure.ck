@@ -5,6 +5,7 @@ module known_closure
 # nothing is built when the program runs.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 import std.hint (blackbox)
@@ -15,6 +16,7 @@ fn adder n -> f : n~Int, f~(Int -> Int)
 
 let BY_TWO = adder 2
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug (BY_TWO (blackbox 3))) sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug (BY_TWO (blackbox 3))) sys.term
+        pure Success

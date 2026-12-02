@@ -1,6 +1,6 @@
 # Checkers
 
-A functional, immutable language with dependent types, a built-in theorem prover, sealed module interfaces, and race-free concurrency (cowns and `when`). Source files end in `.ck`.
+A functional, immutable language with dependent types, a built-in theorem prover, sealed module interfaces, effects as actions (`Io`) built with capabilities, and race-free concurrency (cowns and `when`). Source files end in `.ck`.
 
 The site, with a tour and the standard library's documentation: <https://iwahbe.github.io/checkers/> (built from `site/` by `checkers site`, SPEC §15.6).
 

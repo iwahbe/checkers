@@ -7,8 +7,10 @@ module residual_reported
 # arguments, so it isn't always true.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (if len args + 21 * 2 == 42 then "no arguments" else "arguments") sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (if len args + 21 * 2 == 42 then "no arguments" else "arguments") sys.term
+        pure Success

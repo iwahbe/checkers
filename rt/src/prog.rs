@@ -44,6 +44,8 @@ pub enum TyKind {
     List,
     Array,
     Bag,
+    /// `Io a`: a function of the world, shown as `<action>` (§9.11).
+    Action,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -191,6 +193,7 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
                     Some("list") => TyKind::List,
                     Some("array") => TyKind::Array,
                     Some("bag") => TyKind::Bag,
+                    Some("action") => TyKind::Action,
                     _ => TyKind::Other,
                 };
                 let unboxed = it.next().and_then(|x| x.split_once(':')).and_then(|(c, f)| Some((c.parse().ok()?, f.parse().ok()?)));

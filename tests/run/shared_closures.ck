@@ -6,6 +6,7 @@ module shared_closures
 # value not known when compiling, so its closure is built when it runs.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.string (debug)
 import std.terminal
 import std.hint (blackbox)
@@ -36,6 +37,7 @@ fn by_copy -> r : r~List (Int -> Int)
     let n = int_of (len (blackbox [1, 2]))
     walk (\x -> x + n) 10 []
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug (sum by_let + sum by_copy)) sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug (sum by_let + sum by_copy)) sys.term
+        pure Success

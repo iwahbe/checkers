@@ -881,6 +881,11 @@ impl<'a, 'g> Lowerer<'a, 'g> {
                         v = crate::core::apply_closure(g, &c, crate::core::Val::var(k));
                         k += 1;
                     }
+                    // A builtin with effects returns an action, a function
+                    // of the world (§8): it takes the world too.
+                    if matches!(crate::core::force(g, v), crate::core::Val::TyCon(t, _) if Some(t) == g.well_known.io) {
+                        keep.push(true);
+                    }
                     let wrap = self.wrapper(&full, d, FnKind::BuiltinWrap { sym, keep: keep.clone() }, keep.len());
                     DefShape::Builtin { sym, keep, wrap }
                 }

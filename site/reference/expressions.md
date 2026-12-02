@@ -12,10 +12,9 @@ stmt  ::= 'let' pattern '=' ( expr | NL INDENT block DEDENT )
         | 'have' expr
         | 'have' lname '~' type
         | expr
-        | when
 ```
 
-**`let`** evaluates an expression and binds the pattern on its left to it, for the rest of the block. A `let` whose expression starts on the next line takes an indented block. The pattern must match every value of the type ([Patterns](patterns.md)): `let (q, r) = p` takes a tuple apart. `let` is also how a resource is threaded through operations on it: `let (line, f) = files.read_line f` ([Capabilities](effects.md#threading-a-resource)).
+**`let`** evaluates an expression and binds the pattern on its left to it, for the rest of the block. A `let` whose expression starts on the next line takes an indented block. The pattern must match every value of the type ([Patterns](patterns.md)): `let (q, r) = p` takes a tuple apart. A `do` block's line `pat <- e` binds the same way what an action gives, which is how a resource is threaded through operations on it: `(line, f) <- files.read_line f` ([Actions and capabilities](effects.md#threading-a-resource)).
 
 ```checkers
 fn area w h -> a : w~Nat, h~Nat, a~Nat
@@ -28,9 +27,9 @@ fn area w h -> a : w~Nat, h~Nat, a~Nat
 
 A name bound by `let` hides an earlier one of the same name for the rest of the block.
 
-**A line that is just an expression** must be a call that returns `Unit`, such as printing a line; its value is thrown away. Any other value on a line of its own is an error (E0215); write `let _ = e` to discard it on purpose.
+**A line that is just an expression** must have the type `Unit`; its value is thrown away. Any other value on a line of its own is an error (E0215); write `let _ = e` to discard it on purpose. An action on a line of its own is E0215 too: building an action runs nothing, so the line would do nothing. Actions are run by the lines of a [`do` block](#do-blocks).
 
-**`have`** adds a fact for the prover, or states a variable's type ([Proofs](proofs.md#have)); it has no effect when the program runs. **`when`** schedules a behaviour on cowns ([Concurrency](concurrency.md#when)).
+**`have`** adds a fact for the prover, or states a variable's type ([Proofs](proofs.md#have)); it has no effect when the program runs.
 
 ## Names and literals
 
@@ -70,7 +69,7 @@ From highest precedence to lowest:
 
 **Comparisons** can't be chained: `a < b < c` is E0109; write `a < b and b < c`. `<`, `<=`, `>`, `>=` compare numbers, and any type with an `Ord` instance.
 
-**Equality.** `==` and `!=` compare two values of the same type structurally: numbers, strings, bytes, arrays, and enums, records, lists and tuples whose parts compare. In code that runs, a function, a capability, a cown, a future, a file or a process handle can't be compared, nor can a value that contains one (E0263); a generic function that compares values of its type parameter can't be given such a type (E0264). In specifications (predicates, invariants, lemmas) `==` is logical equality and works on every type.
+**Equality.** `==` and `!=` compare two values of the same type structurally: numbers, strings, bytes, arrays, and enums, records, lists and tuples whose parts compare. In code that runs, a function, an action, a capability, a cown, a future, a file or a process handle can't be compared, nor can a value that contains one (E0263); a generic function that compares values of its type parameter can't be given such a type (E0264). In specifications (predicates, invariants, lemmas) `==` is logical equality and works on every type.
 
 ```checkers,compile_fail,E0263
 fn same f g -> b : f~(Int -> Int), g~(Int -> Int), b~Bool
@@ -138,9 +137,9 @@ check list.map (\x -> x * x) [1, 2, 3] == [1, 4, 9]
 check list.map (\(k, v) -> k + v) [(1, 2), (3, 4)] == [3, 7]
 ```
 
-A lambda may use the locals around it. Its body extends as far right as possible, and an argument must be an atom (a name, a literal, something in brackets), so a lambda passed to a function is parenthesized, `f (\x -> e)`, or follows `$`, `f $ \x -> e`. A lambda whose body is an indented block is written outside brackets, after `$` or `=`: `let f = \x ->` or `future.fork sched $ \_ ->`, followed by the block.
+A lambda may use the locals around it. Its body extends as far right as possible, and an argument must be an atom (a name, a literal, something in brackets), so a lambda passed to a function is parenthesized, `f (\x -> e)`, or follows `$`, `f $ \x -> e`. A lambda whose body is an indented block is written outside brackets, after `$` or `=`: `let f = \x ->` or `list.map f $ \x ->`, followed by the block.
 
-A lambda that uses a resource is a **one-shot closure**, of type `own (a -> b)`: it must be called exactly once ([Capabilities](effects.md#one-shot-closures)).
+A lambda that uses a resource is a **one-shot closure**, of type `own (a -> b)`: it must be called exactly once ([Actions and capabilities](effects.md#one-shot-closures-and-actions)).
 
 ## `do` blocks
 
@@ -150,13 +149,16 @@ doblock ::= { dostmt NL } expr NL
 dostmt  ::= pattern '<-' expr | 'let' pattern '=' expr | 'have' expr | expr
 ```
 
-A `do` block joins **computations** of one monad: values of a type with an instance of the prelude's class `Monad` ([Classes](classes.md)), such as `Option a` (a value, or none), `Result e a` (a value, or the error `e`), `List a` (any number of values), or a program's own. The block is a computation of the same monad, and its last line is its value.
+A `do` block joins **computations** of one monad: values of a type with an instance of the prelude's class `Monad` ([Classes](classes.md)), such as `Io a` (an action that gives an `a`, [Actions](effects.md#actions)), `Option a` (a value, or none), `Result e a` (a value, or the error `e`), `List a` (any number of values), or a program's own. The block is a computation of the same monad, and its last line is its value.
 
-- `x <- e` runs the computation `e` and binds its result to `x` for the lines after it. At `Result e`, an `Err` stops the block, which is then that `Err`; an `Ok` passes its value on. At `Option`, `None` stops it.
+- `x <- e` runs the computation `e` and binds its result to `x` for the lines after it; `x` may be any pattern a `let` could take, `(line, f) <- files.read_line f`. At `Io`, the block's action runs `e`'s action, then the rest. At `Result e`, an `Err` stops the block, which is then that `Err`; an `Ok` passes its value on. At `Option`, `None` stops it.
 - A line `e` on its own runs `e` and throws its result away, whatever its type.
 - `let x = e` binds a plain value, as in any block, and `have` adds a fact.
+- An `if` or a `match` is a line, or the last line, when each of its branches is a computation: a `do` block of its own, or `pure v`.
 
-`pure x` is the computation that gives `x` and does nothing else (`Ok x` at `Result e`, `Some x` at `Option`). Each `x <- e` and the lines after it are `bind e (\x -> …)`, the class's `bind`: a refinement of `e`'s result holds of `x`, and the proofs of the lines after it know which case `bind` took.
+The monad is the one the block's type names, else its first line's, and every line is a computation of it: a line of another monad, or one that is no computation (`x <- n + 1`, where `let` is meant), is E0235. A `<-` outside a `do` block is E0127, and the last line can't be a `<-` (E0128).
+
+`pure x` is the computation that gives `x` and does nothing else (`Ok x` at `Result e`, `Some x` at `Option`, the action that does nothing at `Io`). Each `x <- e` and the lines after it are `bind e (\x -> …)`, the class's `bind`: a refinement of `e`'s result holds of `x`, and the proofs of the lines after it know which case `bind` took.
 
 ```checkers
 fn parse_digit c -> r : c~U8, r~Result String (n~Nat, n < 10)
@@ -171,6 +173,8 @@ fn parse_two a b -> r : a~U8, b~U8, r~Result String Nat
 check parse_two '4' '2' == Ok 42
 check parse_two '4' 'x' == Err "not a digit"
 ```
+
+A resource (an open file, [Actions and capabilities](effects.md#resources)) may be bound by one line and used by a later one only in a `do` block of `Io`, whose lines run the rest of the block exactly once; a `Result e` or `Option` block may stop before the resource is used (E0401).
 
 ## Templates
 

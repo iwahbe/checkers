@@ -4,6 +4,7 @@
 module sorting
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.list (sort, sort_as, sort_by)
@@ -34,7 +35,7 @@ instance Ord Person
             else
                 auto
 
-fn show xs term -> r : xs~List a, term~Term, r~Unit
+fn show xs term -> r : xs~List a, term~Term, r~Io Unit
     terminal.print_line (debug xs) term
 
 fn names ps -> r : ps~List Person, r~List String
@@ -48,18 +49,19 @@ fn smallest xs d -> r : Ord a, xs~List a, d~a, r~a
         []     -> d
         x :: _ -> x
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let t = sys.term
-    let people = [Person "Ada" 36, Person "Bo" 29, Person "Al" 36, Person "Cy" 29]
-    show (sort [5, 3, 9, 1, 3]) t
-    show (sort ["pear", "apple", "fig", "Banana"]) t
-    show (sort [True, False, True]) t
-    show (names (sort people)) t
-    show (names (sort_as (\p -> p.name) people)) t
-    show (names (sort_as (\p -> p.age) people)) t
-    show (sort_by (\x y -> x >= y) [5, 3, 9, 1, 3]) t
-    show (array.to_list (array.sort (array.from_list [3, 1, 2]))) t
-    terminal.print_line (debug (array.sort (array.from_list [200, 7, 64]))) t
-    terminal.print_line (smallest people (Person "none" 0)).name t
-    terminal.print_line (smallest ["b", "a"] "") t
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let t = sys.term
+        let people = [Person "Ada" 36, Person "Bo" 29, Person "Al" 36, Person "Cy" 29]
+        show (sort [5, 3, 9, 1, 3]) t
+        show (sort ["pear", "apple", "fig", "Banana"]) t
+        show (sort [True, False, True]) t
+        show (names (sort people)) t
+        show (names (sort_as (\p -> p.name) people)) t
+        show (names (sort_as (\p -> p.age) people)) t
+        show (sort_by (\x y -> x >= y) [5, 3, 9, 1, 3]) t
+        show (array.to_list (array.sort (array.from_list [3, 1, 2]))) t
+        terminal.print_line (debug (array.sort (array.from_list [200, 7, 64]))) t
+        terminal.print_line (smallest people (Person "none" 0)).name t
+        terminal.print_line (smallest ["b", "a"] "") t
+        pure Success

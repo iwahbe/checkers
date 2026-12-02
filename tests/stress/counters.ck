@@ -5,31 +5,34 @@ module counters
 # (causal order, #561). Every schedule prints the same total.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.cown (Cown, Sched)
-import std.future (Future)
 import std.terminal (Term)
 import std.string (debug)
 
-fn bump c k sched -> u : c~Cown Nat, k~Nat, sched~Sched, u~()
+fn bump c k sched -> u : c~Cown Nat, k~Nat, sched~Sched, u~Io Unit
     decreasing k
     if k == 0
-        ()
+        pure ()
     else
-        when n = c using sched
-            n + 1
-        bump c (k - 1) sched
+        do
+            when n = c using sched
+                pure (n + 1)
+            bump c (k - 1) sched
 
-export fn main args sys -> code : args~List String, sys~System, code~Future ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { term, sched } = sys
-    let a = cown.new 0 sched
-    let b = cown.new 0 sched
-    let c = cown.new 0 sched
-    let d = cown.new 0 sched
-    bump a 200 sched
-    bump b 200 sched
-    bump c 200 sched
-    bump d 200 sched
-    when w = a, x = b, y = c, z = d using sched
-        terminal.print_line ("total " ++ debug (w + x + y + z)) term
-        (w, x, y, z)
-    future.ready Success
+    do
+        a <- cown.new 0 sched
+        b <- cown.new 0 sched
+        c <- cown.new 0 sched
+        d <- cown.new 0 sched
+        bump a 200 sched
+        bump b 200 sched
+        bump c 200 sched
+        bump d 200 sched
+        when w = a, x = b, y = c, z = d using sched
+            do
+                terminal.print_line ("total " ++ debug (w + x + y + z)) term
+                pure (w, x, y, z)
+        pure Success

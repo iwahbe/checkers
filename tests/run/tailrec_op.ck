@@ -4,6 +4,7 @@
 module tailrec_op
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.string (debug)
@@ -30,13 +31,20 @@ fn lists n -> r : n~Nat, r~List Nat
 fn alternate n -> r : n~Nat, r~Int
     if n == 0 then 0 else n - alternate (n - 1)
 
-fn noisy n term -> r : n~Nat, term~Term, r~Nat
-    terminal.print_line (debug n) term
-    n
+fn noisy n term -> r : n~Nat, term~Term, r~Io Nat
+    do
+        terminal.print_line (debug n) term
+        pure n
 
 # The other operand does something: it runs after the call.
-fn after n term -> r : n~Nat, term~Term, r~Nat
-    if n == 0 then 0 else after (n - 1) term + noisy n term
+fn after n term -> r : n~Nat, term~Term, r~Io Nat
+    if n == 0
+        pure 0
+    else
+        do
+            left <- after (n - 1) term
+            right <- noisy n term
+            pure (left + right)
 
 # `+` through a class: not associative here.
 record Diff
@@ -49,15 +57,17 @@ instance Add Diff
 fn diffs n -> r : n~Nat, r~Diff
     if n == 0 then Diff 0 else Diff n + diffs (n - 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    terminal.print_line (debug (sum 10000000)) term
-    terminal.print_line (debug (sum_left 10000000)) term
-    terminal.print_line (debug (product 30)) term
-    terminal.print_line (by_append 12) term
-    terminal.print_line (by_prepend 12) term
-    terminal.print_line (debug (lists 3)) term
-    terminal.print_line (debug (alternate 5)) term
-    terminal.print_line (debug (after 3 term)) term
-    terminal.print_line (debug (diffs 4).value) term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        terminal.print_line (debug (sum 10000000)) term
+        terminal.print_line (debug (sum_left 10000000)) term
+        terminal.print_line (debug (product 30)) term
+        terminal.print_line (by_append 12) term
+        terminal.print_line (by_prepend 12) term
+        terminal.print_line (debug (lists 3)) term
+        terminal.print_line (debug (alternate 5)) term
+        total <- after 3 term
+        terminal.print_line (debug total) term
+        terminal.print_line (debug (diffs 4).value) term
+        pure Success

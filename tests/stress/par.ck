@@ -4,7 +4,7 @@ module par_stress
 # The result is the sequential one.
 
 import std.system (System, ExitCode)
-import std.future (Future)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 
@@ -16,7 +16,8 @@ fn fib n -> r : n~Nat, r~Nat
         let (a, b) = par (fib (n - 1), fib (n - 2))
         a + b
 
-export fn main args sys -> code : args~List String, sys~System, code~Future ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { term } = sys
-    terminal.print_line ("fib 20 = " ++ debug (fib 20)) term
-    future.ready Success
+    do
+        terminal.print_line ("fib 20 = " ++ debug (fib 20)) term
+        pure Success

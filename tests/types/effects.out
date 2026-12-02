@@ -1,20 +1,20 @@
 error[E0201]: type mismatch: expected `Result IoError Bytes`, found `(_, _)`
- --> effects.ck:9:9
-  |
-9 |     let (contents, fs) = files.read path fs
-  |         ^^^^^^^^^^^^^^ this pattern has type `(_, _)`
-  = help: `fs` is not a resource, so an operation on it returns only its result: `let contents = …`
+  --> effects.ck:11:9
+   |
+11 |         (contents, fs) <- files.read path fs
+   |         ^^^^^^^^^^^^^^ this pattern has type `(_, _)`
+   = help: `fs` is not a resource, so an operation on it returns only its result: `contents <- …`
 
 error[E0201]: type mismatch: expected `Cown _`, found `Nat`
-  --> effects.ck:13:14
+  --> effects.ck:15:14
    |
-13 |     when v = n using sched
+15 |     when v = n using sched
    |              ^ this expression has type `Nat`
 
 error[E0201]: type mismatch: expected `Sched`, found `Nat`
-  --> effects.ck:31:25
+  --> effects.ck:30:17
    |
-31 |     let f = future.fork x $ \_ ->
-   |                         ^ this expression has type `Nat`
+30 |     future.fork x (pure 1)
+   |                 ^ this expression has type `Nat`
 
 effects.ck: 3 errors, 0 warnings

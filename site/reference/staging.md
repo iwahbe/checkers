@@ -24,7 +24,7 @@ Every call must give a `comptime` parameter a value known when compiling: a lite
 
 Inside the function, an `if` or `match` on compile-time values picks its branch while compiling, and recursion on them unrolls. Everything else becomes run-time code, with each run-time argument evaluated once, in order.
 
-**What can be known at compile time:** pure values: numbers, `Bool`, `Char`, `String`, `Bytes`, enums, records, lists and tuples of these, types, and functions. Compile time has no capabilities, so it can't read files, the clock or the environment.
+**What can be known at compile time:** pure values: numbers, `Bool`, `Char`, `String`, `Bytes`, enums, records, lists and tuples of these, types, and functions. Compile time runs no action, so it can't read files, the clock or the environment: a compile-time value may be an action, kept to be run when the program runs.
 
 ## Restrictions
 

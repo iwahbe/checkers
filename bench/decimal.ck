@@ -8,6 +8,7 @@ module decimal
 # builtin.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.char
 import std.string (format, display)
@@ -52,17 +53,19 @@ fn total i k write acc -> t : i~Nat, k~Nat, write~(Nat -> String), acc~Nat, t~Na
     else
         acc
 
-fn run write term -> code : write~(Nat -> String), term~Term, code~ExitCode
+fn run write term -> code : write~(Nat -> String), term~Term, code~Io ExitCode
     let t = total 0 1000000 write 0
-    terminal.print_line format"{t}" term
-    Success
+    do
+        terminal.print_line format"{t}" term
+        pure Success
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { term } = sys
     match args
         ["builtin"] -> run (\n -> display n []) term
         ["literal"] -> run (\n -> by_literal n) term
         ["char"]    -> run (\n -> by_char n) term
         _           ->
-            terminal.eprint_line "usage: decimal builtin|literal|char" term
-            Failure 2
+            do
+                terminal.eprint_line "usage: decimal builtin|literal|char" term
+                pure (Failure 2)

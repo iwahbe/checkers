@@ -127,8 +127,12 @@ impl U<'_> {
             // A function used exactly once (`own (Unit -> Unit)`, §8.4): a
             // closure that holds a resource.
             let func = crate::core::plain(ty).starts_with("own (");
+            // An action holding a resource (`own (Io a)`): to run exactly once.
+            let action = crate::core::plain(ty).starts_with("own (Io ");
             let generic = self.e.own_generic.contains(&(self.did, name.clone()));
-            let (held, what, verb, verbs) = if func {
+            let (held, what, verb, verbs) = if action {
+                (format!("`{name}` is `{ty}`"), format!("`{name}` is `{ty}`, an action that holds a resource, to run exactly once"), "run", "runs")
+            } else if func {
                 (format!("`{name}` is `{ty}`"), format!("`{name}` is `{ty}`, a function to call exactly once"), "call", "calls")
             } else if generic {
                 (
@@ -143,13 +147,15 @@ impl U<'_> {
             let d = match (mixed, c) {
                 (true, _) => {
                     Diagnostic::error("E0402", format!("{held}, but `{fname}` {verbs} it on some paths and not on others"), span).with_help(if func {
-                        "call it exactly once on every path"
+                        if action { "run it exactly once on every path" } else { "call it exactly once on every path" }
                     } else {
                         "a resource must be used exactly once on every path, e.g. closed in every branch"
                     })
                 }
                 (false, Count::Zero) => Diagnostic::error("E0401", format!("{what}, but `{fname}` never {verbs} it"), span).with_help(
-                    if func {
+                    if action {
+                        "run it in a `do` block, or pass it on"
+                    } else if func {
                         "call it, or pass it on"
                     } else if crate::core::plain(ty).contains("own (") {
                         "call the function it holds, or pass it on"
@@ -181,6 +187,7 @@ impl U<'_> {
                         Some((callee, ..)) => d
                             .with_note(format!("`{name}` is passed to `{callee}`, whose parameter is not `own`, so `{callee}` may copy or drop it"))
                             .with_help(format!("mark that parameter of `{callee}` with `own` (as in `x~own a`) so it can take a resource")),
+                        None if action => d.with_help("an action of type `own (Io …)` is used up when it runs"),
                         None if func => d.with_help("a function of type `own (…)` is used up by its call"),
                         None if generic => d.with_help("a value built from an `own` value is used up by its use, as the `own` value is"),
                         None if crate::core::plain(ty).contains("own (") => {
@@ -189,7 +196,7 @@ impl U<'_> {
                         None if crate::core::plain(ty).starts_with("Future ") => {
                             d.with_help("join it once: a future of a resource is one too, joined exactly once")
                         }
-                        None => d.with_help("a resource can't be copied: each operation on it gives back the one to use next, `let (x, f) = op f`"),
+                        None => d.with_help("a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`"),
                     }
                 }
             };
@@ -458,8 +465,6 @@ impl U<'_> {
             Tm::Var(_) | Tm::Lit(_) | Tm::Known(_) | Tm::Def(_) | Tm::Con(_) | Tm::Univ(_) | Tm::TyCon(_) | Tm::Error => {}
             Tm::Tuple(v) | Tm::ConApp(_, v) => v.iter().for_each(|x| self.carried_into(x, depth, out)),
             Tm::Proj(x, _, _) | Tm::Field(x, _, _, _) => self.carried_into(x, depth, out),
-            // A call with effects is the call (§7.1).
-            Tm::PrimApp(Prim::Effect(_), v) => v.iter().for_each(|x| self.carried_into(x, depth, out)),
             Tm::Let(_, _, _, v, b) => {
                 self.carried_into(v, depth, out);
                 self.carried_into(b, depth + 1, out);

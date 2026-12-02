@@ -6,12 +6,13 @@
 module wide_int_edges
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.string (debug)
 import std.hint (blackbox)
 
-fn line s term : s~String, term~Term
+fn line s term -> r : s~String, term~Term, r~Io Unit
     terminal.print_line s term
 
 fn quotient x y -> r : x~Int, y~Int, y != 0, r~Int
@@ -29,19 +30,21 @@ fn ops x y -> s : x~Int, y~Int, s~String
     let divs = if y == 0 then "-" else paired x y ++ " " ++ debug (quotient x y) ++ " " ++ debug (remainder x y)
     sums ++ " | " ++ order ++ " | " ++ divs
 
-fn with_each x ys term : x~Int, ys~List Int, term~Term
+fn with_each x ys term -> r : x~Int, ys~List Int, term~Term, r~Io Unit
     match ys
-        []        -> ()
+        []        -> pure ()
         y :: rest ->
-            line (debug x ++ " " ++ debug y ++ ": " ++ ops x y) term
-            with_each x rest term
+            do
+                line (debug x ++ " " ++ debug y ++ ": " ++ ops x y) term
+                with_each x rest term
 
-fn pairs xs ys term : xs~List Int, ys~List Int, term~Term
+fn pairs xs ys term -> r : xs~List Int, ys~List Int, term~Term, r~Io Unit
     match xs
-        []        -> ()
+        []        -> pure ()
         x :: rest ->
-            with_each x ys term
-            pairs rest ys term
+            do
+                with_each x ys term
+                pairs rest ys term
 
 # `2^k`, computed: equal to a literal, though a different object.
 fn power k -> r : k~Nat, r~Int
@@ -51,12 +54,13 @@ fn power k -> r : k~Nat, r~Int
 fn down a b -> s : a~Nat, b~Nat, s~String
     if a >= b then debug (a - b) else "below"
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    # Given through `blackbox`, or the operations would be computed when
-    # compiling.
-    let edges = blackbox [0, 7, -7, 4611686018427387904, -4611686018427387905, 9223372036854775808, -9223372036854775808, 18446744073709551616, -18446744073709551616, 170141183460469231731687303715884105727, -170141183460469231731687303715884105728, 170141183460469231731687303715884105728]
-    pairs edges edges term
-    line (debug (power (blackbox 64) == 18446744073709551616) ++ " " ++ debug (power (blackbox 127) - 1 == 170141183460469231731687303715884105727) ++ " " ++ debug (power (blackbox 100) / power 50)) term
-    line (down (blackbox 18446744073709551616) 9223372036854775808 ++ " " ++ down (blackbox 9223372036854775808) 18446744073709551616 ++ " " ++ down (blackbox 340282366920938463463374607431768211456) 1) term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        # Given through `blackbox`, or the operations would be computed when
+        # compiling.
+        let edges = blackbox [0, 7, -7, 4611686018427387904, -4611686018427387905, 9223372036854775808, -9223372036854775808, 18446744073709551616, -18446744073709551616, 170141183460469231731687303715884105727, -170141183460469231731687303715884105728, 170141183460469231731687303715884105728]
+        pairs edges edges term
+        line (debug (power (blackbox 64) == 18446744073709551616) ++ " " ++ debug (power (blackbox 127) - 1 == 170141183460469231731687303715884105727) ++ " " ++ debug (power (blackbox 100) / power 50)) term
+        line (down (blackbox 18446744073709551616) 9223372036854775808 ++ " " ++ down (blackbox 9223372036854775808) 18446744073709551616 ++ " " ++ down (blackbox 340282366920938463463374607431768211456) 1) term
+        pure Success

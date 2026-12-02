@@ -1,15 +1,15 @@
 error[E0402]: `g` holds a resource (`File`), but `unused` uses it on some paths and not on others
-  --> match_moot_sibling.ck:30:13
+  --> match_moot_sibling.ck:32:13
    |
-30 |         let g = f
+32 |         let g = f
    |             ^
    = help: a resource must be used exactly once on every path, e.g. closed in every branch
 
 error[E0401]: `g` holds a resource (`File`), so it must be used exactly once, but `twice` may use it more than once
-  --> match_moot_sibling.ck:46:13
+  --> match_moot_sibling.ck:50:13
    |
-46 |         let g = f
+50 |         let g = f
    |             ^
-   = help: a resource can't be copied: each operation on it gives back the one to use next, `let (x, f) = op f`
+   = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
 
 match_moot_sibling.ck: 2 errors, 0 warnings

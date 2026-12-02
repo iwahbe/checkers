@@ -1,6 +1,8 @@
-# Capabilities and resources
+# Actions and capabilities
 
-A Checkers function is a mathematical function: called with the same arguments it gives the same result, and the prover relies on it. Effects (reading a file, printing, starting a process, scheduling work) are kept sound by **capabilities**: values that every effectful operation takes as an argument. Code can only do what it is handed a capability for, so a function's signature says which effects it can have: a JSON parser that is never given an `Fs` can't read files.
+A Checkers function is a mathematical function: called with the same arguments it gives the same result, and the prover relies on it. So no call has an effect. Reading a file, printing, starting a process or scheduling work is an **action**, a value of type `Io a` (from `std.io`): running it may do those things, and gives an `a`. Building an action does nothing, and no function runs one: the runtime runs `main`'s action, and those of the behaviours and forks the program schedules ([Concurrency](concurrency.md)).
+
+Every action is built with a **capability**, an argument that grants the authority for it: `terminal.print_line "hi" term` needs a `Term`, `files.read path fs` an `Fs`. Code can only do what it is handed a capability for, so a function's signature says which effects it can have: a JSON parser that is never given an `Fs` can't read files.
 
 There are two kinds of capability:
 
@@ -14,20 +16,22 @@ There are two kinds of capability:
 A program is a module that exports `main`:
 
 ```text
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
 ```
 
-The runtime calls it with the command-line arguments and the **root capability**, `System`; its result is the exit code. Types left out of `main`'s signature are these, and types written must be these (E0366), except that the result may also be a `Future ExitCode` ([Concurrency](concurrency.md#ending-the-program)). `main` may be `partial`.
+The runtime calls it with the command-line arguments and the **root capability**, `System`, and runs the action it gives; what the action gives is the exit code. Types left out of `main`'s signature are these, and types written must be these (E0366). `main` may be `partial`.
 
 ```checkers
 module hello
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line "hello" sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line "hello" sys.term
+        pure Success
 ```
 
 `System` (in `std.system`) is a record of the authorities:
@@ -44,28 +48,56 @@ export fn main args sys -> code : args~List String, sys~System, code~ExitCode
 
 A program takes what it needs with a record pattern, `let System { fs, term } = sys`, or a field, `sys.fs`, and passes on only what each function needs. `ExitCode` is `Success` (exit status 0) or `Failure n`, with `n~U8, n > 0`.
 
-## Authority capabilities
+## Actions
 
-An authority may be used any number of times, and dropped. An operation on it returns only its result:
+Actions are joined by a [`do` block](expressions.md#do-blocks), whose lines run in order when its action runs. A line `x <- act` runs `act` and binds what it gives to `x`; a line `act` on its own runs it and drops what it gives; the last line is the action that gives the block's result, often `pure v`, which does nothing and gives `v`.
 
 ```checkers
+import std.io (Io)
+import std.terminal (Term)
+import std.terminal
+
+# Asks for a name and gives its length, or 0 at the end of the input.
+fn greet term -> r : term~Term, r~Io Nat
+    do
+        terminal.print_line "your name?" term
+        line <- terminal.read_line term
+        match line
+            Ok (Some name) -> pure (len name)
+            _              -> pure 0
+```
+
+- A function that does something returns an action: `greet` gives an `Io Nat`, and a function whose action gives nothing of use an `Io Unit`. Calling `greet` runs nothing; a `do` block that has the line `n <- greet term` runs it when the block's action runs.
+- An `if` or a `match` whose branches do something is a line of the block (here its last), and each branch is an action: a `do` block of its own, or `pure v`. An `if` or `match` that only computes a value is a `let`.
+- A loop is a function whose action ends by running the action of a call of itself. One that reads until its input ends has no argument that gets smaller, so it is `partial` ([Termination](termination.md#partial)).
+- The same call is the same action. Two lines `terminal.read_line term` run one action twice, and the two values they bind are two of their own, never known to be equal. All the prover knows of what an action gives is its type: a function with the result `r~Io (n~Nat, n > 0)` promises a positive number to the line that binds it.
+- `check`s and code run at compile time may build actions but never run one: no action runs while a program is compiled ([Staging](staging.md)).
+- `==` never compares actions in code that runs (E0263), as it never compares functions.
+
+## Authority capabilities
+
+An authority may be used any number of times, and dropped. An action built with one may be run any number of times, and gives only its result:
+
+```checkers
+import std.io (Io)
 import std.files (Fs, IoError)
 import std.files
 
-fn both a b fs -> r : a~String, b~String, fs~Fs, r~Result IoError (Bytes, Bytes)
+fn both a b fs -> r : a~String, b~String, fs~Fs, r~Io (Result IoError (Bytes, Bytes))
     do
         x <- files.read a fs
         y <- files.read b fs
-        pure (x, y)
+        match (x, y)
+            (Ok x, Ok y) -> pure (Ok (x, y))
+            (Err e, _)   -> pure (Err e)
+            (_, Err e)   -> pure (Err e)
 ```
 
-Two uses of one authority are independent to the prover: the compiler gives each use a token of its own, so no two calls receive the same argument and neither can be proved equal to the other. When the program runs, the calls happen in program order. The cost is that nothing can be proved about the order of effects through an authority (that a read after a write returns what was written).
+When the program runs, the actions of a `do` block run in the order it writes them. The prover knows nothing of what they do, so nothing can be proved about the order of effects through an authority (that a read after a write gives what was written).
 
-A closure that captured an authority may also be called any number of times, passed to `list.map`, returned or stored; each call is independent to the prover, like each use of the authority. Only a closure that holds a resource must be called exactly once ([One-shot closures](#one-shot-closures)).
+A closure that captured an authority may also be called any number of times, passed to `list.map`, returned or stored; each call with the same argument is the same action. Only a closure or an action that holds a resource must be used exactly once ([One-shot closures and actions](#one-shot-closures-and-actions)).
 
 **Attenuation.** An authority can be narrowed: `files.within dir fs` is an `Fs` that reaches only `dir` (absolute paths and `..` are refused, and so is a symbolic link that leads out of it). Passing a narrowed capability bounds what a function can do.
-
-**Calls for their effect.** A call that returns `Unit` may stand alone as a line of a block, as `terminal.print_line` does above ([Blocks](expressions.md#blocks)).
 
 ## Resources
 
@@ -74,13 +106,16 @@ A **resource** is an open, stateful thing that must be released: an open `File` 
 A type is a resource if it is one of these, or holds one: a tuple, record or enum with a field of a resource type (`(Option String, File)`, `Result IoError File`), or a `Future` of one. `Option Int` is not a resource, `Option File` is.
 
 ```checkers,compile_fail,E0401
+import std.io (Io)
 import std.files (Fs, File)
 import std.files
 
-fn leak path fs -> r : path~String, fs~Fs, r~Bool
-    match files.open path fs
-        Ok f  -> True
-        Err _ -> False
+fn leak path fs -> r : path~String, fs~Fs, r~Io Bool
+    do
+        opened <- files.open path fs
+        match opened
+            Ok f  -> pure True
+            Err _ -> pure False
 ```
 
 The rules, each with its error:
@@ -90,7 +125,8 @@ The rules, each with its error:
 | used exactly once: not zero times, not twice | E0401 |
 | used on every path, or on none (an `if` that closes a file in one branch only) | E0402 |
 | never dropped by `_`, or by a field left out of a record pattern | E0404 |
-| used by a closure only if the closure is called exactly once: the closure is a resource too ([One-shot closures](#one-shot-closures)) | E0401 |
+| used by a closure or an action only if it is called or run exactly once: the closure or action is a resource too ([One-shot closures and actions](#one-shot-closures-and-actions)) | E0401 |
+| held across a line of a `do` block only if the block's monad is `Io` | E0401 |
 | not put in a cown | E0405 |
 | a field of a value holding a resource isn't read with `.f` if another field holds one: that would drop it (take it apart with `match`) | E0406 |
 | an array of resources isn't indexed: that would drop the other elements (use a `List`, taken apart with `match`) | E0407 |
@@ -100,52 +136,62 @@ A `do` block's line binds as a `let` does ([Expressions](expressions.md#do-block
 
 ### Threading a resource
 
-An operation on a resource consumes it and returns a fresh one with its result, `(result, resource)`, the resource last. A `let` takes the pair apart, binding the result and rebinding the resource under its old name:
+An operation on a resource consumes it, and its action gives a fresh one with its result, `(result, resource)`, the resource last. A `do` block's line takes the pair apart, binding the result and rebinding the resource under its old name:
 
 ```checkers
+import std.io (Io)
 import std.files (File, IoError)
 import std.files
 
-# The first line of a file and the file closed.
-fn first_line f -> r : f~File, r~Result IoError (Option Bytes)
-    let (line, f) = files.read_line f
-    let _ = files.close f
-    line
+# The first line of a file, and the file closed.
+fn first_line f -> r : f~File, r~Io (Result IoError (Option Bytes))
+    do
+        (line, f) <- files.read_line f
+        files.close f
+        pure line
 ```
 
-The new `f` hides the one used up by the call, so the old one can't be used again. Because each operation consumes the resource the last one returned, the operations are in sequence for the prover too. An operation on an authority returns only its result: `let (x, fs) = files.read path fs` is a type error (E0201).
+The new `f` hides the one used up by the call, so the old one can't be used again. Because each operation consumes the resource the last one gave, the operations are in sequence for the prover too. An action on an authority gives only its result: `(x, fs) <- files.read path fs` is a type error (E0201).
 
-### One-shot closures
+A resource may be held across a line of a `do` block (bound before it and used after it) only when the block's actions are `Io`'s, whose lines run the rest of the block exactly once. In a `do` block of `Result e` or `Option`, which may stop early, it is E0401 at the line.
 
-A closure (a lambda, or a function applied to some of its arguments) that uses a resource holds it, so it is a resource itself: it must be called exactly once, or the resource would be used twice or never. Its type says so, `own (a -> b)`: `let k = \_ -> files.close f` gives `k` the type `own (Unit -> Result IoError Unit)`. Everything above holds of it, and of a value that holds one (`Some k`, a record with a field of type `own (Unit -> Unit)`). Such a closure may be:
+### One-shot closures and actions
+
+A closure (a lambda, or a function applied to some of its arguments) that uses a resource holds it, so it is a resource itself: it must be called exactly once, or the resource would be used twice or never. Its type says so, `own (a -> b)`. Everything above holds of it, and of a value that holds one (`Some k`, a record with a field of type `own (Unit -> Unit)`). Such a closure may be:
 
 - called where it is made: `(\_ -> files.close f) ()`;
 - bound with `let` and called once;
 - passed to a parameter of type `own (Unit -> a)`, written `k~own (Unit -> a)`, which promises a single call ([Types](types.md#own)), or to a generic parameter declared `own`;
 - returned from a function whose result is `own (Unit -> a)`, so that its caller calls it once.
 
-Where a function type without `own` is expected (a parameter `k~(Unit -> a)`, a result, a field), it is E0401, reported at the closure: that function might call it any number of times. The function given to `future.fork` is one-shot, so work scheduled with it can take a resource along ([Concurrency](concurrency.md#futures)).
+Where a function type without `own` is expected (a parameter `k~(Unit -> a)`, a result, a field), it is E0401, reported at the closure: that function might call it any number of times.
+
+An action built with a resource holds it in the same way: `files.close f` is an `own (Io (Result IoError Unit))`, an action to run exactly once, and so is a `do` block that uses `f`. It may be run by a `do` block's line, passed to a parameter `act~own (Io a)`, or returned; where an `Io a` without `own` is expected, it is E0401. The action given to `future.fork` is one-shot, so work scheduled with it can take a resource along ([Concurrency](concurrency.md#futures)).
 
 ```checkers
+import std.io (Io)
 import std.files (File, IoError)
 import std.files
 
-fn run k -> r : k~own (Unit -> a), r~a
-    k ()
+fn run act -> r : act~own (Io a), r~Io a
+    act
 
-fn close_later f -> r : f~File, r~Result IoError Unit
-    run (\_ -> files.close f)
+fn close_later f -> r : f~File, r~Io (Result IoError Unit)
+    run (files.close f)
 ```
 
 ```checkers,compile_fail,E0401
+import std.io (Io)
 import std.files (File, IoError)
 import std.files
 
-fn many k -> r : k~(Unit -> a), r~a
-    k ()
+fn twice act -> r : act~Io a, r~Io a
+    do
+        act
+        act
 
-fn close_twice f -> r : f~File, r~Result IoError Unit
-    many (\_ -> files.close f)
+fn close_twice f -> r : f~File, r~Io (Result IoError Unit)
+    twice (files.close f)
 ```
 
 ### Generic code and `own`
@@ -159,7 +205,7 @@ fn keep x -> r : x~own a, r~a
 
 ## Files and streams
 
-`std.files` and `std.terminal` give every byte stream as a `File`: a file opened with `files.open` or `files.create`, the standard streams (`terminal.stdin term`, `stdout`, `stderr`), and the pipes of a child process. The same operations read and write all of them, each returning the `File` again:
+`std.files` and `std.terminal` give every byte stream as a `File`: a file opened with `files.open` or `files.create`, the standard streams (`terminal.stdin term`, `stdout`, `stderr`), and the pipes of a child process. The same operations read and write all of them, each action giving the `File` again:
 
 | Operation | Gives |
 |---|---|
@@ -171,7 +217,7 @@ fn keep x -> r : x~own a, r~a
 | `files.flush f` | writes out what is buffered |
 | `files.close f` | consumes the file; one open for writing has what is buffered written out first, and an error doing that or closing it is the result |
 
-`files.read path fs` and `files.write path bytes fs` read or write a whole file in one call, without a resource. `terminal.print_line`, `eprint_line`, `write` and `read_line` are shorthands on `Term`, which is not threaded: `terminal.read_line term` gives `Result IoError (Option Bytes)`, the same line, end and error as `files.read_line`.
+`files.read path fs` and `files.write path bytes fs` read or write a whole file in one action, without a resource. `terminal.print_line`, `eprint_line`, `write` and `read_line` are shorthands on `Term`, which is not threaded: `terminal.read_line term` gives `Result IoError (Option Bytes)`, the same line, end and error as `files.read_line`.
 
 ## Processes
 
@@ -183,18 +229,22 @@ fn keep x -> r : x~own a, r~a
 - `proc.wait child` consumes the `Child` and gives its exit code. `proc.killer child` gives a `Killer`, an ordinary value that can end the child from elsewhere.
 
 ```checkers,no_run
+import std.io (Io)
 import std.proc (Spawned, Streams, Pipe, Inherit, Discard)
 import std.proc
 import std.system (Proc)
 import std.files (IoError)
 import std.files
 
-fn listing p -> r : p~Proc, r~Result IoError Bytes
-    match proc.spawn "ls" [] (Streams Discard Pipe Inherit) p
-        Ok (Spawned child () out ()) ->
-            let (text, out) = files.read_rest out
-            let _ = files.close out
-            let _ = proc.wait child
-            text
-        Err e                        -> Err e
+fn listing p -> r : p~Proc, r~Io (Result IoError Bytes)
+    do
+        spawned <- proc.spawn "ls" [] (Streams Discard Pipe Inherit) p
+        match spawned
+            Ok (Spawned child () out ()) ->
+                do
+                    (text, out) <- files.read_rest out
+                    files.close out
+                    proc.wait child
+                    pure text
+            Err e                        -> pure (Err e)
 ```

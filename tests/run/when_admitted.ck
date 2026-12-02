@@ -4,6 +4,7 @@ module when_admitted
 # is scheduled: naming one cown twice stops the program.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.cown (Cown, Sched)
 
 lemma differ x y : x~Cown Nat, y~Cown Nat
@@ -11,14 +12,14 @@ lemma differ x y : x~Cown Nat, y~Cown Nat
     proof
         admit
 
-fn twice c sched -> r : c~Cown Nat, sched~Sched, r~Unit
+fn twice c sched -> r : c~Cown Nat, sched~Sched, r~Io Unit
     have differ c c
     when a = c, b = c using sched
-        (a + 1, b + 1)
-    ()
+        pure (a + 1, b + 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let System { sched } = sys
-    let c = cown.new 0 sched
-    twice c sched
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let System { sched } = sys
+        c <- cown.new 0 sched
+        twice c sched
+        pure Success

@@ -5,6 +5,7 @@ module fn_copies_error
 # rests on an `admit`, so it is checked (§13.3).
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -20,7 +21,8 @@ fn less n -> r : n~Nat, r~Nat
     have zero n
     apply (\x -> x - n) 10
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line "before" sys.term
-    terminal.print_line (debug (less 12)) sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line "before" sys.term
+        terminal.print_line (debug (less 12)) sys.term
+        pure Success

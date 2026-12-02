@@ -5,27 +5,29 @@ module behaviours
 # after a scheduler change.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.cown (Sched)
 import std.future (Future)
 import std.terminal (Term)
 import std.string (format)
 
-fn sum lo n sched -> f : lo~Nat, n~Nat, sched~Sched, f~Future Nat
+fn sum lo n sched -> f : lo~Nat, n~Nat, sched~Sched, f~Io (Future Nat)
     decreasing n
     if n <= 1
-        let r = future.fork sched $ \_ ->
-            lo * n
-        r
+        future.fork sched (pure (lo * n))
     else
         let h = n / 2
-        let l = sum lo h sched
-        let r = sum (lo + h) (n - h) sched
-        future.fork sched $ \_ ->
-            let (x, y) = future.join (l, r)
-            x + y
+        do
+            l <- sum lo h sched
+            r <- sum (lo + h) (n - h) sched
+            future.fork sched $ do
+                (x, y) <- future.join (l, r)
+                pure (x + y)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { term, sched } = sys
-    let s = future.join (sum 1 65536 sched)
-    terminal.print_line format"sum {s}" term
-    Success
+    do
+        f <- sum 1 65536 sched
+        s <- future.join f
+        terminal.print_line format"sum {s}" term
+        pure Success

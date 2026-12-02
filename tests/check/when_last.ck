@@ -1,14 +1,15 @@
 module when_last
 
+import std.io (Io)
 import std.cown (Cown, Sched)
 
-export fn bump c sched -> result : c~Cown Nat, sched~Sched, result~Unit
+export fn bump c sched -> result : c~Cown Nat, sched~Sched, result~Io Unit
     when v = c using sched
-        v + 1
+        pure (v + 1)
 
-export fn conditional c sched enabled -> result : c~Cown Nat, sched~Sched, enabled~Bool, result~Unit
+export fn conditional c sched enabled -> result : c~Cown Nat, sched~Sched, enabled~Bool, result~Io Unit
     if enabled
         when v = c using sched
-            v + 1
+            pure (v + 1)
     else
-        ()
+        pure ()

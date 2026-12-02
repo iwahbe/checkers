@@ -7,9 +7,10 @@ module class_own_fn
 
 import std.files (File)
 import std.files
+import std.io (Io)
 
 class Call a
-    fn call x k -> r : x~a, k~own (a -> Unit), r~Unit
+    fn call x k -> r : x~a, k~own (a -> Io Unit), r~Io Unit
 
 instance Call Bool
     fn call x k
@@ -17,16 +18,18 @@ instance Call Bool
 
 instance Call Int
     fn call x k
-        k x
-        k x
+        do
+            k x
+            k x
 
-fn by_closure file -> r : file~File, r~Unit
+fn by_closure file -> r : file~File, r~Io Unit
     Call.call True (\_ -> close file)
 
-fn by_clause x file -> r : Call a, x~a, file~File, r~Unit
+fn by_clause x file -> r : Call a, x~a, file~File, r~Io Unit
     Call.call x (\_ -> close file)
 
 # Close `f`, whatever closing gives.
-fn close f : f~File
-    let _ = files.close f
-    ()
+fn close f -> r : f~File, r~Io Unit
+    do
+        files.close f
+        pure ()

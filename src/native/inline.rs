@@ -183,11 +183,17 @@ impl Inliner<'_> {
         let n = lambdas(code).0;
         // Nor inside a copy of its own code (`spec`).
         let of = (self.origin)(f.0);
-        if n == 0 || n > args.len() || self.active.iter().any(|a| *a == f.0 || (self.origin)(*a) == of) {
+        if n == 0 || n > args.len() {
             return None;
         }
         let reach = self.reach(f.0);
         let cycle = reach.contains(&f.0);
+        // A function that calls itself is put into its own code only once;
+        // one that doesn't may be, where its argument's code calls it again
+        // (a chain of `bind`s, each in the continuation of the one before).
+        if (cycle || depth >= MAX_DEPTH) && self.active.iter().any(|a| *a == f.0 || (self.origin)(*a) == of) {
+            return None;
+        }
         if cycle && !self.active.iter().any(|a| reach.contains(a) || reach.contains(&(self.origin)(*a))) {
             return None;
         }
@@ -206,7 +212,7 @@ impl Inliner<'_> {
         // A constructor passed in may now meet a `match` on it, and a known
         // function a call of it: the body is rewritten again, with the
         // function's own calls left as they are.
-        let out = if (depth < MAX_DEPTH && now.iter().any(|x| is_con(x))) || now.iter().any(|x| self.known_fn(x) || is_lam(x)) {
+        let out = if (depth < MAX_DEPTH && now.iter().any(|x| is_con(x))) || now.iter().any(|x| self.known_fn(x) || is_lam(x) || self.named_known(x)) {
             self.active.push(f.0);
             let out = self.bind_params(body, now, owner, here, depth + 1);
             self.active.pop();
@@ -365,10 +371,25 @@ impl Inliner<'_> {
         }
     }
 
+    /// Whether `v` is a known function once its arguments that compute
+    /// something are bound first (`name_args`).
+    fn named_known(&self, v: &Ir) -> bool {
+        let (named, v) = self.name_args(clone(v));
+        !named.is_empty() && self.known_fn(&v)
+    }
+
     /// `v`, a partial application of a definition's function, with its
     /// arguments that compute something taken out, in order: those, each
     /// under the ones before, and `v` under them all, a known function.
     fn name_args(&self, v: Ir) -> (Vec<Ir>, Ir) {
+        // Code of another definition (`at`): its arguments are too.
+        if let Ir::At(o, x) = &v {
+            let (named, inner) = self.name_args(clone(x));
+            if named.is_empty() {
+                return (named, v);
+            }
+            return (named.into_iter().map(|n| at(*o, n)).collect(), at(*o, inner));
+        }
         let Ir::Call(h, xs) = &v else { return (Vec::new(), v) };
         let partial = matches!(**h, Ir::Global(f) if self.arity(f.0).is_some_and(|n| n > xs.len()));
         if !partial || xs.iter().all(|x| is_atom(x)) {

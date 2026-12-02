@@ -4,6 +4,7 @@
 module monad
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -57,12 +58,13 @@ check map_m half [2, 4] == Some [1, 2]
 check map_m even [2, 3] == Bad "odd"
 check map_m boxed [1, 2] == Box [10, 20]
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let t = sys.term
-    terminal.print_line (debug (map_m half [2, 4, 6])) t
-    terminal.print_line (debug (map_m half [2, 3, 6])) t
-    terminal.print_line (debug (map_m around [10, 20])) t
-    terminal.print_line (debug (map_m even [2, 4])) t
-    terminal.print_line (debug (map_m even [2, 3])) t
-    terminal.print_line (debug (map_m boxed [1, 2, 3])) t
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let t = sys.term
+        terminal.print_line (debug (map_m half [2, 4, 6])) t
+        terminal.print_line (debug (map_m half [2, 3, 6])) t
+        terminal.print_line (debug (map_m around [10, 20])) t
+        terminal.print_line (debug (map_m even [2, 4])) t
+        terminal.print_line (debug (map_m even [2, 3])) t
+        terminal.print_line (debug (map_m boxed [1, 2, 3])) t
+        pure Success

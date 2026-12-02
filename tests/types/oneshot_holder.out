@@ -1,84 +1,84 @@
-error[E0401]: `h` is `own (Unit -> Unit)`, a function to call exactly once, but `by_some` may call it more than once
-  --> oneshot_holder.ck:16:14
+error[E0401]: `h` is `own (Unit -> Io Unit)`, a function to call exactly once, but `by_some` may call it more than once
+  --> oneshot_holder.ck:17:14
    |
-16 |         Some h ->
+17 |         Some h ->
    |              ^
    = help: a function of type `own (…)` is used up by its call
 
-error[E0401]: `h` is `own (Unit -> Unit)`, a function to call exactly once, but `by_tuple` may call it more than once
-  --> oneshot_holder.ck:23:10
+error[E0401]: `h` is `own (Unit -> Io Unit)`, a function to call exactly once, but `by_tuple` may call it more than once
+  --> oneshot_holder.ck:25:10
    |
-23 |     let (h, _) = (k, 1)
+25 |     let (h, _) = (k, 1)
    |          ^
    = help: a function of type `own (…)` is used up by its call
 
-error[E0401]: `h` is `own (Unit -> Unit)`, a function to call exactly once, but `by_list` may call it more than once
-  --> oneshot_holder.ck:30:10
+error[E0401]: `h` is `own (Unit -> Io Unit)`, a function to call exactly once, but `by_list` may call it more than once
+  --> oneshot_holder.ck:33:10
    |
-30 |         [h] ->
+33 |         [h] ->
    |          ^
    = help: a function of type `own (…)` is used up by its call
 
-error[E0404]: this drops a resource of type `own (Unit -> Unit)`
-  --> oneshot_holder.ck:33:9
+error[E0404]: this drops a resource of type `own (Unit -> Io Unit)`
+  --> oneshot_holder.ck:37:9
    |
-33 |         _   -> ()
+37 |         _   -> pure ()
    |         ^ a resource must be used exactly once
    = help: bind it to a name, then call it or pass it on
 
-error[E0401]: `h` is `own (Unit -> Unit)`, a function to call exactly once, but `by_id` may call it more than once
-  --> oneshot_holder.ck:37:9
+error[E0401]: `h` is `own (Unit -> Io Unit)`, a function to call exactly once, but `by_id` may call it more than once
+  --> oneshot_holder.ck:41:9
    |
-37 |     let h = id k
+41 |     let h = id k
    |         ^
    = help: a function of type `own (…)` is used up by its call
 
-error[E0401]: `p` holds a resource (`Option (own (Unit -> Unit))`), so it must be used exactly once, but `holder_twice` may use it more than once
-  --> oneshot_holder.ck:43:9
+error[E0401]: `p` holds a resource (`Option (own (Unit -> Io Unit))`), so it must be used exactly once, but `holder_twice` may use it more than once
+  --> oneshot_holder.ck:48:9
    |
-43 |     let p = Some k
+48 |     let p = Some k
    |         ^
    = help: a value holding a function of type `own (…)` is used up by its use, as the function is by its call
 
-error[E0404]: this drops a resource of type `own (_ -> Unit)`
-  --> oneshot_holder.ck:50:9
+error[E0404]: this drops a resource of type `own (_ -> Io Unit)`
+  --> oneshot_holder.ck:56:9
    |
-50 |         Some _ -> ()
+56 |         Some _ -> pure ()
    |         ^^^^^^ a resource must be used exactly once
    = help: bind it to a name, then call it or pass it on
 
-error[E0401]: `k` is `own (Unit -> Unit)`, a function to call exactly once, but `caller_twice` may call it more than once
-  --> oneshot_holder.ck:54:9
+error[E0401]: `k` is `own (Unit -> Io Unit)`, a function to call exactly once, but `caller_twice` may call it more than once
+  --> oneshot_holder.ck:60:9
    |
-54 |     let k = returned file
+60 |     let k = returned file
    |         ^
    = help: a function of type `own (…)` is used up by its call
 
-error[E0401]: `k` is `own (Unit -> Unit)`, a function to call exactly once, but `opened_twice` may call it more than once
-  --> oneshot_holder.ck:59:9
+error[E0401]: `k` is `own (Unit -> Io Unit)`, a function to call exactly once, but `opened_twice` may call it more than once
+  --> oneshot_holder.ck:67:9
    |
-59 |     let k = opened path fs
+67 |         k <- opened path fs
    |         ^
    = help: a function of type `own (…)` is used up by its call
 
-error[E0404]: this drops a resource of type `own (Unit -> Unit)`
-  --> oneshot_holder.ck:64:9
+error[E0404]: this drops a resource of type `own (Unit -> Io Unit)`
+  --> oneshot_holder.ck:73:9
    |
-64 |     let _ = opened path fs
+73 |         _ <- opened path fs
    |         ^ a resource must be used exactly once
    = help: bind it to a name, then call it or pass it on
 
-error[E0401]: this is `own (Unit -> Unit)`: a function to call exactly once, but `many` takes `Unit -> Unit`, which it may call any number of times
-  --> oneshot_holder.ck:68:10
+error[E0401]: this is `own (Unit -> Io Unit)`: a function to call exactly once, but `many` takes `Unit -> Io Unit`, which it may call any number of times
+  --> oneshot_holder.ck:79:14
    |
-68 |     many (opened path fs)
-   |          ^^^^^^^^^^^^^^^^ it must be called exactly once
-   = help: if `many` calls it at most once, declare that parameter `f~own (Unit -> Unit)`
+79 |         many k
+   |              ^ it must be called exactly once
+   = help: if `many` calls it at most once, declare that parameter `f~own (Unit -> Io Unit)`
 
 error[E0401]: `p` (`Option a`) may hold a resource, since an `own` parameter's type may be one, so it must be used exactly once, but `own_twice` may use it more than once
-  --> oneshot_holder.ck:71:9
+  --> oneshot_holder.ck:82:9
    |
-71 |     let p = Some x
+82 |     let p = Some x
    |         ^
    = help: a value built from an `own` value is used up by its use, as the `own` value is
 

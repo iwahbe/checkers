@@ -4238,6 +4238,13 @@ impl Elab {
                         (true, Mult::One, Mult::Many, Val::Pi(y, m, i, dom, c, true), Val::Pi(.., false)) => {
                             (Rc::new(Val::Pi(y, m, i, dom, c, false)), Mult::Many)
                         }
+                        // So may an action: `own (Io a)` (§8.4).
+                        (true, Mult::One, Mult::Many, Val::TyCon(a, xs), Val::TyCon(b, _)) if Some(a) == self.g.well_known.io_once && Some(b) == self.g.well_known.io => {
+                            (Rc::new(Val::TyCon(b, xs)), Mult::Many)
+                        }
+                        // So may any other parameter: used exactly once, it
+                        // may be given a resource (`pure x` at `Io`).
+                        (true, Mult::One, Mult::Many, _, _) => (d1.clone(), Mult::Many),
                         _ => (d1.clone(), *m1),
                     };
                     let own_differs = self.once_lost(lvl, &compared, d2) || self.once_lost(lvl, d2, &compared);
@@ -4441,8 +4448,19 @@ pub(super) struct MethodLayout {
     pub arity: usize,
 }
 
+impl MethodLayout {
+    /// The binder that is the class's `k`th type.
+    pub fn pos_of(&self, k: usize) -> Option<usize> {
+        self.pos.iter().position(|p| *p == Some(k))
+    }
+}
+
 impl Elab {
     pub(super) fn method_layout(&self, f: DefId) -> Option<MethodLayout> {
+        self.method_layout_of(f)
+    }
+
+    fn method_layout_of(&self, f: DefId) -> Option<MethodLayout> {
         // Its dictionary is the binder its body reads the function from
         // (`$d.make …`): a clause of the function's own (`Seq s`) may be
         // bound before it, as when the class's type is a parameter.
@@ -5298,3 +5316,4 @@ fn embeds(s: &Tm, t: &Tm) -> bool {
     }
     go(s, t, &mut HashMap::new())
 }
+

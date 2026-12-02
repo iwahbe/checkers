@@ -1,0 +1,21 @@
+error[E0263]: `==` can't compare `Io (Result IoError (Option Bytes))`: it is an action
+  --> action_equality.ck:11:5
+   |
+11 |     terminal.read_line term == terminal.read_line term
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ has type `Io (Result IoError (Option Bytes))`
+   = help: compare what the actions give instead: bind each with `<-` in a `do` block
+
+error[E0264]: `eq` compares values of type `a` with `==`, so `a` can't be `Io (Result IoError (Option Bytes))`: it is an action
+  --> action_equality.ck:17:5
+   |
+17 |     eq (terminal.read_line term) (terminal.read_line term)
+   |     ^^ `a` is `Io (Result IoError (Option Bytes))` here
+
+error[E0263]: `==` can't compare `(Bool, Io Unit)`: it contains an action, `Io Unit`
+  --> action_equality.ck:23:5
+   |
+23 |     (True, terminal.print_line "" term) == (True, terminal.print_line "" term)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ has type `(Bool, Io Unit)`
+   = help: compare what the actions give instead: bind each with `<-` in a `do` block
+
+action_equality.ck: 3 errors, 0 warnings

@@ -3,6 +3,7 @@ module deep
 # Non-tail recursion nests (big stack); tail recursion runs in constant space.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.list (map, length)
 import std.string (debug)
@@ -19,7 +20,8 @@ fn count_down n acc -> r : n~Nat, acc~Nat, r~Nat
         0 -> acc
         _ -> count_down (n - 1) (acc + 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug (length (map (+ 1) (upto 100000)))) sys.term
-    terminal.print_line (debug (count_down 1000000 0)) sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug (length (map (+ 1) (upto 100000)))) sys.term
+        terminal.print_line (debug (count_down 1000000 0)) sys.term
+        pure Success

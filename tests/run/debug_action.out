@@ -1,0 +1,6 @@
+-- stdout
+<action>
+(Some <action>, 1)
+[<action>, <action>]
+-- stderr
+-- exit 0

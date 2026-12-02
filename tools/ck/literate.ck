@@ -10,6 +10,7 @@
 module ck.literate
 
 import std.system (Proc)
+import std.io (Io)
 import std.files (Fs)
 import std.files
 import std.proc
@@ -593,46 +594,52 @@ partial fn overlay_of c ss -> r : c~Compiler, ss~List Sample, r~Bytes
     let entries = list.map (\s -> (file_of c s, Str (as_string (sample_text s)))) ss
     string.bytes (json.render (rpc.obj entries))
 
-partial fn compile c s all fs p -> r : c~Compiler, s~Sample, all~Bytes, fs~Fs, p~Proc, r~Outcome
+partial fn compile c s all fs p -> r : c~Compiler, s~Sample, all~Bytes, fs~Fs, p~Proc, r~Io Outcome
     let file = file_of c s
     let fail = has_attr s.info b"compile_fail"
     let start = match s.lines
         (_, at) :: _ -> at
         []           -> 0
     if fail
-        match proc.run c.ckc (c.flags ++ ["check", "--overlay", "-", file]) all p
-            Err e  -> Outcome [Warning "W032" ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e) start ""] b""
-            Ok out ->
-                let report = without_dir (bytes.concat [out.stdout, out.stderr]) (string.bytes (c.work ++ "/"))
-                let code = expected_error s.info
-                if out.code == 0
-                    Outcome [Warning "W033" "this block compiles, but is marked `compile_fail`" start ""] b""
-                else if len code > 0 and find report (bytes.concat [b"error[", code, b"]"]) 0 == None
-                    Outcome [Warning "W033" ("this block fails, but not with " ++ as_string code) start ""] report
-                else
-                    Outcome [] report
+        do
+            ran <- proc.run c.ckc (c.flags ++ ["check", "--overlay", "-", file]) all p
+            match ran
+                Err e  -> pure (Outcome [Warning "W032" ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e) start ""] b"")
+                Ok out ->
+                    let report = without_dir (bytes.concat [out.stdout, out.stderr]) (string.bytes (c.work ++ "/"))
+                    let code = expected_error s.info
+                    if out.code == 0
+                        pure (Outcome [Warning "W033" "this block compiles, but is marked `compile_fail`" start ""] b"")
+                    else if len code > 0 and find report (bytes.concat [b"error[", code, b"]"]) 0 == None
+                        pure (Outcome [Warning "W033" ("this block fails, but not with " ++ as_string code) start ""] report)
+                    else
+                        pure (Outcome [] report)
     else
-        match proc.run c.ckc (c.flags ++ ["check", "--json", "--overlay", "-", file]) all p
-            Err e  -> Outcome [Warning "W032" ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e) start ""] b""
-            Ok out ->
-                let ws = diagnostics s (lines_of out.stdout)
-                if ws != [] or has_attr s.info b"no_run" or not (has_main s)
-                    Outcome ws b""
-                else
-                    run c s file all p
+        do
+            ran <- proc.run c.ckc (c.flags ++ ["check", "--json", "--overlay", "-", file]) all p
+            match ran
+                Err e  -> pure (Outcome [Warning "W032" ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e) start ""] b"")
+                Ok out ->
+                    let ws = diagnostics s (lines_of out.stdout)
+                    if ws != [] or has_attr s.info b"no_run" or not (has_main s)
+                        pure (Outcome ws b"")
+                    else
+                        run c s file all p
 
-partial fn run c s file all p -> r : c~Compiler, s~Sample, file~String, all~Bytes, p~Proc, r~Outcome
+partial fn run c s file all p -> r : c~Compiler, s~Sample, file~String, all~Bytes, p~Proc, r~Io Outcome
     let start = match s.lines
         (_, at) :: _ -> at
         []           -> 0
-    match proc.run c.ckc (c.flags ++ ["run", "--overlay", "-", "--threads", "1", file]) all p
-        Err e  -> Outcome [Warning "W034" ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e) start ""] b""
-        Ok out ->
-            let output = without_dir (bytes.concat [out.stdout, out.stderr]) (string.bytes (c.work ++ "/"))
-            if out.code == 0
-                Outcome [] output
-            else
-                Outcome [Warning "W034" string.format"this block's `main` exits with code {out.code}" start ""] output
+    do
+        ran <- proc.run c.ckc (c.flags ++ ["run", "--overlay", "-", "--threads", "1", file]) all p
+        match ran
+            Err e  -> pure (Outcome [Warning "W034" ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e) start ""] b"")
+            Ok out ->
+                let output = without_dir (bytes.concat [out.stdout, out.stderr]) (string.bytes (c.work ++ "/"))
+                if out.code == 0
+                    pure (Outcome [] output)
+                else
+                    pure (Outcome [Warning "W034" string.format"this block's `main` exits with code {out.code}" start ""] output)
 
 # `b` without each `dir` in it (the paths of the files a report names).
 partial fn without_dir b dir -> r : b~Bytes, dir~Bytes, r~Bytes
@@ -724,10 +731,15 @@ fn line_of x -> r : x~(Bytes, Nat), r~Bytes
     match x
         (l, _) -> bytes.concat [l, b"\n"]
 
-partial fn compile_all c ss all fs p -> r : c~Compiler, ss~List Sample, all~Bytes, fs~Fs, p~Proc, r~List (Sample, Outcome)
+partial fn compile_all c ss all fs p -> r : c~Compiler, ss~List Sample, all~Bytes, fs~Fs, p~Proc,
+                                            r~Io (List (Sample, Outcome))
     match ss
-        s :: rest -> (s, compile c s all fs p) :: compile_all c rest all fs p
-        []        -> []
+        s :: rest ->
+            do
+                o <- compile c s all fs p
+                os <- compile_all c rest all fs p
+                pure ((s, o) :: os)
+        []        -> pure []
 
 # A compiled block as HTML: its shown lines highlighted, then its output.
 partial fn block_html s res links -> r : s~Sample, res~Outcome, links~(Bytes -> Bytes -> Bool -> Option Bytes), r~Bytes
@@ -881,7 +893,7 @@ partial fn html_target url -> r : url~Bytes, r~Bytes
 # A page as HTML, and its warnings. Its links resolve in `cx`'s scope and
 # through its code blocks' imports (hidden lines too); its Checkers blocks
 # are compiled, and run if they have `main`.
-export partial fn render text cx fs p -> r : text~Bytes, cx~Context, fs~Fs, p~Proc, r~(Bytes, List Warning)
+export partial fn render text cx fs p -> r : text~Bytes, cx~Context, fs~Fs, p~Proc, r~Io (Bytes, List Warning)
     let source = as_string text
     let plain = markdown.parse source
     let samples = numbered_samples cx.documented (only_checkers (code_blocks plain.blocks)) 1
@@ -890,14 +902,15 @@ export partial fn render text cx fs p -> r : text~Bytes, cx~Context, fs~Fs, p~Pr
     let base = cx.base
     let resolve = \label -> found_target syms scope base label
     let d = markdown.parse_with resolve source
-    let results = compile_all cx.compiler samples (overlay_of cx.compiler samples) fs p
-    let outputs = list.map (\x -> output_of x cx.links) results
-    let links = cx.links
-    let code = \info body -> lookup_output outputs links info body
-    let shown = Document (list.map (page_block text) (list.map links_block d.blocks)) d.definitions d.unresolved
-    let html = string.bytes (markdown.to_html_with code shown)
-    let warnings = link_warnings syms scope d.unresolved ++ flatten (list.map result_warnings results)
-    (html, warnings)
+    do
+        results <- compile_all cx.compiler samples (overlay_of cx.compiler samples) fs p
+        let outputs = list.map (\x -> output_of x cx.links) results
+        let links = cx.links
+        let code = \info body -> lookup_output outputs links info body
+        let shown = Document (list.map (page_block text) (list.map links_block d.blocks)) d.definitions d.unresolved
+        let html = string.bytes (markdown.to_html_with code shown)
+        let warnings = link_warnings syms scope d.unresolved ++ flatten (list.map result_warnings results)
+        pure (html, warnings)
 
 partial fn found_target syms scope base label -> r : syms~List Symbol, scope~List (String, String), base~String,
                                                      label~String, r~Option Target

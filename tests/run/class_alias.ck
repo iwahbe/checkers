@@ -4,6 +4,7 @@ module class_alias
 # alias stands for, directly, explicitly and through a clause.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 
@@ -33,12 +34,13 @@ fn at_nat u -> n : u~Int, n~Nat
 fn twice u -> n : u~Int, n~Nat
     made u + made u
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    terminal.print_line (debug (at_nat 5)) term
-    terminal.print_line (debug (at_nat (-5))) term
-    terminal.print_line (debug (twice 3)) term
-    match Read.read 3 Nat
-        Some v -> terminal.print_line (debug v) term
-        None   -> terminal.print_line "none" term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        terminal.print_line (debug (at_nat 5)) term
+        terminal.print_line (debug (at_nat (-5))) term
+        terminal.print_line (debug (twice 3)) term
+        match Read.read 3 Nat
+            Some v -> terminal.print_line (debug v) term
+            None   -> terminal.print_line "none" term
+        pure Success

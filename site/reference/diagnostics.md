@@ -60,7 +60,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0212` | `auto` or `admit` outside a proof |
 | `E0213` | a module used as a value |
 | `E0214` | `len` not applied to an argument |
-| `E0215` | a line whose value would be thrown away (only `Unit` calls may stand alone) |
+| `E0215` | a line whose value would be thrown away (only a `Unit` may stand alone; an action is run by a `do` block's line) |
 | `E0220` | no standard-library module of that name |
 | `E0221` | an import list names something the module doesn't export |
 | `E0222` | an import cycle |
@@ -133,7 +133,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0363` | an instance member the class doesn't have |
 | `E0364` | an instance missing one of the class's functions or types that the class gives no default for |
 | `E0365` | an instance member with other parameters than the class's, or a signature of its own whose types aren't the class's, up to refinement |
-| `E0366` | `main`'s signature isn't `args~List String, sys~System, code~ExitCode` |
+| `E0366` | `main`'s signature isn't `args~List String, sys~System, code~Io ExitCode` |
 | `E0367` | a recursive type has no values: every constructor needs a value of the type |
 | `E0368` | a function or lemma of a class of several parameters whose parameters' types don't mention one of them, and which doesn't take it as a `ghost Type` parameter |
 | `E0369` | a class's function or lemma with a parameter, or a result, named like the class's parameter (except a parameter of type `ghost Type`, which is the class's parameter passed explicitly) |
@@ -146,7 +146,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 
 | Code | Meaning |
 |---|---|
-| `E0401` | a resource used zero times or more than once, or captured by a closure |
+| `E0401` | a resource used zero times or more than once, captured by a closure or an action that may be used more than once, or held across a `do` block's line outside `Io` |
 | `E0402` | a resource used on some paths and not others |
 | `E0403` | a `ghost` value used in code that runs |
 | `E0404` | a resource dropped by `_` or by a record pattern |
@@ -154,7 +154,6 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0406` | reading a field would drop a resource in another field |
 | `E0407` | indexing an array of resources |
 | `E0408` | a `match` guard that uses a resource |
-| `E0409` | a `par` component that uses a capability |
 
 ## Proofs
 

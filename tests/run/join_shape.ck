@@ -6,6 +6,7 @@ module join_shape
 import std.future (Future)
 import std.future
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -24,23 +25,28 @@ export fn values s a -> t : s~Shape, a~Type, t~Type
         Many -> List a
 
 # Every value, in order.
-export fn all xs -> r : xs~List (Future a), r~List a
+export fn all xs -> r : xs~List (Future a), r~Io (List a)
     match xs
-        []        -> []
-        x :: rest -> future.join x :: all rest
+        []        -> pure []
+        x :: rest ->
+            do
+                v <- future.join x
+                vs <- all rest
+                pure (v :: vs)
 
-export fn join s x -> r : s~Shape, x~futures s a, r~values s a
+export fn join s x -> r : s~Shape, x~futures s a, r~Io (values s a)
     match s
         One  -> future.join x
         Many -> all x
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let System { sched, term } = sys
-    let one = future.fork sched $ \_ ->
-        20
-    let many = [future.ready 1, future.fork sched (\_ -> 2), future.ready 3]
-    let vs = join Many many
-    terminal.print_line ("many: " ++ debug vs) term
-    let n = join One one
-    terminal.print_line ("one: " ++ debug n ++ ", count: " ++ debug (len vs)) term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        let System { sched, term } = sys
+        one <- future.fork sched (pure 20)
+        two <- future.fork sched (pure 2)
+        let many = [future.ready 1, two, future.ready 3]
+        vs <- join Many many
+        terminal.print_line ("many: " ++ debug vs) term
+        n <- join One one
+        terminal.print_line ("one: " ++ debug n ++ ", count: " ++ debug (len vs)) term
+        pure Success

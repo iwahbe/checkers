@@ -6,6 +6,7 @@
 module parallel
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.files (Fs, IoError)
 import std.future (Future)
@@ -46,36 +47,39 @@ fn merge l r -> out : l~List Int, r~List Int, sorted l, sorted r,
 # Both reads are forked and run in parallel; `join` gives their results once
 # both are done. Meanwhile `main` waits without holding a thread.
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { fs, term, sched } = sys
     match args
         [p1, p2] ->
-            let a = future.fork sched $ \_ ->
-                files.read p1 fs
-            let b = future.fork sched $ \_ ->
-                files.read p2 fs
-            let (x, y) = future.join (a, b)
-            compare_files p1 x p2 y term
+            do
+                a <- future.fork sched (files.read p1 fs)
+                b <- future.fork sched (files.read p2 fs)
+                (x, y) <- future.join (a, b)
+                compare_files p1 x p2 y term
         _        ->
-            terminal.eprint_line "usage: parallel FILE1 FILE2" term
-            Failure 2
+            do
+                terminal.eprint_line "usage: parallel FILE1 FILE2" term
+                pure (Failure 2)
 
 fn compare_files p1 r1 p2 r2 term -> code : p1~String, r1~Result IoError Bytes,
                                             p2~String, r2~Result IoError Bytes,
-                                            term~Term, code~ExitCode
+                                            term~Term, code~Io ExitCode
     match (r1, r2)
         (Ok x, Ok y) if x == y ->
-            terminal.print_line "same" term
-            Success
+            do
+                terminal.print_line "same" term
+                pure Success
         (Ok _, Ok _) ->
-            terminal.print_line "different" term
-            Failure 1
+            do
+                terminal.print_line "different" term
+                pure (Failure 1)
         (Err e, _)   -> read_failed p1 e term
         (_, Err e)   -> read_failed p2 e term
 
-fn read_failed path e term -> code : path~String, e~IoError, term~Term, code~ExitCode
-    terminal.eprint_line ("parallel: " ++ path ++ ": " ++ files.describe e) term
-    Failure 2
+fn read_failed path e term -> code : path~String, e~IoError, term~Term, code~Io ExitCode
+    do
+        terminal.eprint_line ("parallel: " ++ path ++ ": " ++ files.describe e) term
+        pure (Failure 2)
 
 check sort [3, 1, 2] == [1, 2, 3]
 check sort [] == []
