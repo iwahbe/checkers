@@ -1,0 +1,4 @@
+-- stdout
+-- stderr
+runtime error in `quot`: `/` by zero (7 / 0)
+-- exit 70
