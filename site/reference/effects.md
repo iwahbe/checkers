@@ -260,7 +260,7 @@ fn keep x -> r : x~own a, r~a
 | `files.flush f` | writes out what is buffered |
 | `files.close f` | consumes the file; one open for writing has what is buffered written out first, and an error doing that or closing it is the result |
 
-`files.read path fs` and `files.write path bytes fs` read or write a whole file in one action, without a resource.
+`files.read path fs` and `files.write path bytes fs` read or write a whole file in one action, without a resource. `terminal.print_line`, `eprint_line`, `write` and `read_line` are shorthands on `Term`, which is not threaded: `terminal.read_line term` gives `Result IoError (Option Bytes)`, the same line, end and error as `files.read_line`.
 
 **Paths are bytes.** A path, a name in a directory, an environment variable and a program's arguments are what the operating system has, which need not be UTF-8, so `std.files`, `std.env` and `std.proc` take and give them as `Bytes`, and nothing is decoded: `files.list` gives each `Entry`'s `name` as bytes that name its file, and `files.read` takes any of them back. A literal path is `b"data/in.txt"`; a `String` is passed as its bytes with `string.bytes s`, and `string.from_utf8 b` gives the text of bytes that are UTF-8. Text the program writes stays a `String` (`terminal.print_line`, `files.write_line`).
 
@@ -288,7 +288,7 @@ fn read_each dir es fs -> r : dir~Bytes, es~List Entry, fs~Fs, r~Io (Result IoEr
                     (Ok x, Ok xs) -> pure (Ok (x :: xs))
                     (Err e, _)    -> pure (Err e)
                     (_, Err e)    -> pure (Err e)
-``` `terminal.print_line`, `eprint_line`, `write` and `read_line` are shorthands on `Term`, which is not threaded: `terminal.read_line term` gives `Result IoError (Option Bytes)`, the same line, end and error as `files.read_line`.
+```
 
 ## Processes
 

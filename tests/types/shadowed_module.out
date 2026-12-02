@@ -1,7 +1,7 @@
 error[E0207]: `Proc` has no field `exec`
   --> shadowed_module.ck:11:19
    |
-11 |         r <- proc.exec "true" [] proc
+11 |         r <- proc.exec b"true" [] proc
    |                   ^^^^ this is a `Proc`, not a record
    = help: the variable `proc` hides the module `std.proc` here; give the variable another name
 
