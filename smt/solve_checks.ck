@@ -279,7 +279,7 @@ check not_out SELECTOR 0 SELECTOR_WORK == []
 
 # `f` applied 16 times, in a comparison: adding it to the e-graph walks it
 # (`adding_cost`, its size).
-check worked (bounded 16) 100000 == 815
+check worked (bounded 16) 100000 == 826
 
 # `(f (let ((a x)) a))`-like terms: `let`s are leaves of the e-graph, each
 # compared with every leaf there is (`adding_cost`).
@@ -293,14 +293,14 @@ fn summed_leaves n -> b : n~Nat, b~Bytes
 let FIVE_LEAVES = ints (b"(assert (<= " ++ summed_leaves 5 ++ b" 0))") (b"(< " ++ summed_leaves 5 ++ b" 1)")
 
 check solved FIVE_LEAVES 100000 == Proved
-check worked FIVE_LEAVES 100000 == 2571
+check worked FIVE_LEAVES 100000 == 2598
 
 # An equality assigned false between a `let` leaf's application and `y`:
 # `Split` looks its terms up (`lookup_cost`).
 let SPLIT_LEAF = ints (b"(assert (<= " ++ let_leaf 1 ++ b" y))(assert (<= y " ++ let_leaf 1 ++ b"))") (b"(= " ++ let_leaf 1 ++ b" y)")
 
 check solved SPLIT_LEAF 100000 == Proved
-check worked SPLIT_LEAF 100000 == 1825
+check worked SPLIT_LEAF 100000 == 1715
 
 # A datatype of six constructors: `Shape x 0`, triggered by its tester,
 # counts them (`step_cost`).
@@ -345,7 +345,7 @@ check worked (euf b"(assert (= a b))(assert (p (f (f (f (f a))))))" b"(p (f (f (
 let LONG_MULTIPLIER = ints b"(assert (<= (* 1000000000000000000000000000000 x) 5))" b"(< x 1)"
 
 check solved LONG_MULTIPLIER 100000 == Proved
-check worked LONG_MULTIPLIER 100000 == 434
+check worked LONG_MULTIPLIER 100000 == 442
 
 # ── Small inputs stay cheap ──────────────────────────────────────────────────
 # Each proved within a bound that the size of what is written gives: no
@@ -382,7 +382,7 @@ let THIRTY = b"(set-logic ALL)" ++ bytes.concat (list.map (\i -> b"(declare-cons
 
 check solved THIRTY 1000000 == Proved and worked THIRTY 1000000 < 12000
 
-# Five `let` leaves (2563), above; and a numeral of 100 digits, six words,
+# Five `let` leaves (2598), above; and a numeral of 100 digits, six words,
 # so 36 an operation (2975).
 let HUNDRED_DIGITS = b"1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
 let LONG_BOUND = ints (b"(assert (<= x " ++ HUNDRED_DIGITS ++ b"))") (b"(< x (+ " ++ HUNDRED_DIGITS ++ b" 1))")
@@ -417,6 +417,6 @@ fn chain_links k d bounded -> src : k~Nat, d~Nat, k >= 1, k <= d + 1, bounded~Bo
     else
         b""
 
-check [worked (chain 3 True) 1000000, worked (chain 7 True) 1000000, worked (chain 10 True) 1000000] == [6846, 39158, 97798]
-check [worked (chain 10 False) 1000000, worked (chain 20 False) 1000000] == [71292, 669618]
+check [worked (chain 3 True) 1000000, worked (chain 7 True) 1000000, worked (chain 10 True) 1000000] == [5797, 26167, 53552]
+check [worked (chain 10 False) 1000000, worked (chain 20 False) 1000000] == [42003, 194095]
 check solved (chain 7 True) 1000000 == Proved and solved (chain 10 True) 1000000 == Proved and solved (chain 20 False) 1000000 == Proved

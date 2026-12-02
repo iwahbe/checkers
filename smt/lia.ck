@@ -12,7 +12,8 @@
 # coefficient is positive, times the other's negative coefficient's size,
 # to each row where it is negative, times the first's: the term cancels.
 # Every new row is divided by the greatest common divisor of its numbers,
-# and of the new rows one direction keeps only its tightest (`distinct`).
+# and of the input rows, and of each round's new rows, one direction keeps
+# only its tightest (`distinct`).
 # A row with no terms and a negative bound is a conflict; one with a bound
 # that isn't negative says nothing and is dropped. When no row has a term
 # left, the constraints have a rational solution (`Feasible`): no integer
@@ -111,7 +112,8 @@ export fn refute_numbered ns n work -> r : ns~List Numbered, n~Nat, work~Nat, r~
     if cost > work
         Searched NoWork 0
     else
-        eliminate (list.map (\x -> x.lit) ns) n (rows_of ns 0 []) (work - cost)
+        let first = distinct (rows_of ns 0 []) (work - cost)
+        if first.done then eliminate (list.map (\x -> x.lit) ns) n first.rows first.left else Searched NoWork 0
 
 # What reading `ls` costs: a unit for each literal, and making its
 # constraint (`made`).
@@ -342,11 +344,12 @@ fn eliminate ls n rows left -> r : ls~List Lit, n~Nat, rows~List Row, left~Nat, 
 # bound stays (the next round's scan finds it, a conflict); those whose
 # bound isn't negative say nothing and are dropped.
 #
-# What isn't dropped: a new row that repeats a row the round keeps from
-# before (one without its term), a repeat among the input rows, and a row
-# that repeats one of an earlier round that was since paired away. Entering
-# the kept rows each round would cost their weights again, for the few a
-# new row repeats; the input rows are measured on #1021.
+# The input rows are told apart once, before the first round
+# (`refute_numbered`). What isn't dropped: a new row that repeats a row the
+# round keeps from before (one without its term), and a row that repeats
+# one of an earlier round that was since paired away. Entering the kept
+# rows each round would cost their weights again, for the few a new row
+# repeats.
 #
 # Charged, before each is done: making the table (a unit per bucket); per
 # row, a unit and its weight (finding its direction and hashing it), and
@@ -395,7 +398,7 @@ record Entered
 
 # `rows` entered in `table`, the first the `p`th met.
 fn entered rows p table least budget -> r : rows~List Row, p~Nat, table~Table, least~Option (Nat, Row), budget~Nat,
-                                           r~Entered, r.left <= budget
+                                            r~Entered, r.left <= budget
     match rows
         []        -> Entered table least budget True
         x :: rest ->
