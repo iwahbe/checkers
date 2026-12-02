@@ -431,21 +431,22 @@ import std.terminal
 import std.string ({names})
 {decls}
 record {name}
-    a~Int
-    b~Int
+    n~Int
 
 export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     do
-        terminal.print_line (debug ({name} 4 5)) sys.term
-        terminal.print_line (debug [{name} 4 5]) sys.term
+        terminal.print_line (debug ({name} 5)) sys.term
+        terminal.print_line (debug [{name} 5]) sys.term
         pure Success
 "
     )
 }
 
 /// A value shown when compiling is shown by its type, which its type
-/// descriptor names by the type's number in the program: what is kept is
-/// computed again when the type, its number, or its `Debug` changes.
+/// descriptor names by the type's number in the program (a one-field
+/// record is stored as its field, so the value names no constructor):
+/// what is kept is computed again when the type, its number, or its
+/// `Debug` changes.
 #[test]
 fn shown_values_follow_their_type() {
     let dir = scratch("shown");
@@ -453,17 +454,19 @@ fn shown_values_follow_their_type() {
         std::fs::write(dir.join("p.ck"), shown(name, decls)).unwrap();
         run(&dir).0
     };
-    assert_eq!(build("Pair", ""), "Pair 4 5\n[Pair 4 5]\n");
-    assert_eq!(build("Pair", ""), "Pair 4 5\n[Pair 4 5]\n");
+    assert_eq!(build("Old", ""), "Old 5\n[Old 5]\n");
+    let (out, computed) = run(&dir);
+    assert_eq!(out, "Old 5\n[Old 5]\n");
+    assert!(computed.is_empty(), "the next build reuses every value, but computed {computed:?}");
     // Renamed.
-    assert_eq!(build("Two", ""), "Two 4 5\n[Two 4 5]\n");
+    assert_eq!(build("New", ""), "New 5\n[New 5]\n");
     // Another type numbered before it, which takes its number.
-    assert_eq!(build("Two", "\nrecord Pair\n    a~Int\n    b~Int\n"), "Two 4 5\n[Two 4 5]\n");
-    assert_eq!(build("Pair", "\nrecord Two\n    a~Int\n    b~Int\n"), "Pair 4 5\n[Pair 4 5]\n");
+    assert_eq!(build("New", "\nrecord Old\n    n~Int\n"), "New 5\n[New 5]\n");
+    assert_eq!(build("Old", "\nrecord New\n    n~Int\n"), "Old 5\n[Old 5]\n");
     // Its own `Debug`, added and edited.
-    let own = |text: &str| format!("\ninstance Debug Pair\n    fn debug p\n        \"{text}\"\n");
-    assert_eq!(build("Pair", &own("a pair")), "a pair\n[a pair]\n");
-    assert_eq!(build("Pair", &own("two")), "two\n[two]\n");
-    assert_eq!(build("Pair", ""), "Pair 4 5\n[Pair 4 5]\n");
+    let own = |text: &str| format!("\ninstance Debug Old\n    fn debug p\n        \"{text}\"\n");
+    assert_eq!(build("Old", &own("an old")), "an old\n[an old]\n");
+    assert_eq!(build("Old", &own("another")), "another\n[another]\n");
+    assert_eq!(build("Old", ""), "Old 5\n[Old 5]\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
