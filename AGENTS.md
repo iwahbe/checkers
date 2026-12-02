@@ -29,7 +29,7 @@ src/overlay.rs       unsaved files: every source read goes through `overlay::rea
 src/syntax/lexer.rs  characters → tokens → logical lines (INDENT/DEDENT), §9.1
 src/syntax/parser.rs recursive descent for §9.2
 src/syntax/ast.rs    surface AST
-src/syntax/print.rs  S-expression dump used by `checkers parse` and golden tests
+src/syntax/print.rs  S-expression dump used by `ckc parse` and golden tests
 src/lint.rs          naming warnings (#514)
 src/core.rs          core terms and values (their traversals: `any_sub`, `map_sub`, `head`, `spine`), evaluation (NbE), lazy unfolding, unification, printing
 src/elab/mod.rs      elaborator state, metas, deferred operator constraints (#528)
@@ -58,7 +58,7 @@ src/elab/unused.rs   unused declarations, constructors and fields: references ma
 src/elab/order.rs   declaration order by dependencies, cycles (#557); strongly connected components (`sccs`, termination's too)
 src/elab/stdlib.rs   finding and loading the standard library from disk (#603), program modules from `a/b.ck` (#548), packages' modules (#608)
 src/usage.rs         `own`/`ghost` usage (QTT multiplicities)
-src/stage.rs         staging (§8.9): expands compile-time functions before erasure; `checkers stage`
+src/stage.rs         staging (§8.9): expands compile-time functions before erasure; `ckc stage`
 src/native/ir.rs     erasure: core terms → runtime code (§13.1); a one-field type is its field, type arguments' layouts or descriptors (#170)
 src/native/inline.rs small functions inlined at their calls; a `match` on one's result pushed into branches, resolved at constructors; `Ir::At` names the code's definition; an optimization (§14)
 src/native/fold.rs   maximal partial evaluation (§8.9): each function's code folded after inlining; operations kept, and why; the check (`CHECKERS_RESIDUAL_CHECK=1`)
