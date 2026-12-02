@@ -18,4 +18,4 @@ fn in_brackets xs -> r : xs~List (Option Int), r~List (Option Int)
 
 # `<-` is one token: this is a bind too, not `x < -1`.
 fn glued x -> r : x~Int, r~Int
-    x <- 1
+    x<-1

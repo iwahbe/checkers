@@ -5,29 +5,16 @@ error[E0201]: type mismatch: expected `Result IoError Bytes`, found `(_, _)`
   |         ^^^^^^^^^^^^^^ this pattern has type `(_, _)`
   = help: `fs` is not a resource, so an operation on it returns only its result: `let contents = …`
 
-error[E0230]: `try` can only be used where the block's value is the function's result
-  --> effects.ck:14:17
-   |
-14 |         let z = try x
-   |                 ^^^^^
-   = help: `try` returns the error from the enclosing function; use `match` here instead
-
-error[E0232]: `try` returns early with the error, so the result here must be `Option _`, but it is `Nat`
-  --> effects.ck:19:13
-   |
-19 |     let y = try x
-   |             ^^^^^ returns early from here
-
 error[E0201]: type mismatch: expected `Cown _`, found `Nat`
-  --> effects.ck:23:14
+  --> effects.ck:13:14
    |
-23 |     when v = n using sched
+13 |     when v = n using sched
    |              ^ this expression has type `Nat`
 
 error[E0201]: type mismatch: expected `Sched`, found `Nat`
-  --> effects.ck:41:25
+  --> effects.ck:31:25
    |
-41 |     let f = future.fork x $ \_ ->
+31 |     let f = future.fork x $ \_ ->
    |                         ^ this expression has type `Nat`
 
-effects.ck: 5 errors, 0 warnings
+effects.ck: 3 errors, 0 warnings

@@ -31,27 +31,19 @@ error[E0450]: cannot prove `x == y`, required to call `need`
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
 error[E0450]: cannot prove `x == y`, required to call `need`
-  --> effect_closure_parts.ck:36:10
+  --> effect_closure_parts.ck:39:5
    |
-36 |     Some (need (g ()) (g ()))
-   |          ^^^^^^^^^^^^^^^^^^^^ `need` requires `x == y`
-   = note: counterexample: n = 0
-   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
-
-error[E0450]: cannot prove `x == y`, required to call `need`
-  --> effect_closure_parts.ck:43:5
-   |
-43 |     need (b.item ()) (b.item ())
+39 |     need (b.item ()) (b.item ())
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `need` requires `x == y`
    = note: `read_line` is built into `std.terminal`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
 error[E0450]: cannot prove `x == y`, required to call `need`
-  --> effect_closure_parts.ck:48:5
+  --> effect_closure_parts.ck:44:5
    |
-48 |     need (g ()) (g ())
+44 |     need (g ()) (g ())
    |     ^^^^^^^^^^^^^^^^^^ `need` requires `x == y`
    = note: `read_line` is built into `std.terminal`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
-effect_closure_parts.ck: 7 errors, 0 warnings
+effect_closure_parts.ck: 6 errors, 0 warnings

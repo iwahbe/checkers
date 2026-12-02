@@ -1,0 +1,33 @@
+error[E0235]: this line is a computation of `Option`, but the `do` block's monad is `Result String`
+  --> do_monad_mismatch.ck:14:14
+   |
+14 |         y <- half x
+   |              ^^^^^^ this is an `Option Int`
+
+error[E0235]: this line is an `Int`, not a computation of `Option`
+  --> do_monad_mismatch.ck:20:14
+   |
+20 |         y <- x + 1
+   |              ^^^^^ this is an `Int`
+   = help: a `do` block's lines are computations; bind a plain value with `let x = …`
+
+error[E0235]: this line is a computation of `Result String`, but the `do` block's monad is `Option`
+  --> do_monad_mismatch.ck:26:9
+   |
+26 |         digit x
+   |         ^^^^^^^ this is a `Result String Int`
+
+error[E0235]: this line is a computation of `Result String`, but the `do` block's monad is `Option`
+  --> do_monad_mismatch.ck:32:9
+   |
+32 |         digit x
+   |         ^^^^^^^ this is a `Result String Int`
+
+error[E0235]: a `do` block is a computation of a monad, but an `Int` is expected here
+  --> do_monad_mismatch.ck:35:5
+   |
+35 |     do
+   |     ^^ expected `Int`
+   = help: a `do` block's value is a computation such as an `Option a` or a `Result e a`; for a plain value, write its lines without `do`
+
+do_monad_mismatch.ck: 5 errors, 0 warnings
