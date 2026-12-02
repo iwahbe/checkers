@@ -321,7 +321,123 @@ fn eliminate ls n rows left -> r : ls~List Lit, n~Nat, rows~List Row, left~Nat, 
                             if cost > left
                                 Searched NoWork 0
                             else
-                                eliminate ls n (rest ++ pairs t up down) (left - cost)
+                                let kept = distinct (rest ++ pairs t up down) (left - cost)
+                                if kept.done
+                                    eliminate ls n kept.rows kept.left
+                                else
+                                    Searched NoWork 0
+
+# ── Rows told apart ─────────────────────────────────────────────────────────
+# A round's rows with those another row of the round says as much as left
+# out (#998): of the rows whose terms are the same up to a positive factor
+# (`direction`), only the one with the tightest bound for that factor
+# (`as_tight`), the first of those with the tightest. Without this, a row
+# made in more than one way stays once for each, and is paired again at
+# each elimination: along a chain of equalities the rows multiply. The
+# rows found are kept in a table hashed on their direction, as `Atoms` and
+# `Steps` keep theirs in `smt.solve`, and leave in the order they came: a
+# row that replaces a looser one takes its place. Rows without terms are
+# kept as they are (the next round's scan finds a conflict among them).
+#
+# Charged, before each is done: making the table (a unit per bucket); per
+# row, a unit and its weight (finding its direction and hashing it), and
+# the weights of the rows of its bucket (comparing it with each); then
+# putting the rows back in order (a merge sort: per row, the bits of their
+# count). Running out ends it (`done` false, nothing left).
+record Kept
+    rows~List Row
+    left~Nat
+    done~Bool
+
+# The rows of a round by direction: entry `(p, x)` is the `p`th row met,
+# or a tighter one met later that took its place.
+record Table
+    buckets~Array (List (Nat, Row)), len buckets >= 1
+
+fn distinct rows budget -> r : rows~List Row, budget~Nat, r~Kept, r.left <= budget
+    let n = list.length rows
+    let size = 2 * n + 1
+    let making = size + n * (1 + term.numeral_bits n)
+    if making > budget
+        Kept [] 0 False
+    else
+        let t = entered rows 0 (Table (array.repeat size [])) (budget - making)
+        if t.done
+            let entries = list.sort_as (\(p, _) -> p) (gathered (array.to_list t.table.buckets))
+            Kept (list.map (\(_, x) -> x) entries) t.left True
+        else
+            Kept [] 0 False
+
+record Entered
+    table~Table
+    left~Nat
+    done~Bool
+
+# `rows` entered in `table`, the first the `p`th met.
+fn entered rows p table budget -> r : rows~List Row, p~Nat, table~Table, budget~Nat, r~Entered, r.left <= budget
+    match rows
+        []        -> Entered table budget True
+        x :: rest ->
+            # Taken apart, so that `array.set` updates the buckets in place.
+            match table
+                Table bs ->
+                    let d = direction x.terms
+                    let b = direction_hash d % len bs
+                    let bucket = bs[b]
+                    let cost = 1 + weight x + entries_weight bucket
+                    if cost > budget
+                        Entered table 0 False
+                    else
+                        entered rest (p + 1) (Table (array.set bs b (placed p x d bucket))) (budget - cost)
+
+# `bucket` with the `p`th row `x`, of direction `d`: in place of the row of
+# that direction if `x` is tighter, left out if that row is as tight,
+# added if there is none. Rows without terms are always added.
+fn placed p x d bucket -> r : p~Nat, x~Row, d~List (Nat, Int), bucket~List (Nat, Row), r~List (Nat, Row)
+    match bucket
+        []             -> [(p, x)]
+        (q, y) :: rest ->
+            if d != [] and direction y.terms == d
+                if as_tight y x then bucket else (q, x) :: rest
+            else
+                (q, y) :: placed p x d rest
+
+fn entries_weight es -> r : es~List (Nat, Row), r~Nat
+    match es
+        []             -> 0
+        (_, y) :: rest -> weight y + entries_weight rest
+
+fn gathered bs -> r : bs~List (List (Nat, Row)), r~List (Nat, Row)
+    match bs
+        []        -> []
+        b :: rest -> b ++ gathered rest
+
+# A row's terms divided by the greatest common divisor of their
+# coefficients: two rows have one direction when one's terms are the
+# other's times a positive number.
+fn direction ts -> r : ts~List (Nat, Int), r~List (Nat, Int)
+    let g = factor ts
+    list.map (\(t, k) -> (t, k / g)) ts
+
+# The greatest common divisor of `ts`'s coefficients, 1 if there are none.
+fn factor ts -> r : ts~List (Nat, Int), r~Nat, r >= 1
+    let g = gcd_all (list.map (\(_, k) -> magnitude k) ts) 0
+    if g == 0 then 1 else g
+
+# Whether `x` says at least as much as `y`, two rows of one direction: its
+# bound, for its terms' factor, is at most `y`'s.
+fn as_tight x y -> r : x~Row, y~Row, r~Bool
+    x.bound * factor y.terms <= y.bound * factor x.terms
+
+fn direction_hash d -> r : d~List (Nat, Int), r~Nat
+    match d
+        []             -> 1
+        (t, k) :: rest -> row_mix (row_mix (direction_hash rest) t) (2 * magnitude k + (if k < 0 then 1 else 0))
+
+let ROW_BUCKETS = 1048573
+
+fn row_mix h x -> r : h~Nat, x~Nat, r~Nat
+    (h * 31 + x) % ROW_BUCKETS
 
 # The rows by the sign of term `t`'s coefficient: positive, negative, and
 # 0, each in order.
@@ -563,3 +679,25 @@ fn keep p xs -> r : p~(a -> Bool), xs~List a, r~List a
     match xs
         []        -> []
         x :: rest -> if p x then x :: keep p rest else keep p rest
+
+# Rows of one direction: `2 x - 4 y <= 6` is `x - 2 y <= 3` with the
+# factor 2 divided out; `x - 2 y <= 2` is tighter; `-x + 2 y <= 3` is the
+# other direction.
+let R_DOUBLE = Row [(0, 2), (1, -4)] 6 [(0, 1)]
+let R_SAME = Row [(0, 1), (1, -2)] 3 [(1, 1)]
+let R_TIGHTER = Row [(0, 1), (1, -2)] 2 [(2, 1)]
+let R_OTHER = Row [(0, -1), (1, 2)] 3 [(3, 1)]
+check direction R_DOUBLE.terms == [(0, 1), (1, -2)] and direction R_SAME.terms == [(0, 1), (1, -2)]
+check direction R_OTHER.terms != direction R_SAME.terms
+check as_tight R_DOUBLE R_SAME and as_tight R_SAME R_DOUBLE
+check as_tight R_TIGHTER R_DOUBLE and not (as_tight R_DOUBLE R_TIGHTER)
+# A tie keeps the row already there; a tighter row takes the place of the
+# looser one; another direction, and rows without terms, stay.
+check (distinct [R_DOUBLE, R_SAME, R_OTHER] 1000).rows == [R_DOUBLE, R_OTHER]
+check (distinct [R_DOUBLE, R_OTHER, R_TIGHTER] 1000).rows == [R_TIGHTER, R_OTHER]
+check (distinct [Row [] 1 [], Row [] (0 - 1) []] 1000).rows == [Row [] 1 [], Row [] (0 - 1) []]
+# The charge, pinned: making the table of 7 buckets and sorting 3 rows,
+# 7 + 3 (1 + 2); each row's unit and weight, and its bucket's weights.
+let DISTINCT_WORK = 39
+check (distinct [R_DOUBLE, R_SAME, R_OTHER] 1000).left == 1000 - DISTINCT_WORK
+check (distinct [R_DOUBLE, R_SAME, R_OTHER] DISTINCT_WORK).done and not (distinct [R_DOUBLE, R_SAME, R_OTHER] (DISTINCT_WORK - 1)).done

@@ -279,7 +279,7 @@ check not_out SELECTOR 0 SELECTOR_WORK == []
 
 # `f` applied 16 times, in a comparison: adding it to the e-graph walks it
 # (`adding_cost`, its size).
-check worked (bounded 16) 100000 == 805
+check worked (bounded 16) 100000 == 815
 
 # `(f (let ((a x)) a))`-like terms: `let`s are leaves of the e-graph, each
 # compared with every leaf there is (`adding_cost`).
@@ -293,14 +293,14 @@ fn summed_leaves n -> b : n~Nat, b~Bytes
 let FIVE_LEAVES = ints (b"(assert (<= " ++ summed_leaves 5 ++ b" 0))") (b"(< " ++ summed_leaves 5 ++ b" 1)")
 
 check solved FIVE_LEAVES 100000 == Proved
-check worked FIVE_LEAVES 100000 == 2561
+check worked FIVE_LEAVES 100000 == 2571
 
 # An equality assigned false between a `let` leaf's application and `y`:
 # `Split` looks its terms up (`lookup_cost`).
 let SPLIT_LEAF = ints (b"(assert (<= " ++ let_leaf 1 ++ b" y))(assert (<= y " ++ let_leaf 1 ++ b"))") (b"(= " ++ let_leaf 1 ++ b" y)")
 
 check solved SPLIT_LEAF 100000 == Proved
-check worked SPLIT_LEAF 100000 == 1729
+check worked SPLIT_LEAF 100000 == 1825
 
 # A datatype of six constructors: `Shape x 0`, triggered by its tester,
 # counts them (`step_cost`).
@@ -345,7 +345,7 @@ check worked (euf b"(assert (= a b))(assert (p (f (f (f (f a))))))" b"(p (f (f (
 let LONG_MULTIPLIER = ints b"(assert (<= (* 1000000000000000000000000000000 x) 5))" b"(< x 1)"
 
 check solved LONG_MULTIPLIER 100000 == Proved
-check worked LONG_MULTIPLIER 100000 == 418
+check worked LONG_MULTIPLIER 100000 == 434
 
 # ── Small inputs stay cheap ──────────────────────────────────────────────────
 # Each proved within a bound that the size of what is written gives: no
@@ -389,3 +389,34 @@ let LONG_BOUND = ints (b"(assert (<= x " ++ HUNDRED_DIGITS ++ b"))") (b"(< x (+ 
 
 check worked FIVE_LEAVES 1000000 < 3000
 check solved LONG_BOUND 1000000 == Proved and worked LONG_BOUND 1000000 < 3000
+
+# A chain of integer equalities (#998): `x0 >= 0`; for `k` in `1..d`,
+# `y_k = 1` and `x_k = x_(k-1) + y_k`, with `x_k >= 0` and `y_k >= 0` if
+# `bounded`; and `x_d < d`. Eliminating a link's term pairs the rows of two
+# links; a row made twice is kept once (`lia.distinct`), so the rows, and
+# the work, grow with the length, not exponentially.
+fn chain d bounded -> src : d~Nat, bounded~Bool, src~Bytes
+    b"(set-logic ALL)" ++ chain_decls 0 d ++ b"(assert (>= x0 0))" ++ chain_links 1 d bounded
+        ++ b"(assert (< x" ++ smtlib.numeral d ++ b" " ++ smtlib.numeral d ++ b"))(assert (not false))(check-sat)"
+
+fn chain_decls k d -> src : k~Nat, d~Nat, k <= d + 1, src~Bytes
+    decreasing d + 1 - k
+    if k <= d
+        let n = smtlib.numeral k
+        b"(declare-const x" ++ n ++ b" Int)(declare-const y" ++ n ++ b" Int)" ++ chain_decls (k + 1) d
+    else
+        b""
+
+fn chain_links k d bounded -> src : k~Nat, d~Nat, k >= 1, k <= d + 1, bounded~Bool, src~Bytes
+    decreasing d + 1 - k
+    if k <= d
+        let n = smtlib.numeral k
+        let m = smtlib.numeral (k - 1)
+        let nonneg = if bounded then b"(assert (>= x" ++ n ++ b" 0))(assert (>= y" ++ n ++ b" 0))" else b""
+        nonneg ++ b"(assert (= y" ++ n ++ b" 1))(assert (= x" ++ n ++ b" (+ x" ++ m ++ b" y" ++ n ++ b")))" ++ chain_links (k + 1) d bounded
+    else
+        b""
+
+check [worked (chain 3 True) 1000000, worked (chain 7 True) 1000000, worked (chain 10 True) 1000000] == [5944, 28038, 58141]
+check [worked (chain 10 False) 1000000, worked (chain 20 False) 1000000] == [46920, 215482]
+check solved (chain 7 True) 1000000 == Proved and solved (chain 10 True) 1000000 == Proved and solved (chain 20 False) 1000000 == Proved

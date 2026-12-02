@@ -190,8 +190,9 @@ check lia.farkas_cost BOTH_SIDES [1, WORD_PAST] == lia.farkas_cost BOTH_SIDES [1
 
 # All of `refute`'s charges on one input, pinned: making the constraints
 # (`made`), numbering their terms, making the rows (sorting each one's 30
-# terms), the elimination, and `cert.farkas`'s check of the conflict.
-check (lia.refute [yes (op Le (sum_of 30) (int 0)), yes (op Ge (sum_of 30) (int 1))] 1000000).left == 1000000 - 10581
+# terms), the elimination with the rows it makes told apart
+# (`distinct`), and `cert.farkas`'s check of the conflict.
+check (lia.refute [yes (op Le (sum_of 30) (int 0)), yes (op Ge (sum_of 30) (int 1))] 1000000).left == 1000000 - 10591
 
 # A product of two sums is a term `cert.sum_of` keeps whole, which
 # `cert.collect` compares at its size: `S <= 0` and `S >= 1`, `S` four such
