@@ -926,12 +926,10 @@ impl Elab {
         // Known now that the literals have given the value its type.
         let seq = self.seq_column(cx, &rows, occ).is_some();
         let is_seq = |p: &Pattern| seq && matches!(p.kind, PatKind::List(_) | PatKind::Cons(..));
-        for p in others.iter().filter(|p| !is_seq(p)) {
-            self.pat_err(Diagnostic::error(
-                "E0245",
-                "this pattern doesn't match the type of the value: the other arms match literals",
-                p.span,
-            ));
+        // Any other pattern is of another type: its row is in no case, so
+        // `check_unreached` checks it alone and reports the mismatch, once.
+        if others.iter().any(|p| !is_seq(p)) {
+            self.pm.bad = true;
         }
         // Rows in every case: those that don't test `occ`, and those that
         // test it with a sequence pattern, kept.
