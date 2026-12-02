@@ -2678,9 +2678,11 @@ impl Elab {
             (Some((_, callee, param, con)), _, _) => {
                 let p = param.unwrap_or_else(|| "f".into());
                 if let Some(c) = con {
-                    // The field as declared (`Unit -> a` of `Later a`), and
-                    // with `own` where it is needed (§8.4).
-                    let (shown, once) = self.field_once(c, &p, given, cx).unwrap_or((shown, once));
+                    // The message shows the field at this use's type; the
+                    // help, what to write in the declaration: the field as
+                    // declared (`Unit -> a` of `Later a`), with `own` where
+                    // it is needed (§8.4).
+                    let once = self.field_once(c, &p, given, cx).unwrap_or(once);
                     (
                         format!("`{callee}`'s field `{p}` is `{shown}`, {}", may.replace("it may call", "may be called").replace("it may run", "may be run")),
                         format!("declare the field `{p}~{once}`; then a `{callee}` holds a resource, used exactly once"),
@@ -2714,11 +2716,11 @@ impl Elab {
         }
     }
 
-    /// The field `p` of constructor `c` as its type declares it, and with
+    /// The field `p` of constructor `c` as its type declares it, with
     /// `own` wherever `given`, the argument's type at `cx`, has it there:
     /// shown over the type's parameters and earlier fields. `None` if the
     /// field as declared has no function type where `given` is `own`.
-    fn field_once(&self, c: ConId, p: &str, given: &Val, cx: &Cx) -> Option<(String, String)> {
+    fn field_once(&self, c: ConId, p: &str, given: &Val, cx: &Cx) -> Option<String> {
         let con = &self.g.cons[c.0 as usize];
         let j = con.fields.iter().position(|f| f.0.as_ref() == p && f.2 == Icit::Expl)?;
         let mut names: Vec<Name> = self.g.tys[con.ty.0 as usize].params.iter().map(|x| x.0.clone()).collect();
@@ -2728,7 +2730,7 @@ impl Elab {
         let (shown, once) = (show_marked(&self.g, &names, declared), show_marked(&self.g, &names, &self.or_once_tm(declared, &given)));
         // Lost under a type parameter (`Some`'s `x~a`): what decided it is
         // to blame, not the field.
-        (shown != once).then_some((shown, once))
+        (shown != once).then_some(once)
     }
 
     /// `or_once` on terms: `a`, as written, with `own` wherever `b`, a type
