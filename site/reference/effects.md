@@ -173,11 +173,11 @@ import std.io (Io)
 import std.files (File, IoError)
 import std.files
 
-fn twice act -> r : act~own (Io a), r~Io a
+fn run act -> r : act~own (Io a), r~Io a
     act
 
 fn close_later f -> r : f~File, r~Io (Result IoError Unit)
-    twice (files.close f)
+    run (files.close f)
 ```
 
 ```checkers,compile_fail,E0401
