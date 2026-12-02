@@ -467,8 +467,9 @@ pub enum ObKind {
     /// A value checked against a refinement alias from a type argument (#554).
     Refined { alias: String, value: String },
     /// A refinement replaced by another in a type (#575, #579): for any value
-    /// of `sub`, the predicates of `sup` hold.
-    Weaken { role: WeakenRole, value: String, sub: String, sup: String, callee: Option<String> },
+    /// of `sub`, the predicates of `sup` hold. `exact`: in an invariant
+    /// place, where the two must match, compared both ways.
+    Weaken { role: WeakenRole, value: String, sub: String, sup: String, callee: Option<String>, exact: Option<Box<Exact>> },
     /// A `when`'s cowns differ (§8.5): two of them as written. `held`: the
     /// first's binder, where both are written the same. `caller`: the
     /// function, where both are its parameters. `unlike`: their types, as
@@ -580,6 +581,17 @@ pub enum WeakenRole {
     Param,
     /// A function's result: it may return less than is promised.
     Result,
+}
+
+/// Two refinements in an invariant place (§7.5): each must imply the
+/// other. As shown: the found and the expected one, why they must match,
+/// and how to fix it, if there is an obvious way.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Exact {
+    pub found: String,
+    pub expected: String,
+    pub note: String,
+    pub help: Option<String>,
 }
 
 /// A local in an obligation's context.

@@ -59,6 +59,8 @@ pub struct Walk {
     callee: Option<String>,
     /// What its obligations are for, if not a weakened refinement.
     kind: Option<ObKind>,
+    /// The whole expected type, for a weakened refinement's help.
+    expected: Option<Val>,
 }
 
 /// A pair of types `gain` compares, and where: the variance and what made
@@ -365,7 +367,7 @@ impl Elab {
             Some(inner) if !inner.contains(['(', ')']) => inner.to_string(),
             _ => text,
         };
-        let w = Walk { span, value, callee: self.arg_of.clone(), kind: None };
+        let w = Walk { span, value, callee: self.arg_of.clone(), kind: None, expected: Some(expected.clone()) };
         self.gain(&mut cx2, expected, found, true, &w)
     }
 
@@ -381,7 +383,7 @@ impl Elab {
             return false;
         }
         let mut cx2 = cx.clone();
-        let w = Walk { span, value: String::new(), callee: None, kind: Some(kind) };
+        let w = Walk { span, value: String::new(), callee: None, kind: Some(kind), expected: None };
         // Not as the top: a refinement at the top is compared too.
         self.gain(&mut cx2, expected, found, false, &w).is_none()
     }
@@ -396,7 +398,7 @@ impl Elab {
             return None;
         }
         let mut cx2 = cx.clone();
-        let w = Walk { span, value: String::new(), callee: None, kind: Some(kind) };
+        let w = Walk { span, value: String::new(), callee: None, kind: Some(kind), expected: None };
         self.gain(&mut cx2, expected, found, true, &w)
     }
 
@@ -510,6 +512,16 @@ impl Elab {
             } else {
                 WeakenRole::Element
             };
+            // In an invariant place the two must match: each is compared
+            // with the other, and a failure says so, for either of them.
+            let exact = match (pol, role, &w.kind, &w.expected) {
+                (Variance::Inv, WeakenRole::Element, None, Some(whole)) => {
+                    let (found, expected) = (self.show_refined(cx, &f), self.show_refined(cx, &e));
+                    let (note, help) = self.exact_reason(via, &found, &expected, &self.show_val(cx, whole));
+                    Some(Box::new(Exact { found, expected, note, help }))
+                }
+                _ => None,
+            };
             // (sub, sup): every `sub` must be a `sup`.
             let pairs: Vec<(&Val, &Val)> = match pol {
                 Variance::Co => vec![(&f, &e)],
@@ -527,7 +539,7 @@ impl Elab {
                     continue;
                 }
                 if sub_ref || role == WeakenRole::Param {
-                    self.weaken_obligation(cx, sub, sup, role, w);
+                    self.weaken_obligation(cx, sub, sup, role, w, exact.clone());
                 } else {
                     // A class's type is shown as written (`Seq.Elem s`),
                     // not as its dictionary's field.
@@ -601,7 +613,7 @@ impl Elab {
     }
 
     /// For any value of `sub`, the predicates of `sup` (#575, #579).
-    fn weaken_obligation(&mut self, cx: &mut Cx, sub: &Val, sup: &Val, role: WeakenRole, w: &Walk) {
+    fn weaken_obligation(&mut self, cx: &mut Cx, sub: &Val, sup: &Val, role: WeakenRole, w: &Walk, exact: Option<Box<Exact>>) {
         let Some((alias, args)) = self.refined_alias(sup) else { return };
         let name = self.alias_subject.get(&alias).cloned().unwrap_or_else(|| Rc::from("x"));
         let (sub_s, sup_s) = (self.show_refined(cx, sub), self.show_refined(cx, sup));
@@ -613,7 +625,7 @@ impl Elab {
             let mut env = c.args;
             env.push(Val::var(l));
             let goal = self.inst_pred(&c.pred, env);
-            let kind = w.kind.clone().unwrap_or_else(|| ObKind::Weaken { role, value: w.value.clone(), sub: sub_s.clone(), sup: sup_s.clone(), callee: w.callee.clone() });
+            let kind = w.kind.clone().unwrap_or_else(|| ObKind::Weaken { role, value: w.value.clone(), sub: sub_s.clone(), sup: sup_s.clone(), callee: w.callee.clone(), exact: exact.clone() });
             self.oblige_noted(cx, w.span, kind, text, goal, notes);
         }
         // Its type equations, from those of `sub` (SPEC §9.3): equal types
@@ -678,34 +690,14 @@ impl Elab {
             return;
         }
         d = match (g.variance, g.via) {
-            (Variance::Inv, Via::Ty(t, _)) if Some(t) == self.g.well_known.cown => d
-                .with_label(format!("{what} has type `{f}`"))
-                .with_note(format!("a cown's contents type must match exactly: `{gf}` and `{ge}` differ, and a behaviour on either side could write a value the other doesn't allow"))
-                .with_help(format!("create the cown with the type `{e}`")),
-            // A type equation mentions the parameter: the type's own, or
-            // a constructor's, which the value fixes.
-            (Variance::Inv, Via::Ty(t, k)) if self.param_equation(t, k).is_some() => {
-                let (c, q) = self.param_equation(t, k).unwrap();
-                let note = match c {
-                    Some(c) => format!("constructor `{}` of `{}` fixes its parameter with `{}`, so `{gf}` and `{ge}` must match exactly", self.g.cons[c.0 as usize].name, ty(t), q.text),
-                    None => format!("`{}` needs `{}`, which holds only of identical types, so `{gf}` and `{ge}` must match exactly", ty(t), q.text),
-                };
-                d.with_label(format!("{what} has type `{f}`")).with_note(note)
-            }
-            (Variance::Inv, Via::Ty(t, _)) if self.g.tys[t.0 as usize].is_abstract => {
-                let d = d
-                    .with_label(format!("{what} has type `{f}`"))
-                    .with_note(format!("`{}`'s parameter has no polarity mark, so `{gf}` and `{ge}` must match exactly", ty(t)));
-                if self.can_change(&self.g.tys[t.0 as usize].module) {
-                    d.with_help(format!("if `{}` only holds values of its parameter, its module can mark it `+`", ty(t)))
-                } else {
-                    d
+            (Variance::Inv, via) => {
+                let (note, help) = self.exact_reason(via, &gf, &ge, &e);
+                let d = d.with_label(format!("{what} has type `{f}`")).with_note(note);
+                match help {
+                    Some(h) => d.with_help(h),
+                    None => d,
                 }
             }
-            (Variance::Inv, _) => d
-                .with_label(format!("{what} has type `{f}`"))
-                .with_note(format!("`{gf}` and `{ge}` must match exactly here: the type is used both as input and as output"))
-                .with_help(format!("give the value the type `{e}` where it is built")),
             (Variance::Contra, Via::Ty(t, _)) => d
                 .with_label(format!("{what} has type `{f}`"))
                 .with_note(format!("`{}` is marked `-`: a `{f}` accepts only `{gf}` values, but is used where any `{ge}` may be given to it", ty(t)))
@@ -720,6 +712,42 @@ impl Elab {
                 .with_help(format!("give the value the type `{e}` where it is built, so that each part is checked there")),
         };
         self.err(d);
+    }
+
+    /// Why the found type `gf` and the expected `ge` must match exactly, at
+    /// a place `via` made invariant, and the help to give, if any: `e` is
+    /// the whole expected type.
+    fn exact_reason(&self, via: Via, gf: &str, ge: &str, e: &str) -> (String, Option<String>) {
+        let ty = |t: TyId| self.g.tys[t.0 as usize].name.to_string();
+        let Via::Ty(t, k) = via else {
+            return (
+                format!("`{gf}` and `{ge}` must match exactly here: the type is used both as input and as output"),
+                Some(format!("give the value the type `{e}` where it is built")),
+            );
+        };
+        if Some(t) == self.g.well_known.cown {
+            return (
+                format!("a cown's contents type must match exactly: `{gf}` and `{ge}` differ, and a behaviour on either side could write a value the other doesn't allow"),
+                Some(format!("create the cown with the type `{e}`")),
+            );
+        }
+        // A type equation mentions the parameter: the type's own, or a
+        // constructor's, which the value fixes.
+        if let Some((c, q)) = self.param_equation(t, k) {
+            let note = match c {
+                Some(c) => format!("constructor `{}` of `{}` fixes its parameter with `{}`, so `{gf}` and `{ge}` must match exactly", self.g.cons[c.0 as usize].name, ty(t), q.text),
+                None => format!("`{}` needs `{}`, which holds only of identical types, so `{gf}` and `{ge}` must match exactly", ty(t), q.text),
+            };
+            return (note, None);
+        }
+        if self.g.tys[t.0 as usize].is_abstract {
+            let help = self.can_change(&self.g.tys[t.0 as usize].module).then(|| format!("if `{}` only holds values of its parameter, its module can mark it `+`", ty(t)));
+            return (format!("`{}`'s parameter has no polarity mark, so `{gf}` and `{ge}` must match exactly", ty(t)), help);
+        }
+        (
+            format!("`{gf}` and `{ge}` must match exactly here: the type is used both as input and as output"),
+            Some(format!("give the value the type `{e}` where it is built")),
+        )
     }
 
     /// An inline refinement `(n~Int, n >= 5)` or a refined function type
