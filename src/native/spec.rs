@@ -357,11 +357,12 @@ fn mark_body(t: &Tm, owner: Option<DefId>) -> Tm {
 }
 
 /// How many parameters `d`'s native function takes, if it is a function:
-/// its erased code's lambdas, and those of the function its body computes
-/// when computing that is cheap (`inline::eta`), as native code takes them
-/// (a builtin: its parameters). A call with fewer arguments computes
-/// nothing but a closure. Erased here without specialization, which
-/// doesn't change what code computes: so native code takes at least these.
+/// its erased code's lambdas, and in a program's code (`for_values`)
+/// those of the function its body computes when computing that is cheap
+/// (`inline::eta`), as native code takes them (a builtin: its
+/// parameters). A call with fewer arguments computes nothing but a
+/// closure. Erased here without specialization, which doesn't change what
+/// code computes: so native code takes at least these.
 fn arity(g: &Globals, cx: SpecCx, d: DefId) -> Option<usize> {
     if let Some(n) = cx.table.borrow().arities.get(&d.0) {
         return *n;
@@ -380,7 +381,8 @@ fn arity(g: &Globals, cx: SpecCx, d: DefId) -> Option<usize> {
     // Recursion asks for it again: the lambdas written, until it is known.
     cx.table.borrow_mut().arities.insert(d.0, (n > 0).then_some(n));
     let code = crate::native::ir::Compiler::new(g, Some(d)).compile(&body);
-    let code = crate::native::inline::eta(&code, &|f| arity(g, cx, DefId(f))).map_or(code, Arc::new);
+    let more = if cx.table.borrow().for_values { crate::native::inline::eta(&code, &|f| arity(g, cx, DefId(f))) } else { None };
+    let code = more.map_or(code, Arc::new);
     let n = Some(crate::native::lower::lams(&code).0).filter(|n| *n > 0);
     cx.table.borrow_mut().arities.insert(d.0, n);
     n

@@ -891,8 +891,11 @@ impl<'a, 'g> Lowerer<'a, 'g> {
         // A function whose body computes nothing but a function takes that
         // function's parameters too (`inline::eta`); taking more makes
         // calls of other such functions partial applications, so this is
-        // done again until none takes more.
-        loop {
+        // done again until none takes more. In a program's code only: code
+        // run when compiling computes values the compiler shows, and a
+        // call with all the parameters written is shown as the function
+        // it gives, not as a partial application (§9.11).
+        while self.p.specs.borrow().for_values {
             let more: Vec<(u32, Arc<Ir>)> = {
                 let (code, defs) = (&self.p.code, &self.p.defs);
                 let arity = |f: u32| match code.get(&f) {
