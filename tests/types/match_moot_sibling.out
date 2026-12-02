@@ -3,6 +3,7 @@ error[E0402]: `g` holds a resource (`File`), but `unused` uses it on some paths 
    |
 32 |         let g = f
    |             ^
+   = note: `unused` doesn't use it when `s` is `B`
    = help: a resource must be used exactly once on every path, e.g. closed in every branch
 
 error[E0401]: `g` holds a resource (`File`), so it must be used exactly once, but `twice` may use it more than once

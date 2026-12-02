@@ -17,6 +17,7 @@ error[E0402]: `f` holds a resource (`File`), but `one_branch` uses it on some pa
    |
 14 | fn one_branch f b -> r : f~File, b~Bool, r~Io Unit
    |               ^
+   = note: `one_branch` doesn't use it when `b` is `False`
    = help: a resource must be used exactly once on every path, e.g. closed in every branch
 
 error[E0403]: `src` is `ghost`: it may only appear in types and constraints, but `ghostly` uses it at runtime
