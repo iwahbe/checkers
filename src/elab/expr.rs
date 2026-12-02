@@ -264,6 +264,54 @@ impl Elab {
                 self.operand_types = Some((lown.unwrap_or_else(|| expected.clone()), rown.unwrap_or_else(|| expected.clone())));
                 self.finish_arith(cx, *op, lt, rt, expected.clone(), l.span.to(r.span), e.span).0
             }
+            // A branch of an `if` or `match` whose type is inferred, built of
+            // parts: each part is a join of its own, whose earlier branches
+            // gave it the earlier branches' part, so that no branch's part
+            // decides a later one's (§7.5), `own` included (§8.4).
+            (ExprKind::Tuple(items), Val::TupleTy(tys)) if items.len() == tys.len() && self.join_of(expected).is_some() => {
+                let facts = cx.facts.len();
+                let mut ts = Vec::new();
+                let mut parts = Vec::new();
+                for (it, ty) in items.iter().zip(tys.iter()) {
+                    let (p, m) = self.join_placeholder(cx, Some(ty));
+                    ts.push(self.check(cx, it, &p, false));
+                    parts.push(self.joined_type(cx, facts, m, &p));
+                }
+                self.branch_of_parts(cx, expected, Tm::Tuple(ts), Val::TupleTy(parts.into()), e.span)
+            }
+            (ExprKind::List(items), Val::TyCon(id, args)) if Some(*id) == self.g.well_known.list && self.join_of(expected).is_some() => {
+                // The elements are branches of their own join, as in a list
+                // whose type is inferred.
+                let facts = cx.facts.len();
+                let (p, m) = self.join_placeholder(cx, Some(&args[0]));
+                let ts = items.iter().map(|it| self.check(cx, it, &p, false)).collect();
+                let elem = self.joined_type(cx, facts, m, &p);
+                let t = self.list_tm(cx, &elem, ts);
+                let ty = self.ty_val(self.g.well_known.list, vec![elem]);
+                self.branch_of_parts(cx, expected, t, ty, e.span)
+            }
+            (ExprKind::Binary(Op::Cons, l, r), Val::TyCon(id, args)) if Some(*id) == self.g.well_known.list && self.join_of(expected).is_some() => {
+                // `x :: xs` holds what `[x]` and `xs` do: their join.
+                let facts = cx.facts.len();
+                let (p, m) = self.join_placeholder(cx, Some(&args[0]));
+                let lt = self.check(cx, l, &p, false);
+                let elem = self.joined_type(cx, facts, m, &p);
+                let (q, n) = self.join_placeholder(cx, Some(&exp));
+                let rt = self.check(cx, r, &q, false);
+                let rest = self.joined_type(cx, facts, n, &q);
+                let one = self.ty_val(self.g.well_known.list, vec![elem]);
+                let ty = self.join_types(cx, &one, &rest);
+                let elem = match self.force(&ty) {
+                    Val::TyCon(_, xs) if xs.len() == 1 => xs[0].clone(),
+                    _ => args[0].clone(),
+                };
+                let et = quote(&self.g, cx.lvl(), &elem);
+                let t = match self.g.well_known.cons {
+                    Some(c) => Tm::ConApp(c, vec![et, lt, rt]),
+                    None => Tm::Error,
+                };
+                self.branch_of_parts(cx, expected, t, ty, e.span)
+            }
             (ExprKind::Binary(Op::Cons, l, r), Val::TyCon(id, args)) if Some(*id) == self.g.well_known.list => {
                 // Checked, so that the element type is the expected one (#554).
                 let elem = args[0].clone();
@@ -344,6 +392,11 @@ impl Elab {
                 let join = self.join_of(expected);
                 if matches!(e.kind, ExprKind::App(..)) && (dict || join.is_none() && !matches!(self.force(expected), Val::Neutral(Head::Meta(_), _))) {
                     self.app_expected = Some(unrefined.clone().unwrap_or_else(|| expected.clone()));
+                }
+                // A branch that is a computation of a given monad: the
+                // monad is solved first, what it gives is the branch's own.
+                if let Some(mo) = join.and_then(|m| self.join_monads.get(&m).cloned()).filter(|_| matches!(e.kind, ExprKind::App(..))) {
+                    self.app_expected = Some(self.computation_of(cx, mo));
                 }
                 // A lambda as a branch of an `if` or `match` whose type is
                 // inferred: its type says, at each arrow, whether it holds
@@ -799,13 +852,9 @@ impl Elab {
                 }
                 let facts = cx.facts.len();
                 let t = self.check(cx, e, &mv, false);
-                let branches = m.and_then(|m| self.joins.remove(&m)).unwrap_or_default();
-                if branches.is_empty() {
-                    return (t, mv);
-                }
-                match self.join_branches(cx, facts, &branches) {
-                    Some(ty) => (t, ty),
-                    None => (t, self.first_branch_type(&branches)),
+                match m {
+                    Some(m) => (t, self.joined_type(cx, facts, m, &mv)),
+                    None => (t, mv),
                 }
             }
             ExprKind::Par(items) => {
@@ -1522,6 +1571,55 @@ impl Elab {
             }
             _ => false,
         }
+    }
+
+    /// An unknown type that values (an `if`'s or `match`'s branches) are
+    /// checked against to decide it together: their join (§7.5), which
+    /// `joined_type` gives once they are checked. `earlier`: what earlier
+    /// values of the join gave it (a part of earlier branches' type),
+    /// without its refinements, which the join decides.
+    pub fn join_placeholder(&mut self, cx: &Cx, earlier: Option<&Val>) -> (Val, MetaId) {
+        let mv = self.fresh_meta_val(cx);
+        let Val::Neutral(Head::Meta(m), _) = &mv else { unreachable!("a fresh unknown") };
+        let m = *m;
+        self.joins.insert(m, Vec::new());
+        if let Some(ty) = earlier {
+            let _ = unify(&self.g, cx.lvl(), &mv, &self.join_skeleton(ty));
+        }
+        (mv, m)
+    }
+
+    /// The join of the values checked against `mv`, the unknown `m` from
+    /// `join_placeholder` (`facts`: the facts in scope where it was made);
+    /// `mv` itself where none gave it a type of its own (each was checked
+    /// against it, as a number against `Int`).
+    pub fn joined_type(&mut self, cx: &Cx, facts: usize, m: MetaId, mv: &Val) -> Val {
+        let branches = self.joins.remove(&m).unwrap_or_default();
+        if branches.is_empty() {
+            return mv.clone();
+        }
+        match self.join_branches(cx, facts, &branches) {
+            Some(ty) => ty,
+            None => self.first_branch_type(&branches),
+        }
+    }
+
+    /// A branch built of parts each joined by itself (a tuple, a list), its
+    /// term `t` and type `ty`: one of the values the join `expected` is
+    /// of, as a branch whose type is inferred is.
+    fn branch_of_parts(&mut self, cx: &Cx, expected: &Val, t: Tm, ty: Val, span: Span) -> Tm {
+        let shared = self.join_skeleton(&ty);
+        if !self.unify_at(cx, expected, &shared, span, "this expression") {
+            return Tm::Error;
+        }
+        if self.once_lost(cx.lvl(), &ty, expected) && !self.join_once(cx, expected, &ty) {
+            self.once_into_many(cx, expected, &ty, &t, span, false);
+        }
+        if let Some(m) = self.join_of(expected) {
+            self.joins.entry(m).or_default().push(super::join::JoinBranch { ty: ty.clone(), cx: cx.clone(), tm: t.clone(), span });
+        }
+        self.last_inferred = Some(ty);
+        t
     }
 
     /// The type of `t`, a function applied to some of its arguments: a
@@ -3788,15 +3886,15 @@ impl Elab {
         let block = self.do_monad.clone().filter(|m| !matches!(self.force(m), Val::Neutral(Head::Meta(_), _)));
         let (at, aty) = match block {
             Some(mo) if matches!(act.kind, ExprKind::Match(..) | ExprKind::If(..) | ExprKind::Block(..)) => {
-                let a = self.fresh_meta_val(cx);
-                let ty = crate::core::app(&self.g, mo, a, Icit::Expl);
-                // `Io`'s `bind` takes its line `own`: a branch may hold a
-                // resource (§8.4).
-                let ty = match self.force(&ty) {
-                    Val::TyCon(t, xs) if Some(t) == self.g.well_known.io && self.g.well_known.io_once.is_some() => Val::TyCon(self.g.well_known.io_once.unwrap(), xs),
-                    ty => ty,
-                };
-                (self.check(cx, act, &ty, false), ty)
+                // What it gives is its branches' join (§7.5): no branch
+                // decides it before the others.
+                let ty = self.computation_of(cx, mo.clone());
+                let facts = cx.facts.len();
+                let (p, m) = self.join_placeholder(cx, Some(&ty));
+                self.join_monads.insert(m, mo);
+                let t = self.check(cx, act, &p, false);
+                self.join_monads.remove(&m);
+                (t, self.joined_type(cx, facts, m, &p))
             }
             _ => self.infer(cx, act),
         };
@@ -3838,6 +3936,18 @@ impl Elab {
         self.do_line_given = if self.is_action(&aty) { self.action_given(cx, &at) } else { None };
         let k = self.lambda_against(cx, pat.span, std::slice::from_ref(pat), ArmBody::Rest(rest, result), (m, &a, &c, once), &kexp, false);
         Tm::App(Rc::new(f1), Rc::new(k), Icit::Expl, kmult, crate::core::Pos::new(act.span))
+    }
+
+    /// A computation of the monad `mo` as a `do` block's line, giving a
+    /// type not known yet. `Io`'s `bind` takes its line `own`: it may hold
+    /// a resource (§8.4).
+    fn computation_of(&mut self, cx: &Cx, mo: Val) -> Val {
+        let a = self.fresh_meta_val(cx);
+        let ty = crate::core::app(&self.g, mo, a, Icit::Expl);
+        match self.force(&ty) {
+            Val::TyCon(t, xs) if Some(t) == self.g.well_known.io && self.g.well_known.io_once.is_some() => Val::TyCon(self.g.well_known.io_once.unwrap(), xs),
+            ty => ty,
+        }
     }
 
     /// Whether a `do` block's line of type `aty` may be a computation of

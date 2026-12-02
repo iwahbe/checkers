@@ -1,8 +1,15 @@
 error[E0401]: `ks` holds a resource (`List (own (_ -> Io Unit))`), so it must be used exactly once, but `later_dropped` never uses it
-  --> oneshot_join.ck:11:9
+  --> oneshot_join.ck:12:9
    |
-11 |     let ks = [\_ -> pure (), \_ -> close file]
+12 |     let ks = [\_ -> pure (), \_ -> close file]
    |         ^^
    = help: call the function it holds, or pass it on
 
-oneshot_join.ck: 1 error, 0 warnings
+error[E0401]: `j` is `own (Unit -> Io Unit)`, a function to call exactly once, but `branch_later_twice` may call it more than once
+  --> oneshot_join.ck:38:9
+   |
+38 |         j <- if c then done file else pure (\_ -> close file)
+   |         ^
+   = help: a function of type `own (…)` is used up by its call
+
+oneshot_join.ck: 2 errors, 0 warnings

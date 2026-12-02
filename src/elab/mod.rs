@@ -958,6 +958,10 @@ pub struct Elab {
     /// Inferred `if`s and `match`es: the branches checked so far, whose
     /// types join (§7.5).
     pub joins: HashMap<MetaId, Vec<join::JoinBranch>>,
+    /// The monad a join's branches are computations of, where it is given
+    /// (a `do` block's line, §9.2): a call as a branch is a computation of
+    /// it, giving a type of its own.
+    pub join_monads: HashMap<MetaId, Val>,
     /// The type `check` inferred for what it checked, if it did.
     pub last_checked: Option<Val>,
     /// An arithmetic operation's operands' own types (#616).
@@ -1429,6 +1433,7 @@ impl Elab {
             arith_results: Vec::new(),
             ranges: HashMap::new(),
             joins: HashMap::new(),
+            join_monads: HashMap::new(),
             last_checked: None,
             operand_types: None,
             fn_meta: HashMap::new(),
