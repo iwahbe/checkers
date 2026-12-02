@@ -1328,8 +1328,11 @@ record Read
 # numbering (`renumbered`), ten units per pair of a class, the e-graph's
 # terms, a unit per opaque term and per literal given, and the literals'
 # sizes (`origins` compares a conflict's literals with them); then
-# `lia.refute_numbered`'s work; for a conflict, its literals' count times
-# their sizes (`contradictory`) and the explanations' work (`euf.explain`);
+# `lia.refute_numbered`'s work; for each conflict it found (every one of
+# the pass that found one, in order), its literals' count times their
+# sizes (`contradictory`) and the explanations' work (`euf.explain`), and
+# for each after the first, matching its literals to their origins again
+# (a unit per literal given and their sizes, `conflicts_steps`);
 # where there is none, each `Split`'s check (`splits`). Not charged: the
 # e-graph's closure inside `add`, as for `equality`.
 fn arithmetic g atoms sorts values budget -> r : g~euf.Egraph, atoms~Array Term, sorts~Array (Option term.Sort),
@@ -1358,22 +1361,71 @@ fn arithmetic g atoms sorts values budget -> r : g~euf.Egraph, atoms~Array Term,
             let (numbered, n) = renumbered (o.numbered ++ class_numbered cl.pairs) (array.repeat (euf.size o.graph) None) 0 []
             let found = lia.refute_numbered numbered n (o.left - grouping - making)
             match found.found
-                Conflict ls ks ->
-                    let first = conflict_steps o.graph lits ls ks found.left
-                    match first.stop
-                        Some why -> Arith [] False True (Some why) first.left
-                        None     -> Arith first.steps True (euf.complete o.graph) None first.left
-                Feasible       ->
+                Conflict first more ->
+                    let all = conflicts_steps o.graph lits first more found.left
+                    match all.stop
+                        Some why -> Arith [] False True (Some why) all.left
+                        None     -> Arith all.steps True (euf.complete o.graph) None all.left
+                Feasible            ->
                     let sp = splits o.graph cl.marked s.unequal [] found.left
                     if sp.done
                         Arith sp.steps False (euf.complete o.graph) None sp.left
                     else
                         Arith [] False True (Some OutOfWork) 0
-                NoWork         -> Arith [] False True (Some OutOfWork) 0
-                Refused        ->
+                NoWork              -> Arith [] False True (Some OutOfWork) 0
+                Refused             ->
                     # Not expected: `lia` checks its conflicts with
-                    # `cert.farkas`. A bug if it happens; never an answer.
+                    # `cert.farkas`. A bug if it happens; never an answer,
+                    # as a later conflict's explanation failing other than
+                    # by running out isn't (`conflicts_steps`).
                     Arith [] False True (Some (Unsupported "a combination of comparisons `cert.farkas` refuses")) found.left
+
+# The steps of each conflict `lia` found in a pass (#998), in its order.
+# The first's are as `conflict_steps` charges them, and if it fails, the
+# check fails with it. Each later one's are charged the same, and also for
+# matching its literals to their origins again (`origins`, which `making`
+# in `arithmetic` pays for once): `matching`, a unit per literal given and
+# each one's size, found here once. If a later one runs out of work, the
+# steps so far are kept and the rest given up. Any other stop of a later
+# one (`Short`, or two terms of a class without an explanation) ends the
+# check as the first's would: it is a bug of the solver, which shows
+# whatever the order of the conflicts.
+fn conflicts_steps g lits first more budget -> r : g~euf.Egraph, lits~List (Lit, Origin), first~lia.Combination,
+                                                   more~List lia.Combination, budget~Nat, r~Shared, r.left <= budget
+    let one = conflict_steps g lits first.lits first.ks budget
+    match one.stop
+        Some _ -> one
+        None   ->
+            # A walk of `lits` no longer than `matching`, which each later
+            # conflict is charged before it runs.
+            let matching = list.length lits + sizes_of lits
+            later_steps g lits matching more (list.reverse one.steps) one.left
+
+# The later conflicts' steps after `backwards` (those so far, the last
+# first), each charged `matching` too, as `conflicts_steps` says. Work
+# running out inside one leaves nothing (`left` 0); too little for the
+# next one's `matching` leaves the budget unspent.
+fn later_steps g lits matching cs backwards budget -> r : g~euf.Egraph, lits~List (Lit, Origin), matching~Nat,
+                                                          cs~List lia.Combination, backwards~List Step, budget~Nat, r~Shared,
+                                                          r.left <= budget
+    match cs
+        []        -> Shared (list.reverse backwards) None budget
+        c :: rest ->
+            if matching > budget
+                Shared (list.reverse backwards) None budget
+            else
+                let one = conflict_steps g lits c.lits c.ks (budget - matching)
+                match one.stop
+                    Some OutOfWork -> Shared (list.reverse backwards) None 0
+                    Some _         -> one
+                    None           -> later_steps g lits matching rest (onto one.steps backwards) one.left
+
+# `xs` reversed onto `ys`: a walk of `xs`. `std.list`'s `reverse_onto`,
+# which `std` doesn't export (#1033).
+fn onto xs ys -> r : xs~List a, ys~List a, r~List a
+    match xs
+        []        -> ys
+        x :: rest -> onto rest (x :: ys)
 
 # The steps a conflict `ls`, `ks` found among `lits` gives: those giving
 # each literal that isn't an atom (`derived`), and the `Linear` step,
@@ -2723,3 +2775,67 @@ let HOLDS = App (Fun 0) []
 let PREDICATE = base_of WITH_P base_for [HOLDS] [None] 1000
 check is_predicate HOLDS and PREDICATE.done and PREDICATE.base.sides == [Single 0]
 check PREDICATE.left == 1000 - adding_cost euf.empty [HOLDS]
+
+# Every conflict of a pass becomes steps (`conflicts_steps`), in `lia`'s
+# order: `y <= 0`, `x - y <= 0`, `x <= 0` and `x >= 1` give two, each its
+# `Linear` step (`lia_checks` has how they are found).
+let TWO_WAYS = [Lit True (App (Prim term.Le) [CY, App (Num 0) []]), Lit True (App (Prim term.Le) [App (Prim term.Sub) [CX, CY], App (Num 0) []]),
+                Lit True (App (Prim term.Le) [CX, App (Num 0) []]), Lit True (App (Prim term.Ge) [CX, App (Num 1) []])]
+let TWO_WAYS_FOUND = (lia.refute TWO_WAYS 10000).found
+let TWO_WAYS_STEPS = match TWO_WAYS_FOUND
+    Conflict first more -> (conflicts_steps euf.empty (list.map (\l -> (l, Assigned)) TWO_WAYS) first more 10000).steps
+    _                   -> []
+check TWO_WAYS_STEPS
+      == [Linear [Lit True (App (Prim term.Le) [CX, App (Num 0) []]), Lit True (App (Prim term.Ge) [CX, App (Num 1) []])] [1, 1],
+          Linear [Lit True (App (Prim term.Le) [CY, App (Num 0) []]), Lit True (App (Prim term.Le) [App (Prim term.Sub) [CX, CY], App (Num 0) []]),
+                  Lit True (App (Prim term.Ge) [CX, App (Num 1) []])] [1, 1, 1]]
+# Literals that aren't atoms: an `Implied` one's step comes before the
+# `Linear` step; a `Class` one with no explanation (two terms the e-graph
+# never put in one class) in the second conflict ends the check, as it
+# would in the first: a bug, never an answer.
+fn two_ways_more o more budget -> r : o~Origin, more~List lia.Combination, budget~Nat, r~Shared
+    let lits = match TWO_WAYS
+        [a, b, c, d] -> [(a, Assigned), (b, o), (c, Assigned), (d, Assigned)]
+        _            -> []
+    match TWO_WAYS_FOUND
+        Conflict first _ -> conflicts_steps euf.empty lits first more budget
+        _                -> Shared [] None 0
+fn two_ways_with o budget -> r : o~Origin, budget~Nat, r~Shared
+    match TWO_WAYS_FOUND
+        Conflict _ more -> two_ways_more o more budget
+        _               -> Shared [] None 0
+let FIRST_LINEAR = Linear [Lit True (App (Prim term.Le) [CX, App (Num 0) []]), Lit True (App (Prim term.Ge) [CX, App (Num 1) []])] [1, 1]
+let SECOND_LINEAR = Linear [Lit True (App (Prim term.Le) [CY, App (Num 0) []]),
+                            Lit True (App (Prim term.Le) [App (Prim term.Sub) [CX, CY], App (Num 0) []]),
+                            Lit True (App (Prim term.Ge) [CX, App (Num 1) []])] [1, 1, 1]
+check (two_ways_with (Implied (EqLe CX CY)) 10000).steps == [FIRST_LINEAR, EqLe CX CY, SECOND_LINEAR]
+check (two_ways_with (Class 0 1 (EqLe CX CY)) 10000).steps == []
+    and (two_ways_with (Class 0 1 (EqLe CX CY)) 10000).stop == Some (Unsupported "two terms the e-graph put in one class have no explanation")
+# The charges: each conflict as `conflict_steps` charges it, and the
+# second also its matching (`origins` again: a unit per literal given and
+# their sizes). Running out at the second conflict keeps the first's
+# steps: too little for its matching leaves that budget unspent; running
+# out inside it leaves nothing.
+let ASSIGNED = list.map (\l -> (l, Assigned)) TWO_WAYS
+let FIRST_WORK = match TWO_WAYS_FOUND
+    Conflict first _ -> 10000 - (conflict_steps euf.empty ASSIGNED first.lits first.ks 10000).left
+    _                -> 0
+let SECOND_WORK = match TWO_WAYS_FOUND
+    Conflict _ [second] -> 10000 - (conflict_steps euf.empty ASSIGNED second.lits second.ks 10000).left
+    _                   -> 0
+let MATCHING = list.length ASSIGNED + sizes_of ASSIGNED
+check MATCHING == 18 and FIRST_WORK > 0 and SECOND_WORK > 0
+check (two_ways_with Assigned 10000).steps == [FIRST_LINEAR, SECOND_LINEAR]
+      and (two_ways_with Assigned 10000).left == 10000 - FIRST_WORK - MATCHING - SECOND_WORK
+check (two_ways_with Assigned FIRST_WORK).steps == [FIRST_LINEAR] and (two_ways_with Assigned FIRST_WORK).stop == None
+check (two_ways_with Assigned (FIRST_WORK + MATCHING - 1)).steps == [FIRST_LINEAR]
+      and (two_ways_with Assigned (FIRST_WORK + MATCHING - 1)).left == MATCHING - 1
+check (two_ways_with Assigned (FIRST_WORK + MATCHING + 1)).steps == [FIRST_LINEAR]
+      and (two_ways_with Assigned (FIRST_WORK + MATCHING + 1)).left == 0
+check (two_ways_with Assigned (FIRST_WORK - 1)).stop == Some OutOfWork
+# Three conflicts, the second running out: the first's steps, and the
+# third isn't tried.
+let THREE = match TWO_WAYS_FOUND
+    Conflict first [second] -> two_ways_more Assigned [second, first] (FIRST_WORK + MATCHING + 1)
+    _                       -> Shared [] None 1
+check THREE.steps == [FIRST_LINEAR] and THREE.stop == None and THREE.left == 0

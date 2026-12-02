@@ -279,7 +279,7 @@ check not_out SELECTOR 0 SELECTOR_WORK == []
 
 # `f` applied 16 times, in a comparison: adding it to the e-graph walks it
 # (`adding_cost`, its size).
-check worked (bounded 16) 100000 == 689
+check worked (bounded 16) 100000 == 710
 
 # `(f (let ((a x)) a))`-like terms: `let`s are leaves of the e-graph, each
 # compared with every leaf there is (`adding_cost`).
@@ -293,14 +293,14 @@ fn summed_leaves n -> b : n~Nat, b~Bytes
 let FIVE_LEAVES = ints (b"(assert (<= " ++ summed_leaves 5 ++ b" 0))") (b"(< " ++ summed_leaves 5 ++ b" 1)")
 
 check solved FIVE_LEAVES 100000 == Proved
-check worked FIVE_LEAVES 100000 == 2539
+check worked FIVE_LEAVES 100000 == 2576
 
 # An equality assigned false between a `let` leaf's application and `y`:
 # `Split` looks its terms up (`lookup_cost`).
 let SPLIT_LEAF = ints (b"(assert (<= " ++ let_leaf 1 ++ b" y))(assert (<= y " ++ let_leaf 1 ++ b"))") (b"(= " ++ let_leaf 1 ++ b" y)")
 
 check solved SPLIT_LEAF 100000 == Proved
-check worked SPLIT_LEAF 100000 == 1695
+check worked SPLIT_LEAF 100000 == 1681
 
 # A datatype of six constructors: `Shape x 0`, triggered by its tester,
 # counts them (`step_cost`).
@@ -345,7 +345,7 @@ check worked (euf b"(assert (= a b))(assert (p (f (f (f (f a))))))" b"(p (f (f (
 let LONG_MULTIPLIER = ints b"(assert (<= (* 1000000000000000000000000000000 x) 5))" b"(< x 1)"
 
 check solved LONG_MULTIPLIER 100000 == Proved
-check worked LONG_MULTIPLIER 100000 == 422
+check worked LONG_MULTIPLIER 100000 == 446
 
 # ── Small inputs stay cheap ──────────────────────────────────────────────────
 # Each proved within a bound that the size of what is written gives: no
@@ -353,7 +353,9 @@ check worked LONG_MULTIPLIER 100000 == 422
 # cost.
 
 # Eight factors 2 of `x`, and Horner's form seven deep: each a word, a few
-# dozen nodes, two rounds (619 and 919).
+# dozen nodes, two rounds (678 and 1002). Horner's form, pinned: 919 at
+# 2c977867, 21 more for telling the input rows apart (`lia.distinct`,
+# #1021), 62 more for #1026's scan of `seq.len` terms.
 fn times_two n -> b : n~Nat, b~Bytes
     decreasing n
     if n == 0 then b"x" else b"(* 2 " ++ times_two (n - 1) ++ b")"
@@ -366,9 +368,9 @@ fn below b -> src : b~Bytes, src~Bytes
     ints (b"(assert (<= " ++ b ++ b" 0))") (b"(< " ++ b ++ b" 1)")
 
 check solved (below (times_two 8)) 1000000 == Proved and worked (below (times_two 8)) 1000000 < 1000
-check solved (below (horner 7)) 1000000 == Proved and worked (below (horner 7)) 1000000 < 1000
+check solved (below (horner 7)) 1000000 == Proved and worked (below (horner 7)) 1000000 == 1002
 
-# A sum of 30 constants, bounded twice (10377): `cert.collect` compares each
+# A sum of 30 constants, bounded twice (10611): `cert.collect` compares each
 # of the conflict's 60 terms with those collected before it, which is
 # quadratic, and `cert.farkas` runs it twice, when arithmetic checks its
 # conflict and when the step's clause is made (`lia.farkas_cost`, about
@@ -382,14 +384,46 @@ let THIRTY = b"(set-logic ALL)" ++ bytes.concat (list.map (\i -> b"(declare-cons
 
 check solved THIRTY 1000000 == Proved and worked THIRTY 1000000 < 12000
 
-# Five `let` leaves (2539, pinned above); and a numeral of 100 digits, six
-# words, so 36 an operation (2979, pinned).
+# Five `let` leaves (2576), above; and a numeral of 100 digits, six words,
+# so 36 an operation (3070). Of that, 91 is the input rows told apart
+# (`lia.distinct`): two rows weighed by the numeral. The point stands: a
+# row's numbers cost linearly in their words, not squared again.
 let HUNDRED_DIGITS = b"1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
 let LONG_BOUND = ints (b"(assert (<= x " ++ HUNDRED_DIGITS ++ b"))") (b"(< x (+ " ++ HUNDRED_DIGITS ++ b" 1))")
 
 check worked FIVE_LEAVES 1000000 < 3000
-check solved LONG_BOUND 1000000 == Proved and worked LONG_BOUND 1000000 < 3000
-check worked LONG_BOUND 1000000 == 2979
+check solved LONG_BOUND 1000000 == Proved and worked LONG_BOUND 1000000 == 3070
+
+# A chain of integer equalities (#998): `x0 >= 0`; for `k` in `1..d`,
+# `y_k = 1` and `x_k = x_(k-1) + y_k`, with `x_k >= 0` and `y_k >= 0` if
+# `bounded`; and the goal `x_d >= d`. Eliminating a link's term pairs the rows of two
+# links; a row made twice is kept once (`lia.distinct`), so the rows, and
+# the work, grow with the length, not exponentially.
+fn chain d bounded -> src : d~Nat, bounded~Bool, src~Bytes
+    b"(set-logic ALL)(declare-const x0 Int)" ++ chain_decls 1 d ++ b"(assert (>= x0 0))" ++ chain_links 1 d bounded
+        ++ b"(assert (not (>= x" ++ smtlib.numeral d ++ b" " ++ smtlib.numeral d ++ b")))(check-sat)"
+
+fn chain_decls k d -> src : k~Nat, d~Nat, k <= d + 1, src~Bytes
+    decreasing d + 1 - k
+    if k <= d
+        let n = smtlib.numeral k
+        b"(declare-const x" ++ n ++ b" Int)(declare-const y" ++ n ++ b" Int)" ++ chain_decls (k + 1) d
+    else
+        b""
+
+fn chain_links k d bounded -> src : k~Nat, d~Nat, k >= 1, k <= d + 1, bounded~Bool, src~Bytes
+    decreasing d + 1 - k
+    if k <= d
+        let n = smtlib.numeral k
+        let m = smtlib.numeral (k - 1)
+        let nonneg = if bounded then b"(assert (>= x" ++ n ++ b" 0))(assert (>= y" ++ n ++ b" 0))" else b""
+        nonneg ++ b"(assert (= y" ++ n ++ b" 1))(assert (= x" ++ n ++ b" (+ x" ++ m ++ b" y" ++ n ++ b")))" ++ chain_links (k + 1) d bounded
+    else
+        b""
+
+check [worked (chain 3 True) 1000000, worked (chain 7 True) 1000000, worked (chain 10 True) 1000000] == [8643, 51580, 120094]
+check [worked (chain 10 False) 1000000, worked (chain 20 False) 1000000] == [108877, 656942]
+check solved (chain 7 True) 1000000 == Proved and solved (chain 10 True) 1000000 == Proved and solved (chain 20 False) 1000000 == Proved
 
 # ── Sequence lengths ─────────────────────────────────────────────────────────
 
@@ -406,8 +440,8 @@ check not_out LONGER 0 (worked LONGER 100000) == []
 
 # Their work, pinned: dropping any charge of the length pass, those of
 # the class lookups made before giving up among them, changes it.
-check worked NESTED 100000 == 7457
-check worked LONGER 100000 == 1407
+check worked NESTED 100000 == 8154
+check worked LONGER 100000 == 1614
 
 # The gate after a round equality ruled out (`seq_len_class_after_conflict`):
 # the refutation's steps are in the order the rounds added them, and the
