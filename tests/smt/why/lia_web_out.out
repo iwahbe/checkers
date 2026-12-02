@@ -1,4 +1,4 @@
 -- stdout
-unknown: out of work
+valid: 15 steps, 0 learned, 2 rounds
 -- stderr
 -- exit 0
