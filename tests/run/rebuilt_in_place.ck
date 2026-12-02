@@ -47,7 +47,7 @@ fn walk t i -> r : t~Table, i~Nat, r~Table
 fn show t -> s : t~Table, s~String
     debug (array.to_list t.slots) ++ " " ++ debug t.seen ++ " " ++ debug t.count
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let empty = Table (array.repeat (blackbox 3) 0) [] 0
         terminal.print_line (show (walk empty (blackbox 4))) sys.term

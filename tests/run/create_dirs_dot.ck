@@ -23,7 +23,7 @@ fn is_dir path fs -> s : path~String, fs~Fs, s~Io String
             Ok _  -> pure (path ++ ": a directory")
             Err e -> pure (path ++ ": " ++ files.describe e)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let System { term, fs, proc = p } = sys
         _ <- proc.exec "rm" ["-rf", "dirs.tmp"] p

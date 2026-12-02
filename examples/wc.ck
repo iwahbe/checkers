@@ -13,7 +13,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.files (Fs, File, IoError)
-import std.string (format)
+import std.string (format, debug, from_utf8)
 
 record Counts
     lines~Nat
@@ -65,7 +65,7 @@ partial fn count_file f in_word acc -> r : f~File, in_word~Bool, acc~Counts, r~I
 fn render c name -> s : c~Counts, name~String, s~String
     format"{c.lines} {c.words} {c.bytes} {name}"
 
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { fs, term } = sys
     match args
         []    ->
@@ -84,22 +84,30 @@ export partial fn main args sys -> code : args~List String, sys~System, code~Io 
         paths ->
             report paths Success fs term
 
-partial fn report paths status fs term -> code : paths~List String, status~ExitCode,
+# Each file counted in turn; a path that can't be counted, or isn't UTF-8,
+# is reported and the rest are still counted.
+partial fn report paths status fs term -> code : paths~List Bytes, status~ExitCode,
                                                  fs~Fs, term~Term, code~Io ExitCode
     match paths
-        []           -> pure status
-        path :: rest ->
-            do
-                counted <- try_count path fs
-                match counted
-                    Ok c  ->
-                        do
-                            terminal.print_line (render c path) term
-                            report rest status fs term
-                    Err e ->
-                        do
-                            terminal.eprint_line ("wc: " ++ path ++ ": " ++ files.describe e) term
-                            report rest (Failure 1) fs term
+        []          -> pure status
+        arg :: rest ->
+            match from_utf8 arg
+                None      ->
+                    do
+                        terminal.eprint_line ("wc: the argument " ++ debug arg ++ " isn't UTF-8") term
+                        report rest (Failure 1) fs term
+                Some path ->
+                    do
+                        counted <- try_count path fs
+                        match counted
+                            Ok c  ->
+                                do
+                                    terminal.print_line (render c path) term
+                                    report rest status fs term
+                            Err e ->
+                                do
+                                    terminal.eprint_line ("wc: " ++ path ++ ": " ++ files.describe e) term
+                                    report rest (Failure 1) fs term
 
 partial fn try_count path fs -> r : path~String, fs~Fs, r~Io (Result IoError Counts)
     do

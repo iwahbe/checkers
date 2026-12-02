@@ -113,7 +113,7 @@ import std.hint (blackbox)
 
 {walk}
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
 {main}
 "
     )

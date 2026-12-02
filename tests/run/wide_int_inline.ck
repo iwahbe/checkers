@@ -30,7 +30,7 @@ fn ops x y -> s : x~Int, y~Int, y != 0, s~String
 fn down a b -> r : a~Nat, b~Nat, a >= b, r~Nat
     a - b
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         # Given through `blackbox`, or the operations would be computed when

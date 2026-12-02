@@ -9,7 +9,7 @@ import std.terminal (Term)
 import std.files
 import std.cown (Cown, Sched)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, sched } = sys
     do
         a <- cown.new 0 sched

@@ -66,7 +66,7 @@ fn setup -> s : s~String
         ++ " && ln -s root links.tmp/alias"
         ++ " && ln -s \"$PWD/links.tmp/alias/sub/inside.txt\" links.tmp/root/around"
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let System { term, fs, proc = p } = sys
         report "setup" (proc.exec "sh" ["-c", setup] p) term

@@ -48,7 +48,7 @@ fn failed term e -> r : term~Term, e~Problem, r~Io ExitCode
             NotANumber -> terminal.print_line "not a number" term
         pure (Failure 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line "a number:" sys.term
         io.catch (twice sys.term) (failed sys.term)

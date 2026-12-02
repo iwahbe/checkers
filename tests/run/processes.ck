@@ -28,7 +28,7 @@ fn blocks n -> bs : n~Nat, bs~List Bytes
     decreasing n
     if n == 0 then [] else b"0123456789abcdef" :: blocks (n - 1)
 
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, proc = p } = sys
     do
         show_run "tr" ["a-z", "A-Z"] b"shout\n" p term

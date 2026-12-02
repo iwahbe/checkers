@@ -1,4 +1,4 @@
-# `main` is `fn main args sys -> code : args~List String, sys~System,
+# `main` is `fn main args sys -> code : args~List Bytes, sys~System,
 # code~Io ExitCode` (#517): types left out are those, others are errors.
 module main_signature
 

@@ -51,7 +51,7 @@ fn by_list n piece -> r : n~Nat, piece~List Nat, r~List Nat
 fn by_lists n -> r : n~Nat, r~List Nat
     if n == 0 then [] else (if n % 2 == 0 then [] else [n]) ++ by_lists (n - 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         # Given through `blackbox`, so the work is done when the program runs.

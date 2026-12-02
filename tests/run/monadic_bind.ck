@@ -46,7 +46,7 @@ fn walk n acc -> m : n~Nat, acc~Int, m~Act Int
     decreasing n
     if n == 0 then pure acc else bind (step acc) (\x -> walk (n - 1) x)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let s = blackbox 1
         terminal.print_line (debug ((by_lambdas s).run ())) sys.term

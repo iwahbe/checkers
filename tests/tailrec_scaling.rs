@@ -35,7 +35,7 @@ fn build n piece -> r : n~Nat, piece~{ty}, r~{ty}
 fn length v -> k : v~{ty}, k~Nat
     {len}
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug (length (build (blackbox {n}) {piece}))) sys.term
         pure Success

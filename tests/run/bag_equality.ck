@@ -26,7 +26,7 @@ fn same xs ys term -> r : xs~Array Nat, ys~Array Nat, term~Term, r~Io Unit
     if xs == ys then shown xs ys term else pure ()
 
 # Its elements are shown in order of their values.
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         same (blackbox b"\x01\x02") (words (blackbox 1)) sys.term
         terminal.print_line (debug (bag.of [blackbox 10, 9, 10])) sys.term

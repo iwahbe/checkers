@@ -10,7 +10,7 @@ import std.future (Future)
 import std.terminal (Term)
 import std.string (debug)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let System { term, sched } = sys
         counter <- cown.new 0 sched

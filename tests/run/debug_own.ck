@@ -29,7 +29,7 @@ instance Debug Tag
 fn shown x -> s : x~a, s~String
     debug x
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
         terminal.print_line (debug (Secret 7)) t

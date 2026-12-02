@@ -26,7 +26,7 @@ fn sum_from xs i acc -> r : xs~Bytes, i~Nat, i <= len xs, acc~Nat, r~Nat
 fn show xs -> r : xs~Bytes, r~String
     debug xs
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let xs = halves 3 200
         terminal.print_line (debug (first xs)) sys.term

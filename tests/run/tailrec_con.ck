@@ -61,7 +61,7 @@ fn before n term -> r : n~Nat, term~Term, r~Io (List Nat)
             rest <- before (n - 1) term
             pure (x :: rest)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         terminal.print_line (debug (length (build 10000000))) term

@@ -112,7 +112,7 @@ fn order a b -> r : a~Int, b~Int, r~Option (Int, Int)
 fn line s term -> r : s~String, term~Term, r~Io Unit
     terminal.print_line s term
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let term = sys.term
     do
         line (by_sum [1, 2, 3]) term

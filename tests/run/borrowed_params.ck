@@ -47,7 +47,7 @@ fn tests fs s -> r : fs~List (String -> Bool), s~String, r~List Bool
 fn add_to n m -> r : n~Int, m~Int, r~Int
     walk n 2 m
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         # Given through `blackbox`, or the calls would be computed when compiling.
         let big = blackbox (9223372036854775807 * 4)

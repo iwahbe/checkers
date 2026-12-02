@@ -26,7 +26,7 @@ fn report acct term sched -> r : acct~Actor Balance, term~Term, sched~Sched, r~I
             terminal.print_line ("balance " ++ debug b) term
             pure b
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let System { term, sched } = sys
         acct <- actor.new 10 sched

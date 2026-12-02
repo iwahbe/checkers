@@ -20,7 +20,7 @@ fn count_down n acc -> r : n~Nat, acc~Nat, r~Nat
         0 -> acc
         _ -> count_down (n - 1) (acc + 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug (length (map (+ 1) (upto 100000)))) sys.term
         terminal.print_line (debug (count_down 1000000 0)) sys.term

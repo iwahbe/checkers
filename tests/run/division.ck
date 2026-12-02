@@ -11,7 +11,7 @@ import std.string (debug)
 fn show a b term : a~Int, b~Int, b != 0, term~Term
     terminal.print_line (debug a ++ " / " ++ debug b ++ " = " ++ debug (a / b) ++ ", % " ++ debug (a % b)) term
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         show 7 2 term

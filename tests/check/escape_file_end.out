@@ -1,0 +1,7 @@
+error[E0001]: unterminated string literal
+ --> escape_file_end.ck:3:9
+  |
+3 | let S = "a\
+  |         ^^^
+
+escape_file_end.ck: 1 error, 0 warnings

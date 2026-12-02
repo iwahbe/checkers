@@ -6,6 +6,6 @@ module main_without_do
 import std.system (System, ExitCode)
 import std.terminal
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~ExitCode
     terminal.print_line "hello" sys.term
     Success

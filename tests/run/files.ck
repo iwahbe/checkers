@@ -29,7 +29,7 @@ fn report act term -> u : act~own (Io (Result IoError Unit)), term~Term, u~Io Un
             Ok _  -> terminal.print_line "ok" term
             Err e -> terminal.print_line ("error: " ++ files.describe e) term
 
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let System { fs, term } = sys
         created <- files.create "lines.tmp" fs

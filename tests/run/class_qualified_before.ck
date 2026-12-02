@@ -18,7 +18,7 @@ instance Make Int
     fn make u
         u
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug five) sys.term
         pure Success

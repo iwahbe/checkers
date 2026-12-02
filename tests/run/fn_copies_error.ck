@@ -21,7 +21,7 @@ fn less n -> r : n~Nat, r~Nat
     have zero n
     apply (\x -> x - n) 10
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line "before" sys.term
         terminal.print_line (debug (less 12)) sys.term

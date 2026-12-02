@@ -126,6 +126,10 @@ pub struct CallRec {
     /// promise read from a body, decided once the module's bodies are
     /// checked; #102). Otherwise `args[i]` is `None`.
     pub conds: Vec<(usize, u32)>,
+    /// What brings it in, if the call isn't written there: a signature,
+    /// a type, or a constructor's invariants (`spec_calls`), as a note
+    /// names it (`the signature of `g``).
+    pub through: Option<String>,
 }
 
 /// Where a function value passed to a call gets its argument (#102): a
@@ -3483,8 +3487,9 @@ impl Elab {
     }
 
     /// Does `t` (over the first `at` locals of `cx`, under `depth` more
-    /// binders) use only compile-time values, with no effects or `partial`
-    /// calls, so that staging can compute it?
+    /// binders) use only compile-time values, reaching nothing never
+    /// computed when compiling (`Globals::computable`: a `partial`
+    /// function, `blackbox`, a `when`), so that staging can compute it?
     pub fn tm_static(&self, cx: &Cx, t: &Tm, depth: usize, at: usize) -> bool {
         let go = |x: &Tm, d: usize| self.tm_static(cx, x, d, at);
         match t {
@@ -3493,11 +3498,7 @@ impl Elab {
                 Some(l) if l < at => self.local_static(cx, l),
                 _ => false,
             },
-            Tm::Def(d) => {
-                let info = &self.g.defs[d.0 as usize];
-                !(info.opaque && info.body.is_some()) && !self.g.run_time_only.borrow().contains(d)
-            }
-            Tm::PrimApp(Prim::When, _) => false,
+            Tm::Def(_) | Tm::PrimApp(Prim::When, _) => self.g.computable(t, &mut Default::default()),
             Tm::Pi(_, _, _, a, b, _) => go(a, depth) && go(b, depth + 1),
             Tm::Lam(_, _, _, b) => go(b, depth + 1),
             Tm::App(f, a, _, m, _) => go(f, depth) && (*m == Mult::Zero || go(a, depth)),
