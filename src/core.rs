@@ -1573,6 +1573,95 @@ pub fn quote(g: &Globals, l: usize, v: &Val) -> Tm {
     quote_by(g, l, v, &|_: &Val| None)
 }
 
+/// Where values are held, for `quote_by`.
+pub trait Holds {
+    /// The level of a local holding `v` itself.
+    fn whole(&self, v: &Val) -> Option<usize>;
+    /// The longest proper prefix of the application of `h` to `sp` that a
+    /// local holds: its level and the prefix's length. A field read of a
+    /// local (`a1.count`) is the local's value with more eliminations, a
+    /// new value, but what it is made of is the local's.
+    fn part(&self, _h: &Head, _sp: &[Elim]) -> Option<(usize, usize)> {
+        None
+    }
+}
+
+impl<F: Fn(&Val) -> Option<usize>> Holds for F {
+    fn whole(&self, v: &Val) -> Option<usize> {
+        self(v)
+    }
+}
+
+/// What a value is, for telling whether a local holds part of an
+/// application (`spine_idents`): the node it shares (`shared_node`), or a
+/// variable, definition, meta or literal; an elimination's projection or
+/// field.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ident {
+    Node(usize),
+    Var(usize),
+    Def(DefId),
+    Meta(MetaId),
+    Lit(Lit),
+    Proj(usize, bool),
+    Field(ConId, usize),
+}
+
+impl std::hash::Hash for Ident {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        std::mem::discriminant(self).hash(h);
+        match self {
+            Ident::Node(n) | Ident::Var(n) => n.hash(h),
+            Ident::Def(d) => d.hash(h),
+            Ident::Meta(m) => m.hash(h),
+            // Told apart by `==`.
+            Ident::Lit(_) => {}
+            Ident::Proj(i, r) => (i, r).hash(h),
+            Ident::Field(c, i) => (c, i).hash(h),
+        }
+    }
+}
+
+fn val_ident(v: &Val) -> Option<Ident> {
+    if let Some(n) = shared_node(v) {
+        return Some(Ident::Node(n));
+    }
+    match v {
+        Val::Neutral(Head::Var(x), _) => Some(Ident::Var(*x)),
+        Val::Neutral(Head::Def(d), _) => Some(Ident::Def(*d)),
+        Val::Neutral(Head::Meta(m), _) => Some(Ident::Meta(*m)),
+        Val::Lit(l) => Some(Ident::Lit(l.clone())),
+        _ => None,
+    }
+}
+
+/// The application of `h` to `sp`, as far as each part has an `Ident`:
+/// the head's, then each elimination's. Two applications whose idents
+/// are equal are the same value (a copy of each part).
+pub fn spine_idents(h: &Head, sp: &[Elim]) -> Vec<Ident> {
+    let head = match h {
+        Head::Var(x) => Ident::Var(*x),
+        Head::Def(d) => Ident::Def(*d),
+        Head::Meta(m) => Ident::Meta(*m),
+        Head::Prim(_, args) if !args.is_empty() => Ident::Node(Rc::as_ptr(args) as *const u8 as usize),
+        Head::Prim(..) => return Vec::new(),
+    };
+    let mut out = vec![head];
+    for e in sp {
+        let id = match e {
+            Elim::App(a, _) => val_ident(a),
+            Elim::Proj(i, r) => Some(Ident::Proj(*i, *r)),
+            Elim::Field(c, i) => Some(Ident::Field(*c, *i)),
+            Elim::Case(..) => None,
+        };
+        match id {
+            Some(id) => out.push(id),
+            None => break,
+        }
+    }
+    out
+}
+
 /// Where a value is held, for `quote_by`: the identity of the node a copy
 /// of it shares, for a value made of others (an application, a stuck
 /// primitive, a constructor or tuple with fields). A copy of a value (a
@@ -1589,8 +1678,8 @@ pub fn shared_node(v: &Val) -> Option<usize> {
 
 /// `quote`, where a value `held` gives a level for (a local holding it) is
 /// that local: a `let`'s value is its name, not the whole value again.
-pub fn quote_by<F: Fn(&Val) -> Option<usize>>(g: &Globals, l: usize, v: &Val, held: &F) -> Tm {
-    if let Some(x) = held(v).filter(|x| *x < l) {
+pub fn quote_by<H: Holds>(g: &Globals, l: usize, v: &Val, held: &H) -> Tm {
+    if let Some(x) = held.whole(v).filter(|x| *x < l) {
         return Tm::Var(l - x - 1);
     }
     if let Val::Known(k) = v {
@@ -1598,13 +1687,16 @@ pub fn quote_by<F: Fn(&Val) -> Option<usize>>(g: &Globals, l: usize, v: &Val, he
     }
     match force_meta(g, v.clone()) {
         Val::Neutral(h, sp) => {
-            let mut t = match h {
-                Head::Var(x) => Tm::Var(l - x - 1),
-                Head::Meta(m) => Tm::Meta(m),
-                Head::Def(d) => Tm::Def(d),
-                Head::Prim(p, args) => Tm::PrimApp(p, args.iter().map(|a| quote_by(g, l, a, held)).collect()),
+            let (mut t, from) = match held.part(&h, &sp).filter(|(x, _)| *x < l) {
+                Some((x, k)) => (Tm::Var(l - x - 1), k),
+                None => match h {
+                    Head::Var(x) => (Tm::Var(l - x - 1), 0),
+                    Head::Meta(m) => (Tm::Meta(m), 0),
+                    Head::Def(d) => (Tm::Def(d), 0),
+                    Head::Prim(p, args) => (Tm::PrimApp(p, args.iter().map(|a| quote_by(g, l, a, held)).collect()), 0),
+                },
             };
-            for e in sp.iter() {
+            for e in sp[from..].iter() {
                 t = match e {
                     Elim::App(a, i) => Tm::App(Rc::new(t), Rc::new(quote_by(g, l, a, held)), *i, Mult::Many, Pos::NONE),
                     Elim::Proj(i, r) => Tm::Proj(Rc::new(t), *i, *r),
@@ -1634,7 +1726,7 @@ pub fn quote_by<F: Fn(&Val) -> Option<usize>>(g: &Globals, l: usize, v: &Val, he
     }
 }
 
-fn quote_case<F: Fn(&Val) -> Option<usize>>(g: &Globals, l: usize, c: &Rc<CaseTm>, env: &Env, held: &F) -> Rc<CaseTm> {
+fn quote_case<H: Holds>(g: &Globals, l: usize, c: &Rc<CaseTm>, env: &Env, held: &H) -> Rc<CaseTm> {
     let qb = |n: usize, body: &Tm| {
         let mut e = env.clone();
         for k in 0..n {

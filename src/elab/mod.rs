@@ -231,6 +231,11 @@ pub struct Cx {
     /// quoted as its name (`held`), so a chain of `let`s isn't the whole
     /// chain again at each one.
     holding: crate::pmap::PMap<usize, PVec<usize>>,
+    /// The levels of the defined locals holding each application, by its
+    /// idents' hash (`crate::core::spine_idents`), outermost first: an
+    /// application with more eliminations (`a1.count`) is the local with
+    /// them (`held_part`).
+    holding_apps: crate::pmap::PMap<u64, PVec<usize>>,
     /// In the proof of a lemma that concludes a `forall`, the levels of its
     /// variables (#635): the goal's fresh values, at which a `forall` in
     /// scope is given (#912).
@@ -284,6 +289,11 @@ impl Cx {
             ls.push(l);
             self.holding.insert(k, ls);
         }
+        if let Some(k) = app_key(&val) {
+            let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
+            ls.push(l);
+            self.holding_apps.insert(k, ls);
+        }
         self.env.push(val);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
@@ -325,6 +335,15 @@ impl Cx {
                     self.holding.insert(k, ls);
                 }
             }
+            if let Some(k) = app_key(&self.env[l]) {
+                let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
+                ls.pop();
+                if ls.is_empty() {
+                    self.holding_apps.remove(&k);
+                } else {
+                    self.holding_apps.insert(k, ls);
+                }
+            }
         }
         self.env.truncate(n);
         self.names.truncate(n);
@@ -346,8 +365,31 @@ impl Cx {
     /// `v` quoted at this context's level, each value a local holds in it
     /// as that local (`held`); `v` itself as it is, even if one holds it.
     pub fn quote_held(&self, g: &crate::core::Globals, v: &Val) -> Tm {
-        let own = crate::core::shared_node(v);
-        crate::core::quote_by(g, self.lvl(), v, &|x: &Val| self.held(x).filter(|_| own.is_none() || crate::core::shared_node(x) != own))
+        crate::core::quote_by(g, self.lvl(), v, &Held { cx: self, own: crate::core::shared_node(v) })
+    }
+    /// The innermost defined local holding the longest proper prefix of
+    /// the application of `h` to `sp` (a copy of each of its parts), with
+    /// the prefix's length; not one holding `own`.
+    fn held_part(&self, h: &Head, sp: &[crate::core::Elim], own: Option<usize>) -> Option<(usize, usize)> {
+        use std::hash::{Hash, Hasher};
+        let ids = crate::core::spine_idents(h, sp);
+        // `ids[..=k]` is the application to `sp[..k]`.
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut keys = Vec::new();
+        for id in ids.iter().take(sp.len()) {
+            id.hash(&mut hasher);
+            keys.push(hasher.finish());
+        }
+        (1..keys.len()).rev().find_map(|k| {
+            let ls = self.holding_apps.get(&keys[k])?;
+            ls.iter().rev().copied().find(|&l| match &self.env[l] {
+                Val::Neutral(h2, sp2) => {
+                    sp2.len() == k && (own.is_none() || crate::core::shared_node(&self.env[l]) != own) && crate::core::spine_idents(h2, sp2) == ids[..=k]
+                }
+                _ => false,
+            })
+            .map(|l| (l, k))
+        })
     }
     pub fn assume(&mut self, fact: Val) {
         self.facts.push((self.locals.len(), fact));
@@ -362,6 +404,37 @@ impl Cx {
     /// The levels of the λ-bound locals, outermost first.
     pub fn bound(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
         self.bound.iter().copied()
+    }
+}
+
+/// The key of an application a local holds (`Cx::holding_apps`): the hash
+/// of its idents, if each of its parts has one.
+fn app_key(v: &Val) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let Val::Neutral(h, sp) = v else { return None };
+    let ids = crate::core::spine_idents(h, sp);
+    if sp.is_empty() || ids.len() != sp.len() + 1 {
+        return None;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for id in &ids {
+        id.hash(&mut hasher);
+    }
+    Some(hasher.finish())
+}
+
+/// The values the locals of `cx` hold, for `Cx::quote_held`: not `own`.
+struct Held<'a> {
+    cx: &'a Cx,
+    own: Option<usize>,
+}
+
+impl crate::core::Holds for Held<'_> {
+    fn whole(&self, x: &Val) -> Option<usize> {
+        self.cx.held(x).filter(|_| self.own.is_none() || crate::core::shared_node(x) != self.own)
+    }
+    fn part(&self, h: &Head, sp: &[crate::core::Elim]) -> Option<(usize, usize)> {
+        self.cx.held_part(h, sp, self.own)
     }
 }
 
