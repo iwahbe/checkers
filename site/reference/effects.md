@@ -74,6 +74,49 @@ fn greet term -> r : term~Term, r~Io Nat
 - `check`s and code run at compile time may build actions but never run one: no action runs while a program is compiled ([Staging](staging.md)).
 - `==` never compares actions in code that runs (E0263), as it never compares functions.
 
+## Actions that may fail
+
+An action that may fail gives a `Result`, and a `do` block over such actions would match on each one. `std.io` has a monad for them instead: `IoResult e a` is an action that gives an `a`, or stops with an error `e`. In a `do` block at `IoResult e`, a line that fails stops the block with its error, and the lines after it don't run.
+
+| Function | Gives |
+|---|---|
+| `io.lift act` | the action `act` (an `Io a`), which doesn't fail |
+| `io.from r` | `r`'s value, or its error (`r` is a `Result e a`), doing nothing |
+| `io.fail err` | the action that stops with the error `err` |
+| `io.catch mx h` | an `Io a` that runs `mx`, and if it stops with an error `e`, then `h e` |
+| `pure x`, `fmap g mx` | `x`; `g` applied to what `mx` gives |
+
+```checkers
+import std.io (Io, IoResult)
+import std.io
+import std.files (IoError)
+import std.terminal (Term)
+import std.terminal
+
+enum Problem
+    NoInput
+    Empty
+
+# A line of input that isn't empty, or why there is none.
+fn read_word term -> r : term~Term, r~IoResult Problem Bytes
+    do
+        line <- io.lift (terminal.read_line term)
+        word <- io.from (word_of line)
+        io.lift (terminal.print_line "read it" term)
+        pure word
+
+fn word_of line -> r : line~Result IoError (Option Bytes), r~Result Problem Bytes
+    match line
+        Ok (Some w) -> if len w > 0 then Ok w else Err Empty
+        _           -> Err NoInput
+
+# How long the word is, or 0.
+fn word_length term -> r : term~Term, r~Io Nat
+    io.catch (fmap (\w -> len w) (read_word term)) (\_ -> pure 0)
+```
+
+Lifts are written: a line of another monad is an error (E0235) whose `help:` names the function that converts it, `io.lift` for an `Io` line and `io.from` for a `Result` line. `IoResult`'s `Monad` and `Functor` laws are proved, and at run time an `IoResult` is the action it holds: its `do` blocks compile to the same code as `Io`'s.
+
 ## Authority capabilities
 
 An authority may be used any number of times, and dropped. An action built with one may be run any number of times, and gives only its result:

@@ -247,6 +247,19 @@ impl<'g> Compiler<'g> {
                     _ => h.clone(),
                 };
                 let h = &head;
+                // A value stored as its one field (an `IoResult`, a record
+                // of an action) applied to more arguments (the world, §14):
+                // that field applied to them.
+                if let Tm::Con(c) = h {
+                    let n = self.g.arity_con(*c);
+                    if spine.len() > n {
+                        if let Some(k) = self.g.unboxed_field(*c) {
+                            let np = self.g.arity_ty(self.g.cons[c.0 as usize].ty);
+                            let call = spine[n..].iter().fold((**spine[np + k].0).clone(), |c, (a, m)| Tm::App(Rc::new(c), (*a).clone(), Icit::Expl, *m, crate::core::Pos::NONE));
+                            return self.go(&call);
+                        }
+                    }
+                }
                 // A variable bound to a known function, called: the
                 // function, called directly.
                 if let Some((_, f)) = super::spec::known_var(h) {
@@ -1085,8 +1098,7 @@ fn world_taken(g: &Globals, ty: &Tm, body: Tm) -> Tm {
         t = crate::core::apply_closure(g, &c, crate::core::Val::var(n));
         n += 1;
     }
-    let is_action = matches!(crate::core::force_meta(g, t), crate::core::Val::TyCon(c, _) if Some(c) == g.well_known.io || Some(c) == g.well_known.io_once);
-    if !is_action {
+    if !stored_as_action(g, t, n) {
         return body;
     }
     let mut binders = Vec::new();
@@ -1099,6 +1111,31 @@ fn world_taken(g: &Globals, ty: &Tm, body: Tm) -> Tm {
     let app = Tm::App(Rc::new(crate::core::rename_free(inner, 0, &|v| v + 1)), Rc::new(Tm::Var(0)), Icit::Expl, Mult::Many, crate::core::Pos::NONE);
     let body = Tm::Lam(Rc::from("w"), Mult::Many, Icit::Expl, Rc::new(app));
     binders.into_iter().rev().fold(body, |b, (x, m, i)| Tm::Lam(x, m, i, Rc::new(b)))
+}
+
+/// Whether a value of type `t` (under `n` variables) is stored as an
+/// action: `Io a`, or a type with one constructor whose one field kept at
+/// run time is stored as one (`IoResult e a`, a record of an `Io (Result e
+/// a)`), which erasure leaves out (§13.1).
+fn stored_as_action(g: &Globals, mut t: crate::core::Val, n: usize) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        let crate::core::Val::TyCon(c, args) = crate::core::force_meta(g, t) else { return false };
+        if Some(c) == g.well_known.io || Some(c) == g.well_known.io_once {
+            return true;
+        }
+        // A type stored as itself, through its field, is no action.
+        if !seen.insert(c) {
+            return false;
+        }
+        let [con] = g.tys[c.0 as usize].ctors[..] else { return false };
+        let Some(k) = g.unboxed_field(con) else { return false };
+        // The field's type, in the context of the type's parameters and
+        // the earlier fields (unknown here).
+        let mut env: Vec<crate::core::Val> = args.iter().cloned().collect();
+        env.extend((0..k).map(|i| crate::core::Val::var(n + i)));
+        t = crate::core::eval(g, &crate::core::Env::from(env), &g.cons[con.0 as usize].fields[k].3);
+    }
 }
 
 /// The builtins compiled from code the compiler writes, not called in the

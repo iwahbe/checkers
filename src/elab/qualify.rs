@@ -122,7 +122,7 @@ impl Elab {
 
     /// How `module` refers to `m`, named `name`: unqualified, or with a
     /// qualifier, and whether that is unqualified.
-    fn referred_as(&self, module: &str, m: Marked, name: &str) -> (String, bool) {
+    pub(super) fn referred_as(&self, module: &str, m: Marked, name: &str) -> (String, bool) {
         let home = self.home_of(m).to_string();
         let Some(mi) = self.modules.get(module) else { return (format!("{home}.{name}"), false) };
         let sym = match m {
