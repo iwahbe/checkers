@@ -1,0 +1,16 @@
+error[E0450]: cannot prove lemma `from_promise`
+  --> promise_members.ck:11:13
+   |
+11 |     ensures at k == at h
+   |             ^^^^^^^^^^^^ `at k == at h`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `from_promise_list`
+  --> promise_members.ck:14:13
+   |
+14 |     ensures at k == at h
+   |             ^^^^^^^^^^^^ `at k == at h`
+   = note: Z3 gave up (unknown)
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+promise_members.ck: 2 errors, 0 warnings
