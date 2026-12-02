@@ -3822,11 +3822,14 @@ impl Elab {
                 // its arguments don't tell is the instance's own (#146).
                 Err(why) if why == "unknown" && self.use_fallback(&r) => {}
                 Err(why) => {
-                    // An unknown type in a reported mismatch, or compared with
-                    // an error, or a type with an error in it: that error's
-                    // (#627 c).
+                    // A type with an unknown in a reported mismatch, or
+                    // compared with an error, or a type with an error in it:
+                    // that error's (#627 c), whatever the search found. What
+                    // the unknown would have been decides the instance; what
+                    // the failed comparison left in its place (`\x -> ?a`
+                    // for a type constructor) is no type the program wrote.
                     let follows = r.tys.iter().any(|t| {
-                        (why == "unknown" && self.unknowns(r.lvl, t).iter().any(|m| self.follows_error(m)))
+                        self.unknowns(r.lvl, t).iter().any(|m| self.follows_error(m))
                             || (self.reported_error() && has_error(&zonk_metas(&self.g, r.lvl, &quote(&self.g, r.lvl, t))))
                     });
                     if follows {
