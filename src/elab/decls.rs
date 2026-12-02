@@ -1430,8 +1430,8 @@ impl Elab {
                 let ti = &self.g.tys[tid.0 as usize];
                 format!("{}.{}.{}", ti.module, ti.name, n.name)
             };
-            let ty = match self.class_mults.get(&key) {
-                Some(mults) => mult_params(&ty, mults),
+            let ty = match self.class_mults.get(&key).cloned() {
+                Some(mults) => self.mult_params(&mut cx.clone(), &ty, &mults),
                 None => ty,
             };
             let v = self.eval(&cx, &ty);
@@ -2324,6 +2324,28 @@ impl Elab {
             t = Tm::Pi(name, Mult::Many, Icit::Impl, Rc::new(ty), Rc::new(t), false);
         }
         t
+    }
+
+    /// A class function's field type with its `own` and `ghost` parameters
+    /// marked: the explicit parameters after its implicit type parameters,
+    /// in order. An `own` parameter of a function type is that function,
+    /// to call exactly once (§8.4), as in the function's signature.
+    fn mult_params(&self, cx: &mut Cx, t: &Tm, mults: &[Mult]) -> Tm {
+        let (x, m, i, a, b, o) = match t {
+            Tm::Pi(x, m, i @ Icit::Impl, a, b, o) => (x, *m, i, a.clone(), b, o),
+            Tm::Pi(x, m, i, a, b, o) if !mults.is_empty() => match mults[0] {
+                Mult::Many => (x, *m, i, a.clone(), b, o),
+                Mult::One => (x, Mult::One, i, self.fn_type(cx, a).map_or_else(|| a.clone(), Rc::new), b, o),
+                m => (x, m, i, a.clone(), b, o),
+            },
+            _ => return t.clone(),
+        };
+        let rest = if *i == Icit::Impl { mults } else { &mults[1..] };
+        let v = self.eval(cx, &a);
+        cx.bind(x, v, Mult::Zero);
+        let b = self.mult_params(cx, b, rest);
+        cx.pop();
+        Tm::Pi(x.clone(), m, *i, a, Rc::new(b), *o)
     }
 
     /// The implied clauses of the type `e` (#385), each bound in `cx` as a
@@ -3477,19 +3499,6 @@ fn head_meta(t: &Tm) -> Option<MetaId> {
 fn case_arms(c: &CaseTm) -> impl Iterator<Item = (usize, &Tm)> {
     let branches = c.branches.iter().map(|(_, n, b)| (*n, b));
     branches.chain(c.lits.iter().map(|(_, b)| (0, b))).chain(c.default.iter().map(|b| (0, b)))
-}
-
-/// A class function's field type with its `own` and `ghost` parameters
-/// marked: the explicit parameters after its implicit type parameters, in order.
-fn mult_params(t: &Tm, mults: &[Mult]) -> Tm {
-    match t {
-        Tm::Pi(x, m, Icit::Impl, a, b, o) => Tm::Pi(x.clone(), *m, Icit::Impl, a.clone(), Rc::new(mult_params(b, mults)), *o),
-        Tm::Pi(x, m, i, a, b, o) if !mults.is_empty() => {
-            let m = if mults[0] == Mult::Many { *m } else { mults[0] };
-            Tm::Pi(x.clone(), m, *i, a.clone(), Rc::new(mult_params(b, &mults[1..])), *o)
-        }
-        _ => t.clone(),
-    }
 }
 
 /// `p` as a call `pred a0 a1 …` with the refinement's subject (`Var 0`) as
