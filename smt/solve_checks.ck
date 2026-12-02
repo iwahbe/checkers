@@ -391,3 +391,8 @@ check solved NESTED 100000 == Proved
 check not_out NESTED 0 (worked NESTED 100000) == []
 check solved LONGER 100000 == GaveUp Incomplete
 check not_out LONGER 0 (worked LONGER 100000) == []
+
+# Their work, pinned: dropping any charge of the length pass, those of
+# the class lookups made before giving up among them, changes it.
+check worked NESTED 100000 == 4853
+check worked LONGER 100000 == 1431

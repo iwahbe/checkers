@@ -1,8 +1,7 @@
 ; A unit in the class of a part: `b`, a part of the measured `(seq.++ c b)`,
 ; is `(seq.unit x)`, so the concatenation's length is `c`'s and 1. No
-; `(seq.len b)` is written: `b`'s class is looked in as a part's, in the
-; round the concatenation is measured (a round sooner than if `b` were
-; looked at only once `LenConcat`'s atoms bring `(seq.len b)`).
+; `(seq.len b)` is written: `LenConcat`'s atoms bring it, the round after
+; walks it, and `b`'s class is looked in before giving up.
 (set-logic ALL)
 (declare-const b (Seq Int))
 (declare-const c (Seq Int))
