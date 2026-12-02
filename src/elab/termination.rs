@@ -88,9 +88,11 @@ impl Elab {
     /// of a call written here, so each is a call made here: by `cur_fn`, at
     /// `span`, the use.
     ///
-    /// A value a local holds is that local here (`Cx::quote_held`): the
-    /// calls in a `let`'s value are checked where it is defined, and a use
-    /// of the last of a chain of `let`s doesn't walk the whole chain again.
+    /// A value a local holds is that local here (`Cx::quote_held`), and so
+    /// is the part of an application a local holds (`a1.count`, `a1` a
+    /// part a `let` pattern takes from `walk a t`): the calls in a `let`'s
+    /// value are checked where it is defined, and a use of the last of a
+    /// chain of `let`s doesn't walk the whole chain again.
     pub fn spec_calls(&mut self, cx: &Cx, t: &Tm, span: Span) {
         let Some(caller) = self.cur_fn else { return };
         if !self.has_conditions(head_of(t)) {
@@ -198,11 +200,11 @@ impl Elab {
             // scrutinee's and its path condition a fact.
             Tm::Case(s, c) if lam == 0 => {
                 self.condition_apps_in(cx, path, arm, s, 0, out);
-                let sv = self.eval(cx, s);
+                let sv = self.fact(cx, s);
                 let is = |k: ConId| {
                     let (tt, ff) = (self.bool_lit(true), self.bool_lit(false));
                     let test = crate::core::CaseTm { branches: vec![(k, self.g.cons[k.0 as usize].fields.len(), tt)], lits: vec![], default: Some(ff), moot: Vec::new() };
-                    self.eval(cx, &Tm::Case(s.clone(), Rc::new(test)))
+                    self.fact(cx, &Tm::Case(s.clone(), Rc::new(test)))
                 };
                 let arm = |which: String, con: Option<ConId>, facts: Vec<Val>, fields: Vec<Val>, body: &Tm, out: &mut Vec<App>| {
                     let mut acx = cx.clone();

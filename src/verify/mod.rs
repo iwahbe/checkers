@@ -287,17 +287,21 @@ pub(crate) fn kept_name(dir: &std::path::Path, text: &[u8]) -> Option<String> {
 /// modules it imports and those of the instances its checking chose, #272),
 /// the standard library's text (all of it: its modules give one another, and
 /// every module, the well-known types), the Z3 release and the `ckc`
-/// executable. None for a module without its text, or depending on one.
-/// Computed once per program, and again if more modules have been loaded
-/// since (a key read while checking names the modules loaded then).
+/// executable. None for a module without its text, or depending on one, and
+/// for one that is being loaded or depends on one that is: what it depends
+/// on isn't all known yet. Computed again whenever what they stand for may
+/// have changed (`Elab::deps_version`): a key read while checking is kept
+/// only while no module is loaded or begun or finished, and no dependency
+/// recorded, since.
 pub fn module_keys(e: &Elab) -> crate::elab::ModuleKeys {
-    if let Some((n, keys)) = &*e.module_keys.borrow() {
-        if *n == e.modules.len() {
+    let now = e.deps_version();
+    if let Some((at, keys)) = &*e.module_keys.borrow() {
+        if *at == now {
             return keys.clone();
         }
     }
     let keys = std::rc::Rc::new(compute_module_keys(e));
-    *e.module_keys.borrow_mut() = Some((e.modules.len(), keys.clone()));
+    *e.module_keys.borrow_mut() = Some((now, keys.clone()));
     keys
 }
 
@@ -323,14 +327,13 @@ fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, ModuleKey>
         names.entry((std, m.to_string())).or_insert_with(|| kept_name(dir, text.as_bytes())).clone()
     };
     let std_number = text_number(&std_text);
-    let edges = |m: &str| {
-        let imports = e.module_deps.get(m).into_iter().flatten();
-        let instances = e.instance_deps.get(m).into_iter().flatten();
-        imports.chain(instances).filter(|d| !is_std(d)).cloned().collect::<Vec<String>>()
-    };
+    let edges = |m: &str| e.deps_of(m).filter(|d| !is_std(d)).cloned().collect::<Vec<String>>();
     let mut keys = HashMap::new();
     'modules: for m in e.modules.keys() {
         let Some(text) = e.sources.get(m) else { continue };
+        if e.is_loading(m) {
+            continue;
+        }
         let std = is_std(m);
         // Everything it depends on; a cycle through instances is fine.
         let mut seen = BTreeSet::new();
@@ -345,6 +348,9 @@ fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, ModuleKey>
         let mut disk = (|| Some(format!("{MODULE_HEADER}\n{tool}\nstd {}\nmodule {m} {}\n", name(std, "", &std_text)?, name(std, m, &text.text)?)))();
         for d in &seen {
             let Some(f) = e.sources.get(d) else { continue 'modules };
+            if e.is_loading(d) {
+                continue 'modules;
+            }
             process += &format!("uses {d} {}\n", text_number(&f.text));
             disk = disk.and_then(|k| Some(format!("{k}uses {d} {}\n", name(std, d, &f.text)?)));
         }

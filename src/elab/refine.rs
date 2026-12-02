@@ -911,7 +911,7 @@ impl Elab {
         for mut d in written {
             let at = d.cx.env.prefix(cx.lvl() + 1);
             for p in &pres {
-                let v = eval(&self.g, &at, &p.tm);
+                let v = self.stated(|| eval(&self.g, &at, &p.tm));
                 d.cx.assume(v);
             }
             match &mut self.ty_cond_defer {

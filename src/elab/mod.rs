@@ -231,6 +231,11 @@ pub struct Cx {
     /// quoted as its name (`held`), so a chain of `let`s isn't the whole
     /// chain again at each one.
     holding: crate::pmap::PMap<usize, PVec<usize>>,
+    /// The levels of the defined locals holding each application, by its
+    /// idents' hash (`crate::core::spine_idents`), outermost first: an
+    /// application with more eliminations (`a1.count`) is the local with
+    /// them (`held_part`).
+    holding_apps: crate::pmap::PMap<u64, PVec<usize>>,
     /// In the proof of a lemma that concludes a `forall`, the levels of its
     /// variables (#635): the goal's fresh values, at which a `forall` in
     /// scope is given (#912).
@@ -284,6 +289,11 @@ impl Cx {
             ls.push(l);
             self.holding.insert(k, ls);
         }
+        if let Some(k) = app_key(&val) {
+            let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
+            ls.push(l);
+            self.holding_apps.insert(k, ls);
+        }
         self.env.push(val);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
@@ -325,6 +335,15 @@ impl Cx {
                     self.holding.insert(k, ls);
                 }
             }
+            if let Some(k) = app_key(&self.env[l]) {
+                let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
+                ls.pop();
+                if ls.is_empty() {
+                    self.holding_apps.remove(&k);
+                } else {
+                    self.holding_apps.insert(k, ls);
+                }
+            }
         }
         self.env.truncate(n);
         self.names.truncate(n);
@@ -346,8 +365,31 @@ impl Cx {
     /// `v` quoted at this context's level, each value a local holds in it
     /// as that local (`held`); `v` itself as it is, even if one holds it.
     pub fn quote_held(&self, g: &crate::core::Globals, v: &Val) -> Tm {
-        let own = crate::core::shared_node(v);
-        crate::core::quote_by(g, self.lvl(), v, &|x: &Val| self.held(x).filter(|_| own.is_none() || crate::core::shared_node(x) != own))
+        crate::core::quote_by(g, self.lvl(), v, &Held { cx: self, own: crate::core::shared_node(v) })
+    }
+    /// The innermost defined local holding the longest proper prefix of
+    /// the application of `h` to `sp` (a copy of each of its parts), with
+    /// the prefix's length; not one holding `own`.
+    fn held_part(&self, h: &Head, sp: &[crate::core::Elim], own: Option<usize>) -> Option<(usize, usize)> {
+        use std::hash::{Hash, Hasher};
+        let ids = crate::core::spine_idents(h, sp);
+        // `ids[..=k]` is the application to `sp[..k]`.
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut keys = Vec::new();
+        for id in ids.iter().take(sp.len()) {
+            id.hash(&mut hasher);
+            keys.push(hasher.finish());
+        }
+        (1..keys.len()).rev().find_map(|k| {
+            let ls = self.holding_apps.get(&keys[k])?;
+            ls.iter().rev().copied().find(|&l| match &self.env[l] {
+                Val::Neutral(h2, sp2) => {
+                    sp2.len() == k && (own.is_none() || crate::core::shared_node(&self.env[l]) != own) && crate::core::spine_idents(h2, sp2) == ids[..=k]
+                }
+                _ => false,
+            })
+            .map(|l| (l, k))
+        })
     }
     pub fn assume(&mut self, fact: Val) {
         self.facts.push((self.locals.len(), fact));
@@ -362,6 +404,37 @@ impl Cx {
     /// The levels of the λ-bound locals, outermost first.
     pub fn bound(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
         self.bound.iter().copied()
+    }
+}
+
+/// The key of an application a local holds (`Cx::holding_apps`): the hash
+/// of its idents, if each of its parts has one.
+fn app_key(v: &Val) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let Val::Neutral(h, sp) = v else { return None };
+    let ids = crate::core::spine_idents(h, sp);
+    if sp.is_empty() || ids.len() != sp.len() + 1 {
+        return None;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for id in &ids {
+        id.hash(&mut hasher);
+    }
+    Some(hasher.finish())
+}
+
+/// The values the locals of `cx` hold, for `Cx::quote_held`: not `own`.
+struct Held<'a> {
+    cx: &'a Cx,
+    own: Option<usize>,
+}
+
+impl crate::core::Holds for Held<'_> {
+    fn whole(&self, x: &Val) -> Option<usize> {
+        self.cx.held(x).filter(|_| self.own.is_none() || crate::core::shared_node(x) != self.own)
+    }
+    fn part(&self, h: &Head, sp: &[crate::core::Elim]) -> Option<(usize, usize)> {
+        self.cx.held_part(h, sp, self.own)
     }
 }
 
@@ -821,12 +894,17 @@ pub struct Elab {
     pub base_dir: Option<std::path::PathBuf>,
     /// Imported program modules (not the standard library), dependencies first.
     pub user_modules: Vec<String>,
-    /// Each module's imports, by name (for #628's keys).
-    pub module_deps: HashMap<String, Vec<String>>,
+    /// Each module's imports, by name (for #628's keys; `add_import`).
+    module_deps: HashMap<String, Vec<String>>,
     /// The modules of the instances each module's checking chose, other
-    /// than its own (#628's keys, #272): an instance is found wherever its
-    /// module is loaded, so it may be in a module not imported.
-    pub instance_deps: HashMap<String, std::collections::BTreeSet<String>>,
+    /// than its own (#628's keys, #272; `add_instance_dep`): an instance is
+    /// found wherever its module is loaded, so it may be in a module not
+    /// imported.
+    instance_deps: HashMap<String, std::collections::BTreeSet<String>>,
+    /// Changes whenever what modules' keys stand for may have changed: a
+    /// module loaded, a dependency recorded, a module begun or finished
+    /// (`deps_version`).
+    deps_changes: usize,
     /// The package of each module of a dependency (#608); others are the
     /// program's own package, or `std`.
     pub module_pkg: HashMap<String, String>,
@@ -918,9 +996,9 @@ pub struct Elab {
     /// module's functions run at compile time only once it is proved
     /// (§8.9).
     pub module_proofs: std::cell::RefCell<HashMap<String, crate::verify::Verified>>,
-    /// Modules' keys (`verify::module_keys`), with how many modules were
-    /// loaded when they were computed.
-    pub module_keys: std::cell::RefCell<Option<(usize, ModuleKeys)>>,
+    /// Modules' keys (`verify::module_keys`), with the `deps_version` they
+    /// were computed at.
+    pub module_keys: std::cell::RefCell<Option<((usize, usize), ModuleKeys)>>,
     /// The modules being proved now: their functions don't run yet.
     pub proving: std::cell::RefCell<HashSet<String>>,
     /// Terms the prover's translator left out because their parts' sorts
@@ -1466,7 +1544,40 @@ impl Elab {
             completing: None,
             module_deps: HashMap::new(),
             instance_deps: HashMap::new(),
+            deps_changes: 0,
         }
+    }
+
+    /// Module `m` imports module `dep`.
+    pub fn add_import(&mut self, m: &str, dep: &str) {
+        self.module_deps.entry(m.to_string()).or_default().push(dep.to_string());
+        self.deps_changes += 1;
+    }
+
+    /// Module `m`'s checking chose an instance of module `dep`.
+    pub fn add_instance_dep(&mut self, m: &str, dep: &str) {
+        if self.instance_deps.entry(m.to_string()).or_default().insert(dep.to_string()) {
+            self.deps_changes += 1;
+        }
+    }
+
+    /// The modules `m` depends on directly: those it imports, and those of
+    /// the instances its checking chose.
+    pub fn deps_of<'a>(&'a self, m: &str) -> impl Iterator<Item = &'a String> + 'a {
+        let imports = self.module_deps.get(m).into_iter().flatten();
+        imports.chain(self.instance_deps.get(m).into_iter().flatten())
+    }
+
+    /// Is module `m` being loaded now? What it depends on isn't all known
+    /// until it is loaded.
+    pub fn is_loading(&self, m: &str) -> bool {
+        self.loading.iter().any(|l| l == m)
+    }
+
+    /// Different whenever modules' keys (`verify::module_keys`) may be:
+    /// more modules, a dependency recorded, a module begun or finished.
+    pub fn deps_version(&self) -> (usize, usize) {
+        (self.modules.len(), self.deps_changes)
     }
 
     pub fn err(&mut self, d: Diagnostic) {
@@ -2969,7 +3080,7 @@ impl Elab {
                 def: if cx.locals[l].bound { None } else { Some(rep(l, &cx.env[l])) },
             })
             .collect();
-        let facts = cx.facts.iter().map(|(_, v)| rep(cx.lvl(), v)).collect();
+        let facts = cx.facts.iter().map(|(_, v)| self.rep_deep_in_as(givens, cx.lvl(), v, true)).collect();
         let goal = rep(cx.lvl(), &goal);
         Obligation { module: module.to_string(), span, kind, text, ctx, facts, goal, only_if_nat, owner, reps: self.rep_pairs_in(givens), notes: Vec::new(), fresh: cx.goal_vars.clone() }
     }
@@ -3231,7 +3342,8 @@ impl Elab {
             return Vec::new();
         }
         let prefix = cx.env.prefix(at);
-        let args: Vec<Val> = args.iter().map(|a| eval(&self.g, &prefix, a)).collect();
+        // The predicates as stated, of the arguments as written.
+        let args: Vec<Val> = self.stated(|| args.iter().map(|a| eval(&self.g, &prefix, a)).collect());
         let shown = self.shown_operand(cx, &subject);
         self.alias_chain(Some(cx), *d, args)
             .into_iter()
@@ -3241,7 +3353,7 @@ impl Elab {
                 let text = rename_words(&c.pred.text, &self.alias_names(cx, c.alias, &c.args, &shown));
                 let mut env = c.args;
                 env.push(subject.clone());
-                (self.inst_pred(&c.pred, env), text, c.alias, c.path)
+                (self.fact_pred(&c.pred, env), text, c.alias, c.path)
             })
             .collect()
     }
@@ -3282,6 +3394,25 @@ impl Elab {
     /// Instantiate a predicate over `binders ++ [result]` with values.
     pub fn inst_pred(&self, p: &Pred, env: Vec<Val>) -> Val {
         eval(&self.g, &crate::core::Env::from(env), &p.tm)
+    }
+
+    /// A fact in scope (§7.1) is the proposition as stated: `f` (which
+    /// evaluates it) run with no definition unfolded, so its calls stay
+    /// calls. Computing it could make it its truth value: `steps c 100000
+    /// == 100000` would be `True`, which tells the prover nothing. Forcing
+    /// the fact still computes it, where the type checker needs its value.
+    pub fn stated<T>(&self, f: impl FnOnce() -> T) -> T {
+        crate::core::without_delta(&self.g, f)
+    }
+
+    /// Term `t`, over `cx`, as a fact: `stated`.
+    pub fn fact(&self, cx: &Cx, t: &Tm) -> Val {
+        self.stated(|| self.eval(cx, t))
+    }
+
+    /// Predicate `p` at `env`, as a fact: `stated`.
+    pub fn fact_pred(&self, p: &Pred, env: Vec<Val>) -> Val {
+        self.stated(|| self.inst_pred(p, env))
     }
 
     /// Is local `l` known at compile time (§8.9)? A `comptime` parameter or
