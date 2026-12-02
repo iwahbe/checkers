@@ -7,9 +7,15 @@ use crate::source::Span;
 use crate::elab::Elab;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// Uses, in increasing order: a path that uses a variable more takes the
+/// larger, so the largest of a `match`'s arms stands for them all.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Count {
     Zero,
+    /// Of a variable being matched on, inside the `match`: its parts (the
+    /// fields its arm binds, theirs in turn) are used, any number of them,
+    /// any number of times. Together they use it once (§8.4).
+    Part,
     One,
     Many,
 }
@@ -18,6 +24,7 @@ impl Count {
     fn add(self, o: Count) -> Count {
         match (self, o) {
             (Count::Zero, x) | (x, Count::Zero) => x,
+            (Count::Part, Count::Part) => Count::Part,
             _ => Count::Many,
         }
     }
@@ -25,6 +32,8 @@ impl Count {
         match (self, m) {
             (_, Mult::Zero) | (Count::Zero, _) => Count::Zero,
             (c, Mult::One) => c,
+            // The parts' own uses are their binders'.
+            (Count::Part, Mult::Many) => Count::Part,
             (_, Mult::Many) => Count::Many,
         }
     }
@@ -42,6 +51,10 @@ struct Binder {
     resource: Option<String>,
     /// A constructor's field, bound by a `match`: its constructor and index.
     field: Option<(ConId, usize)>,
+    /// A field bound by a `match` on a variable: that variable, or the one
+    /// it is a part of in turn (its level). A use of the field is a use of
+    /// the variable's parts.
+    part_of: Option<usize>,
 }
 
 struct U<'a> {
@@ -58,6 +71,10 @@ struct U<'a> {
     result_holds: std::cell::RefCell<std::collections::HashMap<DefId, bool>>,
     /// Each `ghost` field read seen: its constructor, its index and the read.
     ghost_reads: Vec<(ConId, usize, Option<Span>)>,
+    /// The variables (levels) being matched on by the `match`es whose arms
+    /// are being checked: whether their parts are used is decided at each
+    /// one's `match`, not in a `match` inside its arm.
+    matching: BTreeSet<usize>,
 }
 
 /// What a term uses at run time.
@@ -324,7 +341,7 @@ impl U<'_> {
     fn under_field(&mut self, name: &crate::core::Name, mult: Mult, body: &Tm, lambda: bool, field: Option<(ConId, usize)>) -> Counts {
         let span = self.e.binder_span(name);
         let resource = if lambda { self.e.lam_resource(name) } else { None };
-        self.binders.push(Binder { name: name.to_string(), mult, span, lambda, resource, field });
+        self.binders.push(Binder { name: name.to_string(), mult, span, lambda, resource, field, part_of: None });
         let c = self.go(body);
         self.close(&c);
         self.binders.pop();
@@ -353,7 +370,11 @@ impl U<'_> {
         match t {
             Tm::Var(i) => {
                 let lvl = self.binders.len() - 1 - i;
-                Counts { uses: BTreeMap::from([(lvl, Count::One)]), ghost: BTreeSet::new() }
+                let mut uses = BTreeMap::from([(lvl, Count::One)]);
+                if let Some(whole) = self.binders[lvl].part_of {
+                    uses.insert(whole, Count::Part);
+                }
+                Counts { uses, ghost: BTreeSet::new() }
             }
             // An unsolved meta (an error was reported) uses nothing.
             Tm::App(..) if head_is_meta(t) => self.zero(),
@@ -424,8 +445,8 @@ impl U<'_> {
                 }
                 c
             }
-            // A `match` on a variable: each arm uses it on its own (§8.4),
-            // taken apart or whole.
+            // A `match` on a variable uses it in each arm, taken apart or
+            // whole (§8.4): not once before them.
             Tm::Case(s, c) => match &**s {
                 Tm::Var(i) if self.binders[self.binders.len() - 1 - i].mult != Mult::Zero => {
                     let lvl = self.binders.len() - 1 - i;
@@ -579,10 +600,14 @@ impl U<'_> {
     }
 
     /// A `match`'s arms. `on`: the variable matched on, if it is one (its
-    /// level): an arm uses it once by taking it apart (using its fields, or
-    /// neither them nor it), and as often as it uses it whole besides. Each
-    /// arm decides for itself, whatever the others do with its parts.
+    /// level). Each arm uses it once by taking it apart (using its parts,
+    /// or nothing of it: matching consumes it), and as often as it uses it
+    /// whole besides, whatever the other arms do (§8.4).
     fn case(&mut self, c: &CaseTm, on: Option<usize>) -> Counts {
+        // The variable whose parts the fields bound here are: a field's
+        // fields are parts of the variable the field is a part of.
+        let whole = on.map(|l| self.binders[l].part_of.unwrap_or(l));
+        let outer = on.is_some_and(|l| self.matching.insert(l));
         let mut results: Vec<Counts> = Vec::new();
         // Per result, the variables that hold no resource in that arm.
         let mut moots: Vec<Vec<usize>> = Vec::new();
@@ -604,7 +629,7 @@ impl U<'_> {
             for k in 0..*n {
                 let (name, m) = fields.get(k).cloned().unwrap_or_else(|| (format!("$field{k}"), Mult::Many));
                 let mult = if m == Mult::Zero { Mult::Zero } else { Mult::Many };
-                self.binders.push(Binder { name, mult, span: None, lambda: false, resource: None, field: Some((*con, k)) });
+                self.binders.push(Binder { name, mult, span: None, lambda: false, resource: None, field: Some((*con, k)), part_of: whole });
             }
             let mut r = self.go(body);
             for lvl in start..self.binders.len() {
@@ -613,23 +638,31 @@ impl U<'_> {
                 }
             }
             self.binders.truncate(start);
-            let parts = r.uses.split_off(&start);
-            if let Some(on) = on {
-                self.taken_apart(&mut r, on, parts.values().any(|x| *x != Count::Zero));
-            }
+            r.uses.split_off(&start);
             for l in &moot {
                 self.binders[*l].mult = Mult::One;
             }
             results.push(r);
             moots.push(moot);
         }
-        for body in c.lits.iter().map(|(_, b)| b).chain(&c.default).filter(|b| !matches!(b, Tm::Error)) {
-            let mut r = self.go(body);
-            if let Some(on) = on {
-                self.taken_apart(&mut r, on, false);
+        for (_, body) in &c.lits {
+            if !matches!(body, Tm::Error) {
+                results.push(self.go(body));
+                moots.push(Vec::new());
             }
-            results.push(r);
+        }
+        if let Some(d) = c.default.as_ref().filter(|d| !matches!(d, Tm::Error)) {
+            results.push(self.go(d));
             moots.push(Vec::new());
+        }
+        if let Some(on) = on.filter(|_| outer) {
+            self.matching.remove(&on);
+            // Taken apart, or not used at all: once, by this `match`.
+            for r in &mut results {
+                if count(r, on) <= Count::Part {
+                    r.uses.insert(on, Count::One);
+                }
+            }
         }
         // Branches without code (errors already reported) don't constrain usage.
         let mut out = self.zero();
@@ -651,42 +684,20 @@ impl U<'_> {
                 out.uses.insert(lvl, Count::One);
                 continue;
             };
-            if mult == Mult::One && all.iter().any(|x| *x != first) && !self.reported {
+            // A variable matched on outside: its arms decide (§8.4).
+            if mult == Mult::One && all.iter().any(|x| *x != first) && !self.reported && !self.matching.contains(&lvl) {
                 let has_one = all.contains(&Count::One);
                 let has_zero = all.contains(&Count::Zero);
                 if has_one && has_zero {
                     self.report(lvl, Count::One, true);
                 }
             }
-            let k = all.iter().copied().fold(Count::Zero, |a, b| match (a, b) {
-                (Count::Many, _) | (_, Count::Many) => Count::Many,
-                (Count::One, _) | (_, Count::One) => Count::One,
-                _ => Count::Zero,
-            });
+            let k = all.iter().copied().max().unwrap_or(Count::Zero);
             if k != Count::Zero {
                 out.uses.insert(lvl, k);
             }
         }
         out
-    }
-}
-
-impl U<'_> {
-    /// An arm's uses of the variable `on` it matches on: once if it uses
-    /// its fields (`parts`), and as often as it uses it whole besides. An
-    /// arm that uses neither has used it once too, by matching it: a value
-    /// used exactly once is consumed there.
-    fn taken_apart(&self, r: &mut Counts, on: usize, parts: bool) {
-        let whole = count(r, on);
-        let mut n = whole.add(if parts { Count::One } else { Count::Zero });
-        if n == Count::Zero && self.binders[on].mult == Mult::One {
-            n = Count::One;
-        }
-        if n == Count::Zero {
-            r.uses.remove(&on);
-        } else {
-            r.uses.insert(on, n);
-        }
     }
 }
 
@@ -724,14 +735,14 @@ fn head_is_con(t: &Tm) -> bool {
 
 /// Check the body (a λ over the function's parameters) of `did`.
 pub fn check_fn(e: &mut Elab, did: DefId, body: &Tm) {
-    let mut u = U { e, did, binders: Vec::new(), reported: false, copied_by: Default::default(), result_holds: Default::default(), ghost_reads: Vec::new() };
+    let mut u = U { e, did, binders: Vec::new(), reported: false, copied_by: Default::default(), result_holds: Default::default(), ghost_reads: Vec::new(), matching: BTreeSet::new() };
     // The function's own parameters; a lambda after them is a closure it
     // returns, which may be called any number of times (#658).
     let limit = u.e.fn_meta.get(&did).map_or(usize::MAX, |m| m.n_binders());
     let mut t = body;
     let mut n = 0;
     while let (Tm::Lam(x, m, _, b), true) = (t, n < limit) {
-        u.binders.push(Binder { name: x.to_string(), mult: *m, span: u.e.binder_span(x), lambda: false, resource: None, field: None });
+        u.binders.push(Binder { name: x.to_string(), mult: *m, span: u.e.binder_span(x), lambda: false, resource: None, field: None, part_of: None });
         t = b;
         n += 1;
     }
