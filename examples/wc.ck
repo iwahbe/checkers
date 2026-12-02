@@ -13,7 +13,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.files (Fs, File, IoError)
-import std.string (format)
+import std.string (format, debug, from_utf8_all)
 
 record Counts
     lines~Nat
@@ -65,10 +65,10 @@ partial fn count_file f in_word acc -> r : f~File, in_word~Bool, acc~Counts, r~I
 fn render c name -> s : c~Counts, name~String, s~String
     format"{c.lines} {c.words} {c.bytes} {name}"
 
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { fs, term } = sys
-    match args
-        []    ->
+    match from_utf8_all args
+        Ok []    ->
             do
                 input <- terminal.stdin term
                 counted <- count_file input False (Counts 0 0 0)
@@ -81,8 +81,12 @@ export partial fn main args sys -> code : args~List String, sys~System, code~Io 
                         do
                             terminal.eprint_line ("wc: " ++ files.describe e) term
                             pure (Failure 1)
-        paths ->
+        Ok paths ->
             report paths Success fs term
+        Err b    ->
+            do
+                terminal.eprint_line ("wc: the argument " ++ debug b ++ " isn't UTF-8") term
+                pure (Failure 2)
 
 partial fn report paths status fs term -> code : paths~List String, status~ExitCode,
                                                  fs~Fs, term~Term, code~Io ExitCode

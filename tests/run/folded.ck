@@ -34,7 +34,7 @@ fn by_hand x -> r : x~Int, r~Int
 fn line n sys : n~Int, sys~System
     terminal.print_line (debug n) sys.term
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         line (under (blackbox 5)) sys
         line (under_number (blackbox 4000000)) sys

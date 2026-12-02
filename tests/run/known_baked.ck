@@ -26,7 +26,7 @@ let WORD = twice "ab"
 
 let PAIR = Pair 7 (twice "cd")
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         terminal.print_line (debug NUMBERS) term

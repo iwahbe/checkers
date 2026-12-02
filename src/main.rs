@@ -133,8 +133,8 @@ fn not_utf8(a: &std::ffi::OsStr) -> u8 {
 }
 
 fn cli(os_args: &[std::ffi::OsString]) -> u8 {
-    // A program's arguments that aren't UTF-8 get replacement characters
-    // (§13.4), as the runtime's entry gives them to a built executable.
+    // `ckc`'s own arguments are UTF-8 (checked below); a program's are
+    // given to it as bytes (§13.4), so their text here is only counted.
     let args: Vec<String> = os_args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     // Options before the file (after it, arguments are the program's):
     // `--no-cache`, and the packages of this build (#608).
@@ -144,6 +144,8 @@ fn cli(os_args: &[std::ffi::OsString]) -> u8 {
         return not_utf8(a);
     }
     let mut kept: Vec<String> = Vec::new();
+    // Each kept argument's bytes: a program run gets them as they are (§13.4).
+    let mut kept_bytes: Vec<Vec<u8>> = Vec::new();
     let mut pkgs = checkers::elab::stdlib::Packages::default();
     let mut uses: Vec<(String, Vec<String>)> = Vec::new();
     let mut i = 0;
@@ -180,6 +182,7 @@ fn cli(os_args: &[std::ffi::OsString]) -> u8 {
             NO_CACHE.store(true, std::sync::atomic::Ordering::Relaxed);
         } else {
             kept.push(args[i].clone());
+            kept_bytes.push(os_args[i].as_encoded_bytes().to_vec());
         }
         i += 1;
     }
@@ -209,7 +212,7 @@ fn cli(os_args: &[std::ffi::OsString]) -> u8 {
         }
     }
     let code = match args.first().map(String::as_str) {
-        Some("run") => return run(&args[1..]),
+        Some("run") => return run(&args[1..], &kept_bytes[1..]),
         Some("build") => return build(&args[1..]),
         Some("stage") => return stage(&args[1..]),
         Some("check") => check(&args[1..]),
@@ -260,7 +263,9 @@ fn checked(command: &str, args: &[String], shown: impl Fn(&checkers::Checked) ->
     0
 }
 
-fn run(args: &[String]) -> u8 {
+/// `ckc run`: `args` after the command, and the bytes of each, which the
+/// program gets after its file.
+fn run(args: &[String], bytes: &[Vec<u8>]) -> u8 {
     let mut threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let mut args = args;
     loop {
@@ -298,7 +303,9 @@ fn run(args: &[String]) -> u8 {
         Err(_) => return 2,
     };
     use_cache(path);
-    let ran = checkers::run(path, &text, &checkers::dir_of(path), &args[1..], threads);
+    // Options are taken from the front, so the program's are the last.
+    let program = &bytes[bytes.len() - (args.len() - 1)..];
+    let ran = checkers::run(path, &text, &checkers::dir_of(path), program, threads);
     eprint!("{}", ran.report);
     ran.code
 }

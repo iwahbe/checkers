@@ -25,7 +25,7 @@ let TWO = wrap [2]
 fn by_hand b -> p : b~Bool, p~(List Int -> List Int, Int)
     if b then ONE else TWO
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let (f, _) = pick (blackbox True)
         let (g, _) = by_hand (blackbox False)

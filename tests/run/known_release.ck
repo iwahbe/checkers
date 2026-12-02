@@ -16,7 +16,7 @@ fn spin n -> r : n~Nat, r~Int
 
 let FAR = spin 20000000
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug FAR) sys.term
         pure Success

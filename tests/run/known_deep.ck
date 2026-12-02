@@ -24,7 +24,7 @@ fn sum c acc -> n : c~Chain, acc~Nat, n~Nat
         End      -> acc
         Link r k -> sum r (acc + k)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug (sum (known (grow End 1000000)) 0)) sys.term
         pure Success

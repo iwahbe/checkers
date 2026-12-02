@@ -30,6 +30,19 @@ export fn concat parts -> s : parts~List String, s~String
 export fn from_utf8 b -> r : b~Bytes, r~Option String
     __builtin
 
+# Each of `bs` as a string, or `Err b` with the first of them, `b`, that
+# isn't UTF-8: a program's arguments (`main`'s `args`) as text.
+export fn from_utf8_all bs -> r : bs~List Bytes, r~Result Bytes (List String)
+    match bs
+        []        -> Ok []
+        b :: rest ->
+            match from_utf8 b
+                None   -> Err b
+                Some s ->
+                    match from_utf8_all rest
+                        Ok ss -> Ok (s :: ss)
+                        Err e -> Err e
+
 # The characters of a string, in order.
 export fn chars s -> cs : s~String, cs~List Char
     __builtin

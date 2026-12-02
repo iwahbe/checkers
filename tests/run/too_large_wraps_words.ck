@@ -11,7 +11,7 @@ import std.string (debug)
 fn name i -> r : i~Nat, r~String
     debug i
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let xs = array.init 2305843009213693952 name
         terminal.print_line (debug (len xs)) sys.term

@@ -57,7 +57,7 @@ fn negated xs -> r : xs~Array U16, r~Array Int
 fn twos xs -> r : xs~Array I8, r~Array U8
     array.map (\x -> 2) xs
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
         let u8 = of_u8 [0, 1, 255]

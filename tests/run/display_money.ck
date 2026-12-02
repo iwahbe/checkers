@@ -27,7 +27,7 @@ instance Display Money
             let c = m.cents % 100
             "$" ++ Display.display (m.cents / 100) [] ++ "." ++ (if c < 10 then "0" else "") ++ Display.display c []
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
         let price = Money 1250

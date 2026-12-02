@@ -33,7 +33,7 @@ fn line a b sys : a~Int, b~Int, sys~System
     let s = debug (pick a b) ++ " " ++ debug (pick_int a b) ++ " " ++ debug (step a b) ++ " " ++ debug (step_int a b)
     terminal.print_line s sys.term
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         # Given through `blackbox`, or the calls would be computed when compiling.
         line (blackbox 3) (blackbox 4) sys

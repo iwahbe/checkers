@@ -83,7 +83,7 @@ instance Hole Sizes a
     fn hole s x os
         s
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
         let name = "<Ann>"

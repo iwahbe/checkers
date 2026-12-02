@@ -10,7 +10,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (if len args + 21 * 2 == 42 then "no arguments" else "arguments") sys.term
         pure Success

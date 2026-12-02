@@ -15,7 +15,7 @@ fn upto n -> xs : n~Nat, xs~List Nat
         0 -> []
         _ -> n :: upto (n - 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let System { term, sched } = sys
         r <- future.fork sched (pure (length (map (+ 1) (upto 1000000))))

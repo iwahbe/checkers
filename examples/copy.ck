@@ -8,12 +8,13 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.files (Fs, File, IoError)
+import std.string (debug, from_utf8_all)
 
 # `partial` because it calls `copy_blocks`, which reads until end of file.
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { fs, term } = sys
-    match args
-        [src, dst] ->
+    match from_utf8_all args
+        Ok [src, dst] ->
             do
                 opened <- files.open src fs
                 created <- files.create dst fs
@@ -33,9 +34,13 @@ export partial fn main args sys -> code : args~List String, sys~System, code~Io 
                             files.close output
                             fail src e term
                     (Err e, Err _)        -> fail src e term
-        _          ->
+        Ok _          ->
             do
                 terminal.eprint_line "usage: copy SRC DST" term
+                pure (Failure 2)
+        Err b         ->
+            do
+                terminal.eprint_line ("copy: the argument " ++ debug b ++ " isn't UTF-8") term
                 pure (Failure 2)
 
 # How much to read at a time.

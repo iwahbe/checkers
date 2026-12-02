@@ -1,5 +1,6 @@
 //! Command-line arguments that aren't UTF-8 (SPEC §13.4, §15.1), which a
-//! golden run case can't give: its `.args` file is text.
+//! golden run case can't give: its `.args` file is text. A program gets
+//! each argument's bytes as they are; `ckc`'s own must be UTF-8.
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -16,10 +17,10 @@ fn not_utf8() -> &'static OsStr {
 }
 
 /// What the program prints for the arguments `a` and `b\xffc`.
-const PRINTED: &str = "[\"a\", \"b\u{fffd}c\"]\n";
+const PRINTED: &str = "[b\"a\", b\"b\\xffc\"]\n";
 
 #[test]
-fn ckc_run_gives_the_program_replacement_characters() {
+fn ckc_run_gives_the_program_the_bytes() {
     let out = ckc().args(["run", "tests/run/print_args.ck", "a"]).arg(not_utf8()).output().expect("run ckc");
     assert_eq!(String::from_utf8_lossy(&out.stderr), "");
     assert_eq!(String::from_utf8_lossy(&out.stdout), PRINTED);
@@ -27,7 +28,7 @@ fn ckc_run_gives_the_program_replacement_characters() {
 }
 
 #[test]
-fn a_built_program_gets_replacement_characters() {
+fn a_built_program_gets_the_bytes() {
     let dir = std::env::temp_dir().join(format!("checkers-args-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let exe = dir.join("print_args");
@@ -59,5 +60,13 @@ fn an_option_that_isnt_utf8_is_an_error() {
         .expect("run ckc");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "");
     assert_eq!(String::from_utf8_lossy(&out.stderr), "error: argument `\\xff` isn't UTF-8\n");
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn a_program_reports_an_argument_that_isnt_utf8() {
+    let out = ckc().args(["run", "examples/wc.ck", "a"]).arg(not_utf8()).output().expect("run ckc");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "wc: the argument b\"b\\xffc\" isn't UTF-8\n");
     assert_eq!(out.status.code(), Some(2));
 }

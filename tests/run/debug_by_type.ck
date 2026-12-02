@@ -60,7 +60,7 @@ fn shown_in xs -> s : Functor f, xs~f String, s~String
 fn twice x -> s : x~a, s~String
     shown [x, x]
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
         terminal.print_line (debug (Meters 3)) t

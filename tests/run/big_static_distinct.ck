@@ -7,7 +7,7 @@ import std.io (Io)
 import std.terminal
 import std.string (debug)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let n = len args
         terminal.print_line (debug (n + 1180591620717411303424)) sys.term

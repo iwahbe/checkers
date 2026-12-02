@@ -4,7 +4,7 @@ module main_pre_nested
 import std.system (System, ExitCode)
 import std.io (Io)
 
-type Some = a~List String, a != []
+type Some = a~List Bytes, a != []
 
 type Named = a~Some
 

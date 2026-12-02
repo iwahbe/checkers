@@ -27,7 +27,7 @@ fn by_match a o -> r : a~Int, o~Option Int, r~(Int -> Int)
         None   -> \x -> x - a
         Some p -> \x -> x - a - p
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let n = len args
         let f = by_number (n + 1)

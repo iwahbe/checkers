@@ -78,12 +78,12 @@ fn mono xs i n last -> r : xs~Bytes, i~Nat, i <= len xs, n~Nat, last~Decimal, r~
     else
         (n, last)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term } = sys
     let xs = input 150000 []
     let (n, last) = match args
-        ["mono"] -> mono xs 0 0 (scaled 0 0)
-        _        -> generic xs 0 (scaled 0 0)
+        [b"mono"] -> mono xs 0 0 (scaled 0 0)
+        _         -> generic xs 0 (scaled 0 0)
     do
         terminal.print_line format"{n} numbers, the last {render last}" term
         pure Success

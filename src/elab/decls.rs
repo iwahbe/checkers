@@ -888,19 +888,20 @@ impl Elab {
     fn main_mismatches(&mut self, cx: &Cx, params: &[(Name, Val)], result_name: &str, res: &Val) -> Vec<String> {
         let ty = |e: &Self, m: &str, n: &str| e.g.tys.iter().position(|t| &*t.module == m && &*t.name == n).map(|i| Val::TyCon(TyId(i as u32), vec![].into()));
         let wk = self.g.well_known.clone();
-        let (Some(system), Some(exit), Some(string), Some(list)) =
-            (ty(self, "std.system", "System"), ty(self, "std.system", "ExitCode"), wk.string, wk.list)
+        let (Some(system), Some(exit), Some(_), Some(list)) =
+            (ty(self, "std.system", "System"), ty(self, "std.system", "ExitCode"), wk.bytes, wk.list)
         else {
             return Vec::new();
         };
-        let args = Val::TyCon(list, vec![Val::TyCon(string, vec![].into())].into());
+        // The arguments as the operating system gives them: bytes (§13.4).
+        let args = Val::TyCon(list, vec![self.bytes()].into());
         let lvl = cx.lvl();
         let mut wrong: Vec<String> = Vec::new();
         if params.len() != 2 {
             let plural = if params.len() == 1 { "" } else { "s" };
             wrong.push(format!("it takes {} parameter{plural}, not 2", params.len()));
         } else {
-            for ((name, have), (want, shown)) in params.iter().zip([(args, "List String"), (system, "System")]) {
+            for ((name, have), (want, shown)) in params.iter().zip([(args, "List Bytes"), (system, "System")]) {
                 if unify(&self.g, lvl, &want, have).is_err() {
                     let is = self.show_val(cx, have);
                     let why = if crate::core::plain(&is) == "Bool" { " (a name alone among the constraints is a condition, so a `Bool`)" } else { "" };
@@ -924,7 +925,7 @@ impl Elab {
         for w in &wrong[1..] {
             d = d.with_note(w.clone());
         }
-        d = d.with_note("`main` is `fn main args sys -> code : args~List String, sys~System, code~Io ExitCode`; a type left out is that one");
+        d = d.with_note("`main` is `fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode`; a type left out is that one");
         self.err(match help {
             Some(h) => d.with_help(h),
             None => d,

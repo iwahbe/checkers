@@ -23,7 +23,7 @@ instance Weigh Int
 fn by_clause xs -> n : Seq s, xs~s, n~Int
     weigh 2 xs
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         terminal.print_line (debug (weigh True [1, 2, 3])) term

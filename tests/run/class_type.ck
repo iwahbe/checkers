@@ -50,7 +50,7 @@ instance Packed Bool
 fn row x n -> r : Packed a, x~a, n~Nat, r~Array (Packed.Elem a), len r == n
     array.repeat n (Packed.elem x)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
         terminal.print_line (display (Money 1250) [Cents]) t

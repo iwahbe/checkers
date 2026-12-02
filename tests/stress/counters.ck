@@ -20,7 +20,7 @@ fn bump c k sched -> u : c~Cown Nat, k~Nat, sched~Sched, u~Io Unit
                 pure (n + 1)
             bump c (k - 1) sched
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, sched } = sys
     do
         a <- cown.new 0 sched

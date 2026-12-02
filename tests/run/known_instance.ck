@@ -58,7 +58,7 @@ check size [[True], [False, True]] == 2 and describe (Box 3) == "Box 3"
 fn bools xs -> n : xs~List (List Bool), n~Int
     size xs
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
         terminal.print_line (debug (size True)) t

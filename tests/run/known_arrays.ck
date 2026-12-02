@@ -33,7 +33,7 @@ let WORDS = array.from_list ["one", "two"]
 
 let BYTES = bytes [1, 255]
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         terminal.print_line (debug (array.set SMALL 0 9) ++ " " ++ debug SMALL) term

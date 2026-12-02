@@ -15,7 +15,7 @@ fn single x -> xs : x~a, xs~Array a
 fn boxed b x -> xs : b~Bool, x~(if b then U8 else Int), xs~Array (List (if b then U8 else Int))
     single [x]
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug (len (boxed False 3000))) sys.term
         terminal.print_line (debug (len (boxed True 3))) sys.term
