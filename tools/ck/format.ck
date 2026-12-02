@@ -499,10 +499,10 @@ fn note_bases placed bases n line -> r : placed~List Placed, bases~List (Nat, Na
         []        -> bases
         p :: rest ->
             match (syntax.starts p.role, p.role)
-                (Some l, _)  -> if l == n then enter bases p.role n line else bases
-                (_, Blank)   -> note_bases rest bases n line
-                (_, Note _)  -> note_bases rest bases n line
-                _            -> bases
+                (Some l, _) -> if l == n then enter bases p.role n line else bases
+                (_, Blank)  -> note_bases rest bases n line
+                (_, Note _) -> note_bases rest bases n line
+                _           -> bases
 
 # The spaces between a line's code and its comment, as written.
 fn author_gap l -> g : l~Line, g~Nat

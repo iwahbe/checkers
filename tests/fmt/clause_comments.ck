@@ -19,21 +19,23 @@ fn second p -> r : p~(Nat, Nat), r~Nat,
   match p
       (_, b) -> b
 
-# After a `requires` clause.
+# After a precondition's `match`.
 fn pred n -> r : n~Nat, r~Nat,
-                 requires match n
+                 match n
                      0 -> False
                      _ -> True
       # One less.
       n - 1
 
-# An `ensures` clause, then the proof.
-lemma swap_twice p : p~(Nat, Nat),
-                     ensures match p
-                         (a, b) -> (b, a) == (b, a)
-        # Nothing to do.
-        proof
-            auto
+# A lemma: its `ensures` after a precondition's `match`.
+lemma positive n : n~Nat,
+                   match n
+                       0 -> False
+                       _ -> True
+        # The statement.
+    ensures n > 0
+    proof
+        auto
 
 # Inside a class and an instance.
 class Peel s
