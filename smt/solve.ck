@@ -126,7 +126,7 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
         Outcome (Unknown OutOfWork None) spent 0 0
     else
         let lits = lits_in made.inputs 0
-        rounds p goal lim made.inputs made.inputs (atoms_for lits) [] (steps_for lits) [] made.left 1
+        rounds p goal lim made.inputs made.inputs (atoms_for lits) base_for [] (steps_for lits) [] made.left 1
 
 # The search over `inputs`, and, while what it finds is an assignment that
 # equality or arithmetic rules out, or that calls for datatype steps or
@@ -142,15 +142,15 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
 # `known` are the steps added so far, and `shapes` the `Shape`s the
 # query's terms may call for, found in the first round (`candidates`) and
 # never again. Every round spends work, so the rounds end.
-fn rounds p goal lim inputs fresh table done known shapes budget round -> r : p~Prepared c, goal~Term, lim~Limits,
-                                                                              inputs~List Input, fresh~List Input,
-                                                                              table~Atoms, kept c table,
-                                                                              done~List (List Nat),
-                                                                              list.length done + list.length fresh
-                                                                              == list.length inputs,
-                                                                              known~Steps, shapes~List Candidate,
-                                                                              budget~Nat, budget <= lim.work,
-                                                                              round~Nat, r~Outcome c goal lim
+fn rounds p goal lim inputs fresh table base done known shapes budget round -> r : p~Prepared c, goal~Term, lim~Limits,
+                                                                                   inputs~List Input, fresh~List Input,
+                                                                                   table~Atoms, kept c table, base~Base,
+                                                                                   done~List (List Nat),
+                                                                                   list.length done + list.length fresh
+                                                                                   == list.length inputs,
+                                                                                   known~Steps, shapes~List Candidate,
+                                                                                   budget~Nat, budget <= lim.work,
+                                                                                   round~Nat, r~Outcome c goal lim
     decreasing (budget, 1)
     let c = p.context
     let numbered = number_all c table fresh done budget
@@ -195,59 +195,72 @@ fn rounds p goal lim inputs fresh table done known shapes budget round -> r : p~
                     let cands = if round == 1 then candidates_of c (array.to_list atoms) found.left else Cands shapes found.left True
                     if not cands.done
                         Outcome (Unknown OutOfWork None) lim.work 0 round
+                    else if base.count > numbered.atoms.count
+                        # Not expected: `base` has the atoms of an
+                        # earlier table, which `numbered.atoms` extends. A
+                        # bug if it happens; never an answer.
+                        Outcome (Unknown (Unsupported "the atoms' e-graph has atoms their table hasn't") None) lim.work 0 round
                     else
-                        let checked = equality c atoms sorts vals cands.list cands.left
-                        match checked.found
-                            Consistent      ->
-                                let a = arithmetic checked.graph atoms sorts vals checked.left
-                                match a.stop
-                                    Some why -> Outcome (Unknown why None) (lim.work - a.left) 0 round
-                                    None     ->
-                                        let f = fresh_of a.steps known [] a.left
-                                        if not f.done
-                                            Outcome (Unknown OutOfWork None) lim.work 0 round
-                                        else if a.conflict and f.steps == []
-                                            # Not expected, as for equality's
-                                            # conflicts (below). A bug if it
-                                            # happens; never an answer.
-                                            Outcome (Unknown (Unsupported "the arithmetic check found only clauses the search already had") None) (lim.work - f.left) 0 round
-                                        else
-                                            # Taken apart, so that the table
-                                            # reaches `fresh_of` unshared.
-                                            match f
-                                                Fresh found table left _ ->
-                                                    let more = fresh_of checked.instances table [] left
-                                                    if not more.done
-                                                        Outcome (Unknown OutOfWork None) lim.work 0 round
-                                                    else if found != [] or more.steps != []
-                                                        again p goal lim inputs numbered.atoms numbered.backwards more.known cands.list (found ++ more.steps) more.left budget round
-                                                    else if a.complete
-                                                        Outcome (Unknown Incomplete None) (lim.work - more.left) 0 round
-                                                    else
-                                                        Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - more.left) 0 round
-                            Short           ->
-                                Outcome (Unknown (Unsupported "an explanation of an equality ran out of fuel") None) (lim.work - checked.left) 0 round
-                            NoWork          -> Outcome (Unknown OutOfWork None) (lim.work - checked.left) 0 round
-                            Conflicts steps ->
-                                let f = fresh_of steps known [] checked.left
-                                if not f.done
-                                    Outcome (Unknown OutOfWork None) lim.work 0 round
-                                else if f.steps == []
-                                    # Not expected: the clauses of a conflict
-                                    # rule out the assignment by unit
-                                    # propagation, so a search that already
-                                    # had them can't have found it. A bug if
-                                    # it happens; never an answer.
-                                    Outcome (Unknown (Unsupported "the equality check found only clauses the search already had") None) (lim.work - f.left) 0 round
-                                else
-                                    # Taken apart, as above.
-                                    match f
-                                        Fresh found table left _ ->
-                                            let more = fresh_of checked.instances table [] left
-                                            if not more.done
+                        let based = based_on base numbered.atoms.terms numbered.atoms.sorts numbered.atoms.count cands.left
+                        if not based.done
+                            Outcome (Unknown OutOfWork None) lim.work 0 round
+                        else
+                            # By number, as `atoms`: a walk as long as
+                            # the atoms, covered by `equality_cost`.
+                            let sides = array.from_list (list.reverse based.base.sides)
+                            have list.length_reverse based.base.sides
+                            let checked = equality c atoms based.base.graph sides vals cands.list based.left
+                            match checked.found
+                                Consistent      ->
+                                    let a = arithmetic checked.graph atoms sorts vals checked.left
+                                    match a.stop
+                                        Some why -> Outcome (Unknown why None) (lim.work - a.left) 0 round
+                                        None     ->
+                                            let f = fresh_of a.steps known [] a.left
+                                            if not f.done
                                                 Outcome (Unknown OutOfWork None) lim.work 0 round
+                                            else if a.conflict and f.steps == []
+                                                # Not expected, as for equality's
+                                                # conflicts (below). A bug if it
+                                                # happens; never an answer.
+                                                Outcome (Unknown (Unsupported "the arithmetic check found only clauses the search already had") None) (lim.work - f.left) 0 round
                                             else
-                                                again p goal lim inputs numbered.atoms numbered.backwards more.known cands.list (found ++ more.steps) more.left budget round
+                                                # Taken apart, so that the table
+                                                # reaches `fresh_of` unshared.
+                                                match f
+                                                    Fresh found table left _ ->
+                                                        let more = fresh_of checked.instances table [] left
+                                                        if not more.done
+                                                            Outcome (Unknown OutOfWork None) lim.work 0 round
+                                                        else if found != [] or more.steps != []
+                                                            again p goal lim inputs numbered.atoms based.base numbered.backwards more.known cands.list (found ++ more.steps) more.left budget round
+                                                        else if a.complete
+                                                            Outcome (Unknown Incomplete None) (lim.work - more.left) 0 round
+                                                        else
+                                                            Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - more.left) 0 round
+                                Short           ->
+                                    Outcome (Unknown (Unsupported "an explanation of an equality ran out of fuel") None) (lim.work - checked.left) 0 round
+                                NoWork          -> Outcome (Unknown OutOfWork None) (lim.work - checked.left) 0 round
+                                Conflicts steps ->
+                                    let f = fresh_of steps known [] checked.left
+                                    if not f.done
+                                        Outcome (Unknown OutOfWork None) lim.work 0 round
+                                    else if f.steps == []
+                                        # Not expected: the clauses of a conflict
+                                        # rule out the assignment by unit
+                                        # propagation, so a search that already
+                                        # had them can't have found it. A bug if
+                                        # it happens; never an answer.
+                                        Outcome (Unknown (Unsupported "the equality check found only clauses the search already had") None) (lim.work - f.left) 0 round
+                                    else
+                                        # Taken apart, as above.
+                                        match f
+                                            Fresh found table left _ ->
+                                                let more = fresh_of checked.instances table [] left
+                                                if not more.done
+                                                    Outcome (Unknown OutOfWork None) lim.work 0 round
+                                                else
+                                                    again p goal lim inputs numbered.atoms based.base numbered.backwards more.known cands.list (found ++ more.steps) more.left budget round
             Failed what                   -> Outcome (Unknown (Unsupported ("the search erred: " ++ what)) None) work 0 round
             Exhausted                     -> Outcome (Unknown OutOfWork None) work 0 round
 
@@ -414,14 +427,14 @@ fn insert_all steps known -> r : steps~List Step, known~Steps, r~Steps
 # unit for the round, and the clauses' (`step_inputs`). `table` and `done`
 # are the atoms and the clauses (the last first) of `inputs` so far, kept
 # for the next round to number only the new inputs (`rounds`).
-fn again p goal lim inputs table done known shapes fresh left budget round -> r : p~Prepared c, goal~Term, lim~Limits,
-                                                                                  inputs~List Input, table~Atoms, kept c table,
-                                                                                  done~List (List Nat),
-                                                                                  list.length done == list.length inputs,
-                                                                                  known~Steps,
-                                                                                  shapes~List Candidate, fresh~List Step, left~Nat,
-                                                                                  budget~Nat, left <= budget, budget <= lim.work,
-                                                                                  round~Nat, r~Outcome c goal lim
+fn again p goal lim inputs table base done known shapes fresh left budget round -> r : p~Prepared c, goal~Term, lim~Limits,
+                                                                                       inputs~List Input, table~Atoms, kept c table, base~Base,
+                                                                                       done~List (List Nat),
+                                                                                       list.length done == list.length inputs,
+                                                                                       known~Steps,
+                                                                                       shapes~List Candidate, fresh~List Step, left~Nat,
+                                                                                       budget~Nat, left <= budget, budget <= lim.work,
+                                                                                       round~Nat, r~Outcome c goal lim
     decreasing (budget, 0)
     let c = p.context
     if left == 0
@@ -431,7 +444,7 @@ fn again p goal lim inputs table done known shapes fresh left budget round -> r 
             Some made ->
                 if made.done
                     have list.length_append inputs made.inputs
-                    rounds p goal lim (inputs ++ made.inputs) made.inputs table done known shapes made.left (round + 1)
+                    rounds p goal lim (inputs ++ made.inputs) made.inputs table base done known shapes made.left (round + 1)
                 else
                     Outcome (Unknown OutOfWork None) lim.work 0 round
             None      ->
@@ -798,38 +811,40 @@ fn is_predicate t -> r : t~Term, r~Bool
         App _ _        -> term.structure t == term.Atom
         _              -> False
 
+# The atoms by kind, with their values: the equalities assigned true, by
+# their sides' numbers in the e-graph and the atom (`merges`); the sides'
+# numbers of those assigned false (`pairs`); and the predicates.
 record Kinds
-    equal~List (Term, Term, Term)
-    unequal~List (Term, Term, Term)
+    merges~List (Nat, Nat, Term)
+    pairs~List (Nat, Nat)
     holds~List Term
     fails~List Term
 
 # The atoms by kind, with their values: atom `v` is `atoms[v]`, its value
-# `values[v]`, its sort `sorts[v]`.
-fn split atoms sorts values v acc -> r : atoms~Array Term, sorts~Array (Option term.Sort), len sorts == len atoms,
+# `values[v]`, its sides in the e-graph `sides[v]` (`Base`).
+fn split atoms sides values v acc -> r : atoms~Array Term, sides~Array Sides, len sides == len atoms,
                                          values~Array Bool, v~Nat, v <= len atoms, acc~Kinds, r~Kinds
     decreasing len atoms - v
     if v < len atoms
         let t = atoms[v]
         let b = v < len values and values[v]
-        let next = match sides t sorts[v]
-            Some (x, y) ->
+        let next = match sides[v]
+            Pair x y ->
                 if b
-                    Kinds ((x, y, t) :: acc.equal) acc.unequal acc.holds acc.fails
+                    Kinds ((x, y, t) :: acc.merges) acc.pairs acc.holds acc.fails
                 else
-                    Kinds acc.equal ((x, y, t) :: acc.unequal) acc.holds acc.fails
-            None        ->
-                if is_predicate t
-                    if b then Kinds acc.equal acc.unequal (t :: acc.holds) acc.fails else Kinds acc.equal acc.unequal acc.holds (t :: acc.fails)
-                else
-                    acc
-        split atoms sorts values (v + 1) next
+                    Kinds acc.merges ((x, y) :: acc.pairs) acc.holds acc.fails
+            Single _ ->
+                if b then Kinds acc.merges acc.pairs (t :: acc.holds) acc.fails else Kinds acc.merges acc.pairs acc.holds (t :: acc.fails)
+            Neither  -> acc
+        split atoms sides values (v + 1) next
     else
         acc
 
-# What `equality` costs before it adds the atoms' terms: four units per
-# atom (looking at it, adding the terms it brings, at most two, and merging
-# at most once). Their sorts were found when they were numbered.
+# What `equality` costs: four units per atom (building the arrays of the
+# atoms and their sides, looking at it, and merging at most once). Their
+# sorts were found when they were numbered, and their terms added to the
+# e-graph once (`based_on`).
 fn equality_cost atoms -> r : atoms~Array Term, r~Nat
     4 * len atoms
 
@@ -850,52 +865,80 @@ fn sort_of_sides c t -> r : c~Context, t~Term, r~Option term.Sort
                 Err _ -> None
         _                    -> None
 
-# The e-graph with terms added, and the work left (`done` if it sufficed).
-# Each term is charged before it is added (`adding_cost`, against the
-# leaves the e-graph has then).
-record Grown
+# The atoms' terms in an e-graph, kept from round to round beside the
+# atoms' table (`rounds`), with no merge: each round's `equality` merges
+# into it, and the next round starts from it again. `euf` is persistent,
+# so nothing is copied: a merge into a map the kept `graph` shares copies the path
+# it changes, `O(log size)` per `put`, as a `put` costs anyway; and that
+# is inside `euf.merge`'s closure, not charged, which its fuel bounds.
+# `sides` has an entry for each atom, the last numbered first.
+# Not stated: that each number of `sides` is one of `graph`'s terms, which
+# `euf.add` can't say yet (#1002), and that `graph` has no merge.
+record Base
     graph~euf.Egraph
-    pairs~List (Nat, Nat)
+    sides~List Sides
+    count~Nat, count == list.length sides
+
+# An atom's terms in the e-graph: an equality's sides (not `Bool`s), a
+# predicate, or neither (any other atom).
+enum Sides
+    Pair a b : a~Nat, b~Nat
+    Single k : k~Nat
+    Neither
+
+fn base_for -> r : r~Base
+    Base euf.empty [] 0
+
+# `base` with the terms of the atoms of `ts` it hasn't added, and the work
+# left (`done` if it sufficed). `ts` and `ss` are the atoms and their
+# sorts, the last numbered first, `n` of them, ending with those of
+# `base`. Each atom's terms are charged before they are added
+# (`adding_cost`, against the leaves the e-graph has then): once, in the
+# round that first checks the atom.
+record Extended
+    base~Base
     left~Nat
     done~Bool
 
+fn based_on base ts ss n budget -> r : base~Base, ts~List Term, ss~List (Option term.Sort), n~Nat,
+                                       n == list.length ts, list.length ss == n, base.count <= n, budget~Nat, r~Extended,
+                                       r.left <= budget, not r.done or r.base.count == n
+    if n == base.count
+        Extended base budget True
+    else
+        match (ts, ss)
+            (t :: tr, s :: sr) ->
+                let e = based_on base tr sr (n - 1) budget
+                if not e.done
+                    e
+                else
+                    let g = e.base.graph
+                    match sides t s
+                        Some (x, y) ->
+                            let cost = adding_cost g [x, y]
+                            if cost > e.left
+                                Extended e.base 0 False
+                            else
+                                let (g1, a) = euf.add g x
+                                let (g2, b) = euf.add g1 y
+                                Extended (Base g2 (Pair a b :: e.base.sides) (e.base.count + 1)) (e.left - cost) True
+                        None        ->
+                            if is_predicate t
+                                let cost = adding_cost g [t]
+                                if cost > e.left
+                                    Extended e.base 0 False
+                                else
+                                    let (g1, k) = euf.add g t
+                                    Extended (Base g1 (Single k :: e.base.sides) (e.base.count + 1)) (e.left - cost) True
+                            else
+                                Extended (Base g (Neither :: e.base.sides) (e.base.count + 1)) e.left True
+            _                  -> Extended base 0 False
+
 # The equalities assigned true merged, in order.
-fn merge_all g eqs budget -> r : g~euf.Egraph, eqs~List (Term, Term, Term), budget~Nat, r~Grown, r.left <= budget
+fn merged g eqs -> r : g~euf.Egraph, eqs~List (Nat, Nat, Term), r~euf.Egraph, euf.size r == euf.size g
     match eqs
-        []                -> Grown g [] budget True
-        (x, y, t) :: rest ->
-            let cost = adding_cost g [x, y]
-            if cost > budget
-                Grown g [] 0 False
-            else
-                let (g1, a) = euf.add g x
-                let (g2, b) = euf.add g1 y
-                merge_all (euf.merge g2 a b (euf.Given t)) rest (budget - cost)
-
-# The sides of each equality assigned false added, as numbers (`pairs`).
-fn add_sides g eqs acc budget -> r : g~euf.Egraph, eqs~List (Term, Term, Term), acc~List (Nat, Nat), budget~Nat, r~Grown,
-                                     r.left <= budget
-    match eqs
-        []                -> Grown g (list.reverse acc) budget True
-        (x, y, _) :: rest ->
-            let cost = adding_cost g [x, y]
-            if cost > budget
-                Grown g [] 0 False
-            else
-                let (g1, a) = euf.add g x
-                let (g2, b) = euf.add g1 y
-                add_sides g2 rest ((a, b) :: acc) (budget - cost)
-
-fn add_terms g ts budget -> r : g~euf.Egraph, ts~List Term, budget~Nat, r~Grown, r.left <= budget
-    match ts
-        []        -> Grown g [] budget True
-        t :: rest ->
-            let cost = adding_cost g [t]
-            if cost > budget
-                Grown g [] 0 False
-            else
-                let (g1, _) = euf.add g t
-                add_terms g1 rest (budget - cost)
+        []                -> g
+        (a, b, t) :: rest -> merged (euf.merge g a b (euf.Given t)) rest
 
 # An assignment checked: what equality found, its e-graph (for
 # arithmetic), the datatype steps the e-graph calls for (`datatypes`), and
@@ -908,32 +951,24 @@ record Assessed
 
 # The assignment `values` of `atoms`, checked against equality within
 # `budget`, and the datatype steps its e-graph calls for (`datatypes`,
-# with the `Shape`s of `shapes`), `sorts` the atoms' (`Atoms`). Charged:
-# `equality_cost` (the atoms looked at); each term the atoms bring, before it is
-# added (`adding_cost`, against the leaves the e-graph has then); per pair of
-# applications compared, a unit, their heads and their arguments added
-# again (`congruence`); the explanations' work
-# (`euf.explain`: a unit per pair explained and per step made), and the
-# datatype pass's. Not charged: the e-graph's closure inside `add` and
-# `merge`, which its own fuel bounds (`count² + 1` per call, `count` the
-# terms added). Running out leaves no work (`NoWork`, `left` 0).
-fn equality c atoms sorts values shapes budget -> r : c~Context, atoms~Array Term, sorts~Array (Option term.Sort),
-                                                      len sorts == len atoms, values~Array Bool, shapes~List Candidate,
-                                                      budget~Nat, r~Assessed, r.left <= budget
+# with the `Shape`s of `shapes`). `base` has the atoms' terms, with no
+# merge, and `sides` their numbers there (`Base`). Charged:
+# `equality_cost` (the atoms looked at); per pair of applications
+# compared, a unit, their heads and their arguments added again
+# (`congruence`); the explanations' work (`euf.explain`: a unit per pair
+# explained and per step made), and the datatype pass's. Not charged: the
+# e-graph's closure inside `merge`, which its own fuel bounds
+# (`count² + 1` per call, `count` the terms). Running out leaves no work
+# (`NoWork`, `left` 0).
+fn equality c atoms base sides values shapes budget -> r : c~Context, atoms~Array Term, base~euf.Egraph,
+                                                           sides~Array Sides, len sides == len atoms, values~Array Bool,
+                                                           shapes~List Candidate, budget~Nat, r~Assessed, r.left <= budget
     let cost = equality_cost atoms
     if cost > budget
         Assessed NoWork euf.empty [] 0
     else
-        let s = split atoms sorts values 0 (Kinds [] [] [] [])
-        let m = merge_all euf.empty s.equal (budget - cost)
-        let u = if m.done then add_sides m.graph s.unequal [] m.left else m
-        # The predicates' terms are added for their congruences; `against`
-        # adds their arguments again, and uses the e-graph that gives.
-        let p = if u.done then add_terms u.graph (s.holds ++ s.fails) u.left else u
-        if not p.done
-            Assessed NoWork p.graph [] 0
-        else
-            checked_graph c atoms s p.graph u.pairs shapes p.left
+        let s = split atoms sides values 0 (Kinds [] [] [] [])
+        checked_graph c atoms s (merged base s.merges) s.pairs shapes (budget - cost)
 
 # The conflicts, datatype steps and length steps of the e-graph `g` of the
 # atoms `s`, `unequal` the numbers of the sides of the equalities assigned
@@ -2123,3 +2158,22 @@ check (rehash KINDS.atoms 64).sorts == KINDS.atoms.sorts
 # sort, and numbering stops.
 check (number_all term.empty (atoms_for 1) [Input [EQ_XY] (Fact 0)] [] (1 + sorting term.empty (cert.eq CX CY))).done
 check not (number_all term.empty (atoms_for 1) [Input [EQ_XY] (Fact 0)] [] (sorting term.empty (cert.eq CX CY))).done
+
+# The atoms' terms in the e-graph (`based_on`): an equality's sides, not a
+# `Bool` equality's or a comparison's, each term once (`x` of `(= x x)`).
+let BASE = based_on base_for KINDS.atoms.terms KINDS.atoms.sorts KINDS.atoms.count 1000
+check BASE.done and BASE.base.count == 4 and euf.size BASE.base.graph == 3
+check BASE.base.sides == [Neither, Pair 2 2, Neither, Pair 0 1]
+check BASE.left == 1000 - adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - adding_cost euf.empty [App (Fun 0) [], App (Fun 0) []]
+# The next round: the atoms already there cost nothing, a new one its
+# terms, and its sides that are there keep their numbers.
+check BASE.base.count <= 4 and (based_on BASE.base KINDS.atoms.terms KINDS.atoms.sorts 4 1000).left == 1000
+let EQ_13 = cert.eq (App (Num 1) []) (App (Num 3) [])
+let NEXT = if BASE.base.count <= 5 then based_on BASE.base (EQ_13 :: KINDS.atoms.terms) (Some term.Int :: KINDS.atoms.sorts) 5 1000 else Extended base_for 0 False
+check NEXT.done and NEXT.base.sides == Pair 0 3 :: BASE.base.sides and euf.size NEXT.base.graph == 4
+check NEXT.left == 1000 - adding_cost BASE.base.graph [App (Num 1) [], App (Num 3) []]
+# A round's merges stay out of the base the next round starts from.
+check euf.equal (merged BASE.base.graph [(0, 1, EQ_INT)]) 0 1 and not (euf.equal BASE.base.graph 0 1)
+# Running out exactly at an atom's terms.
+check (based_on base_for [EQ_INT] [Some term.Int] 1 (adding_cost euf.empty [App (Num 1) [], App (Num 2) []])).done
+check not (based_on base_for [EQ_INT] [Some term.Int] 1 (adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - 1)).done
