@@ -10,6 +10,9 @@
 //! and drops the value matched on if the arm doesn't use it; when the arm
 //! also builds a constructor of the same size, the drop becomes `DropReuse`:
 //! if that was the only reference, its memory is built into directly.
+//! Where several parts use an owned variable only through its fields, it
+//! is taken apart before them (`Rc::unpack`), so that each part owns its
+//! fields and an update of one in place doesn't copy it.
 //!
 //! A definition's function borrows the parameters it only reads and passes
 //! on to parameters that are borrowed in turn (`infer_borrowed`, as Lean 4
@@ -40,6 +43,10 @@ type Set = BTreeSet<V>;
 /// variables would walk a deeply nested expression once per level.
 struct Fv {
     vars: Set,
+    /// The free variables used other than through one of their fields
+    /// (`Borrow { op: Field(i) | Proj(i), args: [Var x] }`): a variable in
+    /// `vars` but not here is only taken apart (`Rc::unpack`).
+    whole: Set,
     /// `Let`: the value and the body (the bound variable still free);
     /// `Call`, `Tuple`, `Par`: the arguments; `Apply`: the function, then
     /// the arguments; `Con`: the fields, then the reused cell; `Case`: the
@@ -50,34 +57,34 @@ struct Fv {
 
 impl Fv {
     fn leaf(vars: Set) -> Fv {
-        Fv { vars, parts: Vec::new() }
+        Fv { whole: vars.clone(), vars, parts: Vec::new() }
     }
 
     /// Parts whose free variables are all free in the whole.
     fn of_parts(parts: Vec<Fv>) -> Fv {
-        let mut vars = Set::new();
+        let (mut vars, mut whole) = (Set::new(), Set::new());
         for p in &parts {
             vars.extend(p.vars.iter().copied());
+            whole.extend(p.whole.iter().copied());
         }
-        Fv { vars, parts }
+        Fv { vars, whole, parts }
+    }
+
+    /// Two parts, the second binding `bound`.
+    fn binding(a: Fv, b: Fv, bound: &[V]) -> Fv {
+        let mut vars = a.vars.clone();
+        vars.extend(b.vars.iter().filter(|v| !bound.contains(v)).copied());
+        let mut whole = a.whole.clone();
+        whole.extend(b.whole.iter().filter(|v| !bound.contains(v)).copied());
+        Fv { vars, whole, parts: vec![a, b] }
     }
 
     fn of(e: &E) -> Fv {
         match e {
             E::Var(v) => Fv::leaf(Set::from([*v])),
-            E::Let(x, a, b) => {
-                let (a, b) = (Fv::of(a), Fv::of(b));
-                let mut vars = a.vars.clone();
-                vars.extend(b.vars.iter().filter(|v| *v != x).copied());
-                Fv { vars, parts: vec![a, b] }
-            }
+            E::Let(x, a, b) => Fv::binding(Fv::of(a), Fv::of(b), &[*x]),
             E::Call { args, .. } | E::Tuple(args) | E::Par(args) | E::Multi(args) => Fv::of_parts(args.iter().map(Fv::of).collect()),
-            E::LetMulti(xs, a, b) => {
-                let (a, b) = (Fv::of(a), Fv::of(b));
-                let mut vars = a.vars.clone();
-                vars.extend(b.vars.iter().filter(|v| !xs.contains(v)).copied());
-                Fv { vars, parts: vec![a, b] }
-            }
+            E::LetMulti(xs, a, b) => Fv::binding(Fv::of(a), Fv::of(b), xs),
             E::Apply { f, args, .. } => Fv::of_parts(std::iter::once(&**f).chain(args).map(Fv::of).collect()),
             E::Con { fields, reuse, .. } => {
                 let mut parts: Vec<Fv> = fields.iter().map(Fv::of).collect();
@@ -88,28 +95,28 @@ impl Fv {
             }
             E::Case { scrut, arms, lits, default } => {
                 let mut vars = Set::from([*scrut]);
+                let mut whole = Set::from([*scrut]);
                 let mut parts = Vec::new();
                 for a in arms {
                     let p = Fv::of(&a.body);
                     let bound: Set = a.fields.iter().flatten().copied().collect();
                     vars.extend(p.vars.difference(&bound).copied());
+                    whole.extend(p.whole.difference(&bound).copied());
                     parts.push(p);
                 }
-                for (_, b) in lits {
+                for b in lits.iter().map(|(_, b)| b).chain(default.as_deref()) {
                     let p = Fv::of(b);
                     vars.extend(p.vars.iter().copied());
+                    whole.extend(p.whole.iter().copied());
                     parts.push(p);
                 }
-                if let Some(d) = default {
-                    let p = Fv::of(d);
-                    vars.extend(p.vars.iter().copied());
-                    parts.push(p);
-                }
-                Fv { vars, parts }
+                Fv { vars, whole, parts }
             }
-            E::At(_, b) => {
-                let b = Fv::of(b);
-                Fv { vars: b.vars.clone(), parts: vec![b] }
+            E::At(_, b) => Fv::of_parts(vec![Fv::of(b)]),
+            E::Borrow { op: BOp::Field(_) | BOp::Proj(_), args, .. } if matches!(args.as_slice(), [E::Var(_)]) => {
+                let mut f = Fv::leaf(free_vars(e));
+                f.whole.clear();
+                f
             }
             // No parts are visited: atomic arguments, or code the pass made.
             _ => Fv::leaf(free_vars(e)),
@@ -117,14 +124,99 @@ impl Fv {
     }
 }
 
+/// Which field a projection takes: `(true, i)` for `Field(i)`, `(false, i)`
+/// for `Proj(i)`.
+type Part = (bool, usize);
+
 impl Rc<'_> {
     /// Code for `e` that consumes exactly the variables in `own`; `fv` is
     /// `Fv::of(&e)`.
     fn rc(&mut self, e: E, fv: Fv, own: Set) -> E {
         let dead: Vec<V> = own.difference(&fv.vars).copied().collect();
         let own: Set = own.intersection(&fv.vars).copied().collect();
-        let body = self.node(e, fv.parts, own);
+        let body = self.unpack(e, fv, own);
         dead.into_iter().rev().fold(body, |acc, x| E::Drop(x, Box::new(acc)))
+    }
+
+    /// `node`, but an owned variable that several parts of `e` only take
+    /// apart (`Field`, `Proj`) is taken apart first, once for each field
+    /// they use, and dropped: the parts then own those fields. Were it kept
+    /// until its last part, a field would have one more reference in the
+    /// parts before, and an update of it in place (`array.set`, a cell
+    /// reused) would copy it.
+    fn unpack(&mut self, mut e: E, mut fv: Fv, mut own: Set) -> E {
+        let splits = matches!(e, E::Let(..) | E::LetMulti(..) | E::Call { .. } | E::Apply { .. } | E::Con { .. } | E::Tuple(_) | E::Par(_) | E::Multi(_));
+        let xs: Vec<V> = if splits {
+            own.iter().filter(|x| !fv.whole.contains(x) && fv.parts.iter().filter(|p| p.vars.contains(x)).count() > 1).copied().collect()
+        } else {
+            Vec::new()
+        };
+        let mut taken = Vec::new();
+        for x in xs {
+            let mut got = Vec::new();
+            self.take_apart(&mut e, &mut fv, x, &mut got);
+            own.remove(&x);
+            own.extend(got.iter().map(|(_, v)| *v));
+            taken.push((x, got));
+        }
+        let mut out = self.node(e, fv.parts, own);
+        for (x, got) in taken.into_iter().rev() {
+            let n = got.len();
+            for (k, ((field, i), v)) in got.into_iter().enumerate().rev() {
+                let op = if field { BOp::Field(i) } else { BOp::Proj(i) };
+                // The last field taken drops the value.
+                let drops = if k + 1 == n { vec![x] } else { Vec::new() };
+                out = E::Let(v, Box::new(E::Borrow { op, args: vec![E::Var(x)], drops }), Box::new(out));
+            }
+        }
+        out
+    }
+
+    /// `e` (whose free variables are `fv`) with each field of `x` it takes
+    /// a variable of `got`, new for each field.
+    fn take_apart(&mut self, e: &mut E, fv: &mut Fv, x: V, got: &mut Vec<(Part, V)>) {
+        if !fv.vars.contains(&x) {
+            return;
+        }
+        let subs: Vec<&mut E> = match e {
+            E::Borrow { op, args, .. } => {
+                let part = match op {
+                    BOp::Field(i) => (true, *i),
+                    BOp::Proj(i) => (false, *i),
+                    _ => unreachable!("only taken apart"),
+                };
+                let v = match got.iter().find(|(p, _)| *p == part) {
+                    Some((_, v)) => *v,
+                    None => {
+                        let v = self.fresh();
+                        got.push((part, v));
+                        v
+                    }
+                };
+                debug_assert!(matches!(args.as_slice(), [E::Var(y)] if *y == x));
+                *e = E::Var(v);
+                *fv = Fv::leaf(Set::from([v]));
+                return;
+            }
+            E::Let(_, a, b) | E::LetMulti(_, a, b) => vec![&mut **a, &mut **b],
+            E::Call { args, .. } | E::Tuple(args) | E::Par(args) | E::Multi(args) => args.iter_mut().collect(),
+            E::Apply { f, args, .. } => std::iter::once(&mut **f).chain(args.iter_mut()).collect(),
+            // The reused cell, the last part, is never `x`.
+            E::Con { fields, .. } => fields.iter_mut().collect(),
+            E::Case { arms, lits, default, .. } => arms.iter_mut().map(|a| &mut a.body).chain(lits.iter_mut().map(|(_, b)| b)).chain(default.as_deref_mut()).collect(),
+            E::At(_, b) => vec![&mut **b],
+            _ => unreachable!("only taken apart"),
+        };
+        for (sub, part) in subs.into_iter().zip(fv.parts.iter_mut()) {
+            self.take_apart(sub, part, x, got);
+        }
+        fv.vars.remove(&x);
+        for (_, v) in got.iter() {
+            if fv.parts.iter().any(|p| p.vars.contains(v)) {
+                fv.vars.insert(*v);
+                fv.whole.insert(*v);
+            }
+        }
     }
 
     /// Children evaluated in order: each owned variable goes to the last
@@ -379,7 +471,8 @@ pub fn function(i: u32, f: &mut Func, fields_of: &dyn Fn(u32) -> usize, borrowed
 /// parameter unless it may consume it: return it, store it, capture it,
 /// bind it to another name, pass it to a parameter that isn't borrowed,
 /// give it to `++` on the left (which appends in place to what it owns), or
-/// match on it in an arm that could build in its memory (reuse). A tail
+/// match on it in an arm that could build in its memory (reuse), or may do
+/// any of these with a part of it (a field, or a field of that). A tail
 /// call to a function of the same recursive group passing it a value the
 /// caller owns makes that parameter owned too, so that the call stays a
 /// tail call (a loop): the caller would have to drop the value after it.
@@ -420,8 +513,8 @@ pub fn infer_borrowed(funcs: &[Func], from: usize, known: &mut HashMap<u32, Vec<
             let borrowed: Set = f.params.iter().zip(&mine).filter(|(_, b)| **b).map(|(v, _)| *v).collect();
             let mut owned = Set::new();
             let mut theirs = Vec::new();
-            let mut cx = Uses { known, fields_of, borrowed: &borrowed, owned: &mut owned, theirs: &mut theirs, group: group[k], group_of: &group_of };
-            cx.walk(&f.body);
+            let mut cx = Uses { known, fields_of, borrowed: &borrowed, owned: &mut owned, theirs: &mut theirs, group: group[k], group_of: &group_of, parts: HashMap::new() };
+            cx.walk_body(&f.body);
             let mut set = |f: u32, j: usize| {
                 if let Some(b) = known.get_mut(&f) {
                     if b[j] {
@@ -497,13 +590,53 @@ struct Uses<'a> {
     theirs: &'a mut Vec<(u32, usize)>,
     group: usize,
     group_of: &'a dyn Fn(u32) -> Option<usize>,
+    /// Variables bound to parts of a borrowed parameter (its fields, by
+    /// `match` or by name, and theirs): the parameter each is part of.
+    parts: HashMap<V, V>,
+}
+
+/// The value a projection (`Field`, `Proj`, `ProjRest`) takes apart.
+fn projected(e: &E) -> Option<V> {
+    match e {
+        E::Borrow { op: BOp::Field(_) | BOp::Proj(_) | BOp::ProjRest(_), args, .. } => match args.as_slice() {
+            [E::Var(x)] => Some(*x),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 impl Uses<'_> {
+    /// The borrowed parameter `x` is, or is part of.
+    fn whole(&self, x: V) -> Option<V> {
+        if self.borrowed.contains(&x) { Some(x) } else { self.parts.get(&x).copied() }
+    }
+
+    /// The body's uses, then: a parameter whose part may be consumed is
+    /// consumed too (as Lean 4 infers it). Its part has one more reference
+    /// while the parameter is borrowed, so an update of that part in place
+    /// (`array.set`, a cell reused) would copy it.
+    fn walk_body(&mut self, e: &E) {
+        self.walk(e);
+        let wholes: Vec<V> = self.owned.iter().filter_map(|x| self.parts.get(x)).copied().collect();
+        self.owned.extend(wholes);
+    }
+
     fn walk(&mut self, e: &E) {
         match e {
             E::Var(x) => {
                 self.owned.insert(*x);
+            }
+            // A part of a borrowed parameter, named.
+            E::Let(v, a, b) if projected(a).and_then(|x| self.whole(x)).is_some() => {
+                let w = projected(a).and_then(|x| self.whole(x)).unwrap();
+                self.parts.insert(*v, w);
+                self.walk(b);
+            }
+            // A part of a borrowed parameter, consumed.
+            E::Borrow { .. } if projected(e).and_then(|x| self.whole(x)).is_some() => {
+                let w = projected(e).and_then(|x| self.whole(x)).unwrap();
+                self.owned.insert(w);
             }
             E::MkClo { captured, .. } => self.owned.extend(captured.iter().copied()),
             E::Call { f, args, tail } => {
@@ -520,6 +653,7 @@ impl Uses<'_> {
                     }
                     match a {
                         E::Var(_) if to_borrowed => {}
+                        _ if to_borrowed && projected(a).is_some() => {}
                         _ => self.walk(a),
                     }
                 }
@@ -538,6 +672,11 @@ impl Uses<'_> {
                     n > 0 && !free_vars(&a.body).contains(scrut) && builds(&a.body, n, self.fields_of)
                 }) {
                     self.owned.insert(*scrut);
+                }
+                if let Some(w) = self.whole(*scrut) {
+                    for a in arms {
+                        self.parts.extend(a.fields.iter().flatten().map(|f| (*f, w)));
+                    }
                 }
                 each_sub(e, &mut |x| self.walk(x));
             }

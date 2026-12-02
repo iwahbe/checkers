@@ -645,8 +645,20 @@ impl KnownCache {
                     // A builtin: the runtime's code, which the executable
                     // covers, and what that code calls in the program.
                     None => {
-                        deps.extend(g.runtime_callees(crate::core::DefId(d)).into_iter().map(|f| Item::Def(f.0)));
-                        "builtin".into()
+                        let id = crate::core::DefId(d);
+                        deps.extend(g.runtime_callees(id).into_iter().map(|f| Item::Def(f.0)));
+                        let mut text = String::from("builtin");
+                        // A type descriptor is the type's number: code
+                        // reading descriptors reads every type, each by
+                        // its number.
+                        if g.reads_types(id) {
+                            text += " types";
+                            for t in 0..g.tys.len() as u32 {
+                                text += &format!(" {}", self.ty_name(g, t));
+                                deps.push(Item::Ty(t));
+                            }
+                        }
+                        text
                     }
                 };
                 format!("def {}\nty {ty}\nbody {body}\nopaque {opaque} comptime {comptime}", self.def_name(p, d))
@@ -712,7 +724,7 @@ impl KnownCache {
         // A definition not checked yet gets its body later, and a builtin
         // calling the program's code more of it as modules load: neither
         // is remembered.
-        let grows = matches!(it, Item::Def(d) if !g.runtime_callees(crate::core::DefId(d)).is_empty());
+        let grows = matches!(it, Item::Def(d) if !g.runtime_callees(crate::core::DefId(d)).is_empty() || g.reads_types(crate::core::DefId(d)));
         if !unchecked(g, it) && !grows {
             self.items.insert(it, r.clone());
         }
