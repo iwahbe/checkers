@@ -821,12 +821,17 @@ pub struct Elab {
     pub base_dir: Option<std::path::PathBuf>,
     /// Imported program modules (not the standard library), dependencies first.
     pub user_modules: Vec<String>,
-    /// Each module's imports, by name (for #628's keys).
-    pub module_deps: HashMap<String, Vec<String>>,
+    /// Each module's imports, by name (for #628's keys; `add_import`).
+    module_deps: HashMap<String, Vec<String>>,
     /// The modules of the instances each module's checking chose, other
-    /// than its own (#628's keys, #272): an instance is found wherever its
-    /// module is loaded, so it may be in a module not imported.
-    pub instance_deps: HashMap<String, std::collections::BTreeSet<String>>,
+    /// than its own (#628's keys, #272; `add_instance_dep`): an instance is
+    /// found wherever its module is loaded, so it may be in a module not
+    /// imported.
+    instance_deps: HashMap<String, std::collections::BTreeSet<String>>,
+    /// Changes whenever what modules' keys stand for may have changed: a
+    /// module loaded, a dependency recorded, a module begun or finished
+    /// (`deps_version`).
+    deps_changes: usize,
     /// The package of each module of a dependency (#608); others are the
     /// program's own package, or `std`.
     pub module_pkg: HashMap<String, String>,
@@ -918,9 +923,9 @@ pub struct Elab {
     /// module's functions run at compile time only once it is proved
     /// (§8.9).
     pub module_proofs: std::cell::RefCell<HashMap<String, crate::verify::Verified>>,
-    /// Modules' keys (`verify::module_keys`), with how many modules were
-    /// loaded when they were computed.
-    pub module_keys: std::cell::RefCell<Option<(usize, ModuleKeys)>>,
+    /// Modules' keys (`verify::module_keys`), with the `deps_version` they
+    /// were computed at.
+    pub module_keys: std::cell::RefCell<Option<((usize, usize), ModuleKeys)>>,
     /// The modules being proved now: their functions don't run yet.
     pub proving: std::cell::RefCell<HashSet<String>>,
     /// Terms the prover's translator left out because their parts' sorts
@@ -1466,7 +1471,40 @@ impl Elab {
             completing: None,
             module_deps: HashMap::new(),
             instance_deps: HashMap::new(),
+            deps_changes: 0,
         }
+    }
+
+    /// Module `m` imports module `dep`.
+    pub fn add_import(&mut self, m: &str, dep: &str) {
+        self.module_deps.entry(m.to_string()).or_default().push(dep.to_string());
+        self.deps_changes += 1;
+    }
+
+    /// Module `m`'s checking chose an instance of module `dep`.
+    pub fn add_instance_dep(&mut self, m: &str, dep: &str) {
+        if self.instance_deps.entry(m.to_string()).or_default().insert(dep.to_string()) {
+            self.deps_changes += 1;
+        }
+    }
+
+    /// The modules `m` depends on directly: those it imports, and those of
+    /// the instances its checking chose.
+    pub fn deps_of<'a>(&'a self, m: &str) -> impl Iterator<Item = &'a String> + 'a {
+        let imports = self.module_deps.get(m).into_iter().flatten();
+        imports.chain(self.instance_deps.get(m).into_iter().flatten())
+    }
+
+    /// Is module `m` being loaded now? What it depends on isn't all known
+    /// until it is loaded.
+    pub fn is_loading(&self, m: &str) -> bool {
+        self.loading.iter().any(|l| l == m)
+    }
+
+    /// Different whenever modules' keys (`verify::module_keys`) may be:
+    /// more modules, a dependency recorded, a module begun or finished.
+    pub fn deps_version(&self) -> (usize, usize) {
+        (self.modules.len(), self.deps_changes)
     }
 
     pub fn err(&mut self, d: Diagnostic) {

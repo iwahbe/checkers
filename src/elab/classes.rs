@@ -3483,7 +3483,8 @@ impl Elab {
         };
         // What this module's proofs may now depend on (#272).
         if inst.module != self.cur {
-            self.instance_deps.entry(self.cur.clone()).or_default().insert(inst.module.clone());
+            let cur = self.cur.clone();
+            self.add_instance_dep(&cur, &inst.module);
         }
         // The instance's variables, from the types.
         let mut bound: Vec<Option<Val>> = vec![None; inst.n_vars];

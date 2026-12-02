@@ -59,6 +59,7 @@ impl Elab {
             return;
         }
         self.loading.push(name.to_string());
+        self.deps_changes += 1;
         self.cur = name.to_string();
         self.stdlib_mode = is_stdlib;
         self.modules.insert(name.to_string(), ModuleInfo { name: name.to_string(), ..Default::default() });
@@ -222,6 +223,7 @@ impl Elab {
         }
         self.g.known_disk.borrow_mut().sealed();
         self.loading.pop();
+        self.deps_changes += 1;
         if std::env::var_os("CHECKERS_ELAB_TIME").is_some() {
             eprintln!("{name}: {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
         }
@@ -303,7 +305,7 @@ impl Elab {
             let path = key;
             if found {
                 self.index_module(imp.path.span, &path);
-                self.module_deps.entry(name.to_string()).or_default().push(path.clone());
+                self.add_import(name, &path);
             }
             if !found {
                 let d = if from_std {
