@@ -95,13 +95,13 @@ impl Elab {
     }
 
     /// A branch's type as its join's: the type without the refinements at
-    /// its top (a number's base, `Nat` or `Int`), nor in the arguments of
-    /// a type constructor that is covariant in them, nor in a tuple's items,
-    /// and with a fresh unknown for a number literal's (`Some 300`). What a
-    /// later branch's inference may use of an earlier one's type: never its
+    /// its top (a number's base, `Nat` or `Int`), and with a fresh unknown
+    /// for each number literal's type in it (`Some 300`). What a later
+    /// branch's inference may use of an earlier one's type: never its
     /// refinements, nor its literals' ranges, which the join decides.
     pub fn join_skeleton(&self, ty: &Val) -> Val {
-        self.skeleton_parts(ty).unwrap_or_else(|| self.join_skeleton_top(ty))
+        let top = self.join_skeleton_top(ty);
+        self.fresh_literals(&top).unwrap_or(top)
     }
 
     fn join_skeleton_top(&self, ty: &Val) -> Val {
@@ -118,28 +118,23 @@ impl Elab {
         v
     }
 
-    /// `join_skeleton` of `ty` where it differs from its top's: `None`
-    /// where nothing below the top changes.
-    fn skeleton_parts(&self, ty: &Val) -> Option<Val> {
-        let top = self.join_skeleton_top(ty);
-        match self.force(&top) {
-            Val::Neutral(Head::Meta(_), sp) if self.literal_range(&top).is_some() => Some(Val::Neutral(Head::Meta(self.g.fresh_meta()), sp)),
+    /// `ty` with a fresh unknown for each number literal's type in it,
+    /// where a type constructor is covariant and in tuples' items: `None`
+    /// where it has none.
+    fn fresh_literals(&self, ty: &Val) -> Option<Val> {
+        match self.force(ty) {
+            Val::Neutral(Head::Meta(_), sp) if self.literal_range(ty).is_some() => Some(Val::Neutral(Head::Meta(self.g.fresh_meta()), sp)),
             Val::TyCon(t, args) => {
                 let vs = self.variance(t);
-                let parts: Vec<Option<Val>> = args.iter().enumerate().map(|(k, a)| (vs.get(k) == Some(&Variance::Co)).then(|| self.skeleton_parts(a).or_else(|| self.changed_top(a))).flatten()).collect();
+                let parts: Vec<Option<Val>> = args.iter().enumerate().map(|(k, a)| (vs.get(k) == Some(&Variance::Co)).then(|| self.fresh_literals(a)).flatten()).collect();
                 parts.iter().any(Option::is_some).then(|| Val::TyCon(t, args.iter().zip(parts).map(|(a, p)| p.unwrap_or_else(|| a.clone())).collect()))
             }
             Val::TupleTy(xs) => {
-                let parts: Vec<Option<Val>> = xs.iter().map(|a| self.skeleton_parts(a).or_else(|| self.changed_top(a))).collect();
+                let parts: Vec<Option<Val>> = xs.iter().map(|a| self.fresh_literals(a)).collect();
                 parts.iter().any(Option::is_some).then(|| Val::TupleTy(xs.iter().zip(parts).map(|(a, p)| p.unwrap_or_else(|| a.clone())).collect()))
             }
             _ => None,
         }
-    }
-
-    /// `ty` without the refinements at its top, where it has any.
-    fn changed_top(&self, ty: &Val) -> Option<Val> {
-        (self.type_range(ty).is_some() || self.refined_alias(&self.peel(ty)).is_some()).then(|| self.join_skeleton_top(ty))
     }
 
     /// `ty`, an unknown type that only number literals have (`300` in

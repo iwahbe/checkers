@@ -1,0 +1,9 @@
+error[E0450]: cannot prove that `300` is a `(k~Nat, k <= 1)` (`300 <= 1`)
+  --> literal_join.ck:49:18
+   |
+49 |     list [n % 2, 300]
+   |                  ^^^ this must be a `(k~Nat, k <= 1)`
+   = note: counterexample: n = 0
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `(k~Nat, k <= 1)`
+
+literal_join.ck: 1 error, 0 warnings
