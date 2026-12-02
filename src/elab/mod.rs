@@ -1192,8 +1192,9 @@ pub struct Elab {
     /// them (E0406, E0407): the usage check says nothing more about them.
     pub part_reported: HashSet<(DefId, String)>,
     /// The argument being checked: its span, the function it is passed to
-    /// and the parameter's name, if it has one.
-    pub arg_dest: Option<(Span, String, Option<String>, bool)>,
+    /// and the parameter's name, if it has one; the constructor, if the
+    /// function is one.
+    pub arg_dest: Option<(Span, String, Option<String>, Option<ConId>)>,
     /// The types of the values a `do` block's line's call of a named
     /// function is given, for what its parameter binds (§8.5).
     pub do_line_given: Option<Vec<Val>>,
@@ -2674,9 +2675,12 @@ impl Elab {
         let dest = self.arg_dest.clone().filter(|(s, ..)| *s == span);
         let fname = self.cur_fn.and_then(|f| self.fn_meta.get(&f)).map(|m| (m.name.clone(), m.result.clone()));
         let (place, help) = match (dest, tail && self.fn_result, fname) {
-            (Some((_, callee, param, field)), _, _) => {
+            (Some((_, callee, param, con)), _, _) => {
                 let p = param.unwrap_or_else(|| "f".into());
-                if field {
+                if let Some(c) = con {
+                    // The field as declared (`Unit -> a` of `Later a`), and
+                    // with `own` where it is needed (§8.4).
+                    let (shown, once) = self.field_once(c, &p, given, cx).unwrap_or((shown, once));
                     (
                         format!("`{callee}`'s field `{p}` is `{shown}`, {}", may.replace("it may call", "may be called").replace("it may run", "may be run")),
                         format!("declare the field `{p}~{once}`; then a `{callee}` holds a resource, used exactly once"),
@@ -2707,6 +2711,37 @@ impl Elab {
                     self.part_reported.insert((f, cx.locals[l].name.to_string()));
                 }
             }
+        }
+    }
+
+    /// The field `p` of constructor `c` as its type declares it, and with
+    /// `own` wherever `given`, the argument's type at `cx`, has it there:
+    /// shown over the type's parameters and earlier fields. `None` if the
+    /// field as declared has no function type where `given` is `own`.
+    fn field_once(&self, c: ConId, p: &str, given: &Val, cx: &Cx) -> Option<(String, String)> {
+        let con = &self.g.cons[c.0 as usize];
+        let j = con.fields.iter().position(|f| f.0.as_ref() == p && f.2 == Icit::Expl)?;
+        let mut names: Vec<Name> = self.g.tys[con.ty.0 as usize].params.iter().map(|x| x.0.clone()).collect();
+        names.extend(con.fields[..j].iter().map(|f| f.0.clone()));
+        let declared = &con.fields[j].3;
+        let given = quote(&self.g, cx.lvl(), given);
+        let (shown, once) = (show_marked(&self.g, &names, declared), show_marked(&self.g, &names, &self.or_once_tm(declared, &given)));
+        // Lost under a type parameter (`Some`'s `x~a`): what decided it is
+        // to blame, not the field.
+        (shown != once).then_some((shown, once))
+    }
+
+    /// `or_once` on terms: `a`, as written, with `own` wherever `b`, a type
+    /// of the same shape, has it.
+    fn or_once_tm(&self, a: &Tm, b: &Tm) -> Tm {
+        match (a, b) {
+            (Tm::Pi(x, m, i, d, c1, o1), Tm::Pi(_, _, _, _, c2, o2)) => Tm::Pi(x.clone(), *m, *i, d.clone(), Rc::new(self.or_once_tm(c1, c2)), *o1 || *o2),
+            (Tm::TyConApp(id, x1), Tm::TyConApp(id2, x2)) if (id == id2 || self.g.same_action(*id, *id2)) && x1.len() == x2.len() => {
+                let id = if id != id2 { self.g.well_known.io_once.unwrap_or(*id) } else { *id };
+                Tm::TyConApp(id, x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once_tm(x, y)).collect())
+            }
+            (Tm::TupleTy(x1), Tm::TupleTy(x2)) if x1.len() == x2.len() => Tm::TupleTy(x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once_tm(x, y)).collect()),
+            _ => a.clone(),
         }
     }
 

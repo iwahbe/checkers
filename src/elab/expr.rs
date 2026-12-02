@@ -1380,7 +1380,7 @@ impl Elab {
                     }
                 }
             }
-            let saved_dest = self.arg_dest.replace((a.span, self.src_text(head.span), param, callee_con.is_some()));
+            let saved_dest = self.arg_dest.replace((a.span, self.src_text(head.span), param, callee_con));
             let (t2, ty2) = self.apply_one_as(cx, t, ty, head.span, a, expected, elem, ready.remove(&k));
             // Given `own` where the instance, known now, takes it so: one
             // use. Where it doesn't, the loss is reported now.
