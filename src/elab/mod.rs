@@ -1068,6 +1068,11 @@ pub struct Elab {
     /// at the class's default (#176), by name: the class's type as written
     /// (`Encoding.Unit`) and the type given (`Nat`).
     pub class_type_checks: HashMap<String, (String, String)>,
+    /// Each lemma's statement as elaborated once, before any body: the
+    /// context with its hypotheses and `let`s, and its `ensures`. Its proof
+    /// proves this statement, the one `have` uses, so a type nothing in it
+    /// fixes is one type in both (§8.5: such a type may be any type).
+    pub lemma_stmts: HashMap<DefId, (Cx, Pred)>,
     /// Those of a class's type with base types (#360), by lemma: the base
     /// types at the instance, the value's name, and whether it is the base
     /// types' own check.
@@ -1395,6 +1400,7 @@ impl Elab {
             pending_classes: Vec::new(),
             class_type_preds: HashMap::new(),
             class_type_checks: HashMap::new(),
+            lemma_stmts: HashMap::new(),
             class_type_bases_at: HashMap::new(),
             in_class_type_pred: None,
             class_mults: HashMap::new(),
