@@ -369,6 +369,14 @@ impl Inliner<'_> {
     /// arguments that compute something taken out, in order: those, each
     /// under the ones before, and `v` under them all, a known function.
     fn name_args(&self, v: Ir) -> (Vec<Ir>, Ir) {
+        // Code of another definition (`at`): its arguments are too.
+        if let Ir::At(o, x) = &v {
+            let (named, inner) = self.name_args(clone(x));
+            if named.is_empty() {
+                return (named, v);
+            }
+            return (named.into_iter().map(|n| at(*o, n)).collect(), at(*o, inner));
+        }
         let Ir::Call(h, xs) = &v else { return (Vec::new(), v) };
         let partial = matches!(**h, Ir::Global(f) if self.arity(f.0).is_some_and(|n| n > xs.len()));
         if !partial || xs.iter().all(|x| is_atom(x)) {

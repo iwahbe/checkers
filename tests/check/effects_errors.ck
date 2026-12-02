@@ -1,9 +1,10 @@
 module effects_errors
 
 fn no_using log sched
-    when l = log
-        l
-    0
+    do
+        when l = log
+            pure l
+        pure 0
 
 fn fine
     1

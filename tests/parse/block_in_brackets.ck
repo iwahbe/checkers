@@ -30,7 +30,7 @@ fn by_let xs
 
 fn by_when j sched
     f (when x = j using sched
-        x)
+        pure x)
 
 fn in_index xs b
     xs[match b

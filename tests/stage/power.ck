@@ -3,6 +3,7 @@ module power
 # Staging (SPEC §8.9): a compile-time function is expanded at each call;
 # `if` on a compile-time value picks its branch, and recursion unrolls.
 
+import std.io (Io)
 import std.terminal (Term)
 import std.files (IoError)
 
@@ -22,9 +23,11 @@ fn from_let x -> y : x~Int, y~Int
     let k = 2 + 1
     power k x
 
-# An effect in a runtime argument still happens exactly once, and first.
-partial fn read_and_square term -> y : term~Term, y~Int
-    power 2 (line_value (terminal.read_line term))
+# An action's result in a runtime argument: the line is read once, first.
+partial fn read_and_square term -> y : term~Term, y~Io Int
+    do
+        l <- terminal.read_line term
+        pure (power 2 (line_value l))
 
 fn line_value l -> n : l~Result IoError (Option Bytes), n~Int
     match l

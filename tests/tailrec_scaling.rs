@@ -23,6 +23,7 @@ fn program(ty: &str, base: &str, piece: &str, len: &str, right: bool, n: usize) 
         "module grow
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.array
 import std.string (debug)
@@ -34,9 +35,10 @@ fn build n piece -> r : n~Nat, piece~{ty}, r~{ty}
 fn length v -> k : v~{ty}, k~Nat
     {len}
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug (length (build (blackbox {n}) {piece}))) sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug (length (build (blackbox {n}) {piece}))) sys.term
+        pure Success
 "
     )
 }

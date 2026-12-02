@@ -14,7 +14,8 @@ use std::process::Command;
 /// A program running `walk` for `n` steps, each adding one to a count, by
 /// actions chained with `bind` (`monadic`) or written directly. The count
 /// of steps goes through `blackbox`, so the steps are taken when the
-/// program runs, not when it is compiled.
+/// program runs, not when it is compiled. `main` names `Monad.pure`: the
+/// program's own `pure` is `Act`'s.
 fn program(monadic: bool, n: usize) -> String {
     let walk = if monadic {
         "record Act a
@@ -47,15 +48,17 @@ fn run n -> r : n~Nat, r~Int
         "module walk
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 import std.hint (blackbox)
 
 {walk}
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug (run (blackbox {n}))) sys.term
-    Success
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug (run (blackbox {n}))) sys.term
+        Monad.pure Success
 "
     )
 }

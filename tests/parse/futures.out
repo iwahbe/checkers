@@ -3,11 +3,12 @@
   (block
     (let (tuple a b c) (par (g xs) (h xs) (k xs)))
     (let pair (map2 combine (par one two)))
-    (let p ($ (future.fork sched) (\ (_) 1)))
-    (let q (+ (future.join p) 1))
-    (let (tuple x y) (future.join (tuple p q)))
-    (let r ($ (future.fork sched) (\ (_) (block
-      (let z (+ x y))
-      z))))
-    (let s (join "," (fork_names xs)))
-    r))
+    (do
+      (<- p (future.fork sched (pure 1)))
+      (<- q (future.fork sched (pure 2)))
+      (<- (tuple x y) (future.join (tuple p q)))
+      (<- r ($ (future.fork sched) (do
+        (let z (+ x y))
+        (pure z))))
+      (let s (join "," (fork_names xs)))
+      (future.join r))))
