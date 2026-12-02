@@ -326,3 +326,28 @@ fn a_module_key_is_confirmed_by_its_text() {
     assert_eq!(proofs(&first), proofs(&after));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A module's key covers everything its proofs and `check`s depend on, at
+/// any depth, even when keys are first asked for while the program is
+/// still being loaded: here `mid` runs `twice` while it is checked, which
+/// proves `base` (§8.9) and asks for keys before `top`'s import of `mid`,
+/// and `mid`'s of `base`'s module, are all recorded. Editing `base` makes
+/// `top`'s `check`, which runs `twice` through `four`, run again.
+#[test]
+fn editing_a_module_two_imports_down_forgets_its_importers() {
+    let dir = scratch("depth");
+    let base = |body: &str| format!("module base\n\nexport fn twice n -> r : n~Int, r~Int\n    {body}\n");
+    std::fs::write(dir.join("base.ck"), base("n + n")).unwrap();
+    std::fs::write(
+        dir.join("mid.ck"),
+        "module mid\n\nimport base (twice)\n\nlet N = twice 3\n\nexport fn pick k -> r : k~Int, r~Nat\n    if k < 0 then N else 0\n\nexport fn four -> r : r~Int\n    twice 2\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("top.ck"), "module top\n\nimport mid (four)\n\ncheck four == 4\n").unwrap();
+    let (ok, first) = ckc_status(&dir, &["check", "top.ck"]);
+    assert!(ok, "{first}");
+    std::fs::write(dir.join("base.ck"), base("n + n + 1")).unwrap();
+    let (ok, again) = ckc_status(&dir, &["check", "top.ck"]);
+    assert!(!ok && again.contains("E0260"), "`top`'s check runs again, and fails:\n{again}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
