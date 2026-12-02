@@ -31,8 +31,8 @@ fn twice ks -> r : ks~List (own (Unit -> Unit)), r~Unit
 # An arm that drops the whole value.
 fn dropped ks -> r : ks~List (own (Unit -> Unit)), r~Unit
     match ks
-        [a]   -> a ()
-        _     -> ()
+        [a] -> a ()
+        _   -> ()
 
 fn both a b -> r : a~own (Unit -> Unit), b~own (Unit -> Unit), r~Unit
     a ()
