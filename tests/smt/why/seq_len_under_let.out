@@ -1,0 +1,4 @@
+-- stdout
+unknown: the Boolean structure has a satisfying assignment that no check rules out (not a model): equality and congruence; the datatype steps, without that some tester holds or acyclicity; sequences' lengths (none negative, a unit's 1, a concatenation's its parts' sum) of each sequence `s` whose `(seq.len s)` the atoms have outside a `let` or a `lambda`, of `s`'s parts, and of the units and concatenations the e-graph makes equal to `s` or to one of its parts, but not that the empty sequence's is 0, nor that sequences with the same contents are equal, nor anything of `seq.nth` or `seq.extract`; and rational combinations of the comparisons, with `<` as `<= -1` and equalities given to arithmetic, none taken from it
+-- stderr
+-- exit 0
