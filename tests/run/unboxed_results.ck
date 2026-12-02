@@ -12,7 +12,7 @@ import std.system (System, ExitCode)
 import std.terminal (Term)
 import std.string (debug)
 
-fn digit xs -> r : xs~List Int, r~Result (Int, List Int) String
+fn digit xs -> r : xs~List Int, r~Result String (Int, List Int)
     match xs
         []        -> Err "end"
         x :: rest -> if x < 10 then Ok (x, rest) else Err ("not a digit: " ++ debug x)
@@ -67,11 +67,11 @@ fn by_closure n -> s : n~Int, s~String
         None        -> "none"
 
 # Calling each other in tail position: one layout.
-fn even_steps n k -> r : n~Nat, k~Int, r~Result (Int, Int) Int
+fn even_steps n k -> r : n~Nat, k~Int, r~Result Int (Int, Int)
     decreasing n
     if n == 0 then Ok (k, 0) else odd_steps (n - 1) (k + 1)
 
-fn odd_steps n k -> r : n~Nat, k~Int, r~Result (Int, Int) Int
+fn odd_steps n k -> r : n~Nat, k~Int, r~Result Int (Int, Int)
     decreasing n
     if n == 0 then Err k else even_steps (n - 1) (k + 2)
 

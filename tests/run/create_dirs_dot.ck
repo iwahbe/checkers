@@ -8,7 +8,7 @@ import std.terminal (Term)
 import std.files (Fs, IoError)
 import std.proc
 
-fn report what r term : what~String, r~Result Unit IoError, term~Term
+fn report what r term : what~String, r~Result IoError Unit, term~Term
     match r
         Ok _  -> terminal.print_line (what ++ ": ok") term
         Err e -> terminal.print_line (what ++ ": " ++ files.describe e) term

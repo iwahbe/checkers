@@ -248,7 +248,7 @@ fn tuple_sel(n: usize, k: usize) -> String {
 }
 
 /// How many datatypes deep `value_terms` looks into a value's fields:
-/// `Result (Parsed a src i) (Error src)` gives what `Parsed`'s fields say,
+/// `Result (Error src) (Parsed a src i)` gives what `Parsed`'s fields say,
 /// not what `Error`'s kind's do. Deeper facts made `std.json`'s proofs too
 /// slow for Z3.
 const DATA_DEPTH: usize = 2;

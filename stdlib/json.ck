@@ -129,7 +129,7 @@ record LexError
     kind~ErrorKind
 
 # Whether a failure `r` happened within `xs`.
-fn fails_within r xs -> b : r~Result a LexError, xs~Bytes, b~Bool
+fn fails_within r xs -> b : r~Result LexError a, xs~Bytes, b~Bool
     match r
         Ok _  -> True
         Err e -> e.left <= len xs
@@ -170,7 +170,7 @@ fn is_ws b : b~U8
     b == ' ' or b == '\t' or b == '\n' or b == '\r'
 
 # One token from the front of `xs`.
-fn read_token xs -> r : xs~Bytes, r~Result (JsonToken, Bytes) LexError, consumed r xs, fails_within r xs
+fn read_token xs -> r : xs~Bytes, r~Result LexError (JsonToken, Bytes), consumed r xs, fails_within r xs
     match xs
         []        -> Err (LexError 0 UnexpectedEnd)
         b :: rest ->
@@ -200,7 +200,7 @@ fn read_token xs -> r : xs~Bytes, r~Result (JsonToken, Bytes) LexError, consumed
                     Err _         -> Err (LexError (len xs) (UnexpectedByte b))
 
 # `null`, `true` or `false`.
-fn name xs -> r : xs~Bytes, r~Result (JsonToken, Bytes) LexError, consumed r xs, fails_within r xs
+fn name xs -> r : xs~Bytes, r~Result LexError (JsonToken, Bytes), consumed r xs, fails_within r xs
     match xs
         'n' :: 'u' :: 'l' :: 'l' :: rest        -> Ok (NullToken, rest)
         't' :: 'r' :: 'u' :: 'e' :: rest        -> Ok (TrueToken, rest)
@@ -212,7 +212,7 @@ fn name xs -> r : xs~Bytes, r~Result (JsonToken, Bytes) LexError, consumed r xs,
 
 # A string's characters after those in `acc` (reversed), up to and past its
 # closing quote.
-fn chars xs acc -> r : xs~Bytes, acc~List Char, r~Result (String, Bytes) LexError, consumed r xs,
+fn chars xs acc -> r : xs~Bytes, acc~List Char, r~Result LexError (String, Bytes), consumed r xs,
                        fails_within r xs
     match xs
         []        -> Err (LexError 0 UnexpectedEnd)
@@ -254,7 +254,7 @@ fn skip xs k -> r : xs~Bytes, k~Nat, 0 < k, k <= len xs, r~Bytes, suffix r xs, l
         []        -> xs
 
 # The character an escape after `\` stands for.
-fn escape xs -> r : xs~Bytes, r~Result (Char, Bytes) LexError, consumed r xs, fails_within r xs
+fn escape xs -> r : xs~Bytes, r~Result LexError (Char, Bytes), consumed r xs, fails_within r xs
     match xs
         b :: rest ->
             if b == '"'
@@ -294,7 +294,7 @@ fn hex_value b -> n : b~U8, hex_digit b, n~Nat, n < 16
     if b <= '9' then b - '0' else if b <= 'F' then b - 'A' + 10 else b - 'a' + 10
 
 # Four hex digits.
-fn hex4 xs -> r : xs~Bytes, r~Result (Hex16, Bytes) LexError, consumed r xs, fails_within r xs
+fn hex4 xs -> r : xs~Bytes, r~Result LexError (Hex16, Bytes), consumed r xs, fails_within r xs
     match xs
         a :: b :: c :: d :: _ ->
             if hex_digit a and hex_digit b and hex_digit c and hex_digit d
@@ -304,7 +304,7 @@ fn hex4 xs -> r : xs~Bytes, r~Result (Hex16, Bytes) LexError, consumed r xs, fai
         _                     -> Err (LexError (len xs) BadEscape)
 
 # The character after `\u`: four hex digits, or a surrogate pair of them.
-fn unicode_escape xs -> r : xs~Bytes, r~Result (Char, Bytes) LexError, consumed r xs, fails_within r xs
+fn unicode_escape xs -> r : xs~Bytes, r~Result LexError (Char, Bytes), consumed r xs, fails_within r xs
     match hex4 xs
         Err e          -> Err e
         Ok (hi, after) ->
@@ -352,8 +352,8 @@ instance Parsable Json JsonToken
 # A value at the front of `xs`; `self` reads one from anything shorter than
 # `top`.
 fn value self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
-                            self~(ys~s -> sr~Result (Json, s) TokenError, Seq.size ys < Seq.size top, consumed sr ys),
-                            top~ghost s, xs~s, Seq.size xs <= Seq.size top, r~Result (Json, s) TokenError,
+                            self~(ys~s -> sr~Result TokenError (Json, s), Seq.size ys < Seq.size top, consumed sr ys),
+                            top~ghost s, xs~s, Seq.size xs <= Seq.size top, r~Result TokenError (Json, s),
                             consumed r xs
     match xs
         []        -> Err (TokenError 0 MissingValue)
@@ -380,8 +380,8 @@ fn value self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
 
 # An array's items after its `[`, and its `]`.
 fn array self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
-                            self~(ys~s -> sr~Result (Json, s) TokenError, Seq.size ys < Seq.size top, consumed sr ys),
-                            top~ghost s, xs~s, Seq.size xs < Seq.size top, r~Result (List Json, s) TokenError,
+                            self~(ys~s -> sr~Result TokenError (Json, s), Seq.size ys < Seq.size top, consumed sr ys),
+                            top~ghost s, xs~s, Seq.size xs < Seq.size top, r~Result TokenError (List Json, s),
                             consumed r xs
     match xs
         []        -> Err (TokenError 0 MissingValue)
@@ -392,10 +392,10 @@ fn array self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
 
 # Items after `acc` (reversed), each followed by `,` or, for the last, `]`.
 fn elements self top xs acc -> r : Seq s, Token (Seq.Elem s) JsonToken,
-                                   self~(ys~s -> sr~Result (Json, s) TokenError, Seq.size ys < Seq.size top,
+                                   self~(ys~s -> sr~Result TokenError (Json, s), Seq.size ys < Seq.size top,
                                          consumed sr ys),
                                    top~ghost s, xs~s, Seq.size xs < Seq.size top, acc~List Json,
-                                   r~Result (List Json, s) TokenError, consumed r xs
+                                   r~Result TokenError (List Json, s), consumed r xs
     decreasing Seq.size xs
     match self xs
         Err e       -> Err e
@@ -418,8 +418,8 @@ fn elements self top xs acc -> r : Seq s, Token (Seq.Elem s) JsonToken,
 
 # An object's members after its `{`, and its `}`.
 fn object self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
-                             self~(ys~s -> sr~Result (Json, s) TokenError, Seq.size ys < Seq.size top, consumed sr ys),
-                             top~ghost s, xs~s, Seq.size xs < Seq.size top, r~Result (Members, s) TokenError,
+                             self~(ys~s -> sr~Result TokenError (Json, s), Seq.size ys < Seq.size top, consumed sr ys),
+                             top~ghost s, xs~s, Seq.size xs < Seq.size top, r~Result TokenError (Members, s),
                              consumed r xs
     match xs
         []        -> Err (TokenError 0 MissingKey)
@@ -431,10 +431,10 @@ fn object self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
 # Members after `acc` (reversed), each a key, `:` and a value, followed by
 # `,` or, for the last, `}`.
 fn members self top xs acc -> r : Seq s, Token (Seq.Elem s) JsonToken,
-                                  self~(ys~s -> sr~Result (Json, s) TokenError, Seq.size ys < Seq.size top,
+                                  self~(ys~s -> sr~Result TokenError (Json, s), Seq.size ys < Seq.size top,
                                         consumed sr ys),
                                   top~ghost s, xs~s, Seq.size xs < Seq.size top, acc~Members,
-                                  r~Result (Members, s) TokenError, consumed r xs
+                                  r~Result TokenError (Members, s), consumed r xs
     decreasing Seq.size xs
     match xs
         []        -> Err (TokenError 0 MissingKey)
@@ -482,7 +482,7 @@ fn members self top xs acc -> r : Seq s, Token (Seq.Elem s) JsonToken,
 # Parse one JSON value (RFC 8259), with optional whitespace around it.
 # An error says where in `src` it happened. Nesting deeper than
 # `MAX_DEPTH` is `TooDeep`; a repeated object key is `DuplicateKey`.
-export fn parse src -> r : src~Bytes, r~Result Json (Error src)
+export fn parse src -> r : src~Bytes, r~Result (Error src) Json
     let ts = tokenize src
     match Parsable.parse ts Json JsonToken
         Ok (v, rest) ->

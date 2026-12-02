@@ -23,25 +23,25 @@ fn input n acc -> r : n~Nat, acc~List Bytes, r~Bytes
     if n == 0 then bytes.concat acc else input (n - 1) (b"12345,678,9,31415,27," :: acc)
 
 # The digits at the front of `xs`, after `acc`.
-fn digits xs acc -> r : xs~Bytes, acc~Int, r~Result (Int, Bytes) Unit
+fn digits xs acc -> r : xs~Bytes, acc~Int, r~Result Unit (Int, Bytes)
     decreasing len xs
     match xs
         b :: rest -> if b >= '0' and b <= '9' then digits rest (acc * 10 + (b - '0')) else Ok (acc, xs)
         []        -> Ok (acc, xs)
 
 # A number: one digit or more.
-fn number xs -> r : xs~Bytes, r~Result (Int, Bytes) Unit
+fn number xs -> r : xs~Bytes, r~Result Unit (Int, Bytes)
     match xs
         b :: rest -> if b >= '0' and b <= '9' then digits rest (b - '0') else Err ()
         []        -> Err ()
 
-fn comma xs -> r : xs~Bytes, r~Result (Unit, Bytes) Unit
+fn comma xs -> r : xs~Bytes, r~Result Unit (Unit, Bytes)
     match xs
         b :: rest -> if b == ',' then Ok ((), rest) else Err ()
         []        -> Err ()
 
 # A number and its comma.
-fn item xs -> r : xs~Bytes, r~Result (Int, Bytes) Unit
+fn item xs -> r : xs~Bytes, r~Result Unit (Int, Bytes)
     match number xs
         Err e        -> Err e
         Ok (n, rest) ->

@@ -7,7 +7,7 @@ import std.files (IoError, File)
 # Run `program` with `args`, sharing this program's standard input, output
 # and error, and wait for it: its exit code (128 + the signal, if a signal
 # ended it). A `program` without a `/` is looked up on `PATH`.
-export fn exec program args p -> r : program~String, args~List String, p~Proc, r~Result Nat IoError
+export fn exec program args p -> r : program~String, args~List String, p~Proc, r~Result IoError Nat
     __builtin
 
 # What a child finished with.
@@ -20,7 +20,7 @@ export record Output
 # code and everything it wrote. Its input is written while its output is
 # read, so a child that fills a pipe can't stall.
 export fn run program args input p -> r : program~String, args~List String, input~Bytes, p~Proc,
-                                          r~Result Output IoError
+                                          r~Result IoError Output
     __builtin
 
 # A running child: a resource, so it must be waited for.
@@ -55,7 +55,7 @@ export record Spawned ss : ss~ghost Streams
 # Start `program`; `Inherit` shares this program's stream, `Discard` connects
 # the stream to nothing.
 export fn spawn program args ss p -> r : program~String, args~List String, ss~Streams, p~Proc,
-                                         r~Result (Spawned ss) IoError
+                                         r~Result IoError (Spawned ss)
     __builtin
 
 # A way to end the child from anywhere: a `Killer` is an ordinary value, so
@@ -74,5 +74,5 @@ export fn kill k -> r : k~Killer, r~Unit
 # Wait for the child to finish: its exit code (128 + the signal, if a signal
 # ended it). Close the pipe to its standard input first, or a child reading
 # it may never finish.
-export fn wait c -> r : c~Child, r~Result Nat IoError
+export fn wait c -> r : c~Child, r~Result IoError Nat
     __builtin

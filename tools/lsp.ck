@@ -87,7 +87,7 @@ record Root
 record Pending
     id~Json
     path~String
-    f~(List Entry -> Result Json String)
+    f~(List Entry -> Result String Json)
 
 # The main loop's state: the open documents, the last check's number, and
 # a way to end each document's check in progress.
@@ -529,7 +529,7 @@ partial fn highlights w es c -> j : w~Where, es~List Entry, c~Caps, j~Json
 
 # Whether renaming the name at the position can rename every use (#653):
 # its range, to edit in place, or why not.
-partial fn prepare_rename w es c -> r : w~Where, es~List Entry, c~Caps, r~Result Json String
+partial fn prepare_rename w es c -> r : w~Where, es~List Entry, c~Caps, r~Result String Json
     match name_at w.doc.path w.line w.col es
         None   -> Err "there is no name here to rename"
         Some e ->
@@ -583,13 +583,13 @@ partial fn answer id path f c : id~Json, path~String, f~(List Entry -> Json), c~
 
 # The reply to request `id`: its result, or an error with a message the
 # editor shows (`RequestFailed`).
-partial fn respond id r -> j : id~Json, r~Result Json String, j~Json
+partial fn respond id r -> j : id~Json, r~Result String Json, j~Json
     match r
         Ok j    -> rpc.response id j
         Err msg -> rpc.error_response id (0 - 32803) msg
 
 # As `answer`, where `f` may fail with a message.
-partial fn answer_or id path f c : id~Json, path~String, f~(List Entry -> Result Json String), c~Caps
+partial fn answer_or id path f c : id~Json, path~String, f~(List Entry -> Result String Json), c~Caps
     let sched = c.sched
     when sh = c.shared, turn = c.out using sched
         if (root_in path sh.roots).indexed
@@ -672,7 +672,7 @@ partial fn reply msg c : msg~Json, c~Caps
 # Reply to request `id` with `f` of the index of every module of `w`'s
 # package (`ckc index`, with the open documents as an overlay), read in a
 # behaviour of its own.
-partial fn with_package id w docs c f : id~Json, w~Where, docs~List Doc, c~Caps, f~(List Entry -> Result Json String)
+partial fn with_package id w docs c f : id~Json, w~Where, docs~List Doc, c~Caps, f~(List Entry -> Result String Json)
     let args = c.flags ++ ["index", "--overlay", "-", w.doc.path]
     match proc.spawn c.ckc args (Streams Pipe Pipe Discard) c.proc
         Err e                           ->
@@ -723,7 +723,7 @@ partial fn paths_in ss acc -> r : ss~List Span, acc~List String, r~List String
 # file's edits per path. The new name must be spelled as the old one is (a
 # lower-case or a capitalised name, §9.1), not be a keyword, and not be a
 # name any of those files has already.
-partial fn rename w es new docs c -> r : w~Where, es~List Entry, new~String, docs~List Doc, c~Caps, r~Result Json String
+partial fn rename w es new docs c -> r : w~Where, es~List Entry, new~String, docs~List Doc, c~Caps, r~Result String Json
     let checked = try prepare_rename w es c
     let old = match name_at w.doc.path w.line w.col es
         Some e -> name_text w.doc.text e.at

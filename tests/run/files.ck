@@ -18,7 +18,7 @@ partial fn print_lines f term : f~File, term~Term
             terminal.print_line ("error: " ++ files.describe e) term
             report (files.close f) term
 
-fn report r term : r~Result Unit IoError, term~Term
+fn report r term : r~Result IoError Unit, term~Term
     match r
         Ok _  -> terminal.print_line "ok" term
         Err e -> terminal.print_line ("error: " ++ files.describe e) term

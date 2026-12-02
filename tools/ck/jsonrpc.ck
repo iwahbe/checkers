@@ -142,7 +142,7 @@ export partial fn read f -> r : f~File, r~(Incoming, File)
                         Err _ -> (Malformed "a message that isn't JSON", f)
 
 # Write `v` as a message, at once: the client is waiting for it.
-export fn write v f -> r : v~Json, f~File, r~(Result Unit IoError, File)
+export fn write v f -> r : v~Json, f~File, r~(Result IoError Unit, File)
     let body = string.bytes (json.render v)
     let head = string.bytes string.format"Content-Length: {len body}\r\n\r\n"
     let (w, f) = files.write_bytes (bytes.concat [head, body]) f

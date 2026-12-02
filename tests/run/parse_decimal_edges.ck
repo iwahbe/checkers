@@ -10,7 +10,7 @@ import std.decimal (Decimal, DecimalError)
 import std.parse (Parsable)
 import std.string (debug)
 
-fn shown r -> t : Seq s, r~Result (Decimal, s) DecimalError, t~String
+fn shown r -> t : Seq s, r~Result DecimalError (Decimal, s), t~String
     match r
         Ok (d, rest) -> decimal.render d ++ ", " ++ debug (Seq.size rest) ++ " left"
         Err e        -> debug e

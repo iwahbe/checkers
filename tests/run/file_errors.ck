@@ -9,7 +9,7 @@ import std.files (File, IoError)
 import std.proc (Streams, Spawned, Pipe, Discard)
 import std.string (debug)
 
-fn closed what r term : what~String, r~Result Unit IoError, term~Term
+fn closed what r term : what~String, r~Result IoError Unit, term~Term
     match r
         Ok _  -> terminal.print_line (what ++ ": closed") term
         Err e -> terminal.print_line (what ++ ": close failed: " ++ files.describe e) term

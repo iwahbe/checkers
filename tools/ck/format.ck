@@ -537,7 +537,7 @@ fn newlines ls acc -> r : ls~List Bytes, acc~List Bytes, r~List Bytes
         l :: rest -> newlines rest (b"\n" :: l :: acc)
 
 # Format a file: its text in the one style, or why it can't be read.
-export fn format src -> r : src~Bytes, r~Result Bytes SyntaxError
+export fn format src -> r : src~Bytes, r~Result SyntaxError Bytes
     let lines = try syntax.lex src
     let placed = try syntax.layout lines
     let kept = blanks placed None False []

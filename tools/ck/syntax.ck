@@ -159,7 +159,7 @@ fn error n col msg -> r : n~Nat, col~Nat, msg~String, r~SyntaxError
 # A literal whose body starts at `body`, closed by `q`.
 fn literal src i body e q n col -> r : src~Bytes, i~Nat, body~Nat, i < body, body <= e, e <= len src,
                                        q~U8, n~Nat, col~Nat,
-                                       r~Result (Scan i e) SyntaxError
+                                       r~Result SyntaxError (Scan i e)
     match quote_end src body e q
         Some j -> Ok (Scan Literal j)
         None   -> Err (error n col "unterminated literal")
@@ -180,7 +180,7 @@ fn one_char c : c~U8
 # A template, glued to its tag, whose body starts at `body`.
 fn template src i body e n col -> r : src~Bytes, i~Nat, body~Nat, i < body, body <= e, e <= len src,
                                       n~Nat, col~Nat,
-                                      r~Result (Scan i e) SyntaxError
+                                      r~Result SyntaxError (Scan i e)
     match template_end src body e
         Some j -> Ok (Scan Literal j)
         None   -> Err (error n col "unterminated literal")
@@ -188,7 +188,7 @@ fn template src i body e n col -> r : src~Bytes, i~Nat, body~Nat, i < body, body
 # One token starting at `i` (not a space or a comment); `tagged`: a name is
 # glued before it, so a string there is a template.
 fn scan src i e n col tagged -> r : src~Bytes, i~Nat, e~Nat, i < e, e <= len src, n~Nat, col~Nat, tagged~Bool,
-                                    r~Result (Scan i e) SyntaxError
+                                    r~Result SyntaxError (Scan i e)
     let c = src[i]
     if c == 'c' and i + 1 < e and src[i + 1] == '\''
         literal src i (i + 2) e '\'' n col
@@ -224,7 +224,7 @@ fn trim_end src i j -> k : src~Bytes, i~Nat, j~Nat, i <= j, j <= len src, k~Nat,
 # Lex the line `src[ls..e]` from `i`; `col` is the column of `i`.
 fn lex_line src ls i e n col acc -> r : src~Bytes, ls~Nat, i~Nat, e~Nat, ls <= i, i <= e, e <= len src,
                                         n~Nat, col~Nat, acc~List Tok,
-                                        r~Result Line SyntaxError
+                                        r~Result SyntaxError Line
     decreasing e - i
     match peek src i e
         None   -> Ok (Line n (reverse acc) None)
@@ -258,7 +258,7 @@ fn line_end src i -> j : src~Bytes, i~Nat, i <= len src, j~Nat, i <= j, j <= len
     if i < len src and src[i] != '\n' then line_end src (i + 1) else i
 
 fn lex_lines src i n acc -> r : src~Bytes, i~Nat, i <= len src, n~Nat, acc~List Line,
-                                r~Result (List Line) SyntaxError
+                                r~Result SyntaxError (List Line)
     decreasing len src - i
     if i == len src
         Ok (reverse acc)
@@ -271,7 +271,7 @@ fn lex_lines src i n acc -> r : src~Bytes, i~Nat, i <= len src, n~Nat, acc~List 
             Ok (reverse (l :: acc))
 
 # The physical lines of a file.
-export fn lex src -> r : src~Bytes, r~Result (List Line) SyntaxError
+export fn lex src -> r : src~Bytes, r~Result SyntaxError (List Line)
     lex_lines src 0 1 []
 
 # ── Token classes ────────────────────────────────────────────────────────────
@@ -432,7 +432,7 @@ fn level_of stack -> l : stack~List (Nat, Bool), l~Nat
         []        -> 0
         _ :: rest -> list.length rest
 
-fn place lines st acc -> r : lines~List Line, st~State, acc~List Placed, r~Result (List Placed) SyntaxError
+fn place lines st acc -> r : lines~List Line, st~State, acc~List Placed, r~Result SyntaxError (List Placed)
     match lines
         []        -> Ok (reverse acc)
         l :: rest ->
@@ -498,7 +498,7 @@ fn resolve placed next acc -> r : placed~List Placed, next~Option (Nat, Nat), ac
                 _              -> resolve rest next (p :: acc)
 
 # The lines of a file, each with its role.
-export fn layout lines -> r : lines~List Line, r~Result (List Placed) SyntaxError
+export fn layout lines -> r : lines~List Line, r~Result SyntaxError (List Placed)
     let placed = try place lines (State [(0, False)] 0 None 0 0 0 False) []
     Ok (resolve (reverse placed) None [])
 

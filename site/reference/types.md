@@ -65,7 +65,7 @@ These are in the prelude, available in every module.
 | `Bytes` | `Array U8` |
 | `List a` | `[]`, or `x :: rest` |
 | `Option a` | `None`, or `Some x` |
-| `Result a e` | `Ok x`, or `Err e` |
+| `Result e a` | `Ok x`, or `Err e` |
 | `(a, b, …)` | tuples of two or more values |
 | `a -> b` | functions ([Function types](#function-types)) |
 | `Type` | types themselves |
@@ -143,7 +143,7 @@ check b"hi"[0] == 'h'
 
 ### `Option` and `Result`
 
-`Option a` is `None` or `Some x`; `Result a e` is `Ok x` or `Err e`. Both work with `try` ([Expressions](expressions.md#try)). They are ordinary enums of the prelude.
+`Option a` is `None` or `Some x`; `Result e a` is `Ok x` or `Err e`. Both work with `try` ([Expressions](expressions.md#try)). They are ordinary enums of the prelude.
 
 ### Tuples
 

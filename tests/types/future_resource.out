@@ -1,18 +1,18 @@
-error[E0401]: `a` holds a resource (`Future (Result File IoError)`), so it must be used exactly once, but `never` never uses it
+error[E0401]: `a` holds a resource (`Future (Result IoError File)`), so it must be used exactly once, but `never` never uses it
   --> future_resource.ck:15:9
    |
 15 |     let a = future.fork sched $ \_ ->
    |         ^
    = help: join it: a future of a resource is one too, joined exactly once
 
-error[E0404]: this drops a resource of type `Future (Result File IoError)`
+error[E0404]: this drops a resource of type `Future (Result IoError File)`
   --> future_resource.ck:20:9
    |
 20 |     let _ = future.fork sched $ \_ ->
    |         ^ a resource must be used exactly once
    = help: bind it to a name, then join it: a future of a resource is one too
 
-error[E0401]: `a` holds a resource (`Future (Result File IoError)`), so it must be used exactly once, but `twice` may use it more than once
+error[E0401]: `a` holds a resource (`Future (Result IoError File)`), so it must be used exactly once, but `twice` may use it more than once
   --> future_resource.ck:25:9
    |
 25 |     let a = future.fork sched $ \_ ->

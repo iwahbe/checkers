@@ -52,7 +52,7 @@ An authority may be used any number of times, and dropped. An operation on it re
 import std.files (Fs, IoError)
 import std.files
 
-fn both a b fs -> r : a~String, b~String, fs~Fs, r~Result (Bytes, Bytes) IoError
+fn both a b fs -> r : a~String, b~String, fs~Fs, r~Result IoError (Bytes, Bytes)
     let x = try files.read a fs
     let y = try files.read b fs
     Ok (x, y)
@@ -70,7 +70,7 @@ A closure that captured an authority may also be called any number of times, pas
 
 A **resource** is an open, stateful thing that must be released: an open `File` (a file, a pipe, or a standard stream), or a `Child` process. A resource has multiplicity 1: every variable that holds one must be used exactly once on every path that finishes. So forgetting to close a file, or to wait for a child, is a compile error.
 
-A type is a resource if it is one of these, or holds one: a tuple, record or enum with a field of a resource type (`(Option String, File)`, `Result File IoError`), or a `Future` of one. `Option Int` is not a resource, `Option File` is.
+A type is a resource if it is one of these, or holds one: a tuple, record or enum with a field of a resource type (`(Option String, File)`, `Result IoError File`), or a `Future` of one. `Option Int` is not a resource, `Option File` is.
 
 ```checkers,compile_fail,E0401
 import std.files (Fs, File)
@@ -106,7 +106,7 @@ import std.files (File, IoError)
 import std.files
 
 # The first line of a file and the file closed.
-fn first_line f -> r : f~File, r~Result (Option Bytes) IoError
+fn first_line f -> r : f~File, r~Result IoError (Option Bytes)
     let (line, f) = files.read_line f
     let _ = files.close f
     line
@@ -116,7 +116,7 @@ The new `f` hides the one used up by the call, so the old one can't be used agai
 
 ### One-shot closures
 
-A closure (a lambda, or a function applied to some of its arguments) that uses a resource holds it, so it is a resource itself: it must be called exactly once, or the resource would be used twice or never. Its type says so, `own (a -> b)`: `let k = \_ -> files.close f` gives `k` the type `own (Unit -> Result Unit IoError)`. Everything above holds of it, and of a value that holds one (`Some k`, a record with a field of type `own (Unit -> Unit)`). Such a closure may be:
+A closure (a lambda, or a function applied to some of its arguments) that uses a resource holds it, so it is a resource itself: it must be called exactly once, or the resource would be used twice or never. Its type says so, `own (a -> b)`: `let k = \_ -> files.close f` gives `k` the type `own (Unit -> Result IoError Unit)`. Everything above holds of it, and of a value that holds one (`Some k`, a record with a field of type `own (Unit -> Unit)`). Such a closure may be:
 
 - called where it is made: `(\_ -> files.close f) ()`;
 - bound with `let` and called once;
@@ -132,7 +132,7 @@ import std.files
 fn run k -> r : k~own (Unit -> a), r~a
     k ()
 
-fn close_later f -> r : f~File, r~Result Unit IoError
+fn close_later f -> r : f~File, r~Result IoError Unit
     run (\_ -> files.close f)
 ```
 
@@ -143,7 +143,7 @@ import std.files
 fn many k -> r : k~(Unit -> a), r~a
     k ()
 
-fn close_twice f -> r : f~File, r~Result Unit IoError
+fn close_twice f -> r : f~File, r~Result IoError Unit
     many (\_ -> files.close f)
 ```
 
@@ -170,7 +170,7 @@ fn keep x -> r : x~own a, r~a
 | `files.flush f` | writes out what is buffered |
 | `files.close f` | consumes the file; one open for writing has what is buffered written out first, and an error doing that or closing it is the result |
 
-`files.read path fs` and `files.write path bytes fs` read or write a whole file in one call, without a resource. `terminal.print_line`, `eprint_line`, `write` and `read_line` are shorthands on `Term`, which is not threaded: `terminal.read_line term` gives `Result (Option Bytes) IoError`, the same line, end and error as `files.read_line`.
+`files.read path fs` and `files.write path bytes fs` read or write a whole file in one call, without a resource. `terminal.print_line`, `eprint_line`, `write` and `read_line` are shorthands on `Term`, which is not threaded: `terminal.read_line term` gives `Result IoError (Option Bytes)`, the same line, end and error as `files.read_line`.
 
 ## Processes
 
@@ -188,7 +188,7 @@ import std.system (Proc)
 import std.files (IoError)
 import std.files
 
-fn listing p -> r : p~Proc, r~Result Bytes IoError
+fn listing p -> r : p~Proc, r~Result IoError Bytes
     match proc.spawn "ls" [] (Streams Discard Pipe Inherit) p
         Ok (Spawned child () out ()) ->
             let (text, out) = files.read_rest out

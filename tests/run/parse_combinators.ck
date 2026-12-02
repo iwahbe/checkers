@@ -11,20 +11,20 @@ import std.string (debug)
 
 # ── Pieces ──
 
-fn digit xs -> r : xs~Bytes, r~Result (Int, Bytes) Unit, consumed r xs
+fn digit xs -> r : xs~Bytes, r~Result Unit (Int, Bytes), consumed r xs
     map (\c -> c - '0') (\ys -> satisfy (\c -> c >= '0' and c <= '9') () ys) xs
 
-fn byte_of c xs -> r : c~Int, xs~Bytes, r~Result (Int, Bytes) Unit, consumed r xs
+fn byte_of c xs -> r : c~Int, xs~Bytes, r~Result Unit (Int, Bytes), consumed r xs
     satisfy (\k -> k == c) () xs
 
-fn plus xs -> r : xs~Bytes, r~Result (Int, Bytes) Unit, consumed r xs
+fn plus xs -> r : xs~Bytes, r~Result Unit (Int, Bytes), consumed r xs
     byte_of '+' xs
 
-fn comma xs -> r : xs~Bytes, r~Result (Int, Bytes) Unit, consumed r xs
+fn comma xs -> r : xs~Bytes, r~Result Unit (Int, Bytes), consumed r xs
     byte_of ',' xs
 
 # A number: one or more digits.
-fn number xs -> r : xs~Bytes, r~Result (Int, Bytes) Unit, consumed r xs
+fn number xs -> r : xs~Bytes, r~Result Unit (Int, Bytes), consumed r xs
     map (\ds -> to_number ds 0) (\ys -> many1 digit ys) xs
 
 fn to_number ds acc -> n : ds~List Int, acc~Int, n~Int
@@ -38,17 +38,17 @@ enum Expr
     Num n   : n~Int
     Add x y : x~Expr, y~Expr
 
-fn sum xs -> r : xs~Bytes, r~Result (Expr, Bytes) Unit, consumed r xs
+fn sum xs -> r : xs~Bytes, r~Result Unit (Expr, Bytes), consumed r xs
     fix (\zs self -> chain_left (\ys -> term self zs ys) plus Add zs) xs
 
 # `self` is `sum`, callable on less than `top`.
-fn term self top xs -> r : self~(ys~Bytes -> sr~Result (Expr, Bytes) Unit, Seq.size ys < Seq.size top, consumed sr ys),
-                           top~ghost Bytes, xs~Bytes, Seq.size xs <= Seq.size top, r~Result (Expr, Bytes) Unit, consumed r xs
+fn term self top xs -> r : self~(ys~Bytes -> sr~Result Unit (Expr, Bytes), Seq.size ys < Seq.size top, consumed sr ys),
+                           top~ghost Bytes, xs~Bytes, Seq.size xs <= Seq.size top, r~Result Unit (Expr, Bytes), consumed r xs
     or_else (\ys -> map Num number ys) (\ys -> bracketed self top ys) xs
 
-fn bracketed self top xs -> r : self~(ys~Bytes -> sr~Result (Expr, Bytes) Unit, Seq.size ys < Seq.size top, consumed sr ys),
+fn bracketed self top xs -> r : self~(ys~Bytes -> sr~Result Unit (Expr, Bytes), Seq.size ys < Seq.size top, consumed sr ys),
                                 top~ghost Bytes, xs~Bytes, Seq.size xs <= Seq.size top,
-                                r~Result (Expr, Bytes) Unit, consumed r xs
+                                r~Result Unit (Expr, Bytes), consumed r xs
     match byte_of '(' xs
         Err e         -> Err e
         Ok (_, after) ->
@@ -67,7 +67,7 @@ fn shown e -> s : e~Expr, s~String
         Num n   -> debug n
         Add x y -> "(" ++ shown x ++ " + " ++ shown y ++ ")"
 
-fn tree r -> s : r~Result (Expr, Bytes) Unit, s~String
+fn tree r -> s : r~Result Unit (Expr, Bytes), s~String
     match r
         Ok (e, rest) -> shown e ++ ", " ++ debug (len rest) ++ " left"
         Err _        -> "no expression"

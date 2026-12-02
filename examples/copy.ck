@@ -36,7 +36,7 @@ let BLOCK = 65536
 # closed.
 # An error comes with the path of the file it happened to.
 partial fn copy_blocks src input dst output -> r : src~String, input~File, dst~String, output~File,
-                                                   r~Result Unit (String, IoError)
+                                                   r~Result (String, IoError) Unit
     let (block, input) = files.read_some BLOCK input
     match block
         Ok b  ->

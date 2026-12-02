@@ -60,8 +60,8 @@ export fn main args sys -> code : args~List String, sys~System, code~ExitCode
             terminal.eprint_line "usage: parallel FILE1 FILE2" term
             Failure 2
 
-fn compare_files p1 r1 p2 r2 term -> code : p1~String, r1~Result Bytes IoError,
-                                            p2~String, r2~Result Bytes IoError,
+fn compare_files p1 r1 p2 r2 term -> code : p1~String, r1~Result IoError Bytes,
+                                            p2~String, r2~Result IoError Bytes,
                                             term~Term, code~ExitCode
     match (r1, r2)
         (Ok x, Ok y) if x == y ->

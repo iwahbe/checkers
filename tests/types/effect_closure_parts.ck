@@ -11,7 +11,7 @@ fn need x y -> r : x~a, y~a, x == y, r~Unit
     ()
 
 record Reader
-    read~(Unit -> Result (Option Bytes) IoError)
+    read~(Unit -> Result IoError (Option Bytes))
 
 fn by_field term -> r : term~Term, r~Unit
     let k = Reader (\_ -> terminal.read_line term)

@@ -26,7 +26,7 @@ fn from_let x -> y : x~Int, y~Int
 partial fn read_and_square term -> y : term~Term, y~Int
     power 2 (line_value (terminal.read_line term))
 
-fn line_value l -> n : l~Result (Option Bytes) IoError, n~Int
+fn line_value l -> n : l~Result IoError (Option Bytes), n~Int
     match l
         Ok (Some _) -> 7
         _           -> 0
