@@ -1463,8 +1463,9 @@ fn later_steps g lits matching cs backwards budget -> r : g~euf.Egraph, lits~Lis
 # What this gives up:
 # - Any result of the root pass but `Feasible` is final: when the root
 #   literals run out of work, the round ends out of work, though the pass
-#   on every literal might have found a conflict within it. (On the
-#   corpus, ROOT_NOWORK_COUNT.)
+#   on every literal might have found a conflict within it. On the
+#   corpus (`smt/corpus`) the root pass never runs out: a build that
+#   ends the round with an unsupported answer instead changes no row.
 # - The roots are the atoms of one-literal input clauses only: not what
 #   unit propagation forces, nor a unit clause a later round adds, nor an
 #   equality of two opaque terms, which reaches `lia` only as a class's
