@@ -1,0 +1,6 @@
+-- stdout
+[6, 10, 4] [1, 1, 2, 2, 3, 3, 4, 4] 8
+[0, 0] [] 0 [0, 1] [1] 1
+-- stderr
+checkers runtime: 0 objects live at exit
+-- exit 0
