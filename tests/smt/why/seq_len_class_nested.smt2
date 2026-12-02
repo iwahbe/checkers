@@ -1,5 +1,6 @@
-; A nested concatenation in the class of a measured sequence: its parts'
-; lengths, the inner concatenation's among them, are measured too.
+; A nested concatenation in the class of a measured sequence: `LenConcat`
+; at it brings its parts' lengths, so a later round measures them, the
+; inner concatenation's among them, and makes its steps.
 (set-logic ALL)
 (declare-const s (Seq Int))
 (declare-const a (Seq Int))
