@@ -501,13 +501,13 @@ export partial fn resolve_in root c -> r : root~String, c~Caps, r~Io (Result Str
                     pure (Err ("this package needs checkers " ++ manifest.show m.toolchain ++ " or newer; this is " ++ manifest.show TOOLCHAIN))
                 else
                     do
-                        locked <- read_lock root c
-                        match locked
+                        lock_read <- read_lock root c
+                        match lock_read
                             Err e   -> pure (Err e)
                             Ok lock ->
                                 do
-                                    visited <- visit root (needs m ".") [] lock c
-                                    match visited
+                                    reached <- visit root (needs m ".") [] lock c
+                                    match reached
                                         Err e    -> pure (Err e)
                                         Ok nodes ->
                                             match build_list (list.map dep_name m.deps) nodes []

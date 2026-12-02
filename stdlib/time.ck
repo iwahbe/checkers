@@ -42,7 +42,7 @@ export fn secs n -> d : n~Nat, d~Duration
     Duration (n * 1000000000)
 
 # Waits for `d` at least. A behaviour that sleeps holds no thread.
-export fn sleep c d -> r : c~Clock, d~Duration, r~Io Unit
+export fn sleep c d -> r : c~Clock, d~Duration, r~Io ()
     sleep_ns c d.ns
 
 # The monotonic clock, in nanoseconds since some time before the program
@@ -51,7 +51,7 @@ fn monotonic c -> n : c~Clock, n~Io Nat
     __builtin
 
 # Waits for `n` nanoseconds at least, by that clock.
-fn sleep_ns c n -> r : c~Clock, n~Nat, r~Io Unit
+fn sleep_ns c n -> r : c~Clock, n~Nat, r~Io ()
     __builtin
 
 # Earlier readings first.

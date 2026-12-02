@@ -80,6 +80,11 @@ impl Elab {
     }
 
     pub fn check(&mut self, cx: &mut Cx, e: &Expr, expected: &Val, tail: bool) -> Tm {
+        // `f x $ y` is `f x y`, checked as the application is.
+        if let ExprKind::Binary(Op::Dollar, l, r) = &e.kind {
+            let app = mk(ExprKind::App(l.clone(), r.clone()), e.span);
+            return self.check(cx, &app, expected, tail);
+        }
         // A copied default's reference to a class's function (#338).
         if let ExprKind::Var(n) = &e.kind {
             if let Some(r) = self.default_ref(n) {
@@ -332,7 +337,11 @@ impl Elab {
                 // A function used exactly once, where one that may be called
                 // any number of times is expected (§8.4).
                 if self.once_lost(cx.lvl(), &ty, expected) && !self.join_once(cx, expected, &ty) && !(tail && self.held_by_caller(cx.lvl(), &ty, expected)) {
-                    self.once_into_many(cx, expected, &ty, &t, e.span, tail);
+                    match &mut self.own_later {
+                        // Decided once the instance is known.
+                        Some((s, skipped)) if s.start <= e.span.start && e.span.end <= s.end && skipped.is_none() => *skipped = Some((expected.clone(), ty.clone(), t.clone(), e.span, tail)),
+                        _ => self.once_into_many(cx, expected, &ty, &t, e.span, tail),
+                    }
                 }
                 // A refinement inside a type argument is never gained (#554).
                 // An instance's function with a signature of its own, in its
@@ -1094,6 +1103,17 @@ impl Elab {
         Some(Val::Pi(x, Mult::One, Icit::Expl, Rc::new(self.eval(cx, &once)), clo, o))
     }
 
+    /// `t`, a call, with its explicit argument `from_last` places before
+    /// its last one passed to a parameter used once.
+    fn arg_used_once(&self, t: &Tm, from_last: usize) -> Tm {
+        match t {
+            Tm::App(f, x, Icit::Expl, m, pos) if from_last == 0 => Tm::App(f.clone(), x.clone(), Icit::Expl, if *m == Mult::Zero { *m } else { Mult::One }, *pos),
+            Tm::App(f, x, Icit::Expl, m, pos) => Tm::App(Rc::new(self.arg_used_once(f, from_last - 1)), x.clone(), Icit::Expl, *m, *pos),
+            Tm::App(f, x, i, m, pos) => Tm::App(Rc::new(self.arg_used_once(f, from_last)), x.clone(), *i, *m, *pos),
+            other => other.clone(),
+        }
+    }
+
     /// Whether some instance of class function `f`'s class takes its `k`th
     /// explicit parameter `own` (§9.8).
     fn some_instance_owns(&self, f: DefId, k: usize) -> bool {
@@ -1289,8 +1309,10 @@ impl Elab {
         let mut ty = fty.clone();
         let head_text = self.src_text(head.span);
         let saved_arg_of = self.arg_of.replace(head_text);
+        let mut pending_own = Vec::new();
         for (k, a) in args.iter().enumerate() {
             let mut expected = None;
+            let mut own_later = None;
             if let Some(l) = late.iter().find(|l| l.binder == super::expl_binder(n_implicit, &inner, k)) {
                 if !ready.contains_key(&k) && l.deps.iter().all(|j| super::expl_index(n_implicit, &inner, *j).is_some_and(|j| j < args.len())) {
                     let (t1, ty1, e) = self.late_expected(cx, t, ty, k, l, &late, &args, &mut ready);
@@ -1338,22 +1360,17 @@ impl Elab {
             // takes this argument `own` (§9.8): it is given as the
             // instance's parameter, to use exactly once.
             if let Some(d) = callee_def {
-                if expected.is_none() && join.is_none() {
+                if expected.is_none() && join.is_none() && self.some_instance_owns(d, k) {
                     (t, ty) = self.insert(cx, t, ty);
                     match self.instance_own_param(cx, d, &t, &ty, k) {
                         Some(own) => ty = own,
                         // The instance isn't known yet, and one of the
-                        // class's takes this argument `own`: the argument
-                        // first, which may decide it (`bind act k`).
-                        None if !ready.contains_key(&k) && matches!(self.force(&ty), Val::Pi(_, Mult::Many, ..)) && self.some_instance_owns(d, k) => {
-                            let r = self.infer(cx, a);
-                            if let Val::Pi(_, _, Icit::Expl, dom, ..) = self.force(&ty) {
-                                let _ = unify(&self.g, cx.lvl(), &dom, &r.1);
-                            }
-                            ready.insert(k, r);
-                            if let Some(own) = self.instance_own_param(cx, d, &t, &ty, k) {
-                                ty = own;
-                            }
+                        // class's takes this argument `own`: whether a
+                        // resource may be given here is decided once the
+                        // argument decides the instance (`bind act k`).
+                        None if !ready.contains_key(&k) && matches!(self.force(&ty), Val::Pi(_, Mult::Many, ..)) => {
+                            own_later = Some((d, t.clone(), ty.clone()));
+                            self.own_later = Some((a.span, None));
                         }
                         None => {}
                     }
@@ -1361,6 +1378,11 @@ impl Elab {
             }
             let saved_dest = self.arg_dest.replace((a.span, self.src_text(head.span), param, callee_con.is_some()));
             let (t2, ty2) = self.apply_one_as(cx, t, ty, head.span, a, expected, elem, ready.remove(&k));
+            // Given `own` where the instance, known now, takes it so: one
+            // use. Where it doesn't, the loss is reported now.
+            if let (Some((d, t0, ty0)), Some((_, skipped))) = (own_later.take(), self.own_later.take()) {
+                pending_own.push((k, d, t0, ty0, skipped));
+            }
             self.arg_dest = saved_dest;
             if let (Some((dom, own, metas)), Tm::App(_, at, Icit::Expl, ..)) = (join, &t2) {
                 joins.push(JoinArg { span: a.span, dom, own, tm: (**at).clone(), metas });
@@ -1371,6 +1393,16 @@ impl Elab {
             ty = ty2;
         }
         self.join_args(cx, &joined, joins);
+        // Given `own` where the instance, known now, takes it so: one use.
+        // Where it doesn't, the loss is reported now.
+        let mut t = t;
+        for (k, d, t0, ty0, skipped) in pending_own {
+            if self.instance_own_param(cx, d, &t0, &ty0, k).is_some() {
+                t = self.arg_used_once(&t, args.len() - 1 - k);
+            } else if let Some((exp, given, tm, span, tail)) = skipped {
+                self.once_into_many(cx, &exp, &given, &tm, span, tail);
+            }
+        }
         self.arg_of = saved_arg_of;
         self.name_span = head_name_span;
         let (t, ty) = self.insert(cx, t, ty);

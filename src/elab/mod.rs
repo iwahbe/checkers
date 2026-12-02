@@ -1191,6 +1191,10 @@ pub struct Elab {
     /// The types of the values a `do` block's line's call of a named
     /// function is given, for what its parameter binds (§8.5).
     pub do_line_given: Option<Vec<Val>>,
+    /// An argument (its span) whose parameter a class's instance, not
+    /// known yet, may take `own`, and the loss of `own` found checking it,
+    /// reported only if the instance doesn't (`instance_own_param`).
+    pub own_later: Option<(Span, Option<(Val, Val, Tm, Span, bool)>)>,
     /// In a function's body, the type variables (by level) of its `own`
     /// parameters: each may be a resource there (§8.4).
     pub own_tyvars: Vec<usize>,
@@ -1426,6 +1430,7 @@ impl Elab {
             part_reported: HashSet::new(),
             arg_dest: None,
             do_line_given: None,
+            own_later: None,
             own_tyvars: Vec::new(),
             fn_result: false,
             lam_doms: None,
@@ -2359,8 +2364,16 @@ impl Elab {
     /// closure that holds one): then the closure is a resource, called
     /// exactly once (§8.4).
     pub fn holds_once(&self, cx: &Cx, t: &Tm, depth: usize) -> Option<Name> {
+        // What the value uses at run time: an erased argument (a type, an
+        // unknown's arguments) holds nothing.
+        fn runtime(t: &Tm) -> Tm {
+            match t {
+                Tm::App(f, _, i, Mult::Zero, p) => Tm::App(Rc::new(runtime(f)), Rc::new(Tm::Error), *i, Mult::Zero, *p),
+                _ => t.map_sub(|x, _| runtime(x)),
+            }
+        }
         let mut fv = std::collections::BTreeSet::new();
-        crate::core::free_vars(t, depth, &mut fv);
+        crate::core::free_vars(&runtime(t), depth, &mut fv);
         fv.into_iter()
             .filter_map(|i| cx.lvl().checked_sub(1 + i))
             .find(|l| cx.locals[*l].mult == Mult::One)

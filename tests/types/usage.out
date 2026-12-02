@@ -1,28 +1,28 @@
 error[E0401]: `f` holds a resource (`File`), so it must be used exactly once, but `twice` may use it more than once
- --> usage.ck:5:10
+ --> usage.ck:6:10
   |
-5 | fn twice f : f~File
+6 | fn twice f -> r : f~File, r~Io Unit
   |          ^
   = help: a resource can't be copied: each operation on it gives back the one to use next, `let (x, f) = op f`
 
 error[E0401]: `f` holds a resource (`File`), so it must be used exactly once, but `never` never uses it
- --> usage.ck:9:10
-  |
-9 | fn never f -> n : f~File, n~Nat
-  |          ^
-  = help: close it, or pass it on
+  --> usage.ck:11:10
+   |
+11 | fn never f -> n : f~File, n~Nat
+   |          ^
+   = help: close it, or pass it on
 
 error[E0402]: `f` holds a resource (`File`), but `one_branch` uses it on some paths and not on others
-  --> usage.ck:12:15
+  --> usage.ck:14:15
    |
-12 | fn one_branch f b : f~File, b~Bool
+14 | fn one_branch f b -> r : f~File, b~Bool, r~Io Unit
    |               ^
    = help: a resource must be used exactly once on every path, e.g. closed in every branch
 
 error[E0403]: `src` is `ghost`: it may only appear in types and constraints, but `ghostly` uses it at runtime
-  --> usage.ck:20:9
+  --> usage.ck:23:9
    |
-20 |     len src
+23 |     len src
    |         ^^^ used at runtime here
    = help: remove `ghost` if the value is needed at runtime
 

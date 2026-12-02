@@ -3,9 +3,12 @@ module shadowed_module
 
 import std.system (System, ExitCode)
 import std.proc
+import std.io (Io)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { proc } = sys
-    match proc.exec "true" [] proc
-        Ok _  -> Success
-        Err _ -> Failure 1
+    do
+        r <- proc.exec "true" [] proc
+        match r
+            Ok _  -> pure Success
+            Err _ -> pure (Failure 1)

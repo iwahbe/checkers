@@ -39,10 +39,12 @@ fn closed_twice f -> r : f~File, r~Io Unit
         close f
         close f
 
-fn never_closed_after_bind o -> r : o~Result IoError File, r~Result IoError Unit
+fn never_closed_after_bind path fs -> r : path~String, fs~Fs, r~Io Unit
     do
-        f <- o
-        Ok ()
+        opened <- files.open path fs
+        match opened
+            Ok f  -> pure ()
+            Err _ -> pure ()
 
 # Accepted: every file is consumed exactly once on every path.
 fn fine a b fs -> r : a~String, b~String, fs~Fs, r~Io Unit

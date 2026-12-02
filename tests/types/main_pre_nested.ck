@@ -2,10 +2,11 @@
 module main_pre_nested
 
 import std.system (System, ExitCode)
+import std.io (Io)
 
 type Some = a~List String, a != []
 
 type Named = a~Some
 
-export fn main args sys -> code : args~Named, sys~System, code~ExitCode
-    Success
+export fn main args sys -> code : args~Named, sys~System, code~Io ExitCode
+    pure Success
