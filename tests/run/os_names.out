@@ -1,0 +1,5 @@
+-- stdout
+b"one.txt": Ok b"one\n"
+b"poem.txt": Ok b"Tyger Tyger, burning bright,\nIn the forests of the night;\nWhat immortal hand or eye,\nCould frame thy fearful symmetry?\n"
+-- stderr
+-- exit 0

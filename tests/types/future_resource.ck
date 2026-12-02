@@ -14,17 +14,17 @@ fn done r -> u : r~Result IoError File, u~Io Unit
 
 partial fn never fs sched -> u : fs~Fs, sched~Sched, u~Io Unit
     do
-        a <- future.fork sched (files.open "a.txt" fs)
+        a <- future.fork sched (files.open b"a.txt" fs)
         pure ()
 
 partial fn dropped fs sched -> u : fs~Fs, sched~Sched, u~Io Unit
     do
-        _ <- future.fork sched (files.open "a.txt" fs)
+        _ <- future.fork sched (files.open b"a.txt" fs)
         pure ()
 
 partial fn twice fs sched -> u : fs~Fs, sched~Sched, u~Io Unit
     do
-        a <- future.fork sched (files.open "a.txt" fs)
+        a <- future.fork sched (files.open b"a.txt" fs)
         r <- future.join a
         done r
         r <- future.join a
@@ -36,7 +36,7 @@ fn in_cown f s -> c : f~Future File, s~Sched, c~Io (Cown (Future File))
 # Joined once: fine. A future of plain values may be dropped.
 partial fn once fs sched -> u : fs~Fs, sched~Sched, u~Io Unit
     do
-        a <- future.fork sched (files.open "a.txt" fs)
+        a <- future.fork sched (files.open b"a.txt" fs)
         r <- future.join a
         done r
         _ <- future.fork sched (pure (1 + 1))

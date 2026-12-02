@@ -1,0 +1,5 @@
+os_exec.ck
+printf
+%s|%s
+a
+b c

@@ -7,6 +7,7 @@ use crate::prog::*;
 use crate::word::*;
 use std::io::Write;
 use crate::confine::{Place, Root};
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -235,11 +236,12 @@ pub(crate) fn io_err(m: &str) -> W {
 
 /// Where a path leads under an `Fs` capability (§13.4): a confined one's
 /// paths are resolved beneath its directory when they are opened
-/// (`crate::confine`).
-pub(crate) fn path(fs: W, p: &str) -> Result<Place, W> {
+/// (`crate::confine`). A path is the operating system's bytes, never
+/// decoded.
+pub(crate) fn path(fs: W, p: &[u8]) -> Result<Place, W> {
     match obj(fs) {
-        Some(Obj::Fs(root)) => Ok(Place::Beneath(root.clone(), p.to_string())),
-        _ if fs == CAP_FS => Ok(Place::Path(PathBuf::from(p))),
+        Some(Obj::Fs(root)) => Ok(Place::Beneath(root.clone(), p.to_vec())),
+        _ if fs == CAP_FS => Ok(Place::Path(PathBuf::from(std::ffi::OsStr::from_bytes(p)))),
         _ => Err(io_err("not a file system capability")),
     }
 }
