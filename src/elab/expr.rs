@@ -1797,9 +1797,12 @@ impl Elab {
                 if matches!(v, Val::Neutral(Head::Meta(_), _)) {
                     // A number whose type isn't decided yet: its value's
                     // range, as for a branch (#616), once another value
-                    // decides it is a number.
+                    // decides it is a number. At any depth, a number
+                    // literal's (`Some 300`).
                     if let Some(n) = self.known_int(cx, &a.tm).filter(|_| matches!(q.head(), Tm::Meta(x) if *x == m)) {
-                        constants.push(n);
+                        constants.push(super::interval::Range::exact(n));
+                    } else if let Some(r) = self.literal_range(&v) {
+                        constants.push(r);
                     }
                     continue;
                 }
@@ -1809,8 +1812,8 @@ impl Elab {
                 });
             }
             if let Some(j) = &mut found {
-                for n in constants {
-                    let c = self.range_type(super::interval::Range::exact(n));
+                for r in constants {
+                    let c = self.range_type(r);
                     *j = self.join_types(cx, j, &c);
                 }
             }

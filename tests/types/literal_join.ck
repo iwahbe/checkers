@@ -32,6 +32,18 @@ fn by_let n -> r : n~Nat, r~List Nat
     let xs = list [n % 2, 5 + n]
     xs
 
+# The branches of an `if` too: an earlier branch's type doesn't decide a
+# later one's, under a constructor either.
+fn branches n c -> r : n~Nat, c~Bool, r~Option Nat
+    let x = if c then Some (n % 2) else Some 300
+    let y = if c then Some 300 else Some (n % 2)
+    if c then x else y
+
+fn by_name n c -> r : n~Nat, c~Bool, r~Option Nat
+    let k = 300
+    let x = if c then Some (n % 2) else Some k
+    x
+
 # A result type that fixes the parameter decides it first.
 fn expected n -> r : n~Nat, r~List (k~Nat, k <= 1)
     list [n % 2, 300]
