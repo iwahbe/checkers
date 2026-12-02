@@ -106,9 +106,9 @@ $ checkers build --release tests/tool/admitted.ck -o tests/tool/admitted.out-nev
 -- stdout
 -- stderr
 error[E0455]: a release build can't rely on an `admit`
-  --> tests/tool/admitted.ck:12:9
+  --> tests/tool/admitted.ck:13:9
    |
-12 |         admit
+13 |         admit
    |         ^^^^^ assumed, not proven: double n >= n
    = help: prove it, or build without `--release`
 

@@ -10,6 +10,6 @@ error[E0401]: `g` holds a resource (`File`), so it must be used exactly once, bu
    |
 50 |         let g = f
    |             ^
-   = help: a resource can't be copied: each operation on it gives back the one to use next, `let (x, f) = op f`
+   = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
 
 match_moot_sibling.ck: 2 errors, 0 warnings

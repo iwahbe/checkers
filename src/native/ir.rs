@@ -494,7 +494,10 @@ impl<'g> Compiler<'g> {
             Bound(usize),
         }
         let mut lets: Vec<Tm> = Vec::new();
-        let mut args: Vec<(Vec<(Part, Icit, Mult)>, Option<Tm>, Mult)> = Vec::new();
+        // Each argument: its parts with how each is passed, the term it
+        // is if kept as written, and how it is passed.
+        type Arg = (Vec<(Part, Icit, Mult)>, Option<Tm>, Mult);
+        let mut args: Vec<Arg> = Vec::new();
         let bind = |lets: &mut Vec<Tm>, t: &Tm| {
             lets.push(crate::core::rename_free(t, 0, &|v| v + lets.len()));
             Part::Bound(lets.len() - 1)
@@ -1057,10 +1060,45 @@ pub fn body_of(g: &Globals, staged: Option<&crate::stage::Staged>, d: DefId) -> 
             return s.extra.get(d.0 as usize - n).map(|e| e.1.clone());
         }
         if let Some(b) = s.bodies.get(&d) {
-            return Some(b.clone());
+            return Some(match g.defs.get(d.0 as usize) {
+                Some(info) => world_taken(g, &info.ty, b.clone()),
+                None => b.clone(),
+            });
         }
     }
-    g.defs.get(d.0 as usize).and_then(|i| i.body.clone())
+    let info = g.defs.get(d.0 as usize)?;
+    let body = info.body.clone()?;
+    Some(world_taken(g, &info.ty, body))
+}
+
+/// A function whose result is an action (`Io a`, §8) takes the world as
+/// one more parameter, applying its body to it: `f x = act` is compiled as
+/// `f x w = act w`. Its calls by the runtime, and its body once `bind`'s is
+/// inlined, are then code run in order, not closures built and applied
+/// (§14). What the body computes before the action is computed each time
+/// the action runs; it is pure, so only its cost may differ. A body with
+/// fewer parameters than its type (`f = g`) is left as it is.
+fn world_taken(g: &Globals, ty: &Tm, body: Tm) -> Tm {
+    let mut n = 0;
+    let mut t = crate::core::eval(g, &crate::core::Env::new(), ty);
+    while let crate::core::Val::Pi(_, _, _, _, c, _) = crate::core::force_meta(g, t.clone()) {
+        t = crate::core::apply_closure(g, &c, crate::core::Val::var(n));
+        n += 1;
+    }
+    let is_action = matches!(crate::core::force_meta(g, t), crate::core::Val::TyCon(c, _) if Some(c) == g.well_known.io || Some(c) == g.well_known.io_once);
+    if !is_action {
+        return body;
+    }
+    let mut binders = Vec::new();
+    let mut inner = &body;
+    for _ in 0..n {
+        let Tm::Lam(x, m, i, b) = inner else { return body };
+        binders.push((x.clone(), *m, *i));
+        inner = b;
+    }
+    let app = Tm::App(Rc::new(crate::core::rename_free(inner, 0, &|v| v + 1)), Rc::new(Tm::Var(0)), Icit::Expl, Mult::Many, crate::core::Pos::NONE);
+    let body = Tm::Lam(Rc::from("w"), Mult::Many, Icit::Expl, Rc::new(app));
+    binders.into_iter().rev().fold(body, |b, (x, m, i)| Tm::Lam(x, m, i, Rc::new(b)))
 }
 
 /// The builtins compiled from code the compiler writes, not called in the

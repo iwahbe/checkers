@@ -204,7 +204,7 @@ impl Elab {
                 self.elab_match(cx, s, arms_in, Some(expected), tail, e.span).0
             }
             (ExprKind::Block(b), _) => self.check_block(cx, b, expected, tail),
-            (ExprKind::Do(b), _) => self.check_do(cx, b, expected, e.span),
+            (ExprKind::Do(b), _) => self.check_do(cx, b, expected, e.span, tail),
             (ExprKind::Lit(ast::Lit::Int(s)), Val::TyCon(id, _))
                 if Some(*id) == self.g.well_known.int =>
             {
@@ -694,6 +694,13 @@ impl Elab {
                 let saved_result = std::mem::replace(&mut self.fn_result, false);
                 let (bt, bty) = self.infer(cx, &body);
                 let bty = crate::core::strengthen(&self.g, &bty, start);
+                // An action holding a resource, as the lambda's result, is
+                // an action: each call holds what the lambda and its
+                // arguments hold (§8.4).
+                let bty = match (self.force(&bty), self.g.well_known.io) {
+                    (Val::TyCon(t, xs), Some(io)) if Some(t) == self.g.well_known.io_once => Val::TyCon(io, xs),
+                    _ => bty,
+                };
                 self.post_target = saved_post;
                 self.fn_result = saved_result;
                 let bty_t = quote(&self.g, cx.lvl(), &bty);
@@ -1065,14 +1072,9 @@ impl Elab {
         let arg = spine.get(b)?;
         let mut v = self.eval(cx, arg);
         let mut at = cx.lvl();
-        loop {
-            match self.force(&v) {
-                Val::Lam(_, _, _, c) => {
-                    v = apply_closure(&self.g, &c, Val::var(at));
-                    at += 1;
-                }
-                _ => break,
-            }
+        while let Val::Lam(_, _, _, c) = self.force(&v) {
+            v = apply_closure(&self.g, &c, Val::var(at));
+            at += 1;
         }
         let Val::TyCon(head, _) = self.force(&v) else { return None };
         let inst = self.instances.get(&(layout.class, super::classes::HeadKey::Ty(head)))?.first()?;
@@ -3614,7 +3616,7 @@ impl Elab {
 
     /// `do` and its block (#1008), of the type `expected`: a computation
     /// `m a` of some monad `m`, its lines joined with `bind`.
-    fn check_do(&mut self, cx: &mut Cx, b: &ast::Block, expected: &Val, span: Span) -> Tm {
+    fn check_do(&mut self, cx: &mut Cx, b: &ast::Block, expected: &Val, span: Span, tail: bool) -> Tm {
         let kw = Span { start: span.start, end: span.start + 2 };
         let monad = match self.split_monadic(cx, expected, kw) {
             Some((m, _)) => Some(m),
@@ -3632,7 +3634,7 @@ impl Elab {
         };
         let saved = std::mem::replace(&mut self.do_monad, monad);
         let last = self.do_last.replace(b.result.span);
-        let t = self.block_from(cx, &b.stmts, &b.result, expected, false);
+        let t = self.block_from(cx, &b.stmts, &b.result, expected, tail);
         self.do_monad = saved;
         self.do_last = last;
         t

@@ -3,7 +3,7 @@ error[E0401]: `h` holds a resource (`File`), so it must be used exactly once, bu
    |
 48 |     apply f $ \h -> do
    |                ^
-   = help: a resource can't be copied: each operation on it gives back the one to use next, `let (x, f) = op f`
+   = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
 
 error[E0358]: `own` on `Int`, which holds no resource
   --> own_moot.ck:52:29

@@ -29,6 +29,18 @@ fn program(kind: Kind, n: usize) -> String {
         do
             x <- pure (blackbox acc + 1)
             walk (n - 1) x"
+    } else if kind == Kind::IoStep {
+        "fn step n -> m : n~Int, m~Io Int
+    pure (blackbox n + 1)
+
+fn walk n acc -> m : n~Nat, acc~Int, m~Io Int
+    decreasing n
+    if n == 0
+        pure acc
+    else
+        do
+            x <- step acc
+            walk (n - 1) x"
     } else if kind == Kind::Act {
         "record Act a
     run~(Unit -> a)
@@ -56,7 +68,7 @@ fn run n -> r : n~Nat, r~Int
 fn run n -> r : n~Nat, r~Int
     walk n 0"
     };
-    let main = if kind == Kind::Io {
+    let main = if matches!(kind, Kind::Io | Kind::IoStep) {
         format!(
             "    do
         r <- walk (blackbox {n}) 0
@@ -96,6 +108,8 @@ enum Kind {
     Act,
     /// With `Io`'s actions, in a `do` block.
     Io,
+    /// With `Io`'s actions, each step an action a function gives.
+    IoStep,
 }
 
 /// The bytes of memory the program for `n` steps gives its objects.
@@ -137,8 +151,10 @@ fn a_loop_of_actions_takes_no_memory_per_step() {
 fn a_loop_of_io_actions_takes_no_memory_per_step() {
     let dir = std::env::temp_dir().join(format!("checkers-io-bind-scaling-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let small = allocated(&dir, Kind::Io, 1000);
-    let large = allocated(&dir, Kind::Io, 4000);
+    for kind in [Kind::Io, Kind::IoStep] {
+        let small = allocated(&dir, kind, 1000);
+        let large = allocated(&dir, kind, 4000);
+        assert_eq!(small, large, "{kind:?}: 1000 steps allocated {small} bytes, 4000 allocated {large}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(small, large, "1000 steps allocated {small} bytes, 4000 allocated {large}");
 }

@@ -12,7 +12,8 @@ import std.terminal
 import std.string (debug)
 import std.hint (blackbox)
 
-# An action: a function of `()`, stored as its one field.
+# An action: a function of `()`, stored as its one field. (`main` names
+# `Monad.pure`: this module's `pure` is `Act`'s.)
 record Act a
     run~(Unit -> a)
 
@@ -52,4 +53,4 @@ export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
         terminal.print_line (debug ((by_names s).run ())) sys.term
         terminal.print_line (debug ((by_actions s).run ())) sys.term
         terminal.print_line (debug ((walk (blackbox 1000000) 0).run ())) sys.term
-        pure Success
+        Monad.pure Success

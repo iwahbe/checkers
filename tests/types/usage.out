@@ -3,7 +3,7 @@ error[E0401]: `f` holds a resource (`File`), so it must be used exactly once, bu
   |
 6 | fn twice f -> r : f~File, r~Io Unit
   |          ^
-  = help: a resource can't be copied: each operation on it gives back the one to use next, `let (x, f) = op f`
+  = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
 
 error[E0401]: `f` holds a resource (`File`), so it must be used exactly once, but `never` never uses it
   --> usage.ck:11:10

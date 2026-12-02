@@ -1,57 +1,57 @@
-error[E0401]: `f` is `own (Unit -> Unit)`, a function to call exactly once, but `run_twice` may call it more than once
-  --> oneshot.ck:16:14
+error[E0401]: `f` is `own (Unit -> Io Unit)`, a function to call exactly once, but `run_twice` may call it more than once
+  --> oneshot.ck:17:14
    |
-16 | fn run_twice f -> r : f~own (Unit -> Unit), r~Unit
+17 | fn run_twice f -> r : f~own (Unit -> Io Unit), r~Io Unit
    |              ^
    = help: a function of type `own (…)` is used up by its call
 
-error[E0401]: this closure uses `file`, so it must be called exactly once, but `many` takes `Unit -> Unit`, which it may call any number of times
-  --> oneshot.ck:38:10
+error[E0401]: this closure uses `file`, so it must be called exactly once, but `many` takes `Unit -> Io Unit`, which it may call any number of times
+  --> oneshot.ck:40:10
    |
-38 |     many (\_ -> close file)
+40 |     many (\_ -> close file)
    |          ^^^^^^^^^^^^^^^^^^ it must be called exactly once
-   = help: if `many` calls it at most once, declare that parameter `f~own (Unit -> Unit)`
+   = help: if `many` calls it at most once, declare that parameter `f~own (Unit -> Io Unit)`
 
-error[E0401]: `k` is `own (Unit -> Unit)`, a function to call exactly once, but `bad2` may call it more than once
-  --> oneshot.ck:41:9
+error[E0401]: `k` is `own (Unit -> Io Unit)`, a function to call exactly once, but `bad2` may call it more than once
+  --> oneshot.ck:43:9
    |
-41 |     let k = \_ -> close file
+43 |     let k = \_ -> close file
    |         ^
    = help: a function of type `own (…)` is used up by its call
 
-error[E0401]: `k` is `own (_ -> Unit)`, a function to call exactly once, but `bad3` never calls it
-  --> oneshot.ck:46:9
+error[E0401]: `k` is `own (_ -> Io Unit)`, a function to call exactly once, but `bad3` never calls it
+  --> oneshot.ck:49:9
    |
-46 |     let k = \_ -> close file
+49 |     let k = \_ -> close file
    |         ^
    = help: call it, or pass it on
 
-error[E0401]: this closure uses `file`, so it must be called exactly once, but `bad4` returns `Unit -> Unit`, which its caller may call any number of times
-  --> oneshot.ck:50:5
+error[E0401]: this closure uses `file`, so it must be called exactly once, but `bad4` returns `Unit -> Io Unit`, which its caller may call any number of times
+  --> oneshot.ck:53:5
    |
-50 |     \_ -> close file
+53 |     \_ -> close file
    |     ^^^^^^^^^^^^^^^^ it must be called exactly once
-   = help: declare the result `k~own (Unit -> Unit)`, so that the caller calls it exactly once
+   = help: declare the result `k~own (Unit -> Io Unit)`, so that the caller calls it exactly once
 
-error[E0401]: this is `own (Unit -> Unit)`: a function to call exactly once, but `many` takes `Unit -> Unit`, which it may call any number of times
-  --> oneshot.ck:54:10
+error[E0401]: this is `own (Unit -> Io Unit)`: a function to call exactly once, but `many` takes `Unit -> Io Unit`, which it may call any number of times
+  --> oneshot.ck:57:10
    |
-54 |     many k
+57 |     many k
    |          ^ it must be called exactly once
-   = help: if `many` calls it at most once, declare that parameter `f~own (Unit -> Unit)`
+   = help: if `many` calls it at most once, declare that parameter `f~own (Unit -> Io Unit)`
 
-error[E0401]: `k` is `own (Int -> Unit)`, a function to call exactly once, but `partial_twice` may call it more than once
-  --> oneshot.ck:60:9
+error[E0401]: `k` is `own (Int -> Io Unit)`, a function to call exactly once, but `partial_twice` may call it more than once
+  --> oneshot.ck:63:9
    |
-60 |     let k = close_with file
+63 |     let k = close_with file
    |         ^
    = help: a function of type `own (…)` is used up by its call
 
-error[E0401]: this is `own (Int -> Unit)`: a function to call exactly once, but `mk` returns `Int -> Unit`, which its caller may call any number of times
-  --> oneshot.ck:65:5
+error[E0401]: this is `own (Int -> Io Unit)`: a function to call exactly once, but `mk` returns `Int -> Io Unit`, which its caller may call any number of times
+  --> oneshot.ck:69:5
    |
-65 |     close_with file
+69 |     close_with file
    |     ^^^^^^^^^^^^^^^ it must be called exactly once
-   = help: declare the result `k~own (Int -> Unit)`, so that the caller calls it exactly once
+   = help: declare the result `k~own (Int -> Io Unit)`, so that the caller calls it exactly once
 
 oneshot.ck: 8 errors, 0 warnings

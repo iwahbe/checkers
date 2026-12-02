@@ -33,7 +33,7 @@ error[E0408]: this guard uses `g`, a resource, which the arm's body needs
    |              ^^^^^^^ the guard runs before the body, so it can't use the resource
    = help: test `g` inside the arm's body instead, with `if` or another `match`
 
-error[E0401]: `close_it` is `own (_ -> own (Io Unit))`, a function to call exactly once, but `captured` never calls it
+error[E0401]: `close_it` is `own (_ -> Io Unit)`, a function to call exactly once, but `captured` never calls it
   --> resource_parts.ck:75:9
    |
 75 |     let close_it = \u -> close f

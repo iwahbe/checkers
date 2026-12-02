@@ -93,8 +93,13 @@ export partial fn main args sys -> code : args~List String, sys~System, code~Io 
                     terminal.print_line (shown z) term
                     terminal.print_line (shown w) term
                     pure Success
-            other                                                    ->
+            []                                                       -> failed term
+            k :: rest                                                ->
                 do
-                    cleanup other
-                    terminal.eprint_line "could not start the children" term
-                    pure (Failure 1)
+                    cleanup (k :: rest)
+                    failed term
+
+fn failed term -> r : term~Term, r~Io ExitCode
+    do
+        terminal.eprint_line "could not start the children" term
+        pure (Failure 1)

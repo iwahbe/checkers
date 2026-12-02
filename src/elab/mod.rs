@@ -785,6 +785,12 @@ pub struct Mark {
 /// Each module's key (`verify::module_keys`), by module name.
 pub type ModuleKeys = std::rc::Rc<HashMap<String, crate::verify::ModuleKey>>;
 
+/// A loss of `own` found checking an argument, reported only if the
+/// instance found later doesn't take that parameter `own`: the expected
+/// type, the argument's, its term, its span, and whether it is in tail
+/// position.
+pub type OwnLost = (Val, Val, Tm, Span, bool);
+
 pub struct Elab {
     pub g: Globals,
     pub modules: HashMap<String, ModuleInfo>,
@@ -1194,7 +1200,7 @@ pub struct Elab {
     /// An argument (its span) whose parameter a class's instance, not
     /// known yet, may take `own`, and the loss of `own` found checking it,
     /// reported only if the instance doesn't (`instance_own_param`).
-    pub own_later: Option<(Span, Option<(Val, Val, Tm, Span, bool)>)>,
+    pub own_later: Option<(Span, Option<OwnLost>)>,
     /// In a function's body, the type variables (by level) of its `own`
     /// parameters: each may be a resource there (§8.4).
     pub own_tyvars: Vec<usize>,
@@ -2712,7 +2718,17 @@ impl Elab {
                         return true;
                     }
                     let v = Val::var(l);
-                    work.push((apply_closure(&self.g, &c1, v.clone()), apply_closure(&self.g, &c2, v), l + 1));
+                    let (r1, r2) = (apply_closure(&self.g, &c1, v.clone()), apply_closure(&self.g, &c2, v));
+                    // A result that holds a resource where one that may
+                    // not is expected: a call holds what the function and
+                    // its arguments hold, so the caller's call of either
+                    // holds it all the same (§8.4).
+                    match (self.force(&r1), self.force(&r2)) {
+                        (Val::TyCon(a, x1), Val::TyCon(b, x2)) if Some(a) == self.g.well_known.io_once && Some(b) == self.g.well_known.io => {
+                            work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (x.clone(), y.clone(), l + 1)));
+                        }
+                        _ => work.push((r1, r2, l + 1)),
+                    }
                 }
                 (Val::TyCon(a, x1), Val::TyCon(b, x2)) if (a == b || self.g.same_action(a, b)) && x1.len() == x2.len() => {
                     // An action to run exactly once where one that may be

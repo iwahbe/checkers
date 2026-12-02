@@ -35,7 +35,7 @@ replaces 11:26-11:26
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
-  pure               function        fn pure x -> r : x~a, r~m a  (documented)
+  pure               function        fn pure x -> r : x~own a, r~m a  (documented)
   refl               lemma           export lemma refl x : Ord a, x~a  (documented)
   right_id           lemma           lemma right_id mx : mx~m a  (documented)
   size               function        fn size xs -> n : xs~s, n~Nat  (documented)
@@ -113,7 +113,7 @@ replaces 23:9-23:9
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
-  pure               function        fn pure x -> r : x~a, r~m a  (documented)
+  pure               function        fn pure x -> r : x~own a, r~m a  (documented)
   refl               lemma           export lemma refl x : Ord a, x~a  (documented)
   right_id           lemma           lemma right_id mx : mx~m a  (documented)
   size               function        fn size xs -> n : xs~s, n~Nat  (documented)
