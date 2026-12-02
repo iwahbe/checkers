@@ -389,7 +389,8 @@ fn arity(g: &Globals, cx: SpecCx, d: DefId) -> Option<usize> {
 }
 
 /// How many arguments builtin `d` takes, if it is a function implemented
-/// in the runtime: all its parameters.
+/// in the runtime: all its parameters, and the world for one with an
+/// effect.
 fn builtin_arity(g: &Globals, d: DefId) -> Option<usize> {
     let info = g.defs.get(d.0 as usize)?;
     checkers_rt::builtins::symbol(&format!("{}.{}", info.module, info.name))?;
@@ -397,6 +398,10 @@ fn builtin_arity(g: &Globals, d: DefId) -> Option<usize> {
     let mut k = 0;
     while let crate::core::Val::Pi(_, _, _, _, c, _) = crate::core::force(g, v.clone()) {
         v = crate::core::apply_closure(g, &c, crate::core::Val::var(k));
+        k += 1;
+    }
+    // One with an effect takes the world too (§8.1).
+    if matches!(crate::core::force(g, v), crate::core::Val::TyCon(t, _) if Some(t) == g.well_known.io) {
         k += 1;
     }
     (k > 0).then_some(k)

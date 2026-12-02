@@ -23,4 +23,4 @@ Every example on these pages is compiled when the site is built. An example mark
 15. [Running programs](execution.md): erasure, evaluation order, showing values (`display`, `debug`, `format`), run-time checks and exit codes.
 16. [Diagnostics](diagnostics.md): every error and warning the compiler reports.
 
-The standard library is outside this reference except where the language depends on it: the prelude's types and classes ([Types](types.md), [Classes](classes.md)) and the capability types ([Capabilities](effects.md)).
+The standard library is outside this reference except where the language depends on it: the prelude's types and classes ([Types](types.md), [Classes](classes.md)) and the capability types and `Io` ([Actions and capabilities](effects.md)).

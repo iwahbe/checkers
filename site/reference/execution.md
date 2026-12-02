@@ -52,7 +52,7 @@ Where two options conflict, the later one wins. Containers (`List`, `Option`, tu
 | a constructor | its name and fields: `True`, `Some (Ok 1)`, `Point 1 2` |
 | a list, an array | `[1, 2]` |
 | a tuple, `()` | `(1, "a")`, `()` |
-| a function, a capability | `<function>`, `<Fs>`, … |
+| a function, an action, a capability | `<function>`, `<action>`, `<Fs>`, … |
 
 ```checkers
 import std.string (debug)

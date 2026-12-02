@@ -29,13 +29,14 @@ export transparent fn values ts -> t : ts~Types, t~Type
 export fn ready v -> f : v~own a, f~Future a
     __builtin
 
-# Runs `act` as a behaviour of its own and gives the future of its result.
+# The action of running `act` as a behaviour of its own: it gives the future
+# of what `act` gives.
 export fn fork sched act -> r : sched~Sched, act~own (Io a), r~Io (Future a)
     __builtin
 
-# The value of a future, or the values of a tuple of futures, once they are
-# filled: `let (x, y) = join (a, b)`. Until then the behaviour waits,
-# keeping its cowns, and its thread runs others. A future may be joined
+# The action of waiting for the value of a future, or the values of a tuple
+# of futures, until they are filled: `(x, y) <- join (a, b)`. Meanwhile the
+# behaviour running it waits, keeping its cowns, and its thread runs others. A future may be joined
 # more than once; one holding a resource, exactly once.
 export fn join x -> v : x~own futures ts, v~Io (values ts)
     __builtin

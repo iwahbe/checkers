@@ -11,6 +11,6 @@ export abstract enum Sched
 # be copied and shared.
 export abstract enum Cown a : a~Type
 
-# A new cown owning `v`.
+# The action of making a new cown owning `v`: each run makes another.
 export fn new v sched -> c : v~a, sched~Sched, c~Io (Cown a)
     __builtin
