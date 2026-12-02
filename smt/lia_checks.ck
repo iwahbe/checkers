@@ -241,7 +241,10 @@ check conflicts_of TWO_WAYS (TWO_WAYS_WORK - 1) == [FIRST_WAY]
 check conflicts_of TWO_WAYS (TWO_WAYS_WORK - SECOND_WORK) == [FIRST_WAY]
 
 # Input rows told apart (`distinct`, once): `x <= 0` and `2 x <= 0` are one
-# direction, as tight, so the first stays and the conflict with `x >= 1`
-# cites it, not `2 x <= 0` (which would need the multipliers `[1, 2]`).
-check conflict_of [yes (op Le X (int 0)), yes (op Le (op Mul (int 2) X) (int 0)), yes (op Ge X (int 1))]
-      == Some ([yes (op Le X (int 0)), yes (op Ge X (int 1))], [1, 1])
+# direction, as tight, so the first stays and the pass has one conflict
+# with `x >= 1`, citing it. Without telling them apart there would be two,
+# one for each.
+check conflicts_of [yes (op Le X (int 0)), yes (op Le (op Mul (int 2) X) (int 0)), yes (op Ge X (int 1))] 10000
+      == [([yes (op Le X (int 0)), yes (op Ge X (int 1))], [1, 1])]
+check conflicts_of [yes (op Le (op Mul (int 2) X) (int 0)), yes (op Le X (int 0)), yes (op Ge X (int 1))] 10000
+      == [([yes (op Le (op Mul (int 2) X) (int 0)), yes (op Ge X (int 1))], [1, 2])]

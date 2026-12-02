@@ -363,9 +363,11 @@ fn eliminate ls n rows left -> r : ls~List Lit, n~Nat, rows~List Row, left~Nat, 
 # on that.
 #
 # The input rows are told apart once, before the first round
-# (`refute_numbered`); `smt.solve` gives the assigned literals before
-# those from the e-graph's classes, so on a tie an assigned literal is the
-# one kept. What isn't dropped: a new row that repeats a row the round
+# (`refute_numbered`); `smt.solve` gives the literals it read from the
+# assignment (an atom, or an `EqLe` or `EqGe` of an equality assigned
+# true) before those from the e-graph's classes, so on a tie one read
+# from the assignment is kept over a class's; among those read, the first
+# given. What isn't dropped: a new row that repeats a row the round
 # keeps from before (one without its term), and a row that repeats one of
 # an earlier round that was since paired away. Entering the kept rows each
 # round would cost their weights again, for the few a new row repeats.
@@ -389,8 +391,9 @@ record Kept
     left~Nat
     done~Bool
 
-# The rows of a round by direction: entry `(p, x)` is the `p`th row met,
-# or a tighter one met later that took its place.
+# The rows of a round by direction, and rows without terms by their
+# `how`: entry `(p, x)` is the `p`th row met, or a tighter one of its
+# direction met later that took its place.
 record Table
     buckets~Array (List (Nat, Row)), len buckets >= 1
 
@@ -782,7 +785,8 @@ check as_tight R_TIGHTER R_DOUBLE and not (as_tight R_DOUBLE R_TIGHTER)
 check (distinct [R_DOUBLE, R_SAME, R_OTHER] 1000).rows == [R_DOUBLE, R_OTHER]
 check (distinct [R_DOUBLE, R_OTHER, R_TIGHTER] 1000).rows == [R_TIGHTER, R_OTHER]
 # Of rows without terms, a bound that isn't negative says nothing and is
-# dropped; every negative one stays, in order (each a conflict).
+# dropped; each negative one stays, in order (each a conflict), unless one
+# made by the same combination of the inputs (`how`) came before it.
 check (distinct [Row [] 1 [], Row [] (0 - 1) []] 1000).rows == [Row [] (0 - 1) []]
 check (distinct [Row [] (0 - 2) [(0, 1)], Row [] (0 - 3) [(1, 1)], Row [] (0 - 3) [(2, 1)], Row [] 0 [(3, 1)]] 1000).rows
       == [Row [] (0 - 2) [(0, 1)], Row [] (0 - 3) [(1, 1)], Row [] (0 - 3) [(2, 1)]]
@@ -823,3 +827,7 @@ check not (distinct [R_DOUBLE, R_SAME] 5).done
 # the second is left out; another combination stays.
 check (distinct [Row [] (0 - 1) [(0, 1), (1, 1)], Row [] (0 - 1) [(0, 1), (1, 1)], Row [] (0 - 1) [(0, 1), (2, 1)]] 1000).rows
       == [Row [] (0 - 1) [(0, 1), (1, 1)], Row [] (0 - 1) [(0, 1), (2, 1)]]
+# Two conflicts of different combinations in one bucket (their `how`s
+# hash alike modulo the table's 5 buckets): both stay.
+check how_hash [(0, 1)] % 5 == how_hash [(5, 1)] % 5
+check (distinct [Row [] (0 - 1) [(0, 1)], Row [] (0 - 1) [(5, 1)]] 1000).rows == [Row [] (0 - 1) [(0, 1)], Row [] (0 - 1) [(5, 1)]]
