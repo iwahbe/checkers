@@ -24,7 +24,7 @@ fn plus_nothing x -> r : x~Int, r~Int
 fn pick f -> r : f~(Int -> Int), r~Int
     f 3
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         # Given through `blackbox`, or the calls would be computed when compiling.
         terminal.print_line (debug (lo (blackbox 4) (blackbox 2))) sys.term

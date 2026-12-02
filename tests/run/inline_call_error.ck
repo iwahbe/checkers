@@ -21,7 +21,7 @@ fn less n -> r : n~Nat, r~Nat
 fn show n -> s : n~Nat, s~String
     debug (less n)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (show 3) sys.term
         terminal.print_line (show 12) sys.term

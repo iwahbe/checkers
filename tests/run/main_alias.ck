@@ -5,7 +5,7 @@ module main_alias
 import std.system (System, ExitCode)
 import std.io (Io)
 
-type Args = a~List String
+type Args = a~List Bytes
 
 export fn main args sys -> code : args~Args, sys~System, code~Io ExitCode
     pure (Failure 5)

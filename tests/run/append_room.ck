@@ -23,7 +23,7 @@ fn grow_array a k -> r : a~Array String, k~Nat, r~Array String
     decreasing k
     if k == 0 then a else grow_array (a ++ array.from_list [debug k]) (k - 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         let s = grow "" 40

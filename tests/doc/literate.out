@@ -47,7 +47,7 @@ below, <a href="docs/latest/std/prelude.html#enum-option">Option</a> and <a href
 <span class="kw">import</span> std.io (<span class="ty">Io</span>)
 <span class="kw">import</span> std.terminal
 
-<span class="kw">export</span> <span class="kw">fn</span> main args sys -&gt; code : args~<span class="ty">List</span> <span class="ty">String</span>, sys~<span class="ty">System</span>, code~<span class="ty">Io</span> <span class="ty">ExitCode</span>
+<span class="kw">export</span> <span class="kw">fn</span> main args sys -&gt; code : args~<span class="ty">List</span> <span class="ty">Bytes</span>, sys~<span class="ty">System</span>, code~<span class="ty">Io</span> <span class="ty">ExitCode</span>
     <span class="kw">do</span>
         terminal.print_line <span class="st">&quot;hello from a block&quot;</span> sys.term
         pure <span class="ty">Success</span>
@@ -104,7 +104,7 @@ other.ck: 1 error, 0 warnings
 <span class="kw">import</span> std.system (<span class="ty">System</span>, <span class="ty">ExitCode</span>)
 <span class="kw">import</span> std.io (<span class="ty">Io</span>)
 
-<span class="kw">export</span> <span class="kw">fn</span> main args sys -&gt; code : args~<span class="ty">List</span> <span class="ty">String</span>, sys~<span class="ty">System</span>, code~<span class="ty">Io</span> <span class="ty">ExitCode</span>
+<span class="kw">export</span> <span class="kw">fn</span> main args sys -&gt; code : args~<span class="ty">List</span> <span class="ty">Bytes</span>, sys~<span class="ty">System</span>, code~<span class="ty">Io</span> <span class="ty">ExitCode</span>
     pure (<span class="ty">Failure</span> <span class="nu">3</span>)
 </code></pre>
 <pre><code class="language-checkers"><span class="kw">module</span> waits
@@ -113,7 +113,7 @@ other.ck: 1 error, 0 warnings
 <span class="kw">import</span> std.io (<span class="ty">Io</span>)
 <span class="kw">import</span> std.terminal
 
-<span class="kw">export</span> <span class="kw">fn</span> main args sys -&gt; code : args~<span class="ty">List</span> <span class="ty">String</span>, sys~<span class="ty">System</span>, code~<span class="ty">Io</span> <span class="ty">ExitCode</span>
+<span class="kw">export</span> <span class="kw">fn</span> main args sys -&gt; code : args~<span class="ty">List</span> <span class="ty">Bytes</span>, sys~<span class="ty">System</span>, code~<span class="ty">Io</span> <span class="ty">ExitCode</span>
     <span class="kw">do</span>
         line &lt;- terminal.read_line sys.term
         <span class="kw">match</span> line
@@ -160,7 +160,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line "hello from a block" sys.term
         pure Success
@@ -209,7 +209,7 @@ module failing
 import std.system (System, ExitCode)
 import std.io (Io)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     pure (Failure 3)
 ```
 
@@ -220,7 +220,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         line <- terminal.read_line sys.term
         match line

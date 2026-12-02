@@ -5,7 +5,7 @@ import std.system (System, ExitCode)
 import std.proc
 import std.io (Io)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { proc } = sys
     do
         r <- proc.exec "true" [] proc

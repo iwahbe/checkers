@@ -7,7 +7,7 @@ import std.terminal
 import std.files
 import std.string (debug)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let System { term } = sys
         input <- terminal.stdin term

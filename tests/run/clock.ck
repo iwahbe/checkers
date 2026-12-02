@@ -8,7 +8,7 @@ import std.io (Io)
 import std.terminal (Term)
 import std.time (Duration, now, since, add, sleep, millis)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let System { term, clock } = sys
         a <- now clock

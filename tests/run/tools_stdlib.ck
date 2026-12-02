@@ -20,7 +20,7 @@ fn show_entries es term -> r : es~List Entry, term~Term, r~Io Unit
                 terminal.print_line (e.name ++ (if e.dir then "/" else "")) term
                 show_entries rest term
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, fs, env = e, proc = p } = sys
     do
         terminal.write "no newline, " term

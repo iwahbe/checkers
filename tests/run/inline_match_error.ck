@@ -23,7 +23,7 @@ fn show n -> s : n~Nat, s~String
         None   -> "none"
         Some m -> debug m
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (show 3) sys.term
         terminal.print_line (show 12) sys.term

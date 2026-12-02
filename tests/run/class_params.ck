@@ -43,7 +43,7 @@ fn fill_all tag xs -> r : Hole s h, tag~s, xs~List h, r~String
 fn cells tag x n -> r : Hole s h, tag~s, x~h, n~Nat, r~Array (Hole.Cell s h), len r == n
     array.repeat n (cell tag x)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
         terminal.print_line (fill_all (Format "#") [1, 2, 3]) t

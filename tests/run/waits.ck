@@ -75,7 +75,7 @@ fn shown s -> r : s~Slot, r~String
         Read t code -> debug t ++ " " ++ debug code
         Failed      -> "failed"
 
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, proc = p, sched } = sys
     do
         ks <- kids 4 p

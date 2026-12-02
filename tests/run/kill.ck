@@ -10,7 +10,7 @@ import std.terminal
 import std.files
 import std.string (debug)
 
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let System { term, proc = p } = sys
         spawned <- proc.spawn "sleep" ["60"] (Streams Discard Discard Discard) p

@@ -12,6 +12,6 @@ lemma double_even n : n~Nat
     proof
         admit
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     have double_even 3
     pure Success

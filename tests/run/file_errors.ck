@@ -34,7 +34,7 @@ partial fn lines what f term -> u : what~String, f~File, term~Term, u~Io Unit
                     terminal.print_line (what ++ ": read failed: " ++ files.describe e) term
                     closed what (files.close f) term
 
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let System { fs, term, proc = p } = sys
         files.write "errors.tmp" b"one\nbad \xff\nlast" fs

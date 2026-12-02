@@ -11,7 +11,7 @@ import std.string (debug)
 fn shout c -> s : c~Char, s~String
     if c == '!' then "!!!" else string.from_char c
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         let s = string.from_chars [char.from_ascii 'h', char.from_scalar 0xE9, char.from_scalar 0x1F600]

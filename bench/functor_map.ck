@@ -74,15 +74,15 @@ fn bump_list xs k -> r : xs~List Int, k~Nat, r~List Int
     decreasing k
     if k == 0 then xs else bump_list (map_list (\x -> x + 1) xs) (k - 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term } = sys
     # Given through `blackbox`, so the work is done when the program runs,
     # not when it is compiled.
     let t = tree (blackbox 16)
     let xs = numbers (blackbox 100000) []
     let (a, b) = match args
-        ["mono"] -> (tree_sum (bump_tree t 40), list_sum (bump_list xs 40) 0)
-        _        -> (tree_sum (bump t 40), list_sum (bump xs 40) 0)
+        [b"mono"] -> (tree_sum (bump_tree t 40), list_sum (bump_list xs 40) 0)
+        _         -> (tree_sum (bump t 40), list_sum (bump xs 40) 0)
     do
         terminal.print_line format"{a} {b}" term
         pure Success

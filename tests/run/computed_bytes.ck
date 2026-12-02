@@ -38,7 +38,7 @@ fn by_value b xs -> r : b~Bool, xs~Array (pick b), r~Int
         True  -> first xs + sum xs
         False -> 0
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let xs = thrice True 200
         terminal.print_line (debug xs) sys.term

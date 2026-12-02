@@ -57,7 +57,7 @@ instance Add Diff
 fn diffs n -> r : n~Nat, r~Diff
     if n == 0 then Diff 0 else Diff n + diffs (n - 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         terminal.print_line (debug (sum 10000000)) term

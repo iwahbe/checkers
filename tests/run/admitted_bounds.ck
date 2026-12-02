@@ -26,7 +26,7 @@ fn add_bytes a b c d -> r : a~U8, b~U8, c~U8, d~U8, r~Nat
 fn halves a b -> r : a~U16, b~U16, 1 <= b, r~Int
     a / b + a % b - (-a) + a / b * (a % b)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let big = 4611686018427387903
         have byte big

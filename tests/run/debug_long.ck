@@ -23,7 +23,7 @@ fn snoc_onto s n -> r : s~Snoc, n~Nat, r~Snoc
     decreasing n
     if n == 0 then s else snoc_onto (Snoc s 1) (n - 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug (len (debug (chain 1000000)).bytes)) sys.term
         terminal.print_line (debug (len (debug (snoc_onto Lin 1000000)).bytes)) sys.term

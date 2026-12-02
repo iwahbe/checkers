@@ -13,7 +13,7 @@ fn down n x -> r : n~Nat, x~Int, r~Int
     decreasing n
     if n == 0 then x else down (n - 1) (x + n)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug (down 3 (blackbox 10))) sys.term
         pure Success

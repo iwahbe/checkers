@@ -42,7 +42,7 @@ fn by_i64 n x -> r : n~Nat, x~I64, r~Array I64
 fn by_word n x -> r : n~Nat, x~a, r~Array a
     array.repeat n x
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
         let n = list.length args

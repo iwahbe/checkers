@@ -462,12 +462,12 @@ export fn catch mx h -> r : mx~IoResult e a, h~(e -> Io a), r~Io a
 ### 8.2 The root capability and `main` (#531, #517)
 
 ```
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
 ```
 
 `main` may also be a constant whose value has this type: `export let main = go` (#668). `main` can't have a precondition, because the runtime proves nothing about its arguments (E0366). A type left out of `main`'s signature is this one; a type written that differs is E0366.
 
-The runtime calls `main` with the command-line arguments and the root capability, and runs the action it gives; the action's result is the exit code. `System` is a prelude record of authority capabilities:
+The runtime calls `main` with the command-line arguments, as bytes (§13.4), and the root capability, and runs the action it gives; the action's result is the exit code. `System` is a prelude record of authority capabilities:
 
 | Field | Type | Authority |
 |---|---|---|
@@ -1452,7 +1452,7 @@ A failure prints a runtime error that names the failing operation and the functi
 
 ### 13.4 `main` and the root capability
 
-`main` receives the command-line arguments after the file name, as `List String`, and the root `System` (§8.2), and gives the action the runtime runs; what it gives is the exit code. `term` reads standard input and writes standard output and error; `fs` is the process's file system with relative paths resolved against the current directory, and `files.within dir fs` confines it to `dir` (absolute paths and `..` are then refused). A symbolic link that stays inside `dir`, relative or absolute, may be followed; any path whose resolution leaves `dir` is refused, whether through `..`, a link or a link to a link, and for every operation (reading, writing, opening, creating, listing, creating directories, `within`). The check is the resolution itself, with nothing checked before a file is opened that could change before it is: each path is resolved beneath `dir`, held open, one component at a time, no link followed but by the runtime. An absolute link's target is walked from `/` the same way, opening nothing but directories on the way, and is followed only if it reaches `dir` itself (the same directory, whatever the path) and then stays beneath it. `within` names `dir` as a path in `fs`: it is opened, beneath `fs`, when it is there (at `within`, or at the first operation after it), and kept open from then on; until then each operation fails with the reason it can't be opened. `clock` reads the monotonic clock and sleeps (`std.time`, §8.2). Operations on `net` are not implemented yet.
+`main` receives the command-line arguments after the file name, as `List Bytes`: each argument's bytes as the operating system gives them, however the program is run (`ckc run`, `checkers run`, or the executable `ckc build` writes). The runtime doesn't assume they are UTF-8 and never changes them; a program that wants text decodes them itself, `string.from_utf8 b` giving `Some` the argument `b` as a `String`, or `None` when it isn't UTF-8, for the program to report. It also receives the root `System` (§8.2), and gives the action the runtime runs; what it gives is the exit code. `term` reads standard input and writes standard output and error; `fs` is the process's file system with relative paths resolved against the current directory, and `files.within dir fs` confines it to `dir` (absolute paths and `..` are then refused). A symbolic link that stays inside `dir`, relative or absolute, may be followed; any path whose resolution leaves `dir` is refused, whether through `..`, a link or a link to a link, and for every operation (reading, writing, opening, creating, listing, creating directories, `within`). The check is the resolution itself, with nothing checked before a file is opened that could change before it is: each path is resolved beneath `dir`, held open, one component at a time, no link followed but by the runtime. An absolute link's target is walked from `/` the same way, opening nothing but directories on the way, and is followed only if it reaches `dir` itself (the same directory, whatever the path) and then stays beneath it. `within` names `dir` as a path in `fs`: it is opened, beneath `fs`, when it is there (at `within`, or at the first operation after it), and kept open from then on; until then each operation fails with the reason it can't be opened. `clock` reads the monotonic clock and sleeps (`std.time`, §8.2). Operations on `net` are not implemented yet.
 
 `IoError` values describe the operating-system error, as in `No such file or directory`. `terminal.read_line term` and `files.read_line` return a line's bytes as they are, without its `\n`; nothing is decoded.
 
@@ -1590,6 +1590,8 @@ tools/
 ```
 
 The build tool is an ordinary program, compiled ahead of time, so starting it costs no elaboration or code generation (compiling a program the size of `examples/json.ck` takes about 0.13 s without proving, 14 s with it). It is proven like `examples/`: `ckc check tools/checkers.ck` must report zero diagnostics, which the golden tests check. During development, `ckc run tools/checkers.ck fmt …` runs it without building.
+
+`ckc`'s own arguments (its command, options and files) must be UTF-8: one that isn't is an error that shows its bytes, as in ``error: argument `x\xff.ck` isn't UTF-8``, with exit code 2, before anything is read. The arguments after the file of `ckc run` are the program's, and the program gets them as §13.4 says.
 
 ### 15.2 How the build tool drives the compiler (#592)
 

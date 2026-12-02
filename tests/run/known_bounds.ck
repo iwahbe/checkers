@@ -69,7 +69,7 @@ fn with_number a -> r : a~U8, r~Int
 fn line n sys : n~Int, sys~System
     terminal.print_line (debug n) sys.term
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         # Given through `blackbox`, or the calls would be computed when compiling.
         line (by_call (blackbox 4294967295) (blackbox 4294967295)) sys
