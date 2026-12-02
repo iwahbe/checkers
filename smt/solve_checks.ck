@@ -488,3 +488,9 @@ fn rounds_of src work -> n : src~Bytes, work~Nat, n~Nat
 
 check solved THROUGH_GOAL 100000 == Proved and rounds_of THROUGH_GOAL 100000 == 2
 check worked THROUGH_GOAL 100000 == 1912
+# A root conflict that is a literal and its negation (`contradictory`):
+# the fact `not (x + 1 >= y)` and the `EqGe` of the fact `x + 1 = y`. Its
+# steps are the `EqGe` alone, with no `Linear` step, and round 2 ends it.
+let ROOT_NEGATION = b"(set-logic ALL)(declare-const x Int)(declare-const y Int)(declare-const p Bool)(assert (or p (< y 0)))(assert (= (+ x 1) y))(assert (not (>= (+ x 1) y)))(assert (not false))(check-sat)"
+
+check solved ROOT_NEGATION 100000 == Proved and rounds_of ROOT_NEGATION 100000 == 2 and linear_steps ROOT_NEGATION 100000 == 0

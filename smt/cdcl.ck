@@ -64,7 +64,7 @@ export fn positive v -> l : v~Nat, l~Nat
 export fn negative v -> l : v~Nat, l~Nat
     2 * v + 1
 
-fn var_of l -> v : l~Nat, v~Nat
+export fn var_of l -> v : l~Nat, v~Nat
     l / 2
 
 fn neg l -> r : l~Nat, r~Nat
