@@ -51,9 +51,21 @@ fn report es only term -> r : es~List Example, only~String, term~Term, r~Io Nat
                 pure ((if got != e.html then 1 else 0) + n)
         []        -> pure 0
 
+# Each argument as text, or `Err b` with the first, `b`, that isn't UTF-8.
+fn texts args -> r : args~List Bytes, r~Result Bytes (List String)
+    match args
+        []        -> Ok []
+        b :: rest ->
+            match string.from_utf8 b
+                None   -> Err b
+                Some s ->
+                    match texts rest
+                        Ok ss -> Ok (s :: ss)
+                        Err e -> Err e
+
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, fs } = sys
-    match string.from_utf8_all args
+    match texts args
         Ok [p, n] -> run p n term fs
         Ok [p]    -> run p "" term fs
         Ok _      -> run "spec.json" "" term fs

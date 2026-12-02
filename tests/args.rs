@@ -65,8 +65,12 @@ fn an_option_that_isnt_utf8_is_an_error() {
 
 #[test]
 fn a_program_reports_an_argument_that_isnt_utf8() {
-    let out = ckc().args(["run", "examples/wc.ck", "a"]).arg(not_utf8()).output().expect("run ckc");
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    // `wc` reports it as it does a file it can't count, and counts the rest.
+    let file = std::env::temp_dir().join(format!("checkers-args-wc-{}", std::process::id()));
+    std::fs::write(&file, "one two\n").unwrap();
+    let out = ckc().args(["run", "examples/wc.ck"]).arg(not_utf8()).arg(&file).output().expect("run ckc");
+    std::fs::remove_file(&file).ok();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), format!("1 2 8 {}\n", file.display()));
     assert_eq!(String::from_utf8_lossy(&out.stderr), "wc: the argument b\"b\\xffc\" isn't UTF-8\n");
-    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.status.code(), Some(1));
 }

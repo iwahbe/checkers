@@ -19,7 +19,7 @@ A program is a module that exports `main`:
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
 ```
 
-The runtime calls it with the command-line arguments, each as the bytes the operating system gives (`string.from_utf8_all args` decodes them, or names the first that isn't UTF-8), and the **root capability**, `System`, and runs the action it gives; what the action gives is the exit code. Types left out of `main`'s signature are these, and types written must be these (E0366). `main` may be `partial`.
+The runtime calls it with the command-line arguments, each as the bytes the operating system gives (`string.from_utf8` decodes one, or gives `None` when it isn't UTF-8), and the **root capability**, `System`, and runs the action it gives; what the action gives is the exit code. Types left out of `main`'s signature are these, and types written must be these (E0366). `main` may be `partial`.
 
 ```checkers
 module hello
