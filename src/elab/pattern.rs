@@ -625,7 +625,7 @@ impl Elab {
             Some(g) => {
                 let b = self.bool_ty();
                 let gt = self.check(cx, g, &b, false);
-                let gv = self.eval(cx, &gt);
+                let gv = self.fact(cx, &gt);
                 let saved = cx.facts.len();
                 cx.assume(self.is_bool(gv.clone(), true));
                 let bt = self.arm_body(cx, row.body, expected, tail);
@@ -1189,7 +1189,7 @@ impl Elab {
             let occ_val = cx.env[occ].clone();
             cx.assume(Self::prim_val(Prim::Eq, vec![occ_val, Val::Con(c, all.clone())]));
             for inv in self.con_invs.get(&c).cloned().unwrap_or_default() {
-                let f = self.inst_pred(&inv, all.to_vec());
+                let f = self.fact_pred(&inv, all.to_vec());
                 cx.assume(f);
             }
             // Its type equations (#209), at this value's type: they hold in

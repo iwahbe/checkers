@@ -408,13 +408,22 @@ impl Elab {
 
     /// `rep_deep`, with the equations `givens` in scope.
     pub fn rep_deep_in(&self, givens: &[Given], lvl: usize, v: &Val) -> Val {
+        self.rep_deep_in_as(givens, lvl, v, false)
+    }
+
+    /// `rep_deep_in`; of a fact (`fact`), as stated (`Elab::stated`).
+    pub fn rep_deep_in_as(&self, givens: &[Given], lvl: usize, v: &Val, fact: bool) -> Val {
         if givens.is_empty() {
             return v.clone();
         }
         let t = quote(&self.g, lvl, v);
         let t = self.rep_tm(givens, lvl, &t);
         let env = (0..lvl).map(Val::var).collect::<crate::core::Env>();
-        eval(&self.g, &env, &t)
+        if fact {
+            self.stated(|| eval(&self.g, &env, &t))
+        } else {
+            eval(&self.g, &env, &t)
+        }
     }
 
     fn rep_tm(&self, givens: &[Given], lvl: usize, t: &Tm) -> Tm {

@@ -2969,7 +2969,7 @@ impl Elab {
                 def: if cx.locals[l].bound { None } else { Some(rep(l, &cx.env[l])) },
             })
             .collect();
-        let facts = cx.facts.iter().map(|(_, v)| rep(cx.lvl(), v)).collect();
+        let facts = cx.facts.iter().map(|(_, v)| self.rep_deep_in_as(givens, cx.lvl(), v, true)).collect();
         let goal = rep(cx.lvl(), &goal);
         Obligation { module: module.to_string(), span, kind, text, ctx, facts, goal, only_if_nat, owner, reps: self.rep_pairs_in(givens), notes: Vec::new(), fresh: cx.goal_vars.clone() }
     }
@@ -3231,7 +3231,8 @@ impl Elab {
             return Vec::new();
         }
         let prefix = cx.env.prefix(at);
-        let args: Vec<Val> = args.iter().map(|a| eval(&self.g, &prefix, a)).collect();
+        // The predicates as stated, of the arguments as written.
+        let args: Vec<Val> = self.stated(|| args.iter().map(|a| eval(&self.g, &prefix, a)).collect());
         let shown = self.shown_operand(cx, &subject);
         self.alias_chain(Some(cx), *d, args)
             .into_iter()
@@ -3241,7 +3242,7 @@ impl Elab {
                 let text = rename_words(&c.pred.text, &self.alias_names(cx, c.alias, &c.args, &shown));
                 let mut env = c.args;
                 env.push(subject.clone());
-                (self.inst_pred(&c.pred, env), text, c.alias, c.path)
+                (self.fact_pred(&c.pred, env), text, c.alias, c.path)
             })
             .collect()
     }
@@ -3282,6 +3283,25 @@ impl Elab {
     /// Instantiate a predicate over `binders ++ [result]` with values.
     pub fn inst_pred(&self, p: &Pred, env: Vec<Val>) -> Val {
         eval(&self.g, &crate::core::Env::from(env), &p.tm)
+    }
+
+    /// A fact in scope (§7.1) is the proposition as stated: `f` (which
+    /// evaluates it) run with no definition unfolded, so its calls stay
+    /// calls. Computing it could make it its truth value: `steps c 100000
+    /// == 100000` would be `True`, which tells the prover nothing. Forcing
+    /// the fact still computes it, where the type checker needs its value.
+    pub fn stated<T>(&self, f: impl FnOnce() -> T) -> T {
+        crate::core::without_delta(&self.g, f)
+    }
+
+    /// Term `t`, over `cx`, as a fact: `stated`.
+    pub fn fact(&self, cx: &Cx, t: &Tm) -> Val {
+        self.stated(|| self.eval(cx, t))
+    }
+
+    /// Predicate `p` at `env`, as a fact: `stated`.
+    pub fn fact_pred(&self, p: &Pred, env: Vec<Val>) -> Val {
+        self.stated(|| self.inst_pred(p, env))
     }
 
     /// Is local `l` known at compile time (§8.9)? A `comptime` parameter or

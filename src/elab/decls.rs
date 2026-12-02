@@ -1191,7 +1191,7 @@ impl Elab {
                         continue;
                     }
                     let p = self.elab_pred(&mut cx, e, false);
-                    let v = self.eval(&cx, &p.tm);
+                    let v = self.fact(&cx, &p.tm);
                     cx.assume(v);
                     preds.push(p);
                 }
@@ -1263,7 +1263,7 @@ impl Elab {
                 conds.push(Some(text));
             }
             for p in self.alias_preds.get(did).cloned().unwrap_or_default() {
-                let v = self.eval(&all, &p.tm);
+                let v = self.fact(&all, &p.tm);
                 all.assume(v);
                 conds.push(Some(p.text));
             }
@@ -1379,7 +1379,7 @@ impl Elab {
         let mut conds = Vec::new();
         // The type's conditions on its parameters hold in its fields (#136).
         for p in self.ty_conds.get(&tid).cloned().unwrap_or_default() {
-            let v = self.eval(&cx, &p.tm);
+            let v = self.fact(&cx, &p.tm);
             cx.assume(v);
             conds.push(Some(p.text));
         }
@@ -1487,7 +1487,7 @@ impl Elab {
                         continue;
                     }
                     let p = self.elab_pred(&mut cx, e, false);
-                    let v = self.eval(&cx, &p.tm);
+                    let v = self.fact(&cx, &p.tm);
                     cx.assume(v);
                     invs.push((p.tm, p.text, p.span, cx.lvl(), None, p.via));
                 }
@@ -1506,7 +1506,7 @@ impl Elab {
                 continue;
             }
             let p = self.elab_pred(&mut cx, e, false);
-            let v = self.eval(&cx, &p.tm);
+            let v = self.fact(&cx, &p.tm);
             cx.assume(v);
             invs.push((p.tm, p.text, p.span, cx.lvl(), None, p.via));
         }
@@ -1531,7 +1531,7 @@ impl Elab {
         let mut all = cx.clone();
         all.facts.truncate(conds.len());
         for p in &preds {
-            let v = self.eval(&all, &p.tm);
+            let v = self.fact(&all, &p.tm);
             all.assume(v);
             conds.push(Some(p.text.clone()));
         }
@@ -2621,7 +2621,7 @@ impl Elab {
         // the body gets its facts its own way, so these are dropped after.
         let facts_before = cx.facts.len();
         for p in &preds {
-            let v = self.eval(&cx, &p.tm);
+            let v = self.fact(&cx, &p.tm);
             cx.assume(v);
         }
         let mut hyps = Vec::new();
@@ -2670,7 +2670,7 @@ impl Elab {
                 if named {
                     self.forall_ok -= 1;
                 }
-                let v = self.eval(&cx, &p.tm);
+                let v = self.fact(&cx, &p.tm);
                 cx.assume(v);
                 preds.push(p);
             }
@@ -2685,7 +2685,7 @@ impl Elab {
         // The types' conditions, from the preconditions only.
         cx.facts.truncate(facts_before);
         for p in preds.iter().filter(|p| !p.is_post) {
-            let v = self.eval(&cx, &p.tm);
+            let v = self.fact(&cx, &p.tm);
             cx.assume(v);
         }
         // Whether the preconditions can all hold (E0457).
@@ -3173,7 +3173,7 @@ impl Elab {
             // They were elaborated with a (lemma-less) result in scope.
             let mut with_result = cx.clone();
             with_result.bind("_result", Val::Univ(0), Mult::Zero);
-            let hyps: Vec<Val> = sig.preds.iter().map(|p| self.eval(&with_result, &p.tm)).collect();
+            let hyps: Vec<Val> = sig.preds.iter().map(|p| self.fact(&with_result, &p.tm)).collect();
             for v in hyps {
                 cx.assume(v);
             }
@@ -3258,7 +3258,7 @@ impl Elab {
         }
         self.assume_teqs(eqs);
         for (k, p) in sig.preds.iter().enumerate().filter(|(_, p)| !p.is_post) {
-            let v = eval(&self.g, &env, &p.tm);
+            let v = self.stated(|| eval(&self.g, &env, &p.tm));
             if let Some((n, _)) = sig.hyps.iter().find(|(_, i)| *i == k) {
                 self.cur_hyps.push((n.clone(), v.clone()));
             }
