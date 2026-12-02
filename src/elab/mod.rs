@@ -125,6 +125,10 @@ pub struct CallRec {
     /// promise read from a body, decided once the module's bodies are
     /// checked; #102). Otherwise `args[i]` is `None`.
     pub conds: Vec<(usize, u32)>,
+    /// What brings it in, if the call isn't written there: a signature,
+    /// a type, or a constructor's invariants (`spec_calls`), as a note
+    /// names it (`the signature of `g``).
+    pub through: Option<String>,
 }
 
 /// Where a function value passed to a call gets its argument (#102): a
