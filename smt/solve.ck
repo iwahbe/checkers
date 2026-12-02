@@ -241,6 +241,8 @@ fn rounds p goal lim inputs fresh table base done known shapes budget round -> r
                                 Short           ->
                                     Outcome (Unknown (Unsupported "an explanation of an equality ran out of fuel") None) (lim.work - checked.left) 0 round
                                 NoWork          -> Outcome (Unknown OutOfWork None) (lim.work - checked.left) 0 round
+                                Stray           ->
+                                    Outcome (Unknown (Unsupported "an atom's side isn't a term of the atoms' e-graph") None) (lim.work - checked.left) 0 round
                                 Conflicts steps ->
                                     let f = fresh_of steps known [] checked.left
                                     if not f.done
@@ -792,6 +794,11 @@ enum Found
     # An explanation that ran out of its fuel (`euf.Explanation.complete`).
     Short
     NoWork
+    # An atom's side that isn't a term of the atoms' e-graph (`Base`).
+    # Not expected: `based_on` adds every side it numbers, but that isn't
+    # stated (#1002). A bug if it happens; never an answer, and never a
+    # merge skipped.
+    Stray
 
 record Checked
     found~Found
@@ -819,25 +826,33 @@ record Kinds
     pairs~List (Nat, Nat)
     holds~List Term
     fails~List Term
+    # Whether a number of `sides` isn't one of the e-graph's (`Stray`).
+    stray~Bool
 
 # The atoms by kind, with their values: atom `v` is `atoms[v]`, its value
-# `values[v]`, its sides in the e-graph `sides[v]` (`Base`).
-fn split atoms sides values v acc -> r : atoms~Array Term, sides~Array Sides, len sides == len atoms,
-                                         values~Array Bool, v~Nat, v <= len atoms, acc~Kinds, r~Kinds
+# `values[v]`, its sides in the e-graph `sides[v]` (`Base`), whose terms
+# are numbered below `n`.
+fn split atoms sides values n v acc -> r : atoms~Array Term, sides~Array Sides, len sides == len atoms,
+                                           values~Array Bool, n~Nat, v~Nat, v <= len atoms, acc~Kinds, r~Kinds
     decreasing len atoms - v
     if v < len atoms
         let t = atoms[v]
         let b = v < len values and values[v]
         let next = match sides[v]
             Pair x y ->
+                let stray = acc.stray or x >= n or y >= n
                 if b
-                    Kinds ((x, y, t) :: acc.merges) acc.pairs acc.holds acc.fails
+                    Kinds ((x, y, t) :: acc.merges) acc.pairs acc.holds acc.fails stray
                 else
-                    Kinds acc.merges ((x, y) :: acc.pairs) acc.holds acc.fails
-            Single _ ->
-                if b then Kinds acc.merges acc.pairs (t :: acc.holds) acc.fails else Kinds acc.merges acc.pairs acc.holds (t :: acc.fails)
+                    Kinds acc.merges ((x, y) :: acc.pairs) acc.holds acc.fails stray
+            Single k ->
+                let stray = acc.stray or k >= n
+                if b
+                    Kinds acc.merges acc.pairs (t :: acc.holds) acc.fails stray
+                else
+                    Kinds acc.merges acc.pairs acc.holds (t :: acc.fails) stray
             Neither  -> acc
-        split atoms sides values (v + 1) next
+        split atoms sides values n (v + 1) next
     else
         acc
 
@@ -873,7 +888,10 @@ fn sort_of_sides c t -> r : c~Context, t~Term, r~Option term.Sort
 # is inside `euf.merge`'s closure, not charged, which its fuel bounds.
 # `sides` has an entry for each atom, the last numbered first.
 # Not stated: that each number of `sides` is one of `graph`'s terms, which
-# `euf.add` can't say yet (#1002), and that `graph` has no merge.
+# `euf.add` can't say yet (#1002), and that `graph` has no merge, which
+# `euf` has no way to say. `equality` relies on both: it checks the first
+# (`Stray`, never an answer); the second only `based_on`'s use of
+# `euf.add` alone gives.
 record Base
     graph~euf.Egraph
     sides~List Sides
@@ -967,8 +985,11 @@ fn equality c atoms base sides values shapes budget -> r : c~Context, atoms~Arra
     if cost > budget
         Assessed NoWork euf.empty [] 0
     else
-        let s = split atoms sides values 0 (Kinds [] [] [] [])
-        checked_graph c atoms s (merged base s.merges) s.pairs shapes (budget - cost)
+        let s = split atoms sides values (euf.size base) 0 (Kinds [] [] [] [] False)
+        if s.stray
+            Assessed Stray base [] (budget - cost)
+        else
+            checked_graph c atoms s (merged base s.merges) s.pairs shapes (budget - cost)
 
 # The conflicts, datatype steps and length steps of the e-graph `g` of the
 # atoms `s`, `unequal` the numbers of the sides of the equalities assigned
@@ -2177,3 +2198,9 @@ check euf.equal (merged BASE.base.graph [(0, 1, EQ_INT)]) 0 1 and not (euf.equal
 # Running out exactly at an atom's terms.
 check (based_on base_for [EQ_INT] [Some term.Int] 1 (adding_cost euf.empty [App (Num 1) [], App (Num 2) []])).done
 check not (based_on base_for [EQ_INT] [Some term.Int] 1 (adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - 1)).done
+# A side that isn't a term of the e-graph ends the check (`Stray`), and
+# isn't merged.
+let STRAY_ATOMS = array.from_list [EQ_INT]
+let STRAY_SIDES = array.from_list [Pair 5 6]
+check len STRAY_SIDES == len STRAY_ATOMS
+      and (equality WITH_D STRAY_ATOMS euf.empty STRAY_SIDES (array.from_list [True]) [] 1000).found == Stray
