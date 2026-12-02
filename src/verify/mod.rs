@@ -598,8 +598,10 @@ fn ask_out(query: &str) -> String {
                     eprintln!("smt error {err}");
                 }
             }
+            // Nor is a crash's: it may depend on the machine too (its
+            // timeout, its stack).
             let cut_off = out.starts_with("unknown") && start.elapsed().as_millis() as u64 >= SAFETY_MS * 9 / 10;
-            if !cut_off {
+            if !cut_off && out != CRASHED {
                 store(query, &out);
                 memo(&out);
             }
@@ -633,8 +635,143 @@ fn check_z3_version() {
     });
 }
 
-/// Evaluate one SMT-LIB script in a fresh Z3 context: Z3's output.
+/// The executable that serves Z3 in child processes (`ckc` itself), once
+/// `solve_in_children` names it; until then queries are solved in this
+/// process (the library's unit tests).
+static SOLVER_EXE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// The argument that starts `ckc` as a Z3 server (`serve_z3`), never
+/// described to users.
+pub const SERVE_Z3: &str = "--serve-z3";
+
+/// Solve every query in a child process started from `exe` with `SERVE_Z3`
+/// (§7.2): Z3 can crash on a query (a null dereference in its quantifier
+/// instantiation when its limit runs out at the wrong moment, in Z3 5.x),
+/// and then only that child dies; Z3 has given up on the query.
+pub fn solve_in_children(exe: std::path::PathBuf) {
+    let _ = SOLVER_EXE.set(exe);
+}
+
+/// A child process serving Z3: each query is written as its length (8
+/// bytes, little-endian) and its text, and Z3's output comes back the same
+/// way.
+struct Solver {
+    child: std::process::Child,
+    to: std::process::ChildStdin,
+    from: std::process::ChildStdout,
+}
+
+/// Children not solving a query now, kept for the next one.
+static IDLE: std::sync::Mutex<Vec<Solver>> = std::sync::Mutex::new(Vec::new());
+
+fn write_frame(w: &mut impl std::io::Write, bytes: &[u8]) -> std::io::Result<()> {
+    w.write_all(&(bytes.len() as u64).to_le_bytes())?;
+    w.write_all(bytes)?;
+    w.flush()
+}
+
+/// The next frame, or `None` at the end of the input.
+fn read_frame(r: &mut impl std::io::Read) -> std::io::Result<Option<Vec<u8>>> {
+    let mut len = [0u8; 8];
+    match r.read_exact(&mut len) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let mut bytes = vec![0u8; u64::from_le_bytes(len) as usize];
+    r.read_exact(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
+impl Solver {
+    fn start(exe: &std::path::Path) -> std::io::Result<Solver> {
+        let mut child = std::process::Command::new(exe)
+            .arg(SERVE_Z3)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()?;
+        let (Some(to), Some(from)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::other("no pipes to the Z3 server"));
+        };
+        Ok(Solver { child, to, from })
+    }
+
+    fn ask(&mut self, query: &str) -> std::io::Result<String> {
+        write_frame(&mut self.to, query.as_bytes())?;
+        let out = read_frame(&mut self.from)?.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::UnexpectedEof))?;
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+}
+
+/// Z3's output for one SMT-LIB script, in a fresh Z3 context: in a child
+/// process once `solve_in_children` named the executable.
 fn run_z3(query: &str) -> String {
+    let Some(exe) = SOLVER_EXE.get() else { return run_z3_here(query) };
+    let idle = IDLE.lock().unwrap_or_else(|e| e.into_inner()).pop();
+    let mut solver = match idle {
+        Some(s) => s,
+        None => match Solver::start(exe) {
+            Ok(s) => s,
+            Err(_) => return "unknown\n(Z3 could not start)".into(),
+        },
+    };
+    match solver.ask(query) {
+        Ok(out) => {
+            IDLE.lock().unwrap_or_else(|e| e.into_inner()).push(solver);
+            out
+        }
+        // The child died on this query: Z3 crashed (or was killed).
+        Err(_) => {
+            let _ = solver.child.kill();
+            let _ = solver.child.wait();
+            CRASHED.into()
+        }
+    }
+}
+
+/// Z3's output for one SMT-LIB script, solved as every query is (for
+/// tests: no cache, no options added).
+pub fn z3_output(query: &str) -> String {
+    run_z3(query)
+}
+
+/// The output for a query Z3 crashed on.
+const CRASHED: &str = "unknown\n(Z3 crashed)";
+
+/// Serve Z3 to the parent process (`solve_in_children`) on standard input
+/// and output, until standard input ends: the parent exited or let this
+/// child go. Each query is solved on a thread of its own, while this one
+/// waits for the input's end, so a child whose parent is killed in the
+/// middle of a query exits at once instead of solving on.
+pub fn serve_z3() -> u8 {
+    let (queries, next) = std::sync::mpsc::channel::<Vec<u8>>();
+    // Z3 recurses deeply on large terms: give it a big stack.
+    let solving = std::thread::Builder::new().stack_size(512 << 20).spawn(move || {
+        let mut out = std::io::stdout().lock();
+        for q in next {
+            let out_text = run_z3_here(&String::from_utf8_lossy(&q));
+            if write_frame(&mut out, out_text.as_bytes()).is_err() {
+                std::process::exit(0);
+            }
+        }
+    });
+    if solving.is_err() {
+        return 1;
+    }
+    let mut input = std::io::stdin().lock();
+    while let Ok(Some(q)) = read_frame(&mut input) {
+        if queries.send(q).is_err() {
+            break;
+        }
+    }
+    // The parent is gone or done: whatever is being solved is not wanted.
+    std::process::exit(0)
+}
+
+/// Evaluate one SMT-LIB script in a fresh Z3 context in this process.
+fn run_z3_here(query: &str) -> String {
     check_z3_version();
     let Ok(text) = std::ffi::CString::new(query) else { return "unknown\n(a NUL byte in the query)".into() };
     // SAFETY: the config and context are created, used and deleted on this
@@ -657,6 +794,9 @@ fn run_z3(query: &str) -> String {
 
 /// What Z3's output says.
 fn answer(out: String) -> Answer {
+    if out == CRASHED {
+        return Answer::Unknown("it crashed".into());
+    }
     if out.starts_with("unknown\n(a NUL") || out.starts_with("unknown\n(Z3 could not") {
         return Answer::Unknown(out.lines().nth(1).unwrap_or("").trim_matches(|c| c == '(' || c == ')').to_string());
     }
