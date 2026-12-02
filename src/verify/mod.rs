@@ -1830,6 +1830,13 @@ fn headline(o: &Obligation) -> (String, String, String) {
             format!("this must be a `{alias}`"),
             format!("make it true first, e.g. with an `if`, or start from a value that is already a `{alias}`"),
         ),
+        // Each way, of two that must match (§7.5): what is held, and what
+        // is expected, whichever way fails.
+        ObKind::Weaken { exact: Some(x), value, sub, sup, .. } => (
+            format!("cannot prove that every `{sub}` is a `{sup}`"),
+            format!("`{value}` holds `{}` values where exactly `{}` values are expected", x.found, x.expected),
+            x.help.clone().unwrap_or_default(),
+        ),
         ObKind::Weaken { role: WeakenRole::Param, value, sub, callee, .. } => (
             format!("cannot prove that `{value}` can be called here"),
             match callee {
@@ -2058,7 +2065,10 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
             d = d.with_note(format!("it needs `{}`", crate::elab::first_line(&o.text)));
         }
     }
-    if let ObKind::Weaken { .. } = &o.kind {
+    if let ObKind::Weaken { exact, .. } = &o.kind {
+        if let Some(x) = exact {
+            d = d.with_note(x.note.clone());
+        }
         d = d.with_note(format!("it needs `{}`", crate::elab::first_line(&o.text)));
     }
     // Where an inherited predicate comes from (`type Mid = n~Small, …`).
@@ -2118,7 +2128,12 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     if let Some(n) = sealed_note {
         d = d.with_note(n);
     }
-    d.with_help(help)
+    // A headline with no obvious fix has an empty help.
+    if help.is_empty() {
+        d
+    } else {
+        d.with_help(help)
+    }
 }
 
 /// One obligation outside what the prover handles, or the same one for
