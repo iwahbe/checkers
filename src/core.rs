@@ -2053,11 +2053,15 @@ fn unify_whnf(g: &Globals, l: usize, a: &Val, b: &Val) -> Result<(), UnifyError>
         (Val::Neutral(Head::Meta(m1), s1), Val::Neutral(Head::Meta(m2), s2)) if m1 == m2 => unify_sp(g, l, s1, s2),
         (Val::Neutral(Head::Meta(m1), s1), Val::Neutral(Head::Meta(m2), s2)) => {
             // Solve the meta with the larger scope first; fall back to the other.
-            if s1.len() >= s2.len() {
+            let r = if s1.len() >= s2.len() {
                 solve(g, l, *m1, s1, b).or_else(|_| solve(g, l, *m2, s2, a))
             } else {
                 solve(g, l, *m2, s2, a).or_else(|_| solve(g, l, *m1, s1, b))
-            }
+            };
+            // Neither is a pattern (`?f ?a` and `?g Int`): compared part by
+            // part, as an unknown applied to arguments is against any other
+            // application.
+            r.or_else(|e| first_order(g, l, *m1, s1, b).or_else(|| first_order(g, l, *m2, s2, a)).unwrap_or(Err(e)))
         }
         // A class's type at a dictionary not found yet (#133): it doesn't
         // tell which, so the comparison waits until it is found.
@@ -2916,7 +2920,7 @@ fn first_order(g: &Globals, l: usize, m: MetaId, sp: &[Elim], other: &Val) -> Op
     }
     let head = Val::Neutral(Head::Meta(m), Rc::new(init.to_vec()));
     match other {
-        Val::Neutral(h @ Head::Var(_), sp2) => {
+        Val::Neutral(h @ (Head::Var(_) | Head::Meta(_)), sp2) => {
             let Some((Elim::App(y, _), init2)) = sp2.split_last() else { return Some(Err(UnifyError::NotApplied(m))) };
             Some(unify(g, l, &head, &Val::Neutral(h.clone(), Rc::new(init2.to_vec()))).and_then(|_| unify(g, l, x, y)))
         }
