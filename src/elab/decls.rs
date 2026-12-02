@@ -811,7 +811,7 @@ impl Elab {
         }
     }
 
-    /// `main` is `fn main args sys -> code : args~List String, sys~System,
+    /// `main` is `fn main args sys -> code : args~List Bytes, sys~System,
     /// code~Io ExitCode` (#517, §8.2): what isn't written is that, what is
     /// must agree (E0366).
     fn check_main(&mut self, sig: &Sig, at: Span) {
@@ -870,7 +870,7 @@ impl Elab {
     }
 
     /// Does a value of type `v` have to satisfy a predicate, of `v` or of an
-    /// alias it is defined with? `type Args = a~List String` only names its base.
+    /// alias it is defined with? `type Args = a~List Bytes` only names its base.
     fn has_precondition(&self, v: &Val) -> bool {
         let mut v = crate::core::force_meta(&self.g, v.clone());
         loop {
