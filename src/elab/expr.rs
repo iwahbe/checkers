@@ -234,7 +234,7 @@ impl Elab {
                 Tm::Lit(Lit::int(self.number(s)))
             }
             (ExprKind::Lit(ast::Lit::Int(_)), Val::TyCon(..) | Val::TupleTy(_) | Val::Pi(..)) => {
-                let shown = self.show_val(cx, &exp);
+                let shown = self.show_written(cx, expected);
                 self.err(
                     Diagnostic::error("E0201", format!("type mismatch: expected `{shown}`, found a number"), e.span)
                         .with_label(format!("this is a number, not a `{shown}`")),
@@ -436,6 +436,7 @@ impl Elab {
                     false => shared,
                 };
                 if !self.unify_at(cx, expected, &shared, e.span, "this expression") {
+                    self.help_string_as_bytes(e, expected, &shared);
                     return Tm::Error;
                 }
                 // A function used exactly once, where one that may be called
@@ -653,7 +654,7 @@ impl Elab {
                     None => {
                         if !matches!(t, Tm::Error) {
                             let v = self.eval(cx, &t);
-                            let shown = self.show_val(cx, &v);
+                            let shown = self.show_written(cx, &v);
                             self.err(
                                 Diagnostic::error("E0358", format!("`own` here makes a function used exactly once, but `{shown}` is not a function type"), e.span)
                                     .with_label("`own` has no use here")
@@ -3584,7 +3585,7 @@ impl Elab {
                     || (!matches!(self.force(&ty), Val::TupleTy(ref v) if v.is_empty())
                         && unify(&self.g, cx.lvl(), &unit, &ty).is_err())
                 {
-                    let shown = self.show_val(cx, &ty);
+                    let shown = self.show_written(cx, &ty);
                     // An action does nothing until it is run (§8.1).
                     let help = if self.is_action(&ty) {
                         "an action runs only where a `do` block joins it to the others: write `do` before this block's lines"
@@ -3782,7 +3783,7 @@ impl Elab {
                 let rty = apply_closure(&self.g, c, Val::Error);
                 let monad = match self.split_monadic(cx, &rty, span) {
                     Some((mo, _)) => self.show_monad(cx, &mo),
-                    None => self.show_val(cx, &rty),
+                    None => self.show_written(cx, &rty),
                 };
                 self.err(
                     Diagnostic::error("E0401", format!("`{x}` is held across this line, but the `do` block's monad, `{monad}`, may not run the rest of the block exactly once"), span)
@@ -3791,12 +3792,8 @@ impl Elab {
                 );
                 // Reported here, not again by the usage check.
                 if let Some(f) = self.cur_fn {
-                    let mut fv = std::collections::BTreeSet::new();
-                    crate::core::free_vars(&lam, 0, &mut fv);
-                    for l in fv.into_iter().filter_map(|i| cx.lvl().checked_sub(i + 1)) {
-                        if cx.locals[l].mult == Mult::One {
-                            self.part_reported.insert((f, cx.locals[l].name.to_string()));
-                        }
+                    for l in self.held_once(cx, &lam, 0) {
+                        self.part_reported.insert((f, cx.locals[l].name.to_string()));
                     }
                 }
                 return lam;
@@ -3852,7 +3849,7 @@ impl Elab {
             Some((m, _)) => Some(m),
             None => {
                 if !matches!(self.force(expected), Val::Error) {
-                    let shown = self.show_val(cx, expected);
+                    let shown = self.show_written(cx, expected);
                     self.err(
                         Diagnostic::error("E0235", format!("a `do` block is a computation of a monad, but {} `{shown}` is expected here", super::tyeq::article(&shown)), kw)
                             .with_label(format!("expected `{shown}`"))
@@ -4089,7 +4086,7 @@ impl Elab {
             Val::Neutral(Head::Meta(_), _) => return true,
             _ => {}
         }
-        let shown = self.show_val(cx, aty);
+        let shown = self.show_written(cx, aty);
         let block = self.do_monad.clone().filter(|m| !matches!(self.force(m), Val::Neutral(Head::Meta(_), _)));
         let d = match (self.split_monadic(cx, aty, act.span), block) {
             (Some((line, _)), Some(block)) => {
@@ -4382,5 +4379,36 @@ fn rename_meta(t: &Tm, from: MetaId, to: MetaId) -> Tm {
     match t {
         Tm::Meta(x) if *x == from => Tm::Meta(to),
         _ => t.map_sub(|s, _| rename_meta(s, from, to)),
+    }
+}
+
+impl Elab {
+    /// A `String` where `Bytes` is wanted (E0201): the `help:` says how to
+    /// get its bytes, a literal written as bytes (`b"…"`), any other
+    /// string by `string.bytes`.
+    fn help_string_as_bytes(&mut self, e: &Expr, expected: &Val, actual: &Val) {
+        let Val::TyCon(s, _) = self.force(actual) else { return };
+        if Some(s) != self.g.well_known.string || !self.same_type_forced(&self.bytes(), expected) {
+            return;
+        }
+        let help = match &e.kind {
+            ExprKind::Lit(ast::Lit::Str(_)) => format!("write it as bytes: `b{}`", self.src_text(e.span)),
+            _ => {
+                let text = self.src_text(e.span);
+                let arg = if text.contains(' ') && !(text.starts_with('(') && text.ends_with(')')) { format!("({text})") } else { text };
+                let quals = self.modules.get(&*self.cur).map(|m| m.qualifiers.clone()).unwrap_or_default();
+                let q = quals.iter().filter(|(_, to)| to.as_str() == "std.string").map(|(q, _)| q).min_by_key(|q| (q.len(), (*q).clone()));
+                match q {
+                    Some(q) => format!("`{q}.bytes {arg}` gives its bytes"),
+                    None => format!("`string.bytes {arg}` gives its bytes, with `import std.string`"),
+                }
+            }
+        };
+        let cur = self.cur.clone();
+        if let Some((_, d)) = self.diags.iter_mut().rev().find(|(m, d)| *m == cur && d.code == "E0201" && d.span == e.span) {
+            if d.help.is_none() {
+                d.help = Some(help);
+            }
+        }
     }
 }

@@ -968,7 +968,7 @@ impl Elab {
         let defaults: Vec<Row> = rows.iter().filter(|r| every(r)).cloned().collect();
         let default = if defaults.is_empty() {
             let w = self.render_path();
-            let tyname = self.show_val(cx, &occ_ty);
+            let tyname = self.show_written(cx, &occ_ty);
             self.uncovered(cx, if w == "_" {
                 format!("every other `{tyname}`")
             } else {
@@ -1078,7 +1078,8 @@ impl Elab {
                 let metas: Rc<[Val]> = (0..n).map(|_| self.fresh_meta_val(&outer)).collect();
                 let want = Val::TyCon(tid, metas.clone());
                 if unify(&self.g, cx.lvl(), &other, &want).is_err() {
-                    let shown = self.show_val(cx, &other);
+                    // As written (`Nat`), not what it unfolds to.
+                    let shown = self.show_written(cx, &cx.ty_of(occ));
                     let cname = self.g.cons[c0.0 as usize].name.clone();
                     let tname = self.g.tys[tid.0 as usize].name.clone();
                     let mut d = Diagnostic::error(
@@ -1351,7 +1352,7 @@ impl Elab {
         else {
             return false;
         };
-        let shown = self.show_val(cx, &cx.ty_of(occ));
+        let shown = self.show_written(cx, &cx.ty_of(occ));
         self.pat_err(
             Diagnostic::error("E0248", format!("this `match` takes a `{shown}` apart both with `[]` or `::` and with its constructors"), con)
                 .with_label(format!("a constructor of `{shown}`"))
