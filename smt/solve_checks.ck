@@ -392,12 +392,12 @@ check solved LONG_BOUND 1000000 == Proved and worked LONG_BOUND 1000000 < 3000
 
 # A chain of integer equalities (#998): `x0 >= 0`; for `k` in `1..d`,
 # `y_k = 1` and `x_k = x_(k-1) + y_k`, with `x_k >= 0` and `y_k >= 0` if
-# `bounded`; and `x_d < d`. Eliminating a link's term pairs the rows of two
+# `bounded`; and the goal `x_d >= d`. Eliminating a link's term pairs the rows of two
 # links; a row made twice is kept once (`lia.distinct`), so the rows, and
 # the work, grow with the length, not exponentially.
 fn chain d bounded -> src : d~Nat, bounded~Bool, src~Bytes
-    b"(set-logic ALL)" ++ chain_decls 0 d ++ b"(assert (>= x0 0))" ++ chain_links 1 d bounded
-        ++ b"(assert (< x" ++ smtlib.numeral d ++ b" " ++ smtlib.numeral d ++ b"))(assert (not false))(check-sat)"
+    b"(set-logic ALL)(declare-const x0 Int)" ++ chain_decls 1 d ++ b"(assert (>= x0 0))" ++ chain_links 1 d bounded
+        ++ b"(assert (not (>= x" ++ smtlib.numeral d ++ b" " ++ smtlib.numeral d ++ b")))(check-sat)"
 
 fn chain_decls k d -> src : k~Nat, d~Nat, k <= d + 1, src~Bytes
     decreasing d + 1 - k

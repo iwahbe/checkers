@@ -11,7 +11,8 @@
 # the fewest rows), keeps the rows without it, and adds each row where its
 # coefficient is positive, times the other's negative coefficient's size,
 # to each row where it is negative, times the first's: the term cancels.
-# Every new row is divided by the greatest common divisor of its numbers.
+# Every new row is divided by the greatest common divisor of its numbers,
+# and of the new rows one direction keeps only its tightest (`distinct`).
 # A row with no terms and a negative bound is a conflict; one with a bound
 # that isn't negative says nothing and is dropped. When no row has a term
 # left, the constraints have a rational solution (`Feasible`): no integer
@@ -34,8 +35,8 @@
 # the rows' weight (finding a conflict), a unit per term numbered, and twice
 # the weight of the rows with terms (counting each term's signs, choosing
 # one, and sorting the rows by its coefficient); and what combining the rows
-# with the term positive with those where it is negative costs (`making`). A
-# conflict found: picking its literals, and `cert.farkas`'s check of it
+# with the term positive with those where it is negative costs (`making`),
+# and telling the new rows apart (`distinct`). A conflict found: picking its literals, and `cert.farkas`'s check of it
 # (`farkas_cost`).
 
 module lia
@@ -336,17 +337,24 @@ fn eliminate ls n rows left -> r : ls~List Lit, n~Nat, rows~List Row, left~Nat, 
 # each elimination: along a chain of equalities the rows multiply. The
 # rows found are kept in a table hashed on their direction, as `Atoms` and
 # `Steps` keep theirs in `smt.solve`, and leave in the order they came: a
-# row that replaces a looser one takes its place. Rows without terms are
-# kept as they are (the next round's scan finds a conflict among them).
-# The rows the round keeps from before (those without its term) were told
-# apart when they were made, and aren't again: entering them would cost
-# their weights each round for the few a new row repeats.
+# row that replaces a looser one takes its place. Of the rows without
+# terms, which don't enter the table, only the one with the least negative
+# bound stays (the next round's scan finds it, a conflict); those whose
+# bound isn't negative say nothing and are dropped.
+#
+# What isn't dropped: a new row that repeats a row the round keeps from
+# before (one without its term), a repeat among the input rows, and a row
+# that repeats one of an earlier round that was since paired away. Entering
+# the kept rows each round would cost their weights again, for the few a
+# new row repeats; the input rows are measured on #1021.
 #
 # Charged, before each is done: making the table (a unit per bucket); per
 # row, a unit and its weight (finding its direction and hashing it), and
-# the weights of the rows of its bucket (comparing it with each); then
-# putting the rows back in order (a merge sort: per row, the bits of their
-# count). Running out ends it (`done` false, nothing left).
+# for a row with terms, the weights of the rows of its bucket (comparing it
+# with each); then putting the rows back in order (a merge sort: per row,
+# the bits of their count). With no new row or one, there is nothing to
+# tell apart and nothing is charged. Running out ends it (`done` false,
+# nothing left).
 record Kept
     rows~List Row
     left~Nat
@@ -359,48 +367,77 @@ record Table
 
 fn distinct rows budget -> r : rows~List Row, budget~Nat, r~Kept, r.left <= budget
     let n = list.length rows
-    let size = 2 * n + 1
-    let making = size + n * (1 + term.numeral_bits n)
-    if making > budget
-        Kept [] 0 False
+    if n <= 1
+        Kept rows budget True
     else
-        let t = entered rows 0 (Table (array.repeat size [])) (budget - making)
-        if t.done
-            let entries = list.sort_as (\(p, _) -> p) (gathered (array.to_list t.table.buckets))
-            Kept (list.map (\(_, x) -> x) entries) t.left True
-        else
+        let size = 2 * n + 1
+        let making = size + n * (1 + term.numeral_bits n)
+        if making > budget
             Kept [] 0 False
+        else
+            let t = entered rows 0 (Table (array.repeat size [])) None (budget - making)
+            if t.done
+                let least = match t.least
+                    Some e -> [e]
+                    None   -> []
+                let entries = list.sort_as (\(p, _) -> p) (gathered (array.to_list t.table.buckets) ++ least)
+                Kept (list.map (\(_, x) -> x) entries) t.left True
+            else
+                Kept [] 0 False
 
 record Entered
     table~Table
+    # The row without terms with the least negative bound so far, and its
+    # place.
+    least~Option (Nat, Row)
     left~Nat
     done~Bool
 
 # `rows` entered in `table`, the first the `p`th met.
-fn entered rows p table budget -> r : rows~List Row, p~Nat, table~Table, budget~Nat, r~Entered, r.left <= budget
+fn entered rows p table least budget -> r : rows~List Row, p~Nat, table~Table, least~Option (Nat, Row), budget~Nat,
+                                           r~Entered, r.left <= budget
     match rows
-        []        -> Entered table budget True
+        []        -> Entered table least budget True
         x :: rest ->
-            # Taken apart, so that `array.set` updates the buckets in place.
-            match table
-                Table bs ->
-                    let d = direction x.terms
-                    let b = direction_hash d % len bs
-                    let bucket = bs[b]
-                    let cost = 1 + weight x + entries_weight bucket
-                    if cost > budget
-                        Entered table 0 False
-                    else
-                        entered rest (p + 1) (Table (array.set bs b (placed p x d bucket))) (budget - cost)
+            if x.terms == []
+                let cost = 1 + weight x
+                if cost > budget
+                    Entered table least 0 False
+                else
+                    entered rest (p + 1) table (lower p x least) (budget - cost)
+            else
+                # Taken apart, so that `array.set` updates the buckets in
+                # place.
+                match table
+                    Table bs ->
+                        let d = direction x.terms
+                        let b = direction_hash d % len bs
+                        let bucket = bs[b]
+                        let cost = 1 + weight x + entries_weight bucket
+                        if cost > budget
+                            Entered table least 0 False
+                        else
+                            entered rest (p + 1) (Table (array.set bs b (placed p x d bucket))) least (budget - cost)
+
+# `least` with the `p`th row `x`, which has no terms: in its place if its
+# bound is negative and less (the first of the least stays); a bound that
+# isn't negative says nothing.
+fn lower p x least -> r : p~Nat, x~Row, least~Option (Nat, Row), r~Option (Nat, Row)
+    if x.bound >= 0
+        least
+    else
+        match least
+            Some (_, y) -> if x.bound < y.bound then Some (p, x) else least
+            None        -> Some (p, x)
 
 # `bucket` with the `p`th row `x`, of direction `d`: in place of the row of
 # that direction if `x` is tighter, left out if that row is as tight,
-# added if there is none. Rows without terms are always added.
+# added if there is none.
 fn placed p x d bucket -> r : p~Nat, x~Row, d~List (Nat, Int), bucket~List (Nat, Row), r~List (Nat, Row)
     match bucket
         []             -> [(p, x)]
         (q, y) :: rest ->
-            if d != [] and direction y.terms == d
+            if direction y.terms == d
                 if as_tight y x then bucket else (q, x) :: rest
             else
                 (q, y) :: placed p x d rest
@@ -698,9 +735,41 @@ check as_tight R_TIGHTER R_DOUBLE and not (as_tight R_DOUBLE R_TIGHTER)
 # looser one; another direction, and rows without terms, stay.
 check (distinct [R_DOUBLE, R_SAME, R_OTHER] 1000).rows == [R_DOUBLE, R_OTHER]
 check (distinct [R_DOUBLE, R_OTHER, R_TIGHTER] 1000).rows == [R_TIGHTER, R_OTHER]
-check (distinct [Row [] 1 [], Row [] (0 - 1) []] 1000).rows == [Row [] 1 [], Row [] (0 - 1) []]
+# Of rows without terms, a bound that isn't negative says nothing and is
+# dropped; of the negative ones, the least stays (the first of the least).
+check (distinct [Row [] 1 [], Row [] (0 - 1) []] 1000).rows == [Row [] (0 - 1) []]
+check (distinct [Row [] (0 - 2) [(0, 1)], Row [] (0 - 3) [(1, 1)], Row [] (0 - 3) [(2, 1)], Row [] 0 [(3, 1)]] 1000).rows
+      == [Row [] (0 - 3) [(1, 1)]]
 # The charge, pinned: making the table of 7 buckets and sorting 3 rows,
 # 7 + 3 (1 + 2); each row's unit and weight, and its bucket's weights.
 let DISTINCT_WORK = 39
 check (distinct [R_DOUBLE, R_SAME, R_OTHER] 1000).left == 1000 - DISTINCT_WORK
 check (distinct [R_DOUBLE, R_SAME, R_OTHER] DISTINCT_WORK).done and not (distinct [R_DOUBLE, R_SAME, R_OTHER] (DISTINCT_WORK - 1)).done
+# Many rows without terms cost a unit and their weight each, not the
+# others': 40 of them, beyond the table (81 buckets) and the sort.
+fn termless n -> rs : n~Nat, rs~List Row
+    decreasing n
+    if n == 0 then [] else Row [] 1 [(n, 1)] :: termless (n - 1)
+
+check (distinct (termless 40) 100000).left == 100000 - (81 + 40 * (1 + term.numeral_bits 40)) - list.length (termless 40)
+      - size (termless 40)
+check (distinct (termless 40) 100000).rows == []
+# A conflict made in the same round as a duplicate: both found.
+check (distinct [R_DOUBLE, Row [] (0 - 1) [(4, 1)], R_SAME] 1000).rows == [R_DOUBLE, Row [] (0 - 1) [(4, 1)]]
+# Negative bounds and unequal factors: `2 x - 4 y <= -6` is `x - 2 y <= -3`,
+# tighter than `x - 2 y <= -2`, as tight as `3 x - 6 y <= -9`.
+let N_DOUBLE = Row [(0, 2), (1, -4)] (0 - 6) [(5, 1)]
+let N_LOOSE = Row [(0, 1), (1, -2)] (0 - 2) [(6, 1)]
+let N_TRIPLE = Row [(0, 3), (1, -6)] (0 - 9) [(7, 1)]
+check as_tight N_DOUBLE N_LOOSE and not (as_tight N_LOOSE N_DOUBLE)
+check as_tight N_DOUBLE N_TRIPLE and as_tight N_TRIPLE N_DOUBLE
+# A looser row with a larger factor after a tighter one: left out.
+check (distinct [N_DOUBLE, Row [(0, 4), (1, -8)] (0 - 8) [(8, 1)]] 1000).rows == [N_DOUBLE]
+# Two directions in one bucket (`x <= 1` and `x5 <= 2` hash alike modulo
+# the 5 buckets of two rows): both stay.
+check direction_hash [(0, 1)] % 5 == direction_hash [(5, 1)] % 5
+check (distinct [Row [(0, 1)] 1 [(0, 1)], Row [(5, 1)] 2 [(1, 1)]] 1000).rows == [Row [(0, 1)] 1 [(0, 1)], Row [(5, 1)] 2 [(1, 1)]]
+# No row or one: nothing to tell apart, nothing charged.
+check distinct [] 7 == Kept [] 7 True and distinct [R_SAME] 7 == Kept [R_SAME] 7 True
+# The table alone costs more than the budget: nothing left.
+check not (distinct [R_DOUBLE, R_SAME] 5).done
