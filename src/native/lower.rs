@@ -622,8 +622,8 @@ pub struct Program {
     /// The code computing the hand-written `Debug` instances' functions, a
     /// list in the order of `Globals::well_known.debug_insts` (#126).
     pub debug: Option<u32>,
-    /// Which definitions are recursive, for `inline`.
-    pub recursive: HashMap<u32, bool>,
+    /// The definitions each definition's code reaches, for `inline`.
+    pub reach: HashMap<u32, Arc<std::collections::HashSet<u32>>>,
     /// Each definition's code after `inline`, as far as computed.
     pub inlined: HashMap<u32, Arc<Ir>>,
     /// Definitions given a function and not lowered yet.
@@ -735,7 +735,7 @@ impl Program {
             names,
             main: NO_OWNER,
             debug: None,
-            recursive: HashMap::new(),
+            reach: HashMap::new(),
             inlined: HashMap::new(),
             wanted: Vec::new(),
             workers: HashMap::new(),
@@ -825,6 +825,7 @@ impl<'a, 'g> Lowerer<'a, 'g> {
         let ndefs = g.defs.len() + staged.map_or(0, |s| s.extra.len());
         // Compile every new reachable definition.
         let mut referenced = BTreeSet::new();
+        let mut erased = Vec::new();
         let mut todo: Vec<u32> = roots.to_vec();
         while let Some(d) = todo.pop() {
             if self.p.code.contains_key(&d) || self.p.defs.contains_key(&d) {
@@ -840,6 +841,7 @@ impl<'a, 'g> Lowerer<'a, 'g> {
                     globals_in(&code, &mut gs);
                     todo.extend(gs.iter().map(|x| x.0));
                     self.p.code.insert(d, code);
+                    erased.push(d);
                     continue;
                 }
                 Some((owner, crate::native::spec::Body::Term(body), depth)) => (owner, Some(body), depth),
@@ -856,6 +858,7 @@ impl<'a, 'g> Lowerer<'a, 'g> {
             globals_in(&c, &mut gs);
             todo.extend(gs.iter().map(|x| x.0));
             self.p.code.insert(d, c);
+            erased.push(d);
         }
         // Builtins (and anything else without a body).
         for d in referenced {
@@ -884,6 +887,27 @@ impl<'a, 'g> Lowerer<'a, 'g> {
                 None => DefShape::Missing(full),
             };
             self.p.defs.insert(d, shape);
+        }
+        // A function whose body computes nothing but a function takes that
+        // function's parameters too (`inline::eta`); taking more makes
+        // calls of other such functions partial applications, so this is
+        // done again until none takes more. In a program's code only: code
+        // run when compiling computes values the compiler shows, and a
+        // call with all the parameters written is shown as the function
+        // it gives, not as a partial application (§9.11).
+        while self.p.specs.borrow().for_values {
+            let more: Vec<(u32, Arc<Ir>)> = {
+                let (code, defs) = (&self.p.code, &self.p.defs);
+                let arity = |f: u32| match code.get(&f) {
+                    Some(c) => Some(lams(c).0).filter(|n| *n > 0),
+                    None => builtin_arity(defs, f),
+                };
+                erased.iter().filter_map(|d| crate::native::inline::eta(&code[d], &arity).map(|c| (*d, Arc::new(c)))).collect()
+            };
+            if more.is_empty() {
+                break;
+            }
+            self.p.code.extend(more);
         }
     }
 
@@ -985,6 +1009,15 @@ impl<'a, 'g> Lowerer<'a, 'g> {
     }
 }
 
+/// How many arguments definition `d`, a builtin, takes, if it is a
+/// function.
+fn builtin_arity(defs: &HashMap<u32, DefShape>, d: u32) -> Option<usize> {
+    match defs.get(&d) {
+        Some(DefShape::Builtin { keep, .. }) => Some(keep.len()).filter(|n| *n > 0),
+        _ => None,
+    }
+}
+
 /// What the runtime's printer calls (#126, #170), as closed code: a pair of
 /// the hand-written `Debug` instances' functions (`debug_table`) and the
 /// functions computing fields' types from earlier fields (`field_fns`), each
@@ -1079,7 +1112,10 @@ impl Lowerer<'_, '_> {
         let p = &mut *self.p;
         let specs = p.specs.borrow();
         let owner = |d: u32| specs.owner(d);
-        f(&mut crate::native::inline::Inliner { code: &p.code, recursive: &mut p.recursive, done: &mut p.inlined, owner: &owner })
+        let origin = |d: u32| specs.origin(d);
+        let defs = &p.defs;
+        let arity = |d: u32| builtin_arity(defs, d);
+        f(&mut crate::native::inline::Inliner { code: &p.code, reach: &mut p.reach, done: &mut p.inlined, owner: &owner, arity: &arity, origin: &origin, active: Vec::new() })
     }
 
     fn float_in(&self, ir: &Ir) -> Ir {

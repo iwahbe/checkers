@@ -2,7 +2,7 @@
 //! §14): an optimization over erased code (`Ir`), before closure
 //! conversion, so that `min x y` at `Int` is a comparison in its caller,
 //! and `match xs` with `[]` and `x :: rest` on a known array builds
-//! neither the `Some` nor the tuple `uncons` returns. Three rewrites, each
+//! neither the `Some` nor the tuple `uncons` returns. These rewrites, each
 //! giving exactly the results, failures and effects (and their order) of
 //! the code it replaces:
 //!
@@ -14,12 +14,23 @@
 //!    or a literal is substituted (computing one does nothing). Small is
 //!    measured on the body after its own calls are inlined (each body is
 //!    rewritten once, in `done`): at most `CALL_SIZE` nodes anywhere, at
-//!    most `MAX_SIZE` where the call is a `match`'s scrutinee.
-//! 2. **Case of case.** A `match` on a `let`, an `if` or a `match` is
+//!    most `MAX_SIZE` where the call is a `match`'s scrutinee. A recursive
+//!    function is inlined only into a function of its own cycle, whose
+//!    code is being rewritten (`active`), which then calls itself: a loop.
+//!    Arguments past the function's parameters are applied to its body.
+//! 2. **Applications.** An application is taken into the code it applies
+//!    (`apply`): `(f x) y` is `f x y`, and the same past a `let`, a mark of
+//!    whose code it is and (for arguments that are variables or literals)
+//!    into a `match`'s arms; a lambda applied binds its parameters; a
+//!    variable bound to a known function (a lambda used once, or a partial
+//!    application of a definition's function) is that function where it
+//!    is called. So the call of a known function with all its arguments
+//!    is direct, and may be inlined in turn.
+//! 3. **Case of case.** A `match` on a `let`, an `if` or a `match` is
 //!    pushed past the `let` and into the branches, but only when no arm of
 //!    the outer `match` then appears in more than one place, so no code is
 //!    duplicated; otherwise only the `let`s are passed.
-//! 3. **Case of known constructor.** A `match` on a constructor applied to
+//! 4. **Case of known constructor.** A `match` on a constructor applied to
 //!    its fields binds them by `let`s, in order, and continues with that
 //!    constructor's arm. A `let` of a tuple whose every use is a
 //!    projection binds the components instead, so the tuple isn't built.
@@ -52,14 +63,25 @@ type Owner = Option<DefId>;
 pub struct Inliner<'a> {
     /// Each definition's erased code, as `ir::Compiler` made it.
     pub code: &'a HashMap<u32, Arc<Ir>>,
-    /// Which definitions are recursive, as found so far.
-    pub recursive: &'a mut HashMap<u32, bool>,
+    /// The definitions each definition's code reaches, through any
+    /// definitions, as found so far.
+    pub reach: &'a mut HashMap<u32, Arc<HashSet<u32>>>,
     /// Each definition's code after this rewriting, as far as computed.
     pub done: &'a mut HashMap<u32, Arc<Ir>>,
     /// The definition a runtime error in each definition's code names:
     /// itself, or for a copy (`spec`), the one it copies or the one it was
     /// made for (`spec::report`).
     pub owner: &'a dyn Fn(u32) -> Owner,
+    /// How many arguments a definition without code here takes (a
+    /// builtin), if it is a function.
+    pub arity: &'a dyn Fn(u32) -> Option<usize>,
+    /// The definition whose code a definition is: itself, or the one a
+    /// copy (`spec`) copies.
+    pub origin: &'a dyn Fn(u32) -> u32,
+    /// The definitions whose code is being rewritten, or put in place of a
+    /// call and rewritten again, outermost first: none is inlined inside
+    /// its own code, so inlining ends.
+    pub active: Vec<u32>,
 }
 
 impl Inliner<'_> {
@@ -74,7 +96,9 @@ impl Inliner<'_> {
             return Some(x.clone());
         }
         let code = self.code.get(&d)?.clone();
+        self.active.push(d);
         let out = Arc::new(self.go(&code, &Sub::default(), (self.owner)(d), 0));
+        self.active.pop();
         self.done.insert(d, out.clone());
         Some(out)
     }
@@ -89,14 +113,19 @@ impl Inliner<'_> {
                 if is_atom(&v) {
                     return self.go(b, &sub.put(Arc::new(v)), here, depth);
                 }
-                let b = self.go(b, &sub.keep(1), here, depth);
+                // A partial application's arguments that compute something
+                // are bound first, in order, so that it is a known function.
+                let (args, v) = self.name_args(v);
+                let sub = sub.skip(args.len());
+                let known = self.known_fn(&v) || (is_lam(&v) && occurrences(b, 0) == 1);
+                let v = Arc::new(v);
+                let b = self.go(b, &if known { sub.keep_known(v.clone()) } else { sub.keep(1) }, here, depth);
                 // `let x = e in match x`, `x` used nowhere else: `match e`.
-                if let Ir::Case(x, c) = &b {
-                    if matches!(**x, Ir::Var(0)) && !case_uses(c, 0) {
-                        return self.case(v, lower_case(c), here, depth);
-                    }
-                }
-                bind(Arc::new(v), b)
+                let out = match &b {
+                    Ir::Case(x, c) if matches!(**x, Ir::Var(0)) && !case_uses(c, 0) => self.case(Arc::try_unwrap(v).unwrap_or_else(|v| clone(&v)), lower_case(c), here, depth),
+                    _ => self.let_or_drop(v, b),
+                };
+                lets(args, out)
             }
             Ir::At(o, x) => at(*o, self.go(x, sub, *o, depth)),
             Ir::Case(s, c) => {
@@ -109,9 +138,14 @@ impl Inliner<'_> {
                 };
                 self.case(s, c, here, depth)
             }
-            Ir::Call(..) => {
-                let call = ir.map_subterms(|x, k| self.go(x, &sub.keep(k), here, depth));
-                self.inline(&call, CALL_SIZE, here, depth).unwrap_or(call)
+            Ir::Call(h, args) => {
+                // A variable bound to a known function: that function.
+                let h = match &**h {
+                    Ir::Var(i) => sub.known(*i).unwrap_or_else(|| sub.var(*i)),
+                    _ => self.go(h, sub, here, depth),
+                };
+                let args = args.iter().map(|x| Arc::new(self.go(x, sub, here, depth))).collect();
+                self.apply(Arc::new(h), args, here, depth)
             }
             _ => ir.map_subterms(|x, k| self.go(x, &sub.keep(k), here, depth)),
         }
@@ -136,64 +170,245 @@ impl Inliner<'_> {
 
     /// The (rewritten) call `s`, in code of `here`, with the body of the
     /// function it calls with all its arguments bound to them, if that
-    /// function is not recursive and its body, rewritten, is at most
-    /// `limit` nodes.
+    /// function's body, rewritten, is at most `limit` nodes, and it is not
+    /// recursive, or is one of a cycle of functions calling each other
+    /// whose code is being rewritten (`active`). There, the code being
+    /// rewritten calls itself where it called the function inlined: one
+    /// function of the cycle is a loop. Arguments past the function's
+    /// parameters are applied to its body.
     fn inline(&mut self, s: &Ir, limit: usize, here: Owner, depth: usize) -> Option<Ir> {
         let Ir::Call(h, args) = s else { return None };
         let Ir::Global(f) = &**h else { return None };
         let code = self.code.get(&f.0)?;
         let n = lambdas(code).0;
-        if n != args.len() || args.is_empty() || self.is_recursive(f.0) {
+        // Nor inside a copy of its own code (`spec`).
+        let of = (self.origin)(f.0);
+        if n == 0 || n > args.len() || self.active.iter().any(|a| *a == f.0 || (self.origin)(*a) == of) {
             return None;
         }
-        // Not recursive: rewriting it doesn't come back here. Its
-        // parameters are the lambdas of its code before; rewriting may
+        let reach = self.reach(f.0);
+        let cycle = reach.contains(&f.0);
+        if cycle && !self.active.iter().any(|a| reach.contains(a) || reach.contains(&(self.origin)(*a))) {
+            return None;
+        }
+        // Its parameters are the lambdas of its code before; rewriting may
         // bring more to the top, which stay in the body.
         let code = self.definition(f.0)?;
         let body = super::lower::under_lams(&code, n);
+        // One of the cycle, which makes the caller a loop, as large as one
+        // whose `match` the call then resolves.
+        let limit = if cycle { limit.max(MAX_SIZE) } else { limit };
         if size(body, limit + 1) > limit {
             return None;
         }
-        // The body's variables are its parameters, the first outermost:
-        // bound by `let`s in the same order, each under the ones before.
-        let mut out = at((self.owner)(f.0), clone(body));
-        for (k, x) in args.iter().enumerate().rev() {
-            out = bind(Arc::new(shift(x, k, 0)), out);
-        }
-        // A constructor passed in may now meet a `match` on it.
-        if depth < MAX_DEPTH && args.iter().any(|x| is_con(x)) {
-            out = self.go(&out, &Sub::default(), here, depth + 1);
-        }
-        Some(out)
+        let (now, rest) = args.split_at(n);
+        let owner = (self.owner)(f.0);
+        // A constructor passed in may now meet a `match` on it, and a known
+        // function a call of it: the body is rewritten again, with the
+        // function's own calls left as they are.
+        let out = if (depth < MAX_DEPTH && now.iter().any(|x| is_con(x))) || now.iter().any(|x| self.known_fn(x) || is_lam(x)) {
+            self.active.push(f.0);
+            let out = self.bind_params(body, now, owner, here, depth + 1);
+            self.active.pop();
+            out
+        } else {
+            // The body's variables are its parameters, the first outermost:
+            // bound by `let`s in the same order, each under the ones before.
+            let mut out = at(owner, clone(body));
+            for (k, x) in now.iter().enumerate().rev() {
+                out = bind(Arc::new(shift(x, k, 0)), out);
+            }
+            out
+        };
+        Some(if rest.is_empty() { out } else { self.apply(Arc::new(out), rest.to_vec(), here, depth) })
     }
 
-    /// Whether `f`'s code reaches a call of `f`.
-    fn is_recursive(&mut self, f: u32) -> bool {
-        if let Some(r) = self.recursive.get(&f) {
-            return *r;
+    /// `h` applied to `args` (both rewritten), in code of `here`, with the
+    /// application taken as far into `h` as it goes, so that it is a call
+    /// of a known function with all its arguments where it can be:
+    /// `(f x) y` is `f x y`; `(let v in b) y` is `let v in b y`, and the
+    /// same past a mark of whose code `h` is and, when the arguments are
+    /// variables or literals, into a `match`'s arms; a lambda applied binds
+    /// its parameters (`bind_params`); a call of a definition's function
+    /// may be inlined. Each computes `h` and then the arguments, as the
+    /// application did.
+    fn apply(&mut self, h: Arc<Ir>, args: Vec<Arc<Ir>>, here: Owner, depth: usize) -> Ir {
+        if args.is_empty() {
+            return Ir::Call(h, args);
+        }
+        let shifted = |args: &[Arc<Ir>], k: usize| args.iter().map(|a| Arc::new(shift(a, k, 0))).collect::<Vec<_>>();
+        match &*h {
+            Ir::Call(g, xs) if self.flattens(g, xs.len(), &args) => {
+                let mut all = xs.clone();
+                all.extend(args);
+                self.apply(g.clone(), all, here, depth)
+            }
+            Ir::Let(v, b) => {
+                let b = self.apply(b.clone(), shifted(&args, 1), here, depth);
+                Ir::Let(v.clone(), Arc::new(b))
+            }
+            Ir::At(o, x) => {
+                let o = *o;
+                let args = args.into_iter().map(|a| if o == here { a } else { Arc::new(at(here, clone(&a))) }).collect();
+                at(o, self.apply(x.clone(), args, o, depth))
+            }
+            Ir::Case(s, c) if args.iter().all(|a| is_atom(a)) => {
+                let mut arm = |b: &Arc<Ir>, n: usize| Arc::new(self.apply(b.clone(), shifted(&args, n), here, depth));
+                let c = IrCase {
+                    branches: c.branches.iter().map(|(con, n, b)| (*con, *n, arm(b, *n))).collect(),
+                    lits: c.lits.iter().map(|(l, b)| (l.clone(), arm(b, 0))).collect(),
+                    default: c.default.as_ref().map(|d| arm(d, 0)),
+                };
+                Ir::Case(s.clone(), Arc::new(c))
+            }
+            Ir::Lam(o, _) => {
+                let k = lambdas(&h).0.min(args.len());
+                // Every argument is computed before the body runs: with one
+                // past its parameters that computes something, each that
+                // does is bound first, in order.
+                if args[k..].iter().any(|a| !is_atom(a)) {
+                    let m = args.iter().filter(|a| !is_atom(a)).count();
+                    let mut vals = Vec::new();
+                    let mut vars = Vec::new();
+                    for a in &args {
+                        if is_atom(a) {
+                            vars.push(Arc::new(shift(a, m, 0)));
+                        } else {
+                            vals.push(shift(a, vals.len(), 0));
+                            vars.push(Arc::new(Ir::Var(m - vals.len())));
+                        }
+                    }
+                    let out = self.apply(Arc::new(shift(&h, m, 0)), vars, here, depth);
+                    return lets(vals, out);
+                }
+                let out = self.bind_params(super::lower::under_lams(&h, k), &args[..k], *o, here, depth);
+                self.apply(Arc::new(out), args[k..].to_vec(), here, depth)
+            }
+            Ir::Global(_) => {
+                let call = Ir::Call(h, args);
+                self.inline(&call, CALL_SIZE, here, depth).unwrap_or(call)
+            }
+            _ => Ir::Call(h, args),
+        }
+    }
+
+    /// Whether `(g x1 … xn) args` is `g x1 … xn args`: the call compiles
+    /// as `g` called with as many arguments as it takes, and then its
+    /// result applied to the rest; so the arguments computed after `g`
+    /// runs must be those computed after it before, or compute nothing.
+    fn flattens(&self, g: &Ir, n: usize, args: &[Arc<Ir>]) -> bool {
+        let atoms = |a: &[Arc<Ir>]| a.iter().all(|x| is_atom(x));
+        match g {
+            Ir::Global(f) => match self.arity(f.0) {
+                // A partial application computes nothing but a closure.
+                Some(k) if n < k => atoms(&args[(k - n).min(args.len())..]),
+                Some(k) if n == k => true,
+                _ => atoms(args),
+            },
+            _ => atoms(args),
+        }
+    }
+
+    /// `body`, code of `owner` under one binder for each of `args` (code
+    /// of `here`, the first outermost), with each bound to its argument and
+    /// rewritten again: a variable or literal is put in; anything else is
+    /// computed by a `let`, in order, before the body, as a call computes
+    /// its arguments; a known function bound so is called directly where
+    /// the body calls it.
+    fn bind_params(&mut self, body: &Ir, args: &[Arc<Ir>], owner: Owner, here: Owner, depth: usize) -> Ir {
+        let k = args.len();
+        let mut sub = Sub::default();
+        let mut vals: Vec<Arc<Ir>> = Vec::new();
+        for (j, a) in args.iter().enumerate() {
+            let a = shift(a, vals.len(), 0);
+            if is_atom(&a) {
+                sub = sub.put(Arc::new(a));
+                continue;
+            }
+            let (named, a) = self.name_args(a);
+            sub = sub.skip(named.len());
+            vals.extend(named.into_iter().map(Arc::new));
+            let known = self.known_fn(&a) || (is_lam(&a) && occurrences(body, k - 1 - j) == 1);
+            let a = Arc::new(a);
+            sub = if known { sub.keep_known(a.clone()) } else { sub.keep(1) };
+            vals.push(a);
+        }
+        let out = at_in(here, owner, self.go(body, &sub, owner, depth));
+        vals.into_iter().rev().fold(out, |b, v| self.let_or_drop(v, b))
+    }
+
+    /// `let v in b`, or `b` alone if it doesn't use a known function `v`
+    /// (computing one computes nothing but a closure).
+    fn let_or_drop(&self, v: Arc<Ir>, b: Ir) -> Ir {
+        if (self.known_fn(&v) || is_lam(&v)) && !uses(&b, 0) {
+            return shift_down(&b, 0);
+        }
+        bind(v, b)
+    }
+
+    /// How many arguments definition `f`'s function takes, if it is one.
+    fn arity(&self, f: u32) -> Option<usize> {
+        match self.code.get(&f) {
+            Some(c) => Some(lambdas(c).0).filter(|n| *n > 0),
+            None => (self.arity)(f),
+        }
+    }
+
+    /// Whether `v` is a definition's function applied to fewer arguments
+    /// than it takes, each a variable or literal: a known function, whose
+    /// calls are calls of that function with all those arguments.
+    fn known_fn(&self, v: &Ir) -> bool {
+        match v {
+            Ir::At(_, x) => self.known_fn(x),
+            Ir::Call(h, xs) => matches!(**h, Ir::Global(f) if self.arity(f.0).is_some_and(|n| n > xs.len())) && xs.iter().all(|x| is_atom(x)),
+            _ => false,
+        }
+    }
+
+    /// `v`, a partial application of a definition's function, with its
+    /// arguments that compute something taken out, in order: those, each
+    /// under the ones before, and `v` under them all, a known function.
+    fn name_args(&self, v: Ir) -> (Vec<Ir>, Ir) {
+        let Ir::Call(h, xs) = &v else { return (Vec::new(), v) };
+        let partial = matches!(**h, Ir::Global(f) if self.arity(f.0).is_some_and(|n| n > xs.len()));
+        if !partial || xs.iter().all(|x| is_atom(x)) {
+            return (Vec::new(), v);
+        }
+        let mut named = Vec::new();
+        let mut at = Vec::new();
+        for x in xs {
+            if is_atom(x) {
+                at.push(None);
+            } else {
+                named.push(shift(x, named.len(), 0));
+                at.push(Some(named.len() - 1));
+            }
+        }
+        let m = named.len();
+        let args = xs.iter().zip(at).map(|(x, i)| Arc::new(i.map_or_else(|| shift(x, m, 0), |i| Ir::Var(m - 1 - i)))).collect();
+        (named, Ir::Call(h.clone(), args))
+    }
+
+    /// The definitions `f`'s code reaches, through any definitions.
+    fn reach(&mut self, f: u32) -> Arc<HashSet<u32>> {
+        if let Some(r) = self.reach.get(&f) {
+            return r.clone();
         }
         let mut seen = HashSet::new();
         let mut todo = vec![f];
-        let mut found = false;
         while let Some(d) = todo.pop() {
             let Some(c) = self.code.get(&d) else { continue };
             let mut gs = Vec::new();
             super::ir::globals_in(c, &mut gs);
             for g in gs {
-                if g.0 == f {
-                    found = true;
-                    break;
-                }
                 if seen.insert(g.0) {
                     todo.push(g.0);
                 }
             }
-            if found {
-                break;
-            }
         }
-        self.recursive.insert(f, found);
-        found
+        let r = Arc::new(seen);
+        self.reach.insert(f, r.clone());
+        r
     }
 }
 
@@ -214,6 +429,10 @@ struct Sub {
 enum Bound {
     /// Kept, as the given binder (counted from the outermost kept).
     Kept(usize),
+    /// Kept, as the given binder, bound to this known function (a lambda,
+    /// or a partial application `Inliner::known_fn`), over the first `n`
+    /// kept binders.
+    Known(usize, Arc<Ir>, usize),
     /// Gone: this atom, over the first `n` kept binders.
     Put(Arc<Ir>, usize),
 }
@@ -222,7 +441,7 @@ impl Sub {
     /// What variable `i` is.
     fn var(&self, i: usize) -> Ir {
         match self.binders.len().checked_sub(i + 1).and_then(|l| self.binders.get(l)) {
-            Some(Bound::Kept(l)) => Ir::Var(self.kept - 1 - l),
+            Some(Bound::Kept(l) | Bound::Known(l, ..)) => Ir::Var(self.kept - 1 - l),
             Some(Bound::Put(v, n)) => shift(v, self.kept - n, 0),
             // Outside the code rewritten: past the binders kept.
             None => Ir::Var(i - self.binders.len() + self.kept),
@@ -237,6 +456,29 @@ impl Sub {
             s.kept += 1;
         }
         s
+    }
+
+    /// The known function variable `i` is bound to, if it is.
+    fn known(&self, i: usize) -> Option<Ir> {
+        match self.binders.len().checked_sub(i + 1).and_then(|l| self.binders.get(l)) {
+            Some(Bound::Known(_, v, n)) => Some(shift(v, self.kept - n, 0)),
+            _ => None,
+        }
+    }
+
+    /// Under one more binder, kept, bound to the known function `v` (over
+    /// the binders kept).
+    fn keep_known(&self, v: Arc<Ir>) -> Sub {
+        let mut s = self.clone();
+        s.binders.push(Bound::Known(s.kept, v, s.kept));
+        s.kept += 1;
+        s
+    }
+
+    /// Under `n` more binders the code being rewritten doesn't have, kept
+    /// (`let`s made by the rewriting).
+    fn skip(&self, n: usize) -> Sub {
+        Sub { binders: self.binders.clone(), kept: self.kept + n }
     }
 
     /// Under one more binder, with `v` (over the binders kept) put in for it.
@@ -265,6 +507,29 @@ fn is_con(x: &Ir) -> bool {
         Ir::Con(..) => true,
         Ir::Static(v, id) => super::lower::Static::open_con(v, *id).is_some(),
         _ => false,
+    }
+}
+
+/// Whether `x` is a lambda (code of some definition, maybe).
+fn is_lam(x: &Ir) -> bool {
+    match x {
+        Ir::At(_, x) => is_lam(x),
+        Ir::Lam(..) => true,
+        _ => false,
+    }
+}
+
+/// `body` under a `let` for each of `vals`, the first outermost, each
+/// over the ones before it.
+fn lets(vals: Vec<Ir>, body: Ir) -> Ir {
+    vals.into_iter().rev().fold(body, |b, v| Ir::Let(Arc::new(v), Arc::new(b)))
+}
+
+/// How many times variable `x` occurs in `ir`.
+fn occurrences(ir: &Ir, x: usize) -> usize {
+    match ir {
+        Ir::Var(i) => usize::from(*i == x),
+        _ => ir.subterms().iter().map(|(s, k)| occurrences(s, x + k)).sum(),
     }
 }
 
@@ -519,6 +784,118 @@ fn clone(ir: &Ir) -> Ir {
     shift(ir, 0, 0)
 }
 
+/// Code of a definition's function `\x1 … xn -> e`, where `e` computes
+/// nothing but a function taking `k` more parameters, whatever its branch
+/// (`fun_arity`), as `\x1 … xn y1 … yk -> e y1 … yk`, with the
+/// application taken into `e` (`push_vars`): a function of `n + k`
+/// parameters, so that a call with all of them is a direct call, and one
+/// with `n` is a partial application, as calling the function was a
+/// closure. `None` if `e` isn't such code. Computing `e` can't fail, nor
+/// be seen, and does no more than build closures and compare values to
+/// choose among them (`cheap`), so doing it at each application of the closure
+/// rather than once gives the same results, failures and effects (SPEC
+/// §14). `arity(f)`: how many arguments definition `f`'s function takes,
+/// if it is one.
+pub fn eta(code: &Ir, arity: &dyn Fn(u32) -> Option<usize>) -> Option<Ir> {
+    let mut owners = Vec::new();
+    let mut body = code;
+    while let (true, Ir::Lam(o, b)) = (owners.len() < super::lower::MAX_ARITY, body) {
+        owners.push(*o);
+        body = b;
+    }
+    let n = owners.len();
+    let k = fun_arity(body, arity).min(super::lower::MAX_ARITY - n);
+    if n == 0 || k == 0 {
+        return None;
+    }
+    let vars: Vec<Arc<Ir>> = (0..k).map(|i| Arc::new(Ir::Var(k - 1 - i))).collect();
+    let out = (0..k).fold(push_vars(&shift(body, k, 0), &vars), |b, _| Ir::Lam(owners[n - 1], Arc::new(b)));
+    Some(owners.iter().rev().fold(out, |b, o| Ir::Lam(*o, Arc::new(b))))
+}
+
+/// How many more parameters the function `e` computes takes in each of
+/// its branches, at least, if computing it is `cheap`; else 0.
+fn fun_arity(e: &Ir, arity: &dyn Fn(u32) -> Option<usize>) -> usize {
+    match e {
+        Ir::At(_, x) => fun_arity(x, arity),
+        Ir::Lam(..) => lambdas(e).0,
+        Ir::Call(h, xs) => match **h {
+            Ir::Global(f) if xs.iter().all(|x| cheap(x, arity)) => arity(f.0).map_or(0, |n| n.saturating_sub(xs.len())),
+            _ => 0,
+        },
+        Ir::Let(v, b) if cheap(v, arity) => fun_arity(b, arity),
+        Ir::Case(s, c) if cheap(s, arity) => {
+            let arms = c.branches.iter().map(|(_, _, b)| b).chain(c.lits.iter().map(|(_, b)| b)).chain(c.default.iter());
+            arms.map(|b| fun_arity(b, arity)).min().unwrap_or(0)
+        }
+        _ => 0,
+    }
+}
+
+/// Code that can't fail nor be seen, and does no more than build closures
+/// (a lambda, or a definition's function applied to fewer arguments than
+/// it takes) and values of them, read fields, and compare values to
+/// choose a branch: computing it again where it was computed once does no
+/// other work.
+fn cheap(e: &Ir, arity: &dyn Fn(u32) -> Option<usize>) -> bool {
+    use super::ir::Op;
+    match e {
+        Ir::Var(_) | Ir::Erased | Ir::Lit(_) | Ir::ConFn(_) | Ir::Static(..) | Ir::Lam(..) => true,
+        // A definition's value may be a constant computed on first use.
+        Ir::Global(f) => arity(f.0).is_some(),
+        Ir::Call(h, xs) => matches!(**h, Ir::Global(f) if arity(f.0).is_some_and(|n| n > xs.len())) && xs.iter().all(|x| cheap(x, arity)),
+        Ir::Tuple(xs) | Ir::Con(_, xs) => xs.iter().all(|x| cheap(x, arity)),
+        Ir::Proj(x, ..) | Ir::Field(x, _) | Ir::At(_, x) => cheap(x, arity),
+        // A comparison, as an `if` chooses by; arithmetic is work.
+        Ir::Prim(op, xs, _) => matches!(op, Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge) && xs.iter().all(|x| cheap(x, arity)),
+        Ir::Let(v, b) => cheap(v, arity) && cheap(b, arity),
+        Ir::Case(s, c) => cheap(s, arity) && c.branches.iter().all(|(_, _, b)| cheap(b, arity)) && c.lits.iter().all(|(_, b)| cheap(b, arity)) && c.default.iter().all(|b| cheap(b, arity)),
+        _ => false,
+    }
+}
+
+/// `h` applied to the variables `args`, the application taken into `h`:
+/// past its `let`s and marks, into its `match`'s arms, a lambda's
+/// parameters renamed to them, a call given them as more arguments.
+fn push_vars(h: &Ir, args: &[Arc<Ir>]) -> Ir {
+    let shifted = |k: usize| args.iter().map(|a| Arc::new(shift(a, k, 0))).collect::<Vec<_>>();
+    match h {
+        Ir::Let(v, b) => Ir::Let(v.clone(), Arc::new(push_vars(b, &shifted(1)))),
+        Ir::At(o, x) => Ir::At(*o, Arc::new(push_vars(x, args))),
+        Ir::Case(s, c) => {
+            let arm = |b: &Arc<Ir>, n: usize| Arc::new(push_vars(b, &shifted(n)));
+            Ir::Case(
+                s.clone(),
+                Arc::new(IrCase {
+                    branches: c.branches.iter().map(|(con, n, b)| (*con, *n, arm(b, *n))).collect(),
+                    lits: c.lits.iter().map(|(l, b)| (l.clone(), arm(b, 0))).collect(),
+                    default: c.default.as_ref().map(|d| arm(d, 0)),
+                }),
+            )
+        }
+        Ir::Lam(o, _) => {
+            let k = lambdas(h).0.min(args.len());
+            // The parameters' variables, the first outermost, are `args`.
+            fn go(ir: &Ir, args: &[Arc<Ir>], depth: usize) -> Ir {
+                let k = args.len();
+                match ir {
+                    Ir::Var(i) if *i >= depth && i - depth < k => shift(&args[k - 1 - (i - depth)], depth, 0),
+                    Ir::Var(i) if *i >= depth => Ir::Var(i - k),
+                    _ => ir.map_subterms(|x, n| go(x, args, depth + n)),
+                }
+            }
+            let body = at(*o, go(super::lower::under_lams(h, k), &args[..k], 0));
+            if k == args.len() {
+                body
+            } else {
+                push_vars(&body, &args[k..])
+            }
+        }
+        Ir::Call(f, xs) => Ir::Call(f.clone(), xs.iter().chain(args).cloned().collect()),
+        _ => Ir::Call(Arc::new(clone(h)), args.to_vec()),
+    }
+}
+
 /// How many `let`s and markers a `let` is moved past, at most: moving
 /// renames the code it passes.
 const MAX_FLOAT: usize = 16;
@@ -659,13 +1036,13 @@ mod tests {
         let code = HashMap::new();
         let mut rec = HashMap::new();
         let mut done = HashMap::new();
-        Inliner { code: &code, recursive: &mut rec, done: &mut done, owner: &|d| Some(DefId(d)) }.program(ir, None)
+        Inliner { code: &code, reach: &mut rec, done: &mut done, owner: &|d| Some(DefId(d)), arity: &|_| None, origin: &|d| d, active: Vec::new() }.program(ir, None)
     }
 
     fn run_with(code: &HashMap<u32, Arc<Ir>>, ir: &Ir) -> Ir {
         let mut rec = HashMap::new();
         let mut done = HashMap::new();
-        Inliner { code, recursive: &mut rec, done: &mut done, owner: &|d| Some(DefId(d)) }.program(ir, None)
+        Inliner { code, reach: &mut rec, done: &mut done, owner: &|d| Some(DefId(d)), arity: &|_| None, origin: &|d| d, active: Vec::new() }.program(ir, None)
     }
 
     fn calls(ir: &Ir) -> usize {

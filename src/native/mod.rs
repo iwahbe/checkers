@@ -755,20 +755,68 @@ mod tests {
     }
 
     /// An operation computed when compiling whose value is a function is
-    /// static data (§8.9, tests/run/folded_function.ck): `pick`'s arms are
-    /// lambdas' closures laid out in the program, so its code is that of
-    /// `by_hand`, which returns constants; `pick_partial`'s, a function
-    /// given an argument, are laid out the same way, so its code is that of
-    /// `by_hand_partial`. The code names the data it loads: equal values
-    /// are the same object.
+    /// static data (§8.9, tests/run/folded_function.ck): the arms of `pick`
+    /// and `pick_partial` are closures laid out in the program, as the
+    /// constants `by_hand` and `by_hand_partial` return are, a lambda's and
+    /// a function given an argument. No function of the program builds a
+    /// closure or a partial application when it runs.
     #[test]
     fn functions_computed_when_compiling_are_static() {
-        crate::with_big_stack(|| {
-            for (triple, _) in MACHINES {
-                let code = machine_code("folded_function", triple);
-                assert_eq!(code_of(&code, "pick"), code_of(&code, "by_hand"), "{triple}");
-                assert_eq!(code_of(&code, "pick_partial"), code_of(&code, "by_hand_partial"), "{triple}");
+        fn builds(e: &lower::E) -> bool {
+            use lower::E;
+            match e {
+                E::MkClo { .. } => true,
+                E::Apply { f, args, .. } => matches!(**f, E::Global(_)) || builds(f) || args.iter().any(builds),
+                E::Dup(_, b) | E::Drop(_, b) | E::DropReuse(_, _, _, b) | E::At(_, b) => builds(b),
+                E::Borrow { args, .. } | E::Tuple(args) | E::Par(args) | E::Multi(args) | E::Call { args, .. } => args.iter().any(builds),
+                E::Let(_, a, b) | E::LetMulti(_, a, b) => builds(a) || builds(b),
+                E::Con { fields, .. } => fields.iter().any(builds),
+                E::Case { arms, lits, default, .. } => arms.iter().any(|a| builds(&a.body)) || lits.iter().any(|(_, b)| builds(b)) || default.iter().any(|d| builds(d)),
+                _ => false,
             }
+        }
+        funcs_of("folded_function.ck", |p| {
+            let names = ["main", "pick", "pick_partial", "by_hand", "by_hand_partial"];
+            for f in p.funcs.iter().filter(|f| names.contains(&f.name.as_str())) {
+                assert!(!builds(&f.body), "`{}` builds a closure:\n{}", f.name, dump(&f.body, 0));
+            }
+        })
+    }
+
+    /// Actions chained by a `bind` written in the program
+    /// (tests/run/monadic_bind.ck) compile to direct calls: no function of
+    /// the program builds a closure or calls one, and `walk`, binding once
+    /// per step, calls itself in tail position: a loop.
+    #[test]
+    fn monadic_binds_are_direct_calls() {
+        fn applies(e: &lower::E) -> bool {
+            use lower::E;
+            match e {
+                E::MkClo { .. } | E::Apply { .. } => true,
+                E::Dup(_, b) | E::Drop(_, b) | E::DropReuse(_, _, _, b) | E::At(_, b) => applies(b),
+                E::Borrow { args, .. } | E::Tuple(args) | E::Par(args) | E::Multi(args) | E::Call { args, .. } => args.iter().any(applies),
+                E::Let(_, a, b) | E::LetMulti(_, a, b) => applies(a) || applies(b),
+                E::Con { fields, .. } => fields.iter().any(applies),
+                E::Case { arms, lits, default, .. } => arms.iter().any(|a| applies(&a.body)) || lits.iter().any(|(_, b)| applies(b)) || default.iter().any(|d| applies(d)),
+                _ => false,
+            }
+        }
+        fn tail_calls(e: &lower::E, f: u32) -> bool {
+            use lower::E;
+            match e {
+                E::Call { f: g, tail, .. } => *tail && *g == f,
+                E::Dup(_, b) | E::Drop(_, b) | E::DropReuse(_, _, _, b) | E::At(_, b) | E::Let(_, _, b) | E::LetMulti(_, _, b) => tail_calls(b, f),
+                E::Case { arms, lits, default, .. } => arms.iter().any(|a| tail_calls(&a.body, f)) || lits.iter().any(|(_, b)| tail_calls(b, f)) || default.iter().any(|d| tail_calls(d, f)),
+                _ => false,
+            }
+        }
+        funcs_of("monadic_bind.ck", |p| {
+            let names = ["main", "pure", "bind", "step", "by_lambdas", "add", "step_add", "by_names", "by_actions", "walk"];
+            for f in p.funcs.iter().filter(|f| names.contains(&f.name.as_str())) {
+                assert!(!applies(&f.body), "`{}` builds or calls a closure:\n{}", f.name, dump(&f.body, 0));
+            }
+            let walk: Vec<usize> = (0..p.funcs.len()).filter(|i| p.funcs[*i].name == "walk").collect();
+            assert!(walk.iter().any(|i| tail_calls(&p.funcs[*i].body, *i as u32)), "no `walk` calls itself: {walk:?}");
         })
     }
 

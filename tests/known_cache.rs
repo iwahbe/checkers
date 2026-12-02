@@ -279,7 +279,8 @@ fn closures_are_kept_across_builds() {
 
 /// Calls folding computes whose values are functions: a lambda's closure
 /// with the value it captured (`adder 2`), and a function given an
-/// argument (`plus 2`). And a function neither runs.
+/// argument (`plus 2`), each `main` keeps as a value. And a function
+/// neither runs.
 fn folded_functions(body: &str, other: &str) -> String {
     format!(
         "module p
@@ -305,8 +306,10 @@ fn other x -> r : x~Nat, r~Nat
     {other}
 
 export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line (debug ((pick (blackbox True)) 3)) sys.term
-    terminal.print_line (debug ((pick (blackbox False)) 3)) sys.term
+    let f = pick (blackbox True)
+    let g = pick (blackbox False)
+    terminal.print_line (debug (f 3)) sys.term
+    terminal.print_line (debug (g 3)) sys.term
     terminal.print_line (debug (other (len args))) sys.term
     Success
 "

@@ -240,6 +240,8 @@ impl<'g> Compiler<'g> {
                 }
                 known.reverse();
                 let spine: Vec<(&Rc<Tm>, Mult)> = known.iter().map(|(a, m)| (a, *m)).collect();
+                // A value stored as its one field, that field read: the value.
+                let h = stored(self.g, h);
                 let head = match h {
                     Tm::Var(_) => super::spec::know(h, &self.fns, 0),
                     _ => h.clone(),
@@ -469,7 +471,7 @@ impl<'g> Compiler<'g> {
     /// A known function small enough to substitute (`spec`), where
     /// functions are specialized.
     fn known_fn(&self, t: &Tm) -> bool {
-        self.spec.is_some_and(|cx| super::spec::substitutes_fns() && super::spec::small_fn(self.g, cx.staged, t))
+        self.spec.is_some_and(|cx| super::spec::substitutes_fns() && super::spec::small_fn(self.g, cx, t))
     }
 
     fn case(&self, c: &CaseTm) -> IrCase {
@@ -947,6 +949,18 @@ impl Ir {
             }
         }
     }
+}
+
+/// `t` without the reads of a field that its value is stored as (a
+/// one-field type's, #170), which erasure leaves out: `m.run` is `m`.
+pub fn stored<'t>(g: &Globals, mut t: &'t Tm) -> &'t Tm {
+    while let Tm::Field(x, c, i, _) = t {
+        if g.unboxed_field(*c) != Some(*i) {
+            break;
+        }
+        t = x;
+    }
+    t
 }
 
 /// The body to run for `d`: staged, generated (numbered after `g.defs`), or
