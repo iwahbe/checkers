@@ -1,5 +1,5 @@
 # copy.ck — copy a file exactly, a block at a time. Shows resources (SPEC
-# §8.4): an open `File` is linear, every operation threads it with `<-`, and
+# §8.4): an open `File` is linear, every operation threads it with `let`, and
 # forgetting to close one is a compile error.
 
 module copy

@@ -27,9 +27,10 @@ fn closed_twice f : f~File
     close f
     close f
 
-fn never_closed_after_try path fs -> r : path~String, fs~Fs, r~Result IoError Unit
-    let f = try files.open path fs
-    Ok ()
+fn never_closed_after_bind path fs -> r : path~String, fs~Fs, r~Result IoError Unit
+    do
+        f <- files.open path fs
+        Ok ()
 
 # Accepted: every file is consumed exactly once on every path.
 fn fine a b fs : a~String, b~String, fs~Fs

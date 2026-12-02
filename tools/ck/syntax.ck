@@ -169,7 +169,7 @@ fn two src i e a b : src~Bytes, i~Nat, e~Nat, e <= len src, a~U8, b~U8
 
 fn two_char src i e : src~Bytes, i~Nat, e~Nat, e <= len src
     two src i e '+' '+' or two src i e ':' ':' or two src i e '=' '=' or two src i e '!' '='
-        or two src i e '<' '=' or two src i e '>' '=' or two src i e '-' '>'
+        or two src i e '<' '=' or two src i e '>' '=' or two src i e '-' '>' or two src i e '<' '-'
 
 fn one_char c : c~U8
     c == '+' or c == '-' or c == '*' or c == '/' or c == '%' or c == '<' or c == '>'
@@ -242,10 +242,11 @@ fn lex_line src ls i e n col acc -> r : src~Bytes, ls~Nat, i~Nat, e~Nat, ls <= i
                     let tagged = match acc
                         t :: _ -> not spaced and tag_name t
                         []     -> False
-                    let s = try scan src i e n col tagged
-                    let w = width src i s.stop
-                    let t = Tok s.kind (bytes.slice src i s.stop) col w spaced
-                    lex_line src ls s.stop e n (col + w) (t :: acc)
+                    do
+                        s <- scan src i e n col tagged
+                        let w = width src i s.stop
+                        let t = Tok s.kind (bytes.slice src i s.stop) col w spaced
+                        lex_line src ls s.stop e n (col + w) (t :: acc)
 
 # A name a template may be glued to: not a keyword or `and`, `or`, `implies`.
 fn tag_name t : t~Tok
@@ -264,11 +265,12 @@ fn lex_lines src i n acc -> r : src~Bytes, i~Nat, i <= len src, n~Nat, acc~List 
         Ok (reverse acc)
     else
         let e = line_end src i
-        let l = try lex_line src i i e n 0 []
-        if e < len src
-            lex_lines src (e + 1) (n + 1) (l :: acc)
-        else
-            Ok (reverse (l :: acc))
+        do
+            l <- lex_line src i i e n 0 []
+            if e < len src
+                lex_lines src (e + 1) (n + 1) (l :: acc)
+            else
+                Ok (reverse (l :: acc))
 
 # The physical lines of a file.
 export fn lex src -> r : src~Bytes, r~Result SyntaxError (List Line)
@@ -291,7 +293,7 @@ export fn is_keyword t : t~Tok
 
 export let KEYWORDS = [b"module", b"import", b"as", b"export", b"abstract", b"transparent", b"fn", b"enum",
                        b"record", b"type", b"let", b"lemma", b"ensures", b"proof", b"have", b"auto", b"admit",
-                       b"check", b"match", b"if", b"then", b"else", b"try", b"decreasing", b"partial",
+                       b"check", b"match", b"if", b"then", b"else", b"do", b"decreasing", b"partial",
                        b"ghost", b"own", b"comptime", b"when", b"using", b"par", b"class", b"instance", b"forall"]
 
 # A binary operator (§9.4), including `|` between patterns.
@@ -499,8 +501,9 @@ fn resolve placed next acc -> r : placed~List Placed, next~Option (Nat, Nat), ac
 
 # The lines of a file, each with its role.
 export fn layout lines -> r : lines~List Line, r~Result SyntaxError (List Placed)
-    let placed = try place lines (State [(0, False)] 0 None 0 0 0 False) []
-    Ok (resolve (reverse placed) None [])
+    do
+        placed <- place lines (State [(0, False)] 0 None 0 0 0 False) []
+        Ok (resolve (reverse placed) None [])
 
 # ── Indentation for a new line (#644) ───────────────────────────────────────
 
@@ -546,9 +549,9 @@ fn lines_opens lines base stack -> r : lines~List Line, base~Nat, stack~List Ope
 fn words_of toks -> r : toks~List Tok, r~List Bytes
     list.map (\t -> t.text) toks
 
-# Does the logical line open a block on the next line? It ends with `->`
-# or `=`, or it is a declaration, `match`, `if` without `then`, `else`, or
-# `when` header (§9.2).
+# Does the logical line open a block on the next line? It ends with `->`,
+# `<-`, `=` or `do`, or it is a declaration, `match`, `if` without `then`,
+# `else`, or `when` header (§9.2).
 fn opens_block toks -> b : toks~List Tok, b~Bool
     let ws = words_of toks
     let last = match last_of toks
@@ -558,7 +561,7 @@ fn opens_block toks -> b : toks~List Tok, b~Bool
         t :: _ -> t.text
         []     -> b""
     let decl = any_head (list.take 4 ws)
-    if last == b"->" or last == b"="
+    if last == b"->" or last == b"<-" or last == b"=" or last == b"do"
         True
     else if decl and not (list.contains ws b"=" and first == b"type")
         True

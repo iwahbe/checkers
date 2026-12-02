@@ -40,10 +40,10 @@ error[E0401]: `f` holds a resource (`File`), so it must be used exactly once, bu
    |                 ^
    = help: a resource can't be copied: each operation on it gives back the one to use next, `let (x, f) = op f`
 
-error[E0401]: `f` holds a resource (`File`), so it must be used exactly once, but `never_closed_after_try` never uses it
-  --> resources.ck:31:9
+error[E0401]: `f` holds a resource (`File`), so it must be used exactly once, but `never_closed_after_bind` never uses it
+  --> resources.ck:32:9
    |
-31 |     let f = try files.open path fs
+32 |         f <- files.open path fs
    |         ^
    = help: close it, or pass it on
 

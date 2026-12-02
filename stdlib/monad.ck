@@ -45,6 +45,15 @@ instance Monad Option
             None   -> None
             Some x -> k x
 
+# `Err e` stops the computation with its error; `Ok x` passes `x` on.
+instance Monad (Result e)
+    transparent fn pure x
+        Ok x
+    transparent fn bind mx k
+        match mx
+            Ok x  -> k x
+            Err e -> Err e
+
 # Every way of choosing: `bind xs k` is the lists `k` gives for each
 # element, in order, appended.
 instance Monad List

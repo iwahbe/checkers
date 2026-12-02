@@ -143,7 +143,7 @@ check b"hi"[0] == 'h'
 
 ### `Option` and `Result`
 
-`Option a` is `None` or `Some x`; `Result e a` is `Ok x` or `Err e`. Both work with `try` ([Expressions](expressions.md#try)). They are ordinary enums of the prelude.
+`Option a` is `None` or `Some x`; `Result e a` is `Ok x` or `Err e`. Both are monads, whose computations a `do` block joins ([Expressions](expressions.md#do-blocks)), and `Functor`s, whose `fmap` maps the value. They are ordinary enums of the prelude.
 
 ### Tuples
 
