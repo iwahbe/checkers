@@ -417,3 +417,53 @@ fn a_digest_is_confirmed_by_its_text() {
     assert!(computed.iter().any(|c| c == "LIST"), "no kept text matches: `LIST` is computed again, but computed {computed:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A value shown when compiling, of type `name`, with `decls` before it:
+/// declarations that can change how the value is shown.
+fn shown(name: &str, decls: &str) -> String {
+    let names = if decls.contains("instance Debug") { "Debug, debug" } else { "debug" };
+    format!(
+        "module p
+
+import std.system (System, ExitCode)
+import std.io (Io)
+import std.terminal
+import std.string ({names})
+{decls}
+record {name}
+    a~Int
+    b~Int
+
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+    do
+        terminal.print_line (debug ({name} 4 5)) sys.term
+        terminal.print_line (debug [{name} 4 5]) sys.term
+        pure Success
+"
+    )
+}
+
+/// A value shown when compiling is shown by its type, which its type
+/// descriptor names by the type's number in the program: what is kept is
+/// computed again when the type, its number, or its `Debug` changes.
+#[test]
+fn shown_values_follow_their_type() {
+    let dir = scratch("shown");
+    let build = |name: &str, decls: &str| {
+        std::fs::write(dir.join("p.ck"), shown(name, decls)).unwrap();
+        run(&dir).0
+    };
+    assert_eq!(build("Pair", ""), "Pair 4 5\n[Pair 4 5]\n");
+    assert_eq!(build("Pair", ""), "Pair 4 5\n[Pair 4 5]\n");
+    // Renamed.
+    assert_eq!(build("Two", ""), "Two 4 5\n[Two 4 5]\n");
+    // Another type numbered before it, which takes its number.
+    assert_eq!(build("Two", "\nrecord Pair\n    a~Int\n    b~Int\n"), "Two 4 5\n[Two 4 5]\n");
+    assert_eq!(build("Pair", "\nrecord Two\n    a~Int\n    b~Int\n"), "Pair 4 5\n[Pair 4 5]\n");
+    // Its own `Debug`, added and edited.
+    let own = |text: &str| format!("\ninstance Debug Pair\n    fn debug p\n        \"{text}\"\n");
+    assert_eq!(build("Pair", &own("a pair")), "a pair\n[a pair]\n");
+    assert_eq!(build("Pair", &own("two")), "two\n[two]\n");
+    assert_eq!(build("Pair", ""), "Pair 4 5\n[Pair 4 5]\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
