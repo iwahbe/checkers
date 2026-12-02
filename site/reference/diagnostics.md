@@ -74,7 +74,6 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0242` | a constructor pattern with the wrong number of fields |
 | `E0243` | a record pattern names a field the record doesn't have |
 | `E0244` | an unknown constructor in a pattern |
-| `E0245` | a pattern of another type among literal arms |
 | `E0246` | a tuple pattern of the wrong size |
 | `E0247` | building, matching or reading the fields of an abstract type outside its module |
 | `E0248` | a `match` on a type other than a list that takes it apart both with `[]` or `::` and with its constructors |
@@ -133,7 +132,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0363` | an instance member the class doesn't have |
 | `E0364` | an instance missing one of the class's functions or types that the class gives no default for |
 | `E0365` | an instance member with other parameters than the class's, or a signature of its own whose types aren't the class's, up to refinement |
-| `E0366` | `main`'s signature isn't `args~List String, sys~System, code~Io ExitCode` |
+| `E0366` | `main`'s signature isn't `args~List Bytes, sys~System, code~Io ExitCode` |
 | `E0367` | a recursive type has no values: every constructor needs a value of the type |
 | `E0368` | a function or lemma of a class of several parameters whose parameters' types don't mention one of them, and which doesn't take it as a `ghost Type` parameter |
 | `E0369` | a class's function or lemma with a parameter, or a result, named like the class's parameter (except a parameter of type `ghost Type`, which is the class's parameter passed explicitly) |

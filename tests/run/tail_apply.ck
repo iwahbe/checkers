@@ -28,7 +28,7 @@ partial fn pap_over_next u n -> f : u~Unit, n~Nat, f~(Int -> Int)
     let m = blackbox n
     by_pap_over m
 
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let steps = blackbox 1000000
         terminal.print_line (debug (by_pap steps 0 ())) sys.term

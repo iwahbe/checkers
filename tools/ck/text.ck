@@ -4,11 +4,15 @@
 
 module ck.text
 
+import std.string (debug)
 import std.string
 import std.bytes
 import std.char
 import std.list
 import std.parse (Parsable)
+import std.io (Io)
+import std.terminal (Term)
+import std.files
 
 # The whole number whose digits `b` starts with, and the bytes after them;
 # `None` if `b` doesn't start with a digit, so a sign (`-1`, `+1`, `-0`)
@@ -28,13 +32,36 @@ export fn ends_with s suffix -> r : s~String, suffix~String, r~Bool,
     let x = string.bytes suffix
     len x <= len b and bytes.matches_at b (len b - len x) x
 
+# Whether `b` ends with `suffix`; then it is at least as long.
+export fn bytes_end_with b suffix -> r : b~Bytes, suffix~Bytes, r~Bool, r implies len suffix <= len b
+    len suffix <= len b and bytes.matches_at b (len b - len suffix) suffix
+
 # A file or directory whose name starts with `.`.
-export fn hidden name : name~String
-    let b = string.bytes name
-    len b > 1 and b[0] == '.'
+export fn hidden name : name~Bytes
+    len name > 1 and name[0] == '.'
 
 export fn join_path dir name -> p : dir~String, name~String, p~String
     if dir == "." then name else dir ++ "/" ++ name
+
+# A path's bytes, as the operating system has them: `dir` then `name`.
+export fn join_path_bytes dir name -> p : dir~Bytes, name~Bytes, p~Bytes
+    if dir == b"." then name else dir ++ b"/" ++ name
+
+# Write `msg` and a newline to standard error, as its bytes are: a path in it
+# is written as the operating system gave it.
+export fn eprint_bytes msg term -> r : msg~Bytes, term~Term, r~Io Unit
+    do
+        out <- terminal.stderr term
+        (_, out) <- files.write_bytes (msg ++ b"\n") out
+        files.close out
+        pure ()
+
+# `b` in a message: its text, or if it isn't UTF-8, `b"…"` with each byte
+# that isn't written as an escape, so nothing is lost.
+export fn readable b -> s : b~Bytes, s~String
+    match string.from_utf8 b
+        Some s -> s
+        None   -> debug b
 
 # The text of `b`; none if it is not UTF-8.
 export fn as_string b -> s : b~Bytes, s~String

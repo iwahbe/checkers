@@ -34,7 +34,7 @@ fn twice mx -> r : Monad m, mx~m Int, r~m Int
         y <- mx
         pure (x + y)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
         terminal.print_line (debug (sum3 (blackbox 1) 2 3)) t

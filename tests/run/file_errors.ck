@@ -34,22 +34,22 @@ partial fn lines what f term -> u : what~String, f~File, term~Term, u~Io Unit
                     terminal.print_line (what ++ ": read failed: " ++ files.describe e) term
                     closed what (files.close f) term
 
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let System { fs, term, proc = p } = sys
-        files.write "errors.tmp" b"one\nbad \xff\nlast" fs
-        opened <- files.open "errors.tmp" fs
+        files.write b"errors.tmp" b"one\nbad \xff\nlast" fs
+        opened <- files.open b"errors.tmp" fs
         match opened
             Ok f  -> lines "file" f term
             Err e -> terminal.print_line (files.describe e) term
         # A directory opens, but reading it fails.
-        dir <- files.open "." fs
+        dir <- files.open b"." fs
         match dir
             Ok f  -> lines "directory" f term
             Err e -> terminal.print_line (files.describe e) term
         # What is written to a child that has ended goes nowhere: `close`, writing
         # it out, says so.
-        spawned <- proc.spawn "true" [] (Streams Pipe Discard Discard) p
+        spawned <- proc.spawn b"true" [] (Streams Pipe Discard Discard) p
         match spawned
             Ok (Spawned child to () ()) ->
                 do
@@ -60,12 +60,12 @@ export partial fn main args sys -> code : args~List String, sys~System, code~Io 
         stdout <- terminal.stdout term
         (_, out) <- files.write_line "through stdout" stdout
         closed "stdout" (files.close out) term
-        created <- files.create "errors.tmp" fs
+        created <- files.create b"errors.tmp" fs
         match created
             Ok f  ->
                 do
                     (_, f) <- files.write_line "written" f
                     closed "errors.tmp" (files.close f) term
             Err e -> terminal.print_line (files.describe e) term
-        proc.exec "rm" ["errors.tmp"] p
+        proc.exec b"rm" [b"errors.tmp"] p
         pure Success

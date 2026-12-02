@@ -22,7 +22,7 @@ instance Down (List a)
         have long xs
         len xs - 3
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line "before" sys.term
         terminal.print_line (debug (down [1, 2])) sys.term

@@ -314,14 +314,32 @@ impl<'a> RawLexer<'a> {
         Some(Tok::Int(if hex { format!("0x{}", digits.to_ascii_lowercase()) } else { digits }))
     }
 
+    /// The line (or the file) ends `n` bytes on: at a `\n`, or a `\r\n`'s `\r`.
+    fn line_ends_at(&self, n: usize) -> bool {
+        match self.peek_at(n) {
+            None | Some(b'\n') => true,
+            Some(b'\r') => self.peek_at(n + 1) == Some(b'\n'),
+            _ => false,
+        }
+    }
+
+    /// The next byte, or None where the line ends (`line_ends_at`).
+    fn peek_in_line(&self) -> Option<u8> {
+        if self.line_ends_at(0) { None } else { self.peek() }
+    }
+
+    /// At a literal's `\`: the line ends after it. A newline is never
+    /// escaped, so the literal is unterminated there.
+    fn backslash_ends_line(&self) -> bool {
+        self.line_ends_at(1)
+    }
+
     /// Parse one escape after a backslash. `kind` controls which escapes are allowed.
     /// Returns the escaped code point (values > 0x10FFFF never occur).
+    /// Never at the end of a line (`backslash_ends_line`).
     fn escape(&mut self, kind: LitKind) -> Option<u32> {
         let esc_start = self.pos - 1;
-        let Some(c) = self.peek() else {
-            self.err("unterminated escape", esc_start, self.pos);
-            return None;
-        };
+        let c = self.peek().expect("an escape at the end of a line is the literal's end");
         // The whole character after the backslash, however many bytes it is.
         let ch = self.text[self.pos..].chars().next().unwrap();
         self.pos += ch.len_utf8();
@@ -387,8 +405,13 @@ impl<'a> RawLexer<'a> {
     }
 
     fn byte_lit(&mut self, start: usize) -> Option<Tok> {
-        let v = match self.peek() {
-            None | Some(b'\n') | Some(b'\'') => {
+        let v = match self.peek_in_line() {
+            None | Some(b'\'') => {
+                self.err("empty or unterminated byte literal", start, self.pos);
+                return None;
+            }
+            Some(b'\\') if self.backslash_ends_line() => {
+                self.pos += 1;
                 self.err("empty or unterminated byte literal", start, self.pos);
                 return None;
             }
@@ -428,8 +451,13 @@ impl<'a> RawLexer<'a> {
     }
 
     fn char_lit(&mut self, start: usize) -> Option<Tok> {
-        let ch = match self.peek() {
-            None | Some(b'\n') | Some(b'\'') => {
+        let ch = match self.peek_in_line() {
+            None | Some(b'\'') => {
+                self.err("empty or unterminated char literal", start, self.pos);
+                return None;
+            }
+            Some(b'\\') if self.backslash_ends_line() => {
+                self.pos += 1;
                 self.err("empty or unterminated char literal", start, self.pos);
                 return None;
             }
@@ -460,7 +488,7 @@ impl<'a> RawLexer<'a> {
 
     fn skip_to_quote(&mut self, q: u8) {
         while let Some(c) = self.peek() {
-            if c == b'\n' {
+            if self.line_ends_at(0) {
                 return;
             }
             self.pos += 1;
@@ -476,14 +504,18 @@ impl<'a> RawLexer<'a> {
         let mut out = Vec::new();
         let mut ok = true;
         loop {
-            match self.peek() {
-                None | Some(b'\n') => {
+            match self.peek_in_line() {
+                None => {
                     self.err("unterminated string literal", start, self.pos);
                     return None;
                 }
                 Some(b'"') => {
                     self.pos += 1;
                     break;
+                }
+                Some(b'\\') if self.backslash_ends_line() => {
+                    // The literal is unterminated: the end of the line reports it.
+                    self.pos += 1;
                 }
                 Some(b'\\') => {
                     self.pos += 1;
@@ -523,8 +555,8 @@ impl<'a> RawLexer<'a> {
             }
         };
         loop {
-            match self.peek() {
-                None | Some(b'\n') => {
+            match self.peek_in_line() {
+                None => {
                     self.err("unterminated string literal", start, self.pos);
                     return None;
                 }
@@ -532,6 +564,10 @@ impl<'a> RawLexer<'a> {
                     flush(&mut parts, &mut text, text_start, self.pos);
                     self.pos += 1;
                     break;
+                }
+                Some(b'\\') if self.backslash_ends_line() => {
+                    // The literal is unterminated: the end of the line reports it.
+                    self.pos += 1;
                 }
                 Some(b'\\') => {
                     self.pos += 1;
@@ -594,8 +630,8 @@ impl<'a> RawLexer<'a> {
             None
         };
         loop {
-            match self.peek() {
-                None | Some(b'\n') => return unclosed(self),
+            match self.peek_in_line() {
+                None => return unclosed(self),
                 Some(b' ' | b'\t' | b'\r') => {
                     self.pos += 1;
                     space_before = true;
@@ -625,7 +661,7 @@ impl<'a> RawLexer<'a> {
             // A string in the hole that runs to the end of the line: the
             // hole is what was left open (`"a{x"`).
             let unterminated = self.diags[errors..].iter().any(|d| d.message.starts_with("unterminated"));
-            if unterminated && matches!(self.peek(), None | Some(b'\n')) {
+            if unterminated && self.line_ends_at(0) {
                 self.diags.truncate(errors);
                 return unclosed(self);
             }

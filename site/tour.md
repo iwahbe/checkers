@@ -167,7 +167,7 @@ import std.terminal
 # `main` gets the program's arguments and its authority, `System`, and
 # gives the action the program runs. Printing needs `Term`, part of it: a
 # function without it can't print.
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line "hello" sys.term
         pure Success
@@ -189,7 +189,7 @@ import std.terminal
 
 # A cown owns a value. Behaviours (`when`) that name it run one at a time,
 # in the order they were scheduled, and hand back its new value.
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, sched } = sys
     do
         hits <- cown.new 0 sched

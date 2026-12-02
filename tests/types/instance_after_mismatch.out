@@ -1,0 +1,8 @@
+error[E0201]: type mismatch: expected `Bool`, found `?m ?a`
+ --> instance_after_mismatch.ck:9:5
+  |
+9 |     wrap (wrap x)
+  |     ^^^^^^^^^^^^^ this expression has type `?m ?a`
+  = note: `?m` and `?a` are `wrap`'s type parameters `m` and `a`; `Bool` isn't a type constructor applied to a type
+
+instance_after_mismatch.ck: 1 error, 0 warnings

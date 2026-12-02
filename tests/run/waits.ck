@@ -23,7 +23,7 @@ partial fn kids n p -> r : n~Nat, p~Proc, r~Io (List Kid)
         pure []
     else
         do
-            spawned <- proc.spawn "cat" [] (Streams Pipe Pipe Inherit) p
+            spawned <- proc.spawn b"cat" [] (Streams Pipe Pipe Inherit) p
             match spawned
                 Ok (Spawned child i o ()) ->
                     do
@@ -75,7 +75,7 @@ fn shown s -> r : s~Slot, r~String
         Read t code -> debug t ++ " " ++ debug code
         Failed      -> "failed"
 
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, proc = p, sched } = sys
     do
         ks <- kids 4 p
@@ -93,10 +93,9 @@ export partial fn main args sys -> code : args~List String, sys~System, code~Io 
                     terminal.print_line (shown z) term
                     terminal.print_line (shown w) term
                     pure Success
-            []                                                       -> failed term
-            k :: rest                                                ->
+            other                                                    ->
                 do
-                    cleanup (k :: rest)
+                    cleanup other
                     failed term
 
 fn failed term -> r : term~Term, r~Io ExitCode

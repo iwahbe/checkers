@@ -571,6 +571,42 @@ impl Globals {
         }
     }
 
+    /// Whether `t` can be computed when compiling (§8.9): no definition it
+    /// reaches, through definitions' bodies and the runtime's callees, is
+    /// a `partial` function (which may not end) or a builtin that runs only
+    /// when the program does (`run_time_only`), and nothing it reaches
+    /// waits on a cown. `fine` holds definitions already found to reach
+    /// none of these; on success, every definition reached joins it.
+    pub fn computable(&self, t: &Tm, fine: &mut std::collections::HashSet<DefId>) -> bool {
+        fn waits(t: &Tm) -> bool {
+            matches!(t, Tm::PrimApp(Prim::When, _)) || t.any_sub(|x, _| waits(x))
+        }
+        if waits(t) {
+            return false;
+        }
+        let mut todo = Vec::new();
+        defs_in(t, &mut todo);
+        let mut seen = std::collections::HashSet::new();
+        while let Some(d) = todo.pop() {
+            if fine.contains(&d) || !seen.insert(d) {
+                continue;
+            }
+            let Some(info) = self.defs.get(d.0 as usize) else { return false };
+            if info.opaque && info.body.is_some() || self.run_time_only.borrow().contains(&d) {
+                return false;
+            }
+            if let Some(b) = &info.body {
+                if waits(b) {
+                    return false;
+                }
+                defs_in(b, &mut todo);
+            }
+            todo.extend(self.runtime_callees(d));
+        }
+        fine.extend(seen);
+        true
+    }
+
     /// Whether builtin `d`'s code in the runtime reads the program's types:
     /// the printer, `std.string`'s `debug`, shows a value by the type its
     /// descriptor names, by the type's number in the program (§9.11). Running
@@ -1758,7 +1794,9 @@ pub enum UnifyError {
 #[derive(Debug, Clone)]
 pub struct MetaOrigin {
     pub name: Name,
-    pub owner: Option<Name>,
+    pub owner: Option<Marked>,
+    /// The use it was made at: its module, and where the name used is.
+    pub at: Option<(Name, u32)>,
     pub spine: usize,
     /// Its parameter is a type (`a~Type`) or a type constructor (arity > 0).
     pub is_type: bool,
@@ -1871,15 +1909,27 @@ fn rename(g: &Globals, m: MetaId, p: &PartialRenaming, v: &Val) -> Result<Tm, Un
 /// Pruning: `?m2 x y`, where `y` is out of the solution's scope, can only
 /// not depend on `y`. So `?m2 := λx y. ?m3 x`, and the solution mentions
 /// `?m3 x` (an unknown made inside a `match` arm, in a type the `match`
-/// has outside it). `None` when every argument is in scope, or one isn't a
-/// variable (then nothing is pruned).
+/// has outside it). An argument that isn't a variable is kept: `?m2 x y
+/// Unit`, an arm's unknown type constructor applied to a type, is
+/// `?m3 x Unit`. `None` when every variable is in scope, or the spine
+/// isn't all arguments, or an argument that isn't a variable mentions one
+/// out of scope (then nothing is pruned).
 fn prune(g: &Globals, m2: MetaId, sp: &[Elim], p: &PartialRenaming) -> Option<(MetaId, Vec<Elim>)> {
     let mut keep = Vec::new();
     for e in sp {
         match e {
             Elim::App(a, i) => match force(g, a.clone()) {
                 Val::Neutral(Head::Var(x), s) if s.is_empty() => keep.push((p.ren.contains_key(&x), *i, a.clone())),
-                _ => return None,
+                // Kept only if it is in scope itself: otherwise nothing
+                // can be solved, so nothing is pruned.
+                _ => {
+                    let mut fv = std::collections::BTreeSet::new();
+                    free_vars(&quote(g, p.cod, a), 0, &mut fv);
+                    if !fv.iter().all(|x| p.ren.contains_key(&(p.cod - 1 - x))) {
+                        return None;
+                    }
+                    keep.push((true, *i, a.clone()))
+                }
             },
             _ => return None,
         }
@@ -1910,7 +1960,7 @@ fn prune(g: &Globals, m2: MetaId, sp: &[Elim], p: &PartialRenaming) -> Option<(M
 
 /// An unknown whose spine mentions variables at or above `outer` (a
 /// lambda's parameters, for its inferred result type) solved by one that
-/// doesn't, when the spine is all variables: the result type then can't
+/// doesn't, when the spine is all arguments: the result type then can't
 /// depend on the parameters, so the lambda can be applied to anything,
 /// not only to distinct variables.
 pub fn strengthen(g: &Globals, v: &Val, outer: usize) -> Val {
@@ -1927,7 +1977,7 @@ pub fn strengthen(g: &Globals, v: &Val, outer: usize) -> Val {
 
 /// Each unsolved unknown in `t` (a term over `l` variables) applied to the
 /// variable at level `x` solved by one that isn't, when its spine is all
-/// variables: what `t` says can then no longer depend on `x` through an
+/// arguments: what `t` says can then no longer depend on `x` through an
 /// unknown that nothing determined (an implicit argument a function type's
 /// predicate left open must not make it look like a postcondition, #576).
 pub fn forget_var(g: &Globals, l: usize, t: &Tm, x: usize) {
@@ -2440,6 +2490,17 @@ pub enum Marked {
     /// `avoid` has bit `k - 1` set when a local of the context is named
     /// this name followed by `k` (`a1`): a number to show it by isn't one.
     Var { level: u32, at: Option<u32>, hidden_by: Option<Option<u32>>, avoid: u64 },
+    /// An unknown (`?a`, its name marked without the `?`): two of one
+    /// name in a diagnostic are told apart (§6 rule 8).
+    Meta(MetaId),
+}
+
+/// `m`, named `name`, marked for a diagnostic whatever is being shown.
+pub fn mark(m: Marked, name: &str) -> String {
+    let was = MARKING.with(|c| c.replace(true));
+    let s = global(m, name);
+    MARKING.with(|c| c.set(was));
+    s
 }
 
 fn global(m: Marked, name: &str) -> String {
@@ -2450,6 +2511,7 @@ fn global(m: Marked, name: &str) -> String {
         Marked::Def(d) => format!("d{}", d.0),
         Marked::Ty(t) => format!("t{}", t.0),
         Marked::Con(c) => format!("c{}", c.0),
+        Marked::Meta(m) => format!("m{}", m.0),
         Marked::Var { level, at, hidden_by, avoid } => {
             let pos = |a: Option<u32>| a.map_or("-".to_string(), |a| a.to_string());
             match hidden_by {
@@ -2525,6 +2587,7 @@ pub fn unmark(s: &str, name: &mut dyn FnMut(Marked, &str) -> String) -> String {
                 "d" => Marked::Def(DefId(id.parse().ok()?)),
                 "t" => Marked::Ty(TyId(id.parse().ok()?)),
                 "c" => Marked::Con(ConId(id.parse().ok()?)),
+                "m" => Marked::Meta(MetaId(id.parse().ok()?)),
                 "v" => {
                     let mut p = id.split('.');
                     let pos = |a: &str| if a == "-" { Some(None) } else { a.parse().ok().map(Some) };
@@ -2648,7 +2711,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             // An unknown the checker has not worked out yet: by the
             // parameter it stands for (#627), else `_`.
             None => match g.meta_origins.borrow().get(m) {
-                Some(o) => format!("?{}", o.name),
+                Some(o) => format!("?{}", global(Marked::Meta(*m), &o.name)),
                 None => "_".into(),
             },
         },
@@ -2688,10 +2751,10 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
                     // to its own arguments (`?f Int`).
                     let Some(o) = g.meta_origins.borrow().get(m).cloned() else { return "_".into() };
                     let own: Vec<_> = args.iter().skip(o.spine).collect();
+                    let mut s = format!("?{}", global(Marked::Meta(*m), &o.name));
                     if own.is_empty() {
-                        return format!("?{}", o.name);
+                        return s;
                     }
-                    let mut s = format!("?{}", o.name);
                     for a in own {
                         s += " ";
                         s += &show_prec(g, ns, a, 2);

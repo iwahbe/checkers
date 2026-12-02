@@ -74,7 +74,7 @@ fn each xs term -> r : xs~List Int, term~Term, r~Io Unit
 fn down n -> s : n~Nat, s~String
     if n >= 1 then debug (n - 1) ++ " " ++ debug (n - n) else "0"
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         let edges = [0, 1, -3, 2147483648, -2147483648, 3037000500, 4611686018427387903, -4611686018427387904, 4611686018427387904, -4611686018427387905]

@@ -11,7 +11,7 @@ import std.string (debug)
 fn prepend n xs -> r : n~Nat, xs~List Nat, r~List Nat
     if n == 0 then xs else prepend (n - 1) ([0] ++ xs)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let tail = [3, 4]
         let joined = [1, 2] ++ tail

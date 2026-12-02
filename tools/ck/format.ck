@@ -452,7 +452,7 @@ fn render placed ts indent origin line bases cur acc -> r : placed~List Placed, 
             match (syntax.starts p.role, p.role)
                 (_, Blank)  -> render rest ts indent origin line bases cur (Gap :: acc)
                 (_, Note n) ->
-                    let text = spaces (level_col bases n) ++ comment_text l.comment
+                    let text = spaces (level_col (note_bases rest bases n line) n) ++ comment_text l.comment
                     render rest ts indent origin line bases cur (Alone text :: acc)
                 (_, Cont)   ->
                     let first = match l.toks
@@ -467,10 +467,7 @@ fn render placed ts indent origin line bases cur acc -> r : placed~List Placed, 
                             let text = spaces col ++ bytes.concat pieces
                             render rest ts indent origin col bases c2 (Code text c2.col l.comment (author_gap l) :: acc)
                 (Some n, _) ->
-                    let bases2 = match p.role
-                        Nested _ -> (n, line + INDENT) :: bases_to bases n False
-                        Fresh _  -> bases_to bases n True
-                        _        -> bases_to bases n False
+                    let bases2 = enter bases p.role n line
                     let (target, what, ts2) = match ts
                         (t, w) :: more -> (t, w, more)
                         []             -> (None, b"", [])
@@ -483,6 +480,29 @@ fn render placed ts indent origin line bases cur acc -> r : placed~List Placed, 
                     let text = spaces at ++ bytes.concat pieces
                     render rest ts2 at (first_col l.toks) at bases2 c2 (Code text c2.col l.comment (author_gap l) :: acc)
                 _           -> render rest ts indent origin line bases cur acc
+
+# The bases of a line starting a logical line at level `n`, after `line`,
+# the column of the physical line before it: a block a continuation line
+# opened (`Nested`) starts 4 past that line; a `Fresh` block replaces it.
+fn enter bases role n line -> r : bases~List (Nat, Nat), role~Role, n~Nat, line~Nat, r~List (Nat, Nat)
+    match role
+        Nested _ -> (n, line + INDENT) :: bases_to bases n False
+        Fresh _  -> bases_to bases n True
+        _        -> bases_to bases n False
+
+# The bases of a comment on its own line at level `n`. One at the level of
+# the next line belongs with it (`syntax.layout`), so it is indented as that
+# line is, even when that line starts the body after a signature's clause.
+fn note_bases placed bases n line -> r : placed~List Placed, bases~List (Nat, Nat), n~Nat, line~Nat,
+                                         r~List (Nat, Nat)
+    match placed
+        []        -> bases
+        p :: rest ->
+            match (syntax.starts p.role, p.role)
+                (Some l, _) -> if l == n then enter bases p.role n line else bases
+                (_, Blank)  -> note_bases rest bases n line
+                (_, Note _) -> note_bases rest bases n line
+                _           -> bases
 
 # The spaces between a line's code and its comment, as written.
 fn author_gap l -> g : l~Line, g~Nat

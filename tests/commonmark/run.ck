@@ -9,6 +9,7 @@ import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.files
+import std.files (Fs)
 import std.json (Json, Str, Num, Arr, Obj)
 import std.decimal
 import std.markdown
@@ -50,14 +51,32 @@ fn report es only term -> r : es~List Example, only~String, term~Term, r~Io Nat
                 pure ((if got != e.html then 1 else 0) + n)
         []        -> pure 0
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+# Each argument as text, or `Err b` with the first, `b`, that isn't UTF-8.
+fn texts args -> r : args~List Bytes, r~Result Bytes (List String)
+    match args
+        []        -> Ok []
+        b :: rest ->
+            match string.from_utf8 b
+                None   -> Err b
+                Some s ->
+                    match texts rest
+                        Ok ss -> Ok (s :: ss)
+                        Err e -> Err e
+
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, fs } = sys
-    let (path, only) = match args
-        [p, n] -> (p, n)
-        [p]    -> (p, "")
-        _      -> ("spec.json", "")
+    match texts args
+        Ok [p, n] -> run p n term fs
+        Ok [p]    -> run p "" term fs
+        Ok _      -> run "spec.json" "" term fs
+        Err b     ->
+            do
+                terminal.eprint_line ("the argument " ++ debug b ++ " isn't UTF-8") term
+                pure (Failure 2)
+
+fn run path only term fs -> code : path~String, only~String, term~Term, fs~Fs, code~Io ExitCode
     do
-        read <- files.read path fs
+        read <- files.read (string.bytes path) fs
         match read
             Err e  ->
                 do

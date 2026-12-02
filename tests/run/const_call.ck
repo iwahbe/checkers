@@ -19,7 +19,7 @@ fn shout s -> t : s~String, t~String
 
 check ANSWER == 42
 
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug ANSWER ++ " " ++ GREETING) sys.term
         pure Success

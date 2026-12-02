@@ -59,7 +59,7 @@ fn exit_code(r: W, owner: u32) -> i32 {
 /// `debug`, when not 0, is the table of the hand-written `Debug` instances'
 /// functions (#126), static data.
 #[allow(clippy::too_many_arguments)]
-pub fn run_main(desc: &str, invoke: Invoke, debug: u64, main: W, owner: u32, args: &[String], threads: usize) -> i32 {
+pub fn run_main(desc: &str, invoke: Invoke, debug: u64, main: W, owner: u32, args: &[Vec<u8>], threads: usize) -> i32 {
     install(desc, invoke);
     crate::overflow::thread_init();
     if debug != 0 {
@@ -70,7 +70,8 @@ pub fn run_main(desc: &str, invoke: Invoke, debug: u64, main: W, owner: u32, arg
     let count_allocated = std::env::var_os("CHECKERS_ALLOCATED").is_some();
     COUNT_ALLOCATED.store(count_allocated, std::sync::atomic::Ordering::Relaxed);
     crate::behav::start_pool(threads);
-    let argv = list(args.iter().map(|a| new_str(a)).collect());
+    // The arguments' bytes as the operating system gives them (§13.4).
+    let argv = list(args.iter().map(|a| new_bytes(a)).collect());
     // `main` is a behaviour like any other (#610): on one thread too, its
     // waits let the others run.
     // `main` gives an action, run on the world.
@@ -116,11 +117,10 @@ pub unsafe extern "C" fn ck_aot_main(
     main: W,
     owner: u64,
 ) -> i32 {
-    let args: Vec<String> = (1..argc.max(1) as usize)
+    let args: Vec<Vec<u8>> = (1..argc.max(1) as usize)
         .map(|i| unsafe {
             let p = *argv.add(i);
-            let s = std::ffi::CStr::from_ptr(p as *const std::ffi::c_char);
-            s.to_string_lossy().into_owned()
+            std::ffi::CStr::from_ptr(p as *const std::ffi::c_char).to_bytes().to_vec()
         })
         .collect();
     let d = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(desc, desc_len as usize)) }.to_string();

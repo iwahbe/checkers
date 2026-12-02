@@ -29,7 +29,7 @@ fn grow_bytes n -> a : n~Nat, a~Array Int
 fn twice s -> r : s~String, r~String
     s ++ s
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         let s = grow 20

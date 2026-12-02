@@ -75,10 +75,12 @@ pub fn stage_program(g: &Globals) -> (Staged, Vec<Failure>) {
         ev: None,
         depth: 0,
         failed_at: None,
+        failure: None,
         active: Vec::new(),
         wanted: HashSet::new(),
         spec_ids: HashMap::new(),
         specs: Vec::new(),
+        computable: HashSet::new(),
     };
     let mut out = Staged::default();
     let mut errs = Vec::new();
@@ -110,6 +112,9 @@ struct Stager<'g> {
     /// The innermost call of the function's own body (not of an expansion)
     /// that failed: where the failure is reported.
     failed_at: Option<Span>,
+    /// The runtime error of the last computation that failed at compile
+    /// time: why a `comptime` argument isn't known.
+    failure: Option<String>,
     /// Expansions in progress, by function and compile-time arguments.
     active: Vec<String>,
     /// Expansions that reached themselves again: they become functions.
@@ -118,6 +123,9 @@ struct Stager<'g> {
     spec_ids: HashMap<String, usize>,
     /// Generated functions: name and body (filled when its expansion ends).
     specs: Vec<(String, Option<Tm>)>,
+    /// Definitions found to reach nothing that is never computed when
+    /// compiling (`Globals::computable`).
+    computable: HashSet<DefId>,
 }
 
 const MAX_DEPTH: usize = 10_000;
@@ -221,10 +229,14 @@ impl<'g> Stager<'g> {
                     out.push(r.tm());
                 }
                 let t = Tm::PrimApp(p.clone(), out);
-                if all && closed(&t, 0) {
-                    match self.compute(&t) {
-                        Some(v) => R::S(v),
-                        None => R::D(t),
+                if all && closed(&t, 0) && self.g.computable(&t, &mut self.computable) {
+                    match self.compute_as(&t, None) {
+                        Ok(Some(v)) => R::S(v),
+                        Ok(None) => R::D(t),
+                        Err(why) => {
+                            self.failure = Some(why);
+                            R::D(t)
+                        }
                     }
                 } else {
                     R::D(t)
@@ -238,21 +250,23 @@ impl<'g> Stager<'g> {
     /// Compute a closed term at compile time; `None` if it fails there (it
     /// will fail at run time instead) or its value can't be written as a term.
     fn compute(&mut self, t: &Tm) -> Option<Tm> {
-        self.compute_as(t, None)
+        self.compute_as(t, None).ok().flatten()
     }
 
-    /// `compute`, read back as a value of type `ty` where it is known: a
-    /// type stored as its one kept field (#170) needs it.
-    fn compute_as(&mut self, t: &Tm, ty: Option<&Tm>) -> Option<Tm> {
+    /// Compute a closed term at compile time, read back as a value of type
+    /// `ty` where it is known (a type stored as its one kept field, #170,
+    /// needs it): the runtime error if it fails, `None` if its value can't
+    /// be written as a term.
+    fn compute_as(&mut self, t: &Tm, ty: Option<&Tm>) -> Res<Option<Tm>> {
         let g = self.g;
         let ev = self.ev.get_or_insert_with(|| Evaluator::new(g));
-        let v = ev.eval(t).ok()?;
+        let v = ev.eval(t)?;
         let r = match ty {
             Some(ty) => ev.reify_as(v, ty),
             None => ev.reify(v),
         };
         ev.release(v);
-        r
+        Ok(r)
     }
 
     /// The type of a closed application of a definition or constructor, if
@@ -368,18 +382,26 @@ impl<'g> Stager<'g> {
             all &= matches!(r, R::S(_));
             args.push((r.tm(), *i, *m));
         }
-        let partial = matches!(h, Tm::Def(d) if { let i = &self.g.defs[d.0 as usize]; i.opaque && i.body.is_some() });
         let mut out = head.tm();
         for (a, i, m) in args {
             out = Tm::App(Rc::new(out), Rc::new(a), i, m, crate::core::Pos::NONE);
         }
-        // Everything known, and the callee ends (not `partial`): compute it.
-        if all && !partial && closed(&out, 0) {
+        // Everything known, and nothing the call reaches is kept for run
+        // time (a `partial` function, `blackbox`): compute it. A value with
+        // no term form is known as the call itself; a call that fails is not
+        // known (§8.9): it stays runtime code, computed where it is written,
+        // so a `let` of it stays a `let` and its error comes at the same
+        // point.
+        if all && closed(&out, 0) && self.g.computable(&out, &mut self.computable) {
             let erased = erase_types(&out);
             let ty = self.result_type(&out);
             return Ok(match self.compute_as(&erased, ty.as_ref()) {
-                Some(v) => R::S(v),
-                None => R::S(out),
+                Ok(Some(v)) => R::S(v),
+                Ok(None) => R::S(out),
+                Err(why) => {
+                    self.failure = Some(why);
+                    R::D(out)
+                }
             });
         }
         Ok(R::D(out))
@@ -405,11 +427,15 @@ impl<'g> Stager<'g> {
                 continue;
             }
             // Earlier `let`s shift the argument's output context.
+            self.failure = None;
             let r = self.pe(a, env, lvl)?;
             match r {
                 R::S(s) => ents.push(Ent::Stat(s)),
                 R::D(_) if comptime.contains(&k) => {
-                    return Err(format!("an argument of `{what}` that must be known at compile time isn't"));
+                    return Err(match self.failure.take() {
+                        Some(why) => format!("an argument of `{what}` that must be known at compile time fails: {why}"),
+                        None => format!("an argument of `{what}` that must be known at compile time isn't"),
+                    });
                 }
                 R::D(Tm::Var(i)) => ents.push(Ent::Dyn(lvl - 1 - i)),
                 R::D(d) => {

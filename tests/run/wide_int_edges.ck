@@ -54,7 +54,7 @@ fn power k -> r : k~Nat, r~Int
 fn down a b -> s : a~Nat, b~Nat, s~String
     if a >= b then debug (a - b) else "below"
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         # Given through `blackbox`, or the operations would be computed when

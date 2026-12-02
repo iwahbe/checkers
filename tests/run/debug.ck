@@ -33,7 +33,7 @@ fn show_all term -> r : term~Term, r~Io Unit
         terminal.print_line (debug (None)) term
         terminal.print_line (debug same) term
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         show_all sys.term
         pure Success

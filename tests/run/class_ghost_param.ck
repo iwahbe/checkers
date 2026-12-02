@@ -22,7 +22,7 @@ instance Sized Bool
 fn by_clause x -> n : Sized a, x~ghost a, n~Nat
     Sized.limit x
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         terminal.print_line (debug (Sized.limit 3)) term

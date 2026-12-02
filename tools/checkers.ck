@@ -12,13 +12,15 @@ import std.system (Env, Proc)
 import std.env
 import std.files
 import std.proc
+import std.string (debug)
 import std.string
 import std.bytes
+import std.list
 import fmt
 import lsp
 import doc
 import ck.packages (Caps)
-import ck.text (ends_with)
+import ck.text (bytes_end_with, eprint_bytes)
 
 let VERSION = "0.1.0"
 
@@ -36,8 +38,8 @@ let USAGE = string.concat [
     "dependencies and update checkers.lock; the file defaults to main.ck.\n",
     "`ckc` is found through CKC, else next to `checkers`, else on PATH."]
 
-fn compiler_command c : c~String
-    c == "check" or c == "run" or c == "build" or c == "stage" or c == "parse"
+fn compiler_command c : c~Bytes
+    c == b"check" or c == b"run" or c == b"build" or c == b"stage" or c == b"parse"
 
 fn exit_code n -> c : n~Nat, c~ExitCode
     if n == 0 then Success else if n < 256 then Failure n else Failure 1
@@ -47,32 +49,29 @@ fn last_slash b i -> r : b~Bytes, i~Nat, i <= len b, r~Option (k~Nat, k < len b)
     decreasing i
     if i == 0 then None else if b[i - 1] == '/' then Some (i - 1) else last_slash b (i - 1)
 
-# `ckc` in the directory of the running program.
-fn beside exe -> r : exe~Option String, r~Option String
+# `ckc` in the directory of the running program, whose path is `exe`.
+fn beside exe -> r : exe~Option Bytes, r~Option Bytes
     match exe
         None      -> None
         Some path ->
-            let b = string.bytes path
-            match last_slash b (len b)
+            match last_slash path (len path)
                 None   -> None
-                Some k ->
-                    match string.from_utf8 (bytes.slice b 0 (k + 1))
-                        Some dir -> Some (dir ++ "ckc")
-                        None     -> None
+                Some k -> Some (bytes.slice path 0 (k + 1) ++ b"ckc")
 
-fn report program e term -> code : program~String, e~files.IoError, term~Term, code~Io ExitCode
+fn report program e term -> code : program~Bytes, e~files.IoError, term~Term, code~Io ExitCode
     do
-        terminal.eprint_line ("checkers: could not run `" ++ program ++ "`: " ++ files.describe e) term
+        eprint_bytes (b"checkers: could not run `" ++ program ++ b"`: " ++ string.bytes (files.describe e)) term
         pure (Failure 2)
 
-partial fn compiler args e p term -> code : args~List String, e~Env, p~Proc, term~Term, code~Io ExitCode
+# Run `ckc` with `args`, each passed on as its bytes are.
+partial fn compiler args e p term -> code : args~List Bytes, e~Env, p~Proc, term~Term, code~Io ExitCode
     let on_path = do
-        ran <- proc.exec "ckc" args p
+        ran <- proc.exec b"ckc" args p
         match ran
             Ok n  -> pure (exit_code n)
-            Err x -> report "ckc" x term
+            Err x -> report b"ckc" x term
     do
-        ckc <- env.get "CKC" e
+        ckc <- env.get b"CKC" e
         match ckc
             Some c ->
                 do
@@ -92,27 +91,26 @@ partial fn compiler args e p term -> code : args~List String, e~Env, p~Proc, ter
                                     Ok n  -> pure (exit_code n)
                                     Err _ -> on_path
 
-partial fn names_file args -> r : args~List String, r~Bool
+partial fn names_file args -> r : args~List Bytes, r~Bool
     match args
         []        -> False
-        a :: rest -> ends_with a ".ck" or names_file rest
+        a :: rest -> bytes_end_with a b".ck" or names_file rest
 
 # `main.ck` after the options before a file, the compiler's: one it
 # doesn't take is its usage error.
-partial fn with_main args -> r : args~List String, r~List String
+partial fn with_main args -> r : args~List Bytes, r~List Bytes
     match args
-        "--threads" :: n :: rest -> "--threads" :: n :: with_main rest
-        a :: rest                ->
-            let b = string.bytes a
-            if len b > 1 and b[0] == '-' and b[1] == '-'
+        b"--threads" :: n :: rest -> b"--threads" :: n :: with_main rest
+        a :: rest                 ->
+            if len a > 1 and a[0] == '-' and a[1] == '-'
                 a :: with_main rest
             else
-                "main.ck" :: args
-        []                       -> ["main.ck"]
+                b"main.ck" :: args
+        []                        -> [b"main.ck"]
 
 # A compiler command in a package's directory (#608): resolve its
 # dependencies, then tell `ckc` about them.
-partial fn in_package command rest c -> code : command~String, rest~List String, c~Caps, code~Io ExitCode
+partial fn in_package command rest c -> code : command~Bytes, rest~List Bytes, c~Caps, code~Io ExitCode
     do
         resolved <- packages.resolve c
         match resolved
@@ -122,13 +120,13 @@ partial fn in_package command rest c -> code : command~String, rest~List String,
                     pure (Failure 1)
             Ok b    ->
                 let given = if names_file rest then rest else with_main rest
-                compiler (command :: packages.flags b ++ given) c.env c.proc c.term
+                compiler (command :: list.map string.bytes (packages.flags b) ++ given) c.env c.proc c.term
 
 # The compiler for the language server: CKC, else next to `checkers`, else
 # `ckc` on PATH.
-fn ckc_path e -> r : e~Env, r~Io String
+fn ckc_path e -> r : e~Env, r~Io Bytes
     do
-        ckc <- env.get "CKC" e
+        ckc <- env.get b"CKC" e
         match ckc
             Some c -> pure c
             None   ->
@@ -136,12 +134,12 @@ fn ckc_path e -> r : e~Env, r~Io String
                     exe <- env.executable e
                     match beside exe
                         Some c -> pure c
-                        None   -> pure "ckc"
+                        None   -> pure b"ckc"
 
 # `checkers lsp`: in a package's directory, checks get its dependencies.
 partial fn language_server c sched -> code : c~Caps, sched~Sched, code~Io ExitCode
     do
-        manifest <- files.read "checkers.json" c.fs
+        manifest <- files.read b"checkers.json" c.fs
         flags <- match manifest
             Err _ -> pure []
             Ok _  ->
@@ -153,43 +151,70 @@ partial fn language_server c sched -> code : c~Caps, sched~Sched, code~Io ExitCo
         ckc <- ckc_path c.env
         lsp.run ckc flags c.term c.fs c.proc sched
 
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+# Each argument as text, or `Err b` with the first, `b`, that isn't UTF-8.
+fn texts args -> r : args~List Bytes, r~Result Bytes (List String)
+    match args
+        []        -> Ok []
+        b :: rest ->
+            match string.from_utf8 b
+                None   -> Err b
+                Some s ->
+                    match texts rest
+                        Ok ss -> Ok (s :: ss)
+                        Err e -> Err e
+
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, fs, env = e, proc = p, sched } = sys
     match args
-        ["lsp"] -> language_server (Caps fs e p term) sched
-        _       -> command args term fs e p
+        [b"lsp"] -> language_server (Caps fs e p term) sched
+        _        -> command args term fs e p
 
-partial fn command args term fs e p -> code : args~List String, term~Term, fs~Fs, e~Env, p~Proc, code~Io ExitCode
+# The arguments are bytes, as the operating system gave them: the compiler's
+# and the formatter's are passed on as they are; `doc` and `site` write their
+# paths into pages, so theirs must be text.
+partial fn command args term fs e p -> code : args~List Bytes, term~Term, fs~Fs, e~Env, p~Proc, code~Io ExitCode
     match args
-        "fmt" :: rest  -> fmt.run rest term fs
-        "doc" :: rest  ->
-            do
-                ckc <- ckc_path e
-                doc.run rest ckc term fs e p
-        "site" :: rest ->
-            do
-                ckc <- ckc_path e
-                doc.site rest ckc term fs p
-        ["--version"]  ->
+        b"fmt" :: rest  -> fmt.run rest term fs
+        b"doc" :: rest  ->
+            match texts rest
+                Ok text ->
+                    do
+                        ckc <- ckc_path e
+                        doc.run text ckc term fs e p
+                Err b   -> not_text b term
+        b"site" :: rest ->
+            match texts rest
+                Ok text ->
+                    do
+                        ckc <- ckc_path e
+                        doc.site text ckc term fs p
+                Err b   -> not_text b term
+        [b"--version"]  ->
             do
                 terminal.print_line ("checkers " ++ VERSION) term
                 pure Success
-        ["--help"]     ->
+        [b"--help"]     ->
             do
                 terminal.print_line USAGE term
                 pure Success
-        []             ->
+        []              ->
             do
                 terminal.print_line USAGE term
                 pure Success
-        c :: rest      ->
+        c :: rest       ->
             if compiler_command c
                 do
-                    manifest <- files.read "checkers.json" fs
+                    manifest <- files.read b"checkers.json" fs
                     match manifest
                         Err _ -> compiler args e p term
                         Ok _  -> in_package c rest (Caps fs e p term)
             else
                 do
-                    terminal.eprint_line ("checkers: unknown command `" ++ c ++ "`\n\n" ++ USAGE) term
+                    eprint_bytes (b"checkers: unknown command `" ++ c ++ b"`\n\n" ++ string.bytes USAGE) term
                     pure (Failure 2)
+
+# An argument of `doc` or `site` that isn't UTF-8.
+fn not_text b term -> code : b~Bytes, term~Term, code~Io ExitCode
+    do
+        terminal.eprint_line ("checkers: the argument " ++ debug b ++ " isn't UTF-8") term
+        pure (Failure 2)

@@ -108,7 +108,7 @@ record Caps
     term~Term
     out~Cown ()
     shared~Cown Shared
-    ckc~String
+    ckc~Bytes
     flags~List String
     utf8~Bool
 
@@ -135,7 +135,7 @@ partial fn text_of path docs fs -> r : path~String, docs~List Doc, fs~Fs, r~Io B
         Some d -> pure d.text
         None   ->
             do
-                read <- files.read path fs
+                read <- files.read (string.bytes path) fs
                 match read
                     Ok b  -> pure b
                     Err _ -> pure b""
@@ -423,11 +423,11 @@ partial fn start doc st c -> r : doc~Doc, st~Server, c~Caps, r~Io Server
             let before = root_in path sh.roots
             let roots = Root path g False before.showing before.proofs :: other_roots path sh.roots
             pure (Shared roots sh.index sh.pending sh.shutdown)
-        spawned <- proc.spawn c.ckc args (Streams Pipe Pipe Discard) c.proc
+        spawned <- proc.spawn c.ckc (list.map string.bytes args) (Streams Pipe Pipe Discard) c.proc
         match spawned
             Err e                           ->
                 do
-                    show_error ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e ++ "; set CKC to the compiler") c
+                    show_error ("could not run `" ++ tx.readable c.ckc ++ "`: " ++ files.describe e ++ "; set CKC to the compiler") c
                     settle g doc.path c
                     pure (Server st.docs g others st.shutdown)
             Ok (Spawned child input out ()) ->
@@ -476,7 +476,7 @@ partial fn step o ch acc g root docs c -> r : o~File, ch~Child, acc~Acc, g~Nat, 
                     # 137: killed by a newer check.
                     match code
                         Ok n if acc2.phases == 0 and n != 137 ->
-                            show_error string.format"`{c.ckc}` stopped without checking (exit {n})" c
+                            show_error string.format"`{tx.readable c.ckc}` stopped without checking (exit {n})" c
                         _ -> pure ()
                     if acc2.phases < 2 then settle g root c else pure ()
         pure ()
@@ -715,11 +715,11 @@ partial fn with_package id w docs c f -> r : id~Json, w~Where, docs~List Doc, c~
                                              f~(List Entry -> Io (Result String Json)), r~Io Unit
     let args = c.flags ++ ["index", "--overlay", "-", w.doc.path]
     do
-        spawned <- proc.spawn c.ckc args (Streams Pipe Pipe Discard) c.proc
+        spawned <- proc.spawn c.ckc (list.map string.bytes args) (Streams Pipe Pipe Discard) c.proc
         match spawned
             Err e                           ->
                 do
-                    show_error ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e ++ "; set CKC to the compiler") c
+                    show_error ("could not run `" ++ tx.readable c.ckc ++ "`: " ++ files.describe e ++ "; set CKC to the compiler") c
                     reply (rpc.response id Null) c
             Ok (Spawned child input out ()) ->
                 do
@@ -825,11 +825,11 @@ partial fn edits_by paths places new docs c -> r : paths~List String, places~Lis
 partial fn complete id w docs c -> r : id~Json, w~Where, docs~List Doc, c~Caps, r~Io Unit
     let args = c.flags ++ ["complete", "--overlay", "-", w.doc.path, string.display w.line [], string.display w.col []]
     do
-        spawned <- proc.spawn c.ckc args (Streams Pipe Pipe Discard) c.proc
+        spawned <- proc.spawn c.ckc (list.map string.bytes args) (Streams Pipe Pipe Discard) c.proc
         match spawned
             Err e                           ->
                 do
-                    show_error ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e ++ "; set CKC to the compiler") c
+                    show_error ("could not run `" ++ tx.readable c.ckc ++ "`: " ++ files.describe e ++ "; set CKC to the compiler") c
                     reply (rpc.response id Null) c
             Ok (Spawned child input out ()) ->
                 do
@@ -1288,7 +1288,7 @@ partial fn begin input c -> r : input~File, c~Caps, r~Io (ExitCode, File)
 # `checkers lsp`: serve on standard input and output, running `ckc` (with
 # `flags`, a package's) for checks. `main` is a behaviour on its own fiber
 # (#610), so the checks' behaviours run while this loop waits for input.
-export partial fn run ckc flags term fs p sched -> code : ckc~String, flags~List String, term~Term, fs~Fs, p~Proc,
+export partial fn run ckc flags term fs p sched -> code : ckc~Bytes, flags~List String, term~Term, fs~Fs, p~Proc,
                                                           sched~Sched, code~Io ExitCode
     do
         out <- cown.new () sched

@@ -17,7 +17,7 @@ fn twice c sched -> r : c~Cown Nat, sched~Sched, r~Io Unit
     when a = c, b = c using sched
         pure (a + 1, b + 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let System { sched } = sys
         c <- cown.new 0 sched

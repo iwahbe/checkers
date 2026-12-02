@@ -32,7 +32,7 @@ fn swap x y sched -> r : x~Cown Nat, y~Cown Nat, x != y, sched~Sched, r~Io Unit
 fn line n term -> r : n~Int, term~Term, r~Io Unit
     terminal.print_line (debug n) term
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, sched } = sys
     do
         # Given through `blackbox`, or the calls would be computed when compiling.

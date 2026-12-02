@@ -18,7 +18,7 @@ fn size k -> r : k~Nat, r~Nat
 
 let SIZE = size 256
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let by_constant = \i -> if 0 < SIZE then i % SIZE else 0
         terminal.print_line (debug (array.init 4 by_constant)) sys.term

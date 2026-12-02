@@ -22,7 +22,7 @@ fn count n acc -> m : n~Nat, acc~Int, m~Step Int
     decreasing n
     if n == 0 then done acc else bind (done (acc + 1)) (\x -> count (n - 1) x)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug ((count (blackbox 1000000) 0).run ())) sys.term
         pure Success

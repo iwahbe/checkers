@@ -11,7 +11,7 @@ import std.math
 fn line s term : s~String, term~Term
     terminal.print_line s term
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         line (debug (math.min 3 (-4)) ++ " " ++ debug (math.max 3 (-4))) term

@@ -44,7 +44,7 @@ fn describe src e -> s : src~Bytes, e~Error src, s~String
     let (line, col) = line_col src e.pos
     string.format"<stdin>:{line}:{col}: {explain e.kind}"
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term } = sys
     do
         input <- terminal.read_all term

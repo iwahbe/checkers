@@ -7,6 +7,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.files (Fs, IoError)
+import std.string
 import std.proc
 
 fn report what act term -> u : what~String, act~Io (Result IoError Unit), term~Term, u~Io Unit
@@ -18,23 +19,23 @@ fn report what act term -> u : what~String, act~Io (Result IoError Unit), term~T
 
 fn is_dir path fs -> s : path~String, fs~Fs, s~Io String
     do
-        r <- files.list path fs
+        r <- files.list (string.bytes path) fs
         match r
             Ok _  -> pure (path ++ ": a directory")
             Err e -> pure (path ++ ": " ++ files.describe e)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let System { term, fs, proc = p } = sys
-        _ <- proc.exec "rm" ["-rf", "dirs.tmp"] p
-        report "dirs.tmp/a/." (files.create_dirs "dirs.tmp/a/." fs) term
-        report "dirs.tmp/b/./c" (files.create_dirs "dirs.tmp/b/./c" fs) term
-        report "./dirs.tmp/d/e/./." (files.create_dirs "./dirs.tmp/d/e/./." fs) term
-        report "dirs.tmp/a/. again" (files.create_dirs "dirs.tmp/a/." fs) term
-        report "." (files.create_dirs "." fs) term
-        let inside = files.within "dirs.tmp" fs
-        report "within: f/." (files.create_dirs "f/." inside) term
-        report "within: ../g/." (files.create_dirs "../g/." inside) term
+        _ <- proc.exec b"rm" [b"-rf", b"dirs.tmp"] p
+        report "dirs.tmp/a/." (files.create_dirs b"dirs.tmp/a/." fs) term
+        report "dirs.tmp/b/./c" (files.create_dirs b"dirs.tmp/b/./c" fs) term
+        report "./dirs.tmp/d/e/./." (files.create_dirs b"./dirs.tmp/d/e/./." fs) term
+        report "dirs.tmp/a/. again" (files.create_dirs b"dirs.tmp/a/." fs) term
+        report "." (files.create_dirs b"." fs) term
+        let inside = files.within b"dirs.tmp" fs
+        report "within: f/." (files.create_dirs b"f/." inside) term
+        report "within: ../g/." (files.create_dirs b"../g/." inside) term
         d <- is_dir "dirs.tmp/a" fs
         terminal.print_line d term
         d <- is_dir "dirs.tmp/b/c" fs
@@ -45,5 +46,5 @@ export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
         terminal.print_line d term
         d <- is_dir "dirs.tmp/g" fs
         terminal.print_line d term
-        _ <- proc.exec "rm" ["-rf", "dirs.tmp"] p
+        _ <- proc.exec b"rm" [b"-rf", b"dirs.tmp"] p
         pure Success

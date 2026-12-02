@@ -358,9 +358,9 @@ pub fn list_items(mut w: W) -> Vec<W> {
     }
 }
 
-/// A `files.Entry`.
-pub fn entry(name: &str, dir: bool) -> W {
-    new_con(known_con(prog().known.entry), &[new_str(name), bool_w(dir)])
+/// A `files.Entry`: its name's bytes, as the operating system gives them.
+pub fn entry(name: &[u8], dir: bool) -> W {
+    new_con(known_con(prog().known.entry), &[new_bytes(name), bool_w(dir)])
 }
 
 /// A `proc.Output`.

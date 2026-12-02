@@ -79,6 +79,16 @@ impl Elab {
         }
     }
 
+    /// `e`, an item of a tuple or a list (or an operand of `::`), checked
+    /// against the type expected of it: a loss of `own` there is the
+    /// whole's (`OnceLift`).
+    fn check_part(&mut self, cx: &mut Cx, e: &Expr, expected: &Val) -> Tm {
+        let saved = self.once_part.replace(e.span);
+        let t = self.check(cx, e, expected, false);
+        self.once_part = saved;
+        t
+    }
+
     pub fn check(&mut self, cx: &mut Cx, e: &Expr, expected: &Val, tail: bool) -> Tm {
         // `f x $ y` is `f x y`, checked as the application is.
         if let ExprKind::Binary(Op::Dollar, l, r) = &e.kind {
@@ -191,19 +201,32 @@ impl Elab {
                 let saved = cx.facts.len();
                 cx.assume(self.is_bool(cv.clone(), true));
                 self.probe(cx, c.span, ProbeKind::Then, t.span, saved);
+                let through = self.once_through.len();
+                self.once_through.extend([(t.span, e.span), (f.span, e.span)]);
                 let tt = self.check(cx, t, expected, tail);
                 cx.facts.truncate(saved);
                 cx.assume(self.is_bool(cv, false));
                 self.probe(cx, c.span, ProbeKind::Else, f.span, saved);
                 let ft = self.check(cx, f, expected, tail);
+                self.once_through.truncate(through);
                 cx.facts.truncate(saved);
                 self.if_tm(ct, tt, ft)
             }
             (ExprKind::Match(s, arms), _) => {
                 let arms_in = arms.iter().map(|a| (a.pat.clone(), a.guard.as_ref(), ArmBody::Expr(&a.body))).collect();
-                self.elab_match(cx, s, arms_in, Some(expected), tail, e.span).0
+                let through = self.once_through.len();
+                self.once_through.extend(arms.iter().map(|a| (a.body.span, e.span)));
+                let t = self.elab_match(cx, s, arms_in, Some(expected), tail, e.span).0;
+                self.once_through.truncate(through);
+                t
             }
-            (ExprKind::Block(b), _) => self.check_block(cx, b, expected, tail),
+            (ExprKind::Block(b), _) => {
+                let through = self.once_through.len();
+                self.once_through.push((b.result.span, e.span));
+                let t = self.check_block(cx, b, expected, tail);
+                self.once_through.truncate(through);
+                t
+            }
             (ExprKind::Do(b), _) => self.check_do(cx, b, expected, e.span, tail),
             (ExprKind::Lit(ast::Lit::Int(s)), Val::TyCon(id, _))
                 if Some(*id) == self.g.well_known.int =>
@@ -241,25 +264,98 @@ impl Elab {
                 self.operand_types = Some((lown.unwrap_or_else(|| expected.clone()), rown.unwrap_or_else(|| expected.clone())));
                 self.finish_arith(cx, *op, lt, rt, expected.clone(), l.span.to(r.span), e.span).0
             }
+            // A branch of an `if` or `match` whose type is inferred, built of
+            // parts: each part is a join of its own, whose earlier branches
+            // gave it the earlier branches' part, so that no branch's part
+            // decides a later one's (§7.5), `own` included (§8.4).
+            (ExprKind::Tuple(items), Val::TupleTy(tys)) if items.len() == tys.len() && self.join_of(expected).is_some() => {
+                let facts = cx.facts.len();
+                let mut ts = Vec::new();
+                let mut parts = Vec::new();
+                for (it, ty) in items.iter().zip(tys.iter()) {
+                    let (p, m) = self.join_placeholder(cx, Some(ty));
+                    ts.push(self.check(cx, it, &p, false));
+                    parts.push(self.joined_type(cx, facts, m, &p));
+                }
+                self.branch_of_parts(cx, expected, Tm::Tuple(ts), Val::TupleTy(parts.into()), e.span)
+            }
+            (ExprKind::List(items), Val::TyCon(id, args)) if Some(*id) == self.g.well_known.list && self.join_of(expected).is_some() => {
+                // The elements are branches of their own join, as in a list
+                // whose type is inferred.
+                let facts = cx.facts.len();
+                let (p, m) = self.join_placeholder(cx, Some(&args[0]));
+                let ts = items.iter().map(|it| self.check(cx, it, &p, false)).collect();
+                let elem = self.joined_type(cx, facts, m, &p);
+                let t = self.list_tm(cx, &elem, ts);
+                let ty = self.ty_val(self.g.well_known.list, vec![elem]);
+                self.branch_of_parts(cx, expected, t, ty, e.span)
+            }
+            (ExprKind::Binary(Op::Cons, l, r), Val::TyCon(id, args)) if Some(*id) == self.g.well_known.list && self.join_of(expected).is_some() => {
+                // `x :: xs` holds what `[x]` and `xs` do: their join.
+                let facts = cx.facts.len();
+                let (p, m) = self.join_placeholder(cx, Some(&args[0]));
+                let lt = self.check(cx, l, &p, false);
+                let elem = self.joined_type(cx, facts, m, &p);
+                let (q, n) = self.join_placeholder(cx, Some(&exp));
+                let rt = self.check(cx, r, &q, false);
+                let rest = self.joined_type(cx, facts, n, &q);
+                let one = self.ty_val(self.g.well_known.list, vec![elem]);
+                let ty = self.join_types(cx, &one, &rest);
+                let elem = match self.force(&ty) {
+                    Val::TyCon(_, xs) if xs.len() == 1 => xs[0].clone(),
+                    _ => args[0].clone(),
+                };
+                let et = quote(&self.g, cx.lvl(), &elem);
+                let t = match self.g.well_known.cons {
+                    Some(c) => Tm::ConApp(c, vec![et, lt, rt]),
+                    None => Tm::Error,
+                };
+                self.branch_of_parts(cx, expected, t, ty, e.span)
+            }
             (ExprKind::Binary(Op::Cons, l, r), Val::TyCon(id, args)) if Some(*id) == self.g.well_known.list => {
                 // Checked, so that the element type is the expected one (#554).
                 let elem = args[0].clone();
-                let lt = self.check(cx, l, &elem, false);
-                let rt = self.check(cx, r, &exp, false);
+                let start = self.once_lifted.len();
+                let lt = self.check_part(cx, l, &elem);
+                let rt = self.check_part(cx, r, &exp);
                 let et = quote(&self.g, cx.lvl(), &elem);
-                match self.g.well_known.cons {
+                let t = match self.g.well_known.cons {
                     Some(c) => Tm::ConApp(c, vec![et, lt, rt]),
                     None => Tm::Error,
+                };
+                let parts = self.once_lifted.split_off(start);
+                if !parts.is_empty() {
+                    let head = self.or_once_all(cx, &elem, parts.iter().filter(|p| p.span == l.span).map(|p| p.given.clone()));
+                    let rest = parts.iter().filter(|p| p.span == r.span).map(|p| p.given.clone());
+                    let given = self.or_once_all(cx, &Val::TyCon(*id, Rc::from(vec![head])), rest);
+                    self.once_holder(cx, expected, &given, &t, e.span, tail, parts);
                 }
+                t
             }
             (ExprKind::List(items), Val::TyCon(id, args)) if Some(*id) == self.g.well_known.list => {
                 let elem = args[0].clone();
-                let ts: Vec<Tm> = items.iter().map(|it| self.check(cx, it, &elem, false)).collect();
-                self.list_tm(cx, &elem, ts)
+                let start = self.once_lifted.len();
+                let ts: Vec<Tm> = items.iter().map(|it| self.check_part(cx, it, &elem)).collect();
+                let t = self.list_tm(cx, &elem, ts);
+                let parts = self.once_lifted.split_off(start);
+                if !parts.is_empty() {
+                    let given = Val::TyCon(*id, Rc::from(vec![self.or_once_all(cx, &elem, parts.iter().map(|p| p.given.clone()))]));
+                    self.once_holder(cx, expected, &given, &t, e.span, tail, parts);
+                }
+                t
             }
             (ExprKind::Tuple(items), Val::TupleTy(tys)) if items.len() == tys.len() => {
-                let ts = items.iter().zip(tys.iter().cloned()).map(|(it, t)| self.check(cx, it, &t, false)).collect();
-                Tm::Tuple(ts)
+                let start = self.once_lifted.len();
+                let ts = items.iter().zip(tys.iter().cloned()).map(|(it, t)| self.check_part(cx, it, &t)).collect();
+                let t = Tm::Tuple(ts);
+                let parts = self.once_lifted.split_off(start);
+                if !parts.is_empty() {
+                    let given = Val::TupleTy(
+                        items.iter().zip(tys.iter()).map(|(it, ty)| self.or_once_all(cx, ty, parts.iter().filter(|p| p.span == it.span).map(|p| p.given.clone()))).collect(),
+                    );
+                    self.once_holder(cx, expected, &given, &t, e.span, tail, parts);
+                }
+                t
             }
             (ExprKind::Tuple(items), Val::Univ(_)) => {
                 Tm::TupleTy(items.iter().map(|it| self.elab_type(cx, it)).collect())
@@ -297,6 +393,11 @@ impl Elab {
                 if matches!(e.kind, ExprKind::App(..)) && (dict || join.is_none() && !matches!(self.force(expected), Val::Neutral(Head::Meta(_), _))) {
                     self.app_expected = Some(unrefined.clone().unwrap_or_else(|| expected.clone()));
                 }
+                // A branch that is a computation of a given monad: the
+                // monad is solved first, what it gives is the branch's own.
+                if let Some(mo) = join.and_then(|m| self.join_monads.get(&m).cloned()).filter(|_| matches!(e.kind, ExprKind::App(..))) {
+                    self.app_expected = Some(self.computation_of(cx, mo));
+                }
                 // A lambda as a branch of an `if` or `match` whose type is
                 // inferred: its type says, at each arrow, whether it holds
                 // what must be used exactly once (§8.4); its parameters'
@@ -307,6 +408,9 @@ impl Elab {
                 let (t, ty) = self.infer(cx, e);
                 self.lam_doms = None;
                 self.app_expected = None;
+                // A call with `own` under a type parameter the type
+                // expected here decided (`lift_call`).
+                let lifted = self.once_call.take().filter(|(s, ..)| *s == e.span);
                 // A value whose type isn't known yet (a number literal bound
                 // by `let`), where a refinement alias isn't imposed on it (an
                 // operator's operand) or is checked by the call it is passed
@@ -336,12 +440,18 @@ impl Elab {
                 }
                 // A function used exactly once, where one that may be called
                 // any number of times is expected (§8.4).
-                if self.once_lost(cx.lvl(), &ty, expected) && !self.join_once(cx, expected, &ty) && !(tail && self.held_by_caller(cx.lvl(), &ty, expected)) {
+                let (given, args) = match lifted {
+                    Some((_, given, args)) => (given, Some(args)),
+                    None => (ty.clone(), None),
+                };
+                if self.once_lost(cx.lvl(), &given, expected) && !self.join_once(cx, expected, &given) && !(tail && self.held_by_caller(cx.lvl(), &given, expected)) {
                     match &mut self.own_later {
                         // Decided once the instance is known.
-                        Some((s, skipped)) if s.start <= e.span.start && e.span.end <= s.end && skipped.is_none() => *skipped = Some((expected.clone(), ty.clone(), t.clone(), e.span, tail)),
-                        _ => self.once_into_many(cx, expected, &ty, &t, e.span, tail),
+                        Some((s, skipped)) if s.start <= e.span.start && e.span.end <= s.end && skipped.is_none() => *skipped = Some((expected.clone(), given.clone(), t.clone(), e.span, tail)),
+                        _ => self.once_into_many(cx, expected, &given, &t, e.span, tail),
                     }
+                } else if let Some(args) = args {
+                    self.once_unlifted(args);
                 }
                 // A refinement inside a type argument is never gained (#554).
                 // An instance's function with a signature of its own, in its
@@ -692,7 +802,9 @@ impl Elab {
                 // A lambda's results are not the function's.
                 let saved_post = self.post_target.take();
                 let saved_result = std::mem::replace(&mut self.fn_result, false);
+                let saved_lam = self.lam_body.take();
                 let (bt, bty) = self.infer(cx, &body);
+                self.lam_body = saved_lam;
                 let bty = crate::core::strengthen(&self.g, &bty, start);
                 // An action holding a resource, as the lambda's result, is
                 // an action: each call holds what the lambda and its
@@ -740,13 +852,9 @@ impl Elab {
                 }
                 let facts = cx.facts.len();
                 let t = self.check(cx, e, &mv, false);
-                let branches = m.and_then(|m| self.joins.remove(&m)).unwrap_or_default();
-                if branches.is_empty() {
-                    return (t, mv);
-                }
-                match self.join_branches(cx, facts, &branches) {
-                    Some(ty) => (t, ty),
-                    None => (t, self.first_branch_type(&branches)),
+                match m {
+                    Some(m) => (t, self.joined_type(cx, facts, m, &mv)),
+                    None => (t, mv),
                 }
             }
             ExprKind::Par(items) => {
@@ -912,7 +1020,7 @@ impl Elab {
             Some(e) => (vec![Some(e.p)], e.cond.map(|c| (0, c)).into_iter().collect()),
             None => (vec![], vec![]),
         };
-        self.calls.push(CallRec { caller, callee: d, args, same: Vec::new(), span, conds });
+        self.calls.push(CallRec { caller, callee: d, args, same: Vec::new(), span, conds, through: None });
     }
 
     pub fn sym_term(&mut self, _cx: &Cx, s: Sym, span: Span) -> (Tm, Val) {
@@ -1053,10 +1161,24 @@ impl Elab {
 
     fn elab_app(&mut self, cx: &mut Cx, e: &Expr) -> (Tm, Val) {
         let want = self.app_expected.take();
+        let checked = want.is_some();
         let saved_checks = std::mem::replace(&mut self.head_checks_aliases, false);
+        let start = self.once_lifted.len();
         let r = self.elab_app_inner(cx, e, want);
         self.head_checks_aliases = saved_checks;
-        self.action_holding(cx, r)
+        let (t, ty) = self.action_holding(cx, r);
+        // An argument given `own` under a type parameter of the callee
+        // that the type expected of the call decided (§8.4): the call has
+        // `own` there, and the loss is that type's, reported where the
+        // call is checked against it.
+        let lifted = self.once_lifted.split_off(start);
+        if !lifted.is_empty() {
+            match self.lift_call(cx, &t, &ty, &lifted).filter(|_| checked) {
+                Some(given) => self.once_call = Some((e.span, given, lifted)),
+                None => self.once_unlifted(lifted),
+            }
+        }
+        (t, ty)
     }
 
     /// `ty`, the type of `t`, a use of class function `f` given its
@@ -1382,7 +1504,14 @@ impl Elab {
                     }
                 }
             }
-            let saved_dest = self.arg_dest.replace((a.span, self.src_text(head.span), param, callee_con));
+            let dest = super::ArgDest {
+                span: a.span,
+                callee: self.src_text(head.span),
+                param,
+                head: matches!(ft.head(), Tm::Con(_) | Tm::Def(_)).then(|| ft.head().clone()),
+                k,
+            };
+            let saved_dest = self.arg_dest.replace(dest);
             let (t2, ty2) = self.apply_one_as(cx, t, ty, head.span, a, expected, elem, ready.remove(&k));
             // Given `own` where the instance, known now, takes it so: one
             // use. Where it doesn't, the loss is reported now.
@@ -1444,6 +1573,55 @@ impl Elab {
             }
             _ => false,
         }
+    }
+
+    /// An unknown type that values (an `if`'s or `match`'s branches) are
+    /// checked against to decide it together: their join (§7.5), which
+    /// `joined_type` gives once they are checked. `earlier`: what earlier
+    /// values of the join gave it (a part of earlier branches' type),
+    /// without its refinements, which the join decides.
+    pub fn join_placeholder(&mut self, cx: &Cx, earlier: Option<&Val>) -> (Val, MetaId) {
+        let mv = self.fresh_meta_val(cx);
+        let Val::Neutral(Head::Meta(m), _) = &mv else { unreachable!("a fresh unknown") };
+        let m = *m;
+        self.joins.insert(m, Vec::new());
+        if let Some(ty) = earlier {
+            let _ = unify(&self.g, cx.lvl(), &mv, &self.join_skeleton(ty));
+        }
+        (mv, m)
+    }
+
+    /// The join of the values checked against `mv`, the unknown `m` from
+    /// `join_placeholder` (`facts`: the facts in scope where it was made);
+    /// `mv` itself where none gave it a type of its own (each was checked
+    /// against it, as a number against `Int`).
+    pub fn joined_type(&mut self, cx: &Cx, facts: usize, m: MetaId, mv: &Val) -> Val {
+        let branches = self.joins.remove(&m).unwrap_or_default();
+        if branches.is_empty() {
+            return mv.clone();
+        }
+        match self.join_branches(cx, facts, &branches) {
+            Some(ty) => ty,
+            None => self.first_branch_type(&branches),
+        }
+    }
+
+    /// A branch built of parts each joined by itself (a tuple, a list), its
+    /// term `t` and type `ty`: one of the values the join `expected` is
+    /// of, as a branch whose type is inferred is.
+    fn branch_of_parts(&mut self, cx: &Cx, expected: &Val, t: Tm, ty: Val, span: Span) -> Tm {
+        let shared = self.join_skeleton(&ty);
+        if !self.unify_at(cx, expected, &shared, span, "this expression") {
+            return Tm::Error;
+        }
+        if self.once_lost(cx.lvl(), &ty, expected) && !self.join_once(cx, expected, &ty) {
+            self.once_into_many(cx, expected, &ty, &t, span, false);
+        }
+        if let Some(m) = self.join_of(expected) {
+            self.joins.entry(m).or_default().push(super::join::JoinBranch { ty: ty.clone(), cx: cx.clone(), tm: t.clone(), span });
+        }
+        self.last_inferred = Some(ty);
+        t
     }
 
     /// The type of `t`, a function applied to some of its arguments: a
@@ -3555,6 +3733,10 @@ impl Elab {
         // A lambda's results are not the function's.
         let saved_post = self.post_target.take();
         let saved_result = std::mem::replace(&mut self.fn_result, false);
+        // A loss of `own` in its result is the lambda's (`OnceLift`); a `do`
+        // block's line's rest of the block has no result of its own.
+        let saved_lam = std::mem::replace(&mut self.lam_body, (!do_line).then_some(span));
+        let start = self.once_lifted.len();
         let t = if simple {
             self.arm_body(cx, rest, &body_ty, true)
         } else {
@@ -3562,6 +3744,20 @@ impl Elab {
             let arm = vec![(p.clone(), None, rest)];
             self.elab_match(cx, &scrut, arm, Some(&body_ty), true, p.span).0
         };
+        self.lam_body = saved_lam;
+        // Its result's type with `own` wherever a result has it, in the
+        // lambda's scope: a type mentioning what the body binds stays
+        // where it was found.
+        let (results, inner): (Vec<_>, Vec<_>) = self.once_lifted.split_off(start).into_iter().partition(|r| {
+            let mut fv = std::collections::BTreeSet::new();
+            crate::core::free_vars(&quote(&self.g, r.cx.lvl(), &r.given), 0, &mut fv);
+            fv.iter().all(|i| r.cx.lvl() - 1 - i < cx.lvl())
+        });
+        self.once_unlifted(inner);
+        let result = (!results.is_empty()).then(|| {
+            let r = self.or_once_all(cx, &body_ty, results.iter().map(|r| r.given.clone()));
+            (quote(&self.g, cx.lvl(), &r), results)
+        });
         self.post_target = saved_post;
         self.fn_result = saved_result;
         self.givens.truncate(givens_before);
@@ -3598,12 +3794,24 @@ impl Elab {
                 return lam;
             }
         }
-        if !once && self.holds_once(cx, &lam, 0).is_some() {
-            let given = match quote(&self.g, cx.lvl(), exp) {
-                Tm::Pi(x, m, i, a, b, _) => self.eval(cx, &Tm::Pi(x, m, i, a, b, true)),
-                _ => exp.clone(),
-            };
-            self.once_into_many(cx, exp, &given, &lam, span, tail);
+        // What it holds, and its result: the lambda's type has `own` where
+        // either needs it.
+        let holds = !once && self.holds_once(cx, &lam, 0).is_some();
+        match (quote(&self.g, cx.lvl(), exp), result) {
+            (Tm::Pi(x, m, i, a, b, o), result) if holds || result.is_some() => {
+                let (b, results) = match result {
+                    Some((r, results)) => (Rc::new(r), results),
+                    None => (b, Vec::new()),
+                };
+                let given = self.eval(cx, &Tm::Pi(x, m, i, a, b, o || holds));
+                if results.is_empty() {
+                    self.once_into_many(cx, exp, &given, &lam, span, tail);
+                } else {
+                    self.once_holder(cx, exp, &given, &lam, span, tail, results);
+                }
+            }
+            (_, Some((_, results))) => self.once_unlifted(results),
+            _ => {}
         }
         lam
     }
@@ -3680,15 +3888,15 @@ impl Elab {
         let block = self.do_monad.clone().filter(|m| !matches!(self.force(m), Val::Neutral(Head::Meta(_), _)));
         let (at, aty) = match block {
             Some(mo) if matches!(act.kind, ExprKind::Match(..) | ExprKind::If(..) | ExprKind::Block(..)) => {
-                let a = self.fresh_meta_val(cx);
-                let ty = crate::core::app(&self.g, mo, a, Icit::Expl);
-                // `Io`'s `bind` takes its line `own`: a branch may hold a
-                // resource (§8.4).
-                let ty = match self.force(&ty) {
-                    Val::TyCon(t, xs) if Some(t) == self.g.well_known.io && self.g.well_known.io_once.is_some() => Val::TyCon(self.g.well_known.io_once.unwrap(), xs),
-                    ty => ty,
-                };
-                (self.check(cx, act, &ty, false), ty)
+                // What it gives is its branches' join (§7.5): no branch
+                // decides it before the others.
+                let ty = self.computation_of(cx, mo.clone());
+                let facts = cx.facts.len();
+                let (p, m) = self.join_placeholder(cx, Some(&ty));
+                self.join_monads.insert(m, mo);
+                let t = self.check(cx, act, &p, false);
+                self.join_monads.remove(&m);
+                (t, self.joined_type(cx, facts, m, &p))
             }
             _ => self.infer(cx, act),
         };
@@ -3730,6 +3938,18 @@ impl Elab {
         self.do_line_given = if self.is_action(&aty) { self.action_given(cx, &at) } else { None };
         let k = self.lambda_against(cx, pat.span, std::slice::from_ref(pat), ArmBody::Rest(rest, result), (m, &a, &c, once), &kexp, false);
         Tm::App(Rc::new(f1), Rc::new(k), Icit::Expl, kmult, crate::core::Pos::new(act.span))
+    }
+
+    /// A computation of the monad `mo` as a `do` block's line, giving a
+    /// type not known yet. `Io`'s `bind` takes its line `own`: it may hold
+    /// a resource (§8.4).
+    fn computation_of(&mut self, cx: &Cx, mo: Val) -> Val {
+        let a = self.fresh_meta_val(cx);
+        let ty = crate::core::app(&self.g, mo, a, Icit::Expl);
+        match self.force(&ty) {
+            Val::TyCon(t, xs) if Some(t) == self.g.well_known.io && self.g.well_known.io_once.is_some() => Val::TyCon(self.g.well_known.io_once.unwrap(), xs),
+            ty => ty,
+        }
     }
 
     /// Whether a `do` block's line of type `aty` may be a computation of
@@ -3871,7 +4091,9 @@ impl Elab {
     fn elab_when(&mut self, cx: &mut Cx, w: &ast::When) -> Tm {
         let saved = self.post_target.take();
         let saved_result = std::mem::replace(&mut self.fn_result, false);
+        let saved_lam = self.lam_body.take();
         let t = self.elab_when_inner(cx, w);
+        self.lam_body = saved_lam;
         self.post_target = saved;
         self.fn_result = saved_result;
         t

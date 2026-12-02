@@ -17,7 +17,7 @@ fn show x y term sched -> r : x~Cown String, y~Cown String, x != y, term~Term, s
             terminal.print_line (a ++ " " ++ b) term
             pure (a, b)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let System { term, sched } = sys
         c <- cown.new "left" sched

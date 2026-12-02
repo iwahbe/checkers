@@ -42,7 +42,7 @@ fn by_strings n piece -> r : n~Nat, piece~Array String, r~Array String
 fn by_list n piece -> r : n~Nat, piece~List Nat, r~List Nat
     if n == 0 then [0] else by_list (n - 1) piece ++ piece
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         line (by_atom 5) term

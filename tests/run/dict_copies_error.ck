@@ -21,7 +21,7 @@ fn drop_three xs -> n : Ord a, xs~List a, n~Nat
             if le x x then len xs - 3 else 0
         []     -> 0
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line "before" sys.term
         terminal.print_line (debug (drop_three [1, 2])) sys.term
