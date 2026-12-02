@@ -1708,14 +1708,25 @@ impl Elab {
         }
     }
 
+    /// A type headed by an alias (`type T = …`, a refinement or not).
+    pub fn is_alias(&self, v: &Val) -> bool {
+        matches!(v, Val::Neutral(Head::Def(d), _) if self.alias_subject.contains_key(d))
+    }
+
     /// A type with type functions at its head computed (`values (Last ?a)`
     /// is `?a`), stopping at an alias, whose name carries facts (`Nat`):
     /// for the types of variables a pattern or `let` binds (#662).
     pub fn reduce_type(&self, v: &Val) -> Val {
+        self.reduce_type_to(v, false)
+    }
+
+    /// `reduce_type`, stopping at any alias with `every_alias`, one
+    /// without a refinement too (`Bytes`): how a message shows a type.
+    fn reduce_type_to(&self, v: &Val, every_alias: bool) -> Val {
         let mut v = crate::core::force_meta(&self.g, v.clone());
         // However many: unfolding ends (see `core::unfold`).
         while let Val::Neutral(Head::Def(d), _) = &v {
-            if self.alias_preds.contains_key(d) {
+            if self.alias_preds.contains_key(d) || (every_alias && self.alias_subject.contains_key(d)) {
                 break;
             }
             match crate::core::unfold(&self.g, &v) {
@@ -1898,18 +1909,20 @@ impl Elab {
     }
 
     /// A type for a message: computed (`BadPlaceholder`, not the call that
-    /// gives it), but a refinement alias by its name (`Nat`, not `Int`).
+    /// gives it), but an alias by its name and arguments, as written
+    /// (`Nat`, not `Int`; `Bytes`, not `Array U8`), the one a type
+    /// function gives too.
     pub fn show_written(&self, cx: &Cx, v: &Val) -> String {
-        let t = quote(&self.g, cx.lvl(), v);
-        match crate::core::head_def(&t) {
-            Some(d) if self.alias_preds.contains_key(&d) => self.show_val(cx, v),
+        let r = self.reduce_type_to(v, true);
+        if self.is_alias(&r) {
+            return self.show_val(cx, &r);
+        }
+        match self.force(v) {
             // Stuck on an unknown: as written (`values s Int`), not `match s …`.
-            _ => match self.force(v) {
-                Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, Elim::Case(..))) => self.show_val(cx, v),
-                // A class's type at a type parameter (#133): `Display.Options a`.
-                Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, Elim::Field(c, i) if self.g.is_type_field(*c, *i))) => self.show_val(cx, v),
-                f => self.show_val(cx, &f),
-            },
+            Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, Elim::Case(..))) => self.show_val(cx, v),
+            // A class's type at a type parameter (#133): `Display.Options a`.
+            Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, Elim::Field(c, i) if self.g.is_type_field(*c, *i))) => self.show_val(cx, v),
+            f => self.show_val(cx, &f),
         }
     }
 
@@ -2733,6 +2746,10 @@ impl Elab {
     /// A resource's type for a message: a computed type (`pipe_end Pipe`) is
     /// shown as what it computes to (`File`); an alias keeps its name.
     pub fn show_resource(&self, cx: &Cx, ty: &Val) -> String {
+        let r = self.reduce_type_to(ty, true);
+        if self.is_alias(&r) {
+            return self.show_val(cx, &r);
+        }
         match force_meta(&self.g, ty.clone()) {
             Val::Neutral(Head::Def(_), _) | Val::Neutral(Head::Prim(..), _) => {
                 let f = self.force(ty);
@@ -4097,10 +4114,10 @@ impl Elab {
                 _ => false,
             };
             if !ok {
-                // A refinement alias by its name (`Small`, not `Nat`), as in E0201.
+                // An alias by its name (`Small`, not `Nat`), as in E0201.
                 let declared = quote(&self.g, d.lvl, &d.ty);
                 let shown_tm = match crate::core::head_def(&declared) {
-                    Some(a) if self.alias_preds.contains_key(&a) => declared,
+                    Some(a) if self.alias_subject.contains_key(&a) => declared,
                     // A class's type as written (`Seq.Elem s`), not its dictionary's field.
                     _ if self.g.reads_type_field(&t) => declared,
                     _ => quote(&self.g, d.lvl, &t),

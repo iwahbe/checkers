@@ -842,7 +842,7 @@ impl Elab {
             Val::Error => return value,
             Val::Pi(..) => {}
             _ => {
-                let shown = self.show_val(&cx, ty);
+                let shown = self.show_written(&cx, ty);
                 let help = "declare it with `fn main args sys -> code`";
                 self.report_main(vec![format!("`main` is `{shown}`, not a function")], at, Some(help));
                 return value;
@@ -906,7 +906,7 @@ impl Elab {
         } else {
             for ((name, have), (want, shown)) in params.iter().zip([(args, "List Bytes"), (system, "System")]) {
                 if unify(&self.g, lvl, &want, have).is_err() {
-                    let is = self.show_val(cx, have);
+                    let is = self.show_written(cx, have);
                     let why = if crate::core::plain(&is) == "Bool" { " (a name alone among the constraints is a condition, so a `Bool`)" } else { "" };
                     wrong.push(format!("`{name}` is `{is}`, not `{shown}`{why}"));
                 } else if self.has_precondition(have) {
@@ -917,7 +917,7 @@ impl Elab {
         // An action giving the exit code (§8.2).
         let action = self.ty_val(wk.io, vec![exit]);
         if unify(&self.g, lvl, &action, res).is_err() {
-            wrong.push(format!("`{result_name}` is `{}`, not `Io ExitCode`", self.show_val(cx, res)));
+            wrong.push(format!("`{result_name}` is `{}`, not `Io ExitCode`", self.show_written(cx, res)));
         }
         wrong
     }
@@ -1059,8 +1059,8 @@ impl Elab {
                 self.unify_at(cx, &Val::Univ(0), &ty, e.span, "this");
                 t
             }
-            other => {
-                let shown = self.show_val(cx, &other);
+            _ => {
+                let shown = self.show_written(cx, &ty);
                 self.err(
                     Diagnostic::error("E0202", format!("expected a type, found a value of type `{shown}`"), e.span)
                         .with_help("after `~` write a type, such as `Nat` or `List String`"),

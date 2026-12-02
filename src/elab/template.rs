@@ -172,10 +172,11 @@ impl Elab {
         if matches!(t0, Tm::Error) {
             return (Tm::Error, Val::Error);
         }
+        let written = ty0.clone();
         let ty0 = self.reduce_type(&ty0);
         if !self.may_be_formatter(cx, &ty0) {
             if !matches!(ty0, Val::Error) {
-                let shown = self.show_val(cx, &ty0);
+                let shown = self.show_written(cx, &written);
                 let tag_text = self.src_text(ts);
                 let param = matches!(self.force(&ty0), Val::Neutral(Head::Var(_), _));
                 let help = if param {
