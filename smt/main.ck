@@ -27,6 +27,7 @@ module main
 import std.system (System, ExitCode, Success, Failure)
 import std.terminal (Term)
 import std.files
+import std.io (Io)
 import std.files (Fs, Entry)
 import std.string
 import std.bytes
@@ -42,7 +43,27 @@ import solve (Valid, Invalid, Unknown)
 
 let USAGE = "usage: main [-in] < QUERY\n       main parse < QUERY\n       main clauses < QUERY\n       main why < QUERY\n       main roundtrip DIR...\n       main reserved\n       main compare [--z3 PROGRAM] [--baseline FILE] [--changed FILE] [--save FILE] DIR\n       main models [--terminating] [--z3 PROGRAM] DIR...\n       main model [--terminating] QUERY ANSWER"
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    match texts args
+        Ok text -> command text sys
+        Err b   ->
+            do
+                terminal.eprint_line ("main: the argument " ++ string.debug b ++ " isn't UTF-8") sys.term
+                pure (Failure 2)
+
+# Each argument as text, or `Err b` with the first, `b`, that isn't UTF-8.
+fn texts args -> r : args~List Bytes, r~Result Bytes (List String)
+    match args
+        []        -> Ok []
+        b :: rest ->
+            match string.from_utf8 b
+                None   -> Err b
+                Some s ->
+                    match texts rest
+                        Ok ss -> Ok (s :: ss)
+                        Err e -> Err e
+
+fn command args sys -> code : args~List String, sys~System, code~Io ExitCode
     match args
         []                               -> answer_stdin sys.term
         ["-in"]                          -> answer_stdin sys.term
@@ -52,77 +73,106 @@ export fn main args sys -> code : args~List String, sys~System, code~ExitCode
         "compare" :: rest                -> compare.run rest sys.term sys.fs sys.proc sys.clock
         "roundtrip" :: dirs              -> roundtrip dirs sys.term sys.fs
         ["reserved"]                     ->
-            let _ = terminal.write_bytes reserved.listing sys.term
-            Success
-        "models" :: dirs                 -> if models.run dirs sys.term sys.fs sys.proc then Success else Failure 1
+            do
+                terminal.write_bytes reserved.listing sys.term
+                pure Success
+        "models" :: dirs                 ->
+            do
+                ok <- models.run dirs sys.term sys.fs sys.proc
+                pure (if ok then Success else Failure 1)
         ["model", q, a]                  -> model_one q a False sys.term sys.fs
         ["model", "--terminating", q, a] -> model_one q a True sys.term sys.fs
         _                                ->
-            let _ = terminal.eprint_line USAGE sys.term
-            Failure 2
+            do
+                terminal.eprint_line USAGE sys.term
+                pure (Failure 2)
 
-fn model_one query ans terminating io fs -> code : query~String, ans~String, terminating~Bool, io~Term, fs~Fs, code~ExitCode
-    match (files.read query fs, files.read ans fs)
-        (Ok src, Ok z3) ->
-            let _ = terminal.write_bytes (models.one src z3 terminating) io
-            Success
-        (Err e, _)      ->
-            let _ = terminal.eprint_line ("error: " ++ query ++ ": " ++ files.describe e) io
-            Failure 2
-        (_, Err e)      ->
-            let _ = terminal.eprint_line ("error: " ++ ans ++ ": " ++ files.describe e) io
-            Failure 2
+fn model_one query ans terminating io fs -> code : query~String, ans~String, terminating~Bool, io~Term, fs~Fs,
+                                                   code~Io ExitCode
+    do
+        q <- files.read query fs
+        a <- files.read ans fs
+        match (q, a)
+            (Ok src, Ok z3) ->
+                do
+                    terminal.write_bytes (models.one src z3 terminating) io
+                    pure Success
+            (Err e, _)      ->
+                do
+                    terminal.eprint_line ("error: " ++ query ++ ": " ++ files.describe e) io
+                    pure (Failure 2)
+            (_, Err e)      ->
+                do
+                    terminal.eprint_line ("error: " ++ ans ++ ": " ++ files.describe e) io
+                    pure (Failure 2)
 
 fn error_line src e -> r : src~Bytes, e~smtlib.Error src, r~Bytes
     b"(error \"" ++ smtlib.describe src e ++ b"\")\n"
 
-fn parse_stdin io -> code : io~Term, code~ExitCode
-    match terminal.read_all io
-        Err e  ->
-            let _ = terminal.eprint_line ("error: standard input: " ++ files.describe e) io
-            Failure 2
-        Ok src ->
-            match smtlib.parse src
-                Ok q  ->
-                    let _ = terminal.write_bytes (smtlib.render q) io
-                    Success
-                Err e ->
-                    let _ = terminal.write_bytes (error_line src e) io
-                    Failure 1
+# Standard input's bytes, or, having said why it can't be read, none.
+fn stdin io -> r : io~Term, r~Io (Option Bytes)
+    do
+        read <- terminal.read_all io
+        match read
+            Ok src -> pure (Some src)
+            Err e  ->
+                do
+                    terminal.eprint_line ("error: standard input: " ++ files.describe e) io
+                    pure None
+
+fn parse_stdin io -> code : io~Term, code~Io ExitCode
+    do
+        input <- stdin io
+        match input
+            None     -> pure (Failure 2)
+            Some src ->
+                match smtlib.parse src
+                    Ok q  ->
+                        do
+                            terminal.write_bytes (smtlib.render q) io
+                            pure Success
+                    Err e ->
+                        do
+                            terminal.write_bytes (error_line src e) io
+                            pure (Failure 1)
 
 # Our answer to the query on standard input, as Z3 writes its own; exit
 # status 1 if the output ends with an error, as Z3's does.
-fn answer_stdin io -> code : io~Term, code~ExitCode
-    match terminal.read_all io
-        Err e  ->
-            let _ = terminal.eprint_line ("error: standard input: " ++ files.describe e) io
-            Failure 2
-        Ok src ->
-            match smtlib.parse src
-                Ok q  ->
-                    let a = reply.answer q
-                    let _ = terminal.write_bytes (reply.write src q a) io
-                    if reply.has_error q a then Failure 1 else Success
-                Err e ->
-                    let _ = terminal.write_bytes (error_line src e) io
-                    Failure 1
+fn answer_stdin io -> code : io~Term, code~Io ExitCode
+    do
+        input <- stdin io
+        match input
+            None     -> pure (Failure 2)
+            Some src ->
+                match smtlib.parse src
+                    Ok q  ->
+                        let a = reply.answer q
+                        do
+                            terminal.write_bytes (reply.write src q a) io
+                            pure (if reply.has_error q a then Failure 1 else Success)
+                    Err e ->
+                        do
+                            terminal.write_bytes (error_line src e) io
+                            pure (Failure 1)
 
 # Our answer to the query on standard input, with the size of its
 # refutation or why we gave up. Exit status 1 if it doesn't read.
-fn why_stdin io -> code : io~Term, code~ExitCode
-    match terminal.read_all io
-        Err e  ->
-            let _ = terminal.eprint_line ("error: standard input: " ++ files.describe e) io
-            Failure 2
-        Ok src ->
-            match smtlib.parse src
-                Ok q  ->
-                    let out = solve.solve (solve.prepare q.context) q.goal reply.LIMITS
-                    let _ = terminal.write_bytes (why out.answer out.learned out.rounds) io
-                    Success
-                Err e ->
-                    let _ = terminal.write_bytes (error_line src e) io
-                    Failure 1
+fn why_stdin io -> code : io~Term, code~Io ExitCode
+    do
+        input <- stdin io
+        match input
+            None     -> pure (Failure 2)
+            Some src ->
+                match smtlib.parse src
+                    Ok q  ->
+                        let out = solve.solve (solve.prepare q.context) q.goal reply.LIMITS
+                        do
+                            terminal.write_bytes (why out.answer out.learned out.rounds) io
+                            pure Success
+                    Err e ->
+                        do
+                            terminal.write_bytes (error_line src e) io
+                            pure (Failure 1)
 
 fn why a learned rounds -> r : a~solve.Answer c goal, learned~Nat, rounds~Nat, r~Bytes
     match a
@@ -135,24 +185,27 @@ fn why a learned rounds -> r : a~solve.Answer c goal, learned~Nat, rounds~Nat, r
 # The clauses `solve` searches for the query on standard input, in DIMACS
 # form: atom `v` is variable `v + 1`. Exit status 1 if the query doesn't
 # read or the clauses take more work than `solve` may do.
-fn clauses_stdin io -> code : io~Term, code~ExitCode
-    match terminal.read_all io
-        Err e  ->
-            let _ = terminal.eprint_line ("error: standard input: " ++ files.describe e) io
-            Failure 2
-        Ok src ->
-            match smtlib.parse src
-                Ok q  ->
-                    match solve.clauses_of (solve.prepare q.context) q.goal reply.LIMITS
-                        Some cs ->
-                            let _ = terminal.write_bytes (dimacs cs) io
-                            Success
-                        None    ->
-                            let _ = terminal.eprint_line "error: out of work making the clauses" io
-                            Failure 1
-                Err e ->
-                    let _ = terminal.write_bytes (error_line src e) io
-                    Failure 1
+fn clauses_stdin io -> code : io~Term, code~Io ExitCode
+    do
+        input <- stdin io
+        match input
+            None     -> pure (Failure 2)
+            Some src ->
+                match smtlib.parse src
+                    Ok q  ->
+                        match solve.clauses_of (solve.prepare q.context) q.goal reply.LIMITS
+                            Some cs ->
+                                do
+                                    terminal.write_bytes (dimacs cs) io
+                                    pure Success
+                            None    ->
+                                do
+                                    terminal.eprint_line "error: out of work making the clauses" io
+                                    pure (Failure 1)
+                    Err e ->
+                        do
+                            terminal.write_bytes (error_line src e) io
+                            pure (Failure 1)
 
 fn dimacs cs -> r : cs~solve.Clauses, r~Bytes
     let header = b"p cnf " ++ smtlib.numeral cs.atoms ++ b" " ++ smtlib.numeral (list.length cs.clauses) ++ b"\n"
@@ -166,73 +219,85 @@ record Tally
     read~Nat
     same~Nat
 
-fn roundtrip dirs io fs -> code : dirs~List String, io~Term, fs~Fs, code~ExitCode
-    match in_dirs dirs io fs (Tally 0 0)
-        None   -> Failure 2
-        Some t ->
-            let summary = string.concat [string.display t.read [], " queries read, ", string.display t.same [], " round-trip, ",
-                                         string.display (t.read - t.same) [], " don't"]
-            let _ = terminal.print_line summary io
-            if t.same == t.read then Success else Failure 1
+fn roundtrip dirs io fs -> code : dirs~List String, io~Term, fs~Fs, code~Io ExitCode
+    do
+        counted <- in_dirs dirs io fs (Tally 0 0)
+        match counted
+            None   -> pure (Failure 2)
+            Some t ->
+                let summary = string.concat [string.display t.read [], " queries read, ", string.display t.same [], " round-trip, ",
+                                             string.display (t.read - t.same) [], " don't"]
+                do
+                    terminal.print_line summary io
+                    pure (if t.same == t.read then Success else Failure 1)
 
 # The queries of each of `dirs`, counted onto `t`; none if one can't be listed.
 fn in_dirs dirs io fs t -> r : dirs~List String, io~Term, fs~Fs, t~Tally, t.same <= t.read,
-                               r~Option (u~Tally, u.same <= u.read)
+                               r~Io (Option (u~Tally, u.same <= u.read))
     match dirs
-        []          -> Some t
+        []          -> pure (Some t)
         dir :: rest ->
-            match files.list dir fs
-                Err e ->
-                    let _ = terminal.eprint_line ("error: " ++ dir ++ ": " ++ files.describe e) io
-                    None
-                Ok es -> in_dirs rest io fs (each dir es io fs t)
+            do
+                listed <- files.list dir fs
+                match listed
+                    Err e ->
+                        do
+                            terminal.eprint_line ("error: " ++ dir ++ ": " ++ files.describe e) io
+                            pure None
+                    Ok es ->
+                        do
+                            u <- each dir es io fs t
+                            in_dirs rest io fs u
 
 # Whether `name` is a query's file.
 fn is_query name -> r : name~String, r~Bool
     let b = string.bytes name
     len b > 5 and bytes.matches_at b (len b - 5) b".smt2"
 
-fn each dir es io fs t -> r : dir~String, es~List Entry, io~Term, fs~Fs, t~Tally, t.same <= t.read, r~Tally,
-                              r.same <= r.read
+fn each dir es io fs t -> r : dir~String, es~List Entry, io~Term, fs~Fs, t~Tally, t.same <= t.read,
+                              r~Io (u~Tally, u.same <= u.read)
     match es
-        []        -> t
+        []        -> pure t
         e :: rest ->
             if e.dir or not (is_query e.name)
                 each dir rest io fs t
             else
                 let path = dir ++ "/" ++ e.name
-                let ok = one path io fs
-                each dir rest io fs (Tally (t.read + 1) (if ok then t.same + 1 else t.same))
+                do
+                    ok <- one path io fs
+                    each dir rest io fs (Tally (t.read + 1) (if ok then t.same + 1 else t.same))
 
 # Whether the query at `path` reads, and writing it gives it back; if not,
 # say why.
-fn one path io fs -> ok : path~String, io~Term, fs~Fs, ok~Bool
-    match files.read path fs
-        Err e  -> report path (string.bytes (files.describe e)) io
-        Ok src ->
-            match smtlib.parse src
-                Err e -> report path (smtlib.describe src e) io
-                Ok q  ->
-                    let out = smtlib.render q
-                    match (smtlib.read src, smtlib.read out)
-                        (Ok a, Ok b) ->
-                            let sig = term.signature q.context
-                            match first_difference sig (smtlib.shapes a) (smtlib.shapes b) 1
-                                None           ->
-                                    # What was written must read back as the same query.
-                                    match smtlib.parse out
-                                        Err e -> report path (b"what was written doesn't read: " ++ smtlib.describe out e) io
-                                        Ok q2 ->
-                                            if same_query q q2
-                                                True
-                                            else
-                                                report path b"what was written reads as a different query" io
-                                Some (n, x, y) ->
-                                    let what = b"command " ++ smtlib.numeral n ++ b" differs\n  read:    " ++ shown x
-                                               ++ b"\n  written: " ++ shown y
-                                    report path what io
-                        (_, Err e)   -> report path (b"what was written doesn't read: " ++ smtlib.describe out e) io
-                        (Err e, _)   -> report path (smtlib.describe src e) io
+fn one path io fs -> ok : path~String, io~Term, fs~Fs, ok~Io Bool
+    do
+        read <- files.read path fs
+        match read
+            Err e  -> report path (string.bytes (files.describe e)) io
+            Ok src ->
+                match smtlib.parse src
+                    Err e -> report path (smtlib.describe src e) io
+                    Ok q  ->
+                        let out = smtlib.render q
+                        match (smtlib.read src, smtlib.read out)
+                            (Ok a, Ok b) ->
+                                let sig = term.signature q.context
+                                match first_difference sig (smtlib.shapes a) (smtlib.shapes b) 1
+                                    None           ->
+                                        # What was written must read back as the same query.
+                                        match smtlib.parse out
+                                            Err e -> report path (b"what was written doesn't read: " ++ smtlib.describe out e) io
+                                            Ok q2 ->
+                                                if same_query q q2
+                                                    pure True
+                                                else
+                                                    report path b"what was written reads as a different query" io
+                                    Some (n, x, y) ->
+                                        let what = b"command " ++ smtlib.numeral n ++ b" differs\n  read:    " ++ shown x
+                                                   ++ b"\n  written: " ++ shown y
+                                        report path what io
+                            (_, Err e)   -> report path (b"what was written doesn't read: " ++ smtlib.describe out e) io
+                            (Err e, _)   -> report path (smtlib.describe src e) io
 
 # Whether two queries are the same: options, logic, commands, goal and its
 # place, and what follows `(check-sat)`.
@@ -254,6 +319,7 @@ fn first_difference sig xs ys n -> r : sig~term.Sig, xs~List Shape, ys~List Shap
         (x :: _, [])       -> Some (n, Some x, None)
         ([], y :: _)       -> Some (n, None, Some y)
 
-fn report path what io -> ok : path~String, what~Bytes, io~Term, ok~Bool
-    let _ = terminal.write_bytes (string.bytes path ++ b": " ++ what ++ b"\n") io
-    False
+fn report path what io -> ok : path~String, what~Bytes, io~Term, ok~Io Bool
+    do
+        terminal.write_bytes (string.bytes path ++ b": " ++ what ++ b"\n") io
+        pure False

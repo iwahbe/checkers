@@ -159,17 +159,18 @@ export fn domain_in us u args -> d : us~List (Sort, Nat), u~Nat, args~List Sort,
 # `us`; `None` if it is an array with no normal form (a `store` or a
 # `lambda` over an index sort whose elements aren't known): that value is
 # not determined.
-export fn value_of c us s e -> r : c~Context, us~List (Sort, Nat), s~Sort, e~SExpr src, r~Result (Option Value) Bytes
-    let t = try printed.checked (names_with c us) [] s e
-    match printed.eval (defs_with c us) 0 [] t
-        Ok v  -> Ok (Some v)
-        Err w -> if w == printed.NO_NORMAL_FORM or w == printed.INDEX_USED then Ok None else Err w
+export fn value_of c us s e -> r : c~Context, us~List (Sort, Nat), s~Sort, e~SExpr src, r~Result Bytes (Option Value)
+    do
+        t <- printed.checked (names_with c us) [] s e
+        match printed.eval (defs_with c us) 0 [] t
+            Ok v  -> Ok (Some v)
+            Err w -> if w == printed.NO_NORMAL_FORM or w == printed.INDEX_USED then Ok None else Err w
 
 # The values printed for `terms` (in order, written `written` in the query)
 # in an answer whose S-expressions are `es`: `sat`, then the one
 # `(get-value …)` list, and nothing else.
 export fn printed c terms written es -> r : c~Context, terms~List Term, written~List Shape, es~List (SExpr src),
-                                            r~Result (List (Term, Value)) Bytes
+                                            r~Result Bytes (List (Term, Value))
     match es
         [Leaf (Symbol v False) _, vals] if v == b"sat" -> values_list c terms written vals [] True
         _ -> Err b"not `sat` and one `(get-value …)` list"
@@ -183,18 +184,19 @@ export fn printed c terms written es -> r : c~Context, terms~List Term, written~
 # with no normal form is left out: it is not determined.
 export fn values_list c terms written e us placed -> r : c~Context, terms~List Term, written~List Shape, e~SExpr src,
                                                          us~List (Sort, Nat), placed~Bool,
-                                                         r~Result (List (Term, Value)) Bytes
+                                                         r~Result Bytes (List (Term, Value))
     match e
         Node pairs _ ->
-            let ps = try pair_values c us terms written pairs
-            let m = model_of c us ps FUEL
-            match unplaced c m ps placed
-                Some w -> Err w
-                None   -> Ok ps
+            do
+                ps <- pair_values c us terms written pairs
+                let m = model_of c us ps FUEL
+                match unplaced c m ps placed
+                    Some w -> Err w
+                    None   -> Ok ps
         _            -> Err b"a `(get-value …)` answer that isn't a list"
 
 fn pair_values c us terms written pairs -> r : c~Context, us~List (Sort, Nat), terms~List Term, written~List Shape,
-                                               pairs~List (SExpr src), r~Result (List (Term, Value)) Bytes
+                                               pairs~List (SExpr src), r~Result Bytes (List (Term, Value))
     let sig = term.signature c
     match (terms, written, pairs)
         ([], [], [])                            -> Ok []
@@ -202,11 +204,12 @@ fn pair_values c us terms written pairs -> r : c~Context, us~List (Sort, Nat), t
             if smtlib.same sig w (smtlib.shape p)
                 match term.sort_of sig [] t
                     Ok s  ->
-                        let v = try value_of c us s e
-                        let more = try pair_values c us tr wr pr
-                        match v
-                            Some x -> Ok ((t, x) :: more)
-                            None   -> Ok more
+                        do
+                            v <- value_of c us s e
+                            more <- pair_values c us tr wr pr
+                            match v
+                                Some x -> Ok ((t, x) :: more)
+                                None   -> Ok more
                     Err _ -> Err b"a `get-value` term without a sort"
             else
                 Err b"a printed value for a term other than the one asked for there"

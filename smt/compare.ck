@@ -44,6 +44,7 @@ module compare
 import std.system (ExitCode, Success, Failure)
 import std.terminal (Term)
 import std.files
+import std.io (Io)
 import std.files (Fs, Entry)
 import std.proc
 import std.system (Proc, Clock)
@@ -71,7 +72,7 @@ record Options
     save~Option String
     dir~Option String
 
-fn options args o -> r : args~List String, o~Options, r~Result Options String
+fn options args o -> r : args~List String, o~Options, r~Result String Options
     match args
         "--z3" :: p :: rest       -> options rest (Options p o.baseline o.changed o.save o.dir)
         "--baseline" :: f :: rest -> options rest (Options o.z3 (Some f) o.changed o.save o.dir)
@@ -84,34 +85,46 @@ fn options args o -> r : args~List String, o~Options, r~Result Options String
         []                        -> Ok o
         _                         -> Err USAGE
 
-export fn run args io fs p clock -> code : args~List String, io~Term, fs~Fs, p~Proc, clock~Clock, code~ExitCode
+export fn run args io fs p clock -> code : args~List String, io~Term, fs~Fs, p~Proc, clock~Clock, code~Io ExitCode
     match options args (Options "z3" None None None None)
         Err e -> stop e io
         Ok o  ->
             match o.dir
                 None     -> stop USAGE io
                 Some dir ->
-                    match proc.run o.z3 ["-version"] b"" p
-                        Err e   -> stop ("error: can't run " ++ o.z3 ++ ": " ++ files.describe e) io
-                        Ok said ->
-                            match modules dir fs
-                                Err e -> stop ("error: " ++ dir ++ ": " ++ files.describe e) io
-                                Ok ms ->
-                                    match each_module dir ms o.z3 io fs p clock []
-                                        Err e -> stop e io
-                                        Ok rs -> report o dir (line_of said.stdout) (corpus_z3 dir fs) (list.reverse rs) io fs
+                    do
+                        version <- proc.run o.z3 ["-version"] b"" p
+                        match version
+                            Err e   -> stop ("error: can't run " ++ o.z3 ++ ": " ++ files.describe e) io
+                            Ok said ->
+                                do
+                                    listed <- modules dir fs
+                                    match listed
+                                        Err e -> stop ("error: " ++ dir ++ ": " ++ files.describe e) io
+                                        Ok ms ->
+                                            do
+                                                compared <- each_module dir ms o.z3 io fs p clock []
+                                                match compared
+                                                    Err e -> stop e io
+                                                    Ok rs ->
+                                                        do
+                                                            corpus <- corpus_z3 dir fs
+                                                            report o dir (line_of said.stdout) corpus (list.reverse rs) io fs
 
-fn stop message io -> code : message~String, io~Term, code~ExitCode
-    let _ = terminal.eprint_line message io
-    Failure 2
+fn stop message io -> code : message~String, io~Term, code~Io ExitCode
+    do
+        terminal.eprint_line message io
+        pure (Failure 2)
 
 # ── The corpus ───────────────────────────────────────────────────────────────
 
 # The corpus's modules, by name.
-fn modules dir fs -> r : dir~String, fs~Fs, r~Result (List String) files.IoError
-    match files.list dir fs
-        Err e -> Err e
-        Ok es -> Ok (list.sort (dirs es))
+fn modules dir fs -> r : dir~String, fs~Fs, r~Io (Result files.IoError (List String))
+    do
+        listed <- files.list dir fs
+        match listed
+            Err e -> pure (Err e)
+            Ok es -> pure (Ok (list.sort (dirs es)))
 
 fn dirs es -> r : es~List Entry, r~List String
     match es
@@ -131,47 +144,62 @@ fn hashes es -> r : es~List Entry, r~List String
                 hashes rest
 
 # The Z3 the corpus names, from its `z3-version`.
-fn corpus_z3 dir fs -> r : dir~String, fs~Fs, r~Bytes
-    match files.read (dir ++ "/z3-version") fs
-        Ok b  -> line_of b
-        Err _ -> b"(no z3-version)"
+fn corpus_z3 dir fs -> r : dir~String, fs~Fs, r~Io Bytes
+    do
+        read <- files.read (dir ++ "/z3-version") fs
+        match read
+            Ok b  -> pure (line_of b)
+            Err _ -> pure b"(no z3-version)"
 
 fn each_module dir ms z3 io fs p clock acc -> r : dir~String, ms~List String, z3~String, io~Term, fs~Fs, p~Proc,
                                                   clock~Clock,
-                                                  acc~List Outcome, r~Result (List Outcome) String
+                                                  acc~List Outcome, r~Io (Result String (List Outcome))
     match ms
-        []        -> Ok acc
+        []        -> pure (Ok acc)
         m :: rest ->
-            match files.list (dir ++ "/" ++ m) fs
-                Err e -> Err ("error: " ++ dir ++ "/" ++ m ++ ": " ++ files.describe e)
-                Ok es ->
-                    let acc2 = try each_query dir m (list.sort (hashes es)) z3 io fs p clock acc
-                    each_module dir rest z3 io fs p clock acc2
+            do
+                listed <- files.list (dir ++ "/" ++ m) fs
+                match listed
+                    Err e -> pure (Err ("error: " ++ dir ++ "/" ++ m ++ ": " ++ files.describe e))
+                    Ok es ->
+                        do
+                            compared <- each_query dir m (list.sort (hashes es)) z3 io fs p clock acc
+                            match compared
+                                Err e   -> pure (Err e)
+                                Ok acc2 -> each_module dir rest z3 io fs p clock acc2
 
 fn each_query dir m hs z3 io fs p clock acc -> r : dir~String, m~String, hs~List String, z3~String, io~Term,
-                                                   fs~Fs, p~Proc, clock~Clock, acc~List Outcome, r~Result (List Outcome) String
+                                                   fs~Fs, p~Proc, clock~Clock, acc~List Outcome,
+                                                   r~Io (Result String (List Outcome))
     match hs
-        []        -> Ok acc
+        []        -> pure (Ok acc)
         h :: rest ->
             let base = dir ++ "/" ++ m ++ "/" ++ h
-            match (files.read (base ++ ".smt2") fs, files.read (base ++ ".z3") fs)
-                (Err e, _)       -> Err ("error: " ++ base ++ ".smt2: " ++ files.describe e)
-                (_, Err e)       -> Err ("error: " ++ base ++ ".z3: " ++ files.describe e)
-                (Ok src, Ok rec) ->
-                    match proc.run z3 ["-in"] (src ++ b"(get-info :all-statistics)\n") p
-                        Err e   -> Err ("error: can't run " ++ z3 ++ ": " ++ files.describe e)
-                        Ok said ->
-                            # What `main` does to answer a query: read it, then answer it.
-                            let start = time.now clock
-                            let read = smtlib.parse src
-                            let ours = match read
-                                Err _ -> Unreadable
-                                Ok q  ->
-                                    let (a, w) = reply.solved q
-                                    Answered a w
-                            let took = time.since (time.now clock) start
-                            let o = outcome (m ++ "/" ++ h) read ours took (recorded rec) (z3_said said.stdout)
-                            each_query dir m rest z3 io fs p clock (o :: acc)
+            do
+                query <- files.read (base ++ ".smt2") fs
+                answer <- files.read (base ++ ".z3") fs
+                match (query, answer)
+                    (Err e, _)       -> pure (Err ("error: " ++ base ++ ".smt2: " ++ files.describe e))
+                    (_, Err e)       -> pure (Err ("error: " ++ base ++ ".z3: " ++ files.describe e))
+                    (Ok src, Ok rec) ->
+                        do
+                            ran <- proc.run z3 ["-in"] (src ++ b"(get-info :all-statistics)\n") p
+                            match ran
+                                Err e   -> pure (Err ("error: can't run " ++ z3 ++ ": " ++ files.describe e))
+                                Ok said ->
+                                    do
+                                        # What `main` does to answer a query: read it, then answer it.
+                                        start <- time.now clock
+                                        let read = smtlib.parse src
+                                        let ours = match read
+                                            Err _ -> Unreadable
+                                            Ok q  ->
+                                                let (a, w) = reply.solved q
+                                                Answered a w
+                                        finish <- time.now clock
+                                        let took = time.since finish start
+                                        let o = outcome (m ++ "/" ++ h) read ours took (recorded rec) (z3_said said.stdout)
+                                        each_query dir m rest z3 io fs p clock (o :: acc)
 
 # ── Z3's answers ─────────────────────────────────────────────────────────────
 
@@ -251,7 +279,7 @@ record Outcome
     was~Said
     limit~Option Nat
 
-fn outcome path read ours took was now -> r : path~String, read~Result Query (smtlib.Error src), ours~Ours,
+fn outcome path read ours took was now -> r : path~String, read~Result (smtlib.Error src) Query, ours~Ours,
                                               took~Duration, was~Said, now~Said, r~Outcome
     match read
         Err _ -> Outcome path (Row ours now.answer False) took now was None
@@ -332,7 +360,7 @@ fn bugs ts -> r : ts~List (String, (Row, Nat)), r~Nat
         (_, (row, n)) :: rest -> (if verdict row == "bug" then n else 0) + bugs rest
 
 fn report o dir z3 corpus os io fs -> code : o~Options, dir~String, z3~Bytes, corpus~Bytes, os~List Outcome,
-                                             io~Term, fs~Fs, code~ExitCode
+                                             io~Term, fs~Fs, code~Io ExitCode
     let ts = list.sort_as first (tally os [])
     let n = list.length os
     let header = ["Compared " ++ display n [] ++ " queries in " ++ dir ++ " with `" ++ o.z3 ++ " -in` (" ++ text z3
@@ -341,15 +369,16 @@ fn report o dir z3 corpus os io fs -> code : o~Options, dir~String, z3~Bytes, co
     let b = bugs ts
     let lines = header ++ table_lines ts ++ ["", "Bug rows: " ++ queries b ++ ".", ""] ++ work_lines os ++ [""]
                 ++ against_corpus os ++ [""]
-    let _ = terminal.print_line (string.concat (between lines)) io
     let current = list.sort_as first (rows_of os)
-    let saved = match o.save
-        None   -> True
-        Some f -> written f (string.concat (join_lines (tab_lines current))) io fs
-    let compared = match o.baseline
-        None   -> True
-        Some f -> against_baseline f o.changed current io fs
-    if not saved or not compared then Failure 2 else if b > 0 then Failure 1 else Success
+    do
+        terminal.print_line (string.concat (between lines)) io
+        saved <- match o.save
+            None   -> pure True
+            Some f -> written f (string.concat (join_lines (tab_lines current))) io fs
+        compared <- match o.baseline
+            None   -> pure True
+            Some f -> against_baseline f o.changed current io fs
+        pure (if not saved or not compared then Failure 2 else if b > 0 then Failure 1 else Success)
 
 # ── Work and time ────────────────────────────────────────────────────────────
 
@@ -478,28 +507,35 @@ fn join_lines ls -> r : ls~List String, r~List String
         []        -> []
         l :: rest -> l :: "\n" :: join_lines rest
 
-fn written path contents io fs -> ok : path~String, contents~String, io~Term, fs~Fs, ok~Bool
-    match files.write path (string.bytes contents) fs
-        Ok () -> True
-        Err e ->
-            let _ = terminal.eprint_line ("error: " ++ path ++ ": " ++ files.describe e) io
-            False
+fn written path contents io fs -> ok : path~String, contents~String, io~Term, fs~Fs, ok~Io Bool
+    do
+        wrote <- files.write path (string.bytes contents) fs
+        match wrote
+            Ok () -> pure True
+            Err e ->
+                do
+                    terminal.eprint_line ("error: " ++ path ++ ": " ++ files.describe e) io
+                    pure False
 
 # Compare the rows with the baseline in `path`; print how many changed, and
 # write them to `changed` if it is given.
 fn against_baseline path changed current io fs -> ok : path~String, changed~Option String,
-                                                       current~List (String, String), io~Term, fs~Fs, ok~Bool
-    match files.read path fs
-        Err e ->
-            let _ = terminal.eprint_line ("error: " ++ path ++ ": " ++ files.describe e) io
-            False
-        Ok b  ->
-            let before = list.sort_as first (parse_rows (split_lines b 0 0))
-            let diffs = changes before current
-            let _ = terminal.print_line ("Rows changed since " ++ path ++ ": " ++ display (list.length diffs) [] ++ ".") io
-            match changed
-                None   -> True
-                Some f -> written f (string.concat (join_lines diffs)) io fs
+                                                       current~List (String, String), io~Term, fs~Fs, ok~Io Bool
+    do
+        read <- files.read path fs
+        match read
+            Err e ->
+                do
+                    terminal.eprint_line ("error: " ++ path ++ ": " ++ files.describe e) io
+                    pure False
+            Ok b  ->
+                let before = list.sort_as first (parse_rows (split_lines b 0 0))
+                let diffs = changes before current
+                do
+                    terminal.print_line ("Rows changed since " ++ path ++ ": " ++ display (list.length diffs) [] ++ ".") io
+                    match changed
+                        None   -> pure True
+                        Some f -> written f (string.concat (join_lines diffs)) io fs
 
 fn parse_rows ls -> r : ls~List Bytes, r~List (String, String)
     match ls

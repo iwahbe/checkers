@@ -370,23 +370,25 @@ fn find_data_named sig n i -> r : sig~Sig, n~Name, i~Nat, i <= len sig.datatypes
         find_data_named sig n (i + 1)
 
 # The sort `e` writes, in `sig`.
-export fn sort_from sig e -> r : sig~Sig, e~SExpr src, r~Result Sort Bytes
+export fn sort_from sig e -> r : sig~Sig, e~SExpr src, r~Result Bytes Sort
     match e
         Leaf (Symbol n q) _                  -> named sig n q []
         Node (Leaf (Symbol n q) _ :: args) _ ->
-            let ss = try sorts_from sig args
-            named sig n q ss
+            do
+                ss <- sorts_from sig args
+                named sig n q ss
         _                                    -> Err b"a sort this reader doesn't know"
 
-fn sorts_from sig es -> r : sig~Sig, es~List (SExpr src), r~Result (List Sort) Bytes
+fn sorts_from sig es -> r : sig~Sig, es~List (SExpr src), r~Result Bytes (List Sort)
     match es
         []        -> Ok []
         e :: rest ->
-            let s = try sort_from sig e
-            let ss = try sorts_from sig rest
-            Ok (s :: ss)
+            do
+                s <- sort_from sig e
+                ss <- sorts_from sig rest
+                Ok (s :: ss)
 
-fn named sig n quoted args -> r : sig~Sig, n~Name, quoted~Bool, args~List Sort, r~Result Sort Bytes
+fn named sig n quoted args -> r : sig~Sig, n~Name, quoted~Bool, args~List Sort, r~Result Bytes Sort
     if not quoted and n == b"Int" and args == []
         Ok Int
     else if not quoted and n == b"Bool" and args == []
@@ -420,37 +422,42 @@ fn named sig n quoted args -> r : sig~Sig, n~Name, quoted~Bool, args~List Sort, 
 # `e` checked as a term of sort `s` in `scope` (the binders around it,
 # innermost first).
 export fn checked names scope s e -> r : names~Names, scope~List (Name, Sort), s~Sort, e~SExpr src,
-                                         r~Result Term Bytes
+                                         r~Result Bytes Term
     match e
         Leaf (Symbol n q) _                  ->
             match bound scope n 0
                 Some (i, t) -> if t == s then Ok (Var i) else Err (b"a name of another sort: " ++ n)
                 None        -> symbol names s n q
         Node [Leaf (Symbol a False) _, Leaf (Symbol n q) _, t] _ if a == b"as" ->
-            let written = try sort_from names.sig t
-            if written != s
-                Err b"an `as` whose sort isn't the one expected"
-            else
-                as_name names scope s n q
+            do
+                written <- sort_from names.sig t
+                if written != s
+                    Err b"an `as` whose sort isn't the one expected"
+                else
+                    as_name names scope s n q
         Node (Node [Leaf (Symbol a False) _, Leaf (Symbol n q) _, t] _ :: args) _ if a == b"as" ->
-            let written = try sort_from names.sig t
-            if written != s then Err b"an `as` whose sort isn't the one expected" else as_applied names scope s n q args
+            do
+                written <- sort_from names.sig t
+                if written != s then Err b"an `as` whose sort isn't the one expected" else as_applied names scope s n q args
         Node [m, a, b] _ if is_map_add m ->
             match s
                 Arr _ Int ->
-                    let x = try checked names scope s a
-                    let y = try checked names scope s b
-                    Ok (Sum s x y)
+                    do
+                        x <- checked names scope s a
+                        y <- checked names scope s b
+                        Ok (Sum s x y)
                 _         -> Err b"`map +` where the sort isn't an array of Ints"
         Node [Leaf (Symbol l False) _, Node [Node [Leaf (Symbol x _) _, t] _] _, body] _ if l == b"lambda" ->
             match s
                 Arr i w ->
-                    let written = try sort_from names.sig t
-                    if written != i
-                        Err b"a `lambda` whose variable isn't of the array's index sort"
-                    else
-                        let b = try checked names ((x, i) :: scope) w body
-                        Ok (Lambda s b)
+                    do
+                        written <- sort_from names.sig t
+                        if written != i
+                            Err b"a `lambda` whose variable isn't of the array's index sort"
+                        else
+                            do
+                                b <- checked names ((x, i) :: scope) w body
+                                Ok (Lambda s b)
                 _       -> Err b"a `lambda` where the sort isn't an array"
         Node [Leaf (Symbol u False) _, Leaf (Symbol a False) _, Leaf (Symbol f _) _] _ if u == b"_" and a == b"as-array" ->
             match s
@@ -461,10 +468,11 @@ export fn checked names scope s e -> r : names~Names, scope~List (Name, Sort), s
                 _       -> Err b"`as-array` where the sort isn't an array"
         Node [Leaf (Symbol l False) _, Node binds _, body] _ if l == b"let" ->
             let outside = unbind scope (bind_names binds)
-            let bs = try let_sorted names scope binds (\n -> demand names outside s body n)
-            let inner = list.reverse (list.map (\(n, _, t) -> (n, t)) bs) ++ scope
-            let b = try checked names inner s body
-            Ok (Bind (list.map (\(_, x, _) -> x) bs) b)
+            do
+                bs <- let_sorted names scope binds (\n -> demand names outside s body n)
+                let inner = list.reverse (list.map (\(n, _, t) -> (n, t)) bs) ++ scope
+                b <- checked names inner s body
+                Ok (Bind (list.map (\(_, x, _) -> x) bs) b)
         Node [Leaf (Symbol m False) _, Leaf (Numeral n) _] _ if m == b"-" ->
             match s
                 Int -> Ok (Num (0 - n))
@@ -473,16 +481,19 @@ export fn checked names scope s e -> r : names~Names, scope~List (Name, Sort), s
             if s != Bool
                 Err (b"`" ++ q ++ b"` where the sort isn't Bool")
             else
-                let vs = try quantified_vars names.sig vars
-                let inner = list.reverse vs ++ scope
-                match body
-                    Node (Leaf (Symbol bang False) _ :: b :: attrs) _ if bang == b"!" ->
-                        let x = try checked names inner Bool b
-                        let _ = try patterns names inner attrs
-                        Ok (Quantified (list.map (\(_, t) -> t) vs) x)
-                    _ ->
-                        let x = try checked names inner Bool body
-                        Ok (Quantified (list.map (\(_, t) -> t) vs) x)
+                do
+                    vs <- quantified_vars names.sig vars
+                    let inner = list.reverse vs ++ scope
+                    match body
+                        Node (Leaf (Symbol bang False) _ :: b :: attrs) _ if bang == b"!" ->
+                            do
+                                x <- checked names inner Bool b
+                                patterns names inner attrs
+                                Ok (Quantified (list.map (\(_, t) -> t) vs) x)
+                        _ ->
+                            do
+                                x <- checked names inner Bool body
+                                Ok (Quantified (list.map (\(_, t) -> t) vs) x)
         Node (Leaf (Symbol k False) _ :: _) _ if binder k -> Err (binder_error k)
         Node (Leaf (Symbol n False) _ :: args) _ if builtin n -> apply names scope s n args
         Node (Leaf (Symbol n _) _ :: args) _ ->
@@ -496,14 +507,17 @@ export fn checked names scope s e -> r : names~Names, scope~List (Name, Sort), s
                         match head_of names.sig n
                             HCtor       -> construct names scope s n args
                             HTester d k ->
-                                let x = try tester_app names scope d k n args
-                                if s == Bool then Ok x else Err (b"a tester where the sort isn't Bool: " ++ n)
+                                do
+                                    x <- tester_app names scope d k n args
+                                    if s == Bool then Ok x else Err (b"a tester where the sort isn't Bool: " ++ n)
                             HSel d k j  ->
-                                let (x, t) = try selector_app names scope d k j n args
-                                if t == s then Ok x else Err (b"a selector of another sort: " ++ n)
+                                do
+                                    (x, t) <- selector_app names scope d k j n args
+                                    if t == s then Ok x else Err (b"a selector of another sort: " ++ n)
                             HQuery f    ->
-                                let (x, t) = try query_app names scope f n args
-                                if t == s then Ok x else Err (b"a function of another sort: " ++ n)
+                                do
+                                    (x, t) <- query_app names scope f n args
+                                    if t == s then Ok x else Err (b"a function of another sort: " ++ n)
                             HNone       -> Err (b"a name this reader can't read here: " ++ n)
                     several -> call names scope s n several args
         Leaf (Numeral n) _                   ->
@@ -514,7 +528,7 @@ export fn checked names scope s e -> r : names~Names, scope~List (Name, Sort), s
 
 # `(as n s)`, with its sort `s` checked: `seq.empty`, or a constructor
 # without fields (never a bound name).
-fn as_name names scope s n q -> r : names~Names, scope~List (Name, Sort), s~Sort, n~Name, q~Bool, r~Result Term Bytes
+fn as_name names scope s n q -> r : names~Names, scope~List (Name, Sort), s~Sort, n~Name, q~Bool, r~Result Bytes Term
     if bound scope n 0 != None
         Err (b"`as` of a bound name: " ++ n)
     else if not q and n == b"seq.empty"
@@ -527,7 +541,7 @@ fn as_name names scope s n q -> r : names~Names, scope~List (Name, Sort), s~Sort
 # `((as n s) args)`, with its sort `s` checked: a constant array, or a
 # constructor applied to its fields.
 fn as_applied names scope s n q args -> r : names~Names, scope~List (Name, Sort), s~Sort, n~Name, q~Bool,
-                                            args~List (SExpr src), r~Result Term Bytes
+                                            args~List (SExpr src), r~Result Bytes Term
     if bound scope n 0 != None
         Err (b"`as` of a bound name: " ++ n)
     else if args == []
@@ -535,14 +549,15 @@ fn as_applied names scope s n q args -> r : names~Names, scope~List (Name, Sort)
     else if not q and n == b"const"
         match (s, args)
             (Arr _ w, [x]) ->
-                let v = try checked names scope w x
-                Ok (Const s v)
+                do
+                    v <- checked names scope w x
+                    Ok (Const s v)
             _              -> Err b"a constant array that isn't one value of an array sort"
     else
         construct names scope s n args
 
 # `e` checked, with its sort, where nothing says what sort it must be.
-export fn inferred names scope e -> r : names~Names, scope~List (Name, Sort), e~SExpr src, r~Result (Term, Sort) Bytes
+export fn inferred names scope e -> r : names~Names, scope~List (Name, Sort), e~SExpr src, r~Result Bytes (Term, Sort)
     match e
         Leaf (Numeral n) _                   -> Ok (Num n, Int)
         Leaf (Symbol n q) _                  ->
@@ -551,40 +566,48 @@ export fn inferred names scope e -> r : names~Names, scope~List (Name, Sort), e~
                 None        ->
                     match symbol_sort names n q
                         Some t ->
-                            let x = try symbol names t n q
-                            Ok (x, t)
+                            do
+                                x <- symbol names t n q
+                                Ok (x, t)
                         None   -> Err (b"a name whose sort this reader can't tell: " ++ n)
         Node [Leaf (Symbol m False) _, Leaf (Numeral n) _] _ if m == b"-" -> Ok (Num (0 - n), Int)
         Node [Leaf (Symbol a False) _, Leaf (Symbol n q) _, t] _ if a == b"as" ->
-            let s = try sort_from names.sig t
-            let x = try as_name names scope s n q
-            Ok (x, s)
+            do
+                s <- sort_from names.sig t
+                x <- as_name names scope s n q
+                Ok (x, s)
         Node (Node [Leaf (Symbol a False) _, Leaf (Symbol n q) _, t] _ :: args) _ if a == b"as" ->
-            let s = try sort_from names.sig t
-            let x = try as_applied names scope s n q args
-            Ok (x, s)
+            do
+                s <- sort_from names.sig t
+                x <- as_applied names scope s n q args
+                Ok (x, s)
         Node [m, a, b] _ if is_map_add m ->
-            let (x, t) = try inferred names scope a
-            match t
-                Arr _ Int ->
-                    let y = try checked names scope t b
-                    Ok (Sum t x y, t)
-                _         -> Err b"`map +` of what isn't an array of Ints"
+            do
+                (x, t) <- inferred names scope a
+                match t
+                    Arr _ Int ->
+                        do
+                            y <- checked names scope t b
+                            Ok (Sum t x y, t)
+                    _         -> Err b"`map +` of what isn't an array of Ints"
         Node [Leaf (Symbol l False) _, Node [Node [Leaf (Symbol x _) _, t] _] _, body] _ if l == b"lambda" ->
-            let i = try sort_from names.sig t
-            let (b, w) = try inferred names ((x, i) :: scope) body
-            Ok (Lambda (Arr i w) b, Arr i w)
+            do
+                i <- sort_from names.sig t
+                (b, w) <- inferred names ((x, i) :: scope) body
+                Ok (Lambda (Arr i w) b, Arr i w)
         Node [Leaf (Symbol l False) _, Node binds _, body] _ if l == b"let" ->
-            let bs = try let_binds names scope binds
-            let inner = list.reverse (list.map (\(n, _, t) -> (n, t)) bs) ++ scope
-            let (b, s) = try inferred names inner body
-            Ok (Bind (list.map (\(_, x, _) -> x) bs) b, s)
+            do
+                bs <- let_binds names scope binds
+                let inner = list.reverse (list.map (\(n, _, t) -> (n, t)) bs) ++ scope
+                (b, s) <- inferred names inner body
+                Ok (Bind (list.map (\(_, x, _) -> x) bs) b, s)
         Node (Leaf (Symbol k False) _ :: _) _ if binder k -> Err (binder_error k)
         Node (Leaf (Symbol n False) _ :: args) _ if builtin n ->
             match builtin_sort names scope n args
                 Some s ->
-                    let x = try apply names scope s n args
-                    Ok (x, s)
+                    do
+                        x <- apply names scope s n args
+                        Ok (x, s)
                 None   -> Err (b"a term whose sort this reader can't tell: " ++ n)
         Node (Leaf (Symbol n _) _ :: args) _ ->
             if args == []
@@ -594,20 +617,23 @@ export fn inferred names scope e -> r : names~Names, scope~List (Name, Sort), e~
             else
                 match defs_named names.defs n (list.length args) 0
                     [(k, d)] ->
-                        let xs = try checked_all names scope d.params args
-                        Ok (Call k xs, d.result)
+                        do
+                            xs <- checked_all names scope d.params args
+                            Ok (Call k xs, d.result)
                     []       ->
                         match head_of names.sig n
                             HCtor       ->
                                 match ctor_data names.sig n 0
                                     Some d ->
-                                        let t = try constructed names scope d n args
-                                        let x = try construct names scope t n args
-                                        Ok (x, t)
+                                        do
+                                            t <- constructed names scope d n args
+                                            x <- construct names scope t n args
+                                            Ok (x, t)
                                     None   -> Err (b"not a constructor: " ++ n)
                             HTester d k ->
-                                let x = try tester_app names scope d k n args
-                                Ok (x, Bool)
+                                do
+                                    x <- tester_app names scope d k n args
+                                    Ok (x, Bool)
                             HSel d k j  -> selector_app names scope d k j n args
                             HQuery f    -> query_app names scope f n args
                             HNone       -> Err (b"a name this reader can't read here: " ++ n)
@@ -680,7 +706,7 @@ fn query_fun sig n i -> r : sig~Sig, n~Name, i~Nat, i <= len sig.funs, r~Option 
 
 # `(is-C a)`, the tester of the `k`-th constructor of the `d`-th datatype.
 fn tester_app names scope d k n args -> r : names~Names, scope~List (Name, Sort), d~Nat, k~Nat, n~Name,
-                                            args~List (SExpr src), r~Result Term Bytes
+                                            args~List (SExpr src), r~Result Bytes Term
     match args
         [a] ->
             match inferred names scope a
@@ -716,30 +742,32 @@ fn sym_text e -> r : e~SExpr src, r~Name
 # `(sel a)`, the `j`-th selector of the `k`-th constructor of the `d`-th
 # datatype, with its sort.
 fn selector_app names scope d k j n args -> r : names~Names, scope~List (Name, Sort), d~Nat, k~Nat, j~Nat, n~Name,
-                                                args~List (SExpr src), r~Result (Term, Sort) Bytes
+                                                args~List (SExpr src), r~Result Bytes (Term, Sort)
     match args
         [a] ->
-            let (x, t) = try inferred names scope a
-            match t
-                Data e targs ->
-                    if e == d and d < len names.sig.datatypes
-                        match list.head (list.drop k names.sig.datatypes[d].ctors)
-                            Some c ->
-                                match list.head (list.drop j (term.field_sorts c.fields))
-                                    Some f -> Ok (Get k j x, term.instantiate targs f)
-                                    None   -> Err (b"a selector without its field: " ++ n)
-                            None   -> Err (b"a selector without its constructor: " ++ n)
-                    else
-                        Err (b"a selector of another datatype's value: " ++ n)
-                _            -> Err (b"a selector of what isn't a datatype's value: " ++ n)
+            do
+                (x, t) <- inferred names scope a
+                match t
+                    Data e targs ->
+                        if e == d and d < len names.sig.datatypes
+                            match list.head (list.drop k names.sig.datatypes[d].ctors)
+                                Some c ->
+                                    match list.head (list.drop j (term.field_sorts c.fields))
+                                        Some f -> Ok (Get k j x, term.instantiate targs f)
+                                        None   -> Err (b"a selector without its field: " ++ n)
+                                None   -> Err (b"a selector without its constructor: " ++ n)
+                        else
+                            Err (b"a selector of another datatype's value: " ++ n)
+                    _            -> Err (b"a selector of what isn't a datatype's value: " ++ n)
         _   -> Err (b"a selector with other than one argument: " ++ n)
 
 # A function of the query's, the `f`-th, applied to `args`, with its sort.
 fn query_app names scope f n args -> r : names~Names, scope~List (Name, Sort), f~Nat, n~Name, args~List (SExpr src),
-                                         r~Result (Term, Sort) Bytes
+                                         r~Result Bytes (Term, Sort)
     if f < len names.sig.funs
-        let xs = try checked_all names scope names.sig.funs[f].params args
-        Ok (Query f xs, names.sig.funs[f].result)
+        do
+            xs <- checked_all names scope names.sig.funs[f].params args
+            Ok (Query f xs, names.sig.funs[f].result)
     else
         Err (b"an undeclared function: " ++ n)
 
@@ -754,15 +782,16 @@ fn printed_at names n ps res -> r : names~Names, n~Name, ps~List Sort, res~Sort,
 # those of the arguments that fix them (the others are checked later, at
 # the sorts found).
 fn constructed names scope d n args -> r : names~Names, scope~List (Name, Sort), d~Nat, n~Name, args~List (SExpr src),
-                                           r~Result Sort Bytes
+                                           r~Result Bytes Sort
     if d < len names.sig.datatypes
         let dt = names.sig.datatypes[d]
         match ctor_named dt.ctors n 0
             Some (_, c) ->
-                let acc = try solved names scope (term.field_sorts c.fields) args []
-                match params_of acc 0 (list.length dt.params)
-                    Some ts -> Ok (Data d ts)
-                    None    -> Err (b"a constructor whose sort its arguments don't tell: " ++ n)
+                do
+                    acc <- solved names scope (term.field_sorts c.fields) args []
+                    match params_of acc 0 (list.length dt.params)
+                        Some ts -> Ok (Data d ts)
+                        None    -> Err (b"a constructor whose sort its arguments don't tell: " ++ n)
             None        -> Err (b"not a constructor: " ++ n)
     else
         Err b"an undeclared datatype"
@@ -771,15 +800,16 @@ fn constructed names scope d n args -> r : names~Names, scope~List (Name, Sort),
 # argument whose field sort (in `fs`) has a parameter not yet fixed is
 # inferred, and its sort fixes them.
 fn solved names scope fs args acc -> r : names~Names, scope~List (Name, Sort), fs~List Sort, args~List (SExpr src),
-                                         acc~List (Nat, Sort), r~Result (List (Nat, Sort)) Bytes
+                                         acc~List (Nat, Sort), r~Result Bytes (List (Nat, Sort))
     match (fs, args)
         ([], [])           -> Ok acc
         (f :: fr, a :: ar) ->
             if unsolved f acc
-                let (_, t) = try inferred names scope a
-                match matched f t acc
-                    Some more -> solved names scope fr ar more
-                    None      -> Err b"a constructor's argument of a sort its field can't have"
+                do
+                    (_, t) <- inferred names scope a
+                    match matched f t acc
+                        Some more -> solved names scope fr ar more
+                        None      -> Err b"a constructor's argument of a sort its field can't have"
             else
                 solved names scope fr ar acc
         _                  -> Err b"a constructor with the wrong number of arguments"
@@ -813,7 +843,7 @@ fn symbol_sort names n q -> r : names~Names, n~Name, q~Bool, r~Option Sort
                     None   -> ctor_sort names.sig n 0
 
 # A symbol that isn't bound, as a term of sort `s`.
-fn symbol names s n q -> r : names~Names, s~Sort, n~Name, q~Bool, r~Result Term Bytes
+fn symbol names s n q -> r : names~Names, s~Sort, n~Name, q~Bool, r~Result Bytes Term
     if not q and (n == b"true" or n == b"false")
         if s == Bool then Ok (Lit (n == b"true")) else Err b"`true` or `false` where the sort isn't Bool"
     else
@@ -883,147 +913,169 @@ fn builtin_sort names scope n args -> r : names~Names, scope~List (Name, Sort), 
                     _               -> None
             _ -> None
 
-fn sort_only r -> s : r~Result (Term, Sort) Bytes, s~Option Sort
+fn sort_only r -> s : r~Result Bytes (Term, Sort), s~Option Sort
     match r
         Ok (_, t) -> Some t
         Err _     -> None
 
 # Operation `n` applied to `args`, as a term of sort `s`.
 fn apply names scope s n args -> r : names~Names, scope~List (Name, Sort), s~Sort, n~Name, args~List (SExpr src),
-                                     r~Result Term Bytes
+                                     r~Result Bytes Term
     let want = \t x -> if s == t then x else Err (b"`" ++ n ++ b"` where the sort isn't the one expected")
     match args
         [c, a, b] if n == b"ite" ->
-            let cv = try checked names scope Bool c
-            let av = try checked names scope s a
-            let bv = try checked names scope s b
-            Ok (Ite cv av bv)
+            do
+                cv <- checked names scope Bool c
+                av <- checked names scope s a
+                bv <- checked names scope s b
+                Ok (Ite cv av bv)
         [a] if n == b"not" ->
-            let x = try checked names scope Bool a
-            want Bool (Ok (Not x))
+            do
+                x <- checked names scope Bool a
+                want Bool (Ok (Not x))
         _ :: _ if n == b"and" ->
-            let xs = try checked_all names scope (list.map (\_ -> Bool) args) args
-            want Bool (Ok (And xs))
+            do
+                xs <- checked_all names scope (list.map (\_ -> Bool) args) args
+                want Bool (Ok (And xs))
         _ :: _ if n == b"or" ->
-            let xs = try checked_all names scope (list.map (\_ -> Bool) args) args
-            want Bool (Ok (Or xs))
+            do
+                xs <- checked_all names scope (list.map (\_ -> Bool) args) args
+                want Bool (Ok (Or xs))
         [a, b] if n == b"=>" ->
-            let x = try checked names scope Bool a
-            let y = try checked names scope Bool b
-            want Bool (Ok (Implies x y))
+            do
+                x <- checked names scope Bool a
+                y <- checked names scope Bool b
+                want Bool (Ok (Implies x y))
         [a, b] if n == b"=" ->
-            let (x, t) = try inferred names scope a
-            let y = try checked names scope t b
-            want Bool (Ok (Equal x y))
+            do
+                (x, t) <- inferred names scope a
+                y <- checked names scope t b
+                want Bool (Ok (Equal x y))
         [a] if n == b"-" ->
-            let x = try checked names scope Int a
-            want Int (Ok (Neg x))
+            do
+                x <- checked names scope Int a
+                want Int (Ok (Neg x))
         _ :: _ :: _ if n == b"+" or n == b"-" or n == b"*" ->
-            let xs = try checked_all names scope (list.map (\_ -> Int) args) args
-            let op = if n == b"+" then Plus else if n == b"-" then Minus else Times
-            want Int (Ok (Arith op xs))
+            do
+                xs <- checked_all names scope (list.map (\_ -> Int) args) args
+                let op = if n == b"+" then Plus else if n == b"-" then Minus else Times
+                want Int (Ok (Arith op xs))
         [a, b] if n == b"<" or n == b"<=" or n == b">" or n == b">=" ->
-            let x = try checked names scope Int a
-            let y = try checked names scope Int b
-            let op = if n == b"<" then Less else if n == b"<=" then LessEq else if n == b">" then Greater else GreaterEq
-            want Bool (Ok (Compare op x y))
+            do
+                x <- checked names scope Int a
+                y <- checked names scope Int b
+                let op = if n == b"<" then Less else if n == b"<=" then LessEq else if n == b">" then Greater else GreaterEq
+                want Bool (Ok (Compare op x y))
         [a] if n == b"seq.unit" ->
             match s
                 Seq t ->
-                    let x = try checked names scope t a
-                    Ok (Unit x)
+                    do
+                        x <- checked names scope t a
+                        Ok (Unit x)
                 _     -> Err b"seq.unit where the sort isn't a sequence"
         _ :: _ if n == b"seq.++" ->
             match s
                 Seq _ ->
-                    let xs = try checked_all names scope (list.map (\_ -> s) args) args
-                    Ok (Concat xs)
+                    do
+                        xs <- checked_all names scope (list.map (\_ -> s) args) args
+                        Ok (Concat xs)
                 _     -> Err b"seq.++ where the sort isn't a sequence"
         [a, i, v] if n == b"store" ->
             match s
                 Arr is vs ->
-                    let x = try checked names scope s a
-                    let j = try checked names scope is i
-                    let w = try checked names scope vs v
-                    Ok (Store s x j w)
+                    do
+                        x <- checked names scope s a
+                        j <- checked names scope is i
+                        w <- checked names scope vs v
+                        Ok (Store s x j w)
                 _         -> Err b"store where the sort isn't an array"
         [a] if n == b"seq.len" ->
-            let (x, t) = try inferred names scope a
-            match t
-                Seq _ -> want Int (Ok (Len x))
-                _     -> Err b"seq.len of what isn't a sequence"
+            do
+                (x, t) <- inferred names scope a
+                match t
+                    Seq _ -> want Int (Ok (Len x))
+                    _     -> Err b"seq.len of what isn't a sequence"
         [a, i, k] if n == b"seq.extract" ->
             match s
                 Seq _ ->
-                    let x = try checked names scope s a
-                    let j = try checked names scope Int i
-                    let l = try checked names scope Int k
-                    Ok (Extract x j l)
+                    do
+                        x <- checked names scope s a
+                        j <- checked names scope Int i
+                        l <- checked names scope Int k
+                        Ok (Extract x j l)
                 _     -> Err b"seq.extract where the sort isn't a sequence"
         [a, i] if n == b"seq.nth" ->
-            let x = try checked names scope (Seq s) a
-            let j = try checked names scope Int i
-            Ok (Nth x j (printed_at names b"seq.nth_u" [Seq s, Int] s))
+            do
+                x <- checked names scope (Seq s) a
+                j <- checked names scope Int i
+                Ok (Nth x j (printed_at names b"seq.nth_u" [Seq s, Int] s))
         [a, i] if n == b"select" ->
-            let (x, t) = try inferred names scope a
-            match t
-                Arr is w ->
-                    let j = try checked names scope is i
-                    if w == s then Ok (Select x j) else Err b"select of an array of another sort"
-                _        -> Err b"select of what isn't an array"
+            do
+                (x, t) <- inferred names scope a
+                match t
+                    Arr is w ->
+                        do
+                            j <- checked names scope is i
+                            if w == s then Ok (Select x j) else Err b"select of an array of another sort"
+                    _        -> Err b"select of what isn't an array"
         [a, b] if n == b"div" or n == b"mod" ->
-            let x = try checked names scope Int a
-            let y = try checked names scope Int b
-            let z = printed_at names (if n == b"div" then b"div0" else b"mod0") [Int, Int] Int
-            want Int (Ok (if n == b"div" then Div x y z else Mod x y z))
+            do
+                x <- checked names scope Int a
+                y <- checked names scope Int b
+                let z = printed_at names (if n == b"div" then b"div0" else b"mod0") [Int, Int] Int
+                want Int (Ok (if n == b"div" then Div x y z else Mod x y z))
         _ -> Err (b"`" ++ n ++ b"` with the wrong number of arguments")
 
 fn checked_all names scope ss es -> r : names~Names, scope~List (Name, Sort), ss~List Sort, es~List (SExpr src),
-                                        r~Result (List Term) Bytes
+                                        r~Result Bytes (List Term)
     match (ss, es)
         ([], [])           -> Ok []
         (s :: sr, e :: er) ->
-            let x = try checked names scope s e
-            let xs = try checked_all names scope sr er
-            Ok (x :: xs)
+            do
+                x <- checked names scope s e
+                xs <- checked_all names scope sr er
+                Ok (x :: xs)
         _                  -> Err b"the wrong number of arguments"
 
 # A `let`'s bindings, each checked in `scope` (around the `let`: SMT-LIB's
 # `let` is parallel), with their names and sorts. A name bound twice in
 # one `let` is an error in SMT-LIB, and not read.
 fn let_binds names scope es -> r : names~Names, scope~List (Name, Sort), es~List (SExpr src),
-                                   r~Result (List (Name, Term, Sort)) Bytes
+                                   r~Result Bytes (List (Name, Term, Sort))
     match es
         []                                      -> Ok []
         Node [Leaf (Symbol n _) _, e] _ :: rest ->
-            let (x, t) = try inferred names scope e
-            let more = try let_binds names scope rest
-            if not (list.all (\(m, _, _) -> m != n) more) then Err (b"a `let` that binds one name twice: " ++ n) else Ok ((n, x, t) :: more)
+            do
+                (x, t) <- inferred names scope e
+                more <- let_binds names scope rest
+                if not (list.all (\(m, _, _) -> m != n) more) then Err (b"a `let` that binds one name twice: " ++ n) else Ok ((n, x, t) :: more)
         _                                       -> Err b"a `let` binding that isn't `(NAME VALUE)`"
 
 # A quantifier's variables, with their sorts, distinct and at least one.
-fn quantified_vars sig es -> r : sig~Sig, es~List (SExpr src), r~Result (List (Name, Sort)) Bytes
+fn quantified_vars sig es -> r : sig~Sig, es~List (SExpr src), r~Result Bytes (List (Name, Sort))
     match es
         [] -> Err b"a quantifier without variables"
         _  -> vars_of sig es
 
-fn vars_of sig es -> r : sig~Sig, es~List (SExpr src), r~Result (List (Name, Sort)) Bytes
+fn vars_of sig es -> r : sig~Sig, es~List (SExpr src), r~Result Bytes (List (Name, Sort))
     match es
         []                                      -> Ok []
         Node [Leaf (Symbol n _) _, t] _ :: rest ->
-            let s = try sort_from sig t
-            let more = try vars_of sig rest
-            if list.all (\(m, _) -> m != n) more then Ok ((n, s) :: more) else Err (b"a quantifier whose variables share a name: " ++ n)
+            do
+                s <- sort_from sig t
+                more <- vars_of sig rest
+                if list.all (\(m, _) -> m != n) more then Ok ((n, s) :: more) else Err (b"a quantifier whose variables share a name: " ++ n)
         _                                       -> Err b"a quantifier variable that isn't `(NAME SORT)`"
 
 # A quantifier body's attributes: each `:pattern (t …)`, every `t` a term.
-fn patterns names scope es -> r : names~Names, scope~List (Name, Sort), es~List (SExpr src), r~Result Nat Bytes
+fn patterns names scope es -> r : names~Names, scope~List (Name, Sort), es~List (SExpr src), r~Result Bytes Nat
     match es
         []                                      -> Ok 0
         Leaf (Keyword k) _ :: Node ts _ :: rest ->
             if k == b"pattern" and ts != []
-                let _ = try inferred_all names scope ts
-                patterns names scope rest
+                do
+                    inferred_all names scope ts
+                    patterns names scope rest
             else
                 Err b"an attribute other than `:pattern (TERM …)`"
         _                                       -> Err b"an attribute other than `:pattern (TERM …)`"
@@ -1045,22 +1097,24 @@ fn unbind scope ns -> r : scope~List (Name, Sort), ns~List Name, r~List (Name, S
 # value alone doesn't tell (a constructor with parameters only its use
 # fixes) is checked at the sort `used` finds it used at in the body.
 fn let_sorted names scope es used -> r : names~Names, scope~List (Name, Sort), es~List (SExpr src), used~(Name -> Option Sort),
-                                         r~Result (List (Name, Term, Sort)) Bytes
+                                         r~Result Bytes (List (Name, Term, Sort))
     match es
         []                                      -> Ok []
         Node [Leaf (Symbol n _) _, e] _ :: rest ->
-            let more = try let_sorted names scope rest used
-            if not (list.all (\(m, _, _) -> m != n) more)
-                Err (b"a `let` that binds one name twice: " ++ n)
-            else
-                match inferred names scope e
-                    Ok (x, t) -> Ok ((n, x, t) :: more)
-                    Err why   ->
-                        match used n
-                            Some t ->
-                                let x = try checked names scope t e
-                                Ok ((n, x, t) :: more)
-                            None   -> Err why
+            do
+                more <- let_sorted names scope rest used
+                if not (list.all (\(m, _, _) -> m != n) more)
+                    Err (b"a `let` that binds one name twice: " ++ n)
+                else
+                    match inferred names scope e
+                        Ok (x, t) -> Ok ((n, x, t) :: more)
+                        Err why   ->
+                            match used n
+                                Some t ->
+                                    do
+                                        x <- checked names scope t e
+                                        Ok ((n, x, t) :: more)
+                                None   -> Err why
         _                                       -> Err b"a `let` binding that isn't `(NAME VALUE)`"
 
 # The sort the name `a` is used at in `e`, a term of sort `s`: the first
@@ -1162,20 +1216,22 @@ fn demand_builtin names scope s n args a -> r : names~Names, scope~List (Name, S
 # defines at several sorts (`seq.nth_u`) is told apart by its arguments'
 # sorts.
 fn call names scope s n ds args -> r : names~Names, scope~List (Name, Sort), s~Sort, n~Name, ds~List (Nat, Def),
-                                       args~List (SExpr src), r~Result Term Bytes
+                                       args~List (SExpr src), r~Result Bytes Term
     match ds
         [(k, d)] ->
             if d.result != s
                 Err (b"a function of another sort: " ++ n)
             else
-                let xs = try checked_all names scope d.params args
-                Ok (Call k xs)
+                do
+                    xs <- checked_all names scope d.params args
+                    Ok (Call k xs)
         _        ->
-            let typed = try inferred_all names scope args
-            let sorts = list.map (\(_, t) -> t) typed
-            match at_sorts ds sorts s
-                [k] -> Ok (Call k (list.map (\(x, _) -> x) typed))
-                _   -> Err (b"a call that isn't of one definition: " ++ n)
+            do
+                typed <- inferred_all names scope args
+                let sorts = list.map (\(_, t) -> t) typed
+                match at_sorts ds sorts s
+                    [k] -> Ok (Call k (list.map (\(x, _) -> x) typed))
+                    _   -> Err (b"a call that isn't of one definition: " ++ n)
 
 # The numbers of the definitions of `ds` with parameters of sorts `ss` and
 # result sort `s`.
@@ -1185,16 +1241,17 @@ fn at_sorts ds ss s -> r : ds~List (Nat, Def), ss~List Sort, s~Sort, r~List Nat
         (k, d) :: rest -> if d.params == ss and d.result == s then k :: at_sorts rest ss s else at_sorts rest ss s
 
 fn inferred_all names scope es -> r : names~Names, scope~List (Name, Sort), es~List (SExpr src),
-                                      r~Result (List (Term, Sort)) Bytes
+                                      r~Result Bytes (List (Term, Sort))
     match es
         []        -> Ok []
         e :: rest ->
-            let x = try inferred names scope e
-            let xs = try inferred_all names scope rest
-            Ok (x :: xs)
+            do
+                x <- inferred names scope e
+                xs <- inferred_all names scope rest
+                Ok (x :: xs)
 
 # The constructor named `n` of datatype sort `s`, with its fields' sorts.
-fn ctor_of names s n -> r : names~Names, s~Sort, n~Name, r~Result (Nat, List Sort) Bytes
+fn ctor_of names s n -> r : names~Names, s~Sort, n~Name, r~Result Bytes (Nat, List Sort)
     match s
         Data d targs ->
             if d < len names.sig.datatypes
@@ -1207,15 +1264,17 @@ fn ctor_of names s n -> r : names~Names, s~Sort, n~Name, r~Result (Nat, List Sor
 
 # Constructor `n` of datatype sort `s` applied to `args`.
 fn construct names scope s n args -> r : names~Names, scope~List (Name, Sort), s~Sort, n~Name, args~List (SExpr src),
-                                         r~Result Term Bytes
-    let (k, fs) = try ctor_of names s n
-    let xs = try checked_all names scope fs args
-    Ok (Con k xs)
+                                         r~Result Bytes Term
+    do
+        (k, fs) <- ctor_of names s n
+        xs <- checked_all names scope fs args
+        Ok (Con k xs)
 
 # Constructor `n` of datatype sort `s`, which has no fields.
-fn nullary names s n -> r : names~Names, s~Sort, n~Name, r~Result Term Bytes
-    let (k, fs) = try ctor_of names s n
-    if fs == [] then Ok (Con k []) else Err (b"a constructor without its fields: " ++ n)
+fn nullary names s n -> r : names~Names, s~Sort, n~Name, r~Result Bytes Term
+    do
+        (k, fs) <- ctor_of names s n
+        if fs == [] then Ok (Con k []) else Err (b"a constructor without its fields: " ++ n)
 
 # ── Evaluating ───────────────────────────────────────────────────────────────
 
@@ -1237,7 +1296,7 @@ fn body_at bs f -> r : bs~List (Nat, Term), f~Nat, r~Option (Nat, Term)
 
 # The value of `t`, inside a definition of rank `rank` (or above every
 # definition), where `env` gives the binders' values, innermost first.
-export fn eval defs rank env t -> r : defs~Defs, rank~Nat, env~List Value, t~Term, r~Result Value Bytes
+export fn eval defs rank env t -> r : defs~Defs, rank~Nat, env~List Value, t~Term, r~Result Bytes Value
     decreasing (rank, 2 * size t)
     match t
         Var i          ->
@@ -1248,150 +1307,173 @@ export fn eval defs rank env t -> r : defs~Defs, rank~Nat, env~List Value, t~Ter
         Lit b          -> Ok (Truth b)
         Elem k         -> Ok (Element k)
         Con k args     ->
-            let vs = try eval_all defs rank env args
-            Ok (Constructed k vs)
+            do
+                vs <- eval_all defs rank env args
+                Ok (Constructed k vs)
         Empty          -> Ok (Sequence [])
         Unit x         ->
-            let v = try eval defs rank env x
-            Ok (Sequence [v])
+            do
+                v <- eval defs rank env x
+                Ok (Sequence [v])
         Concat xs      ->
-            let vs = try eval_all defs rank env xs
-            joined vs
+            do
+                vs <- eval_all defs rank env xs
+                joined vs
         Const s x      ->
-            let v = try eval defs rank env x
-            match model.const_array defs.sig defs.dom s v
-                Some a -> Ok a
-                None   -> Err NO_NORMAL_FORM
+            do
+                v <- eval defs rank env x
+                match model.const_array defs.sig defs.dom s v
+                    Some a -> Ok a
+                    None   -> Err NO_NORMAL_FORM
         Store s a i v  ->
-            let av = try eval defs rank env a
-            let iv = try eval defs rank env i
-            let vv = try eval defs rank env v
-            match model.store_array defs.sig defs.dom s av iv vv
-                Some x -> Ok x
-                None   -> Err NO_NORMAL_FORM
+            do
+                av <- eval defs rank env a
+                iv <- eval defs rank env i
+                vv <- eval defs rank env v
+                match model.store_array defs.sig defs.dom s av iv vv
+                    Some x -> Ok x
+                    None   -> Err NO_NORMAL_FORM
         AsArray s f    ->
             match body_at defs.bodies f
                 Some (k, body) -> if k < rank then array_of defs k [] s body else Err b"a definition that refers to itself"
                 None           -> Err b"an undefined function"
         Lambda s body  -> array_of defs rank env s body
         Call f args    ->
-            let vs = try eval_all defs rank env args
-            match body_at defs.bodies f
-                Some (k, body) -> if k < rank then eval defs k (list.reverse vs) body else Err b"a definition that refers to itself"
-                None           -> Err b"an undefined function"
+            do
+                vs <- eval_all defs rank env args
+                match body_at defs.bodies f
+                    Some (k, body) -> if k < rank then eval defs k (list.reverse vs) body else Err b"a definition that refers to itself"
+                    None           -> Err b"an undefined function"
         Bind bs body   ->
-            let vs = try eval_all defs rank env bs
-            eval defs rank (list.reverse vs ++ env) body
+            do
+                vs <- eval_all defs rank env bs
+                eval defs rank (list.reverse vs ++ env) body
         Ite c a b      ->
-            let cv = try eval defs rank env c
-            match cv
-                Truth True  -> eval defs rank env a
-                Truth False -> eval defs rank env b
-                _           -> Err b"not a Bool"
+            do
+                cv <- eval defs rank env c
+                match cv
+                    Truth True  -> eval defs rank env a
+                    Truth False -> eval defs rank env b
+                    _           -> Err b"not a Bool"
         Not a          ->
-            let x = try eval defs rank env a
-            match x
-                Truth y -> Ok (Truth (not y))
-                _       -> Err b"not a Bool"
+            do
+                x <- eval defs rank env a
+                match x
+                    Truth y -> Ok (Truth (not y))
+                    _       -> Err b"not a Bool"
         And xs         -> conj defs rank env xs
         Or xs          -> disj defs rank env xs
         Implies a b    ->
-            let x = try eval defs rank env a
-            let y = try eval defs rank env b
-            match (x, y)
-                (Truth p, Truth q) -> Ok (Truth (not p or q))
-                _                  -> Err b"not a Bool"
+            do
+                x <- eval defs rank env a
+                y <- eval defs rank env b
+                match (x, y)
+                    (Truth p, Truth q) -> Ok (Truth (not p or q))
+                    _                  -> Err b"not a Bool"
         Equal a b      ->
-            let x = try eval defs rank env a
-            let y = try eval defs rank env b
-            Ok (Truth (x == y))
+            do
+                x <- eval defs rank env a
+                y <- eval defs rank env b
+                Ok (Truth (x == y))
         Arith op xs    ->
-            let vs = try eval_all defs rank env xs
-            arith op vs
+            do
+                vs <- eval_all defs rank env xs
+                arith op vs
         Neg a          ->
-            let x = try eval defs rank env a
-            match x
-                Integer n -> Ok (Integer (0 - n))
-                _         -> Err b"not an Int"
+            do
+                x <- eval defs rank env a
+                match x
+                    Integer n -> Ok (Integer (0 - n))
+                    _         -> Err b"not an Int"
         Compare op a b ->
-            let x = try eval defs rank env a
-            let y = try eval defs rank env b
-            match (x, y)
-                (Integer p, Integer q) -> Ok (Truth (compared op p q))
-                _                      -> Err b"not an Int"
+            do
+                x <- eval defs rank env a
+                y <- eval defs rank env b
+                match (x, y)
+                    (Integer p, Integer q) -> Ok (Truth (compared op p q))
+                    _                      -> Err b"not an Int"
         Len a          ->
-            let x = try eval defs rank env a
-            match x
-                Sequence xs -> Ok (Integer (list.length xs))
-                _           -> Err b"not a sequence"
+            do
+                x <- eval defs rank env a
+                match x
+                    Sequence xs -> Ok (Integer (list.length xs))
+                    _           -> Err b"not a sequence"
         Extract a i n  ->
-            let x = try eval defs rank env a
-            let j = try eval defs rank env i
-            let k = try eval defs rank env n
-            match (x, j, k)
-                (Sequence xs, Integer from, Integer count) ->
-                    if 0 <= from and from < list.length xs and 0 < count
-                        Ok (Sequence (list.take count (list.drop from xs)))
-                    else
-                        Ok (Sequence [])
-                _                                          -> Err b"not a sequence and two Ints"
+            do
+                x <- eval defs rank env a
+                j <- eval defs rank env i
+                k <- eval defs rank env n
+                match (x, j, k)
+                    (Sequence xs, Integer from, Integer count) ->
+                        if 0 <= from and from < list.length xs and 0 < count
+                            Ok (Sequence (list.take count (list.drop from xs)))
+                        else
+                            Ok (Sequence [])
+                    _                                          -> Err b"not a sequence and two Ints"
         Sum s a b      ->
-            let x = try eval defs rank env a
-            let y = try eval defs rank env b
-            match model.sum_array defs.sig defs.dom s x y
-                Some v -> Ok v
-                None   -> Err NO_NORMAL_FORM
+            do
+                x <- eval defs rank env a
+                y <- eval defs rank env b
+                match model.sum_array defs.sig defs.dom s x y
+                    Some v -> Ok v
+                    None   -> Err NO_NORMAL_FORM
         Nth a i u      ->
-            let x = try eval defs rank env a
-            let j = try eval defs rank env i
-            match (x, j)
-                (Sequence xs, Integer n) ->
-                    if 0 <= n and n < list.length xs
-                        match list.head (list.drop n xs)
-                            Some v -> Ok v
-                            None   -> Err b"seq.nth out of range"
-                    else
-                        by_printed defs rank u [x, j] b"seq.nth out of range, which the model doesn't give"
-                _                        -> Err b"not a sequence and an Int"
+            do
+                x <- eval defs rank env a
+                j <- eval defs rank env i
+                match (x, j)
+                    (Sequence xs, Integer n) ->
+                        if 0 <= n and n < list.length xs
+                            match list.head (list.drop n xs)
+                                Some v -> Ok v
+                                None   -> Err b"seq.nth out of range"
+                        else
+                            by_printed defs rank u [x, j] b"seq.nth out of range, which the model doesn't give"
+                    _                        -> Err b"not a sequence and an Int"
         Select a i     ->
-            let x = try eval defs rank env a
-            let j = try eval defs rank env i
-            match model.select_array x j
-                Some v -> Ok v
-                None   -> Err b"an array with no normal form"
+            do
+                x <- eval defs rank env a
+                j <- eval defs rank env i
+                match model.select_array x j
+                    Some v -> Ok v
+                    None   -> Err b"an array with no normal form"
         Div a b z      ->
-            let x = try eval defs rank env a
-            let y = try eval defs rank env b
-            match (x, y)
-                (Integer p, Integer q) -> if q != 0 then Ok (Integer (p / q)) else by_printed defs rank z [x, y] b"div by zero, which the model doesn't give"
-                _                      -> Err b"not an Int"
+            do
+                x <- eval defs rank env a
+                y <- eval defs rank env b
+                match (x, y)
+                    (Integer p, Integer q) -> if q != 0 then Ok (Integer (p / q)) else by_printed defs rank z [x, y] b"div by zero, which the model doesn't give"
+                    _                      -> Err b"not an Int"
         Mod a b z      ->
-            let x = try eval defs rank env a
-            let y = try eval defs rank env b
-            match (x, y)
-                (Integer p, Integer q) -> if q != 0 then Ok (Integer (p % q)) else by_printed defs rank z [x, y] b"mod by zero, which the model doesn't give"
-                _                      -> Err b"not an Int"
+            do
+                x <- eval defs rank env a
+                y <- eval defs rank env b
+                match (x, y)
+                    (Integer p, Integer q) -> if q != 0 then Ok (Integer (p % q)) else by_printed defs rank z [x, y] b"mod by zero, which the model doesn't give"
+                    _                      -> Err b"not an Int"
         Is k a         ->
-            let x = try eval defs rank env a
-            match x
-                Constructed l _ -> Ok (Truth (l == k))
-                _               -> Err b"not a datatype's value"
+            do
+                x <- eval defs rank env a
+                match x
+                    Constructed l _ -> Ok (Truth (l == k))
+                    _               -> Err b"not a datatype's value"
         Get k j a      ->
-            let x = try eval defs rank env a
-            match x
-                Constructed l fs ->
-                    if l == k
-                        match list.head (list.drop j fs)
-                            Some v -> Ok v
-                            None   -> Err b"a selector without its field"
-                    else
-                        Err b"a selector of another constructor's value, which the model doesn't give"
-                _                -> Err b"not a datatype's value"
+            do
+                x <- eval defs rank env a
+                match x
+                    Constructed l fs ->
+                        if l == k
+                            match list.head (list.drop j fs)
+                                Some v -> Ok v
+                                None   -> Err b"a selector without its field"
+                        else
+                            Err b"a selector of another constructor's value, which the model doesn't give"
+                    _                -> Err b"not a datatype's value"
         Query _ _      -> Err b"a function of the query's, which the model doesn't define"
         Quantified _ _ -> Err b"a quantifier, which this reader doesn't evaluate"
 
 # The printed definition `u` (of lower rank) at `vs`, or `why` if none.
-fn by_printed defs rank u vs why -> r : defs~Defs, rank~Nat, u~Option Nat, vs~List Value, why~Bytes, r~Result Value Bytes
+fn by_printed defs rank u vs why -> r : defs~Defs, rank~Nat, u~Option Nat, vs~List Value, why~Bytes, r~Result Bytes Value
     decreasing (rank, 0)
     match u
         Some f ->
@@ -1400,52 +1482,56 @@ fn by_printed defs rank u vs why -> r : defs~Defs, rank~Nat, u~Option Nat, vs~Li
                 None           -> Err b"an undefined function"
         None   -> Err why
 
-fn eval_all defs rank env ts -> r : defs~Defs, rank~Nat, env~List Value, ts~List Term, r~Result (List Value) Bytes
+fn eval_all defs rank env ts -> r : defs~Defs, rank~Nat, env~List Value, ts~List Term, r~Result Bytes (List Value)
     decreasing (rank, 2 * sizes ts + 1)
     match ts
         []        -> Ok []
         t :: rest ->
-            let v = try eval defs rank env t
-            let vs = try eval_all defs rank env rest
-            Ok (v :: vs)
+            do
+                v <- eval defs rank env t
+                vs <- eval_all defs rank env rest
+                Ok (v :: vs)
 
-fn conj defs rank env ts -> r : defs~Defs, rank~Nat, env~List Value, ts~List Term, r~Result Value Bytes
+fn conj defs rank env ts -> r : defs~Defs, rank~Nat, env~List Value, ts~List Term, r~Result Bytes Value
     decreasing (rank, 2 * sizes ts + 1)
     match ts
         []        -> Ok (Truth True)
         t :: rest ->
-            let v = try eval defs rank env t
-            match v
-                Truth False -> Ok (Truth False)
-                Truth True  -> conj defs rank env rest
-                _           -> Err b"not a Bool"
+            do
+                v <- eval defs rank env t
+                match v
+                    Truth False -> Ok (Truth False)
+                    Truth True  -> conj defs rank env rest
+                    _           -> Err b"not a Bool"
 
-fn disj defs rank env ts -> r : defs~Defs, rank~Nat, env~List Value, ts~List Term, r~Result Value Bytes
+fn disj defs rank env ts -> r : defs~Defs, rank~Nat, env~List Value, ts~List Term, r~Result Bytes Value
     decreasing (rank, 2 * sizes ts + 1)
     match ts
         []        -> Ok (Truth False)
         t :: rest ->
-            let v = try eval defs rank env t
-            match v
-                Truth True  -> Ok (Truth True)
-                Truth False -> disj defs rank env rest
-                _           -> Err b"not a Bool"
+            do
+                v <- eval defs rank env t
+                match v
+                    Truth True  -> Ok (Truth True)
+                    Truth False -> disj defs rank env rest
+                    _           -> Err b"not a Bool"
 
-fn joined vs -> r : vs~List Value, r~Result Value Bytes
+fn joined vs -> r : vs~List Value, r~Result Bytes Value
     match vs
         []        -> Ok (Sequence [])
         v :: rest ->
-            let w = try joined rest
-            match (v, w)
-                (Sequence xs, Sequence ys) -> Ok (Sequence (xs ++ ys))
-                _                          -> Err b"seq.++ of something that isn't a sequence"
+            do
+                w <- joined rest
+                match (v, w)
+                    (Sequence xs, Sequence ys) -> Ok (Sequence (xs ++ ys))
+                    _                          -> Err b"seq.++ of something that isn't a sequence"
 
-fn arith op vs -> r : op~Arith, vs~List Value, r~Result Value Bytes
+fn arith op vs -> r : op~Arith, vs~List Value, r~Result Bytes Value
     match vs
         Integer x :: rest -> fold op x rest
         _                 -> Err b"not an Int"
 
-fn fold op acc vs -> r : op~Arith, acc~Int, vs~List Value, r~Result Value Bytes
+fn fold op acc vs -> r : op~Arith, acc~Int, vs~List Value, r~Result Bytes Value
     match vs
         []                -> Ok (Integer acc)
         Integer y :: rest ->
@@ -1467,7 +1553,7 @@ fn compared op p q -> r : op~Compare, p~Int, q~Int, r~Bool
 # The array whose value at index `Var 0` is `body`, as a normal form: a
 # chain of `(ite (= x c) v …)` ending in a value; `c`, `v` and that value
 # may not use the index (else there is no normal form, and it isn't read).
-fn array_of defs rank env s body -> r : defs~Defs, rank~Nat, env~List Value, s~Sort, body~Term, r~Result Value Bytes
+fn array_of defs rank env s body -> r : defs~Defs, rank~Nat, env~List Value, s~Sort, body~Term, r~Result Bytes Value
     decreasing (rank, 2 * size body + 1)
     match body
         Ite (Equal (Var 0) c) v rest ->
@@ -1475,28 +1561,31 @@ fn array_of defs rank env s body -> r : defs~Defs, rank~Nat, env~List Value, s~S
                 Err INDEX_USED
             else
                 let at = Truth False :: env
-                let cv = try eval defs rank at c
-                let vv = try eval defs rank at v
-                let under = try array_of defs rank env s rest
-                match model.store_array defs.sig defs.dom s under cv vv
-                    Some a -> Ok a
-                    None   -> Err NO_NORMAL_FORM
+                do
+                    cv <- eval defs rank at c
+                    vv <- eval defs rank at v
+                    under <- array_of defs rank env s rest
+                    match model.store_array defs.sig defs.dom s under cv vv
+                        Some a -> Ok a
+                        None   -> Err NO_NORMAL_FORM
         Ite (Equal c (Var 0)) v rest ->
             if uses c 0 or uses v 0
                 Err INDEX_USED
             else
                 let at = Truth False :: env
-                let cv = try eval defs rank at c
-                let vv = try eval defs rank at v
-                let under = try array_of defs rank env s rest
-                match model.store_array defs.sig defs.dom s under cv vv
-                    Some a -> Ok a
-                    None   -> Err NO_NORMAL_FORM
+                do
+                    cv <- eval defs rank at c
+                    vv <- eval defs rank at v
+                    under <- array_of defs rank env s rest
+                    match model.store_array defs.sig defs.dom s under cv vv
+                        Some a -> Ok a
+                        None   -> Err NO_NORMAL_FORM
         _                            ->
             if uses body 0
                 Err INDEX_USED
             else
-                let base = try eval defs rank (Truth False :: env) body
-                match model.const_array defs.sig defs.dom s base
-                    Some a -> Ok a
-                    None   -> Err NO_NORMAL_FORM
+                do
+                    base <- eval defs rank (Truth False :: env) body
+                    match model.const_array defs.sig defs.dom s base
+                        Some a -> Ok a
+                        None   -> Err NO_NORMAL_FORM

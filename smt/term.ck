@@ -369,15 +369,16 @@ export transparent fn sorts_ok sig np ss -> r : sig~Sig, np~Nat, ss~List Sort, r
         []        -> True
         s :: rest -> sort_ok sig np s and sorts_ok sig np rest
 
-fn check_sort sig np s -> r : sig~Sig, np~Nat, s~Sort, r~Result Unit Problem
+fn check_sort sig np s -> r : sig~Sig, np~Nat, s~Sort, r~Result Problem Unit
     if sort_ok sig np s then Ok () else Err (BadSort s)
 
-fn check_sorts sig np ss -> r : sig~Sig, np~Nat, ss~List Sort, r~Result Unit Problem
+fn check_sorts sig np ss -> r : sig~Sig, np~Nat, ss~List Sort, r~Result Problem Unit
     match ss
         []        -> Ok ()
         s :: rest ->
-            let _ = try check_sort sig np s
-            check_sorts sig np rest
+            do
+                check_sort sig np s
+                check_sorts sig np rest
 
 # `s` with each `Param k` replaced by the `k`-th of `args`.
 export fn instantiate args s -> r : args~List Sort, s~Sort, r~Sort
@@ -405,7 +406,7 @@ export transparent fn field_sorts fs -> r : fs~List Field, r~List Sort
         f :: rest -> f.sort :: field_sorts rest
 
 # The sort a head gives when applied to arguments of sorts `found`.
-export fn apply_sort sig h found -> r : sig~Sig, h~Head, found~List Sort, r~Result Sort Problem
+export fn apply_sort sig h found -> r : sig~Sig, h~Head, found~List Sort, r~Result Problem Sort
     let bad = Err (BadApply h found)
     match h
         Fun f        ->
@@ -504,41 +505,46 @@ export transparent fn int2 found r -> s : found~List Sort, r~Sort, s~Option Sort
 
 # The sort of `t` in `sig`, where `env` gives the sorts of the bound
 # variables (`Var 0` first).
-export fn sort_of sig env t -> r : sig~Sig, env~List Sort, t~Term, r~Result Sort Problem
+export fn sort_of sig env t -> r : sig~Sig, env~List Sort, t~Term, r~Result Problem Sort
     match t
         Var i          ->
             match list.head (list.drop i env)
                 Some s -> Ok s
                 None   -> Err (Unbound i)
         App h args     ->
-            let found = try sorts_of sig env args
-            apply_sort sig h found
+            do
+                found <- sorts_of sig env args
+                apply_sort sig h found
         Let binds body ->
             if binds == []
                 Err EmptyLet
             else
-                let ss = try bound_sorts sig env binds
-                sort_of sig (list.reverse ss ++ env) body
+                do
+                    ss <- bound_sorts sig env binds
+                    sort_of sig (list.reverse ss ++ env) body
         Lam _ s body   ->
-            let _ = try check_sort sig 0 s
-            let b = try sort_of sig (s :: env) body
-            Ok (Arr s b)
+            do
+                check_sort sig 0 s
+                b <- sort_of sig (s :: env) body
+                Ok (Arr s b)
 
-export fn sorts_of sig env ts -> r : sig~Sig, env~List Sort, ts~List Term, r~Result (List Sort) Problem
+export fn sorts_of sig env ts -> r : sig~Sig, env~List Sort, ts~List Term, r~Result Problem (List Sort)
     match ts
         []        -> Ok []
         t :: rest ->
-            let s = try sort_of sig env t
-            let ss = try sorts_of sig env rest
-            Ok (s :: ss)
+            do
+                s <- sort_of sig env t
+                ss <- sorts_of sig env rest
+                Ok (s :: ss)
 
-fn bound_sorts sig env bs -> r : sig~Sig, env~List Sort, bs~List (Name, Term), r~Result (List Sort) Problem
+fn bound_sorts sig env bs -> r : sig~Sig, env~List Sort, bs~List (Name, Term), r~Result Problem (List Sort)
     match bs
         []             -> Ok []
         (_, t) :: rest ->
-            let s = try sort_of sig env t
-            let ss = try bound_sorts sig env rest
-            Ok (s :: ss)
+            do
+                s <- sort_of sig env t
+                ss <- bound_sorts sig env rest
+                Ok (s :: ss)
 
 # What `sort_of sig env t` costs, as a bound up to a constant factor: a
 # unit per node, and per application what `apply_sort` looks at, compares
@@ -549,11 +555,11 @@ export fn sort_cost sig env t -> n : sig~Sig, env~List Sort, t~Term, n~Nat
     (sorted sig env t).cost
 
 record Sorted
-    sort~Result Sort Problem
+    sort~Result Problem Sort
     cost~Nat
 
 record SortedAll
-    sorts~Result (List Sort) Problem
+    sorts~Result Problem (List Sort)
     cost~Nat
 
 fn sorted sig env t -> r : sig~Sig, env~List Sort, t~Term, r~Sorted
@@ -646,9 +652,10 @@ fn field_sizes fs -> n : fs~List Field, n~Nat
         f :: rest -> 1 + sort_size f.sort + field_sizes rest
 
 # Whether `t` has sort `want` in `sig` and `env`.
-export fn check_term sig env t want -> r : sig~Sig, env~List Sort, t~Term, want~Sort, r~Result Unit Problem
-    let s = try sort_of sig env t
-    if s == want then Ok () else Err (Expected want s)
+export fn check_term sig env t want -> r : sig~Sig, env~List Sort, t~Term, want~Sort, r~Result Problem Unit
+    do
+        s <- sort_of sig env t
+        if s == want then Ok () else Err (Expected want s)
 
 # ── Well-formed commands ─────────────────────────────────────────────────────
 
@@ -661,39 +668,43 @@ export transparent fn var_sorts vs -> r : vs~List (Name, Sort), r~List Sort
 export fn binder_env vs -> r : vs~List (Name, Sort), r~List Sort
     list.reverse (var_sorts vs)
 
-fn check_ctors sig np cs -> r : sig~Sig, np~Nat, cs~List Ctor, r~Result Unit Problem
+fn check_ctors sig np cs -> r : sig~Sig, np~Nat, cs~List Ctor, r~Result Problem Unit
     match cs
         []        -> Ok ()
         c :: rest ->
-            let _ = try check_sorts sig np (field_sorts c.fields)
-            check_ctors sig np rest
+            do
+                check_sorts sig np (field_sorts c.fields)
+                check_ctors sig np rest
 
-fn check_datatypes sig ds -> r : sig~Sig, ds~List Datatype, r~Result Unit Problem
+fn check_datatypes sig ds -> r : sig~Sig, ds~List Datatype, r~Result Problem Unit
     match ds
         []        -> Ok ()
         d :: rest ->
             if d.ctors == []
                 Err (NoCtors d)
             else
-                let _ = try check_ctors sig (list.length d.params) d.ctors
-                check_datatypes sig rest
+                do
+                    check_ctors sig (list.length d.params) d.ctors
+                    check_datatypes sig rest
 
-fn check_sigs sig ds -> r : sig~Sig, ds~List Def, r~Result Unit Problem
+fn check_sigs sig ds -> r : sig~Sig, ds~List Def, r~Result Problem Unit
     match ds
         []        -> Ok ()
         d :: rest ->
-            let _ = try check_sorts sig 0 (var_sorts d.params)
-            let _ = try check_sort sig 0 d.result
-            check_sigs sig rest
+            do
+                check_sorts sig 0 (var_sorts d.params)
+                check_sort sig 0 d.result
+                check_sigs sig rest
 
 # Each body checked where it may be: in `big`, which declares the
 # definitions too, or in `sig`, which doesn't, for a `Plain` one.
-fn check_bodies sig big ds -> r : sig~Sig, big~Sig, ds~List Def, r~Result Unit Problem
+fn check_bodies sig big ds -> r : sig~Sig, big~Sig, ds~List Def, r~Result Problem Unit
     match ds
         []        -> Ok ()
         d :: rest ->
-            let _ = try check_term (body_sig sig big d) (binder_env d.params) d.body d.result
-            check_bodies sig big rest
+            do
+                check_term (body_sig sig big d) (binder_env d.params) d.body d.result
+                check_bodies sig big rest
 
 # Where `d`'s body is checked: `big`, or `sig` if it is `Plain`.
 fn body_sig sig big d -> r : sig~Sig, big~Sig, d~Def, r~Sig
@@ -701,15 +712,16 @@ fn body_sig sig big d -> r : sig~Sig, big~Sig, d~Def, r~Sig
         Recursive -> big
         Plain     -> sig
 
-fn check_patterns sig env ps -> r : sig~Sig, env~List Sort, ps~List (List Term), r~Result Unit Problem
+fn check_patterns sig env ps -> r : sig~Sig, env~List Sort, ps~List (List Term), r~Result Problem Unit
     match ps
         []        -> Ok ()
         p :: rest ->
             if p == []
                 Err NoPattern
             else
-                let _ = try sorts_of sig env p
-                check_patterns sig env rest
+                do
+                    sorts_of sig env p
+                    check_patterns sig env rest
 
 # ── Datatypes with values ────────────────────────────────────────────────────
 # Every sort must have a value (SMT-LIB 2.6, §5.3: a structure's domains are
@@ -1300,7 +1312,7 @@ fn each_value stored first found ds i -> r : stored~Array Witness, first~Nat, fo
 # Whether `ds`, the datatypes of `sig` numbered from `first` (`sig` is the
 # signature after them), each have a value and are in no array's index in
 # their group's fields. Acceptance rests on `fits` of the kept witness.
-fn check_values sig first ds -> r : sig~Sig, first~Nat, ds~List Datatype, r~Result Unit Problem
+fn check_values sig first ds -> r : sig~Sig, first~Nat, ds~List Datatype, r~Result Problem Unit
     match in_index_check sig first ds
         Some d -> Err (NotCovariant d)
         None   ->
@@ -1393,12 +1405,12 @@ fn unfounded first ds -> r : first~Nat, ds~List Datatype, r~Option Datatype
 
 # An error unless every `Plain` definition of `ds` is alone, in a command
 # written `define-fun`.
-fn check_alone single ds -> r : single~Bool, ds~List Def, r~Result Unit Problem
+fn check_alone single ds -> r : single~Bool, ds~List Def, r~Result Problem Unit
     match ds
         [_] if single -> Ok ()
         _ -> no_plain ds
 
-fn no_plain ds -> r : ds~List Def, r~Result Unit Problem
+fn no_plain ds -> r : ds~List Def, r~Result Problem Unit
     match ds
         []        -> Ok ()
         d :: rest ->
@@ -1407,36 +1419,41 @@ fn no_plain ds -> r : ds~List Def, r~Result Unit Problem
                 Recursive -> no_plain rest
 
 # Whether `c` is well-formed after the commands that gave `sig`.
-export fn check_command sig c -> r : sig~Sig, c~Command, r~Result Unit Problem
+export fn check_command sig c -> r : sig~Sig, c~Command, r~Result Problem Unit
     match c
         DeclareSort _        -> Ok ()
         DeclareDatatypes ds  ->
-            let _ = try check_datatypes (extend sig c) ds
-            check_values (extend sig c) (len sig.datatypes) ds
+            do
+                check_datatypes (extend sig c) ds
+                check_values (extend sig c) (len sig.datatypes) ds
         DeclareFun f         ->
             match f.kind
                 Constant if f.params != [] -> Err (ConstantParams f)
                 _ ->
-                    let _ = try check_sorts sig 0 f.params
-                    check_sort sig 0 f.result
+                    do
+                        check_sorts sig 0 f.params
+                        check_sort sig 0 f.result
         DefineFuns single ds ->
-            let _ = try check_alone single ds
-            let _ = try check_sigs sig ds
-            check_bodies sig (extend sig c) ds
+            do
+                check_alone single ds
+                check_sigs sig ds
+                check_bodies sig (extend sig c) ds
         Assume a _           ->
-            let _ = try check_sorts sig 0 (var_sorts a.vars)
-            let env = binder_env a.vars
-            let _ = try check_term sig env a.body Bool
-            check_patterns sig env a.patterns
+            do
+                check_sorts sig 0 (var_sorts a.vars)
+                let env = binder_env a.vars
+                check_term sig env a.body Bool
+                check_patterns sig env a.patterns
         Assert t _           -> check_term sig [] t Bool
 
 # Whether each of `cs` is well-formed after `sig` and the commands before it.
-export fn check_all sig cs -> r : sig~Sig, cs~List Command, r~Result Unit Problem
+export fn check_all sig cs -> r : sig~Sig, cs~List Command, r~Result Problem Unit
     match cs
         []        -> Ok ()
         c :: rest ->
-            let _ = try check_command sig c
-            check_all (extend sig c) rest
+            do
+                check_command sig c
+                check_all (extend sig c) rest
 
 # ── Names of assertions ──────────────────────────────────────────────────────
 
@@ -1473,7 +1490,7 @@ export transparent fn names_after seen cs -> r : seen~List Name, cs~List Command
         c :: rest -> names_after (with_name seen c) rest
 
 # Whether `cmd`'s name is new after the names `seen`, and if not, why.
-fn check_name seen cmd -> r : seen~List Name, cmd~Command, r~Result Unit Problem, (r == Ok ()) == name_fresh seen cmd
+fn check_name seen cmd -> r : seen~List Name, cmd~Command, r~Result Problem Unit, (r == Ok ()) == name_fresh seen cmd
     match command_name cmd
         Some n -> if list.contains seen n then Err (NamedTwice n) else Ok ()
         None   -> Ok ()
@@ -1547,30 +1564,32 @@ lemma extend_append sig xs ys : sig~Sig, xs~List Command, ys~List Command
 # its name, if it has one, is new.
 # Appending copies the commands, so `context` of n commands takes time
 # quadratic in n; `prepare` (#86) will want better.
-export fn add c cmd -> r : c~Context, cmd~Command, r~Result Context Problem, added c cmd r
-    let _ = try check_command c.sig cmd
-    let _ = try check_name (names_after [] c.commands) cmd
-    have check_append empty_sig c.commands [cmd]
-    have extend_append empty_sig c.commands [cmd]
-    have fresh_append [] c.commands [cmd]
-    Ok (Context (c.commands ++ [cmd]) (extend c.sig cmd))
+export fn add c cmd -> r : c~Context, cmd~Command, r~Result Problem Context, added c cmd r
+    do
+        check_command c.sig cmd
+        check_name (names_after [] c.commands) cmd
+        have check_append empty_sig c.commands [cmd]
+        have extend_append empty_sig c.commands [cmd]
+        have fresh_append [] c.commands [cmd]
+        Ok (Context (c.commands ++ [cmd]) (extend c.sig cmd))
 
 # Whether `r` is `c` with `cmd` after its commands, if it is a context.
-export transparent fn added c cmd r -> b : c~Context, cmd~Command, r~Result Context Problem, b~Bool
+export transparent fn added c cmd r -> b : c~Context, cmd~Command, r~Result Problem Context, b~Bool
     match r
         Ok d  -> commands d == commands c ++ [cmd]
         Err _ -> True
 
 # The context of `cmds`, if each is well-formed after those before it.
-export fn context cmds -> r : cmds~List Command, r~Result Context Problem
+export fn context cmds -> r : cmds~List Command, r~Result Problem Context
     add_all empty cmds
 
-fn add_all c cmds -> r : c~Context, cmds~List Command, r~Result Context Problem
+fn add_all c cmds -> r : c~Context, cmds~List Command, r~Result Problem Context
     match cmds
         []          -> Ok c
         cmd :: rest ->
-            let d = try add c cmd
-            add_all d rest
+            do
+                d <- add c cmd
+                add_all d rest
 
 # ── Facts ────────────────────────────────────────────────────────────────────
 
@@ -1579,7 +1598,7 @@ export fn fact_ok c t -> r : c~Context, t~Term, r~Bool
     check_term c.sig [] t Bool == Ok ()
 
 # Whether `t` can be a fact of `c`, and if not, why.
-export fn check_fact c t -> r : c~Context, t~Term, r~Result Unit Problem, (r == Ok ()) == fact_ok c t
+export fn check_fact c t -> r : c~Context, t~Term, r~Result Problem Unit, (r == Ok ()) == fact_ok c t
     check_term c.sig [] t Bool
 
 # Whether each of `ts` can be a fact of `c`.
@@ -1596,7 +1615,7 @@ export fn terms_ok c ts -> r : c~Context, ts~List Term, r~Bool
 
 # Whether each of `ts` is a term of `c` without free variables, and if
 # not, why.
-export fn check_terms c ts -> r : c~Context, ts~List Term, r~Result Unit Problem, (r == Ok ()) == terms_ok c ts
+export fn check_terms c ts -> r : c~Context, ts~List Term, r~Result Problem Unit, (r == Ok ()) == terms_ok c ts
     match sorts_of c.sig [] ts
         Ok _  -> Ok ()
         Err p -> Err p

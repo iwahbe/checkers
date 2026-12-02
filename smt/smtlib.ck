@@ -113,7 +113,7 @@ fn symbol_end src i -> j : src~Bytes, i~Nat, i <= len src, j~Nat, i <= j, j <= l
 # Where the quoted symbol whose text starts at `i` ends: the offset of its
 # closing `|`, or an error at an unexpected `\`.
 fn quoted_end src start i -> r : src~Bytes, start~Nat, start < i, i <= len src,
-                                 r~Result (j~Nat, i <= j, j < len src) (Error src)
+                                 r~Result (Error src) (j~Nat, i <= j, j < len src)
     decreasing len src - i
     if i >= len src
         Err (Error start b"this `|` is never closed")
@@ -125,7 +125,7 @@ fn quoted_end src start i -> r : src~Bytes, start~Nat, start < i, i <= len src,
         quoted_end src start (i + 1)
 
 # One S-expression starting at `i`, which isn't white space.
-fn expr src i -> r : src~Bytes, i~Nat, i < len src, r~Result (Parsed (SExpr src) src i) (Error src)
+fn expr src i -> r : src~Bytes, i~Nat, i < len src, r~Result (Error src) (Parsed (SExpr src) src i)
     decreasing (len src - i, 0)
     let b = src[i]
     if b == '('
@@ -133,11 +133,12 @@ fn expr src i -> r : src~Bytes, i~Nat, i < len src, r~Result (Parsed (SExpr src)
     else if b == ')'
         Err (Error i b"unexpected `)`")
     else if b == '|'
-        let j = try quoted_end src i (i + 1)
-        if j == i + 1
-            Err (Error i b"the empty symbol `||` is outside the subset `ckc` writes")
-        else
-            Ok (Parsed (Leaf (Symbol (bytes.slice src (i + 1) j) True) i) (j + 1))
+        do
+            j <- quoted_end src i (i + 1)
+            if j == i + 1
+                Err (Error i b"the empty symbol `||` is outside the subset `ckc` writes")
+            else
+                Ok (Parsed (Leaf (Symbol (bytes.slice src (i + 1) j) True) i) (j + 1))
     else if b == ':'
         let j = symbol_end src (i + 1)
         if j == i + 1
@@ -172,7 +173,7 @@ fn expr src i -> r : src~Bytes, i~Nat, i < len src, r~Result (Parsed (SExpr src)
 
 # The rest of a list opened at `start`, from `k`.
 fn items src start k acc -> r : src~Bytes, start~Nat, k~Nat, start < k, k <= len src,
-                                acc~List (SExpr src), r~Result (Parsed (SExpr src) src start) (Error src)
+                                acc~List (SExpr src), r~Result (Error src) (Parsed (SExpr src) src start)
     decreasing (len src - k, 1)
     let j = skip src k
     if j >= len src
@@ -180,27 +181,30 @@ fn items src start k acc -> r : src~Bytes, start~Nat, k~Nat, start < k, k <= len
     else if src[j] == ')'
         Ok (Parsed (Node (list.reverse acc) start) (j + 1))
     else
-        let e = try expr src j
-        items src start e.stop (e.value :: acc)
+        do
+            e <- expr src j
+            items src start e.stop (e.value :: acc)
 
 # Where the S-expression starting at `i` ends: the offset just after it.
-export fn end_of src i -> r : src~Bytes, i~Nat, i < len src, r~Result (j~Nat, i < j, j <= len src) (Error src)
-    let e = try expr src i
-    Ok e.stop
+export fn end_of src i -> r : src~Bytes, i~Nat, i < len src, r~Result (Error src) (j~Nat, i < j, j <= len src)
+    do
+        e <- expr src i
+        Ok e.stop
 
 # Every S-expression in `src`, in order.
-export fn read src -> r : src~Bytes, r~Result (List (SExpr src)) (Error src)
+export fn read src -> r : src~Bytes, r~Result (Error src) (List (SExpr src))
     read_from src 0 []
 
 fn read_from src i acc -> r : src~Bytes, i~Nat, i <= len src, acc~List (SExpr src),
-                              r~Result (List (SExpr src)) (Error src)
+                              r~Result (Error src) (List (SExpr src))
     decreasing len src - i
     let j = skip src i
     if j >= len src
         Ok (list.reverse acc)
     else
-        let e = try expr src j
-        read_from src e.stop (e.value :: acc)
+        do
+            e <- expr src j
+            read_from src e.stop (e.value :: acc)
 
 # ── Queries ──────────────────────────────────────────────────────────────────
 
@@ -419,7 +423,7 @@ fn shown name -> r : name~Name, r~Bytes
 # ── Sorts ────────────────────────────────────────────────────────────────────
 
 # The sort `e` denotes, where `params` are a datatype's parameters.
-fn sort_from src sig params e -> r : src~Bytes, sig~Sig, params~List Name, e~SExpr src, r~Result Sort (Error src)
+fn sort_from src sig params e -> r : src~Bytes, sig~Sig, params~List Name, e~SExpr src, r~Result (Error src) Sort
     match e
         Leaf (Symbol n _) p                  ->
             match name_index params n 0
@@ -432,34 +436,38 @@ fn sort_from src sig params e -> r : src~Bytes, sig~Sig, params~List Name, e~SEx
             else if n == b"Seq"
                 match args
                     [a] ->
-                        let s = try sort_from src sig params a
-                        Ok (Seq s)
+                        do
+                            s <- sort_from src sig params a
+                            Ok (Seq s)
                     _   -> Err (Error p b"`Seq` takes one sort")
             else if n == b"Array"
                 match args
                     [a, b] ->
-                        let i = try sort_from src sig params a
-                        let v = try sort_from src sig params b
-                        Ok (Arr i v)
+                        do
+                            i <- sort_from src sig params a
+                            v <- sort_from src sig params b
+                            Ok (Arr i v)
                     _      -> Err (Error p b"`Array` takes two sorts here: arrays of more than one index are outside the subset `ckc` writes")
             else
-                let ss = try sorts_from src sig params args
-                named_sort src sig n ss p
+                do
+                    ss <- sorts_from src sig params args
+                    named_sort src sig n ss p
         Leaf _ p                             -> Err (Error p b"expected a sort")
         Node _ p                             -> Err (Error p b"expected a sort")
 
 fn sorts_from src sig params es -> r : src~Bytes, sig~Sig, params~List Name, es~List (SExpr src),
-                                       r~Result (List Sort) (Error src)
+                                       r~Result (Error src) (List Sort)
     match es
         []        -> Ok []
         e :: rest ->
-            let s = try sort_from src sig params e
-            let ss = try sorts_from src sig params rest
-            Ok (s :: ss)
+            do
+                s <- sort_from src sig params e
+                ss <- sorts_from src sig params rest
+                Ok (s :: ss)
 
 # The declared sort or datatype `n` applied to `args`.
 fn named_sort src sig n args p -> r : src~Bytes, sig~Sig, n~Name, args~List Sort, p~Nat, p < len src,
-                                      r~Result Sort (Error src)
+                                      r~Result (Error src) Sort
     match find_datatype sig.datatypes n 0
         Some d if d < len sig.datatypes ->
             let k = list.length sig.datatypes[d].params
@@ -482,7 +490,7 @@ type Sorted = ts~(Term, Sort)
 # The term `e` denotes, and its sort, where `vars` are the variables bound
 # around it with their sorts (innermost first).
 fn term_from src sig vars e -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), e~SExpr src,
-                                   r~Result Sorted (Error src)
+                                   r~Result (Error src) Sorted
     match e
         Leaf (Numeral n) _                                          -> Ok (App (Num n) [], Int)
         Leaf (Keyword _) p                                          -> Err (Error p b"expected a term, found a keyword")
@@ -500,8 +508,9 @@ fn term_from src sig vars e -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), e
             else if n == b"!"
                 Err (Error hp b"`!` is in the subset `ckc` writes only around a `forall`'s body, or around an assertion to name it, `(assert (! TERM :named NAME))`")
             else if n == b"as"
-                let h = try qualified_head src sig args p
-                applied src sig h [] [] p
+                do
+                    h <- qualified_head src sig args p
+                    applied src sig h [] [] p
             else if n == b"_"
                 Err (Error hp b"an indexed name is in the subset `ckc` writes only as `(_ map (+ (Int Int) Int))`")
             else
@@ -510,8 +519,9 @@ fn term_from src sig vars e -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), e
         Node [Node _ hp] _                                          -> Err (Error hp NO_ARGUMENTS)
         Node (Node (Leaf (Symbol q False) _ :: inner) hp :: args) _ ->
             if q == b"as"
-                let h = try qualified_head src sig inner hp
-                apply_to src sig vars h args hp
+                do
+                    h <- qualified_head src sig inner hp
+                    apply_to src sig vars h args hp
             else if q == b"_"
                 if map_add inner
                     apply_to src sig vars (Prim MapAdd) args hp
@@ -526,7 +536,7 @@ let NO_ARGUMENTS = b"an application needs arguments: a constant is written alone
 # The function named `n`, at `hp`, applied to the terms `args` write. A
 # bound variable can't be applied: Z3 would read `(v t)` as `(select v t)`.
 fn named_apply src sig vars n hp args -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), n~Name, hp~Nat, hp < len src,
-                                             args~List (SExpr src), r~Result Sorted (Error src)
+                                             args~List (SExpr src), r~Result (Error src) Sorted
     if var_index vars n 0 != None
         Err (Error hp (shown n ++ b" is a bound variable here, so it can't be applied to arguments"))
     else if args == []
@@ -534,12 +544,14 @@ fn named_apply src sig vars n hp args -> r : src~Bytes, sig~Sig, vars~List (Name
     else
         match parametric_ctor sig n (list.length args)
             Some (d, k) ->
-                let (ts, ss) = try terms_from src sig vars args
-                let h = try inferred src sig n d k ss hp
-                applied src sig h ts ss hp
+                do
+                    (ts, ss) <- terms_from src sig vars args
+                    h <- inferred src sig n d k ss hp
+                    applied src sig h ts ss hp
             None        ->
-                let h = try head_of src sig n hp (list.length args)
-                apply_to src sig vars h args hp
+                do
+                    h <- head_of src sig n hp (list.length args)
+                    apply_to src sig vars h args hp
 
 # The constructor `n` names, given `k` arguments, if it is one of a
 # datatype with parameters: `head_of` would refuse it without `as`.
@@ -558,7 +570,7 @@ fn parametric_ctor sig n k -> r : sig~Sig, n~Name, k~Nat, r~Option (Nat, Nat)
 # §3.6.4). `applied` checks the head against `ss`, so a wrong match is
 # refused, never another term.
 fn inferred src sig n d k ss p -> r : src~Bytes, sig~Sig, n~Name, d~Nat, k~Nat, ss~List Sort, p~Nat, p < len src,
-                                      r~Result Head (Error src)
+                                      r~Result (Error src) Head
     if d >= len sig.datatypes
         Err (Error p (b"unknown constructor " ++ shown n))
     else
@@ -623,22 +635,24 @@ fn bound_params n i bound -> r : n~Nat, i~Nat, i <= n, bound~List (Nat, Sort), r
 
 # Head `h` (at `hp`) applied to the terms `args` write.
 fn apply_to src sig vars h args hp -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), h~Head, args~List (SExpr src),
-                                          hp~Nat, hp < len src, r~Result Sorted (Error src)
-    let (ts, ss) = try terms_from src sig vars args
-    applied src sig h ts ss hp
+                                          hp~Nat, hp < len src, r~Result (Error src) Sorted
+    do
+        (ts, ss) <- terms_from src sig vars args
+        applied src sig h ts ss hp
 
 fn terms_from src sig vars es -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), es~List (SExpr src),
-                                     r~Result (List Term, List Sort) (Error src)
+                                     r~Result (Error src) (List Term, List Sort)
     match es
         []        -> Ok ([], [])
         e :: rest ->
-            let (t, s) = try term_from src sig vars e
-            let (ts, ss) = try terms_from src sig vars rest
-            Ok (t :: ts, s :: ss)
+            do
+                (t, s) <- term_from src sig vars e
+                (ts, ss) <- terms_from src sig vars rest
+                Ok (t :: ts, s :: ss)
 
 # `h` applied to `ts`, of sorts `ss`, with an error at `p` if it can't be.
 fn applied src sig h ts ss p -> r : src~Bytes, sig~Sig, h~Head, ts~List Term, ss~List Sort, p~Nat, p < len src,
-                                    r~Result Sorted (Error src)
+                                    r~Result (Error src) Sorted
     match term.apply_sort sig h ss
         Ok s   -> Ok (App h ts, s)
         Err pr -> Err (Error p (problem_message sig pr))
@@ -658,7 +672,7 @@ fn var_index vars n i -> r : vars~List (Name, Sort), n~Name, i~Nat, r~Option (Na
 # A symbol alone: a variable, a constant, `true`, `false`, or a constructor
 # without fields of a datatype without parameters.
 fn symbol_term src sig vars n q p -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), n~Name, q~Bool, p~Nat, p < len src,
-                                         r~Result Sorted (Error src)
+                                         r~Result (Error src) Sorted
     match var_index vars n 0
         Some (i, s) -> Ok (Var i, s)
         None        ->
@@ -667,11 +681,12 @@ fn symbol_term src sig vars n q p -> r : src~Bytes, sig~Sig, vars~List (Name, So
             else if n == b"false" and not q
                 Ok (App (Boolean False) [], Bool)
             else
-                let h = try head_of src sig n p 0
-                applied src sig h [] [] p
+                do
+                    h <- head_of src sig n p 0
+                    applied src sig h [] [] p
 
 # What the name `n` applies, given `k` arguments.
-fn head_of src sig n p k -> r : src~Bytes, sig~Sig, n~Name, p~Nat, p < len src, k~Nat, r~Result Head (Error src)
+fn head_of src sig n p k -> r : src~Bytes, sig~Sig, n~Name, p~Nat, p < len src, k~Nat, r~Result (Error src) Head
     match prim_op n k
         Some op -> Ok (Prim op)
         None    ->
@@ -699,34 +714,37 @@ fn head_of src sig n p k -> r : src~Bytes, sig~Sig, n~Name, p~Nat, p < len src, 
 # The head `(as C S)`, `(as const S)` or `(as seq.empty S)` names, from what
 # follows `as`.
 fn qualified_head src sig args p -> r : src~Bytes, sig~Sig, args~List (SExpr src), p~Nat, p < len src,
-                                        r~Result Head (Error src)
+                                        r~Result (Error src) Head
     match args
         [Leaf (Symbol c _) cp, s] ->
-            let sort = try sort_from src sig [] s
-            if c == b"const"
-                Ok (ConstArr sort)
-            else if c == b"seq.empty"
-                Ok (EmptySeq sort)
-            else
-                match find_ctor sig.datatypes c 0
-                    Some (d, k) ->
-                        match sort
-                            Data e sargs if e == d -> Ok (Con d k sargs)
-                            _ -> Err (Error cp (shown c ++ b" doesn't build " ++ sort_text sig sort))
-                    None        -> Err (Error cp (b"unknown constructor " ++ shown c))
+            do
+                sort <- sort_from src sig [] s
+                if c == b"const"
+                    Ok (ConstArr sort)
+                else if c == b"seq.empty"
+                    Ok (EmptySeq sort)
+                else
+                    match find_ctor sig.datatypes c 0
+                        Some (d, k) ->
+                            match sort
+                                Data e sargs if e == d -> Ok (Con d k sargs)
+                                _ -> Err (Error cp (shown c ++ b" doesn't build " ++ sort_text sig sort))
+                        None        -> Err (Error cp (b"unknown constructor " ++ shown c))
         _                         -> Err (Error p b"expected `(as NAME SORT)`")
 
 # `(let ((x t) …) body)`, from what follows `let`.
 fn let_term src sig vars args p -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), args~List (SExpr src), p~Nat,
-                                       p < len src, r~Result Sorted (Error src)
+                                       p < len src, r~Result (Error src) Sorted
     match args
         [Node binds _, body] ->
-            let (bs, ss) = try bindings src sig vars binds
-            if bs == []
-                Err (Error p b"a `let` must bind at least one name")
-            else
-                let (t, s) = try term_from src sig (list.reverse (zip (list.keys bs) ss) ++ vars) body
-                Ok (Let bs t, s)
+            do
+                (bs, ss) <- bindings src sig vars binds
+                if bs == []
+                    Err (Error p b"a `let` must bind at least one name")
+                else
+                    do
+                        (t, s) <- term_from src sig (list.reverse (zip (list.keys bs) ss) ++ vars) body
+                        Ok (Let bs t, s)
         _                    -> Err (Error p b"expected `(let ((NAME TERM) …) TERM)`")
 
 fn zip ns ss -> r : ns~List Name, ss~List Sort, r~List (Name, Sort)
@@ -735,34 +753,37 @@ fn zip ns ss -> r : ns~List Name, ss~List Sort, r~List (Name, Sort)
         _                  -> []
 
 fn bindings src sig vars es -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), es~List (SExpr src),
-                                   r~Result (List (Name, Term), List Sort) (Error src)
+                                   r~Result (Error src) (List (Name, Term), List Sort)
     match es
         []                                       -> Ok ([], [])
         Node [Leaf (Symbol n _) np, e] _ :: rest ->
-            let (t, s) = try term_from src sig vars e
-            let (bs, ss) = try bindings src sig vars rest
-            if list.contains (list.keys bs) n then Err (Error np (twice n)) else Ok ((n, t) :: bs, s :: ss)
+            do
+                (t, s) <- term_from src sig vars e
+                (bs, ss) <- bindings src sig vars rest
+                if list.contains (list.keys bs) n then Err (Error np (twice n)) else Ok ((n, t) :: bs, s :: ss)
         e :: _                                   -> Err (Error (at e) b"expected `(NAME TERM)`")
 
 # `(lambda ((x S)) body)`, from what follows `lambda`.
 fn lambda_term src sig vars args p -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), args~List (SExpr src), p~Nat,
-                                          p < len src, r~Result Sorted (Error src)
+                                          p < len src, r~Result (Error src) Sorted
     match args
         [Node [Node [Leaf (Symbol n _) _, s] _] _, body] ->
-            let sort = try sort_from src sig [] s
-            let (t, b) = try term_from src sig ((n, sort) :: vars) body
-            Ok (Lam n sort t, Arr sort b)
+            do
+                sort <- sort_from src sig [] s
+                (t, b) <- term_from src sig ((n, sort) :: vars) body
+                Ok (Lam n sort t, Arr sort b)
         _                                                ->
             Err (Error p b"expected `(lambda ((NAME SORT)) TERM)`: a `lambda` of more than one variable is outside the subset `ckc` writes")
 
 # A term of sort `want`, or an error at it saying what it is instead.
 fn term_of src sig vars e want what -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), e~SExpr src, want~Sort,
-                                           what~Bytes, r~Result Term (Error src)
-    let (t, s) = try term_from src sig vars e
-    if s == want
-        Ok t
-    else
-        Err (Error (at e) (what ++ b" must be of sort " ++ sort_text sig want ++ b", not " ++ sort_text sig s))
+                                           what~Bytes, r~Result (Error src) Term
+    do
+        (t, s) <- term_from src sig vars e
+        if s == want
+            Ok t
+        else
+            Err (Error (at e) (what ++ b" must be of sort " ++ sort_text sig want ++ b", not " ++ sort_text sig s))
 
 fn at e -> p : e~SExpr src, p~Nat, p < len src
     match e
@@ -770,13 +791,14 @@ fn at e -> p : e~SExpr src, p~Nat, p < len src
         Node _ p -> p
 
 # `((x S) …)`: variables and their sorts.
-fn sorted_vars src sig es -> r : src~Bytes, sig~Sig, es~List (SExpr src), r~Result (List (Name, Sort)) (Error src)
+fn sorted_vars src sig es -> r : src~Bytes, sig~Sig, es~List (SExpr src), r~Result (Error src) (List (Name, Sort))
     match es
         []                                       -> Ok []
         Node [Leaf (Symbol n _) np, s] _ :: rest ->
-            let sort = try sort_from src sig [] s
-            let vs = try sorted_vars src sig rest
-            if list.contains (list.keys vs) n then Err (Error np (twice n)) else Ok ((n, sort) :: vs)
+            do
+                sort <- sort_from src sig [] s
+                vs <- sorted_vars src sig rest
+                if list.contains (list.keys vs) n then Err (Error np (twice n)) else Ok ((n, sort) :: vs)
         e :: _                                   -> Err (Error (at e) b"expected `(NAME SORT)`")
 
 fn twice n -> r : n~Name, r~Bytes
@@ -786,13 +808,14 @@ fn twice n -> r : n~Name, r~Bytes
 
 # `cmd` added to `c`, or an error at `p` saying why it can't be.
 fn add_command src c cmd p -> r : src~Bytes, c~Context, cmd~Command, p~Nat, p < len src,
-                                  r~Result (d~Context, list.length (term.commands c) < list.length (term.commands d)) (Error src)
-    let _ = try binders_free src (term.extend (term.signature c) cmd) (term.names c) (command_binders cmd) p
-    match term.add c cmd
-        Ok d   ->
-            have list.length_append (term.commands c) [cmd]
-            Ok d
-        Err pr -> Err (Error p (problem_message (term.extend (term.signature c) cmd) pr))
+                                  r~Result (Error src) (d~Context, list.length (term.commands c) < list.length (term.commands d))
+    do
+        binders_free src (term.extend (term.signature c) cmd) (term.names c) (command_binders cmd) p
+        match term.add c cmd
+            Ok d   ->
+                have list.length_append (term.commands c) [cmd]
+                Ok d
+            Err pr -> Err (Error p (problem_message (term.extend (term.signature c) cmd) pr))
 
 # ── One meaning per spelling ─────────────────────────────────────────────────
 # A variable a query binds (`let`, `forall`, `lambda`, a definition's
@@ -805,7 +828,7 @@ fn add_command src c cmd p -> r : src~Bytes, c~Context, cmd~Command, p~Nat, p < 
 # An error at `p` if one of `bs` is a spelling `sig`, the assertion names
 # `names`, or Z3 gives a meaning.
 fn binders_free src sig names bs p -> r : src~Bytes, sig~Sig, names~List Name, bs~List Name, p~Nat, p < len src,
-                                          r~Result Unit (Error src)
+                                          r~Result (Error src) Unit
     match bs
         []        -> Ok ()
         b :: rest ->
@@ -857,12 +880,13 @@ fn binds_binders bs -> r : bs~List (Name, Term), r~List Name
 
 # Each of `cmds` added to `c` in order.
 fn add_commands src c cmds -> r : src~Bytes, c~Context, cmds~List (Command, (p~Nat, p < len src)),
-                                  r~Result (d~Context, list.length (term.commands c) <= list.length (term.commands d)) (Error src)
+                                  r~Result (Error src) (d~Context, list.length (term.commands c) <= list.length (term.commands d))
     match cmds
         []               -> Ok c
         (cmd, p) :: rest ->
-            let d = try add_command src c cmd p
-            add_commands src d rest
+            do
+                d <- add_command src c cmd p
+                add_commands src d rest
 
 # The last negated goal read so far: `(assert (not goal))` at `at`, and the
 # assertions after it, last first. While it is held, nothing is added to
@@ -884,31 +908,34 @@ fn negated t -> r : t~Term, r~Option Term
 # layout of what `c` has, last first.
 fn keep src c held cmds l p lay -> r : src~Bytes, c~Context, held~Option (Held src), cmds~List Command, l~Layout,
                                        p~Nat, p < len src, lay~List Layout,
-                                       r~Result (Context, Option (Held src), List Layout) (Error src)
+                                       r~Result (Error src) (Context, Option (Held src), List Layout)
     match held
         None   ->
-            let d = try add_commands src c (list.map (\x -> (x, p)) cmds)
-            Ok (d, None, l :: lay)
+            do
+                d <- add_commands src c (list.map (\x -> (x, p)) cmds)
+                Ok (d, None, l :: lay)
         Some h -> Ok (c, Some (Held h.goal h.at (list.reverse (list.map (\x -> (x, p)) cmds) ++ h.after) (l :: h.lay)), lay)
 
 # `c` with the held goal and the assertions after it added as facts: they
 # turned out not to be the goal. And the layout, last first.
 fn flush src c held lay -> r : src~Bytes, c~Context, held~Option (Held src), lay~List Layout,
-                               r~Result (Context, List Layout) (Error src)
+                               r~Result (Error src) (Context, List Layout)
     match held
         None   -> Ok (c, lay)
         Some h ->
-            let d = try add_command src c (Assert (App (Prim Not) [h.goal]) None) h.at
-            let e = try add_commands src d (list.reverse h.after)
-            Ok (e, h.lay ++ (One :: lay))
+            do
+                d <- add_command src c (Assert (App (Prim Not) [h.goal]) None) h.at
+                e <- add_commands src d (list.reverse h.after)
+                Ok (e, h.lay ++ (One :: lay))
 
 # Read a query.
-export fn parse src -> r : src~Bytes, r~Result Query (Error src)
-    let es = try read src
-    setup src es []
+export fn parse src -> r : src~Bytes, r~Result (Error src) Query
+    do
+        es <- read src
+        setup src es []
 
 # The options and the logic, then the rest.
-fn setup src es acc -> r : src~Bytes, es~List (SExpr src), acc~List Opt, r~Result Query (Error src)
+fn setup src es acc -> r : src~Bytes, es~List (SExpr src), acc~List Opt, r~Result (Error src) Query
     match es
         Node [Leaf (Symbol c False) _, Leaf (Keyword k) kp, Leaf v _] _ :: rest if c == b"set-option" ->
             if not (option_ok k v)
@@ -945,7 +972,7 @@ fn option_ok k v -> r : k~Bytes, v~Atom, r~Bool
 fn body src es opts logic c held broken lay -> r : src~Bytes, es~List (SExpr src), opts~List Opt, logic~Name,
                                                    c~Context, held~Option (Held src),
                                                    broken~Option (p~Nat, p < len src), lay~List Layout,
-                                                   r~Result Query (Error src)
+                                                   r~Result (Error src) Query
     match es
         []        -> Err (Error (len src) b"expected `(check-sat)`")
         e :: rest ->
@@ -953,38 +980,45 @@ fn body src es opts logic c held broken lay -> r : src~Bytes, es~List (SExpr src
                 Node [Leaf (Symbol n False) _] p if n == b"check-sat" ->
                     finish src rest opts logic c held broken p lay
                 Node [Leaf (Symbol n False) _, Node [Leaf (Symbol bang False) _, t, Leaf (Keyword k) _, Leaf (Symbol name _) np] _] _ if n == b"assert" and bang == b"!" and k == b"named" ->
-                    let _ = try name_free src (term.signature c) name np
-                    let cmd = try named src c t name
-                    let (d, h, l) = try keep src c held [cmd] One np lay
-                    body src rest opts logic d h broken l
+                    do
+                        name_free src (term.signature c) name np
+                        cmd <- named src c t name
+                        (d, h, l) <- keep src c held [cmd] One np lay
+                        body src rest opts logic d h broken l
                 Node [Leaf (Symbol n False) _, t] p if n == b"assert" ->
                     let sig = term.signature c
                     let plain = plain_funs (term.defs c)
                     match axiom_of src sig plain t
                         Some r ->
-                            let a = try r
-                            let (d, h, l) = try keep src c held [Assume a None] One p lay
-                            body src rest opts logic d h broken l
+                            do
+                                a <- r
+                                (d, h, l) <- keep src c held [Assume a None] One p lay
+                                body src rest opts logic d h broken l
                         None   ->
                             if holds_axiom t
-                                let (cmds, shape) = try split src sig plain t []
-                                let (d, h, l) = try keep src c held cmds shape p lay
-                                body src rest opts logic d h broken l
+                                do
+                                    (cmds, shape) <- split src sig plain t []
+                                    (d, h, l) <- keep src c held cmds shape p lay
+                                    body src rest opts logic d h broken l
                             else
-                                let tm = try term_of src sig [] t Bool b"an assertion"
-                                match negated tm
-                                    Some g ->
-                                        let (d, l) = try flush src c held lay
-                                        body src rest opts logic d (Some (Held g p [] [])) None l
-                                    None   ->
-                                        let (d, h, l) = try keep src c held [Assert tm None] One p lay
-                                        body src rest opts logic d h broken l
+                                do
+                                    tm <- term_of src sig [] t Bool b"an assertion"
+                                    match negated tm
+                                        Some g ->
+                                            do
+                                                (d, l) <- flush src c held lay
+                                                body src rest opts logic d (Some (Held g p [] [])) None l
+                                        None   ->
+                                            do
+                                                (d, h, l) <- keep src c held [Assert tm None] One p lay
+                                                body src rest opts logic d h broken l
                 Node (Leaf (Symbol n False) hp :: args) p ->
-                    let (d, l) = try flush src c held lay
-                    let cmd = try declaration src (term.signature d) n hp args p
-                    let _ = try unnamed src (term.names d) (declared cmd) p
-                    let d2 = try add_command src d cmd p
-                    body src rest opts logic d2 None (if held == None then broken else Some p) (One :: l)
+                    do
+                        (d, l) <- flush src c held lay
+                        cmd <- declaration src (term.signature d) n hp args p
+                        unnamed src (term.names d) (declared cmd) p
+                        d2 <- add_command src d cmd p
+                        body src rest opts logic d2 None (if held == None then broken else Some p) (One :: l)
                 _                                         ->
                     Err (Error (at e) b"expected a command")
 
@@ -1012,39 +1046,45 @@ fn axiom_among es -> r : es~List (SExpr src), r~Bool
 # under the premises above it, which are read with no variable bound. A
 # leaf is never the negated goal: it is a fact, whatever it is.
 fn split src sig plain e premises -> r : src~Bytes, sig~Sig, plain~List Nat, e~SExpr src, premises~List Term,
-                                         r~Result (List Command, Layout) (Error src)
+                                         r~Result (Error src) (List Command, Layout)
     match axiom_of src sig plain e
         Some r ->
-            let a = try r
-            Ok ([Assume (Axiom a.vars (under premises a.body) a.patterns (a.outside + list.length premises)) None], One)
+            do
+                a <- r
+                Ok ([Assume (Axiom a.vars (under premises a.body) a.patterns (a.outside + list.length premises)) None], One)
         None   ->
             match e
                 Node (Leaf (Symbol a False) _ :: parts) _ if a == b"and" and holds_axiom e ->
-                    let (cmds, shapes) = try split_all src sig plain parts premises
-                    Ok (cmds, Both shapes)
+                    do
+                        (cmds, shapes) <- split_all src sig plain parts premises
+                        Ok (cmds, Both shapes)
                 Node [Leaf (Symbol i False) _, g, b] _ if i == b"=>" and holds_axiom e ->
-                    let premise = try term_of src sig [] g Bool b"a premise"
-                    let (cmds, shape) = try split src sig plain b (premise :: premises)
-                    Ok (cmds, Under shape)
+                    do
+                        premise <- term_of src sig [] g Bool b"a premise"
+                        (cmds, shape) <- split src sig plain b (premise :: premises)
+                        Ok (cmds, Under shape)
                 # `(ite (not A) false B)`, how `ckc` writes `A and B`, is
                 # true exactly when `A` and `B` are: read as `(and A B)`
                 # is, `A` a fact.
                 Node [Leaf (Symbol i False) _, Node [Leaf (Symbol n False) _, a] _, Leaf (Symbol f False) _, b] _ if i == b"ite" and n == b"not" and f == b"false" and holds_axiom b ->
-                    let fact = try term_of src sig [] a Bool b"an assertion"
-                    let (cmds, shape) = try split src sig plain b premises
-                    Ok (Assert (under premises fact) None :: cmds, Unless One shape)
+                    do
+                        fact <- term_of src sig [] a Bool b"an assertion"
+                        (cmds, shape) <- split src sig plain b premises
+                        Ok (Assert (under premises fact) None :: cmds, Unless One shape)
                 _ ->
-                    let t = try term_of src sig [] e Bool b"an assertion"
-                    Ok ([Assert (under premises t) None], One)
+                    do
+                        t <- term_of src sig [] e Bool b"an assertion"
+                        Ok ([Assert (under premises t) None], One)
 
 fn split_all src sig plain es premises -> r : src~Bytes, sig~Sig, plain~List Nat, es~List (SExpr src),
-                                              premises~List Term, r~Result (List Command, List Layout) (Error src)
+                                              premises~List Term, r~Result (Error src) (List Command, List Layout)
     match es
         []        -> Ok ([], [])
         e :: rest ->
-            let (cmds, shape) = try split src sig plain e premises
-            let (more, shapes) = try split_all src sig plain rest premises
-            Ok (cmds ++ more, shape :: shapes)
+            do
+                (cmds, shape) <- split src sig plain e premises
+                (more, shapes) <- split_all src sig plain rest premises
+                Ok (cmds ++ more, shape :: shapes)
 
 # `t` under `premises`, innermost first: `(=> p_n … (=> p_1 t))`.
 fn under premises t -> r : premises~List Term, t~Term, r~Term
@@ -1058,29 +1098,31 @@ fn under premises t -> r : premises~List Term, t~Term, r~Term
 fn finish src rest opts logic c held broken p lay -> r : src~Bytes, rest~List (SExpr src), opts~List Opt, logic~Name,
                                                          c~Context, held~Option (Held src),
                                                          broken~Option (q~Nat, q < len src), p~Nat, p < len src,
-                                                         lay~List Layout, r~Result Query (Error src)
+                                                         lay~List Layout, r~Result (Error src) Query
     match held
         Some h ->
             let k = list.length (term.commands c)
-            let d = try add_commands src c (list.reverse h.after)
-            let layout = list.reverse (h.lay ++ lay)
-            let _ = try binders_free src (term.signature d) (term.names d) (term_binders h.goal) h.at
-            match term.check_fact d h.goal
-                Err pr -> Err (Error h.at (b"the goal: " ++ problem_message (term.signature d) pr))
-                Ok ()  ->
-                    let (core, more) = unsat_core rest
-                    match more
-                        []     -> Ok (Query opts logic d h.goal k core None layout)
-                        Node [Leaf (Symbol n False) _, Node [] tp] _ :: _ if n == b"get-value" ->
-                            Err (Error tp b"`(get-value …)` needs at least one term")
-                        Node [Leaf (Symbol n False) _, Node ts tp] _ :: after if n == b"get-value" ->
-                            let (vs, _) = try terms_from src (term.signature d) [] ts
-                            let _ = try binders_free src (term.signature d) (term.names d) (terms_binders vs) tp
-                            match (term.check_terms d vs, after)
-                                (Err pr, _) -> Err (Error tp (problem_message (term.signature d) pr))
-                                (Ok (), []) -> Ok (Query opts logic d h.goal k core (Some vs) layout)
-                                (_, e :: _) -> Err (Error (at e) AFTER_CHECK_SAT)
-                        e :: _ -> Err (Error (at e) AFTER_CHECK_SAT)
+            do
+                d <- add_commands src c (list.reverse h.after)
+                let layout = list.reverse (h.lay ++ lay)
+                binders_free src (term.signature d) (term.names d) (term_binders h.goal) h.at
+                match term.check_fact d h.goal
+                    Err pr -> Err (Error h.at (b"the goal: " ++ problem_message (term.signature d) pr))
+                    Ok ()  ->
+                        let (core, more) = unsat_core rest
+                        match more
+                            []     -> Ok (Query opts logic d h.goal k core None layout)
+                            Node [Leaf (Symbol n False) _, Node [] tp] _ :: _ if n == b"get-value" ->
+                                Err (Error tp b"`(get-value …)` needs at least one term")
+                            Node [Leaf (Symbol n False) _, Node ts tp] _ :: after if n == b"get-value" ->
+                                do
+                                    (vs, _) <- terms_from src (term.signature d) [] ts
+                                    binders_free src (term.signature d) (term.names d) (terms_binders vs) tp
+                                    match (term.check_terms d vs, after)
+                                        (Err pr, _) -> Err (Error tp (problem_message (term.signature d) pr))
+                                        (Ok (), []) -> Ok (Query opts logic d h.goal k core (Some vs) layout)
+                                        (_, e :: _) -> Err (Error (at e) AFTER_CHECK_SAT)
+                            e :: _ -> Err (Error (at e) AFTER_CHECK_SAT)
         None   ->
             match broken
                 Some q -> Err (Error q b"only assertions may follow the negated goal, `(assert (not GOAL))`")
@@ -1102,7 +1144,7 @@ fn unsat_core es -> r : es~List (SExpr src), r~(Bool, List (SExpr src))
 # `Context` built otherwise may have a name spelled like a function.
 
 # An error at `p` if `name` is already declared in `sig`.
-fn name_free src sig name p -> r : src~Bytes, sig~Sig, name~Name, p~Nat, p < len src, r~Result Unit (Error src)
+fn name_free src sig name p -> r : src~Bytes, sig~Sig, name~Name, p~Nat, p < len src, r~Result (Error src) Unit
     if keyword name or reserved.is_reserved name or prim_op name 2 != None or outside name
         Err (Error p (shown name ++ b" has a meaning of its own, so it can't name an assertion"))
     else if taken sig name
@@ -1125,7 +1167,7 @@ fn def_names ds -> r : ds~List Def, r~List Name
         d :: rest -> d.name :: def_names rest
 
 # An error at `p` if one of `fs` is one of the names `names`.
-fn unnamed src names fs p -> r : src~Bytes, names~List Name, fs~List Name, p~Nat, p < len src, r~Result Unit (Error src)
+fn unnamed src names fs p -> r : src~Bytes, names~List Name, fs~List Name, p~Nat, p < len src, r~Result (Error src) Unit
     match fs
         []        -> Ok ()
         f :: rest ->
@@ -1145,17 +1187,19 @@ fn plain_funs ds -> r : ds~List (Nat, Def), r~List Nat
 
 # The assertion `(assert (! e :named name))`: an axiom if `e` is one
 # (`axiom_of`), else a fact.
-fn named src c e name -> r : src~Bytes, c~Context, e~SExpr src, name~Name, r~Result Command (Error src)
+fn named src c e name -> r : src~Bytes, c~Context, e~SExpr src, name~Name, r~Result (Error src) Command
     match axiom_of src (term.signature c) (plain_funs (term.defs c)) e
         Some r ->
-            let a = try r
-            Ok (Assume a (Some name))
+            do
+                a <- r
+                Ok (Assume a (Some name))
         None   ->
             if holds_axiom e
                 Err (Error (at e) b"an assertion of facts and `forall`s joined by `and` or `(ite (not A) false …)` is in the subset `ckc` writes only without a name: it is read as several assertions")
             else
-                let t = try term_of src (term.signature c) [] e Bool b"an assertion"
-                Ok (Assert t (Some name))
+                do
+                    t <- term_of src (term.signature c) [] e Bool b"an assertion"
+                    Ok (Assert t (Some name))
 
 # The axiom the assertion `e` is, if it is one: a `forall`, or `(=> g e')`
 # where `e'` is one; `None` if it is neither. A premise `g` of
@@ -1163,7 +1207,7 @@ fn named src c e name -> r : src~Bytes, c~Context, e~SExpr src, name~Name, r~Res
 # bound, so it has none of `xs`: the axiom is `forall xs, (=> g b)`, which
 # says the same, and `outside` counts the premises so that `write` puts
 # them back.
-fn axiom_of src sig plain e -> r : src~Bytes, sig~Sig, plain~List Nat, e~SExpr src, r~Option (Result Axiom (Error src))
+fn axiom_of src sig plain e -> r : src~Bytes, sig~Sig, plain~List Nat, e~SExpr src, r~Option (Result (Error src) Axiom)
     match e
         Node (Leaf (Symbol f False) _ :: q) fp if f == b"forall" -> Some (axiom_from src sig plain q fp)
         Node [Leaf (Symbol i False) _, g, b] _ if i == b"=>" ->
@@ -1183,40 +1227,44 @@ fn axiom_of src sig plain e -> r : src~Bytes, sig~Sig, plain~List Nat, e~SExpr s
 # the functions `define-fun` defines, which no pattern may apply: Z3
 # expands them where they are applied, in patterns too.
 fn axiom_from src sig plain q p -> r : src~Bytes, sig~Sig, plain~List Nat, q~List (SExpr src), p~Nat, p < len src,
-                                       r~Result Axiom (Error src)
+                                       r~Result (Error src) Axiom
     match q
         [Node [] vp, _] -> Err (Error vp b"a `forall` must bind at least one variable")
         [Node vs _, Node (Leaf (Symbol bang False) bp :: b :: attrs) _] if bang == b"!" ->
             if attrs == []
                 Err (Error bp b"expected `:pattern (TERM …)` after a `forall`'s body")
             else
-                let vars = try sorted_vars src sig vs
-                let env = list.reverse vars
-                let t = try term_of src sig env b Bool b"a `forall`'s body"
-                let ps = try patterns src sig plain env attrs
-                Ok (Axiom vars t ps 0)
+                do
+                    vars <- sorted_vars src sig vs
+                    let env = list.reverse vars
+                    t <- term_of src sig env b Bool b"a `forall`'s body"
+                    ps <- patterns src sig plain env attrs
+                    Ok (Axiom vars t ps 0)
         [Node vs _, b]  ->
-            let vars = try sorted_vars src sig vs
-            let t = try term_of src sig (list.reverse vars) b Bool b"a `forall`'s body"
-            Ok (Axiom vars t [] 0)
+            do
+                vars <- sorted_vars src sig vs
+                t <- term_of src sig (list.reverse vars) b Bool b"a `forall`'s body"
+                Ok (Axiom vars t [] 0)
         _               ->
             Err (Error p b"expected `(forall ((NAME SORT) …) TERM)`, with `(! TERM :pattern (TERM …))` for patterns")
 
 fn patterns src sig plain env attrs -> r : src~Bytes, sig~Sig, plain~List Nat, env~List (Name, Sort),
-                                           attrs~List (SExpr src), r~Result (List (List Term)) (Error src)
+                                           attrs~List (SExpr src), r~Result (Error src) (List (List Term))
     match attrs
         []     -> Ok []
         Leaf (Keyword k) _ :: Node [] at :: _ if k == b"pattern" ->
             Err (Error at b"a `:pattern` needs at least one term")
         Leaf (Keyword k) _ :: Node ts at :: rest if k == b"pattern" ->
-            let (p, _) = try terms_from src sig env ts
-            if not (list.all (pattern_term plain) p)
-                Err (Error at PATTERN)
-            else if not (covers (list.length env) 0 p)
-                Err (Error at b"a `:pattern` must mention every variable its `forall` binds")
-            else
-                let ps = try patterns src sig plain env rest
-                Ok (p :: ps)
+            do
+                (p, _) <- terms_from src sig env ts
+                if not (list.all (pattern_term plain) p)
+                    Err (Error at PATTERN)
+                else if not (covers (list.length env) 0 p)
+                    Err (Error at b"a `:pattern` must mention every variable its `forall` binds")
+                else
+                    do
+                        ps <- patterns src sig plain env rest
+                        Ok (p :: ps)
         e :: _ ->
             Err (Error (at e) b"expected `:pattern (TERM …)`; other attributes are outside the subset `ckc` writes")
 
@@ -1294,7 +1342,7 @@ fn applies_binds fs bs -> r : fs~List Nat, bs~List (Name, Term), r~Bool
 
 # A command other than an assertion: `n` is its name, at `hp`.
 fn declaration src sig n hp args p -> r : src~Bytes, sig~Sig, n~Name, hp~Nat, hp < len src, args~List (SExpr src),
-                                          p~Nat, p < len src, r~Result Command (Error src)
+                                          p~Nat, p < len src, r~Result (Error src) Command
     if n == b"declare-sort"
         match args
             [Leaf (Symbol s _) sp, Leaf (Numeral k) kp] ->
@@ -1308,41 +1356,46 @@ fn declaration src sig n hp args p -> r : src~Bytes, sig~Sig, n~Name, hp~Nat, hp
     else if n == b"declare-fun"
         match args
             [Leaf (Symbol f _) fp, Node ps _, rs] ->
-                let _ = try fresh src sig f fp
-                let ss = try sorts_from src sig [] ps
-                let s = try sort_from src sig [] rs
-                Ok (DeclareFun (FunDecl f ss s Declared))
+                do
+                    fresh src sig f fp
+                    ss <- sorts_from src sig [] ps
+                    s <- sort_from src sig [] rs
+                    Ok (DeclareFun (FunDecl f ss s Declared))
             _                                     -> Err (Error p b"expected `(declare-fun NAME (SORT …) SORT)`")
     else if n == b"declare-const"
         match args
             [Leaf (Symbol f _) fp, rs] ->
-                let _ = try fresh src sig f fp
-                let s = try sort_from src sig [] rs
-                Ok (DeclareFun (FunDecl f [] s Constant))
+                do
+                    fresh src sig f fp
+                    s <- sort_from src sig [] rs
+                    Ok (DeclareFun (FunDecl f [] s Constant))
             _                          -> Err (Error p b"expected `(declare-const NAME SORT)`")
     else if n == b"define-fun"
         match args
             [Leaf (Symbol f _) fp, Node ps _, rs, b] ->
-                let _ = try fresh src sig f fp
-                let d = try def_head src sig f ps rs Plain
-                # Its body is read before it is declared: it can't apply itself.
-                let defs = try def_bodies src sig [d] [b] p
-                Ok (DefineFuns True defs)
+                do
+                    fresh src sig f fp
+                    d <- def_head src sig f ps rs Plain
+                    # Its body is read before it is declared: it can't apply itself.
+                    defs <- def_bodies src sig [d] [b] p
+                    Ok (DefineFuns True defs)
             _                                        -> Err (Error p b"expected `(define-fun NAME ((NAME SORT) …) SORT TERM)`")
     else if n == b"define-fun-rec"
         match args
             [Leaf (Symbol f _) fp, Node ps _, rs, b] ->
-                let _ = try fresh src sig f fp
-                let d = try def_head src sig f ps rs Recursive
-                let defs = try def_bodies src (term.extend sig (DefineFuns True [d])) [d] [b] p
-                Ok (DefineFuns True defs)
+                do
+                    fresh src sig f fp
+                    d <- def_head src sig f ps rs Recursive
+                    defs <- def_bodies src (term.extend sig (DefineFuns True [d])) [d] [b] p
+                    Ok (DefineFuns True defs)
             _                                        -> Err (Error p b"expected `(define-fun-rec NAME ((NAME SORT) …) SORT TERM)`")
     else if n == b"define-funs-rec"
         match args
             [Node hs _, Node bs _] ->
-                let ds = try def_heads src sig hs []
-                let defs = try def_bodies src (term.extend sig (DefineFuns False ds)) ds bs p
-                Ok (DefineFuns False defs)
+                do
+                    ds <- def_heads src sig hs []
+                    defs <- def_bodies src (term.extend sig (DefineFuns False ds)) ds bs p
+                    Ok (DefineFuns False defs)
             _                      -> Err (Error p b"expected `(define-funs-rec ((NAME ((NAME SORT) …) SORT) …) (TERM …))`")
     else if n == b"declare-datatypes"
         match args
@@ -1357,7 +1410,7 @@ fn declaration src sig n hp args p -> r : src~Bytes, sig~Sig, n~Name, hp~Nat, hp
 let TOO_MANY = b"a sort can't have 2^32 or more parameters"
 
 # An error if `f` can't name a new function.
-fn fresh src sig f p -> r : src~Bytes, sig~Sig, f~Name, p~Nat, p < len src, r~Result Unit (Error src)
+fn fresh src sig f p -> r : src~Bytes, sig~Sig, f~Name, p~Nat, p < len src, r~Result (Error src) Unit
     if taken sig f then Err (Error p (clash f b" is already declared")) else Ok ()
 
 # Why `n` can't be declared: it `already` is, or Z3 gives it a meaning.
@@ -1371,21 +1424,24 @@ fn clash n already -> r : n~Name, already~Bytes, r~Bytes
 
 # A definition's name, parameters and result, with a placeholder body.
 fn def_head src sig f ps rs kind -> r : src~Bytes, sig~Sig, f~Name, ps~List (SExpr src), rs~SExpr src, kind~DefKind,
-                                        r~Result Def (Error src)
-    let params = try sorted_vars src sig ps
-    let s = try sort_from src sig [] rs
-    Ok (Def f params s (App (Boolean True) []) False kind)
+                                        r~Result (Error src) Def
+    do
+        params <- sorted_vars src sig ps
+        s <- sort_from src sig [] rs
+        Ok (Def f params s (App (Boolean True) []) False kind)
 
-fn def_heads src sig hs acc -> r : src~Bytes, sig~Sig, hs~List (SExpr src), acc~List Def, r~Result (List Def) (Error src)
+fn def_heads src sig hs acc -> r : src~Bytes, sig~Sig, hs~List (SExpr src), acc~List Def, r~Result (Error src) (List Def)
     match hs
         []                                                   -> Ok (list.reverse acc)
         Node [Leaf (Symbol f _) fp, Node ps _, rs] _ :: rest ->
-            let _ = try fresh src sig f fp
-            if def_named acc f
-                Err (Error fp (shown f ++ b" is defined twice here"))
-            else
-                let d = try def_head src sig f ps rs Recursive
-                def_heads src sig rest (d :: acc)
+            do
+                fresh src sig f fp
+                if def_named acc f
+                    Err (Error fp (shown f ++ b" is defined twice here"))
+                else
+                    do
+                        d <- def_head src sig f ps rs Recursive
+                        def_heads src sig rest (d :: acc)
         e :: _                                               -> Err (Error (at e) b"expected `(NAME ((NAME SORT) …) SORT)`")
 
 fn def_named ds f -> r : ds~List Def, f~Name, r~Bool
@@ -1395,36 +1451,38 @@ fn def_named ds f -> r : ds~List Def, f~Name, r~Bool
 
 # The definitions `ds` with the bodies `bs`, read in `sig`.
 fn def_bodies src sig ds bs p -> r : src~Bytes, sig~Sig, ds~List Def, bs~List (SExpr src), p~Nat, p < len src,
-                                     r~Result (List Def) (Error src)
+                                     r~Result (Error src) (List Def)
     match (ds, bs)
         ([], [])                 -> Ok []
         (d :: drest, b :: brest) ->
-            let t = try term_of src sig (list.reverse d.params) b d.result (b"the body of " ++ shown d.name)
-            let rest = try def_bodies src sig drest brest p
-            Ok (Def d.name d.params d.result t False d.kind :: rest)
+            do
+                t <- term_of src sig (list.reverse d.params) b d.result (b"the body of " ++ shown d.name)
+                rest <- def_bodies src sig drest brest p
+                Ok (Def d.name d.params d.result t False d.kind :: rest)
         _                        -> Err (Error p b"as many bodies as functions are needed")
 
 # `(declare-datatypes ((N k) …) (D …))`: the heads `hs` and declarations `ds`.
 fn datatypes src sig hs ds p -> r : src~Bytes, sig~Sig, hs~List (SExpr src), ds~List (SExpr src), p~Nat, p < len src,
-                                    r~Result Command (Error src)
-    let shells = try dt_heads src sig hs []
-    # While their constructors are read, the datatypes are known by name and
-    # number of parameters only.
-    let inner = term.extend sig (DeclareDatatypes shells)
-    let dts = try dt_bodies src inner shells ds p
-    match first_repeat (group_names dts)
-        Some n -> Err (Error p (shown n ++ b" names two constructors, testers or selectors here"))
-        None   ->
-            match first_taken sig (introduced_names dts)
-                Some n -> Err (Error p (clash n b" is already declared"))
-                None   ->
-                    match first_tester_taken sig (tester_names dts)
-                        Some n -> Err (Error p (clash n b" is already declared"))
-                        None   ->
-                            if covariant (len sig.datatypes) (len sig.datatypes + list.length dts) dts
-                                Ok (DeclareDatatypes dts)
-                            else
-                                Err (Error p NOT_COVARIANT)
+                                    r~Result (Error src) Command
+    do
+        shells <- dt_heads src sig hs []
+        # While their constructors are read, the datatypes are known by name and
+        # number of parameters only.
+        let inner = term.extend sig (DeclareDatatypes shells)
+        dts <- dt_bodies src inner shells ds p
+        match first_repeat (group_names dts)
+            Some n -> Err (Error p (shown n ++ b" names two constructors, testers or selectors here"))
+            None   ->
+                match first_taken sig (introduced_names dts)
+                    Some n -> Err (Error p (clash n b" is already declared"))
+                    None   ->
+                        match first_tester_taken sig (tester_names dts)
+                            Some n -> Err (Error p (clash n b" is already declared"))
+                            None   ->
+                                if covariant (len sig.datatypes) (len sig.datatypes + list.length dts) dts
+                                    Ok (DeclareDatatypes dts)
+                                else
+                                    Err (Error p NOT_COVARIANT)
 
 let NOT_COVARIANT = b"a field whose sort is an array may not mention a datatype of its own group in its index sort, nor in its value sort unless that is itself a datatype (Z3: not co-variant)"
 
@@ -1494,7 +1552,7 @@ fn blanks k -> r : k~Nat, r~List Name
     if k == 0 then [] else b"" :: blanks (k - 1)
 
 fn dt_heads src sig hs acc -> r : src~Bytes, sig~Sig, hs~List (SExpr src), acc~List Datatype,
-                                  r~Result (List Datatype) (Error src)
+                                  r~Result (Error src) (List Datatype)
     match hs
         []                                                         -> Ok (list.reverse acc)
         Node [Leaf (Symbol n _) np, Leaf (Numeral k) kp] _ :: rest ->
@@ -1515,62 +1573,69 @@ fn dt_named ds n -> r : ds~List Datatype, n~Name, r~Bool
         d :: rest -> d.name == n or dt_named rest n
 
 fn dt_bodies src sig shells ds p -> r : src~Bytes, sig~Sig, shells~List Datatype, ds~List (SExpr src),
-                                        p~Nat, p < len src, r~Result (List Datatype) (Error src)
+                                        p~Nat, p < len src, r~Result (Error src) (List Datatype)
     match (shells, ds)
         ([], [])                 -> Ok []
         (s :: srest, d :: drest) ->
-            let dt = try dt_body src sig s d
-            let rest = try dt_bodies src sig srest drest p
-            Ok (dt :: rest)
+            do
+                dt <- dt_body src sig s d
+                rest <- dt_bodies src sig srest drest p
+                Ok (dt :: rest)
         _                        -> Err (Error p b"as many datatypes as names are needed")
 
 # One datatype's declaration: `(par (T …) (C …))` or `(C …)`.
-fn dt_body src sig shell d -> r : src~Bytes, sig~Sig, shell~Datatype, d~SExpr src, r~Result Datatype (Error src)
+fn dt_body src sig shell d -> r : src~Bytes, sig~Sig, shell~Datatype, d~SExpr src, r~Result (Error src) Datatype
     match d
         Node [Leaf (Symbol kw False) pp, Node [] _, Node _ _] _ if kw == b"par" ->
             Err (Error pp b"a datatype without parameters is written without `par` in the subset `ckc` writes")
         Node [Leaf (Symbol kw False) pp, Node ps _, Node cs _] _ if kw == b"par" ->
-            let params = try param_names src ps
-            if list.length params != list.length shell.params
-                Err (Error pp (shown shell.name ++ b" was declared with " ++ numeral (list.length shell.params)
-                               ++ b" parameters"))
-            else
-                let ctors = try ctors_from src sig params cs
-                Ok (Datatype shell.name params ctors)
+            do
+                params <- param_names src ps
+                if list.length params != list.length shell.params
+                    Err (Error pp (shown shell.name ++ b" was declared with " ++ numeral (list.length shell.params)
+                                   ++ b" parameters"))
+                else
+                    do
+                        ctors <- ctors_from src sig params cs
+                        Ok (Datatype shell.name params ctors)
         Node cs dp ->
             if shell.params != []
                 Err (Error dp (shown shell.name ++ b" was declared with parameters: expected `(par (NAME …) (…))`"))
             else
-                let ctors = try ctors_from src sig [] cs
-                Ok (Datatype shell.name [] ctors)
+                do
+                    ctors <- ctors_from src sig [] cs
+                    Ok (Datatype shell.name [] ctors)
         Leaf _ dp  -> Err (Error dp b"expected a datatype's constructors")
 
-fn param_names src ps -> r : src~Bytes, ps~List (SExpr src), r~Result (List Name) (Error src)
+fn param_names src ps -> r : src~Bytes, ps~List (SExpr src), r~Result (Error src) (List Name)
     match ps
         []                           -> Ok []
         Leaf (Symbol n _) np :: rest ->
-            let ns = try param_names src rest
-            if list.contains ns n then Err (Error np (twice n)) else Ok (n :: ns)
+            do
+                ns <- param_names src rest
+                if list.contains ns n then Err (Error np (twice n)) else Ok (n :: ns)
         e :: _                       -> Err (Error (at e) b"expected a parameter's name")
 
 fn ctors_from src sig params cs -> r : src~Bytes, sig~Sig, params~List Name, cs~List (SExpr src),
-                                       r~Result (List Ctor) (Error src)
+                                       r~Result (Error src) (List Ctor)
     match cs
         []                                         -> Ok []
         Node (Leaf (Symbol c _) _ :: fs) _ :: rest ->
-            let fields = try fields_from src sig params fs
-            let more = try ctors_from src sig params rest
-            Ok (Ctor c fields :: more)
+            do
+                fields <- fields_from src sig params fs
+                more <- ctors_from src sig params rest
+                Ok (Ctor c fields :: more)
         e :: _                                     -> Err (Error (at e) b"expected `(NAME (NAME SORT) …)`")
 
 fn fields_from src sig params fs -> r : src~Bytes, sig~Sig, params~List Name, fs~List (SExpr src),
-                                        r~Result (List Field) (Error src)
+                                        r~Result (Error src) (List Field)
     match fs
         []                                      -> Ok []
         Node [Leaf (Symbol n _) _, s] _ :: rest ->
-            let sort = try sort_from src sig params s
-            let more = try fields_from src sig params rest
-            Ok (Field n sort :: more)
+            do
+                sort <- sort_from src sig params s
+                more <- fields_from src sig params rest
+                Ok (Field n sort :: more)
         e :: _                                  -> Err (Error (at e) b"expected `(NAME SORT)`")
 
 # The names a datatype group gives functions: constructors, testers,
