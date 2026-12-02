@@ -2739,6 +2739,43 @@ impl<'a> Builder<'a> {
         Some(quote(&self.e.g, n, &v))
     }
 
+    /// The base of the type `ty`'s result at the arguments `args` (over
+    /// `env`): the result type as declared, its aliases unfolded, with the
+    /// arguments put in. The predicates of the declared aliases are the
+    /// callee's postconditions; what the base's own type says is not, where
+    /// it is a type parameter (`r~a` at a `Digit`): the call's type gives it
+    /// too (#916). `None` where its parameter types are computed.
+    fn result_base_at(&self, n: usize, ty: &Tm, args: &[(Tm, Mult)]) -> Option<Tm> {
+        let g = &self.e.g;
+        let mut v = eval(g, &crate::core::Env::new(), ty);
+        for k in 0..args.len() {
+            match force(g, v) {
+                Val::Pi(_, _, _, _, c, _) => v = crate::core::apply_closure(g, &c, Val::var(k)),
+                _ => return None,
+            }
+        }
+        let base = quote(g, args.len(), &force(g, v));
+        let vars = (0..n).map(Val::var).collect::<crate::core::Env>();
+        let at = args.iter().map(|(a, _)| eval(g, &vars, a)).collect::<crate::core::Env>();
+        Some(quote(g, n, &eval(g, &at, &base)))
+    }
+
+    /// What a value `x` of type `ty` satisfies at the top, beyond its sort
+    /// and not of its parts: a `Nat` is non-negative, a refinement alias's
+    /// predicates hold.
+    fn top_terms(&mut self, env: &[Ent], ty: &Tm, x: &str, xs: &Sort) -> Vec<String> {
+        let mut out = Vec::new();
+        if matches!(xs, Sort::Fun(..)) {
+            return out;
+        }
+        let ty = if has_meta(ty) { self.zonk(env.len(), ty) } else { ty.clone() };
+        if self.is_nat_tm(&ty) {
+            out.push(format!("(>= {x} 0)"));
+        }
+        out.extend(self.alias_terms(env, &ty, x, xs));
+        out
+    }
+
     /// The predicates declared on a class's type (#176), of `x` of type
     /// `ty`, when `ty` is that type read from a dictionary in scope.
     fn class_type_terms(&mut self, env: &[Ent], ty: &Tm, x: &str, xs: &Sort) -> Vec<String> {
@@ -4399,6 +4436,15 @@ impl<'a> Builder<'a> {
                     Some(rt) => self.part_terms(env, &rt, &app, &rs),
                     None => self.part_terms(&post_env, &t, &app, &rs),
                 };
+                // The result's own refinement where a type argument gives it
+                // (`r~a` at a `Digit`, #916): its postconditions don't.
+                if let Some(base) = (!computed).then(|| self.result_base_at(env.len(), &info_ty, args)).flatten() {
+                    for p in self.top_terms(env, &base, &app, &rs) {
+                        if !parts.contains(&p) {
+                            parts.push(p);
+                        }
+                    }
+                }
             }
             // A function with a `forall` precondition: the calls in its body
             // are reached where this one is (`reached_fn`).
