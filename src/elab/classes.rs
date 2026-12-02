@@ -5313,3 +5313,4 @@ fn embeds(s: &Tm, t: &Tm) -> bool {
     }
     go(s, t, &mut HashMap::new())
 }
+

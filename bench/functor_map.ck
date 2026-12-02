@@ -5,6 +5,7 @@ module functor_map
 # `functor_map generic` or `functor_map mono`; both print the same.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (format)
 import std.hint (blackbox)
@@ -73,7 +74,7 @@ fn bump_list xs k -> r : xs~List Int, k~Nat, r~List Int
     decreasing k
     if k == 0 then xs else bump_list (map_list (\x -> x + 1) xs) (k - 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { term } = sys
     # Given through `blackbox`, so the work is done when the program runs,
     # not when it is compiled.
@@ -82,5 +83,6 @@ export fn main args sys -> code : args~List String, sys~System, code~ExitCode
     let (a, b) = match args
         ["mono"] -> (tree_sum (bump_tree t 40), list_sum (bump_list xs 40) 0)
         _        -> (tree_sum (bump t 40), list_sum (bump xs 40) 0)
-    terminal.print_line format"{a} {b}" term
-    Success
+    do
+        terminal.print_line format"{a} {b}" term
+        pure Success

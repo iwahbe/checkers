@@ -6,6 +6,7 @@ module ord_sort
 # both print the same.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (format, debug)
 import std.list
@@ -64,7 +65,7 @@ fn isort_list xs -> r : xs~List (List Int), r~List (List Int)
         []        -> []
         x :: rest -> insert_list x (isort_list rest)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let System { term } = sys
     # Given through `blackbox`, so the work is done when the program runs,
     # not when it is compiled.
@@ -73,5 +74,6 @@ export fn main args sys -> code : args~List String, sys~System, code~ExitCode
     let (a, b) = match args
         ["mono"] -> (isort_int xs, isort_list ls)
         _        -> (isort xs, isort ls)
-    terminal.print_line (debug (list.take 3 a) ++ " " ++ debug (list.take 2 b)) term
-    Success
+    do
+        terminal.print_line (debug (list.take 3 a) ++ " " ++ debug (list.take 2 b)) term
+        pure Success

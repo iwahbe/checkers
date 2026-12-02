@@ -1995,6 +1995,8 @@ pub fn class_type_base(g: &Globals, v: &Val) -> Option<Val> {
     let Val::Neutral(Head::Var(h), sp) = force(g, v) else { return None };
     let Some(Elim::Field(c, i)) = sp.last() else { return None };
     let b = g.type_bases.get(&(*c, *i))?.first()?;
+    // The class's other types it names, read from the dictionary.
+    let b = &dict_fields(g, b);
     let mut fv = std::collections::BTreeSet::new();
     free_vars(b, 0, &mut fv);
     // Over the parameters, then the dictionary (index 0).
@@ -2005,6 +2007,21 @@ pub fn class_type_base(g: &Globals, v: &Val) -> Option<Val> {
     let mut env: Vec<Val> = vec![Val::Error; n];
     env.push(Val::Neutral(Head::Var(h), Rc::new(sp[..sp.len() - 1].to_vec())));
     Some(eval(g, &crate::core::Env::from(env), b))
+}
+
+/// `t` with each of a class's types applied to its class's arguments and
+/// a dictionary (`C.Unit s {d}`) read from the dictionary (`d.$Unit`): the
+/// same type, known where only the dictionary is (#360).
+fn dict_fields(g: &Globals, t: &Tm) -> Tm {
+    let (h, args) = t.spine();
+    if let Tm::Def(d) = h {
+        if let Some((c, i, n)) = g.assoc_def(*d) {
+            if args.len() == n + 1 {
+                return Tm::Field(Rc::new(dict_fields(g, args[n])), c, i, Pos::NONE);
+            }
+        }
+    }
+    t.map_sub(|x, _| dict_fields(g, x))
 }
 
 /// The unknowns in a term.

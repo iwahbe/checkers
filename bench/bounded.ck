@@ -6,6 +6,7 @@ module bounded
 # check.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 import std.array
@@ -23,7 +24,8 @@ fn rounds src k acc -> r : src~Bytes, k~Nat, acc~Nat, r~Nat
     decreasing k
     if k == 0 then acc else rounds src (k - 1) ((acc + sums src 0 1 0) % 1000000007)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
     let src = array.init 1048576 (\i -> i * 7 % 256)
-    terminal.print_line (debug (rounds src 200 0)) sys.term
-    Success
+    do
+        terminal.print_line (debug (rounds src 200 0)) sys.term
+        pure Success
