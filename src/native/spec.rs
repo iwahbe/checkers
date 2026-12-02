@@ -108,6 +108,9 @@ pub struct Specs {
     pub copies: Vec<Copy>,
     /// Whether a function's parameter is used as a value (`kept`).
     kept: HashMap<(u32, usize), bool>,
+    /// How many parameters each definition's native function takes
+    /// (`arity`), as found so far.
+    arities: HashMap<u32, Option<usize>>,
     /// Whether copies are made for literals and known values (§8.9): for a
     /// program's code, not for code compiled to run when compiling.
     pub for_values: bool,
@@ -121,7 +124,7 @@ pub struct Specs {
 
 impl Specs {
     pub fn new(base: u32, hidden: std::collections::HashSet<u32>) -> Specs {
-        Specs { base, memo: HashMap::new(), copies: Vec::new(), kept: HashMap::new(), for_values: false, frozen: false, hidden }
+        Specs { base, memo: HashMap::new(), copies: Vec::new(), kept: HashMap::new(), arities: HashMap::new(), for_values: false, frozen: false, hidden }
     }
 
     /// The copy definition `d` is, if it is one.
@@ -353,26 +356,57 @@ fn mark_body(t: &Tm, owner: Option<DefId>) -> Tm {
     }
 }
 
-/// How many parameters `d`'s function takes (its body's lambdas), if it
-/// is a function.
-fn arity(g: &Globals, staged: Option<&crate::stage::Staged>, d: DefId) -> Option<usize> {
-    let body = crate::native::ir::body_of(g, staged, d)?;
+/// How many parameters `d`'s native function takes, if it is a function:
+/// its erased code's lambdas, and those of the function its body computes
+/// when computing that is cheap (`inline::eta`), as native code takes them
+/// (a builtin: its parameters). A call with fewer arguments computes
+/// nothing but a closure. Erased here without specialization, which
+/// doesn't change what code computes: so native code takes at least these.
+fn arity(g: &Globals, cx: SpecCx, d: DefId) -> Option<usize> {
+    if let Some(n) = cx.table.borrow().arities.get(&d.0) {
+        return *n;
+    }
+    let Some(body) = crate::native::ir::body_of(g, cx.staged, d) else {
+        let n = builtin_arity(g, d);
+        cx.table.borrow_mut().arities.insert(d.0, n);
+        return n;
+    };
     let mut n = 0;
     let mut b = &body;
     while let Tm::Lam(_, _, _, x) = b {
         n += 1;
         b = x;
     }
-    (n > 0).then_some(n)
+    // Recursion asks for it again: the lambdas written, until it is known.
+    cx.table.borrow_mut().arities.insert(d.0, (n > 0).then_some(n));
+    let code = crate::native::ir::Compiler::new(g, Some(d)).compile(&body);
+    let code = crate::native::inline::eta(&code, &|f| arity(g, cx, DefId(f))).map_or(code, Arc::new);
+    let n = Some(crate::native::lower::lams(&code).0).filter(|n| *n > 0);
+    cx.table.borrow_mut().arities.insert(d.0, n);
+    n
+}
+
+/// How many arguments builtin `d` takes, if it is a function implemented
+/// in the runtime: all its parameters.
+fn builtin_arity(g: &Globals, d: DefId) -> Option<usize> {
+    let info = g.defs.get(d.0 as usize)?;
+    checkers_rt::builtins::symbol(&format!("{}.{}", info.module, info.name))?;
+    let mut v = crate::core::eval(g, &crate::core::Env::new(), &info.ty);
+    let mut k = 0;
+    while let crate::core::Val::Pi(_, _, _, _, c, _) = crate::core::force(g, v.clone()) {
+        v = crate::core::apply_closure(g, &c, crate::core::Val::var(k));
+        k += 1;
+    }
+    (k > 0).then_some(k)
 }
 
 /// A known function: a lambda, or a definition's function applied to fewer
 /// arguments than it takes, each a variable, a literal, an erased
 /// argument, a known dictionary or a known function. Computing one
 /// computes nothing but a closure.
-pub fn known_fn(g: &Globals, staged: Option<&crate::stage::Staged>, t: &Tm) -> bool {
+pub fn known_fn(g: &Globals, cx: SpecCx, t: &Tm) -> bool {
     if let Some((_, f)) = known_var(t) {
-        return known_fn(g, staged, f);
+        return known_fn(g, cx, f);
     }
     let mut args = Vec::new();
     let mut h = t;
@@ -385,12 +419,12 @@ pub fn known_fn(g: &Globals, staged: Option<&crate::stage::Staged>, t: &Tm) -> b
     match h {
         Tm::Lam(..) => args.is_empty(),
         Tm::Def(d) if !g.well_known.dict_fns.contains(d) => {
-            arity(g, staged, *d).is_some_and(|n| args.len() < n)
+            arity(g, cx, *d).is_some_and(|n| args.len() < n)
                 && args.iter().all(|(a, m)| {
                     *m == Mult::Zero
                         || crate::native::ir::inert(g, a)
                         || crate::native::ir::known_dict(g, a)
-                        || known_fn(g, staged, a)
+                        || known_fn(g, cx, a)
                 })
         }
         _ => false,
@@ -398,9 +432,9 @@ pub fn known_fn(g: &Globals, staged: Option<&crate::stage::Staged>, t: &Tm) -> b
 }
 
 /// A known function small enough to put into a copy or a `let`'s body.
-pub fn small_fn(g: &Globals, staged: Option<&crate::stage::Staged>, t: &Tm) -> bool {
+pub fn small_fn(g: &Globals, cx: SpecCx, t: &Tm) -> bool {
     let t = known_var(t).map_or(t, |(_, f)| f);
-    size(t, MAX_ARG) <= MAX_ARG && known_fn(g, staged, t)
+    size(t, MAX_ARG) <= MAX_ARG && known_fn(g, cx, t)
 }
 
 fn off() -> bool {
@@ -440,7 +474,7 @@ pub fn specialize(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId, args:
     if wk.class_fns.contains(&f) || wk.dict_fns.contains(&f) {
         return None;
     }
-    let fun = |a: &Tm| small_fn(g, cx.staged, a);
+    let fun = |a: &Tm| small_fn(g, cx, a);
     // Which parameters are types (the rest of the erased ones are proofs,
     // never evaluated here).
     let mut types = Vec::new();
@@ -550,7 +584,7 @@ fn keeps(g: &Globals, cx: SpecCx, f: DefId, j: usize) -> bool {
             n += 1;
             b = x;
         }
-        if i >= n || used_as_value(g, cx.staged, b, n - 1 - i, &mut todo) {
+        if i >= n || used_as_value(g, cx, b, n - 1 - i, &mut todo) {
             kept = true;
             break;
         }
@@ -576,7 +610,7 @@ fn settle(g: &Globals, cx: SpecCx, t: &Tm) -> Tm {
             args.reverse();
             let wk = &g.well_known;
             let callee = match h {
-                Tm::Def(d) if !wk.class_fns.contains(d) && !wk.dict_fns.contains(d) => arity(g, cx.staged, *d).map(|n| (*d, n)),
+                Tm::Def(d) if !wk.class_fns.contains(d) && !wk.dict_fns.contains(d) => arity(g, cx, *d).map(|n| (*d, n)),
                 _ => None,
             };
             let head = un(h).unwrap_or_else(|| settle(g, cx, h));
@@ -596,7 +630,7 @@ fn settle(g: &Globals, cx: SpecCx, t: &Tm) -> Tm {
 
 /// Whether variable `v` is used as a value in `t` (`keeps`); the
 /// parameters it is passed to are added to `todo`.
-fn used_as_value(g: &Globals, staged: Option<&crate::stage::Staged>, t: &Tm, v: usize, todo: &mut Vec<(DefId, usize)>) -> bool {
+fn used_as_value(g: &Globals, cx: SpecCx, t: &Tm, v: usize, todo: &mut Vec<(DefId, usize)>) -> bool {
     match t {
         Tm::Var(x) => *x == v,
         Tm::App(..) => {
@@ -607,9 +641,11 @@ fn used_as_value(g: &Globals, staged: Option<&crate::stage::Staged>, t: &Tm, v: 
                 h = f;
             }
             args.reverse();
+            // Called through the one field it is stored as: called.
+            let h = crate::native::ir::stored(g, h);
             let wk = &g.well_known;
             let callee = match h {
-                Tm::Def(d) if !wk.class_fns.contains(d) && !wk.dict_fns.contains(d) => arity(g, staged, *d).map(|n| (*d, n)),
+                Tm::Def(d) if !wk.class_fns.contains(d) && !wk.dict_fns.contains(d) => arity(g, cx, *d).map(|n| (*d, n)),
                 _ => None,
             };
             let is_v = |a: &Tm| matches!(a, Tm::Var(x) if *x == v);
@@ -617,7 +653,7 @@ fn used_as_value(g: &Globals, staged: Option<&crate::stage::Staged>, t: &Tm, v: 
             if matches!(h, Tm::Lam(..)) && args.iter().any(|(a, _)| is_v(a)) {
                 return true;
             }
-            if !is_v(h) && used_as_value(g, staged, h, v, todo) {
+            if !is_v(h) && used_as_value(g, cx, h, v, todo) {
                 return true;
             }
             args.iter().enumerate().any(|(j, (a, m))| match callee {
@@ -626,16 +662,16 @@ fn used_as_value(g: &Globals, staged: Option<&crate::stage::Staged>, t: &Tm, v: 
                     todo.push((d, j));
                     false
                 }
-                _ => used_as_value(g, staged, a, v, todo),
+                _ => used_as_value(g, cx, a, v, todo),
             })
         }
         // An erased `let` (a type, a proof, `AT`) computes nothing.
-        Tm::Let(_, Mult::Zero, _, _, b) => used_as_value(g, staged, b, v + 1, todo),
+        Tm::Let(_, Mult::Zero, _, _, b) => used_as_value(g, cx, b, v + 1, todo),
         // Another name for it.
         Tm::Let(_, _, _, x, b) if matches!(**x, Tm::Var(y) if y == v) => {
-            used_as_value(g, staged, b, 0, todo) || used_as_value(g, staged, b, v + 1, todo)
+            used_as_value(g, cx, b, 0, todo) || used_as_value(g, cx, b, v + 1, todo)
         }
-        _ => t.any_sub(|x, n| used_as_value(g, staged, x, v + n, todo)),
+        _ => t.any_sub(|x, n| used_as_value(g, cx, x, v + n, todo)),
     }
 }
 
