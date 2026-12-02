@@ -327,6 +327,12 @@ impl Elab {
     /// whatever its polarity (SPEC §7.5): the value fixes it, as `t == Nat`
     /// builds only an `F Nat`.
     pub fn variance(&self, t: TyId) -> Vec<Variance> {
+        // An action that holds a resource (`own (Io a)`) is an `Io a` in
+        // every other way.
+        let t = match self.g.well_known.io {
+            Some(io) if self.g.same_action(t, io) => io,
+            _ => t,
+        };
         let ti = &self.g.tys[t.0 as usize];
         (0..ti.params.len())
             .map(|j| {

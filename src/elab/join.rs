@@ -364,7 +364,13 @@ impl Elab {
         let with = |k: usize, ty: &Val| Side { ty: ty.clone(), guard: sides[k].guard.clone() };
         let forced: Vec<Val> = skels.iter().map(|s| self.force(s)).collect();
         match &forced[0] {
-            Val::TyCon(t, args) if forced.iter().all(|f| matches!(f, Val::TyCon(u, a) if u == t && a.len() == args.len())) => {
+            Val::TyCon(t, args) if forced.iter().all(|f| matches!(f, Val::TyCon(u, a) if (u == t || self.g.same_action(*u, *t)) && a.len() == args.len())) => {
+                // An action and one that holds a resource (`own (Io a)`):
+                // one that may hold one holds one (§8.4).
+                let t = match forced.iter().find(|f| matches!(f, Val::TyCon(u, _) if Some(*u) == self.g.well_known.io_once)) {
+                    Some(Val::TyCon(u, _)) => u,
+                    _ => t,
+                };
                 let vs = self.variance(*t);
                 let mut out = Vec::new();
                 for k in 0..args.len() {
