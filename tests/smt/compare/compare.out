@@ -14,7 +14,7 @@ Compared 9 queries in tests/smt/compare/corpus with `tests/smt/compare/fake-z3 -
 
 Bug rows: 0 queries.
 
-Work: ours 1770 (`solve`'s units, summed); Z3's 2123 (`:rlimit-count`, summed; not in the statistics of 1 query). The two aren't counted in the same unit.
+Work: ours 1752 (`solve`'s units, summed); Z3's 2123 (`:rlimit-count`, summed; not in the statistics of 1 query). The two aren't counted in the same unit.
 Time: ours TIME (reading and answering each query, summed); Z3's 0.05 s (its `:time`, summed; not in the statistics of 5 queries).
 
 Z3 now against what the corpus records: 7 of 9 queries get the same answer, 6 the same output (a model may differ), 5 the same work.

@@ -87,6 +87,17 @@ check solved (euf b"(assert (= (f a) (f b)))" b"(= a b)") 10000 == GaveUp Incomp
 # `=` between `Bool`s stays a connective: `(= (p a) (p b))` and `(p a)`
 # give `(p b)` by the Boolean structure alone.
 check solved (euf b"(assert (= (p a) (p b)))(assert (p a))" b"(p b)") 10000 == Proved
+
+# The rounds the search took.
+fn rounds_in src work -> n : src~Bytes, work~Nat, n~Nat
+    (solve.solve (solve.prepare (context src)) (goal src) (Limits work)).rounds
+
+# An equality true in one round and false in the next: the first round's
+# assignment makes `a = b` (or `a = c`) true, equality rules it out, and
+# the next round's has it false. The e-graph each round starts from has
+# none of the round before's merges.
+let FLIPS = euf b"(assert (or (= a b) (= a c)))(assert (not (= (f a) (f b))))" b"(= (f a) (f c))"
+check solved FLIPS 10000 == Proved and rounds_in FLIPS 10000 == 3
 check learned (euf b"(assert (= (p a) (p b)))(assert (p a))" b"(p b)") 10000 == 0
 # A gap of keeping it a connective: congruence over `Bool` arguments.
 # `p = q` and `f p != f q` contradict, but `(= p q)` is not an equality
@@ -233,15 +244,15 @@ fn upto i n -> r : i~Nat, n~Nat, i <= n, r~List Nat
 # again each round and told from new ones by their hash (`fresh_of`), in 3
 # rounds whatever the size. The work grows with the square of the size, as
 # the search's does for as many clauses of two literals with no datatype
-# at all: 9587, 26548, 84442, 286370 and 1052812 at 25, 50, 100, 200 and
+# at all: 9460, 26296, 83940, 285368 and 1050810 at 25, 50, 100, 200 and
 # 400 (`check [worked (one_class 25) 10000000, …] == []` shows them). It is
 # charged, so a smaller budget runs out rather than running on: with one
 # unit less than it used, the same query runs out.
 let ONE_CLASS = one_class 200
 
 check solved ONE_CLASS 1000000 == Proved
-check worked ONE_CLASS 1000000 == 286370
-check solved ONE_CLASS 286369 == GaveUp OutOfWork
+check worked ONE_CLASS 1000000 == 285368
+check solved ONE_CLASS 285367 == GaveUp OutOfWork
 
 # Running out of work at any point is `OutOfWork`, never `Incomplete`: a
 # selector of a datatype of two constructors, with no tester, at every
@@ -289,7 +300,7 @@ check worked FIVE_LEAVES 100000 == 2507
 let SPLIT_LEAF = ints (b"(assert (<= " ++ let_leaf 1 ++ b" y))(assert (<= y " ++ let_leaf 1 ++ b"))") (b"(= " ++ let_leaf 1 ++ b" y)")
 
 check solved SPLIT_LEAF 100000 == Proved
-check worked SPLIT_LEAF 100000 == 1691
+check worked SPLIT_LEAF 100000 == 1667
 
 # A datatype of six constructors: `Shape x 0`, triggered by its tester,
 # counts them (`step_cost`).
@@ -303,14 +314,14 @@ check worked SIX 100000 == 109
 let SIX_LEAF = b"(set-logic ALL)(declare-datatypes ((C 0)) (((c0 (v Int)) (c1) (c2) (c3) (c4) (c5))))(declare-const x C)(assert (is-c0 (let ((b x)) b)))(assert (not (= (let ((b x)) b) (c0 (v (let ((b x)) b))))))(check-sat)"
 
 check solved SIX_LEAF 100000 == Proved
-check worked SIX_LEAF 100000 == 167
+check worked SIX_LEAF 100000 == 171
 
 # A field of sort `Bool`: the equality `SelCon` names is a connective, so
 # its structure is added, its sort found first (`bool_structure`).
 let FLAG = b"(set-logic ALL)(declare-datatypes ((B 0)) (((mk (flag Bool)))))(declare-const x B)(declare-const p Bool)(assert (= x (mk p)))(assert (not (= (flag x) p)))(check-sat)"
 
 check solved FLAG 100000 == Proved
-check worked FLAG 100000 == 775
+check worked FLAG 100000 == 769
 
 # Equalities between selections from terms of a deep sort: finding their
 # sort (`term.sort_cost`: the selector's field instantiated) costs more as
@@ -394,5 +405,5 @@ check not_out LONGER 0 (worked LONGER 100000) == []
 
 # Their work, pinned: dropping any charge of the length pass, those of
 # the class lookups made before giving up among them, changes it.
-check worked NESTED 100000 == 4853
-check worked LONGER 100000 == 1431
+check worked NESTED 100000 == 4839
+check worked LONGER 100000 == 1422

@@ -129,10 +129,10 @@ fn with_apps g x -> r : g~Egraph, x~NatMap (List Nat), r~Egraph
 fn with_uses g x -> r : g~Egraph, x~NatMap (List Nat), r~Egraph
     Egraph g.count g.nodes g.apps g.leaves g.root g.members x g.sigs g.forest g.complete
 
-fn with_sigs g x -> r : g~Egraph, x~NatMap (List Nat), r~Egraph
+fn with_sigs g x -> r : g~Egraph, x~NatMap (List Nat), r~Egraph, r.count == g.count
     Egraph g.count g.nodes g.apps g.leaves g.root g.members g.uses x g.forest g.complete
 
-fn incomplete g -> r : g~Egraph, r~Egraph
+fn incomplete g -> r : g~Egraph, r~Egraph, r.count == g.count
     Egraph g.count g.nodes g.apps g.leaves g.root g.members g.uses g.sigs g.forest False
 
 fn node g k -> r : g~Egraph, k~Nat, r~Option Node
@@ -296,11 +296,11 @@ fn signature g k -> r : g~Egraph, k~Nat, r~Option (Head, List Nat)
 
 # Merge the classes of `a` and `b`, because of `why`, and everything
 # congruence then merges.
-export fn merge g a b why -> r : g~Egraph, a~Nat, b~Nat, why~Why, r~Egraph
+export fn merge g a b why -> r : g~Egraph, a~Nat, b~Nat, why~Why, r~Egraph, size r == size g
     close g [(a, b, why)] (g.count * g.count + 1)
 
 # A merge still to do: two terms and why they are equal.
-fn close g todo fuel -> r : g~Egraph, todo~List (Nat, Nat, Why), fuel~Nat, r~Egraph
+fn close g todo fuel -> r : g~Egraph, todo~List (Nat, Nat, Why), fuel~Nat, r~Egraph, r.count == g.count
     decreasing fuel
     match todo
         []                  -> g
@@ -316,11 +316,13 @@ fn close g todo fuel -> r : g~Egraph, todo~List (Nat, Nat, Why), fuel~Nat, r~Egr
 # The applications among `ks` whose signature another one with the same
 # signature has, as merges to do; the others entered under their
 # signature. `fuel` bounds the whole.
-fn settle g ks fuel -> r : g~Egraph, ks~List Nat, fuel~Nat, r~Egraph
+fn settle g ks fuel -> r : g~Egraph, ks~List Nat, fuel~Nat, r~Egraph, r.count == g.count
     let (g1, todo) = enter g ks
     close g1 todo fuel
 
-fn enter g ks -> r : g~Egraph, ks~List Nat, r~(Egraph, List (Nat, Nat, Why))
+fn enter g ks -> r : g~Egraph, ks~List Nat, r~(Egraph, List (Nat, Nat, Why)),
+                     match r
+                         (h, _) -> h.count == g.count
     match ks
         []        -> (g, [])
         k :: rest ->
@@ -343,7 +345,9 @@ fn congruent g k s cands -> r : g~Egraph, k~Nat, s~(Head, List Nat), cands~List 
 # One merge: the smaller class joins the larger. Its terms move, the proof
 # forest gets the edge `a`–`b`, and the uses of the smaller class are
 # entered again under their new signatures.
-fn union g a b why -> r : g~Egraph, a~Nat, b~Nat, why~Why, r~(Egraph, List (Nat, Nat, Why))
+fn union g a b why -> r : g~Egraph, a~Nat, b~Nat, why~Why, r~(Egraph, List (Nat, Nat, Why)),
+                          match r
+                              (h, _) -> h.count == g.count
     let ra = find g a
     let rb = find g b
     let ma = get_or g.members ra []
@@ -355,10 +359,12 @@ fn union g a b why -> r : g~Egraph, a~Nat, b~Nat, why~Why, r~(Egraph, List (Nat,
 
 # `a`'s class `ra` (terms `ma`) joins `b`'s class `rb` (terms `mb`).
 fn join g a b ra rb ma mb why -> r : g~Egraph, a~Nat, b~Nat, ra~Nat, rb~Nat, ma~List Nat, mb~List Nat, why~Why,
-                                     r~(Egraph, List (Nat, Nat, Why))
-    # If rerooting runs out of fuel (only if the forest has a cycle), the
-    # old edge from `a` is lost: explanations through it come out short, so
-    # the e-graph says it is incomplete.
+                                     r~(Egraph, List (Nat, Nat, Why)),
+                                     match r
+                                         (h, _) -> h.count == g.count
+                                         # If rerooting runs out of fuel (only if the forest has a cycle), the
+                                         # old edge from `a` is lost: explanations through it come out short, so
+                                         # the e-graph says it is incomplete.
     let (turned_around, rerooted) = match reroot g.forest a (g.count + 1)
         Some f -> (f, True)
         None   -> (g.forest, False)
