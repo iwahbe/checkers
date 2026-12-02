@@ -83,7 +83,7 @@ replaces 16:33-16:33
   len                function        
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
-  pure               function        fn pure x -> r : x~own a, r~m a  (documented)
+  pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        fn size xs -> n : xs~s, n~Nat  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)

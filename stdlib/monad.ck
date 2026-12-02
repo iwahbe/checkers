@@ -7,8 +7,8 @@ module std.monad
 # gives `x` and does nothing else, and `bind mx k` passes what `mx` gives
 # to `k`. Each instance proves the three laws.
 export class Monad m
-    # The computation that gives `x`. It may be a resource.
-    fn pure x -> r : x~own a, r~m a
+    # The computation that gives `x`.
+    fn pure x -> r : x~a, r~m a
     # `mx`, then `k` with what it gave.
     fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b
     # `pure x` passed to `k` is `k x`.

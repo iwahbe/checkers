@@ -1100,7 +1100,9 @@ impl Elab {
         let once = match self.force(&idom) {
             Val::Pi(.., true) => self.fn_type(cx, &quote(&self.g, cx.lvl(), &dom))?,
             Val::TyCon(id, _) if Some(id) == self.g.well_known.io_once => self.action_type(cx, &quote(&self.g, cx.lvl(), &dom))?,
-            _ => return None,
+            // Any other parameter the instance takes `own`: a resource may
+            // be given to it.
+            _ => return Some(Val::Pi(x, Mult::One, Icit::Expl, dom, clo, o)),
         };
         Some(Val::Pi(x, Mult::One, Icit::Expl, Rc::new(self.eval(cx, &once)), clo, o))
     }
