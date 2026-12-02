@@ -3477,11 +3477,7 @@ impl Elab {
                 Some(l) if l < at => self.local_static(cx, l),
                 _ => false,
             },
-            Tm::Def(d) => {
-                let info = &self.g.defs[d.0 as usize];
-                !(info.opaque && info.body.is_some()) && !self.g.run_time_only.borrow().contains(d)
-            }
-            Tm::PrimApp(Prim::When, _) => false,
+            Tm::Def(_) | Tm::PrimApp(Prim::When, _) => self.g.computable(t, &mut Default::default()),
             Tm::Pi(_, _, _, a, b, _) => go(a, depth) && go(b, depth + 1),
             Tm::Lam(_, _, _, b) => go(b, depth + 1),
             Tm::App(f, a, _, m, _) => go(f, depth) && (*m == Mult::Zero || go(a, depth)),
