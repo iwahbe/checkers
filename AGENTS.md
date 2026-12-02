@@ -48,6 +48,7 @@ src/elab/cowns.rs    a `when`'s cowns differ (§8.5): the obligation, types that
 src/elab/qualify.rs  names in diagnostics: two declarations (or locals) of one name told apart, as the module refers to each (§6 rule 8); another package's private declarations never named (§6 rule 9)
 src/elab/effects.rs  calls with effects (§7.1): given a capability or a `Sched`, each a value of its own to the prover (`Prim::Effect`); builtins never run when compiling (those with effects, `std.hint.blackbox`)
 src/elab/eq.rs       `==` never compares functions: in compiled code, and through type parameters (#614)
+src/elab/extensional.rs type parameters a proof may conclude about at every value of their representation (`funext`, §7.3): a refined type given for one is E0458
 src/elab/descr.rs    showing values by type (#170): which type parameters get descriptors, closed over calls; E0293
 src/doc.rs           `ckc doc FILE`: a module's exported declarations and descriptions as JSON lines (§15.6, #623)
 src/elab/termination.rs  structural recursion over call-graph SCCs (§5.3)
@@ -95,6 +96,7 @@ site/*.md            the language's site: home, tour, install, documentation (ev
 tests/packages.rs    packages end to end with local git repositories (M14)
 tests/parking.rs     waiting behaviours hold no thread, at several thread counts (M16)
 tests/stdin.rs       standard input that fails to read: `terminal.read_line` gives the error
+tests/args.rs        command-line arguments that aren't UTF-8: a program gets their bytes, `ckc`'s own are an error
 tests/scaling.rs     checking time and memory grow with the program, not its square: long operator chains, long `let` chains
 tests/tailrec_scaling.rs `++` after a recursive call (`f.acc`) runs in time linear in the result: strings, bytes, arrays, lists
 tests/deep_values.rs a failed `check` shows a value nested a million deep (its golden output would be megabytes)

@@ -21,7 +21,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line "hello from a block" sys.term
         pure Success
@@ -71,7 +71,7 @@ module failing
 import std.system (System, ExitCode)
 import std.io (Io)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     pure (Failure 3)
 ```
 
@@ -82,7 +82,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         line <- terminal.read_line sys.term
         match line

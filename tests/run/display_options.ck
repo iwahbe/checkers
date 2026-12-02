@@ -10,7 +10,7 @@ import std.string (display, Hex, Binary, Octal, Plus, Digits, Quoted, Take)
 import std.decimal (Places)
 import std.decimal
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
         let n = 255

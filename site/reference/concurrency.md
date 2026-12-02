@@ -27,7 +27,7 @@ import std.cown
 import std.string (format)
 import std.terminal
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, sched } = sys
     do
         hits <- cown.new 0 sched
@@ -126,7 +126,7 @@ fn part name xs term -> r : name~String, xs~List Nat, term~Term, r~Io Nat
         terminal.print_line ("summing " ++ name) term
         pure (sum xs)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, sched } = sys
     do
         a <- future.fork sched (part "left" [1, 2, 3] term)

@@ -51,7 +51,7 @@ fn small_tag n -> r : n~Int, r~Nat
 fn line n term : n~Int, term~Term
     terminal.print_line (debug n) term
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         let xs = blackbox b"abcdefgh"

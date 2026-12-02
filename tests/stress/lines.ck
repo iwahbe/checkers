@@ -30,7 +30,7 @@ fn shout term sched k -> u : term~Term, sched~Sched, k~Nat, u~Io Unit
                     pure n
             shout term sched (k - 1)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, sched } = sys
     do
         shout term sched 40

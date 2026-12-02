@@ -29,7 +29,7 @@ fn product a b -> r : a~I32, b~I32, r~Int
 fn line n sys : n~Int, sys~System
     terminal.print_line (debug n) sys.term
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         # Given through `blackbox`, or the calls would be computed when compiling.
         line (add_bytes (blackbox 0) (blackbox 0) (blackbox 0) (blackbox 0)) sys

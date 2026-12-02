@@ -28,7 +28,7 @@ fn tag k -> r : k~Nat, r~String
     let l = "k"
     l ++ debug k
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         # Unique with room: in place. Then shared: each append copies.

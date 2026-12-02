@@ -20,7 +20,7 @@ fn send w -> r : w~File, r~Io Unit
         files.close w
         pure ()
 
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, proc = p, sched } = sys
     do
         spawned <- proc.spawn "cat" [] (Streams Pipe Pipe Discard) p

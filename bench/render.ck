@@ -23,7 +23,7 @@ fn lengths k acc -> n : k~Nat, acc~Nat, n~Nat
         let d = decimal.scaled (if k % 2 == 0 then m else 0 - m) (k % 37 - 12)
         lengths (k - 1) (acc + len (utf8.encode (decimal.render d)))
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term } = sys
     # Given through `blackbox`, so the work is done when the program runs,
     # not when it is compiled.

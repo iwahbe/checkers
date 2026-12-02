@@ -20,7 +20,7 @@ partial fn lines term -> r : term~Term, r~Io Unit
             Ok None     -> terminal.print_line "the end" term
             Err e       -> terminal.print_line ("read failed: " ++ files.describe e) term
 
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         lines sys.term
         pure Success

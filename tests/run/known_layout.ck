@@ -14,7 +14,7 @@ import std.terminal (Term)
 import std.array
 import std.math
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug (array.init 4 (\i -> i % math.pow 2 8))) sys.term
         let count = \i -> if 0 < array.count 7 (array.repeat 256 7) then i % array.count 7 (array.repeat 256 7) else 0

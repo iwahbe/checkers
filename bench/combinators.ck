@@ -229,15 +229,15 @@ fn mono_term xs i depth -> r : xs~Bytes, i~Nat, i <= len xs, depth~Nat, r~Read, 
 fn index xs -> r : xs~Bytes, r~Int
     (mono_sum xs 0 64).value
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term } = sys
     # Given through `blackbox`, so the work is done when the program runs,
     # not when it is compiled.
     let xs = input (blackbox 120000) []
     let v = match args
-        ["mono"]  -> mono xs
-        ["index"] -> index xs
-        _         -> generic xs
+        [b"mono"]  -> mono xs
+        [b"index"] -> index xs
+        _          -> generic xs
     do
         terminal.print_line format"{v}" term
         pure Success

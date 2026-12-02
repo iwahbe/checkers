@@ -38,7 +38,7 @@ check value * value / value == value
 fn line s term : s~String, term~Term
     terminal.print_line s term
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         line (debug value) term

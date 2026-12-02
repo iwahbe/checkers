@@ -28,7 +28,7 @@ fn by_let x t -> r : x~Int, t~Term, r~Io Int
         terminal.print_line "after" t
         pure (scale 2 x + q)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         n <- by_let 1 sys.term
         terminal.print_line (debug n) sys.term

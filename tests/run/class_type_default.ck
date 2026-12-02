@@ -39,7 +39,7 @@ fn row x n -> r : Cell a, x~a, n~Nat, r~Array (Cell.Item a), len r == n
 fn shown x -> s : Cell a, x~a, s~String
     debug (array.to_list (row x 2))
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
         terminal.print_line (shown 7) t

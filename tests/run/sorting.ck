@@ -49,7 +49,7 @@ fn smallest xs d -> r : Ord a, xs~List a, d~a, r~a
         []     -> d
         x :: _ -> x
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
         let people = [Person "Ada" 36, Person "Bo" 29, Person "Al" 36, Person "Cy" 29]

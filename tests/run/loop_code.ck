@@ -26,7 +26,7 @@ fn sum xs i acc -> r : xs~Array Int, i~Nat, i <= len xs, acc~Int, r~Int
     decreasing len xs - i
     if i < len xs then sum xs (i + 1) (acc + xs[i]) else acc
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug (walk (blackbox b"abc") (blackbox b"abd") (blackbox 0))) sys.term
         terminal.print_line (debug (same (blackbox b"abc") (blackbox b"abd") (blackbox 0))) sys.term

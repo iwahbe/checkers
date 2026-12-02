@@ -12,7 +12,7 @@ import std.time (Duration, Unit, millis, secs, Nanos, Micros, Millis, Seconds, M
 fn show d us t : d~Duration, us~List Unit, t~Term
     terminal.print_line (display d us) t
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
         show (Duration 0) [] t

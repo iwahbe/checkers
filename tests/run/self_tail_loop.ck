@@ -17,7 +17,7 @@ fn count k acc -> r : k~Nat, acc~Nat, r~Nat
     decreasing k
     if k == 0 then acc else count (k - 1) (acc + k % 3)
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         terminal.print_line (debug (swap "a" "b" 3) ++ " " ++ debug (swap "a" "b" 1000000)) term

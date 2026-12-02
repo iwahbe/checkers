@@ -16,7 +16,7 @@ fn fib n -> r : n~Nat, r~Nat
         let (a, b) = par (fib (n - 1), fib (n - 2))
         a + b
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term } = sys
     do
         terminal.print_line ("fib 20 = " ++ debug (fib 20)) term

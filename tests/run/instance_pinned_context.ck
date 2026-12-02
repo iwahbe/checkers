@@ -22,7 +22,7 @@ instance Make (List a) : Make a
             Some v -> Some [v]
             None   -> None
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
         terminal.print_line (debug (Make.make 5 (List (List Int)))) term

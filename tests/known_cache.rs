@@ -49,7 +49,7 @@ fn other x -> r : x~Nat, r~Nat
 
 let LIST = build 3
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug LIST) sys.term
         terminal.print_line (debug (other (len args))) sys.term
@@ -105,7 +105,7 @@ fn build n -> r : n~Nat, r~List Nat
 fn other x -> r : x~Nat, r~Nat
     {other}
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug (build 3)) sys.term
         terminal.print_line (debug (other (len args))) sys.term
@@ -172,7 +172,7 @@ fn pick s x -> y : s~comptime String, x~walk (string.bytes s) 0, y~walk (string.
 fn other x -> r : x~Nat, r~Nat
     {other}
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (pick \"{text}{{\" \"kept\") sys.term
         terminal.print_line (string.debug (other (len args))) sys.term
@@ -250,7 +250,7 @@ fn other x -> r : x~Nat, r~Nat
 
 let BY_TWO = adder 2
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug (BY_TWO (blackbox 3))) sys.term
         terminal.print_line (debug (other (len args))) sys.term
@@ -314,7 +314,7 @@ fn pick b -> f : b~Bool, f~(Int -> Int)
 fn other x -> r : x~Nat, r~Nat
     {other}
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let f = pick (blackbox True)
     let g = pick (blackbox False)
     do
@@ -433,7 +433,7 @@ import std.string ({names})
 record {name}
     n~Int
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug ({name} 5)) sys.term
         terminal.print_line (debug [{name} 5]) sys.term

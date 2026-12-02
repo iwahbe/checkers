@@ -15,9 +15,6 @@ import std.string (debug)
 fn show x term -> r : x~a, term~Term, r~Io Unit
     terminal.print_line (debug x) term
 
-fn bytes_of args -> r : args~List String, r~List Bytes
-    list.map (\s -> s.bytes) args
-
 # Each pair of arguments in order, as `<`, `==` or `>`.
 fn compare xs ys -> r : Ord a, xs~a, ys~a, r~String
     if xs < ys then "<" else if ys < xs then ">" else "=="
@@ -39,10 +36,10 @@ fn sevens n -> r : n~Nat, r~Bytes, len r == n
 fn last_is xs x -> r : xs~Array U32, len xs > 0, x~U32, r~Array U32
     array.set xs (len xs - 1) x
 
-export fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
-        let bs = bytes_of args
+        let bs = args
         pairs bs t
         show (list.sort bs) t
         show (array.sort (array.from_list bs)) t

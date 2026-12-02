@@ -21,7 +21,7 @@ partial fn number n term -> r : n~Nat, term~Term, r~Io Unit
             Ok None     -> pure ()
             Err e       -> terminal.eprint_line (files.describe e) term
 
-export partial fn main args sys -> code : args~List String, sys~System, code~Io ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         number 1 sys.term
         match args

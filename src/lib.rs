@@ -856,7 +856,7 @@ pub struct Ran {
 /// runs; the returned report is empty. Imported modules are looked up in
 /// `dir`; `threads`: threads for behaviours and `par` (1: the deterministic
 /// FIFO scheduler, #566).
-pub fn run(name: &str, text: &str, dir: &std::path::Path, args: &[String], threads: usize) -> Ran {
+pub fn run(name: &str, text: &str, dir: &std::path::Path, args: &[Vec<u8>], threads: usize) -> Ran {
     let (e, main, staged, report) = match ready_to_run(name, text, dir, false) {
         Ok(r) => r,
         Err(ran) => return ran,
