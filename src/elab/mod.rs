@@ -2626,20 +2626,32 @@ impl Elab {
     /// closure that holds one): then the closure is a resource, called
     /// exactly once (§8.4).
     pub fn holds_once(&self, cx: &Cx, t: &Tm, depth: usize) -> Option<Name> {
-        // What the value uses at run time: an erased argument (a type, an
-        // unknown's arguments) holds nothing.
+        self.held_once(cx, t, depth).first().map(|l| cx.locals[*l].name.clone())
+    }
+
+    /// Every local (its level) that `t`, under `depth` binders of its own,
+    /// holds and that must be used exactly once, in order.
+    pub fn held_once(&self, cx: &Cx, t: &Tm, depth: usize) -> Vec<usize> {
+        // What the value uses at run time: an erased argument (a type)
+        // holds nothing, and neither does an unknown not solved yet (an
+        // instance to find, a value to infer): its arguments are the locals
+        // it may depend on, not what it uses (`pure ()` in a closure, its
+        // `Monad` not known yet, holds nothing of the block it is in). A
+        // solved one is what it was solved with.
         fn runtime(t: &Tm) -> Tm {
             match t {
+                _ if matches!(t.head(), Tm::Meta(_)) => Tm::Error,
                 Tm::App(f, _, i, Mult::Zero, p) => Tm::App(Rc::new(runtime(f)), Rc::new(Tm::Error), *i, Mult::Zero, *p),
                 _ => t.map_sub(|x, _| runtime(x)),
             }
         }
+        let t = crate::core::zonk_metas(&self.g, cx.lvl() + depth, t);
         let mut fv = std::collections::BTreeSet::new();
-        crate::core::free_vars(&runtime(t), depth, &mut fv);
+        crate::core::free_vars(&runtime(&t), depth, &mut fv);
         fv.into_iter()
             .filter_map(|i| cx.lvl().checked_sub(1 + i))
-            .find(|l| cx.locals[*l].mult == Mult::One)
-            .map(|l| cx.locals[l].name.clone())
+            .filter(|l| cx.locals[*l].mult == Mult::One)
+            .collect()
     }
 
     /// A type written with free variables, evaluated with each unknown.
