@@ -342,8 +342,8 @@ pub struct Focus {
 
 impl Focus {
     /// Reflect the definitions `terms` mention, and with `reach` the ones
-    /// their bodies reach that can't recurse (a `bind` given a lambda,
-    /// copied for it), which Z3 unfolds only finitely; leave the rest
+    /// their bodies reach that can't recurse (a function given a closed
+    /// lambda, copied for it), which Z3 unfolds only finitely; leave the rest
     /// uninterpreted. `None` if that is all or none of them.
     fn mentioned_in(&self, terms: &str, reach: bool) -> Option<String> {
         let index: HashMap<&str, usize> = self.group.iter().enumerate().map(|(k, g)| (g.0.trim_matches('|'), k)).collect();
@@ -1003,6 +1003,12 @@ thread_local! {
     /// Tables' translations (#638), for the elaborator they were made with:
     /// the same in every query of every module it checks.
     static TABLES: std::cell::RefCell<(u64, BTreeMap<String, Table>)> = const { std::cell::RefCell::new((0, BTreeMap::new())) };
+}
+
+thread_local! {
+    /// Whether each definition can recurse (`can_recurse`), for the
+    /// elaborator it was found with.
+    static RECURSES: std::cell::RefCell<(u64, HashMap<DefId, bool>)> = std::cell::RefCell::new((0, HashMap::new()));
 }
 
 /// Each 32-bit hash's different function texts, in the order first named.
@@ -3929,6 +3935,105 @@ impl<'a> Builder<'a> {
         self.term(&ienv, &app).map(Some)
     }
 
+    /// A call of `d` given a lambda (a `do` block's line's `bind` and the
+    /// rest of the block, §9.2), as the body of the function it calls, at a
+    /// known instance through a class's function: the lambda put in, so
+    /// that where the body calls it, the call is the lambda's body, with no
+    /// function value made of it (§7.3). Only where that function is
+    /// visible, can't recurse (unfolding it again and again would never
+    /// end) and has no postcondition (which its call would have, and its
+    /// body need not show). `None` where it isn't so.
+    fn unfolded_at_lambda(&mut self, env: &[Ent], d: DefId, args: &[(Tm, Mult)]) -> Tx<Option<(String, Sort)>> {
+        let g = &self.e.g;
+        // A value that is no function, nor a type or a dictionary: a
+        // variable of its own, so that the body's `match` on it stays one.
+        let mut ty = g.defs[d.0 as usize].ty.clone();
+        let mut fresh = Vec::new();
+        for (a, m) in args {
+            let Tm::Pi(_, _, _, dom, cod, _) = ty else { return Ok(None) };
+            fresh.push(*m != Mult::Zero && !matches!(a, Tm::Lam(..)) && !self.is_dict_ty(&dom) && !self.is_type(&dom) && !self.is_kind(&dom));
+            ty = (*cod).clone();
+        }
+        let n = env.len();
+        let f = fresh.iter().filter(|x| **x).count();
+        let mut call = Tm::Def(d);
+        let mut j = 0;
+        for ((a, m), fr) in args.iter().zip(&fresh) {
+            let a = if *fr {
+                j += 1;
+                Tm::Var(f - j)
+            } else {
+                crate::stage::shift(a, f, 0)
+            };
+            let icit = if *m == Mult::Zero { crate::core::Icit::Impl } else { crate::core::Icit::Expl };
+            call = Tm::App(Rc::new(call), Rc::new(a), icit, *m, crate::core::Pos::NONE);
+        }
+        let v = crate::core::without_delta(g, || crate::core::eval(g, &g.id_env(n + f), &call));
+        let Some((target, body)) = self.e.unfold_member(v) else { return Ok(None) };
+        let has_post = self.e.specs.get(&target).is_some_and(|s| s.preds.iter().any(|p| p.is_post));
+        if has_post || !self.reflected(target) || matches!(body, Val::Lam(..)) || self.can_recurse(target) {
+            return Ok(None);
+        }
+        let body = crate::core::without_delta(g, || quote(g, n + f, &body));
+        let mut inner = env.to_vec();
+        for ((a, _), _) in args.iter().zip(&fresh).filter(|(_, fr)| **fr) {
+            let e = match a {
+                Tm::Var(i) => self.resolve(env, *i)?,
+                _ => {
+                    let (t, s) = self.term(env, a)?;
+                    Ent::Term(t, s)
+                }
+            };
+            inner.push(e);
+        }
+        // A body outside the fragment: the call as it is, uninterpreted.
+        Ok(self.term(&inner, &body).ok())
+    }
+
+    /// Whether `d`'s body reaches `d` again, through the bodies of the
+    /// definitions it mentions.
+    fn can_recurse(&self, d: DefId) -> bool {
+        let here = self.e.uid;
+        if let Some(r) = RECURSES.with(|t| {
+            let t = t.borrow();
+            if t.0 == here { t.1.get(&d).copied() } else { None }
+        }) {
+            return r;
+        }
+        let g = &self.e.g;
+        let mut seen = HashSet::new();
+        let mut stack: Vec<DefId> = Vec::new();
+        fn mention(t: &Tm, stack: &mut Vec<DefId>) {
+            if let Tm::Def(x) = t {
+                stack.push(*x);
+            }
+            t.each_sub(|x, _| mention(x, stack));
+        }
+        if let Some(b) = &g.defs[d.0 as usize].body {
+            mention(b, &mut stack);
+        }
+        let mut r = false;
+        while let Some(x) = stack.pop() {
+            if x == d {
+                r = true;
+                break;
+            }
+            if seen.insert(x) {
+                if let Some(b) = &g.defs[x.0 as usize].body {
+                    mention(b, &mut stack);
+                }
+            }
+        }
+        RECURSES.with(|t| {
+            let mut t = t.borrow_mut();
+            if t.0 != here {
+                *t = (here, HashMap::new());
+            }
+            t.1.insert(d, r);
+        });
+        r
+    }
+
     /// Type `v` computed as the type checker computes it (§8.9): a proved
     /// type function to completion, however many steps it takes, and the
     /// functions of the module whose obligation this is unfolding, their
@@ -4073,6 +4178,11 @@ impl<'a> Builder<'a> {
     }
 
     fn def_app(&mut self, env: &[Ent], d: DefId, args: &[(Tm, Mult)]) -> Tx<(String, Sort)> {
+        if args.iter().any(|(a, m)| *m != Mult::Zero && matches!(a, Tm::Lam(..))) {
+            if let Some(r) = self.unfolded_at_lambda(env, d, args)? {
+                return Ok(r);
+            }
+        }
         let info = &self.e.g.defs[d.0 as usize];
         let qualified = format!("{}.{}", info.module, info.name);
         let ty = info.ty.clone();
