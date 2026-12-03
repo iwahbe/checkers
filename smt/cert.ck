@@ -14,7 +14,9 @@
 # its tester), a length fact of sequences (a length is never negative, a
 # unit's is 1, a concatenation's the sum of its parts'), a fact of `div`
 # and `mod` by a nonzero numeral `k` (the dividend is `k` times the
-# quotient plus the remainder, which is from 0 to `|k| - 1`), or a clause that
+# quotient plus the remainder, which is from 0 to `|k| - 1`), an `ite`
+# term's value by its condition (`(ite p a b)` is `a` where `p` is true,
+# `b` where false), or a clause that
 # unit propagation on clauses before it shows to follow (in the style of
 # LRAT: the step names the clauses, in the order propagation uses them).
 # `checks` checks every step.
@@ -47,7 +49,7 @@ module cert
 import std.list
 import term (Term, Context, Axiom, Def, Sort, Head, App, Prim, Eq, Num, Add, Sub, Neg, Mul, Lt, Le, Gt, Ge)
 import term (Connective, ConstOf, NotOf, AndOf, OrOf, ImpliesOf, IteOf, IffOf)
-import term (Sig, Con, Is, Sel, Data, SeqUnit, SeqConcat)
+import term (Sig, Con, Is, Sel, Data, SeqUnit, SeqConcat, Ite)
 import model (Model, Value, ArrayElem, Integer, Truth, Constructed)
 
 # ── Refutations ──────────────────────────────────────────────────────────────
@@ -151,6 +153,15 @@ export enum Step
     ModNonneg x k        : x~Term, k~Int
     # `[(<= (mod x k) n)]`, `n` the numeral `|k| - 1`.
     ModBelow x k         : x~Term, k~Int
+    # ── `ite` terms ──
+    # `t` is `(ite p a b)`; any other term has no clause. That the atoms
+    # are closed `Bool` terms (so `t` is closed, at any sort) is `run`'s
+    # `model.booleans`.
+    #
+    # `[(not p), (= t a)]`.
+    IteThen t            : t~Term
+    # `[p, (= t b)]`.
+    IteElse t            : t~Term
 
 # The steps; the last one adds the empty clause.
 export record Refutation
@@ -343,6 +354,14 @@ export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, 
         DivMod x k        -> if k != 0 then Some [yes (model.div_mod_atom x k)] else None
         ModNonneg x k     -> if k != 0 then Some [yes (model.mod_nonneg_atom x k)] else None
         ModBelow x k      -> if k != 0 then Some [yes (model.mod_below_atom x k)] else None
+        IteThen t         ->
+            match t
+                App (Prim Ite) [p, a, _] -> Some [no p, yes (eq t a)]
+                _                        -> None
+        IteElse t         ->
+            match t
+                App (Prim Ite) [p, _, b] -> Some [yes p, yes (eq t b)]
+                _                        -> None
 
 # The terms the steps use: the atoms of the clauses they add.
 export transparent fn terms_of c goal steps -> ts : c~Context, goal~Term, steps~List Step, ts~List Term
@@ -1034,6 +1053,14 @@ lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List
             DivMod x k           -> have model.div_mod c m x k
             ModNonneg x k        -> have model.mod_nonneg c m x k
             ModBelow x k         -> have model.mod_below c m x k
+            IteThen t            ->
+                match t
+                    App (Prim Ite) [p, a, b] -> have ite_then_sound c m p a b
+                    _                        -> auto
+            IteElse t            ->
+                match t
+                    App (Prim Ite) [p, a, b] -> have ite_else_sound c m p a b
+                    _                        -> auto
 
 # Running the steps from true clauses adds only true clauses, where the goal
 # isn't true.
@@ -1505,6 +1532,44 @@ lemma split_sound c m a b : c~Context, m~Model, a~Term, b~Term, model.booleans c
                             Ok w -> have model.int_meaning c m Lt b a w
                             _    -> auto
             _    -> auto
+
+# `IteThen`'s clause is true where its atoms have values.
+lemma ite_then_sound c m p a b : c~Context, m~Model, p~Term, a~Term, b~Term,
+                                 model.booleans c (atoms [no p, yes (eq (model.ite_of p a b) a)]),
+                                 valued c m (atoms [no p, yes (eq (model.ite_of p a b) a)])
+    ensures clause_holds c m [no p, yes (eq (model.ite_of p a b) a)]
+    proof
+        let t = model.ite_of p a b
+        let sig = term.signature c
+        have model.two_valued c m p
+        have eq_holds c m t a
+        have term.sort_of_app sig [] (Prim Eq) [t, a]
+        have term.sorts_of_cons sig [] t [a]
+        if model.holds c m p
+            match term.sort_of (term.signature c) [] (model.ite_of p a b)
+                Ok s -> have model.ite_then c m p a b s
+                _    -> auto
+        else
+            auto
+
+# `IteElse`'s clause is true where its atoms have values.
+lemma ite_else_sound c m p a b : c~Context, m~Model, p~Term, a~Term, b~Term,
+                                 model.booleans c (atoms [yes p, yes (eq (model.ite_of p a b) b)]),
+                                 valued c m (atoms [yes p, yes (eq (model.ite_of p a b) b)])
+    ensures clause_holds c m [yes p, yes (eq (model.ite_of p a b) b)]
+    proof
+        let t = model.ite_of p a b
+        let sig = term.signature c
+        have model.two_valued c m p
+        have eq_holds c m t b
+        have term.sort_of_app sig [] (Prim Eq) [t, b]
+        have term.sorts_of_cons sig [] t [b]
+        if model.fails c m p
+            match term.sort_of (term.signature c) [] (model.ite_of p a b)
+                Ok s -> have model.ite_else c m p a b s
+                _    -> auto
+        else
+            auto
 
 # ── The statement ────────────────────────────────────────────────────────────
 
