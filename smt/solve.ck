@@ -505,9 +505,10 @@ fn again p goal lim inputs table base done known shapes lengths fresh left budge
                     Outcome (Unknown OutOfWork None) lim.work 0 round
             None      ->
                 # Not expected: equality, datatypes, the length pass, the
-                # division steps and arithmetic make their steps from the
-                # e-graph's terms and the assignment's atoms, closed and of
-                # their sorts. A bug if it happens; never an answer.
+                # division and `ite` steps (with their conditions' structure
+                # clauses) and arithmetic make their steps from the e-graph's
+                # terms and the assignment's atoms, closed and of their
+                # sorts. A bug if it happens; never an answer.
                 Outcome (Unknown (Unsupported "a step a theory check made has no clause") None) (lim.work - left) 0 round
 
 # Whether every clause has a literal true under `values` (atom `v`'s value
@@ -1948,30 +1949,41 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 #   `div` and `mod` terms, which it takes as opaque (`cert.sum_of` takes
 #   `(* k (div x k))` apart, `k` a numeral). `div` and `mod` by a term
 #   stay opaque.
-# - At each `(ite p a b)` whose sort isn't `Bool` (a `Bool` one is
-#   `term.structure`'s): `IteThen` and `IteElse`, `p` false or the term
-#   equal to `a`, and `p` true or equal to `b`. The search then splits on
-#   `p` and gives the e-graph and arithmetic the equation.
+# - At each `(ite p a b)` whose sort is found and isn't `Bool` (a `Bool`
+#   one is `term.structure`'s; one with no sort gets no step): `IteThen`
+#   and `IteElse`, `p` false or the term equal to `a`, and `p` true or
+#   equal to `b`. The search then splits on `p` and gives the e-graph and
+#   arithmetic the equation.
 #
-# Finite: the steps name only terms the atoms have, and their atoms have
-# no other `div`, `mod` or `ite` (only the same ones, and those inside
-# them, which the walk saw), whose steps `fresh_of` drops as known. An
-# `ite`'s condition is a new atom, which may be a connective the walk
+# Finite: the steps name only terms the atoms have, so the walk of a later
+# round meets no `div`, `mod` or `ite` it hadn't met: their atoms are
+# equations and comparisons of those terms, and the conditions, subterms
+# of them. `fresh_of` drops the steps made in an earlier round as known.
+# An `ite`'s condition is a new atom, and may be a connective the walk
 # went through rather than one `gather` expanded: its structure clauses
-# are added (`expand`), so that the search splits on its parts. Each
-# round that would give up walks every atom and makes the steps again,
-# those made before dropped by `fresh_of`: measured on the corpus for the
-# division steps, the walks and steps cost 4.30M units of 402.80M, and
-# those made again 0.60M of them (#1054): too little to carry the walk
-# from round to round. Charged: `applications`' (a unit per atom, and per
-# term walked); for each `div` or `mod` by a numeral, the size of the
-# term per step made; for each `ite`, finding its sort
-# (`term.sorted`'s cost) and, where it isn't `Bool`, the size of the term
-# per step made; and `expand`'s, for the conditions.
+# are added (`expand`), so that the search splits on its parts. `expand`'s
+# atoms may be `Let binds part` (`term.structure` of a connective under a
+# `let`), which `walk` doesn't enter, so they bring no step. Where
+# `gather` expanded a condition already (it is reachable from a fact or
+# the goal), its structure clauses are made again, and added again: what
+# `fresh_of` knows starts empty, not with `gather`'s steps (a check below
+# measures the choice). Each round that would give up walks every atom and
+# makes the steps again, those made before dropped by `fresh_of`: measured
+# on the corpus for the division steps, the walks and steps cost 4.30M
+# units of 402.80M, and those made again 0.60M of them (#1054): too little
+# to carry the walk from round to round. Charged: `applications`' (a unit
+# per atom, and per term walked); for each `div` or `mod` by a numeral,
+# the size of the term per step made; for each `ite`, finding its sort
+# (`term.sorted`'s cost, the walk of the whole term done before the budget
+# is tested, as `step_cost`'s convention has it) and, where it isn't
+# `Bool`, the size of the term per step made; and `expand`'s, for the
+# conditions, which doesn't charge its walks of `seen` and of the sorts
+# (#1119: older than these steps; charging them measured 59.4M more on the
+# corpus with them, 60.2M without).
 fn term_steps c atoms budget -> r : c~Context, atoms~Array Term, budget~Nat, r~Instances, r.left <= budget
     let w = applications atoms budget
     if w.done
-        let d = divided c w.apps [] w.left
+        let d = steps_at c w.apps [] w.left
         if d.done
             # The conditions' connectives, as `gather` expands the facts'.
             let e = expand c (conditions d.steps) [] d.left
@@ -1988,7 +2000,9 @@ fn conditions steps -> r : steps~List Step, r~List Term
         IteThen (App (Prim Ite) [p, _, _]) :: rest -> p :: conditions rest
         _ :: rest                                  -> conditions rest
 
-fn divided c apps acc budget -> r : c~Context, apps~List Term, acc~List Step, budget~Nat, r~Instances, r.left <= budget
+# The steps at the applications `apps` (`applications`' walk), onto `acc`
+# (the latest first), within `budget`.
+fn steps_at c apps acc budget -> r : c~Context, apps~List Term, acc~List Step, budget~Nat, r~Instances, r.left <= budget
     match apps
         []        -> Instances (list.reverse acc) budget True
         t :: rest ->
@@ -1998,20 +2012,22 @@ fn divided c apps acc budget -> r : c~Context, apps~List Term, acc~List Step, bu
                     if cost > budget
                         Instances [] 0 False
                     else
-                        divided c rest (ModBelow x k :: ModNonneg x k :: DivMod x k :: acc) (budget - cost)
+                        steps_at c rest (ModBelow x k :: ModNonneg x k :: DivMod x k :: acc) (budget - cost)
                 None        ->
                     match t
-                        App (Prim Ite) _ ->
+                        App (Prim Ite) [_, _, _] ->
                             let sorted = term.sorted (term.signature c) [] t
-                            let bool = sorted.sort == Ok term.Bool
-                            let cost = sorted.cost + (if bool then 0 else 2 * term.size t)
+                            let valued = match sorted.sort
+                                Ok s -> s != term.Bool
+                                _    -> False
+                            let cost = sorted.cost + (if valued then 2 * term.size t else 0)
                             if cost > budget
                                 Instances [] 0 False
-                            else if bool
-                                divided c rest acc (budget - cost)
+                            else if valued
+                                steps_at c rest (IteElse t :: IteThen t :: acc) (budget - cost)
                             else
-                                divided c rest (IteElse t :: IteThen t :: acc) (budget - cost)
-                        _                -> divided c rest acc budget
+                                steps_at c rest acc (budget - cost)
+                        _                        -> steps_at c rest acc budget
 
 # `(x, k)` where `t` is `(div x k)` or `(mod x k)`, `k` a nonzero numeral.
 fn division t -> r : t~Term, r~Option (Term, Int)
@@ -2746,6 +2762,14 @@ check verdict (solve_from (prepare WITH_S) S_NONNEG (Limits 100000) WALKED).answ
 # a `seq.len` (`(= (seq.len s) (seq.len t))`, a congruence), the next
 # round's walk measures `s` and `t` and their `LenNonneg`s take two more
 # rounds: 4 rounds, where a walk left off ends after 2.
+let WITH_ST = match term.context [term.DeclareFun (term.FunDecl b"s" [] (term.Seq term.Int) term.Constant), term.DeclareFun (term.FunDecl b"t" [] (term.Seq term.Int) term.Constant)]
+    Ok c  -> c
+    Err _ -> term.empty
+let LEN_STEP = Cong (Prim SeqLen) [App (Fun 0) []] [App (Fun 1) []]
+let SWITCHED = again (prepare WITH_ST) (App (Boolean False) []) (Limits 100000) [] (atoms_for 0) base_for [] (steps_for 0) [] OFF [LEN_STEP] 100000 100000 1
+
+check SWITCHED.rounds == 4
+
 # The gate's `ite` steps (`term_steps`): at `(ite (not (> n 10)) n 10)`,
 # `IteThen` and `IteElse`, then the structure clauses of the condition, a
 # connective (`(not (> n 10))` false or `(> n 10)` false, and one of them
@@ -2762,7 +2786,38 @@ let CLAMPED = App (Prim term.Le) [CLAMP, App (Num 10) []]
 
 check (term_steps WITH_N (array.from_list [CLAMPED]) 1000).steps
       == [IteThen CLAMP, IteElse CLAMP, cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1]
-check (term_steps WITH_N (array.from_list [App (Prim Ite) [ABOVE, ABOVE, NOT_ABOVE]]) 1000).steps == []
+let ONE = term_steps WITH_N (array.from_list [CLAMPED]) 1000
+
+# Charged 48: a unit for the atom and nine for the terms walked
+# (`applications`), 20 for the `ite`'s sort (`term.sorted`), 14 for its two
+# steps (twice its size, 7), and `expand`'s four (the `not` and its two
+# clauses, then `(> n 10)`); pinned, so that dropping any of them shows.
+check ONE.done and ONE.left == 952
+check not (term_steps WITH_N (array.from_list [CLAMPED]) 10).done
+let BOOL_ITE = term_steps WITH_N (array.from_list [App (Prim Ite) [ABOVE, ABOVE, NOT_ABOVE]]) 1000
+
+check BOOL_ITE.done and BOOL_ITE.steps == []
+# A condition that is an `and`: its structure clauses, three for two parts.
+let BOTH = App (Prim term.And) [ABOVE, App (Prim term.Gt) [N, App (Num 20) []]]
+let CLAMP_BOTH = App (Prim Ite) [BOTH, N, App (Num 10) []]
+
+check (term_steps WITH_N (array.from_list [App (Prim term.Le) [CLAMP_BOTH, App (Num 10) []]]) 1000).steps
+      == [IteThen CLAMP_BOTH, IteElse CLAMP_BOTH, cert.Structure BOTH 0, cert.Structure BOTH 1, cert.Structure BOTH 2]
+# An `ite` inside another's condition: the walk goes through the
+# condition, so both get their steps, the outer first.
+let INNER = App (Prim Ite) [ABOVE, N, App (Num 5) []]
+let OUTER = App (Prim Ite) [App (Prim term.Gt) [INNER, App (Num 10) []], N, App (Num 10) []]
+
+check (term_steps WITH_N (array.from_list [App (Prim term.Le) [OUTER, App (Num 10) []]]) 1000).steps
+      == [IteThen OUTER, IteElse OUTER, IteThen INNER, IteElse INNER]
+# The same `ite` in two atoms: its steps twice, as the walk meets it;
+# `fresh_of` keeps one of each.
+check (term_steps WITH_N (array.from_list [CLAMPED, App (Prim term.Ge) [CLAMP, App (Num 0) []]]) 1000).steps
+      == [IteThen CLAMP, IteElse CLAMP, IteThen CLAMP, IteElse CLAMP, cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1]
+# Under a `lambda` the walk doesn't look: no step.
+let UNDER = App (Prim term.Select) [Lam b"y" term.Int (App (Prim Ite) [App (Prim term.Gt) [Var 0, App (Num 0) []], Var 0, App (Num 0) []]), N]
+
+check (term_steps WITH_N (array.from_list [App (Prim term.Ge) [UNDER, App (Num 0) []]]) 1000).steps == []
 # Through `solve`: with `n >= 0`, the clamp is at most 10, by a
 # refutation `cert.checks` accepts (`Proved` is given only then). Without
 # the condition's structure clauses it is `Incomplete`: `(not (> n 10))`
@@ -2774,13 +2829,32 @@ let N_NONNEG = match term.context [term.DeclareFun (term.FunDecl b"n" [] term.In
 
 check verdict (solve_from (prepare N_NONNEG) CLAMPED (Limits 100000) (Walk True 0 None [])).answer == Proved
 
-let WITH_ST = match term.context [term.DeclareFun (term.FunDecl b"s" [] (term.Seq term.Int) term.Constant), term.DeclareFun (term.FunDecl b"t" [] (term.Seq term.Int) term.Constant)]
+# A condition `gather` expanded already, the fact `(not (> n 10))`: the
+# gate makes its structure clauses again, and the round adds them again,
+# since what `fresh_of` knows starts empty (`steps_for`), not with
+# `gather`'s steps. Repeated clauses change no answer. Seeding what
+# `fresh_of` knows with `gather`'s steps was measured on the corpus: no
+# answer gained, 6 more rows out of work and 12.2M more work (441.20M
+# against 428.97M), since every query pays for hashing them; the repeats
+# were found in 75 queries.
+let N_CAPPED = match term.context [term.DeclareFun (term.FunDecl b"n" [] term.Int term.Constant), term.Assert NOT_ABOVE None]
     Ok c  -> c
     Err _ -> term.empty
-let LEN_STEP = Cong (Prim SeqLen) [App (Fun 0) []] [App (Fun 1) []]
-let SWITCHED = again (prepare WITH_ST) (App (Boolean False) []) (Limits 100000) [] (atoms_for 0) base_for [] (steps_for 0) [] OFF [LEN_STEP] 100000 100000 1
+let GATHERED = list.map (\i -> i.step) (gather N_CAPPED CLAMPED 1000).inputs
 
-check SWITCHED.rounds == 4
+check list.contains GATHERED (cert.Structure NOT_ABOVE 0) and list.contains GATHERED (cert.Structure NOT_ABOVE 1)
+check list.contains (term_steps N_CAPPED (array.from_list [CLAMPED]) 1000).steps (cert.Structure NOT_ABOVE 0)
+check verdict (solve_from (prepare N_CAPPED) CLAMPED (Limits 100000) (Walk True 0 None [])).answer == Proved
+
+# A `Bool` `ite` as a function's argument gets no step, and stays opaque
+# to the e-graph: `(f (ite p true true))` and `(f true)` aren't joined.
+let WITH_FP = match term.context [term.DeclareFun (term.FunDecl b"f" [term.Bool] term.Int term.Declared), term.DeclareFun (term.FunDecl b"p" [] term.Bool term.Constant)]
+    Ok c  -> c
+    Err _ -> term.empty
+let TRUE = App (Boolean True) []
+let F_ITE = App (Prim term.Eq) [App (Fun 0) [App (Prim Ite) [App (Fun 1) [], TRUE, TRUE]], App (Fun 0) [TRUE]]
+
+check verdict (solve_from (prepare WITH_FP) F_ITE (Limits 100000) (Walk True 0 None [])).answer == GaveUp Incomplete
 
 # How the gate ends: the closure out of fuel first (`complete` false, and
 # `done` with it), then the work out, else on with the steps.

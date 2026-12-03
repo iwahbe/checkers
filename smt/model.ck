@@ -3235,35 +3235,34 @@ lemma mod_below_value low mode c m env senv x k : low~Lower, mode~Mode, c~Contex
 export transparent fn ite_of p a b -> t : p~Term, a~Term, b~Term, t~Term
     App (Prim Ite) [p, a, b]
 
-# Where `p` is true, `(ite p a b)` is `a`; `(= (ite p a b) a)` a `Bool`
-# term says both are closed and of one sort.
-export lemma ite_then c m p a b : c~Context, m~Model, p~Term, a~Term, b~Term, boolean c (App (Prim Eq) [ite_of p a b, a]),
-                                  holds c m p
+# Where `p` is true, a closed `(ite p a b)` (one with a sort) is `a`.
+export lemma ite_then c m p a b s : c~Context, m~Model, p~Term, a~Term, b~Term, s~Sort,
+                                    term.sort_of (term.signature c) [] (ite_of p a b) == Ok s, holds c m p
     ensures eval c m (ite_of p a b) == eval c m a
     proof
-        have ite_closed c m p a b a
+        have ite_closed c m p a b s
+        have holds_is c m p
+        have bool_of (eval c m p)
         have choose_of (as_bool (eval c m p)) (eval c m a) (eval c m b)
 
-# Where `p` is false, `(ite p a b)` is `b`.
-export lemma ite_else c m p a b : c~Context, m~Model, p~Term, a~Term, b~Term, boolean c (App (Prim Eq) [ite_of p a b, b]),
-                                  fails c m p
+# Where `p` is false, a closed `(ite p a b)` is `b`.
+export lemma ite_else c m p a b s : c~Context, m~Model, p~Term, a~Term, b~Term, s~Sort,
+                                    term.sort_of (term.signature c) [] (ite_of p a b) == Ok s, fails c m p
     ensures eval c m (ite_of p a b) == eval c m b
     proof
-        have ite_closed c m p a b b
+        have ite_closed c m p a b s
+        have holds_is c m p
+        have bool_of (eval c m p)
         have choose_of (as_bool (eval c m p)) (eval c m a) (eval c m b)
 
-# Where `(= (ite p a b) e)` is a `Bool` term, `(ite p a b)` is closed, and
-# so are `p`, `a` and `b`; its value is `choose`'s of theirs, and `p`'s
-# is a `Bool` or nothing.
-lemma ite_closed c m p a b e : c~Context, m~Model, p~Term, a~Term, b~Term, e~Term, boolean c (App (Prim Eq) [ite_of p a b, e])
+# A closed `(ite p a b)`'s value is `choose`'s of its parts': `p`, `a`
+# and `b` are closed too, so `eval` is `value` at each.
+lemma ite_closed c m p a b s : c~Context, m~Model, p~Term, a~Term, b~Term, s~Sort,
+                               term.sort_of (term.signature c) [] (ite_of p a b) == Ok s
     ensures eval c m (ite_of p a b) == choose (as_bool (eval c m p)) (eval c m a) (eval c m b)
-        and (holds c m p == (as_bool (eval c m p) == Ok True)) and (fails c m p == (as_bool (eval c m p) == Ok False))
     proof
         let sig = term.signature c
         let t = ite_of p a b
-        have term.sort_of_app sig [] (Prim Eq) [t, e]
-        have term.sorts_of_cons sig [] t [e]
-        have term.sorts_of_cons sig [] e []
         have term.sort_of_app sig [] (Prim Ite) [p, a, b]
         have term.sorts_of_cons sig [] p [a, b]
         have term.sorts_of_cons sig [] a [b]
@@ -3280,8 +3279,6 @@ lemma ite_closed c m p a b e : c~Context, m~Model, p~Term, a~Term, b~Term, e~Ter
         have eval c m a == value low AsGiven c m [] [] a
         have eval c m b == value low AsGiven c m [] [] b
         have ite_value low AsGiven c m [] [] p a b
-        have holds_is c m p
-        have bool_of (eval c m p)
 
 # Congruence: one head applied to arguments of the same sorts, whose
 # values (or lack of one) are the same, gives the same value (or the same

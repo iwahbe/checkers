@@ -690,9 +690,13 @@ check accepted ITE [IteThen (model.ite_of NONPOS IS (App (Prim term.SeqUnit) [IX
 # one, at one whose condition isn't a `Bool`, and at one whose branches
 # differ in sort.
 check not (accepted ITE [IteThen IX]) and not (accepted ITE [IteElse IX])
+check not (accepted ITE [IteThen (App (Prim term.Ite) [NONPOS, IX])]) and not (accepted ITE [IteElse (App (Prim term.Ite) [NONPOS, IX, IX, IX])])
 check not (accepted ITE [IteThen (model.ite_of (Var 0) (int 0) IX)]) and not (accepted ITE [IteElse (model.ite_of NONPOS (Var 0) IX)])
 check not (accepted ITE [IteThen (model.ite_of IX (int 0) IX)]) and not (accepted ITE [IteElse (model.ite_of IX (int 0) IX)])
 check not (accepted ITE [IteThen (model.ite_of NONPOS IS IX)]) and not (accepted ITE [IteElse (model.ite_of NONPOS IS IX)])
+# A `Bool` `ite` is accepted: the clause is sound at any sort (the search
+# makes none there; `term.structure` has it).
+check accepted ITE [IteThen (model.ite_of NONPOS NONPOS (op term.Ge IX (int 0))), IteElse (model.ite_of NONPOS NONPOS NONPOS)]
 
 # In a model with `x` = -7, each clause holds and the term is 0…
 let ITE_M = model.without_arrays (\f _ -> if f == 0 then Some (model.Integer (-7)) else Some (model.Sequence [])) (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
@@ -700,7 +704,8 @@ let ITE_M = model.without_arrays (\f _ -> if f == 0 then Some (model.Integer (-7
 check holds_with ITE ITE_M (IteThen CLAMP) and holds_with ITE ITE_M (IteElse CLAMP)
 check model.eval (context ITE) ITE_M CLAMP == Ok (model.Integer 0)
 # … and a clause built wrongly, the condition with the other branch, is
-# false there.
+# false there. (`cert` can't be handed such a clause: it makes the clause
+# from `t` itself, so there is no refusal of one to test.)
 check not (cert.clause_holds (context ITE) ITE_M [Lit False NONPOS, yes (cert.eq CLAMP IX)])
 
 # The search refutes the fact with them: no `x` makes the term negative.

@@ -1540,10 +1540,15 @@ lemma ite_then_sound c m p a b : c~Context, m~Model, p~Term, a~Term, b~Term,
     ensures clause_holds c m [no p, yes (eq (model.ite_of p a b) a)]
     proof
         let t = model.ite_of p a b
+        let sig = term.signature c
         have model.two_valued c m p
         have eq_holds c m t a
+        have term.sort_of_app sig [] (Prim Eq) [t, a]
+        have term.sorts_of_cons sig [] t [a]
         if model.holds c m p
-            have model.ite_then c m p a b
+            match term.sort_of (term.signature c) [] (model.ite_of p a b)
+                Ok s -> have model.ite_then c m p a b s
+                _    -> auto
         else
             auto
 
@@ -1554,10 +1559,15 @@ lemma ite_else_sound c m p a b : c~Context, m~Model, p~Term, a~Term, b~Term,
     ensures clause_holds c m [yes p, yes (eq (model.ite_of p a b) b)]
     proof
         let t = model.ite_of p a b
+        let sig = term.signature c
         have model.two_valued c m p
         have eq_holds c m t b
+        have term.sort_of_app sig [] (Prim Eq) [t, b]
+        have term.sorts_of_cons sig [] t [b]
         if model.fails c m p
-            have model.ite_else c m p a b
+            match term.sort_of (term.signature c) [] (model.ite_of p a b)
+                Ok s -> have model.ite_else c m p a b s
+                _    -> auto
         else
             auto
 
