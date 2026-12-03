@@ -2,8 +2,9 @@ module promise_array_members
 
 # A refined function parameter's promise over an array holds at the
 # arrays whose elements are of the element type, not at every sequence
-# of the element's representation: two functions that keep it agree
-# there, which proves nothing about `==`.
+# of the element's representation. Two functions are equal when they
+# agree there, so the promise proves `==`, and nothing about a sequence
+# outside the type.
 
 fn at k x -> r : k~(a -> b), x~a, r~b
     k x
@@ -45,3 +46,16 @@ fn on_first f xs -> r : f~(a -> b), xs~Array a, r~Option b
 
 lemma at_element h k xs : h~(a -> b), k~(x~a -> (r~b, r == h x)), xs~Array a
     ensures on_first k xs == on_first h xs
+
+# Used at `Array U8`, with functions that differ at a sequence holding
+# `300`, they prove nothing false.
+fn first b -> r : b~Array U8, r~Int
+    0
+
+fn first_clamp b -> r : b~Array U8, r~Int, r == first b
+    if len b > 0 and b[0] > 255 then 1 else 0
+
+lemma false_at_bytes u : u~Unit
+    ensures False
+    proof
+        have from_promise_bytes first first_clamp

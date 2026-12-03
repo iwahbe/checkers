@@ -1,36 +1,54 @@
-error[E0450]: cannot prove lemma `from_promise`
-  --> promise_members.ck:11:13
+error[E0450]: cannot prove lemma `differs_const`
+  --> promise_members.ck:40:13
    |
-11 |     ensures at k == at h
-   |             ^^^^^^^^^^^^ `at k == at h`
+40 |     ensures sign_of k != two
+   |             ^^^^^^^^^^^^^^^^ `sign_of k != two`
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
-error[E0450]: cannot prove lemma `from_promise_list`
-  --> promise_members.ck:14:13
+error[E0450]: `auto` cannot prove `False`
+  --> promise_members.ck:63:9
    |
-14 |     ensures at k == at h
-   |             ^^^^^^^^^^^^ `at k == at h`
-   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+63 |         have from_promise by_nat by_clamp
+   |         ^^^^ the goal here
+   = note: facts in scope: `(at by_clamp) == (at by_nat)`
+   = help: split into cases with `match`, or add facts with `have`
 
-error[E0450]: cannot prove lemma `from_promise_nats`
-  --> promise_members.ck:17:13
+warning[W022]: this condition is always true
+  --> promise_members.ck:71:24
    |
-17 |     ensures at k == at h
-   |             ^^^^^^^^^^^^ `at k == at h`
-   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+71 |         Cons h _ -> if h >= 0 then 0 else 1
+   |                        ^^^^^^ `h >= 0` can't be false here
+   = help: remove the `if`, keeping its first branch
 
-error[E0450]: cannot prove lemma `from_promise_spans`
-  --> promise_members.ck:24:13
+error[E0450]: `auto` cannot prove `False`
+  --> promise_members.ck:76:9
    |
-24 |     ensures at k == at h
-   |             ^^^^^^^^^^^^ `at k == at h`
-   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+76 |         have from_promise_nats first first_clamp
+   |         ^^^^ the goal here
+   = note: facts in scope: `(at first_clamp) == (at first)`
+   = help: split into cases with `match`, or add facts with `have`
 
-error[E0450]: cannot prove lemma `from_promise_const`
-  --> promise_members.ck:33:13
+warning[W022]: this condition is always true
+  --> promise_members.ck:82:8
    |
-33 |     ensures sign_of k == one
-   |             ^^^^^^^^^^^^^^^^ `sign_of k == one`
-   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+82 |     if s.lo <= s.hi then 0 else 1
+   |        ^^^^^^^^^^^^ `s.lo <= s.hi` can't be false here
+   = help: remove the `if`, keeping its first branch
 
-promise_members.ck: 5 errors, 0 warnings
+error[E0450]: `auto` cannot prove `False`
+  --> promise_members.ck:87:9
+   |
+87 |         have from_promise_spans width width_clamp
+   |         ^^^^ the goal here
+   = note: facts in scope: `(at width_clamp) == (at width)`
+   = help: split into cases with `match`, or add facts with `have`
+
+error[E0450]: `auto` cannot prove `False`
+  --> promise_members.ck:95:9
+   |
+95 |         have from_promise_const plus_one
+   |         ^^^^ the goal here
+   = note: facts in scope: `(sign_of plus_one) == one`
+   = help: split into cases with `match`, or add facts with `have`
+
+promise_members.ck: 5 errors, 2 warnings

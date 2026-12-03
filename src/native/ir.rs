@@ -451,7 +451,7 @@ impl<'g> Compiler<'g> {
                     Prim::Index => args.get(2).is_some_and(|ty| self.is_bytes_elem(ty)),
                     _ => false,
                 };
-                let n = if matches!(p, Prim::Sub | Prim::Index) { 2 } else { args.len() };
+                let n = if matches!(p, Prim::Sub | Prim::Index | Prim::Eq | Prim::Ne) { 2 } else { args.len() };
                 match Op::of(p) {
                     Some(op) => Ir::Prim(op, args.iter().take(n).map(|a| self.compile(a)).collect(), nat),
                     None => Ir::Fail(FAIL_PRIMITIVE),
