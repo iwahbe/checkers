@@ -573,6 +573,12 @@ impl Elab {
         if map.contains_key(&name.name) {
             let d = Diagnostic::error("E0350", format!("`{}` is defined twice in this module", name.name), name.span);
             self.err(d);
+            match sym {
+                Sym::Def(d) => self.redefined.insert(crate::core::Marked::Def(d)),
+                Sym::Ty(t) => self.redefined.insert(crate::core::Marked::Ty(t)),
+                Sym::Con(c) => self.redefined.insert(crate::core::Marked::Con(c)),
+                _ => false,
+            };
             return;
         }
         map.insert(name.name.clone(), sym);
