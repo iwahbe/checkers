@@ -3750,6 +3750,7 @@ impl Elab {
         let (m, a, c, once) = pi;
         let do_line = matches!(body, ArmBody::Rest(..));
         let given = if do_line { self.do_line_given.take() } else { None };
+        let calls = if do_line { self.do_line_calls.take() } else { None };
         let map_sub = self.map_elem_sub.take();
         let p = &pats[0];
         let (name, simple) = match &p.kind {
@@ -3785,7 +3786,14 @@ impl Elab {
             ArmBody::Rest(..) if simple => self.named_mult(cx, &name, &pty, p.span, m),
             _ => m,
         };
+        let outer = cx.env();
         let l = cx.bind(&name, pty, m);
+        // What a `do` block's rest knows of its parameter: the conditions
+        // under which `bind` calls it with that value (§9.2).
+        if let Some((test, line, lty)) = calls {
+            let f = self.bind_call_fact(outer, &test, line, &lty, l);
+            cx.assume(f);
+        }
         // Its type equations hold in the body (SPEC §9.3).
         let givens_before = match self.refined_alias(a) {
             Some((d, args)) if anon.is_some() => {
@@ -3999,6 +4007,7 @@ impl Elab {
         if let Some(own) = self.instance_own_param(cx, bind, &f, &fty, 0) {
             fty = own;
         }
+        let bind_f = f.clone();
         let (f1, ty1) = if self.line_fits(cx, act, &aty) { self.apply_tm(cx, f, fty, at.clone(), &aty, act.span) } else { (Tm::Error, Val::Error) };
         let ty1 = self.instance_own_param(cx, bind, &f1, &ty1, 1).unwrap_or(ty1);
         let kmult = match self.force(&ty1) {
@@ -4025,8 +4034,126 @@ impl Elab {
         // What the line's action gives: new cowns, where it is a call of a
         // named function (§8.5).
         self.do_line_given = if self.is_action(&aty) { self.action_given(cx, &at) } else { None };
+        // What the rest of the block knows: where `bind` calls it (§9.2),
+        // at the instance the block's monad picks.
+        self.solve_instances(false);
+        self.do_line_calls = self.bind_calls(cx, &bind_f).map(|c| (c, self.eval(cx, &at), aty.clone()));
         let k = self.lambda_against(cx, pat.span, std::slice::from_ref(pat), ArmBody::Rest(rest, result), (m, &a, &c, once), &kexp, false);
         Tm::App(Rc::new(f1), Rc::new(k), Icit::Expl, kmult, crate::core::Pos::new(act.span))
+    }
+
+    /// When a `do` block's line's `bind` (`f`, given its arguments up to
+    /// the line) calls the rest of the block, where the prover sees its
+    /// body (§9.2): that body at the line and the rest, two variables after
+    /// `cx`'s, with each call of the rest made `x == a` for the value `a` it
+    /// is given, `x` in the rest's variable, and every other result
+    /// `False`. `None` where the body isn't visible, or uses the rest
+    /// another way (passes it on, as `List`'s does, or calls it under a
+    /// lambda): the rest knows nothing more there.
+    fn bind_calls(&self, cx: &Cx, f: &Tm) -> Option<Tm> {
+        let g = &self.g;
+        let l = cx.lvl();
+        let v = crate::core::app(g, crate::core::app(g, self.eval(cx, f), Val::var(l), Icit::Expl), Val::var(l + 1), Icit::Expl);
+        let (d, v) = self.unfold_member(v)?;
+        let info = &g.defs[d.0 as usize];
+        if info.opaque || !self.body_visible(d) {
+            return None;
+        }
+        let body = crate::core::without_delta(g, || quote(g, l + 2, &v));
+        self.rest_calls(&body, 0)
+    }
+
+    /// `v`, a call of a definition, as its body: through a class's function
+    /// and an instance's dictionary to the instance's function, whose body
+    /// it is then, with nothing else unfolded. The function whose body it
+    /// is, and the body at the call's arguments.
+    pub(crate) fn unfold_member(&self, v: Val) -> Option<(DefId, Val)> {
+        let g = &self.g;
+        let mut v = crate::core::force_meta(g, v);
+        loop {
+            let Val::Neutral(Head::Def(d), _) = &v else { return None };
+            let d = *d;
+            let u = crate::core::unfold_head(g, &v)?;
+            if !(self.class_methods.contains(&d) || self.dict_defs.contains(&d)) {
+                return Some((d, u));
+            }
+            v = u;
+        }
+    }
+
+    /// `bind_calls` of `t`, under `d` binders inside the body: the rest of
+    /// the block is the variable `d`.
+    fn rest_calls(&self, t: &Tm, d: usize) -> Option<Tm> {
+        let uses = |x: &Tm| {
+            let mut fv = std::collections::BTreeSet::new();
+            crate::core::free_vars(x, 0, &mut fv);
+            fv.contains(&d)
+        };
+        match t {
+            Tm::Case(s, ct) => {
+                if uses(s) {
+                    return None;
+                }
+                let mut branches = Vec::new();
+                for (c, n, b) in &ct.branches {
+                    branches.push((*c, *n, self.rest_calls(b, d + n)?));
+                }
+                let mut lits = Vec::new();
+                for (lit, b) in &ct.lits {
+                    lits.push((lit.clone(), self.rest_calls(b, d)?));
+                }
+                let default = match &ct.default {
+                    Some(b) => Some(self.rest_calls(b, d)?),
+                    None => None,
+                };
+                Some(Tm::Case(s.clone(), Rc::new(CaseTm { branches, lits, default, moot: Vec::new(), arms: Vec::new() })))
+            }
+            Tm::Let(x, m, ty, v, b) => {
+                if uses(ty) || uses(v) {
+                    return None;
+                }
+                Some(Tm::Let(x.clone(), *m, ty.clone(), v.clone(), Rc::new(self.rest_calls(b, d + 1)?)))
+            }
+            _ => {
+                let (h, args) = t.spine();
+                if matches!(h, Tm::Var(i) if *i == d) {
+                    let a = args.first()?;
+                    if args.iter().any(|a| uses(a)) {
+                        return None;
+                    }
+                    return Some(Tm::PrimApp(Prim::Eq, vec![Tm::Var(d), (***a).clone()]));
+                }
+                if uses(t) { None } else { Some(self.bool_lit(false)) }
+            }
+        }
+    }
+
+    /// The fact a `do` block's rest has of its parameter (level `x`):
+    /// `test` (`bind_calls`) at the line's computation `line` of type
+    /// `lty`, over `outer`, the locals before the parameter. Where `bind`
+    /// calls the rest only in one arm of a `match` on the line, with the
+    /// one field of its constructor, that arm's equation (`mx == Ok x`), as
+    /// a `match` arm has it; else the test (`True` where it holds).
+    fn bind_call_fact(&self, outer: crate::core::Env, test: &Tm, line: Val, lty: &Val, x: usize) -> Val {
+        if let Tm::Case(s, ct) = test {
+            let falsy = |b: &Tm| matches!(b, Tm::ConApp(c, v) if Some(*c) == self.g.well_known.false_con && v.is_empty());
+            let live: Vec<&(ConId, usize, Tm)> = ct.branches.iter().filter(|b| !falsy(&b.2)).collect();
+            let only = ct.lits.iter().all(|b| falsy(&b.1)) && ct.default.as_ref().is_none_or(falsy);
+            if let ([(c, 1, Tm::PrimApp(Prim::Eq, xs))], true, Tm::Var(1)) = (&live[..], only, &**s) {
+                if matches!(&xs[..], [Tm::Var(1), Tm::Var(0)]) {
+                    if let Val::TyCon(id, params) = self.force(lty) {
+                        if id == self.g.cons[c.0 as usize].ty && params.len() == self.g.arity_ty(id) {
+                            let all: Rc<[Val]> = params.iter().cloned().chain([Val::var(x)]).collect();
+                            return Self::prim_val(Prim::Eq, vec![line, Val::Con(*c, all)]);
+                        }
+                    }
+                }
+            }
+        }
+        let mut env = outer;
+        env.push(line);
+        env.push(Val::var(x));
+        Self::prim_val(Prim::Eq, vec![eval(&self.g, &env, test), self.bool_val(true)])
     }
 
     /// A computation of the monad `mo` as a `do` block's line, giving a
