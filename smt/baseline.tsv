@@ -8571,7 +8571,7 @@ std.string/a60d15f3b09ae342	valid/unsat
 std.string/a63aa5f4e12e0857	valid/unsat
 std.string/a67a8c441c72ae51	valid/unsat
 std.string/a7cd49af77bc9002	valid/unsat
-std.string/a7ffe1f41d5804d5	unknown(incomplete)/unsat
+std.string/a7ffe1f41d5804d5	unknown(out-of-work)/unsat
 std.string/a8a1e9b6af87f588	valid/unsat
 std.string/a8f5e9fb29dcb634	unknown(incomplete)/unsat
 std.string/a9923c7765c38f27	valid/unsat
