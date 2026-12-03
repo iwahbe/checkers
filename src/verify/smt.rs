@@ -6079,6 +6079,8 @@ fn push_app(h: &Tm, args: &[(Tm, Mult)]) -> Tm {
                 lits: c.lits.iter().map(|(l, b)| (l.clone(), apply(b, 0))).collect(),
                 default: c.default.as_ref().map(|d| apply(d, 0)),
                 moot: Vec::new(),
+                // The same arms, where they were.
+                arms: c.arms.clone(),
             }),
         ),
         Tm::Let(x, m, ty, v, b) => Tm::Let(x.clone(), *m, ty.clone(), v.clone(), Rc::new(apply(b, 1))),
