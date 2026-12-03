@@ -217,7 +217,9 @@ pub enum SNode {
     Big(num_bigint::BigInt),
     /// Bytes, or a string's bytes (a `K_BYTES` object).
     Bytes(Arc<[u8]>),
-    /// A constructor (`K_CON`, its tag) or a tuple (`K_TUPLE`): its fields.
+    /// A constructor (`K_CON`, its tag), a tuple (`K_TUPLE`) or a partial
+    /// application (`K_PAP`: the function, then the arguments given): its
+    /// fields.
     Obj { kind: u64, tag: u64, fields: Box<[u32]> },
     /// An array (`K_ARRAY`) laid out by `layout`, a word per element or
     /// packed (each element then a number or `Bool`'s word).
