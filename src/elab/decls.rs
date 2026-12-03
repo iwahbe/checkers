@@ -174,9 +174,6 @@ impl Elab {
         self.phase_positivity(m, &ids);
         let all: Vec<(usize, Option<Sym>)> = ids.iter().copied().enumerate().collect();
         self.phase_bodies(m, &all, HashMap::new(), true);
-        // Every proof in the module is elaborated: its declarations'
-        // extensional type parameters are known (§7.3).
-        self.settle_extensional();
         self.retry_late();
         // Those that couldn't be proved before the module's end.
         for d in self.module_fns.clone() {
@@ -1084,6 +1081,10 @@ impl Elab {
         cx.type_pos = false;
         self.in_spec += 1;
         let tm = self.check(cx, e, &b, false);
+        // The unknowns it solved, put in: one stands for a type over every
+        // local in scope (`[]`'s elements), so a precondition would seem to
+        // mention the result.
+        let tm = crate::core::zonk_metas(&self.g, cx.lvl(), &tm);
         self.in_spec -= 1;
         cx.type_pos = saved;
         Pred { tm, text: self.expr_text(e), span: e.span, is_post, alias: None, via: Default::default() }

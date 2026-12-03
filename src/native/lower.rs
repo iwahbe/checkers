@@ -1023,6 +1023,16 @@ fn builtin_arity(defs: &HashMap<u32, DefShape>, d: u32) -> Option<usize> {
     }
 }
 
+/// How many arguments definition `d`'s native function takes, if it is a
+/// function: its code's lambdas, as `Lowerer::shape` counts them, or a
+/// builtin's parameters.
+fn code_arity(code: &HashMap<u32, Arc<Ir>>, defs: &HashMap<u32, DefShape>, d: u32) -> Option<usize> {
+    match code.get(&d) {
+        Some(c) => Some(lams(c).0).filter(|n| *n > 0),
+        None => builtin_arity(defs, d),
+    }
+}
+
 /// What the runtime's printer calls (#126, #170), as closed code: a pair of
 /// the hand-written `Debug` instances' functions (`debug_table`) and the
 /// functions computing fields' types from earlier fields (`field_fns`), each
@@ -1078,13 +1088,14 @@ impl Lowerer<'_, '_> {
         };
         let mut made = Vec::new();
         let out = {
-            let (code, specs) = (&self.p.code, &self.p.specs);
+            let (code, specs, defs) = (&self.p.code, &self.p.specs, &self.p.defs);
+            let arity = |d: u32| code_arity(code, defs, d);
             let mut copy = |h: u32, args: &[Arc<Ir>]| {
                 let r = crate::native::spec::specialize_folded(g, specs, code, here, depth, h, args, &|a| crate::native::fold::is_static(g, a), &crate::native::fold::key);
                 made.extend(r.as_ref().map(|(c, _)| c.0));
                 r
             };
-            folder.fold_def(&ir, specs, &mut copy)
+            folder.fold_def(&ir, specs, &mut copy, &arity)
         };
         if !made.is_empty() {
             self.erase(&made);
@@ -1106,7 +1117,8 @@ impl Lowerer<'_, '_> {
     fn check_residual(&mut self, d: u32, ir: &Ir, kept: &[(Arc<Ir>, crate::native::fold::Kept)]) {
         let name = self.p.names[self.p.specs.borrow().origin(d) as usize].clone();
         let mut found = Vec::new();
-        crate::native::fold::residuals(self.g, ir, kept, &mut found);
+        let (code, defs) = (&self.p.code, &self.p.defs);
+        crate::native::fold::residuals(self.g, ir, kept, &|d| code_arity(code, defs, d), &mut found);
         let what: Vec<String> = found.iter().map(|node| crate::native::fold::describe(self.g, Some(&self.p.specs.borrow()), node)).collect();
         for w in what {
             self.p.residual.push(format!("internal error: `{name}` leaves {w} to run, though every value it needs is known when compiling"));

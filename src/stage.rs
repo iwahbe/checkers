@@ -216,7 +216,7 @@ impl<'g> Stager<'g> {
             },
             Tm::PrimApp(p, args) => {
                 // `Sub` carries its operand type as a third argument.
-                let n = if *p == Prim::Sub { 2 } else { args.len() };
+                let n = if matches!(p, Prim::Sub | Prim::Eq | Prim::Ne) { 2 } else { args.len() };
                 let mut out = Vec::new();
                 let mut all = !matches!(p, Prim::When);
                 for (k, a) in args.iter().enumerate() {

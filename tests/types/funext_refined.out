@@ -1,32 +1,16 @@
-error[E0458]: `funext` can't be used where `a` is `Nat`
-  --> funext_refined.ck:19:14
+error[E0450]: cannot prove lemma `differ`
+  --> funext_refined.ck:22:13
    |
-19 |         have funext ident clamp
-   |              ^^^^^^^^^^^^^^^^^^ `a` is `Nat` here
-   = note: `funext` concludes about functions over `a` from a `forall` over `a`, and the prover compares functions at every value of their parameter's representation, which has values `Nat` leaves out
+22 |     ensures ident != clamp
+   |             ^^^^^^^^^^^^^^ `ident != clamp`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
-error[E0458]: `wrapped` can't be used where `a` is `Nat`
-  --> funext_refined.ck:36:14
+error[E0450]: `auto` cannot prove `False`
+  --> funext_refined.ck:28:9
    |
-36 |         have wrapped ident clamp
-   |              ^^^^^^^^^^^^^^^^^^^ `a` is `Nat` here
-   = note: `wrapped` gives its `a` to `funext`'s `a`
-   = note: `funext` concludes about functions over `a` from a `forall` over `a`, and the prover compares functions at every value of their parameter's representation, which has values `Nat` leaves out
+28 |         have funext ident clamp
+   |         ^^^^ the goal here
+   = note: facts in scope: `forall ((x~Nat) -> (ident x) == (clamp x))`, `ident == clamp`
+   = help: split into cases with `match`, or add facts with `have`
 
-error[E0458]: `bind_ext` can't be used where `a` is `Nat`
-  --> funext_refined.ck:42:14
-   |
-42 |         have bind_ext mx (\x -> Some (ident x)) (\x -> Some (clamp x))
-   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `a` is `Nat` here
-   = note: `bind_ext` gives its `a` to `funext`'s `a`
-   = note: `funext` concludes about functions over `a` from a `forall` over `a`, and the prover compares functions at every value of their parameter's representation, which has values `Nat` leaves out
-
-error[E0458]: `funext` can't be used where `a` is `Option Nat`
-  --> funext_refined.ck:72:14
-   |
-72 |         have funext k1 k2
-   |              ^^^^^^^^^^^^ `a` is `Option Nat` here
-   = note: `funext` concludes about functions over `a` from a `forall` over `a`, and the prover compares functions at every value of their parameter's representation, which has values `Option Nat` leaves out
-   = note: `Nat` is a refinement
-
-funext_refined.ck: 4 errors, 0 warnings
+funext_refined.ck: 2 errors, 0 warnings
