@@ -3101,6 +3101,130 @@ lemma lengths_value low mode c m env senv xs : low~Lower, mode~Mode, c~Context, 
                                     Err _ -> auto
                     Err _ -> auto
 
+# ── Division by a numeral ────────────────────────────────────────────────────
+# What `smt.cert`'s division steps (`DivMod`, `ModNonneg`, `ModBelow`)
+# rely on: each step's one atom is true wherever it has a value. By a
+# nonzero `k`, `div` and `mod` are Checkers' `/` and `%` (`prim`), which
+# are Euclidean, so these hold in every model; the model's `div_zero` and
+# `mod_zero` never enter, and `checks_sound` needs no premise for them.
+
+# The integer `k` as a numeral: `k`, or `(- n)` where `k` is `-n`.
+export transparent fn numeral k -> t : k~Int, t~Term
+    if k >= 0 then App (Num k) [] else App (Prim Neg) [App (Num (0 - k)) []]
+
+# `(div x k)` and `(mod x k)`, `k` a numeral.
+export transparent fn div_of x k -> t : x~Term, k~Int, t~Term
+    App (Prim Div) [x, numeral k]
+
+export transparent fn mod_of x k -> t : x~Term, k~Int, t~Term
+    App (Prim Mod) [x, numeral k]
+
+# `(= x (+ (* k (div x k)) (mod x k)))`.
+export transparent fn div_mod_atom x k -> t : x~Term, k~Int, t~Term
+    App (Prim Eq) [x, App (Prim Add) [App (Prim Mul) [numeral k, div_of x k], mod_of x k]]
+
+# `(>= (mod x k) 0)`.
+export transparent fn mod_nonneg_atom x k -> t : x~Term, k~Int, t~Term
+    App (Prim Ge) [mod_of x k, App (Num 0) []]
+
+# `(<= (mod x k) n)`, `n` the numeral `|k| - 1`.
+export transparent fn mod_below_atom x k -> t : x~Term, k~Int, k != 0, t~Term
+    App (Prim Le) [mod_of x k, App (Num (if k > 0 then k - 1 else 0 - k - 1)) []]
+
+# `x` is `k` times its quotient by `k` plus its remainder, wherever the
+# atom has a value.
+export lemma div_mod c m x k : c~Context, m~Model, x~Term, k~Int, k != 0, has_value c m (div_mod_atom x k)
+    ensures holds c m (div_mod_atom x k)
+    proof
+        have eval_is c m (div_mod_atom x k)
+        have div_mod_value (level AsGiven c m m.fuel) AsGiven c m [] [] x k
+
+# A remainder by a nonzero `k` is never negative, wherever the atom has a
+# value.
+export lemma mod_nonneg c m x k : c~Context, m~Model, x~Term, k~Int, k != 0, has_value c m (mod_nonneg_atom x k)
+    ensures holds c m (mod_nonneg_atom x k)
+    proof
+        have eval_is c m (mod_nonneg_atom x k)
+        have mod_nonneg_value (level AsGiven c m m.fuel) AsGiven c m [] [] x k
+
+# A remainder by a nonzero `k` is at most `|k| - 1`, wherever the atom has
+# a value.
+export lemma mod_below c m x k : c~Context, m~Model, x~Term, k~Int, k != 0, has_value c m (mod_below_atom x k)
+    ensures holds c m (mod_below_atom x k)
+    proof
+        have eval_is c m (mod_below_atom x k)
+        have mod_below_value (level AsGiven c m m.fuel) AsGiven c m [] [] x k
+
+lemma numeral_value low mode c m env senv k : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                              senv~List Sort, k~Int
+    ensures value low mode c m env senv (numeral k) == Ok (Integer k)
+    proof
+        if k >= 0
+            have num_value low mode c m env senv k
+        else
+            have num_value low mode c m env senv (0 - k)
+            have app_value low mode c m env senv (Prim Neg) [App (Num (0 - k)) []]
+
+# The values of `(div x k)` and `(mod x k)`, where `x` has an integer one.
+lemma quotient_value low mode c m env senv x k : low~Lower, mode~Mode, c~Context, m~Model,
+                                                 env~List (Result Value Unknown), senv~List Sort, x~Term, k~Int, k != 0
+    ensures match value low mode c m env senv x
+        Ok (Integer n) -> value low mode c m env senv (div_of x k) == Ok (Integer (n / k))
+                          and value low mode c m env senv (mod_of x k) == Ok (Integer (n % k))
+        _              -> True
+    proof
+        have numeral_value low mode c m env senv k
+        have app_value low mode c m env senv (Prim Div) [x, numeral k]
+        have app_value low mode c m env senv (Prim Mod) [x, numeral k]
+
+lemma div_mod_value low mode c m env senv x k : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                                senv~List Sort, x~Term, k~Int, k != 0
+    ensures match value low mode c m env senv (div_mod_atom x k)
+        Ok v  -> v == Truth True
+        Err _ -> True
+    proof
+        have numeral_value low mode c m env senv k
+        have quotient_value low mode c m env senv x k
+        have app_value low mode c m env senv (Prim Mul) [numeral k, div_of x k]
+        have app_value low mode c m env senv (Prim Add) [App (Prim Mul) [numeral k, div_of x k], mod_of x k]
+        have app_value low mode c m env senv (Prim Eq) [x, App (Prim Add) [App (Prim Mul) [numeral k, div_of x k], mod_of x k]]
+        match value low mode c m env senv x
+            Ok (Integer n) ->
+                let q = App (Prim Mul) [numeral k, div_of x k]
+                let sum = App (Prim Add) [q, mod_of x k]
+                have value low mode c m env senv (div_of x k) == Ok (Integer (n / k))
+                have value low mode c m env senv (mod_of x k) == Ok (Integer (n % k))
+                have value low mode c m env senv q == Ok (Integer (k * (n / k)))
+                have value low mode c m env senv sum == Ok (Integer (k * (n / k) + n % k))
+                have euclid n k
+            _              -> auto
+
+# Checkers' `/` and `%` are Euclidean: by a nonzero `k`, `n` is `k` times
+# its quotient plus its remainder.
+lemma euclid n k : n~Int, k~Int, k != 0
+    ensures n == k * (n / k) + n % k
+
+lemma mod_nonneg_value low mode c m env senv x k : low~Lower, mode~Mode, c~Context, m~Model,
+                                                   env~List (Result Value Unknown), senv~List Sort, x~Term, k~Int, k != 0
+    ensures match value low mode c m env senv (mod_nonneg_atom x k)
+        Ok v  -> v == Truth True
+        Err _ -> True
+    proof
+        have quotient_value low mode c m env senv x k
+        have num_value low mode c m env senv 0
+        have app_value low mode c m env senv (Prim Ge) [mod_of x k, App (Num 0) []]
+
+lemma mod_below_value low mode c m env senv x k : low~Lower, mode~Mode, c~Context, m~Model,
+                                                  env~List (Result Value Unknown), senv~List Sort, x~Term, k~Int, k != 0
+    ensures match value low mode c m env senv (mod_below_atom x k)
+        Ok v  -> v == Truth True
+        Err _ -> True
+    proof
+        let n = if k > 0 then k - 1 else 0 - k - 1
+        have quotient_value low mode c m env senv x k
+        have num_value low mode c m env senv n
+        have app_value low mode c m env senv (Prim Le) [mod_of x k, App (Num n) []]
+
 # Congruence: one head applied to arguments of the same sorts, whose
 # values (or lack of one) are the same, gives the same value (or the same
 # lack of one).

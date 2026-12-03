@@ -24,7 +24,9 @@
 # and the clauses it learned, each learned one a `Resolve` step. Where an
 # assignment survives the checks and calls for no new step, the length
 # steps at the units and concatenations of the measured sequences' classes
-# are made (`in_classes`); where none of those is new either, it gives up
+# are made (`in_classes`), and the division steps at each `div` and `mod`
+# by a nonzero numeral (`DivMod`, `ModNonneg`, `ModBelow`, `divisions`);
+# where none of those is new either, it gives up
 # (`Incomplete`): that is not a model of the query, so it never answers
 # `Invalid`; that needs the other theories (S6e). The search is not
 # proved; its answers are checked.
@@ -34,11 +36,11 @@ module solve
 import std.array
 import std.list
 import term (Term, Context, ConstOf, Var, App, Let, Lam)
-import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Data, SeqLen, SeqUnit, SeqConcat)
+import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Data, SeqLen, SeqUnit, SeqConcat, Div, Mod, Neg)
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
-import cert (Linear, EqLe, EqGe, Split, LenNonneg, LenUnit, LenConcat)
+import cert (Linear, EqLe, EqGe, Split, LenNonneg, LenUnit, LenConcat, DivMod, ModNonneg, ModBelow)
 import euf
 import lia
 
@@ -61,21 +63,23 @@ export enum GiveUp
     # The query needs something it doesn't do, named by `what`.
     Unsupported what : what~String
     # Nothing left to try: the search found an assignment of true and false
-    # to the atoms that satisfies every clause it has (the Boolean
-    # structure of the facts and the goal taken as false, and the clauses
-    # the checks added), that equality and congruence don't rule out, nor
-    # arithmetic, and that calls for no datatype step, length step or
-    # `Split` not yet added. The length steps at the units and
-    # concatenations of the measured sequences' classes are made only then,
-    # before giving up (`in_classes`): this answer comes only where they
-    # are not new either. That is not a model of the query: another theory
-    # (arrays, quantifiers), or what the checks leave out, may make it
-    # impossible: that some tester holds, and acyclicity; sequences beyond
-    # the lengths the length pass finds (the empty sequence's, `seq.nth`,
-    # `seq.extract`, equality of sequences); integer reasoning beyond `<`
-    # becoming `<= -1` (`2x = 1` has a rational solution); equalities
-    # arithmetic implies, which the e-graph isn't given; and what is under
-    # an opaque term (`ite`, `div`, `mod`, a product of two terms).
+    # to the atoms that satisfies every clause it has (the Boolean structure
+    # of the facts and the goal taken as false, and the clauses the checks
+    # added), that equality and congruence don't rule out, nor arithmetic,
+    # and that calls for no datatype step, length step or `Split` not yet
+    # added. The length steps at the units and concatenations of the
+    # measured sequences' classes, and the division steps at each `div` and
+    # `mod` by a nonzero numeral, are made only then, before giving up
+    # (`in_classes`, `divisions`): this answer comes only where they are not
+    # new either. That is not a model of the query: another theory (arrays,
+    # quantifiers), or what the checks leave out, may make it impossible:
+    # that some tester holds, and acyclicity; sequences beyond the lengths
+    # the length pass finds (the empty sequence's, `seq.nth`, `seq.extract`,
+    # equality of sequences); integer reasoning beyond `<` becoming `<= -1`
+    # (`2x = 1` has a rational solution); equalities arithmetic implies,
+    # which the e-graph isn't given; and what is under an opaque term
+    # (`ite`, `div` and `mod` by a term, a product of two terms, and a `div`
+    # or `mod` under a `let` or a `lambda`).
     Incomplete
 
 # The work shared by every goal under `c`. Persistent: extending it with
@@ -226,48 +230,46 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                             let checked = equality c atoms based.base.graph numbers vals cands.list (if round == 1 then measuring lengths cands.measures else lengths) based.left
                             match checked.found
                                 Consistent      ->
-                                    # The atoms of the unit input clauses, in round 1 only
-                                    # (`rooting`, #1024).
-                                    let rooted = rooting round clauses numbered.atoms.count checked.left
-                                    if not rooted.done
-                                        Outcome (Unknown OutOfWork None) lim.work 0 round
-                                    else
-                                        let a = arithmetic rooted.units checked.graph atoms sorts vals rooted.left
-                                        match a.stop
-                                            Some why -> Outcome (Unknown why None) (lim.work - a.left) 0 round
-                                            None     ->
-                                                let f = fresh_of a.steps known [] a.left
-                                                if not f.done
-                                                    Outcome (Unknown OutOfWork None) lim.work 0 round
-                                                else if a.conflict and f.steps == []
-                                                    # Not expected, as for equality's
-                                                    # conflicts (below). A bug if it
-                                                    # happens; never an answer.
-                                                    Outcome (Unknown (Unsupported "the arithmetic check found only clauses the search already had") None) (lim.work - f.left) 0 round
-                                                else
-                                                    # Taken apart, so that the table
-                                                    # reaches `fresh_of` unshared.
-                                                    match f
-                                                        Fresh found table left _ ->
-                                                            let more = fresh_of checked.instances table [] left
-                                                            if not more.done
-                                                                Outcome (Unknown OutOfWork None) lim.work 0 round
-                                                            else if found != [] or more.steps != []
-                                                                again p goal lim inputs numbered.atoms based.base numbered.backwards more.known cands.list checked.lengths (found ++ more.steps) more.left budget round
-                                                            else if a.complete
-                                                                let x = in_classes checked.graph checked.lengths.measured [] [] more.left
-                                                                match ended x
-                                                                    Some why -> Outcome (Unknown why None) (lim.work - x.left) 0 round
-                                                                    None     ->
-                                                                        let deep = fresh_of x.steps more.known [] x.left
+                                    let a = arithmetic round clauses numbered.atoms.count checked.graph atoms sorts vals checked.left
+                                    match a.stop
+                                        Some why -> Outcome (Unknown why None) (lim.work - a.left) 0 round
+                                        None     ->
+                                            let f = fresh_of a.steps known [] a.left
+                                            if not f.done
+                                                Outcome (Unknown OutOfWork None) lim.work 0 round
+                                            else if a.conflict and f.steps == []
+                                                # Not expected, as for equality's
+                                                # conflicts (below). A bug if it
+                                                # happens; never an answer.
+                                                Outcome (Unknown (Unsupported "the arithmetic check found only clauses the search already had") None) (lim.work - f.left) 0 round
+                                            else
+                                                # Taken apart, so that the table
+                                                # reaches `fresh_of` unshared.
+                                                match f
+                                                    Fresh found table left _ ->
+                                                        let more = fresh_of checked.instances table [] left
+                                                        if not more.done
+                                                            Outcome (Unknown OutOfWork None) lim.work 0 round
+                                                        else if found != [] or more.steps != []
+                                                            again p goal lim inputs numbered.atoms based.base numbered.backwards more.known cands.list checked.lengths (found ++ more.steps) more.left budget round
+                                                        else if a.complete
+                                                            let x = in_classes checked.graph checked.lengths.measured [] [] more.left
+                                                            match ended x
+                                                                Some why -> Outcome (Unknown why None) (lim.work - x.left) 0 round
+                                                                None     ->
+                                                                    let d = divisions atoms x.left
+                                                                    if not d.done
+                                                                        Outcome (Unknown OutOfWork None) lim.work 0 round
+                                                                    else
+                                                                        let deep = fresh_of (x.steps ++ d.steps) more.known [] d.left
                                                                         if not deep.done
                                                                             Outcome (Unknown OutOfWork None) lim.work 0 round
                                                                         else if deep.steps != []
                                                                             again p goal lim inputs numbered.atoms based.base numbered.backwards deep.known cands.list checked.lengths deep.steps deep.left budget round
                                                                         else
                                                                             Outcome (Unknown Incomplete None) (lim.work - deep.left) 0 round
-                                                            else
-                                                                Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - more.left) 0 round
+                                                        else
+                                                            Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - more.left) 0 round
                                 Short           ->
                                     Outcome (Unknown (Unsupported "an explanation of an equality ran out of fuel") None) (lim.work - checked.left) 0 round
                                 NoWork          -> Outcome (Unknown OutOfWork None) (lim.work - checked.left) 0 round
@@ -337,6 +339,14 @@ fn step_hash s -> h : s~Step, h~Nat
         LenNonneg t       -> mix 18 (hash t 3)
         LenUnit x         -> mix 19 (hash x 3)
         LenConcat xs      -> hash_all xs 2 20
+        DivMod x k        -> mix (mix 21 (hash x 3)) (zigzag k)
+        ModNonneg x k     -> mix (mix 22 (hash x 3)) (zigzag k)
+        ModBelow x k      -> mix (mix 23 (hash x 3)) (zigzag k)
+
+# An integer as a natural number, each one its own: `2 k` for `k >= 0`,
+# `-2 k - 1` below.
+fn zigzag k -> r : k~Int, r~Nat
+    if k >= 0 then 2 * k else 0 - 2 * k - 1
 
 fn hash_lits ls h -> r : ls~List Lit, h~Nat, r~Nat
     match ls
@@ -441,6 +451,9 @@ fn step_size s -> r : s~Step, r~Nat
         LenNonneg t      -> 1 + term.size t
         LenUnit x        -> 1 + term.size x
         LenConcat xs     -> 1 + term.sizes xs
+        DivMod x k       -> 1 + term.size x + term.size (model.numeral k)
+        ModNonneg x k    -> 1 + term.size x + term.size (model.numeral k)
+        ModBelow x k     -> 1 + term.size x + term.size (model.numeral k)
 
 fn flatten xss -> r : xss~List (List a), r~List a
     match xss
@@ -485,10 +498,10 @@ fn again p goal lim inputs table base done known shapes lengths fresh left budge
                 else
                     Outcome (Unknown OutOfWork None) lim.work 0 round
             None      ->
-                # Not expected: equality, datatypes, the length pass and
-                # arithmetic make their steps from the e-graph's terms and
-                # the assignment's atoms, closed and of their sorts. A bug if
-                # it happens; never an answer.
+                # Not expected: equality, datatypes, the length pass, the
+                # division steps and arithmetic make their steps from the
+                # e-graph's terms and the assignment's atoms, closed and of
+                # their sorts. A bug if it happens; never an answer.
                 Outcome (Unknown (Unsupported "a step a theory check made has no clause") None) (lim.work - left) 0 round
 
 # Whether every clause has a literal true under `values` (atom `v`'s value
@@ -1257,6 +1270,13 @@ fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
         LenNonneg t      -> 3 + 2 * term.size t
         LenUnit x        -> 5 + term.size x
         LenConcat xs     -> 5 + 3 * term.sizes xs + 2 * list.length xs
+        # A unit and the atom's nodes: `x` and the numeral three times
+        # each in `DivMod`'s, with `=`, `+`, `*`, `div` and `mod`; once
+        # each in the others', with the comparison, `mod`, and `0` or the
+        # bound `|k| - 1` (a numeral, its size at most the divisor's).
+        DivMod x k       -> 6 + 3 * term.size x + 3 * term.size (model.numeral k)
+        ModNonneg x k    -> 4 + term.size x + term.size (model.numeral k)
+        ModBelow x k     -> 3 + term.size x + 2 * term.size (model.numeral k)
 
 fn lits_size ls -> r : ls~List Lit, r~Nat
     match ls
@@ -1335,7 +1355,8 @@ record Read
 # The assignment `values` of `atoms`, its e-graph `g` (from `equality`),
 # checked against arithmetic within `budget`, each stage charged before it
 # runs, but for the walk that finds its cost, which is no longer than the
-# cost: reading each atom (`reading_atom`); per literal a unit, making its
+# cost: in round 1, finding the atoms of the unit clauses (`rooting`: the
+# `count` atoms and the clauses); reading each atom (`reading_atom`); per literal a unit, making its
 # constraint (`lia.made`) and adding its opaque terms to the e-graph
 # (`adding_cost`); twice the e-graph's terms and a unit per opaque
 # term (the tables of `classes`); then, for the class literals and the
@@ -1351,10 +1372,14 @@ record Read
 # (a unit per literal given and their sizes, `conflicts_steps`);
 # where there is none, each `Split`'s check (`splits`). Not charged: the
 # e-graph's closure inside `add`, as for `equality`.
-fn arithmetic units g atoms sorts values budget -> r : units~Option (Array Bool), g~euf.Egraph, atoms~Array Term,
-                                                       sorts~Array (Option term.Sort), len sorts == len atoms,
-                                                       values~Array Bool, budget~Nat, r~Arith, r.left <= budget
-    let s = read units atoms sorts values 0 (Read [] [] budget True)
+fn arithmetic round clauses count g atoms sorts values budget -> r : round~Nat, clauses~List (List Nat), count~Nat,
+                                                                     g~euf.Egraph, atoms~Array Term,
+                                                                     sorts~Array (Option term.Sort), len sorts == len atoms,
+                                                                     values~Array Bool, budget~Nat, r~Arith, r.left <= budget
+    # The atoms of the unit input clauses, in round 1 only (`rooting`,
+    # #1024), `count` of them.
+    let rooted = rooting round clauses count budget
+    let s = if rooted.done then read rooted.units atoms sorts values 0 (Read [] [] rooted.left True) else Read [] [] 0 False
     # In order, each with whether it is a root literal; then without that.
     # Walks no longer than the atoms read, each charged at least a unit for
     # each literal it gives (`reading_atom`).
@@ -2048,6 +2073,63 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 # `sequences`' (a unit per application and per step made, and each
 # measured sequence's size and its comparisons with those measured
 # before); `in_classes`'; and, while the walk is off, `turned`'s.
+
+# ── Division by a numeral ────────────────────────────────────────────────
+# The division steps (#986): at each `(div x k)` and `(mod x k)` the atoms
+# have (`walk`: not under a `let` or a `lambda`), `k` a nonzero numeral
+# (`numeral_of`), `DivMod x k`, `ModNonneg x k` and `ModBelow x k`: `x`
+# is `k` times the quotient plus the remainder, and the remainder is from
+# 0 to `|k| - 1`. Arithmetic then has them as linear facts about the
+# `div` and `mod` terms, which it takes as opaque (`cert.sum_of` takes
+# `(* k (div x k))` apart, `k` a numeral). Made only in a round that
+# would otherwise give up, as `in_classes`' steps are, and the rounds go
+# on with those that are new (`fresh_of`). Finite: the steps name only
+# `div` and `mod` terms the atoms have, and their atoms have no other
+# (only the same `x` and `k`, whose steps `fresh_of` drops as known).
+# `div` and `mod` by a term, and those under a `let` or a `lambda`, stay
+# opaque. Each round that would give up walks every atom and makes the
+# steps again, those made before dropped by `fresh_of`: measured on the
+# corpus, the walks and steps cost 4.30M units of 402.80M, and those
+# made again 0.60M of them (#1054): too little to carry the walk from
+# round to round. Charged: `applications`' (a unit per atom, and per term
+# walked), and for each `div` or `mod` by a numeral, the size of the term
+# per step made.
+fn divisions atoms budget -> r : atoms~Array Term, budget~Nat, r~Instances, r.left <= budget
+    let w = applications atoms budget
+    if w.done then divided w.apps [] w.left else Instances [] 0 False
+
+fn divided apps acc budget -> r : apps~List Term, acc~List Step, budget~Nat, r~Instances, r.left <= budget
+    match apps
+        []        -> Instances (list.reverse acc) budget True
+        t :: rest ->
+            match division t
+                Some (x, k) ->
+                    let cost = 3 * term.size t
+                    if cost > budget
+                        Instances [] 0 False
+                    else
+                        divided rest (ModBelow x k :: ModNonneg x k :: DivMod x k :: acc) (budget - cost)
+                None        -> divided rest acc budget
+
+# `(x, k)` where `t` is `(div x k)` or `(mod x k)`, `k` a nonzero numeral.
+fn division t -> r : t~Term, r~Option (Term, Int)
+    match t
+        App (Prim Div) [x, d] -> nonzero_divisor x (numeral_of d)
+        App (Prim Mod) [x, d] -> nonzero_divisor x (numeral_of d)
+        _                     -> None
+
+fn nonzero_divisor x k -> r : x~Term, k~Option Int, r~Option (Term, Int)
+    match k
+        Some n -> if n != 0 then Some (x, n) else None
+        None   -> None
+
+# The integer a numeral denotes: `n`, or `(- n)` (`model.numeral` writes
+# it so).
+fn numeral_of d -> r : d~Term, r~Option Int
+    match d
+        App (Num n) []                  -> Some n
+        App (Prim Neg) [App (Num n) []] -> Some (0 - n)
+        _                               -> None
 
 # The length pass's walk so far, carried from round to round: whether it
 # runs (`active`), how many of the atoms it has walked (`walked`), the
