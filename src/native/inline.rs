@@ -240,7 +240,7 @@ impl Inliner<'_> {
     /// application did.
     fn apply(&mut self, h: Arc<Ir>, args: Vec<Arc<Ir>>, here: Owner, depth: usize) -> Ir {
         if args.is_empty() {
-            return Ir::Call(h, args);
+            return clone(&h);
         }
         let shifted = |args: &[Arc<Ir>], k: usize| args.iter().map(|a| Arc::new(shift(a, k, 0))).collect::<Vec<_>>();
         match &*h {

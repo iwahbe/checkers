@@ -215,8 +215,10 @@ impl<'g> Compiler<'g> {
                 Some(v) => self.go(&v),
                 None => Ir::Global(self.reported(*d)),
             },
-            // A constructor stored as its one kept field (#170), used as a
-            // function: it returns that argument.
+            // A constructor without arguments is the value it builds; one
+            // stored as its one kept field (#170), used as a function,
+            // returns that argument.
+            Tm::Con(c) if self.g.arity_con(*c) == 0 => Ir::Con(*c, Vec::new()),
             Tm::Con(c) => match self.g.unboxed_field(*c) {
                 Some(k) => {
                     let np = self.g.arity_ty(self.g.cons[c.0 as usize].ty);
