@@ -51,6 +51,7 @@ types/class_type_base_not_base.ck: E0201 `String`
 types/class_type_base_not_base.ck: E0201 `Unit`
 types/class_type_base_pred_fails.ck: E0450 `U16`
 types/class_type_base_pred_fails.ck: E0450 `Unit`
+types/class_type_clause.ck: W011 `None`
 types/class_type_clause_errors.ck: E0210 `Int`
 types/class_type_clause_errors.ck: E0210 `Nat`
 types/class_type_errors.ck: E0291 `Display`
@@ -159,6 +160,7 @@ types/main_pre_nested.ck: E0366 `main`
 types/main_without_do.ck: E0366 `main`
 types/main_wrong.ck: E0366 `Bool`
 types/main_wrong.ck: E0366 `main`
+types/match_uncons.ck: W011 `None`
 types/measure_call_in_condition_lambda.ck: E0303 `walk`
 types/measure_call_in_condition_match.ck: E0450 `walk`
 types/measure_call_in_type.ck: E0450 `by_have`
@@ -225,6 +227,7 @@ types/resource_parts.ck: E0406 `Two`
 types/resource_parts.ck: E0407 `List`
 types/resources_nested.ck: E0401 `twice_on`
 types/resources_nested.ck: E0401 `twice`
+types/reused_definition_recognizer.ck: W011 `None`
 types/same_name_redefined.ck: E0350 `A`
 types/same_name_redefined.ck: E0350 `P`
 types/same_name_redefined_imported.ck: E0350 `A`
@@ -232,6 +235,7 @@ types/seq_literal_mix_errors.ck: E0201 `Unit`
 types/seq_patterns_errors.ck: E0241 `Seq`
 types/stray_typing.ck: E0355 `Box`
 types/stray_typing.ck: E0355 `Choice`
+types/string_seq.ck: W011 `None`
 types/template_errors.ck: E0284 `Template`
 types/template_errors.ck: E0284 `count`
 types/template_no_string.ck: E0284 `count`
@@ -270,6 +274,7 @@ types/type_eq_every_use.ck: E0294 `nothing`
 types/type_eq_every_use.ck: E0294 `tagged`
 types/type_eq_gadt_build.ck: E0294 `IsZero`
 types/type_eq_gadt_build.ck: E0294 `Truth`
+types/type_eq_gadt_cases.ck: W022 `Truth`
 types/type_eq_given_var.ck: E0294 `zero`
 types/type_eq_in_type_nested_wanted.ck: E0294 `Same`
 types/type_eq_in_type_wanted.ck: E0294 `Packed`
@@ -304,5 +309,6 @@ types/unsatisfiable_conditions.ck: E0457 `by_lemma`
 types/unsatisfiable_conditions.ck: E0457 `by_member`
 types/unsatisfiable_conditions.ck: E0457 `by_order`
 types/unsatisfiable_conditions.ck: E0457 `by_type`
+types/unused.ck: W020 `main`
 types/when_distinct_params.ck: E0450 `exchange`
 types/when_distinct_params.ck: E0450 `three`

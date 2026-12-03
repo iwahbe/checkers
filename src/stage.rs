@@ -452,11 +452,13 @@ impl<'g> Stager<'g> {
     fn expand(&mut self, d: DefId, spine: &[(Rc<Tm>, crate::core::Icit, Mult)], env: &[Ent], lvl: usize) -> Res<R> {
         let info = &self.g.defs[d.0 as usize];
         let name = info.name.to_string();
+        // Marked in errors, each a diagnostic's note (§6 rule 8).
+        let marked = crate::core::mark(crate::core::Marked::Def(d), &name);
         let comptime = info.comptime.clone();
         let ar = arity(&info.ty);
-        let mut body = info.body.clone().ok_or_else(|| format!("`{name}` has no body to expand"))?;
+        let mut body = info.body.clone().ok_or_else(|| format!("`{marked}` has no body to expand"))?;
         if spine.len() < ar {
-            return Err(format!("`{name}` is not called with all its arguments"));
+            return Err(format!("`{marked}` is not called with all its arguments"));
         }
         let mut binders = Vec::new();
         let mut ty = &info.ty;
@@ -465,16 +467,14 @@ impl<'g> Stager<'g> {
             ty = b;
         }
         for _ in 0..ar {
-            let Tm::Lam(_, _, _, b) = body else { return Err(format!("`{name}` has an unexpected body")) };
+            let Tm::Lam(_, _, _, b) = body else { return Err(format!("`{marked}` has an unexpected body")) };
             body = (*b).clone();
         }
         self.depth += 1;
         if self.depth > MAX_DEPTH {
-            return Err(format!("expanding `{name}` nests too deeply: its compile-time arguments keep changing"));
+            return Err(format!("expanding `{marked}` nests too deeply: its compile-time arguments keep changing"));
         }
         let names: Vec<crate::core::Name> = binders.iter().map(|b| b.0.clone()).collect();
-        // Marked: an error here is a diagnostic's note (§6 rule 8).
-        let marked = crate::core::mark(crate::core::Marked::Def(d), &name);
         let (ents, lets, l) = self.bind_args(spine, env, lvl, &comptime, &marked, &names)?;
         // The expansion's identity: the function and its compile-time
         // arguments (a known value by its hash).
