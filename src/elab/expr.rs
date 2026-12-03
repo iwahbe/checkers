@@ -283,10 +283,16 @@ impl Elab {
             (ExprKind::List(items), Val::TyCon(id, args)) if Some(*id) == self.g.well_known.list && self.join_of(expected).is_some() => {
                 // The elements are branches of their own join, as in a list
                 // whose type is inferred.
-                let facts = cx.facts.len();
-                let (p, m) = self.join_placeholder(cx, Some(&args[0]));
-                let ts = items.iter().map(|it| self.check(cx, it, &p, false)).collect();
-                let elem = self.joined_type(cx, facts, m, &p);
+                // An empty list's elements may be of any type: it says
+                // nothing of the join's, which the other values decide.
+                let (ts, elem) = if items.is_empty() {
+                    (Vec::new(), self.fresh_meta_val(cx))
+                } else {
+                    let facts = cx.facts.len();
+                    let (p, m) = self.join_placeholder(cx, Some(&args[0]));
+                    let ts = items.iter().map(|it| self.check(cx, it, &p, false)).collect();
+                    (ts, self.joined_type(cx, facts, m, &p))
+                };
                 let t = self.list_tm(cx, &elem, ts);
                 let ty = self.ty_val(self.g.well_known.list, vec![elem]);
                 self.branch_of_parts(cx, expected, t, ty, e.span)
@@ -939,14 +945,12 @@ impl Elab {
         if n == "__class_lemma" {
             // A class's lemma: assumed, each instance proving it (#615).
             if self.proof_goal.is_some() && self.cur_fn.is_some_and(|d| self.class_lemmas.contains(&d)) {
-                self.note_assumed();
                 return (Tm::Tuple(vec![]), self.unit());
             }
         }
         if n == "__builtin" {
             // In a standard-library proof: an axiom about a primitive (#552).
             if self.stdlib_mode && self.proof_goal.is_some() {
-                self.note_assumed();
                 return (Tm::Tuple(vec![]), self.unit());
             }
             self.err(Diagnostic::error("E0356", "`__builtin` bodies are only allowed in the standard library", span));
@@ -1627,8 +1631,23 @@ impl Elab {
             return mv.clone();
         }
         match self.join_branches(cx, facts, &branches) {
-            Some(ty) => ty,
+            Some(ty) => {
+                self.unknowns_take_join(cx, &branches, &ty);
+                ty
+            }
             None => self.first_branch_type(&branches),
+        }
+    }
+
+    /// A value of a type not known yet (a literal's, deciding whether it
+    /// is a number) has the join's: the join of an unknown and `t` is `t`,
+    /// so the unknown is `t`'s skeleton, and what it waits on is decided.
+    pub fn unknowns_take_join(&mut self, cx: &Cx, branches: &[super::join::JoinBranch], joined: &Val) {
+        let skel = self.join_skeleton(joined);
+        for b in branches {
+            if matches!(crate::core::force_meta(&self.g, b.ty.clone()), Val::Neutral(Head::Meta(_), _)) {
+                let _ = unify(&self.g, cx.lvl(), &b.ty, &skel);
+            }
         }
     }
 
@@ -2448,19 +2467,39 @@ impl Elab {
         (Tm::PrimApp(Prim::Forall, vec![body]), b)
     }
 
-    /// `have h a b …` for a named precondition `h` (#632): its `forall`s'
-    /// variables filled in, left to right, the rest a fact.
-    fn have_hyp(&mut self, cx: &mut Cx, e: &Expr, name: &str, fact: Val, args: &[&Expr]) {
-        let mut args = args.to_vec();
+    /// `have h a b …` for a named precondition `h` (#632), or a lemma `h`
+    /// taking `lemma_args` arguments (#635): its `forall`s' variables
+    /// filled in, left to right, the rest a fact. `base` is `h` with the
+    /// lemma's arguments, before the values.
+    #[allow(clippy::too_many_arguments)]
+    fn have_hyp(&mut self, cx: &mut Cx, e: &Expr, base: Span, name: &str, lemma_args: Option<usize>, fact: Val, args: &[&Expr]) {
+        let given = args.to_vec();
+        let mut args = given.clone();
         args.reverse();
         let t = quote(&self.g, cx.lvl(), &fact);
         let mut unfilled = false;
         let r = self.fill_forall(cx, &t, &mut args, &mut unfilled);
         if !args.is_empty() {
-            self.err(
-                Diagnostic::error("E0290", format!("`{name}` has fewer variables than the values given here"), e.span)
-                    .with_help(format!("give one value for each variable of `{name}`'s `forall`s, left to right")),
-            );
+            // The values its `forall`s took, then those too many (#978).
+            let used = given.len() - args.len();
+            let extra = given[used].span.to(given[given.len() - 1].span);
+            let vars = super::classes::count(used, "variable");
+            let msg = match lemma_args {
+                Some(n) if used == 0 => {
+                    format!("`{name}` takes {}, and its conclusion has no `forall` to give values to", super::classes::count(n, "argument"))
+                }
+                Some(n) => format!("`{name}` takes {}, and its conclusion's `forall`s have {vars}", super::classes::count(n, "argument")),
+                None if used == 0 => format!("`{name}` has no `forall` to give values to"),
+                None => format!("`{name}`'s `forall`s have {vars}"),
+            };
+            let label = if args.len() == 1 { "a value too many".to_string() } else { format!("{} values too many", args.len()) };
+            let mut d = Diagnostic::error("E0290", msg, extra).with_label(label);
+            let kept = Span { start: base.start, end: if used == 0 { base.end } else { given[used - 1].span.end } };
+            let text = self.src_text(kept);
+            if !text.contains('\n') {
+                d = d.with_help(format!("remove {}: `have {text}`", if args.len() == 1 { "it" } else { "them" }));
+            }
+            self.err(d);
             return;
         }
         if unfilled {
@@ -2572,7 +2611,7 @@ impl Elab {
             if let ExprKind::Var(n) = &h.kind {
                 if cx.lookup(n).is_none() {
                     if let Some((_, fact)) = self.cur_hyps.iter().find(|(x, _)| x == n).cloned() {
-                        self.have_hyp(cx, e, n, fact, &args);
+                        self.have_hyp(cx, e, h.span, n, None, fact, &args);
                         return;
                     }
                 }
@@ -2608,7 +2647,8 @@ impl Elab {
                     });
                     if !extra.is_empty() {
                         let name = self.g.defs[d.0 as usize].name.to_string();
-                        self.have_hyp(cx, e, &name, fact, &extra);
+                        let n = spec.n_binders - spec.n_implicit - spec.inner.len();
+                        self.have_hyp(cx, e, e.span, &name, Some(n), fact, &extra);
                         return;
                     }
                     cx.assume(fact);
@@ -2675,10 +2715,25 @@ impl Elab {
         fn has_forall(t: &Tm) -> bool {
             matches!(t, Tm::PrimApp(Prim::Forall, _)) || t.any_sub(|x, _| has_forall(x))
         }
-        let concludes_forall = spec.ensures.as_ref().is_some_and(|p| has_forall(&p.tm));
         let n = spec.n_binders - spec.n_implicit - spec.inner.len();
-        if !concludes_forall || spine.len() <= n {
+        if spec.ensures.is_none() || spine.len() <= n {
             return (e, Vec::new());
+        }
+        // Values after the lemma's arguments are its conclusion's `forall`s'
+        // (#912), or values too many (E0290, #978), unless its result is a
+        // function they are arguments of.
+        let concludes_forall = spec.ensures.as_ref().is_some_and(|p| has_forall(&p.tm));
+        if !concludes_forall {
+            let mut ty = eval(&self.g, &crate::core::Env::default(), &self.g.defs[d.0 as usize].ty);
+            for k in 0..spec.n_binders {
+                match self.force(&ty) {
+                    Val::Pi(_, _, _, _, clo, _) => ty = apply_closure(&self.g, &clo, Val::var(cx.lvl() + k)),
+                    _ => return (e, Vec::new()),
+                }
+            }
+            if matches!(self.force(&ty), Val::Pi(..)) {
+                return (e, Vec::new());
+            }
         }
         // `spine` is outermost first: the last `spine.len() - n` applications
         // give the extra values.
@@ -3123,6 +3178,59 @@ impl Elab {
                     None => (Tm::Error, Val::Error),
                 }
             }
+            Op::EqEq | Op::Ne => {
+                // `==` compares at the join of its sides' types (§7.5), as
+                // an `if` has its branches': neither side decides the
+                // other's, so the order of the sides never matters (two
+                // functions are compared on the smaller domain, §7.3).
+                // A bare number literal is checked last, so `1 == "a"`
+                // blames `1`, the side that doesn't fit the other's type.
+                let swap = matches!(l.kind, ExprKind::Lit(ast::Lit::Int(_))) && !matches!(r.kind, ExprKind::Lit(ast::Lit::Int(_)));
+                let (first, second) = if swap { (r, l) } else { (l, r) };
+                let facts = cx.facts.len();
+                let (p, m) = self.join_placeholder(cx, None);
+                let ft = self.check(cx, first, &p, false);
+                let fty = self.joins.get(&m).and_then(|bs| bs.first()).map(|b| b.ty.clone());
+                // The first side's type not known yet (`Make.make 5`): the
+                // join of an unknown and the other side's type is that type,
+                // so the second side decides it, as an argument does.
+                if let Some(fty) = fty.as_ref().filter(|t| matches!(crate::core::force_meta(&self.g, (*t).clone()), Val::Neutral(Head::Meta(_), _))) {
+                    self.joins.remove(&m);
+                    let shared = self.shared_operand_type(fty);
+                    let st = self.check_operand(cx, second, &shared).0;
+                    let (lt, rt) = if swap { (st, ft) } else { (ft, st) };
+                    self.operand_types = None;
+                    return self.finish_arith(cx, op, lt, rt, shared, l.span.to(r.span), span);
+                }
+                let mark = self.mark();
+                let seen = self.seen.clone();
+                let mut st = self.check(cx, second, &p, false);
+                // No join: the second side is reported against the first's
+                // type, as it is written.
+                // So are two types with no join, though each side fit the
+                // placeholder (a literal and `Seq.Elem s`).
+                let unfit = self.diags[mark.diags()..].iter().any(|(_, d)| d.is_error() && d.span == second.span);
+                let branches = self.joins.remove(&m).unwrap_or_default();
+                let joined = if unfit || branches.is_empty() { None } else { self.join_branches(cx, facts, &branches) };
+                if let Some(j) = &joined {
+                    self.unknowns_take_join(cx, &branches, j);
+                }
+                let ty = match (joined, fty) {
+                    // Numbers compare by value, at their base type.
+                    (Some(j), _) => self.shared_operand_type(&j),
+                    (None, Some(fty)) => {
+                        self.rollback(&mark);
+                        self.seen = seen;
+                        let shared = self.shared_operand_type(&fty);
+                        st = self.check_operand(cx, second, &shared).0;
+                        shared
+                    }
+                    (None, None) => self.shared_operand_type(&p),
+                };
+                let (lt, rt) = if swap { (st, ft) } else { (ft, st) };
+                self.operand_types = None;
+                self.finish_arith(cx, op, lt, rt, ty, l.span.to(r.span), span)
+            }
             _ => {
                 // Take the operand type from the side that is not a bare number
                 // literal, so `1 + "a"` blames `"a"`.
@@ -3388,6 +3496,13 @@ impl Elab {
                 }
                 let args = if prim == Prim::Sub {
                     // The runtime and the evaluator need to know whether this is `Nat` subtraction.
+                    vec![lt, rt, quote(&self.g, cx.lvl(), &lty)]
+                } else if matches!(prim, Prim::Eq | Prim::Ne) && (self.in_spec > 0 || self.in_proof > 0) {
+                    // The type compared at, for the prover: two functions
+                    // are equal where they agree at every value of their
+                    // parameter's type (§7.3), so `==` on a type holding
+                    // functions depends on it. Compiled code never compares
+                    // functions.
                     vec![lt, rt, quote(&self.g, cx.lvl(), &lty)]
                 } else {
                     vec![lt, rt]

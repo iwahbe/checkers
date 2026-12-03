@@ -12,7 +12,6 @@ mod effects;
 pub mod complete;
 mod decls;
 mod expr;
-mod extensional;
 mod descr;
 mod eq;
 mod interval;
@@ -898,6 +897,13 @@ pub struct Mark {
     lens: [usize; 21],
 }
 
+impl Mark {
+    /// How many diagnostics there were at the mark.
+    pub fn diags(&self) -> usize {
+        self.lens[1]
+    }
+}
+
 /// Each module's key (`verify::module_keys`), by module name.
 pub type ModuleKeys = std::rc::Rc<HashMap<String, crate::verify::ModuleKey>>;
 
@@ -971,7 +977,7 @@ pub struct Elab {
     pub diags: Vec<(String, Diagnostic)>,
     /// Each module's declarations: span and what they declare (#599).
     pub decl_spans: HashMap<String, Vec<(Span, Option<Sym>)>>,
-    seen: HashSet<(String, u32, u32, String)>,
+    pub(super) seen: HashSet<(String, u32, u32, String)>,
     pub cur: String,
     loading: Vec<String>,
     /// Where `import a.b` looks for `a/b.ck` (#548).
@@ -1054,17 +1060,6 @@ pub struct Elab {
     pub givens: Vec<tyeq::Given>,
     /// Type equations uses must meet, waiting for their types (#209).
     pub wanted: Vec<tyeq::Wanted>,
-    /// Each declaration's type parameters a premise is quantified over
-    /// (`extensional`, §7.3).
-    pub neg_params: HashMap<DefId, Rc<BTreeSet<usize>>>,
-    /// Extensional type parameters (§7.3): where a declaration's premises
-    /// about them are used at every value of their representation; why,
-    /// where it is so through another declaration's.
-    pub extensional: HashMap<DefId, BTreeMap<usize, Option<extensional::ExtWhy>>>,
-    /// Lemmas assumed rather than proved here (axioms, a class's lemmas).
-    pub ext_assumed: Vec<DefId>,
-    /// Uses of declarations with negative type parameters, in this module.
-    pub ext_uses: Vec<extensional::ExtUse>,
     /// A type's conditions on its parameters, over the parameters (#136):
     /// obligations where the type is applied, facts in its fields.
     pub ty_conds: HashMap<TyId, Vec<Pred>>,
@@ -1531,10 +1526,6 @@ impl Elab {
             con_teqs: HashMap::new(),
             givens: Vec::new(),
             wanted: Vec::new(),
-            neg_params: HashMap::new(),
-            extensional: HashMap::new(),
-            ext_assumed: Vec::new(),
-            ext_uses: Vec::new(),
             ty_conds: HashMap::new(),
             ty_param_typings: HashMap::new(),
             ty_cond_defer: None,

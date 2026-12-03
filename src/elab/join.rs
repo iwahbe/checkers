@@ -109,6 +109,10 @@ impl Elab {
             return self.arith_base(ty);
         }
         let mut v = self.peel(ty);
+        // No refinement at its top: the type as it is written.
+        if self.refined_alias(&v).is_none() {
+            return ty.clone();
+        }
         while self.refined_alias(&v).is_some() {
             match crate::core::unfold(&self.g, &v) {
                 Some(u) => v = self.peel(&u),
@@ -237,7 +241,9 @@ impl Elab {
         known.extend(literals.iter());
         let Some(first) = known.first() else { return sides.first().map(|s| s.ty.clone()) };
         let p0 = self.peel(&first.ty);
-        if known.iter().all(|s| self.same_type(&p0, &self.peel(&s.ty))) {
+        // Values of one type join to it, as it is written (`pick b`, not
+        // what it unfolds to).
+        if known.iter().all(|s| self.same_type(&first.ty, &s.ty) || self.same_type(&p0, &self.peel(&s.ty))) {
             // Equal but for `own` on a function type: one that may hold a
             // function to call exactly once holds one (§8.4).
             let own = known.iter().find(|s| self.val_linear(&self.peel(&s.ty)));

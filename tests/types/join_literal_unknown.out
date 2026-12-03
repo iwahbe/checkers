@@ -1,0 +1,8 @@
+error[E0210]: a number literal needs numbers (`Nat` or `Int`), but this is `Seq.Elem s`
+ --> join_literal_unknown.ck:8:37
+  |
+8 |         x :: _ -> (if c then x else 1) == x
+  |                                     ^ has type `Seq.Elem s`
+  = help: `Seq.Elem s` is a type of its own, not a number: reach a number through its class's functions
+
+join_literal_unknown.ck: 1 error, 0 warnings
