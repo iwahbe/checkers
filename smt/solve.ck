@@ -36,7 +36,7 @@ module solve
 
 import std.array
 import std.list
-import term (Term, Context, ConstOf, Var, App, Let, Lam)
+import term (Term, Context, ConstOf, NotOf, AndOf, OrOf, Var, App, Let, Lam)
 import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Data, SeqLen, SeqUnit, SeqConcat, Div, Mod, Neg, Ite)
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
@@ -550,69 +550,296 @@ record Input
     lits~List Lit
     step~Step
 
-# Clauses made, and the work left after making them: one unit for each
-# term looked at and each clause made. `done` is false if the work ran out
-# first; then `inputs` is what was made before it did.
+# Clauses made, and the work left after making them. `done` is false if
+# the work ran out first; then `inputs` is what was made before it did.
 record Made
     inputs~List Input
     left~Nat
     done~Bool
 
 # The facts, the goal taken as false, and the clauses of the Boolean
-# structure of every connective reachable from them, within `budget`.
+# structure of every connective reachable from them, within `budget`:
+# `expanded`'s walk of the goal and the facts, which finds their sorts,
+# then a unit for the goal and one per fact (`fact_units`' walk), those
+# whose sort is `Bool` taken as units.
 fn gather c goal budget -> r : c~Context, goal~Term, budget~Nat, r~Made, r.left <= budget
     let facts = term.facts c
-    let units = fact_units c facts 0 budget
-    if not units.done
-        units
-    else if units.left == 0
-        Made units.inputs 0 False
+    let sig = term.signature c
+    let e = expanded c (goal :: facts) budget
+    if not e.made.done
+        e.made
+    else if e.made.left == 0
+        Made [] 0 False
     else
-        let g = if model.boolean c goal then [Input [Lit False goal] NotGoal] else []
-        let more = expand c (goal :: facts) [] (units.left - 1)
-        Made (units.inputs ++ g ++ more.inputs) more.left more.done
+        let s :: ss = e.sorts
+        let g = if is_bool s then [Input [Lit False goal] NotGoal] else []
+        let units = fact_units sig facts ss 0 (g ++ e.made.inputs) (e.made.left - 1)
+        units
 
-fn fact_units c fs k budget -> r : c~Context, fs~List Term, k~Nat, budget~Nat, r~Made, r.left <= budget
+# A unit clause for each fact whose sort (`sorts`, in order) is `Bool`,
+# the `k`-th fact first, in front of `tail`: a unit per fact.
+fn fact_units sig fs sorts k tail budget -> r : sig~term.Sig, fs~List Term, sorts~List (Result term.Sort term.Problem),
+                                                sorts == list.map (sort_at sig) fs, k~Nat, tail~List Input, budget~Nat, r~Made,
+                                                r.left <= budget
     match fs
-        []        -> Made [] budget True
+        []        -> Made tail budget True
         f :: rest ->
             if budget == 0
                 Made [] 0 False
             else
-                let more = fact_units c rest (k + 1) (budget - 1)
-                let here = if model.boolean c f then [Input [Lit True f] (Fact k)] else []
-                Made (here ++ more.inputs) more.left more.done
+                let s :: more = sorts
+                let after = fact_units sig rest more (k + 1) tail (budget - 1)
+                if is_bool s then Made (Input [Lit True f] (Fact k) :: after.inputs) after.left after.done else after
 
-# The structure clauses of each connective reachable from `todo` through
-# parts, skipping those in `seen`, within `budget`.
-fn expand c todo seen budget -> r : c~Context, todo~List Term, seen~List Term, budget~Nat, r~Made, r.left <= budget
-    decreasing budget
-    match todo
+# The structure clauses of each connective reachable from `roots` through
+# parts, within `budget`: those of a connective that is a `Bool` and whose
+# parts are all `Bool`s, and those of `true` and `false`, in preorder (a
+# connective's before its parts', the roots in order). A connective
+# reached twice gives its clauses twice: each root is walked as a tree,
+# each node once for each place it has in it. Charged: `walked`'s, and
+# `emitted`'s.
+fn expand c roots budget -> r : c~Context, roots~List Term, budget~Nat, r~Made, r.left <= budget
+    (expanded c roots budget).made
+
+# `expand`'s clauses, and the roots' sorts, in order, as `term.sort_of`
+# gives them.
+record Expanded
+    sorts~List (Result term.Sort term.Problem)
+    made~Made
+
+fn expanded c roots budget -> r : c~Context, roots~List Term, budget~Nat, r~Expanded, r.made.left <= budget,
+                                  not r.made.done or r.sorts == list.map (sort_at (term.signature c)) roots
+    let sig = term.signature c
+    let w = walked_all sig roots [] budget
+    if not w.done
+        Expanded [] (Made [] w.left False)
+    else
+        let made = emitted w.entries w.left
+        if made.done then Expanded w.sorts made else Expanded [] made
+
+# A term's sort, `term.sort_of`'s, with no variable bound.
+fn sort_at sig t -> r : sig~term.Sig, t~Term, r~Result term.Sort term.Problem
+    term.sort_of sig [] t
+
+fn is_bool s -> r : s~Result term.Sort term.Problem, r~Bool
+    s == Ok term.Bool
+
+# What `walked` found of a connective, or a constant: its term; whether
+# it is a `Bool` (`bool`) and its parts are all `Bool`s (`parts_bool`; a
+# constant's always are, as it has none), which `emitted` requires of it;
+# how many of its clauses `structure_of` is asked for (`count`); and
+# `work`, a bound on making them (`clause_work`).
+record Entry
+    term~Term
+    bool~Bool
+    parts_bool~Bool
+    count~Nat
+    work~Nat
+
+# The clauses of `entries`, in order: an entry that gives none, a unit;
+# one that does, its `work`, charged before they are made.
+fn emitted entries budget -> r : entries~List Entry, budget~Nat, r~Made, r.left <= budget
+    match entries
         []        -> Made [] budget True
+        e :: rest ->
+            let gives = e.bool and e.parts_bool
+            let cost = if gives then e.work else 1
+            if cost > budget
+                Made [] budget False
+            else
+                let made = if gives then structure_of e.term 0 e.count else []
+                let more = emitted rest (budget - cost)
+                Made (made ++ more.inputs) more.left more.done
+
+# A bound on the work of making the clauses of `s`, `t`'s structure, `n`
+# parts, `t` under `lets` nested `let`s: `cert.structure_clause` asked
+# `calls` times (`structure_of` stops at the first `None`), a unit each
+# (and its clause put in front of the others'); each time it finds
+# `term.structure t` again, `lets * (n + 1)` under `let`s (`term.under`
+# maps the parts at each); and for an `and` or an `or`, the parts listed
+# in clause 0 (`n`), and the parts dropped to reach part `i` in clause
+# `1 + i` (`i`) and by the last call, which finds none (`n`):
+# `n (n + 1) / 2` in all.
+fn clause_work s n lets -> r : s~term.Connective, n~Nat, lets~Nat, r~Nat
+    let calls = match s
+        ConstOf _ -> 1
+        NotOf _   -> 3
+        AndOf _   -> n + 2
+        OrOf _    -> n + 2
+        _         -> 5
+    let wide = match s
+        AndOf _ -> n + n * (n + 1) / 2
+        OrOf _  -> n + n * (n + 1) / 2
+        _       -> 0
+    calls + calls * lets * (n + 1) + wide
+
+# How many `let`s `t` is under: `Let binds (Let binds' … body)`.
+fn let_depth t -> r : t~Term, r~Nat
+    match t
+        Let _ body -> 1 + let_depth body
+        _          -> 0
+
+# One term's walk (`walked`): its sort, as `term.sort_of` gives it, and
+# the entries before, this term's and its parts' put in front.
+record Shaped
+    sort~Result term.Sort term.Problem
+    entries~List Entry
+    left~Nat
+    done~Bool
+
+# The walk of `t` through its connectives, `entries` those found before:
+# each connective's sort found from its parts' (`term.apply_sort`, as
+# `term.sort_of` finds it), and each atom's by `term.sorted`, once each.
+# Its entry and its parts' are put in front of `entries` in preorder: its
+# parts are walked last to first (`walked_all`), and it is put in front
+# of theirs. Charged:
+# - `term.structure t`: a unit (a connective's charged before its parts
+#   are walked), and under `lets` nested `let`s,
+#   `lets * (n + 1)` (`term.under` maps the `n` parts at each) and `lets`
+#   to count them (`let_depth`), these walks done before the budget is
+#   tested, as `term.sorted`'s are;
+# - an atom: `term.sorted`'s cost, its walk done before the test;
+# - a connective: `walked_all`'s (a unit per part), two per part
+#   (`firsts` and `list.all` over the parts' sorts), and its sort from
+#   theirs, `term.apply_cost`; or, under a `let` (its parts are
+#   `Let binds part`, not subterms), `term.sorted`'s cost, its walk done
+#   before the test.
+# The sort is `term.sort_of`'s, and each entry says whether
+# `term.sort_of` gives its term and each of its parts `Bool` (`exact`).
+fn walked sig t entries budget -> r : sig~term.Sig, t~Term, entries~List Entry, exact sig entries, budget~Nat, r~Shaped,
+                                      r.left <= budget, not r.done or r.sort == sort_at sig t,
+                                      not r.done or exact sig r.entries
+    decreasing (budget, 0)
+    let s = term.structure t
+    let ps = cert.parts s
+    let lets = let_depth t
+    if ps == []
+        let here = 1 + 2 * lets
+        match s
+            ConstOf _ ->
+                have constant_sort sig t
+                if here > budget
+                    Shaped (Ok term.Bool) [] budget False
+                else
+                    Shaped (Ok term.Bool) (Entry t True True 1 (clause_work s 0 lets) :: entries) (budget - here) True
+            _         ->
+                let one = term.sorted sig [] t
+                if here + one.cost > budget then Shaped one.sort [] budget False else Shaped one.sort entries (budget - here - one.cost) True
+    else if budget == 0
+        Shaped (Ok term.Bool) [] 0 False
+    else
+        let parts = walked_all sig ps entries (budget - 1)
+        let n = parts.count
+        let here = lets * (n + 1) + lets + 2 * n
+        if not parts.done or here > parts.left
+            Shaped (Ok term.Bool) [] parts.left False
+        else
+            let bools = list.all is_bool parts.sorts
+            let mine = sort_from sig t parts.sorts
+            have sort_from_exact sig t
+            if mine.cost > parts.left - here
+                Shaped mine.sort [] parts.left False
+            else
+                let e = Entry t (is_bool mine.sort) bools (n + 4) (clause_work s n lets)
+                Shaped mine.sort (e :: parts.entries) (parts.left - here - mine.cost) True
+
+# Whether each entry of `es` says exactly whether `term.sort_of` gives
+# its term `Bool`, and each of its parts.
+fn exact sig es -> r : sig~term.Sig, es~List Entry, r~Bool
+    match es
+        []        -> True
+        e :: rest ->
+            e.bool == is_bool (sort_at sig e.term)
+                and e.parts_bool == list.all is_bool (list.map (sort_at sig) (cert.parts (term.structure e.term)))
+                and exact sig rest
+
+# `true` and `false` are `Bool`s.
+lemma constant_sort sig t : sig~term.Sig, t~Term
+    ensures not (term.structure t == ConstOf True or term.structure t == ConstOf False) or sort_at sig t == Ok term.Bool
+    proof
+        match t
+            App h args ->
+                have term.sort_of_app sig [] h args
+                have term.sorts_of_nil sig []
+                match h
+                    Boolean b -> have term.apply_boolean sig b []
+                    _         -> auto
+            _          -> auto
+
+# The sort of the connective `t` from its parts' sorts `found`, as
+# `term.sort_of` finds it, with what that cost.
+fn sort_from sig t found -> r : sig~term.Sig, t~Term, found~List (Result term.Sort term.Problem), r~term.Sorted
+    match t
+        App h _ ->
+            match firsts found
+                Ok ss -> term.Sorted (term.apply_sort sig h ss) (term.apply_cost sig h ss)
+                Err e -> term.Sorted (Err e) 0
+        _       -> term.sorted sig [] t
+
+# The first `Err` of `rs`, or each one's sort.
+fn firsts rs -> r : rs~List (Result term.Sort term.Problem), r~Result (List term.Sort) term.Problem
+    match rs
+        []           -> Ok []
+        Ok s :: rest ->
+            match firsts rest
+                Ok ss -> Ok (s :: ss)
+                Err e -> Err e
+        Err e :: _   -> Err e
+
+lemma firsts_each sig ts : sig~term.Sig, ts~List Term
+    ensures firsts (list.map (sort_at sig) ts) == term.sorts_of sig [] ts
+    proof
+        match ts
+            []        -> have term.sorts_of_nil sig []
+            t :: rest ->
+                have firsts_each sig rest
+                have term.sorts_of_cons sig [] t rest
+
+# A connective's sort from its parts' is `term.sort_of`'s.
+lemma sort_from_exact sig t : sig~term.Sig, t~Term
+    ensures cert.parts (term.structure t) == []
+            or (sort_from sig t (list.map (sort_at sig) (cert.parts (term.structure t)))).sort == sort_at sig t
+    proof
+        match t
+            App h args ->
+                have parts_app h args
+                have firsts_each sig args
+                have term.sort_of_app sig [] h args
+            _          -> auto
+
+# An application's parts, where it is a connective, are its arguments.
+lemma parts_app h args : h~term.Head, args~List Term
+    ensures cert.parts (term.structure (App h args)) == [] or cert.parts (term.structure (App h args)) == args
+    proof
+        auto
+
+# All of `ts`' walks (`walked`), the last first: their sorts, in order,
+# and their entries in front of `entries` (the first's in front), a unit
+# per term.
+record ShapedAll
+    sorts~List (Result term.Sort term.Problem)
+    entries~List Entry
+    count~Nat
+    left~Nat
+    done~Bool
+
+fn walked_all sig ts entries budget -> r : sig~term.Sig, ts~List Term, entries~List Entry, exact sig entries, budget~Nat,
+                                           r~ShapedAll, r.left <= budget,
+                                           not r.done or r.sorts == list.map (sort_at sig) ts,
+                                           not r.done or r.count == list.length ts, not r.done or exact sig r.entries
+    decreasing (budget, list.length ts + 1)
+    match ts
+        []        -> ShapedAll [] entries 0 budget True
         t :: rest ->
             if budget == 0
-                Made [] 0 False
-            else if list.contains seen t
-                expand c rest seen (budget - 1)
+                ShapedAll [] [] 0 0 False
             else
-                let ps = cert.parts (term.structure t)
-                let made = if ps != [] and model.boolean c t and model.booleans c ps
-                    structure_of t 0 (list.length ps + 4)
-                else if model.boolean c t and is_constant t
-                    structure_of t 0 1
+                let more = walked_all sig rest entries (budget - 1)
+                if not more.done
+                    ShapedAll [] [] 0 more.left False
                 else
-                    []
-                let cost = 1 + list.length made
-                if cost > budget
-                    Made [] budget False
-                else
-                    let more = expand c (ps ++ rest) (t :: seen) (budget - cost)
-                    Made (made ++ more.inputs) more.left more.done
-
-fn is_constant t -> r : t~Term, r~Bool
-    match term.structure t
-        ConstOf _ -> True
-        _         -> False
+                    let w = walked sig t more.entries more.left
+                    if not w.done then ShapedAll [] [] 0 w.left False else ShapedAll (w.sort :: more.sorts) w.entries (more.count + 1) w.left True
 
 # Clauses `which`, `which + 1`, … of `t`'s structure, at most `count`.
 fn structure_of t which count -> r : t~Term, which~Nat, count~Nat, r~List Input
@@ -2163,7 +2390,8 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 # `gather` expanded a condition already (it is reachable from a fact or
 # the goal), its structure clauses are made again, and added again: what
 # `fresh_of` knows starts empty, not with `gather`'s steps (a check below
-# measures the choice). Each round that would give up walks every atom and
+# measures the choice); so is a condition two `ite`s share, as `expand`
+# keeps no record of what it expanded. Each round that would give up walks every atom and
 # makes the steps again, those made before dropped by `fresh_of`: measured
 # on the corpus for the division steps, the walks and steps cost 4.30M
 # units of 402.80M, and those made again 0.60M of them (#1054): too little
@@ -2173,16 +2401,14 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 # (`term.sorted`'s cost, the walk of the whole term done before the budget
 # is tested, as `step_cost`'s convention has it) and, where it isn't
 # `Bool`, the size of the term per step made; and `expand`'s, for the
-# conditions, which doesn't charge its walks of `seen` and of the sorts
-# (#1119: older than these steps; charging them measured 59.4M more on the
-# corpus with them, 60.2M without).
+# conditions.
 fn term_steps c atoms budget -> r : c~Context, atoms~Array Term, budget~Nat, r~Instances, r.left <= budget
     let w = applications atoms budget
     if w.done
         let d = steps_at c w.apps [] w.left
         if d.done
             # The conditions' connectives, as `gather` expands the facts'.
-            let e = expand c (conditions d.steps) [] d.left
+            let e = expand c (conditions d.steps) d.left
             if e.done then Instances (d.steps ++ list.map (\i -> i.step) e.inputs) e.left True else Instances [] 0 False
         else
             d
@@ -2984,11 +3210,16 @@ check (term_steps WITH_N (array.from_list [CLAMPED]) 1000).steps
       == [IteThen CLAMP, IteElse CLAMP, cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1]
 let ONE = term_steps WITH_N (array.from_list [CLAMPED]) 1000
 
-# Charged 48: a unit for the atom and nine for the terms walked
+# Charged 63: a unit for the atom and nine for the terms walked
 # (`applications`), 20 for the `ite`'s sort (`term.sorted`), 14 for its two
-# steps (twice its size, 7), and `expand`'s four (the `not` and its two
-# clauses, then `(> n 10)`); pinned, so that dropping any of them shows.
-check ONE.done and ONE.left == 952
+# steps (twice its size, 7), and `expand`'s 19: a unit for the root
+# (`walked_all`); four for the `not` (a unit, a unit for its one part, and
+# two for `firsts` and `list.all` over its sort); for `(> n 10)`, a unit
+# for its `term.structure` and eight for its sort (`term.sorted`); two for
+# the `not`'s sort from its part's (`term.apply_cost`); and three for
+# making its clauses, a unit per `cert.structure_clause` asked
+# (`clause_work`); pinned, so that dropping any of them shows.
+check ONE.done and term.sort_cost (term.signature WITH_N) [] ABOVE == 8 and ONE.left == 937
 check not (term_steps WITH_N (array.from_list [CLAMPED]) 10).done
 let BOOL_ITE = term_steps WITH_N (array.from_list [App (Prim Ite) [ABOVE, ABOVE, NOT_ABOVE]]) 1000
 
@@ -3006,10 +3237,12 @@ let OUTER = App (Prim Ite) [App (Prim term.Gt) [INNER, App (Num 10) []], N, App 
 
 check (term_steps WITH_N (array.from_list [App (Prim term.Le) [OUTER, App (Num 10) []]]) 1000).steps
       == [IteThen OUTER, IteElse OUTER, IteThen INNER, IteElse INNER]
-# The same `ite` in two atoms: its steps twice, as the walk meets it;
-# `fresh_of` keeps one of each.
+# The same `ite` in two atoms: its steps twice, as the walk meets it, and
+# its condition's structure clauses twice (`expand` keeps no record of the
+# connectives it has expanded); `fresh_of` keeps one of each.
 check (term_steps WITH_N (array.from_list [CLAMPED, App (Prim term.Ge) [CLAMP, App (Num 0) []]]) 1000).steps
-      == [IteThen CLAMP, IteElse CLAMP, IteThen CLAMP, IteElse CLAMP, cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1]
+      == [IteThen CLAMP, IteElse CLAMP, IteThen CLAMP, IteElse CLAMP, cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1,
+          cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1]
 # Under a `lambda` the walk doesn't look: no step.
 let UNDER = App (Prim term.Select) [Lam b"y" term.Int (App (Prim Ite) [App (Prim term.Gt) [Var 0, App (Num 0) []], Var 0, App (Num 0) []]), N]
 
@@ -3041,6 +3274,64 @@ let GATHERED = list.map (\i -> i.step) (gather N_CAPPED CLAMPED 1000).inputs
 check list.contains GATHERED (cert.Structure NOT_ABOVE 0) and list.contains GATHERED (cert.Structure NOT_ABOVE 1)
 check list.contains (term_steps N_CAPPED (array.from_list [CLAMPED]) 1000).steps (cert.Structure NOT_ABOVE 0)
 check verdict (solve_from (prepare N_CAPPED) CLAMPED (Limits 100000) (Walk True 0 None [])).answer == Proved
+
+# A connective two facts share, `(or p q)`, the second fact's part: its
+# structure clauses twice, once from each fact, as `expand` walks each
+# root as a tree and keeps no record of what it expanded. The walks are
+# bounded by the roots' sizes as trees; repeated clauses change no answer.
+let WITH_PQR = match term.context [term.DeclareFun (term.FunDecl b"p" [] term.Bool term.Constant), term.DeclareFun (term.FunDecl b"q" [] term.Bool term.Constant), term.DeclareFun (term.FunDecl b"r" [] term.Bool term.Constant), term.Assert (App (Prim term.Or) [App (Fun 0) [], App (Fun 1) []]) None, term.Assert (App (Prim term.And) [App (Prim term.Or) [App (Fun 0) [], App (Fun 1) []], App (Fun 2) []]) None]
+    Ok c  -> c
+    Err _ -> term.empty
+let P_OR_Q = App (Prim term.Or) [App (Fun 0) [], App (Fun 1) []]
+let BOTH_FACTS = App (Prim term.And) [P_OR_Q, App (Fun 2) []]
+
+check list.map (\i -> i.step) (gather WITH_PQR (App (Fun 2) []) 1000).inputs
+      == [cert.Fact 0, cert.Fact 1, NotGoal, Structure P_OR_Q 0, Structure P_OR_Q 1, Structure P_OR_Q 2, Structure BOTH_FACTS 0,
+          Structure BOTH_FACTS 1, Structure BOTH_FACTS 2, Structure P_OR_Q 0, Structure P_OR_Q 1, Structure P_OR_Q 2]
+check verdict (solve_from (prepare WITH_PQR) (App (Fun 2) []) (Limits 100000) (Walk True 0 None [])).answer == Proved
+
+# A connective that isn't a `Bool` gets no clauses, nor does one with a
+# part that isn't: a one-part `and` has `term.structure`'s shape of a
+# connective, but no sort (`term.prim_sort`), so neither it nor an `or`
+# with it as a part gives clauses, nor is either taken as the goal (their
+# sorts' `Err`, `firsts`' for the `or`). The facts' are as above.
+let P = App (Fun 0) []
+let Q = App (Fun 1) []
+let FACTS_PQR = [cert.Fact 0, cert.Fact 1, Structure P_OR_Q 0, Structure P_OR_Q 1, Structure P_OR_Q 2, Structure BOTH_FACTS 0,
+                 Structure BOTH_FACTS 1, Structure BOTH_FACTS 2, Structure P_OR_Q 0, Structure P_OR_Q 1, Structure P_OR_Q 2]
+
+check list.map (\i -> i.step) (gather WITH_PQR (App (Prim term.And) [P]) 1000).inputs == FACTS_PQR
+check list.map (\i -> i.step) (gather WITH_PQR (App (Prim term.Or) [App (Prim term.And) [P], Q]) 1000).inputs == FACTS_PQR
+
+# A connective under a `let`: its parts are `Let binds part`, atoms
+# here, and its sort is `term.sorted`'s of the whole term.
+let LET_AND = Let [(b"a", P)] (App (Prim term.And) [Var 0, Q])
+
+check list.map (\i -> i.step) (expand WITH_PQR [LET_AND] 1000).inputs
+      == [Structure LET_AND 0, Structure LET_AND 1, Structure LET_AND 2]
+# Charged 61, of which `term.sorted`'s cost of the whole term, 11, for its
+# sort, and 21 for its clauses (`clause_work`): four calls of
+# `cert.structure_clause`, each finding `term.structure` again under the
+# `let` (three each, `term.under` mapping the two parts), and five for
+# the parts listed and dropped.
+check term.sort_cost (term.signature WITH_PQR) [] LET_AND == 11 and clause_work (term.structure LET_AND) 2 1 == 21
+check (expand WITH_PQR [LET_AND] 1000).left == 939
+
+# A wide `and`, of 100 parts: making its clauses takes about 100^2 / 2
+# steps (`cert.structure_clause` drops `i` parts to reach part `i`), and
+# that is charged before they are made (`clause_work`: 5252 of the 5955
+# its walk and clauses cost), so a budget that would cover a unit per
+# clause runs out.
+fn copies n t -> r : n~Nat, t~Term, r~List Term
+    decreasing n
+    if n == 0 then [] else t :: copies (n - 1) t
+
+let WIDE = App (Prim term.And) (copies 100 P)
+
+check clause_work (term.structure WIDE) 100 0 == 5252
+check (expand WITH_PQR [WIDE] 100000).done and (expand WITH_PQR [WIDE] 100000).left == 100000 - 5955
+check not (expand WITH_PQR [WIDE] 5954).done
+check not (expand WITH_PQR [WIDE] 2000).done
 
 # A `Bool` `ite` as a function's argument gets no step, and stays opaque
 # to the e-graph: `(f (ite p true true))` and `(f true)` aren't joined.

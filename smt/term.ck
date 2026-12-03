@@ -622,7 +622,7 @@ fn sorted_binds sig env bs -> r : sig~Sig, env~List Sort, bs~List (Name, Term), 
 # field's size times the arguments'); for a selector, finding it and its
 # field's sort instantiated; for a constant array or an empty sequence,
 # checking its sort.
-fn apply_cost sig h found -> n : sig~Sig, h~Head, found~List Sort, n~Nat
+export fn apply_cost sig h found -> n : sig~Sig, h~Head, found~List Sort, n~Nat
     let compared = sort_sizes found
     match h
         Con d k args ->
