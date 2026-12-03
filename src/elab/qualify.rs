@@ -289,9 +289,9 @@ impl Elab {
     /// Names for the declarations marked in `texts` (`by_name`, which
     /// loses them) that their module declares after another of their name
     /// (E0350): the name never refers to them, so each is shown with a
-    /// number (`A1`, a name not otherwise in the texts nor in scope in
-    /// `module`), and a note says where each is defined and where the one the name refers
-    /// to is.
+    /// number (`A1`, a name not otherwise in the texts, nor another's shown
+    /// in them, nor in scope in `module`), and a note says where each is
+    /// defined and where the one the name refers to is.
     fn name_redefined(
         &self,
         module: &str,
@@ -312,18 +312,23 @@ impl Elab {
         };
         let mut taken: BTreeSet<String> = texts
             .iter()
-            .flat_map(|t| unmark(t, &mut |_, n| n.to_string()).split(|c: char| !c.is_alphanumeric() && c != '_').map(str::to_string).collect::<Vec<_>>())
+            .flat_map(|t| {
+                unmark(t, &mut |_, n| n.to_string())
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
             .collect();
+        taken.extend(shown.values().cloned());
         let declared = |n: &str| self.modules.get(module).is_some_and(|mi| in_scope(mi, n, true).is_some() || in_scope(mi, n, false).is_some());
         let mut notes = Vec::new();
         for (name, ms) in by_name.iter_mut() {
-            let redefined: Vec<Marked> = ms.iter().copied().filter(|m| self.redefined.contains(m)).collect();
+            let mut redefined: Vec<Marked> = ms.iter().copied().filter(|m| self.redefined.contains(m)).collect();
             if redefined.is_empty() {
                 continue;
             }
             ms.retain(|m| !self.redefined.contains(m));
             // In the order they are defined.
-            let mut redefined = redefined;
             redefined.sort_by_key(|e| target(*e).and_then(|t| self.decl_at.get(&t)).map(|(h, sp)| (h.clone(), sp.start)));
             for e in redefined {
                 let mut k = 1;
