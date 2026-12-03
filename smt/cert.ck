@@ -14,7 +14,9 @@
 # its tester), a length fact of sequences (a length is never negative, a
 # unit's is 1, a concatenation's the sum of its parts'), a fact of `div`
 # and `mod` by a nonzero numeral `k` (the dividend is `k` times the
-# quotient plus the remainder, which is from 0 to `|k| - 1`), an `ite`
+# quotient plus the remainder, which is from 0 to `|k| - 1`), a bound of
+# `mod` by any term `k` (where `k` isn't 0 the remainder is at least 0,
+# and below `k` where `k` is positive, below `(- k)` where negative), an `ite`
 # term's value by its condition (`(ite p a b)` is `a` where `p` is true,
 # `b` where false), or a clause that
 # unit propagation on clauses before it shows to follow (in the style of
