@@ -1101,8 +1101,8 @@ impl Elab {
                 if unify(&self.g, cx.lvl(), &other, &want).is_err() {
                     // As written (`Nat`), not what it unfolds to.
                     let shown = self.show_written(cx, &cx.ty_of(occ));
-                    let cname = self.g.cons[c0.0 as usize].name.clone();
-                    let tname = self.g.tys[tid.0 as usize].name.clone();
+                    let cname = crate::core::mark(Marked::Con(c0), &self.g.cons[c0.0 as usize].name);
+                    let tname = crate::core::mark(Marked::Ty(tid), &self.g.tys[tid.0 as usize].name);
                     let mut d = Diagnostic::error(
                         "E0241",
                         format!("`{cname}` is a constructor of `{tname}`, but the value being matched has type `{shown}`"),
@@ -1161,8 +1161,8 @@ impl Elab {
                 let p = r.pats[i].1.clone();
                 let Some((pc, args)) = self.pat_ctor(&p, Some(tid)) else { continue };
                 if self.g.cons[pc.0 as usize].ty != tid {
-                    let shown = self.g.tys[tid.0 as usize].name.clone();
-                    let cname = self.g.cons[pc.0 as usize].name.clone();
+                    let shown = crate::core::mark(Marked::Ty(tid), &self.g.tys[tid.0 as usize].name);
+                    let cname = crate::core::mark(Marked::Con(pc), &self.g.cons[pc.0 as usize].name);
                     self.pat_err(Diagnostic::error(
                         "E0241",
                         format!("`{cname}` is not a constructor of `{shown}`"),

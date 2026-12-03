@@ -1,6 +1,7 @@
 //! Diagnostics: errors and warnings with source spans, rendered rustc-style.
 
 use crate::source::{SourceFile, Span};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
@@ -20,9 +21,22 @@ pub struct Diagnostic {
     pub help: Option<String>,
     /// Extra facts, printed as `= note: …` before the help line.
     pub notes: Vec<String>,
-    /// Other places it concerns, in the same file, each with its label,
-    /// shown after the first.
-    pub secondary: Vec<(Span, String)>,
+    /// Other places it concerns, each with its label, shown after the
+    /// first: in its file, or in the other file given.
+    pub secondary: Vec<(Span, String, Option<Arc<Elsewhere>>)>,
+}
+
+/// A file other than a diagnostic's, where a secondary label is.
+pub struct Elsewhere {
+    pub file: SourceFile,
+    /// The path tools are given for it (`--json`).
+    pub path: String,
+}
+
+impl std::fmt::Debug for Elsewhere {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Elsewhere({})", self.path)
+    }
 }
 
 impl Diagnostic {
@@ -52,7 +66,7 @@ impl Diagnostic {
 
     /// Another place it concerns, labelled.
     pub fn with_secondary(mut self, span: Span, label: impl Into<String>) -> Diagnostic {
-        self.secondary.push((span, label.into()));
+        self.secondary.push((span, label.into(), None));
         self
     }
 
@@ -80,9 +94,11 @@ impl Diagnostic {
             Severity::Warning => "warning",
         };
         let (line, col) = file.line_col(self.span.start);
-        let mut others: Vec<&(Span, String)> = self.secondary.iter().collect();
-        others.sort_by_key(|(s, _)| (s.start, s.end));
-        let last = others.iter().map(|(s, _)| file.line_col(s.start).0).fold(line, usize::max);
+        // Those in this file first, then each other file's.
+        let mut others: Vec<(&SourceFile, Span, &str)> =
+            self.secondary.iter().map(|(s, l, e)| (e.as_ref().map_or(file, |e| &e.file), *s, l.as_str())).collect();
+        others.sort_by_key(|(f, s, _)| (!std::ptr::eq(*f, file), f.name.clone(), s.start, s.end));
+        let last = others.iter().map(|(f, s, _)| f.line_col(s.start).0).fold(line, usize::max);
         let gutter = last.to_string().len();
         let pad = " ".repeat(gutter);
 
@@ -90,11 +106,11 @@ impl Diagnostic {
         out += &format!("{pad}--> {}:{line}:{col}\n", file.name);
         out += &format!("{pad} |\n");
         out += &snippet(file, self.span, self.label.as_deref(), gutter);
-        for (span, label) in others {
-            let (line, col) = file.line_col(span.start);
-            out += &format!("{pad}::: {}:{line}:{col}\n", file.name);
+        for (f, span, label) in others {
+            let (line, col) = f.line_col(span.start);
+            out += &format!("{pad}::: {}:{line}:{col}\n", f.name);
             out += &format!("{pad} |\n");
-            out += &snippet(file, *span, Some(label), gutter);
+            out += &snippet(f, span, Some(label), gutter);
         }
         // A note's further lines (a predicate in full) line up after `note: `.
         let more = format!("\n{pad}         ");
