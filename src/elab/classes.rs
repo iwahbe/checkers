@@ -50,7 +50,8 @@ const DEFAULT_FN: &str = "default ";
 /// A function as a message names it: `f`, or a class's default as "the
 /// default of `C.f`" (#338).
 pub fn shown_fn(name: &str) -> String {
-    match name.strip_prefix(DEFAULT_FN) {
+    // A default's name, marked or not, is no program's (`default_fn_name`).
+    match crate::core::plain(name).strip_prefix(DEFAULT_FN) {
         Some(f) => format!("the default of `{f}`"),
         None => format!("`{name}`"),
     }

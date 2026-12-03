@@ -451,8 +451,7 @@ impl<'g> Stager<'g> {
 
     fn expand(&mut self, d: DefId, spine: &[(Rc<Tm>, crate::core::Icit, Mult)], env: &[Ent], lvl: usize) -> Res<R> {
         let info = &self.g.defs[d.0 as usize];
-        // Marked: the error is a diagnostic's note (§6 rule 8).
-        let name = crate::core::mark(crate::core::Marked::Def(d), &info.name);
+        let name = info.name.to_string();
         let comptime = info.comptime.clone();
         let ar = arity(&info.ty);
         let mut body = info.body.clone().ok_or_else(|| format!("`{name}` has no body to expand"))?;
@@ -474,7 +473,9 @@ impl<'g> Stager<'g> {
             return Err(format!("expanding `{name}` nests too deeply: its compile-time arguments keep changing"));
         }
         let names: Vec<crate::core::Name> = binders.iter().map(|b| b.0.clone()).collect();
-        let (ents, lets, l) = self.bind_args(spine, env, lvl, &comptime, &name, &names)?;
+        // Marked: an error here is a diagnostic's note (§6 rule 8).
+        let marked = crate::core::mark(crate::core::Marked::Def(d), &name);
+        let (ents, lets, l) = self.bind_args(spine, env, lvl, &comptime, &marked, &names)?;
         // The expansion's identity: the function and its compile-time
         // arguments (a known value by its hash).
         let key = format!("{}|{}", d.0, comptime.iter().map(|&k| format!("{:?}", stat_of(&ents[k]))).collect::<Vec<_>>().join("|"));
