@@ -1275,6 +1275,22 @@ pub fn without_delta<T>(g: &Globals, f: impl FnOnce() -> T) -> T {
     r
 }
 
+/// `v` with the definition at its head unfolded once, whatever `delta` and
+/// fuel say, and nothing else: its body is applied to the arguments
+/// without unfolding any other definition, so a `match` on a call stays
+/// a `match` on that call. `None` if the head is no definition with a body.
+pub fn unfold_head(g: &Globals, v: &Val) -> Option<Val> {
+    let Val::Neutral(Head::Def(d), sp) = v else { return None };
+    let body = g.defs[d.0 as usize].body.as_ref()?;
+    Some(without_delta(g, || {
+        let mut r = eval(g, &Env::new(), body);
+        for e in sp.iter() {
+            r = elim(g, r, e.clone());
+        }
+        force_meta(g, r)
+    }))
+}
+
 /// Does `info`'s body stay folded here: sealed by its module (§6), and
 /// that module isn't open (`with_module_open`)?
 pub fn sealed_here(g: &Globals, info: &DefInfo) -> bool {

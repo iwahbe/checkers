@@ -1390,6 +1390,10 @@ pub struct Elab {
     /// The types of the values a `do` block's line's call of a named
     /// function is given, for what its parameter binds (§8.5).
     pub do_line_given: Option<Vec<Val>>,
+    /// Where a `do` block's line's `bind` is visible to the prover: when it
+    /// calls the rest of the block (`bind_calls`), the line's computation,
+    /// and its type (§9.2).
+    pub do_line_calls: Option<(Tm, Val, Val)>,
     /// An argument (its span) whose parameter a class's instance, not
     /// known yet, may take `own`, and the loss of `own` found checking it,
     /// reported only if the instance doesn't (`instance_own_param`).
@@ -1640,6 +1644,7 @@ impl Elab {
             once_call: None,
             no_lift: false,
             do_line_given: None,
+            do_line_calls: None,
             own_later: None,
             own_tyvars: Vec::new(),
             fn_result: false,
