@@ -26,8 +26,10 @@
 # steps at the units and concatenations of the measured sequences' classes
 # are made (`in_classes`), and the division steps at each `div` and `mod`
 # by a nonzero numeral (`DivMod`, `ModNonneg`, `ModBelow`), at each `mod`
-# by another term (`ModNonnegBy`, `ModBelowPos`, `ModBelowNeg`) and at each
-# non-`Bool` `ite` (`IteThen`, `IteElse`, `term_steps`); where none of
+# by another term (`ModNonnegBy`, `ModBelowPos`, `ModBelowNeg`), the
+# product steps at each product of two terms (`MulNonneg`, `MulNonpos`,
+# `MulMixed`, `MulMixedRev`, `MulAtLeastRight`, `MulAtLeastLeft`) and at
+# each non-`Bool` `ite` (`IteThen`, `IteElse`, `term_steps`); where none of
 # those is new either, it gives up
 # (`Incomplete`): that is not a model of the query, so it never answers
 # `Invalid`; that needs the other theories (S6e). The search is not
@@ -43,6 +45,7 @@ import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
 import cert (Linear, EqLe, EqGe, Split, LenNonneg, LenUnit, LenConcat, DivMod, ModNonneg, ModBelow, ModNonnegBy, ModBelowPos, ModBelowNeg,
+             MulNonneg, MulNonpos, MulMixed, MulMixedRev, MulAtLeastRight, MulAtLeastLeft,
              IteThen, IteElse)
 import euf
 import lia
@@ -72,8 +75,9 @@ export enum GiveUp
     # and that calls for no datatype step, length step or `Split` not yet
     # added. The length steps at the units and concatenations of the
     # measured sequences' classes, the division steps at each `div` and
-    # `mod` by a nonzero numeral and at each `mod` by another term, and the
-    # steps at each non-`Bool` `ite`, are made only then, before giving up
+    # `mod` by a nonzero numeral and at each `mod` by another term, the
+    # product steps, and the steps at each non-`Bool` `ite`, are made only
+    # then, before giving up
     # (`in_classes`, `term_steps`): this answer comes only where they are not
     # new either. That is not a model of the query: another theory (arrays,
     # quantifiers), or what the checks leave out, may make it impossible:
@@ -85,8 +89,9 @@ export enum GiveUp
     # (an equality of `Bool`s is a connective, not given to the e-graph,
     # nor is what an atom is taken to be); and what is under an opaque term
     # (a `div` by a term, of which nothing is said, a `mod` by a term
-    # beyond its bounds, a product of two terms, and a `div`, `mod` or
-    # `ite` under a `let` or a `lambda`).
+    # beyond its bounds, a product of two terms beyond its sign and its
+    # bounds by its factors, and a `div`, `mod`, `*` or `ite` under a `let`
+    # or a `lambda`).
     Incomplete
 
 # The work shared by every goal under `c`. Persistent: extending it with
@@ -328,34 +333,40 @@ fn steps_for n -> r : n~Nat, r~Steps
 # A hash of a step: equal steps have equal hashes.
 fn step_hash s -> h : s~Step, h~Nat
     match s
-        Fact k            -> mix 1 k
-        NotGoal           -> 2
-        Structure t which -> mix (mix 3 (hash t 3)) which
-        Resolve cl hints  -> hash_nats hints (hash_lits cl (mix 4 (list.length hints)))
-        Refl a            -> mix 5 (hash a 3)
-        Symm a b          -> mix (mix 6 (hash a 3)) (hash b 3)
-        Trans a b d       -> mix (mix (mix 7 (hash a 3)) (hash b 3)) (hash d 3)
-        Cong h xs ys      -> hash_all ys 2 (hash_all xs 2 (mix 8 (head_hash h)))
-        SelCon t j        -> mix (mix 9 (hash t 3)) j
-        IsCon t l         -> mix (mix 10 (hash t 3)) l
-        Distinct t u      -> mix (mix 11 (hash t 3)) (hash u 3)
-        Inject t u j      -> mix (mix (mix 12 (hash t 3)) (hash u 3)) j
-        Shape x k         -> mix (mix 13 (hash x 3)) k
-        Linear ls ks      -> hash_nats ks (hash_lits ls 14)
-        EqLe a b          -> mix (mix 15 (hash a 3)) (hash b 3)
-        EqGe a b          -> mix (mix 16 (hash a 3)) (hash b 3)
-        Split a b         -> mix (mix 17 (hash a 3)) (hash b 3)
-        LenNonneg t       -> mix 18 (hash t 3)
-        LenUnit x         -> mix 19 (hash x 3)
-        LenConcat xs      -> hash_all xs 2 20
-        DivMod x k        -> mix (mix 21 (hash x 3)) (zigzag k)
-        ModNonneg x k     -> mix (mix 22 (hash x 3)) (zigzag k)
-        ModBelow x k      -> mix (mix 23 (hash x 3)) (zigzag k)
-        IteThen t         -> mix 24 (hash t 3)
-        IteElse t         -> mix 25 (hash t 3)
-        ModNonnegBy x k   -> mix (mix 26 (hash x 3)) (hash k 3)
-        ModBelowPos x k   -> mix (mix 27 (hash x 3)) (hash k 3)
-        ModBelowNeg x k   -> mix (mix 28 (hash x 3)) (hash k 3)
+        Fact k              -> mix 1 k
+        NotGoal             -> 2
+        Structure t which   -> mix (mix 3 (hash t 3)) which
+        Resolve cl hints    -> hash_nats hints (hash_lits cl (mix 4 (list.length hints)))
+        Refl a              -> mix 5 (hash a 3)
+        Symm a b            -> mix (mix 6 (hash a 3)) (hash b 3)
+        Trans a b d         -> mix (mix (mix 7 (hash a 3)) (hash b 3)) (hash d 3)
+        Cong h xs ys        -> hash_all ys 2 (hash_all xs 2 (mix 8 (head_hash h)))
+        SelCon t j          -> mix (mix 9 (hash t 3)) j
+        IsCon t l           -> mix (mix 10 (hash t 3)) l
+        Distinct t u        -> mix (mix 11 (hash t 3)) (hash u 3)
+        Inject t u j        -> mix (mix (mix 12 (hash t 3)) (hash u 3)) j
+        Shape x k           -> mix (mix 13 (hash x 3)) k
+        Linear ls ks        -> hash_nats ks (hash_lits ls 14)
+        EqLe a b            -> mix (mix 15 (hash a 3)) (hash b 3)
+        EqGe a b            -> mix (mix 16 (hash a 3)) (hash b 3)
+        Split a b           -> mix (mix 17 (hash a 3)) (hash b 3)
+        LenNonneg t         -> mix 18 (hash t 3)
+        LenUnit x           -> mix 19 (hash x 3)
+        LenConcat xs        -> hash_all xs 2 20
+        DivMod x k          -> mix (mix 21 (hash x 3)) (zigzag k)
+        ModNonneg x k       -> mix (mix 22 (hash x 3)) (zigzag k)
+        ModBelow x k        -> mix (mix 23 (hash x 3)) (zigzag k)
+        IteThen t           -> mix 24 (hash t 3)
+        IteElse t           -> mix 25 (hash t 3)
+        ModNonnegBy x k     -> mix (mix 26 (hash x 3)) (hash k 3)
+        ModBelowPos x k     -> mix (mix 27 (hash x 3)) (hash k 3)
+        ModBelowNeg x k     -> mix (mix 28 (hash x 3)) (hash k 3)
+        MulNonneg x y       -> mix (mix 29 (hash x 3)) (hash y 3)
+        MulNonpos x y       -> mix (mix 30 (hash x 3)) (hash y 3)
+        MulMixed x y        -> mix (mix 31 (hash x 3)) (hash y 3)
+        MulMixedRev x y     -> mix (mix 32 (hash x 3)) (hash y 3)
+        MulAtLeastRight x y -> mix (mix 33 (hash x 3)) (hash y 3)
+        MulAtLeastLeft x y  -> mix (mix 34 (hash x 3)) (hash y 3)
 
 # An integer as a natural number, each one its own: `2 k` for `k >= 0`,
 # `-2 k - 1` below.
@@ -445,34 +456,40 @@ fn steps_size ss -> r : ss~List Step, r~Nat
 # and its numbers. What hashing it or comparing it with another costs.
 fn step_size s -> r : s~Step, r~Nat
     match s
-        Fact _           -> 1
-        NotGoal          -> 1
-        Structure t _    -> 1 + term.size t
-        Resolve cl hints -> 1 + lits_size cl + list.length hints
-        Refl a           -> 1 + term.size a
-        Symm a b         -> 1 + term.size a + term.size b
-        Trans a b d      -> 1 + term.size a + term.size b + term.size d
-        Cong _ xs ys     -> 1 + term.sizes xs + term.sizes ys
-        Linear ls ks     -> 1 + lits_size ls + multipliers_size ks
-        EqLe a b         -> 1 + term.size a + term.size b
-        EqGe a b         -> 1 + term.size a + term.size b
-        Split a b        -> 1 + term.size a + term.size b
-        SelCon t _       -> 1 + term.size t
-        IsCon t _        -> 1 + term.size t
-        Distinct t u     -> 1 + term.size t + term.size u
-        Inject t u _     -> 1 + term.size t + term.size u
-        Shape x _        -> 1 + term.size x
-        LenNonneg t      -> 1 + term.size t
-        LenUnit x        -> 1 + term.size x
-        LenConcat xs     -> 1 + term.sizes xs
-        DivMod x k       -> 1 + term.size x + term.size (model.numeral k)
-        ModNonneg x k    -> 1 + term.size x + term.size (model.numeral k)
-        ModBelow x k     -> 1 + term.size x + term.size (model.numeral k)
-        IteThen t        -> 1 + term.size t
-        IteElse t        -> 1 + term.size t
-        ModNonnegBy x k  -> 1 + term.size x + term.size k
-        ModBelowPos x k  -> 1 + term.size x + term.size k
-        ModBelowNeg x k  -> 1 + term.size x + term.size k
+        Fact _              -> 1
+        NotGoal             -> 1
+        Structure t _       -> 1 + term.size t
+        Resolve cl hints    -> 1 + lits_size cl + list.length hints
+        Refl a              -> 1 + term.size a
+        Symm a b            -> 1 + term.size a + term.size b
+        Trans a b d         -> 1 + term.size a + term.size b + term.size d
+        Cong _ xs ys        -> 1 + term.sizes xs + term.sizes ys
+        Linear ls ks        -> 1 + lits_size ls + multipliers_size ks
+        EqLe a b            -> 1 + term.size a + term.size b
+        EqGe a b            -> 1 + term.size a + term.size b
+        Split a b           -> 1 + term.size a + term.size b
+        SelCon t _          -> 1 + term.size t
+        IsCon t _           -> 1 + term.size t
+        Distinct t u        -> 1 + term.size t + term.size u
+        Inject t u _        -> 1 + term.size t + term.size u
+        Shape x _           -> 1 + term.size x
+        LenNonneg t         -> 1 + term.size t
+        LenUnit x           -> 1 + term.size x
+        LenConcat xs        -> 1 + term.sizes xs
+        DivMod x k          -> 1 + term.size x + term.size (model.numeral k)
+        ModNonneg x k       -> 1 + term.size x + term.size (model.numeral k)
+        ModBelow x k        -> 1 + term.size x + term.size (model.numeral k)
+        IteThen t           -> 1 + term.size t
+        IteElse t           -> 1 + term.size t
+        ModNonnegBy x k     -> 1 + term.size x + term.size k
+        ModBelowPos x k     -> 1 + term.size x + term.size k
+        ModBelowNeg x k     -> 1 + term.size x + term.size k
+        MulNonneg x y       -> 1 + term.size x + term.size y
+        MulNonpos x y       -> 1 + term.size x + term.size y
+        MulMixed x y        -> 1 + term.size x + term.size y
+        MulMixedRev x y     -> 1 + term.size x + term.size y
+        MulAtLeastRight x y -> 1 + term.size x + term.size y
+        MulAtLeastLeft x y  -> 1 + term.size x + term.size y
 
 fn flatten xss -> r : xss~List (List a), r~List a
     match xss
@@ -1491,49 +1508,57 @@ fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step,
 # only so that the function is total over `Step`.
 fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
     match s
-        Fact k           ->
+        Fact k              ->
             match list.head (list.drop k (term.facts c))
                 Some f -> 1 + k + term.size f
                 None   -> 1 + k
-        NotGoal          -> 1 + term.size goal
-        Structure t _    -> 1 + 2 * term.size t
-        Resolve cl hints -> 1 + lits_size cl + list.length hints
-        Refl a           -> 2 + 2 * term.size a
-        Symm a b         -> 3 + 2 * (term.size a + term.size b)
-        Trans a b d      -> 4 + 2 * (term.size a + term.size b + term.size d)
-        Cong _ xs ys     -> 4 + 3 * (term.sizes xs + term.sizes ys)
-        Linear ls ks     -> 1 + lits_size ls + multipliers_size ks + lia.farkas_cost ls ks
-        EqLe a b         -> 3 + 2 * (term.size a + term.size b)
-        EqGe a b         -> 3 + 2 * (term.size a + term.size b)
-        Split a b        -> 4 + 3 * (term.size a + term.size b)
-        SelCon t j       -> 3 + j + 2 * term.size t
-        IsCon t _        -> 2 + term.size t
-        Distinct t u     -> 2 + term.size t + term.size u
-        Inject t u j     -> 3 + j + 2 * (term.size t + term.size u)
-        Shape x k        ->
+        NotGoal             -> 1 + term.size goal
+        Structure t _       -> 1 + 2 * term.size t
+        Resolve cl hints    -> 1 + lits_size cl + list.length hints
+        Refl a              -> 2 + 2 * term.size a
+        Symm a b            -> 3 + 2 * (term.size a + term.size b)
+        Trans a b d         -> 4 + 2 * (term.size a + term.size b + term.size d)
+        Cong _ xs ys        -> 4 + 3 * (term.sizes xs + term.sizes ys)
+        Linear ls ks        -> 1 + lits_size ls + multipliers_size ks + lia.farkas_cost ls ks
+        EqLe a b            -> 3 + 2 * (term.size a + term.size b)
+        EqGe a b            -> 3 + 2 * (term.size a + term.size b)
+        Split a b           -> 4 + 3 * (term.size a + term.size b)
+        SelCon t j          -> 3 + j + 2 * term.size t
+        IsCon t _           -> 2 + term.size t
+        Distinct t u        -> 2 + term.size t + term.size u
+        Inject t u j        -> 3 + j + 2 * (term.size t + term.size u)
+        Shape x k           ->
             let n = term.size x
             let (fields, ctors) = fields_of c x k
             1 + k + ctors + term.sort_cost (term.signature c) [] x + (3 + fields) * (1 + n)
-        LenNonneg t      -> 3 + 2 * term.size t
-        LenUnit x        -> 5 + term.size x
-        LenConcat xs     -> 5 + 3 * term.sizes xs + 2 * list.length xs
+        LenNonneg t         -> 3 + 2 * term.size t
+        LenUnit x           -> 5 + term.size x
+        LenConcat xs        -> 5 + 3 * term.sizes xs + 2 * list.length xs
         # A unit and the atom's nodes: `x` and the numeral three times
         # each in `DivMod`'s, with `=`, `+`, `*`, `div` and `mod`; once
         # each in the others', with the comparison, `mod`, and `0` or the
         # bound `|k| - 1` (a numeral, its size at most the divisor's).
-        DivMod x k       -> 6 + 3 * term.size x + 3 * term.size (model.numeral k)
-        ModNonneg x k    -> 4 + term.size x + term.size (model.numeral k)
-        ModBelow x k     -> 3 + term.size x + 2 * term.size (model.numeral k)
+        DivMod x k          -> 6 + 3 * term.size x + 3 * term.size (model.numeral k)
+        ModNonneg x k       -> 4 + term.size x + term.size (model.numeral k)
+        ModBelow x k        -> 3 + term.size x + 2 * term.size (model.numeral k)
         # A unit and the atoms' nodes: the condition, and `=` with `t`
         # and the branch (`t`'s size bounds the condition's and the
         # branch's together).
-        IteThen t        -> 2 + 2 * term.size t
-        IteElse t        -> 2 + 2 * term.size t
+        IteThen t           -> 2 + 2 * term.size t
+        IteElse t           -> 2 + 2 * term.size t
         # A unit and the atoms' nodes: `k` compared with `0`, and the
         # remainder `(mod x k)` compared with `0`, `k` or `(- k)`.
-        ModNonnegBy x k  -> 6 + term.size x + 2 * term.size k
-        ModBelowPos x k  -> 5 + term.size x + 3 * term.size k
-        ModBelowNeg x k  -> 6 + term.size x + 3 * term.size k
+        ModNonnegBy x k     -> 6 + term.size x + 2 * term.size k
+        ModBelowPos x k     -> 5 + term.size x + 3 * term.size k
+        ModBelowNeg x k     -> 6 + term.size x + 3 * term.size k
+        # A unit and the atoms' nodes: `x` and `y` compared with `0` or `1`,
+        # and the product `(* x y)` compared with `0`, `y` or `x`.
+        MulNonneg x y       -> 8 + 2 * (term.size x + term.size y)
+        MulNonpos x y       -> 8 + 2 * (term.size x + term.size y)
+        MulMixed x y        -> 8 + 2 * (term.size x + term.size y)
+        MulMixedRev x y     -> 8 + 2 * (term.size x + term.size y)
+        MulAtLeastRight x y -> 7 + 2 * term.size x + 3 * term.size y
+        MulAtLeastLeft x y  -> 7 + 3 * term.size x + 2 * term.size y
 
 fn lits_size ls -> r : ls~List Lit, r~Nat
     match ls
@@ -2375,8 +2400,8 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 # measured sequence's size and its comparisons with those measured
 # before); `in_classes`'; and, while the walk is off, `turned`'s.
 
-# ── Division, and `ite` terms ───────────────────────────────────────────
-# The steps at the atoms' `div`, `mod` and `ite` terms (#986), made in a
+# ── Division, products, and `ite` terms ─────────────────────────────────
+# The steps at the atoms' `div`, `mod`, `*` and `ite` terms (#986), made in a
 # round that would otherwise give up, as `in_classes`' steps are; the
 # rounds go on with those that are new (`fresh_of`). The atoms are walked
 # with `applications` (not under a `let` or a `lambda`).
@@ -2396,6 +2421,21 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 #   nothing is said of the quotient (`x` as `k` times it plus the
 #   remainder is a product of two terms), and the bounds of a `(mod x k)`
 #   no atom has could take no part in a refutation.
+# - At each `(* x y)`, neither `x` nor `y` a numeral (a product with a
+#   numeral is linear, `cert.sum_of`'s), six steps; `p` is the product,
+#   and each clause is `cert.step_clause`'s, true by the `smt.model`
+#   lemma named: `MulNonneg`, `[(< x 0), (< y 0), (>= p 0)]`
+#   (`mul_nonneg`); `MulNonpos`, `[(> x 0), (> y 0), (>= p 0)]`
+#   (`mul_nonpos`); `MulMixed`, `[(< x 0), (> y 0), (<= p 0)]`
+#   (`mul_mixed`); `MulMixedRev`, `[(> x 0), (< y 0), (<= p 0)]`
+#   (`mul_mixed_rev`); `MulAtLeastRight`, `[(< x 1), (< y 0), (>= p y)]`
+#   (`mul_at_least_right`); `MulAtLeastLeft`, `[(< y 1), (< x 0),
+#   (>= p x)]` (`mul_at_least_left`). The search splits on the
+#   comparisons of `x` and `y` with 0 and 1, and arithmetic has the
+#   product as an opaque term with these bounds. Nothing else of it: not
+#   its value where the factors' are known (`(* x y)` is not 6 where `x`
+#   is 2 and `y` 3), nor that `(* x y)` and `(* y x)` are equal, nor a
+#   bound beyond these (where `x` is 2, nothing says `p` is `y + y`).
 # - At each `(ite p a b)` whose sort is found and isn't `Bool` (a `Bool`
 #   one is `term.structure`'s; one with no sort gets no step): `IteThen`
 #   and `IteElse`, `p` false or the term equal to `a`, and `p` true or
@@ -2404,7 +2444,7 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 #
 # Finite: the steps name only terms the atoms have, and `(mod x k)` for a
 # `(div x k)` by a numeral and `(- k)`, so the walk of a later round meets
-# no `div`, `mod` or `ite` whose steps it hadn't made: their atoms are
+# no `div`, `mod`, `*` or `ite` whose steps it hadn't made: their atoms are
 # equations and comparisons of those terms, and the conditions, subterms
 # of them; the one new `mod`, `(mod x k)`, has the steps of `(div x k)`
 # (`division` gives the same `x` and `k` for both). `fresh_of`
@@ -2424,7 +2464,8 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 # units of 402.80M, and those made again 0.60M of them (#1054): too little
 # to carry the walk from round to round. Charged: `applications`' (a unit
 # per atom, and per term walked); for each `div` or `mod` by a numeral,
-# and each `mod` by a term, the size of the term per step made; for each `ite`, finding its sort
+# and each `mod` by a term and each product of two terms, the size of the
+# term per step made; for each `ite`, finding its sort
 # (`term.sorted`'s cost, the walk of the whole term done before the budget
 # is tested, as `step_cost`'s convention has it) and, where it isn't
 # `Bool`, the size of the term per step made; and `expand`'s, for the
@@ -2470,6 +2511,14 @@ fn steps_at c apps acc budget -> r : c~Context, apps~List Term, acc~List Step, b
                                 Instances [] 0 False
                             else
                                 steps_at c rest (ModBelowNeg x k :: ModBelowPos x k :: ModNonnegBy x k :: acc) (budget - cost)
+                        App (Prim Mul) [x, y] if numeral_of x == None and numeral_of y == None ->
+                            let cost = 6 * term.size t
+                            if cost > budget
+                                Instances [] 0 False
+                            else
+                                let made = [MulNonneg x y, MulNonpos x y, MulMixed x y, MulMixedRev x y, MulAtLeastRight x y,
+                                            MulAtLeastLeft x y]
+                                steps_at c rest (list.reverse made ++ acc) (budget - cost)
                         App (Prim Ite) [_, _, _] ->
                             let sorted = term.sorted (term.signature c) [] t
                             let valued = match sorted.sort
@@ -3783,6 +3832,19 @@ check (term_steps X_Y (array.from_list [cert.eq MOD_XY (App (Num 3) [])]) 1000).
 check not (term_steps X_Y (array.from_list [cert.eq MOD_XY (App (Num 3) [])]) 14).done
 check (term_steps X_Y (array.from_list [cert.eq (App (Prim term.Mod) [App (Fun 0) [], App (Num 0) []]) (App (Num 3) [])]) 1000).steps
       == []
+
+# A product of two terms gives the six product steps. Charged 24: the
+# walk's 6 and `6 ×` the product's size 3, tested before they are made. A
+# product with a numeral is linear: no step.
+let MUL_XY = App (Prim term.Mul) [App (Fun 0) [], App (Fun 1) []]
+let X0 = App (Fun 0) []
+let Y1 = App (Fun 1) []
+
+check (term_steps X_Y (array.from_list [cert.eq MUL_XY (App (Num 3) [])]) 1000).steps
+      == [MulNonneg X0 Y1, MulNonpos X0 Y1, MulMixed X0 Y1, MulMixedRev X0 Y1, MulAtLeastRight X0 Y1, MulAtLeastLeft X0 Y1]
+check (term_steps X_Y (array.from_list [cert.eq MUL_XY (App (Num 3) [])]) 1000).left == 1000 - 24
+check not (term_steps X_Y (array.from_list [cert.eq MUL_XY (App (Num 3) [])]) 23).done
+check (term_steps X_Y (array.from_list [cert.eq (App (Prim term.Mul) [App (Num 2) [], X0]) (App (Num 3) [])]) 1000).steps == []
 
 # An out-of-range code in `prev` is charged and marks nothing; running out
 # at telling the literals new from old (`marking`, after reading them).

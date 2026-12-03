@@ -171,11 +171,18 @@ check solved (ints b"(assert (<= (f x) (f y)))(assert (<= (f y) (f x)))" b"(= (f
 # Nothing goes from arithmetic to the e-graph: `x <= y` and `y <= x` don't
 # put `f x` and `f y` in one class.
 check solved (ints b"(assert (<= x y))(assert (<= y x))" b"(= (f x) (f y))") 10000 == GaveUp Incomplete
-# A product of two terms is an opaque term, and so is `div` by a term; of
-# `mod` by a term, the steps before giving up give its bounds where the
-# divisor isn't 0, and by a nonzero numeral its range and the quotient's
-# equation.
-check solved (ints b"" b"(>= (* x x) 0)") 10000 == GaveUp Incomplete
+# Of a product of two terms, the steps before giving up give its sign
+# from its factors' and that it is at least a factor where the other is at
+# least 1 (a square isn't negative: `x` is at least 0 or at most 0), but
+# not its value. A `div` by a term is an opaque term; of `mod` by a term,
+# the steps give its bounds where the divisor isn't 0, and by a nonzero
+# numeral its range and the quotient's equation.
+check solved (ints b"" b"(>= (* x x) 0)") 10000 == Proved
+check solved (ints b"(assert (<= x 0))(assert (>= y 0))" b"(<= (* x y) 0)") 10000 == Proved
+check solved (ints b"(assert (>= x 2))(assert (>= y 0))" b"(>= (* x y) y)") 10000 == Proved
+check solved (ints b"(assert (>= x 1))(assert (>= y (- 1)))" b"(>= (* x y) y)") 10000 == GaveUp Incomplete
+check solved (ints b"(assert (= x 2))(assert (= y 3))" b"(= (* x y) 6)") 10000 == GaveUp Incomplete
+check solved (ints b"" b"(= (* x y) (* y x))") 10000 == GaveUp Incomplete
 check solved (ints b"" b"(< (mod x y) 2)") 10000 == GaveUp Incomplete
 check solved (ints b"(assert (> y 0))" b"(<= (mod x y) (- y 1))") 10000 == Proved
 check solved (ints b"(assert (not (= y 0)))" b"(>= (mod x y) 0)") 10000 == Proved

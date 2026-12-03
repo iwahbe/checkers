@@ -3337,6 +3337,141 @@ export lemma mod_by_below_neg c m x k : c~Context, m~Model, x~Term, k~Term, has_
         let Ok y = eval c m nk
         have neg_meaning c m k y
 
+# ── Products of two terms ────────────────────────────────────────────────────
+# What `smt.cert`'s steps for a product of any two terms (`MulNonneg`,
+# `MulNonpos`, `MulMixed`, `MulMixedRev`, `MulAtLeastRight`,
+# `MulAtLeastLeft`) rely on: `*` is `int_op`'s `Mul`, total, so each
+# step's clause holds in every model where its atoms have values: where
+# its first two atoms (bounds of `x` and `y`) are false, its last holds.
+
+# `(* x y)`, `x` and `y` any terms.
+export transparent fn mul_of x y -> t : x~Term, y~Term, t~Term
+    App (Prim Mul) [x, y]
+
+# A product is at least 0 where neither factor is negative.
+export lemma mul_nonneg c m x y : c~Context, m~Model, x~Term, y~Term, has_value c m (App (Prim Ge) [mul_of x y, App (Num 0) []]),
+                                  has_value c m (App (Prim Lt) [x, App (Num 0) []]), not (holds c m (App (Prim Lt) [x, App (Num 0) []])),
+                                  has_value c m (App (Prim Lt) [y, App (Num 0) []]), not (holds c m (App (Prim Lt) [y, App (Num 0) []]))
+    ensures holds c m (App (Prim Ge) [mul_of x y, App (Num 0) []])
+    proof
+        have has_value_def c m (App (Prim Ge) [mul_of x y, App (Num 0) []])
+        have has_value_def c m (App (Prim Lt) [x, App (Num 0) []])
+        have has_value_def c m (App (Prim Lt) [y, App (Num 0) []])
+        let Ok v = eval c m (App (Prim Ge) [mul_of x y, App (Num 0) []])
+        let Ok w1 = eval c m (App (Prim Lt) [x, App (Num 0) []])
+        let Ok w2 = eval c m (App (Prim Lt) [y, App (Num 0) []])
+        have int_meaning c m Ge (mul_of x y) (App (Num 0) []) v
+        have int_meaning c m Lt (x) (App (Num 0) []) w1
+        have int_meaning c m Lt (y) (App (Num 0) []) w2
+        let Ok u0 = eval c m (App (Num 0) [])
+        have num_meaning c m 0 u0
+        let Ok r = eval c m (mul_of x y)
+        have int_meaning c m Mul x y r
+
+# A product is at least 0 where neither factor is positive.
+export lemma mul_nonpos c m x y : c~Context, m~Model, x~Term, y~Term, has_value c m (App (Prim Ge) [mul_of x y, App (Num 0) []]),
+                                  has_value c m (App (Prim Gt) [x, App (Num 0) []]), not (holds c m (App (Prim Gt) [x, App (Num 0) []])),
+                                  has_value c m (App (Prim Gt) [y, App (Num 0) []]), not (holds c m (App (Prim Gt) [y, App (Num 0) []]))
+    ensures holds c m (App (Prim Ge) [mul_of x y, App (Num 0) []])
+    proof
+        have has_value_def c m (App (Prim Ge) [mul_of x y, App (Num 0) []])
+        have has_value_def c m (App (Prim Gt) [x, App (Num 0) []])
+        have has_value_def c m (App (Prim Gt) [y, App (Num 0) []])
+        let Ok v = eval c m (App (Prim Ge) [mul_of x y, App (Num 0) []])
+        let Ok w1 = eval c m (App (Prim Gt) [x, App (Num 0) []])
+        let Ok w2 = eval c m (App (Prim Gt) [y, App (Num 0) []])
+        have int_meaning c m Ge (mul_of x y) (App (Num 0) []) v
+        have int_meaning c m Gt (x) (App (Num 0) []) w1
+        have int_meaning c m Gt (y) (App (Num 0) []) w2
+        let Ok u0 = eval c m (App (Num 0) [])
+        have num_meaning c m 0 u0
+        let Ok r = eval c m (mul_of x y)
+        have int_meaning c m Mul x y r
+
+# A product is at most 0 where `x` isn't negative and `y` isn't positive.
+export lemma mul_mixed c m x y : c~Context, m~Model, x~Term, y~Term, has_value c m (App (Prim Le) [mul_of x y, App (Num 0) []]),
+                                 has_value c m (App (Prim Lt) [x, App (Num 0) []]), not (holds c m (App (Prim Lt) [x, App (Num 0) []])),
+                                 has_value c m (App (Prim Gt) [y, App (Num 0) []]), not (holds c m (App (Prim Gt) [y, App (Num 0) []]))
+    ensures holds c m (App (Prim Le) [mul_of x y, App (Num 0) []])
+    proof
+        have has_value_def c m (App (Prim Le) [mul_of x y, App (Num 0) []])
+        have has_value_def c m (App (Prim Lt) [x, App (Num 0) []])
+        have has_value_def c m (App (Prim Gt) [y, App (Num 0) []])
+        let Ok v = eval c m (App (Prim Le) [mul_of x y, App (Num 0) []])
+        let Ok w1 = eval c m (App (Prim Lt) [x, App (Num 0) []])
+        let Ok w2 = eval c m (App (Prim Gt) [y, App (Num 0) []])
+        have int_meaning c m Le (mul_of x y) (App (Num 0) []) v
+        have int_meaning c m Lt (x) (App (Num 0) []) w1
+        have int_meaning c m Gt (y) (App (Num 0) []) w2
+        let Ok u0 = eval c m (App (Num 0) [])
+        have num_meaning c m 0 u0
+        let Ok r = eval c m (mul_of x y)
+        have int_meaning c m Mul x y r
+
+# A product is at most 0 where `x` isn't positive and `y` isn't negative.
+export lemma mul_mixed_rev c m x y : c~Context, m~Model, x~Term, y~Term, has_value c m (App (Prim Le) [mul_of x y, App (Num 0) []]),
+                                     has_value c m (App (Prim Gt) [x, App (Num 0) []]), not (holds c m (App (Prim Gt) [x, App (Num 0) []])),
+                                     has_value c m (App (Prim Lt) [y, App (Num 0) []]), not (holds c m (App (Prim Lt) [y, App (Num 0) []]))
+    ensures holds c m (App (Prim Le) [mul_of x y, App (Num 0) []])
+    proof
+        have has_value_def c m (App (Prim Le) [mul_of x y, App (Num 0) []])
+        have has_value_def c m (App (Prim Gt) [x, App (Num 0) []])
+        have has_value_def c m (App (Prim Lt) [y, App (Num 0) []])
+        let Ok v = eval c m (App (Prim Le) [mul_of x y, App (Num 0) []])
+        let Ok w1 = eval c m (App (Prim Gt) [x, App (Num 0) []])
+        let Ok w2 = eval c m (App (Prim Lt) [y, App (Num 0) []])
+        have int_meaning c m Le (mul_of x y) (App (Num 0) []) v
+        have int_meaning c m Gt (x) (App (Num 0) []) w1
+        have int_meaning c m Lt (y) (App (Num 0) []) w2
+        let Ok u0 = eval c m (App (Num 0) [])
+        have num_meaning c m 0 u0
+        let Ok r = eval c m (mul_of x y)
+        have int_meaning c m Mul x y r
+
+# A product is at least `y` where `x` is at least 1 and `y` isn't negative.
+export lemma mul_at_least_right c m x y : c~Context, m~Model, x~Term, y~Term, has_value c m (App (Prim Ge) [mul_of x y, y]),
+                                          has_value c m (App (Prim Lt) [x, App (Num 1) []]), not (holds c m (App (Prim Lt) [x, App (Num 1) []])),
+                                          has_value c m (App (Prim Lt) [y, App (Num 0) []]), not (holds c m (App (Prim Lt) [y, App (Num 0) []]))
+    ensures holds c m (App (Prim Ge) [mul_of x y, y])
+    proof
+        have has_value_def c m (App (Prim Ge) [mul_of x y, y])
+        have has_value_def c m (App (Prim Lt) [x, App (Num 1) []])
+        have has_value_def c m (App (Prim Lt) [y, App (Num 0) []])
+        let Ok v = eval c m (App (Prim Ge) [mul_of x y, y])
+        let Ok w1 = eval c m (App (Prim Lt) [x, App (Num 1) []])
+        let Ok w2 = eval c m (App (Prim Lt) [y, App (Num 0) []])
+        have int_meaning c m Ge (mul_of x y) (y) v
+        have int_meaning c m Lt (x) (App (Num 1) []) w1
+        have int_meaning c m Lt (y) (App (Num 0) []) w2
+        let Ok u0 = eval c m (App (Num 0) [])
+        have num_meaning c m 0 u0
+        let Ok u1 = eval c m (App (Num 1) [])
+        have num_meaning c m 1 u1
+        let Ok r = eval c m (mul_of x y)
+        have int_meaning c m Mul x y r
+
+# A product is at least `x` where `y` is at least 1 and `x` isn't negative.
+export lemma mul_at_least_left c m x y : c~Context, m~Model, x~Term, y~Term, has_value c m (App (Prim Ge) [mul_of x y, x]),
+                                         has_value c m (App (Prim Lt) [y, App (Num 1) []]), not (holds c m (App (Prim Lt) [y, App (Num 1) []])),
+                                         has_value c m (App (Prim Lt) [x, App (Num 0) []]), not (holds c m (App (Prim Lt) [x, App (Num 0) []]))
+    ensures holds c m (App (Prim Ge) [mul_of x y, x])
+    proof
+        have has_value_def c m (App (Prim Ge) [mul_of x y, x])
+        have has_value_def c m (App (Prim Lt) [y, App (Num 1) []])
+        have has_value_def c m (App (Prim Lt) [x, App (Num 0) []])
+        let Ok v = eval c m (App (Prim Ge) [mul_of x y, x])
+        let Ok w1 = eval c m (App (Prim Lt) [y, App (Num 1) []])
+        let Ok w2 = eval c m (App (Prim Lt) [x, App (Num 0) []])
+        have int_meaning c m Ge (mul_of x y) (x) v
+        have int_meaning c m Lt (y) (App (Num 1) []) w1
+        have int_meaning c m Lt (x) (App (Num 0) []) w2
+        let Ok u0 = eval c m (App (Num 0) [])
+        have num_meaning c m 0 u0
+        let Ok u1 = eval c m (App (Num 1) [])
+        have num_meaning c m 1 u1
+        let Ok r = eval c m (mul_of x y)
+        have int_meaning c m Mul x y r
+
 # ── `ite` terms ──────────────────────────────────────────────────────────────
 # What `smt.cert`'s `ite` steps (`IteThen`, `IteElse`) rely on: an `ite`
 # term is its first branch's value where its condition is true and its

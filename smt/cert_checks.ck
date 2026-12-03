@@ -14,6 +14,7 @@ import smtlib (Query)
 import term (Sort, Term, Context, Var, App, Prim, Num, Boolean, Fun, Con, Is, Sel, Eq)
 import cert (Refutation, Lit, Fact, NotGoal, Structure, Resolve, Refl, Symm, Trans, Cong, Linear, EqLe, EqGe, Split)
 import cert (SelCon, IsCon, Distinct, Inject, Shape, LenNonneg, LenUnit, LenConcat, DivMod, ModNonneg, ModBelow, ModNonnegBy, ModBelowPos, ModBelowNeg,
+             MulNonneg, MulNonpos, MulMixed, MulMixedRev, MulAtLeastRight, MulAtLeastLeft,
              IteThen, IteElse)
 import model (Model, Value, Truth, Element, ArrayElem, Countable, Constructed)
 import solve (Limits, Proved, GaveUp, Incomplete)
@@ -722,6 +723,61 @@ check checks BY [Fact 0, Fact 1, ModBelowPos BX BY_Y, Linear [yes NOT_BELOW, yes
                  Linear [yes Y_POS, yes (op term.Le BY_Y (int 0))] [1, 1], Resolve [] [0, 1, 4, 2, 3]]
 # Without it, the facts have no linear contradiction: refused.
 check not (checks BY [Fact 0, Fact 1, Linear [yes Y_POS, yes NOT_BELOW] [1, 1], Resolve [] [0, 1, 2]])
+
+# ── Products of two terms ────────────────────────────────────────────────────
+
+# `x` and `y` are the 0th and 1st functions, `Int`s; `s` the 2nd, a
+# sequence. The facts say `x` is at least 1, `y` positive, and `(* x y)`
+# below `y`, which no such product is.
+let MUL = b"(set-logic ALL)(declare-const x Int)(declare-const y Int)(declare-const s (Seq Int))(assert (>= x 1))(assert (> y 0))(assert (< (* x y) y))(assert (not false))(check-sat)"
+let MX = App (Fun 0) []
+let MY = App (Fun 1) []
+let MS = App (Fun 2) []
+let MP = model.mul_of MX MY
+let ALL_MUL = [MulNonneg MX MY, MulNonpos MX MY, MulMixed MX MY, MulMixedRev MX MY, MulAtLeastRight MX MY, MulAtLeastLeft MX MY]
+
+check cert.step_clause (context MUL) (goal MUL) (MulNonneg MX MY)
+      == Some [yes (op term.Lt MX (int 0)), yes (op term.Lt MY (int 0)), yes (op term.Ge MP (int 0))]
+check cert.step_clause (context MUL) (goal MUL) (MulAtLeastRight MX MY)
+      == Some [yes (op term.Lt MX (int 1)), yes (op term.Lt MY (int 0)), yes (op term.Ge MP MY)]
+check cert.step_clause (context MUL) (goal MUL) (MulAtLeastLeft MX MY)
+      == Some [yes (op term.Lt MY (int 1)), yes (op term.Lt MX (int 0)), yes (op term.Ge MP MX)]
+
+# Each step is accepted at `Int` terms, numerals too…
+check accepted MUL ALL_MUL
+check accepted MUL [MulNonneg (op term.Add MX (int 1)) MY, MulMixed (int 3) MY, MulAtLeastLeft MX MX]
+# … and refused at a term that isn't an `Int`, and at an open one.
+check not (accepted MUL [MulNonneg MS MY]) and not (accepted MUL [MulAtLeastRight MX MS])
+check not (accepted MUL [MulMixed (Var 0) MY]) and not (accepted MUL [MulAtLeastLeft MX (Var 0)])
+
+# In models with `x` and `y` of each sign, every step's clause holds…
+fn mul_model vx vy -> m : vx~Int, vy~Int, m~Model
+    let funs = \f _ -> if f == 0 then Some (model.Integer vx) else if f == 1 then Some (model.Integer vy) else Some (model.Sequence [])
+    model.without_arrays funs (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+fn all_hold vx vy steps -> r : vx~Int, vy~Int, steps~List cert.Step, r~Bool
+    match steps
+        []        -> True
+        s :: rest -> holds_with MUL (mul_model vx vy) s and all_hold vx vy rest
+
+check all_hold 3 4 ALL_MUL and all_hold (-3) 4 ALL_MUL and all_hold 3 (-4) ALL_MUL and all_hold (-3) (-4) ALL_MUL
+check all_hold 0 (-4) ALL_MUL and all_hold 1 0 ALL_MUL and all_hold 1 5 ALL_MUL and all_hold 0 0 ALL_MUL
+check model.eval (context MUL) (mul_model (-3) 4) MP == Ok (model.Integer (-12))
+# … and a clause without its first two atoms is false where they hold:
+# at `x` = -3, `y` = 4 the product isn't at least 0.
+check model.fails (context MUL) (mul_model (-3) 4) (op term.Ge MP (int 0))
+
+# `MulAtLeastRight` and the facts refute the query: `x >= 1` and `y > 0`,
+# so `(* x y) >= y`, against `(* x y) < y`.
+let X_AT_LEAST = op term.Ge MX (int 1)
+let Y_POS_M = op term.Gt MY (int 0)
+let BELOW_Y = op term.Lt MP MY
+
+check checks MUL [Fact 0, Fact 1, Fact 2, MulAtLeastRight MX MY, Linear [yes X_AT_LEAST, yes (op term.Lt MX (int 1))] [1, 1],
+                  Linear [yes Y_POS_M, yes (op term.Lt MY (int 0))] [1, 1], Linear [yes BELOW_Y, yes (op term.Ge MP MY)] [1, 1],
+                  Resolve [] [0, 1, 2, 4, 5, 3, 6]]
+# Without it, the facts have no linear contradiction: refused.
+check not (checks MUL [Fact 0, Fact 1, Fact 2, Linear [yes X_AT_LEAST, yes Y_POS_M, yes BELOW_Y] [1, 1, 1], Resolve [] [0, 1, 2, 3]])
 
 # ── `ite` terms ──────────────────────────────────────────────────────────────
 
