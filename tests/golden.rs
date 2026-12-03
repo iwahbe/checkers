@@ -1,9 +1,13 @@
 //! Golden tests (SPEC §12).
 //!
+//! Compiler tests (parse, check, types, stage, run, stress, complete, json) use
+//! `ckc` directly: its code in this process, or this build's binary. Tests of
+//! the tools written in Checkers (fmt, tool, doc, lsp) use `checkers`.
+//!
 //! tests/parse/NAME.ck  → NAME.out is the syntax tree, followed by any diagnostics.
 //! tests/check/NAME.ck  → NAME.out is the parse + lint report.
 //! tests/types/NAME.ck  → NAME.out is the full report (type checking included).
-//! tests/stage/NAME.ck  → NAME.out is the staged code (`checkers stage`), or the
+//! tests/stage/NAME.ck  → NAME.out is the staged code (`ckc stage`), or the
 //!                         report if checking fails (SPEC §8.9).
 //! tests/run/NAME.args  → run the program named on its first line (SPEC §13.6);
 //!                         NAME.out is its stdout, stderr and exit code, from
@@ -13,9 +17,10 @@
 //!                         modules they import go in subdirectories.
 //! tests/stress/NAME.args → as a run test, but with 8 threads, several times
 //!                         (CHECKERS_STRESS_RUNS, default 10): once through the
-//!                         JIT, then from one built executable, each in a fresh
-//!                         process; stdout lines are
-//!                         compared sorted, since behaviours that share no cown
+//!                         JIT (`ckc run --threads 8`), then from one executable
+//!                         built with `ckc build` (CHECKERS_THREADS=8), each in
+//!                         a fresh process; stdout lines are compared sorted,
+//!                         since behaviours that share no cown
 //!                         may print in any order (SPEC §13.5, #566, #559).
 //!                         Every .ck file in tests/stress/ is some case's program.
 //! tests/complete/NAME.ck → each `‸` in it is a cursor: NAME.out is what
@@ -828,7 +833,7 @@ fn golden() {
         });
     }
 
-    // Executables (`checkers build`): built, then run like a run case.
+    // Executables (`ckc build`): built, then run like a run case.
     for (i, (args_name, program)) in [("wc_stdin", "examples/wc.ck"), ("behaviours", "tests/run/behaviours.ck")].into_iter().enumerate() {
         let run_dir = run_dir.clone();
         pool.add((8, i), format!("build {program}"), move |_| {

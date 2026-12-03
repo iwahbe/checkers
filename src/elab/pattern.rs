@@ -66,6 +66,10 @@ pub struct PatState {
     /// Each row that reached its arm's body: the arm, and the alternatives
     /// of its `|` patterns taken, in order of their spans.
     reached_rows: Vec<(Span, Vec<Span>)>,
+    /// Each arm whose body a value reaches, as it is reached, from its
+    /// pattern to the end of its body: what a branch of the case tree
+    /// leads to (`CaseTm::arms`).
+    leaves: Vec<Span>,
     /// Checking rows no value reaches (`check_unreached`): there is no
     /// case left out, and the body of an arm already checked is skipped.
     unreached: bool,
@@ -569,6 +573,17 @@ impl Elab {
         }
     }
 
+    /// The arms reached since `pm.leaves` had `from` of them, each once.
+    fn leaves_from(&self, from: usize) -> Vec<Span> {
+        let mut out: Vec<Span> = Vec::new();
+        for s in &self.pm.leaves[from..] {
+            if !out.contains(s) {
+                out.push(*s);
+            }
+        }
+        out
+    }
+
     fn leaf(&mut self, cx: &mut Cx, rows: Vec<Row>, expected: &Val, tail: bool) -> Tm {
         let row = rows[0].clone();
         if self.pm.unreached {
@@ -589,6 +604,7 @@ impl Elab {
                 ArmBody::Rest(_, r) => r.span,
             };
             let before = self.pm.facts_before;
+            self.pm.leaves.push(row.span.to(region));
             self.probe(cx, row.span, ProbeKind::Arm, row.span.to(region), before);
             self.check_dropped(cx, &row);
         }
@@ -604,7 +620,7 @@ impl Elab {
             let t = cx.var(*occ);
             // A `ghost` field's value is `ghost` under any name (§2).
             let declared = if cx.locals[*occ].mult == Mult::Zero { Mult::Zero } else { Mult::Many };
-            let mult = self.named_mult(cx, name, &ty, *at, declared);
+            let mult = self.named_mult_from(cx, name, &ty, *at, declared, &t);
             let l = cx.define_by(name, ty, v, mult, t.clone());
             cx.locals[l].sub = cx.locals[*occ].sub;
             cx.locals[l].sub_cond = cx.locals[*occ].sub_cond;
@@ -938,6 +954,7 @@ impl Elab {
             Some((_, p)) => is_seq(p),
         };
         let mut branches = Vec::new();
+        let mut arms = Vec::new();
         for lit in &lits {
             let mut rs = Vec::new();
             for r in &rows {
@@ -956,7 +973,9 @@ impl Elab {
             let saved = cx.facts.len();
             let occ_val = cx.env[occ].clone();
             cx.assume(Self::prim_val(Prim::Eq, vec![occ_val, Val::Lit(lit.clone())]));
+            let leaves = self.pm.leaves.len();
             let body = if rs.is_empty() { Tm::Error } else { self.compile(cx, rs, expected, tail) };
+            arms.push(self.leaves_from(leaves));
             cx.facts.truncate(saved);
             branches.push((lit.clone(), body));
         }
@@ -966,9 +985,10 @@ impl Elab {
             cx.assume(Self::prim_val(Prim::Ne, vec![occ_val, Val::Lit(lit.clone())]));
         }
         let defaults: Vec<Row> = rows.iter().filter(|r| every(r)).cloned().collect();
+        let leaves = self.pm.leaves.len();
         let default = if defaults.is_empty() {
             let w = self.render_path();
-            let tyname = self.show_val(cx, &occ_ty);
+            let tyname = self.show_written(cx, &occ_ty);
             self.uncovered(cx, if w == "_" {
                 format!("every other `{tyname}`")
             } else {
@@ -978,8 +998,9 @@ impl Elab {
         } else {
             self.compile(cx, defaults, expected, tail)
         };
+        arms.push(self.leaves_from(leaves));
         cx.facts.truncate(saved);
-        Tm::Case(Rc::new(cx.var(occ)), Rc::new(CaseTm { branches: vec![], lits: branches, default: Some(default), moot: Vec::new() }))
+        Tm::Case(Rc::new(cx.var(occ)), Rc::new(CaseTm { branches: vec![], lits: branches, default: Some(default), moot: Vec::new(), arms }))
     }
 
     /// The constructor a pattern's name means: one of the type of the value
@@ -1078,7 +1099,8 @@ impl Elab {
                 let metas: Rc<[Val]> = (0..n).map(|_| self.fresh_meta_val(&outer)).collect();
                 let want = Val::TyCon(tid, metas.clone());
                 if unify(&self.g, cx.lvl(), &other, &want).is_err() {
-                    let shown = self.show_val(cx, &other);
+                    // As written (`Nat`), not what it unfolds to.
+                    let shown = self.show_written(cx, &cx.ty_of(occ));
                     let cname = self.g.cons[c0.0 as usize].name.clone();
                     let tname = self.g.tys[tid.0 as usize].name.clone();
                     let mut d = Diagnostic::error(
@@ -1104,6 +1126,8 @@ impl Elab {
         let mut branches = Vec::new();
         // Per arm, the variables that hold no resource there (#664).
         let mut moot = Vec::new();
+        // Per branch, the arms it leads to.
+        let mut arms = Vec::new();
         for c in ctors {
             let start = cx.lvl();
             let fields = self.g.cons[c.0 as usize].fields.clone();
@@ -1296,6 +1320,7 @@ impl Elab {
                     }
                 }
             }
+            let leaves = self.pm.leaves.len();
             let body = if rs.is_empty() {
                 // A case its type equations rule out needn't be covered (#209).
                 if !never {
@@ -1306,6 +1331,7 @@ impl Elab {
             } else {
                 self.compile(cx, rs, &refined, tail)
             };
+            arms.push(self.leaves_from(leaves));
             self.givens.truncate(givens_before);
             for (l, ty, refined) in retyped {
                 cx.locals[l].ty = ty;
@@ -1316,7 +1342,7 @@ impl Elab {
             cx.truncate(start);
             branches.push((c, fields.len(), body));
         }
-        Tm::Case(Rc::new(scrut), Rc::new(CaseTm { branches, lits: vec![], default: None, moot }))
+        Tm::Case(Rc::new(scrut), Rc::new(CaseTm { branches, lits: vec![], default: None, moot, arms }))
     }
 }
 
@@ -1351,7 +1377,7 @@ impl Elab {
         else {
             return false;
         };
-        let shown = self.show_val(cx, &cx.ty_of(occ));
+        let shown = self.show_written(cx, &cx.ty_of(occ));
         self.pat_err(
             Diagnostic::error("E0248", format!("this `match` takes a `{shown}` apart both with `[]` or `::` and with its constructors"), con)
                 .with_label(format!("a constructor of `{shown}`"))

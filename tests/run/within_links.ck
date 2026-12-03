@@ -114,5 +114,9 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         report "create_dirs later" (files.create_dirs b"later" root) term
         report "write later/x" (files.write b"later/x" b"x" root) term
         read "later, after" "x" later term
+        # Each operation finds the directory again: a link put in its place
+        # that leads out is refused.
+        report "replace later" (proc.exec b"sh" [b"-c", b"rm -rf links.tmp/root/later && ln -s ../outside links.tmp/root/later"] p) term
+        read "later, a link out" "secret.txt" later term
         report "cleanup" (proc.exec b"rm" [b"-rf", b"links.tmp"] p) term
         pure Success

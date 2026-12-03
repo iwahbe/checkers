@@ -1,0 +1,8 @@
+error[E0401]: this is `own (Io (own (Unit -> Io Unit)))`: an action to run exactly once, as it holds a resource, but `holds` returns `Io (Unit -> Io Unit)`, which its caller may run any number of times
+  --> closure_after_resource.ck:18:9
+   |
+18 |         pure (\_ -> close file)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^ it must be run exactly once
+   = help: declare the result `k~own (Io (own (Unit -> Io Unit)))`, so that the caller calls it exactly once
+
+closure_after_resource.ck: 1 error, 0 warnings

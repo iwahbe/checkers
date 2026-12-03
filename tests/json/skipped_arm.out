@@ -1,0 +1,26 @@
+{"kind":"diagnostic","phase":"types","path":"$ROOT/tests/json/skipped_arm.ck","start":[2,11],"end":[2,12],"severity":"error","code":"E0402","message":"`k` is `own (Unit -> Int)`, but `skips` calls it on some paths and not on others","label":null,"labels":[{"start":[3,24],"end":[3,25],"label":"`skips` doesn't call `k` here"}],"notes":[],"help":"call it exactly once on every path"}
+{"kind":"done","phase":"types"}
+{"kind":"name","path":"$ROOT/tests/json/skipped_arm.ck","start":[2,3],"end":[2,8],"class":"function","def":{"path":"$ROOT/tests/json/skipped_arm.ck","start":[2,3],"end":[2,8]},"type_def":{"path":"$ROOT/stdlib/prelude.ck","start":[8,21],"end":[8,24]},"renamable":true,"hover":"fn skips b k -> r : b~Bool, k~own (Unit -> Int), r~Int","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/skipped_arm.ck","start":[2,22],"end":[2,26],"class":"type","def":{"path":"$ROOT/stdlib/prelude.ck","start":[27,12],"end":[27,16]},"type_def":{"path":"$ROOT/stdlib/prelude.ck","start":[27,12],"end":[27,16]},"renamable":false,"hover":"export enum Bool","doc":"`False` or `True`."}
+{"kind":"name","path":"$ROOT/tests/json/skipped_arm.ck","start":[2,9],"end":[2,10],"class":"parameter","def":{"path":"$ROOT/tests/json/skipped_arm.ck","start":[2,9],"end":[2,10]},"type_def":{"path":"$ROOT/stdlib/prelude.ck","start":[27,12],"end":[27,16]},"renamable":true,"hover":"b : Bool","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/skipped_arm.ck","start":[2,35],"end":[2,39],"class":"type","def":{"path":"$ROOT/stdlib/prelude.ck","start":[32,12],"end":[32,16]},"type_def":null,"renamable":false,"hover":"export type Unit = u~()","doc":"The type with one value, `()`."}
+{"kind":"name","path":"$ROOT/tests/json/skipped_arm.ck","start":[2,43],"end":[2,46],"class":"type","def":{"path":"$ROOT/stdlib/prelude.ck","start":[8,21],"end":[8,24]},"type_def":{"path":"$ROOT/stdlib/prelude.ck","start":[8,21],"end":[8,24]},"renamable":false,"hover":"export abstract enum Int","doc":"Built-in types; their values come from literals and primitives."}
+{"kind":"name","path":"$ROOT/tests/json/skipped_arm.ck","start":[2,11],"end":[2,12],"class":"parameter","def":{"path":"$ROOT/tests/json/skipped_arm.ck","start":[2,11],"end":[2,12]},"type_def":null,"renamable":true,"hover":"k : own (Unit -> Int)","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/skipped_arm.ck","start":[2,51],"end":[2,54],"class":"type","def":{"path":"$ROOT/stdlib/prelude.ck","start":[8,21],"end":[8,24]},"type_def":{"path":"$ROOT/stdlib/prelude.ck","start":[8,21],"end":[8,24]},"renamable":false,"hover":"export abstract enum Int","doc":"Built-in types; their values come from literals and primitives."}
+{"kind":"name","path":"$ROOT/tests/json/skipped_arm.ck","start":[2,16],"end":[2,17],"class":"variable","def":{"path":"$ROOT/tests/json/skipped_arm.ck","start":[2,16],"end":[2,17]},"type_def":{"path":"$ROOT/stdlib/prelude.ck","start":[8,21],"end":[8,24]},"renamable":true,"hover":"r : Int","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/skipped_arm.ck","start":[2,20],"end":[2,21],"class":"parameter","def":{"path":"$ROOT/tests/json/skipped_arm.ck","start":[2,9],"end":[2,10]},"type_def":{"path":"$ROOT/stdlib/prelude.ck","start":[27,12],"end":[27,16]},"renamable":true,"hover":"b : Bool","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/skipped_arm.ck","start":[2,28],"end":[2,29],"class":"parameter","def":{"path":"$ROOT/tests/json/skipped_arm.ck","start":[2,11],"end":[2,12]},"type_def":null,"renamable":true,"hover":"k : own (Unit -> Int)","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/skipped_arm.ck","start":[2,49],"end":[2,50],"class":"variable","def":{"path":"$ROOT/tests/json/skipped_arm.ck","start":[2,16],"end":[2,17]},"type_def":{"path":"$ROOT/stdlib/prelude.ck","start":[8,21],"end":[8,24]},"renamable":true,"hover":"r : Int","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/skipped_arm.ck","start":[3,7],"end":[3,8],"class":"parameter","def":{"path":"$ROOT/tests/json/skipped_arm.ck","start":[2,9],"end":[2,10]},"type_def":{"path":"$ROOT/stdlib/prelude.ck","start":[27,12],"end":[27,16]},"renamable":true,"hover":"b : Bool","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/skipped_arm.ck","start":[3,14],"end":[3,15],"class":"parameter","def":{"path":"$ROOT/tests/json/skipped_arm.ck","start":[2,11],"end":[2,12]},"type_def":null,"renamable":true,"hover":"k : own (Unit -> Int)","doc":null}
+{"kind":"token","path":"$ROOT/tests/json/skipped_arm.ck","start":[0,0],"end":[0,6],"class":"keyword"}
+{"kind":"token","path":"$ROOT/tests/json/skipped_arm.ck","start":[2,0],"end":[2,2],"class":"keyword"}
+{"kind":"token","path":"$ROOT/tests/json/skipped_arm.ck","start":[2,30],"end":[2,33],"class":"keyword"}
+{"kind":"token","path":"$ROOT/tests/json/skipped_arm.ck","start":[3,4],"end":[3,6],"class":"keyword"}
+{"kind":"token","path":"$ROOT/tests/json/skipped_arm.ck","start":[3,9],"end":[3,13],"class":"keyword"}
+{"kind":"token","path":"$ROOT/tests/json/skipped_arm.ck","start":[3,19],"end":[3,23],"class":"keyword"}
+{"kind":"token","path":"$ROOT/tests/json/skipped_arm.ck","start":[3,24],"end":[3,25],"class":"number"}
+{"kind":"done","phase":"index"}
+{"kind":"done","phase":"checks"}
+{"kind":"done","phase":"proofs"}
+-- exit 1
