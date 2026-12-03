@@ -29,9 +29,9 @@ export fn write path contents fs -> r : path~Bytes, contents~Bytes, fs~Fs, r~Io 
 # An `Fs` that reaches only `dir` and what is inside it: its paths are
 # relative to `dir`, and an absolute path or one with `..` fails. It follows
 # a symbolic link that stays inside `dir`, and refuses a path whose
-# resolution leaves it. `dir` is opened when it is there, now or at the first
-# operation after, and stays that directory; until then every operation
-# fails, saying why.
+# resolution leaves it. It touches nothing itself: each operation through it
+# finds `dir` again, whatever directory is there then, and fails if `dir`
+# isn't there, isn't a directory, or leads out of `fs`.
 export fn within dir fs -> r : dir~Bytes, fs~Fs, r~Fs
     __builtin
 
