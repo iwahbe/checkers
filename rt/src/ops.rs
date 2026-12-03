@@ -740,12 +740,23 @@ impl<'a> Shower<'a> {
         }
     }
 
-    /// `(a, b, c)`: a tuple's components, the type of each by `ty`.
-    fn tuple(&mut self, w: W, ty: impl Fn(usize) -> TyRef<'a>) {
+    /// `(a, b, c)`: a tuple's first `parts` components, the type of each by
+    /// `ty`. With fewer parts than the value has words, the last part is
+    /// the rest of them (as `ck_tuple_rest` gives it): a last component
+    /// whose value is a tuple is laid out in place (§14), whatever its type,
+    /// so `(1, Pair (2, 3))` is the words of `(1, 2, 3)`.
+    fn tuple(&mut self, w: W, parts: usize, ty: impl Fn(usize) -> TyRef<'a>) {
+        let n = nfields(w);
         self.out.push('(');
         self.todo.push(Show::Text(")"));
-        for i in (0..nfields(w)).rev() {
-            self.todo.push(Show::Val(slot(w, i), 0, ty(i)));
+        for i in (0..parts).rev() {
+            if i + 1 == parts && parts < n {
+                let rest = ck_tuple_rest(w, i as W);
+                self.todo.push(Show::Release(rest));
+                self.todo.push(Show::Val(rest, 0, ty(i)));
+            } else {
+                self.todo.push(Show::Val(slot(w, i), 0, ty(i)));
+            }
             if i > 0 {
                 self.todo.push(Show::Text(", "));
             }
@@ -783,7 +794,35 @@ impl<'a> Shower<'a> {
             if !is_kind(w, K_TUPLE) {
                 return false;
             }
-            self.tuple(w, |i| ty.arg(i));
+            // The type's components, flat as the value is (a last one of a
+            // tuple type is its components, as for `(a, (b, c))`); the last
+            // of them is the rest of the value's words if the type says
+            // what that component is.
+            let n = nfields(w);
+            let mut parts: Vec<TyRef<'a>> = Vec::new();
+            let mut last = ty.clone();
+            loop {
+                let m = last.with(|t| match t {
+                    Ty::Con { args, .. } => args.len(),
+                    _ => 0,
+                });
+                if m < 2 {
+                    parts.push(last);
+                    break;
+                }
+                parts.extend((0..m - 1).map(|i| last.arg(i)));
+                let next = last.arg(m - 1);
+                if next.id() != Some(crate::desc::TUPLE) || parts.len() >= n {
+                    parts.push(next);
+                    break;
+                }
+                last = next;
+            }
+            if parts.len() >= n || parts.last().is_some_and(|t| t.id().is_none()) {
+                self.tuple(w, n, |i| parts.get(i).cloned().unwrap_or(TyRef::Borrowed(&crate::desc::UNKNOWN)));
+            } else {
+                self.tuple(w, parts.len(), |i| parts[i].clone());
+            }
             return true;
         }
         let other = crate::prog::TyInfo::default();
@@ -931,7 +970,7 @@ impl<'a> Shower<'a> {
                 return;
             }
             K_TUPLE => {
-                self.tuple(w, |_| TyRef::Borrowed(&crate::desc::UNKNOWN));
+                self.tuple(w, nfields(w), |_| TyRef::Borrowed(&crate::desc::UNKNOWN));
                 return;
             }
             K_CLO | K_PAP => "<function>".into(),
