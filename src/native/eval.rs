@@ -172,6 +172,7 @@ impl<'g> Evaluator<'g> {
                     }
                 }
                 Shown::Val(v, p, ty) => self.show_step(v, &ty, p, &mut out, &mut todo),
+                Shown::Release(v) => w::drop_w(v),
             }
         }
         out
@@ -199,11 +200,38 @@ impl<'g> Evaluator<'g> {
                     None => rt(out),
                 }
             }
-            Tm::TupleTy(ts) if w::is_ptr(v) && w::kind(v) == w::K_TUPLE && w::nfields(v) == ts.len() => {
+            Tm::TupleTy(ts) if w::is_ptr(v) && w::kind(v) == w::K_TUPLE => {
+                // The type's components, flat as the value is: a last one of
+                // a tuple type is its components, as `(a, (b, c))` is
+                // `(a, b, c)`. With fewer than the value has words, the last
+                // is the rest of them: a last component whose value is a
+                // tuple is laid out in place, whatever its type (§14).
+                let n = w::nfields(v);
+                let mut parts = ts.to_vec();
+                while parts.len() < n {
+                    let last = parts.last().cloned().map(|t| unfolded(g, &t).unwrap_or(t));
+                    match last {
+                        Some(Tm::TupleTy(us)) if us.len() >= 2 => {
+                            parts.pop();
+                            parts.extend(us.iter().cloned());
+                        }
+                        _ => break,
+                    }
+                }
+                if parts.len() < 2 || parts.len() > n {
+                    return rt(out);
+                }
                 out.push('(');
                 todo.push(Shown::Text(")"));
-                for (i, t) in ts.iter().enumerate().rev() {
-                    todo.push(Shown::Val(w::slot(v, i), 0, Rc::new(t.clone())));
+                let m = parts.len();
+                for (i, t) in parts.into_iter().enumerate().rev() {
+                    if i + 1 == m && m < n {
+                        let rest = checkers_rt::ops::ck_tuple_rest(v, i as W);
+                        todo.push(Shown::Release(rest));
+                        todo.push(Shown::Val(rest, 0, Rc::new(t)));
+                    } else {
+                        todo.push(Shown::Val(w::slot(v, i), 0, Rc::new(t)));
+                    }
                     if i > 0 {
                         todo.push(Shown::Text(", "));
                     }
@@ -686,6 +714,8 @@ enum Shown {
     Text(&'static str),
     /// A list's elements from this cell on; `first`: none written yet.
     List(W, Rc<Tm>, bool),
+    /// A new reference, held until what came before it is written.
+    Release(W),
 }
 
 /// The constructor of type `id` and its one kept field, if the type is
