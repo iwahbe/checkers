@@ -472,9 +472,15 @@ fn diagnostic_json(phase: &str, path: &std::path::Path, f: &SourceFile, d: &Diag
     let others: Vec<String> = d
         .secondary
         .iter()
-        .map(|(s, label)| {
-            let ((sl, sc), (el, ec)) = (f.line_byte(s.start), f.line_byte(s.end));
-            format!(r#"{{"start":[{sl},{sc}],"end":[{el},{ec}],"label":{}}}"#, json::string(label))
+        .map(|(s, label, elsewhere)| match elsewhere {
+            None => {
+                let ((sl, sc), (el, ec)) = (f.line_byte(s.start), f.line_byte(s.end));
+                format!(r#"{{"start":[{sl},{sc}],"end":[{el},{ec}],"label":{}}}"#, json::string(label))
+            }
+            Some(e) => {
+                let ((sl, sc), (el, ec)) = (e.file.line_byte(s.start), e.file.line_byte(s.end));
+                format!(r#"{{"path":{},"start":[{sl},{sc}],"end":[{el},{ec}],"label":{}}}"#, json::string(&e.path), json::string(label))
+            }
         })
         .collect();
     format!(
