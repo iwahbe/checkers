@@ -3225,6 +3225,61 @@ lemma mod_below_value low mode c m env senv x k : low~Lower, mode~Mode, c~Contex
         have num_value low mode c m env senv n
         have app_value low mode c m env senv (Prim Le) [mod_of x k, App (Num n) []]
 
+# ── `ite` terms ──────────────────────────────────────────────────────────────
+# What `smt.cert`'s `ite` steps (`IteThen`, `IteElse`) rely on: an `ite`
+# term is its first branch's value where its condition is true and its
+# second's where it is false, at any sort (`ite_meaning` is the `Bool`
+# case, through `term.structure`).
+
+# `(ite p a b)`.
+export transparent fn ite_of p a b -> t : p~Term, a~Term, b~Term, t~Term
+    App (Prim Ite) [p, a, b]
+
+# Where `p` is true, a closed `(ite p a b)` (one with a sort) is `a`.
+export lemma ite_then c m p a b s : c~Context, m~Model, p~Term, a~Term, b~Term, s~Sort,
+                                    term.sort_of (term.signature c) [] (ite_of p a b) == Ok s, holds c m p
+    ensures eval c m (ite_of p a b) == eval c m a
+    proof
+        have ite_closed c m p a b s
+        have holds_is c m p
+        have bool_of (eval c m p)
+        have choose_of (as_bool (eval c m p)) (eval c m a) (eval c m b)
+
+# Where `p` is false, a closed `(ite p a b)` is `b`.
+export lemma ite_else c m p a b s : c~Context, m~Model, p~Term, a~Term, b~Term, s~Sort,
+                                    term.sort_of (term.signature c) [] (ite_of p a b) == Ok s, fails c m p
+    ensures eval c m (ite_of p a b) == eval c m b
+    proof
+        have ite_closed c m p a b s
+        have holds_is c m p
+        have bool_of (eval c m p)
+        have choose_of (as_bool (eval c m p)) (eval c m a) (eval c m b)
+
+# A closed `(ite p a b)`'s value is `choose`'s of its parts': `p`, `a`
+# and `b` are closed too, so `eval` is `value` at each.
+lemma ite_closed c m p a b s : c~Context, m~Model, p~Term, a~Term, b~Term, s~Sort,
+                               term.sort_of (term.signature c) [] (ite_of p a b) == Ok s
+    ensures eval c m (ite_of p a b) == choose (as_bool (eval c m p)) (eval c m a) (eval c m b)
+    proof
+        let sig = term.signature c
+        let t = ite_of p a b
+        have term.sort_of_app sig [] (Prim Ite) [p, a, b]
+        have term.sorts_of_cons sig [] p [a, b]
+        have term.sorts_of_cons sig [] a [b]
+        have term.sorts_of_cons sig [] b []
+        let low = level AsGiven c m m.fuel
+        have closed c t
+        have closed c p and closed c a and closed c b
+        have eval_is c m t
+        have eval_is c m p
+        have eval_is c m a
+        have eval_is c m b
+        have eval c m t == value low AsGiven c m [] [] t
+        have eval c m p == value low AsGiven c m [] [] p
+        have eval c m a == value low AsGiven c m [] [] a
+        have eval c m b == value low AsGiven c m [] [] b
+        have ite_value low AsGiven c m [] [] p a b
+
 # Congruence: one head applied to arguments of the same sorts, whose
 # values (or lack of one) are the same, gives the same value (or the same
 # lack of one).
