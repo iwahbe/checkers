@@ -4061,7 +4061,7 @@ impl Elab {
                     Some(b) => Some(self.rest_calls(b, d)?),
                     None => None,
                 };
-                Some(Tm::Case(s.clone(), Rc::new(CaseTm { branches, lits, default, moot: Vec::new() })))
+                Some(Tm::Case(s.clone(), Rc::new(CaseTm { branches, lits, default, moot: Vec::new(), arms: Vec::new() })))
             }
             Tm::Let(x, m, ty, v, b) => {
                 if uses(ty) || uses(v) {
