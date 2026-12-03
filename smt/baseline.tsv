@@ -5760,7 +5760,7 @@ std.decimal/0dfe509210db91f6	valid/unsat
 std.decimal/0e7182a2043d0f7f	valid/unsat
 std.decimal/0ebedc2ff97b1f0d	unknown(out-of-work)/sat
 std.decimal/1071c78851a315a2	unknown(incomplete)/unsat
-std.decimal/113ecccce463184b	unknown(incomplete)/unsat
+std.decimal/113ecccce463184b	valid/unsat
 std.decimal/11676110bb99bfb8	valid/unsat
 std.decimal/11977e7cfaeca229	valid/unsat
 std.decimal/1382918da4920f13	valid/unsat
@@ -5803,7 +5803,7 @@ std.decimal/2bbba7efe8a2d2c3	unknown(incomplete)/unsat
 std.decimal/2dd8e99821b92159	valid/unsat
 std.decimal/2f1c21459a181a22	valid/unsat
 std.decimal/2f7839389668a6f1	valid/unsat
-std.decimal/2fad0f73dd61b49c	unknown(incomplete)/unsat
+std.decimal/2fad0f73dd61b49c	valid/unsat
 std.decimal/2fdac06512e67110	unknown(incomplete)/unsat
 std.decimal/313228e8cf51e570	unknown(incomplete)/unsat
 std.decimal/3193a39545ae3062	valid/unsat
@@ -5818,7 +5818,7 @@ std.decimal/3773658082ffef31	valid/unsat
 std.decimal/3881fac786e6e63e	valid/unsat
 std.decimal/38842998f437d1e2	unknown(incomplete)/sat
 std.decimal/3a62070ceb24c88d	unknown(incomplete)/unsat
-std.decimal/3e64355c6bf0f125	unknown(incomplete)/unsat
+std.decimal/3e64355c6bf0f125	valid/unsat
 std.decimal/3ef9532ae24ae3bc	valid/unsat
 std.decimal/3f7c661b5ad3350c	unknown(incomplete)/unsat
 std.decimal/3fac8b2cf2d4dc59	valid/unsat
@@ -5833,14 +5833,14 @@ std.decimal/46d6bba51c6bf2c6	unknown(incomplete)/unknown
 std.decimal/46fa71cc5d328482	unknown(incomplete)/unsat
 std.decimal/47f816f6f3a69f0c	valid/unsat
 std.decimal/48f55d3040cb9341	valid/unsat
-std.decimal/49ee7bb49814ff15	unknown(incomplete)/unsat
+std.decimal/49ee7bb49814ff15	valid/unsat
 std.decimal/4a504583a8a9adb6	unknown(incomplete)/unknown
 std.decimal/4a9deb26332b7f18	unknown(incomplete)/unsat
 std.decimal/4b58986c9393537f	unknown(incomplete)/unknown
 std.decimal/4bb8c92052e1ab4a	unknown(incomplete)/sat
 std.decimal/4bbc573d8cb02ff2	unknown(incomplete)/unsat
 std.decimal/4bed7b865f35dbba	unknown(out-of-work)/sat
-std.decimal/4d0cdd4534842ff5	unknown(incomplete)/unsat
+std.decimal/4d0cdd4534842ff5	valid/unsat
 std.decimal/4d7a52058f8f7c8d	unknown(incomplete)/sat
 std.decimal/4f7df63b3f7fa7c5	unknown(incomplete)/unsat
 std.decimal/4fac379d08996008	unknown(incomplete)/unsat
@@ -5853,7 +5853,7 @@ std.decimal/556e7c4d90366fe1	valid/unsat
 std.decimal/5698d64bb603ea88	valid/unsat
 std.decimal/5968fb4b6295b2ef	valid/unsat
 std.decimal/5c4cdcee7fd8b1fe	valid/unsat
-std.decimal/5c98dd0e25824f26	unknown(incomplete)/unsat
+std.decimal/5c98dd0e25824f26	valid/unsat
 std.decimal/5c993323b95ef029	valid/unsat
 std.decimal/5d71b009acb1e091	unknown(incomplete)/unsat
 std.decimal/5d757e70b9652ff8	unknown(incomplete)/unsat
@@ -5867,7 +5867,7 @@ std.decimal/626ff9832d608bcd	valid/unsat
 std.decimal/628c812ceed579f9	valid/unsat
 std.decimal/634d5d9df5eb7c33	valid/unsat
 std.decimal/63d8c30b63435301	valid/unsat
-std.decimal/64134c1da15b4e22	unknown(incomplete)/unsat
+std.decimal/64134c1da15b4e22	valid/unsat
 std.decimal/646adfab76ba2d4d	unknown(incomplete)/sat
 std.decimal/64b791b616407d34	valid/unsat
 std.decimal/6749a2f945e83077	unknown(incomplete)/sat
@@ -5886,7 +5886,7 @@ std.decimal/6d53030adf1e1ff1	valid/unsat
 std.decimal/6d99008d05917565	unknown(incomplete)/unsat
 std.decimal/6da85dca51d6c805	unknown(incomplete)/unsat
 std.decimal/6e51774e64d2c14a	unknown(incomplete)/unsat
-std.decimal/6eeb3fd81c55b9ce	unknown(incomplete)/unsat
+std.decimal/6eeb3fd81c55b9ce	valid/unsat
 std.decimal/70524556a6d5dda2	unknown(incomplete)/unsat
 std.decimal/7071792a6056d824	valid/unsat
 std.decimal/7189d1b786d57898	valid/unsat
@@ -5909,7 +5909,7 @@ std.decimal/85be6e92693c7cd7	valid/unsat
 std.decimal/8602e9337be29495	unknown(out-of-work)/unsat
 std.decimal/8621c4075fb7fc41	unknown(incomplete)/unknown
 std.decimal/863aa1d84214f55d	valid/unsat
-std.decimal/863e271e69eeb3d5	unknown(incomplete)/unsat
+std.decimal/863e271e69eeb3d5	valid/unsat
 std.decimal/86ed174731071256	unknown(incomplete)/sat
 std.decimal/87f034103c170bd6	valid/unsat
 std.decimal/888615068dc027d8	valid/unsat
@@ -5960,7 +5960,7 @@ std.decimal/b2222ffe5bb3be64	unknown(incomplete)/unsat
 std.decimal/b28171b05221de0d	valid/unsat
 std.decimal/b2acd7450a060af5	unknown(incomplete)/unsat
 std.decimal/b3675c0da514b56f	unknown(incomplete)/unsat
-std.decimal/b3783be2982504b1	unknown(incomplete)/unsat
+std.decimal/b3783be2982504b1	valid/unsat
 std.decimal/b474f2ab52efaca1	unknown(incomplete)/unsat
 std.decimal/b6867f3a249f0e57	unknown(incomplete)/unsat
 std.decimal/b6fb703b352fba7c	unknown(incomplete)/unsat
@@ -5973,11 +5973,11 @@ std.decimal/bb119313cf1afb87	valid/unsat
 std.decimal/bb4414a7532445ae	unknown(incomplete)/unsat
 std.decimal/bb7108c559c74a7e	unknown(incomplete)/sat
 std.decimal/bd7061550b455655	unknown(incomplete)/unsat
-std.decimal/be5205801b6fa5f0	unknown(incomplete)/unsat
+std.decimal/be5205801b6fa5f0	valid/unsat
 std.decimal/be76b60a5a1e3f8a	valid/unsat
 std.decimal/beacf024f9545d9e	unknown(incomplete)/unsat
 std.decimal/bf1b6b81227b10b5	unknown(incomplete)/sat
-std.decimal/bf6775af46d14a85	unknown(incomplete)/unsat
+std.decimal/bf6775af46d14a85	valid/unsat
 std.decimal/bf6f6b3f592518f9	unknown(incomplete)/unsat
 std.decimal/bfe3af5ee845970b	valid/unsat
 std.decimal/c0901b62c617e22d	unknown(incomplete)/unsat
@@ -6033,7 +6033,7 @@ std.decimal/e561fb9d403575ed	valid/unsat
 std.decimal/e5f37b2b5e9b2cf7	unknown(out-of-work)/unsat
 std.decimal/e5fc234c63a9e25d	unknown(out-of-work)/unsat
 std.decimal/e6d6085e7ed7ece4	valid/unsat
-std.decimal/e8262f5ef5942e2f	unknown(incomplete)/unsat
+std.decimal/e8262f5ef5942e2f	valid/unsat
 std.decimal/e8a2afd1347b1e40	unknown(incomplete)/unsat
 std.decimal/e95abd349d32c190	valid/unsat
 std.decimal/e96d41f0e0156f0e	unknown(incomplete)/unsat
@@ -6044,7 +6044,7 @@ std.decimal/ea7cbee45022fee0	unknown(incomplete)/unsat
 std.decimal/eb45fcc95140ac18	unknown(incomplete)/sat
 std.decimal/ec148d4768a3f995	valid/unsat
 std.decimal/ec26f2af3ff53df6	valid/unsat
-std.decimal/ed989b98567a99e2	unknown(incomplete)/unsat
+std.decimal/ed989b98567a99e2	valid/unsat
 std.decimal/edea47d879a02939	valid/unsat
 std.decimal/eee4e9680563040d	unknown(incomplete)/sat
 std.decimal/ef291911b2139e40	unknown(incomplete)/unknown
@@ -6055,7 +6055,7 @@ std.decimal/f223f6e78cdb1150	unknown(incomplete)/unsat
 std.decimal/f24d7531a07da5ce	valid/unsat
 std.decimal/f328a868d1b5cf64	unknown(incomplete)/unsat
 std.decimal/f34a8148318852e4	valid/unsat
-std.decimal/f5fe33143900988e	unknown(incomplete)/unsat
+std.decimal/f5fe33143900988e	valid/unsat
 std.decimal/f7f91ba7f1d71bed	valid/unsat
 std.decimal/f84671d2324cf055	valid/unsat
 std.decimal/f87fe90a2562c7ae	unknown(incomplete)/unsat
@@ -6071,7 +6071,7 @@ std.decimal/fc3eb592b4241c87	unknown(incomplete)/unsat
 std.decimal/fc5dbf5d0f8eb9f6	unknown(incomplete)/unsat
 std.decimal/fc9dd01d86ea7005	unknown(incomplete)/unsat
 std.decimal/fcb35b1153e0066a	unknown(incomplete)/unsat
-std.decimal/fe57c887122fe4b2	unknown(incomplete)/unsat
+std.decimal/fe57c887122fe4b2	valid/unsat
 std.decimal/fe9e0d7ca6f4398c	valid/unsat
 std.decimal/feb77638d41722c2	unknown(incomplete)/sat
 std.decimal/fed5dbeb8993e76b	unknown(incomplete)/unsat
@@ -8459,7 +8459,7 @@ std.string/414567e4f784e987	valid/unsat
 std.string/41bc0c6a7edd9edd	valid/unsat
 std.string/4252abe3fdc9877f	valid/unsat
 std.string/4590249079bc10e6	valid/unsat
-std.string/46bf133cd9c6877b	unknown(incomplete)/unsat
+std.string/46bf133cd9c6877b	valid/unsat
 std.string/477d9ef274ce32fb	valid/unsat
 std.string/4c28703bb34e925a	valid/unsat
 std.string/4cd04556d5268824	valid/unsat
@@ -8582,7 +8582,7 @@ std.string/ad86bc690cc34aba	valid/unsat
 std.string/aeccb53fde16a17a	unknown(incomplete)/sat
 std.string/b098c6d2cb5edf37	valid/unsat
 std.string/b17a2798413b6da1	unknown(incomplete)/unsat
-std.string/b18160499ce8788a	unknown(incomplete)/unsat
+std.string/b18160499ce8788a	valid/unsat
 std.string/b34e1c61c5782c38	unknown(incomplete)/unsat
 std.string/b4d5a868a0189a5b	unknown(incomplete)/unsat
 std.string/b557fb15e95ebd94	valid/unsat
@@ -8698,7 +8698,7 @@ std.time/80e72fb85424810d	valid/unsat
 std.time/8573ef75882fbd6a	unknown(incomplete)/sat
 std.time/9936db28b5b4642c	valid/unsat
 std.time/9dbcb244796aa056	unknown(incomplete)/unsat
-std.time/a886b61e8294e7d8	unknown(incomplete)/unsat
+std.time/a886b61e8294e7d8	valid/unsat
 std.time/bbfc6990f944a133	valid/unsat
 std.time/c2a6bfeaf008b2e9	valid/unsat
 std.time/cac6275866d8400c	unknown(incomplete)/unsat
