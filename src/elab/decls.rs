@@ -1936,8 +1936,8 @@ impl Elab {
     /// (a function a refinement calls) is left as it is. `open` holds the
     /// definitions being unfolded that can reach themselves: a recursive
     /// type function stuck on a variable is left as it is inside its own
-    /// unfolding, so the unfolding ends; the checks take such a call as
-    /// possibly using its arguments negatively.
+    /// unfolding, so the unfolding ends; the checks take its arguments
+    /// where its parameters put them (`def_polarity`).
     fn unfold_types(&self, t: &Tm, depth: usize, open: &mut Vec<DefId>) -> Tm {
         if let Some(d) = crate::core::head_def(t) {
             let info = &self.g.defs[d.0 as usize];
@@ -1960,6 +1960,130 @@ impl Elab {
             }
         }
         t.map_sub(|x, k| self.unfold_types(x, depth + k, open))
+    }
+
+    /// The polarity of the parameters of `d`, a definition a type holds
+    /// as a call left stuck by `unfold_types`: for each parameter, whether
+    /// it is strictly positive, and whether it occurs only negatively, in
+    /// what `d` gives (SPEC §5.2). Worked out as a type's parameters are,
+    /// a fixpoint starting from both, over `d` and the recursive functions
+    /// giving types that its body reaches, each call to one of them taken
+    /// at the polarity found so far. Anything else promises nothing: a
+    /// definition with no body, one giving no type, a class's type.
+    pub(crate) fn def_polarity(&self, d: DefId) -> ParamPolarity {
+        if let Some(p) = self.def_polarity.borrow().get(&d) {
+            return p.clone();
+        }
+        let arity = |e: DefId| {
+            let mut n = 0;
+            let mut t = &self.g.defs[e.0 as usize].ty;
+            while let Tm::Pi(_, _, _, _, b, _) = t {
+                n += 1;
+                t = b;
+            }
+            n
+        };
+        let open = |e: DefId| {
+            let info = &self.g.defs[e.0 as usize];
+            info.body.is_some() && crate::core::is_type_former(&info.ty) && self.g.assoc_def(e).is_none() && self.reaches_itself(e)
+        };
+        if !open(d) {
+            let n = arity(d);
+            return (vec![false; n], vec![false; n]);
+        }
+        // `d` and the recursive functions giving types that it reaches
+        // through functions giving types: only those are unfolded, so only
+        // calls of those are left stuck.
+        let mut group = vec![d];
+        let mut seen = BTreeSet::from([d]);
+        let mut k = 0;
+        while k < group.len() {
+            let mut out = Vec::new();
+            if let Some(b) = &self.g.defs[group[k].0 as usize].body {
+                crate::core::defs_in(b, &mut out);
+            }
+            for e in out {
+                let info = &self.g.defs[e.0 as usize];
+                if seen.insert(e) && info.body.is_some() && crate::core::is_type_former(&info.ty) {
+                    group.push(e);
+                }
+            }
+            k += 1;
+        }
+        group.retain(|e| *e == d || open(*e));
+        // Each one's body, as `unfold_types` gives a call of it on its
+        // parameters.
+        let bodies: Vec<(usize, Tm)> = group
+            .iter()
+            .map(|e| {
+                let n = arity(*e);
+                let mut t = Tm::Def(*e);
+                let mut ty = &self.g.defs[e.0 as usize].ty;
+                let mut k = 0;
+                while let Tm::Pi(_, m, i, _, b, _) = ty {
+                    t = Tm::App(Rc::new(t), Rc::new(Tm::Var(n - 1 - k)), *i, *m, crate::core::Pos::NONE);
+                    ty = b;
+                    k += 1;
+                }
+                (n, self.unfold_types(&t, n, &mut Vec::new()))
+            })
+            .collect();
+        for ((n, _), e) in bodies.iter().zip(&group) {
+            self.def_polarity.borrow_mut().insert(*e, (vec![true; *n], vec![true; *n]));
+        }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for ((n, body), e) in bodies.iter().zip(&group) {
+                let pos: Vec<bool> = (0..*n).map(|p| self.var_positive(body, n - 1 - p, true)).collect();
+                let neg: Vec<bool> = (0..*n).map(|p| self.var_negative(body, n - 1 - p, true)).collect();
+                let now = (pos, neg);
+                if self.def_polarity.borrow().get(e) != Some(&now) {
+                    changed = true;
+                    self.def_polarity.borrow_mut().insert(*e, now);
+                }
+            }
+        }
+        self.def_polarity.borrow()[&d].clone()
+    }
+
+    /// The arguments of a call `t` with definition `d` at its head, each
+    /// with whether `d` holds it strictly positively and whether only
+    /// negatively (`def_polarity`).
+    fn def_args<'t>(&self, d: DefId, t: &'t Tm) -> Vec<(&'t Tm, bool, bool)> {
+        let (pos, neg) = self.def_polarity(d);
+        let (_, args) = t.spine();
+        args.into_iter()
+            .enumerate()
+            .map(|(k, a)| (&**a, pos.get(k).copied().unwrap_or(false), neg.get(k).copied().unwrap_or(false)))
+            .collect()
+    }
+
+    /// The function giving a type, left stuck by `unfold_types`, whose
+    /// argument holding `me` is why `t` fails `ty_positive`, if that
+    /// (rather than an `->` or a type constructor) is the first reason.
+    fn def_holder(&self, t: &Tm, me: TyId) -> Option<DefId> {
+        // `Some(None)`: `t` fails for another reason first.
+        fn go(el: &Elab, t: &Tm, me: TyId) -> Option<Option<DefId>> {
+            if el.ty_positive(t, me) {
+                return None;
+            }
+            match t {
+                Tm::Pi(_, _, _, a, b, _) if !occurs_ty(a, me) => go(el, b, me),
+                Tm::TyConApp(t2, args) if *t2 != me => {
+                    let positive = el.g.tys[t2.0 as usize].positive.clone();
+                    args.iter().enumerate().find_map(|(k, a)| if positive.get(k).copied().unwrap_or(false) { go(el, a, me) } else { occurs_ty(a, me).then_some(None) })
+                }
+                Tm::TupleTy(ts) => ts.iter().find_map(|a| go(el, a, me)),
+                Tm::Case(s, c) if !occurs_ty(s, me) => case_arms(c).find_map(|(_, b)| go(el, b, me)),
+                Tm::App(..) => match t.spine().0 {
+                    Tm::Def(d) => el.def_args(*d, t).into_iter().find_map(|(a, p, _)| if p { go(el, a, me) } else { occurs_ty(a, me).then_some(Some(*d)) }),
+                    _ => Some(None),
+                },
+                _ => Some(None),
+            }
+        }
+        go(self, t, me).flatten()
     }
 
     /// The first definition in `t`, over `depth` variables, that gives a
@@ -2076,6 +2200,10 @@ impl Elab {
                     } else if let Some(f) = self.param_holder(t, me, &self.g.tys[tid.0 as usize].params.clone(), n) {
                         Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, a parameter, which may use it in a negative position"), d.span)
                             .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `List`; `{f}` could be any type constructor, so nothing is known of how it uses its argument"))
+                    } else if let Some(f) = self.def_holder(t, me) {
+                        let f = self.g.defs[f.0 as usize].name.clone();
+                        Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, which may use it in a negative position"), d.span)
+                            .with_help(format!("a recursive type may appear only where it is strictly positive; `{f}` uses that parameter to the left of an `->`"))
                     } else { match self.unmarked_holder(t, me) {
                         // Inside a type constructor that doesn't promise positivity.
                         Some(h) => {
@@ -2142,6 +2270,12 @@ impl Elab {
                 })
             }
             Tm::TupleTy(ts) => ts.iter().all(|a| self.var_positive(a, idx, pos)),
+            // A function giving a type, left stuck, holds each argument
+            // where its parameter puts it.
+            Tm::App(..) if matches!(t.spine().0, Tm::Def(_)) => {
+                let Tm::Def(d) = t.spine().0 else { unreachable!() };
+                self.def_args(*d, t).into_iter().all(|(a, p, _)| if p { self.var_positive(a, idx, pos) } else { !occurs_var(a, idx) })
+            }
             // A type constructor parameter applied (M25) promises nothing
             // about its argument.
             Tm::App(..) => {
@@ -2175,6 +2309,18 @@ impl Elab {
                 })
             }
             Tm::TupleTy(ts) => ts.iter().all(|a| self.var_negative(a, idx, pos)),
+            Tm::App(..) if matches!(t.spine().0, Tm::Def(_)) => {
+                let Tm::Def(d) = t.spine().0 else { unreachable!() };
+                self.def_args(*d, t).into_iter().all(|(a, p, n)| {
+                    if p {
+                        self.var_negative(a, idx, pos)
+                    } else if n {
+                        self.var_negative(a, idx, !pos)
+                    } else {
+                        !occurs_var(a, idx)
+                    }
+                })
+            }
             Tm::App(..) => {
                 let (h, args) = t.spine();
                 self.var_negative(h, idx, pos) && args.iter().all(|a| !occurs_var(a, idx))
@@ -2266,6 +2412,10 @@ impl Elab {
                 })
             }
             Tm::TupleTy(ts) => ts.iter().all(|a| self.ty_positive(a, me)),
+            Tm::App(..) if matches!(t.spine().0, Tm::Def(_)) => {
+                let Tm::Def(d) = t.spine().0 else { unreachable!() };
+                self.def_args(*d, t).into_iter().all(|(a, p, _)| if p { self.ty_positive(a, me) } else { !occurs_ty(a, me) })
+            }
             Tm::App(..) => {
                 let (h, args) = t.spine();
                 self.ty_positive(h, me) && args.iter().all(|a| !occurs_ty(a, me))
