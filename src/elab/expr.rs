@@ -2467,19 +2467,39 @@ impl Elab {
         (Tm::PrimApp(Prim::Forall, vec![body]), b)
     }
 
-    /// `have h a b …` for a named precondition `h` (#632): its `forall`s'
-    /// variables filled in, left to right, the rest a fact.
-    fn have_hyp(&mut self, cx: &mut Cx, e: &Expr, name: &str, fact: Val, args: &[&Expr]) {
-        let mut args = args.to_vec();
+    /// `have h a b …` for a named precondition `h` (#632), or a lemma `h`
+    /// taking `lemma_args` arguments (#635): its `forall`s' variables
+    /// filled in, left to right, the rest a fact. `base` is `h` with the
+    /// lemma's arguments, before the values.
+    #[allow(clippy::too_many_arguments)]
+    fn have_hyp(&mut self, cx: &mut Cx, e: &Expr, base: Span, name: &str, lemma_args: Option<usize>, fact: Val, args: &[&Expr]) {
+        let given = args.to_vec();
+        let mut args = given.clone();
         args.reverse();
         let t = quote(&self.g, cx.lvl(), &fact);
         let mut unfilled = false;
         let r = self.fill_forall(cx, &t, &mut args, &mut unfilled);
         if !args.is_empty() {
-            self.err(
-                Diagnostic::error("E0290", format!("`{name}` has fewer variables than the values given here"), e.span)
-                    .with_help(format!("give one value for each variable of `{name}`'s `forall`s, left to right")),
-            );
+            // The values its `forall`s took, then those too many (#978).
+            let used = given.len() - args.len();
+            let extra = given[used].span.to(given[given.len() - 1].span);
+            let vars = super::classes::count(used, "variable");
+            let msg = match lemma_args {
+                Some(n) if used == 0 => {
+                    format!("`{name}` takes {}, and its conclusion has no `forall` to give values to", super::classes::count(n, "argument"))
+                }
+                Some(n) => format!("`{name}` takes {}, and its conclusion's `forall`s have {vars}", super::classes::count(n, "argument")),
+                None if used == 0 => format!("`{name}` has no `forall` to give values to"),
+                None => format!("`{name}`'s `forall`s have {vars}"),
+            };
+            let label = if args.len() == 1 { "a value too many".to_string() } else { format!("{} values too many", args.len()) };
+            let mut d = Diagnostic::error("E0290", msg, extra).with_label(label);
+            let kept = Span { start: base.start, end: if used == 0 { base.end } else { given[used - 1].span.end } };
+            let text = self.src_text(kept);
+            if !text.contains('\n') {
+                d = d.with_help(format!("remove {}: `have {text}`", if args.len() == 1 { "it" } else { "them" }));
+            }
+            self.err(d);
             return;
         }
         if unfilled {
@@ -2591,7 +2611,7 @@ impl Elab {
             if let ExprKind::Var(n) = &h.kind {
                 if cx.lookup(n).is_none() {
                     if let Some((_, fact)) = self.cur_hyps.iter().find(|(x, _)| x == n).cloned() {
-                        self.have_hyp(cx, e, n, fact, &args);
+                        self.have_hyp(cx, e, h.span, n, None, fact, &args);
                         return;
                     }
                 }
@@ -2627,7 +2647,8 @@ impl Elab {
                     });
                     if !extra.is_empty() {
                         let name = self.g.defs[d.0 as usize].name.to_string();
-                        self.have_hyp(cx, e, &name, fact, &extra);
+                        let n = spec.n_binders - spec.n_implicit - spec.inner.len();
+                        self.have_hyp(cx, e, e.span, &name, Some(n), fact, &extra);
                         return;
                     }
                     cx.assume(fact);
@@ -2694,10 +2715,25 @@ impl Elab {
         fn has_forall(t: &Tm) -> bool {
             matches!(t, Tm::PrimApp(Prim::Forall, _)) || t.any_sub(|x, _| has_forall(x))
         }
-        let concludes_forall = spec.ensures.as_ref().is_some_and(|p| has_forall(&p.tm));
         let n = spec.n_binders - spec.n_implicit - spec.inner.len();
-        if !concludes_forall || spine.len() <= n {
+        if spec.ensures.is_none() || spine.len() <= n {
             return (e, Vec::new());
+        }
+        // Values after the lemma's arguments are its conclusion's `forall`s'
+        // (#912), or values too many (E0290, #978), unless its result is a
+        // function they are arguments of.
+        let concludes_forall = spec.ensures.as_ref().is_some_and(|p| has_forall(&p.tm));
+        if !concludes_forall {
+            let mut ty = eval(&self.g, &crate::core::Env::default(), &self.g.defs[d.0 as usize].ty);
+            for k in 0..spec.n_binders {
+                match self.force(&ty) {
+                    Val::Pi(_, _, _, _, clo, _) => ty = apply_closure(&self.g, &clo, Val::var(cx.lvl() + k)),
+                    _ => return (e, Vec::new()),
+                }
+            }
+            if matches!(self.force(&ty), Val::Pi(..)) {
+                return (e, Vec::new());
+            }
         }
         // `spine` is outermost first: the last `spine.len() - n` applications
         // give the extra values.

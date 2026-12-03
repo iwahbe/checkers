@@ -1,0 +1,29 @@
+error[E0290]: `h` has no `forall` to give values to
+  --> have_extra.ck:10:12
+   |
+10 |     have h x
+   |            ^ a value too many
+   = help: remove it: `have h`
+
+error[E0290]: `plain` takes 1 argument, and its conclusion has no `forall` to give values to
+  --> have_extra.ck:16:22
+   |
+16 |         have plain y 3
+   |                      ^ a value too many
+   = help: remove it: `have plain y`
+
+error[E0290]: `plain` takes 1 argument, and its conclusion has no `forall` to give values to
+  --> have_extra.ck:17:22
+   |
+17 |         have plain y 3 4
+   |                      ^^^ 2 values too many
+   = help: remove them: `have plain y`
+
+error[E0290]: `one_var` takes 1 argument, and its conclusion's `forall`s have 1 variable
+  --> have_extra.ck:18:26
+   |
+18 |         have one_var y 1 2
+   |                          ^ a value too many
+   = help: remove it: `have one_var y 1`
+
+have_extra.ck: 4 errors, 0 warnings
