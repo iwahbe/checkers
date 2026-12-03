@@ -2760,6 +2760,21 @@ impl Elab {
         Mult::One
     }
 
+    /// `named_mult` for a name bound to the value of `from` (a term at the
+    /// current level): a part of a parameter declared without `own` holds
+    /// no resource through the type variables of `own` parameters, since
+    /// its callers give it none (§8.4). Only a type that is a resource
+    /// itself (`File`) makes it `own`.
+    pub fn named_mult_from(&mut self, cx: &Cx, name: &str, ty: &Val, span: Span, declared: Mult, from: &Tm) -> Mult {
+        if !part_of_plain_param(cx, from, cx.lvl()) {
+            return self.named_mult(cx, name, ty, span, declared);
+        }
+        let tyvars = std::mem::take(&mut self.own_tyvars);
+        let mult = self.named_mult(cx, name, ty, span, declared);
+        self.own_tyvars = tyvars;
+        mult
+    }
+
     /// A resource's type for a message: a computed type (`pipe_end Pipe`) is
     /// shown as what it computes to (`File`); an alias keeps its name.
     pub fn show_resource(&self, cx: &Cx, ty: &Val) -> String {
@@ -4543,5 +4558,28 @@ pub fn once_fn(t: &Tm) -> Tm {
     match t {
         Tm::Pi(x, m, Icit::Expl, a, b, _) => Tm::Pi(x.clone(), *m, Icit::Expl, a.clone(), Rc::new(once_fn(b)), true),
         other => other.clone(),
+    }
+}
+
+/// Whether `t`, a term at level `at`, is a parameter of the current
+/// function declared without `own`, or a part of one: a field read of it,
+/// a part a `match` on it takes, a `let` of either.
+fn part_of_plain_param(cx: &Cx, t: &Tm, at: usize) -> bool {
+    match t {
+        Tm::Var(i) => {
+            let Some(l) = at.checked_sub(1 + i) else { return false };
+            let local = &cx.locals[l];
+            if local.mult != Mult::Many {
+                return false;
+            }
+            match (&local.part_of, &local.def) {
+                (Some(whole), _) => part_of_plain_param(cx, whole, l),
+                (None, _) if local.bound => local.param.is_some(),
+                (None, Some(def)) => part_of_plain_param(cx, def, l),
+                (None, None) => false,
+            }
+        }
+        Tm::Field(x, ..) | Tm::Proj(x, ..) => part_of_plain_param(cx, x, at),
+        _ => false,
     }
 }
