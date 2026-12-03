@@ -517,6 +517,8 @@ pub struct WellKnown {
     pub false_con: Option<ConId>,
     /// The prelude's `Nat`, a refinement alias of `Int` (#609).
     pub nat: Option<DefId>,
+    /// The prelude's `Unit`, the empty tuple's type as it is shown.
+    pub unit: Option<DefId>,
     pub int: Option<TyId>,
     pub string: Option<TyId>,
     /// `Bytes`, the prelude's alias of `Array U8` (#624).
@@ -2825,7 +2827,10 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
         Tm::Lit(Lit::Big(n)) => n.to_string(),
         Tm::Lit(Lit::Str(s)) => format!("{s:?}"),
         Tm::Lit(Lit::Bytes(b)) => format!("b{:?}", String::from_utf8_lossy(b)),
-        Tm::TupleTy(ts) if ts.is_empty() => "Unit".into(),
+        Tm::TupleTy(ts) if ts.is_empty() => match g.well_known.unit {
+            Some(d) => global(Marked::Def(d), "Unit"),
+            None => "Unit".into(),
+        },
         Tm::TupleTy(ts) | Tm::Tuple(ts) => {
             format!("({})", ts.iter().map(|x| show_prec(g, ns, x, 0)).collect::<Vec<_>>().join(", "))
         }

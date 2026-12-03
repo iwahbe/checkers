@@ -127,7 +127,9 @@ impl Elab {
     /// Unused declarations, constructors and fields of the modules `own`
     /// (the program's own, #633); `root` is the module checked.
     pub fn unused(&self, root: &str, own: &[String]) -> Unused {
-        let program = self.modules.get(root).is_some_and(|m| m.values.contains_key("main"));
+        let main = self.modules.get(root).and_then(|m| m.values.get("main").copied());
+        let program = main.is_some();
+        let main = main.map(|s| self.named_sym(s)).unwrap_or_default();
         // Neither `main` nor any export: nothing says what the module is
         // for, so each declaration is a root (#633 h).
         let scratch = !program && self.decl_table.get(root).is_none_or(|v| v.iter().all(|e| !e.export));
@@ -306,7 +308,7 @@ impl Elab {
                     users.dedup();
                     let shown = Some(name_of(t)).filter(|n| !n.is_empty()).unwrap_or_else(|| name.to_string());
                     let mut d = Diagnostic::warning("W020", format!("{} `{shown}` is never used", e.what), *at)
-                        .with_label(if program { "neither `main` nor an export reaches it" } else { "nothing exported reaches it" });
+                        .with_label(if program { format!("neither `{main}` nor an export reaches it") } else { "nothing exported reaches it".to_string() });
                     if !users.is_empty() {
                         let list = users.iter().map(|u| format!("`{u}`")).collect::<Vec<_>>().join(", ");
                         let them = if users.len() == 1 { "it is unused too" } else { "they are unused too" };

@@ -75,7 +75,7 @@ impl Elab {
 
     /// `note_rec_call`, its arguments' values known.
     pub(super) fn note_rec_call_at(&mut self, cx: &Cx, caller: DefId, callee: DefId, args: Vec<Val>, span: Span, via: Option<String>) {
-        let name = self.g.defs[caller.0 as usize].name.to_string();
+        let name = self.named_def(caller);
         let at = self.keep_obligation(cx, span, ObKind::Measure { func: name, measure: String::new(), via }, String::new(), Val::Error);
         self.rec_calls.push(NotedCall { caller, callee, args, at });
     }
@@ -445,13 +445,13 @@ impl Elab {
         let (head, arg, j) = self.elem_cond_at.get(&cond)?;
         let &(d, k, _) = self.elem_conds[cond as usize].first()?;
         let j = *j;
-        let rec = self.fn_meta.get(&rec).map(|m| m.name.clone()).unwrap_or_default();
+        let rec = self.named_def(rec);
         let params = self.fn_meta.get(&d).map(|m| m.params.clone()).unwrap_or_default();
         let (pk, pj) = (params.get(k).map(|p| p.0.clone())?, params.get(j).map(|p| p.0.clone())?);
         let promise = self.specs.get(&d).and_then(|s| s.elems.iter().find(|e| e.k == k && e.j == j).copied());
         let why = match promise {
             Some(e) => {
-                let pred = self.g.defs[e.pred.0 as usize].name.to_string();
+                let pred = self.named_def(e.pred);
                 if self.body_visible(e.pred) && !self.g.defs[e.pred.0 as usize].opaque {
                     format!(
                         "`{pred}`, in its precondition on `{pk}`, isn't a membership: it must be true only of something equal to a part of `{pj}`"
@@ -698,7 +698,7 @@ impl Elab {
                 // A recursive use that isn't a full call can't have its measure checked.
                 for c in calls.iter().filter(|c| total.contains(&c.caller) && members.contains(&c.callee)) {
                     if !self.saturated_heads.contains(&c.span) {
-                        let name = self.fn_meta.get(&c.callee).map(|m| m.name.clone()).unwrap_or_default();
+                        let name = self.named_def(c.callee);
                         // Brought in with what a use uses, on a lambda's
                         // parameter in its conditions.
                         if self.spec_vias.contains_key(&c.span) {
@@ -756,7 +756,7 @@ impl Elab {
                     continue;
                 }
                 let plain = self.fn_meta.get(&c.caller).map(|m| m.name.clone()).unwrap_or_default();
-                let own = plain.rsplit('.').next().unwrap_or("").to_string();
+                let own = crate::core::mark(crate::core::Marked::Def(c.caller), plain.rsplit('.').next().unwrap_or(""));
                 let caller = self.named_def(c.caller);
                 v.errors.push(
                     Diagnostic::error("E0301", format!("`{caller}` uses `instance {inst}` itself, so it can't be shown to terminate"), c.span)
@@ -883,10 +883,10 @@ impl Elab {
                 } else if members.len() == 1 {
                     format!("cannot show that `{name}` terminates: no argument gets structurally smaller over these recursive calls in turn")
                 } else if cycle.is_empty() {
-                    let names: Vec<String> = metas.iter().map(|m| format!("`{}`", m.name)).collect();
+                    let names: Vec<String> = members.iter().map(|&d| format!("`{}`", self.named_def(d))).collect();
                     format!("cannot show that {} terminate: they call each other, and no argument gets structurally smaller", names.join(", "))
                 } else {
-                    let names: Vec<String> = metas.iter().map(|m| format!("`{}`", m.name)).collect();
+                    let names: Vec<String> = members.iter().map(|&d| format!("`{}`", self.named_def(d))).collect();
                     format!(
                         "cannot show that {} terminate: they call each other, and no argument gets structurally smaller around {}",
                         names.join(", "),
@@ -944,7 +944,7 @@ impl Elab {
         let first = measured.first()?.clone();
         let odd = measured.iter().find(|m| m.1 != first.1)?.clone();
         let meta = |d: DefId| self.fn_meta.get(&d).cloned().unwrap_or_default();
-        let names: Vec<String> = measured.iter().map(|m| format!("`{}`", meta(m.0).name)).collect();
+        let names: Vec<String> = measured.iter().map(|m| format!("`{}`", self.named_def(m.0))).collect();
         let names = match names.split_last() {
             Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
             _ => names.concat(),
@@ -961,10 +961,10 @@ impl Elab {
         Some(
             Diagnostic::error("E0304", format!("{names} {verb} each other, so their measures must have the same number of parts"), odd.3)
                 .with_label(parts(odd.1))
-                .with_note(format!("`{}`'s measure, `{}`, has {}", meta(first.0).name, first.2, parts(first.1)))
+                .with_note(format!("`{}`'s measure, `{}`, has {}", self.named_def(first.0), first.2, parts(first.1)))
                 .with_help(format!(
                     "give `{}`'s measure {} too, such as `decreasing {padded}`",
-                    meta(short.0).name,
+                    self.named_def(short.0),
                     parts(long.1)
                 )),
         )

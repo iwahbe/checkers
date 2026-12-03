@@ -195,10 +195,10 @@ impl Elab {
             // A record's constructor shares its type's name: one module's
             // declarations of a name are one name.
             let homes: BTreeSet<&str> = ms.iter().map(|m| self.home_of(*m)).collect();
+            // Nothing to tell apart: each mark is shown as its text says
+            // (one declaration may be named two ways, `C T.f` and, inside
+            // the instance, `f`).
             if homes.len() < 2 {
-                for m in ms {
-                    shown.insert(*m, name.clone());
-                }
                 continue;
             }
             let mut refs: Vec<(Marked, String, bool)> = ms
@@ -554,7 +554,12 @@ impl Elab {
     /// name (`b.T`), and words inside string or character literals are left
     /// as written.
     pub fn mark_written(&self, module: &str, text: &str, type_pos: bool, locals: &[&str]) -> String {
-        let Some(mi) = self.modules.get(module) else { return text.to_string() };
+        // The module being checked isn't registered yet: its names are
+        // resolved when the diagnostic is filed.
+        let mi = self.modules.get(module);
+        if mi.is_none() && module != self.cur {
+            return text.to_string();
+        }
         let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
         let chars: Vec<(usize, char)> = text.char_indices().collect();
         let mut out = String::with_capacity(text.len());
@@ -584,7 +589,7 @@ impl Elab {
             let end = chars.get(j).map_or(text.len(), |x| x.0);
             let word = &text[at..end];
             let qualified = chars.get(j).is_some_and(|x| x.1 == '.') && chars.get(j + 1).is_some_and(|x| x.1.is_alphabetic() || x.1 == '_');
-            let sym = (!qualified && !locals.contains(&word)).then(|| in_scope(mi, word, type_pos)).flatten();
+            let sym = (!qualified && !locals.contains(&word)).then(|| mi.and_then(|mi| in_scope(mi, word, type_pos))).flatten();
             match sym {
                 Some(Sym::Def(d)) => out.push_str(&self.named_def(d)),
                 Some(Sym::Ty(t)) => out.push_str(&self.named_ty(t)),

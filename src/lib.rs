@@ -508,6 +508,16 @@ fn diagnostic_json(
     )
 }
 
+/// A runtime error's text (`runtime error in \`f\`: …`) with the
+/// definition it names marked, as `module` refers to it (§6 rule 8): the
+/// runtime gives its name alone.
+fn runtime_error_named(e: &elab::Elab, module: &str, why: String) -> String {
+    match why.split_once("runtime error in `").and_then(|(a, b)| Some((a, b.split_once('`')?))) {
+        Some((before, (name, after))) => format!("{before}runtime error in `{}`{after}", e.mark_written(module, name, false, &[])),
+        None => why,
+    }
+}
+
 /// Stage the program (§8.9): report where compile-time evaluation fails, and
 /// keep the module's staged code for `checkers stage`.
 fn stage_module(c: &mut Checked, e: &elab::Elab, user: &str) {
@@ -522,6 +532,7 @@ fn stage_module(c: &mut Checked, e: &elab::Elab, user: &str) {
         }
         // At the call that failed, else at the function's name.
         let span = at.or_else(|| e.fn_meta.get(&d).map(|m| m.span)).unwrap_or_default();
+        let why = runtime_error_named(e, user, why);
         let dg = diag::Diagnostic::error("E0273", format!("compile-time evaluation failed in `{}`", e.named_def(d)), span).with_note(why);
         route(c, e, user, user, dg);
     }
@@ -860,7 +871,7 @@ fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
                 m,
                 diag::Diagnostic::error("E0261", "this `check` stopped with a runtime error", *span)
                     .with_label("evaluating this failed")
-                    .with_note(err),
+                    .with_note(runtime_error_named(e, m, err)),
             ),
         }
     }

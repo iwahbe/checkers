@@ -115,7 +115,7 @@ impl Elab {
                 if Some(*c) == wk.cons && fs.len() == 2 {
                     return format!("{} :: {}", wrap(self.render_occ(fs[0])), self.render_occ(fs[1]));
                 }
-                let mut s = self.g.cons[c.0 as usize].name.to_string();
+                let mut s = self.named_con(*c);
                 for f in fs {
                     s.push(' ');
                     s += &wrap(self.render_occ(*f));
@@ -261,7 +261,10 @@ impl Elab {
             .zip(&pats)
             .filter_map(|((p, _, _), q)| {
                 let was = self.src_text(p.span);
-                (was != *q).then(|| format!("`{q}` for `{was}`"))
+                // Its constructors marked; a lowercase name in a pattern binds.
+                let binders: Vec<&str> = was.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '\'').filter(|w| w.starts_with(|c: char| c.is_lowercase() || c == '_')).collect();
+                let marked = self.mark_written(&self.cur.clone(), &was, false, &binders);
+                (was != *q).then(|| format!("`{q}` for `{marked}`"))
             })
             .collect();
         let help = if rewrites.is_empty() {
@@ -1029,16 +1032,16 @@ impl Elab {
                 let d = if ti.ctors.iter().any(|c| *this.g.cons[c.0 as usize].name == *name.name) {
                     this.sealed_error(t, "constructors", name.span)
                 } else {
-                    Diagnostic::error("E0244", format!("unknown constructor `{}`", name.name), name.span)
+                    Diagnostic::error("E0244", format!("unknown constructor `{}`", this.mark_written(&this.cur.clone(), &name.name, false, &[])), name.span)
                 };
                 this.pat_err(d);
                 return;
             }
-            let mut d = Diagnostic::error("E0244", format!("unknown constructor `{}`", name.name), name.span);
+            let mut d = Diagnostic::error("E0244", format!("unknown constructor `{}`", this.mark_written(&this.cur.clone(), &name.name, false, &[])), name.span);
             if let Some(t) = hint {
                 let ti = &this.g.tys[t.0 as usize];
-                let names: Vec<String> = ti.ctors.iter().map(|c| format!("`{}`", this.g.cons[c.0 as usize].name)).collect();
-                d = d.with_help(format!("the constructors of `{}` are {}", ti.name, names.join(", ")));
+                let names: Vec<String> = ti.ctors.iter().map(|c| format!("`{}`", this.named_con(*c))).collect();
+                d = d.with_help(format!("the constructors of `{}` are {}", this.named_ty(t), names.join(", ")));
             }
             this.pat_err(d);
         };
@@ -1111,7 +1114,8 @@ impl Elab {
                     .with_label(format!("expected a `{shown}` pattern"));
                     if matches!(pat.kind, PatKind::List(_) | PatKind::Cons(..)) {
                         d = d.with_help(format!(
-                            "`[]` and `x :: rest` take apart a list, or a value of a type with a `Seq` instance; `{shown}` has none"
+                            "`[]` and `x :: rest` take apart a list, or a value of a type with a `{}` instance; `{shown}` has none",
+                            self.std_named("Seq")
                         ));
                     }
                     self.pat_err(d);
@@ -1178,7 +1182,7 @@ impl Elab {
                 let mut sub_pats: Vec<(usize, Pattern)> = match (args, &p.kind) {
                     (Some(args), _) => {
                         if args.len() != explicit.len() {
-                            let cname = self.g.cons[c.0 as usize].name.clone();
+                            let cname = self.named_con(c);
                             self.pat_err(Diagnostic::error(
                                 "E0242",
                                 format!(
@@ -1253,7 +1257,7 @@ impl Elab {
                     for at in &named {
                         let built = self.built_type(cx, c, &teqs, &all);
                         let here = self.show_val(cx, &Val::TyCon(tid, params.clone()));
-                        let cname = self.g.cons[c.0 as usize].name.to_string();
+                        let cname = self.named_con(c);
                         self.err(
                             Diagnostic::warning(
                                 "W022",

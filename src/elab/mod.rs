@@ -3076,7 +3076,7 @@ impl Elab {
             ),
         };
         let dest = self.arg_dest.clone().filter(|d| d.span == at);
-        let fname = self.cur_fn.and_then(|f| self.fn_meta.get(&f)).map(|m| (m.name.clone(), m.result.clone()));
+        let fname = self.cur_fn.and_then(|f| self.fn_meta.get(&f).map(|m| (self.named_def(f), m.result.clone())));
         let (place, help) = match (dest, tail && self.fn_result, fname) {
             (Some(ArgDest { callee, param, head, k, .. }), _, _) => {
                 let p = param.unwrap_or_else(|| "f".into());
@@ -3592,7 +3592,13 @@ impl Elab {
         }
         let f = self.false_val();
         let ob = self.obligation(cx, at, ObKind::Have, String::new(), f, None);
-        self.vacuities.push(Vacuity { ob, kind, name: name.to_string(), at, conds, within });
+        // Named as written in the module: a type's name in a type.
+        let cur = self.cur.clone();
+        let type_pos = !matches!(kind, VacuityKind::Pre { .. } | VacuityKind::Fields);
+        let locals: Vec<&str> = cx.locals.iter().map(|l| &*l.name).collect();
+        let name = self.mark_written(&cur, name, type_pos, &locals);
+        let conds = conds.into_iter().map(|c| c.map(|t| self.mark_written(&cur, &t, false, &locals))).collect();
+        self.vacuities.push(Vacuity { ob, kind, name, at, conds, within });
     }
 
     /// Ask, in the proofs phase, whether the branch entered here can run.

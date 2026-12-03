@@ -1431,7 +1431,7 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             let env: crate::core::Env = c.ob.ctx.iter().enumerate().map(|(l, x)| x.def.clone().unwrap_or_else(|| Val::var(l))).collect();
             let mut o = c.ob.clone();
             o.goal = eval(&e.g, &env, &goal);
-            let func = e.g.defs[c.caller.0 as usize].name.to_string();
+            let func = e.named_def(c.caller);
             let via = match &c.ob.kind {
                 ObKind::Measure { via, .. } => via.clone(),
                 _ => None,

@@ -63,7 +63,7 @@ impl Elab {
         let partial_in = |t: &Tm| {
             let mut defs = Vec::new();
             crate::core::defs_in(t, &mut defs);
-            defs.into_iter().find_map(|d| self.fn_meta.get(&d).filter(|m| m.partial).map(|m| m.name.clone()))
+            defs.into_iter().find(|d| self.fn_meta.get(d).is_some_and(|m| m.partial)).map(|d| self.named_def(d))
         };
         // The first `partial` function `t` reaches, with the local it
         // mentions that reaches it.

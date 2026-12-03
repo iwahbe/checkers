@@ -765,7 +765,7 @@ impl Elab {
                     self.err(
                         Diagnostic::error("E0407", format!("indexing would drop the array's other elements, and each is a resource (`{shown}`)"), e.span)
                             .with_label("indexing uses the whole array")
-                            .with_help("keep the resources in a `List` and take it apart with `match`, using each one"),
+                            .with_help(format!("keep the resources in a `{}` and take it apart with `match`, using each one", self.std_named("List"))),
                     );
                 }
                 let it = self.check(cx, i, &nat, false);
@@ -896,8 +896,10 @@ impl Elab {
                 // In a proof: `auto` proves the goal from the facts in scope; `admit` assumes it (#547).
                 Some((goal, text)) => {
                     if matches!(e.kind, ExprKind::Auto) {
-                        let name = self.cur_fn.map(|d| self.g.defs[d.0 as usize].name.to_string()).unwrap_or_default();
-                        let _ = name;
+                        // The goal as written, its names as the module refers to them.
+                        let cur = self.cur.clone();
+                        let locals: Vec<&str> = cx.locals.iter().map(|l| &*l.name).collect();
+                        let text = self.mark_written(&cur, &text, false, &locals);
                         self.oblige(cx, e.span, ObKind::Auto, text, goal, None);
                     } else {
                         self.admits.push(Admit { module: self.cur.clone(), span: e.span, what: format!("admit: {text}") });
@@ -969,7 +971,7 @@ impl Elab {
                     self.note_reference(d, span);
                     if !self.in_app_head && !self.g.defs[d.0 as usize].comptime.is_empty() {
                         self.err(
-                            Diagnostic::error("E0271", format!("`{n}` is a compile-time function, so it must be called with all its arguments"), span)
+                            Diagnostic::error("E0271", format!("`{}` is a compile-time function, so it must be called with all its arguments", self.named_def(d)), span)
                                 .with_help("it is expanded where it is called; wrap the call in a lambda to pass it as a value, e.g. `\\x -> f 2 x`"),
                         );
                     }
@@ -1382,7 +1384,7 @@ impl Elab {
         let head_name_span = self.name_span;
         self.use_ctx = None;
         self.in_app_head = saved_head;
-        self.note_tag_call(head, &fty, e.span, args[0]);
+        self.note_tag_call(cx, head, &fty, e.span, args[0]);
         // `debug x` shows each of `x`'s fields: they are read (#126).
         if let (ExprKind::Var(n), Some(d)) = (&head.kind, self.std_def("debug")) {
             if cx.lookup(n).is_none() && self.resolve(n, false) == Some(Sym::Def(d)) {
@@ -2386,8 +2388,8 @@ impl Elab {
             })
             .collect();
         let pre_text = pres.iter().map(|p| format!("`{}`", rename_words(&p.text, &names))).collect::<Vec<_>>().join(" and ");
-        let call_text = self.src_text(span);
-        let member = self.g.defs[d.0 as usize].name.rsplit('.').next().unwrap_or_default().to_string();
+        let call_text = self.src_marked(cx, span, false);
+        let member = crate::core::mark(Marked::Def(d), self.g.defs[d.0 as usize].name.rsplit('.').next().unwrap_or_default());
         // The instance, as its dictionary's type shows it (`Pos Box`).
         let inst = doms.iter().find_map(|(_, t)| match self.force(t) {
             Val::TyCon(c, _) if self.class_defs.contains_key(&c) => Some(self.show_val(cx, t)),
@@ -2411,7 +2413,7 @@ impl Elab {
             let goal = self.eval(cx, &goal);
             let kind = ObKind::KnownResult {
                 call: call_text.clone(),
-                alias: self.g.defs[alias.0 as usize].name.to_string(),
+                alias: self.named_def(alias),
                 inside,
                 pres: pre_text.clone(),
                 inst: inst.clone(),
@@ -2451,7 +2453,7 @@ impl Elab {
             goal = self.if_tm(lt, self.bool_lit(true), rest);
         }
         let goal = self.eval(cx, &goal);
-        let func = self.g.defs[caller.0 as usize].name.to_string();
+        let func = self.named_def(caller);
         let ob = self.keep_obligation(cx, span, ObKind::Measure { func, measure: text.clone(), via }, text, goal);
         self.measure_obs.push((caller, callee, ob));
     }
@@ -2702,7 +2704,7 @@ impl Elab {
                         self.inst_pred(ens, env)
                     });
                     if !extra.is_empty() {
-                        let name = self.g.defs[d.0 as usize].name.to_string();
+                        let name = self.named_def(*d);
                         let n = spec.n_binders - spec.n_implicit - spec.inner.len();
                         self.have_hyp(cx, e, e.span, &name, Some(n), fact, &extra);
                         return;
@@ -3605,7 +3607,7 @@ impl Elab {
         // The class as written: `C`, or `m.C` through its module.
         let written = self.src_text(class.span).trim().to_string();
         let Some(cd) = self.class_defs.get(&tid) else { return (Tm::Error, Val::Error) };
-        let (cn, n) = (cd.name.clone(), name.name.clone());
+        let (cn, n) = (self.named_ty(tid), name.name.clone());
         let d = if cd.params.len() == 1 {
             Diagnostic::error("E0291", format!("`{written}.{n}` needs the type it is for"), span)
                 .with_label(format!("each instance of `{cn}` gives its own `{n}`"))
@@ -3643,13 +3645,14 @@ impl Elab {
                     self.insert(cx, t, ty)
                 }
                 _ => {
+                    let cur = self.cur.clone();
                     let names: Vec<String> = cd
                         .members
                         .iter()
-                        .map(|m| m.name().name.clone())
+                        .map(|m| self.mark_written(&cur, &m.name().name, matches!(m, crate::syntax::ast::ClassMember::Type { .. }), &[]))
                         .collect();
                     self.err(
-                        Diagnostic::error("E0206", format!("class `{}` has no function or lemma `{}`", cd.name, name.name), name.span)
+                        Diagnostic::error("E0206", format!("class `{}` has no function or lemma `{}`", self.named_ty(tid), name.name), name.span)
                             .with_help(format!("its members are `{}`", names.join("`, `"))),
                     );
                     (Tm::Error, Val::Error)
@@ -3719,7 +3722,7 @@ impl Elab {
                 let Some(idx) = fields.iter().position(|f| f.0.as_ref() == name.name) else {
                     let names: Vec<String> =
                         fields.iter().filter(|f| f.2 == Icit::Expl).map(|f| format!("`{}`", f.0)).collect();
-                    let tname = self.g.tys[tid.0 as usize].name.clone();
+                    let tname = self.named_ty(tid);
                     self.err(
                         Diagnostic::error("E0207", format!("record `{tname}` has no field `{}`", name.name), name.span)
                             .with_help(format!("its fields are {}", names.join(", "))),
@@ -3752,8 +3755,8 @@ impl Elab {
                         .collect();
                     if !others.is_empty() {
                         self.part_reported_at(cx, &xt);
-                        let tname = self.g.tys[tid.0 as usize].name.clone();
-                        let cname = self.g.cons[cid.0 as usize].name.clone();
+                        let tname = self.named_ty(tid);
+                        let cname = self.named_con(cid);
                         let all: Vec<String> =
                             fields.iter().filter(|f| f.2 == Icit::Expl).map(|f| f.0.to_string()).collect();
                         let verb = if others.len() == 1 { "holds" } else { "hold" };

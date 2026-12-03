@@ -4,9 +4,9 @@
 //! `ckc` directly: its code in this process, or this build's binary. Tests of
 //! the tools written in Checkers (fmt, tool, doc, lsp) use `checkers`.
 //!
-//! Every diagnostic of a types or stage case must name declarations
-//! through marks (§6 rule 8): a name given without one fails the case,
-//! unless tests/unmarked.txt lists it.
+//! Every diagnostic must name declarations through marks (§6 rule 8): a
+//! name given without one fails the case (in this process, or reported by
+//! `ckc` with `CHECKERS_NAME_CHECK=1`).
 //!
 //! tests/parse/NAME.ck  → NAME.out is the syntax tree, followed by any diagnostics.
 //! tests/check/NAME.ck  → NAME.out is the parse + lint report.
@@ -107,6 +107,7 @@ fn build_stress(args_path: &Path) -> Result<BuiltStress, String> {
     let exe = Removed(std::env::temp_dir().join(format!("checkers-stress-{}-{name}", std::process::id())));
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
         .env("CHECKERS_NO_CACHE", "1")
+        .env("CHECKERS_NAME_CHECK", "1")
         .env("CHECKERS_RESIDUAL_CHECK", "1")
         .envs(vars.lines().filter_map(|l| l.split_once('=')))
         .args(["build", program, "-o"])
@@ -139,6 +140,7 @@ fn run_case(args_path: &Path, threads: usize, built: Option<&BuiltStress>) -> St
     };
     command
         .env("CHECKERS_NO_CACHE", "1")
+        .env("CHECKERS_NAME_CHECK", "1")
         // Every operation on values known when compiling is computed then
         // (§8.9): checked for each program run.
         .env("CHECKERS_RESIDUAL_CHECK", "1")
@@ -181,6 +183,7 @@ fn run_with(exe: &Path, args: &[&str], stdin: &[u8], dir: &Path) -> std::process
         .args(args)
         .env("CKC", env!("CARGO_BIN_EXE_ckc"))
         .env("CHECKERS_NO_CACHE", "1")
+        .env("CHECKERS_NAME_CHECK", "1")
         .env("CHECKERS_THREADS", "1")
         .current_dir(dir)
         .stdin(std::process::Stdio::piped())
@@ -302,6 +305,7 @@ fn build_tool(pool: &Pool, root: &'static Path, update: bool) -> Outcome {
     let exe = std::env::temp_dir().join(format!("checkers-golden-{}-tool", std::process::id()));
     let built = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
         .env("CHECKERS_NO_CACHE", "1")
+        .env("CHECKERS_NAME_CHECK", "1")
         .env("CHECKERS_RESIDUAL_CHECK", "1")
         .args(["build", "tools/checkers.ck", "-o"])
         .arg(&exe)
@@ -531,22 +535,6 @@ fn sorted_stdout(out: &str) -> String {
     s + "-- stderr\n" + rest
 }
 
-/// tests/unmarked.txt: names diagnostics give without a mark today, as
-/// `CASE: CODE \`name\`` lines, each allowed in that case only. The list
-/// only shrinks: an entry no case gives any longer fails the run (removed
-/// with UPDATE_GOLDEN=1); a new one is a bug to fix, not to list.
-struct Unmarked {
-    allowed: std::collections::BTreeSet<String>,
-    seen: std::sync::Mutex<std::collections::BTreeSet<String>>,
-}
-
-static UNMARKED: std::sync::LazyLock<Unmarked> = std::sync::LazyLock::new(|| {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/unmarked.txt");
-    let text = fs::read_to_string(path).unwrap_or_default();
-    let allowed = text.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string).collect();
-    Unmarked { allowed, seen: Default::default() }
-});
-
 fn run(path: &Path, mode: &str) -> String {
     let text = fs::read_to_string(path).unwrap();
     let name = path.file_name().unwrap().to_string_lossy().to_string();
@@ -559,21 +547,11 @@ fn run(path: &Path, mode: &str) -> String {
     } else {
         checkers::parse_only(&name, &text)
     };
-    // A diagnostic names a declaration only through a mark (§6 rule 8),
-    // but for those tests/unmarked.txt lists.
-    let case = path.strip_prefix(root.join("tests")).unwrap_or(path).display().to_string();
-    let mut unlisted = Vec::new();
-    for (what, message) in checkers::elab::take_unmarked() {
-        let key = format!("{case}: {what}");
-        if UNMARKED.allowed.contains(&key) {
-            UNMARKED.seen.lock().unwrap().insert(key);
-        } else {
-            unlisted.push(format!("{what} in \"{message}\""));
-        }
-    }
-    if !unlisted.is_empty() {
-        unlisted.dedup();
-        return format!("{}\n-- checkers bug: named without a mark (`Elab::named_def`, `show_marked`):\n{}\n", c.report(), unlisted.join("\n"));
+    // A diagnostic names a declaration only through a mark (§6 rule 8).
+    let mut unmarked: Vec<String> = checkers::elab::take_unmarked().into_iter().map(|(what, message)| format!("{what} in \"{message}\"")).collect();
+    if !unmarked.is_empty() {
+        unmarked.dedup();
+        return format!("{}\n-- checkers bug: named without a mark (`Elab::named_def`, `show_marked`):\n{}\n", c.report(), unmarked.join("\n"));
     }
     // A program without type errors loses no term to one (§7.3): the
     // prover found its sorts don't fit, so checkers has a bug.
@@ -801,6 +779,7 @@ fn golden() {
                 let overlay = format!("{{{}:{}}}", json_str(&rel), json_str(&text));
                 let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
                     .env("CHECKERS_NO_CACHE", "1")
+                    .env("CHECKERS_NAME_CHECK", "1")
                     .current_dir(root)
                     .args(["complete", "--overlay", "-", &rel, &line.to_string(), &col.to_string()])
                     .stdin(std::process::Stdio::piped())
@@ -828,7 +807,7 @@ fn golden() {
             let mut failures = Vec::new();
             let rel = path.strip_prefix(root).unwrap().to_string_lossy().to_string();
             let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"));
-            cmd.env("CHECKERS_NO_CACHE", "1").current_dir(root).arg("check").arg("--json");
+            cmd.env("CHECKERS_NO_CACHE", "1").env("CHECKERS_NAME_CHECK", "1").current_dir(root).arg("check").arg("--json");
             let overlay = path.with_extension("overlay");
             if overlay.exists() {
                 cmd.arg("--overlay").arg(&overlay);
@@ -877,6 +856,7 @@ fn golden() {
             let exe = Removed(std::env::temp_dir().join(format!("checkers-golden-{}-{args_name}", std::process::id())));
             let built = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
                 .env("CHECKERS_NO_CACHE", "1")
+                .env("CHECKERS_NAME_CHECK", "1")
                 .env("CHECKERS_RESIDUAL_CHECK", "1")
                 .args(["build", program, "-o"])
                 .arg(&exe.0)
@@ -941,6 +921,7 @@ fn golden() {
                 let exe = Removed(std::env::temp_dir().join(format!("checkers-golden-{}-folded-{i}", std::process::id())));
                 let built = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
                     .env("CHECKERS_NO_CACHE", "1")
+                    .env("CHECKERS_NAME_CHECK", "1")
                     .env("CHECKERS_RESIDUAL_CHECK", "1")
                     .arg("build")
                     .arg(&path)
@@ -957,21 +938,7 @@ fn golden() {
     }
 
     let start = std::time::Instant::now();
-    let (count, mut failures) = pool.run(threads);
-    // Names now marked: off the list.
-    let seen = UNMARKED.seen.lock().unwrap().clone();
-    let stale: Vec<&String> = UNMARKED.allowed.iter().filter(|k| !seen.contains(*k)).collect();
-    if !stale.is_empty() {
-        if update {
-            let path = root.join("tests/unmarked.txt");
-            let text = fs::read_to_string(&path).unwrap();
-            let kept: Vec<&str> = text.lines().filter(|l| !stale.iter().any(|k| k.as_str() == *l)).collect();
-            fs::write(&path, kept.join("\n") + "\n").unwrap();
-        } else {
-            let list: Vec<&str> = stale.iter().map(|k| k.as_str()).collect();
-            failures.push(format!("tests/unmarked.txt: no longer given, so off the list:\n{}", list.join("\n")));
-        }
-    }
+    let (count, failures) = pool.run(threads);
     let took = start.elapsed().as_secs_f64();
     if failures.is_empty() {
         println!("golden: {count} files ok ({took:.0}s on {threads} threads)");
@@ -995,6 +962,7 @@ fn lsp_session(exe: &Path, root: &Path, path: &Path) -> String {
         .arg("lsp")
         .env("CKC", env!("CARGO_BIN_EXE_ckc"))
         .env("CHECKERS_NO_CACHE", "1")
+        .env("CHECKERS_NAME_CHECK", "1")
         .env("CHECKERS_THREADS", "1")
         .current_dir(dir)
         .stdin(std::process::Stdio::piped())

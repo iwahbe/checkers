@@ -743,7 +743,7 @@ impl Elab {
         let (e, f) = (self.show_val(cx, expected), self.show_val(cx, found));
         let (ge, gf) = (self.show_val(&g.cx, &g.expected), self.show_val(&g.cx, &g.found));
         let mut d = Diagnostic::error("E0262", format!("type mismatch: expected `{e}`, found `{f}`"), span);
-        let ty = |t: TyId| self.g.tys[t.0 as usize].name.to_string();
+        let ty = |t: TyId| self.named_ty(t);
         // A class's type with a base type (#360), where the value would
         // have to be one of its values.
         let (sub, sup) = if g.variance == Variance::Contra { (&g.expected, &g.found) } else { (&g.found, &g.expected) };
@@ -785,7 +785,7 @@ impl Elab {
     /// a place `via` made invariant, and the help to give, if any: `e` is
     /// the whole expected type.
     fn exact_reason(&self, cx: &Cx, via: &Via, gf: &str, ge: &str, e: &str) -> (String, Option<String>) {
-        let ty = |t: TyId| self.g.tys[t.0 as usize].name.to_string();
+        let ty = |t: TyId| self.named_ty(t);
         if let Via::Applied(h) = via {
             return (
                 format!("nothing says how `{}` uses its argument, so `{gf}` and `{ge}` must match exactly", self.show_val(cx, h)),
@@ -808,7 +808,7 @@ impl Elab {
         // constructor's, which the value fixes.
         if let Some((c, q)) = self.param_equation(t, k) {
             let note = match c {
-                Some(c) => format!("constructor `{}` of `{}` fixes its parameter with `{}`, so `{gf}` and `{ge}` must match exactly", self.g.cons[c.0 as usize].name, ty(t), q.text),
+                Some(c) => format!("constructor `{}` of `{}` fixes its parameter with `{}`, so `{gf}` and `{ge}` must match exactly", self.named_con(c), ty(t), q.text),
                 None => format!("`{}` needs `{}`, which holds only of identical types, so `{gf}` and `{ge}` must match exactly", ty(t), q.text),
             };
             return (note, None);

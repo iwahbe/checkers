@@ -141,7 +141,7 @@ impl Elab {
         Some(if self.g.tys[id.0 as usize].ctors.len() == 1 {
             format!("field `{field}`")
         } else {
-            format!("constructor `{}`'s field `{field}`", ci.name)
+            format!("constructor `{}`'s field `{field}`", self.named_con(c))
         })
     }
 

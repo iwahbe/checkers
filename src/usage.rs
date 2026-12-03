@@ -802,7 +802,9 @@ pub fn check_fn(e: &mut Elab, did: DefId, body: &Tm) {
             "E0403",
             format!(
                 "`{}` is a `ghost` field of `{}`: it may only appear in types and constraints, but `{}` reads it at runtime",
-                ci.fields[i].0, ci.name, meta.name
+                ci.fields[i].0,
+                u.e.named_con(con),
+                u.e.named_def(did)
             ),
             span,
         )
