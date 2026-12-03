@@ -75,6 +75,8 @@ struct U<'a> {
     /// are being checked: whether their parts are used is decided at each
     /// one's `match`, not in a `match` inside its arm.
     matching: BTreeSet<usize>,
+    /// For an E0402: where the arms that don't use the binder reported are.
+    unused_in: Vec<Span>,
 }
 
 /// What a term uses at run time.
@@ -163,7 +165,13 @@ impl U<'_> {
             };
             let d = match (mixed, c) {
                 (true, _) => {
-                    Diagnostic::error("E0402", format!("{held}, but `{fname}` {verbs} it on some paths and not on others"), span).with_help(if func {
+                    let unused = std::mem::take(&mut self.unused_in);
+                    unused
+                        .into_iter()
+                        .fold(Diagnostic::error("E0402", format!("{held}, but `{fname}` {verbs} it on some paths and not on others"), span), |d, at| {
+                            d.with_secondary(at, format!("`{fname}` doesn't {verb} `{name}` here"))
+                        })
+                        .with_help(if func {
                         if action { "run it exactly once on every path" } else { "call it exactly once on every path" }
                     } else {
                         "a resource must be used exactly once on every path, e.g. closed in every branch"
@@ -271,12 +279,13 @@ impl U<'_> {
                 }
                 .with_help("remove `ghost` if the value is needed at runtime")
             }
-            (_, true, _) => Diagnostic::error(
-                "E0402",
-                format!("`{name}` is `own`, but `{fname}` uses it on some paths and not on others"),
-                span,
-            )
-            .with_help("an `own` value must be used exactly once on every path"),
+            (_, true, _) => std::mem::take(&mut self.unused_in)
+                .into_iter()
+                .fold(
+                    Diagnostic::error("E0402", format!("`{name}` is `own`, but `{fname}` uses it on some paths and not on others"), span),
+                    |d, at| d.with_secondary(at, format!("`{fname}` doesn't use `{name}` here")),
+                )
+                .with_help("an `own` value must be used exactly once on every path"),
             (_, false, c) if b.lambda && b.span.is_some() && resource.is_none() && self.cown_target(lvl).is_none() => Diagnostic::error(
                 "E0401",
                 format!(
@@ -611,7 +620,10 @@ impl U<'_> {
         let mut results: Vec<Counts> = Vec::new();
         // Per result, the variables that hold no resource in that arm.
         let mut moots: Vec<Vec<usize>> = Vec::new();
-        for (con, n, body) in &c.branches {
+        // Per result, where its arm is in the source, if known.
+        let mut arms: Vec<Vec<Span>> = Vec::new();
+        let arm_at = |k: usize| c.arms.get(k).cloned().unwrap_or_default();
+        for (k, (con, n, body)) in c.branches.iter().enumerate() {
             if matches!(body, Tm::Error) {
                 continue;
             }
@@ -644,16 +656,19 @@ impl U<'_> {
             }
             results.push(r);
             moots.push(moot);
+            arms.push(arm_at(k));
         }
-        for (_, body) in &c.lits {
+        for (k, (_, body)) in c.lits.iter().enumerate() {
             if !matches!(body, Tm::Error) {
                 results.push(self.go(body));
                 moots.push(Vec::new());
+                arms.push(arm_at(c.branches.len() + k));
             }
         }
         if let Some(d) = c.default.as_ref().filter(|d| !matches!(d, Tm::Error)) {
             results.push(self.go(d));
             moots.push(Vec::new());
+            arms.push(arm_at(c.branches.len() + c.lits.len()));
         }
         if let Some(on) = on.filter(|_| outer) {
             self.matching.remove(&on);
@@ -689,7 +704,9 @@ impl U<'_> {
                 let has_one = all.contains(&Count::One);
                 let has_zero = all.contains(&Count::Zero);
                 if has_one && has_zero {
+                    self.unused_in = unused_arms(lvl, &results, &moots, &arms);
                     self.report(lvl, Count::One, true);
+                    self.unused_in.clear();
                 }
             }
             let k = all.iter().copied().max().unwrap_or(Count::Zero);
@@ -699,6 +716,21 @@ impl U<'_> {
         }
         out
     }
+}
+
+/// Where the arms of a `match` whose arms differ in using the binder at
+/// `lvl` that don't use it are, if that is known of each of them.
+fn unused_arms(lvl: usize, results: &[Counts], moots: &[Vec<usize>], arms: &[Vec<Span>]) -> Vec<Span> {
+    let mut out = Vec::new();
+    for ((r, m), at) in results.iter().zip(moots).zip(arms) {
+        if count(r, lvl) == Count::Zero && !m.contains(&lvl) {
+            if at.is_empty() {
+                return Vec::new();
+            }
+            out.extend(at.iter().copied());
+        }
+    }
+    out
 }
 
 fn head_def(t: &Tm) -> Option<DefId> {
@@ -735,7 +767,7 @@ fn head_is_con(t: &Tm) -> bool {
 
 /// Check the body (a λ over the function's parameters) of `did`.
 pub fn check_fn(e: &mut Elab, did: DefId, body: &Tm) {
-    let mut u = U { e, did, binders: Vec::new(), reported: false, copied_by: Default::default(), result_holds: Default::default(), ghost_reads: Vec::new(), matching: BTreeSet::new() };
+    let mut u = U { e, did, binders: Vec::new(), reported: false, copied_by: Default::default(), result_holds: Default::default(), ghost_reads: Vec::new(), matching: BTreeSet::new(), unused_in: Vec::new() };
     // The function's own parameters; a lambda after them is a closure it
     // returns, which may be called any number of times (#658).
     let limit = u.e.fn_meta.get(&did).map_or(usize::MAX, |m| m.n_binders());

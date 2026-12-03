@@ -214,6 +214,11 @@ pub struct CaseTm {
     /// since its levels wouldn't hold there. The usage check reads it only
     /// in the term the elaborator built.
     pub moot: Vec<(ConId, usize)>,
+    /// For the usage check's messages (§8.4): per arm (the branches, then
+    /// the literals, then the default), where its code is in the source:
+    /// the arms of the `match` (or the branch of the `if`) whose bodies
+    /// values reach through it. Empty where unknown. Kept as `moot` is.
+    pub arms: Vec<Vec<crate::source::Span>>,
 }
 
 impl Tm {
@@ -274,6 +279,7 @@ impl Tm {
                     lits: c.lits.iter().map(|(l, b)| (l.clone(), f(b, 0))).collect(),
                     default: c.default.as_ref().map(|b| f(b, 0)),
                     moot: Vec::new(),
+                    arms: Vec::new(),
                 }),
             ),
         }
@@ -431,6 +437,10 @@ pub struct Globals {
     pub metas: RefCell<Vec<MetaEntry>>,
     /// The implicit parameters unknowns stand for, for messages (#627).
     pub meta_origins: RefCell<HashMap<MetaId, MetaOrigin>>,
+    /// The unknowns that stand for an operator's function where its
+    /// operands' type wasn't known (a number's or a class's, §9.8):
+    /// filled in with their operands as written, not computed (`zonk_metas`).
+    pub op_metas: RefCell<std::collections::HashSet<MetaId>>,
     /// Remaining δ-unfoldings before evaluation stops unfolding (guards against
     /// non-terminating definitions whose termination isn't checked yet).
     pub fuel: Cell<u64>,
@@ -643,6 +653,7 @@ impl Globals {
             cons: Vec::new(),
             metas: RefCell::new(Vec::new()),
             meta_origins: RefCell::new(HashMap::new()),
+            op_metas: RefCell::new(std::collections::HashSet::new()),
             fuel: Cell::new(DEFAULT_FUEL),
             well_known: WellKnown::default(),
             postponed: RefCell::new(Vec::new()),
@@ -1264,6 +1275,22 @@ pub fn without_delta<T>(g: &Globals, f: impl FnOnce() -> T) -> T {
     r
 }
 
+/// `v` with the definition at its head unfolded once, whatever `delta` and
+/// fuel say, and nothing else: its body is applied to the arguments
+/// without unfolding any other definition, so a `match` on a call stays
+/// a `match` on that call. `None` if the head is no definition with a body.
+pub fn unfold_head(g: &Globals, v: &Val) -> Option<Val> {
+    let Val::Neutral(Head::Def(d), sp) = v else { return None };
+    let body = g.defs[d.0 as usize].body.as_ref()?;
+    Some(without_delta(g, || {
+        let mut r = eval(g, &Env::new(), body);
+        for e in sp.iter() {
+            r = elim(g, r, e.clone());
+        }
+        force_meta(g, r)
+    }))
+}
+
 /// Does `info`'s body stay folded here: sealed by its module (§6), and
 /// that module isn't open (`with_module_open`)?
 pub fn sealed_here(g: &Globals, info: &DefInfo) -> bool {
@@ -1775,6 +1802,7 @@ fn quote_case<H: Holds>(g: &Globals, l: usize, c: &Rc<CaseTm>, env: &Env, held: 
         lits: c.lits.iter().map(|(lit, b)| (lit.clone(), qb(0, b))).collect(),
         default: c.default.as_ref().map(|b| qb(0, b)),
         moot: Vec::new(),
+        arms: Vec::new(),
     })
 }
 
@@ -2008,6 +2036,7 @@ fn rename_case(g: &Globals, m: MetaId, p: &PartialRenaming, c: &Rc<CaseTm>, env:
         lits: c.lits.iter().map(|(lit, b)| Ok((lit.clone(), rb(0, b)?))).collect::<Result<_, _>>()?,
         default: c.default.as_ref().map(|b| rb(0, b)).transpose()?,
         moot: Vec::new(),
+        arms: Vec::new(),
     }))
 }
 
@@ -2966,7 +2995,10 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
     fn go(g: &Globals, l: usize, t: &Tm) -> Option<Tm> {
         let h = t.head();
         if let Tm::Meta(m) = h {
-            if g.meta(*m).is_some() {
+            if let Some(sol) = g.meta(*m) {
+                if g.op_metas.borrow().contains(m) {
+                    return Some(fill_operator(g, l, t, sol));
+                }
                 return Some(fix_mults(g, &quote(g, l, &eval(g, &g.id_env(l), t))));
             }
         }
@@ -3015,6 +3047,7 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
                             default: c.default.as_ref().zip(nd).map(|(b, x)| x.unwrap_or_else(|| b.clone())),
                             // Metas filled in: the same variables.
                             moot: c.moot.clone(),
+                            arms: c.arms.clone(),
                         }),
                     )
                 })
@@ -3023,6 +3056,42 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
         }
     }
     go(g, l, t).unwrap_or_else(|| t.clone())
+}
+
+/// An operator's unknown function applied to its arguments (the locals in
+/// scope, then the operands), `t`, filled in with `sol`: its arguments are
+/// put in as they are written, zonked, not evaluated, so an operand keeps
+/// its `let`s and calls (`Globals::op_metas`).
+fn fill_operator(g: &Globals, l: usize, t: &Tm, sol: Val) -> Tm {
+    let mut args = Vec::new();
+    let mut h = t;
+    while let Tm::App(f, a, i, _, _) = h {
+        args.push((a.clone(), *i));
+        h = f;
+    }
+    args.reverse();
+    let k = args.len();
+    let v = args.iter().enumerate().fold(sol, |v, (j, (_, i))| app(g, v, Val::var(l + j), *i));
+    let body = fix_mults(g, &quote(g, l + k, &v));
+    let zonked: Vec<Tm> = args.iter().map(|(a, _)| zonk_metas(g, l, a)).collect();
+    subst_last(&body, 0, l, &zonked)
+}
+
+/// `t`, a term over `l + args.len()` variables under `depth` binders, with
+/// the last `args.len()` of them replaced by `args` (terms over `l`).
+fn subst_last(t: &Tm, depth: usize, l: usize, args: &[Tm]) -> Tm {
+    let k = args.len();
+    match t {
+        Tm::Var(i) if *i >= depth => {
+            let level = l + k - 1 - (i - depth);
+            if level >= l {
+                rename_free(&args[level - l], 0, &|j| j + depth)
+            } else {
+                Tm::Var(i - k)
+            }
+        }
+        _ => t.map_sub(|x, n| subst_last(x, depth + n, l, args)),
+    }
 }
 
 /// A quoted application of a definition, with each argument's multiplicity

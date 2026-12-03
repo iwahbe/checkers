@@ -1,7 +1,7 @@
 //! Paths under an `Fs` (`std.files`, §13.4). The root `Fs` takes paths as
-//! the operating system does. One that `files.within` confines is a
-//! directory named by a path in the `Fs` it was made from: it is opened,
-//! beneath that `Fs`, the first time it is there, and held open after that.
+//! the operating system does. One that `files.within` confines is a path
+//! in the `Fs` it was made from, and holds nothing: each operation opens its
+//! directory again, beneath that `Fs`, and holds it only while it runs.
 //! Each path is resolved from it one component at a time: every component
 //! is opened with `O_NOFOLLOW` relative to the directory before it, so the
 //! kernel never follows a link itself. A link is read and its target
@@ -20,15 +20,13 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 /// A confined `Fs` (`Obj::Fs`).
 pub struct Root {
     /// The `Fs` `path` is in: `None` for the root `Fs`.
     parent: Option<Arc<Root>>,
     path: Vec<u8>,
-    /// The directory, once it has been opened.
-    dir: OnceLock<Dir>,
 }
 
 /// An open directory and what identifies it.
@@ -39,31 +37,21 @@ struct Dir {
 
 impl Root {
     pub fn new(parent: Option<Arc<Root>>, path: &[u8]) -> Root {
-        Root { parent, path: path.to_vec(), dir: OnceLock::new() }
+        Root { parent, path: path.to_vec() }
     }
 
-    /// The directory, opened now if it hasn't been: it may not have been
-    /// there before. Two threads may both open it; one keeps it.
-    fn dir(&self) -> io::Result<&Dir> {
-        if let Some(d) = self.dir.get() {
-            return Ok(d);
-        }
+    /// The directory, opened now: beneath the parent's, itself opened now
+    /// the same way, so each one is confined to the one before it.
+    fn open(&self) -> io::Result<Dir> {
         let fd = match &self.parent {
             None => std::fs::OpenOptions::new()
                 .read(true)
                 .custom_flags(libc::O_DIRECTORY)
                 .open(OsStr::from_bytes(&self.path))
                 .map(OwnedFd::from)?,
-            Some(p) => resolve(p.dir()?, &self.path, Last::Dir)?,
+            Some(p) => resolve(&p.open()?, &self.path, Last::Dir)?,
         };
-        let d = Dir { id: id(&fd)?, fd };
-        let _ = self.dir.set(d);
-        Ok(self.dir.get().expect("set"))
-    }
-
-    /// Open the directory now if it is there (`within`).
-    pub fn try_open(&self) {
-        let _ = self.dir();
+        Ok(Dir { id: id(&fd)?, fd })
     }
 }
 
@@ -107,7 +95,7 @@ pub fn outside() -> io::Error {
 
 impl Place {
     fn beneath(root: &Root, p: &[u8], last: Last) -> io::Result<OwnedFd> {
-        resolve(root.dir()?, p, last)
+        resolve(&root.open()?, p, last)
     }
 
     /// The file at the path, for reading.
@@ -464,10 +452,12 @@ mod tests {
         std::fs::remove_dir_all(&t).unwrap();
     }
 
-    /// A confined directory that isn't there yet is opened once it is.
+    /// A confined directory is found again by each operation: one that isn't
+    /// there fails, one made since is reached, one put in its place is the
+    /// one reached, and one that leads out is refused.
     #[test]
-    fn within_before_the_directory_is_there() {
-        let t = fixture("later");
+    fn within_resolves_each_time() {
+        let t = fixture("within");
         let root = Arc::new(Root::new(None, t.join("root").as_os_str().as_bytes()));
         let later = Arc::new(Root::new(Some(root.clone()), b"later"));
         let read_x = || {
@@ -477,17 +467,20 @@ mod tests {
         };
         assert_eq!(read_x().unwrap_err().kind(), io::ErrorKind::NotFound);
         std::fs::create_dir(t.join("root/later")).unwrap();
-        std::fs::write(t.join("root/later/x"), "x").unwrap();
-        assert_eq!(read_x().unwrap(), "x");
-        // Once open, it stays the directory it was.
+        std::fs::write(t.join("root/later/x"), "old").unwrap();
+        assert_eq!(read_x().unwrap(), "old");
         std::fs::rename(t.join("root/later"), t.join("root/moved")).unwrap();
+        std::fs::create_dir(t.join("root/later")).unwrap();
+        std::fs::write(t.join("root/later/x"), "new").unwrap();
+        assert_eq!(read_x().unwrap(), "new");
+        // Replaced by a link that leads out: refused.
+        std::fs::remove_dir_all(t.join("root/later")).unwrap();
+        std::fs::write(t.join("outside/x"), "secret").unwrap();
         symlink("../outside", t.join("root/later")).unwrap();
-        assert_eq!(read_x().unwrap(), "x");
-        // One that leads out is refused each time.
-        let out = Arc::new(Root::new(Some(root.clone()), b"out"));
-        assert_eq!(Place::Beneath(out.clone(), "secret.txt".into()).open().unwrap_err().kind(), io::ErrorKind::NotFound);
-        symlink("../outside", t.join("root/out")).unwrap();
-        assert!(refused(Place::Beneath(out, "secret.txt".into()).open()));
+        assert!(refused(read_x()));
+        // A confined `Fs` within one whose directory leads out: refused too.
+        let nested = Arc::new(Root::new(Some(later.clone()), b"."));
+        assert!(refused(Place::Beneath(nested, "x".into()).open()));
         std::fs::remove_dir_all(&t).unwrap();
     }
 }
