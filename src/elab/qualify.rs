@@ -9,10 +9,14 @@
 //! The printer marks each global it names (`core::show_marked`); a
 //! diagnostic's text is unmarked once it is complete, when it is filed.
 
+use super::index::Target;
 use super::{Elab, ModuleInfo, Sym};
 use crate::core::{marks, show_marked, unmark, Icit, Marked, Scope, Tm};
 use crate::diag::Diagnostic;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// A place a diagnostic's labels point at: module, span, label.
+type Place = (String, crate::source::Span, String);
 
 impl Elab {
     /// The module that declares `m`.
@@ -155,7 +159,7 @@ impl Elab {
     /// where each is bound. So is an unknown after the first of its name
     /// (`?a1`); the note that says what the unknowns are says which call
     /// each comes from.
-    fn names_for(&self, module: &str, texts: &[&str]) -> (BTreeMap<Marked, String>, Option<String>, Vec<String>) {
+    fn names_for(&self, module: &str, texts: &[&str]) -> (BTreeMap<Marked, String>, Option<String>, Vec<String>, Vec<Place>) {
         let mut by_name: BTreeMap<String, BTreeSet<Marked>> = BTreeMap::new();
         let mut vars: BTreeMap<String, BTreeMap<u32, Marked>> = BTreeMap::new();
         // Unknowns in order of first appearance.
@@ -184,6 +188,7 @@ impl Elab {
         }
         let mut helps = Vec::new();
         let notes = self.name_locals(module, texts, &vars, &mut shown);
+        let redefined = self.name_redefined(module, texts, &mut by_name, &mut shown);
         name_unknowns(&metas, &mut shown);
         for (name, ms) in &by_name {
             // A record's constructor shares its type's name: one module's
@@ -228,7 +233,23 @@ impl Elab {
                 shown.insert(m, r);
             }
         }
-        (shown, (!helps.is_empty()).then(|| helps.join("; ")), notes)
+        // Where each declaration defined again is, and the one its name
+        // refers to.
+        let mut places: Vec<Place> = Vec::new();
+        for (e, first, name) in redefined {
+            if let Some(f) = first {
+                let shown_first = shown.get(&f).cloned().unwrap_or_else(|| self.referred_as(module, f, &name).0);
+                if let Some((home, sp)) = self.declared_at(f) {
+                    if !places.iter().any(|p| p.0 == home && p.1 == sp) {
+                        places.push((home, sp, format!("`{shown_first}` is defined here")));
+                    }
+                }
+            }
+            if let Some((home, sp)) = self.declared_at(e) {
+                places.push((home, sp, format!("`{}` is the `{name}` defined again here", shown[&e])));
+            }
+        }
+        (shown, (!helps.is_empty()).then(|| helps.join("; ")), notes, places)
     }
 
     /// Names for the locals marked in `texts` (`vars`, by name and
@@ -284,6 +305,75 @@ impl Elab {
         notes
     }
 
+    /// Names for the declarations marked in `texts` (`by_name`, which
+    /// loses them) that their module declares after another of their name
+    /// (E0350): the name never refers to them, so each is shown with a
+    /// number (`A1`, a name not otherwise in the texts, nor another's shown
+    /// in them, nor in scope in `module`). Each with the declaration its
+    /// name refers to in its module, and its name.
+    fn name_redefined(
+        &self,
+        module: &str,
+        texts: &[&str],
+        by_name: &mut BTreeMap<String, BTreeSet<Marked>>,
+        shown: &mut BTreeMap<Marked, String>,
+    ) -> Vec<(Marked, Option<Marked>, String)> {
+        let mut taken: BTreeSet<String> = texts
+            .iter()
+            .flat_map(|t| {
+                unmark(t, &mut |_, n| n.to_string())
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        taken.extend(shown.values().cloned());
+        let declared = |n: &str| self.modules.get(module).is_some_and(|mi| in_scope(mi, n, true).is_some() || in_scope(mi, n, false).is_some());
+        let mut found = Vec::new();
+        for (name, ms) in by_name.iter_mut() {
+            let mut redefined: Vec<Marked> = ms.iter().copied().filter(|m| self.redefined.contains(m)).collect();
+            if redefined.is_empty() {
+                continue;
+            }
+            ms.retain(|m| !self.redefined.contains(m));
+            // In the order they are defined.
+            redefined.sort_by_key(|e| self.declared_at(*e).map(|(h, sp)| (h, sp.start)));
+            for e in redefined {
+                let mut k = 1;
+                while taken.contains(&format!("{name}{k}")) || declared(&format!("{name}{k}")) {
+                    k += 1;
+                }
+                let renamed = format!("{name}{k}");
+                taken.insert(renamed.clone());
+                shown.insert(e, renamed);
+                // The one the name refers to in the module defining both.
+                let first = self.modules.get(self.home_of(e)).and_then(|mi| {
+                    let sym = if matches!(e, Marked::Ty(_)) { mi.types.get(&**name) } else { mi.values.get(&**name) };
+                    match *sym? {
+                        Sym::Def(d) => Some(Marked::Def(d)),
+                        Sym::Ty(t) => Some(Marked::Ty(t)),
+                        Sym::Con(c) => Some(Marked::Con(c)),
+                        _ => None,
+                    }
+                });
+                found.push((e, first, name.clone()));
+            }
+        }
+        found
+    }
+
+    /// The module declaring `m` and the span of its name there.
+    fn declared_at(&self, m: Marked) -> Option<(String, crate::source::Span)> {
+        let t = match m {
+            Marked::Def(d) => Target::Def(d),
+            Marked::Ty(t) => Target::Ty(t),
+            Marked::Con(c) => Target::Con(c),
+            Marked::Var { .. } | Marked::Meta(_) => return None,
+        };
+        let (home, sp) = self.decl_at.get(&t)?;
+        Some((home.clone(), self.real_span(home, *sp)))
+    }
+
     /// `d`'s text with the globals it names shown as `module` refers to
     /// them (see `names_for`).
     pub fn name_globals(&self, module: &str, d: &mut Diagnostic) {
@@ -291,11 +381,11 @@ impl Elab {
         texts.extend(d.label.as_deref());
         texts.extend(d.help.as_deref());
         texts.extend(d.notes.iter().map(|n| n.as_str()));
-        texts.extend(d.secondary.iter().map(|(_, l)| l.as_str()));
+        texts.extend(d.secondary.iter().map(|(_, l, _)| l.as_str()));
         if !texts.iter().any(|t| t.contains('\u{1}')) {
             return;
         }
-        let (shown, help, notes) = self.names_for(module, &texts);
+        let (shown, help, notes, places) = self.names_for(module, &texts);
         let mut f = |m: Marked, n: &str| shown.get(&m).cloned().unwrap_or_else(|| n.to_string());
         d.message = unmark(&d.message, &mut f);
         d.label = d.label.as_deref().map(|l| unmark(l, &mut f));
@@ -303,10 +393,20 @@ impl Elab {
         for n in &mut d.notes {
             *n = unmark(n, &mut f);
         }
-        for (_, l) in &mut d.secondary {
+        for (_, l, _) in &mut d.secondary {
             *l = unmark(l, &mut f);
         }
         d.notes.extend(notes);
+        for (home, sp, label) in places {
+            let elsewhere = (home != module).then(|| self.sources.get(&home)).flatten().map(|f| {
+                let path = self.paths.get(&home).map_or_else(|| f.name.clone(), |p| p.to_string_lossy().into_owned());
+                std::sync::Arc::new(crate::diag::Elsewhere { file: crate::source::SourceFile::new(f.name.clone(), f.text.clone()), path })
+            });
+            // A place in another module with no source isn't shown.
+            if home == module || elsewhere.is_some() {
+                d.secondary.push((sp, label, elsewhere));
+            }
+        }
         if let Some(h) = help {
             match d.help {
                 None => d.help = Some(h),
@@ -321,7 +421,7 @@ impl Elab {
         if !s.contains('\u{1}') {
             return s.to_string();
         }
-        let (shown, _, _) = self.names_for(module, &[s]);
+        let (shown, _, _, _) = self.names_for(module, &[s]);
         unmark(s, &mut |m, n| shown.get(&m).cloned().unwrap_or_else(|| n.to_string()))
     }
 }

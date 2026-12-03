@@ -967,6 +967,10 @@ pub struct Elab {
     pub uid: u64,
     /// Where each global is declared: module and the span of its name.
     pub decl_at: HashMap<index::Target, (String, Span)>,
+    /// Declarations whose name their module already declares (E0350): the
+    /// name never refers to them, so diagnostics show them numbered (§6
+    /// rule 8).
+    pub redefined: HashSet<crate::core::Marked>,
     /// A declaration's header as written, for hover.
     pub decl_sig: HashMap<index::Target, String>,
     /// `function`, `lemma`, `constant` or `type` (an alias).
@@ -1512,6 +1516,7 @@ impl Elab {
                 NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             },
             decl_at: HashMap::new(),
+            redefined: HashSet::new(),
             decl_sig: HashMap::new(),
             def_class: HashMap::new(),
             checks: Vec::new(),
