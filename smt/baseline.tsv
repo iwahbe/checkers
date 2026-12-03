@@ -6133,7 +6133,7 @@ std.json/064cc885e5357b2c	valid/unsat
 std.json/065174ef3bd40579	unknown(incomplete)/unsat
 std.json/065482244882d9de	unknown(incomplete)/unsat
 std.json/065dfb5c7633027d	valid/unsat
-std.json/066ada88d4bf6e43	unknown(out-of-work)/unsat
+std.json/066ada88d4bf6e43	valid/unsat
 std.json/06eb6e483c19408c	unknown(out-of-work)/unsat
 std.json/072c9bd17854a465	valid/unsat
 std.json/07895d7a8c06a55f	unknown(incomplete)/unsat
@@ -6775,7 +6775,7 @@ std.json/90a90a2f502cf722	valid/unsat
 std.json/90b444cdca21047f	unknown(incomplete)/unsat
 std.json/90d01cd0bbbeac3e	unknown(incomplete)/unsat
 std.json/912027094468ac76	unknown(incomplete)/unsat
-std.json/91375d9170d4a999	unknown(out-of-work)/unsat
+std.json/91375d9170d4a999	valid/unsat
 std.json/916480abffea674d	unknown(incomplete)/unsat
 std.json/9170218c0489ade1	valid/unsat
 std.json/91a06fc45b96b841	unknown(incomplete)/unsat
@@ -7100,7 +7100,7 @@ std.json/cfe612d5b584c6e8	valid/unsat
 std.json/cff9a9890153069a	valid/unsat
 std.json/d00797d4a986cf6c	unknown(incomplete)/unsat
 std.json/d023038e3faff03a	valid/unsat
-std.json/d056c2fc3bf9434d	unknown(out-of-work)/unsat
+std.json/d056c2fc3bf9434d	valid/unsat
 std.json/d08e959150642558	unknown(incomplete)/unsat
 std.json/d09bf7fca7690e62	valid/unsat
 std.json/d16cd2f6c79a8fd5	valid/unsat
@@ -7127,7 +7127,7 @@ std.json/d529fcefd151bdcd	unknown(incomplete)/unsat
 std.json/d52fa851ff43b536	unknown(incomplete)/unsat
 std.json/d5394dc9553f8b2b	unknown(incomplete)/sat
 std.json/d587526e1242220c	unknown(incomplete)/unsat
-std.json/d596ca28452efb63	unknown(out-of-work)/unsat
+std.json/d596ca28452efb63	valid/unsat
 std.json/d5ff69d927173660	valid/unsat
 std.json/d61bfcee9e874569	unknown(incomplete)/unsat
 std.json/d637a34ce03c5dc9	valid/unsat
@@ -7639,7 +7639,7 @@ std.markdown/329c849604b4a93d	valid/unsat
 std.markdown/32f02d7d7bd10bd5	valid/unsat
 std.markdown/33dfc75518d322f4	valid/unsat
 std.markdown/34935fdf2d3221aa	valid/unsat
-std.markdown/34efd8681df2ca52	unknown(incomplete)/unsat
+std.markdown/34efd8681df2ca52	unknown(out-of-work)/unsat
 std.markdown/3550555333104e1e	valid/unsat
 std.markdown/359c473adebbfea5	unknown(incomplete)/sat
 std.markdown/36f0ac58a4093259	unknown(incomplete)/unsat
@@ -7677,7 +7677,7 @@ std.markdown/478f95e3b2aa8824	unknown(incomplete)/unsat
 std.markdown/482bd6db4d346b57	unknown(incomplete)/sat
 std.markdown/48adfc2e43354aee	unknown(incomplete)/unsat
 std.markdown/48b6583af51ffaa3	valid/unsat
-std.markdown/4918d320a0eb14ea	unknown(incomplete)/unsat
+std.markdown/4918d320a0eb14ea	unknown(out-of-work)/unsat
 std.markdown/494e39418bbd6f22	valid/unsat
 std.markdown/49754eea1353fbbc	unknown(incomplete)/unsat
 std.markdown/49dbc0196642c317	unknown(incomplete)/sat
