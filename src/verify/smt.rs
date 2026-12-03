@@ -41,6 +41,17 @@ type Tx<T> = Result<T, Outside>;
 const NO_DESC: &str = "showing values of a type the prover can't name";
 const VALUE_TYPE: &str = "a type computed from a value the prover can't see";
 
+/// What a sequence in a query is built of (`index_parts`).
+#[derive(Clone)]
+enum SeqPart {
+    /// `(seq.++ a b)`.
+    Concat(String, String),
+    /// `(seq.extract src from n)`.
+    Extract(String, String, String),
+    /// `(seq.unit x)`.
+    Unit(String),
+}
+
 /// A builtin with a meaning of its own in the solver, translated exactly.
 #[derive(Clone, Copy)]
 enum Exact {
@@ -57,6 +68,9 @@ enum Exact {
     ArrayRest,
     /// `std.bytes.matches_at`: the Rust primitive, exactly.
     MatchesAt,
+    /// `std.array.set`: the elements before the one set, it, and those
+    /// after.
+    ArraySet,
 }
 
 fn exact(e: &Elab, d: DefId) -> Option<Exact> {
@@ -71,6 +85,7 @@ fn exact(e: &Elab, d: DefId) -> Option<Exact> {
         ("std.utf8", "encode") | ("std.string", "bytes") => Exact::Bytes,
         ("std.prelude", "array_rest") => Exact::ArrayRest,
         ("std.bytes", "matches_at") => Exact::MatchesAt,
+        ("std.array", "set") => Exact::ArraySet,
         _ => return None,
     })
 }
@@ -1086,9 +1101,9 @@ pub struct Builder<'a> {
     post_seen: HashSet<String>,
     /// Terms whose type's facts were asserted (once each).
     fact_seen: HashSet<String>,
-    /// Each `++` of sequences in the query, by its term: its two operands
-    /// (`index_concat`).
-    concats: HashMap<String, (String, String)>,
+    /// Each sequence in the query built of others (`++`, a slice, one
+    /// element), by its term: what it is built of (`index_parts`).
+    parts: HashMap<String, SeqPart>,
     /// Translating a reflected body: don't collect postconditions or facts
     /// for the query.
     in_def: bool,
@@ -1178,7 +1193,7 @@ impl<'a> Builder<'a> {
             post_seen: HashSet::new(),
             fun_args: 0,
             fact_seen: HashSet::new(),
-            concats: HashMap::new(),
+            parts: HashMap::new(),
             in_def: false,
             body_posts: None,
             lam_posts: None,
@@ -3014,24 +3029,65 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// An element of `a ++ b` is one of `a`'s or one of `b`'s, by where the
-    /// index falls: valid facts about `(seq.nth (seq.++ a b) i)`, so Z3 needn't
-    /// solve the word equation its sequence theory makes of that element,
-    /// whose cost depends on the order of its case splits (and so on how
-    /// symbols are spelled). Through nested `++` too.
-    fn index_concat(&mut self, s: &str, i: &str) {
-        let Some((a, b)) = self.concats.get(s).cloned() else { return };
-        if !self.fact_seen.insert(format!("concat-index {s} {i}")) {
+    /// An element of a sequence built of others is an element of one of
+    /// them, by where the index falls: of `a ++ b`, one of `a`'s or one of
+    /// `b`'s; of a slice, the source's at the slice's offset; of a sequence
+    /// of one element, that element. Valid facts about `(seq.nth s i)`, so
+    /// Z3 needn't solve the word equation its sequence theory makes of that
+    /// element, whose cost depends on the order of its case splits (and so
+    /// on how symbols are spelled). Through nested parts too.
+    fn index_parts(&mut self, s: &str, i: &str) {
+        let Some(part) = self.parts.get(s).cloned() else { return };
+        if !self.fact_seen.insert(format!("part-index {s} {i}")) {
             return;
         }
-        let la = format!("(seq.len {a})");
-        let lb = format!("(seq.len {b})");
         let at = format!("(seq.nth {s} {i})");
-        let j = format!("(- {i} {la})");
-        self.asserts.push(format!("(=> (and (<= 0 {i}) (< {i} {la})) (= {at} (seq.nth {a} {i})))"));
-        self.asserts.push(format!("(=> (and (<= {la} {i}) (< {i} (+ {la} {lb}))) (= {at} (seq.nth {b} {j})))"));
-        self.index_concat(&a, i);
-        self.index_concat(&b, &j);
+        match part {
+            SeqPart::Concat(a, b) => {
+                let la = format!("(seq.len {a})");
+                let lb = format!("(seq.len {b})");
+                let j = format!("(- {i} {la})");
+                self.asserts.push(format!("(=> (and (<= 0 {i}) (< {i} {la})) (= {at} (seq.nth {a} {i})))"));
+                self.asserts.push(format!("(=> (and (<= {la} {i}) (< {i} (+ {la} {lb}))) (= {at} (seq.nth {b} {j})))"));
+                self.index_parts(&a, i);
+                self.index_parts(&b, &j);
+            }
+            SeqPart::Extract(src, from, n) => {
+                let j = format!("(+ {from} {i})");
+                self.asserts.push(format!(
+                    "(=> (and (<= 0 {from}) (<= 0 {i}) (< {i} {n}) (<= (+ {from} {n}) (seq.len {src}))) (= {at} (seq.nth {src} {j})))"
+                ));
+                self.index_parts(&src, &j);
+            }
+            SeqPart::Unit(x) => self.asserts.push(format!("(=> (= {i} 0) (= {at} {x}))")),
+        }
+    }
+
+    /// `a ++ b` of sequences, its elements known by `index_parts`.
+    fn seq_concat(&mut self, a: &str, b: &str) -> String {
+        let t = format!("(seq.++ {a} {b})");
+        if !self.in_def {
+            self.parts.insert(t.clone(), SeqPart::Concat(a.into(), b.into()));
+        }
+        t
+    }
+
+    /// The `n` elements of `src` from `from`, known by `index_parts`.
+    fn seq_extract(&mut self, src: &str, from: &str, n: &str) -> String {
+        let t = format!("(seq.extract {src} {from} {n})");
+        if !self.in_def {
+            self.parts.insert(t.clone(), SeqPart::Extract(src.into(), from.into(), n.into()));
+        }
+        t
+    }
+
+    /// The sequence of the one element `x`, known by `index_parts`.
+    fn seq_unit(&mut self, x: &str) -> String {
+        let t = format!("(seq.unit {x})");
+        if !self.in_def {
+            self.parts.insert(t.clone(), SeqPart::Unit(x.into()));
+        }
+        t
     }
 
     fn nat_fact(&mut self, t: &str) {
@@ -4302,7 +4358,18 @@ impl<'a> Builder<'a> {
             // known (`x :: rest` on `b"ab" ++ post` leaves `b"b" ++ post`, #232).
             Some(Exact::ArrayRest) => {
                 let xs = &vals[0];
-                return Ok((format!("(seq.extract {xs} 1 (- (seq.len {xs}) 1))"), rs));
+                return Ok((self.seq_extract(xs, "1", &format!("(- (seq.len {xs}) 1)")), rs));
+            }
+            // `xs` with element `i` replaced by `x`: the elements before it,
+            // `x`, and the elements after it, so each element of the result
+            // is known (`index_parts`), and so is its length.
+            Some(Exact::ArraySet) => {
+                let (xs, i, x) = (&vals[0], &vals[1], &vals[2]);
+                let before = self.seq_extract(xs, "0", i);
+                let after = self.seq_extract(xs, &format!("(+ {i} 1)"), &format!("(- (seq.len {xs}) (+ {i} 1))"));
+                let one = self.seq_unit(x);
+                let rest = self.seq_concat(&one, &after);
+                return Ok((self.seq_concat(&before, &rest), rs));
             }
             // `word` occurs in `src` at `i` (the Rust primitive, exactly).
             Some(Exact::MatchesAt) => {
@@ -4509,10 +4576,7 @@ impl<'a> Builder<'a> {
             Prim::Concat => match &ts[0].1 {
                 s @ (Sort::Str | Sort::Seq(_)) => {
                     let s = s.clone();
-                    let t = format!("(seq.++ {} {})", ts[0].0, ts[1].0);
-                    if !self.in_def {
-                        self.concats.insert(t.clone(), (ts[0].0.clone(), ts[1].0.clone()));
-                    }
+                    let t = self.seq_concat(&ts[0].0, &ts[1].0);
                     Ok((t, s))
                 }
                 s if is_list(s) => {
@@ -4548,7 +4612,7 @@ impl<'a> Builder<'a> {
                 // An element has its type's refinement (#624): a `U8` of
                 // `Bytes` is `>= 0` and `< 256`.
                 if !self.in_def && self.fact_seen.insert(t.clone()) {
-                    self.index_concat(&ts[0].0, &ts[1].0);
+                    self.index_parts(&ts[0].0, &ts[1].0);
                     if let Some(ety) = args.get(2) {
                         let facts = self.value_terms(env, ety, &t, &elem);
                         self.asserts.extend(facts);
