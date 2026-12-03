@@ -460,6 +460,35 @@ pub struct Deferred {
     /// use of a value holding it, `let xs = [0]` then `xs` as a `List Pos`)
     /// that is a refinement alias is one it must satisfy (§7.1).
     pub lit: Option<(Cx, Tm)>,
+    /// An operator whose operands' type wasn't known where it is (§9.8):
+    /// a number's or a class's function, decided once the type is known.
+    pub site: Option<OpSite>,
+}
+
+/// An operator written where its operands' type isn't known (`\p -> p + p`):
+/// its term is an unknown function, `meta` applied to the locals in scope,
+/// applied to the operands. It is a class's function if the type has an
+/// instance of the operator's class, else the built-in operator.
+#[derive(Clone)]
+pub struct OpSite {
+    pub op: SiteOp,
+    pub meta: MetaId,
+    /// The unknown function's term in `cx`.
+    pub head: Tm,
+    pub cx: Cx,
+    /// The operator, for the class's function's call.
+    pub span: Span,
+    /// The type of arithmetic's result (`+ - *`, negation), an unknown
+    /// settled as a number's (`ArithResult`, or negation's when decided) or,
+    /// for a class's function, its result.
+    pub result: Option<Val>,
+}
+
+/// The operator an `OpSite` is: a binary one (`+`, `<`), or negation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SiteOp {
+    Binary(crate::syntax::token::Op),
+    Neg,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -470,6 +499,9 @@ pub enum OpClass {
     HasLen,
     /// `==`/`!=` in compiled code: no functions (#614).
     Comparable,
+    /// An operator decided to be a class's function (§9.8): nothing more
+    /// to check.
+    Class,
 }
 
 /// A use of a generic function in compiled code: its type parameters'
@@ -752,6 +784,9 @@ pub struct ArithResult {
     pub span: Span,
     pub givens: Vec<tyeq::Given>,
     pub owner: Option<DefId>,
+    /// From an operator whose operands' type wasn't known (`OpSite`): its
+    /// unknown function. Not a number's result until that is decided.
+    pub site: Option<MetaId>,
 }
 
 #[derive(Clone)]
@@ -3971,6 +4006,20 @@ impl Elab {
         }
     }
 
+    /// Whether `ty` is unknown and may be a type other than a number's,
+    /// one an operator may be a class's function on (§9.8): a literal of
+    /// it, an operator only numbers have (`/`), or arithmetic's result,
+    /// makes it a number's.
+    pub fn maybe_class_type(&self, ty: &Val) -> bool {
+        let Val::Neutral(Head::Meta(m), _) = self.force(ty) else { return false };
+        let is_m = |v: &Val| matches!(self.force(v), Val::Neutral(Head::Meta(m2), _) if m2 == m);
+        // The latest first: in a chain (`1 + 1 + …`) the left operand's type
+        // is the last arithmetic's result.
+        let number = self.arith_results.iter().rev().any(|a| a.site.is_none() && is_m(&a.result))
+            || self.deferred.iter().rev().any(|d| matches!(d.kind, OpClass::Numeric | OpClass::Ordered) && d.site.is_none() && is_m(&d.ty));
+        !number
+    }
+
     /// Each operator's or literal's number type in `ds` still unknown, but
     /// those in `except`, as `Nat`.
     fn default_numeric(&mut self, ds: &[Deferred], except: &HashSet<MetaId>) {
@@ -4016,6 +4065,7 @@ impl Elab {
                 span,
                 givens: self.givens.clone(),
                 owner: self.cur_fn,
+                site: None,
             });
             return r;
         }
@@ -4086,13 +4136,128 @@ impl Elab {
         let _ = unify(&self.g, a.lvl, &a.result, &t);
     }
 
+    /// Decide each operator whose operands' type wasn't known where it is
+    /// and now has an instance of its class: the class's function (§9.8).
+    /// Again while deciding one makes another's type known.
+    fn decide_class_operators(&mut self) {
+        loop {
+            let mut decided = false;
+            for i in 0..self.deferred.len() {
+                let d = &self.deferred[i];
+                let Some(site) = d.site.clone().filter(|_| matches!(d.kind, OpClass::Numeric | OpClass::Ordered)) else { continue };
+                let d = d.clone();
+                if self.operator_is_class(&d, &site) {
+                    self.deferred[i].kind = OpClass::Class;
+                    self.decide_operator(&d, &site, true);
+                    decided = true;
+                }
+            }
+            if !decided {
+                break;
+            }
+            self.solve_wanted(false);
+            self.solve_instances(false);
+            self.retry_waiting(false);
+        }
+    }
+
+    /// Whether operator `site`'s operands' type, now, has an instance of
+    /// its class (or a dictionary of it is in scope there).
+    fn operator_is_class(&mut self, d: &Deferred, site: &OpSite) -> bool {
+        let saved = std::mem::replace(&mut self.givens, d.givens.clone());
+        let t = self.force(&d.ty);
+        let found = match site.op {
+            SiteOp::Binary(op) => self.has_class_operator(&site.cx, op, &t),
+            SiteOp::Neg => self.operator_method(&site.cx, "Neg", "neg", &t).is_some(),
+        };
+        self.givens = saved;
+        found
+    }
+
+    /// Fill in operator `site`'s unknown function: the class's function,
+    /// or the built-in operator on numbers. An arithmetic's result is then
+    /// the class function's, not a number's.
+    fn decide_operator(&mut self, d: &Deferred, site: &OpSite, class: bool) {
+        let givens = std::mem::replace(&mut self.givens, d.givens.clone());
+        let owner = std::mem::replace(&mut self.cur_fn, d.owner);
+        let mut cx = site.cx.clone();
+        let l = cx.lvl();
+        let ty = self.force(&d.ty);
+        let arity = if site.op == SiteOp::Neg { 1 } else { 2 };
+        for name in ["x", "y"].into_iter().take(arity) {
+            cx.bind(name, ty.clone(), Mult::Many);
+        }
+        let (x, y) = (cx.var(l), cx.var(l + arity - 1));
+        let tm = match (class, site.op) {
+            (true, op) => {
+                let call = match op {
+                    SiteOp::Binary(op) => self.class_operator_tms(&mut cx, op, x, y, &ty, site.span),
+                    SiteOp::Neg => self.operator_method(&cx, "Neg", "neg", &ty).map(|m| {
+                        let (f, fty) = self.sym_term(&cx, Sym::Def(m), site.span);
+                        self.name_span = site.span;
+                        let (f, fty) = self.insert(&cx, f, fty);
+                        self.apply_tm(&cx, f, fty, x, &ty, site.span)
+                    }),
+                };
+                match call {
+                    Some((t, rty)) => {
+                        if let Some(r) = &site.result {
+                            self.arith_results.retain(|a| a.site != Some(site.meta));
+                            let _ = unify(&self.g, cx.lvl(), r, &rty);
+                        }
+                        t
+                    }
+                    None => Tm::Error,
+                }
+            }
+            (false, SiteOp::Neg) => {
+                if let Some(r) = &site.result {
+                    let rty = self.neg_type(&ty);
+                    let _ = unify(&self.g, cx.lvl(), r, &rty);
+                }
+                Tm::PrimApp(Prim::Neg, vec![x])
+            }
+            (false, SiteOp::Binary(op)) => self.binary_prim(op, x, y, &ty, cx.lvl()),
+        };
+        let head = self.eval(&site.cx, &site.head);
+        let f = (l..l + arity).fold(head, |f, k| app(&self.g, f, Val::var(k), Icit::Expl));
+        let v = self.eval(&cx, &tm);
+        let solved = unify(&self.g, cx.lvl(), &f, &v);
+        debug_assert!(solved.is_ok(), "an operator's function is its unknown's solution");
+        self.givens = givens;
+        self.cur_fn = owner;
+    }
+
+    /// The built-in operator `op` on numbers `x` and `y` of type `ty`.
+    fn binary_prim(&self, op: crate::syntax::token::Op, x: Tm, y: Tm, ty: &Val, lvl: usize) -> Tm {
+        {
+            let prim = match op {
+                crate::syntax::token::Op::Add => Prim::Add,
+                crate::syntax::token::Op::Sub => Prim::Sub,
+                crate::syntax::token::Op::Mul => Prim::Mul,
+                crate::syntax::token::Op::Lt => Prim::Lt,
+                crate::syntax::token::Op::Le => Prim::Le,
+                crate::syntax::token::Op::Gt => Prim::Gt,
+                crate::syntax::token::Op::Ge => Prim::Ge,
+                _ => unreachable!("only a class's operator waits for its type"),
+            };
+            let mut args = vec![x, y];
+            // The runtime and the evaluator tell `Nat` subtraction by its type.
+            if prim == Prim::Sub {
+                args.push(quote(&self.g, lvl, ty));
+            }
+            Tm::PrimApp(prim, args)
+        }
+    }
+
     pub fn solve_deferred(&mut self) {
         self.solve_wanted(false);
         self.solve_instances(false);
         self.retry_waiting(false);
         self.solve_wanted(false);
         self.solve_instances(false);
-        let ds = std::mem::take(&mut self.deferred);
+        self.decide_class_operators();
+        let mut ds = std::mem::take(&mut self.deferred);
         // A number literal whose type its uses made a refinement alias
         // satisfies it; one whose type is still unknown is a `Nat` below.
         for d in &ds {
@@ -4110,11 +4275,30 @@ impl Elab {
                 _ => None,
             })
             .collect();
+        // Negation's operand never known is an `Int`, as negation gives.
+        for d in &ds {
+            if d.site.as_ref().is_some_and(|s| s.op == SiteOp::Neg) && d.kind == OpClass::Numeric {
+                if let Val::Neutral(Head::Meta(_), _) = self.force(&d.ty) {
+                    let int = self.int();
+                    let _ = unify(&self.g, d.lvl, &d.ty, &int);
+                }
+            }
+        }
         self.default_numeric(&ds, &results);
         for a in std::mem::take(&mut self.arith_results) {
             self.settle_arith(a);
         }
         self.default_numeric(&ds, &HashSet::new());
+        // The operators still waiting: their type is a number's, or one
+        // with no instance of their class (reported below), or never known.
+        for d in &mut ds {
+            let Some(site) = d.site.clone().filter(|_| matches!(d.kind, OpClass::Numeric | OpClass::Ordered)) else { continue };
+            let class = self.operator_is_class(d, &site);
+            if class {
+                d.kind = OpClass::Class;
+            }
+            self.decide_operator(d, &site, class);
+        }
         self.solve_instances(true);
         self.retry_waiting(true);
         self.solve_wanted(true);
@@ -4122,6 +4306,9 @@ impl Elab {
         for d in ds {
             if d.kind == OpClass::Comparable {
                 self.solve_comparable(&d);
+                continue;
+            }
+            if d.kind == OpClass::Class {
                 continue;
             }
             // Seen through the type equations where the operator is (#209).
@@ -4155,7 +4342,7 @@ impl Elab {
                     OpClass::Ordered => "numbers (`Nat` or `Int`) to compare",
                     OpClass::Concat => "a `String`, `List` or `Array`",
                     OpClass::HasLen => "a `String`, `List` or `Array`",
-                    OpClass::Comparable => unreachable!(),
+                    OpClass::Comparable | OpClass::Class => unreachable!(),
                 };
                 // A number where a class's type with a base type is expected
                 // (#360): its values are numbers, but not every number.
