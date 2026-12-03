@@ -41,6 +41,17 @@ type Tx<T> = Result<T, Outside>;
 const NO_DESC: &str = "showing values of a type the prover can't name";
 const VALUE_TYPE: &str = "a type computed from a value the prover can't see";
 
+/// What a sequence in a query is built of (`index_parts`).
+#[derive(Clone)]
+enum SeqPart {
+    /// `(seq.++ a b)`.
+    Concat(String, String),
+    /// `(seq.extract src from n)`.
+    Extract(String, String, String),
+    /// `(seq.unit x)`.
+    Unit(String),
+}
+
 /// A builtin with a meaning of its own in the solver, translated exactly.
 #[derive(Clone, Copy)]
 enum Exact {
@@ -57,6 +68,9 @@ enum Exact {
     ArrayRest,
     /// `std.bytes.matches_at`: the Rust primitive, exactly.
     MatchesAt,
+    /// `std.array.set`: the elements before the one set, it, and those
+    /// after.
+    ArraySet,
 }
 
 fn exact(e: &Elab, d: DefId) -> Option<Exact> {
@@ -71,6 +85,7 @@ fn exact(e: &Elab, d: DefId) -> Option<Exact> {
         ("std.utf8", "encode") | ("std.string", "bytes") => Exact::Bytes,
         ("std.prelude", "array_rest") => Exact::ArrayRest,
         ("std.bytes", "matches_at") => Exact::MatchesAt,
+        ("std.array", "set") => Exact::ArraySet,
         _ => return None,
     })
 }
@@ -342,8 +357,8 @@ pub struct Focus {
 
 impl Focus {
     /// Reflect the definitions `terms` mention, and with `reach` the ones
-    /// their bodies reach that can't recurse (a `bind` given a lambda,
-    /// copied for it), which Z3 unfolds only finitely; leave the rest
+    /// their bodies reach that can't recurse (a function given a closed
+    /// lambda, copied for it), which Z3 unfolds only finitely; leave the rest
     /// uninterpreted. `None` if that is all or none of them.
     fn mentioned_in(&self, terms: &str, reach: bool) -> Option<String> {
         let index: HashMap<&str, usize> = self.group.iter().enumerate().map(|(k, g)| (g.0.trim_matches('|'), k)).collect();
@@ -1016,6 +1031,12 @@ thread_local! {
     static TABLES: std::cell::RefCell<(u64, BTreeMap<String, Table>)> = const { std::cell::RefCell::new((0, BTreeMap::new())) };
 }
 
+thread_local! {
+    /// Whether each definition can recurse (`can_recurse`), for the
+    /// elaborator it was found with.
+    static RECURSES: std::cell::RefCell<(u64, HashMap<DefId, bool>)> = std::cell::RefCell::new((0, HashMap::new()));
+}
+
 /// Each 32-bit hash's different function texts, in the order first named.
 type FunBuckets = HashMap<u32, Vec<Box<str>>>;
 
@@ -1097,9 +1118,9 @@ pub struct Builder<'a> {
     post_seen: HashSet<String>,
     /// Terms whose type's facts were asserted (once each).
     fact_seen: HashSet<String>,
-    /// Each `++` of sequences in the query, by its term: its two operands
-    /// (`index_concat`).
-    concats: HashMap<String, (String, String)>,
+    /// Each sequence in the query built of others (`++`, a slice, one
+    /// element), by its term: what it is built of (`index_parts`).
+    parts: HashMap<String, SeqPart>,
     /// Translating a reflected body: don't collect postconditions or facts
     /// for the query.
     in_def: bool,
@@ -1215,7 +1236,7 @@ impl<'a> Builder<'a> {
             post_seen: HashSet::new(),
             fun_args: 0,
             fact_seen: HashSet::new(),
-            concats: HashMap::new(),
+            parts: HashMap::new(),
             in_def: false,
             body_posts: None,
             lam_posts: None,
@@ -3671,24 +3692,65 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// An element of `a ++ b` is one of `a`'s or one of `b`'s, by where the
-    /// index falls: valid facts about `(seq.nth (seq.++ a b) i)`, so Z3 needn't
-    /// solve the word equation its sequence theory makes of that element,
-    /// whose cost depends on the order of its case splits (and so on how
-    /// symbols are spelled). Through nested `++` too.
-    fn index_concat(&mut self, s: &str, i: &str) {
-        let Some((a, b)) = self.concats.get(s).cloned() else { return };
-        if !self.fact_seen.insert(format!("concat-index {s} {i}")) {
+    /// An element of a sequence built of others is an element of one of
+    /// them, by where the index falls: of `a ++ b`, one of `a`'s or one of
+    /// `b`'s; of a slice, the source's at the slice's offset; of a sequence
+    /// of one element, that element. Valid facts about `(seq.nth s i)`, so
+    /// Z3 needn't solve the word equation its sequence theory makes of that
+    /// element, whose cost depends on the order of its case splits (and so
+    /// on how symbols are spelled). Through nested parts too.
+    fn index_parts(&mut self, s: &str, i: &str) {
+        let Some(part) = self.parts.get(s).cloned() else { return };
+        if !self.fact_seen.insert(format!("part-index {s} {i}")) {
             return;
         }
-        let la = format!("(seq.len {a})");
-        let lb = format!("(seq.len {b})");
         let at = format!("(seq.nth {s} {i})");
-        let j = format!("(- {i} {la})");
-        self.asserts.push(format!("(=> (and (<= 0 {i}) (< {i} {la})) (= {at} (seq.nth {a} {i})))"));
-        self.asserts.push(format!("(=> (and (<= {la} {i}) (< {i} (+ {la} {lb}))) (= {at} (seq.nth {b} {j})))"));
-        self.index_concat(&a, i);
-        self.index_concat(&b, &j);
+        match part {
+            SeqPart::Concat(a, b) => {
+                let la = format!("(seq.len {a})");
+                let lb = format!("(seq.len {b})");
+                let j = format!("(- {i} {la})");
+                self.asserts.push(format!("(=> (and (<= 0 {i}) (< {i} {la})) (= {at} (seq.nth {a} {i})))"));
+                self.asserts.push(format!("(=> (and (<= {la} {i}) (< {i} (+ {la} {lb}))) (= {at} (seq.nth {b} {j})))"));
+                self.index_parts(&a, i);
+                self.index_parts(&b, &j);
+            }
+            SeqPart::Extract(src, from, n) => {
+                let j = format!("(+ {from} {i})");
+                self.asserts.push(format!(
+                    "(=> (and (<= 0 {from}) (<= 0 {i}) (< {i} {n}) (<= (+ {from} {n}) (seq.len {src}))) (= {at} (seq.nth {src} {j})))"
+                ));
+                self.index_parts(&src, &j);
+            }
+            SeqPart::Unit(x) => self.asserts.push(format!("(=> (= {i} 0) (= {at} {x}))")),
+        }
+    }
+
+    /// `a ++ b` of sequences, its elements known by `index_parts`.
+    fn seq_concat(&mut self, a: &str, b: &str) -> String {
+        let t = format!("(seq.++ {a} {b})");
+        if !self.in_def {
+            self.parts.insert(t.clone(), SeqPart::Concat(a.into(), b.into()));
+        }
+        t
+    }
+
+    /// The `n` elements of `src` from `from`, known by `index_parts`.
+    fn seq_extract(&mut self, src: &str, from: &str, n: &str) -> String {
+        let t = format!("(seq.extract {src} {from} {n})");
+        if !self.in_def {
+            self.parts.insert(t.clone(), SeqPart::Extract(src.into(), from.into(), n.into()));
+        }
+        t
+    }
+
+    /// The sequence of the one element `x`, known by `index_parts`.
+    fn seq_unit(&mut self, x: &str) -> String {
+        let t = format!("(seq.unit {x})");
+        if !self.in_def {
+            self.parts.insert(t.clone(), SeqPart::Unit(x.into()));
+        }
+        t
     }
 
     fn nat_fact(&mut self, t: &str) {
@@ -4018,7 +4080,12 @@ impl<'a> Builder<'a> {
                 }
                 self.term(env, &app)
             }
-            Tm::Field(..) | Tm::Proj(..) | Tm::Case(..) | Tm::Let(..) => {
+            // A `match` (an `if`) or a `let` choosing the function: the
+            // arguments pushed into its arms, `(if c then f else g) x` being
+            // `if c then f x else g x`, so each arm's function is applied
+            // where it is written (a lambda, a known function, #971).
+            Tm::Case(..) | Tm::Let(..) => self.term(env, &push_app(h, &args)),
+            Tm::Field(..) | Tm::Proj(..) => {
                 let (ft, s) = self.term(env, h)?;
                 self.select(env, &ft, &s, &args)
             }
@@ -4586,6 +4653,105 @@ impl<'a> Builder<'a> {
         self.term(&ienv, &app).map(Some)
     }
 
+    /// A call of `d` given a lambda (a `do` block's line's `bind` and the
+    /// rest of the block, §9.2), as the body of the function it calls, at a
+    /// known instance through a class's function: the lambda put in, so
+    /// that where the body calls it, the call is the lambda's body, with no
+    /// function value made of it (§7.3). Only where that function is
+    /// visible, can't recurse (unfolding it again and again would never
+    /// end) and has no postcondition (which its call would have, and its
+    /// body need not show). `None` where it isn't so.
+    fn unfolded_at_lambda(&mut self, env: &[Ent], d: DefId, args: &[(Tm, Mult)]) -> Tx<Option<(String, Sort)>> {
+        let g = &self.e.g;
+        // A value that is no function, nor a type or a dictionary: a
+        // variable of its own, so that the body's `match` on it stays one.
+        let mut ty = g.defs[d.0 as usize].ty.clone();
+        let mut fresh = Vec::new();
+        for (a, m) in args {
+            let Tm::Pi(_, _, _, dom, cod, _) = ty else { return Ok(None) };
+            fresh.push(*m != Mult::Zero && !matches!(a, Tm::Lam(..)) && !self.is_dict_ty(&dom) && !self.is_type(&dom) && !self.is_kind(&dom));
+            ty = (*cod).clone();
+        }
+        let n = env.len();
+        let f = fresh.iter().filter(|x| **x).count();
+        let mut call = Tm::Def(d);
+        let mut j = 0;
+        for ((a, m), fr) in args.iter().zip(&fresh) {
+            let a = if *fr {
+                j += 1;
+                Tm::Var(f - j)
+            } else {
+                crate::stage::shift(a, f, 0)
+            };
+            let icit = if *m == Mult::Zero { crate::core::Icit::Impl } else { crate::core::Icit::Expl };
+            call = Tm::App(Rc::new(call), Rc::new(a), icit, *m, crate::core::Pos::NONE);
+        }
+        let v = crate::core::without_delta(g, || crate::core::eval(g, &g.id_env(n + f), &call));
+        let Some((target, body)) = self.e.unfold_member(v) else { return Ok(None) };
+        let has_post = self.e.specs.get(&target).is_some_and(|s| s.preds.iter().any(|p| p.is_post));
+        if has_post || !self.reflected(target) || matches!(body, Val::Lam(..)) || self.can_recurse(target) {
+            return Ok(None);
+        }
+        let body = crate::core::without_delta(g, || quote(g, n + f, &body));
+        let mut inner = env.to_vec();
+        for ((a, _), _) in args.iter().zip(&fresh).filter(|(_, fr)| **fr) {
+            let e = match a {
+                Tm::Var(i) => self.resolve(env, *i)?,
+                _ => {
+                    let (t, s) = self.term(env, a)?;
+                    Ent::Term(t, s)
+                }
+            };
+            inner.push(e);
+        }
+        // A body outside the fragment: the call as it is, uninterpreted.
+        Ok(self.term(&inner, &body).ok())
+    }
+
+    /// Whether `d`'s body reaches `d` again, through the bodies of the
+    /// definitions it mentions.
+    fn can_recurse(&self, d: DefId) -> bool {
+        let here = self.e.uid;
+        if let Some(r) = RECURSES.with(|t| {
+            let t = t.borrow();
+            if t.0 == here { t.1.get(&d).copied() } else { None }
+        }) {
+            return r;
+        }
+        let g = &self.e.g;
+        let mut seen = HashSet::new();
+        let mut stack: Vec<DefId> = Vec::new();
+        fn mention(t: &Tm, stack: &mut Vec<DefId>) {
+            if let Tm::Def(x) = t {
+                stack.push(*x);
+            }
+            t.each_sub(|x, _| mention(x, stack));
+        }
+        if let Some(b) = &g.defs[d.0 as usize].body {
+            mention(b, &mut stack);
+        }
+        let mut r = false;
+        while let Some(x) = stack.pop() {
+            if x == d {
+                r = true;
+                break;
+            }
+            if seen.insert(x) {
+                if let Some(b) = &g.defs[x.0 as usize].body {
+                    mention(b, &mut stack);
+                }
+            }
+        }
+        RECURSES.with(|t| {
+            let mut t = t.borrow_mut();
+            if t.0 != here {
+                *t = (here, HashMap::new());
+            }
+            t.1.insert(d, r);
+        });
+        r
+    }
+
     /// Type `v` computed as the type checker computes it (§8.9): a proved
     /// type function to completion, however many steps it takes, and the
     /// functions of the module whose obligation this is unfolding, their
@@ -4742,6 +4908,11 @@ impl<'a> Builder<'a> {
     }
 
     fn def_app(&mut self, env: &[Ent], d: DefId, args: &[(Tm, Mult)]) -> Tx<(String, Sort)> {
+        if args.iter().any(|(a, m)| *m != Mult::Zero && matches!(a, Tm::Lam(..))) {
+            if let Some(r) = self.unfolded_at_lambda(env, d, args)? {
+                return Ok(r);
+            }
+        }
         let info = &self.e.g.defs[d.0 as usize];
         let qualified = format!("{}.{}", info.module, info.name);
         let ty = info.ty.clone();
@@ -4973,7 +5144,18 @@ impl<'a> Builder<'a> {
             // known (`x :: rest` on `b"ab" ++ post` leaves `b"b" ++ post`, #232).
             Some(Exact::ArrayRest) => {
                 let xs = &vals[0];
-                return Ok((format!("(seq.extract {xs} 1 (- (seq.len {xs}) 1))"), rs));
+                return Ok((self.seq_extract(xs, "1", &format!("(- (seq.len {xs}) 1)")), rs));
+            }
+            // `xs` with element `i` replaced by `x`: the elements before it,
+            // `x`, and the elements after it, so each element of the result
+            // is known (`index_parts`), and so is its length.
+            Some(Exact::ArraySet) => {
+                let (xs, i, x) = (&vals[0], &vals[1], &vals[2]);
+                let before = self.seq_extract(xs, "0", i);
+                let after = self.seq_extract(xs, &format!("(+ {i} 1)"), &format!("(- (seq.len {xs}) (+ {i} 1))"));
+                let one = self.seq_unit(x);
+                let rest = self.seq_concat(&one, &after);
+                return Ok((self.seq_concat(&before, &rest), rs));
             }
             // `word` occurs in `src` at `i` (the Rust primitive, exactly).
             Some(Exact::MatchesAt) => {
@@ -5197,10 +5379,7 @@ impl<'a> Builder<'a> {
             Prim::Concat => match &ts[0].1 {
                 s @ (Sort::Str | Sort::Seq(_)) => {
                     let s = s.clone();
-                    let t = format!("(seq.++ {} {})", ts[0].0, ts[1].0);
-                    if !self.in_def {
-                        self.concats.insert(t.clone(), (ts[0].0.clone(), ts[1].0.clone()));
-                    }
+                    let t = self.seq_concat(&ts[0].0, &ts[1].0);
                     Ok((t, s))
                 }
                 s if is_list(s) => {
@@ -5236,7 +5415,7 @@ impl<'a> Builder<'a> {
                 // An element has its type's refinement (#624): a `U8` of
                 // `Bytes` is `>= 0` and `< 256`.
                 if !self.in_def && self.fact_seen.insert(t.clone()) {
-                    self.index_concat(&ts[0].0, &ts[1].0);
+                    self.index_parts(&ts[0].0, &ts[1].0);
                     if let Some(ety) = args.get(2) {
                         let facts = self.value_terms(env, ety, &t, &elem);
                         self.asserts.extend(facts);
@@ -6973,6 +7152,40 @@ fn smt_int(n: impl Into<num_bigint::BigInt>) -> String {
     match n.sign() {
         num_bigint::Sign::Minus => format!("(- {})", n.magnitude()),
         _ => n.to_string(),
+    }
+}
+
+/// `h` (a `match` or a `let`) applied to `args`, with the arguments pushed
+/// into it: each arm's body (the `let`'s) applied to them, shifted past the
+/// variables the arm binds. Arms that are themselves a `match` or a `let`
+/// take them in turn when translated.
+fn push_app(h: &Tm, args: &[(Tm, Mult)]) -> Tm {
+    let apply = |body: &Tm, by: usize| {
+        // An arm the type checker reported an error in stays one.
+        if matches!(body, Tm::Error) {
+            return Tm::Error;
+        }
+        let mut app = body.clone();
+        for (a, m) in args {
+            let icit = if *m == Mult::Zero { crate::core::Icit::Impl } else { crate::core::Icit::Expl };
+            app = Tm::App(Rc::new(app), Rc::new(crate::stage::shift(a, by, 0)), icit, *m, crate::core::Pos::NONE);
+        }
+        app
+    };
+    match h {
+        Tm::Case(s, c) => Tm::Case(
+            s.clone(),
+            Rc::new(CaseTm {
+                branches: c.branches.iter().map(|(con, n, b)| (*con, *n, apply(b, *n))).collect(),
+                lits: c.lits.iter().map(|(l, b)| (l.clone(), apply(b, 0))).collect(),
+                default: c.default.as_ref().map(|d| apply(d, 0)),
+                moot: Vec::new(),
+                // The same arms, where they were.
+                arms: c.arms.clone(),
+            }),
+        ),
+        Tm::Let(x, m, ty, v, b) => Tm::Let(x.clone(), *m, ty.clone(), v.clone(), Rc::new(apply(b, 1))),
+        _ => apply(h, 0),
     }
 }
 

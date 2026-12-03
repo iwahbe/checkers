@@ -1,0 +1,22 @@
+error[E0201]: type mismatch: expected `Bytes`, found `String`
+  --> bytes_from_string.ck:13:10
+   |
+13 |     take "a"
+   |          ^^^ this expression has type `String`
+   = help: write it as bytes: `b"a"`
+
+error[E0201]: type mismatch: expected `Bytes`, found `String`
+  --> bytes_from_string.ck:16:10
+   |
+16 |     take s
+   |          ^ this expression has type `String`
+   = help: `string.bytes s` gives its bytes
+
+error[E0201]: type mismatch: expected `Bytes`, found `String`
+  --> bytes_from_string.ck:19:10
+   |
+19 |     take (string.concat [s, s])
+   |          ^^^^^^^^^^^^^^^^^^^^^^ this expression has type `String`
+   = help: `string.bytes (string.concat [s, s])` gives its bytes
+
+bytes_from_string.ck: 3 errors, 0 warnings
