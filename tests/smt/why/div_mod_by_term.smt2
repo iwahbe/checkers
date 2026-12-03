@@ -1,5 +1,4 @@
-; By a term, not a numeral: `div` and `mod` stay opaque, so this is not
-; proved (Z3 proves it).
+; `ModNonnegBy`: by a term that isn't 0, a remainder is at least 0.
 (set-logic ALL)
 (declare-const x Int)
 (declare-const y Int)

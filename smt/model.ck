@@ -3225,6 +3225,118 @@ lemma mod_below_value low mode c m env senv x k : low~Lower, mode~Mode, c~Contex
         have num_value low mode c m env senv n
         have app_value low mode c m env senv (Prim Le) [mod_of x k, App (Num n) []]
 
+# ── Division by a term ───────────────────────────────────────────────────────
+# What `smt.cert`'s steps for a remainder by any term (`ModNonnegBy`,
+# `ModBelowPos`, `ModBelowNeg`) rely on: where `k`'s value isn't 0, a
+# remainder by `k` is Checkers' `%` (`prim`), which is Euclidean. Each
+# step's clause has an atom true wherever `k` could be 0, so the model's
+# `mod_zero` never enters.
+
+# `(mod x k)`, `k` any term.
+export transparent fn mod_by x k -> t : x~Term, k~Term, t~Term
+    App (Prim Mod) [x, k]
+
+# `(>= (mod x k) 0)`.
+export transparent fn mod_by_nonneg_atom x k -> t : x~Term, k~Term, t~Term
+    App (Prim Ge) [mod_by x k, App (Num 0) []]
+
+# `(< (mod x k) k)`.
+export transparent fn mod_by_below_pos_atom x k -> t : x~Term, k~Term, t~Term
+    App (Prim Lt) [mod_by x k, k]
+
+# `(< (mod x k) (- k))`.
+export transparent fn mod_by_below_neg_atom x k -> t : x~Term, k~Term, t~Term
+    App (Prim Lt) [mod_by x k, App (Prim Neg) [k]]
+
+# Where `(mod x k)` has a value and `k`'s isn't 0, `x` and `k` are integers
+# and the value is `x % k`.
+lemma mod_by_meaning c m x k r : c~Context, m~Model, x~Term, k~Term, r~Value, eval c m (mod_by x k) == Ok r
+    ensures match (eval c m x, eval c m k)
+        (Ok (Integer n), Ok (Integer d)) -> d == 0 or r == Integer (n % d)
+        _                                -> False
+    proof
+        let sig = term.signature c
+        have eval_is c m (mod_by x k)
+        have term.sort_of_app sig [] (Prim Mod) [x, k]
+        have term.sorts_of_cons sig [] x [k]
+        have term.sorts_of_cons sig [] k []
+        have eval_is c m x
+        have eval_is c m k
+        match (term.sort_of sig [] x, term.sort_of sig [] k)
+            (Ok _, Ok _) ->
+                have closed c x and closed c k
+                have mod_by_value (level AsGiven c m m.fuel) AsGiven c m [] [] x k r
+            _            -> auto
+
+lemma mod_by_value low mode c m env senv x k r : low~Lower, mode~Mode, c~Context, m~Model,
+                                                 env~List (Result Value Unknown), senv~List Sort, x~Term, k~Term,
+                                                 r~Value, value low mode c m env senv (mod_by x k) == Ok r
+    ensures match (value low mode c m env senv x, value low mode c m env senv k)
+        (Ok (Integer n), Ok (Integer d)) -> d == 0 or r == Integer (n % d)
+        _                                -> False
+    proof
+        have app_value low mode c m env senv (Prim Mod) [x, k]
+        match (value low mode c m env senv x, value low mode c m env senv k)
+            (Ok (Integer _), Ok (Integer _)) -> auto
+            _                                -> auto
+
+# A remainder by `k` is at least 0 where `k` isn't 0.
+export lemma mod_by_nonneg c m x k : c~Context, m~Model, x~Term, k~Term, has_value c m (mod_by_nonneg_atom x k),
+                                     boolean c (App (Prim Eq) [k, App (Num 0) []]),
+                                     has_value c m (App (Prim Eq) [k, App (Num 0) []]),
+                                     not (holds c m (App (Prim Eq) [k, App (Num 0) []]))
+    ensures holds c m (mod_by_nonneg_atom x k)
+    proof
+        let z = App (Num 0) []
+        have has_value_def c m (mod_by_nonneg_atom x k)
+        have has_value_def c m (App (Prim Eq) [k, z])
+        let Ok v = eval c m (mod_by_nonneg_atom x k)
+        have int_meaning c m Ge (mod_by x k) z v
+        let Ok u = eval c m z
+        have num_meaning c m 0 u
+        let Ok r = eval c m (mod_by x k)
+        have mod_by_meaning c m x k r
+        have eq_meaning c m k z
+
+# A remainder by `k` is below `k` where `k` is positive.
+export lemma mod_by_below_pos c m x k : c~Context, m~Model, x~Term, k~Term, has_value c m (mod_by_below_pos_atom x k),
+                                        has_value c m (App (Prim Le) [k, App (Num 0) []]),
+                                        not (holds c m (App (Prim Le) [k, App (Num 0) []]))
+    ensures holds c m (mod_by_below_pos_atom x k)
+    proof
+        let z = App (Num 0) []
+        have has_value_def c m (mod_by_below_pos_atom x k)
+        have has_value_def c m (App (Prim Le) [k, z])
+        let Ok v = eval c m (mod_by_below_pos_atom x k)
+        let Ok w = eval c m (App (Prim Le) [k, z])
+        have int_meaning c m Lt (mod_by x k) k v
+        have int_meaning c m Le k z w
+        let Ok u = eval c m z
+        have num_meaning c m 0 u
+        let Ok r = eval c m (mod_by x k)
+        have mod_by_meaning c m x k r
+
+# A remainder by `k` is below `-k` where `k` is negative.
+export lemma mod_by_below_neg c m x k : c~Context, m~Model, x~Term, k~Term, has_value c m (mod_by_below_neg_atom x k),
+                                        has_value c m (App (Prim Ge) [k, App (Num 0) []]),
+                                        not (holds c m (App (Prim Ge) [k, App (Num 0) []]))
+    ensures holds c m (mod_by_below_neg_atom x k)
+    proof
+        let z = App (Num 0) []
+        let nk = App (Prim Neg) [k]
+        have has_value_def c m (mod_by_below_neg_atom x k)
+        have has_value_def c m (App (Prim Ge) [k, z])
+        let Ok v = eval c m (mod_by_below_neg_atom x k)
+        let Ok w = eval c m (App (Prim Ge) [k, z])
+        have int_meaning c m Lt (mod_by x k) nk v
+        have int_meaning c m Ge k z w
+        let Ok u = eval c m z
+        have num_meaning c m 0 u
+        let Ok r = eval c m (mod_by x k)
+        have mod_by_meaning c m x k r
+        let Ok y = eval c m nk
+        have neg_meaning c m k y
+
 # ── `ite` terms ──────────────────────────────────────────────────────────────
 # What `smt.cert`'s `ite` steps (`IteThen`, `IteElse`) rely on: an `ite`
 # term is its first branch's value where its condition is true and its
