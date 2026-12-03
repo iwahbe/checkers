@@ -2,7 +2,8 @@
 
 pub mod smt;
 
-use crate::core::quote;
+use crate::core::{quote, Tm};
+use std::rc::Rc;
 use crate::diag::Diagnostic;
 use crate::elab::{Elab, ObKind, Obligation, Probe, ProbeKind, Vacuity, VacuityKind, WeakenRole};
 use crate::source::Span;
@@ -1383,13 +1384,13 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
     let and = |a: Tm, b: Tm| {
         Tm::Case(
             std::rc::Rc::new(a),
-            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, Tm::ConApp(fc, vec![])), (tc, 0, b)], lits: vec![], default: None, moot: Vec::new() }),
+            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, Tm::ConApp(fc, vec![])), (tc, 0, b)], lits: vec![], default: None, moot: Vec::new(), arms: Vec::new() }),
         )
     };
     let or = |a: Tm, b: Tm| {
         Tm::Case(
             std::rc::Rc::new(a),
-            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, b), (tc, 0, Tm::ConApp(tc, vec![]))], lits: vec![], default: None, moot: Vec::new() }),
+            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, b), (tc, 0, Tm::ConApp(tc, vec![]))], lits: vec![], default: None, moot: Vec::new(), arms: Vec::new() }),
         )
     };
     // The obligation at each call, for each combination.
@@ -1778,6 +1779,51 @@ fn known_calls(e: &Elab, o: &Obligation) -> Vec<crate::core::Val> {
     found.into_iter().map(|(t, n)| crate::core::eval(&e.g, &env, &Tm::PrimApp(Prim::Eq, vec![t, Tm::Lit(Lit::Num(n))]))).collect()
 }
 
+/// A fact that is a test of which constructor a value is (what a `do`
+/// block's rest knows of its line, §9.2: `match` arms giving `True`, or
+/// that a local is one of the arm's fields, every other arm `False`), as
+/// the equations it says, joined by `or`: `(som x) == (Som y _)`, each
+/// field the local is or `_`. `None` for any other fact.
+fn pattern_test(e: &Elab, names: &[crate::core::Name], t: &Tm) -> Option<String> {
+    use crate::core::{CaseTm, Prim};
+    let wk = &e.g.well_known;
+    let is_con = |t: &Tm, c: Option<crate::core::ConId>| matches!(t, Tm::ConApp(k, v) if Some(*k) == c && v.is_empty());
+    let Tm::PrimApp(Prim::Eq, xs) = t else { return None };
+    let [Tm::Case(s, ct), tru] = &xs[..] else { return None };
+    let ct: &CaseTm = ct;
+    if !is_con(tru, wk.true_con) || !ct.lits.iter().all(|(_, b)| is_con(b, wk.false_con)) || ct.default.as_ref().is_some_and(|b| !is_con(b, wk.false_con)) {
+        return None;
+    }
+    // `_` for a field no local is: a name past the context's.
+    let mut names = names.to_vec();
+    names.push(crate::core::Name::from("_"));
+    let lvl = names.len();
+    let mut arms = Vec::new();
+    for (c, n, b) in &ct.branches {
+        if is_con(b, wk.false_con) {
+            continue;
+        }
+        // The fields, by position: the local each is, else `_` (level `lvl - 1`).
+        let mut fields: Vec<usize> = vec![lvl - 1; *n];
+        match b {
+            _ if is_con(b, wk.true_con) => {}
+            Tm::PrimApp(Prim::Eq, ys) => match &ys[..] {
+                [Tm::Var(x), Tm::Var(j)] if *x >= *n && *j < *n => fields[*n - 1 - *j] = lvl - 2 - (*x - *n),
+                _ => return None,
+            },
+            _ => return None,
+        }
+        // Over the context with `_` in it: one more variable.
+        let scrut = crate::stage::shift(s, 1, 0);
+        let mut con = Tm::Con(*c);
+        for l in fields {
+            con = Tm::App(Rc::new(con), Rc::new(Tm::Var(lvl - 1 - l)), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE);
+        }
+        arms.push(crate::core::show_marked(&e.g, &names, &Tm::PrimApp(Prim::Eq, vec![scrut, con])));
+    }
+    (!arms.is_empty()).then(|| arms.join(" or "))
+}
+
 /// The facts in scope, as Checkers source, most recent last.
 fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
     let names: Vec<crate::core::Name> = o.ctx.iter().map(|l| l.name.clone()).collect();
@@ -1787,7 +1833,8 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
         o.ctx.iter().filter(|l| crate::core::is_nat(&e.g, &l.ty)).map(|l| format!("{} >= 0", l.name)).collect();
     let mut shown: Vec<String> = implied.clone();
     for f in &o.facts {
-        let s = crate::elab::shown_fact(crate::core::show_marked(&e.g, &names, &quote(&e.g, lvl, f)));
+        let t = quote(&e.g, lvl, f);
+        let s = pattern_test(e, &names, &t).unwrap_or_else(|| crate::elab::shown_fact(crate::core::show_marked(&e.g, &names, &t)));
         // `True` says nothing (a fact about new cowns of different types).
         if !shown.contains(&s) && !s.contains('$') && crate::core::plain(&s) != "True" {
             shown.push(s);

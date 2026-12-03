@@ -291,6 +291,7 @@ impl Elab {
         texts.extend(d.label.as_deref());
         texts.extend(d.help.as_deref());
         texts.extend(d.notes.iter().map(|n| n.as_str()));
+        texts.extend(d.secondary.iter().map(|(_, l)| l.as_str()));
         if !texts.iter().any(|t| t.contains('\u{1}')) {
             return;
         }
@@ -301,6 +302,9 @@ impl Elab {
         d.help = d.help.as_deref().map(|h| unmark(h, &mut f));
         for n in &mut d.notes {
             *n = unmark(n, &mut f);
+        }
+        for (_, l) in &mut d.secondary {
+            *l = unmark(l, &mut f);
         }
         d.notes.extend(notes);
         if let Some(h) = help {

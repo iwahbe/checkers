@@ -1,4 +1,4 @@
-{"kind":"diagnostic","phase":"types","path":"$ROOT/tests/json/lib/helper.ck","start":[3,4],"end":[3,8],"severity":"error","code":"E0201","message":"type mismatch: expected `Nat`, found `String`","label":"this expression has type `String`","notes":[],"help":null}
+{"kind":"diagnostic","phase":"types","path":"$ROOT/tests/json/lib/helper.ck","start":[3,4],"end":[3,8],"severity":"error","code":"E0201","message":"type mismatch: expected `Nat`, found `String`","label":"this expression has type `String`","labels":[],"notes":[],"help":null}
 {"kind":"done","phase":"types"}
 {"kind":"name","path":"$ROOT/tests/json/overlay.ck","start":[2,7],"end":[2,17],"class":"module","def":{"path":"$ROOT/tests/json/lib/helper.ck","start":[0,0],"end":[0,0]},"type_def":null,"renamable":false,"hover":"module lib.helper","doc":null}
 {"kind":"name","path":"$ROOT/tests/json/overlay.ck","start":[4,3],"end":[4,4],"class":"function","def":{"path":"$ROOT/tests/json/overlay.ck","start":[4,3],"end":[4,4]},"type_def":null,"renamable":true,"hover":"fn f -> r : r~Nat","doc":null}

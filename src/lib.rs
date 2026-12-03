@@ -469,13 +469,22 @@ fn diagnostic_json(phase: &str, path: &std::path::Path, f: &SourceFile, d: &Diag
     let (sl, sc) = f.line_byte(d.span.start);
     let (el, ec) = f.line_byte(d.span.end);
     let notes: Vec<String> = d.notes.iter().map(|n| json::string(n)).collect();
+    let others: Vec<String> = d
+        .secondary
+        .iter()
+        .map(|(s, label)| {
+            let ((sl, sc), (el, ec)) = (f.line_byte(s.start), f.line_byte(s.end));
+            format!(r#"{{"start":[{sl},{sc}],"end":[{el},{ec}],"label":{}}}"#, json::string(label))
+        })
+        .collect();
     format!(
-        r#"{{"kind":"diagnostic","phase":"{phase}","path":{},"start":[{sl},{sc}],"end":[{el},{ec}],"severity":"{}","code":"{}","message":{},"label":{},"notes":[{}],"help":{}}}"#,
+        r#"{{"kind":"diagnostic","phase":"{phase}","path":{},"start":[{sl},{sc}],"end":[{el},{ec}],"severity":"{}","code":"{}","message":{},"label":{},"labels":[{}],"notes":[{}],"help":{}}}"#,
         json::string(&path.to_string_lossy()),
         if d.is_error() { "error" } else { "warning" },
         d.code,
         json::string(&d.message),
         json::opt(d.label.as_deref()),
+        others.join(","),
         notes.join(","),
         json::opt(d.help.as_deref()),
     )
