@@ -171,10 +171,29 @@ check solved (ints b"(assert (<= (f x) (f y)))(assert (<= (f y) (f x)))" b"(= (f
 # Nothing goes from arithmetic to the e-graph: `x <= y` and `y <= x` don't
 # put `f x` and `f y` in one class.
 check solved (ints b"(assert (<= x y))(assert (<= y x))" b"(= (f x) (f y))") 10000 == GaveUp Incomplete
-# A product of two terms, `div` and `mod` are opaque terms.
+# A product of two terms is an opaque term, and so are `div` and `mod` by
+# a term. By a nonzero numeral, the steps before giving up give their
+# facts.
 check solved (ints b"" b"(>= (* x x) 0)") 10000 == GaveUp Incomplete
-check solved (ints b"" b"(= (div x 1) x)") 10000 == GaveUp Incomplete
-check solved (ints b"" b"(< (mod x 2) 2)") 10000 == GaveUp Incomplete
+check solved (ints b"" b"(< (mod x y) 2)") 10000 == GaveUp Incomplete
+check solved (ints b"" b"(= (div x 1) x)") 10000 == Proved
+check solved (ints b"" b"(< (mod x 2) 2)") 10000 == Proved
+check solved (ints b"" b"(< (mod x (- 2)) 2)") 10000 == Proved
+check solved (ints b"" b"(< (mod x 2) 1)") 10000 == GaveUp Incomplete
+# By 0, written `0` or `(- 0)`, no step is made (a step by 0 has no
+# clause, which would be `Unsupported`): `div` and `mod` stay opaque.
+check solved (ints b"" b"(< (mod x 0) 2)") 10000 == GaveUp Incomplete
+check solved (ints b"" b"(= (div x 0) 0)") 10000 == GaveUp Incomplete
+check solved (ints b"" b"(< (mod x (- 0)) 2)") 10000 == GaveUp Incomplete
+
+# Running out of work at any point, inside the division steps' walk and
+# their `fresh_of` among them, is `OutOfWork`: a remainder by 2 is 0 or 1
+# (`div_mod_parity`), proved in rounds after the steps are made.
+let PARITY = ints b"" b"(or (= (mod x 2) 0) (= (mod x 2) 1))"
+
+check solved PARITY 100000 == Proved
+check not_out PARITY 0 (worked PARITY 100000) == []
+check worked PARITY 100000 == 3491
 # Without `x = y`, `f x` and `f y` are different terms to arithmetic.
 check solved (ints b"(assert (<= (f x) 0))" b"(< (f y) 1)") 10000 == GaveUp Incomplete
 # A rational solution, no integer one (`x` is 1/2): no integer reasoning
@@ -438,10 +457,11 @@ check not_out NESTED 0 (worked NESTED 100000) == []
 check solved LONGER 100000 == GaveUp Incomplete
 check not_out LONGER 0 (worked LONGER 100000) == []
 
-# Their work, pinned: dropping any charge of the length pass, those of
-# the class lookups made before giving up among them, changes it.
-check worked NESTED 100000 == 8154
-check worked LONGER 100000 == 1614
+# Their work, pinned: dropping any charge of the length pass (those of
+# the class lookups made before giving up among them), or the walk of
+# the division steps made then, changes it.
+check worked NESTED 100000 == 8183
+check worked LONGER 100000 == 1652
 
 # The gate after a round equality ruled out (`seq_len_class_after_conflict`):
 # the refutation's steps are in the order the rounds added them, and the

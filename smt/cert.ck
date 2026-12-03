@@ -12,7 +12,9 @@
 # constructor's application, different constructors differ, one
 # constructor's equal applications have equal fields, a value's shape from
 # its tester), a length fact of sequences (a length is never negative, a
-# unit's is 1, a concatenation's the sum of its parts'), or a clause that
+# unit's is 1, a concatenation's the sum of its parts'), a fact of `div`
+# and `mod` by a nonzero numeral `k` (the dividend is `k` times the
+# quotient plus the remainder, which is from 0 to `|k| - 1`), or a clause that
 # unit propagation on clauses before it shows to follow (in the style of
 # LRAT: the step names the clauses, in the order propagation uses them).
 # `checks` checks every step.
@@ -138,6 +140,17 @@ export enum Step
     # `[(= (seq.len (seq.++ x_0 … x_{n-1}))
     #     (+ (seq.len x_0) (+ … (seq.len x_{n-1}))))]` (`model.lengths`).
     LenConcat xs         : xs~List Term
+    # ── Division by a numeral ──
+    # `k` is a nonzero integer, written in the clause as a numeral
+    # (`model.numeral`: `(- n)` where it is negative); a step with `k` 0
+    # has no clause. That `x` is an `Int` term is `run`'s `model.booleans`.
+    #
+    # `[(= x (+ (* k (div x k)) (mod x k)))]`.
+    DivMod x k           : x~Term, k~Int
+    # `[(>= (mod x k) 0)]`.
+    ModNonneg x k        : x~Term, k~Int
+    # `[(<= (mod x k) n)]`, `n` the numeral `|k| - 1`.
+    ModBelow x k         : x~Term, k~Int
 
 # The steps; the last one adds the empty clause.
 export record Refutation
@@ -327,6 +340,9 @@ export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, 
         LenNonneg s       -> Some [yes (App (Prim Ge) [model.len_of s, App (Num 0) []])]
         LenUnit x         -> Some [yes (eq (model.len_of (App (Prim SeqUnit) [x])) (App (Num 1) []))]
         LenConcat xs      -> Some [yes (eq (model.len_of (App (Prim SeqConcat) xs)) (model.lengths xs))]
+        DivMod x k        -> if k != 0 then Some [yes (model.div_mod_atom x k)] else None
+        ModNonneg x k     -> if k != 0 then Some [yes (model.mod_nonneg_atom x k)] else None
+        ModBelow x k      -> if k != 0 then Some [yes (model.mod_below_atom x k)] else None
 
 # The terms the steps use: the atoms of the clauses they add.
 export transparent fn terms_of c goal steps -> ts : c~Context, goal~Term, steps~List Step, ts~List Term
@@ -1015,6 +1031,9 @@ lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List
             LenNonneg t          -> have model.len_nonneg c m t
             LenUnit x            -> have model.len_unit c m x
             LenConcat xs         -> have model.len_concat c m xs
+            DivMod x k           -> have model.div_mod c m x k
+            ModNonneg x k        -> have model.mod_nonneg c m x k
+            ModBelow x k         -> have model.mod_below c m x k
 
 # Running the steps from true clauses adds only true clauses, where the goal
 # isn't true.

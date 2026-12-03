@@ -13,7 +13,7 @@ import std.list
 import smtlib (Query)
 import term (Sort, Term, Context, Var, App, Prim, Num, Boolean, Fun, Con, Is, Sel, Eq)
 import cert (Refutation, Lit, Fact, NotGoal, Structure, Resolve, Refl, Symm, Trans, Cong, Linear, EqLe, EqGe, Split)
-import cert (SelCon, IsCon, Distinct, Inject, Shape, LenNonneg, LenUnit, LenConcat)
+import cert (SelCon, IsCon, Distinct, Inject, Shape, LenNonneg, LenUnit, LenConcat, DivMod, ModNonneg, ModBelow)
 import model (Model, Value, Truth, Element, ArrayElem, Countable, Constructed)
 import solve (Limits, Proved, GaveUp, Incomplete)
 
@@ -629,6 +629,45 @@ check model.eval (context SEQ) SEQ_M LEN_AB == Ok (model.Integer 3)
 # … and a clause built wrongly, a concatenation's length off by one, is
 # false there.
 check model.fails (context SEQ) SEQ_M (cert.eq LEN_AB (op term.Add (model.lengths [SA, SB]) (int 1)))
+
+# ── Division by a numeral ────────────────────────────────────────────────────
+
+# `x` is the 0th function, an `Int`; `s` the 1st, a sequence. The fact
+# says `(mod x 3)` is 3 or more, which no remainder by 3 is.
+let DIV = b"(set-logic ALL)(declare-const x Int)(declare-const s (Seq Int))(assert (>= (mod x 3) 3))(assert (not false))(check-sat)"
+let DX = App (Fun 0) []
+let DS = App (Fun 1) []
+
+# `ModBelow` gives `(<= (mod x 3) 2)`; with the fact, `3 <= 2`.
+check checks DIV [Fact 0, ModBelow DX 3, Linear [yes (op term.Ge (model.mod_of DX 3) (int 3)), yes (model.mod_below_atom DX 3)] [1, 1],
+                  Resolve [] [0, 1, 2]]
+# Without it, the fact alone has no linear contradiction: refused.
+check not (checks DIV [Fact 0, Linear [yes (op term.Ge (model.mod_of DX 3) (int 3))] [1], Resolve [] [0, 1]])
+
+# Each step is accepted at an `Int` term and a nonzero `k`, negative too…
+check accepted DIV [DivMod DX 3, ModNonneg DX 3, ModBelow DX 3]
+check accepted DIV [DivMod DX (-3), ModNonneg DX (-3), ModBelow DX (-3), DivMod (op term.Add DX (int 1)) 7]
+# … and refused at `k` 0 (no clause) and at a term that isn't an `Int`.
+check not (accepted DIV [DivMod DX 0]) and not (accepted DIV [ModNonneg DX 0]) and not (accepted DIV [ModBelow DX 0])
+check not (accepted DIV [DivMod DS 3]) and not (accepted DIV [ModNonneg DS 3]) and not (accepted DIV [ModBelow DS 3])
+# … and at an open term: `Var 0` is no closed `Int`.
+check not (accepted DIV [DivMod (Var 0) 3]) and not (accepted DIV [ModNonneg (Var 0) 3]) and not (accepted DIV [ModBelow (Var 0) 3])
+
+# `k` is written as `(- 3)` where it is negative, as the query writes it,
+# and the bound is `|k| - 1`.
+check model.numeral (-3) == App (Prim term.Neg) [int 3] and model.numeral 3 == int 3
+check model.mod_below_atom DX (-3) == op term.Le (model.mod_of DX (-3)) (int 2)
+
+# In a model with `x` = -7, each step's clause holds, by 3 and by -3
+# (Euclidean: -7 = 3 * -3 + 2 = -3 * 3 + 2)…
+let DIV_M = model.without_arrays (\f _ -> if f == 0 then Some (model.Integer (-7)) else Some (model.Sequence [])) (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check holds_with DIV DIV_M (DivMod DX 3) and holds_with DIV DIV_M (ModNonneg DX 3) and holds_with DIV DIV_M (ModBelow DX 3)
+check holds_with DIV DIV_M (DivMod DX (-3)) and holds_with DIV DIV_M (ModNonneg DX (-3)) and holds_with DIV DIV_M (ModBelow DX (-3))
+check model.eval (context DIV) DIV_M (model.div_of DX 3) == Ok (model.Integer (-3))
+check model.eval (context DIV) DIV_M (model.mod_of DX (-3)) == Ok (model.Integer 2)
+# … and a clause built wrongly, the bound one too small, is false there.
+check model.fails (context DIV) DIV_M (op term.Le (model.mod_of DX 3) (int 1))
 
 # ── The `Invalid` theorem, from outside ─────────────────────────────────────
 # `smt.cert`'s theorems about a refuted query, used as a module that imports
