@@ -26,11 +26,11 @@ error[E0263]: `==` can't compare `Handler`: it contains a function, `Nat -> Nat`
    |     ^^^^^^^^^^^^^^^^^^^^^^ has type `Handler`
    = help: compare what the functions return instead, such as `f x == g x`
 
-error[E0263]: `==` can't compare `(x~Nat) -> Nat`: it is a function type
+error[E0263]: `==` can't compare `Nat -> Nat`: it is a function type
   --> eq_functions.ck:33:7
    |
 33 | check inc == inc
-   |       ^^^^^^^^^^ has type `(x~Nat) -> Nat`
+   |       ^^^^^^^^^^ has type `Nat -> Nat`
    = help: compare what the functions return instead, such as `f x == g x`
 
 error[E0264]: `same` compares values of type `a` with `==`, so `a` can't be `Nat -> Nat`: it is a function type
@@ -57,11 +57,11 @@ error[E0264]: `contains` compares values of type `a` with `==`, so `a` can't be 
 66 |     list.contains [inc] f
    |     ^^^^^^^^^^^^^ `a` is `Nat -> Nat` here
 
-error[E0263]: `==` can't compare `(x~Nat) -> Nat`: it is a function type
+error[E0263]: `==` can't compare `Nat -> Nat`: it is a function type
   --> eq_functions.ck:70:18
    |
 70 |     let is_inc = (== inc)
-   |                  ^^^^^^^^ has type `(x~Nat) -> Nat`
+   |                  ^^^^^^^^ has type `Nat -> Nat`
    = help: compare what the functions return instead, such as `f x == g x`
 
 error[E0263]: `==` can't compare `Term`: it is a capability

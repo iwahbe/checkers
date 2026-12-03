@@ -859,6 +859,13 @@ pub struct Mark {
     lens: [usize; 21],
 }
 
+impl Mark {
+    /// How many diagnostics there were at the mark.
+    pub fn diags(&self) -> usize {
+        self.lens[1]
+    }
+}
+
 /// Each module's key (`verify::module_keys`), by module name.
 pub type ModuleKeys = std::rc::Rc<HashMap<String, crate::verify::ModuleKey>>;
 
@@ -932,7 +939,7 @@ pub struct Elab {
     pub diags: Vec<(String, Diagnostic)>,
     /// Each module's declarations: span and what they declare (#599).
     pub decl_spans: HashMap<String, Vec<(Span, Option<Sym>)>>,
-    seen: HashSet<(String, u32, u32, String)>,
+    pub(super) seen: HashSet<(String, u32, u32, String)>,
     pub cur: String,
     loading: Vec<String>,
     /// Where `import a.b` looks for `a/b.ck` (#548).

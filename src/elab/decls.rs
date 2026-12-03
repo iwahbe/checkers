@@ -1075,6 +1075,10 @@ impl Elab {
         cx.type_pos = false;
         self.in_spec += 1;
         let tm = self.check(cx, e, &b, false);
+        // The unknowns it solved, put in: one stands for a type over every
+        // local in scope (`[]`'s elements), so a precondition would seem to
+        // mention the result.
+        let tm = crate::core::zonk_metas(&self.g, cx.lvl(), &tm);
         self.in_spec -= 1;
         cx.type_pos = saved;
         Pred { tm, text: self.expr_text(e), span: e.span, is_post, alias: None, via: Default::default() }

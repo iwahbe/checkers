@@ -282,10 +282,16 @@ impl Elab {
             (ExprKind::List(items), Val::TyCon(id, args)) if Some(*id) == self.g.well_known.list && self.join_of(expected).is_some() => {
                 // The elements are branches of their own join, as in a list
                 // whose type is inferred.
-                let facts = cx.facts.len();
-                let (p, m) = self.join_placeholder(cx, Some(&args[0]));
-                let ts = items.iter().map(|it| self.check(cx, it, &p, false)).collect();
-                let elem = self.joined_type(cx, facts, m, &p);
+                // An empty list's elements may be of any type: it says
+                // nothing of the join's, which the other values decide.
+                let (ts, elem) = if items.is_empty() {
+                    (Vec::new(), self.fresh_meta_val(cx))
+                } else {
+                    let facts = cx.facts.len();
+                    let (p, m) = self.join_placeholder(cx, Some(&args[0]));
+                    let ts = items.iter().map(|it| self.check(cx, it, &p, false)).collect();
+                    (ts, self.joined_type(cx, facts, m, &p))
+                };
                 let t = self.list_tm(cx, &elem, ts);
                 let ty = self.ty_val(self.g.well_known.list, vec![elem]);
                 self.branch_of_parts(cx, expected, t, ty, e.span)
@@ -3055,6 +3061,38 @@ impl Elab {
                     Some(c) => (Tm::ConApp(c, vec![et, lt, rt]), list),
                     None => (Tm::Error, Val::Error),
                 }
+            }
+            Op::EqEq | Op::Ne => {
+                // `==` compares at the join of its sides' types (§7.5), as
+                // an `if` has its branches': neither side decides the
+                // other's, so the order of the sides never matters (two
+                // functions are compared on the smaller domain, §7.3).
+                // A bare number literal is checked last, so `1 == "a"`
+                // blames `1`, the side that doesn't fit the other's type.
+                let swap = matches!(l.kind, ExprKind::Lit(ast::Lit::Int(_))) && !matches!(r.kind, ExprKind::Lit(ast::Lit::Int(_)));
+                let (first, second) = if swap { (r, l) } else { (l, r) };
+                let facts = cx.facts.len();
+                let (p, m) = self.join_placeholder(cx, None);
+                let ft = self.check(cx, first, &p, false);
+                let fty = self.joins.get(&m).and_then(|bs| bs.first()).map(|b| b.ty.clone());
+                let mark = self.mark();
+                let seen = self.seen.clone();
+                let mut st = self.check(cx, second, &p, false);
+                // No join: the second side is reported against the first's
+                // type, as it is written.
+                let unfit = self.diags[mark.diags()..].iter().any(|(_, d)| d.is_error() && d.span == second.span);
+                if let (true, Some(fty)) = (unfit, fty) {
+                    self.rollback(&mark);
+                    self.seen = seen;
+                    let shared = self.shared_operand_type(&fty);
+                    st = self.check_operand(cx, second, &shared).0;
+                }
+                let (lt, rt) = if swap { (st, ft) } else { (ft, st) };
+                let joined = self.joined_type(cx, facts, m, &p);
+                // Numbers compare by value, at their base type.
+                let ty = self.shared_operand_type(&joined);
+                self.operand_types = None;
+                self.finish_arith(cx, op, lt, rt, ty, l.span.to(r.span), span)
             }
             _ => {
                 // Take the operand type from the side that is not a bare number
