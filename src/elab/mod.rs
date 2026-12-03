@@ -951,6 +951,10 @@ pub struct OnceLift {
     pub at: Span,
 }
 
+/// For each parameter of a definition, whether it is strictly positive,
+/// and whether it occurs only negatively (`def_polarity`).
+pub type ParamPolarity = (Vec<bool>, Vec<bool>);
+
 pub struct Elab {
     pub g: Globals,
     pub modules: HashMap<String, ModuleInfo>,
@@ -1230,6 +1234,10 @@ pub struct Elab {
     /// explicit argument `s` equals a strict part of argument `c` (#102);
     /// for the module being checked.
     pub memberships: std::cell::RefCell<HashMap<(DefId, usize, usize), bool>>,
+    /// The polarity of the parameters of each recursive function giving a
+    /// type that strict positivity has met stuck (SPEC §5.2): strictly
+    /// positive, and only negative, by parameter (`def_polarity`).
+    pub def_polarity: std::cell::RefCell<HashMap<DefId, ParamPolarity>>,
     /// Span of the `match` being compiled (for exhaustiveness errors).
     pub match_span: Span,
     /// The `match` being checked is a binding's one pattern (a `let`, a
@@ -1584,6 +1592,7 @@ impl Elab {
             elem_cond_at: HashMap::new(),
             body_elems: HashMap::new(),
             memberships: Default::default(),
+            def_polarity: Default::default(),
             match_span: Span::default(),
             match_binding: false,
             pm: Default::default(),
