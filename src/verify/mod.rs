@@ -1383,13 +1383,13 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
     let and = |a: Tm, b: Tm| {
         Tm::Case(
             std::rc::Rc::new(a),
-            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, Tm::ConApp(fc, vec![])), (tc, 0, b)], lits: vec![], default: None, moot: Vec::new() }),
+            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, Tm::ConApp(fc, vec![])), (tc, 0, b)], lits: vec![], default: None, moot: Vec::new(), arms: Vec::new() }),
         )
     };
     let or = |a: Tm, b: Tm| {
         Tm::Case(
             std::rc::Rc::new(a),
-            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, b), (tc, 0, Tm::ConApp(tc, vec![]))], lits: vec![], default: None, moot: Vec::new() }),
+            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, b), (tc, 0, Tm::ConApp(tc, vec![]))], lits: vec![], default: None, moot: Vec::new(), arms: Vec::new() }),
         )
     };
     // The obligation at each call, for each combination.

@@ -20,15 +20,18 @@ pub struct Diagnostic {
     pub help: Option<String>,
     /// Extra facts, printed as `= note: …` before the help line.
     pub notes: Vec<String>,
+    /// Other places it concerns, in the same file, each with its label,
+    /// shown after the first.
+    pub secondary: Vec<(Span, String)>,
 }
 
 impl Diagnostic {
     pub fn error(code: &'static str, message: impl Into<String>, span: Span) -> Diagnostic {
-        Diagnostic { severity: Severity::Error, code, message: message.into(), span, label: None, help: None, notes: Vec::new() }
+        Diagnostic { severity: Severity::Error, code, message: message.into(), span, label: None, help: None, notes: Vec::new(), secondary: Vec::new() }
     }
 
     pub fn warning(code: &'static str, message: impl Into<String>, span: Span) -> Diagnostic {
-        Diagnostic { severity: Severity::Warning, code, message: message.into(), span, label: None, help: None, notes: Vec::new() }
+        Diagnostic { severity: Severity::Warning, code, message: message.into(), span, label: None, help: None, notes: Vec::new(), secondary: Vec::new() }
     }
 
     pub fn with_label(mut self, label: impl Into<String>) -> Diagnostic {
@@ -44,6 +47,12 @@ impl Diagnostic {
     /// Each note given, if any.
     pub fn with_notes(mut self, notes: impl IntoIterator<Item = String>) -> Diagnostic {
         self.notes.extend(notes);
+        self
+    }
+
+    /// Another place it concerns, labelled.
+    pub fn with_secondary(mut self, span: Span, label: impl Into<String>) -> Diagnostic {
+        self.secondary.push((span, label.into()));
         self
     }
 
@@ -71,30 +80,22 @@ impl Diagnostic {
             Severity::Warning => "warning",
         };
         let (line, col) = file.line_col(self.span.start);
-        let (end_line, end_col) = file.line_col(self.span.end);
-        let text = file.line_text(line);
-        let gutter = line.to_string().len();
+        let mut others: Vec<&(Span, String)> = self.secondary.iter().collect();
+        others.sort_by_key(|(s, _)| (s.start, s.end));
+        let last = others.iter().map(|(s, _)| file.line_col(s.start).0).fold(line, usize::max);
+        let gutter = last.to_string().len();
         let pad = " ".repeat(gutter);
 
         let mut out = format!("{kind}[{}]: {}\n", self.code, self.message);
         out += &format!("{pad}--> {}:{line}:{col}\n", file.name);
         out += &format!("{pad} |\n");
-        out += &format!("{line} | {text}\n");
-        let width = if end_line == line {
-            end_col.saturating_sub(col).max(1)
-        } else {
-            text.chars().count().saturating_sub(col - 1).max(1)
-        };
-        let lead: String = text
-            .chars()
-            .take(col - 1)
-            .map(|c| if c == '\t' { '\t' } else { ' ' })
-            .collect();
-        out += &format!("{pad} | {lead}{}", "^".repeat(width));
-        if let Some(label) = &self.label {
-            out += &format!(" {label}");
+        out += &snippet(file, self.span, self.label.as_deref(), gutter);
+        for (span, label) in others {
+            let (line, col) = file.line_col(span.start);
+            out += &format!("{pad}::: {}:{line}:{col}\n", file.name);
+            out += &format!("{pad} |\n");
+            out += &snippet(file, *span, Some(label), gutter);
         }
-        out += "\n";
         // A note's further lines (a predicate in full) line up after `note: `.
         let more = format!("\n{pad}         ");
         for n in &self.notes {
@@ -105,6 +106,32 @@ impl Diagnostic {
         }
         out
     }
+}
+
+/// A span's first line, numbered in a gutter `gutter` wide, with carets
+/// under the span (to the line's end, if the span goes on) and the label.
+fn snippet(file: &SourceFile, span: Span, label: Option<&str>, gutter: usize) -> String {
+    let (line, col) = file.line_col(span.start);
+    let (end_line, end_col) = file.line_col(span.end);
+    let text = file.line_text(line);
+    let pad = " ".repeat(gutter);
+    let mut out = format!("{line:>gutter$} | {text}\n");
+    let width = if end_line == line {
+        end_col.saturating_sub(col).max(1)
+    } else {
+        text.chars().count().saturating_sub(col - 1).max(1)
+    };
+    let lead: String = text
+        .chars()
+        .take(col - 1)
+        .map(|c| if c == '\t' { '\t' } else { ' ' })
+        .collect();
+    out += &format!("{pad} | {lead}{}", "^".repeat(width));
+    if let Some(label) = label {
+        out += &format!(" {label}");
+    }
+    out += "\n";
+    out
 }
 
 /// Render all diagnostics, in source order, separated by blank lines.

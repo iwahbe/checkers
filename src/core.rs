@@ -214,6 +214,11 @@ pub struct CaseTm {
     /// since its levels wouldn't hold there. The usage check reads it only
     /// in the term the elaborator built.
     pub moot: Vec<(ConId, usize)>,
+    /// For the usage check's messages (§8.4): per arm (the branches, then
+    /// the literals, then the default), where its code is in the source:
+    /// the arms of the `match` (or the branch of the `if`) whose bodies
+    /// values reach through it. Empty where unknown. Kept as `moot` is.
+    pub arms: Vec<Vec<crate::source::Span>>,
 }
 
 impl Tm {
@@ -274,6 +279,7 @@ impl Tm {
                     lits: c.lits.iter().map(|(l, b)| (l.clone(), f(b, 0))).collect(),
                     default: c.default.as_ref().map(|b| f(b, 0)),
                     moot: Vec::new(),
+                    arms: Vec::new(),
                 }),
             ),
         }
@@ -1780,6 +1786,7 @@ fn quote_case<H: Holds>(g: &Globals, l: usize, c: &Rc<CaseTm>, env: &Env, held: 
         lits: c.lits.iter().map(|(lit, b)| (lit.clone(), qb(0, b))).collect(),
         default: c.default.as_ref().map(|b| qb(0, b)),
         moot: Vec::new(),
+        arms: Vec::new(),
     })
 }
 
@@ -2013,6 +2020,7 @@ fn rename_case(g: &Globals, m: MetaId, p: &PartialRenaming, c: &Rc<CaseTm>, env:
         lits: c.lits.iter().map(|(lit, b)| Ok((lit.clone(), rb(0, b)?))).collect::<Result<_, _>>()?,
         default: c.default.as_ref().map(|b| rb(0, b)).transpose()?,
         moot: Vec::new(),
+        arms: Vec::new(),
     }))
 }
 
@@ -3023,6 +3031,7 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
                             default: c.default.as_ref().zip(nd).map(|(b, x)| x.unwrap_or_else(|| b.clone())),
                             // Metas filled in: the same variables.
                             moot: c.moot.clone(),
+                            arms: c.arms.clone(),
                         }),
                     )
                 })

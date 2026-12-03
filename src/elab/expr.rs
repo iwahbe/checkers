@@ -210,7 +210,8 @@ impl Elab {
                 let ft = self.check(cx, f, expected, tail);
                 self.once_through.truncate(through);
                 cx.facts.truncate(saved);
-                self.if_tm(ct, tt, ft)
+                // Where each branch is, for the usage check (§8.4).
+                self.if_tm_at(ct, tt, ft, vec![vec![f.span], vec![t.span]])
             }
             (ExprKind::Match(s, arms), _) => {
                 let arms_in = arms.iter().map(|a| (a.pat.clone(), a.guard.as_ref(), ArmBody::Expr(&a.body))).collect();
@@ -234,7 +235,7 @@ impl Elab {
                 Tm::Lit(Lit::int(self.number(s)))
             }
             (ExprKind::Lit(ast::Lit::Int(_)), Val::TyCon(..) | Val::TupleTy(_) | Val::Pi(..)) => {
-                let shown = self.show_val(cx, &exp);
+                let shown = self.show_written(cx, expected);
                 self.err(
                     Diagnostic::error("E0201", format!("type mismatch: expected `{shown}`, found a number"), e.span)
                         .with_label(format!("this is a number, not a `{shown}`")),
@@ -316,8 +317,8 @@ impl Elab {
                 // Checked, so that the element type is the expected one (#554).
                 let elem = args[0].clone();
                 let start = self.once_lifted.len();
-                let lt = self.check_part(cx, l, &elem);
-                let rt = self.check_part(cx, r, &exp);
+                let mut ts = self.check_parts(cx, &[&**l, &**r], &[elem.clone(), exp.clone()]).into_iter();
+                let (lt, rt) = (ts.next().unwrap_or(Tm::Error), ts.next().unwrap_or(Tm::Error));
                 let et = quote(&self.g, cx.lvl(), &elem);
                 let t = match self.g.well_known.cons {
                     Some(c) => Tm::ConApp(c, vec![et, lt, rt]),
@@ -335,7 +336,8 @@ impl Elab {
             (ExprKind::List(items), Val::TyCon(id, args)) if Some(*id) == self.g.well_known.list => {
                 let elem = args[0].clone();
                 let start = self.once_lifted.len();
-                let ts: Vec<Tm> = items.iter().map(|it| self.check_part(cx, it, &elem)).collect();
+                let parts: Vec<&Expr> = items.iter().collect();
+                let ts = self.check_parts(cx, &parts, &vec![elem.clone(); items.len()]);
                 let t = self.list_tm(cx, &elem, ts);
                 let parts = self.once_lifted.split_off(start);
                 if !parts.is_empty() {
@@ -346,8 +348,9 @@ impl Elab {
             }
             (ExprKind::Tuple(items), Val::TupleTy(tys)) if items.len() == tys.len() => {
                 let start = self.once_lifted.len();
-                let ts = items.iter().zip(tys.iter().cloned()).map(|(it, t)| self.check_part(cx, it, &t)).collect();
-                let t = Tm::Tuple(ts);
+                let parts: Vec<&Expr> = items.iter().collect();
+                let tys_v: Vec<Val> = tys.iter().cloned().collect();
+                let t = Tm::Tuple(self.check_parts(cx, &parts, &tys_v));
                 let parts = self.once_lifted.split_off(start);
                 if !parts.is_empty() {
                     let given = Val::TupleTy(
@@ -436,6 +439,7 @@ impl Elab {
                     false => shared,
                 };
                 if !self.unify_at(cx, expected, &shared, e.span, "this expression") {
+                    self.help_string_as_bytes(e, expected, &shared);
                     return Tm::Error;
                 }
                 // A function used exactly once, where one that may be called
@@ -653,7 +657,7 @@ impl Elab {
                     None => {
                         if !matches!(t, Tm::Error) {
                             let v = self.eval(cx, &t);
-                            let shown = self.show_val(cx, &v);
+                            let shown = self.show_written(cx, &v);
                             self.err(
                                 Diagnostic::error("E0358", format!("`own` here makes a function used exactly once, but `{shown}` is not a function type"), e.span)
                                     .with_label("`own` has no use here")
@@ -1133,8 +1137,13 @@ impl Elab {
     }
 
     pub fn if_tm(&self, c: Tm, t: Tm, f: Tm) -> Tm {
+        self.if_tm_at(c, t, f, Vec::new())
+    }
+
+    /// `if_tm`, with where its branches are (`CaseTm::arms`: `else`, then `then`).
+    fn if_tm_at(&self, c: Tm, t: Tm, f: Tm, arms: Vec<Vec<crate::source::Span>>) -> Tm {
         let (Some(tc), Some(fc)) = (self.g.well_known.true_con, self.g.well_known.false_con) else { return Tm::Error };
-        Tm::Case(Rc::new(c), Rc::new(CaseTm { branches: vec![(fc, 0, f), (tc, 0, t)], lits: vec![], default: None, moot: Vec::new() }))
+        Tm::Case(Rc::new(c), Rc::new(CaseTm { branches: vec![(fc, 0, f), (tc, 0, t)], lits: vec![], default: None, moot: Vec::new(), arms }))
     }
 
     pub fn bool_lit(&self, b: bool) -> Tm {
@@ -1683,22 +1692,36 @@ impl Elab {
     /// mention them outside a function type. One that a function type
     /// mentions is left to be decided in order, as before.
     fn joined_params(&self, cx: &Cx, ty: &Val, args: &[&Expr], ready: &HashMap<usize, (Tm, Val)>, start: usize) -> Vec<MetaId> {
-        let mut count: Vec<(MetaId, usize)> = Vec::new();
-        let mut in_fn: Vec<MetaId> = Vec::new();
+        let mut doms = Vec::new();
         let mut r = ty.clone();
         for k in 0..args.len() {
             let Val::Pi(_, _, Icit::Expl, dom, c, _) = self.force(&r) else { break };
-            let q = quote(&self.g, cx.lvl() + k, &dom);
+            doms.push((quote(&self.g, cx.lvl() + k, &dom), !ready.contains_key(&k)));
+            r = apply_closure(&self.g, &c, Val::var(cx.lvl() + k));
+        }
+        self.shared_unknowns(&doms, start)
+    }
+
+    /// The type parameters (unknowns made since `start`, still unsolved)
+    /// that two or more of the values given the types `doms` decide: those
+    /// they mention outside a function type. A value whose flag is false is
+    /// already checked, and decides nothing. One that a function type
+    /// mentions is left to be decided in order, since a join could ask a
+    /// function to accept more than it does.
+    fn shared_unknowns(&self, doms: &[(Tm, bool)], start: usize) -> Vec<MetaId> {
+        let mut count: Vec<(MetaId, usize)> = Vec::new();
+        let mut in_fn: Vec<MetaId> = Vec::new();
+        for (q, open) in doms {
             let mut ms = Vec::new();
-            metas_in(&q, &mut ms);
+            metas_in(q, &mut ms);
             ms.retain(|m| {
                 m.0 as usize >= start
                     && self.g.meta(*m).is_none()
                     && self.g.meta_origins.borrow().get(m).is_some_and(|o| o.is_type && o.arity == 0)
             });
-            if has_pi(&q) {
+            if has_pi(q) {
                 in_fn.extend(ms);
-            } else if !ready.contains_key(&k) {
+            } else if *open {
                 for m in ms {
                     match count.iter_mut().find(|(x, _)| *x == m) {
                         Some((_, n)) => *n += 1,
@@ -1706,9 +1729,31 @@ impl Elab {
                     }
                 }
             }
-            r = apply_closure(&self.g, &c, Val::var(cx.lvl() + k));
         }
         count.into_iter().filter(|(m, n)| *n >= 2 && !in_fn.contains(m)).map(|(m, _)| m).collect()
+    }
+
+    /// The parts of a literal (a list's elements, a tuple's items, `x ::
+    /// xs`), each checked against its type in `tys`. A type parameter still
+    /// unknown that two or more of these types mention is decided by all
+    /// the parts together, as their join (§7.5), not by the first: each
+    /// part is checked against an unknown of its own for it, as an argument
+    /// deciding a call's type parameter with others is.
+    fn check_parts(&mut self, cx: &mut Cx, items: &[&Expr], tys: &[Val]) -> Vec<Tm> {
+        let doms: Vec<(Tm, bool)> = tys.iter().map(|t| (quote(&self.g, cx.lvl(), t), true)).collect();
+        let joined = self.shared_unknowns(&doms, 0);
+        let mut ts = Vec::new();
+        let mut joins = Vec::new();
+        for (it, ty) in items.iter().zip(tys) {
+            let (own, metas) = self.own_unknowns(cx, ty, &joined);
+            let t = self.check_part(cx, it, &own);
+            if !metas.is_empty() {
+                joins.push(JoinArg { span: it.span, dom: ty.clone(), own, tm: t.clone(), metas });
+            }
+            ts.push(t);
+        }
+        self.join_args(cx, &joined, joins);
+        ts
     }
 
     /// `dom` with each of the unknowns `joined` it mentions, still unsolved,
@@ -1776,9 +1821,12 @@ impl Elab {
                 if matches!(v, Val::Neutral(Head::Meta(_), _)) {
                     // A number whose type isn't decided yet: its value's
                     // range, as for a branch (#616), once another value
-                    // decides it is a number.
+                    // decides it is a number. At any depth, a number
+                    // literal's (`Some 300`).
                     if let Some(n) = self.known_int(cx, &a.tm).filter(|_| matches!(q.head(), Tm::Meta(x) if *x == m)) {
-                        constants.push(n);
+                        constants.push(super::interval::Range::exact(n));
+                    } else if let Some(r) = self.literal_range(&v) {
+                        constants.push(r);
                     }
                     continue;
                 }
@@ -1788,8 +1836,8 @@ impl Elab {
                 });
             }
             if let Some(j) = &mut found {
-                for n in constants {
-                    let c = self.range_type(super::interval::Range::exact(n));
+                for r in constants {
+                    let c = self.range_type(r);
                     *j = self.join_types(cx, j, &c);
                 }
             }
@@ -3629,7 +3677,7 @@ impl Elab {
                     || (!matches!(self.force(&ty), Val::TupleTy(ref v) if v.is_empty())
                         && unify(&self.g, cx.lvl(), &unit, &ty).is_err())
                 {
-                    let shown = self.show_val(cx, &ty);
+                    let shown = self.show_written(cx, &ty);
                     // An action does nothing until it is run (§8.1).
                     let help = if self.is_action(&ty) {
                         "an action runs only where a `do` block joins it to the others: write `do` before this block's lines"
@@ -3672,7 +3720,7 @@ impl Elab {
         if name == "_" && self.val_linear(&ty) {
             self.report_dropped(cx, &ty, span);
         }
-        let mult = self.named_mult(cx, name, &ty, span, declared);
+        let mult = self.named_mult_from(cx, name, &ty, span, declared, &t);
         let v = self.eval(cx, &t);
         let tyt = quote(&self.g, cx.lvl(), &ty);
         let l = cx.define_by(name, ty, v, mult, t.clone());
@@ -3819,7 +3867,7 @@ impl Elab {
                 let rty = apply_closure(&self.g, c, Val::Error);
                 let monad = match self.split_monadic(cx, &rty, span) {
                     Some((mo, _)) => self.show_monad(cx, &mo),
-                    None => self.show_val(cx, &rty),
+                    None => self.show_written(cx, &rty),
                 };
                 self.err(
                     Diagnostic::error("E0401", format!("`{x}` is held across this line, but the `do` block's monad, `{monad}`, may not run the rest of the block exactly once"), span)
@@ -3828,12 +3876,8 @@ impl Elab {
                 );
                 // Reported here, not again by the usage check.
                 if let Some(f) = self.cur_fn {
-                    let mut fv = std::collections::BTreeSet::new();
-                    crate::core::free_vars(&lam, 0, &mut fv);
-                    for l in fv.into_iter().filter_map(|i| cx.lvl().checked_sub(i + 1)) {
-                        if cx.locals[l].mult == Mult::One {
-                            self.part_reported.insert((f, cx.locals[l].name.to_string()));
-                        }
+                    for l in self.held_once(cx, &lam, 0) {
+                        self.part_reported.insert((f, cx.locals[l].name.to_string()));
                     }
                 }
                 return lam;
@@ -3889,7 +3933,7 @@ impl Elab {
             Some((m, _)) => Some(m),
             None => {
                 if !matches!(self.force(expected), Val::Error) {
-                    let shown = self.show_val(cx, expected);
+                    let shown = self.show_written(cx, expected);
                     self.err(
                         Diagnostic::error("E0235", format!("a `do` block is a computation of a monad, but {} `{shown}` is expected here", super::tyeq::article(&shown)), kw)
                             .with_label(format!("expected `{shown}`"))
@@ -4007,7 +4051,7 @@ impl Elab {
             Val::Neutral(Head::Meta(_), _) => return true,
             _ => {}
         }
-        let shown = self.show_val(cx, aty);
+        let shown = self.show_written(cx, aty);
         let block = self.do_monad.clone().filter(|m| !matches!(self.force(m), Val::Neutral(Head::Meta(_), _)));
         let d = match (self.split_monadic(cx, aty, act.span), block) {
             (Some((line, _)), Some(block)) => {
@@ -4300,5 +4344,36 @@ fn rename_meta(t: &Tm, from: MetaId, to: MetaId) -> Tm {
     match t {
         Tm::Meta(x) if *x == from => Tm::Meta(to),
         _ => t.map_sub(|s, _| rename_meta(s, from, to)),
+    }
+}
+
+impl Elab {
+    /// A `String` where `Bytes` is wanted (E0201): the `help:` says how to
+    /// get its bytes, a literal written as bytes (`b"…"`), any other
+    /// string by `string.bytes`.
+    fn help_string_as_bytes(&mut self, e: &Expr, expected: &Val, actual: &Val) {
+        let Val::TyCon(s, _) = self.force(actual) else { return };
+        if Some(s) != self.g.well_known.string || !self.same_type_forced(&self.bytes(), expected) {
+            return;
+        }
+        let help = match &e.kind {
+            ExprKind::Lit(ast::Lit::Str(_)) => format!("write it as bytes: `b{}`", self.src_text(e.span)),
+            _ => {
+                let text = self.src_text(e.span);
+                let arg = if text.contains(' ') && !(text.starts_with('(') && text.ends_with(')')) { format!("({text})") } else { text };
+                let quals = self.modules.get(&*self.cur).map(|m| m.qualifiers.clone()).unwrap_or_default();
+                let q = quals.iter().filter(|(_, to)| to.as_str() == "std.string").map(|(q, _)| q).min_by_key(|q| (q.len(), (*q).clone()));
+                match q {
+                    Some(q) => format!("`{q}.bytes {arg}` gives its bytes"),
+                    None => format!("`string.bytes {arg}` gives its bytes, with `import std.string`"),
+                }
+            }
+        };
+        let cur = self.cur.clone();
+        if let Some((_, d)) = self.diags.iter_mut().rev().find(|(m, d)| *m == cur && d.code == "E0201" && d.span == e.span) {
+            if d.help.is_none() {
+                d.help = Some(help);
+            }
+        }
     }
 }

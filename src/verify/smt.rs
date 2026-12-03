@@ -3361,7 +3361,12 @@ impl<'a> Builder<'a> {
                 }
                 self.term(env, &app)
             }
-            Tm::Field(..) | Tm::Proj(..) | Tm::Case(..) | Tm::Let(..) => {
+            // A `match` (an `if`) or a `let` choosing the function: the
+            // arguments pushed into its arms, `(if c then f else g) x` being
+            // `if c then f x else g x`, so each arm's function is applied
+            // where it is written (a lambda, a known function, #971).
+            Tm::Case(..) | Tm::Let(..) => self.term(env, &push_app(h, &args)),
+            Tm::Field(..) | Tm::Proj(..) => {
                 let (ft, s) = self.term(env, h)?;
                 self.select(env, &ft, &s, &args)
             }
@@ -6046,5 +6051,39 @@ fn smt_int(n: impl Into<num_bigint::BigInt>) -> String {
     match n.sign() {
         num_bigint::Sign::Minus => format!("(- {})", n.magnitude()),
         _ => n.to_string(),
+    }
+}
+
+/// `h` (a `match` or a `let`) applied to `args`, with the arguments pushed
+/// into it: each arm's body (the `let`'s) applied to them, shifted past the
+/// variables the arm binds. Arms that are themselves a `match` or a `let`
+/// take them in turn when translated.
+fn push_app(h: &Tm, args: &[(Tm, Mult)]) -> Tm {
+    let apply = |body: &Tm, by: usize| {
+        // An arm the type checker reported an error in stays one.
+        if matches!(body, Tm::Error) {
+            return Tm::Error;
+        }
+        let mut app = body.clone();
+        for (a, m) in args {
+            let icit = if *m == Mult::Zero { crate::core::Icit::Impl } else { crate::core::Icit::Expl };
+            app = Tm::App(Rc::new(app), Rc::new(crate::stage::shift(a, by, 0)), icit, *m, crate::core::Pos::NONE);
+        }
+        app
+    };
+    match h {
+        Tm::Case(s, c) => Tm::Case(
+            s.clone(),
+            Rc::new(CaseTm {
+                branches: c.branches.iter().map(|(con, n, b)| (*con, *n, apply(b, *n))).collect(),
+                lits: c.lits.iter().map(|(l, b)| (l.clone(), apply(b, 0))).collect(),
+                default: c.default.as_ref().map(|d| apply(d, 0)),
+                moot: Vec::new(),
+                // The same arms, where they were.
+                arms: c.arms.clone(),
+            }),
+        ),
+        Tm::Let(x, m, ty, v, b) => Tm::Let(x.clone(), *m, ty.clone(), v.clone(), Rc::new(apply(b, 1))),
+        _ => apply(h, 0),
     }
 }
