@@ -3430,7 +3430,7 @@ let WITH_X = match term.context [term.DeclareFun (term.FunDecl b"x" [] term.Int 
 check (carried_in WITH_X NO_GOAL []).rounds == 3 and verdict (carried_in WITH_X NO_GOAL []).answer == Proved
 check (carried_in WITH_X NO_GOAL FAR).work == (carried_in WITH_X NO_GOAL []).work + 3
 # The same after a round whose pass finds nothing and whose `div` and
-# `mod` steps are new (`divisions`): `x mod 2` is 0 or 1, proved in a
+# `mod` steps are new (`term_steps`): `x mod 2` is 0 or 1, proved in a
 # later round.
 let MOD_X = App (Prim term.Mod) [App (Fun 0) [], App (Num 2) []]
 let PARITY = App (Prim term.Or) [cert.eq MOD_X (App (Num 0) []), cert.eq MOD_X (App (Num 1) [])]
