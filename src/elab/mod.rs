@@ -22,6 +22,7 @@ pub mod index;
 pub(crate) mod order;
 mod pattern;
 mod qualify;
+pub use qualify::{collect_unmarked, take_unmarked};
 pub use pattern::BINDING_HELP;
 mod reach;
 mod refine;
@@ -2312,6 +2313,35 @@ impl Elab {
         Some((note, uses))
     }
 
+    /// `d` as a diagnostic names it: marked, so that filing it tells it
+    /// apart from another declaration of its name (§6 rule 8). A
+    /// diagnostic names a declaration only this way (`named_ty`,
+    /// `named_con`, `show_marked`).
+    pub(crate) fn named_def(&self, d: DefId) -> String {
+        crate::core::mark(Marked::Def(d), &self.g.defs[d.0 as usize].name)
+    }
+
+    /// The declaration `s` as a diagnostic names it (`named_def`).
+    pub(crate) fn named_sym(&self, s: Sym) -> String {
+        match s {
+            Sym::Def(d) => self.named_def(d),
+            Sym::Ty(t) => self.named_ty(t),
+            Sym::Con(c) => self.named_con(c),
+            Sym::Len => "len".into(),
+            Sym::Univ => "Type".into(),
+        }
+    }
+
+    /// `t` as a diagnostic names it (`named_def`).
+    pub(crate) fn named_ty(&self, t: TyId) -> String {
+        crate::core::mark(Marked::Ty(t), &self.g.tys[t.0 as usize].name)
+    }
+
+    /// `c` as a diagnostic names it (`named_def`).
+    pub(crate) fn named_con(&self, c: ConId) -> String {
+        crate::core::mark(Marked::Con(c), &self.g.cons[c.0 as usize].name)
+    }
+
     /// The name `m` is declared with.
     fn marked_name(&self, m: Marked) -> Name {
         match m {
@@ -3995,8 +4025,9 @@ impl Elab {
             "constructors" => "constructors are",
             _ => "fields are",
         };
-        Diagnostic::error("E0247", format!("`{}` is abstract: its {what} private to module `{m}`", ti.name), span)
-            .with_help(format!("use the functions module `{m}` exports for `{}`", ti.name))
+        let name = self.named_ty(t);
+        Diagnostic::error("E0247", format!("`{name}` is abstract: its {what} private to module `{m}`"), span)
+            .with_help(format!("use the functions module `{m}` exports for `{name}`"))
     }
 
     pub fn module(&self) -> &ModuleInfo {

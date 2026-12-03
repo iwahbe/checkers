@@ -120,7 +120,10 @@ impl Elab {
             .collect();
         let plan = super::order::plan(m, &dicts, &classes, &after);
         for chain in &plan.cycles {
-            let name = |k: usize| decl_name(&m.decls[k]).map(|n| n.name.clone()).unwrap_or_default();
+            let name = |k: usize| {
+                let plain = decl_name(&m.decls[k]).map(|n| n.name.clone()).unwrap_or_default();
+                ids[k].map_or(plain, |s| self.named_sym(s))
+            };
             let span = decl_name(&m.decls[chain[0]]).map(|n| n.span).unwrap_or(m.decls[chain[0]].span);
             let shown: Vec<String> = chain.iter().map(|k| format!("`{}`", name(*k))).collect();
             let msg = if chain.len() <= 2 {
@@ -1637,8 +1640,8 @@ impl Elab {
             if rejected.contains(tid) || self.has_values(*tid) || !groups.recursive.contains(tid) {
                 continue;
             }
+            let name = self.named_ty(*tid);
             let ti = &self.g.tys[tid.0 as usize];
-            let name = ti.name.clone();
             let help = if ti.is_record {
                 format!("hold the recursive field in a type that can be empty, such as `Option {name}` or `List {name}`")
             } else {
@@ -2177,7 +2180,7 @@ impl Elab {
         for (d, id) in m.decls.iter().zip(ids) {
             let Some(Sym::Ty(tid)) = id else { continue };
             let ctors = self.g.tys[tid.0 as usize].ctors.clone();
-            let holder = self.g.tys[tid.0 as usize].name.clone();
+            let holder = self.named_ty(*tid);
             for (ci, c) in ctors.iter().enumerate() {
                 let fields = self.g.cons[c.0 as usize].fields.clone();
                 let n = fields.len();
@@ -2192,7 +2195,7 @@ impl Elab {
                     group.sort_by_key(|x| (x != tid, *x));
                     group.dedup();
                     let Some(&me) = group.iter().find(|me| !self.ty_positive(t, **me)) else { continue };
-                    let name = self.g.tys[me.0 as usize].name.clone();
+                    let name = self.named_ty(me);
                     let field = if me == *tid { format!("field `{fname}`") } else { format!("field `{fname}` of `{holder}`") };
                     let diag = if let Some(a) = self.assoc_holder(t, me) {
                         Diagnostic::error("E0354", format!("`{name}` occurs in {field} as the argument of `{a}`, a type each instance gives, which may use it in a negative position"), d.span)
@@ -2208,13 +2211,14 @@ impl Elab {
                         // Inside a type constructor that doesn't promise positivity.
                         Some(h) => {
                             let hi = &self.g.tys[h.0 as usize];
-                            let diag = Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{}`, which may use it in a negative position", hi.name), d.span);
+                            let hname = self.named_ty(h);
+                            let diag = Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{hname}`, which may use it in a negative position"), d.span);
                             if !hi.is_abstract {
-                                diag.with_help(format!("a recursive type may appear only where it is strictly positive; `{}` uses that parameter to the left of an `->`", hi.name))
+                                diag.with_help(format!("a recursive type may appear only where it is strictly positive; `{hname}` uses that parameter to the left of an `->`"))
                             } else {
-                                let diag = diag.with_note(format!("a recursive type may appear only directly or in a parameter marked `+`, and `{}`'s parameter has no mark", hi.name));
+                                let diag = diag.with_note(format!("a recursive type may appear only directly or in a parameter marked `+`, and `{hname}`'s parameter has no mark"));
                                 if self.can_change(&hi.module) {
-                                    diag.with_help(format!("`{}`'s module can mark it `+` if `{}` only holds values of it", hi.name, hi.name))
+                                    diag.with_help(format!("`{hname}`'s module can mark it `+` if `{hname}` only holds values of it"))
                                 } else {
                                     diag
                                 }
@@ -3192,7 +3196,7 @@ impl Elab {
                         self.err(Diagnostic::warning("W022", format!("this body never runs: {why}"), body.span).with_label("no call can meet these type equations"));
                     }
                     let posts: Vec<Pred> = sig.preds.iter().filter(|p| p.is_post).cloned().collect();
-                    let fname = self.g.defs[did.0 as usize].name.to_string();
+                    let fname = self.named_def(*did);
                     // A class's function: each instance proves its postconditions (#615).
                     let checked = !posts.is_empty() && !self.class_methods.contains(did);
                     self.post_target =
@@ -3259,7 +3263,7 @@ impl Elab {
                         None => {
                             let kind = match self.class_type_checks.get(&name.name) {
                                 Some((n, g)) => ObKind::ClassType { name: n.clone(), given: g.clone() },
-                                None => ObKind::Lemma { name: name.name.clone() },
+                                None => ObKind::Lemma { name: self.named_def(*did) },
                             };
                             self.oblige(&sig.cx, ensures.span, kind, ens.text.clone(), goal, None);
                         }
@@ -3483,7 +3487,7 @@ impl Elab {
             let unknowns = self.unknowns(cx.lvl(), &v);
             let blamed = !unknowns.is_empty() && unknowns.iter().all(|m| self.follows_error(m));
             if has_unsolved(&self.g, cx.lvl(), &v) && !blamed {
-                let fname = self.g.defs[did.0 as usize].name.clone();
+                let fname = self.named_def(did);
                 self.err(
                     Diagnostic::error(
                         "E0203",

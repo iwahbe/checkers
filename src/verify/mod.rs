@@ -1530,19 +1530,25 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             else {
                 return false;
             };
-            let names: Vec<String> = gr.members.iter().map(|d| format!("`{}`", e.g.defs[d.0 as usize].name)).collect();
-            let src = e.sources.get(user);
-            let line = |sp: Span| src.map(|f| f.line_col(sp.start).0).unwrap_or(0);
-            let shown: Vec<String> = tried
-                .iter()
-                .take(8)
-                .enumerate()
-                .map(|(ci, (m, f))| match f {
-                    Some(sp) if *sp != at && !sames[ci].contains(&at) => format!("{m} (not shown smaller at line {})", line(*sp)),
-                    _ => m.clone(),
-                })
-                .collect();
+            let names: Vec<String> = gr.members.iter().map(|d| format!("`{}`", e.named_def(*d))).collect();
+            // A measure that fails at another call: labelled there.
+            let mut elsewhere: Vec<(Span, Vec<String>)> = Vec::new();
+            for (ci, (m, f)) in tried.iter().take(8).enumerate() {
+                if let Some(sp) = f.filter(|sp| *sp != at && !sames[ci].contains(&at)) {
+                    match elsewhere.iter_mut().find(|(s, _)| *s == sp) {
+                        Some((_, ms)) => ms.push(m.clone()),
+                        None => elsewhere.push((sp, vec![m.clone()])),
+                    }
+                }
+            }
+            let shown: Vec<String> = tried.iter().take(8).map(|(m, _)| m.clone()).collect();
             let note = format!("measures tried, none shown smaller here: {}", shown.join(", "));
+            let labelled = |mut d: Diagnostic| {
+                for (sp, ms) in &elsewhere {
+                    d = d.with_secondary(*sp, format!("{} not shown smaller here", ms.join(", ")));
+                }
+                d
+            };
             // A lemma using itself: an induction (#76).
             let lemma = gr.members.len() == 1 && e.fn_meta.get(&gr.members[0]).is_some_and(|m| !m.is_fn);
             if lemma {
@@ -1551,7 +1557,7 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
                     .with_label("the induction hypothesis")
                     .with_note(note)
                     .with_help(format!("use {name} only on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of its proof"));
-                v.diags.push(d);
+                v.diags.push(labelled(d));
                 return false;
             }
             let who = if names.len() == 1 { format!("{} terminates", names[0]) } else { format!("{} terminate", names.join(", ")) };
@@ -1560,7 +1566,7 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             if let Some(ObKind::Measure { via: Some(v), .. }) = gr.calls.iter().find(|c| c.ob.span == at).map(|c| &c.ob.kind) {
                 d = d.with_note(v.clone());
             }
-            d = d.with_note(note);
+            d = labelled(d.with_note(note));
             v.diags.push(d.with_help("add `decreasing <measure>` as the first line of the function, or mark it `partial`"));
         }
     }
@@ -1849,7 +1855,12 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
     Some(format!("facts in scope{}: {}", if n > 6 { " (last 6)" } else { "" }, tail.join(", ")))
 }
 
-fn headline(o: &Obligation) -> (String, String, String) {
+/// `Nat`, as a diagnostic names it (§6 rule 8).
+fn nat(e: &Elab) -> String {
+    e.g.well_known.nat.map_or("Nat".to_string(), |d| e.named_def(d))
+}
+
+fn headline(e: &Elab, o: &Obligation) -> (String, String, String) {
     // A block's first line: the rest is in a note (`in_full`).
     let o = &Obligation { text: crate::elab::first_line(&o.text), ..o.clone() };
     match &o.kind {
@@ -1931,8 +1942,8 @@ fn headline(o: &Obligation) -> (String, String, String) {
             },
         ),
         ObKind::NatSub => (
-            "cannot prove that this `Nat` subtraction stays at or above zero".into(),
-            "`-` on `Nat` needs the left side to be at least the right".into(),
+            format!("cannot prove that this `{}` subtraction stays at or above zero", nat(e)),
+            format!("`-` on `{}` needs the left side to be at least the right", nat(e)),
             "check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result".into(),
         ),
         ObKind::Div => (
@@ -2101,7 +2112,7 @@ fn merge_uncovered(mut d: Diagnostic, cases: &[String]) -> Diagnostic {
 }
 
 fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
-    let (msg, label, help) = headline(o);
+    let (msg, label, help) = headline(e, o);
     let code = match o.kind {
         ObKind::Uncovered { .. } => "E0240",
         ObKind::Refines { .. } => "E0371",
@@ -2196,7 +2207,7 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
 /// several values returned, each with its facts.
 fn outside(e: &Elab, os: &[&Obligation], why: &str) -> Diagnostic {
     let o = os[0];
-    let (msg, label, _) = headline(o);
+    let (msg, label, _) = headline(e, o);
     let code = if matches!(o.kind, ObKind::Uncovered { .. }) { "E0240" } else { "E0451" };
     let mut d = Diagnostic::error(code, msg, o.span)
         .with_label(label)

@@ -451,7 +451,8 @@ impl<'g> Stager<'g> {
 
     fn expand(&mut self, d: DefId, spine: &[(Rc<Tm>, crate::core::Icit, Mult)], env: &[Ent], lvl: usize) -> Res<R> {
         let info = &self.g.defs[d.0 as usize];
-        let name = info.name.to_string();
+        // Marked: the error is a diagnostic's note (§6 rule 8).
+        let name = crate::core::mark(crate::core::Marked::Def(d), &info.name);
         let comptime = info.comptime.clone();
         let ar = arity(&info.ty);
         let mut body = info.body.clone().ok_or_else(|| format!("`{name}` has no body to expand"))?;

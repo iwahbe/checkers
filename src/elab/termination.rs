@@ -669,7 +669,7 @@ impl Elab {
             // A default an instance takes (#338) makes its default's
             // calls, which the default's check in the class reports.
             if !caller.partial && callee.partial && !self.copy_defs.contains_key(&c.caller) {
-                let shown = super::classes::shown_fn(&caller.name);
+                let shown = super::classes::shown_fn(&self.named_def(c.caller));
                 // A class's function can't be made `partial` (a lemma's
                 // references are E0302 where they are made).
                 let help = if caller.member {
@@ -678,7 +678,7 @@ impl Elab {
                     format!("mark {shown} as `partial fn` too")
                 };
                 v.errors.push(
-                    Diagnostic::error("E0302", format!("`{}` is `partial`, so {shown} cannot call it", callee.name), c.span).with_help(help),
+                    Diagnostic::error("E0302", format!("`{}` is `partial`, so {shown} cannot call it", self.named_def(c.callee)), c.span).with_help(help),
                 );
             }
         }
@@ -737,7 +737,7 @@ impl Elab {
             // Recursion through an instance's dictionary (#615): a use of
             // the class's function at the instance's own type.
             if let Some(c) = inner.iter().find(|c| self.dict_defs.contains(&c.callee) && !self.dict_defs.contains(&c.caller)) {
-                let inst = self.g.defs[c.callee.0 as usize].name.to_string();
+                let inst = self.named_def(c.callee);
                 // A default it takes (#338) passes the instance's
                 // dictionary on: reported at the instance.
                 if let Some(copy) = self.copy_defs.get(&c.caller) {
@@ -755,8 +755,9 @@ impl Elab {
                     );
                     continue;
                 }
-                let caller = self.fn_meta.get(&c.caller).map(|m| m.name.clone()).unwrap_or_default();
-                let own = caller.rsplit('.').next().unwrap_or("").to_string();
+                let plain = self.fn_meta.get(&c.caller).map(|m| m.name.clone()).unwrap_or_default();
+                let own = plain.rsplit('.').next().unwrap_or("").to_string();
+                let caller = self.named_def(c.caller);
                 v.errors.push(
                     Diagnostic::error("E0301", format!("`{caller}` uses `instance {inst}` itself, so it can't be shown to terminate"), c.span)
                         .with_label("the class's function at this instance's own type")
@@ -846,8 +847,8 @@ impl Elab {
             }
             if let Some(c) = bad {
                 let k = members.iter().position(|d| *d == c.caller).unwrap();
-                let name = metas[k].name.clone();
-                let name_of = |d: DefId| metas[members.iter().position(|m| *m == d).unwrap()].name.clone();
+                let name = self.named_def(c.caller);
+                let name_of = |d: DefId| self.named_def(d);
                 // The cycle, from the call reported: `a` → `b` → `a`.
                 let at = in_cycle.iter().position(|x| std::ptr::eq(*x, c)).unwrap_or(0);
                 let mut turn: Vec<&CallRec> = in_cycle[at..].iter().chain(&in_cycle[..at]).copied().collect();

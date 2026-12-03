@@ -522,7 +522,7 @@ fn stage_module(c: &mut Checked, e: &elab::Elab, user: &str) {
         }
         // At the call that failed, else at the function's name.
         let span = at.or_else(|| e.fn_meta.get(&d).map(|m| m.span)).unwrap_or_default();
-        let dg = diag::Diagnostic::error("E0273", format!("compile-time evaluation failed in `{}`", info.name), span).with_note(why);
+        let dg = diag::Diagnostic::error("E0273", format!("compile-time evaluation failed in `{}`", e.named_def(d)), span).with_note(why);
         route(c, e, user, user, dg);
     }
     let names: Vec<String> = staged.extra.iter().map(|x| x.0.clone()).collect();
@@ -837,7 +837,7 @@ fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
         }
         match ev.eval(t) {
             Ok(v) if ev.is_false(v) => {
-                let mut d = diag::Diagnostic::error("E0260", "this `check` is false", *span).with_label("evaluates to `False`");
+                let mut d = diag::Diagnostic::error("E0260", "this `check` is false", *span).with_label(format!("evaluates to `{}`", e.g.well_known.false_con.map_or("False".to_string(), |c| e.named_con(c))));
                 if let core::Tm::PrimApp(core::Prim::Eq, sides) = t {
                     if let [l, r] = sides.as_slice() {
                         if let (Ok(lv), Ok(rv)) = (ev.eval(l), ev.eval(r)) {

@@ -3848,7 +3848,7 @@ impl Elab {
                         Some((c, ts, text)) => (c, ts, Some(text)),
                         None => (r.class, r.tys.clone(), None),
                     };
-                    let cname = self.class_defs.get(&class).map(|c| c.name.clone()).unwrap_or_default();
+                    let cname = self.named_ty(class);
                     let shown: Vec<String> = tys
                         .iter()
                         .map(|t| match self.force(t) {
@@ -3867,7 +3867,7 @@ impl Elab {
                     let needs = match (&via, r.of_type) {
                         (Some(text), _) => format!("needs `{clause}`, for `instance {text}`"),
                         // A type's header's (#385).
-                        (None, Some(t)) => format!("`{}` needs `{clause}`", self.g.tys[t.0 as usize].name),
+                        (None, Some(t)) => format!("`{}` needs `{clause}`", self.named_ty(t)),
                         (None, None) => format!("needs `{clause}`"),
                     };
                     let could = if why == "unknown" { self.undecided(&r) } else { Vec::new() };
@@ -4924,8 +4924,9 @@ impl Elab {
     /// is called only with values of the alias.
     fn alias_method_obligations(&mut self, ad: &AliasDict, f: DefId, call: Option<(&Cx, &Tm, Span)>) {
         let Some(lay) = self.method_layout(f) else { return };
-        let member = self.g.defs[f.0 as usize].name.rsplit('.').next().unwrap_or_default().to_string();
-        let cname = self.class_defs.get(&ad.class).map(|c| c.name.clone()).unwrap_or_default();
+        let short = self.g.defs[f.0 as usize].name.rsplit('.').next().unwrap_or_default().to_string();
+        let member = crate::core::mark(crate::core::Marked::Def(f), &short);
+        let cname = self.named_ty(ad.class);
         let alias_ty = &ad.tys[ad.pos];
         let base_ty = self.alias_base(alias_ty);
         let mut cx = match call {
@@ -5024,7 +5025,7 @@ impl Elab {
         self.cur_fn = ad.owner;
         // The instance's own types for its parameters and result, from its
         // signature, at these arguments.
-        let (inst_params, inst_result) = self.inst_param_types(ad.members.get(&member).copied(), &args_t);
+        let (inst_params, inst_result) = self.inst_param_types(ad.members.get(&short).copied(), &args_t);
         // Its result.
         let env = cx.env.to_vec();
         let top = self.alias_at_top(lvl, &ty_t, &ty_b);

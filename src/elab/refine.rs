@@ -719,7 +719,7 @@ impl Elab {
     /// The obligations for a value `v` checked against refinement alias
     /// `alias` applied to `args` (#554).
     pub fn refined_obligation(&mut self, cx: &Cx, alias: DefId, args: Vec<Val>, v: Val, span: Span) {
-        let name = self.g.defs[alias.0 as usize].name.to_string();
+        let name = self.named_def(alias);
         let value = self.src_text(span);
         let shown = if value.contains(' ') { format!("({value})") } else { value.clone() };
         for c in self.alias_chain(Some(cx), alias, args) {

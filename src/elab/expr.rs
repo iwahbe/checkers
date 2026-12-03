@@ -1021,11 +1021,11 @@ impl Elab {
             self.note_call(d, span);
             return;
         }
-        let Some(f) = self.fn_meta.get(&d).filter(|f| f.partial) else {
+        if !self.fn_meta.get(&d).is_some_and(|f| f.partial) {
             self.note_call(d, span);
             return;
-        };
-        let name = f.name.clone();
+        }
+        let name = self.named_def(d);
         let (what, help) = if self.in_check {
             ("a `check` cannot call it", "a `check` runs while compiling, so it may call only functions that terminate")
         } else if logic {
@@ -1910,7 +1910,7 @@ impl Elab {
             return true;
         }
         let mut ok = true;
-        let name = self.g.defs[d.0 as usize].name.to_string();
+        let name = self.named_def(*d);
         let (n_implicit, inner) = self.fn_meta.get(d).map(|m| (m.n_implicit, m.inner.clone())).unwrap_or_default();
         let mut arity = 0;
         let mut ty = self.g.defs[d.0 as usize].ty.clone();
@@ -2029,7 +2029,7 @@ impl Elab {
                     return;
                 }
                 let spec = self.specs[d].clone();
-                let name = self.g.defs[d.0 as usize].name.to_string();
+                let name = self.named_def(*d);
                 // A class's function: at a known instance whose function has
                 // a signature of its own, that signature's preconditions
                 // (#225), partially applied too (#252). Which instance is
@@ -2071,7 +2071,7 @@ impl Elab {
             Tm::Con(c) => {
                 self.want_con_teqs(cx, *c, &args, span);
                 let Some(invs) = self.con_invs.get(c).cloned() else { return };
-                let name = self.g.cons[c.0 as usize].name.to_string();
+                let name = self.named_con(*c);
                 // Partially applied: its invariants are its preconditions
                 // (§7.1), those about the other fields in its type
                 // (`refined_fn_type`).
@@ -2251,7 +2251,7 @@ impl Elab {
         self.head_fns
             .iter()
             .map(|(at, d)| {
-                let name = crate::core::mark(crate::core::Marked::Def(*d), &self.g.defs[d.0 as usize].name);
+                let name = self.named_def(*d);
                 let pres: Vec<String> = self
                     .specs
                     .get(d)
@@ -2292,7 +2292,7 @@ impl Elab {
             let call = crate::core::zonk_metas(&self.g, cx.lvl(), &call);
             let (h, args) = call.spine();
             let Tm::Def(d) = h else { continue };
-            let name = self.g.defs[d.0 as usize].name.to_string();
+            let name = self.named_def(*d);
             let args: Vec<Rc<Tm>> = args.into_iter().cloned().collect();
             if self.specs.get(d).is_some_and(|s| args.len() < s.n_binders) {
                 // Partially applied (#252): the instance's preconditions

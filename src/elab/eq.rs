@@ -388,14 +388,14 @@ impl Elab {
                 if !reported.insert((i.span.start, i.span.end, param.clone())) {
                     continue;
                 }
-                let callee = self.g.defs[i.callee.0 as usize].name.to_string();
+                let callee = self.named_def(i.callee);
                 // A dictionary: its instance's functions compare them.
                 let callee = if self.instances.values().flatten().any(|x| x.def == i.callee) {
                     format!("the instance `{callee}`")
                 } else {
                     format!("`{callee}`")
                 };
-                let root = self.g.defs[r.root.0 as usize].name.to_string();
+                let root = self.named_def(r.root);
                 let root_home = &self.g.defs[r.root.0 as usize].module;
                 let through = if r.root == i.callee {
                     String::new()

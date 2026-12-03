@@ -439,6 +439,11 @@ impl Elab {
         texts.extend(d.help.as_deref());
         texts.extend(d.notes.iter().map(|n| n.as_str()));
         texts.extend(d.secondary.iter().map(|l| l.text.as_str()));
+        if names_checked() {
+            for name in self.unmarked(module, &texts) {
+                unmarked_found(format!("{} `{name}`", d.code), crate::core::plain(&d.message));
+            }
+        }
         if !texts.iter().any(|t| t.contains('\u{1}')) {
             return;
         }
@@ -475,6 +480,65 @@ impl Elab {
         }
         let shown = self.names_for(module, &[s]).shown;
         unmark(s, &mut |m, n| shown.get(&m).cloned().unwrap_or_else(|| n.to_string()))
+    }
+}
+
+thread_local! {
+    /// The names given without marks found on this thread, while
+    /// `collect_unmarked` collects them.
+    static UNMARKED: std::cell::RefCell<Option<Vec<(String, String)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Whether a diagnostic's names given without marks are reported: with
+/// `CHECKERS_NAME_CHECK=1`, on standard error, and on a thread collecting
+/// them (`collect_unmarked`). A diagnostic names a declaration only through
+/// a mark (`Elab::named_def`, `show_marked`), so that filing it can tell it
+/// apart from another of its name (§6 rule 8); one named in plain text is a
+/// compiler bug.
+fn names_checked() -> bool {
+    UNMARKED.with(|u| u.borrow().is_some()) || std::env::var_os("CHECKERS_NAME_CHECK").is_some()
+}
+
+/// `what` (a code and a name: `E0450 \`Nat\``) is given without a mark in
+/// a diagnostic whose message is `message`.
+fn unmarked_found(what: String, message: String) {
+    let collecting = UNMARKED.with(|u| u.borrow_mut().as_mut().map(|v| v.push((what.clone(), message.clone()))).is_some());
+    if !collecting {
+        eprintln!("checkers bug: {what} named without a mark in \"{message}\"");
+    }
+}
+
+/// Collects, on this thread, each name a diagnostic gives without a mark
+/// (for the golden tests), until `take_unmarked`.
+pub fn collect_unmarked() {
+    UNMARKED.with(|u| *u.borrow_mut() = Some(Vec::new()));
+}
+
+/// The names collected since `collect_unmarked`, each a code and a name
+/// (`E0450 \`Nat\``) with its diagnostic's message; collecting stops.
+pub fn take_unmarked() -> Vec<(String, String)> {
+    UNMARKED.with(|u| u.borrow_mut().take()).unwrap_or_default()
+}
+
+impl Elab {
+    /// The names in `texts` given as `` `name` `` without marks that are
+    /// declarations in scope in `module`.
+    fn unmarked(&self, module: &str, texts: &[&str]) -> Vec<String> {
+        let Some(mi) = self.modules.get(module) else { return Vec::new() };
+        let mut out = Vec::new();
+        for t in texts {
+            // Marked names aren't looked at.
+            let plain = unmark(t, &mut |_, _| "\u{2}".to_string());
+            for (i, seg) in plain.split('`').enumerate() {
+                let ident = !seg.is_empty() && seg.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+                // `len` and `Type` are built in: one of each, never marked.
+                let declared = |t| in_scope(mi, seg, t).is_some_and(|s| !matches!(s, Sym::Len | Sym::Univ));
+                if i % 2 == 1 && ident && (declared(false) || declared(true)) {
+                    out.push(seg.to_string());
+                }
+            }
+        }
+        out
     }
 }
 
