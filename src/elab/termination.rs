@@ -667,13 +667,16 @@ impl Elab {
             let caller = self.fn_meta.get(&c.caller).cloned().unwrap_or_default();
             let callee = self.fn_meta.get(&c.callee).cloned().unwrap_or_default();
             if !caller.partial && callee.partial {
+                // A class's function can't be made `partial` (a lemma's
+                // references are E0302 where they are made).
+                let help = if caller.member {
+                    format!("a class's functions, in every instance, must terminate, so `{}` may call only functions that terminate", caller.name)
+                } else {
+                    format!("mark `{}` as `partial fn` too", caller.name)
+                };
                 v.errors.push(
-                    Diagnostic::error(
-                        "E0302",
-                        format!("`{}` is `partial`, so `{}` cannot call it", callee.name, caller.name),
-                        c.span,
-                    )
-                    .with_help(format!("mark `{}` as `partial fn` too", caller.name)),
+                    Diagnostic::error("E0302", format!("`{}` is `partial`, so `{}` cannot call it", callee.name, caller.name), c.span)
+                        .with_help(help),
                 );
             }
         }
