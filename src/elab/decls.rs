@@ -2886,6 +2886,7 @@ impl Elab {
                             partial: *partial,
                             decreasing: decreasing.is_some(),
                             is_fn: true,
+                            member: self.member_heads.contains_key(&k) || self.default_decls.contains_key(&k),
                             params: params
                                 .iter()
                                 .zip(sig.binders.iter().skip(sig.n_implicit).filter(|b| b.2 == Icit::Expl))

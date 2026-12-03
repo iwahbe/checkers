@@ -4219,25 +4219,87 @@ impl Elab {
         // The same shape: binder by binder, then the result.
         let shape = |e: &Self, sig: &super::decls::Sig| e.eval(&Cx::default(), &Self::pi_of(&sig.binders, sig.result.clone()));
         let (mut mine, mut theirs) = (shape(self, sig), shape(self, &csig));
-        let mut lvl = 0;
-        let mut cx = Cx::default();
         let class_ty = Self::pi_of(&csig.binders, csig.result.clone());
         if failed {
             return Some(class_ty);
         }
         let rname = result.as_ref().map_or("the result".to_string(), |r| r.name.clone());
+        let same_help = "an instance's signature has the class's types at the instance's type; it may only refine them";
+        // The type variables and class clauses (the binders before the
+        // parameters): the instance's are the class's, under names of its
+        // own, in any order. The class's are bound as themselves; each of
+        // the instance's is an unknown, found by comparing the types, that
+        // must be one of the class's no other of the instance's is.
+        let mut cx = Cx::default();
+        let mut lvl = 0;
+        let n_class = csig.n_implicit;
+        let mut class_dicts: Vec<(usize, Val)> = Vec::new();
+        for _ in 0..n_class {
+            let Val::Pi(x, m, _, d, c, _) = force_meta(&self.g, theirs.clone()) else { break };
+            if m != Mult::Zero {
+                class_dicts.push((lvl, (*d).clone()));
+            }
+            cx.bind(&x, (*d).clone(), m);
+            theirs = apply_closure(&self.g, &c, Val::var(lvl));
+            lvl += 1;
+        }
+        // The instance's signature as written, by its own names: what a
+        // message shows of it.
+        let mut written = mine.clone();
+        let mut wcx = Cx::default();
+        let mut unknowns: Vec<Val> = Vec::new();
+        let mut inst_dicts: Vec<(usize, Val)> = Vec::new();
+        for _ in 0..sig.n_implicit {
+            let (Val::Pi(_, m, _, d, c, _), Val::Pi(x, wm, _, wd, wc, _)) = (force_meta(&self.g, mine.clone()), force_meta(&self.g, written.clone())) else { break };
+            let t = if m == Mult::Zero { self.fresh_meta_over_types(&cx) } else { self.fresh_meta(&cx) };
+            let v = self.eval(&cx, &t);
+            if m != Mult::Zero {
+                inst_dicts.push((unknowns.len(), (*d).clone()));
+            }
+            unknowns.push(v.clone());
+            mine = apply_closure(&self.g, &c, v);
+            written = apply_closure(&self.g, &wc, Val::var(wcx.lvl()));
+            wcx.bind(&x, (*wd).clone(), wm);
+        }
+        // Whether the unknowns found so far are each a different one of the
+        // class's type variables and clauses.
+        let renaming = |e: &Self| {
+            let mut seen = HashSet::new();
+            unknowns.iter().all(|v| match force_meta(&e.g, v.clone()) {
+                Val::Neutral(Head::Meta(_), _) => true,
+                Val::Neutral(Head::Var(l), sp) => sp.is_empty() && l < n_class && seen.insert(l),
+                _ => false,
+            })
+        };
+        // Where the class's type is one of its type variables, the
+        // instance's is the type variable it has for it, or one of its own
+        // if it has none yet.
+        let var_help = |e: &Self, cx: &Cx, wcx: &Cx, unknowns: &[Val], v: &Val, x: &str| {
+            let Val::Neutral(Head::Var(l), sp) = force_meta(&e.g, v.clone()) else { return None };
+            if !sp.is_empty() || l >= n_class || cx.locals[l].mult != Mult::Zero {
+                return None;
+            }
+            let c = &cx.locals[l].name;
+            let named = unknowns.iter().position(|u| matches!(force_meta(&e.g, u.clone()), Val::Neutral(Head::Var(m), _) if m == l));
+            Some(match named {
+                Some(k) => format!("the class's `{c}` is `{}` here: write `{x}~{}`", wcx.locals[k].name, wcx.locals[k].name),
+                None => format!("the class's `{c}` may be any type: give `{x}` a type variable of its own, as the class does"),
+            })
+        };
         loop {
             let (a, b) = (force_meta(&self.g, mine.clone()), force_meta(&self.g, theirs.clone()));
+            let w = force_meta(&self.g, written.clone());
             match (&a, &b) {
                 (Val::Pi(x, m1, i1, d1, c1, o1), Val::Pi(_, m2, i2, d2, c2, o2)) => {
+                    let Val::Pi(_, _, _, wd, wc, _) = &w else { unreachable!("an instance's signature is one shape") };
                     // A result that is a function: `own` as the class has it.
                     if o1 != o2 {
-                        let (mine_s, theirs_s) = (self.show_val(&cx, &a), self.show_val(&cx, &b));
+                        let (mine_s, theirs_s) = (self.show_val(&wcx, &w), self.show_val(&cx, &b));
                         let span = result.as_ref().map_or(header, |r| type_span(&r.name));
                         self.err(
                             Diagnostic::error("E0365", format!("`{member}`'s result doesn't match class `{class}`"), span)
                                 .with_label(format!("`{rname}` is `{mine_s}` here, `{theirs_s}` in the class"))
-                                .with_help("an instance's signature has the class's types at the instance's type; it may only refine them")
+                                .with_help(same_help)
                                 .with_note(note),
                         );
                         return Some(class_ty);
@@ -4260,24 +4322,26 @@ impl Elab {
                         _ => (d1.clone(), *m1),
                     };
                     let own_differs = self.once_lost(lvl, &compared, d2) || self.once_lost(lvl, d2, &compared);
-                    if m1c != *m2 || i1 != i2 || own_differs || unify(&self.g, lvl, &compared, d2).is_err() {
+                    if m1c != *m2 || i1 != i2 || own_differs || unify(&self.g, lvl, &compared, d2).is_err() || !renaming(self) {
                         let (span, what) = if explicit {
-                            (type_span(x), format!("parameter `{x}`"))
+                            (type_span(x), format!("parameter `{x}` doesn't"))
                         } else {
-                            (header, "type parameters and class clauses".to_string())
+                            (header, "type parameters and class clauses don't".to_string())
                         };
-                        let (mine_s, theirs_s) = (self.show_val(&cx, d1), self.show_val(&cx, d2));
+                        let (mine_s, theirs_s) = (self.show_val(&wcx, wd), self.show_val(&cx, d2));
                         let shown = |m: &Mult, s: &str| match m {
                             Mult::Zero => format!("ghost {s}"),
                             Mult::One if s.starts_with("own ") => s.to_string(),
                             Mult::One => format!("own {s}"),
                             _ => s.to_string(),
                         };
-                        let mut diag = Diagnostic::error("E0365", format!("`{member}`'s {what} doesn't match class `{class}`"), span);
+                        let mut diag = Diagnostic::error("E0365", format!("`{member}`'s {what} match class `{class}`"), span);
                         if explicit {
-                            diag = diag
-                                .with_label(format!("`{}` here, `{}` in the class", shown(m1, &mine_s), shown(m2, &theirs_s)))
-                                .with_help("an instance's signature has the class's types at the instance's type; it may only refine them");
+                            let help = match var_help(self, &cx, &wcx, &unknowns, d2, x) {
+                                Some(h) if m1 == m2 => h,
+                                _ => same_help.to_string(),
+                            };
+                            diag = diag.with_label(format!("`{}` here, `{}` in the class", shown(m1, &mine_s), shown(m2, &theirs_s))).with_help(help);
                         }
                         self.err(diag.with_note(note));
                         return Some(class_ty);
@@ -4285,6 +4349,8 @@ impl Elab {
                     cx.bind(x, (**d1).clone(), *m1);
                     mine = apply_closure(&self.g, c1, Val::var(lvl));
                     theirs = apply_closure(&self.g, c2, Val::var(lvl));
+                    written = apply_closure(&self.g, wc, Val::var(wcx.lvl()));
+                    wcx.bind(x, (**wd).clone(), *m1);
                     lvl += 1;
                 }
                 (Val::Pi(..), _) | (_, Val::Pi(..)) => {
@@ -4295,13 +4361,14 @@ impl Elab {
                 }
                 _ => {
                     let own_differs = self.once_lost(lvl, &a, &b) || self.once_lost(lvl, &b, &a);
-                    if own_differs || unify(&self.g, lvl, &a, &b).is_err() {
-                        let (mine_s, theirs_s) = (self.show_val(&cx, &a), self.show_val(&cx, &b));
+                    if own_differs || unify(&self.g, lvl, &a, &b).is_err() || !renaming(self) {
+                        let (mine_s, theirs_s) = (self.show_val(&wcx, &w), self.show_val(&cx, &b));
                         let span = result.as_ref().map_or(header, |r| type_span(&r.name));
+                        let help = var_help(self, &cx, &wcx, &unknowns, &b, &rname).unwrap_or_else(|| same_help.to_string());
                         self.err(
                             Diagnostic::error("E0365", format!("`{member}`'s result doesn't match class `{class}`"), span)
                                 .with_label(format!("`{rname}` is `{mine_s}` here, `{theirs_s}` in the class"))
-                                .with_help("an instance's signature has the class's types at the instance's type; it may only refine them")
+                                .with_help(help)
                                 .with_note(note),
                         );
                         return Some(class_ty);
@@ -4310,11 +4377,50 @@ impl Elab {
                 }
             }
         }
+        // Each of the instance's class clauses is one of the class's (the
+        // types may have found it already).
+        let mut used: HashSet<usize> = unknowns
+            .iter()
+            .filter_map(|v| match force_meta(&self.g, v.clone()) {
+                Val::Neutral(Head::Var(l), _) => Some(l),
+                _ => None,
+            })
+            .collect();
+        for (k, d) in &inst_dicts {
+            if !matches!(force_meta(&self.g, unknowns[*k].clone()), Val::Neutral(Head::Meta(_), _)) {
+                continue;
+            }
+            let found = class_dicts.iter().find(|(l, cd)| !used.contains(l) && unify(&self.g, n_class, d, cd).is_ok()).map(|(l, _)| *l);
+            if let Some(l) = found {
+                used.insert(l);
+                let _ = unify(&self.g, n_class, &unknowns[*k], &Val::var(l));
+            }
+        }
+        // The instance's type variables and class clauses, at the class's.
+        let to_class: Option<Vec<usize>> = unknowns
+            .iter()
+            .map(|v| match force_meta(&self.g, v.clone()) {
+                Val::Neutral(Head::Var(l), sp) if sp.is_empty() && l < n_class => Some(l),
+                _ => None,
+            })
+            .collect();
+        let to_class = match to_class {
+            Some(to) if to.len() == n_class && renaming(self) => to,
+            _ => {
+                let diag = Diagnostic::error("E0365", format!("`{member}`'s type parameters and class clauses don't match class `{class}`"), header)
+                    .with_help("an instance's signature has the class's type parameters and class clauses, at the instance's type");
+                self.err(diag.with_note(note));
+                return Some(class_ty);
+            }
+        };
         // The class's parameters, as a caller through the class has them.
         let mut cx = csig.cx.clone();
         let mut env = cx.env.to_vec();
         let rlvl = cx.lvl();
         env.push(Val::var(rlvl));
+        // The instance's binders as the class's: its type variables and
+        // class clauses where they are among the class's.
+        let ienv: Vec<Val> = (0..env.len()).map(|k| env[to_class.get(k).copied().unwrap_or(k)].clone()).collect();
         let pres = |s: &super::decls::Sig| s.preds.iter().filter(|p| !p.is_post).cloned().collect::<Vec<_>>();
         let posts = |s: &super::decls::Sig| s.preds.iter().filter(|p| p.is_post).cloned().collect::<Vec<_>>();
         let kind_at = |pre: bool, at: Option<(String, String, String)>| ObKind::Refines { class: class.clone(), member: member.clone(), pre, declared: declared.clone(), at };
@@ -4326,10 +4432,10 @@ impl Elab {
         }
         // Each of the instance's type equations follows from the class's
         // (§9.3: a precondition), modulo them: the prover never sees one.
-        self.inst_teqs_implied(sig, &csig, &env, rlvl, &class, &member, &note);
+        self.inst_teqs_implied(sig, &csig, &env, &ienv, rlvl, &class, &member, &note);
         // Each of the instance's preconditions follows from the class's.
         for p in pres(sig) {
-            let goal = self.inst_pred(&p, env.clone());
+            let goal = self.inst_pred(&p, ienv.clone());
             let span = if p.span.start < p.span.end { p.span } else { header };
             self.oblige_noted(&cx, span, kind(true), p.text.clone(), goal, super::refine::inherited(&p.text, &p.via));
         }
@@ -4340,8 +4446,8 @@ impl Elab {
             if *icit != Icit::Expl || i > rlvl {
                 continue;
             }
-            let benv = crate::core::Env::from(env[..i].to_vec());
-            let (iv, cv) = (eval(&self.g, &benv, ity), eval(&self.g, &benv, cty));
+            let (ibenv, benv) = (crate::core::Env::from(ienv[..i].to_vec()), crate::core::Env::from(env[..i].to_vec()));
+            let (iv, cv) = (eval(&self.g, &ibenv, ity), eval(&self.g, &benv, cty));
             let at = (x.to_string(), self.show_val(&cx, &iv), self.show_val(&cx, &cv));
             let k = kind_at(true, Some(at.clone()));
             let span = type_span(x);
@@ -4352,11 +4458,11 @@ impl Elab {
         // Its result, of the instance's type: with the instance's
         // preconditions (which hold) and postconditions, the class's
         // postconditions hold.
-        let rty = self.eval(&cx, &sig.result);
+        let rty = eval(&self.g, &crate::core::Env::from(ienv[..rlvl].to_vec()), &sig.result);
         let crty = self.eval(&cx, &csig.result);
         cx.bind(&rname, rty.clone(), Mult::Zero);
         for p in pres(sig).iter().chain(posts(sig).iter()) {
-            let v = self.fact_pred(p, env.clone());
+            let v = self.fact_pred(p, ienv.clone());
             cx.assume(v);
         }
         for p in posts(&csig) {
@@ -4380,9 +4486,10 @@ impl Elab {
     /// equations and its parameters' types' equations hold, and the
     /// instance's must follow from them, modulo them (as a call's wanted
     /// equation is solved, `solve_wanted`). `env`: the class's binders,
-    /// then the result; `lvl`, their number.
+    /// then the result; `ienv`, the instance's binders as the class's;
+    /// `lvl`, their number.
     #[allow(clippy::too_many_arguments)]
-    fn inst_teqs_implied(&mut self, sig: &super::decls::Sig, csig: &super::decls::Sig, env: &[Val], lvl: usize, class: &str, member: &str, note: &str) {
+    fn inst_teqs_implied(&mut self, sig: &super::decls::Sig, csig: &super::decls::Sig, env: &[Val], ienv: &[Val], lvl: usize, class: &str, member: &str, note: &str) {
         if sig.teqs.is_empty() {
             return;
         }
@@ -4391,6 +4498,7 @@ impl Elab {
             eval(&e.g, &(0..lvl + 1).map(Val::var).collect::<crate::core::Env>(), &r)
         };
         let at = |e: &Self, t: &Tm| norm(e, &e.inst_tm(t, env));
+        let iat = |e: &Self, t: &Tm| norm(e, &e.inst_tm(t, ienv));
         let mut givens: Vec<super::tyeq::Given> = csig.teqs.iter().map(|q| super::tyeq::Given { a: at(self, &q.lhs), b: at(self, &q.rhs), text: q.text.clone() }).collect();
         // Its parameters' types' equations, at their types' arguments there.
         for t in &csig.ty_teqs {
@@ -4399,7 +4507,7 @@ impl Elab {
             givens.push(super::tyeq::Given { a: norm(self, &a), b: norm(self, &b), text: t.q.text.clone() });
         }
         for q in &sig.teqs {
-            let (l, r) = (at(self, &q.lhs), at(self, &q.rhs));
+            let (l, r) = (iat(self, &q.lhs), iat(self, &q.rhs));
             if self.exact(lvl + 1, &l, &r) {
                 continue;
             }

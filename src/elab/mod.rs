@@ -95,6 +95,9 @@ pub struct FnMeta {
     pub partial: bool,
     pub decreasing: bool,
     pub is_fn: bool,
+    /// An instance's function or a class's default: never `partial` (its
+    /// class's signature promises a total function).
+    pub member: bool,
     /// Explicit parameter names and multiplicities, in order.
     pub params: Vec<(String, Mult, Span)>,
     pub n_implicit: usize,
