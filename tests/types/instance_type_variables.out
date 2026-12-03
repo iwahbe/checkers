@@ -1,0 +1,33 @@
+error[E0365]: `pair`'s parameter `y` doesn't match class `C`
+  --> instance_type_variables.ck:15:40
+   |
+15 |     fn pair w x y -> r : w~Int, x~b, y~b, r~b
+   |                                        ^ `b` here, `c` in the class
+   = note: class `C` declares `fn pair w x y -> r : w~a, x~b, y~c, r~c`
+   = help: the class's `c` may be any type: give `y` a type variable of its own, as the class does
+
+error[E0365]: `first`'s parameter `x` doesn't match class `C`
+  --> instance_type_variables.ck:17:34
+   |
+17 |     fn first w x -> r : w~Int, x~Int, r~Int
+   |                                  ^^^ `Int` here, `b` in the class
+   = note: class `C` declares `fn first w x -> r : w~a, x~b, r~b`
+   = help: the class's `b` may be any type: give `x` a type variable of its own, as the class does
+
+error[E0365]: `same`'s result doesn't match class `C`
+  --> instance_type_variables.ck:19:38
+   |
+19 |     fn same w x -> r : w~Int, x~b, r~Int
+   |                                      ^^^ `r` is `Int` here, `b` in the class
+   = note: class `C` declares `fn same w x -> r : w~a, x~b, r~b`
+   = help: the class's `b` is `b` here: write `r~b`
+
+error[E0365]: `wide`'s result doesn't match class `C`
+  --> instance_type_variables.ck:21:43
+   |
+21 |     fn wide w x -> r : w~Int, x~List b, r~List c
+   |                                           ^^^^^^ `r` is `List c` here, `List b` in the class
+   = note: class `C` declares `fn wide w x -> r : w~a, x~List b, r~List b`
+   = help: an instance's signature has the class's types at the instance's type; it may only refine them
+
+instance_type_variables.ck: 4 errors, 0 warnings
