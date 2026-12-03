@@ -666,17 +666,19 @@ impl Elab {
         for c in &calls {
             let caller = self.fn_meta.get(&c.caller).cloned().unwrap_or_default();
             let callee = self.fn_meta.get(&c.callee).cloned().unwrap_or_default();
-            if !caller.partial && callee.partial {
+            // A default an instance takes (#338) makes its default's
+            // calls, which the default's check in the class reports.
+            if !caller.partial && callee.partial && !self.copy_defs.contains_key(&c.caller) {
+                let shown = super::classes::shown_fn(&caller.name);
                 // A class's function can't be made `partial` (a lemma's
                 // references are E0302 where they are made).
                 let help = if caller.member {
-                    format!("a class's functions, in every instance, must terminate, so `{}` may call only functions that terminate", caller.name)
+                    format!("a class's functions, in every instance, must terminate, so {shown} may call only functions that terminate")
                 } else {
-                    format!("mark `{}` as `partial fn` too", caller.name)
+                    format!("mark {shown} as `partial fn` too")
                 };
                 v.errors.push(
-                    Diagnostic::error("E0302", format!("`{}` is `partial`, so `{}` cannot call it", callee.name, caller.name), c.span)
-                        .with_help(help),
+                    Diagnostic::error("E0302", format!("`{}` is `partial`, so {shown} cannot call it", callee.name), c.span).with_help(help),
                 );
             }
         }
