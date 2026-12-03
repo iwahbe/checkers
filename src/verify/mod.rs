@@ -1542,7 +1542,11 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
                 }
             }
             let shown: Vec<String> = tried.iter().take(8).map(|(m, _)| m.clone()).collect();
-            let note = format!("measures tried, none shown smaller here: {}", shown.join(", "));
+            let note = if elsewhere.is_empty() {
+                format!("measures tried, none shown smaller here: {}", shown.join(", "))
+            } else {
+                format!("measures tried, none shown smaller at every recursive call: {}", shown.join(", "))
+            };
             let labelled = |mut d: Diagnostic| {
                 for (sp, ms) in &elsewhere {
                     d = d.with_secondary(*sp, format!("{} not shown smaller here", ms.join(", ")));
