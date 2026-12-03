@@ -3,7 +3,7 @@
 
     scripts/smt-generate.py OURS COUNT [SEED]
 
-Writes COUNT random queries in the subset `ckc` writes, a ninth of each
+Writes COUNT random queries in the subset `ckc` writes, a tenth of each
 kind: propositional (Boolean constants under `and`, `or`, `not`, `=>`, `ite`
 and `=`); also with `let` and with uninterpreted functions and integer
 comparisons as atoms (an atom under a `let` is one of its own); equalities
@@ -24,8 +24,10 @@ nested, and atoms that compare their lengths with each other and with
 numerals or equate a sequence with such a term, for the length steps,
 #986); and division by numerals (`divisions`: integer constants, their
 `div` and `mod` by nonzero numerals, negative ones too, compared with
-each other and with numerals, for the division steps, #986). It answers
-each with
+each other and with numerals, for the division steps, #986); and `ite`
+terms (`ites`: integer constants and `ite`s of them, nested, under
+conditions that compare them, in sums and comparisons, for the `ite`
+steps, #986). It answers each with
 OURS (`smt/main.ck` built: `OURS < QUERY`) and with `z3 -in`, prints how
 many got each pair of answers, and exits 1, printing those queries, if
 OURS answered `unsat` where Z3 did not; if, for a propositional, an
@@ -39,7 +41,7 @@ and an exchange query needs no other); or if `OURS why` doesn't say
 `unsat` and OURS doesn't is counted, not an error: the datatype steps
 leave out that some tester holds and acyclicity (`x` is never
 `(cons a x)`); nor is a linear query, which may have only a rational
-solution, nor a lengths or a divisions query, which may too. For each query OURS refutes it also asks `OURS why` how many
+solution, nor a lengths, a divisions or an `ites` query, which may too. For each query OURS refutes it also asks `OURS why` how many
 clauses the refutation learned (none when unit propagation alone refutes
 it; at least one when the search needed a decision), and prints how many
 needed one and the largest refutations.
@@ -382,6 +384,41 @@ def divisions_query(rng):
     return "\n".join(lines) + "\n"
 
 
+def ites_query(rng):
+    """`ite` terms: integer constants and `ite`s of them (nested up to
+    twice), each under a condition that compares constants, in sums and
+    comparisons with each other and with numerals."""
+    xs = [f"x{i}" for i in range(rng.randint(1, 3))]
+    lines = ["(set-logic ALL)"] + [f"(declare-const {n} Int)" for n in xs]
+
+    def num(c):
+        return f"(- {-c})" if c < 0 else str(c)
+
+    def cond():
+        return f"({rng.choice(['<=', '<', '>=', '>', '='])} {rng.choice(xs)} {rng.choice(xs + [num(rng.randint(-3, 5))])})"
+
+    def term(depth):
+        k = rng.random()
+        if depth == 0 or k < 0.35:
+            return rng.choice(xs) if rng.random() < 0.7 else num(rng.randint(-3, 5))
+        return f"(ite {cond()} {term(depth - 1)} {term(depth - 1)})"
+
+    def side():
+        t = term(2)
+        return f"(+ {t} {term(1)})" if rng.random() < 0.3 else t
+
+    atoms = []
+    for _ in range(rng.randint(2, 6)):
+        rhs = num(rng.randint(-4, 8)) if rng.random() < 0.6 else side()
+        atoms.append(f"({rng.choice(['<=', '<', '>=', '>', '='])} {side()} {rhs})")
+    facts = [formula(rng, atoms, rng.randint(0, 2), False) for _ in range(rng.randint(1, 4))]
+    for fct in facts:
+        lines.append(f"(assert {fct})")
+    lines.append(f"(assert (not {formula(rng, atoms, rng.randint(0, 2), False)}))")
+    lines.append("(check-sat)")
+    return "\n".join(lines) + "\n"
+
+
 def main():
     if len(sys.argv) not in (3, 4):
         print(__doc__, file=sys.stderr)
@@ -391,10 +428,10 @@ def main():
     pairs = {}
     bad = []
     kinds = ["propositional", "functions", "equality", "datatypes", "difference", "linear", "exchange", "lengths",
-             "divisions"]
+             "divisions", "ites"]
     makers = {"equality": equality_query, "datatypes": datatype_query, "difference": difference_query,
               "linear": linear_query, "exchange": exchange_query, "lengths": lengths_query,
-              "divisions": divisions_query}
+              "divisions": divisions_query, "ites": ites_query}
     learned = {k: [] for k in kinds}
     for i in range(count):
         kind = kinds[i % len(kinds)]

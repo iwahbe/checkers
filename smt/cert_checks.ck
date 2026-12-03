@@ -13,7 +13,7 @@ import std.list
 import smtlib (Query)
 import term (Sort, Term, Context, Var, App, Prim, Num, Boolean, Fun, Con, Is, Sel, Eq)
 import cert (Refutation, Lit, Fact, NotGoal, Structure, Resolve, Refl, Symm, Trans, Cong, Linear, EqLe, EqGe, Split)
-import cert (SelCon, IsCon, Distinct, Inject, Shape, LenNonneg, LenUnit, LenConcat, DivMod, ModNonneg, ModBelow)
+import cert (SelCon, IsCon, Distinct, Inject, Shape, LenNonneg, LenUnit, LenConcat, DivMod, ModNonneg, ModBelow, IteThen, IteElse)
 import model (Model, Value, Truth, Element, ArrayElem, Countable, Constructed)
 import solve (Limits, Proved, GaveUp, Incomplete)
 
@@ -668,6 +668,43 @@ check model.eval (context DIV) DIV_M (model.div_of DX 3) == Ok (model.Integer (-
 check model.eval (context DIV) DIV_M (model.mod_of DX (-3)) == Ok (model.Integer 2)
 # … and a clause built wrongly, the bound one too small, is false there.
 check model.fails (context DIV) DIV_M (op term.Le (model.mod_of DX 3) (int 1))
+
+# ── `ite` terms ──────────────────────────────────────────────────────────────
+
+# `x` is the 0th function, an `Int`; `s` the 1st, a sequence. The fact
+# says `(ite (<= x 0) 0 x)` is negative, which it is at no `x`.
+let ITE = b"(set-logic ALL)(declare-const x Int)(declare-const s (Seq Int))(assert (< (ite (<= x 0) 0 x) 0))(assert (not false))(check-sat)"
+let IX = App (Fun 0) []
+let IS = App (Fun 1) []
+let NONPOS = op term.Le IX (int 0)
+let CLAMP = model.ite_of NONPOS (int 0) IX
+
+# The steps' clauses, from the term alone.
+check cert.step_clause (context ITE) (goal ITE) (IteThen CLAMP) == Some [Lit False NONPOS, yes (cert.eq CLAMP (int 0))]
+check cert.step_clause (context ITE) (goal ITE) (IteElse CLAMP) == Some [yes NONPOS, yes (cert.eq CLAMP IX)]
+
+# Accepted at an `Int` `ite` and at one of sequences…
+check accepted ITE [IteThen CLAMP, IteElse CLAMP]
+check accepted ITE [IteThen (model.ite_of NONPOS IS (App (Prim term.SeqUnit) [IX])), IteElse (model.ite_of NONPOS IS IS)]
+# … and refused at a term that isn't an `ite` (no clause), at an open
+# one, at one whose condition isn't a `Bool`, and at one whose branches
+# differ in sort.
+check not (accepted ITE [IteThen IX]) and not (accepted ITE [IteElse IX])
+check not (accepted ITE [IteThen (model.ite_of (Var 0) (int 0) IX)]) and not (accepted ITE [IteElse (model.ite_of NONPOS (Var 0) IX)])
+check not (accepted ITE [IteThen (model.ite_of IX (int 0) IX)]) and not (accepted ITE [IteElse (model.ite_of IX (int 0) IX)])
+check not (accepted ITE [IteThen (model.ite_of NONPOS IS IX)]) and not (accepted ITE [IteElse (model.ite_of NONPOS IS IX)])
+
+# In a model with `x` = -7, each clause holds and the term is 0…
+let ITE_M = model.without_arrays (\f _ -> if f == 0 then Some (model.Integer (-7)) else Some (model.Sequence [])) (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check holds_with ITE ITE_M (IteThen CLAMP) and holds_with ITE ITE_M (IteElse CLAMP)
+check model.eval (context ITE) ITE_M CLAMP == Ok (model.Integer 0)
+# … and a clause built wrongly, the condition with the other branch, is
+# false there.
+check not (cert.clause_holds (context ITE) ITE_M [Lit False NONPOS, yes (cert.eq CLAMP IX)])
+
+# The search refutes the fact with them: no `x` makes the term negative.
+check solve.verdict (solve.solve (solve.prepare (context ITE)) (goal ITE) (Limits 100000)).answer == Proved
 
 # ── The `Invalid` theorem, from outside ─────────────────────────────────────
 # `smt.cert`'s theorems about a refuted query, used as a module that imports

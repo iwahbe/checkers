@@ -548,7 +548,8 @@ fn bound_sorts sig env bs -> r : sig~Sig, env~List Sort, bs~List (Name, Term), r
 export fn sort_cost sig env t -> n : sig~Sig, env~List Sort, t~Term, n~Nat
     (sorted sig env t).cost
 
-record Sorted
+# A term's sort (`sort_of`'s) with what finding it cost (`sort_cost`'s).
+export record Sorted
     sort~Result Sort Problem
     cost~Nat
 
@@ -556,7 +557,7 @@ record SortedAll
     sorts~Result (List Sort) Problem
     cost~Nat
 
-fn sorted sig env t -> r : sig~Sig, env~List Sort, t~Term, r~Sorted
+export fn sorted sig env t -> r : sig~Sig, env~List Sort, t~Term, r~Sorted
     match t
         Var i          ->
             match list.head (list.drop i env)
