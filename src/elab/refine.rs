@@ -260,11 +260,13 @@ impl Elab {
     /// `(x~Nat, contains xs x)`).
     fn show_link(&self, cx: Option<&Cx>, d: DefId, args: &[Val]) -> String {
         let name = self.g.defs[d.0 as usize].name.to_string();
-        let Some(cx) = cx.filter(|_| !args.is_empty()) else { return name };
-        if is_anon_alias(&self.g, d) {
+        // An anonymous alias is shown by its text, the type as written.
+        let anon = is_anon_alias(&self.g, d);
+        let Some(cx) = cx.filter(|_| !args.is_empty()) else { return if anon { name } else { self.named_def(d) } };
+        if anon {
             return rename_words(&name, &self.alias_param_names(cx, d, args));
         }
-        std::iter::once(name).chain(args.iter().map(|a| self.shown_operand(cx, a))).collect::<Vec<_>>().join(" ")
+        std::iter::once(self.named_def(d)).chain(args.iter().map(|a| self.shown_operand(cx, a))).collect::<Vec<_>>().join(" ")
     }
 
     /// Is `v` a refinement alias written directly (not reached through a meta)?
@@ -417,7 +419,7 @@ impl Elab {
             return None;
         }
         let mut cx2 = cx.clone();
-        let text = self.src_text(span);
+        let text = self.src_marked(cx, span, false);
         let value = match text.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
             Some(inner) if !inner.contains(['(', ')']) => inner.to_string(),
             _ => text,

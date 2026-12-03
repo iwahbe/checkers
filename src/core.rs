@@ -2522,6 +2522,16 @@ pub enum Marked {
     /// An unknown (`?a`, its name marked without the `?`): two of one
     /// name in a diagnostic are told apart (§6 rule 8).
     Meta(MetaId),
+    /// A name as written in the diagnostic's module (in a type when
+    /// `type_pos`), not yet known as a declaration (one being declared):
+    /// filing the diagnostic resolves it there (`written`).
+    Written { type_pos: bool },
+}
+
+/// `name` as written in a diagnostic's module, which filing the
+/// diagnostic resolves there (`Marked::Written`).
+pub fn written(name: &str, type_pos: bool) -> String {
+    mark(Marked::Written { type_pos }, name)
 }
 
 /// `m`, named `name`, marked for a diagnostic whatever is being shown.
@@ -2541,6 +2551,7 @@ fn global(m: Marked, name: &str) -> String {
         Marked::Ty(t) => format!("t{}", t.0),
         Marked::Con(c) => format!("c{}", c.0),
         Marked::Meta(m) => format!("m{}", m.0),
+        Marked::Written { type_pos } => format!("w{}", u8::from(type_pos)),
         Marked::Var { level, at, hidden_by, avoid } => {
             let pos = |a: Option<u32>| a.map_or("-".to_string(), |a| a.to_string());
             match hidden_by {
@@ -2617,6 +2628,7 @@ pub fn unmark(s: &str, name: &mut dyn FnMut(Marked, &str) -> String) -> String {
                 "t" => Marked::Ty(TyId(id.parse().ok()?)),
                 "c" => Marked::Con(ConId(id.parse().ok()?)),
                 "m" => Marked::Meta(MetaId(id.parse().ok()?)),
+                "w" => Marked::Written { type_pos: id == "1" },
                 "v" => {
                     let mut p = id.split('.');
                     let pos = |a: &str| if a == "-" { Some(None) } else { a.parse().ok().map(Some) };

@@ -2175,7 +2175,10 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
         .then(|| e.hidden_default_in(&quote(&e.g, lvl, &o.goal)))
         .flatten()
         .filter(|(d, via, _)| !smt::known(e, &o.module, *d, *via).sees_into())
-        .map(|(d, via, c)| format!("`{}` at `{}` is the default of class `{}`, sealed in `{}`: {}", c.name, c.at, c.class, c.module, knows(d, via, "its")));
+        .map(|(d, via, c)| {
+            let n = e.default_named(d, c);
+            format!("`{}` at `{}` is the default of class `{}`, sealed in `{}`: {}", n.name, n.at, n.class, c.module, knows(d, via, "its"))
+        });
     let sealed_note = sealed.first().map(|s| {
         let info = &e.g.defs[s.def.0 as usize];
         let (subject, plural, hidden) = e.sealed_subject(&o.module, s, &names);

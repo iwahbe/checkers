@@ -741,17 +741,17 @@ impl Elab {
                 // A default it takes (#338) passes the instance's
                 // dictionary on: reported at the instance.
                 if let Some(copy) = self.copy_defs.get(&c.caller) {
+                    let fname = self.default_named(c.caller, copy).name;
                     v.errors.push(
                         Diagnostic::error(
                             "E0301",
                             format!(
-                                "the default `{}` calls the class's function at a type whose dictionary needs `instance {inst}` itself, so it can't be shown to terminate there",
-                                copy.name
+                                "the default `{fname}` calls the class's function at a type whose dictionary needs `instance {inst}` itself, so it can't be shown to terminate there"
                             ),
                             copy.header,
                         )
-                        .with_label(format!("its dictionary holds the default `{}`", copy.name))
-                        .with_help(format!("give `{}` in the instance", copy.name)),
+                        .with_label(format!("its dictionary holds the default `{fname}`"))
+                        .with_help(format!("give `{fname}` in the instance")),
                     );
                     continue;
                 }
@@ -805,18 +805,23 @@ impl Elab {
             // instance, naming the functions to give there.
             if let (Some(c), Some(copy)) = (bad, members.iter().find_map(|d| self.copy_defs.get(d))) {
                 let short = |d: DefId| match self.copy_defs.get(&d) {
-                    Some(c) => c.name.clone(),
-                    None => self.fn_meta.get(&d).map(|m| m.name.rsplit('.').next().unwrap_or("").to_string()).unwrap_or_default(),
+                    Some(c) => self.default_named(d, c).name,
+                    None => {
+                        let n = self.fn_meta.get(&d).map(|m| m.name.rsplit('.').next().unwrap_or("").to_string()).unwrap_or_default();
+                        crate::core::mark(crate::core::Marked::Def(d), &n)
+                    }
                 };
+                let copy_d = members.iter().copied().find(|d| self.copy_defs.contains_key(d)).unwrap_or(c.caller);
+                let inst = self.default_named(copy_d, copy).inst;
                 let at = in_cycle.iter().position(|x| std::ptr::eq(*x, c)).unwrap_or(0);
                 let turn: Vec<&CallRec> = in_cycle[at..].iter().chain(&in_cycle[..at]).copied().collect();
                 let mut route: Vec<String> = turn.iter().map(|x| format!("`{}`", short(x.caller))).collect();
                 route.push(format!("`{}`", short(c.caller)));
                 route.dedup();
                 let mut names: Vec<String> = members.iter().map(|d| format!("`{}`", short(*d))).collect();
-                names.sort();
+                names.sort_by_key(|n| crate::core::plain(n));
                 let mut defaults: Vec<String> = members.iter().filter(|d| self.copy_defs.contains_key(d)).map(|d| format!("`{}`", short(*d))).collect();
-                defaults.sort();
+                defaults.sort_by_key(|n| crate::core::plain(n));
                 let both = |xs: &[String], conj: &str| match xs.split_last() {
                     Some((last, rest)) if !rest.is_empty() => format!("{} {conj} {last}", rest.join(", ")),
                     _ => xs.join(""),
@@ -824,12 +829,12 @@ impl Elab {
                 let kind = if defaults.len() == 1 { "the default" } else { "the defaults" };
                 let (msg, note) = if members.len() == 1 {
                     (
-                        format!("cannot show that {} terminates at `instance {}`: no argument gets structurally smaller where it calls itself", names[0], copy.inst),
+                        format!("cannot show that {} terminates at `instance {}`: no argument gets structurally smaller where it calls itself", names[0], inst),
                         None,
                     )
                 } else {
                     (
-                        format!("cannot show that {} terminate at `instance {}`: they call each other, and no argument gets structurally smaller", both(&names, "and"), copy.inst),
+                        format!("cannot show that {} terminate at `instance {}`: they call each other, and no argument gets structurally smaller", both(&names, "and"), inst),
                         Some(format!("the cycle: {}", route.join(" → "))),
                     )
                 };

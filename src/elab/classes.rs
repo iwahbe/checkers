@@ -84,6 +84,15 @@ pub struct DefaultCopy {
     pub hidden: bool,
 }
 
+/// A default's copy's parts, as a diagnostic names them
+/// (`Elab::default_named`).
+pub struct DefaultNamed {
+    pub name: String,
+    pub class: String,
+    pub inst: String,
+    pub at: String,
+}
+
 /// A class, as declared: what its instances must supply.
 #[derive(Clone)]
 pub struct ClassDef {
@@ -2071,9 +2080,11 @@ impl Elab {
         // Its kind: a class over types of `n` parameters (M25) takes a type
         // constructor short of `n` arguments.
         if let Some(k) = have.filter(|k| k.checked_sub(args.len()) != Some(want)) {
+            let cname = self.mark_written(&self.cur, &class.name, true, &[]);
+            let std = |n: &str| self.std_named(n);
             let shown = |n: usize| match n {
-                0 => "a type, like `Int`".to_string(),
-                1 => "a type constructor of one parameter, like `List`".to_string(),
+                0 => format!("a type, like `{}`", std("Int")),
+                1 => format!("a type constructor of one parameter, like `{}`", std("List")),
                 n => format!("a type constructor of {n} parameters"),
             };
             let plain = |n: usize| match n {
@@ -2087,14 +2098,14 @@ impl Elab {
                 if nparams > 1 {
                     format!("give it its parameters, as in `({shown_ty} {})`", vs.join(" "))
                 } else {
-                    format!("give it its parameters, as in `instance {} ({shown_ty} {})`", class.name, vs.join(" "))
+                    format!("give it its parameters, as in `instance {cname} ({shown_ty} {})`", vs.join(" "))
                 }
             } else if want < given {
                 "leave the last parameters off; the class's functions supply them".to_string()
             } else {
-                format!("`{}` is for a type that takes its element type as its last parameter, like `List` or `Option`", class.name)
+                format!("`{cname}` is for a type that takes its element type as its last parameter, like `{}` or `{}`", std("List"), std("Option"))
             };
-            let whose = if nparams > 1 { format!("`{}`'s parameter `{pname}`", class.name) } else { format!("`{}`", class.name) };
+            let whose = if nparams > 1 { format!("`{cname}`'s parameter `{pname}`") } else { format!("`{cname}`") };
             self.err(Diagnostic::error("E0286", format!("{whose} is for {}, but `{shown_ty}` is {}", shown(want), plain(given)), ty.span).with_help(fix));
             return None;
         }
@@ -3081,8 +3092,9 @@ impl Elab {
         self.diags.truncate(n);
         let Some(base) = tys.first().cloned() else { return false };
         let t = cx.locals[l].ty.clone();
-        let (name, given) = self.class_type_checks.get(lemma).cloned().unwrap_or_default();
-        let short = name.rsplit('.').next().unwrap_or(&name).to_string();
+        let (full, _) = self.class_type_checks.get(lemma).cloned().unwrap_or_default();
+        let (name, short) = self.class_type_named(&self.cur.clone(), &full);
+        let given = self.show_val(cx, &cx.locals[l].ty);
         // Its values must be the base's: a refinement inside it (`List U8`)
         // may not be dropped (`List Int`).
         let fits = unify(&self.g, cx.lvl(), &base, &t).is_ok() && (!own || self.refined_mismatch(cx, &base, &t, span).is_none());
@@ -4117,6 +4129,20 @@ impl Elab {
     /// A default an instance takes from another module's class, sealed
     /// there (#338), that `t` calls: directly, or as a class's function at
     /// a known instance.
+    /// The default copied as `d`, as a diagnostic names its parts (§6 rule
+    /// 8): its function and class, as their module has them, and the
+    /// instance (`Shape Square`) and its types (`Square`), as the instance's
+    /// module has them.
+    pub fn default_named(&self, d: DefId, c: &DefaultCopy) -> DefaultNamed {
+        let home = self.g.defs[d.0 as usize].module.to_string();
+        DefaultNamed {
+            name: self.mark_written(&c.module, &c.name, false, &[]),
+            class: self.mark_written(&c.module, &c.class, true, &[]),
+            inst: self.mark_written(&home, &c.inst, true, &[]),
+            at: self.mark_written(&home, &c.at, true, &[]),
+        }
+    }
+
     pub fn hidden_default_in(&self, t: &Tm) -> Option<(DefId, Option<DefId>, &DefaultCopy)> {
         type Found<'a> = Option<(DefId, Option<DefId>, &'a DefaultCopy)>;
         fn go<'a>(e: &'a Elab, t: &Tm, found: &mut Found<'a>) {

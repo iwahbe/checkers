@@ -910,10 +910,12 @@ impl Elab {
             let plural = if params.len() == 1 { "" } else { "s" };
             wrong.push(format!("it takes {} parameter{plural}, not 2", params.len()));
         } else {
-            for ((name, have), (want, shown)) in params.iter().zip([(args, "List Bytes"), (system, "System")]) {
+            let shown_args = format!("{} {}", self.std_named("List"), self.std_named("Bytes"));
+            let shown_system = self.std_named("System");
+            for ((name, have), (want, shown)) in params.iter().zip([(args, shown_args.as_str()), (system, shown_system.as_str())]) {
                 if unify(&self.g, lvl, &want, have).is_err() {
                     let is = self.show_written(cx, have);
-                    let why = if crate::core::plain(&is) == "Bool" { " (a name alone among the constraints is a condition, so a `Bool`)" } else { "" };
+                    let why = if crate::core::plain(&is) == "Bool" { format!(" (a name alone among the constraints is a condition, so a `{is}`)") } else { String::new() };
                     wrong.push(format!("`{name}` is `{is}`, not `{shown}`{why}"));
                 } else if self.has_precondition(have) {
                     wrong.push(format!("`{name}` has a precondition, which the runtime can't prove"));
@@ -1069,7 +1071,7 @@ impl Elab {
                 let shown = self.show_written(cx, &ty);
                 self.err(
                     Diagnostic::error("E0202", format!("expected a type, found a value of type `{shown}`"), e.span)
-                        .with_help("after `~` write a type, such as `Nat` or `List String`"),
+                        .with_help(format!("after `~` write a type, such as `{}` or `{} {}`", self.std_named("Nat"), self.std_named("List"), self.std_named("String"))),
                 );
                 Tm::Error
             }
@@ -2202,9 +2204,9 @@ impl Elab {
                             .with_help(format!("a recursive type can't hold a class's type at itself: the instance's type isn't known while `{name}` is checked; write that type in the field"))
                     } else if let Some(f) = self.param_holder(t, me, &self.g.tys[tid.0 as usize].params.clone(), n) {
                         Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, a parameter, which may use it in a negative position"), d.span)
-                            .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `List`; `{f}` could be any type constructor, so nothing is known of how it uses its argument"))
+                            .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `{}`; `{f}` could be any type constructor, so nothing is known of how it uses its argument", self.std_named("List")))
                     } else if let Some(f) = self.def_holder(t, me) {
-                        let f = self.g.defs[f.0 as usize].name.clone();
+                        let f = self.named_def(f);
                         Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, which may use it in a negative position"), d.span)
                             .with_help(format!("a recursive type may appear only where it is strictly positive; `{f}` uses that parameter to the left of an `->`"))
                     } else { match self.unmarked_holder(t, me) {
@@ -3262,7 +3264,10 @@ impl Elab {
                     match proof {
                         None => {
                             let kind = match self.class_type_checks.get(&name.name) {
-                                Some((n, g)) => ObKind::ClassType { name: n.clone(), given: g.clone() },
+                                Some((n, g)) => {
+                                    let cur = self.cur.clone();
+                                    ObKind::ClassType { name: self.class_type_named(&cur, n).0, given: self.mark_written(&cur, g, true, &[]) }
+                                }
                                 None => ObKind::Lemma { name: self.named_def(*did) },
                             };
                             self.oblige(&sig.cx, ensures.span, kind, ens.text.clone(), goal, None);

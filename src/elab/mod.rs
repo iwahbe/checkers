@@ -2301,7 +2301,7 @@ impl Elab {
                 }
             }
             if os.len() == 1 && os[0].1.arity > 0 {
-                p += ", a type constructor like `List`";
+                p += &format!(", a type constructor like `{}`", self.std_named("List"));
             }
             parts.push(p);
         }
@@ -2348,7 +2348,7 @@ impl Elab {
             Marked::Def(d) => self.g.defs[d.0 as usize].name.clone(),
             Marked::Ty(t) => self.g.tys[t.0 as usize].name.clone(),
             Marked::Con(c) => self.g.cons[c.0 as usize].name.clone(),
-            Marked::Var { .. } | Marked::Meta(_) => Name::from(""),
+            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } => Name::from(""),
         }
     }
 }
@@ -3807,6 +3807,15 @@ impl Elab {
     }
 
     /// The source text of a span in the current module.
+    /// `span`'s source text, as a diagnostic quotes it: each name in it
+    /// that is a declaration marked, as the current module resolves it,
+    /// but for `cx`'s locals (`mark_written`). In a type when `type_pos`.
+    pub fn src_marked(&self, cx: &Cx, span: Span, type_pos: bool) -> String {
+        let text = self.src_text(span);
+        let locals: Vec<&str> = cx.locals.iter().map(|l| l.name.as_ref()).collect();
+        self.mark_written(&self.cur, &text, type_pos, &locals)
+    }
+
     pub fn src_text(&self, span: Span) -> String {
         if let Some(t) = self.text_override.get(&(self.cur.clone(), span.start, span.end)) {
             return t.clone();
@@ -4397,11 +4406,11 @@ impl Elab {
                     _ => quote(&self.g, d.lvl, &t),
                 };
                 let shown = crate::core::show_marked(&self.g, &d.names.to_vec(), &shown_tm);
+                let s = |n: &str| self.std_named(n);
                 let need = match d.kind {
-                    OpClass::Numeric => "numbers (`Nat` or `Int`)",
-                    OpClass::Ordered => "numbers (`Nat` or `Int`) to compare",
-                    OpClass::Concat => "a `String`, `List` or `Array`",
-                    OpClass::HasLen => "a `String`, `List` or `Array`",
+                    OpClass::Numeric => format!("numbers (`{}` or `{}`)", s("Nat"), s("Int")),
+                    OpClass::Ordered => format!("numbers (`{}` or `{}`) to compare", s("Nat"), s("Int")),
+                    OpClass::Concat | OpClass::HasLen => format!("a `{}`, `{}` or `{}`", s("String"), s("List"), s("Array")),
                     OpClass::Comparable | OpClass::Class => unreachable!(),
                 };
                 // A number where a class's type with a base type is expected
@@ -4434,8 +4443,9 @@ impl Elab {
                     diag = diag.with_help(match (class, &self.in_class_type_pred) {
                         (_, Some(help)) => help.clone(),
                         (Some(c), None) => format!(
-                            "`{shown}` is a type of its own, not a number: {} on it needs the clause `{c} {arg}`, in the signature or on the class's type",
-                            d.what
+                            "`{shown}` is a type of its own, not a number: {} on it needs the clause `{} {arg}`, in the signature or on the class's type",
+                            d.what,
+                            self.std_named(c)
                         ),
                         (None, None) => format!("`{shown}` is a type of its own, not a number: reach a number through its class's functions"),
                     });

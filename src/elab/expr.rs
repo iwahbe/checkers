@@ -1441,7 +1441,7 @@ impl Elab {
             Some(w) => self.presolve_result(cx, ft, fty, args.len(), &w),
             None => (ft, fty),
         };
-        let head_text = self.src_text(head.span);
+        let head_text = self.src_marked(cx, head.span, false);
         let mut ready: HashMap<usize, (Tm, Val)> = HashMap::new();
         let saved_arg_of = self.arg_of.replace(head_text);
         let (ft, fty) = self.look_ahead(cx, ft, fty, &args, head_name_span, &mut ready);
@@ -1465,7 +1465,7 @@ impl Elab {
         let applied = (ft.spine().1.len(), fty.clone());
         let mut t = ft.clone();
         let mut ty = fty.clone();
-        let head_text = self.src_text(head.span);
+        let head_text = self.src_marked(cx, head.span, false);
         let saved_arg_of = self.arg_of.replace(head_text);
         let head_fns = if matches!(head.kind, ExprKind::Var(_)) { Vec::new() } else { self.fns_given(cx, head, args.len()) };
         let saved_head_fns = std::mem::replace(&mut self.head_fns, head_fns);
@@ -1538,7 +1538,7 @@ impl Elab {
             }
             let dest = super::ArgDest {
                 span: a.span,
-                callee: self.src_text(head.span),
+                callee: self.src_marked(cx, head.span, false),
                 param,
                 head: matches!(ft.head(), Tm::Con(_) | Tm::Def(_)).then(|| ft.head().clone()),
                 k,
@@ -1945,8 +1945,8 @@ impl Elab {
     /// at `span` (#136).
     pub fn oblige_ty_conds(&mut self, cx: &Cx, span: Span, tid: TyId, env: Vec<Val>) {
         let Some(conds) = self.ty_conds.get(&tid).cloned() else { return };
-        let ty = self.g.tys[tid.0 as usize].name.to_string();
-        let written = self.src_text(span);
+        let ty = self.named_ty(tid);
+        let written = self.src_marked(cx, span, true);
         for p in &conds {
             let goal = self.inst_pred(p, env.clone());
             let kind = ObKind::TypeParams { ty: ty.clone(), written: written.clone() };
@@ -3178,7 +3178,7 @@ impl Elab {
         let j = shown.map_or(alts[0].2, |(j, _)| j);
         let arg = self.src_text(args[j].span);
         let cond = self.new_elem_cond(alts);
-        let head = self.arg_of.clone().unwrap_or_else(|| self.g.defs[d.0 as usize].name.to_string());
+        let head = self.arg_of.clone().unwrap_or_else(|| self.named_def(d));
         self.elem_cond_at.insert(cond, (head, arg, j));
         Some(ElemSub { p, cond: Some(cond) })
     }
@@ -3852,9 +3852,9 @@ impl Elab {
                     let shown = self.show_written(cx, &ty);
                     // An action does nothing until it is run (§8.1).
                     let help = if self.is_action(&ty) {
-                        "an action runs only where a `do` block joins it to the others: write `do` before this block's lines"
+                        "an action runs only where a `do` block joins it to the others: write `do` before this block's lines".to_string()
                     } else {
-                        "only calls returning `Unit` can stand alone; write `let _ = …` to discard a value, or make it the block's last line"
+                        format!("only calls returning `{}` can stand alone; write `let _ = …` to discard a value, or make it the block's last line", self.std_named("Unit"))
                     };
                     self.err(Diagnostic::error("E0215", format!("this line produces {} `{shown}`, which would be thrown away", super::tyeq::article(&shown)), e.span).with_help(help));
                 }
@@ -4052,7 +4052,7 @@ impl Elab {
                 self.err(
                     Diagnostic::error("E0401", format!("`{x}` is held across this line, but the `do` block's monad, `{monad}`, may not run the rest of the block exactly once"), span)
                         .with_label(format!("`{x}` is used after this line"))
-                        .with_help(format!("a resource may be held across a line only where the monad's `bind` takes its continuation `own`, as `Io`'s does; use `{x}` before this line, or after the block")),
+                        .with_help(format!("a resource may be held across a line only where the monad's `bind` takes its continuation `own`, as `{}`'s does; use `{x}` before this line, or after the block", self.std_named("Io"))),
                 );
                 // Reported here, not again by the usage check.
                 if let Some(f) = self.cur_fn {
