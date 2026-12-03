@@ -1,0 +1,10 @@
+error[E0450]: cannot prove that this `Nat` subtraction stays at or above zero
+  --> do_line_arms.ck:35:11
+   |
+35 |         A (y - 2) ()
+   |           ^^^^^^^ `-` on `Nat` needs the left side to be at least the right
+   = note: facts in scope: `(two x) == (A y _) or (two x) == (B _ y)`
+   = note: counterexample: x = 1, y = 1
+   = help: check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result
+
+do_line_arms.ck: 1 error, 0 warnings
