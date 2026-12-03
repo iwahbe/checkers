@@ -1631,8 +1631,23 @@ impl Elab {
             return mv.clone();
         }
         match self.join_branches(cx, facts, &branches) {
-            Some(ty) => ty,
+            Some(ty) => {
+                self.unknowns_take_join(cx, &branches, &ty);
+                ty
+            }
             None => self.first_branch_type(&branches),
+        }
+    }
+
+    /// A value of a type not known yet (a literal's, deciding whether it
+    /// is a number) has the join's: the join of an unknown and `t` is `t`,
+    /// so the unknown is `t`'s skeleton, and what it waits on is decided.
+    pub fn unknowns_take_join(&mut self, cx: &Cx, branches: &[super::join::JoinBranch], joined: &Val) {
+        let skel = self.join_skeleton(joined);
+        for b in branches {
+            if matches!(crate::core::force_meta(&self.g, b.ty.clone()), Val::Neutral(Head::Meta(_), _)) {
+                let _ = unify(&self.g, cx.lvl(), &b.ty, &skel);
+            }
         }
     }
 
@@ -3140,22 +3155,43 @@ impl Elab {
                 let (p, m) = self.join_placeholder(cx, None);
                 let ft = self.check(cx, first, &p, false);
                 let fty = self.joins.get(&m).and_then(|bs| bs.first()).map(|b| b.ty.clone());
+                // The first side's type not known yet (`Make.make 5`): the
+                // join of an unknown and the other side's type is that type,
+                // so the second side decides it, as an argument does.
+                if let Some(fty) = fty.as_ref().filter(|t| matches!(crate::core::force_meta(&self.g, (*t).clone()), Val::Neutral(Head::Meta(_), _))) {
+                    self.joins.remove(&m);
+                    let shared = self.shared_operand_type(fty);
+                    let st = self.check_operand(cx, second, &shared).0;
+                    let (lt, rt) = if swap { (st, ft) } else { (ft, st) };
+                    self.operand_types = None;
+                    return self.finish_arith(cx, op, lt, rt, shared, l.span.to(r.span), span);
+                }
                 let mark = self.mark();
                 let seen = self.seen.clone();
                 let mut st = self.check(cx, second, &p, false);
                 // No join: the second side is reported against the first's
                 // type, as it is written.
+                // So are two types with no join, though each side fit the
+                // placeholder (a literal and `Seq.Elem s`).
                 let unfit = self.diags[mark.diags()..].iter().any(|(_, d)| d.is_error() && d.span == second.span);
-                if let (true, Some(fty)) = (unfit, fty) {
-                    self.rollback(&mark);
-                    self.seen = seen;
-                    let shared = self.shared_operand_type(&fty);
-                    st = self.check_operand(cx, second, &shared).0;
+                let branches = self.joins.remove(&m).unwrap_or_default();
+                let joined = if unfit || branches.is_empty() { None } else { self.join_branches(cx, facts, &branches) };
+                if let Some(j) = &joined {
+                    self.unknowns_take_join(cx, &branches, j);
                 }
+                let ty = match (joined, fty) {
+                    // Numbers compare by value, at their base type.
+                    (Some(j), _) => self.shared_operand_type(&j),
+                    (None, Some(fty)) => {
+                        self.rollback(&mark);
+                        self.seen = seen;
+                        let shared = self.shared_operand_type(&fty);
+                        st = self.check_operand(cx, second, &shared).0;
+                        shared
+                    }
+                    (None, None) => self.shared_operand_type(&p),
+                };
                 let (lt, rt) = if swap { (st, ft) } else { (ft, st) };
-                let joined = self.joined_type(cx, facts, m, &p);
-                // Numbers compare by value, at their base type.
-                let ty = self.shared_operand_type(&joined);
                 self.operand_types = None;
                 self.finish_arith(cx, op, lt, rt, ty, l.span.to(r.span), span)
             }
