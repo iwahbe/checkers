@@ -3,8 +3,9 @@ module known_bounds
 # A value known at compile time (a call of total functions on known values,
 # sealed or not, a named constant) is that value: as a bound, it bounds as
 # the same number written as a literal does, and in code it is that number.
-# Each function is too big to be inlined. `by_module`'s bound is computed by
-# a function of this module.
+# Each function is too big to be inlined, and is called from two places, so
+# it stays a function of its own. `by_module`'s bound is computed by a
+# function of this module.
 
 import std.system (System, ExitCode)
 import std.io (Io)
@@ -54,11 +55,23 @@ fn call_std a b -> r : a~Nat, b~Nat, r~Int
     else
         0
 
+fn call_std_swapped a b -> r : a~Nat, b~Nat, r~Int
+    if b < array.count 7 (array.repeat 256 7) and a < array.count 7 (array.repeat 256 7)
+        by_std b a
+    else
+        0
+
 fn call_own a b -> r : a~Nat, b~Nat, r~Int
     if a < limits.power_of_two 8 and b < limits.power_of_two 8 then by_own a b else 0
 
+fn call_own_swapped a b -> r : a~Nat, b~Nat, r~Int
+    if b < limits.power_of_two 8 and a < limits.power_of_two 8 then by_own b a else 0
+
 fn call_module a b -> r : a~Nat, b~Nat, r~Int
     if a < own_size 256 and b < own_size 256 then by_module a b else 0
+
+fn call_module_swapped a b -> r : a~Nat, b~Nat, r~Int
+    if b < own_size 256 and a < own_size 256 then by_module b a else 0
 
 fn with_name a -> r : a~U8, r~Int
     (a + LIMIT) * (a + LIMIT) - LIMIT * a + LIMIT
@@ -73,13 +86,23 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         # Given through `blackbox`, or the calls would be computed when compiling.
         line (by_call (blackbox 4294967295) (blackbox 4294967295)) sys
+        line (by_call (blackbox 0) (blackbox 4294967295)) sys
         line (by_literal (blackbox 4294967295) (blackbox 0)) sys
+        line (by_literal (blackbox 0) (blackbox 0)) sys
         line (by_name (blackbox 999) (blackbox 999)) sys
+        line (by_name (blackbox 999) (blackbox 0)) sys
         line (by_number (blackbox 0) (blackbox 999)) sys
+        line (by_number (blackbox 0) (blackbox 0)) sys
         line (call_std (blackbox 255) (blackbox 0)) sys
+        line (call_std_swapped (blackbox 255) (blackbox 0)) sys
         line (call_own (blackbox 0) (blackbox 255)) sys
+        line (call_own_swapped (blackbox 0) (blackbox 255)) sys
         line (call_module (blackbox 255) (blackbox 1)) sys
+        line (call_module_swapped (blackbox 255) (blackbox 1)) sys
         line (by_bytes (blackbox 255) (blackbox 255)) sys
+        line (by_bytes (blackbox 0) (blackbox 255)) sys
         line (with_name (blackbox 255)) sys
+        line (with_name (blackbox 0)) sys
         line (with_number (blackbox 0)) sys
+        line (with_number (blackbox 255)) sys
         pure Success

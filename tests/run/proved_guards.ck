@@ -4,7 +4,8 @@ module proved_guards
 # subtraction, a division, an index and a `when` on two cowns compile with
 # no run-time check. A division by a divisor proved not zero is the same
 # code as one whose bounds show it. Each function is too big to be inlined
-# into its caller.
+# into its caller, and is called from two places, so it stays a function of
+# its own.
 
 import std.system (System, ExitCode)
 import std.io (Io)
@@ -37,9 +38,13 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         # Given through `blackbox`, or the calls would be computed when compiling.
         line (nat_less (blackbox 10) (blackbox 3)) term
+        line (nat_less (blackbox 3) (blackbox 3)) term
         line (nonzero (blackbox 17) (blackbox (-5))) term
+        line (nonzero (blackbox (-17)) (blackbox 5)) term
         line (positive (blackbox 17) (blackbox 5)) term
+        line (positive (blackbox 4) (blackbox 1)) term
         line (byte_at b"abc" (blackbox 1)) term
+        line (byte_at b"abc" (blackbox 2)) term
         c <- cown.new 1 sched
         d <- cown.new 2 sched
         swap c d sched

@@ -576,6 +576,9 @@ pub enum FnKind {
     ConWrap { con: u32, np: usize, erased: Vec<bool> },
     /// Computes a constant's value (once).
     Caf,
+    /// A definition's function whose body was put in place of its one
+    /// call, in function `into` (`once`): nothing calls it.
+    Merged { into: u32 },
 }
 
 #[derive(Clone)]
