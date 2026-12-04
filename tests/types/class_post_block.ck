@@ -12,5 +12,5 @@ instance Seq (Wrap s) : Seq s
         Seq.size w.inner
     fn uncons w
         match w.inner
-            []        -> None
-            x :: _    -> Some (x, w)
+            []     -> None
+            x :: _ -> Some (x, w)

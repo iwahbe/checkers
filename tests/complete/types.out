@@ -24,6 +24,7 @@ replaces 10:33-10:33
   U64                type            export type U64 = n~Nat, n < 18446744073709551616  (documented)
   U8                 type            export type U8 = n~Nat, n < 256  (documented)
   Unit               type            export type Unit = u~()  (documented)
+  View               type            export record View s  (documented)
 == line 13, column 29
 replaces 13:29-13:29
   Point              type            record Point
@@ -46,6 +47,7 @@ replaces 13:29-13:29
   U64                type            export type U64 = n~Nat, n < 18446744073709551616  (documented)
   U8                 type            export type U8 = n~Nat, n < 256  (documented)
   Unit               type            export type Unit = u~()  (documented)
+  View               type            export record View s  (documented)
 == line 16, column 33
 replaces 16:33-16:33
   r                  variable        r : Int
@@ -77,6 +79,7 @@ replaces 16:33-16:33
   Some               constructor     Some x : x~a  (of `Option`)
   String             constructor     export record String  (documented)
   Sub                class           export class Sub a  (documented)
+  View               constructor     export record View s  (documented)
   add                function        fn add x y -> r : x~a, y~a, r~a
   bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
@@ -85,6 +88,7 @@ replaces 16:33-16:33
   neg                function        fn neg x -> r : x~a, r~a
   pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        fn size xs -> n : xs~s, n~Nat  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   zero               function        fn zero -> r : r~a
@@ -112,3 +116,4 @@ replaces 20:10-20:10
   U64                type            export type U64 = n~Nat, n < 18446744073709551616  (documented)
   U8                 type            export type U8 = n~Nat, n < 256  (documented)
   Unit               type            export type Unit = u~()  (documented)
+  View               type            export record View s  (documented)
