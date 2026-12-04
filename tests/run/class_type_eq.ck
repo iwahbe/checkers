@@ -37,16 +37,12 @@ instance Bundle (Pair s) : Bundle s
 fn part_items x -> r : Bundle s, x~s, r~List (Bundle.Item s)
     match parts x
         []     -> []
-        p :: _ ->
-            let r = items p
-            r
+        p :: _ -> items p
 
 fn deeper x -> r : Bundle s, x~s, r~List (Bundle.Item s)
     match parts x
         []     -> []
-        p :: _ ->
-            let r = part_items p
-            r
+        p :: _ -> part_items p
 
 check part_items [1, 2] == [1, 2]
 check deeper (Pair [3] [4]) == [3]
