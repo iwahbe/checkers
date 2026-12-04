@@ -1182,6 +1182,10 @@ pub struct Builder<'a> {
     post_seen: HashSet<String>,
     /// Terms whose type's facts were asserted (once each).
     fact_seen: HashSet<String>,
+    /// The types of the values the query's `match`es name (`case`) and
+    /// its `let`s bind, by their terms: over the obligation's locals and
+    /// the binders around them, each a level (`type_of`).
+    term_tys: HashMap<String, Val>,
     /// Each sequence in the query built of others (`++`, a slice, one
     /// element), by its term: what it is built of (`index_parts`).
     parts: HashMap<String, SeqPart>,
@@ -1311,6 +1315,7 @@ impl<'a> Builder<'a> {
             post_seen: HashSet::new(),
             fun_args: 0,
             fact_seen: HashSet::new(),
+            term_tys: HashMap::new(),
             parts: HashMap::new(),
             in_def: false,
             body_posts: None,
@@ -4095,6 +4100,10 @@ impl<'a> Builder<'a> {
                     }
                 } else {
                     let (vt, vs) = self.term(env, v)?;
+                    if !self.in_def {
+                        let vars = (0..env.len()).map(Val::var).collect::<crate::core::Env>();
+                        self.term_tys.entry(vt.clone()).or_insert_with(|| eval(&self.e.g, &vars, ty));
+                    }
                     env2.push(Ent::Term(vt, vs));
                 }
                 self.term(&env2, b)
@@ -5855,6 +5864,12 @@ impl<'a> Builder<'a> {
             Sort::Data(id, sargs) => {
                 self.tested.insert(ss.clone());
                 let senv = self.sort_env(*id, sargs);
+                // The type's arguments, where the query knows the type of
+                // the value matched: its fields' types are at them.
+                let params = match (!self.in_def).then(|| self.type_of(env, s)).flatten().map(|t| force(&self.e.g, t)) {
+                    Some(Val::TyCon(i, args)) if i == *id => Some(args),
+                    _ => None,
+                };
                 for (con, n, body) in &c.branches {
                     if matches!(body, Tm::Error) {
                         continue;
@@ -5863,17 +5878,27 @@ impl<'a> Builder<'a> {
                         return Err(self.ill_sorted());
                     }
                     let fs = self.con_fields(*con, &senv)?;
+                    let cond = format!("({} {x})", tester(self.e, *con));
+                    let mut used = BTreeSet::new();
+                    crate::core::free_vars(body, 0, &mut used);
+                    let mut vals: Vec<Val> = params.iter().flat_map(|a| a.iter().cloned()).collect();
                     let mut env2 = env.to_vec();
                     for k in 0..*n {
                         match fs.iter().find(|(i, _)| *i == k) {
-                            Some((_, fsort)) => env2.push(Ent::Term(format!("({} {x})", sel_sym(self.e, *con, k)), fsort.clone())),
+                            Some((_, fsort)) => {
+                                let sel = format!("({} {x})", sel_sym(self.e, *con, k));
+                                if params.is_some() {
+                                    self.pattern_facts(&env2, &vals, *con, k, &sel, fsort, &cond, used.contains(&(n - 1 - k)));
+                                }
+                                env2.push(Ent::Term(sel, fsort.clone()));
+                            }
                             None => {
                                 let s = self.type_field_sort(*con, k, &senv);
                                 env2.push(Ent::Ty(s, None));
                             }
                         }
+                        vals.push(Val::var(env.len() + k));
                     }
-                    let cond = format!("({} {x})", tester(self.e, *con));
                     let (bt, bs) = self.arm(&env2, &arms, Some(&cond), body)?;
                     arms.push((Some(cond), bt, bs));
                 }
@@ -5930,6 +5955,62 @@ impl<'a> Builder<'a> {
             };
         }
         Ok((acc, sort))
+    }
+
+    /// A value a `match` names, field `k` of constructor `c` (its term
+    /// `sel`, of sort `fs`), over `env`: its type is the field's at `vals`,
+    /// the matched value's type's arguments and the fields before it. It
+    /// has what that type says (§7.3), however deep it is in a value the
+    /// query has, where `cond` (its constructor) holds and the arm uses it.
+    #[allow(clippy::too_many_arguments)]
+    fn pattern_facts(&mut self, env: &[Ent], vals: &[Val], c: ConId, k: usize, sel: &str, fs: &Sort, cond: &str, used: bool) {
+        let g = &self.e.g;
+        let fty = eval(g, &crate::core::Env::from(vals.to_vec()), &g.cons[c.0 as usize].fields[k].3);
+        self.term_tys.entry(sel.to_string()).or_insert_with(|| fty.clone());
+        if !used || !self.fact_seen.insert(format!("pattern {sel}")) {
+            return;
+        }
+        let ty = quote(g, env.len(), &fty);
+        for t in self.apart(|b| b.value_terms(env, &ty, sel, fs)) {
+            self.asserts.push(format!("(=> {cond} {t})"));
+        }
+        if let Sort::Data(id, _) = fs {
+            self.real_values.push((sel.to_string(), *id));
+        }
+    }
+
+    /// The type of the value `t` (over `env`), where the query has it: a
+    /// local's, a value a `match` names or a `let` binds (`term_tys`), a
+    /// field's at its record's type, a function's result at its arguments.
+    /// Its levels are `env`'s positions.
+    fn type_of(&mut self, env: &[Ent], t: &Tm) -> Option<Val> {
+        let g = &self.e.g;
+        let vars = || (0..env.len()).map(Val::var).collect::<crate::core::Env>();
+        match t {
+            Tm::Var(i) => {
+                let at = env.len().checked_sub(1 + i)?;
+                match &env[at] {
+                    Ent::Opaque(m) if m.strip_prefix('@').and_then(|l| l.parse().ok()) == Some(at) => self.ctx_src.get(at).map(|l| l.ty.clone()),
+                    Ent::Term(x, _) => self.term_tys.get(x).cloned(),
+                    _ => None,
+                }
+            }
+            Tm::Def(d) => Some(eval(g, &crate::core::Env::new(), &g.defs[d.0 as usize].ty)),
+            Tm::App(f, a, ..) => match force(g, self.type_of(env, f)?) {
+                Val::Pi(_, _, _, _, c, _) => Some(crate::core::apply_closure(g, &c, eval(g, &vars(), a))),
+                _ => None,
+            },
+            Tm::Field(x, c, i, p) => {
+                let Val::TyCon(id, args) = force(g, self.type_of(env, x)?) else { return None };
+                if id != g.cons[c.0 as usize].ty {
+                    return None;
+                }
+                let mut vals: Vec<Val> = args.iter().cloned().collect();
+                vals.extend((0..*i).map(|j| eval(g, &vars(), &Tm::Field(x.clone(), *c, j, *p))));
+                Some(eval(g, &crate::core::Env::from(vals), &g.cons[c.0 as usize].fields[*i].3))
+            }
+            _ => None,
+        }
     }
 
     /// A `match` arm's body, translated where it is reached: after the
