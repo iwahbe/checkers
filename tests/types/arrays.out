@@ -3,8 +3,9 @@ error[E0450]: cannot prove `b >= 0`, the postcondition of `first_byte`
   |
 6 | fn first_byte xs -> b : xs~Array Int, len xs > 0, b~U8
   |                     ^ promised here
+7 |     xs[0]
+  |     ----- the value returned
   = note: `b >= 0` comes from `Nat`, which `U8` refines
-  = note: for the value returned on line 7: `xs[0]`
   = note: facts in scope: `(len xs) > 0`
   = note: counterexample: xs = array.from_list [-1]
   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
@@ -14,7 +15,8 @@ error[E0450]: cannot prove `b < 256`, the postcondition of `first_byte`
   |
 6 | fn first_byte xs -> b : xs~Array Int, len xs > 0, b~U8
   |                     ^ promised here
-  = note: for the value returned on line 7: `xs[0]`
+7 |     xs[0]
+  |     ----- the value returned
   = note: facts in scope: `(len xs) > 0`
   = note: counterexample: xs = array.from_list [256]
   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`

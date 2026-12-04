@@ -3,7 +3,8 @@ error[E0450]: cannot prove `r`, the postcondition of `at_bytes`
    |
 10 | fn at_bytes xs -> r : xs~Bytes, 1 < len xs, r~Bool, r
    |                                                     ^ promised here
-   = note: for the value returned on line 11: `ordered_from xs 0`
+11 |     ordered_from xs 0
+   |     ----------------- the value returned
    = note: facts in scope: `1 < (len xs)`
    = note: counterexample: xs = b"\r\x0c"
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
@@ -13,7 +14,8 @@ error[E0450]: cannot prove `r`, the postcondition of `at_digits`
    |
 13 | fn at_digits xs -> r : xs~Array (n~Int, 0 <= n, n <= 9), 1 < len xs, r~Bool, r
    |                                                                              ^ promised here
-   = note: for the value returned on line 14: `ordered_from xs 0`
+14 |     ordered_from xs 0
+   |     ----------------- the value returned
    = note: facts in scope: `1 < (len xs)`
    = note: counterexample: xs = array.from_list [4, 3]
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`

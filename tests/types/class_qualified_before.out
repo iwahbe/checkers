@@ -3,7 +3,8 @@ error[E0450]: cannot prove `r == 6`, the postcondition of `qualified`
   |
 7 | fn qualified -> r : r~Int, r == 6
   |                            ^^^^^^ promised here
-  = note: for the value returned on line 8: `Make.make 5`
+8 |     Make.make 5
+  |     ----------- the value returned
   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0450]: cannot prove `r == 6`, the postcondition of `as_value`
@@ -11,7 +12,9 @@ error[E0450]: cannot prove `r == 6`, the postcondition of `as_value`
    |
 10 | fn as_value -> r : r~Int, r == 6
    |                           ^^^^^^ promised here
-   = note: for the value returned on line 12: `f 5`
+11 |     let f = Make.make
+12 |     f 5
+   |     --- the value returned
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0456]: cannot prove that `Read.read (-1) Nat` is a `Nat` (`(Read.read (-1) Nat) >= 0`)

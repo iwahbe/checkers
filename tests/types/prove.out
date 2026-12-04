@@ -11,7 +11,8 @@ error[E0450]: cannot prove `lo <= y`, the postcondition of `bad_clamp`
    |
 55 | fn bad_clamp lo hi x -> y : lo~Int, hi~Int, x~Int, y~Int, lo <= y
    |                                                           ^^^^^^^ promised here
-   = note: for the value returned on line 56: `x - 1`
+56 |     if x < lo then lo else x - 1
+   |                            ----- the value returned
    = note: facts in scope: `not (x < lo)`
    = note: counterexample: lo = 0, x = 0
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
@@ -60,8 +61,9 @@ error[E0451]: cannot prove `n == length (list.map (f Int) xs)`, the postconditio
    |
 83 | fn outside f xs -> n : f~(t~Type -> t -> t), xs~List Int, n~Nat, n == length (list.map (f Int) xs)
    |                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ promised here
+84 |     length xs
+   |     --------- the value returned
    = note: this obligation is outside what the prover handles: it involves a function of a type (a polymorphic function value)
-   = note: for the value returned on line 84: `length xs`
    = help: state the fact you need as a lemma and bring it in with `have`
 
 prove.ck: 8 errors, 0 warnings

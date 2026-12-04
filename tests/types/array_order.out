@@ -3,7 +3,8 @@ error[E0450]: cannot prove `r`, the postcondition of `wrong`
    |
 27 | fn wrong xs ys -> r : xs~Bytes, ys~Bytes, len xs < len ys, r~Bool, r
    |                                                                    ^ promised here
-   = note: for the value returned on line 28: `xs <= ys`
+28 |     xs <= ys
+   |     -------- the value returned
    = note: facts in scope: `(len xs) < (len ys)`
    = note: counterexample: xs = b"&", ys = b"%m"
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`

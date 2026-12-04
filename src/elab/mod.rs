@@ -603,7 +603,7 @@ pub enum ObKind {
     /// class's declaration of the function, as written. `at`: a refinement
     /// inside a parameter's (`pre`) or the result's type: its name, its
     /// type in the instance, and in the class.
-    Refines { class: String, member: String, pre: bool, declared: String, at: Option<(String, String, String)> },
+    Refines { class: String, member: String, pre: bool, declared: (String, Span), at: Option<(String, String, String)> },
     /// A class used at a refinement alias runs the instance of the type the
     /// alias stands for (#226): a value of the class's type that instance
     /// gives must be of the alias. The class, the alias and its type, the
@@ -730,6 +730,8 @@ pub struct Obligation {
     pub owner: Option<DefId>,
     /// Notes for its message: where an inherited predicate comes from.
     pub notes: Vec<String>,
+    /// Other places in its module it concerns, labelled.
+    pub labels: Vec<(Span, String)>,
     /// The type equations in scope (#209): each type with a representative,
     /// and it. The prover sees every such type as its representative.
     pub reps: Vec<(Val, Val)>,
@@ -1117,6 +1119,10 @@ pub struct Elab {
     pub result_metas: HashMap<MetaId, DefId>,
     /// The function whose argument is being checked, for messages (#579).
     pub arg_of: Option<String>,
+    /// The functions a call's head that isn't a name can give (`inv` and
+    /// `plain` in `(if c then inv else plain) 0`), each where it is: a
+    /// precondition of the call shows each and what it requires (#888).
+    pub head_fns: Vec<(Span, DefId)>,
     /// Inside a type or specification: no obligations (§7.1).
     pub in_spec: usize,
     /// Inside a lemma's proof, which is never compiled (#614).
@@ -1557,6 +1563,7 @@ impl Elab {
             alias_teqs: HashMap::new(),
             result_metas: HashMap::new(),
             arg_of: None,
+            head_fns: Vec::new(),
             in_spec: 0,
             in_proof: 0,
             in_erased: 0,
@@ -3392,9 +3399,15 @@ impl Elab {
     /// `oblige`, with notes for its message (where an inherited predicate
     /// comes from, `inherited`).
     pub fn oblige_noted(&mut self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val, notes: Vec<String>) {
+        self.oblige_labelled(cx, span, kind, text, goal, notes, Vec::new());
+    }
+
+    /// `oblige_noted`, with labelled places of the module.
+    #[allow(clippy::too_many_arguments)]
+    pub fn oblige_labelled(&mut self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val, notes: Vec<String>, labels: Vec<(Span, String)>) {
         if !self.spec_skips(span, &kind, &text) {
             let o = self.obligation(cx, span, kind, text, goal, None);
-            self.obligations.push(Obligation { notes, ..o });
+            self.obligations.push(Obligation { notes, labels, ..o });
         }
     }
 
@@ -3531,7 +3544,7 @@ impl Elab {
             .collect();
         let facts = cx.facts.iter().map(|(_, v)| self.rep_deep_in_as(givens, cx.lvl(), v, true)).collect();
         let goal = rep(cx.lvl(), &goal);
-        Obligation { module: module.to_string(), span, kind, text, ctx, facts, goal, only_if_nat, owner, reps: self.rep_pairs_in(givens), notes: Vec::new(), fresh: cx.goal_vars.clone() }
+        Obligation { module: module.to_string(), span, kind, text, ctx, facts, goal, only_if_nat, owner, reps: self.rep_pairs_in(givens), notes: Vec::new(), labels: Vec::new(), fresh: cx.goal_vars.clone() }
     }
 
     /// Whether branches here are asked about (#633 d): the program's own
