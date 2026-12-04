@@ -142,7 +142,9 @@ fn a_standard_library_file_reports_once() {
 }
 
 /// A total function may not call a `partial` function of the standard
-/// library, as it may not call one of its own module (E0302).
+/// library, as it may not call one of its own module (E0302). `down` is
+/// imported only through its module, so the message names it `list.down`
+/// (SPEC §6 rule 8).
 #[test]
 fn a_standard_library_partial_function() {
     let (std_dir, prog) = scratch("partial");
@@ -152,7 +154,7 @@ fn a_standard_library_partial_function() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         text(&out.stderr),
-        "error[E0302]: `down` is `partial`, so `total` cannot call it\n --> p.ck:6:5\n  |\n6 |     list.down n\n  |     ^^^^^^^^^\n  = help: mark `total` as `partial fn` too\n\np.ck: 1 error, 0 warnings\n"
+        "error[E0302]: `list.down` is `partial`, so `total` cannot call it\n --> p.ck:6:5\n  |\n6 |     list.down n\n  |     ^^^^^^^^^\n  = help: mark `total` as `partial fn` too\n\np.ck: 1 error, 0 warnings\n"
     );
 }
 

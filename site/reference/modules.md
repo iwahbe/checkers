@@ -58,14 +58,14 @@ An unknown standard-library module is E0220; a package that isn't a declared dep
 
 **The prelude** is imported into every module without being named: `Int`, `Nat`, `Bool`, `String`, `List`, `Option`, `Result`, the classes `Ord` and `Functor`, and the rest listed in [Types](types.md#the-prelude) and [Classes](classes.md#the-prelude-s-classes).
 
-**Resolving a name.** An unqualified name is looked up in the enclosing scopes (parameters, `let`s, pattern variables), then among the module's own declarations, then among the names its imports bring in unqualified, then in the prelude. A module's own declaration may have the same name as an imported one, and then hides it. A qualified name `q.n` names the export `n` of the module imported as `q`; asking for one it doesn't export is E0206, and naming in an import list one it doesn't export is E0221. Both say so when the module declares the name without exporting it.
+**Resolving a name.** An unqualified name is looked up in the enclosing scopes (parameters, `let`s, pattern variables), then among the module's own declarations, then among the names its imports bring in unqualified, then in the prelude. A module's own declaration may have the same name as an imported one, and then hides it. A qualified name `q.n` names the export `n` of the module imported as `q`; asking for one it doesn't export is E0206, and naming in an import list one it doesn't export is E0221. Both say so when the module declares the name without exporting it, and within one package suggest marking it `internal` ([Package-internal declarations](#package-internal-declarations)).
 
 ## Exports
 
 A declaration is visible outside its module only if it is exported:
 
 ```text
-decl ::= [ 'export' [ 'abstract' | 'transparent' ] ] decl_body | check | instance
+decl ::= [ ( 'export' | 'internal' ) [ 'abstract' | 'transparent' ] ] decl_body | check | instance
 ```
 
 What an importer sees depends on the declaration:
@@ -81,7 +81,27 @@ What an importer sees depends on the declaration:
 | `export class` | the class and its members |
 | `instance` | an instance is never exported (E0120): it is in effect wherever its module is loaded ([Classes](classes.md#coherence)) |
 
-`abstract` applies only to `enum` and `record` (E0104), and `transparent` only to `fn` (E0105).
+`abstract` applies only to `enum` and `record` (E0104), and `transparent` only to `fn` (E0105). `internal` in place of `export` shows a declaration to its own package only ([Package-internal declarations](#package-internal-declarations)).
+
+### Package-internal declarations
+
+A declaration marked `internal` is visible to the other modules of its package as an `export` declaration is to every importer: they name it through an import (`import shapes.geometry (twice)`, `geometry.twice`), and the table above holds for it. It takes the same modifiers: `internal abstract record`, `internal transparent fn`. Its body is sealed, as an export's is, unless it is `internal transparent`.
+
+Outside its package it is private: another package that names it gets an unknown name, with a note that it is internal to its package. So a package can share a helper among its own modules without making it part of its interface: it isn't documented, and it needn't be kept stable for other packages.
+
+```checkers
+module shapes.geometry
+
+internal fn twice x -> y : x~Int, y~Int, y == x + x
+    x + x
+
+export fn perimeter w h -> p : w~Int, h~Int, p~Int
+    twice w + twice h
+```
+
+A program is a package too: its modules are one package, so `internal` shares a declaration among them. A declaration is either `export` or `internal`, never both (E0129). The program's `main` is `export`.
+
+Nothing outside the package uses an `internal` declaration, so the warning about unused code (W020) reports one that nothing in the package uses.
 
 ### Sealing
 

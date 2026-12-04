@@ -32,6 +32,7 @@ replaces 11:26-11:26
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
   left_id            lemma           lemma left_id x k : x~a, k~(a -> m b)  (documented)
   len                function        
+  len_uncons         lemma           lemma len_uncons xs : xs~s  (documented)
   list               module          module std.list
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
@@ -39,7 +40,7 @@ replaces 11:26-11:26
   pure               function        fn pure x -> r : x~a, r~m a  (documented)
   refl               lemma           export lemma refl x : Ord a, x~a  (documented)
   right_id           lemma           lemma right_id mx : mx~m a  (documented)
-  size               function        fn size xs -> n : xs~s, n~Nat  (documented)
+  size               function        export fn size x -> r : x~a, r~Size a  (documented)
   split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   total              lemma           lemma total x y : x~a, y~a  (documented)
@@ -70,6 +71,7 @@ replaces 17:14-17:14
   fmap_id            lemma           lemma fmap_id xs : xs~f a  (documented)
   funext             lemma           export lemma funext k1 k2 : k1~(a -> b), k2~(a -> b), same: forall x : x~a, k1 x == k2 x  (documented)
   left_id            lemma           lemma left_id x k : x~a, k~(a -> m b)  (documented)
+  len_uncons         lemma           lemma len_uncons xs : xs~s  (documented)
   list               module          module std.list
   refl               lemma           export lemma refl x : Ord a, x~a  (documented)
   right_id           lemma           lemma right_id mx : mx~m a  (documented)
@@ -112,6 +114,7 @@ replaces 23:9-23:9
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
   left_id            lemma           lemma left_id x k : x~a, k~(a -> m b)  (documented)
   len                function        
+  len_uncons         lemma           lemma len_uncons xs : xs~s  (documented)
   list               module          module std.list
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
@@ -119,7 +122,7 @@ replaces 23:9-23:9
   pure               function        fn pure x -> r : x~a, r~m a  (documented)
   refl               lemma           export lemma refl x : Ord a, x~a  (documented)
   right_id           lemma           lemma right_id mx : mx~m a  (documented)
-  size               function        fn size xs -> n : xs~s, n~Nat  (documented)
+  size               function        export fn size x -> r : x~a, r~Size a  (documented)
   split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   total              lemma           lemma total x y : x~a, y~a  (documented)

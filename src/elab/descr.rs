@@ -205,11 +205,13 @@ impl Elab {
         // are copied out at the end, not every function's after each group
         // of a module's declarations (#926).
         let mut changed_reqs: Vec<DefId> = Vec::new();
-        if let Some(debug) = self.g.well_known.debug {
-            if !self.desc_reqs.contains_key(&debug) {
-                if let Some((k, name)) = self.type_formers(debug).into_iter().next() {
-                    self.desc_reqs.entry(debug).or_default().insert(k, EqReq { root: debug, param: name });
-                    changed_reqs.push(debug);
+        // The runtime's printer, and the prelude's `size`, which counts a
+        // value's elements by its type (§5.3).
+        for root in [self.g.well_known.debug, self.size_fn()].into_iter().flatten() {
+            if !self.desc_reqs.contains_key(&root) {
+                if let Some((k, name)) = self.type_formers(root).into_iter().next() {
+                    self.desc_reqs.entry(root).or_default().insert(k, EqReq { root, param: name });
+                    changed_reqs.push(root);
                 }
             }
         }
@@ -293,6 +295,7 @@ impl Elab {
                     format!(" (through `{root}`, as `{}`)", why.param)
                 };
                 let shown = crate::core::show_marked(&self.g, &i.names.to_vec(), &quote(&self.g, i.lvl, arg));
+                let verb = if self.is_size_fn(why.root) { "measures" } else { "shows" };
                 let label = match why_not {
                     Why::Var(l) => {
                         let var = i.names.get(l).map(|n| n.to_string()).unwrap_or_else(|| "_".into());
@@ -312,7 +315,7 @@ impl Elab {
                 self.err(
                     Diagnostic::error(
                         "E0293",
-                        format!("`{callee}` shows values of type `{param}`{through}, so `{param}` must be known when the program is compiled"),
+                        format!("`{callee}` {verb} values of type `{param}`{through}, so `{param}` must be known when the program is compiled"),
                         i.span,
                     )
                     .with_label(label),

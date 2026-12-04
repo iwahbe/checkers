@@ -16,7 +16,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         let term = sys.term
         let s = string.from_chars [char.from_ascii 'h', char.from_scalar 0xE9, char.from_scalar 0x1F600]
         terminal.print_line s term
-        terminal.print_line (debug (len s)) term
+        terminal.print_line (debug (len s.bytes)) term
         terminal.print_line (string.concat_map shout "hi!") term
         terminal.print_line (debug (utf8.encode "é")) term
         terminal.print_line ("ab" ++ "cd") term

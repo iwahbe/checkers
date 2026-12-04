@@ -26,6 +26,7 @@ replaces 1:68-1:70
   Ord                type            
   Result             type            
   Seq                type            
+  Size               type            
   Some               constructor     
   String             constructor     
   Sub                type            
@@ -50,6 +51,7 @@ replaces 1:68-1:70
   le                 function        
   left_id            function        
   len                function        
+  len_uncons         function        
   mul                function        
   neg                function        
   not                function        

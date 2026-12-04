@@ -2,7 +2,7 @@
 
 pub mod smt;
 
-use crate::core::{quote, Tm};
+use crate::core::Tm;
 use std::rc::Rc;
 use crate::diag::Diagnostic;
 use crate::elab::{Elab, ObKind, Obligation, Probe, ProbeKind, Vacuity, VacuityKind, WeakenRole};
@@ -1341,7 +1341,7 @@ fn guess_measures(e: &Elab, user: &str, v: &mut Verified) {
 /// Guess group `gr`'s measure (#641), as `guess_measures`: whether one is
 /// proved.
 fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, v: &mut Verified) -> bool {
-    use crate::core::{eval, quote, Lit, Prim, Tm, Val};
+    use crate::core::{eval, Lit, Prim, Tm, Val};
     use crate::elab::termination::Measure;
     // Combinations to try: one measure per member.
     let mut combos: Vec<Vec<Measure>> = Vec::new();
@@ -1410,8 +1410,11 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             let n_caller = e.specs.get(&c.caller).map_or(0, |s| s.n_binders);
             let here: crate::core::Env = (0..n_caller).map(Val::var).collect::<crate::core::Env>();
             let there: crate::core::Env = crate::core::Env::from(c.args.clone());
-            let a: Vec<Tm> = theirs.0.iter().map(|t| quote(&e.g, lvl, &eval(&e.g, &there, t))).collect();
-            let b: Vec<Tm> = mine.0.iter().map(|t| quote(&e.g, lvl, &eval(&e.g, &here, t))).collect();
+            // A value a `let` holds is that local, so the measures are as
+            // big as written (the goal's `env` gives each its value).
+            let holds = c.ob.let_holds(&e.g);
+            let a: Vec<Tm> = theirs.0.iter().map(|t| c.ob.quote_held(&e.g, &holds, lvl, &eval(&e.g, &there, t))).collect();
+            let b: Vec<Tm> = mine.0.iter().map(|t| c.ob.quote_held(&e.g, &holds, lvl, &eval(&e.g, &here, t))).collect();
             if c.caller == c.callee && a.iter().zip(&b).all(|(x, y)| format!("{x:?}") == format!("{y:?}")) {
                 same_at = same_at.or(Some(c.ob.span));
                 same.push(c.ob.span);
@@ -1780,13 +1783,16 @@ fn known_calls(e: &Elab, o: &Obligation) -> Vec<crate::core::Val> {
         }
         t.each_sub(|x, d| collect(e, x, depth + d, out));
     }
-    let lvl = o.ctx.len();
-    let mut found = Vec::new();
-    for v in std::iter::once(&o.goal).chain(&o.facts) {
-        collect(e, &quote(&e.g, lvl, v), 0, &mut found);
+    // The goal, the facts and the values of the `let`s they use, each
+    // once (a chain of `let`s isn't its whole self again at each).
+    let mut out = Vec::new();
+    for (at, t) in o.held_terms(&e.g, std::iter::once(&o.goal).chain(&o.facts)) {
+        let mut found = Vec::new();
+        collect(e, &t, 0, &mut found);
+        let env = (0..at).map(Val::var).collect::<crate::core::Env>();
+        out.extend(found.into_iter().map(|(t, n)| crate::core::eval(&e.g, &env, &Tm::PrimApp(Prim::Eq, vec![t, Tm::Lit(Lit::Num(n))]))));
     }
-    let env = (0..lvl).map(Val::var).collect::<crate::core::Env>();
-    found.into_iter().map(|(t, n)| crate::core::eval(&e.g, &env, &Tm::PrimApp(Prim::Eq, vec![t, Tm::Lit(Lit::Num(n))]))).collect()
+    out
 }
 
 /// A fact that is a test of which constructor a value is (what a `do`
@@ -1842,8 +1848,10 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
     let implied: Vec<String> =
         o.ctx.iter().filter(|l| crate::core::is_nat(&e.g, &l.ty)).map(|l| format!("{} >= 0", l.name)).collect();
     let mut shown: Vec<String> = implied.clone();
+    // A value a `let` holds is shown as its name: one the program names.
+    let holds = o.let_holds_where(&e.g, |l| !l.name.starts_with('$'));
     for f in &o.facts {
-        let t = quote(&e.g, lvl, f);
+        let t = crate::core::quote_held_in(&e.g, lvl, f, &holds);
         let s = pattern_test(e, &names, &t).unwrap_or_else(|| crate::elab::shown_fact(crate::core::show_marked(&e.g, &names, &t)));
         // `True` says nothing (a fact about new cowns of different types).
         if !shown.contains(&s) && !s.contains('$') && crate::core::plain(&s) != "True" {
@@ -2160,8 +2168,11 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     // of the first it can't see into, by how its calls are translated (a
     // builtin may be translated exactly).
     let mut sealed = Vec::new();
-    let lvl = o.ctx.len();
-    crate::elab::collect_sealed(&quote(&e.g, lvl, &o.goal), &e.g, &o.module, &mut sealed);
+    // In the goal and the values of the `let`s it uses.
+    let terms = o.held_terms(&e.g, [&o.goal]);
+    for (_, t) in &terms {
+        crate::elab::collect_sealed(t, &e.g, &o.module, &mut sealed);
+    }
     sealed.retain(|s| !smt::known(e, &o.module, s.def, s.class_fn).sees_into());
     let names: Vec<crate::core::Name> = o.ctx.iter().map(|l| l.name.clone()).collect();
     // What the prover is given of a function it can't see into.
@@ -2172,7 +2183,7 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     // A class's default another module seals (#338).
     let hidden_default = sealed
         .is_empty()
-        .then(|| e.hidden_default_in(&quote(&e.g, lvl, &o.goal)))
+        .then(|| terms.iter().find_map(|(_, t)| e.hidden_default_in(t)))
         .flatten()
         .filter(|(d, via, _)| !smt::known(e, &o.module, *d, *via).sees_into())
         .map(|(d, via, c)| {

@@ -218,7 +218,7 @@ impl Linter {
             }
             DeclKind::Const { name, value } => {
                 // An exported `main` is the program's entry (#668).
-                if name.name != "main" || d.export == Export::No {
+                if name.name != "main" || d.export == Export::No || d.internal {
                     self.screaming(name);
                 }
                 self.expr(value);

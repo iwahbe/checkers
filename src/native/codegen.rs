@@ -47,6 +47,7 @@ const RUNTIME: &[(&str, usize, bool)] = &[
     ("ck_concat_after", 2, true),
     ("ck_concat_after_all", 2, true),
     ("ck_len", 1, true),
+    ("ck_chars", 1, true),
     ("ck_index", 3, true),
     ("ck_big_lit", 2, true),
     ("ck_fail", 3, true),
@@ -148,6 +149,10 @@ struct St {
     /// parameter's from its type (`Func::bounds`), an operation's from its
     /// operands'. One within the small integers is one.
     bounds: HashMap<Value, Range>,
+    /// The bounds of the function's variables (`Func::bounds`): its
+    /// parameters', and those of a function put into it (`once`), whose
+    /// parameters it binds by `let`s.
+    declared: HashMap<V, Range>,
     owner: u32,
     frefs: HashMap<FuncId, FuncRef>,
     gvs: HashMap<DataId, GlobalValue>,
@@ -191,6 +196,7 @@ impl St {
             ints: HashSet::new(),
             conds: HashMap::new(),
             bounds: HashMap::new(),
+            declared: HashMap::new(),
             owner,
             frefs: HashMap::new(),
             gvs: HashMap::new(),
@@ -825,7 +831,8 @@ impl<'p, M: Module> Gen<'p, M> {
             if let Err(e) = self.m.define_function(self.funcs[i], &mut ctx) {
                 panic!("native code for `{}`: {e:?}", self.p.funcs[i].name);
             }
-            if let Some(d) = &mut self.disasm {
+            // A function put into its one caller (`once`) is never called.
+            if let (Some(d), false) = (&mut self.disasm, matches!(self.p.funcs[i].kind, FnKind::Merged { .. })) {
                 d.push((self.p.funcs[i].name.clone(), named_code(&self.m, &ctx)));
             }
             self.m.clear_context(&mut ctx);
@@ -866,9 +873,10 @@ impl<'p, M: Module> Gen<'p, M> {
         let params: Vec<Value> = b.block_params(entry).to_vec();
         let vars = vec![None; f.nvars.max(f.params.len() as u32) as usize];
         let mut st = St::new(vars, f.owner, div_pairs(&f.body));
+        st.declared = f.bounds.clone();
         let env = params[0];
         match &f.kind {
-            FnKind::Global | FnKind::Caf => {
+            FnKind::Global | FnKind::Caf | FnKind::Merged { .. } => {
                 // The body starts at a block of its own, which a call to
                 // itself in tail position jumps back to.
                 let top = b.create_block();
@@ -1429,6 +1437,10 @@ impl<'p, M: Module> Gen<'p, M> {
         let v = self.val(b, st, a);
         if Self::immediate(a) {
             st.imm.insert(v);
+        }
+        if let Some(r) = st.declared.get(&x).copied() {
+            let known = st.bounds.get(&v).copied().unwrap_or(Range::ANY);
+            st.bounds.insert(v, known.meet(r));
         }
         st.vars[x as usize] = Some(v);
     }
@@ -2590,6 +2602,15 @@ impl<'p, M: Module> Gen<'p, M> {
     fn prim_on(&mut self, b: &mut FunctionBuilder, st: &mut St, p: Op, nat: bool, a: &[Value], drops: &[Value], fits: bool, key: Option<Pair>) -> Value {
         let o = self.owner(b, st);
         match p {
+            // A string's length: its characters, counted by the runtime.
+            Op::Len if nat => {
+                let r = self.call1(b, st, "ck_chars", &[a[0]]);
+                for d in drops {
+                    self.drop_v(b, st, *d);
+                }
+                st.ints.insert(r);
+                r
+            }
             // Words `2x + 1` and `2y + 1`: `2x + 1 + 2y` is `2(x + y) + 1`,
             // and it overflows i64 exactly when `x + y` has more than 63 bits.
             Op::Add => self.arith(

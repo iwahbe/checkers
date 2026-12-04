@@ -11,7 +11,7 @@ import ck.syntax as syntax
 import ck.syntax (Tok, Line, Placed, Role, Kind, SyntaxError, Name, Upper, Number, Literal, Punct, Comment,
                   Blank, Start, Nested, Fresh, Cont, Note)
 
-export let INDENT = 4
+internal let INDENT = 4
 
 # ── Spacing ──────────────────────────────────────────────────────────────────
 
@@ -238,8 +238,9 @@ enum Block
 fn skip_modifiers toks -> r : toks~List Tok, r~List Tok
     match toks
         t :: rest ->
-            if syntax.is_text t b"export" or syntax.is_text t b"abstract" or syntax.is_text t b"transparent"
-                skip_modifiers rest
+            if syntax.is_text t b"export" or syntax.is_text t b"internal" or syntax.is_text t b"abstract"
+                or syntax.is_text t b"transparent"
+                    skip_modifiers rest
             else
                 toks
         []        -> []
@@ -557,7 +558,7 @@ fn newlines ls acc -> r : ls~List Bytes, acc~List Bytes, r~List Bytes
         l :: rest -> newlines rest (b"\n" :: l :: acc)
 
 # Format a file: its text in the one style, or why it can't be read.
-export fn format src -> r : src~Bytes, r~Result SyntaxError Bytes
+internal fn format src -> r : src~Bytes, r~Result SyntaxError Bytes
     do
         lines <- syntax.lex src
         placed <- syntax.layout lines

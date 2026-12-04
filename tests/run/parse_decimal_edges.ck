@@ -13,7 +13,7 @@ import std.string (debug)
 
 fn shown r -> t : Seq s, r~Result DecimalError (Decimal, s), t~String
     match r
-        Ok (d, rest) -> decimal.render d ++ ", " ++ debug (Seq.size rest) ++ " left"
+        Ok (d, rest) -> decimal.render d ++ ", " ++ debug (Seq.len rest) ++ " left"
         Err e        -> debug e
 
 fn each xs term -> r : xs~List Bytes, term~Term, r~Io Unit

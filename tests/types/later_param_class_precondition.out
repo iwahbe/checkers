@@ -1,8 +1,8 @@
 error[E0450]: cannot prove `r != xs`, the postcondition of `wrong`
- --> later_param_class_precondition.ck:6:103
+ --> later_param_class_precondition.ck:6:95
   |
-6 | fn wrong f xs -> r : f~(ys~List Int -> List Int, Seq.size ys < Seq.size xs), xs~List Int, r~List Int, r != xs
-  |                                                                                                       ^^^^^^^ promised here
+6 | fn wrong f xs -> r : f~(ys~List Int -> List Int, size ys < size xs), xs~List Int, r~List Int, r != xs
+  |                                                                                               ^^^^^^^ promised here
 ...
 9 |         _ :: t -> f t
   |                   --- the value returned

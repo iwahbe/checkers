@@ -16,19 +16,19 @@ error[E0201]: type mismatch: expected `NoOptions`, found `MoneyOption`
   --> class_type_errors.ck:47:16
    |
 47 |     display 5 [Cents]
-   |                ^^^^^
+   |                ^^^^^ this expression has type `MoneyOption`
 
 error[E0201]: type mismatch: expected `Display.Options a`, found `MoneyOption`
   --> class_type_errors.ck:51:16
    |
 51 |     display x [Cents]
-   |                ^^^^^
+   |                ^^^^^ this expression has type `MoneyOption`
 
 error[E0201]: type mismatch: expected `Display.Options a`, found `MoneyOption`
   --> class_type_errors.ck:54:5
    |
 54 |     Cents
-   |     ^^^^^
+   |     ^^^^^ this expression has type `MoneyOption`
 
 error[E0284]: no instance of `Display` for `a`
   --> class_type_errors.ck:57:38

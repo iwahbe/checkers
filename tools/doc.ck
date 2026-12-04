@@ -25,7 +25,7 @@ import ck.packages (Caps)
 import ck.packages
 import ck.text (ends_with, bytes_end_with, hidden, join_path, as_string, readable)
 
-export let USAGE = string.concat [
+internal let USAGE = string.concat [
     "usage: checkers doc DIR -o OUT [--name NAME] [--root PATH] [--label TEXT]\n",
     "       checkers site SRC -o OUT\n\n",
     "`doc` documents the package in DIR (every .ck file under it): OUT/NAME/index and\n",
@@ -756,8 +756,8 @@ partial fn dependency_flags dir c -> r : dir~String, c~Caps, r~Io (Result String
                                         Ok b  -> pure (Ok (packages.flags b))
 
 # `checkers doc DIR -o OUT [--name NAME] [--root PATH] [--label TEXT]`.
-export partial fn run args ckc term fs e p -> code : args~List String, ckc~Bytes, term~Term, fs~Fs, e~Env,
-                                                     p~Proc, code~Io ExitCode
+internal partial fn run args ckc term fs e p -> code : args~List String, ckc~Bytes, term~Term, fs~Fs, e~Env,
+                                                       p~Proc, code~Io ExitCode
     match doc_args args (DocArgs "" "" "" "../.." "")
         None   ->
             do
@@ -1011,8 +1011,8 @@ partial fn llms_of out pages head docs fs -> r : out~String, pages~List String, 
         pure (Ok (string.concat (head :: listed ++ documented)))
 
 # `checkers site SRC -o OUT`.
-export partial fn site args ckc term fs p -> code : args~List String, ckc~Bytes, term~Term, fs~Fs, p~Proc,
-                                                    code~Io ExitCode
+internal partial fn site args ckc term fs p -> code : args~List String, ckc~Bytes, term~Term, fs~Fs, p~Proc,
+                                                      code~Io ExitCode
     match args
         [src, "-o", out] ->
             do

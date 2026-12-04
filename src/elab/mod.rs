@@ -58,6 +58,10 @@ pub struct ModuleInfo {
     pub values: HashMap<String, Sym>,
     pub exported_types: HashSet<String>,
     pub exported_values: HashSet<String>,
+    /// Names declared `internal` (§6 rule 10): seen like exports by the
+    /// package's other modules, private outside it.
+    pub internal_types: HashSet<String>,
+    pub internal_values: HashSet<String>,
     /// Unqualified names brought in by imports.
     pub import_types: HashMap<String, Sym>,
     pub import_values: HashMap<String, Sym>,
@@ -65,6 +69,48 @@ pub struct ModuleInfo {
     pub qualifiers: HashMap<String, String>,
     /// Qualifiers of imports that failed: their uses are already reported.
     pub failed_imports: HashSet<String>,
+}
+
+impl ModuleInfo {
+    /// Whether another module sees the type (`ty_ns`) or value `name`
+    /// this module declares: exported, or `internal` and seen from a
+    /// module of the same package (§6 rule 10).
+    pub fn shows(&self, name: &str, ty_ns: bool, same_package: bool) -> bool {
+        let (exported, internal) =
+            if ty_ns { (&self.exported_types, &self.internal_types) } else { (&self.exported_values, &self.internal_values) };
+        exported.contains(name) || same_package && internal.contains(name)
+    }
+
+    /// Whether `name` is `internal` here, as a type (`ty_ns`) or value.
+    pub fn is_internal(&self, name: &str, ty_ns: bool) -> bool {
+        if ty_ns { self.internal_types.contains(name) } else { self.internal_values.contains(name) }
+    }
+}
+
+/// Who sees a declaration outside its module (§6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Vis {
+    Private,
+    /// `internal`: the package's other modules (§6 rule 10).
+    Package,
+    /// `export`: every importer.
+    Public,
+}
+
+impl Vis {
+    pub fn of(d: &crate::syntax::ast::Decl) -> Vis {
+        match (d.export, d.internal) {
+            (crate::syntax::ast::Export::No, _) => Vis::Private,
+            (_, true) => Vis::Package,
+            (_, false) => Vis::Public,
+        }
+    }
+
+    /// The same, for what a declaration's visibility gives its
+    /// constructors: none, where its type is abstract.
+    pub fn unless(self, hidden: bool) -> Vis {
+        if hidden { Vis::Private } else { self }
+    }
 }
 
 /// The binder of explicit parameter `k`, given the leading implicit
@@ -297,7 +343,7 @@ impl Cx {
             ls.push(l);
             self.holding.insert(k, ls);
         }
-        if let Some(k) = app_key(&val) {
+        if let Some(k) = crate::core::app_key(&val) {
             let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
             ls.push(l);
             self.holding_apps.insert(k, ls);
@@ -343,7 +389,7 @@ impl Cx {
                     self.holding.insert(k, ls);
                 }
             }
-            if let Some(k) = app_key(&self.env[l]) {
+            if let Some(k) = crate::core::app_key(&self.env[l]) {
                 let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
                 ls.pop();
                 if ls.is_empty() {
@@ -379,25 +425,7 @@ impl Cx {
     /// the application of `h` to `sp` (a copy of each of its parts), with
     /// the prefix's length; not one holding `own`.
     fn held_part(&self, h: &Head, sp: &[crate::core::Elim], own: Option<usize>) -> Option<(usize, usize)> {
-        use std::hash::{Hash, Hasher};
-        let ids = crate::core::spine_idents(h, sp);
-        // `ids[..=k]` is the application to `sp[..k]`.
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        let mut keys = Vec::new();
-        for id in ids.iter().take(sp.len()) {
-            id.hash(&mut hasher);
-            keys.push(hasher.finish());
-        }
-        (1..keys.len()).rev().find_map(|k| {
-            let ls = self.holding_apps.get(&keys[k])?;
-            ls.iter().rev().copied().find(|&l| match &self.env[l] {
-                Val::Neutral(h2, sp2) => {
-                    sp2.len() == k && (own.is_none() || crate::core::shared_node(&self.env[l]) != own) && crate::core::spine_idents(h2, sp2) == ids[..=k]
-                }
-                _ => false,
-            })
-            .map(|l| (l, k))
-        })
+        crate::core::held_prefix(h, sp, own, |k| self.holding_apps.get(&k).into_iter().flat_map(|ls| ls.iter().copied()), |l| &self.env[l])
     }
     pub fn assume(&mut self, fact: Val) {
         self.facts.push((self.locals.len(), fact));
@@ -413,22 +441,6 @@ impl Cx {
     pub fn bound(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
         self.bound.iter().copied()
     }
-}
-
-/// The key of an application a local holds (`Cx::holding_apps`): the hash
-/// of its idents, if each of its parts has one.
-fn app_key(v: &Val) -> Option<u64> {
-    use std::hash::{Hash, Hasher};
-    let Val::Neutral(h, sp) = v else { return None };
-    let ids = crate::core::spine_idents(h, sp);
-    if sp.is_empty() || ids.len() != sp.len() + 1 {
-        return None;
-    }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    for id in &ids {
-        id.hash(&mut hasher);
-    }
-    Some(hasher.finish())
 }
 
 /// The values the locals of `cx` hold, for `Cx::quote_held`: not `own`.
@@ -739,6 +751,64 @@ pub struct Obligation {
     /// The levels of the values a `forall` goal is proved at, in the proof
     /// of a lemma that concludes one (`Cx::goal_vars`).
     pub fresh: Vec<usize>,
+}
+
+impl Obligation {
+    /// The values this obligation's `let`s hold, for `quote_by`: each as
+    /// its local, so that a chain of `let`s, each made of the ones before,
+    /// is as big quoted as it is written (§7.3). Only a `let` of a value,
+    /// not of a type or a function: the prover names such a local's value
+    /// once, and the name is the value wherever it is used.
+    pub fn let_holds(&self, g: &crate::core::Globals) -> crate::core::LetHolds {
+        self.let_holds_where(g, |_| true)
+    }
+
+    /// `let_holds`, of the `let`s `keep` keeps (those a message can name).
+    pub fn let_holds_where(&self, g: &crate::core::Globals, keep: impl Fn(&ObLocal) -> bool) -> crate::core::LetHolds {
+        let mut holds = crate::core::LetHolds::default();
+        for (l, x) in self.ctx.iter().enumerate() {
+            if let Some(def) = x.def.as_ref().filter(|_| keep(x)) {
+                if !matches!(crate::core::force(g, x.ty.clone()), Val::Univ(_) | Val::Pi(..)) {
+                    holds.add(l, def);
+                }
+            }
+        }
+        holds
+    }
+
+    /// `v`, over the first `l` locals, quoted with each value a `let`
+    /// holds as that local (`let_holds`).
+    pub fn quote_held(&self, g: &crate::core::Globals, holds: &crate::core::LetHolds, l: usize, v: &Val) -> Tm {
+        crate::core::quote_by(g, l, v, holds)
+    }
+
+    /// `vs`, over all the locals, quoted (`quote_held`), and the value of
+    /// each `let` they reach, quoted over the locals before it: every term
+    /// they are made of, each once, with the number of locals it is over.
+    pub fn held_terms<'v>(&self, g: &crate::core::Globals, vs: impl IntoIterator<Item = &'v Val>) -> Vec<(usize, Tm)> {
+        let holds = self.let_holds(g);
+        let n = self.ctx.len();
+        let mut out: Vec<(usize, Tm)> = vs.into_iter().map(|v| (n, self.quote_held(g, &holds, n, v))).collect();
+        let mut seen = vec![false; n];
+        let mut k = 0;
+        while k < out.len() {
+            let mut vars = std::collections::BTreeSet::new();
+            crate::core::free_vars(&out[k].1, 0, &mut vars);
+            let at = out[k].0;
+            for i in vars {
+                let Some(l) = at.checked_sub(i + 1) else { continue };
+                if seen[l] {
+                    continue;
+                }
+                seen[l] = true;
+                if let Some(def) = &self.ctx[l].def {
+                    out.push((l, self.quote_held(g, &holds, l, def)));
+                }
+            }
+            k += 1;
+        }
+        out
+    }
 }
 
 /// An obligation kept to be made later, only if it turns out to be one: a
@@ -1198,7 +1268,7 @@ pub struct Elab {
     pub spec_vias: HashMap<Span, String>,
     /// For each function, `Seq.size` of what its sequence patterns take
     /// apart (§9.8): a term at a level, and its text; measures to guess.
-    pub seq_sizes: HashMap<DefId, Vec<(Tm, usize, String)>>,
+
     /// Recursive groups whose measure is guessed in the proofs phase (#641).
     pub guess_groups: Vec<termination::GuessGroup>,
     /// Their functions: terminating by a measure, as with `decreasing`.
@@ -1321,6 +1391,11 @@ pub struct Elab {
     /// dictionary is the class's own clause (at the class's parameter): its
     /// `default_key` and the reference's span.
     pub own_refs: HashSet<(String, Span)>,
+    /// A copied default's spans (#338), by module and start: the default
+    /// (its key), the span it copies, and the instance (its declaration's
+    /// name, which its functions' names start with), for what the copy
+    /// calls with no name written (a sequence pattern's `uncons`, §9.8).
+    pub copied_from: HashMap<(String, u32), (String, Span, String)>,
     /// Each reference of a copied default to a class's function: its
     /// default's key, its span in the class, the instance's own function,
     /// and the class's (through the dictionary).
@@ -1370,9 +1445,9 @@ pub struct Elab {
     pub inst_implied: HashMap<DefId, Vec<Tm>>,
     /// Comparisons waiting for a dictionary (#133): level, expected,
     /// actual, where, the locals' names.
-    pub waiting: Vec<(usize, Val, Val, Span, Names, bool)>,
+    pub waiting: Vec<(usize, Val, Val, Span, Names, Option<String>)>,
     /// Those waiting for an instance's dictionary to be elaborated (#146).
-    pub waiting_late: Vec<(usize, Val, Val, Span, Names, bool)>,
+    pub waiting_late: Vec<(usize, Val, Val, Span, Names, Option<String>)>,
     /// This module's classes, until their types are registered.
     pub pending_classes: Vec<(String, Vec<String>, Vec<ast::ClassMember>, Span)>,
     /// A class function's parameters' multiplicities, by `module.Class.function`,
@@ -1600,7 +1675,6 @@ impl Elab {
             ends_everywhere: Default::default(),
             rec_calls: Vec::new(),
             spec_vias: HashMap::new(),
-            seq_sizes: HashMap::new(),
             guess_groups: Vec::new(),
             guessed: HashSet::new(),
             saturated_heads: HashSet::new(),
@@ -1635,6 +1709,7 @@ impl Elab {
             failed_defaults: HashSet::new(),
             default_ref_spans: HashMap::new(),
             own_refs: HashSet::new(),
+            copied_from: HashMap::new(),
             default_refs: Vec::new(),
             copy_diags: Vec::new(),
             refined_inst_fns: HashSet::new(),
@@ -2119,7 +2194,7 @@ impl Elab {
             }
         }
         if r.is_ok() {
-            self.note_postponed(cx.lvl(), expected, actual, span, cx.names());
+            self.note_postponed(cx.lvl(), expected, actual, span, cx.names(), what);
         } else {
             self.g.postponed.borrow_mut().clear();
         }
@@ -3608,9 +3683,9 @@ impl Elab {
         // Named as written in the module: a type's name in a type.
         let cur = self.cur.clone();
         let type_pos = !matches!(kind, VacuityKind::Pre { .. } | VacuityKind::Fields);
-        let locals: Vec<&str> = cx.locals.iter().map(|l| &*l.name).collect();
-        let name = self.mark_written(&cur, name, type_pos, &locals);
-        let conds = conds.into_iter().map(|c| c.map(|t| self.mark_written(&cur, &t, false, &locals))).collect();
+        let is_local = |w: &str| cx.lookup(w).is_some();
+        let name = self.mark_written_by(&cur, name, type_pos, &is_local);
+        let conds = conds.into_iter().map(|c| c.map(|t| self.mark_written_by(&cur, &t, false, &is_local))).collect();
         self.vacuities.push(Vacuity { ob, kind, name, at, conds, within });
     }
 
@@ -3831,8 +3906,7 @@ impl Elab {
     /// but for `cx`'s locals (`mark_written`). In a type when `type_pos`.
     pub fn src_marked(&self, cx: &Cx, span: Span, type_pos: bool) -> String {
         let text = self.src_text(span);
-        let locals: Vec<&str> = cx.locals.iter().map(|l| l.name.as_ref()).collect();
-        self.mark_written(&self.cur, &text, type_pos, &locals)
+        self.mark_written_by(&self.cur, &text, type_pos, &|w| cx.lookup(w).is_some())
     }
 
     pub fn src_text(&self, span: Span) -> String {
@@ -3991,6 +4065,22 @@ impl Elab {
         }
     }
 
+    /// The prelude's `size` (§5.3).
+    pub fn size_fn(&self) -> Option<DefId> {
+        self.g.defs.iter().position(|d| &*d.name == "size" && &*d.module == "std.prelude").map(|i| DefId(i as u32))
+    }
+
+    /// Whether `d` is the prelude's `size`.
+    pub fn is_size_fn(&self, d: DefId) -> bool {
+        let info = &self.g.defs[d.0 as usize];
+        &*info.name == "size" && &*info.module == "std.prelude"
+    }
+
+    /// Whether `ty` is a size, the prelude's `Size a`.
+    pub fn is_size_ty(&self, ty: &Val) -> bool {
+        matches!(self.force(ty), Val::TyCon(id, _) if Some(id) == self.g.well_known.size)
+    }
+
     /// `Nat`, the prelude's refinement of `Int` (#609).
     pub fn nat(&self) -> Val {
         match self.g.well_known.nat {
@@ -4054,8 +4144,10 @@ impl Elab {
             _ => "fields are",
         };
         let name = self.named_ty(t);
+        // An `internal abstract` type's functions are its package's (§6 rule 10).
+        let gives = if self.modules.get(&m).is_some_and(|mi| mi.is_internal(&ti.name, true)) { "gives its package" } else { "exports" };
         Diagnostic::error("E0247", format!("`{name}` is abstract: its {what} private to module `{m}`"), span)
-            .with_help(format!("use the functions module `{m}` exports for `{name}`"))
+            .with_help(format!("use the functions module `{m}` {gives} for `{name}`"))
     }
 
     pub fn module(&self) -> &ModuleInfo {
@@ -4387,6 +4479,7 @@ impl Elab {
             }
             self.decide_operator(d, &site, class);
         }
+        self.default_class_types();
         self.solve_instances(true);
         self.retry_waiting(true);
         self.solve_wanted(true);
@@ -4407,9 +4500,9 @@ impl Elab {
             let ok = match (&t, d.kind) {
                 (Val::Error, _) => true,
                 (Val::Neutral(Head::Meta(_), _), _) => true,
-                (Val::TyCon(id, _), OpClass::Numeric | OpClass::Ordered) => {
-                    Some(*id) == wk.int
-                }
+                (Val::TyCon(id, _), OpClass::Numeric) => Some(*id) == wk.int,
+                // Sizes compare, and do nothing else (§5.3).
+                (Val::TyCon(id, _), OpClass::Ordered) => Some(*id) == wk.int || Some(*id) == wk.size,
                 (Val::TyCon(id, _), OpClass::Concat | OpClass::HasLen) => {
                     Some(*id) == wk.string || Some(*id) == wk.array || Some(*id) == wk.list
                 }
@@ -4448,6 +4541,10 @@ impl Elab {
                 }
                 let mut diag = Diagnostic::error("E0210", format!("{} needs {need}, but this is `{shown}`", d.what), d.span)
                     .with_label(format!("has type `{shown}`"));
+                // A size only compares (§5.3).
+                if d.kind == OpClass::Numeric && matches!(&t, Val::TyCon(id, _) if Some(*id) == wk.size) {
+                    diag = diag.with_help("a size can only be compared with another (`<`, `<=`, `==`)");
+                }
                 // A class's type (#176): an operator needs its class as a clause.
                 if matches!(d.kind, OpClass::Numeric | OpClass::Ordered) && self.g.reads_type_field(&t) {
                     let class = match d.what.as_str() {
