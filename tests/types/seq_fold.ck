@@ -5,6 +5,8 @@ module seq_fold
 # know its value on `[]` and on `x :: rest`, and reason about it by
 # induction.
 
+import std.array
+
 fn total xs -> r : xs~List Int, r~Int
     fold (\acc x -> acc + x) 0 xs
 
@@ -12,11 +14,14 @@ check total [1, 2, 3] == 6
 check total [] == 0
 
 # Characters, left to right.
-check fold (\n c -> n * 10 + (c - c'0')) 0 "4096" == 4096
+fn digit n c -> r : n~Int, c~Char, r~Int
+    n * 10 + c - c'0'
+
+check fold digit 0 "4096" == 4096
 check fold (\acc c -> c :: acc) [] "abc" == [c'c', c'b', c'a']
 
 # Arrays and bytes.
-check fold (\acc x -> acc * x) 1 [| 2, 3, 7 |] == 42
+check fold (\acc x -> acc * x) 1 (array.from_list [2, 3, 7]) == 42
 check fold (\acc b -> acc + b) 0 b"\x01\x02\x03" == 6
 
 # A program's own sequence: the numbers from `from` down to 1.
@@ -38,9 +43,9 @@ lemma on_cons f init x rest : f~(Int -> Int -> Int), init~Int, x~Int, rest~List 
     ensures fold f init (x :: rest) == fold f (f init x) rest
 
 lemma on_uncons f init xs : Seq s, f~(b -> Seq.Elem s -> b), init~b, xs~s
-    ensures fold f init xs == match Seq.uncons xs
-        None           -> init
-        Some (x, rest) -> fold f (f init x) rest
+    ensures fold f init xs == match xs
+        []        -> init
+        x :: rest -> fold f (f init x) rest
 
 # By induction: the sum from an accumulator is the accumulator plus the sum.
 fn sum xs -> r : xs~List Int, r~Int
