@@ -299,7 +299,7 @@ impl Cx {
             ls.push(l);
             self.holding.insert(k, ls);
         }
-        if let Some(k) = app_key(&val) {
+        if let Some(k) = crate::core::app_key(&val) {
             let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
             ls.push(l);
             self.holding_apps.insert(k, ls);
@@ -345,7 +345,7 @@ impl Cx {
                     self.holding.insert(k, ls);
                 }
             }
-            if let Some(k) = app_key(&self.env[l]) {
+            if let Some(k) = crate::core::app_key(&self.env[l]) {
                 let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
                 ls.pop();
                 if ls.is_empty() {
@@ -381,25 +381,7 @@ impl Cx {
     /// the application of `h` to `sp` (a copy of each of its parts), with
     /// the prefix's length; not one holding `own`.
     fn held_part(&self, h: &Head, sp: &[crate::core::Elim], own: Option<usize>) -> Option<(usize, usize)> {
-        use std::hash::{Hash, Hasher};
-        let ids = crate::core::spine_idents(h, sp);
-        // `ids[..=k]` is the application to `sp[..k]`.
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        let mut keys = Vec::new();
-        for id in ids.iter().take(sp.len()) {
-            id.hash(&mut hasher);
-            keys.push(hasher.finish());
-        }
-        (1..keys.len()).rev().find_map(|k| {
-            let ls = self.holding_apps.get(&keys[k])?;
-            ls.iter().rev().copied().find(|&l| match &self.env[l] {
-                Val::Neutral(h2, sp2) => {
-                    sp2.len() == k && (own.is_none() || crate::core::shared_node(&self.env[l]) != own) && crate::core::spine_idents(h2, sp2) == ids[..=k]
-                }
-                _ => false,
-            })
-            .map(|l| (l, k))
-        })
+        crate::core::held_prefix(h, sp, own, |k| self.holding_apps.get(&k).into_iter().flat_map(|ls| ls.iter().copied()), |l| &self.env[l])
     }
     pub fn assume(&mut self, fact: Val) {
         self.facts.push((self.locals.len(), fact));
@@ -415,22 +397,6 @@ impl Cx {
     pub fn bound(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
         self.bound.iter().copied()
     }
-}
-
-/// The key of an application a local holds (`Cx::holding_apps`): the hash
-/// of its idents, if each of its parts has one.
-fn app_key(v: &Val) -> Option<u64> {
-    use std::hash::{Hash, Hasher};
-    let Val::Neutral(h, sp) = v else { return None };
-    let ids = crate::core::spine_idents(h, sp);
-    if sp.is_empty() || ids.len() != sp.len() + 1 {
-        return None;
-    }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    for id in &ids {
-        id.hash(&mut hasher);
-    }
-    Some(hasher.finish())
 }
 
 /// The values the locals of `cx` hold, for `Cx::quote_held`: not `own`.
@@ -741,6 +707,64 @@ pub struct Obligation {
     /// The levels of the values a `forall` goal is proved at, in the proof
     /// of a lemma that concludes one (`Cx::goal_vars`).
     pub fresh: Vec<usize>,
+}
+
+impl Obligation {
+    /// The values this obligation's `let`s hold, for `quote_by`: each as
+    /// its local, so that a chain of `let`s, each made of the ones before,
+    /// is as big quoted as it is written (§7.3). Only a `let` of a value,
+    /// not of a type or a function: the prover names such a local's value
+    /// once, and the name is the value wherever it is used.
+    pub fn let_holds(&self, g: &crate::core::Globals) -> crate::core::LetHolds {
+        self.let_holds_where(g, |_| true)
+    }
+
+    /// `let_holds`, of the `let`s `keep` keeps (those a message can name).
+    pub fn let_holds_where(&self, g: &crate::core::Globals, keep: impl Fn(&ObLocal) -> bool) -> crate::core::LetHolds {
+        let mut holds = crate::core::LetHolds::default();
+        for (l, x) in self.ctx.iter().enumerate() {
+            if let Some(def) = x.def.as_ref().filter(|_| keep(x)) {
+                if !matches!(crate::core::force(g, x.ty.clone()), Val::Univ(_) | Val::Pi(..)) {
+                    holds.add(l, def);
+                }
+            }
+        }
+        holds
+    }
+
+    /// `v`, over the first `l` locals, quoted with each value a `let`
+    /// holds as that local (`let_holds`).
+    pub fn quote_held(&self, g: &crate::core::Globals, holds: &crate::core::LetHolds, l: usize, v: &Val) -> Tm {
+        crate::core::quote_by(g, l, v, holds)
+    }
+
+    /// `vs`, over all the locals, quoted (`quote_held`), and the value of
+    /// each `let` they reach, quoted over the locals before it: every term
+    /// they are made of, each once, with the number of locals it is over.
+    pub fn held_terms<'v>(&self, g: &crate::core::Globals, vs: impl IntoIterator<Item = &'v Val>) -> Vec<(usize, Tm)> {
+        let holds = self.let_holds(g);
+        let n = self.ctx.len();
+        let mut out: Vec<(usize, Tm)> = vs.into_iter().map(|v| (n, self.quote_held(g, &holds, n, v))).collect();
+        let mut seen = vec![false; n];
+        let mut k = 0;
+        while k < out.len() {
+            let mut vars = std::collections::BTreeSet::new();
+            crate::core::free_vars(&out[k].1, 0, &mut vars);
+            let at = out[k].0;
+            for i in vars {
+                let Some(l) = at.checked_sub(i + 1) else { continue };
+                if seen[l] {
+                    continue;
+                }
+                seen[l] = true;
+                if let Some(def) = &self.ctx[l].def {
+                    out.push((l, self.quote_held(g, &holds, l, def)));
+                }
+            }
+            k += 1;
+        }
+        out
+    }
 }
 
 /// An obligation kept to be made later, only if it turns out to be one: a

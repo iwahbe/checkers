@@ -1152,6 +1152,12 @@ pub struct Builder<'a> {
     fun_args: usize,
     ctx: Vec<Option<Ent>>,
     ctx_src: Vec<ObLocal>,
+    /// The values the obligation's `let`s hold (`quote_ctx`).
+    lets: crate::core::LetHolds,
+    /// The `let`s held whose values are outside the fragment, each with why.
+    lets_outside: HashMap<usize, Outside>,
+    /// Each `let` named (`define_let`): its value's text, by its name.
+    let_values: HashMap<String, String>,
     /// The type equations' representatives in scope (#209).
     reps: Vec<(Val, Val)>,
     in_assoc_rep: bool,
@@ -1251,6 +1257,9 @@ impl<'a> Builder<'a> {
             binder_marks: 0,
             ctx: Vec::new(),
             ctx_src: Vec::new(),
+            lets: Default::default(),
+            lets_outside: HashMap::new(),
+            let_values: HashMap::new(),
             reps: Vec::new(),
             in_assoc_rep: false,
             in_base: Vec::new(),
@@ -2400,6 +2409,12 @@ impl<'a> Builder<'a> {
         r
     }
 
+    /// `v`, a value over the obligation's first `l` locals, quoted with
+    /// each value one of them holds as that local (`lets`).
+    fn quote_ctx(&self, l: usize, v: &Val) -> Tm {
+        crate::core::quote_by(&self.e.g, l, v, &self.lets)
+    }
+
     /// `f`, a translation of its own (a local's facts, a definition, a
     /// constructor's invariants, over their own variables), run where a
     /// lambda's calls are being gathered (`lam_posts`): its calls are not
@@ -2413,6 +2428,9 @@ impl<'a> Builder<'a> {
 
     /// `local`'s work: declare the local `lvl`, with its facts.
     fn declare_local(&mut self, lvl: usize) -> Tx<Ent> {
+        if self.lets.holds(lvl) {
+            return self.define_let(lvl);
+        }
         let l = self.ctx_src[lvl].clone();
         let env: Vec<Ent> = (0..lvl).map(|k| Ent::Opaque(format!("@{k}"))).collect();
         let ty = force(&self.e.g, l.ty.clone());
@@ -2431,7 +2449,7 @@ impl<'a> Builder<'a> {
             Val::Pi(..) => {
                 // A local function: a function value (#630), so it can be
                 // passed on as it is.
-                let tyt = quote(&self.e.g, lvl, &ty);
+                let tyt = self.quote_ctx(lvl, &ty);
                 let s = self.sort_of(&env, &tyt)?;
                 self.consts.push(format!("(declare-const {name} {})", s.render(self.e)));
                 // Declared, so known from here on: its specification is over
@@ -2441,7 +2459,7 @@ impl<'a> Builder<'a> {
                 // Its refinements may mention later locals (#102): its
                 // specification is over all of them.
                 let (at, spec) = match &l.refined {
-                    Some(r) => (self.ctx_src.len(), quote(&self.e.g, self.ctx_src.len(), r)),
+                    Some(r) => (self.ctx_src.len(), self.quote_ctx(self.ctx_src.len(), r)),
                     None => (lvl, tyt),
                 };
                 self.fun_tys.insert(name.clone(), (at, spec));
@@ -2449,7 +2467,7 @@ impl<'a> Builder<'a> {
                 Ent::Term(name.clone(), s)
             }
             _ => {
-                let tyt = quote(&self.e.g, lvl, &ty);
+                let tyt = self.quote_ctx(lvl, &ty);
                 let s = self.sort_of(&env, &tyt)?;
                 self.consts.push(format!("(declare-const {name} {})", s.render(self.e)));
                 let nat = self.is_nat_val(&l.ty).then(|| format!("(>= {name} 0)"));
@@ -2458,7 +2476,7 @@ impl<'a> Builder<'a> {
                 // predicates (`U8`), its parts' and fields' (`(Char,
                 // (stop~Nat, k < stop))`, `Parsed Members …`), its
                 // constructor's invariants (#505).
-                let raw = quote(&self.e.g, lvl, &l.ty);
+                let raw = self.quote_ctx(lvl, &l.ty);
                 let facts = self.value_terms(&env, &raw, &name, &s);
                 self.asserts.extend(facts.into_iter().filter(|t| Some(t) != nat.as_ref()));
                 if s == Sort::Str {
@@ -2487,7 +2505,7 @@ impl<'a> Builder<'a> {
         self.ctx[lvl] = Some(ent.clone());
         // A `let`-bound local equals its value.
         if let (Some(def), Ent::Term(n, s)) = (&l.def, &ent) {
-            let tm = quote(&self.e.g, lvl, def);
+            let tm = self.quote_ctx(lvl, def);
             if let Ok((v, vs)) = self.term_ctx(lvl, &tm) {
                 // Not a value with a type error (§7.3).
                 if self.expect(&vs, s).is_ok() {
@@ -2496,6 +2514,59 @@ impl<'a> Builder<'a> {
             }
         }
         Ok(ent)
+    }
+
+    /// A `let`-bound local holding a value (`lets`): its value, named once
+    /// (`define-fun` with no parameters, which Z3 expands where the name is
+    /// used, so the query means what it would with the value written at
+    /// each use, and is as long as the program's chain of `let`s). A value
+    /// outside the fragment makes each use of the local outside it too,
+    /// as the value written there would.
+    fn define_let(&mut self, lvl: usize) -> Tx<Ent> {
+        if let Some(why) = self.lets_outside.get(&lvl) {
+            return Err(why.clone());
+        }
+        let l = self.ctx_src[lvl].clone();
+        let def = l.def.as_ref().expect("a held local is defined");
+        let tm = self.quote_ctx(lvl, def);
+        // The value as it is, not under the conditions of the place it is
+        // first used at.
+        let saved_path = std::mem::take(&mut self.path);
+        let r = self.term_ctx(lvl, &tm);
+        self.path = saved_path;
+        match r {
+            Ok((v, vs)) => {
+                let name = sym(&format!("{}#{lvl}", l.name));
+                self.consts.push(format!("(define-fun {name} () {} {v})", vs.render(self.e)));
+                self.let_values.insert(name.trim_matches('|').to_string(), v);
+                let ent = Ent::Term(name, vs);
+                self.ctx[lvl] = Some(ent.clone());
+                Ok(ent)
+            }
+            Err(why) => {
+                self.lets_outside.insert(lvl, why.clone());
+                Err(why)
+            }
+        }
+    }
+
+    /// `text` and the values of the `let`s it names (`define_let`), and of
+    /// those they name: what it says with each name read as its value, for
+    /// looking at what it mentions.
+    fn with_let_values(&self, text: &str) -> String {
+        let mut out = text.to_string();
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut todo: Vec<&str> = symbols(text).collect();
+        while let Some(n) = todo.pop() {
+            if let Some((name, v)) = self.let_values.get_key_value(n) {
+                if seen.insert(name) {
+                    out.push('\n');
+                    out.push_str(v);
+                    todo.extend(symbols(v));
+                }
+            }
+        }
+        out
     }
 
     /// The prelude's `valid_utf8`, applied to `t` (bytes): its term.
@@ -4286,7 +4357,7 @@ impl<'a> Builder<'a> {
         let (nat, int) = (self.wk().nat, self.wk().int);
         let mut at = Vec::new();
         for f in facts {
-            let Tm::PrimApp(Prim::Forall, fa) = quote(&self.e.g, lvl, f) else { continue };
+            let Tm::PrimApp(Prim::Forall, fa) = self.quote_ctx(lvl, f) else { continue };
             let [pi] = fa.as_slice() else { continue };
             let Tm::Pi(_, _, _, dom, body, _) = pi else { continue };
             // One variable, whose every value in range is an index: a
@@ -6654,9 +6725,13 @@ impl<'a> Builder<'a> {
     pub fn query(mut self, ob: &Obligation) -> Tx<Query> {
         self.ctx = vec![None; ob.ctx.len()];
         self.ctx_src = ob.ctx.clone();
+        // A value a `let` holds, wherever it is part of another, is the
+        // local, named once (`define_let`): the query has it once however
+        // often it is used.
+        self.lets = ob.let_holds(&self.e.g);
         self.reps = ob.reps.clone();
         let lvl = ob.ctx.len();
-        let goal_tm = quote(&self.e.g, lvl, &ob.goal);
+        let goal_tm = self.quote_ctx(lvl, &ob.goal);
         let mut facts = Vec::new();
         // Proving a `forall` (#632), the whole goal or in a positive place in
         // it (#912): its body, at fresh values. A `forall` in scope over the
@@ -6693,7 +6768,7 @@ impl<'a> Builder<'a> {
         let mut ill_typed = Vec::new();
         let mut foralls = false;
         for (k, f) in ob.facts.iter().enumerate() {
-            let tm = quote(&self.e.g, lvl, f);
+            let tm = self.quote_ctx(lvl, f);
             // A `forall` is used only by name, with `have` (#632), and at
             // the goal's fresh values (#912), except to check a
             // counterexample: the rest of the fact is given.
@@ -6749,6 +6824,8 @@ impl<'a> Builder<'a> {
             self.doms.retain(|p, _| needed.contains(p));
             let strip = |t: &mut String| *t = strip_apps(t, &unneeded);
             self.asserts.iter_mut().for_each(strip);
+            // A `let`'s value (`define_let`).
+            self.consts.iter_mut().for_each(strip);
             facts.iter_mut().for_each(strip);
             self.axioms.values_mut().for_each(strip);
             self.body_axioms.values_mut().for_each(strip);
@@ -6858,8 +6935,9 @@ impl<'a> Builder<'a> {
             format!("{}{decls}{}{}", &text[..defs_at], &text[defs_end..body_at], &text[split + axioms.len()..])
         });
         let with_defs = |d: String| format!("{}{d}{}{}", &text[..defs_at], &text[defs_end..split], &text[split + axioms.len()..]);
-        let focused = focus.mentioned_in(&goal, false).map(with_defs);
-        let premised = focus.mentioned_in(&facts.join("\n"), true).map(with_defs);
+        // A `let`'s name mentions what its value does.
+        let focused = focus.mentioned_in(&self.with_let_values(&goal), false).map(with_defs);
+        let premised = focus.mentioned_in(&self.with_let_values(&facts.join("\n")), true).map(with_defs);
         // Tables' elements go only in the full query: the weaker ones first
         // try without them, and most proofs about a table need only its
         // length (#638).
