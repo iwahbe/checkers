@@ -49,16 +49,16 @@ partial fn tail_end b j -> r : b~Bytes, j~Nat, r~Nat
     if j > 0 and j <= len b and is_space b[j - 1] then tail_end b (j - 1) else j
 
 # Without spaces at either end.
-export partial fn trim b -> r : b~Bytes, r~Bytes
+internal partial fn trim b -> r : b~Bytes, r~Bytes
     let i = lead b 0
     let j = tail_end b (len b)
     if i <= j then part b i j else b""
 
-export partial fn blank b : b~Bytes
+internal partial fn blank b : b~Bytes
     lead b 0 == len b
 
 # The text's lines, without their line breaks.
-export partial fn lines_of b -> r : b~Bytes, r~List Bytes
+internal partial fn lines_of b -> r : b~Bytes, r~List Bytes
     list.reverse (split_lines b 0 0 [])
 
 partial fn split_lines b start i acc -> r : b~Bytes, start~Nat, i~Nat, acc~List Bytes, r~List Bytes
@@ -73,7 +73,7 @@ fn without_cr b -> r : b~Bytes, r~Bytes
     if len b > 0 and b[len b - 1] == '\r' then bytes.slice b 0 (len b - 1) else b
 
 # `&`, `<`, `>` and `"` as character references.
-export fn escape b -> r : b~Bytes, r~Bytes
+internal fn escape b -> r : b~Bytes, r~Bytes
     string.bytes (html.escape (as_string b))
 
 # The position of `word` in `b` at or after `i`.
@@ -86,7 +86,7 @@ partial fn find b word i -> r : b~Bytes, word~Bytes, i~Nat, r~Option Nat
         find b word (i + 1)
 
 # The line (from 1) and column (from 1, in bytes) of `offset` in `text`.
-export partial fn line_col text offset -> r : text~Bytes, offset~Nat, r~(Nat, Nat)
+internal partial fn line_col text offset -> r : text~Bytes, offset~Nat, r~(Nat, Nat)
     line_col_from text offset 0 1 0
 
 partial fn line_col_from text offset i line start -> r : text~Bytes, offset~Nat, i~Nat, line~Nat, start~Nat,
@@ -101,7 +101,7 @@ partial fn line_col_from text offset i line start -> r : text~Bytes, offset~Nat,
 # ── Headings ─────────────────────────────────────────────────────────────────
 
 # An anchor for a heading: its words in lower case, joined by `-`.
-export partial fn slug b -> r : b~Bytes, r~Bytes
+internal partial fn slug b -> r : b~Bytes, r~Bytes
     bytes.concat (list.reverse (slug_from b 0 False []))
 
 partial fn slug_from b i dash acc -> r : b~Bytes, i~Nat, dash~Bool, acc~List Bytes, r~List Bytes
@@ -123,7 +123,7 @@ fn one c -> r : c~Nat, r~Bytes
     if c >= 'a' and c <= 'z' then part table (c - 'a' + 10) (c - 'a' + 11) else b""
 
 # The text of the first heading, as written (marks and all), if there is one.
-export partial fn title text -> r : text~Bytes, r~Option Bytes
+internal partial fn title text -> r : text~Bytes, r~Option Bytes
     first_heading text (markdown.parse (as_string text)).blocks
 
 partial fn first_heading text bs -> r : text~Bytes, bs~List Block, r~Option Bytes
@@ -247,13 +247,13 @@ partial fn highlight text links -> r : text~Bytes, links~(Bytes -> Bytes -> Bool
 # Something a link can name: its full name (`std.list`, `std.list.sort`,
 # `std.json.Json.Null`), where its documentation is (from the
 # documentation's directory), and whether it is exported.
-export record Symbol
+internal record Symbol
     name~String
     url~String
     exported~Bool
 
 # A warning about a page, at byte `at` of it.
-export record Warning
+internal record Warning
     code~String
     message~String
     at~Nat
@@ -291,8 +291,8 @@ partial fn symbol_named syms name -> r : syms~List Symbol, name~String, r~Option
 
 # The symbol `label` names: by its full name, or through a name in `scope`
 # (`(name, full name)`: a module's or a declaration's).
-export partial fn lookup syms scope label -> r : syms~List Symbol, scope~List (String, String), label~String,
-                                                 r~Option Symbol
+internal partial fn lookup syms scope label -> r : syms~List Symbol, scope~List (String, String), label~String,
+                                                   r~Option Symbol
     let b = unquoted label
     if not (is_path b)
         None
@@ -319,7 +319,7 @@ partial fn through_scope syms scope b -> r : syms~List Symbol, scope~List (Strin
         []                -> None
 
 # The names `import` lines in `text` bring into scope.
-export partial fn imports_of text -> r : text~Bytes, r~List (String, String)
+internal partial fn imports_of text -> r : text~Bytes, r~List (String, String)
     flatten (list.map import_names (lines_of text))
 
 partial fn flatten xss -> r : xss~List (List a), r~List a
@@ -449,7 +449,7 @@ partial fn split_commas b start i acc -> r : b~Bytes, start~Nat, i~Nat, acc~List
 
 # Whether a block with this info string is Checkers: no language, or
 # `checkers`.
-export partial fn is_checkers info : info~String
+internal partial fn is_checkers info : info~String
     match info_parts info
         lang :: _ -> lang == b"" or lang == b"checkers"
         []        -> True
@@ -579,7 +579,7 @@ record Outcome
 # import its modules as the module does; else a directory of the page's
 # own), and `ckc`'s flags. The blocks are given to `ckc` as an overlay
 # (#601), not written there.
-export record Compiler
+internal record Compiler
     ckc~Bytes
     work~String
     flags~List String
@@ -682,7 +682,7 @@ partial fn nat_of j -> r : j~Json, r~Nat
 # ── Pages ────────────────────────────────────────────────────────────────────
 
 # What a page links to and compiles with.
-export record Context
+internal record Context
     symbols~List Symbol
     scope~List (String, String)     # names in scope, and their full names
     base~String                     # the way from the page to the symbols' documentation
@@ -893,7 +893,7 @@ partial fn html_target url -> r : url~Bytes, r~Bytes
 # A page as HTML, and its warnings. Its links resolve in `cx`'s scope and
 # through its code blocks' imports (hidden lines too); its Checkers blocks
 # are compiled, and run if they have `main`.
-export partial fn render text cx fs p -> r : text~Bytes, cx~Context, fs~Fs, p~Proc, r~Io (Bytes, List Warning)
+internal partial fn render text cx fs p -> r : text~Bytes, cx~Context, fs~Fs, p~Proc, r~Io (Bytes, List Warning)
     let source = as_string text
     let plain = markdown.parse source
     let samples = numbered_samples cx.documented (only_checkers (code_blocks plain.blocks)) 1
@@ -932,7 +932,7 @@ fn result_warnings x -> r : x~(Sample, Outcome), r~List Warning
 # The page's Markdown as it is shown: its Checkers blocks' `#!` lines left
 # out, as the HTML leaves them out (#642 g), and a block of such lines
 # alone with its fences.
-export partial fn without_hidden text -> r : text~Bytes, r~Bytes
+internal partial fn without_hidden text -> r : text~Bytes, r~Bytes
     let doc = markdown.parse (as_string text)
     let cuts = list.sort_as first_of (hidden_ranges text (code_nodes doc.blocks))
     cut_out text cuts 0

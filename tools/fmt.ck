@@ -13,7 +13,7 @@ import ck.format as formatter
 import ck.syntax (SyntaxError)
 import ck.text (bytes_end_with, hidden, join_path_bytes, eprint_bytes)
 
-export let USAGE = string.concat [
+internal let USAGE = string.concat [
     "usage: checkers fmt [--check] [PATH]...\n",
     "       checkers fmt -\n\n",
     "Formats each .ck file under each PATH (default: the current directory) in place.\n",
@@ -126,7 +126,7 @@ partial fn collect paths fs -> r : paths~List Bytes, fs~Fs, r~Io (List Bytes)
                 pure (here ++ others)
 
 # `checkers fmt ARGS`: each a path, as the operating system gave it.
-export partial fn run args term fs -> code : args~List Bytes, term~Term, fs~Fs, code~Io ExitCode
+internal partial fn run args term fs -> code : args~List Bytes, term~Term, fs~Fs, code~Io ExitCode
     match args
         [b"-"]              -> stdin term
         [b"--help"]         ->

@@ -4430,7 +4430,7 @@ impl Elab {
         let homes = [self.g.tys[b.0 as usize].module.to_string(), self.g.tys[l.0 as usize].module.to_string()];
         for home in homes {
             let Some(mi) = self.modules.get(&home) else { continue };
-            let mut names: Vec<&String> = mi.values.keys().filter(|n| home == self.cur || mi.exported_values.contains(*n)).collect();
+            let mut names: Vec<&String> = mi.values.keys().filter(|n| home == self.cur || self.sees(&self.cur, &home, n, false)).collect();
             names.sort();
             let found: Vec<String> = names
                 .into_iter()

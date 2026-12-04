@@ -453,6 +453,10 @@ pub struct Globals {
     /// another type (#133): neither failed nor guessed, they wait for the
     /// dictionary (level, the two types).
     pub postponed: RefCell<Vec<(usize, Val, Val)>>,
+    /// Comparing a class's type at an unknown type with it at another,
+    /// `C.Name ?u` with `C.Name s`, takes `?u` as `s`: set only once nothing
+    /// else has told `?u` (§9.8, `Elab::default_class_types`).
+    pub class_types_by_args: Cell<bool>,
     /// Unknowns compared with an error: what they are isn't known because
     /// of an error already reported, so what follows from them isn't
     /// reported either.
@@ -663,6 +667,7 @@ impl Globals {
             fuel: Cell::new(DEFAULT_FUEL),
             well_known: WellKnown::default(),
             postponed: RefCell::new(Vec::new()),
+            class_types_by_args: Cell::new(false),
             errored: RefCell::new(std::collections::HashSet::new()),
             value_params: RefCell::new(HashMap::new()),
             bounds: HashMap::new(),
@@ -2327,6 +2332,22 @@ fn dict_fields(g: &Globals, t: &Tm) -> Tm {
     t.map_sub(|x, _| dict_fields(g, x))
 }
 
+/// Are `d s1` and `d s2` a class's type (`C.Name t {dict}`) at two
+/// dictionaries, one of them an unknown not solved yet?
+fn class_dicts_differ(g: &Globals, d: DefId, s1: &[Elim], s2: &[Elim]) -> bool {
+    let Some((_, _, n)) = g.assoc_def(d) else { return false };
+    let dict = |sp: &[Elim]| match sp.get(n) {
+        Some(Elim::App(v, _)) if sp.len() == n + 1 => Some(force(g, v.clone())),
+        _ => None,
+    };
+    let (Some(d1), Some(d2)) = (dict(s1), dict(s2)) else { return false };
+    match (&d1, &d2) {
+        (Val::Neutral(Head::Meta(m1), _), Val::Neutral(Head::Meta(m2), _)) if m1 == m2 => false,
+        (Val::Neutral(Head::Meta(_), _), _) | (_, Val::Neutral(Head::Meta(_), _)) => true,
+        _ => false,
+    }
+}
+
 /// The unknowns in a term.
 fn metas_in(t: &Tm, out: &mut std::collections::HashSet<MetaId>) {
     if let Tm::Meta(m) = t {
@@ -2415,6 +2436,17 @@ fn unify_whnf(g: &Globals, l: usize, a: &Val, b: &Val) -> Result<(), UnifyError>
                 .or_else(|e| invert_case(g, l, *m, sp, other).unwrap_or(Err(e)))
         }
         (Val::Neutral(Head::Var(x), s1), Val::Neutral(Head::Var(y), s2)) if x == y => unify_sp(g, l, s1, s2),
+        // A class's type at two dictionaries, one not found yet: `C.Name ?u`
+        // and `C.Name s` may be equal with `?u` not `s` (two instances may
+        // give one type), so it doesn't tell `?u`, and the comparison waits
+        // until the dictionary is found (§9.8), or until nothing else can
+        // tell `?u`. At one dictionary, it is for one type.
+        (Val::Neutral(Head::Def(x), s1), Val::Neutral(Head::Def(y), s2))
+            if x == y && !g.class_types_by_args.get() && class_dicts_differ(g, *x, s1, s2) =>
+        {
+            g.postponed.borrow_mut().push((l, a.clone(), b.clone()));
+            Ok(())
+        }
         (Val::Neutral(Head::Def(x), s1), Val::Neutral(Head::Def(y), s2)) if x == y => unify_sp(g, l, s1, s2),
         (Val::Neutral(Head::Prim(p1, a1), s1), Val::Neutral(Head::Prim(p2, a2), s2)) if p1 == p2 => {
             unify_many(g, l, a1, a2)?;

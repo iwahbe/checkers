@@ -1265,7 +1265,10 @@ impl Elab {
         };
         let q = |q: &str, n: &str, s: Span| -> Option<Expr> {
             let m = mi.qualifiers.get(q)?;
-            let name = Self::sym_name_at(self.resolve_qualified(m, n, true)?, self.resolve_qualified(m, n, false)?);
+            let name = Self::sym_name_at(
+                self.resolve_qualified_from(&c.module, m, n, true)?,
+                self.resolve_qualified_from(&c.module, m, n, false)?,
+            );
             Some(var(&name, s))
         };
         let rw = Rewrite { var: &v, con: &k, qualified: &q };
@@ -1683,6 +1686,7 @@ impl Elab {
                     }
                     decls.push(Decl {
                         export: if d.export == Export::No { Export::No } else { Export::Transparent },
+                        internal: d.internal,
                         kind: DeclKind::Fn {
                             partial: false,
                             name: f.clone(),
@@ -1732,6 +1736,7 @@ impl Elab {
                         self.default_decls.insert(decls.len(), default_key(&self.cur, &name.name, &f.name));
                         decls.push(Decl {
                             export: Export::No,
+                            internal: false,
                             kind: DeclKind::Fn {
                                 partial: false,
                                 name: ident(&default_fn_name(&name.name, &f.name), at),
@@ -1751,6 +1756,7 @@ impl Elab {
                     cs.extend(arw.constraints(constraints, &[]));
                     decls.push(Decl {
                         export: if d.export == Export::No { Export::No } else { Export::Yes },
+                        internal: d.internal,
                         kind: DeclKind::Lemma {
                             name: l.clone(),
                             params: params.clone(),
@@ -1852,6 +1858,7 @@ impl Elab {
         }
         decls.push(Decl {
             export: if d.export == Export::No { Export::No } else { Export::Abstract },
+            internal: d.internal,
             kind: DeclKind::Record {
                 name: name.clone(),
                 params: params.iter().map(|p| ast::Param { polarity: None, name: p.clone() }).collect(),
@@ -2676,6 +2683,7 @@ impl Elab {
                     }
                     decls.push(Decl {
                         export: Export::No,
+                        internal: false,
                         kind: DeclKind::Fn {
                             partial: false,
                             name: ident(&gname, own_name),
@@ -2761,6 +2769,7 @@ impl Elab {
                     member_list.push((name.name.clone(), decls.len()));
                     decls.push(Decl {
                         export: Export::No,
+                        internal: false,
                         kind: DeclKind::Lemma {
                             name: ident(&gname, name_span),
                             params: all_iparams,
@@ -2816,6 +2825,7 @@ impl Elab {
                 cs.push(Constraint::Typed { name: ident(&binder.name, s), mult: ast::Mult::Many, ty: ty.clone() });
                 decls.push(Decl {
                     export: Export::No,
+                    internal: false,
                     kind: DeclKind::Lemma {
                         name: ident(&lname, Span { start: at.start, end: at.start }),
                         params: vec![ident(&binder.name, s)],
@@ -2866,6 +2876,7 @@ impl Elab {
         cs.push(Constraint::Typed { name: ident("$dict", sp), mult: ast::Mult::Many, ty: dict_ty });
         decls.push(Decl {
             export: Export::No,
+            internal: false,
             kind: DeclKind::Fn {
                 partial: false,
                 name: ident(&text, Span { start: sp.start, end: sp.start }),
@@ -3982,11 +3993,11 @@ impl Elab {
 
     /// A comparison just made waits for a dictionary (#133): remember it,
     /// to make again once the dictionary is found.
-    pub fn note_postponed(&mut self, lvl: usize, expected: &Val, actual: &Val, span: Span, names: Names) {
+    pub fn note_postponed(&mut self, lvl: usize, expected: &Val, actual: &Val, span: Span, names: Names, what: &str) {
         let any = !self.g.postponed.borrow().is_empty();
         if any {
             self.g.postponed.borrow_mut().clear();
-            self.waiting.push((lvl, expected.clone(), actual.clone(), span, names, true));
+            self.waiting.push((lvl, expected.clone(), actual.clone(), span, names, Some(what.to_string())));
         }
     }
 
@@ -4032,6 +4043,23 @@ impl Elab {
         t.map_sub(|x, n| self.reduce_assoc(lvl + n, x))
     }
 
+    /// The comparisons still waiting for a dictionary, once nothing else
+    /// can tell its type: a class's type at an unknown type compared with it
+    /// at another, `C.Name ?u` with `C.Name s`, is taken at that type, `?u`
+    /// is `s` (§9.8). Then the instances it tells are found, and what
+    /// waited for them is compared.
+    pub fn default_class_types(&mut self) {
+        if self.waiting.is_empty() && self.g.postponed.borrow().is_empty() {
+            return;
+        }
+        self.g.class_types_by_args.set(true);
+        self.retry_waiting(false);
+        self.g.class_types_by_args.set(false);
+        self.solve_instances(false);
+        self.retry_waiting(false);
+        self.solve_wanted(false);
+    }
+
     /// Make again the comparisons that waited for a dictionary. One that
     /// still waits at the `last` try is dropped: its dictionary's type was
     /// never known, which its use reports (E0285).
@@ -4041,7 +4069,7 @@ impl Elab {
         let strays: Vec<(usize, Val, Val)> = self.g.postponed.borrow_mut().drain(..).collect();
         for (l, a, b) in strays {
             let names = (0..l).map(|k| Name::from(format!("#{k}"))).collect();
-            self.waiting.push((l, a, b, self.name_span, names, false));
+            self.waiting.push((l, a, b, self.name_span, names, None));
         }
         for (l, a, b, span, names, directed) in std::mem::take(&mut self.waiting) {
             let mut r = unify(&self.g, l, &a, &b);
@@ -4064,7 +4092,7 @@ impl Elab {
                 // Expected and found: which way a value may go between a
                 // class's type with a base type and others (#360), now
                 // that its dictionary is known.
-                Ok(()) if directed && (self.based_inside(&a, l) || self.based_inside(&b, l)) => {
+                Ok(()) if directed.is_some() && (self.based_inside(&a, l) || self.based_inside(&b, l)) => {
                     let mut cx = Cx::default();
                     for n in names.to_vec() {
                         cx.bind(&n, Val::Error, Mult::Zero);
@@ -4084,7 +4112,12 @@ impl Elab {
                 Err(_) => {
                     let e = crate::core::show_marked(&self.g, &names.to_vec(), &self.reduce_assoc(l, &quote(&self.g, l, &a)));
                     let f = crate::core::show_marked(&self.g, &names.to_vec(), &self.reduce_assoc(l, &quote(&self.g, l, &b)));
-                    self.err(Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{f}`"), span));
+                    let mut d = Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{f}`"), span);
+                    // Expected and found, at what was checked.
+                    if let Some(what) = &directed {
+                        d = d.with_label(format!("{what} has type `{f}`"));
+                    }
+                    self.err(d);
                 }
             }
         }

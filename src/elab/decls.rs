@@ -188,7 +188,8 @@ impl Elab {
         // A transparent function's private helpers are visible to the prover
         // too, or its body would say nothing (#537): close the set over calls.
         // An exported function it calls is not a helper: its signature is its
-        // interface, so it stays sealed (#244).
+        // interface, so it stays sealed (#244); so does an `internal` one,
+        // as an export does within its package (§6 rule 10).
         let exported: HashSet<DefId> = m
             .decls
             .iter()
@@ -360,8 +361,8 @@ impl Elab {
             if let Some(items) = &imp.items {
                 for it in items {
                     let src = &self.modules[&path];
-                    let t = src.exported_types.contains(&it.name).then(|| src.types[&it.name]);
-                    let v = src.exported_values.contains(&it.name).then(|| src.values[&it.name]);
+                    let t = self.sees(name, &path, &it.name, true).then(|| src.types[&it.name]);
+                    let v = self.sees(name, &path, &it.name, false).then(|| src.values[&it.name]);
                     if t.is_none() && v.is_none() {
                         let mut d = Diagnostic::error(
                             "E0221",
@@ -478,7 +479,7 @@ impl Elab {
         }
         for (q, module) in &m.qualifiers {
             let Some(mi) = self.modules.get(module) else { continue };
-            for c in &mi.exported_types {
+            for c in mi.types.keys().filter(|c| self.sees(&self.cur, module, c, true)) {
                 if let Some(Sym::Ty(t)) = mi.types.get(c) {
                     classes.entry(*t).or_default().push(format!("{q}.{c}"));
                 }
@@ -496,7 +497,7 @@ impl Elab {
             let through_module = m
                 .qualifiers
                 .iter()
-                .filter(|(_, module)| **module == c.module && self.modules.get(*module).is_some_and(|mi| mi.exported_values.contains(name)))
+                .filter(|(_, module)| **module == c.module && self.sees(&self.cur, module, name, false))
                 .map(|(q, _)| format!("{q}.{name}"));
             let Some(f) = shortest(spellings.iter().map(|s| format!("{s}.{name}")).chain(through_module).collect()) else { continue };
             if best.as_ref().is_none_or(|(b, _)| (f.len(), &f) < (b.len(), b)) {
@@ -507,33 +508,43 @@ impl Elab {
         Some(format!("`{name}` is a function of the class `{class}`: write `{f}`"))
     }
 
-    /// `module` declares `name` and doesn't export it.
+    /// `module` declares `name` and the module being checked doesn't see
+    /// it: it isn't exported, nor `internal` to this package (§6 rule 10).
     pub fn declares_privately(&self, module: &str, name: &str) -> bool {
         self.modules.get(module).is_some_and(|m| {
-            (m.values.contains_key(name) && !m.exported_values.contains(name))
-                || (m.types.contains_key(name) && !m.exported_types.contains(name))
+            (m.values.contains_key(name) && !self.sees(&self.cur, module, name, false))
+                || (m.types.contains_key(name) && !self.sees(&self.cur, module, name, true))
         })
     }
 
-    /// Explain on `d` that `module` declares `name` without exporting it,
-    /// for a use in module `from`. Within one package, a `help:` names the
-    /// change to `module` that would allow the use; another package's
-    /// private names get a `note:` instead, since the fix isn't the user's
-    /// to make (the standard library, a dependency).
+    /// Whether module `from` sees the type (`ty_ns`) or value `name` that
+    /// `module` declares: exported, or `internal` and `from` in its
+    /// package (§6 rule 10).
+    pub fn sees(&self, from: &str, module: &str, name: &str, ty_ns: bool) -> bool {
+        self.modules.get(module).is_some_and(|m| m.shows(name, ty_ns, self.package_of(from) == self.package_of(module)))
+    }
+
+    /// Explain on `d` that `module` declares `name` and module `from`
+    /// doesn't see it. Within one package, a `help:` names the change to
+    /// `module` that would allow the use: `internal`, which keeps it in
+    /// the package (§6 rules 7, 10); another package's private names get a
+    /// `note:` instead, since the fix isn't the user's to make (the
+    /// standard library, a dependency).
     pub fn private_help(&self, d: Diagnostic, from: &str, module: &str, name: &str) -> Diagnostic {
         let same_package = self.package_of(from) == self.package_of(module);
-        // A constructor has no `export` of its own: it is visible exactly
-        // when its type is exported and not `abstract`.
-        let ctor_tid = match self.modules.get(module).and_then(|m| m.values.get(name)) {
+        let mi = &self.modules[module];
+        // A constructor has no visibility of its own: it is visible exactly
+        // where its type is and its type isn't `abstract`.
+        let ctor_tid = match mi.values.get(name) {
             Some(Sym::Con(c)) => Some(self.g.cons[c.0 as usize].ty),
             _ => None,
         };
         let ctor_ty = ctor_tid.map(|t| &self.g.tys[t.0 as usize]);
-        let ty_exported = |t: &TyInfo| self.modules[module].exported_types.contains(&*t.name);
-        let abstract_ty = ctor_ty.filter(|t| t.is_abstract && ty_exported(t)).and(ctor_tid).map(|t| self.named_ty(t));
-        // A constructor of a type that isn't exported, named apart from it
+        let ty_seen = |t: &TyInfo| self.sees(from, module, &t.name, true);
+        let abstract_ty = ctor_ty.filter(|t| t.is_abstract && ty_seen(t)).and(ctor_tid);
+        // A constructor of a type `from` doesn't see, named apart from it
         // (a record's constructor shares its type's name).
-        let private_ty = ctor_ty.filter(|t| !ty_exported(t) && *t.name != *name);
+        let private_ty = ctor_ty.filter(|t| !ty_seen(t) && *t.name != *name);
         // Named as `module` declares it: marked only where `from` has the
         // name too, to tell the two apart.
         let declared = |t: &TyInfo| match (ctor_tid, self.written_sym(from, &t.name, true)) {
@@ -541,31 +552,46 @@ impl Elab {
             _ => t.name.to_string(),
         };
         match (same_package, abstract_ty) {
-            (true, Some(ty)) => d.with_help(format!(
-                "`{ty}` is `export abstract` in `{module}`, so its constructors are private; drop `abstract` there to use them here"
-            )),
+            (true, Some(tid)) => {
+                let keyword = if mi.is_internal(&self.g.tys[tid.0 as usize].name, true) { "internal" } else { "export" };
+                d.with_help(format!(
+                    "`{}` is `{keyword} abstract` in `{module}`, so its constructors are private; drop `abstract` there to use them here",
+                    self.named_ty(tid)
+                ))
+            }
             (true, None) => match private_ty {
                 Some(t) if t.is_abstract => d.with_help(format!(
-                    "`{module}` declares `{}` but doesn't export it; mark it `export` without `abstract` there to use its constructor `{name}` here",
+                    "`{module}` keeps `{}` private; mark it `internal` without `abstract` there to use its constructor `{name}` here",
                     declared(t)
                 )),
                 Some(t) => d.with_help(format!(
-                    "`{module}` declares `{}` but doesn't export it; mark it `export` there to use its constructor `{name}` here",
+                    "`{module}` keeps `{}` private; mark it `internal` there to use its constructor `{name}` here",
                     declared(t)
                 )),
-                None => d.with_help(format!(
-                    "`{module}` declares `{name}` but doesn't export it; mark it `export` there to use it here"
-                )),
+                None => d.with_help(format!("`{module}` keeps `{name}` private; mark it `internal` there to use it here")),
             },
-            (false, Some(ty)) => d.with_note(format!("`{ty}` is abstract: its values come only from `{module}`'s functions")),
-            (false, None) => d.with_note(format!("`{name}` is private to `{module}`")),
+            (false, Some(tid)) => d.with_note(format!("`{}` is abstract: its values come only from `{module}`'s functions", self.named_ty(tid))),
+            (false, None) => {
+                // Internal to its package, itself or through its type.
+                let internal = mi.is_internal(name, true) || mi.is_internal(name, false) || ctor_ty.is_some_and(|t| mi.is_internal(&t.name, true));
+                if internal {
+                    d.with_note(format!("`{name}` is internal to `{}`", self.package_of(module)))
+                } else {
+                    d.with_note(format!("`{name}` is private to `{module}`"))
+                }
+            }
         }
     }
 
     pub fn resolve_qualified(&self, module: &str, name: &str, type_pos: bool) -> Option<Sym> {
+        self.resolve_qualified_from(&self.cur, module, name, type_pos)
+    }
+
+    /// `module.name` as module `from` writes it: what `from` sees.
+    pub fn resolve_qualified_from(&self, from: &str, module: &str, name: &str, type_pos: bool) -> Option<Sym> {
         let m = self.modules.get(module)?;
-        let t = m.exported_types.contains(name).then(|| m.types[name]);
-        let v = m.exported_values.contains(name).then(|| m.values[name]);
+        let t = self.sees(from, module, name, true).then(|| m.types[name]);
+        let v = self.sees(from, module, name, false).then(|| m.values[name]);
         if type_pos {
             t.or(v)
         } else {
@@ -575,7 +601,7 @@ impl Elab {
 
     // ── registration ────────────────────────────────────────────────────────
 
-    fn declare(&mut self, name: &Ident, ty_ns: bool, sym: Sym, exported: bool) {
+    fn declare(&mut self, name: &Ident, ty_ns: bool, sym: Sym, vis: Vis) {
         let me = self.modules.get_mut(&self.cur).unwrap();
         let map = if ty_ns { &mut me.types } else { &mut me.values };
         if let Some(&first) = map.get(&name.name) {
@@ -591,14 +617,15 @@ impl Elab {
             return;
         }
         map.insert(name.name.clone(), sym);
-        if exported {
-            let me = self.modules.get_mut(&self.cur).unwrap();
-            if ty_ns {
-                me.exported_types.insert(name.name.clone());
-            } else {
-                me.exported_values.insert(name.name.clone());
-            }
-        }
+        let me = self.modules.get_mut(&self.cur).unwrap();
+        let set = match (vis, ty_ns) {
+            (Vis::Private, _) => return,
+            (Vis::Public, true) => &mut me.exported_types,
+            (Vis::Public, false) => &mut me.exported_values,
+            (Vis::Package, true) => &mut me.internal_types,
+            (Vis::Package, false) => &mut me.internal_values,
+        };
+        set.insert(name.name.clone());
     }
 
     /// Index a declaration: its name, and its header as written (for hover):
@@ -678,27 +705,27 @@ impl Elab {
     fn register(&mut self, m: &ast::Module) -> Vec<Option<Sym>> {
         let mut ids = Vec::new();
         for (k_decl, d) in m.decls.iter().enumerate() {
-            let exported = d.export != Export::No;
+            let vis = Vis::of(d);
             let id = match &d.kind {
                 // The prelude's `Type` is the universe itself (#620): its
                 // declaration gives it a place and a description.
                 DeclKind::Enum { name, ctors, .. }
                     if self.cur == "std.prelude" && name.name == "Type" && ctors.is_empty() && d.export == Export::Abstract =>
                 {
-                    self.declare(name, true, Sym::Univ, exported);
+                    self.declare(name, true, Sym::Univ, vis);
                     self.index_header(index::Target::Univ, name.span, d);
                     Some(Sym::Univ)
                 }
                 DeclKind::Enum { name, params, ctors, .. } => {
                     let abstract_ = d.export == Export::Abstract;
                     let tid = self.new_ty(name, params, false, abstract_);
-                    self.declare(name, true, Sym::Ty(tid), exported);
+                    self.declare(name, true, Sym::Ty(tid), vis);
                     self.index_header(index::Target::Ty(tid), name.span, d);
                     for (tag, c) in ctors.iter().enumerate() {
                         let cid = ConId(self.g.cons.len() as u32);
                         self.g.cons.push(ConInfo { name: Rc::from(c.name.name.as_str()), ty: tid, tag, fields: Vec::new() });
                         self.g.tys[tid.0 as usize].ctors.push(cid);
-                        self.declare(&c.name, false, Sym::Con(cid), exported && !abstract_);
+                        self.declare(&c.name, false, Sym::Con(cid), vis.unless(abstract_));
                         let text = format!("{}  (of `{}`)", self.src_text(c.span).trim(), name.name);
                         self.decl_sig.insert(index::Target::Con(cid), text);
                         self.index_decl(c.name.span, index::Target::Con(cid));
@@ -712,14 +739,14 @@ impl Elab {
                 DeclKind::Record { name, params, .. } => {
                     let abstract_ = d.export == Export::Abstract;
                     let tid = self.new_ty(name, params, true, abstract_);
-                    self.declare(name, true, Sym::Ty(tid), exported);
+                    self.declare(name, true, Sym::Ty(tid), vis);
                     let cid = ConId(self.g.cons.len() as u32);
                     self.g.cons.push(ConInfo { name: Rc::from(name.name.as_str()), ty: tid, tag: 0, fields: Vec::new() });
                     self.g.tys[tid.0 as usize].ctors.push(cid);
                     // A class's dictionary is built only by instances (#615).
                     let is_class = matches!(self.decl_origin.get(k_decl), Some(super::classes::Origin::ClassRecord));
                     if !is_class {
-                        self.declare(name, false, Sym::Con(cid), exported && !abstract_);
+                        self.declare(name, false, Sym::Con(cid), vis.unless(abstract_));
                     }
                     self.index_header(index::Target::Ty(tid), name.span, d);
                     {
@@ -740,7 +767,7 @@ impl Elab {
                 }
                 DeclKind::Alias { name, .. } => {
                     let id = self.new_def(&name.name);
-                    self.declare(name, true, Sym::Def(id), exported);
+                    self.declare(name, true, Sym::Def(id), vis);
                     if self.cur == "std.prelude" {
                         use checkers_rt::array::Layout;
                         let layout = match name.name.as_str() {
@@ -775,7 +802,7 @@ impl Elab {
                 }
                 DeclKind::Fn { name, .. } | DeclKind::Lemma { name, .. } | DeclKind::Const { name, .. } => {
                     let id = self.new_def(&name.name);
-                    self.declare(name, false, Sym::Def(id), exported);
+                    self.declare(name, false, Sym::Def(id), vis);
                     let class = match &d.kind {
                         DeclKind::Lemma { .. } => "lemma",
                         DeclKind::Const { .. } => "constant",
@@ -2460,7 +2487,7 @@ impl Elab {
             let mut cx = Cx::default();
             let (mut t, ty) = self.infer(&mut cx, value);
             self.solve_deferred();
-            if name.name == "main" && d.export != Export::No && self.root.as_deref() == Some(self.cur.as_str()) {
+            if name.name == "main" && d.export != Export::No && !d.internal && self.root.as_deref() == Some(self.cur.as_str()) {
                 t = self.check_main_const(t, &ty, name.span);
             }
             let tyt = quote(&self.g, 0, &ty);
@@ -3002,7 +3029,7 @@ impl Elab {
                     }
                     let mut sig = self.signature(params, result.as_ref(), constraints);
                     let sig_failed = self.diags.len() > diags_before;
-                    if name.name == "main" && d.export != Export::No && self.root.as_deref() == Some(self.cur.as_str()) {
+                    if name.name == "main" && d.export != Export::No && !d.internal && self.root.as_deref() == Some(self.cur.as_str()) {
                         self.check_main(&sig, name.span);
                     }
                     if let Some(m) = head_meta(&sig.result) {

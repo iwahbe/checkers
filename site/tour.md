@@ -209,7 +209,7 @@ A behaviour can name several cowns and gets them all at once, so there are no lo
 
 ## Modules and packages
 
-A file is a module (`module name`); `import std.list (sorted)` brings names in. `export` makes a declaration visible; `export abstract` hides a type's constructors, so its invariants are the module's to keep. A package is a directory with a `checkers.json` naming its dependencies (git repositories, by tag); `checkers run` fetches them and records exact versions in `checkers.lock`.
+A file is a module (`module name`); `import std.list (sorted)` brings names in. `export` makes a declaration visible, `internal` only to the other modules of its package; `export abstract` hides a type's constructors, so its invariants are the module's to keep. A package is a directory with a `checkers.json` naming its dependencies (git repositories, by tag); `checkers run` fetches them and records exact versions in `checkers.lock`.
 
 ## Tools
 
