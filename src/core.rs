@@ -2506,6 +2506,26 @@ thread_local! {
 const MARK: char = '\u{1}';
 const MARK_NAME: char = '\u{2}';
 const MARK_END: char = '\u{3}';
+/// `a` or `an`, for the shown text after it, which filing a diagnostic
+/// decides (`articles`).
+pub const ARTICLE: &str = "\u{4}";
+
+/// `s` with each `ARTICLE` made `a` or `an` for the word after it.
+pub fn articles(s: &str) -> String {
+    if !s.contains(ARTICLE) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find(ARTICLE) {
+        out.push_str(&rest[..i]);
+        rest = &rest[i + ARTICLE.len()..];
+        let first = rest.chars().find(|c| !matches!(c, ' ' | '`' | '(' | '\u{1}'..='\u{4}'));
+        out.push_str(if first.is_some_and(|c| "AEIOUaeiou".contains(c)) { "an" } else { "a" });
+    }
+    out.push_str(rest);
+    out
+}
 
 /// A global as named in a message: by `show_marked`, marked with which
 /// declaration it is, so a diagnostic can tell apart two of the same name
@@ -2609,7 +2629,7 @@ pub fn marks(s: &str) -> Vec<(Marked, String)> {
 
 /// `s` with its marks dropped: each global by its name as declared.
 pub fn plain(s: &str) -> String {
-    unmark(s, &mut |_, n| n.to_string())
+    articles(&unmark(s, &mut |_, n| n.to_string()))
 }
 
 /// `s` with each marked global replaced by `name(global, its name)`.

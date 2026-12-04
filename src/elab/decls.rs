@@ -533,6 +533,12 @@ impl Elab {
         // A constructor of a type that isn't exported, named apart from it
         // (a record's constructor shares its type's name).
         let private_ty = ctor_ty.filter(|t| !ty_exported(t) && *t.name != *name);
+        // Named as `module` declares it: marked only where `from` has the
+        // name too, to tell the two apart.
+        let declared = |t: &TyInfo| match (ctor_tid, self.written_sym(from, &t.name, true)) {
+            (Some(tid), Some(_)) => self.named_ty(tid),
+            _ => t.name.to_string(),
+        };
         match (same_package, abstract_ty) {
             (true, Some(ty)) => d.with_help(format!(
                 "`{ty}` is `export abstract` in `{module}`, so its constructors are private; drop `abstract` there to use them here"
@@ -540,11 +546,11 @@ impl Elab {
             (true, None) => match private_ty {
                 Some(t) if t.is_abstract => d.with_help(format!(
                     "`{module}` declares `{}` but doesn't export it; mark it `export` without `abstract` there to use its constructor `{name}` here",
-                    ctor_tid.map(|t| self.named_ty(t)).unwrap_or_else(|| t.name.to_string())
+                    declared(t)
                 )),
                 Some(t) => d.with_help(format!(
                     "`{module}` declares `{}` but doesn't export it; mark it `export` there to use its constructor `{name}` here",
-                    ctor_tid.map(|t| self.named_ty(t)).unwrap_or_else(|| t.name.to_string())
+                    declared(t)
                 )),
                 None => d.with_help(format!(
                     "`{module}` declares `{name}` but doesn't export it; mark it `export` there to use it here"

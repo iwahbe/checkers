@@ -1111,7 +1111,7 @@ impl Elab {
                         format!("`{cname}` is a constructor of `{tname}`, but the value being matched has type `{shown}`"),
                         pat.span,
                     )
-                    .with_label(format!("expected a `{shown}` pattern"));
+                    .with_label(format!("expected {} `{shown}` pattern", super::tyeq::article(&shown)));
                     if matches!(pat.kind, PatKind::List(_) | PatKind::Cons(..)) {
                         d = d.with_help(format!(
                             "`[]` and `x :: rest` take apart a list, or a value of a type with a `{}` instance; `{shown}` has none",

@@ -925,8 +925,13 @@ impl Elab {
     }
 }
 
-/// `a` or `an`, for a word shown after it.
+/// `a` or `an`, for a word shown after it: decided when the diagnostic
+/// is filed if `word` names a declaration, whose name may be shown
+/// qualified.
 pub fn article(word: &str) -> &'static str {
+    if word.contains('\u{1}') {
+        return crate::core::ARTICLE;
+    }
     match crate::core::plain(word).trim_start_matches('(').chars().next() {
         Some(c) if "AEIOUaeiou".contains(c) => "an",
         _ => "a",

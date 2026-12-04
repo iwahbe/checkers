@@ -2,7 +2,7 @@ warning[W020]: function `stray` is never used
   --> tests/types/unused_parts.ck:16:4
    |
 16 | fn stray n -> r : n~Int, r~Int
-   |    ^^^^^ neither `main` nor an export reaches it
+   |    ^^^^^ neither `unused.main` nor an export reaches it
    = help: remove it, or export it if other modules should use it
 
 warning[W020]: function `ping` is never used

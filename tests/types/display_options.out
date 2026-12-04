@@ -1,16 +1,16 @@
-error[E0201]: type mismatch: expected `MoneyOption`, found `IntOption`
+error[E0201]: type mismatch: expected `MoneyOption`, found `string.IntOption`
   --> display_options.ck:26:16
    |
 26 |     display m [Hex]
    |                ^^^
 
-error[E0201]: type mismatch: expected `MoneyOption`, found `IntOption`
+error[E0201]: type mismatch: expected `MoneyOption`, found `string.IntOption`
   --> display_options.ck:29:24
    |
 29 |     format"{m | Cents, Hex}"
    |                        ^^^
 
-error[E0201]: type mismatch: expected `IntOption`, found `MoneyOption`
+error[E0201]: type mismatch: expected `string.IntOption`, found `MoneyOption`
   --> display_options.ck:32:17
    |
 32 |     format"{n | Cents}"
