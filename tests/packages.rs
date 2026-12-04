@@ -342,7 +342,8 @@ fn internal_declarations_stay_in_their_package() {
          error[E0206]: module `lib.shape` has no export named `twice`\n --> p.ck:7:13\n  |\n7 | check shape.twice 1 == 2\n  |             ^^^^^\n  = note: `twice` is internal to `lib`\n\n\
          error[E0206]: module `lib.shape` has no export named `Size`\n --> p.ck:8:13\n  |\n8 | check shape.Size 1 == shape.Size 1\n  |             ^^^^\n  = note: `Size` is internal to `lib`\n\n\
          error[E0206]: module `lib.shape` has no export named `Size`\n --> p.ck:8:29\n  |\n8 | check shape.Size 1 == shape.Size 1\n  |                             ^^^^\n  = note: `Size` is internal to `lib`\n\n\
-         p.ck: 4 errors, 0 warnings\n"
+         error[E0450]: cannot prove lemma `quadrupled`\n  --> p.ck:12:13\n   |\n12 |     ensures shape.quad n == 4 * n\n   |             ^^^^^^^^^^^^^^^^^^^^^ `shape.quad n == 4 * n`\n   = note: counterexample: n = 0\n   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs\n\n\
+         p.ck: 5 errors, 0 warnings\n"
     );
 }
 
