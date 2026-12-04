@@ -37,11 +37,11 @@ import cert (Step, Refl, Symm, Trans, Cong)
 # `std` has no map yet (#31). This one is a binary trie on the key: key 0
 # at the root, then key `k + 1` in the branch `k % 2`, at `k / 2`.
 
-export enum NatMap v : v~Type
+enum NatMap v : v~Type
     Empty
     Branch here zero one : here~Option v, zero~NatMap v, one~NatMap v
 
-export fn get m k -> r : m~NatMap v, k~Nat, r~Option v
+fn get m k -> r : m~NatMap v, k~Nat, r~Option v
     decreasing k
     match m
         Empty                -> None
@@ -53,7 +53,7 @@ export fn get m k -> r : m~NatMap v, k~Nat, r~Option v
             else
                 get one ((k - 1) / 2)
 
-export fn put m k x -> r : m~NatMap v, k~Nat, x~v, r~NatMap v
+fn put m k x -> r : m~NatMap v, k~Nat, x~v, r~NatMap v
     decreasing k
     match m
         Empty                ->
@@ -108,8 +108,6 @@ export abstract record Egraph
     members~NatMap (List Nat)
     # Each class's uses: the applications with an argument in it.
     uses~NatMap (List Nat)
-    # The heads of the terms that are an argument, by `head_key`.
-    arg_heads~NatMap Bool
     # Applications by `hash` of their head and their arguments' classes:
     # to find congruent ones. Entries go stale as classes merge; a lookup
     # compares the signature again.
@@ -120,25 +118,22 @@ export abstract record Egraph
     complete~Bool
 
 export fn empty -> g : g~Egraph
-    Egraph 0 Empty Empty [] Empty Empty Empty Empty Empty Empty True
+    Egraph 0 Empty Empty [] Empty Empty Empty Empty Empty True
 
 fn with_leaves g x -> r : g~Egraph, x~List Nat, r~Egraph
-    Egraph g.count g.nodes g.apps x g.root g.members g.uses g.arg_heads g.sigs g.forest g.complete
+    Egraph g.count g.nodes g.apps x g.root g.members g.uses g.sigs g.forest g.complete
 
 fn with_apps g x -> r : g~Egraph, x~NatMap (List Nat), r~Egraph
-    Egraph g.count g.nodes x g.leaves g.root g.members g.uses g.arg_heads g.sigs g.forest g.complete
+    Egraph g.count g.nodes x g.leaves g.root g.members g.uses g.sigs g.forest g.complete
 
 fn with_uses g x -> r : g~Egraph, x~NatMap (List Nat), r~Egraph
-    Egraph g.count g.nodes g.apps g.leaves g.root g.members x g.arg_heads g.sigs g.forest g.complete
-
-fn with_arg_heads g x -> r : g~Egraph, x~NatMap Bool, r~Egraph, r.count == g.count
-    Egraph g.count g.nodes g.apps g.leaves g.root g.members g.uses x g.sigs g.forest g.complete
+    Egraph g.count g.nodes g.apps g.leaves g.root g.members x g.sigs g.forest g.complete
 
 fn with_sigs g x -> r : g~Egraph, x~NatMap (List Nat), r~Egraph, r.count == g.count
-    Egraph g.count g.nodes g.apps g.leaves g.root g.members g.uses g.arg_heads x g.forest g.complete
+    Egraph g.count g.nodes g.apps g.leaves g.root g.members g.uses x g.forest g.complete
 
 fn incomplete g -> r : g~Egraph, r~Egraph, r.count == g.count
-    Egraph g.count g.nodes g.apps g.leaves g.root g.members g.uses g.arg_heads g.sigs g.forest False
+    Egraph g.count g.nodes g.apps g.leaves g.root g.members g.uses g.sigs g.forest False
 
 fn node g k -> r : g~Egraph, k~Nat, r~Option Node
     get g.nodes k
@@ -181,31 +176,6 @@ export fn args_of g k -> r : g~Egraph, k~Nat, r~Option (List Nat)
                 Some (_, ks) -> Some ks
                 None         -> None
         None   -> None
-
-# Whether the term numbered `k`, or one in its class, is an argument of
-# an application of the e-graph (before any merge: whether it is one).
-export fn is_argument g k -> r : g~Egraph, k~Nat, r~Bool
-    get_or g.uses (find g k) [] != []
-
-# Whether a term that is an argument has a head with `h`'s `head_key`.
-export fn argument_head g h -> r : g~Egraph, h~Head, r~Bool
-    get_or g.arg_heads (head_key h) False
-
-# A key for each head: `head_code`, but each operation its own. Two heads
-# may share one (`mix` reduces it).
-export fn head_key h -> r : h~Head, r~Nat
-    match h
-        Prim o -> mix 11 (op_code o OPS 0)
-        _      -> head_code h
-
-let OPS = [term.Not, term.And, term.Or, term.Implies, term.Ite, term.Eq, term.Add, term.Sub, term.Neg, term.Mul, term.Div, term.Mod, term.Lt,
-           term.Le, term.Gt, term.Ge, term.Select, term.Store, term.MapAdd, term.SeqLen, term.SeqNth, term.SeqUnit, term.SeqConcat,
-           term.SeqExtract]
-
-fn op_code o ops k -> r : o~term.Op, ops~List term.Op, k~Nat, r~Nat
-    match ops
-        []        -> k
-        p :: rest -> if p == o then k else op_code o rest (k + 1)
 
 # The number of `t`, if the e-graph has it; it adds nothing. It looks at
 # each subterm of `t` once.
@@ -295,23 +265,13 @@ fn find_leaf g t cands -> r : g~Egraph, t~Term, cands~List Nat, r~Option Nat
 
 # A new term numbered `k`, in a class of its own.
 fn with_node g k n -> r : g~Egraph, k~Nat, n~Node, r~Egraph
-    Egraph (k + 1) (put g.nodes k n) g.apps g.leaves (put g.root k k) (put g.members k [k]) g.uses g.arg_heads g.sigs g.forest g.complete
+    Egraph (k + 1) (put g.nodes k n) g.apps g.leaves (put g.root k k) (put g.members k [k]) g.uses g.sigs g.forest g.complete
 
 fn new_app g t h ks -> r : g~Egraph, t~Term, h~Head, ks~List Nat, r~(Egraph, Nat)
     let k = g.count
     let g1 = with_node g k (Node t (Some (h, ks)))
     let g2 = with_uses (with_apps g1 (put g1.apps (hash h ks) (k :: get_or g1.apps (hash h ks) []))) (add_uses g1.uses (classes g1 ks) k)
-    let g3 = with_arg_heads g2 (argument_heads g1 ks g2.arg_heads)
-    (settle g3 [k] (g3.count + 1), k)
-
-# The heads of the terms numbered `ks` marked in `m`.
-fn argument_heads g ks m -> r : g~Egraph, ks~List Nat, m~NatMap Bool, r~NatMap Bool
-    match ks
-        []        -> m
-        k :: rest ->
-            match term_of g k
-                App h _ -> argument_heads g rest (put m (head_key h) True)
-                _       -> argument_heads g rest m
+    (settle g2 [k] (g2.count + 1), k)
 
 fn classes g ks -> r : g~Egraph, ks~List Nat, r~List Nat
     match ks
@@ -414,7 +374,7 @@ fn join g a b ra rb ma mb why -> r : g~Egraph, a~Nat, b~Nat, ra~Nat, rb~Nat, ma~
     let ub = get_or g.uses rb []
     let members = put g.members rb (ma ++ mb)
     let uses = put g.uses rb (ua ++ ub)
-    let g1 = Egraph g.count g.nodes g.apps g.leaves root members uses g.arg_heads g.sigs forest (g.complete and rerooted)
+    let g1 = Egraph g.count g.nodes g.apps g.leaves root members uses g.sigs forest (g.complete and rerooted)
     enter g1 ua
 
 fn relabel root ks r -> out : root~NatMap Nat, ks~List Nat, r~Nat, out~NatMap Nat

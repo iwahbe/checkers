@@ -1832,7 +1832,7 @@ ck.syntax/23e79d6f591d90af	unknown(incomplete)/sat
 ck.syntax/2546b73c0213ba1a	valid/unsat
 ck.syntax/25dd59867ee03567	valid/unsat
 ck.syntax/262bdfeb67895db2	unknown(incomplete)/sat
-ck.syntax/26d69661be02d217	unknown(out-of-work)/sat
+ck.syntax/26d69661be02d217	unknown(incomplete)/sat
 ck.syntax/2878c75c3f1ec7f3	unknown(incomplete)/sat
 ck.syntax/28f562fd0a8b970c	valid/unsat
 ck.syntax/293ba5aaf6b1da0e	valid/unsat
@@ -6481,7 +6481,7 @@ std.json/4ffd2d4067518269	valid/unsat
 std.json/503fcf19db1447cc	valid/unsat
 std.json/5047af6fd69822c5	unknown(incomplete)/unsat
 std.json/5055109b79f1fcec	unknown(incomplete)/unsat
-std.json/50665fbb873c6dba	valid/unsat
+std.json/50665fbb873c6dba	unknown(out-of-work)/unsat
 std.json/50857f10973d459e	valid/unsat
 std.json/508fa69d5c63bc2e	unknown(incomplete)/unsat
 std.json/50e051cc814ce3ab	valid/unsat
@@ -6514,7 +6514,7 @@ std.json/5932a590c2a6cd49	unknown(incomplete)/sat
 std.json/59b18725b51641ad	unknown(incomplete)/unsat
 std.json/59c80de60e8ec1ad	valid/unsat
 std.json/5a27ac39f5d091a0	valid/unsat
-std.json/5a3c0a371835d734	valid/unsat
+std.json/5a3c0a371835d734	unknown(out-of-work)/unsat
 std.json/5a9ab52c5032a6b0	unknown(incomplete)/unsat
 std.json/5aa0a531e3b0207e	unknown(incomplete)/unsat
 std.json/5abce98635f566bb	valid/unsat

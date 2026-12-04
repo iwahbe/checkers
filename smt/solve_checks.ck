@@ -360,7 +360,7 @@ check worked SIX_LEAF 100000 == 224
 let FLAG = b"(set-logic ALL)(declare-datatypes ((B 0)) (((mk (flag Bool)))))(declare-const x B)(declare-const p Bool)(assert (= x (mk p)))(assert (not (= (flag x) p)))(check-sat)"
 
 check solved FLAG 100000 == Proved
-check worked FLAG 100000 == 973
+check worked FLAG 100000 == 967
 
 # Equalities between selections from terms of a deep sort: finding their
 # sort (`term.sort_cost`: the selector's field instantiated) costs more as

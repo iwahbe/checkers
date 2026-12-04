@@ -1,6 +1,6 @@
-; An equality of `Bool`s whose sides aren't arguments, given to the
-; e-graph because their heads `h` and `k` are arguments' heads: `(h u)`
-; is `(h v)` and `(k w)` is `(k z)`, so `(f (h v))` is `(f (k z))`.
+; An equality of `Bool`s whose sides aren't arguments: `(h u)` is
+; `(h v)` and `(k w)` is `(k z)` by congruence, so `(f (h v))` is
+; `(f (k z))`.
 (set-logic ALL)
 (declare-fun f (Bool) Int)
 (declare-fun h (Int) Bool)

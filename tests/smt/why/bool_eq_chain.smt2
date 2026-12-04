@@ -1,6 +1,6 @@
 ; Equalities of `Bool`s given to the e-graph: `p = q`, `q = s` and
-; `s = r` make `(f p)` and `(f r)` equal. The middle one has no side that
-; is an argument, and is given too, through the sides it shares.
+; `s = r` make `(f p)` and `(f r)` equal, through `s`, which is no
+; argument.
 (set-logic ALL)
 (declare-fun f (Bool) Int)
 (declare-const p Bool)
