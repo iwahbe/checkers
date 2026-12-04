@@ -10,35 +10,35 @@ import std.char
 import std.list (contains)
 import ck.text
 
-export record Version
+internal record Version
     major~Nat
     minor~Nat
     patch~Nat
 
-export enum Source
+internal enum Source
     Git url version : url~String, version~Version
     Path dir        : dir~String
 
-export record Dep
+internal record Dep
     name~PackageName
     source~Source
 
-export record Manifest
+internal record Manifest
     name~PackageName
     toolchain~Version
     deps~List Dep
 
 # What `checkers.lock` records about one package of the build.
-export enum Pinned
+internal enum Pinned
     PinnedGit url version commit : url~String, version~Version, commit~String
     PinnedPath dir               : dir~String
 
-export record Locked
+internal record Locked
     name~PackageName
     pin~Pinned
 
 # A problem in a JSON file: the byte it is at, and what it is.
-export record Problem
+internal record Problem
     pos~Nat
     message~String
 
@@ -72,17 +72,17 @@ fn read_version b strict -> r : b~Bytes, strict~Bool, r~Option Version
                         None           -> None
 
 # `MAJOR.MINOR.PATCH`, three numbers without leading zeros.
-export fn parse_version s -> r : s~String, r~Option Version
+internal fn parse_version s -> r : s~String, r~Option Version
     read_version (string.bytes s) True
 
 check parse_version "1.2.3" == Some (Version 1 2 3) and parse_version "0.10.0" == Some (Version 0 10 0)
 check parse_version "01.2.3" == None and parse_version "1.01.0" == None and parse_version "1.2.03" == None
 check parse_version "00.0.0" == None and parse_version "1.2" == None and parse_version "1.2.3.4" == None
 
-export fn show v -> s : v~Version, s~String
+internal fn show v -> s : v~Version, s~String
     string.format"{v.major}.{v.minor}.{v.patch}"
 
-export fn older a b -> r : a~Version, b~Version, r~Bool
+internal fn older a b -> r : a~Version, b~Version, r~Bool
     a.major < b.major
         or (a.major == b.major and (a.minor < b.minor or (a.minor == b.minor and a.patch < b.patch)))
 
@@ -148,7 +148,7 @@ partial fn find b i path last value -> r : b~Bytes, i~Nat, path~List String, las
 
 # Where the member at `path` is written in `src`: its key (the start of the
 # file for `[]`, the nearest enclosing member if there is none).
-export partial fn locate src path -> pos : src~Bytes, path~List String, pos~Nat
+internal partial fn locate src path -> pos : src~Bytes, path~List String, pos~Nat
     find src (space src 0) path (space src 0) False
 
 # Where the value of the member at `path` starts in `src` (where `locate`
@@ -168,7 +168,7 @@ fn lines src pos i line col -> r : src~Bytes, pos~Nat, i~Nat, i <= len src, line
         lines src pos (i + 1) line (col + 1)
 
 # `FILE:LINE:COL: message`.
-export fn describe file src p -> s : file~String, src~Bytes, p~Problem, s~String
+internal fn describe file src p -> s : file~String, src~Bytes, p~Problem, s~String
     let (line, col) = lines src p.pos 0 1 1
     string.format"{file}:{line}:{col}: {p.message}"
 
@@ -208,15 +208,15 @@ fn name_from b i -> r : b~Bytes, i~Nat, i <= len b, r~Bool
     if i >= len b then True else name_byte b[i] (i == 0) and name_from b (i + 1)
 
 # Lower-case letters, digits and `_`, starting with a letter.
-export fn valid_name s -> r : s~String, r~Bool
+internal fn valid_name s -> r : s~String, r~Bool
     let b = string.bytes s
     len b > 0 and name_from b 0
 
 # A package's name: lower-case letters, digits and `_`, starting with a letter.
-export type PackageName = s~String, valid_name s
+internal type PackageName = s~String, valid_name s
 
 # The standard library's package, `std` (#603), is a `PackageName`.
-export lemma std_is_a_name
+internal lemma std_is_a_name
     ensures valid_name "std"
 
 partial fn at src path msg -> r : src~Bytes, path~List String, msg~String, r~Problem
@@ -311,7 +311,7 @@ partial fn manifest src fields -> r : src~Bytes, fields~List (String, Json), r~R
                                     Some _        -> Err (at src ["dependencies"] "`dependencies` must be an object")
 
 # Read `checkers.json`.
-export partial fn read src -> r : src~Bytes, r~Result Problem Manifest
+internal partial fn read src -> r : src~Bytes, r~Result Problem Manifest
     match json.parse src
         Err e           -> Err (Problem e.pos (syntax e.kind))
         Ok (Obj fields) -> manifest src fields
@@ -346,7 +346,7 @@ partial fn pins src members acc -> r : src~Bytes, members~List (String, Json), a
                 Err p -> Err p
 
 # Read `checkers.lock`.
-export partial fn read_lock src -> r : src~Bytes, r~Result Problem (List Locked)
+internal partial fn read_lock src -> r : src~Bytes, r~Result Problem (List Locked)
     match json.parse src
         Err e           -> Err (Problem e.pos (syntax e.kind))
         Ok (Obj fields) -> pins src fields []
@@ -362,7 +362,7 @@ fn pin_line l -> s : l~Locked, s~String
     "  " ++ quote l.name ++ ": " ++ body
 
 # `checkers.lock`'s text, one package per line, in the order given.
-export fn render_lock ls -> s : ls~List Locked, s~String
+internal fn render_lock ls -> s : ls~List Locked, s~String
     match ls
         [] -> "{}\n"
         _  -> "{\n" ++ list.join ",\n" (list.map pin_line ls) ++ "\n}\n"

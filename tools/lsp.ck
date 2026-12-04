@@ -27,7 +27,7 @@ import ck.text as tx
 import ck.format as formatter
 import ck.syntax
 
-export let VERSION = "0.1.0"
+internal let VERSION = "0.1.0"
 
 # ── State ────────────────────────────────────────────────────────────────────
 
@@ -1351,8 +1351,8 @@ partial fn begin input c -> r : input~File, c~Caps, r~Io (ExitCode, File)
 # `checkers lsp`: serve on standard input and output, running `ckc` (with
 # `flags`, a package's) for checks. `main` is a behaviour on its own fiber
 # (#610), so the checks' behaviours run while this loop waits for input.
-export partial fn run ckc flags term fs p sched -> code : ckc~Bytes, flags~List String, term~Term, fs~Fs, p~Proc,
-                                                          sched~Sched, code~Io ExitCode
+internal partial fn run ckc flags term fs p sched -> code : ckc~Bytes, flags~List String, term~Term, fs~Fs, p~Proc,
+                                                            sched~Sched, code~Io ExitCode
     do
         out <- cown.new () sched
         shared <- cown.new (Shared [] [] [] False) sched

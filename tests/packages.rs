@@ -273,7 +273,8 @@ fn ckc_package_flags_and_messages() {
 }
 
 /// A total function may not call a dependency's `partial` function, as it
-/// may not call one of its own module (E0302).
+/// may not call one of its own module (E0302). `down` is imported only
+/// through its module, so the message names it `loop.down` (SPEC §6 rule 8).
 #[test]
 fn a_dependencys_partial_function() {
     let w = World::new("partial");
@@ -283,13 +284,13 @@ fn a_dependencys_partial_function() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         text(&out.stderr),
-        "error[E0302]: `down` is `partial`, so `total` cannot call it\n --> p.ck:6:5\n  |\n6 |     loop.down n\n  |     ^^^^^^^^^\n  = help: mark `total` as `partial fn` too\n\np.ck: 1 error, 0 warnings\n"
+        "error[E0302]: `loop.down` is `partial`, so `total` cannot call it\n --> p.ck:6:5\n  |\n6 |     loop.down n\n  |     ^^^^^^^^^\n  = help: mark `total` as `partial fn` too\n\np.ck: 1 error, 0 warnings\n"
     );
 }
 
 /// A name another package declares without exporting gets a `note:`, not
 /// advice to change that package; within the dependency itself, the `help:`
-/// to export it is still given (SPEC §6).
+/// to mark it `internal` is still given (SPEC §6).
 #[test]
 fn another_packages_private_names_get_a_note() {
     let w = World::new("private");
@@ -306,10 +307,43 @@ fn another_packages_private_names_get_a_note() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         text(&out.stderr),
-        "error[E0206]: module `lib.shape` has no export named `secret`\n --> <lib>/twice.ck:6:11\n  |\n6 |     shape.secret (n + n)\n  |           ^^^^^^\n  = help: `lib.shape` declares `secret` but doesn't export it; mark it `export` there to use it here\n\n\
+        "error[E0206]: module `lib.shape` has no export named `secret`\n --> <lib>/twice.ck:6:11\n  |\n6 |     shape.secret (n + n)\n  |           ^^^^^^\n  = help: `lib.shape` keeps `secret` private; mark it `internal` there to use it here\n\n\
          error[E0204]: unknown name `Measured`\n --> p.ck:8:5\n  |\n8 |     Measured 3\n  |     ^^^^^^^^ not found\n  = note: `Size` is abstract: its values come only from `lib.shape`'s functions\n\n\
          error[E0206]: module `lib.shape` has no export named `secret`\n  --> p.ck:10:13\n   |\n10 | check shape.secret 1 == 1\n   |             ^^^^^^\n   = note: `secret` is private to `lib.shape`\n\n\
          p.ck: 3 errors, 0 warnings\n"
+    );
+}
+
+/// A package's `internal` declarations are seen by its own modules, as
+/// exports are, and are private to every other package: an unknown name
+/// whose note says it is internal to its package. A transparent body that
+/// calls an `internal` function shows that function's body only where it is
+/// `internal transparent` itself, as for an export (SPEC §6 rule 10).
+#[test]
+fn internal_declarations_stay_in_their_package() {
+    let w = World::new("internal");
+    w.write(
+        "lib/shape.ck",
+        "module shape\n\ninternal fn twice n -> m : n~Nat, m~Nat\n    n + n\n\ninternal transparent fn thrice n -> m : n~Nat, m~Nat\n    n + n + n\n\ninternal record Size\n    n~Nat\n\nexport transparent fn quad n -> m : n~Nat, m~Nat\n    twice (twice n)\n\nexport transparent fn six n -> m : n~Nat, m~Nat\n    thrice (n + n)\n",
+    );
+    w.write(
+        "lib/area.ck",
+        "module area\n\nimport shape (twice, Size)\nimport shape as s\n\nexport fn area n -> m : n~Nat, m~Nat\n    let z = Size n\n    twice z.n\n\ncheck s.twice 2 == 4\n",
+    );
+    w.write(
+        "prog/p.ck",
+        "module p\n\nimport lib.shape (twice)\nimport lib.shape\nimport lib.area\n\ncheck shape.twice 1 == 2\ncheck shape.Size 1 == shape.Size 1\ncheck area.area 1 == 2\n\nlemma quadrupled n : n~Nat\n    ensures shape.quad n == 4 * n\n\nlemma sixfold n : n~Nat\n    ensures shape.six n == 6 * n\n",
+    );
+    let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "error[E0221]: module `lib.shape` has no export named `twice`\n --> p.ck:3:19\n  |\n3 | import lib.shape (twice)\n  |                   ^^^^^\n  = note: `twice` is internal to `lib`\n\n\
+         error[E0206]: module `lib.shape` has no export named `twice`\n --> p.ck:7:13\n  |\n7 | check shape.twice 1 == 2\n  |             ^^^^^\n  = note: `twice` is internal to `lib`\n\n\
+         error[E0206]: module `lib.shape` has no export named `Size`\n --> p.ck:8:13\n  |\n8 | check shape.Size 1 == shape.Size 1\n  |             ^^^^\n  = note: `Size` is internal to `lib`\n\n\
+         error[E0206]: module `lib.shape` has no export named `Size`\n --> p.ck:8:29\n  |\n8 | check shape.Size 1 == shape.Size 1\n  |                             ^^^^\n  = note: `Size` is internal to `lib`\n\n\
+         error[E0450]: cannot prove lemma `quadrupled`\n  --> p.ck:12:13\n   |\n12 |     ensures shape.quad n == 4 * n\n   |             ^^^^^^^^^^^^^^^^^^^^^ `shape.quad n == 4 * n`\n   = note: counterexample: n = 0\n   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs\n\n\
+         p.ck: 5 errors, 0 warnings\n"
     );
 }
 

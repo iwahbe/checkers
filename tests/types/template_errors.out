@@ -9,7 +9,7 @@ error[E0201]: type mismatch: expected `Mode`, found `Style`
   --> template_errors.ck:58:21
    |
 58 |     page"<p>{name | Bold}</p>"
-   |                     ^^^^
+   |                     ^^^^ this expression has type `Style`
 
 error[E0284]: no instance of `Template` for `Int`: `count` isn't a template's tag
   --> template_errors.ck:61:5

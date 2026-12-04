@@ -52,7 +52,7 @@ check first_char "€x" == Some c'€'
 fn shorter xs -> r : Seq s, xs~s, r~Bool, r
     match xs
         []        -> True
-        _ :: rest -> Seq.size rest < Seq.size xs
+        _ :: rest -> size rest < size xs
 
 # On a list, a `match` is unchanged: its constructors and these patterns
 # mix as before.

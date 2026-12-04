@@ -20,8 +20,8 @@ instance Token Tok Tok
         v
 
 fn tree self top xs -> r : Seq s, Token (Seq.Elem s) Tok,
-                           self~(ys~s -> sr~Result Unit (Tree, s), Seq.size ys < Seq.size top, consumed sr ys),
-                           top~ghost s, xs~s, Seq.size xs <= Seq.size top, r~Result Unit (Tree, s), consumed r xs
+                           self~(ys~s -> sr~Result Unit (Tree, s), size ys < size top, consumed sr ys),
+                           top~ghost s, xs~s, size xs <= size top, r~Result Unit (Tree, s), consumed r xs
     match xs
         x :: rest ->
             match token x Tok

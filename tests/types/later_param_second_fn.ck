@@ -8,13 +8,13 @@ fn both f g n -> r : f~(i~Int -> Int, i < n), g~(i~Int -> Int, i < n), n~Int, r~
 fn pass_both f g n -> r : f~(i~Int -> Int, i < n), g~(i~Int -> Int, i < n), n~Int, r~Int
     both f g n
 
-# The refinements call a class's function (`Seq.size`).
-fn both_sized f g xs -> r : Seq s, f~(ys~s -> Int, Seq.size ys < Seq.size xs),
-                            g~(ys~s -> Int, Seq.size ys < Seq.size xs), xs~s, r~Int
+# The refinements call a class's function (`size`).
+fn both_sized f g xs -> r : Seq s, f~(ys~s -> Int, size ys < size xs),
+                            g~(ys~s -> Int, size ys < size xs), xs~s, r~Int
     0
 
-fn pass_both_sized f g xs -> r : Seq s, f~(ys~s -> Int, Seq.size ys < Seq.size xs),
-                                 g~(ys~s -> Int, Seq.size ys < Seq.size xs), xs~s, r~Int
+fn pass_both_sized f g xs -> r : Seq s, f~(ys~s -> Int, size ys < size xs),
+                                 g~(ys~s -> Int, size ys < size xs), xs~s, r~Int
     both_sized f g xs
 
 # `both_wide` may call `g` at `n`, which `pass_wide`'s `g` doesn't accept.
@@ -24,10 +24,10 @@ fn both_wide f g n -> r : f~(i~Int -> Int, i < n), g~(i~Int -> Int, i <= n), n~I
 fn pass_wide f g n -> r : f~(i~Int -> Int, i < n), g~(i~Int -> Int, i < n), n~Int, r~Int
     both_wide f g n
 
-fn both_wide_sized f g xs -> r : Seq s, f~(ys~s -> Int, Seq.size ys < Seq.size xs),
-                                 g~(ys~s -> Int, Seq.size ys <= Seq.size xs), xs~s, r~Int
+fn both_wide_sized f g xs -> r : Seq s, f~(ys~s -> Int, size ys < size xs),
+                                 g~(ys~s -> Int, size ys <= size xs), xs~s, r~Int
     0
 
-fn pass_wide_sized f g xs -> r : Seq s, f~(ys~s -> Int, Seq.size ys < Seq.size xs),
-                                 g~(ys~s -> Int, Seq.size ys < Seq.size xs), xs~s, r~Int
+fn pass_wide_sized f g xs -> r : Seq s, f~(ys~s -> Int, size ys < size xs),
+                                 g~(ys~s -> Int, size ys < size xs), xs~s, r~Int
     both_wide_sized f g xs

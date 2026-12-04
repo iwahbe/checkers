@@ -332,7 +332,8 @@ impl Own {
         let name = module.name.as_ref()?.dotted();
         let mut names = Vec::new();
         for d in &module.decls {
-            if d.export == Export::No {
+            // Not an `internal` one: a sample shows the module's interface.
+            if d.export == Export::No || d.internal {
                 continue;
             }
             let n = match &d.kind {

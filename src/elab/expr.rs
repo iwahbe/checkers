@@ -898,8 +898,7 @@ impl Elab {
                     if matches!(e.kind, ExprKind::Auto) {
                         // The goal as written, its names as the module refers to them.
                         let cur = self.cur.clone();
-                        let locals: Vec<&str> = cx.locals.iter().map(|l| &*l.name).collect();
-                        let text = self.mark_written(&cur, &text, false, &locals);
+                        let text = self.mark_written_by(&cur, &text, false, &|w| cx.lookup(w).is_some());
                         self.oblige(cx, e.span, ObKind::Auto, text, goal, None);
                     } else {
                         self.admits.push(Admit { module: self.cur.clone(), span: e.span, what: format!("admit: {text}") });
@@ -1348,6 +1347,9 @@ impl Elab {
             if cx.lookup(n).is_none() {
                 if let Some(Sym::Len) = self.resolve(n, false) {
                     let (at, aty) = self.infer(cx, args[0]);
+                    // Its operand's type, which says how it is computed: a
+                    // string's characters, other sequences' elements.
+                    let ty_tm = quote(&self.g, cx.lvl(), &aty);
                     self.deferred.push(Deferred {
                         givens: self.givens.clone(),
                         ty: aty,
@@ -1360,7 +1362,7 @@ impl Elab {
                         lit: None,
                         site: None,
                     });
-                    let r = (Tm::PrimApp(Prim::Len, vec![at]), self.nat());
+                    let r = (Tm::PrimApp(Prim::Len, vec![at, ty_tm]), self.nat());
                     return self.apply_rest(cx, r, &args[1..], e.span);
                 }
             }
@@ -3387,7 +3389,8 @@ impl Elab {
         let Some(Sym::Def(m)) = prelude.values.get(method).copied() else { return None };
         let t = self.force(ty);
         let found = match &t {
-            Val::TyCon(id, _) if Some(*id) == self.g.well_known.int => false,
+            // A number's or a size's comparisons are built in (§5.3).
+            Val::TyCon(id, _) if Some(*id) == self.g.well_known.int || Some(*id) == self.g.well_known.size => false,
             Val::TyCon(id, _) => self.instances.contains_key(&(ctid, super::classes::HeadKey::Ty(*id))),
             Val::TupleTy(xs) if xs.is_empty() => self.instances.contains_key(&(ctid, super::classes::HeadKey::Unit)),
             Val::TupleTy(xs) if xs.len() >= 2 => self.instances.contains_key(&(ctid, super::classes::HeadKey::Pair)),
@@ -3630,7 +3633,7 @@ impl Elab {
         // its module's qualifier.
         if let Some(cd) = self.class_named(x, Some(cx)).and_then(|t| self.class_defs.get(&t).cloned()) {
             let tid = cd.tid;
-            let member = self.modules.get(&cd.module).and_then(|m| m.values.get(&name.name)).copied();
+            let member = self.class_fn_sym(&cd.module, &name.name);
             if let Some(acc) = self.assoc_defs.get(&(tid, name.name.clone())).copied() {
                 return self.assoc_without_types(tid, acc, x, name, span);
             }
@@ -4407,7 +4410,7 @@ impl Elab {
         let homes = [self.g.tys[b.0 as usize].module.to_string(), self.g.tys[l.0 as usize].module.to_string()];
         for home in homes {
             let Some(mi) = self.modules.get(&home) else { continue };
-            let mut names: Vec<&String> = mi.values.keys().filter(|n| home == self.cur || mi.exported_values.contains(*n)).collect();
+            let mut names: Vec<&String> = mi.values.keys().filter(|n| home == self.cur || self.sees(&self.cur, &home, n, false)).collect();
             names.sort();
             let found: Vec<String> = names
                 .into_iter()

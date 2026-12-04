@@ -37,7 +37,7 @@ pub fn parse_with_place(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>, Option<
 pub enum PlaceKind {
     /// The start of a declaration; `first`: none before it (so `import` too).
     Top { first: bool },
-    /// After `export`.
+    /// After `export` or `internal`.
     Export,
     /// The start of a statement; `first`: a function body's first (`decreasing`).
     Stmt { first: bool },
@@ -411,7 +411,19 @@ impl Parser {
 
     fn decl(&mut self) -> PResult<Decl> {
         let start = self.span();
-        let export = if self.eat_kw(Kw::Export) {
+        // `export` or `internal` (§6 rule 10), and which was written.
+        let vis = [Kw::Export, Kw::Internal].into_iter().find(|k| self.eat_kw(*k)).map(|k| (k, self.prev_span()));
+        let export = if let Some((kw, at)) = vis {
+            // Both, in either order: one error, the first kept.
+            let other = if kw == Kw::Export { Kw::Internal } else { Kw::Export };
+            if self.eat_kw(other) {
+                self.diags.push(
+                    Diagnostic::error("E0129", "a declaration is either `export` or `internal`, not both", self.prev_span())
+                        .with_label(format!("`{}` too", other.as_str()))
+                        .with_secondary(at, format!("`{}` here", kw.as_str()))
+                        .with_help("keep one: `export` shows it to every importer, `internal` only to the other modules of its package"),
+                );
+            }
             self.mark(PlaceKind::Export);
             if self.eat_kw(Kw::Abstract) {
                 Export::Abstract
@@ -423,6 +435,7 @@ impl Parser {
         } else {
             Export::No
         };
+        let keyword = vis.map_or("export", |(k, _)| k.as_str());
         let kind = match self.peek() {
             Tok::Kw(Kw::Fn) | Tok::Kw(Kw::Partial) => self.fn_decl()?,
             Tok::Kw(Kw::Enum) => self.enum_decl()?,
@@ -439,10 +452,12 @@ impl Parser {
                 DeclKind::Check { expr }
             }
             Tok::Kw(Kw::Instance) => {
-                self.diags.push(
-                    Diagnostic::error("E0120", "an instance is not exported: it is visible wherever its class and type are", start)
-                        .with_help("remove `export`"),
-                );
+                let msg = if keyword == "export" {
+                    "an instance is not exported: it is visible wherever its class and type are"
+                } else {
+                    "an instance is not `internal`: it is visible wherever its class and type are"
+                };
+                self.diags.push(Diagnostic::error("E0120", msg, start).with_help(format!("remove `{keyword}`")));
                 self.instance_decl()?
             }
             _ => return Err(self.error_here("a declaration (`fn`, `enum`, `record`, `type`, `lemma`, `let`, `class`, `instance`, `check`)")),
@@ -450,14 +465,15 @@ impl Parser {
         if matches!(export, Export::Abstract) && !matches!(kind, DeclKind::Enum { .. } | DeclKind::Record { .. }) {
             self.diags.push(Diagnostic::error(
                 "E0104",
-                "`export abstract` applies only to `enum` and `record`",
+                format!("`{keyword} abstract` applies only to `enum` and `record`"),
                 start,
             ));
         }
         if matches!(export, Export::Transparent) && !matches!(kind, DeclKind::Fn { .. }) {
-            self.diags.push(Diagnostic::error("E0105", "`export transparent` applies only to `fn`", start));
+            self.diags.push(Diagnostic::error("E0105", format!("`{keyword} transparent` applies only to `fn`"), start));
         }
-        Ok(Decl { export, kind, span: start.to(self.prev_span()) })
+        let internal = vis.is_some_and(|(k, _)| k == Kw::Internal);
+        Ok(Decl { export, internal, kind, span: start.to(self.prev_span()) })
     }
 
     fn names_until_header_end(&mut self) -> Vec<Ident> {

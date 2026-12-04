@@ -526,6 +526,12 @@ fn concat_own(a: W, b: W) -> W {
     r
 }
 
+/// A string's length: its characters (borrowed).
+#[no_mangle]
+pub extern "C" fn ck_chars(a: W) -> W {
+    nat(str_of(a).chars().count())
+}
+
 #[no_mangle]
 pub extern "C" fn ck_len(a: W) -> W {
     if is_kind(a, K_BYTES) {
@@ -838,6 +844,11 @@ impl<'a> Shower<'a> {
         match info.kind {
             TyKind::Action => {
                 self.out.push_str("<action>");
+                return true;
+            }
+            // A size only compares (§5.3).
+            TyKind::Size => {
+                self.out.push_str("<size>");
                 return true;
             }
             TyKind::List if is_list(w) => {
