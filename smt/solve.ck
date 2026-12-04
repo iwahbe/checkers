@@ -86,8 +86,8 @@ export enum GiveUp
     # equality of sequences); integer reasoning beyond `<` becoming `<= -1`
     # (`2x = 1` has a rational solution); equalities arithmetic implies,
     # which the e-graph isn't given; congruence through a `Bool` argument
-    # (an equality of `Bool`s is a connective, not given to the e-graph,
-    # nor is what an atom is taken to be); and what is under an opaque term
+    # by an atom's value (that `p` is true doesn't put `p` in one class
+    # with `true`); and what is under an opaque term
     # (a `div` by a term, of which nothing is said, a `mod` by a term
     # beyond its bounds, a product of two terms beyond its bounds by its
     # factors, which say it isn't negative or isn't positive but not its
@@ -1093,7 +1093,10 @@ fn mix h x -> r : h~Nat, x~Nat, r~Nat
 # in one class each. Each conflict gives the steps that rule it out: the
 # explanation's `Symm`, `Trans` and `Cong` (and, for two applications,
 # `Cong` of them and the structure of the equality it gives). `=` between
-# `Bool`s is a connective (`term.IffOf`), not an equality here.
+# `Bool`s is a connective (`term.IffOf`) to the search, and an equality
+# here too where congruence could use it (`kept_iffs`, below); an atom's
+# value isn't one (that `p` is true doesn't put `p` in one class with
+# `true`).
 #
 # What isn't a conflict here: two different constructors' applications in
 # one class, which the datatype steps rule out (`datatypes`, below), and two
@@ -1132,6 +1135,13 @@ fn sides t s -> r : t~Term, s~Option term.Sort, r~Option (Term, Term)
         (App (Prim Eq) [x, y], Some k) -> if k == term.Bool then None else Some (x, y)
         _                              -> None
 
+# An equality atom's sides, if they are `Bool`s (`term.IffOf`), given its
+# left side's sort `s`.
+fn iff_sides t s -> r : t~Term, s~Option term.Sort, r~Option (Term, Term)
+    match (t, s)
+        (App (Prim Eq) [x, y], Some k) -> if k == term.Bool then Some (x, y) else None
+        _                              -> None
+
 # An application that isn't a connective or an equality: a predicate.
 fn is_predicate t -> r : t~Term, r~Bool
     match t
@@ -1141,12 +1151,15 @@ fn is_predicate t -> r : t~Term, r~Bool
 
 # The atoms by kind, with their values: the equalities assigned true, by
 # their sides' numbers in the e-graph and the atom (`merges`); the sides'
-# numbers of those assigned false (`pairs`); and the predicates.
+# numbers of those assigned false (`pairs`); the predicates; and the
+# equalities of `Bool`s, each with its value (`iffs`, the e-graph given
+# those `kept_iffs` keeps).
 record Kinds
     merges~List (Nat, Nat, Term)
     pairs~List (Nat, Nat)
     holds~List Term
     fails~List Term
+    iffs~List Iff
     # Whether a number of `sides` isn't one of the e-graph's (`Stray`).
     stray~Bool
 
@@ -1160,19 +1173,22 @@ fn split atoms sides values n v acc -> r : atoms~Array Term, sides~Array Sides, 
         let t = atoms[v]
         let b = v < len values and values[v]
         let next = match sides[v]
-            Pair x y ->
+            Pair x y    ->
                 let stray = acc.stray or x >= n or y >= n
                 if b
-                    Kinds ((x, y, t) :: acc.merges) acc.pairs acc.holds acc.fails stray
+                    Kinds ((x, y, t) :: acc.merges) acc.pairs acc.holds acc.fails acc.iffs stray
                 else
-                    Kinds acc.merges ((x, y) :: acc.pairs) acc.holds acc.fails stray
-            Single k ->
+                    Kinds acc.merges ((x, y) :: acc.pairs) acc.holds acc.fails acc.iffs stray
+            IffPair x y ->
+                let stray = acc.stray or x >= n or y >= n
+                Kinds acc.merges acc.pairs acc.holds acc.fails (Iff x y t b :: acc.iffs) stray
+            Single k    ->
                 let stray = acc.stray or k >= n
                 if b
-                    Kinds acc.merges acc.pairs (t :: acc.holds) acc.fails stray
+                    Kinds acc.merges acc.pairs (t :: acc.holds) acc.fails acc.iffs stray
                 else
-                    Kinds acc.merges acc.pairs acc.holds (t :: acc.fails) stray
-            Neither  -> acc
+                    Kinds acc.merges acc.pairs acc.holds (t :: acc.fails) acc.iffs stray
+            Neither     -> acc
         split atoms sides values n (v + 1) next
     else
         acc
@@ -1221,34 +1237,44 @@ record Base
     sides~List Sides
     count~Nat, count == list.length sides, count == list.length terms
 
-# An atom's terms in the e-graph: an equality's sides (not `Bool`s), a
-# predicate, or neither (any other atom). A predicate's number is read only
-# to tell it is a term of the e-graph (`Stray`); its term is there for
-# congruence.
+# An atom's terms in the e-graph: an equality's sides (not `Bool`s), an
+# equality's sides that are `Bool`s (merged or kept apart only where
+# `kept_iffs` keeps the equality), a predicate, or neither (any other
+# atom). A predicate's number is read only to tell it is a term of the
+# e-graph (`Stray`); its term is there for congruence.
 enum Sides
-    Pair a b : a~Nat, b~Nat
-    Single k : k~Nat
+    Pair a b    : a~Nat, b~Nat
+    IffPair a b : a~Nat, b~Nat
+    Single k    : k~Nat
     Neither
 
 fn base_for -> r : r~Base
     Base euf.empty [] [] 0
 
 # Whether `e` is what `based_on` gives for atom `t` under `c`: an
-# equality's sides (not `Bool`s) a `Pair`, a predicate a `Single`, any
-# other atom `Neither`. Not what their numbers are (#1002).
+# equality's sides (not `Bool`s) a `Pair`, the sides of an equality of
+# `Bool`s an `IffPair`, a predicate a `Single`, any other atom `Neither`.
+# Not what their numbers are (#1002).
 fn fits c t e -> r : c~Context, t~Term, e~Sides, r~Bool
-    match sides t (sort_of_sides c t)
+    let s = sort_of_sides c t
+    match sides t s
         Some _ ->
             match e
                 Pair _ _ -> True
                 _        -> False
         None   ->
-            if is_predicate t
-                match e
-                    Single _ -> True
-                    _        -> False
-            else
-                e == Neither
+            match iff_sides t s
+                Some _ ->
+                    match e
+                        IffPair _ _ -> True
+                        _           -> False
+                None   ->
+                    if is_predicate t
+                        match e
+                            Single _ -> True
+                            _        -> False
+                    else
+                        e == Neither
 
 # Whether each of `es` fits the atom at the same place of `ts`.
 fn shaped c ts es -> r : c~Context, ts~List Term, es~List Sides, r~Bool
@@ -1305,15 +1331,27 @@ fn based_on c base ts ss n budget -> r : c~Context, base~Base, shaped c base.ter
                                 let (g2, b) = euf.add g1 y
                                 Extended (Base g2 (t :: e.base.terms) (Pair a b :: e.base.sides) (e.base.count + 1)) (e.left - cost) True
                         None        ->
-                            if is_predicate t
-                                let cost = adding_cost g [t]
-                                if cost > e.left
-                                    Extended e.base 0 False
-                                else
-                                    let (g1, k) = euf.add g t
-                                    Extended (Base g1 (t :: e.base.terms) (Single k :: e.base.sides) (e.base.count + 1)) (e.left - cost) True
-                            else
-                                Extended (Base g (t :: e.base.terms) (Neither :: e.base.sides) (e.base.count + 1)) e.left True
+                            match iff_sides t s
+                                Some (x, y) ->
+                                    let cost = adding_cost g [x, y]
+                                    if cost > e.left
+                                        Extended e.base 0 False
+                                    else
+                                        let (g1, a) = euf.add g x
+                                        let (g2, b) = euf.add g1 y
+                                        let next = Base g2 (t :: e.base.terms) (IffPair a b :: e.base.sides) (e.base.count + 1)
+                                        Extended next (e.left - cost) True
+                                None        ->
+                                    if is_predicate t
+                                        let cost = adding_cost g [t]
+                                        if cost > e.left
+                                            Extended e.base 0 False
+                                        else
+                                            let (g1, k) = euf.add g t
+                                            let next = Base g1 (t :: e.base.terms) (Single k :: e.base.sides) (e.base.count + 1)
+                                            Extended next (e.left - cost) True
+                                    else
+                                        Extended (Base g (t :: e.base.terms) (Neither :: e.base.sides) (e.base.count + 1)) e.left True
             _                  -> Extended base 0 False
 
 # The equalities assigned true merged, in order.
@@ -1321,6 +1359,157 @@ fn merged g eqs -> r : g~euf.Egraph, eqs~List (Nat, Nat, Term), r~euf.Egraph, eu
     match eqs
         []                -> g
         (a, b, t) :: rest -> merged (euf.merge g a b (euf.Given t)) rest
+
+# ── Equalities of `Bool`s ────────────────────────────────────────────────────
+# An equality of `Bool`s (`term.IffOf`, an `IffPair`) is given to the
+# e-graph, its sides merged where it is assigned true and kept apart where
+# false, only where congruence could use it (`kept_iffs`): where one of
+# its sides is a seed, or shares a term with an equality kept, or has the
+# head of a seed or of a kept equality's side (congruence may make two
+# applications of one head equal). The seeds are each argument of an
+# application of the e-graph (`euf.is_argument`, `euf.argument_head`), and
+# each side of an equality of `Bool`s whose head is `select` or `seq.nth`:
+# the operations that may give a `Bool` and aren't a connective, `=` or a
+# comparison.
+#
+# Nothing is dropped. Take the equalities left out, and the terms they
+# have as sides. None of those is an argument, and none has the head of a
+# seed or of a kept side: no congruence joins one of them to a term with
+# a side kept, and none is part of an application whose class congruence
+# looks at. Merging them changes the classes of those terms alone, and
+# what that could show is only that two of them are equal where one of
+# the equalities left out says they aren't. Each step of the path that
+# shows it is one of the equalities left out, which the Boolean structure
+# (`term.IffOf`) already holds the values of its sides to, or congruence
+# between two applications of one head, each a side left out and none of
+# them `select` or `seq.nth`: a predicate (a function's, a tester's or a
+# selector's application, `is_predicate`), whose value
+# `predicate_conflicts` holds to its arguments' classes; a comparison, of
+# whose sides arithmetic is given what the class says; or an equality of
+# terms that aren't `Bool`s, a `Pair` itself. So the search, arithmetic
+# and the other checks already rule out each assignment the left-out
+# equalities would.
+#
+# Charged: a unit per equality for its sides' heads, and per pass a unit
+# per equality not kept yet; each tested before it is spent. Which terms
+# are arguments, and their heads, the e-graph keeps as it adds them
+# (`euf.add`). There are no more passes than equalities, plus one: each
+# pass but the last keeps one.
+
+# An equality of `Bool`s: its sides' numbers in the e-graph, the atom, and
+# its value.
+record Iff
+    a~Nat
+    b~Nat
+    atom~Term
+    value~Bool
+
+# The equalities of `Bool`s `kept_iffs` keeps, assigned true (`merges`)
+# and false (`pairs`), and the work left; not `done` if it ran out.
+record IffKept
+    merges~List (Nat, Nat, Term)
+    pairs~List (Nat, Nat)
+    left~Nat
+    done~Bool
+
+# What is reached besides the seeds that are arguments: terms of the
+# e-graph by number, and heads by `euf.head_key`.
+record IffMarks
+    terms~euf.NatMap Bool
+    heads~euf.NatMap Bool
+    left~Nat
+    done~Bool
+
+fn kept_iffs g iffs budget -> r : g~euf.Egraph, iffs~List Iff, budget~Nat, r~IffKept, r.left <= budget
+    match iffs
+        [] -> IffKept [] [] budget True
+        _  ->
+            let seeds = valued_seeds g iffs (IffMarks euf.Empty euf.Empty budget True)
+            if not seeds.done
+                IffKept [] [] 0 False
+            else
+                iff_passes g iffs [] [] seeds (list.length iffs + 1)
+
+# Each side of `iffs` whose head is `select` or `seq.nth`, a unit per
+# equality.
+fn valued_seeds g iffs m -> r : g~euf.Egraph, iffs~List Iff, m~IffMarks, r~IffMarks, r.left <= m.left
+    match iffs
+        []        -> m
+        i :: rest ->
+            if not m.done
+                m
+            else if m.left == 0
+                IffMarks m.terms m.heads 0 False
+            else
+                let one = IffMarks m.terms m.heads (m.left - 1) True
+                valued_seeds g rest (iff_valued g i.b (iff_valued g i.a one))
+
+fn iff_valued g k m -> r : g~euf.Egraph, k~Nat, m~IffMarks, r~IffMarks, r.left == m.left, r.done == m.done
+    match euf.term_of g k
+        App (Prim o) _ -> if o == term.Select or o == term.SeqNth then iff_marked g k m else m
+        _              -> m
+
+# Term `k` and its head reached.
+fn iff_marked g k m -> r : g~euf.Egraph, k~Nat, m~IffMarks, r~IffMarks, r.left == m.left, r.done == m.done
+    let heads = match euf.term_of g k
+        App h _ -> euf.put m.heads (euf.head_key h) True
+        _       -> m.heads
+    IffMarks (euf.put m.terms k True) heads m.left m.done
+
+# Whether term `k` is a seed or reached, or has the head of one.
+fn iff_touched g m k -> r : g~euf.Egraph, m~IffMarks, k~Nat, r~Bool
+    euf.is_argument g k or euf.get m.terms k == Some True or head_touched g m (euf.term_of g k)
+
+fn head_touched g m t -> r : g~euf.Egraph, m~IffMarks, t~Term, r~Bool
+    match t
+        App h _ -> euf.argument_head g h or euf.get m.heads (euf.head_key h) == Some True
+        _       -> False
+
+# The equalities of `waiting` kept, a pass at a time while a pass keeps
+# one; `fuel`, one more than the equalities, is never spent (each pass
+# but the last keeps one), and ends as out of work if it were.
+fn iff_passes g waiting merges pairs m fuel -> r : g~euf.Egraph, waiting~List Iff, merges~List (Nat, Nat, Term), pairs~List (Nat, Nat),
+                                                   m~IffMarks, fuel~Nat, r~IffKept, r.left <= m.left
+    decreasing fuel
+    if fuel == 0
+        IffKept [] [] 0 False
+    else
+        let p = iff_pass g waiting (IffPass [] m merges pairs False)
+        if not p.reached.done
+            IffKept [] [] 0 False
+        else if p.changed
+            iff_passes g p.waiting p.merges p.pairs p.reached (fuel - 1)
+        else
+            IffKept p.merges p.pairs p.reached.left True
+
+record IffPass
+    waiting~List Iff
+    reached~IffMarks
+    merges~List (Nat, Nat, Term)
+    pairs~List (Nat, Nat)
+    changed~Bool
+
+# One pass: each equality of `waiting` with a side touched kept (its sides
+# and their heads then reached), a unit each.
+fn iff_pass g waiting acc -> r : g~euf.Egraph, waiting~List Iff, acc~IffPass, r~IffPass, r.reached.left <= acc.reached.left
+    match waiting
+        []        -> acc
+        i :: rest ->
+            let m = acc.reached
+            if not m.done
+                acc
+            else if m.left == 0
+                IffPass acc.waiting (IffMarks m.terms m.heads 0 False) acc.merges acc.pairs acc.changed
+            else
+                let one = IffMarks m.terms m.heads (m.left - 1) True
+                if iff_touched g one i.a or iff_touched g one i.b
+                    let both = iff_marked g i.b (iff_marked g i.a one)
+                    if i.value
+                        iff_pass g rest (IffPass acc.waiting both ((i.a, i.b, i.atom) :: acc.merges) acc.pairs True)
+                    else
+                        iff_pass g rest (IffPass acc.waiting both acc.merges ((i.a, i.b) :: acc.pairs) True)
+                else
+                    iff_pass g rest (IffPass (i :: acc.waiting) one acc.merges acc.pairs acc.changed)
 
 # An assignment checked: what equality found, its e-graph (for
 # arithmetic), the datatype and length steps it calls for, the length
@@ -1337,7 +1526,8 @@ record Assessed
 # `Shape`s of `shapes`), and the length steps of the atoms not walked
 # before (`sequences_of`, from `lengths`, which it gives back). `base` has
 # the atoms' terms, with no merge, and `sides` their numbers there
-# (`Base`). Charged: `equality_cost` (the atoms looked at); per pair of
+# (`Base`). Charged: `equality_cost` (the atoms looked at); `kept_iffs`'
+# (which equalities of `Bool`s the e-graph is given); per pair of
 # applications compared, a unit, their heads and their arguments added
 # again (`congruence`); the explanations' work (`euf.explain`: a unit per
 # pair explained and per step made), and the datatype and length passes'.
@@ -1352,11 +1542,15 @@ fn equality c atoms base sides values shapes lengths budget -> r : c~Context, at
     if cost > budget
         Assessed NoWork euf.empty [] lengths 0
     else
-        let s = split atoms sides values (euf.size base) 0 (Kinds [] [] [] [] False)
+        let s = split atoms sides values (euf.size base) 0 (Kinds [] [] [] [] [] False)
         if s.stray
             Assessed Stray base [] lengths (budget - cost)
         else
-            checked_graph c atoms s (merged base s.merges) s.pairs shapes lengths (budget - cost)
+            let k = kept_iffs base s.iffs (budget - cost)
+            if not k.done
+                Assessed NoWork euf.empty [] lengths 0
+            else
+                checked_graph c atoms s (merged base (k.merges ++ s.merges)) (k.pairs ++ s.pairs) shapes lengths k.left
 
 # The conflicts, datatype steps and length steps of the e-graph `g` of the
 # atoms `s`, `unequal` the numbers of the sides of the equalities assigned
@@ -3576,8 +3770,9 @@ check (rehash KINDS.atoms 64).sorts == KINDS.atoms.sorts
 check (number_all term.empty (atoms_for 1) [Input [EQ_XY] (Fact 0)] [] (1 + sorting term.empty (cert.eq CX CY))).done
 check not (number_all term.empty (atoms_for 1) [Input [EQ_XY] (Fact 0)] [] (sorting term.empty (cert.eq CX CY))).done
 
-# The atoms' terms in the e-graph (`based_on`): an equality's sides, not a
-# `Bool` equality's or a comparison's, each term once (`x` of `(= x x)`).
+# The atoms' terms in the e-graph (`based_on`): an equality's sides (a
+# `Bool` equality's an `IffPair`), not a comparison's, each term once (`x`
+# of `(= x x)`).
 # `based_on` where its preconditions hold.
 fn base_of c base ts ss budget -> r : c~Context, base~Base, ts~List Term, ss~List (Option term.Sort), budget~Nat, r~Extended
     if shaped c base.terms base.sides and extends ts base.terms and sorted_as c ts ss and list.length ss == list.length ts
@@ -3586,18 +3781,75 @@ fn base_of c base ts ss budget -> r : c~Context, base~Base, ts~List Term, ss~Lis
         Extended base 0 False
 
 let BASE = base_of WITH_D base_for KINDS.atoms.terms KINDS.atoms.sorts 1000
-check BASE.done and BASE.base.count == 4 and euf.size BASE.base.graph == 3
-check BASE.base.sides == [Neither, Pair 2 2, Neither, Pair 0 1]
-check BASE.left == 1000 - adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - adding_cost euf.empty [App (Fun 0) [], App (Fun 0) []]
+check BASE.done and BASE.base.count == 4 and euf.size BASE.base.graph == 5
+check BASE.base.sides == [Neither, Pair 4 4, IffPair 2 3, Pair 0 1]
+check BASE.left
+      == 1000 - adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - adding_cost euf.empty [App (Boolean True) [], App (Boolean False) []]
+         - adding_cost euf.empty [App (Fun 0) [], App (Fun 0) []]
 # The next round: the atoms already there cost nothing, a new one its
 # terms, and its sides that are there keep their numbers.
 check (base_of WITH_D BASE.base KINDS.atoms.terms KINDS.atoms.sorts 1000).left == 1000
 let EQ_13 = cert.eq (App (Num 1) []) (App (Num 3) [])
 let NEXT = base_of WITH_D BASE.base (EQ_13 :: KINDS.atoms.terms) (Some term.Int :: KINDS.atoms.sorts) 1000
-check NEXT.done and NEXT.base.sides == Pair 0 3 :: BASE.base.sides and euf.size NEXT.base.graph == 4
+check NEXT.done and NEXT.base.sides == Pair 0 5 :: BASE.base.sides and euf.size NEXT.base.graph == 6
 check NEXT.left == 1000 - adding_cost BASE.base.graph [App (Num 1) [], App (Num 3) []]
 # A round's merges stay out of the base the next round starts from.
 check euf.equal (merged BASE.base.graph [(0, 1, EQ_INT)]) 0 1 and not (euf.equal BASE.base.graph 0 1)
+
+# Which equalities of `Bool`s the e-graph is given (`kept_iffs`). With
+# `(f p)` and `(f r)`: `p = q`, `q = s` and `s = r` are kept (the middle
+# one through its shared sides), `t = u` isn't (no side is an argument or
+# shares a head with one). Charged 9: a unit per equality for its sides'
+# heads (4); the first pass a unit per equality (4), and the second, which
+# keeps none, a unit (1).
+let BP = App (Fun 0) []
+let BQ = App (Fun 1) []
+let BS = App (Fun 2) []
+let BR = App (Fun 3) []
+let BT = App (Fun 5) []
+let BU = App (Fun 6) []
+fn graph_of ts -> g : ts~List Term, g~euf.Egraph
+    let (g, _) = euf.add_all euf.empty ts
+    g
+
+let IFF_G = graph_of [App (Fun 4) [BP], App (Fun 4) [BR], BQ, BS, BT, BU]
+let CHAIN_IFFS = [Iff 0 4 (cert.eq BP BQ) True, Iff 4 5 (cert.eq BQ BS) True, Iff 5 2 (cert.eq BS BR) True, Iff 6 7 (cert.eq BT BU) False]
+
+check euf.size IFF_G == 8
+check list.length (kept_iffs IFF_G CHAIN_IFFS 1000).merges == 3 and (kept_iffs IFF_G CHAIN_IFFS 1000).pairs == []
+check (kept_iffs IFF_G CHAIN_IFFS 1000).left == 1000 - 9
+check not (kept_iffs IFF_G CHAIN_IFFS 8).done
+check (kept_iffs IFF_G [Iff 6 7 (cert.eq BT BU) False] 1000).pairs == []
+check (kept_iffs IFF_G [] 1000) == IffKept [] [] 1000 True
+
+# Through a head: `(h u) = (k w)` is kept where `(h v)` is an argument, as
+# congruence may make `(h u)` and `(h v)` equal; not where no argument
+# has `h` or `k` as its head.
+let HU = App (Fun 7) [App (Fun 8) []]
+let HV = App (Fun 7) [App (Fun 9) []]
+let KW = App (Fun 10) [App (Fun 11) []]
+let HEAD_G = graph_of [App (Fun 4) [HV], HU, KW]
+let HU_N = match euf.lookup HEAD_G HU
+    Some k -> k
+    None   -> 0
+let KW_N = match euf.lookup HEAD_G KW
+    Some k -> k
+    None   -> 0
+let LONE_G = graph_of [HU, KW]
+
+check list.length (kept_iffs HEAD_G [Iff HU_N KW_N (cert.eq HU KW) True] 1000).merges == 1
+check (kept_iffs LONE_G [Iff 1 3 (cert.eq HU KW) True] 1000).merges == []
+# A `select` side is a seed: `(select a i) = p` is kept with no argument.
+let SEL_I = App (Prim term.Select) [App (Fun 12) [], App (Fun 13) []]
+let SEL_G = graph_of [SEL_I, BP]
+let SEL_N = match euf.lookup SEL_G SEL_I
+    Some k -> k
+    None   -> 0
+let SEL_P = match euf.lookup SEL_G BP
+    Some k -> k
+    None   -> 0
+
+check list.length (kept_iffs SEL_G [Iff SEL_N SEL_P (cert.eq SEL_I BP) True] 1000).merges == 1
 # Running out exactly at an atom's terms.
 check (base_of WITH_D base_for [EQ_INT] [Some term.Int] (adding_cost euf.empty [App (Num 1) [], App (Num 2) []])).done
 check not (base_of WITH_D base_for [EQ_INT] [Some term.Int] (adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - 1)).done
