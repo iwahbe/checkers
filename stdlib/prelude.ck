@@ -439,6 +439,18 @@ instance Functor (Result e)
             Ok x  -> Ok (g x)
             Err e -> Err e
 
+# ── Sizes ────────────────────────────────────────────────────────────────────
+
+# How much a value of type `a` holds: what `size` gives. Sizes of values of
+# the same type compare (`<`, `<=`, `==`), and that is all they do.
+export abstract enum Size +a : a~Type
+
+# How much `x` holds: a list's, an array's or a string's elements, as `len`
+# counts them; a number's distance from zero. What a recursive call on a
+# part of `x`, or on the rest `uncons` leaves, has less of.
+export fn size x -> r : x~a, r~Size a
+    __builtin
+
 # ── Sequences ────────────────────────────────────────────────────────────────
 # On a type with a `Seq` instance other than `List`, `[]` in a `match` means
 # `uncons` gave `None`, and `x :: rest` that it gave `Some (x, rest)`.
@@ -462,8 +474,8 @@ export class Seq s
     # `len` counts what `uncons` takes off.
     lemma len_uncons xs : xs~s
         ensures Seq.len xs == match uncons xs
-                                  None           -> 0
-                                  Some (_, rest) -> 1 + Seq.len rest
+            None           -> 0
+            Some (_, rest) -> 1 + Seq.len rest
 
 # A list's `match` is built in; this instance is for generic code.
 instance Seq (List a)
@@ -481,11 +493,19 @@ instance Seq (Array a)
     transparent fn len xs
         len xs
 
-# By characters, counted by `uncons`.
+# By characters.
 instance Seq String
     type Elem = Char
     transparent fn uncons s
         if len s.bytes == 0 then None else Some (string_first s, string_rest s)
+    transparent fn len s
+        len s
+    lemma len_uncons s
+        proof
+            if len s.bytes == 0
+                auto
+            else
+                have len (string_rest s) + 1 == len s
 
 # All but the first element: a slice sharing the array's storage.
 fn array_rest xs -> r : xs~Array a, len xs > 0, r~Array a, len r + 1 == len xs
@@ -497,7 +517,7 @@ fn string_first s -> c : s~String, len s.bytes > 0, c~Char
 
 # All but a non-empty string's first character: a slice sharing its bytes.
 fn string_rest s -> r : s~String, len s.bytes > 0, r~String,
-                        len r.bytes < len s.bytes
+                        len r.bytes < len s.bytes, len r + 1 == len s
     __builtin
 
 check string_first "€x" == c'€'

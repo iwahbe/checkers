@@ -183,7 +183,6 @@ impl Elab {
             self.settle_type_fn(d);
         }
         self.check_termination();
-        self.check_proof_only();
         self.settle_default_copies();
         // A transparent function's private helpers are visible to the prover
         // too, or its body would say nothing (#537): close the set over calls.
@@ -820,8 +819,6 @@ impl Elab {
             let me = self.modules.get_mut("std.prelude").unwrap();
             me.values.insert("len".into(), Sym::Len);
             me.exported_values.insert("len".into());
-            me.values.insert("size".into(), Sym::Size);
-            me.exported_values.insert("size".into());
         }
         ids
     }
@@ -838,6 +835,7 @@ impl Elab {
             ("std.prelude", "Int") => wk.int = Some(tid),
             ("std.prelude", "String") => wk.string = Some(tid),
             ("std.prelude", "Array") => wk.array = Some(tid),
+            ("std.prelude", "Size") => wk.size = Some(tid),
             ("std.prelude", "List") => {
                 wk.list = Some(tid);
                 wk.nil = ctors.first().copied();
@@ -3519,17 +3517,31 @@ impl Elab {
         }
     }
 
-    /// A measure: a `Nat`, or a tuple of `Nat`s compared lexicographically.
+    /// A measure: a `Nat` or a size, or a tuple of them compared
+    /// lexicographically.
     fn check_measure(&mut self, cx: &mut Cx, e: &Expr) -> Vec<Tm> {
-        let n = self.nat();
-        // A measure is for the prover: nothing computes it (`size`, #1160).
-        self.in_proof += 1;
-        let r = match &e.kind {
-            ExprKind::Tuple(items) => items.iter().map(|it| self.check(cx, it, &n, false)).collect(),
-            _ => vec![self.check(cx, e, &n, false)],
+        let items: Vec<&Expr> = match &e.kind {
+            ExprKind::Tuple(items) => items.iter().collect(),
+            _ => vec![e],
         };
+        // For the prover: never compiled.
+        self.in_proof += 1;
+        let r = items.into_iter().map(|it| self.check_measure_part(cx, it)).collect();
         self.in_proof -= 1;
         r
+    }
+
+    /// One part of a measure: a size (`size xs`) as it is, else a `Nat`.
+    fn check_measure_part(&mut self, cx: &mut Cx, e: &Expr) -> Tm {
+        let sized = self.trial(|el| {
+            let (_, ty) = el.infer(cx, e);
+            el.is_size_ty(&ty)
+        });
+        if sized {
+            return self.infer(cx, e).0;
+        }
+        let n = self.nat();
+        self.check(cx, e, &n, false)
     }
 
     fn report_unsolved_sig(&mut self, did: DefId, sig: &Sig, span: Span) {
@@ -3776,69 +3788,3 @@ pub(crate) fn is_ghost_type(cs: &[Constraint], name: &str) -> bool {
     })
 }
 
-impl Elab {
-    /// Functions for proofs only (#1160): those whose code uses `size`, and
-    /// those whose code uses one of them. Code that must run (a `check`, a
-    /// constant's value, `main`) may use none: E0410 there, naming the
-    /// chain to the `size`.
-    fn check_proof_only(&mut self) {
-        loop {
-            let mut grew = false;
-            for &(at, d, span) in &self.runtime_refs {
-                if let Some(f) = at {
-                    if self.proof_only.contains_key(&d) && !self.proof_only.contains_key(&f) {
-                        self.proof_only.insert(f, (span, Some(d)));
-                        grew = true;
-                    }
-                }
-            }
-            if !grew {
-                break;
-            }
-        }
-        // What must run: a `check`, a constant's value, and `main`. (A
-        // module's references are all made by the end of its check; another
-        // module's code can't be reached from them.)
-        let is_main = |e: &Elab, f: DefId| &*e.g.defs[f.0 as usize].name == "main";
-        let roots: Vec<(DefId, Span)> = std::mem::take(&mut self.runtime_refs)
-            .into_iter()
-            .filter(|(at, _, _)| at.is_none_or(|f| is_main(self, f)))
-            .map(|(_, d, span)| (d, span))
-            .collect();
-        for (d, span) in roots {
-            if !self.proof_only.contains_key(&d) {
-                continue;
-            }
-            let mut chain = Vec::new();
-            let mut cur = d;
-            let mut seen = HashSet::new();
-            while let Some(&(use_at, next)) = self.proof_only.get(&cur) {
-                if !seen.insert(cur) {
-                    break;
-                }
-                match next {
-                    Some(n) => {
-                        chain.push(format!("`{}` uses `{}`", self.named_def(cur), self.named_def(n)));
-                        cur = n;
-                    }
-                    None => {
-                        let _ = use_at;
-                        chain.push(format!("`{}` uses `size`", self.named_def(cur)));
-                        break;
-                    }
-                }
-            }
-            let name = self.named_def(d);
-            let mut diag = Diagnostic::error("E0410", format!("`{name}` is for proofs: it uses `size`, which nothing computes when the program runs"), span)
-                .with_label("used in code that runs");
-            if chain.len() > 1 {
-                diag = diag.with_note(chain.join(", "));
-            }
-            let diag = match self.seq_len_named() {
-                Some(f) => diag.with_help(format!("to count a sequence's elements, use `{f}`")),
-                None => diag,
-            };
-            self.err(diag);
-        }
-    }
-}

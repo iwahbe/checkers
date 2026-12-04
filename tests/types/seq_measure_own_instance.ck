@@ -1,8 +1,8 @@
 module seq_measure_own_instance
 
 # A function recursing on the rest of a `::` on a type with a `Seq`
-# instance of the program's own needs no `decreasing`: `uncons` makes the
-# structural `size` smaller, which is guessed.
+# instance of the program's own needs no `decreasing`: `uncons` makes
+# `size` smaller, which is guessed.
 export record Ints
     items~List Int
 

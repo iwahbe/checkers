@@ -1197,7 +1197,6 @@ impl Elab {
                 "C" => Sym::Con(ConId(n)),
                 "U" => Sym::Univ,
                 "L" => Sym::Len,
-                "S" => Sym::Size,
                 _ => return None,
             });
         }
@@ -1211,7 +1210,6 @@ impl Elab {
     pub(super) fn sym_name(s: Sym) -> String {
         match s {
             Sym::Len => "len".into(),
-            Sym::Size => "size".into(),
             s => format!("$sym#{}", Self::sym_code(s)),
         }
     }
@@ -1223,7 +1221,6 @@ impl Elab {
             Sym::Con(c) => format!("C{}", c.0),
             Sym::Univ => "U0".into(),
             Sym::Len => "L0".into(),
-            Sym::Size => "S0".into(),
         }
     }
 
@@ -2358,7 +2355,7 @@ impl Elab {
         // A name the prelude gives a built-in (`len`, #1160) stays the
         // built-in inside the instance too: the class's function is `C.f`.
         let class_module = class_tid.map(|t| self.class_defs[&t].module.clone()).unwrap_or_else(|| self.cur.clone());
-        let builtin = |n: &str| class_module == "std.prelude" && matches!(n, "len" | "size");
+        let builtin = |n: &str| class_module == "std.prelude" && n == "len";
         let mut rename: HashMap<String, String> = HashMap::new();
         for m in members {
             if let InstMember::Fn { name, .. } | InstMember::Lemma { name, .. } = m {
@@ -5564,10 +5561,10 @@ fn embeds(s: &Tm, t: &Tm) -> bool {
 impl Elab {
     /// The value `name` names in module `module`, as a class's function
     /// there: where a built-in has the name in the prelude (`len`, the
-    /// built-in, and `Seq.len`), the class's function (#1160).
+    /// built-in, and `Seq.len`), the class's function.
     pub fn class_fn_sym(&self, module: &str, name: &str) -> Option<Sym> {
         let s = self.modules.get(module)?.values.get(name).copied()?;
-        if !matches!(s, Sym::Len | Sym::Size) {
+        if s != Sym::Len {
             return Some(s);
         }
         self.class_methods.iter().copied().find(|d| {

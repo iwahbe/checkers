@@ -11,13 +11,13 @@ import std.utf8
 
 # `string.bytes` is translated exactly: a counterexample, no note.
 lemma by_bytes s : s~String
-    ensures len (string.bytes s) == len s + 1
+    ensures len (string.bytes s) == len s.bytes + 1
     proof
         auto
 
 # So is `utf8.encode`.
 lemma by_encode s : s~String
-    ensures len (utf8.encode s) == len s + 1
+    ensures len (utf8.encode s) == len s.bytes + 1
     proof
         auto
 
@@ -34,7 +34,7 @@ lemma by_bag xs : xs~List Int
         auto
 
 # An exactly translated builtin doesn't hide a sealed one after it.
-lemma by_bytes_slice s : s~String, len s >= 2
+lemma by_bytes_slice s : s~String, len s.bytes >= 2
     ensures bytes.slice (string.bytes s) 0 1 == b"a"
     proof
         auto

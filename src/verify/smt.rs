@@ -71,6 +71,8 @@ enum Exact {
     /// `std.array.set`: the elements before the one set, it, and those
     /// after.
     ArraySet,
+    /// `std.prelude.size`: its definition, by its argument's sort (§5.3).
+    Size,
 }
 
 fn exact(e: &Elab, d: DefId) -> Option<Exact> {
@@ -86,6 +88,7 @@ fn exact(e: &Elab, d: DefId) -> Option<Exact> {
         ("std.prelude", "array_rest") => Exact::ArrayRest,
         ("std.bytes", "matches_at") => Exact::MatchesAt,
         ("std.array", "set") => Exact::ArraySet,
+        ("std.prelude", "size") => Exact::Size,
         _ => return None,
     })
 }
@@ -200,6 +203,15 @@ impl Sort {
             Sort::Unin(n, args) => apply_sort(sym(n), args, e),
             Sort::Fun(p, r) => format!("(Array {} {})", p.render(e), r.render(e)),
         }
+    }
+}
+
+/// A sum of terms, for Z3: `0` for none.
+fn sum(parts: Vec<String>) -> String {
+    match parts.len() {
+        0 => "0".into(),
+        1 => parts.into_iter().next().unwrap_or_default(),
+        _ => format!("(+ {})", parts.join(" ")),
     }
 }
 
@@ -2115,7 +2127,8 @@ impl<'a> Builder<'a> {
         let wk = &e.g.well_known;
         // An action run exactly once is an action (§8.4).
         let id = if Some(id) == wk.io_once { wk.io.unwrap_or(id) } else { id };
-        if Some(id) == wk.int {
+        // A size is a count (§5.3): code can only compare it.
+        if Some(id) == wk.int || Some(id) == wk.size {
             return Ok(Sort::Int);
         }
         if Some(id) == wk.bool_ty {
@@ -2795,7 +2808,7 @@ impl<'a> Builder<'a> {
         let ts = self.class_type_terms(env, &ty, x, xs);
         add(&mut out, ts);
         if top {
-            if self.is_nat_tm(&ty) {
+            if self.is_nat_tm(&ty) || matches!(ty.head(), Tm::TyCon(id) | Tm::TyConApp(id, _) if Some(*id) == self.e.g.well_known.size) {
                 out.push(format!("(>= {x} 0)"));
             }
             if let Some(p) = self.member_pred(xs) {
@@ -5279,6 +5292,11 @@ impl<'a> Builder<'a> {
                 let elem = tys.first().cloned().unwrap_or(Sort::Int);
                 return Ok((format!("((_ map (+ (Int Int) Int)) {} {})", vals[0], vals[1]), Sort::Bag(Box::new(elem))));
             }
+            // How much a value holds, counted as its type says.
+            Some(Exact::Size) => {
+                let s = tys.first().cloned().ok_or_else(|| Outside("`size` without its type".into()))?;
+                return Ok((self.size_term(&vals[0], &s)?, Sort::Int));
+            }
             // A string is already its UTF-8 bytes.
             Some(Exact::Bytes) => return Ok((vals[0].clone(), Sort::Seq(Box::new(Sort::Int)))),
             // An array but its first element: the slice after it, as the
@@ -5476,7 +5494,11 @@ impl<'a> Builder<'a> {
             }
         }
         let mut ts = Vec::new();
-        let n = if matches!(p, Prim::Sub | Prim::Index | Prim::Eq | Prim::Ne) { 2 } else { args.len() };
+        let n = match p {
+            Prim::Sub | Prim::Index | Prim::Eq | Prim::Ne => 2,
+            Prim::Len => 1,
+            _ => args.len(),
+        };
         for a in &args[..n.min(args.len())] {
             ts.push(self.term(env, a)?);
         }
@@ -5534,7 +5556,8 @@ impl<'a> Builder<'a> {
             },
             Prim::Len => match &ts[0].1 {
                 Sort::Seq(_) => Ok((format!("(seq.len {})", ts[0].0), Sort::Int)),
-                Sort::Str => Ok((format!("(seq.len {})", ts[0].0), Sort::Int)),
+                // A string's length is its characters.
+                Sort::Str => Ok((format!("({} {})", self.chars_fun(), ts[0].0), Sort::Int)),
                 s if is_list(s) => {
                     let s = s.clone();
                     let f = self.list_fun("len", &s, 1, Sort::Int)?;
@@ -5575,53 +5598,93 @@ impl<'a> Builder<'a> {
                 None => format!("the builtin `{n}`"),
             }),
             Prim::Forall => out("a `forall`"),
-            Prim::Size => Ok((self.size_term(&ts[0].0, &ts[0].1)?, Sort::Int)),
         }
     }
 
-    /// The structural size (#1160, §5.3) of term `t` of sort `s`: an
-    /// integer's absolute value, a sequence's length, 1 + its fields' for
-    /// a constructor's value, 1 for a function, an unknown `Nat` for a sort
-    /// Z3 can't see into.
+    /// The size (§5.3) of term `t` of sort `s`, a count: an integer's
+    /// absolute value; an array's elements; a string's characters; the sum
+    /// of a tuple's parts; a datatype's by its rule (`size_fun`); nothing
+    /// for a truth value, a function or another built-in type; and for a
+    /// type parameter's, a count Z3 knows nothing more of.
     fn size_term(&mut self, t: &str, s: &Sort) -> Tx<String> {
         Ok(match s {
-            Sort::Int => format!("(abs {t})"),
-            Sort::Bool | Sort::Fun(..) | Sort::Bag(_) => "1".into(),
-            Sort::Str | Sort::Seq(_) => format!("(seq.len {t})"),
-            Sort::Tuple(ss) => {
-                let mut parts = vec!["1".to_string()];
-                for (k, x) in ss.iter().enumerate() {
-                    parts.push(self.size_term(&format!("({} {t})", tuple_sel(ss.len(), k)), x)?);
-                }
-                format!("(+ {})", parts.join(" "))
-            }
             Sort::Data(..) => {
                 let f = self.size_fun(s)?;
                 let app = format!("({f} {t})");
                 self.nat_fact(&app);
                 app
             }
-            Sort::Unin(..) => {
-                let f = self.size_unin(s);
-                let app = format!("({f} {t})");
-                self.nat_fact(&app);
-                app
+            Sort::Tuple(ss) => {
+                let mut parts = Vec::new();
+                for (k, x) in ss.iter().enumerate() {
+                    parts.push(self.size_term(&format!("({} {t})", tuple_sel(ss.len(), k)), x)?);
+                }
+                sum(parts)
             }
+            Sort::Unin(..) => match self.size_unin(s) {
+                Some(f) => {
+                    let app = format!("({f} {t})");
+                    self.nat_fact(&app);
+                    app
+                }
+                None => "0".into(),
+            },
+            _ => self.size_flat(t, s),
         })
     }
 
-    /// The structural size of a sort Z3 can't see into: a function of its
-    /// own, a `Nat`.
-    fn size_unin(&mut self, s: &Sort) -> String {
+    /// The size of a term of a sort that holds no datatype's values.
+    fn size_flat(&mut self, t: &str, s: &Sort) -> String {
+        match s {
+            Sort::Int => format!("(abs {t})"),
+            Sort::Seq(_) => format!("(seq.len {t})"),
+            Sort::Str => format!("({} {t})", self.chars_fun()),
+            _ => "0".into(),
+        }
+    }
+
+    /// The number of characters in a string's bytes: those that don't
+    /// continue a character (`0x80`–`0xBF`). Z3 is given what it is for no
+    /// bytes, for one, and for bytes after bytes, which is enough for
+    /// literals and `++`, and doesn't unfold down a sequence.
+    fn chars_fun(&mut self) -> String {
+        let f = sym("chars");
+        if !self.funs.contains_key(&f) {
+            self.funs.insert(f.clone(), format!("(declare-fun {f} ((Seq Int)) Int)"));
+            self.nat_axiom(&f, &["(Seq Int)".to_string()]);
+            self.axioms.insert(format!("{f}.empty"), format!("(= ({f} (as seq.empty (Seq Int))) 0)"));
+            self.axioms.insert(
+                format!("{f}.unit"),
+                format!("(forall ((b Int)) (! (= ({f} (seq.unit b)) (ite (and (<= 128 b) (< b 192)) 0 1)) :pattern (({f} (seq.unit b)))))"),
+            );
+            self.axioms.insert(
+                format!("{f}.concat"),
+                format!("(forall ((x (Seq Int)) (y (Seq Int))) (! (= ({f} (seq.++ x y)) (+ ({f} x) ({f} y))) :pattern (({f} (seq.++ x y)))))"),
+            );
+        }
+        f
+    }
+
+    /// The size function of an uninterpreted sort: a type parameter's (or
+    /// an opaque datatype's), a `Nat` Z3 knows nothing more of; none for a
+    /// built-in type without constructors, whose values have size zero.
+    fn size_unin(&mut self, s: &Sort) -> Option<String> {
+        let Sort::Unin(n, _) = s else { return None };
+        if self.e.g.tys.iter().any(|t| t.ctors.is_empty() && format!("{}.{}", t.module, t.name) == *n) {
+            return None;
+        }
         let f = sym(&format!("size<{}>", s.render(self.e)));
         let r = s.render(self.e);
         self.funs.entry(f.clone()).or_insert_with(|| format!("(declare-fun {f} ({r}) Int)"));
         self.nat_axiom(&f, &[r]);
-        f
+        Some(f)
     }
 
-    /// The structural size of datatype sort `s`: a function defined with
-    /// those of the datatype sorts it holds that hold it in turn (one
+    /// The size function of datatype sort `s` (§5.3): a type with a field
+    /// of the type itself counts the values of the type below, through
+    /// those fields (a list's cells, a tree's nodes); any other sums its
+    /// fields' sizes. Fields not kept at run time aren't counted. Defined
+    /// with those of the datatype sorts it holds that hold it in turn (one
     /// `define-funs-rec`); those it holds otherwise are defined before it
     /// (each group's key starts with its height, so groups come in order,
     /// whichever query or shared translation they were made for).
@@ -5631,8 +5694,10 @@ impl<'a> Builder<'a> {
         if self.size_funs.contains(&f) {
             return Ok(f);
         }
-        // The datatype sorts reachable through fields.
-        let mut edges: BTreeMap<String, (Sort, Vec<Sort>)> = BTreeMap::new();
+        // Each datatype sort reachable through the fields it counts, with
+        // those fields: (constructor, field, sort) by constructor.
+        type Counted = Vec<(ConId, Vec<(usize, Sort)>)>;
+        let mut edges: BTreeMap<String, (Sort, Counted, Vec<Sort>)> = BTreeMap::new();
         let mut todo = vec![s.clone()];
         while let Some(x) = todo.pop() {
             let key = x.render(self.e);
@@ -5641,29 +5706,40 @@ impl<'a> Builder<'a> {
             }
             let Sort::Data(id, sargs) = &x else { continue };
             let senv = self.sort_env(*id, sargs);
-            let mut held = Vec::new();
+            let mut fields: Counted = Vec::new();
             for c in self.e.g.tys[id.0 as usize].ctors.clone() {
-                for (_, fs) in self.con_fields(c, &senv)? {
-                    let mut stack = vec![fs];
-                    while let Some(y) = stack.pop() {
-                        match y {
-                            Sort::Tuple(ys) => stack.extend(ys),
+                let kept: Vec<(usize, Sort)> = self.con_fields(c, &senv)?.into_iter().filter(|(k, _)| self.e.g.is_runtime_field(c, *k)).collect();
+                fields.push((c, kept));
+            }
+            let recursive = fields.iter().any(|(_, fs)| fs.iter().any(|(_, y)| *y == x));
+            if recursive {
+                for (_, fs) in fields.iter_mut() {
+                    fs.retain(|(_, y)| *y == x);
+                }
+            }
+            let mut held = Vec::new();
+            for (_, fs) in &fields {
+                for (_, y) in fs {
+                    let mut stack = vec![y.clone()];
+                    while let Some(z) = stack.pop() {
+                        match z {
+                            Sort::Tuple(zs) => stack.extend(zs),
                             Sort::Data(..) => {
-                                held.push(y.clone());
-                                todo.push(y);
+                                held.push(z.clone());
+                                todo.push(z);
                             }
                             _ => {}
                         }
                     }
                 }
             }
-            edges.insert(key, (x.clone(), held));
+            edges.insert(key, (x.clone(), fields, held));
         }
         // Strongly connected groups, each with its height: one more than
         // the highest group it holds.
         let keys: Vec<String> = edges.keys().cloned().collect();
         let idx: HashMap<String, usize> = keys.iter().enumerate().map(|(i, k)| (k.clone(), i)).collect();
-        let adj: Vec<Vec<usize>> = keys.iter().map(|k| edges[k].1.iter().filter_map(|y| idx.get(&y.render(self.e)).copied()).collect()).collect();
+        let adj: Vec<Vec<usize>> = keys.iter().map(|k| edges[k].2.iter().filter_map(|y| idx.get(&y.render(self.e)).copied()).collect()).collect();
         let groups = crate::elab::order::sccs(&adj);
         let mut group_of = vec![0usize; keys.len()];
         for (g, members) in groups.iter().enumerate() {
@@ -5697,20 +5773,22 @@ impl<'a> Builder<'a> {
             let mut heads = Vec::new();
             let mut bodies = Vec::new();
             for &m in members {
-                let x = edges[&keys[m]].0.clone();
-                let Sort::Data(id, sargs) = &x else { continue };
-                let senv = self.sort_env(*id, sargs);
+                let (x, fields, _) = edges[&keys[m]].clone();
+                let recursive = fields.iter().any(|(_, fs)| fs.iter().any(|(_, y)| *y == x));
                 let r = x.render(self.e);
-                let mut body = "1".to_string();
-                for c in self.e.g.tys[id.0 as usize].ctors.clone().into_iter().rev() {
-                    let mut parts = vec!["1".to_string()];
-                    for (k, fs) in self.con_fields(c, &senv)? {
-                        parts.push(self.size_field(&format!("({} v)", sel_sym(self.e, c, k)), &fs, &name));
+                let mut body = "0".to_string();
+                for (c, fs) in fields.into_iter().rev() {
+                    let mut parts = Vec::new();
+                    for (k, y) in fs {
+                        let t = format!("({} v)", sel_sym(self.e, c, k));
+                        let part = self.size_field(&t, &y, &name);
+                        parts.push(if recursive { format!("(+ 1 {part})") } else { part });
                     }
-                    body = format!("(ite ({} v) (+ {}) {body})", tester(self.e, c), parts.join(" "));
+                    body = format!("(ite ({} v) {} {body})", tester(self.e, c), sum(parts));
                 }
                 heads.push(format!("({} ((v {r})) Int)", name(self.e, &x)));
                 bodies.push(body);
+                self.nat_axiom(&name(self.e, &x), &[r]);
             }
             self.size_funs.extend(names.iter().cloned());
             let key = sym(&format!("size.{h:06}.{}", names.join(",")));
@@ -5719,22 +5797,20 @@ impl<'a> Builder<'a> {
         Ok(f)
     }
 
-    /// A field's size in a `size` function's body: a datatype's by its
+    /// A field's size in a size function's body: a datatype's by its
     /// function (`name`), defined with it or before it.
     fn size_field(&mut self, t: &str, s: &Sort, name: &dyn Fn(&Elab, &Sort) -> String) -> String {
         match s {
-            Sort::Int => format!("(abs {t})"),
-            Sort::Bool | Sort::Fun(..) | Sort::Bag(_) => "1".into(),
-            Sort::Str | Sort::Seq(_) => format!("(seq.len {t})"),
             Sort::Data(..) => format!("({} {t})", name(self.e, s)),
             Sort::Tuple(ss) => {
-                let mut parts = vec!["1".to_string()];
-                for (k, x) in ss.iter().enumerate() {
-                    parts.push(self.size_field(&format!("({} {t})", tuple_sel(ss.len(), k)), x, name));
-                }
-                format!("(+ {})", parts.join(" "))
+                let parts = ss.iter().enumerate().map(|(k, x)| self.size_field(&format!("({} {t})", tuple_sel(ss.len(), k)), x, name)).collect();
+                sum(parts)
             }
-            Sort::Unin(..) => format!("({} {t})", self.size_unin(s)),
+            Sort::Unin(..) => match self.size_unin(s) {
+                Some(f) => format!("({f} {t})"),
+                None => "0".into(),
+            },
+            _ => self.size_flat(t, s),
         }
     }
 

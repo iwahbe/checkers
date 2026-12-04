@@ -48,8 +48,6 @@ pub enum Sym {
     Con(ConId),
     /// The overloaded built-in `len` (#528)
     Len,
-    /// The structural size, for proofs only (#1160)
-    Size,
     Univ,
 }
 
@@ -1102,13 +1100,6 @@ pub struct Elab {
     pub cur_fn: Option<DefId>,
     /// Elaborating a `check` (§5.3: it may not call `partial` code).
     pub in_check: bool,
-    /// Functions whose code uses the structural `size` (#1160), so for
-    /// proofs only: each with the use, or the function it uses that is one.
-    pub proof_only: HashMap<DefId, (Span, Option<DefId>)>,
-    /// References made by code that runs (`note_reference`): the function
-    /// whose code it is (none for a `check` or a constant's value), the
-    /// function used, where.
-    pub runtime_refs: Vec<(Option<DefId>, DefId, Span)>,
     pub calls: Vec<CallRec>,
     /// Definitions whose bodies are being elaborated in this module (termination groups).
     pub module_fns: Vec<DefId>,
@@ -1595,8 +1586,6 @@ impl Elab {
             fn_meta: HashMap::new(),
             cur_fn: None,
             in_check: false,
-            proof_only: HashMap::new(),
-            runtime_refs: Vec::new(),
             calls: Vec::new(),
             module_fns: Vec::new(),
             obligations: Vec::new(),
@@ -2414,7 +2403,6 @@ impl Elab {
             Sym::Ty(t) => self.named_ty(t),
             Sym::Con(c) => self.named_con(c),
             Sym::Len => "len".into(),
-            Sym::Size => "size".into(),
             Sym::Univ => "Type".into(),
         }
     }
@@ -3756,7 +3744,7 @@ impl Elab {
             Val::Neutral(Head::Prim(p, args), sp) if sp.is_empty() => match p {
                 Prim::Add | Prim::Mul | Prim::Div | Prim::Rem => args.iter().take(2).all(|a| self.nat_by_closure(cx, a)),
                 Prim::Sub => args.get(2).is_some_and(|t| crate::core::is_nat(&self.g, t)),
-                Prim::Len | Prim::Size => true,
+                Prim::Len => true,
                 _ => false,
             },
             v @ Val::Neutral(..) => {
@@ -4065,6 +4053,22 @@ impl Elab {
             Some(t) => Val::TyCon(t, args.into()),
             None => Val::Error,
         }
+    }
+
+    /// The prelude's `size` (§5.3).
+    pub fn size_fn(&self) -> Option<DefId> {
+        self.g.defs.iter().position(|d| &*d.name == "size" && &*d.module == "std.prelude").map(|i| DefId(i as u32))
+    }
+
+    /// Whether `d` is the prelude's `size`.
+    pub fn is_size_fn(&self, d: DefId) -> bool {
+        let info = &self.g.defs[d.0 as usize];
+        &*info.name == "size" && &*info.module == "std.prelude"
+    }
+
+    /// Whether `ty` is a size, the prelude's `Size a`.
+    pub fn is_size_ty(&self, ty: &Val) -> bool {
+        matches!(self.force(ty), Val::TyCon(id, _) if Some(id) == self.g.well_known.size)
     }
 
     /// `Nat`, the prelude's refinement of `Int` (#609).
@@ -4486,9 +4490,9 @@ impl Elab {
             let ok = match (&t, d.kind) {
                 (Val::Error, _) => true,
                 (Val::Neutral(Head::Meta(_), _), _) => true,
-                (Val::TyCon(id, _), OpClass::Numeric | OpClass::Ordered) => {
-                    Some(*id) == wk.int
-                }
+                (Val::TyCon(id, _), OpClass::Numeric) => Some(*id) == wk.int,
+                // Sizes compare, and do nothing else (§5.3).
+                (Val::TyCon(id, _), OpClass::Ordered) => Some(*id) == wk.int || Some(*id) == wk.size,
                 (Val::TyCon(id, _), OpClass::Concat | OpClass::HasLen) => {
                     Some(*id) == wk.string || Some(*id) == wk.array || Some(*id) == wk.list
                 }
@@ -4527,6 +4531,10 @@ impl Elab {
                 }
                 let mut diag = Diagnostic::error("E0210", format!("{} needs {need}, but this is `{shown}`", d.what), d.span)
                     .with_label(format!("has type `{shown}`"));
+                // A size only compares (§5.3).
+                if d.kind == OpClass::Numeric && matches!(&t, Val::TyCon(id, _) if Some(*id) == wk.size) {
+                    diag = diag.with_help("a size can only be compared with another (`<`, `<=`, `==`)");
+                }
                 // A class's type (#176): an operator needs its class as a clause.
                 if matches!(d.kind, OpClass::Numeric | OpClass::Ordered) && self.g.reads_type_field(&t) {
                     let class = match d.what.as_str() {

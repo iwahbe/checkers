@@ -47,6 +47,7 @@ const RUNTIME: &[(&str, usize, bool)] = &[
     ("ck_concat_after", 2, true),
     ("ck_concat_after_all", 2, true),
     ("ck_len", 1, true),
+    ("ck_chars", 1, true),
     ("ck_index", 3, true),
     ("ck_big_lit", 2, true),
     ("ck_fail", 3, true),
@@ -2601,6 +2602,15 @@ impl<'p, M: Module> Gen<'p, M> {
     fn prim_on(&mut self, b: &mut FunctionBuilder, st: &mut St, p: Op, nat: bool, a: &[Value], drops: &[Value], fits: bool, key: Option<Pair>) -> Value {
         let o = self.owner(b, st);
         match p {
+            // A string's length: its characters, counted by the runtime.
+            Op::Len if nat => {
+                let r = self.call1(b, st, "ck_chars", &[a[0]]);
+                for d in drops {
+                    self.drop_v(b, st, *d);
+                }
+                st.ints.insert(r);
+                r
+            }
             // Words `2x + 1` and `2y + 1`: `2x + 1 + 2y` is `2(x + y) + 1`,
             // and it overflows i64 exactly when `x + y` has more than 63 bits.
             Op::Add => self.arith(

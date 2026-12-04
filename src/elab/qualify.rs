@@ -699,7 +699,7 @@ impl Elab {
             for (i, seg) in plain.split('`').enumerate() {
                 let ident = !seg.is_empty() && seg.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
                 // `len` and `Type` are built in: one of each, never marked.
-                let declared = |t| in_scope(mi, seg, t).is_some_and(|s| !matches!(s, Sym::Len | Sym::Size | Sym::Univ));
+                let declared = |t| in_scope(mi, seg, t).is_some_and(|s| !matches!(s, Sym::Len | Sym::Univ));
                 if i % 2 == 1 && ident && (declared(false) || declared(true)) {
                     out.push(seg.to_string());
                 }
