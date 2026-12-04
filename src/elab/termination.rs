@@ -970,9 +970,23 @@ impl Elab {
         )
     }
 
-    /// Set up guessing a measure for a recursive group with none written
-    /// (#641): every member a total function, every recursive call a full
-    /// call, and candidates for each. False if it can't be.
+    /// Whether a constructor of type `id` has a field whose type mentions
+    /// the type itself (`Tree`'s `kids~List Tree` too): structural
+    /// recursion follows its values' parts.
+    fn recursive_ty(&self, id: TyId) -> bool {
+        fn mentions(t: &Tm, id: TyId) -> bool {
+            matches!(t, Tm::TyCon(x) | Tm::TyConApp(x, _) if *x == id) || t.any_sub(|x, _| mentions(x, id))
+        }
+        self.g.tys[id.0 as usize].ctors.iter().any(|c| self.g.cons[c.0 as usize].fields.iter().any(|f| mentions(&f.3, id)))
+    }
+
+    /// Whether type `id` has an instance of the prelude's `Seq`, whose
+    /// `uncons` gives a rest structural recursion can't see is smaller.
+    fn has_seq_instance(&self, id: TyId) -> bool {
+        let Some(Sym::Ty(seq)) = self.modules.get("std.prelude").and_then(|m| m.types.get("Seq")).copied() else { return false };
+        self.instances.contains_key(&(seq, super::classes::HeadKey::Ty(id)))
+    }
+
     /// Is `inner` within `outer`? In a default an instance takes (#338),
     /// each span is one of its own: compared as the spans it copies.
     fn span_within(&self, inner: Span, outer: Span) -> bool {
@@ -980,7 +994,9 @@ impl Elab {
         let (i, o) = (orig(inner), orig(outer));
         i == o || o.start <= i.start && i.end <= o.end
     }
-
+    /// Set up guessing a measure for a recursive group with none written
+    /// (#641): every member a total function, every recursive call a full
+    /// call, and candidates for each. False if it can't be.
     fn guess_measure(&self, members: &[DefId], metas: &[FnMeta], inner: &[&CallRec], rec_calls: &[NotedCall], prefer: Vec<Span>) -> Option<GuessGroup> {
         if metas.iter().any(|m| m.partial || m.decreasing) {
             return None;
@@ -1016,6 +1032,9 @@ impl Elab {
         // The binders' names, for the measures' text.
         let mut names: Vec<Name> = Vec::new();
         let mut sizes: Vec<Measure> = Vec::new();
+        // Parameters' `size`s (§5.3): tried after the rest, and never added
+        // to anything, as a size isn't a number.
+        let mut of_size: Vec<Measure> = Vec::new();
         let mut ty = self.g.defs[d.0 as usize].ty.clone();
         let mut k = 0;
         while let Tm::Pi(x, _, icit, dom, body, _) = ty.clone() {
@@ -1031,21 +1050,27 @@ impl Elab {
                     Val::TyCon(id, _) if [wk.list, wk.string, wk.array].contains(&Some(id)) => {
                         sizes.push((vec![Tm::PrimApp(Prim::Len, vec![var])], format!("len {x}")))
                     }
-                    _ => {}
+                    // Any other value: its size (§5.3), which the rest
+                    // `uncons` leaves of a sequence, or a record holding
+                    // less, has less of. Not a recursive type's without a
+                    // `Seq` instance: what its size counts, its parts of
+                    // its own type, structural recursion already follows.
+                    Val::Univ(_) | Val::Pi(..) => {}
+                    Val::TyCon(id, _) if self.recursive_ty(id) && !self.has_seq_instance(id) => {}
+                    dv => {
+                        if let Some(f) = self.size_fn() {
+                            let a = quote(&self.g, n, &dv);
+                            let pos = crate::core::Pos::NONE;
+                            let at = Tm::App(Rc::new(Tm::Def(f)), Rc::new(a), Icit::Impl, crate::core::Mult::Zero, pos);
+                            let app = Tm::App(Rc::new(at), Rc::new(var), Icit::Expl, crate::core::Mult::Many, pos);
+                            of_size.push((vec![app], format!("size {x}")));
+                        }
+                    }
                 }
             }
             names.push(x.clone());
             ty = (*body).clone();
             k += 1;
-        }
-        // `Seq.size` of a parameter taken apart by sequence patterns (§9.8).
-        for (t, lvl, text) in self.seq_sizes.get(&d).into_iter().flatten() {
-            let t = crate::core::zonk_metas(&self.g, *lvl, t);
-            if let Some(t) = reindex(&t, *lvl, n, 0) {
-                if !sizes.iter().any(|s| s.1 == *text) {
-                    sizes.push((vec![t], text.clone()));
-                }
-            }
         }
         let mut out: Vec<Measure> = sizes.clone();
         let push = |m: Measure, out: &mut Vec<Measure>| {
@@ -1092,6 +1117,9 @@ impl Elab {
             }
         }
         out.truncate(10);
+        for m in of_size {
+            push(m, &mut out);
+        }
         out
     }
 }
@@ -1160,8 +1188,8 @@ fn reindex(t: &Tm, from: usize, to: usize, depth: usize) -> Option<Tm> {
         Tm::Proj(b, k, r) => Tm::Proj(Rc::new(go(b, depth)?), *k, *r),
         Tm::Def(_) | Tm::Con(_) | Tm::TyCon(_) | Tm::Lit(_) => t.clone(),
         Tm::TyConApp(id, xs) => Tm::TyConApp(*id, xs.iter().map(|x| go(x, depth)).collect::<Option<_>>()?),
-        // Anything else without the caller's locals (a type, `Seq.size`'s
-        // at a known instance: `List Int`) is the same over any binders.
+        // Anything else without the caller's locals (a type: `size`'s
+        // at a known type, `List Int`) is the same over any binders.
         _ => {
             let mut fv = std::collections::BTreeSet::new();
             crate::core::free_vars(t, depth, &mut fv);

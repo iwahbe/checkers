@@ -449,6 +449,10 @@ pub struct Globals {
     /// another type (#133): neither failed nor guessed, they wait for the
     /// dictionary (level, the two types).
     pub postponed: RefCell<Vec<(usize, Val, Val)>>,
+    /// Comparing a class's type at an unknown type with it at another,
+    /// `C.Name ?u` with `C.Name s`, takes `?u` as `s`: set only once nothing
+    /// else has told `?u` (§9.8, `Elab::default_class_types`).
+    pub class_types_by_args: Cell<bool>,
     /// Unknowns compared with an error: what they are isn't known because
     /// of an error already reported, so what follows from them isn't
     /// reported either.
@@ -530,6 +534,8 @@ pub struct WellKnown {
     /// `Bytes`, the prelude's alias of `Array U8` (#624).
     pub bytes: Option<DefId>,
     pub array: Option<TyId>,
+    /// The prelude's `Size`: a value's size, which only compares (§5.3).
+    pub size: Option<TyId>,
     /// The prelude's fixed-width aliases and `Char`, with the layout of an
     /// array of them (`checkers_rt::array::Layout`, #624).
     pub layouts: Vec<(DefId, u8)>,
@@ -665,6 +671,7 @@ impl Globals {
             fuel: Cell::new(DEFAULT_FUEL),
             well_known: WellKnown::default(),
             postponed: RefCell::new(Vec::new()),
+            class_types_by_args: Cell::new(false),
             errored: RefCell::new(std::collections::HashSet::new()),
             value_params: RefCell::new(HashMap::new()),
             bounds: HashMap::new(),
@@ -1669,7 +1676,7 @@ fn prim_value(g: &Globals, p: &Prim, args: &[Val]) -> Option<Val> {
         },
         Prim::Len => match &args[0] {
             Val::Lit(Lit::Bytes(b)) => Some(Val::Lit(Lit::Num(b.len() as i128))),
-            Val::Lit(Lit::Str(s)) => Some(Val::Lit(Lit::Num(s.len() as i128))),
+            Val::Lit(Lit::Str(s)) => Some(Val::Lit(Lit::Num(s.chars().count() as i128))),
             _ => None,
         },
         Prim::Index => match (&args[0], num(&args[1])) {
@@ -1791,6 +1798,121 @@ pub fn shared_node(v: &Val) -> Option<usize> {
         Val::TyCon(_, xs) | Val::Con(_, xs) | Val::TupleTy(xs) | Val::Tuple(xs) if !xs.is_empty() => Some(Rc::as_ptr(xs) as *const u8 as usize),
         _ => None,
     }
+}
+
+/// The key of an application a local holds (`LetHolds`, `Cx`'s): the hash
+/// of its idents (`spine_idents`), if each of its parts has one.
+pub fn app_key(v: &Val) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let Val::Neutral(h, sp) = v else { return None };
+    let ids = spine_idents(h, sp);
+    if sp.is_empty() || ids.len() != sp.len() + 1 {
+        return None;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for id in &ids {
+        id.hash(&mut hasher);
+    }
+    Some(hasher.finish())
+}
+
+/// The innermost local holding the longest proper prefix of the
+/// application of `h` to `sp` (a copy of each of its parts), with the
+/// prefix's length; not one holding `own`. `holding` gives the levels of
+/// the locals holding an application by its key (`app_key`), outermost
+/// first; `value` a local's value.
+pub fn held_prefix<'v, I: DoubleEndedIterator<Item = usize>>(
+    h: &Head,
+    sp: &[Elim],
+    own: Option<usize>,
+    holding: impl Fn(u64) -> I,
+    value: impl Fn(usize) -> &'v Val,
+) -> Option<(usize, usize)> {
+    use std::hash::{Hash, Hasher};
+    let ids = spine_idents(h, sp);
+    // `ids[..=k]` is the application to `sp[..k]`.
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut keys = Vec::new();
+    for id in ids.iter().take(sp.len()) {
+        id.hash(&mut hasher);
+        keys.push(hasher.finish());
+    }
+    (1..keys.len()).rev().find_map(|k| {
+        holding(keys[k])
+            .rev()
+            .find(|&l| match value(l) {
+                v @ Val::Neutral(h2, sp2) => sp2.len() == k && (own.is_none() || shared_node(v) != own) && spine_idents(h2, sp2) == ids[..=k],
+                _ => false,
+            })
+            .map(|l| (l, k))
+    })
+}
+
+/// The values a context's `let`s hold, for `quote_by`: each as its local,
+/// so a chain of `let`s, each made of the one before, is quoted as big as
+/// it is written, not with every earlier `let`'s value again at each use.
+#[derive(Default)]
+pub struct LetHolds {
+    holding: std::collections::HashMap<usize, Vec<usize>>,
+    holding_apps: std::collections::HashMap<u64, Vec<usize>>,
+    /// Each local's value (`Error` for a local that holds none).
+    values: Vec<Val>,
+}
+
+impl LetHolds {
+    /// The local at `level` (each added after the ones before it) holds `v`.
+    pub fn add(&mut self, level: usize, v: &Val) {
+        if let Some(k) = shared_node(v) {
+            self.holding.entry(k).or_default().push(level);
+        }
+        if let Some(k) = app_key(v) {
+            self.holding_apps.entry(k).or_default().push(level);
+        }
+        if self.values.len() <= level {
+            self.values.resize(level + 1, Val::Error);
+        }
+        self.values[level] = v.clone();
+    }
+
+    /// Whether the local at `level` holds a value (`add`).
+    pub fn holds(&self, level: usize) -> bool {
+        self.values.get(level).is_some_and(|v| !matches!(v, Val::Error))
+    }
+}
+
+impl Holds for LetHolds {
+    fn whole(&self, v: &Val) -> Option<usize> {
+        self.holding.get(&shared_node(v)?)?.last().copied()
+    }
+    fn part(&self, h: &Head, sp: &[Elim]) -> Option<(usize, usize)> {
+        held_prefix(h, sp, None, |k| self.holding_apps.get(&k).into_iter().flatten().copied(), |l| &self.values[l])
+    }
+}
+
+/// `LetHolds`, but not a local holding `own` (a value shown as what it is,
+/// even if a `let` holds it).
+struct HoldsBut<'a> {
+    holds: &'a LetHolds,
+    own: Option<usize>,
+}
+
+impl Holds for HoldsBut<'_> {
+    fn whole(&self, v: &Val) -> Option<usize> {
+        let k = shared_node(v)?;
+        if Some(k) == self.own {
+            return None;
+        }
+        self.holds.holding.get(&k)?.last().copied()
+    }
+    fn part(&self, h: &Head, sp: &[Elim]) -> Option<(usize, usize)> {
+        held_prefix(h, sp, self.own, |k| self.holds.holding_apps.get(&k).into_iter().flatten().copied(), |l| &self.holds.values[l])
+    }
+}
+
+/// `v` quoted at level `l`, each value a `let` of `holds` holds in it as
+/// that local, but `v` itself as it is.
+pub fn quote_held_in(g: &Globals, l: usize, v: &Val, holds: &LetHolds) -> Tm {
+    quote_by(g, l, v, &HoldsBut { holds, own: shared_node(v) })
 }
 
 /// `quote`, where a value `held` gives a level for (a local holding it) is
@@ -2260,6 +2382,22 @@ fn dict_fields(g: &Globals, t: &Tm) -> Tm {
     t.map_sub(|x, _| dict_fields(g, x))
 }
 
+/// Are `d s1` and `d s2` a class's type (`C.Name t {dict}`) at two
+/// dictionaries, one of them an unknown not solved yet?
+fn class_dicts_differ(g: &Globals, d: DefId, s1: &[Elim], s2: &[Elim]) -> bool {
+    let Some((_, _, n)) = g.assoc_def(d) else { return false };
+    let dict = |sp: &[Elim]| match sp.get(n) {
+        Some(Elim::App(v, _)) if sp.len() == n + 1 => Some(force(g, v.clone())),
+        _ => None,
+    };
+    let (Some(d1), Some(d2)) = (dict(s1), dict(s2)) else { return false };
+    match (&d1, &d2) {
+        (Val::Neutral(Head::Meta(m1), _), Val::Neutral(Head::Meta(m2), _)) if m1 == m2 => false,
+        (Val::Neutral(Head::Meta(_), _), _) | (_, Val::Neutral(Head::Meta(_), _)) => true,
+        _ => false,
+    }
+}
+
 /// The unknowns in a term.
 fn metas_in(t: &Tm, out: &mut std::collections::HashSet<MetaId>) {
     if let Tm::Meta(m) = t {
@@ -2348,6 +2486,17 @@ fn unify_whnf(g: &Globals, l: usize, a: &Val, b: &Val) -> Result<(), UnifyError>
                 .or_else(|e| invert_case(g, l, *m, sp, other).unwrap_or(Err(e)))
         }
         (Val::Neutral(Head::Var(x), s1), Val::Neutral(Head::Var(y), s2)) if x == y => unify_sp(g, l, s1, s2),
+        // A class's type at two dictionaries, one not found yet: `C.Name ?u`
+        // and `C.Name s` may be equal with `?u` not `s` (two instances may
+        // give one type), so it doesn't tell `?u`, and the comparison waits
+        // until the dictionary is found (§9.8), or until nothing else can
+        // tell `?u`. At one dictionary, it is for one type.
+        (Val::Neutral(Head::Def(x), s1), Val::Neutral(Head::Def(y), s2))
+            if x == y && !g.class_types_by_args.get() && class_dicts_differ(g, *x, s1, s2) =>
+        {
+            g.postponed.borrow_mut().push((l, a.clone(), b.clone()));
+            Ok(())
+        }
         (Val::Neutral(Head::Def(x), s1), Val::Neutral(Head::Def(y), s2)) if x == y => unify_sp(g, l, s1, s2),
         (Val::Neutral(Head::Prim(p1, a1), s1), Val::Neutral(Head::Prim(p2, a2), s2)) if p1 == p2 => {
             unify_many(g, l, a1, a2)?;
@@ -2981,6 +3130,10 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
                     }
                     if let (Prim::Index, [a, i, ..]) = (pr, args.as_slice()) {
                         return format!("{}[{}]", show_prec(g, ns, a, 3), show_prec(g, ns, i, 0));
+                    }
+                    // `len`'s operand's type is for compiling it.
+                    if let (Prim::Len, [a, ..]) = (pr, args.as_slice()) {
+                        return paren(p > 1, format!("len {}", show_prec(g, ns, a, 2)));
                     }
                     let name = match pr {
                         Prim::Builtin(n) => n.to_string(),

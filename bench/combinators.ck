@@ -41,12 +41,12 @@ fn to_number ds acc -> n : ds~List Int, acc~Int, n~Int
 fn sum xs -> r : xs~Bytes, r~Result Unit (Int, Bytes), consumed r xs
     fix (\zs self -> chain_left (\ys -> term self zs ys) plus (\a b -> a + b) zs) xs
 
-fn term self top xs -> r : self~(ys~Bytes -> sr~Result Unit (Int, Bytes), Seq.size ys < Seq.size top, consumed sr ys),
-                           top~ghost Bytes, xs~Bytes, Seq.size xs <= Seq.size top, r~Result Unit (Int, Bytes), consumed r xs
+fn term self top xs -> r : self~(ys~Bytes -> sr~Result Unit (Int, Bytes), size ys < size top, consumed sr ys),
+                           top~ghost Bytes, xs~Bytes, size xs <= size top, r~Result Unit (Int, Bytes), consumed r xs
     or_else (\ys -> number ys) (\ys -> bracketed self top ys) xs
 
-fn bracketed self top xs -> r : self~(ys~Bytes -> sr~Result Unit (Int, Bytes), Seq.size ys < Seq.size top, consumed sr ys),
-                                top~ghost Bytes, xs~Bytes, Seq.size xs <= Seq.size top,
+fn bracketed self top xs -> r : self~(ys~Bytes -> sr~Result Unit (Int, Bytes), size ys < size top, consumed sr ys),
+                                top~ghost Bytes, xs~Bytes, size xs <= size top,
                                 r~Result Unit (Int, Bytes), consumed r xs
     match byte_of '(' xs
         Err e         -> Err e

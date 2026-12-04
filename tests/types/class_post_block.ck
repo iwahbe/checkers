@@ -8,8 +8,6 @@ export record Wrap s
 
 instance Seq (Wrap s) : Seq s
     type Elem = Seq.Elem s
-    fn size w
-        Seq.size w.inner
     fn uncons w
         match w.inner
             []     -> None

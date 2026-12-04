@@ -21,11 +21,11 @@ check list.map to_list (split (\c -> c == c',') "") == [[]]
 check list.map to_list (split (\c -> c == c',') ",a,") == [[], [c'a'], []]
 check list.map to_list (split (\c -> c == c',') "abc") == [[c'a', c'b', c'c']]
 
-# A view's size is at most its count; a string's size is its bytes.
-check Seq.size (View "abc" 1) == 1
-check Seq.size (View "€x" 1) == 1
-check Seq.size (View "ab" 5) == 2
-check list.map Seq.size (split (\c -> c == c',') (View "a€,,b" 5)) == [2, 0, 1]
+# A view's length is at most its count, and its sequence's.
+check Seq.len (View "abc" 1) == 1
+check Seq.len (View "€x" 1) == 1
+check Seq.len (View "ab" 5) == 2
+check list.map Seq.len (split (\c -> c == c',') (View "a€,,b" 5)) == [2, 0, 1]
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do

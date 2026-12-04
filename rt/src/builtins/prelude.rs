@@ -10,9 +10,13 @@ pub const TABLE: &[Builtin] = &[
     ("std.prelude.array_rest", "ckb_array_rest", ckb_array_rest),
     ("std.prelude.string_first", "ckb_string_first", ckb_string_first),
     ("std.prelude.string_rest", "ckb_string_rest", ckb_string_rest),
+    ("std.prelude.size", "ckb_size", ckb_size),
     ("std.prelude.array_slice", "ckb_array_slice_of", ckb_array_slice_of),
     ("std.prelude.string_prefix", "ckb_string_prefix", ckb_string_prefix),
 ];
+
+// `size x`: how many elements `x` holds, by its type's descriptor (§5.3).
+builtin!(ckb_size, |a| of_num(crate::size::size(a[1], &crate::desc::Ty::of_word(a[0]))));
 
 // Whether bytes are UTF-8: what every string is (#170).
 builtin!(ckb_valid_utf8, |a| bool_w(std::str::from_utf8(&b(a[0])).is_ok()));

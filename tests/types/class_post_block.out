@@ -1,14 +1,14 @@
 error[E0450]: cannot prove `match r …`, the postcondition of `Seq (Wrap s).uncons`
-  --> class_post_block.ck:13:5
+  --> class_post_block.ck:11:5
    |
-13 |     fn uncons w
+11 |     fn uncons w
    |     ^^^^^^^^^^^ promised here
 ...
-16 |             x :: _ -> Some (x, w)
+14 |             x :: _ -> Some (x, w)
    |                       ----------- the value returned
    = note: `match r …` in full:
                match r
-                   None           -> size xs == 0
+                   None           -> True
                    Some (_, rest) -> size rest < size xs
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 

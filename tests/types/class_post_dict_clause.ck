@@ -10,7 +10,7 @@ class Tag e
 class Pick a s
     fn pick x a -> r : Seq s, Tag (Seq.Elem s), x~s, a~ghost Type, r~Option (a, s),
                        match r
-        Some (_, y) -> Seq.size y <= Seq.size x
+        Some (_, y) -> size y <= size x
         None        -> True
 
 instance Pick (a, b) s : Pick a s, Pick b s

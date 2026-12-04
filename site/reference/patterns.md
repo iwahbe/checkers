@@ -96,7 +96,7 @@ check count "h€llo" == 5
 check first_two "h€llo" == Some (c'h', c'€')
 ```
 
-`count` needs no `decreasing`: `uncons` promises that `rest` is smaller (`Seq.size rest < Seq.size xs`), and that is the measure guessed ([Termination](termination.md#guessed-measures)). Taking apart an array or a string this way takes constant time per element: the rest shares the value's storage.
+`count` needs no `decreasing`: `uncons` promises that `rest` is smaller (`size rest < size xs`), and that is the measure guessed ([Termination](termination.md#guessed-measures)). Taking apart an array or a string this way takes constant time per element: the rest shares the value's storage.
 
 On a list, a `match` is built in, as before, and its constructors `Nil` and `Cons` may be mixed with these patterns. On any other type, a `match` uses either these patterns or the type's own constructors, not both (E0248). These patterns only take values apart: `[]`, `x :: xs` and `[1, 2]` in an expression build lists.
 

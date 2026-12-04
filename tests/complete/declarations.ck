@@ -10,6 +10,8 @@ fn one -> n : n~Int
 
 export ‸
 
+internal ‸
+
 # A lemma's body: `let` or `ensures`, then `proof`.
 lemma l xs : xs~List Int
     ‸

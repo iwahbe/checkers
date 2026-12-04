@@ -439,6 +439,23 @@ instance Functor (Result e)
             Ok x  -> Ok (g x)
             Err e -> Err e
 
+# ── Sizes ────────────────────────────────────────────────────────────────────
+
+# How much a value of type `a` holds: what `size` gives. Sizes of values of
+# the same type compare (`<`, `<=`, `==`), and that is all they do.
+export abstract enum Size +a : a~Type
+
+# Sizes in their order: what `list.sort` and `math.min` take them by.
+instance Ord (Size a)
+    transparent fn le x y
+        x <= y
+
+# How much `x` holds: a list's, an array's or a string's elements, as `len`
+# counts them; a number's distance from zero. What a recursive call on a
+# part of `x`, or on the rest `uncons` leaves, has less of.
+export fn size x -> r : x~a, r~Size a
+    __builtin
+
 # ── Sequences ────────────────────────────────────────────────────────────────
 # On a type with a `Seq` instance other than `List`, `[]` in a `match` means
 # `uncons` gave `None`, and `x :: rest` that it gave `Some (x, rest)`.
@@ -451,14 +468,22 @@ export class Seq s
     # The pieces `span` and `split` cut: a `View` of the sequence, unless
     # an instance cuts pieces of a type of its own.
     type Piece = View s : Seq Piece, Seq.Elem Piece == Elem
-    # How many elements: what recursion on the rest makes smaller.
-    fn size xs -> n : xs~s, n~Nat
-    # The first element and the rest, which is smaller; `None` only when
-    # there are none.
+    # The first element and the rest, which is smaller (its `size`, what
+    # recursion on the rest makes smaller); `None` only when there are none.
     fn uncons xs -> r : xs~s, r~Option (Elem, s),
                         match r
-                            None           -> size xs == 0
+                            None           -> True
                             Some (_, rest) -> size rest < size xs
+    # How many elements: as many as `uncons` takes off.
+    transparent fn len xs -> n : xs~s, n~Nat
+        match xs
+            []        -> 0
+            _ :: rest -> 1 + Seq.len rest
+    # `len` counts what `uncons` takes off.
+    lemma len_uncons xs : xs~s
+        ensures Seq.len xs == match uncons xs
+            None           -> 0
+            Some (_, rest) -> 1 + Seq.len rest
     # The longest prefix whose elements satisfy `p`, and the rest after it.
     fn span p xs -> r : p~(Elem -> Bool), xs~s, r~(Piece, s),
                         match r
@@ -478,10 +503,6 @@ export class Seq s
 instance Seq (List a)
     type Elem = a
     type Piece = List a
-    transparent fn size xs
-        match xs
-            []        -> 0
-            _ :: rest -> 1 + size rest
     transparent fn uncons xs
         match xs
             []        -> None
@@ -490,27 +511,33 @@ instance Seq (List a)
         let (n, rest) = list_span p xs 0
         (list_take n xs, rest)
 
-# The rest is a slice of the array: constant time. So are its pieces.
+# The rest is a slice of the array: constant time; so is its length. So
+# are its pieces.
 instance Seq (Array a)
     type Elem = a
     type Piece = Array a
-    transparent fn size xs
-        len xs
     transparent fn uncons xs
         if len xs == 0 then None else Some (xs[0], array_rest xs)
+    transparent fn len xs
+        len xs
     transparent fn span p xs
         let n = array_span p xs 0
         (array_slice xs 0 n, array_slice xs n (len xs))
 
-# By characters; the size is the number of bytes. Its pieces are strings
-# sharing its bytes.
+# By characters. Its pieces are strings sharing its bytes.
 instance Seq String
     type Elem = Char
     type Piece = String
-    transparent fn size s
-        len s.bytes
     transparent fn uncons s
         if len s.bytes == 0 then None else Some (string_first s, string_rest s)
+    transparent fn len s
+        len s
+    lemma len_uncons s
+        proof
+            if len s.bytes == 0
+                auto
+            else
+                have len (string_rest s) + 1 == len s
     transparent fn span p s
         let rest = string_span p s
         (string_prefix s (len s.bytes - len rest.bytes), rest)
@@ -521,15 +548,11 @@ export record View s
     from~s
     count~Nat
 
-# A view's pieces are views of the same sequence.
+# Its size is its sequence's and its count's, as a record's: `uncons`
+# makes both smaller. Its pieces are views of the same sequence.
 instance Seq (View s) : Seq s
     type Elem = Seq.Elem s
     type Piece = View s
-    # The smaller of its count and its sequence's size: what `uncons`
-    # makes smaller, the count while the sequence lasts.
-    transparent fn size v
-        let n = Seq.size v.from
-        if v.count <= n then v.count else n
     transparent fn uncons v
         if v.count == 0
             None
@@ -537,6 +560,13 @@ instance Seq (View s) : Seq s
             match Seq.uncons v.from
                 None           -> None
                 Some (x, rest) -> Some (x, View rest (v.count - 1))
+    # The smaller of its count and its sequence's length.
+    transparent fn len v
+        let n = Seq.len v.from
+        if v.count <= n then v.count else n
+    lemma len_uncons v
+        proof
+            have Seq.len_uncons v.from
     transparent fn span p v
         let (n, rest) = view_span p v.from v.count 0
         (View v.from n, View rest (v.count - n))
@@ -544,7 +574,7 @@ instance Seq (View s) : Seq s
 # The pieces of `xs` between the elements satisfying `p`, which are
 # dropped: `k` of them give `k + 1` pieces, empty ones included.
 export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)
-    decreasing Seq.size xs
+    decreasing size xs
     let (piece, rest) = span (\x -> not (p x)) xs
     match rest
         []        -> [piece]
@@ -554,7 +584,7 @@ export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Pie
 # rest after them.
 fn list_span p xs n -> r : p~(a -> Bool), xs~List a, n~Nat, r~(Nat, List a),
                            match r
-                               (_, rest) -> Seq.size rest <= Seq.size xs
+                               (_, rest) -> size rest <= size xs
     match xs
         []        -> (n, xs)
         x :: rest -> if p x then list_span p rest (n + 1) else (n, xs)
@@ -572,7 +602,7 @@ fn array_span p xs i -> r : p~(a -> Bool), xs~Array a, i~Nat, i <= len xs, r~Nat
     if i == len xs then i else if p xs[i] then array_span p xs (i + 1) else i
 
 # What is left of `s` after the characters at its front satisfying `p`.
-fn string_span p s -> r : p~(Char -> Bool), s~String, r~String, len r.bytes <= len s.bytes
+fn string_span p s -> r : p~(Char -> Bool), s~String, r~String, len r.bytes <= len s.bytes, len r <= len s
     decreasing len s.bytes
     if len s.bytes == 0
         s
@@ -585,7 +615,7 @@ fn string_span p s -> r : p~(Char -> Bool), s~String, r~String, len r.bytes <= l
 # and the rest after them (`Seq (View s)`'s `span`).
 fn view_span p xs left n -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, left~Nat, n~Nat, r~(Nat, s),
                                 match r
-                                    (k, rest) -> n <= k and k <= n + left and Seq.size rest <= Seq.size xs
+                                    (k, rest) -> n <= k and k <= n + left and size rest <= size xs
     decreasing left
     if left == 0
         (n, xs)
@@ -613,7 +643,7 @@ fn string_first s -> c : s~String, len s.bytes > 0, c~Char
 
 # All but a non-empty string's first character: a slice sharing its bytes.
 fn string_rest s -> r : s~String, len s.bytes > 0, r~String,
-                        len r.bytes < len s.bytes
+                        len r.bytes < len s.bytes, len r + 1 == len s
     __builtin
 
 check string_first "€x" == c'€'

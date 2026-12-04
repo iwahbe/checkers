@@ -4,7 +4,7 @@ module reused_definition_recognizer
 # first proof and again by later ones: they get the solver's answer too.
 
 fn within rest xs -> b : Seq s, rest~s, xs~s, b~Bool
-    decreasing Seq.size xs
+    decreasing size xs
     match Seq.uncons xs
         None         -> rest == xs
         Some (_, ys) -> rest == xs or within rest ys

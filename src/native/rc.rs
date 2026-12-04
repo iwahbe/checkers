@@ -552,7 +552,7 @@ fn calls(e: &E, out: &mut dyn FnMut(u32)) {
 }
 
 /// The expressions directly inside `e`.
-fn each_sub(e: &E, f: &mut dyn FnMut(&E)) {
+pub(crate) fn each_sub(e: &E, f: &mut dyn FnMut(&E)) {
     match e {
         E::Let(_, a, b) | E::LetMulti(_, a, b) => {
             f(a);
@@ -726,7 +726,7 @@ pub fn name_borrowed_args(e: E, known: &HashMap<u32, Vec<bool>>, next: &mut u32)
 }
 
 /// `e` with `f` applied to the expressions directly inside it.
-fn map_sub(e: E, f: &mut dyn FnMut(E) -> E) -> E {
+pub(crate) fn map_sub(e: E, f: &mut dyn FnMut(E) -> E) -> E {
     let all = |xs: Vec<E>, f: &mut dyn FnMut(E) -> E| xs.into_iter().map(&mut *f).collect::<Vec<E>>();
     match e {
         E::Let(x, a, b) => E::Let(x, Box::new(f(*a)), Box::new(f(*b))),

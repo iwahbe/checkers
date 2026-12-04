@@ -98,7 +98,7 @@ impl Elab {
             return None;
         }
         match &*ti.name {
-            "Int" | "String" | "Bytes" | "Bag" | "Decimal" | "IoError" => None,
+            "Int" | "String" | "Bytes" | "Bag" | "Decimal" | "IoError" | "Size" => None,
             "Cown" => Some("a cown"),
             "Future" => Some("a future"),
             "File" => Some("a file"),

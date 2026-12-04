@@ -9,6 +9,7 @@ pub mod fold;
 pub mod inline;
 pub mod ir;
 pub mod lower;
+pub mod once;
 pub mod rc;
 pub mod spec;
 pub mod tailrec;
@@ -31,7 +32,14 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
             .collect();
         let templates: Vec<String> = (0..c.fields.len()).map(|k| field_template(g, crate::core::ConId(i as u32), k, &fns).write()).collect();
         let templates = if templates.is_empty() { "-".to_string() } else { templates.join(";") };
-        d += &format!("con {} {} {} {} {} {templates}\n", c.name, g.arity_con(crate::core::ConId(i as u32)), g.arity_ty(c.ty), shown, c.ty.0);
+        // The fields a value's size counts (§5.3): values kept at run time.
+        let counted: String = (0..c.fields.len())
+            .map(|k| {
+                let ci = crate::core::ConId(i as u32);
+                if g.is_runtime_field(ci, k) && !g.is_type_field(ci, k) { '1' } else { '0' }
+            })
+            .collect();
+        d += &format!("con {} {} {} {} {} {templates} {counted}\n", c.name, g.arity_con(crate::core::ConId(i as u32)), g.arity_ty(c.ty), shown, c.ty.0);
     }
     // Types shown otherwise than by their constructors (#170).
     let wk = &g.well_known;
@@ -41,6 +49,10 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
             "list"
         } else if id == wk.array {
             "array"
+        } else if id == wk.string {
+            "string"
+        } else if id == wk.size {
+            "size"
         } else if &*t.module == "std.bag" && &*t.name == "Bag" {
             "bag"
         } else if id == wk.io || id == wk.io_once {
@@ -145,6 +157,7 @@ fn field_template(g: &Globals, c: crate::core::ConId, k: usize, fns: &[(crate::c
 /// functions return at most `max_parts` words (`codegen::return_words`).
 fn prepare(g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, max_parts: usize) -> lower::Program {
     let mut p = lower::lower(g, staged, main);
+    once::program(&mut p);
     p.max_parts = max_parts;
     rc_new(g, &mut p);
     p
@@ -212,6 +225,10 @@ pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
     }
     if std::env::var_os("CHECKERS_NATIVE_DUMP").is_some() {
         for (i, f) in p.funcs.iter().enumerate().skip(from) {
+            if let lower::FnKind::Merged { into } = f.kind {
+                eprintln!("ckf_{i} {}: put into ckf_{into}, its one caller", f.name);
+                continue;
+            }
             let rets = if f.rets == 1 { String::new() } else { format!(", {} results", f.rets) };
             eprintln!("ckf_{i} {} ({} params{rets}):\n{}", f.name, f.params.len(), dump(&f.body, 1));
         }
@@ -892,6 +909,36 @@ mod tests {
                     assert!(!c.contains("ext_name"), "{triple}: `{f}` calls the runtime:\n{c}");
                 }
                 assert!(code_of(&code, "product").contains("ext_name"), "{triple}: `product` without its overflow path");
+            }
+        })
+    }
+
+    /// A chain of five `bind`s (tests/run/bind_chain.ck) is one function,
+    /// each continuation's copy of `bind` put into the copy before it, the
+    /// one caller: the same machine code as the same steps written one
+    /// after the other, so it does the same work.
+    #[test]
+    fn bind_chains_compile_as_the_direct_style() {
+        crate::with_big_stack(|| {
+            for (triple, _) in MACHINES {
+                let code = machine_code("bind_chain", triple);
+                assert_eq!(code_of(&code, "bind"), code_of(&code, "direct"), "{triple}");
+            }
+        })
+    }
+
+    /// A function called from one place is put there with its parameters'
+    /// bounds (tests/run/merged_bounds.ck): `sum_bytes`, put into `picked`,
+    /// adds the `U8`s `picked` reads from fields as it did as a function of
+    /// its own, with no overflow path (`ckw_add`), though fields' types
+    /// give no bounds.
+    #[test]
+    fn merged_functions_keep_their_bounds() {
+        crate::with_big_stack(|| {
+            for (triple, _) in MACHINES {
+                let code = machine_code("merged_bounds", triple);
+                let c = code_of(&code, "picked");
+                assert!(!c.contains("ckw_add"), "{triple}: `picked` has an overflow path:\n{c}");
             }
         })
     }
