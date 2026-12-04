@@ -21,7 +21,7 @@
 
 ```
 src/source.rs        spans, line/column lookup
-src/diag.rs          diagnostics and rendering
+src/diag.rs          diagnostics and rendering: a primary place and labelled others (`Label`), in its file or another (#888)
 src/json.rs          JSON strings out, the overlay map in (§15.5)
 src/pvec.rs          persistent vectors: a copy shares the elements, so a closure's environment (`Env`) and a context kept for later (`Cx`) cost nothing to keep
 src/pmap.rs          persistent maps (a treap): a copy shares the entries; how many locals of `Cx` have each name
@@ -45,7 +45,7 @@ src/range.rs         constant bounds of integers and their arithmetic: the elabo
 src/elab/refine.rs   refinements inside types: inline and function-type refinements, implication, variance, E0262 (#554, #576, #575, #580, #579, #578, #583)
 src/elab/tyeq.rs     type equations `A == B` (#209): wanted at uses (E0294), given in bodies and `match` arms (classes, representatives), impossible cases
 src/elab/cowns.rs    a `when`'s cowns differ (§8.5): the obligation, types that differ for every instantiation; new cowns from calls (§7.1)
-src/elab/qualify.rs  names in diagnostics: two declarations (or locals) of one name told apart, as the module refers to each (§6 rule 8); another package's private declarations never named (§6 rule 9)
+src/elab/qualify.rs  filing a diagnostic (`Elab::finish`, the one way every diagnostic is filed: places mapped to the source, labels' files, names); names in diagnostics: two declarations (or locals) of one name told apart, as the module refers to each (§6 rule 8); another package's private declarations never named (§6 rule 9)
 src/elab/effects.rs  calls with effects (§7.1): given a capability or a `Sched`, each a value of its own to the prover (`Prim::Effect`); builtins never run when compiling (those with effects, `std.hint.blackbox`)
 src/elab/eq.rs       `==` never compares functions: in compiled code, and through type parameters (#614)
 src/elab/descr.rs    showing values by type (#170): which type parameters get descriptors, closed over calls; E0293

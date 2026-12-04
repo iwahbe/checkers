@@ -444,6 +444,8 @@ fn emit_new(
     seen: &mut std::collections::HashMap<String, usize>,
     out: &mut dyn FnMut(String),
 ) {
+    // The path of a module's file, as `path` is for each file's own.
+    let path_of = |m: &str, f: &SourceFile| e.and_then(|e| e.paths.get(m)).cloned().unwrap_or_else(|| std::path::PathBuf::from(&f.name));
     let mut files: Vec<(String, std::path::PathBuf, &SourceFile, &[Diagnostic])> = Vec::new();
     for (m, f, ds) in &c.others {
         let path = e.and_then(|e| e.paths.get(m)).cloned().unwrap_or_else(|| std::path::PathBuf::from(&f.name));
@@ -453,34 +455,44 @@ fn emit_new(
     for (key, path, f, ds) in files {
         let from = seen.get(&key).copied().unwrap_or(0);
         for d in ds.iter().skip(from) {
-            out(diagnostic_json(phase, &path, f, d));
+            out(diagnostic_json(phase, &path, f, d, &path_of));
         }
         seen.insert(key, ds.len());
     }
     let from = seen.get("\0internal").copied().unwrap_or(0);
     for m in c.internal.iter().skip(from) {
         let d = Diagnostic::error("internal", m.trim_end().to_string(), source::Span::new(0, 0));
-        out(diagnostic_json(phase, main, &c.file, &d));
+        out(diagnostic_json(phase, main, &c.file, &d, &path_of));
     }
     seen.insert("\0internal".into(), c.internal.len());
 }
 
-fn diagnostic_json(phase: &str, path: &std::path::Path, f: &SourceFile, d: &Diagnostic) -> String {
+/// One diagnostic of the file `f` at `path`; `path_of` gives another
+/// module's path, for its places there.
+fn diagnostic_json(
+    phase: &str,
+    path: &std::path::Path,
+    f: &SourceFile,
+    d: &Diagnostic,
+    path_of: &dyn Fn(&str, &SourceFile) -> std::path::PathBuf,
+) -> String {
     let (sl, sc) = f.line_byte(d.span.start);
     let (el, ec) = f.line_byte(d.span.end);
     let notes: Vec<String> = d.notes.iter().map(|n| json::string(n)).collect();
     let others: Vec<String> = d
         .secondary
         .iter()
-        .map(|(s, label, elsewhere)| match elsewhere {
-            None => {
-                let ((sl, sc), (el, ec)) = (f.line_byte(s.start), f.line_byte(s.end));
-                format!(r#"{{"start":[{sl},{sc}],"end":[{el},{ec}],"label":{}}}"#, json::string(label))
-            }
-            Some(e) => {
-                let ((sl, sc), (el, ec)) = (e.file.line_byte(s.start), e.file.line_byte(s.end));
-                format!(r#"{{"path":{},"start":[{sl},{sc}],"end":[{el},{ec}],"label":{}}}"#, json::string(&e.path), json::string(label))
-            }
+        .filter_map(|l| {
+            // A label in the diagnostic's file has no path; one in another
+            // file has that file's.
+            let (lf, lpath) = match (&l.module, &l.file) {
+                (None, _) => (f, None),
+                (Some(m), Some(lf)) => (&**lf, Some(path_of(m, lf))),
+                (Some(_), None) => return None,
+            };
+            let ((sl, sc), (el, ec)) = (lf.line_byte(l.span.start), lf.line_byte(l.span.end));
+            let at = lpath.map_or(String::new(), |p| format!(r#""path":{},"#, json::string(&p.to_string_lossy())));
+            Some(format!(r#"{{{at}"start":[{sl},{sc}],"end":[{el},{ec}],"label":{}}}"#, json::string(&l.text)))
         })
         .collect();
     format!(
@@ -538,8 +550,7 @@ pub fn check_stdlib() -> String {
     for (m, d) in &e.diags {
         if let Some(f) = e.sources.get(m) {
             let mut d = d.clone();
-            d.span = e.real_span(m, d.span);
-            e.name_globals(m, &mut d);
+            e.finish(m, &mut d);
             out += &d.render(f);
         }
     }
@@ -549,8 +560,7 @@ pub fn check_stdlib() -> String {
     for m in &modules {
         let mut v = verify::proofs(&e, m);
         for d in &mut v.diags {
-            d.span = e.real_span(m, d.span);
-            e.name_globals(m, d);
+            e.finish(m, d);
         }
         if let Some(f) = e.sources.get(m) {
             out += &diag::render_all(f, &v.diags);
@@ -584,8 +594,7 @@ fn std_modules(e: &elab::Elab) -> Vec<String> {
 
 /// File a diagnostic of module `m` where it belongs.
 fn route(c: &mut Checked, e: &elab::Elab, user: &str, m: &str, mut d: Diagnostic) {
-    d.span = e.real_span(m, d.span);
-    e.name_globals(m, &mut d);
+    e.finish(m, &mut d);
     if m == user {
         c.diags.push(d);
     } else if e.sources.contains_key(m) {

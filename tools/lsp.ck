@@ -57,11 +57,13 @@ record Entry
     hover~String
     doc~String
 
-# A diagnostic as the compiler gave it, with its phase.
+# A diagnostic as the compiler gave it, with its phase and its other places
+# (`labels`, sent as related information).
 record Diag
     at~Span
     phase~String
     json~Json
+    labels~List Json
 
 # What the checks share: each root's latest check and diagnostics (a check's
 # proof diagnostics stay until its root's next check gets that far, so they
@@ -111,6 +113,7 @@ record Caps
     ckc~Bytes
     flags~List String
     utf8~Bool
+    related~Bool
 
 # ── Documents ────────────────────────────────────────────────────────────────
 
@@ -189,17 +192,46 @@ partial fn str_or key j -> s : key~String, j~Json, s~String
         None   -> ""
 
 # A compiler diagnostic as an LSP one, without its range (set when published).
-partial fn diagnostic j -> d : j~Json, d~Json
+# Its other places are related information if the client takes it (`related`),
+# else lines of its message, each with its line (and file, if another).
+partial fn diagnostic j related -> d : j~Json, related~Bool, d~Json
     let sev = if str_or "severity" j == "error" then 1 else 2
     let label = str_or "label" j
+    let places = if related then "" else place_lines (str_or "path" j) (labels_of j)
     let notes = match rpc.get "notes" j
         Some (Arr ns) -> note_lines ns
         _             -> ""
     let help = str_or "help" j
-    let more = (if label == "" then "" else "\n" ++ label) ++ notes ++ (if help == "" then "" else "\nhelp: " ++ help)
+    let more = (if label == "" then "" else "\n" ++ label) ++ places ++ notes ++ (if help == "" then "" else "\nhelp: " ++ help)
     rpc.obj [
         ("severity", rpc.num sev), ("code", Str (str_or "code" j)), ("source", Str "checkers"),
         ("message", Str (str_or "message" j ++ more))]
+
+# A diagnostic's labels, each with its file's path (§15.5: one in the
+# diagnostic's own file gives none).
+partial fn labels_of j -> r : j~Json, r~List Json
+    let path = str_or "path" j
+    match rpc.get "labels" j
+        Some (Arr ls) -> list.map (\l -> with_path path l) ls
+        _             -> []
+
+partial fn with_path path l -> r : path~String, l~Json, r~Json
+    match l
+        # A path it gives comes first, and is kept.
+        Obj fields -> rpc.obj (fields ++ [("path", Str path)])
+        other      -> other
+
+# Each other place of a diagnostic in the file `path`, as a line of its message.
+partial fn place_lines path ls -> s : path~String, ls~List Json, s~String
+    match ls
+        []        -> ""
+        l :: rest ->
+            let at = match span_of l
+                Some p ->
+                    let line = p.line + 1
+                    if p.path == path then string.format" (line {line})" else string.format" ({p.path}:{line})"
+                None   -> ""
+            "\n" ++ str_or "label" l ++ at ++ place_lines path rest
 
 partial fn note_lines ns -> s : ns~List Json, s~String
     match ns
@@ -233,7 +265,8 @@ partial fn pump out acc g docs c -> r : out~File, acc~Acc, g~Nat, docs~List Doc,
                         else if kind == "diagnostic"
                             match span_of j
                                 Some s ->
-                                    let d = Diag s (str_or "phase" j) (diagnostic j)
+                                    let ls = if c.related then labels_of j else []
+                                    let d = Diag s (str_or "phase" j) (diagnostic j c.related) ls
                                     pump out (Acc (d :: acc.diags) acc.index acc.phases) g docs c
                                 None   -> pump out acc g docs c
                         else if kind == "name" or kind == "token"
@@ -385,15 +418,40 @@ partial fn send_all paths ds docs c o -> r : paths~List String, ds~List Diag, do
         p :: rest ->
             do
                 t <- if c.utf8 then pure b"" else text_of p docs c.fs
-                let items = list.map (\d -> with_range t d c.utf8) (of_path p ds)
+                items <- published t (of_path p ds) docs c
                 let params = rpc.obj [("uri", Str (tx.uri_of p)), ("diagnostics", Arr items)]
                 (_, o) <- rpc.write (rpc.notification "textDocument/publishDiagnostics" params) o
                 send_all rest ds docs c o
 
-partial fn with_range t d utf8 -> j : t~Bytes, d~Diag, utf8~Bool, j~Json
+# Each diagnostic of a file whose text is `t`, as published.
+partial fn published t ds docs c -> r : t~Bytes, ds~List Diag, docs~List Doc, c~Caps, r~Io (List Json)
+    match ds
+        []        -> pure []
+        d :: rest ->
+            do
+                info <- related d.labels docs c.fs c.utf8
+                more <- published t rest docs c
+                pure (with_range t d info c.utf8 :: more)
+
+partial fn with_range t d info utf8 -> j : t~Bytes, d~Diag, info~List Json, utf8~Bool, j~Json
+    let extra = if info == [] then [] else [("relatedInformation", Arr info)]
     match d.json
-        Obj fields -> rpc.obj (("range", range_of t d.at utf8) :: fields)
+        Obj fields -> rpc.obj (("range", range_of t d.at utf8) :: fields ++ extra)
         other      -> other
+
+# A diagnostic's other places as related information.
+partial fn related ls docs fs utf8 -> r : ls~List Json, docs~List Doc, fs~Fs, utf8~Bool, r~Io (List Json)
+    match ls
+        []        -> pure []
+        l :: rest ->
+            do
+                more <- related rest docs fs utf8
+                match span_of l
+                    Some s ->
+                        do
+                            loc <- location s docs fs utf8
+                            pure (rpc.obj [("location", loc), ("message", Str (str_or "label" l))] :: more)
+                    None   -> pure more
 
 # ── Checks ───────────────────────────────────────────────────────────────────
 
@@ -1109,6 +1167,10 @@ partial fn capabilities utf8 -> j : utf8~Bool, j~Json
         ("semanticTokensProvider", rpc.obj [("legend", legend), ("full", Bool True)])]
     rpc.obj [("capabilities", caps), ("serverInfo", rpc.obj [("name", Str "checkers"), ("version", Str VERSION)])]
 
+# Whether the client takes a diagnostic's related information.
+partial fn takes_related params -> r : params~Json, r~Bool
+    rpc.at ["capabilities", "textDocument", "publishDiagnostics", "relatedInformation"] params == Some (Bool True)
+
 # Whether the client offers UTF-8 positions.
 partial fn offers_utf8 params -> r : params~Json, r~Bool
     match rpc.at ["capabilities", "general", "positionEncodings"] params
@@ -1274,7 +1336,8 @@ partial fn begin input c -> r : input~File, c~Caps, r~Io (ExitCode, File)
                             Some p -> p
                             None   -> Null
                         let utf8 = offers_utf8 params
-                        let c2 = Caps c.fs c.proc c.sched c.term c.out c.shared c.ckc c.flags utf8
+                        let related = takes_related params
+                        let c2 = Caps c.fs c.proc c.sched c.term c.out c.shared c.ckc c.flags utf8 related
                         do
                             reply (rpc.response id (capabilities utf8)) c2
                             serve input (Server [] 0 [] False) c2
@@ -1293,7 +1356,7 @@ export partial fn run ckc flags term fs p sched -> code : ckc~Bytes, flags~List 
     do
         out <- cown.new () sched
         shared <- cown.new (Shared [] [] [] False) sched
-        let c = Caps fs p sched term out shared ckc flags False
+        let c = Caps fs p sched term out shared ckc flags False False
         input <- terminal.stdin term
         (code, rest) <- begin input c
         files.close rest

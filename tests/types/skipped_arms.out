@@ -3,14 +3,12 @@ error[E0402]: `k` is `own (Unit -> Int)`, but `skips` calls it on some paths and
   |
 4 | fn skips n k -> r : n~Nat, k~own (Unit -> Int), r~Int
   |            ^
- ::: skipped_arms.ck:6:9
-  |
+5 |     match n
 6 |         0 -> 0
-  |         ^^^^^^ `skips` doesn't call `k` here
- ::: skipped_arms.ck:8:9
-  |
+  |         ------ `skips` doesn't call `k` here
+7 |         1 -> k ()
 8 |         _ -> 2
-  |         ^^^^^^ `skips` doesn't call `k` here
+  |         ------ `skips` doesn't call `k` here
   = help: call it exactly once on every path
 
 skipped_arms.ck: 1 error, 0 warnings
