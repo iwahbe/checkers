@@ -512,6 +512,19 @@ instance Seq String
             else
                 have len (string_rest s) + 1 == len s
 
+# The elements combined from the first to the last: `f` applied to `init`
+# and the first element, then to what it gave and the second, and so on;
+# `init` when there are none. Any sequence: a list, an array, a string.
+#
+# ```
+# check fold (\acc x -> acc + x) 0 [1, 2, 3] == 6
+# check fold (\n c -> n * 10 + (c - c'0')) 0 "123" == 123
+# ```
+export transparent fn fold f init xs -> r : Seq s, f~(b -> Seq.Elem s -> b), init~b, xs~s, r~b
+    match xs
+        []        -> init
+        x :: rest -> fold f (f init x) rest
+
 # All but the first element: a slice sharing the array's storage.
 fn array_rest xs -> r : xs~Array a, len xs > 0, r~Array a, len r + 1 == len xs
     __builtin
