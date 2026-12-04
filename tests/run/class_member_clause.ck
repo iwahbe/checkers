@@ -14,11 +14,11 @@ class Weigh w
 
 instance Weigh Bool
     fn weigh by xs
-        if by then Seq.size xs else 0
+        if by then size xs else 0
 
 instance Weigh Int
     fn weigh by xs
-        by * Seq.size xs
+        by * size xs
 
 fn by_clause xs -> n : Seq s, xs~s, n~Int
     weigh 2 xs

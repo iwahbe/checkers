@@ -1018,6 +1018,10 @@ impl Elab {
     /// erased argument, a constant's value, a `check`), is E0302 here.
     fn note_reference(&mut self, d: DefId, span: Span) {
         let logic = self.in_spec > 0 || self.in_proof > 0 || self.in_erased > 0 || self.in_have > 0;
+        if !logic {
+            let at = self.cur_fn.filter(|_| !self.in_check);
+            self.runtime_refs.push((at, d, span));
+        }
         if !logic && !self.in_check && self.cur_fn.is_some() {
             self.note_call(d, span);
             return;
@@ -1080,12 +1084,9 @@ impl Elab {
                 (Tm::Con(c), eval(&self.g, &empty, &ty))
             }
             Sym::Univ => (Tm::Univ(0), Val::Univ(1)),
-            Sym::Len => {
-                self.err(Diagnostic::error(
-                    "E0214",
-                    "`len` must be applied to an argument here, e.g. `len x`".to_string(),
-                    span,
-                ));
+            Sym::Len | Sym::Size => {
+                let n = if s == Sym::Len { "len" } else { "size" };
+                self.err(Diagnostic::error("E0214", format!("`{n}` must be applied to an argument here, e.g. `{n} x`"), span));
                 (Tm::Error, Val::Error)
             }
         }
@@ -1360,6 +1361,29 @@ impl Elab {
                         site: None,
                     });
                     let r = (Tm::PrimApp(Prim::Len, vec![at]), self.nat());
+                    return self.apply_rest(cx, r, &args[1..], e.span);
+                }
+                // The structural size (#1160): of a value of any type, for
+                // proofs only, as nothing computes it when the program runs.
+                if let Some(Sym::Size) = self.resolve(n, false) {
+                    let (at, _) = self.infer(cx, args[0]);
+                    let logic = self.in_spec > 0 || self.in_proof > 0 || self.in_erased > 0 || self.in_have > 0;
+                    // In a function's code: the function is for proofs only,
+                    // and code that runs may not use it (`check_proof_only`).
+                    let in_fn = self.cur_fn.filter(|_| !self.in_check);
+                    if let (false, Some(f)) = (logic, in_fn) {
+                        self.proof_only.entry(f).or_insert((head.span, None));
+                    } else if !logic {
+                        self.err(
+                            Diagnostic::error("E0410", "`size` is for proofs: nothing computes it when the program runs".to_string(), head.span)
+                                .with_label("used in code that runs")
+                                .with_help(match self.seq_len_named() {
+                                    Some(f) => format!("to count a sequence's elements, use `{f}`"),
+                                    None => "it says how much a value holds, for a `decreasing` measure or a proof".to_string(),
+                                }),
+                        );
+                    }
+                    let r = (Tm::PrimApp(Prim::Size, vec![at]), self.nat());
                     return self.apply_rest(cx, r, &args[1..], e.span);
                 }
             }
@@ -3629,7 +3653,7 @@ impl Elab {
         // its module's qualifier.
         if let Some(cd) = self.class_named(x, Some(cx)).and_then(|t| self.class_defs.get(&t).cloned()) {
             let tid = cd.tid;
-            let member = self.modules.get(&cd.module).and_then(|m| m.values.get(&name.name)).copied();
+            let member = self.class_fn_sym(&cd.module, &name.name);
             if let Some(acc) = self.assoc_defs.get(&(tid, name.name.clone())).copied() {
                 return self.assoc_without_types(tid, acc, x, name, span);
             }
@@ -4676,5 +4700,18 @@ impl Elab {
                 d.help = Some(help);
             }
         }
+    }
+}
+
+impl Elab {
+    /// The prelude's `Seq.len` (#1160), named as a diagnostic names it.
+    pub(super) fn seq_len_named(&self) -> Option<String> {
+        let prelude = self.modules.get("std.prelude")?;
+        let Some(Sym::Ty(seq)) = prelude.types.get("Seq").copied() else { return None };
+        let cd = self.class_defs.get(&seq)?;
+        if !cd.methods().iter().any(|m| m == "len") {
+            return None;
+        }
+        Some(format!("{}.len", self.named_ty(seq)))
     }
 }

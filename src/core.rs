@@ -152,6 +152,10 @@ pub enum Prim {
     When,
     /// A stdlib function implemented in Rust (`__builtin`), by qualified name.
     Builtin(Rc<str>),
+    /// The structural size of any value (#1160, §5.3): a `Nat` for the
+    /// prover and termination. Only in specifications; never evaluated or
+    /// compiled.
+    Size,
     /// `forall x y : …, p` (#632): its one argument is a Π over the
     /// variables whose body is the `Bool` (premises implying the
     /// conclusion). Only in specifications; never evaluated or compiled.
@@ -2933,6 +2937,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
                     let name = match pr {
                         Prim::Builtin(n) => n.to_string(),
                         Prim::Len => "len".into(),
+                        Prim::Size => "size".into(),
                         Prim::Index => "index".into(),
                         Prim::Neg => "negate".into(),
                         other => format!("{other:?}").to_lowercase(),

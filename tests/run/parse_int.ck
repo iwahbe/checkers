@@ -13,7 +13,7 @@ import std.string (NumberError, debug, display)
 
 fn shown r -> t : Seq s, r~Result NumberError (Int, s), t~String
     match r
-        Ok (n, rest) -> display n [] ++ ", " ++ debug (Seq.size rest) ++ " left"
+        Ok (n, rest) -> display n [] ++ ", " ++ debug (size rest) ++ " left"
         Err e        -> debug e
 
 fn both b term -> r : b~Bytes, term~Term, r~Io Unit

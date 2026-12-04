@@ -970,6 +970,13 @@ impl Elab {
         )
     }
 
+    /// Is `inner` within `outer`? In a default an instance takes (#338),
+    /// each span is one of its own: compared as the spans it copies.
+    fn span_within(&self, inner: Span, outer: Span) -> bool {
+        let orig = |s: Span| self.copied_from.get(&(self.cur.clone(), s.start)).map_or(s, |c| c.1);
+        let (i, o) = (orig(inner), orig(outer));
+        i == o || o.start <= i.start && i.end <= o.end
+    }
     /// Set up guessing a measure for a recursive group with none written
     /// (#641): every member a total function, every recursive call a full
     /// call, and candidates for each. False if it can't be.
@@ -979,7 +986,7 @@ impl Elab {
         }
         let calls: Vec<&NotedCall> = rec_calls.iter().filter(|c| members.contains(&c.caller) && members.contains(&c.callee)).collect();
         // Each recursive call must be one we can compare measures at.
-        if inner.iter().any(|c| !calls.iter().any(|r| r.at.span == c.span || r.at.span.start <= c.span.start && c.span.end <= r.at.span.end)) {
+        if inner.iter().any(|c| !calls.iter().any(|r| self.span_within(c.span, r.at.span))) {
             return None;
         }
         let calls: Vec<RecCall> = calls
@@ -1023,21 +1030,16 @@ impl Elab {
                     Val::TyCon(id, _) if [wk.list, wk.string, wk.array].contains(&Some(id)) => {
                         sizes.push((vec![Tm::PrimApp(Prim::Len, vec![var])], format!("len {x}")))
                     }
-                    _ => {}
+                    // Any other value: its structural size (#1160, §5.3),
+                    // which a part of it, or the rest `uncons` leaves of a
+                    // sequence, has less of.
+                    Val::Univ(_) | Val::Pi(..) => {}
+                    _ => sizes.push((vec![Tm::PrimApp(Prim::Size, vec![var])], format!("size {x}"))),
                 }
             }
             names.push(x.clone());
             ty = (*body).clone();
             k += 1;
-        }
-        // `Seq.size` of a parameter taken apart by sequence patterns (§9.8).
-        for (t, lvl, text) in self.seq_sizes.get(&d).into_iter().flatten() {
-            let t = crate::core::zonk_metas(&self.g, *lvl, t);
-            if let Some(t) = reindex(&t, *lvl, n, 0) {
-                if !sizes.iter().any(|s| s.1 == *text) {
-                    sizes.push((vec![t], text.clone()));
-                }
-            }
         }
         let mut out: Vec<Measure> = sizes.clone();
         let push = |m: Measure, out: &mut Vec<Measure>| {

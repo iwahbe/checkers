@@ -104,10 +104,6 @@ export enum Tokens
 
 instance Seq Tokens
     type Elem = Located
-    transparent fn size ts
-        match ts
-            More _ rest -> 1 + size rest
-            _           -> 0
     transparent fn uncons ts
         match ts
             More t rest -> Some (t, rest)
@@ -352,8 +348,8 @@ instance Parsable Json JsonToken
 # A value at the front of `xs`; `self` reads one from anything shorter than
 # `top`.
 fn value self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
-                            self~(ys~s -> sr~Result TokenError (Json, s), Seq.size ys < Seq.size top, consumed sr ys),
-                            top~ghost s, xs~s, Seq.size xs <= Seq.size top, r~Result TokenError (Json, s),
+                            self~(ys~s -> sr~Result TokenError (Json, s), size ys < size top, consumed sr ys),
+                            top~ghost s, xs~s, size xs <= size top, r~Result TokenError (Json, s),
                             consumed r xs
     match xs
         []        -> Err (TokenError 0 MissingValue)
@@ -376,12 +372,12 @@ fn value self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
                         Ok (fields, after) ->
                             have suffix_trans after rest xs
                             Ok (Obj fields, after)          # fields~Members carries unique (keys …)
-                _             -> Err (TokenError (Seq.size xs) UnexpectedToken)
+                _             -> Err (TokenError (Seq.len xs) UnexpectedToken)
 
 # An array's items after its `[`, and its `]`.
 fn array self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
-                            self~(ys~s -> sr~Result TokenError (Json, s), Seq.size ys < Seq.size top, consumed sr ys),
-                            top~ghost s, xs~s, Seq.size xs < Seq.size top, r~Result TokenError (List Json, s),
+                            self~(ys~s -> sr~Result TokenError (Json, s), size ys < size top, consumed sr ys),
+                            top~ghost s, xs~s, size xs < size top, r~Result TokenError (List Json, s),
                             consumed r xs
     match xs
         []        -> Err (TokenError 0 MissingValue)
@@ -392,11 +388,11 @@ fn array self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
 
 # Items after `acc` (reversed), each followed by `,` or, for the last, `]`.
 fn elements self top xs acc -> r : Seq s, Token (Seq.Elem s) JsonToken,
-                                   self~(ys~s -> sr~Result TokenError (Json, s), Seq.size ys < Seq.size top,
+                                   self~(ys~s -> sr~Result TokenError (Json, s), size ys < size top,
                                          consumed sr ys),
-                                   top~ghost s, xs~s, Seq.size xs < Seq.size top, acc~List Json,
+                                   top~ghost s, xs~s, size xs < size top, acc~List Json,
                                    r~Result TokenError (List Json, s), consumed r xs
-    decreasing Seq.size xs
+    decreasing size xs
     match self xs
         Err e       -> Err e
         Ok (v, mid) ->
@@ -414,12 +410,12 @@ fn elements self top xs acc -> r : Seq s, Token (Seq.Elem s) JsonToken,
                                     have suffix_trans after rest xs
                                     Ok (items, after)
                         EndArray       -> Ok (reverse (v :: acc), rest)
-                        _              -> Err (TokenError (Seq.size mid) UnexpectedToken)
+                        _              -> Err (TokenError (Seq.len mid) UnexpectedToken)
 
 # An object's members after its `{`, and its `}`.
 fn object self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
-                             self~(ys~s -> sr~Result TokenError (Json, s), Seq.size ys < Seq.size top, consumed sr ys),
-                             top~ghost s, xs~s, Seq.size xs < Seq.size top, r~Result TokenError (Members, s),
+                             self~(ys~s -> sr~Result TokenError (Json, s), size ys < size top, consumed sr ys),
+                             top~ghost s, xs~s, size xs < size top, r~Result TokenError (Members, s),
                              consumed r xs
     match xs
         []        -> Err (TokenError 0 MissingKey)
@@ -431,18 +427,18 @@ fn object self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
 # Members after `acc` (reversed), each a key, `:` and a value, followed by
 # `,` or, for the last, `}`.
 fn members self top xs acc -> r : Seq s, Token (Seq.Elem s) JsonToken,
-                                  self~(ys~s -> sr~Result TokenError (Json, s), Seq.size ys < Seq.size top,
+                                  self~(ys~s -> sr~Result TokenError (Json, s), size ys < size top,
                                         consumed sr ys),
-                                  top~ghost s, xs~s, Seq.size xs < Seq.size top, acc~Members,
+                                  top~ghost s, xs~s, size xs < size top, acc~Members,
                                   r~Result TokenError (Members, s), consumed r xs
-    decreasing Seq.size xs
+    decreasing size xs
     match xs
         []        -> Err (TokenError 0 MissingKey)
         x :: rest ->
             match token x JsonToken
                 StringToken k ->
                     if contains (keys acc) k
-                        Err (TokenError (Seq.size xs) (RepeatedKey k))
+                        Err (TokenError (Seq.len xs) (RepeatedKey k))
                     else
                         match rest
                             []         -> Err (TokenError 0 MissingSeparator)
@@ -473,9 +469,9 @@ fn members self top xs acc -> r : Seq s, Token (Seq.Elem s) JsonToken,
                                                                 have list.unique_reverse (keys acc2)
                                                                 Ok (reverse acc2, more)
                                                             _              ->
-                                                                Err (TokenError (Seq.size mid) UnexpectedToken)
-                                    _             -> Err (TokenError (Seq.size rest) UnexpectedToken)
-                _             -> Err (TokenError (Seq.size xs) UnexpectedToken)
+                                                                Err (TokenError (Seq.len mid) UnexpectedToken)
+                                    _             -> Err (TokenError (Seq.len rest) UnexpectedToken)
+                _             -> Err (TokenError (Seq.len xs) UnexpectedToken)
 
 # ── Parsing ──────────────────────────────────────────────────────────────────
 
@@ -492,7 +488,7 @@ export fn parse src -> r : src~Bytes, r~Result (Error src) Json
                 More t _    -> Err (Error t.at TrailingInput)
                 Stop at _ _ -> Err (Error at TrailingInput)
         Err e        ->
-            let n = Seq.size ts
+            let n = Seq.len ts
             Err (located src (drop ts (if e.left <= n then n - e.left else 0) (len src)) e.kind)
 
 # The error `e` where the tokens left are `here`. Where they end with bytes
@@ -944,7 +940,7 @@ lemma quote_first s : s~String
 
 # Tokens of a value are more than what follows them.
 lemma tokens_size v at tail : v~Json, at~Nat, tail~Tokens
-    ensures Seq.size (tokens_of v at tail) > Seq.size tail
+    ensures size (tokens_of v at tail) > size tail
     proof
         match v
             Arr items  -> have items_size items (at + 1) tail
@@ -952,7 +948,7 @@ lemma tokens_size v at tail : v~Json, at~Nat, tail~Tokens
             _          -> auto
 
 lemma items_size items at tail : items~List Json, at~Nat, tail~Tokens
-    ensures Seq.size (items_of items at tail) > Seq.size tail
+    ensures size (items_of items at tail) > size tail
     proof
         match items
             []        -> auto
@@ -965,7 +961,7 @@ lemma items_size items at tail : items~List Json, at~Nat, tail~Tokens
                         have tokens_size x at (More (Located e ValueSeparator) (items_of rest (e + 1) tail))
 
 lemma fields_size fields at tail : fields~List (String, Json), at~Nat, tail~Tokens
-    ensures Seq.size (fields_of fields at tail) > Seq.size tail
+    ensures size (fields_of fields at tail) > size tail
     proof
         match fields
             []             -> auto
@@ -1009,7 +1005,7 @@ lemma build v at tail : v~Json, at~Nat, tail~Tokens
 
 # An array's items' tokens, as `elements` reads them after those in `acc`.
 lemma build_items x rest acc at tail top : x~Json, rest~List Json, acc~List Json, at~Nat, tail~Tokens, top~Tokens,
-                                           Seq.size (items_of (x :: rest) at tail) < Seq.size top
+                                           size (items_of (x :: rest) at tail) < size top
     ensures elements (\ys -> fix (\zs self -> value self zs zs) ys) top (items_of (x :: rest) at tail) acc
          == Ok (reverse acc ++ (x :: rest), tail)
     proof
@@ -1030,7 +1026,7 @@ lemma build_items x rest acc at tail top : x~Json, rest~List Json, acc~List Json
                 have build_items y others (x :: acc) (e + 1) tail top
 
 # `elements` reading an item followed by `,`.
-lemma elements_next xs acc top x e more : xs~Tokens, acc~List Json, top~Tokens, Seq.size xs < Seq.size top, x~Json,
+lemma elements_next xs acc top x e more : xs~Tokens, acc~List Json, top~Tokens, size xs < size top, x~Json,
                                           e~Nat, more~Tokens,
                                           fix (\zs self -> value self zs zs) xs == Ok (x, More (Located e ValueSeparator) more)
     ensures elements (\ys -> fix (\zs self -> value self zs zs) ys) top xs acc
@@ -1039,7 +1035,7 @@ lemma elements_next xs acc top x e more : xs~Tokens, acc~List Json, top~Tokens, 
         auto
 
 # `elements` reading an item followed by `]`.
-lemma elements_last xs acc top x e tail : xs~Tokens, acc~List Json, top~Tokens, Seq.size xs < Seq.size top, x~Json,
+lemma elements_last xs acc top x e tail : xs~Tokens, acc~List Json, top~Tokens, size xs < size top, x~Json,
                                           e~Nat, tail~Tokens,
                                           fix (\zs self -> value self zs zs) xs == Ok (x, More (Located e EndArray) tail)
     ensures elements (\ys -> fix (\zs self -> value self zs zs) ys) top xs acc == Ok (reverse (x :: acc), tail)
@@ -1051,7 +1047,7 @@ lemma elements_last xs acc top x e tail : xs~Tokens, acc~List Json, top~Tokens, 
 # those to come.
 lemma build_fields k x rest acc at tail top : k~String, x~Json, rest~List (String, Json), acc~Members,
                                               unique (keys (reverse acc ++ ((k, x) :: rest))), at~Nat, tail~Tokens,
-                                              top~Tokens, Seq.size (fields_of ((k, x) :: rest) at tail) < Seq.size top
+                                              top~Tokens, size (fields_of ((k, x) :: rest) at tail) < size top
     ensures members (\ys -> fix (\zs self -> value self zs zs) ys) top (fields_of ((k, x) :: rest) at tail) acc
          == Ok (reverse acc ++ ((k, x) :: rest), tail)
     proof
@@ -1080,7 +1076,7 @@ lemma build_fields k x rest acc at tail top : k~String, x~Json, rest~List (Strin
 # `members` reading a new key, `:`, and a value followed by `,`.
 lemma members_next k inner acc top x e more at c
     : k~String, inner~Tokens, acc~Members, not (contains (keys acc) k), top~Tokens, x~Json, e~Nat, more~Tokens,
-      at~Nat, c~Nat, Seq.size (More (Located at (StringToken k)) (More (Located c NameSeparator) inner)) < Seq.size top,
+      at~Nat, c~Nat, size (More (Located at (StringToken k)) (More (Located c NameSeparator) inner)) < size top,
       fix (\zs self -> value self zs zs) inner == Ok (x, More (Located e ValueSeparator) more)
     let xs = More (Located at (StringToken k)) (More (Located c NameSeparator) inner)
     ensures members (\ys -> fix (\zs self -> value self zs zs) ys) top xs acc
@@ -1091,7 +1087,7 @@ lemma members_next k inner acc top x e more at c
 # `members` reading a new key, `:`, and a value followed by `}`.
 lemma members_last k inner acc top x e tail at c
     : k~String, inner~Tokens, acc~Members, not (contains (keys acc) k), top~Tokens, x~Json, e~Nat, tail~Tokens,
-      at~Nat, c~Nat, Seq.size (More (Located at (StringToken k)) (More (Located c NameSeparator) inner)) < Seq.size top,
+      at~Nat, c~Nat, size (More (Located at (StringToken k)) (More (Located c NameSeparator) inner)) < size top,
       fix (\zs self -> value self zs zs) inner == Ok (x, More (Located e EndObject) tail)
     let xs = More (Located at (StringToken k)) (More (Located c NameSeparator) inner)
     ensures members (\ys -> fix (\zs self -> value self zs zs) ys) top xs acc

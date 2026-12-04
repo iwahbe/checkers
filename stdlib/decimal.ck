@@ -147,7 +147,7 @@ instance Parsable Decimal Int
 # A number without its sign, negated if `neg`.
 fn unsigned xs neg -> r : Seq s, Token (Seq.Elem s) Int, xs~s, neg~Bool, r~Result DecimalError (Decimal, s),
                           match r
-                              Ok (_, rest) -> suffix rest xs and Seq.size rest < Seq.size xs
+                              Ok (_, rest) -> suffix rest xs and size rest < size xs
                               Err _        -> True
     match xs
         x :: rest ->
@@ -176,7 +176,7 @@ record Digits s
 
 # The digits at the front of `xs`, after `n` digits making `m`.
 fn digits xs m n -> r : Seq s, Token (Seq.Elem s) Int, xs~s, m~Int, n~Nat, r~Digits s,
-                        suffix r.rest xs, r.count >= n, r.count == n or Seq.size r.rest < Seq.size xs
+                        suffix r.rest xs, r.count >= n, r.count == n or size r.rest < size xs
     match xs
         x :: rest ->
             let c = token x Int

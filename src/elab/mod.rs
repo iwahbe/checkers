@@ -48,6 +48,8 @@ pub enum Sym {
     Con(ConId),
     /// The overloaded built-in `len` (#528)
     Len,
+    /// The structural size, for proofs only (#1160)
+    Size,
     Univ,
 }
 
@@ -1030,6 +1032,13 @@ pub struct Elab {
     pub cur_fn: Option<DefId>,
     /// Elaborating a `check` (§5.3: it may not call `partial` code).
     pub in_check: bool,
+    /// Functions whose code uses the structural `size` (#1160), so for
+    /// proofs only: each with the use, or the function it uses that is one.
+    pub proof_only: HashMap<DefId, (Span, Option<DefId>)>,
+    /// References made by code that runs (`note_reference`): the function
+    /// whose code it is (none for a `check` or a constant's value), the
+    /// function used, where.
+    pub runtime_refs: Vec<(Option<DefId>, DefId, Span)>,
     pub calls: Vec<CallRec>,
     /// Definitions whose bodies are being elaborated in this module (termination groups).
     pub module_fns: Vec<DefId>,
@@ -1190,7 +1199,7 @@ pub struct Elab {
     pub spec_vias: HashMap<Span, String>,
     /// For each function, `Seq.size` of what its sequence patterns take
     /// apart (§9.8): a term at a level, and its text; measures to guess.
-    pub seq_sizes: HashMap<DefId, Vec<(Tm, usize, String)>>,
+
     /// Recursive groups whose measure is guessed in the proofs phase (#641).
     pub guess_groups: Vec<termination::GuessGroup>,
     /// Their functions: terminating by a measure, as with `decreasing`.
@@ -1313,6 +1322,11 @@ pub struct Elab {
     /// dictionary is the class's own clause (at the class's parameter): its
     /// `default_key` and the reference's span.
     pub own_refs: HashSet<(String, Span)>,
+    /// A copied default's spans (#338), by module and start: the default
+    /// (its key), the span it copies, and the instance (its declaration's
+    /// name, which its functions' names start with), for what the copy
+    /// calls with no name written (a sequence pattern's `uncons`, §9.8).
+    pub copied_from: HashMap<(String, u32), (String, Span, String)>,
     /// Each reference of a copied default to a class's function: its
     /// default's key, its span in the class, the instance's own function,
     /// and the class's (through the dictionary).
@@ -1511,6 +1525,8 @@ impl Elab {
             fn_meta: HashMap::new(),
             cur_fn: None,
             in_check: false,
+            proof_only: HashMap::new(),
+            runtime_refs: Vec::new(),
             calls: Vec::new(),
             module_fns: Vec::new(),
             obligations: Vec::new(),
@@ -1590,7 +1606,6 @@ impl Elab {
             ends_everywhere: Default::default(),
             rec_calls: Vec::new(),
             spec_vias: HashMap::new(),
-            seq_sizes: HashMap::new(),
             guess_groups: Vec::new(),
             guessed: HashSet::new(),
             saturated_heads: HashSet::new(),
@@ -1625,6 +1640,7 @@ impl Elab {
             failed_defaults: HashSet::new(),
             default_ref_spans: HashMap::new(),
             own_refs: HashSet::new(),
+            copied_from: HashMap::new(),
             default_refs: Vec::new(),
             copy_diags: Vec::new(),
             refined_inst_fns: HashSet::new(),
@@ -2328,6 +2344,7 @@ impl Elab {
             Sym::Ty(t) => self.named_ty(t),
             Sym::Con(c) => self.named_con(c),
             Sym::Len => "len".into(),
+            Sym::Size => "size".into(),
             Sym::Univ => "Type".into(),
         }
     }
@@ -3669,7 +3686,7 @@ impl Elab {
             Val::Neutral(Head::Prim(p, args), sp) if sp.is_empty() => match p {
                 Prim::Add | Prim::Mul | Prim::Div | Prim::Rem => args.iter().take(2).all(|a| self.nat_by_closure(cx, a)),
                 Prim::Sub => args.get(2).is_some_and(|t| crate::core::is_nat(&self.g, t)),
-                Prim::Len => true,
+                Prim::Len | Prim::Size => true,
                 _ => false,
             },
             v @ Val::Neutral(..) => {

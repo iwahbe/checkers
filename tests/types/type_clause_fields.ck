@@ -5,9 +5,9 @@ module type_clause_fields
 # of the type is taken apart.
 
 record NonEmpty s : Seq s
-    items~s, Seq.size items > 0
+    items~s, size items > 0
 
 fn size p -> n : p~NonEmpty s, n~Nat, n > 0
-    Seq.size p.items
+    size p.items
 
 check size (NonEmpty [1, 2]) == 2
