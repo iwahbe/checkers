@@ -1280,6 +1280,8 @@ pub struct Builder<'a> {
     dom_guards: BTreeSet<String>,
     /// Translating a membership predicate's body.
     in_dom_body: bool,
+    /// The function types (`fun_pred`'s keys) whose membership says nothing.
+    fun_quiet: HashSet<String>,
 }
 
 impl<'a> Builder<'a> {
@@ -1349,6 +1351,7 @@ impl<'a> Builder<'a> {
             doms: BTreeMap::new(),
             dom_guards: BTreeSet::new(),
             in_dom_body: false,
+            fun_quiet: HashSet::new(),
         }
     }
 
@@ -2778,6 +2781,83 @@ impl<'a> Builder<'a> {
         Some(name_binders(&format!("(forall ({}) (! {body} :pattern ({app})))", binds.join(" ")), &d))
     }
 
+    /// The membership predicate of a function type `ty` (sort `xs`, §7.3)
+    /// applied to `x`: `(p x a…)`, where `a…` are the values the type
+    /// mentions (`n` in `Int -> r~Int, r > n`). Defined by an axiom at its
+    /// applications as what `fun_terms` says, so a guard on it is a term
+    /// with no quantifier, which can be written in a `lambda`. `Some(None)`
+    /// where its type says nothing of it (`Int -> Int`); `None` where the
+    /// type mentions what a definition can't name.
+    fn fun_pred(&mut self, env: &[Ent], ty: &Tm, x: &str, xs: &Sort) -> Option<Option<String>> {
+        let mut fv = BTreeSet::new();
+        crate::core::free_vars(ty, 0, &mut fv);
+        let order: Vec<usize> = fv.iter().copied().collect();
+        // The type with its free variables numbered in order, each with
+        // what it is: a type's sort, a value's sort (a parameter), or a
+        // known function.
+        let mut parts = Vec::new();
+        let mut params: Vec<(usize, String, Sort)> = Vec::new();
+        for &i in &order {
+            match self.resolve(env, i).ok()? {
+                Ent::Ty(s, _) => parts.push(format!("type {}", s.render(self.e))),
+                Ent::Term(t, s) => {
+                    parts.push(format!("value {}", s.render(self.e)));
+                    params.push((i, t, s));
+                }
+                Ent::Known(k) => parts.push(format!("known {k}")),
+                _ => return None,
+            }
+        }
+        let at = crate::core::rename_free(ty, 0, &|i| order.iter().position(|&j| j == i).unwrap_or(i));
+        let key = format!("{at:?}{parts:?}{}", xs.render(self.e));
+        let name = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            key.hash(&mut h);
+            format!("|fun-in#{:016x}|", h.finish())
+        };
+        let app = |name: &str| {
+            let mut a = format!("({name} {x}");
+            for (_, t, _) in &params {
+                a.push(' ');
+                a.push_str(t);
+            }
+            a + ")"
+        };
+        if self.funs.contains_key(&name) {
+            return Some(Some(app(&name)));
+        }
+        if self.fun_quiet.contains(&key) {
+            return Some(None);
+        }
+        // Its definition: over a function and the values, bound.
+        let f = "|fun-in.f|";
+        let mut inner = env.to_vec();
+        let mut binds = vec![format!("({f} {})", xs.render(self.e))];
+        let mut head = format!("({name} {f}");
+        for (k, (i, _, s)) in params.iter().enumerate() {
+            let v = format!("|fun-in.a{k}|");
+            let at = inner.len() - 1 - i;
+            inner[at] = Ent::Term(v.clone(), s.clone());
+            binds.push(format!("({v} {})", s.render(self.e)));
+            head.push(' ');
+            head.push_str(&v);
+        }
+        head.push(')');
+        let decl = {
+            let sorts: Vec<String> = std::iter::once(xs).chain(params.iter().map(|p| &p.2)).map(|s| s.render(self.e)).collect();
+            format!("(declare-fun {name} ({}) Bool)", sorts.join(" "))
+        };
+        self.funs.insert(name.clone(), decl);
+        let Some(body) = self.fun_terms(&inner, ty, f, None) else {
+            self.funs.remove(&name);
+            self.fun_quiet.insert(key);
+            return Some(None);
+        };
+        self.axioms.insert(name.clone(), format!("(forall ({}) (! (= {head} {body}) :pattern ({head})))", binds.join(" ")));
+        Some(Some(app(&name)))
+    }
+
     /// What a value `x` of type `ty` (sort `xs`) satisfies beyond its sort
     /// (#554, #576): a `Nat` is non-negative, a refinement alias's predicates
     /// hold, and so do those of its parts and fields, nested: a tuple's
@@ -2815,8 +2895,17 @@ impl<'a> Builder<'a> {
         // A function is a member of its type where its applications are:
         // the same fact of a parameter (`fun_axiom`) and of a function held
         // in a value.
+        // As a guard, that fact is its type's membership predicate
+        // (`fun_pred`), which can be written where a quantifier can't: in a
+        // `lambda` (`restrict_fun`).
         if matches!(xs, Sort::Fun(..)) {
             if top {
+                if inside.is_none() {
+                    if let Some(p) = self.fun_pred(env, &ty, x, xs) {
+                        out.extend(p);
+                        return out;
+                    }
+                }
                 out.extend(self.fun_terms(env, &ty, x, inside));
             }
             return out;
@@ -3262,12 +3351,14 @@ impl<'a> Builder<'a> {
                     return out("a comparison of polymorphic functions");
                 }
                 let v = format!("|lam{d}.{}|", vars.len());
-                // A function's membership (`fun_terms`) is a quantifier,
-                // which Z3 can't have inside a `lambda`: a parameter of
-                // function type, or a part of one, is compared at every
-                // function of its sort (#1169).
+                // A parameter of function type, or a part of one, is a
+                // member of its type by its predicate (`fun_pred`): Z3
+                // can't have a quantifier inside a `lambda`.
                 let ds = self.domain_terms(&inner, &dom, &v, &ps);
-                guards.extend(ds.into_iter().filter(|t| !t.starts_with("(forall ")));
+                if ds.iter().any(|t| t.contains("(forall ")) {
+                    return out("a comparison of functions whose parameter's type is computed from a value");
+                }
+                guards.extend(ds);
                 vars.push((v.clone(), (*ps).clone()));
                 inner.push(Ent::Term(v, (*ps).clone()));
                 t = (*cod).clone();
