@@ -51,6 +51,20 @@ export lemma all_any p xs : p~(x~a -> Bool, contains xs x), xs~List a
             []        -> auto
             _ :: rest -> have all_any p rest
 
+# The elements of any sequence (a list, an array, a string) combined from
+# the first: `f` applied to `init` and the first element, then to what it
+# gave and the second, and so on; `init` when there are none. A loop: it
+# takes constant stack, however long the sequence.
+#
+# ```
+# check foldl (\acc x -> acc + x) 0 [1, 2, 3] == 6
+# check foldl (\acc c -> c :: acc) [] "abc" == [c'c', c'b', c'a']
+# ```
+export transparent fn foldl f init xs -> r : Seq s, f~(b -> Seq.Elem s -> b), init~b, xs~s, r~b
+    match xs
+        []        -> init
+        x :: rest -> foldl f (f init x) rest
+
 # The elements in reverse order.
 export transparent fn reverse xs -> ys : xs~List a, ys~List a
     reverse_onto xs []
