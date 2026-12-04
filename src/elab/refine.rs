@@ -248,9 +248,10 @@ impl Elab {
         let shown: Vec<String> = links.iter().map(|(d, args)| self.show_link(cx, *d, args)).collect();
         let mut out = Vec::new();
         for (k, (d, args)) in links.into_iter().enumerate().rev() {
-            let path: Rc<[String]> = shown[..=k].iter().rev().cloned().collect();
+            let names: Rc<[String]> = shown[..=k].iter().rev().cloned().collect();
             for p in self.alias_preds.get(&d).into_iter().flatten() {
-                out.push(ChainPred { alias: d, pred: p.clone(), args: args.clone(), path: path.clone() });
+                let path = Chain { names: names.clone(), at: Some((d, p.span)) };
+                out.push(ChainPred { alias: d, pred: p.clone(), args: args.clone(), path });
             }
         }
         out
@@ -688,7 +689,7 @@ impl Elab {
         cx.bind(&name, sub.clone(), Mult::Zero);
         for c in self.alias_chain(Some(cx), alias, args.clone()) {
             let text = rename_words(&c.pred.text, &self.alias_names(cx, c.alias, &c.args, &name));
-            let notes = c.notes(&text);
+            let notes = c.notes(&text, &self.g);
             let mut env = c.args;
             env.push(Val::var(l));
             let goal = self.inst_pred(&c.pred, env);
@@ -730,7 +731,7 @@ impl Elab {
             }
             // The predicates in this use's names: `p <= 100`, not `n <= 100`.
             let text = rename_words(&c.pred.text, &self.alias_names(cx, c.alias, &c.args, &shown));
-            let notes = c.notes(&text);
+            let notes = c.notes(&text, &self.g);
             let mut env = c.args;
             env.push(v.clone());
             let goal = self.inst_pred(&c.pred, env);
@@ -1262,26 +1263,45 @@ pub struct ChainPred {
     pub alias: DefId,
     pub pred: Pred,
     pub args: Vec<Val>,
-    /// The aliases from the one it is written in to the one asked about,
-    /// as shown (`Small`, `Mid`): more than one if it is inherited.
-    pub path: Rc<[String]>,
+    pub path: Chain,
+}
+
+/// The aliases from the one a predicate is written in to the one asked
+/// about, as shown (`Small`, `Mid`): more than one if it is inherited. And
+/// where it is written: that alias, and the predicate's place in its module.
+#[derive(Clone, Default)]
+pub struct Chain {
+    pub names: Rc<[String]>,
+    pub at: Option<(DefId, Span)>,
 }
 
 impl ChainPred {
-    /// Where the predicate, shown as `text`, comes from, if inherited: a
-    /// note for each alias the chain passes through.
-    pub fn notes(&self, text: &str) -> Vec<String> {
-        inherited(text, &self.path)
+    /// Where the predicate, shown as `text`, comes from, if inherited.
+    pub fn notes(&self, text: &str, g: &Globals) -> Inherited {
+        inherited(text, &self.path, g)
     }
 }
 
-/// Notes on where an inherited predicate comes from: "`r < 10` comes from
-/// `Small`, which `Mid` refines", then a note for each further alias.
-pub fn inherited(text: &str, path: &[String]) -> Vec<String> {
-    let Some((first, rest)) = path.split_first() else { return Vec::new() };
-    let Some(next) = rest.first() else { return Vec::new() };
+/// Where an inherited predicate comes from: a label where it is written,
+/// "`r < 10` comes from `Small`, which `Mid` refines", then a note for
+/// each further alias.
+#[derive(Clone, Default)]
+pub struct Inherited {
+    pub notes: Vec<String>,
+    /// The module, place and text.
+    pub label: Option<(String, Span, String)>,
+}
+
+pub fn inherited(text: &str, path: &Chain, g: &Globals) -> Inherited {
+    let Some((first, rest)) = path.names.split_first() else { return Inherited::default() };
+    let Some(next) = rest.first() else { return Inherited::default() };
     let text = crate::elab::first_line(text);
-    let mut notes = vec![format!("`{text}` comes from `{first}`, which `{next}` refines")];
-    notes.extend(rest.windows(2).map(|w| format!("`{}` refines `{}`", w[1], w[0])));
-    notes
+    let said = format!("`{text}` comes from `{first}`, which `{next}` refines");
+    let mut out = Inherited::default();
+    match path.at {
+        Some((d, span)) if span != Span::default() => out.label = Some((g.defs[d.0 as usize].module.to_string(), span, said)),
+        _ => out.notes.push(said),
+    }
+    out.notes.extend(rest.windows(2).map(|w| format!("`{}` refines `{}`", w[1], w[0])));
+    out
 }

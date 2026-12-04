@@ -1952,7 +1952,7 @@ impl Elab {
         for p in &conds {
             let goal = self.inst_pred(p, env.clone());
             let kind = ObKind::TypeParams { ty: ty.clone(), written: written.clone() };
-            self.oblige_noted(cx, span, kind, p.text.clone(), goal, super::refine::inherited(&p.text, &p.via));
+            self.oblige_noted(cx, span, kind, p.text.clone(), goal, super::refine::inherited(&p.text, &p.via, &self.g));
         }
     }
 
@@ -2089,7 +2089,7 @@ impl Elab {
                         }
                     }
                     let goal = self.inst_pred(p, env.clone());
-                    self.oblige_noted(cx, span, ObKind::Invariant { con: name.clone() }, p.text.clone(), goal, super::refine::inherited(&p.text, &p.via));
+                    self.oblige_noted(cx, span, ObKind::Invariant { con: name.clone() }, p.text.clone(), goal, super::refine::inherited(&p.text, &p.via, &self.g));
                 }
             }
             Tm::Var(_) => {
@@ -2126,7 +2126,7 @@ impl Elab {
         }
         for p in now {
             let goal = self.inst_pred(p, env.clone());
-            self.oblige_noted(cx, span, kind(), p.text.clone(), goal, super::refine::inherited(&p.text, &p.via));
+            self.oblige_noted(cx, span, kind(), p.text.clone(), goal, super::refine::inherited(&p.text, &p.via, &self.g));
         }
     }
 
@@ -2278,7 +2278,7 @@ impl Elab {
                 }
             }
             let goal = self.inst_pred(p, env.clone());
-            self.oblige_noted(cx, span, ObKind::Pre { callee: name.to_string() }, p.text.clone(), goal, super::refine::inherited(&p.text, &p.via));
+            self.oblige_noted(cx, span, ObKind::Pre { callee: name.to_string() }, p.text.clone(), goal, super::refine::inherited(&p.text, &p.via, &self.g));
         }
     }
 
@@ -2419,7 +2419,7 @@ impl Elab {
                 inst: inst.clone(),
                 member: member.clone(),
             };
-            let notes = super::refine::inherited(&text, &path);
+            let notes = super::refine::inherited(&text, &path, &self.g);
             self.oblige_noted(cx, span, kind, text, goal, notes);
         }
     }
@@ -3058,7 +3058,7 @@ impl Elab {
                     self.want_alias_teqs(cx, d, &args, &av, from.to(a.span), &callee);
                     let labels = self.head_fn_labels();
                     for c in self.alias_chain(Some(cx), d, args) {
-                        let notes = c.notes(&c.pred.text);
+                        let notes = c.notes(&c.pred.text, &self.g);
                         let mut env = c.args;
                         env.push(av.clone());
                         let goal = self.inst_pred(&c.pred, env);

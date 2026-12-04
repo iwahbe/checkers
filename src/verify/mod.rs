@@ -2143,8 +2143,8 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     for n in &o.notes {
         d = d.with_note(n.clone());
     }
-    for (at, text) in &o.labels {
-        d = d.with_secondary_in(o.module.clone(), *at, text.clone());
+    for (m, at, text) in &o.labels {
+        d = d.with_secondary_in(m.clone(), *at, text.clone());
     }
     if let ObKind::KnownResult { inst, member, .. } = &o.kind {
         d = d.with_note(format!("this calls `instance {inst}`'s `{member}`, whose signature requires less than the class's and doesn't promise it here"));
@@ -2228,8 +2228,8 @@ fn outside(e: &Elab, os: &[&Obligation], why: &str) -> Diagnostic {
             d = d.with_secondary_in(m, at, "the value returned");
         }
         d = d.with_notes(facts_note(e, o));
-        for (at, text) in &o.labels {
-            d = d.with_secondary_in(o.module.clone(), *at, text.clone());
+        for (m, at, text) in &o.labels {
+            d = d.with_secondary_in(m.clone(), *at, text.clone());
         }
     } else {
         // Each value returned, with its facts.

@@ -1,14 +1,17 @@
 error[E0450]: cannot prove `b >= 0`, the postcondition of `first_byte`
- --> arrays.ck:6:21
-  |
-6 | fn first_byte xs -> b : xs~Array Int, len xs > 0, b~U8
-  |                     ^ promised here
-7 |     xs[0]
-  |     ----- the value returned
-  = note: `b >= 0` comes from `Nat`, which `U8` refines
-  = note: facts in scope: `(len xs) > 0`
-  = note: counterexample: xs = array.from_list [-1]
-  = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+  --> arrays.ck:6:21
+   |
+ 6 | fn first_byte xs -> b : xs~Array Int, len xs > 0, b~U8
+   |                     ^ promised here
+ 7 |     xs[0]
+   |     ----- the value returned
+  ::: <std>/prelude.ck:51:26
+   |
+51 | export type Nat = n~Int, n >= 0
+   |                          ------ `b >= 0` comes from `Nat`, which `U8` refines
+   = note: facts in scope: `(len xs) > 0`
+   = note: counterexample: xs = array.from_list [-1]
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0450]: cannot prove `b < 256`, the postcondition of `first_byte`
  --> arrays.ck:6:21
