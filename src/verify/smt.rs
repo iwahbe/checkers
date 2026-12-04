@@ -446,7 +446,7 @@ impl Focus {
 /// `cache` keeps each body as rewritten, for the other queries of the module:
 /// a body is rewritten the same way in every group holding it (a group holds
 /// every definition its members apply).
-fn definitions(group: &[(&str, &str, &str)], cache: Option<&RefCell<Rewritten>>) -> (String, Vec<(String, String)>) {
+fn definitions(group: &[(&str, &str, &str)], cache: Option<&RefCell<Rewritten>>, lam_sorts: &HashMap<String, String>) -> (String, Vec<(String, String)>) {
     let index: HashMap<&str, usize> = group.iter().enumerate().map(|(k, g)| (g.0.trim_matches('|'), k)).collect();
     let calls: Vec<Vec<usize>> = group
         .iter()
@@ -514,6 +514,7 @@ fn definitions(group: &[(&str, &str, &str)], cache: Option<&RefCell<Rewritten>>)
             let (h, b) = match super::parse_sx(head).pop() {
                 Some(Sx::List(h)) if h.len() == 3 => {
                     let mut lift = Lift { index: &index, own: &own, name: name.trim_matches('|'), head: &h, extra: &mut extra };
+                    let x = lift.lambdas(&x, lam_sorts);
                     let x = lift.tail(&x, &mut Vec::new());
                     let mut heads = head.to_string();
                     let mut bodies = super::print_sx(&x);
@@ -821,8 +822,14 @@ impl Lift<'_> {
     /// A new definition: the parameters and result sort of this one, then
     /// `conds.len()` `Bool`s; its application to the parameters and `conds`.
     fn define(&mut self, body: Sx, conds: Vec<Sx>) -> Sx {
+        let sort = self.head[2].clone();
+        self.define_of("if", body, conds, sort)
+    }
+
+    /// `define`, of result sort `sort`, named with `tag`.
+    fn define_of(&mut self, tag: &str, body: Sx, conds: Vec<Sx>, sort: Sx) -> Sx {
         let n = self.extra.len() + 1;
-        let name = Sx::Atom(format!("|{}#if{n}|", self.name));
+        let name = Sx::Atom(format!("|{}#{tag}{n}|", self.name));
         let mut args = vec![name.clone()];
         args.extend(self.params().into_iter().cloned());
         let Sx::List(mut all) = self.head[1].clone() else { unreachable!("a head's parameters are a list") };
@@ -830,8 +837,36 @@ impl Lift<'_> {
             all.push(Sx::List(vec![Sx::Atom(format!("|if#{k}|")), Sx::Atom("Bool".into())]));
             args.push(c);
         }
-        self.extra.push((Sx::List(vec![name, Sx::List(all), self.head[2].clone()]), body));
+        self.extra.push((Sx::List(vec![name, Sx::List(all), sort]), body));
         Sx::List(args)
+    }
+
+    /// `x` with each `lambda` outside binders that applies a function of
+    /// the definition's own component (the definition recurses through the
+    /// function value it builds, `level`'s `\t -> value (level (n - 1)) t`)
+    /// made a definition of the parameters, its body the lambda. Z3 looks
+    /// for calls of the group's functions outside binders only, both where
+    /// it splits a definition into cases and where it decides whether a case
+    /// recurses (`compute_cases` in Z3's `recfun_decl_plugin.cpp`). It would
+    /// see no call in the arm holding the lambda, nor a split above it, so it
+    /// would unfold the definition wherever it is applied, and again wherever
+    /// the lambda is applied, without end. An application of the new
+    /// definition is a call it sees: it splits on the conditions above it,
+    /// and unfolds the arm only once the search decides them. The free
+    /// variables of a lambda outside binders are the parameters: a reflected
+    /// body has no `let`. Its sort is `lam_sorts`'s, the lambda as written.
+    fn lambdas(&mut self, x: &Sx, lam_sorts: &HashMap<String, String>) -> Sx {
+        let Sx::List(items) = x else { return x.clone() };
+        if is_binder(items) {
+            let own = |a: &str| self.index.get(a.trim_matches('|')).is_some_and(|k| self.own.contains(k));
+            let recurses = matches!(items.first(), Some(Sx::Atom(a)) if a == "lambda") && atoms(x).any(own);
+            let sort = if recurses { lam_sorts.get(&super::print_sx(x)).and_then(|s| super::parse_sx(s).pop()) } else { None };
+            return match sort {
+                Some(sort) => self.define_of("fn", x.clone(), Vec::new(), sort),
+                None => x.clone(),
+            };
+        }
+        Sx::List(items.iter().map(|y| self.lambdas(y, lam_sorts)).collect())
     }
 
     /// `x`, of the definition's result sort, under the split conditions
@@ -897,6 +932,14 @@ impl Lift<'_> {
             return Sx::List(vec![items[0].clone(), cond, t, e]);
         }
         Sx::List(items.iter().map(|y| self.inner(y, path, conds)).collect())
+    }
+}
+
+/// The atoms of `x`, binders' insides too.
+fn atoms(x: &Sx) -> Box<dyn Iterator<Item = &str> + '_> {
+    match x {
+        Sx::Atom(a) => Box::new(std::iter::once(a.as_str())),
+        Sx::List(items) => Box::new(items.iter().flat_map(atoms)),
     }
 }
 
@@ -1007,6 +1050,7 @@ struct Delta {
     /// Membership predicates' definitions (`dom_pred`).
     doms: Vec<(String, (String, Vec<String>))>,
     dom_guards: Vec<String>,
+    lam_sorts: Vec<(String, String)>,
 }
 
 /// Translated definitions, shared by the builders of one module.
@@ -1139,6 +1183,10 @@ pub struct Builder<'a> {
     def_refs: HashMap<DefId, Vec<DefId>>,
     /// How many lambdas and `forall`s are being translated.
     lam_depth: usize,
+    /// The sort of each lambda written, by its text: a reflected
+    /// definition's lambda that applies the definition again becomes a
+    /// definition of its own (`definitions`).
+    lam_sorts: HashMap<String, String>,
     /// The conditions of the `match` arms (and `if` branches) around the
     /// term being translated, inside the fact, goal or reflected body.
     path: Vec<String>,
@@ -1243,6 +1291,7 @@ impl<'a> Builder<'a> {
             bodies: false,
             def_refs: HashMap::new(),
             lam_depth: 0,
+            lam_sorts: HashMap::new(),
             path: Vec::new(),
             reached_defs: BTreeMap::new(),
             binder_marks: 0,
@@ -1347,6 +1396,7 @@ impl<'a> Builder<'a> {
                     std::mem::take(&mut self.dom_guards),
                     std::mem::take(&mut self.dom_probe),
                     std::mem::take(&mut self.dom_quiet),
+                    std::mem::take(&mut self.lam_sorts),
                 );
                 let known_before: HashSet<String> = self.known.keys().cloned().collect();
                 let dict_before: HashSet<String> = self.dict_args.keys().cloned().collect();
@@ -1367,6 +1417,7 @@ impl<'a> Builder<'a> {
                     reached_defs: std::mem::replace(&mut self.reached_defs, saved.11).into_iter().collect(),
                     doms: std::mem::replace(&mut self.doms, saved.12).into_iter().collect(),
                     dom_guards: std::mem::replace(&mut self.dom_guards, saved.14).into_iter().collect(),
+                    lam_sorts: std::mem::replace(&mut self.lam_sorts, saved.17).into_iter().collect(),
                 };
                 self.dom_memo = saved.13;
                 self.dom_probe = saved.15;
@@ -1381,6 +1432,7 @@ impl<'a> Builder<'a> {
         self.sorts.extend(d.sorts);
         self.doms.extend(d.doms);
         self.dom_guards.extend(d.dom_guards);
+        self.lam_sorts.extend(d.lam_sorts);
         for (k, v) in d.funs {
             self.funs.entry(k).or_insert(v);
         }
@@ -3037,7 +3089,9 @@ impl<'a> Builder<'a> {
                 if r == v {
                     return Ok(x.to_string());
                 }
-                Ok(name_binders(&format!("(seq.map (lambda (({v} {})) {r}) {x})", es.render(self.e)), &d))
+                let e = es.render(self.e);
+                let lam = self.lambda_written(name_binders(&format!("(lambda (({v} {e})) {r})"), &d), format!("(Array {e} {e})"));
+                Ok(format!("(seq.map {lam} {x})"))
             }
             _ => out("a comparison of values holding functions of a type the prover can't take apart"),
         }
@@ -3103,7 +3157,7 @@ impl<'a> Builder<'a> {
             for (n, ps) in vars.iter().rev() {
                 v = format!("(lambda (({n} {})) {v})", ps.render(self.e));
             }
-            Ok(name_binders(&v, &d))
+            Ok(self.lambda_written(name_binders(&v, &d), s.render(self.e)))
         })();
         self.in_def = saved;
         r
@@ -4455,7 +4509,13 @@ impl<'a> Builder<'a> {
         for (n, s) in names.iter().zip(&ps).rev() {
             v = format!("(lambda (({n} {})) {v})", s.render(self.e));
         }
-        Ok(name_binders(&v, &d))
+        Ok(self.lambda_written(name_binders(&v, &d), want.render(self.e)))
+    }
+
+    /// The lambda `text`, of sort `sort`, kept in `lam_sorts`.
+    fn lambda_written(&mut self, text: String, sort: String) -> String {
+        self.lam_sorts.insert(text.clone(), sort);
+        text
     }
 
     /// A placeholder for the binders of a lambda or `forall` being
@@ -5648,7 +5708,7 @@ impl<'a> Builder<'a> {
         let mut copies = String::new();
         if reflected {
             let parts: Vec<(&str, &str, &str)> = group.iter().map(|g| (g.0.as_str(), g.1.as_str(), g.2.as_str())).collect();
-            let (c, bodies) = definitions(&parts, self.defs.map(|d| &d.1));
+            let (c, bodies) = definitions(&parts, self.defs.map(|d| &d.1), &self.lam_sorts);
             copies = c;
             for (g, (h, b)) in group.iter_mut().zip(bodies) {
                 g.1 = h;
