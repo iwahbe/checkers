@@ -2714,47 +2714,68 @@ impl<'a> Builder<'a> {
     /// A local function of a refined type (#580) is so at every argument, not
     /// only at the calls written: where its preconditions hold, its
     /// postconditions hold, for each application Z3 makes (unfolding `map f`,
-    /// #630). A pattern-guarded axiom, like `nat_axiom`'s.
+    /// #630): its membership (`fun_terms`). A pattern-guarded axiom, like
+    /// `nat_axiom`'s.
     fn fun_axiom(&mut self, name: &str, lvl: usize) {
-        // Its terms are over the axiom's bound variables: facts about them
-        // (`Seq.size x0` is a `Nat`) can't be stated outside it (#210).
-        let saved = std::mem::replace(&mut self.in_def, true);
-        self.fun_axiom_in(name, lvl);
-        self.in_def = saved;
+        let Some((_, ty)) = self.fun_tys.get(name).cloned() else { return };
+        let inner: Vec<Ent> = (0..lvl).map(|k| Ent::Opaque(format!("@{k}"))).collect();
+        let fact = self.fun_terms(&inner, &ty, name, Some(&mut Vec::new()));
+        // After the function's own declaration, so among the facts.
+        self.asserts.extend(fact);
     }
 
-    fn fun_axiom_in(&mut self, name: &str, lvl: usize) {
-        let Some((_, ty)) = self.fun_tys.get(name).cloned() else { return };
-        let mut inner: Vec<Ent> = (0..lvl).map(|k| Ent::Opaque(format!("@{k}"))).collect();
+    /// What a function `x` of type `ty` is as a member of its type (§7.3):
+    /// applied to values of its parameters' types where its preconditions
+    /// hold, it gives a value of its result type where its postconditions
+    /// hold (`Int -> Nat`, `x~Int -> r~Int, r > x`). One fact, quantified
+    /// over the arguments and guarded by the application, so Z3 has it at
+    /// each application it makes: of a parameter, of a function held in a
+    /// field, an option or a list. `None` where it says nothing. `inside` as
+    /// for `type_terms`, of the result.
+    fn fun_terms(&mut self, env: &[Ent], ty: &Tm, x: &str, inside: Option<&mut Vec<String>>) -> Option<String> {
+        // Its terms are over the fact's bound variables: facts about them
+        // (`Seq.size x0` is a `Nat`) can't be stated outside it (#210).
+        let saved = std::mem::replace(&mut self.in_def, true);
+        let r = self.fun_terms_in(env, ty, x, inside);
+        self.in_def = saved;
+        r
+    }
+
+    fn fun_terms_in(&mut self, env: &[Ent], ty: &Tm, x: &str, inside: Option<&mut Vec<String>>) -> Option<String> {
+        let d = self.binder_mark();
+        let mut inner = env.to_vec();
         let mut pres = Vec::new();
         let mut vars = Vec::new();
-        let mut t = ty;
-        while let Tm::Pi(_, m, _, dom, cod, _) = t {
+        let mut t = ty.clone();
+        loop {
+            let Tm::Pi(_, m, _, dom, cod, _) = self.type_shape(&inner, &t) else { break };
             if m == Mult::Zero {
                 inner.push(Ent::Opaque("type argument".into()));
             } else {
-                let Ok(s) = self.sort_of(&inner, &dom) else { return };
-                let v = format!("x{}", vars.len());
+                let s = self.sort_of(&inner, &dom).ok()?;
+                let v = format!("|all{d}.{}|", vars.len());
                 pres.extend(self.domain_terms(&inner, &dom, &v, &s));
                 vars.push((v.clone(), s.clone()));
                 inner.push(Ent::Term(v, s));
             }
             t = (*cod).clone();
         }
-        let Ok(rs) = self.sort_of(&inner, &t) else { return };
-        let mut app = name.to_string();
+        if vars.is_empty() {
+            return None;
+        }
+        let rs = self.sort_of(&inner, &t).ok()?;
+        let mut app = x.to_string();
         for (v, _) in &vars {
             app = format!("(select {app} {v})");
         }
-        let posts = self.value_terms(&inner, &t, &app, &rs);
-        if posts.is_empty() || vars.is_empty() {
-            return;
+        let posts = self.type_terms(&inner, &t, &app, &rs, inside, true);
+        if posts.is_empty() {
+            return None;
         }
         let conj = |xs: &[String]| if xs.len() == 1 { xs[0].clone() } else { format!("(and {})", xs.join(" ")) };
         let body = if pres.is_empty() { conj(&posts) } else { format!("(=> {} {})", conj(&pres), conj(&posts)) };
         let binds: Vec<String> = vars.iter().map(|(v, s)| format!("({v} {})", s.render(self.e))).collect();
-        // After the function's own declaration, so among the facts.
-        self.asserts.push(format!("(forall ({}) (! {body} :pattern ({app})))", binds.join(" ")));
+        Some(name_binders(&format!("(forall ({}) (! {body} :pattern ({app})))", binds.join(" ")), &d))
     }
 
     /// What a value `x` of type `ty` (sort `xs`) satisfies beyond its sort
@@ -2790,11 +2811,16 @@ impl<'a> Builder<'a> {
     /// `top`, only what is said of the parts.
     fn type_terms(&mut self, env: &[Ent], ty: &Tm, x: &str, xs: &Sort, mut inside: Option<&mut Vec<String>>, top: bool) -> Vec<String> {
         let mut out = Vec::new();
-        // A function's refinements are its own (`fun_axiom`, #630).
+        let ty = if has_meta(ty) { self.zonk(env.len(), ty) } else { ty.clone() };
+        // A function is a member of its type where its applications are:
+        // the same fact of a parameter (`fun_axiom`) and of a function held
+        // in a value.
         if matches!(xs, Sort::Fun(..)) {
+            if top {
+                out.extend(self.fun_terms(env, &ty, x, inside));
+            }
             return out;
         }
-        let ty = if has_meta(ty) { self.zonk(env.len(), ty) } else { ty.clone() };
         // A class's type at a known instance is the instance's, refinements
         // and all (#190).
         let ty = match ty.head() {
@@ -3236,7 +3262,12 @@ impl<'a> Builder<'a> {
                     return out("a comparison of polymorphic functions");
                 }
                 let v = format!("|lam{d}.{}|", vars.len());
-                guards.extend(self.domain_terms(&inner, &dom, &v, &ps));
+                // A function's membership (`fun_terms`) is a quantifier,
+                // which Z3 can't have inside a `lambda`: a parameter of
+                // function type, or a part of one, is compared at every
+                // function of its sort (#1169).
+                let ds = self.domain_terms(&inner, &dom, &v, &ps);
+                guards.extend(ds.into_iter().filter(|t| !t.starts_with("(forall ")));
                 vars.push((v.clone(), (*ps).clone()));
                 inner.push(Ent::Term(v, (*ps).clone()));
                 t = (*cod).clone();
