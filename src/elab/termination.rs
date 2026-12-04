@@ -970,6 +970,16 @@ impl Elab {
         )
     }
 
+    /// Whether a constructor of type `id` has a field whose type mentions
+    /// the type itself (`Tree`'s `kids~List Tree` too): structural
+    /// recursion follows its values' parts.
+    fn recursive_ty(&self, id: TyId) -> bool {
+        fn mentions(t: &Tm, id: TyId) -> bool {
+            matches!(t, Tm::TyCon(x) | Tm::TyConApp(x, _) if *x == id) || t.any_sub(|x, _| mentions(x, id))
+        }
+        self.g.tys[id.0 as usize].ctors.iter().any(|c| self.g.cons[c.0 as usize].fields.iter().any(|f| mentions(&f.3, id)))
+    }
+
     /// Is `inner` within `outer`? In a default an instance takes (#338),
     /// each span is one of its own: compared as the spans it copies.
     fn span_within(&self, inner: Span, outer: Span) -> bool {
@@ -1030,10 +1040,13 @@ impl Elab {
                     Val::TyCon(id, _) if [wk.list, wk.string, wk.array].contains(&Some(id)) => {
                         sizes.push((vec![Tm::PrimApp(Prim::Len, vec![var])], format!("len {x}")))
                     }
-                    // Any other value: its size (§5.3), which a part of
-                    // it, or the rest `uncons` leaves of a sequence, has
-                    // less of.
+                    // Any other value: its size (§5.3), which the rest
+                    // `uncons` leaves of a sequence, or a record holding
+                    // less, has less of. Not a recursive type's: what its
+                    // size counts, its parts of its own type, structural
+                    // recursion already follows.
                     Val::Univ(_) | Val::Pi(..) => {}
+                    Val::TyCon(id, _) if self.recursive_ty(id) => {}
                     dv => {
                         if let Some(f) = self.size_fn() {
                             let a = quote(&self.g, n, &dv);

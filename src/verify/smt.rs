@@ -1918,6 +1918,12 @@ impl<'a> Builder<'a> {
                             // Reduced to a variable: a type parameter, or a
                             // dictionary's argument (`type E = a`).
                             Val::Neutral(crate::core::Head::Var(_), sp) if sp.is_empty() => self.sort_under(env, extra, &v),
+                            // At a known dictionary's argument that is a
+                            // dictionary itself (`Seq s` of `Seq (Wrap s)`).
+                            Val::Neutral(crate::core::Head::Var(l), sp) if sp.len() == 1 && *l >= n && *l - n < extra.len() => match (&sp[0], &extra[*l - n]) {
+                                (crate::core::Elim::Field(c, i), Ent::Term(_, Sort::Data(_, sargs))) if !sargs.is_empty() => Ok(self.dict_field_sort(*c, *i, sargs)),
+                                _ => out("a class's type at a dictionary it can't name"),
+                            },
                             Val::Neutral(..) => out("a class's type at a dictionary it can't name"),
                             _ => self.sort_under(env, extra, &v),
                         }
@@ -5136,7 +5142,9 @@ impl<'a> Builder<'a> {
             }
             // A type the function is given the descriptor of (§9.11): the
             // descriptor picks the instance too.
-            let described = self.e.g.well_known.desc_params.get(&d).is_some_and(|ps| ps.contains(&k));
+            // `size` is translated by its definition (§5.3), whatever
+            // descriptor it is given when the program runs.
+            let described = exact(self.e, d).is_none() && self.e.g.well_known.desc_params.get(&d).is_some_and(|ps| ps.contains(&k));
             if self.is_kind(&a) {
                 // A type constructor (M25): it picks the instance.
                 let mut e = self.ty_fun(env, arg).ok_or_else(|| Outside("a type constructor the prover can't see".into()))?;
@@ -6123,6 +6131,18 @@ impl<'a> Builder<'a> {
                 };
                 ents.push(Ent::Ty(s, desc));
             } else if self.is_dict_ty(&dom) {
+                // A dictionary in scope (an instance's context in its own
+                // functions, `Seq s` of `Seq (Wrap s)`): the value it is,
+                // so the instance's functions are read from the instance,
+                // not from a dictionary built of them.
+                if let Tm::Var(i) = self.zonk(env.len(), a) {
+                    if let Ok(Ent::Term(t, s @ Sort::Data(..))) = self.resolve(env, i) {
+                        parts.push(t.clone());
+                        ents.push(Ent::Term(t, s));
+                        dty = (*cod).clone();
+                        continue;
+                    }
+                }
                 let k = match self.known_fun(env, a) {
                     Some(k) => k,
                     None => match self.known_dict(env, a)? {

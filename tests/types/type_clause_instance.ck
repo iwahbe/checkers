@@ -11,7 +11,7 @@ class Sized t
 
 instance Sized (Packed s)
     fn sized x
-        size x.items
+        Seq.len x.items
 
 fn total p -> n : p~Packed s, n~Nat
     Sized.sized p

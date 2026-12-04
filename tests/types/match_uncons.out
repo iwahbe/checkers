@@ -5,6 +5,12 @@ warning[W011]: match on `xs` itself, not on `Seq.uncons xs`
   |           ^^^^^^^^^^^^^ `[]` and `x :: rest` take a sequence apart with `Seq.uncons`
   = help: write `match xs`, with `_ :: rest` for `Some (_, rest)` and `[]` for `None`
 
+error[E0201]: type mismatch: expected `Nat`, found `Size s`
+ --> match_uncons.ck:8:31
+  |
+8 |         Some (_, rest) -> 1 + size rest
+  |                               ^^^^^^^^^ this expression has type `Size s`
+
 warning[W011]: match on `xs` itself, not on `Seq.uncons xs`
   --> match_uncons.ck:13:11
    |
@@ -33,4 +39,4 @@ warning[W011]: match on `0 :: xs` itself, not on `Seq.uncons (0 :: xs)`
    |           ^^^^^^^^^^^^^^^^^^^^ `[]` and `x :: rest` take a sequence apart with `Seq.uncons`
    = help: write `match 0 :: xs`, with `_ :: _` for `Some _` and `[]` for `None`
 
-match_uncons.ck: 0 errors, 5 warnings; 1 obligation proved
+match_uncons.ck: 1 error, 5 warnings

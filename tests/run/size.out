@@ -1,0 +1,6 @@
+-- stdout
+[False, False, True]
+(False, True)
+<size>
+-- stderr
+-- exit 0

@@ -1,12 +1,24 @@
 error[E0450]: cannot prove `r != xs`, the postcondition of `wrong`
- --> later_param_class_precondition.ck:6:103
+ --> later_param_class_precondition.ck:6:95
   |
-6 | fn wrong f xs -> r : f~(ys~List Int -> List Int, Seq.size ys < Seq.size xs), xs~List Int, r~List Int, r != xs
-  |                                                                                                       ^^^^^^^ promised here
+6 | fn wrong f xs -> r : f~(ys~List Int -> List Int, size ys < size xs), xs~List Int, r~List Int, r != xs
+  |                                                                                               ^^^^^^^ promised here
 ...
 9 |         _ :: t -> f t
   |                   --- the value returned
   = note: counterexample: xs = [2]
   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
-later_param_class_precondition.ck: 1 error, 0 warnings
+error[E0201]: type mismatch: expected `Nat`, found `Size s`
+  --> later_param_class_precondition.ck:14:18
+   |
+14 |     body (\ys -> size xs - size ys)
+   |                  ^^^^^^^ this expression has type `Size s`
+
+error[E0201]: type mismatch: expected `Nat`, found `Size s`
+  --> later_param_class_precondition.ck:14:28
+   |
+14 |     body (\ys -> size xs - size ys)
+   |                            ^^^^^^^ this expression has type `Size s`
+
+later_param_class_precondition.ck: 3 errors, 0 warnings

@@ -1,1 +1,7 @@
-type_clause_nested.ck: 0 errors, 0 warnings
+error[E0201]: type mismatch: expected `Nat`, found `Size s`
+  --> type_clause_nested.ck:12:22
+   |
+12 |         p :: rest -> size p.items :: sizes rest
+   |                      ^^^^^^^^^^^^ this expression has type `Size s`
+
+type_clause_nested.ck: 1 error, 0 warnings

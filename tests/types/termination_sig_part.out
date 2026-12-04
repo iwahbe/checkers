@@ -1,33 +1,27 @@
-error[E0301]: cannot show that `at_least_count`, `counts`, `count` terminate: they call each other, and no argument gets structurally smaller around `counts` → `count` → `counts`
+error[E0301]: cannot show that `at_least_count`, `counts`, `count` terminate: no measure found that every recursive call makes smaller
   --> termination_sig_part.ck:29:5
    |
-26 |         Node kids -> counts t kids
-   |                      ------ `count` calls `counts` here
-...
 29 |     at_least_count t 0
    |     ^^^^^^^^^^^^^^^^^^ recursive call
    = note: the signature of `at_least_count` calls `count t` here
-   = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `counts`, or mark it `partial`
+   = note: measures tried, none shown smaller here: `size t` and `size t` and `size t`, `size t` and `len ts` and `size t`, `size t` and `size t + len ts` and `size t`, `n` and `size t` and `size t`, `n` and `len ts` and `size t`, `n` and `size t + len ts` and `size t`, `size t + n` and `size t` and `size t`, `size t + n` and `len ts` and `size t`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
 
-error[E0301]: cannot show that `pong`, `above`, `ping` terminate: they call each other, and no argument gets structurally smaller around `ping` → `pong` → `ping`
+error[E0301]: cannot show that `pong`, `above`, `ping` terminate: no measure found that every recursive call makes smaller
   --> termination_sig_part.ck:38:19
    |
 38 |         x :: _ -> above x a
    |                   ^^^^^^^^^ recursive call
-...
-47 |     ping d
-   |     ---- `pong` calls `ping` here
    = note: the signature of `above` calls `pong x a` here
-   = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `ping`, or mark it `partial`
+   = note: measures tried, none shown smaller here: `size c` and `size x` and `size a`, `size c` and `size a` and `size a`, `size c` and `size x + size a` and `size a`, `size d` and `size x` and `size a`, `size d` and `size a` and `size a`, `size d` and `size x + size a` and `size a`, `size c + size d` and `size x` and `size a`, `size c + size d` and `size a` and `size a`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
 
-error[E0301]: cannot show that `tock`, `below`, `tick` terminate: they call each other, and no argument gets structurally smaller around `tock` → `tick` → `tock`
+error[E0301]: cannot show that `tock`, `below`, `tick` terminate: no measure found that every recursive call makes smaller
   --> termination_sig_part.ck:59:5
    |
-53 |         x :: _ -> below x a
-   |                   --------- `tick` calls `tock` here, through the signature of `below`
-...
 59 |     tick d []
-   |     ^^^^ recursive call
-   = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `tock`, or mark it `partial`
+   |     ^^^^^^^^^ recursive call
+   = note: measures tried, none shown smaller here: `size c` and `size x` and `size a`, `size c` and `size x` and `len b`, `size c` and `size x` and `size a + len b`, `size c` and `size a` and `size a`, `size c` and `size a` and `len b`, `size c` and `size a` and `size a + len b`, `size c` and `size x + size a` and `size a`, `size c` and `size x + size a` and `len b`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
 
 termination_sig_part.ck: 3 errors, 0 warnings

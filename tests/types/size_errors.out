@@ -1,0 +1,38 @@
+error[E0210]: `+` needs numbers (`Nat` or `Int`), but this is `Size (List Int)`
+ --> size_errors.ck:6:5
+  |
+6 |     size xs + size xs > size xs                 # error E0210
+  |     ^^^^^^^^^^^^^^^^^ has type `Size (List Int)`
+  = help: a size can only be compared with another (`<`, `<=`, `==`)
+
+error[E0201]: type mismatch: expected `List Int`, found `Nat`
+ --> size_errors.ck:9:20
+  |
+9 |     size xs < size n                            # error E0201
+  |                    ^ this expression has type `Nat`
+
+error[E0201]: type mismatch: expected `Nat`, found `Size (List Int)`
+  --> size_errors.ck:12:5
+   |
+12 |     size xs                                     # error E0201
+   |     ^^^^^^^ this expression has type `Size (List Int)`
+
+error[E0293]: `size` measures values of type `a`, so `a` must be known when the program is compiled
+  --> size_errors.ck:20:5
+   |
+20 |     size x == size x                            # error E0293
+   |     ^^^^ `a` is `if b then U8 else Int` here, which depends on `b`
+
+error[E0293]: `size` measures values of type `a`, so `a` must be known when the program is compiled
+  --> size_errors.ck:20:15
+   |
+20 |     size x == size x                            # error E0293
+   |               ^^^^ `a` is `if b then U8 else Int` here, which depends on `b`
+
+error[E0293]: `measured` measures values of type `a` (through `size`), so `a` must be known when the program is compiled
+  --> size_errors.ck:23:5
+   |
+23 |     measured x                                  # error E0293
+   |     ^^^^^^^^ `a` is `if b then U8 else Int` here, which depends on `b`
+
+size_errors.ck: 6 errors, 0 warnings

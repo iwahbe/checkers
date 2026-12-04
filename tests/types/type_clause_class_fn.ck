@@ -11,7 +11,7 @@ class Measure t
 
 instance Measure (List a)
     fn measure p
-        size p.items
+        Seq.len p.items
 
 fn twice p -> n : Measure t, p~Packed t, n~Nat
     measure p + measure p

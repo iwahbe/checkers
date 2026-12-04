@@ -1,1 +1,37 @@
-class_member_clause.ck: 0 errors, 0 warnings; 4 obligations proved
+error[E0201]: type mismatch: expected `Int`, found `Size s`
+  --> class_member_clause.ck:16:14
+   |
+16 |         Some (size xs)
+   |              ^^^^^^^^^ this expression has type `Size s`
+
+error[E0201]: type mismatch: expected `Int`, found `Size s`
+  --> class_member_clause.ck:22:58
+   |
+22 |     fn weigh by xs -> n : Seq s, by~w, xs~s, n~Int, n <= size xs
+   |                                                          ^^^^^^^ this expression has type `Size s`
+
+error[E0293]: `Weigh Bool.weigh` measures values of type `s` (through `size`), so `s` must be known when the program is compiled
+  --> class_member_clause.ck:24:10
+   |
+24 | instance Weigh Bool
+   |          ^^^^^ `s` is `s` here, which depends on `s`
+
+error[E0201]: type mismatch: expected `Int`, found `Size s`
+  --> class_member_clause.ck:26:20
+   |
+26 |         if by then size xs else 0
+   |                    ^^^^^^^ this expression has type `Size s`
+
+error[E0201]: type mismatch: expected `Int`, found `Size (List Int)`
+  --> class_member_clause.ck:28:49
+   |
+28 | fn known xs -> n : xs~List Int, n~Int, n <= 1 + size xs
+   |                                                 ^^^^^^^ this expression has type `Size (List Int)`
+
+error[E0201]: type mismatch: expected `Int`, found `Size s`
+  --> class_member_clause.ck:31:69
+   |
+31 | fn by_clause b xs -> n : Weigh w, Seq s, b~w, xs~s, n~Int, n <= 1 + size xs
+   |                                                                     ^^^^^^^ this expression has type `Size s`
+
+class_member_clause.ck: 6 errors, 0 warnings

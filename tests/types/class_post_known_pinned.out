@@ -1,1 +1,11 @@
-class_post_known_pinned.ck: 0 errors, 0 warnings; 4 obligations proved
+error[E0450]: cannot prove `r`, the postcondition of `shrinks`
+  --> class_post_known_pinned.ck:19:43
+   |
+19 | fn shrinks xs -> r : Seq s, xs~s, r~Bool, r
+   |                                           ^ promised here
+...
+22 |         Some (_, rest) -> size rest < size xs
+   |                           ------------------- the value returned
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+class_post_known_pinned.ck: 1 error, 0 warnings

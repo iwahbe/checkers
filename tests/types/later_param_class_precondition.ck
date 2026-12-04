@@ -9,10 +9,10 @@ fn wrong f xs -> r : f~(ys~List Int -> List Int, size ys < size xs), xs~List Int
         _ :: t -> f t
 
 # A lambda given where such a function is expected has the precondition as a
-# fact: `size xs - size ys` is a `Nat`.
-fn by_lambda body xs -> r : Seq s, body~(f~(ys~s -> n~Nat, size ys < size xs) -> m~Nat), xs~s, r~Nat
-    body (\ys -> size xs - size ys)
+# fact: `Seq.len xs - Seq.len ys` is a `Nat`.
+fn by_lambda body xs -> r : Seq s, body~(f~(ys~s -> n~Nat, Seq.len ys < Seq.len xs) -> m~Nat), xs~s, r~Nat
+    body (\ys -> Seq.len xs - Seq.len ys)
 
 # Passed on as it is.
-fn passed body xs -> r : Seq s, body~(f~(ys~s -> n~Nat, size ys < size xs) -> m~Nat), xs~s, r~Nat
+fn passed body xs -> r : Seq s, body~(f~(ys~s -> n~Nat, Seq.len ys < Seq.len xs) -> m~Nat), xs~s, r~Nat
     by_lambda body xs
