@@ -3,10 +3,9 @@ error[E0402]: `g` holds a resource (`File`), but `unused` uses it on some paths 
    |
 32 |         let g = f
    |             ^
-  ::: match_moot_sibling.ck:38:13
-   |
+...
 38 |             B -> pure ()
-   |             ^^^^^^^^^^^^ `unused` doesn't use `g` here
+   |             ------------ `unused` doesn't use `g` here
    = help: a resource must be used exactly once on every path, e.g. closed in every branch
 
 error[E0401]: `g` holds a resource (`File`), so it must be used exactly once, but `twice` may use it more than once

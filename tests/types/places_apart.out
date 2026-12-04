@@ -1,0 +1,11 @@
+error[E0402]: `k` is `own (Unit -> Int)`, but `skips` calls it on some paths and not on others
+ --> places_apart.ck:4:12
+  |
+4 | fn skips n k -> r : n~Nat, k~own (Unit -> Int), r~Int
+  |            ^
+...
+9 |         _ -> 0
+  |         ------ `skips` doesn't call `k` here
+  = help: call it exactly once on every path
+
+places_apart.ck: 1 error, 0 warnings

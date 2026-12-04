@@ -1,0 +1,9 @@
+# A diagnostic's other places: related information for a client that takes it.
+> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"capabilities":{"general":{"positionEncodings":["utf-8"]},"textDocument":{"publishDiagnostics":{"relatedInformation":true}}}}}
+< 1
+> {"jsonrpc":"2.0","method":"initialized","params":{}}
+> {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://$ROOT/tests/lsp/related.ck","languageId":"checkers","version":1,"text":$TEXT(related.ck)}}}
+< 3
+> {"jsonrpc":"2.0","id":2,"method":"shutdown"}
+< 1
+> {"jsonrpc":"2.0","method":"exit"}

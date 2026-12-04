@@ -7,30 +7,26 @@ error[E0350]: `A` is defined twice in this module
 error[E0241]: `Y` is a constructor of `A1`, but the value being matched has type `A`
   --> same_name_redefined.ck:17:9
    |
+ 6 | enum A
+   |      - `A` is defined here
+...
+ 9 | enum A
+   |      - `A1` is the `A` defined again here
+...
 17 |         Y -> True
    |         ^ expected a `A` pattern
-  ::: same_name_redefined.ck:6:6
-   |
- 6 | enum A
-   |      ^ `A` is defined here
-  ::: same_name_redefined.ck:9:6
-   |
- 9 | enum A
-   |      ^ `A1` is the `A` defined again here
 
 error[E0201]: type mismatch: expected `A`, found `A1`
   --> same_name_redefined.ck:20:7
    |
+ 6 | enum A
+   |      - `A` is defined here
+...
+ 9 | enum A
+   |      - `A1` is the `A` defined again here
+...
 20 |     R Y
    |       ^ this expression has type `A1`
-  ::: same_name_redefined.ck:6:6
-   |
- 6 | enum A
-   |      ^ `A` is defined here
-  ::: same_name_redefined.ck:9:6
-   |
- 9 | enum A
-   |      ^ `A1` is the `A` defined again here
 
 error[E0350]: `P` is defined twice in this module
   --> same_name_redefined.ck:27:8
@@ -41,15 +37,13 @@ error[E0350]: `P` is defined twice in this module
 error[E0201]: type mismatch: expected `P`, found `P1`
   --> same_name_redefined.ck:31:5
    |
+24 | enum P
+   |      - `P` is defined here
+...
+27 | record P
+   |        - `P1` is the `P` defined again here
+...
 31 |     P 1
    |     ^^^ this expression has type `P1`
-  ::: same_name_redefined.ck:24:6
-   |
-24 | enum P
-   |      ^ `P` is defined here
-  ::: same_name_redefined.ck:27:8
-   |
-27 | record P
-   |        ^ `P1` is the `P` defined again here
 
 same_name_redefined.ck: 5 errors, 0 warnings

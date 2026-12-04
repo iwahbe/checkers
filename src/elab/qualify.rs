@@ -305,6 +305,41 @@ impl Elab {
         notes
     }
 
+    /// A diagnostic of module `module` as filed: its places in the source
+    /// (`real_span`), each other place's file where it is another module's
+    /// (a place in a module without source, or code the compiler made
+    /// without a place in the source, is left out), and the names in its
+    /// text as `module` refers to them (`name_globals`). Every diagnostic
+    /// is filed through this.
+    pub fn finish(&self, module: &str, d: &mut Diagnostic) {
+        d.span = self.real_span(module, d.span);
+        // Names first: telling two of one name apart may add labels.
+        self.name_globals(module, d);
+        let labels = std::mem::take(&mut d.secondary);
+        for mut l in labels {
+            if l.module.as_deref() == Some(module) {
+                l.module = None;
+            }
+            // Filed already (a code block's diagnostic, shown in the
+            // file whose documentation holds it).
+            if l.file.is_some() {
+                d.secondary.push(l);
+                continue;
+            }
+            let m = l.module.clone().unwrap_or_else(|| module.to_string());
+            let made = l.span.start >= super::SYNTHETIC;
+            l.span = self.real_span(&m, l.span);
+            if made && l.span == crate::source::Span::default() {
+                continue;
+            }
+            if l.module.is_some() {
+                let Some(f) = self.sources.get(&m) else { continue };
+                l.file = Some(std::sync::Arc::new(crate::source::SourceFile::new(f.name.clone(), f.text.clone())));
+            }
+            d.secondary.push(l);
+        }
+    }
+
     /// Names for the declarations marked in `texts` (`by_name`, which
     /// loses them) that their module declares after another of their name
     /// (E0350): the name never refers to them, so each is shown with a
@@ -376,12 +411,12 @@ impl Elab {
 
     /// `d`'s text with the globals it names shown as `module` refers to
     /// them (see `names_for`).
-    pub fn name_globals(&self, module: &str, d: &mut Diagnostic) {
+    fn name_globals(&self, module: &str, d: &mut Diagnostic) {
         let mut texts: Vec<&str> = vec![&d.message];
         texts.extend(d.label.as_deref());
         texts.extend(d.help.as_deref());
         texts.extend(d.notes.iter().map(|n| n.as_str()));
-        texts.extend(d.secondary.iter().map(|(_, l, _)| l.as_str()));
+        texts.extend(d.secondary.iter().map(|l| l.text.as_str()));
         if !texts.iter().any(|t| t.contains('\u{1}')) {
             return;
         }
@@ -393,19 +428,14 @@ impl Elab {
         for n in &mut d.notes {
             *n = unmark(n, &mut f);
         }
-        for (_, l, _) in &mut d.secondary {
-            *l = unmark(l, &mut f);
+        for l in &mut d.secondary {
+            l.text = unmark(&l.text, &mut f);
         }
         d.notes.extend(notes);
-        for (home, sp, label) in places {
-            let elsewhere = (home != module).then(|| self.sources.get(&home)).flatten().map(|f| {
-                let path = self.paths.get(&home).map_or_else(|| f.name.clone(), |p| p.to_string_lossy().into_owned());
-                std::sync::Arc::new(crate::diag::Elsewhere { file: crate::source::SourceFile::new(f.name.clone(), f.text.clone()), path })
-            });
-            // A place in another module with no source isn't shown.
-            if home == module || elsewhere.is_some() {
-                d.secondary.push((sp, label, elsewhere));
-            }
+        // Their files are found when the diagnostic is filed (`finish`).
+        for (home, span, text) in places {
+            let module = (home != module).then_some(home);
+            d.secondary.push(crate::diag::Label { module, span, text, file: None });
         }
         if let Some(h) = help {
             match d.help {

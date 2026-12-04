@@ -663,6 +663,20 @@ pub fn sample_diagnostics(s: &Sample, dir: &std::path::Path, user: &str) -> Vec<
             w.label = d.label.clone();
             w.notes = d.notes.clone();
             w.help = d.help.clone();
+            // Its other places: those in the example at their places in
+            // the file, those in other files as they are.
+            w.secondary = d
+                .secondary
+                .iter()
+                .map(|l| {
+                    let mut l = l.clone();
+                    if l.module.is_none() {
+                        let start = s.place(l.span.start as usize);
+                        l.span = Span::new(start, s.place((l.span.end as usize).max(l.span.start as usize)));
+                    }
+                    l
+                })
+                .collect();
             w
         })
         .collect();
