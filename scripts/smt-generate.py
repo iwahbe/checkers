@@ -27,7 +27,10 @@ numerals or equate a sequence with such a term, for the length steps,
 each other and with numerals, for the division steps, #986); and division
 by terms (`quotients`: integer constants, their `div` and `mod` by each
 other and by sums, compared with each other, with the divisors and with
-numerals, for the steps by a term, #986); and `ite`
+numerals, for the steps by a term, #986); and products of two terms
+(`products`: integer constants, their products, compared with each
+other, with the factors and with numerals, under facts that bound the
+factors, for the product steps, #986); and `ite`
 terms (`ites`: integer constants and `ite`s of them, nested, under
 conditions that compare them, in sums and comparisons, for the `ite`
 steps, #986). It answers each with
@@ -44,8 +47,10 @@ and an exchange query needs no other); or if `OURS why` doesn't say
 `unsat` and OURS doesn't is counted, not an error: the datatype steps
 leave out that some tester holds and acyclicity (`x` is never
 `(cons a x)`); nor is a linear query, which may have only a rational
-solution, nor a lengths, a divisions, a quotients or an `ites` query,
-which may too. For each query OURS refutes it also asks `OURS why` how many
+solution, nor a lengths, a divisions, a quotients or an `ites` query, which
+may too; nor a products query, as the product steps give only bounds of
+a product (not its value where the factors' are known, nor its strict
+sign). For each query OURS refutes it also asks `OURS why` how many
 clauses the refutation learned (none when unit propagation alone refutes
 it; at least one when the search needed a decision), and prints how many
 needed one and the largest refutations.
@@ -427,6 +432,40 @@ def quotients_query(rng):
     return "\n".join(lines) + "\n"
 
 
+def products_query(rng):
+    """Products of two terms: `(* x y)` for integer constants `x` and `y`,
+    in sums compared with each other, with the constants and with
+    numerals, beside facts that compare the constants with 0 and 1."""
+    xs = [f"x{i}" for i in range(rng.randint(2, 3))]
+    lines = ["(set-logic ALL)"] + [f"(declare-const {n} Int)" for n in xs]
+
+    def num(c):
+        return f"(- {-c})" if c < 0 else str(c)
+
+    def term():
+        if rng.random() < 0.3:
+            return rng.choice(xs)
+        return f"(* {rng.choice(xs)} {rng.choice(xs)})"
+
+    def side():
+        t = term()
+        return f"(+ {t} {term()})" if rng.random() < 0.3 else t
+
+    atoms = []
+    for _ in range(rng.randint(2, 5)):
+        r = rng.random()
+        rhs = num(rng.randint(-4, 6)) if r < 0.5 else rng.choice(xs) if r < 0.8 else side()
+        atoms.append(f"({rng.choice(['<=', '<', '>=', '>', '='])} {side()} {rhs})")
+    for _ in range(rng.randint(1, 3)):
+        atoms.append(f"({rng.choice(['<', '<=', '>', '>=', '='])} {rng.choice(xs)} {rng.choice(['0', '1', '(- 1)'])})")
+    facts = [formula(rng, atoms, rng.randint(0, 1), False) for _ in range(rng.randint(1, 4))]
+    for fct in facts:
+        lines.append(f"(assert {fct})")
+    lines.append(f"(assert (not {formula(rng, atoms, rng.randint(0, 2), False)}))")
+    lines.append("(check-sat)")
+    return "\n".join(lines) + "\n"
+
+
 def ites_query(rng):
     """`ite` terms: integer constants and `ite`s of them (nested up to
     twice), each under a condition that compares constants, in sums and
@@ -471,10 +510,11 @@ def main():
     pairs = {}
     bad = []
     kinds = ["propositional", "functions", "equality", "datatypes", "difference", "linear", "exchange", "lengths",
-             "divisions", "quotients", "ites"]
+             "divisions", "quotients", "products", "ites"]
     makers = {"equality": equality_query, "datatypes": datatype_query, "difference": difference_query,
               "linear": linear_query, "exchange": exchange_query, "lengths": lengths_query,
-              "divisions": divisions_query, "quotients": quotients_query, "ites": ites_query}
+              "divisions": divisions_query, "quotients": quotients_query, "products": products_query,
+              "ites": ites_query}
     learned = {k: [] for k in kinds}
     for i in range(count):
         kind = kinds[i % len(kinds)]

@@ -16,7 +16,11 @@
 # and `mod` by a nonzero numeral `k` (the dividend is `k` times the
 # quotient plus the remainder, which is from 0 to `|k| - 1`), a bound of
 # `mod` by any term `k` (where `k` isn't 0 the remainder is at least 0,
-# and below `k` where `k` is positive, below `(- k)` where negative), an `ite`
+# and below `k` where `k` is positive, below `(- k)` where negative), a
+# bound of a product of any two terms (not negative where both factors
+# are at least 0 or both at most 0, not positive where one is at least 0
+# and the other at most 0, and at least either factor where the other is
+# at least 1 and that one isn't negative), an `ite`
 # term's value by its condition (`(ite p a b)` is `a` where `p` is true,
 # `b` where false), or a clause that
 # unit propagation on clauses before it shows to follow (in the style of
@@ -167,6 +171,32 @@ export enum Step
     ModBelowPos x k      : x~Term, k~Term
     # `[(>= k 0), (< (mod x k) (- k))]`.
     ModBelowNeg x k      : x~Term, k~Term
+    # ── Products of two terms ──
+    # `x` and `y` are any terms; `p` is `(* x y)`. The clause's first two
+    # atoms (`x` or `y` on the wrong side of a bound) cover the models where
+    # the conclusion doesn't follow. That `x` and `y` are `Int` terms is
+    # `run`'s `model.booleans`.
+    #
+    # `[(< x 0), (< y 0), (>= p 0)]`: where neither factor is negative,
+    # the product isn't (`model.mul_nonneg`).
+    MulNonneg x y        : x~Term, y~Term
+    # `[(> x 0), (> y 0), (>= p 0)]`: where neither factor is positive,
+    # the product isn't negative (`model.mul_nonpos`).
+    MulNonpos x y        : x~Term, y~Term
+    # `[(< x 0), (> y 0), (<= p 0)]`: where `x` isn't negative and `y`
+    # isn't positive, the product isn't positive (`model.mul_mixed`).
+    MulMixed x y         : x~Term, y~Term
+    # `[(> x 0), (< y 0), (<= p 0)]`: where `x` isn't positive and `y`
+    # isn't negative, the product isn't positive (`model.mul_mixed_rev`).
+    MulMixedRev x y      : x~Term, y~Term
+    # `[(< x 1), (< y 0), (>= p y)]`: where `x` is at least 1 and `y`
+    # isn't negative, the product is at least `y`
+    # (`model.mul_at_least_right`).
+    MulAtLeastRight x y  : x~Term, y~Term
+    # `[(< y 1), (< x 0), (>= p x)]`: where `y` is at least 1 and `x`
+    # isn't negative, the product is at least `x`
+    # (`model.mul_at_least_left`).
+    MulAtLeastLeft x y   : x~Term, y~Term
     # ── `ite` terms ──
     # `t` is `(ite p a b)`; any other term has no clause. That the atoms
     # are closed `Bool` terms (so `t` is closed, at any sort) is `run`'s
@@ -318,40 +348,40 @@ fn shape_clause sig x k -> r : sig~Sig, x~Term, k~Nat, r~Option (List Lit)
 # The clause step `s` adds, if it names one.
 export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, r~Option (List Lit)
     match s
-        Fact k            ->
+        Fact k              ->
             match list.head (list.drop k (term.facts c))
                 Some f -> Some [yes f]
                 None   -> None
-        NotGoal           -> Some [no goal]
-        Structure t which -> structure_clause t which
-        Resolve clause _  -> Some clause
-        Refl a            -> Some [yes (eq a a)]
-        Symm a b          -> Some [no (eq a b), yes (eq b a)]
-        Trans a b d       -> Some [no (eq a b), no (eq b d), yes (eq a d)]
-        Cong h xs ys      ->
+        NotGoal             -> Some [no goal]
+        Structure t which   -> structure_clause t which
+        Resolve clause _    -> Some clause
+        Refl a              -> Some [yes (eq a a)]
+        Symm a b            -> Some [no (eq a b), yes (eq b a)]
+        Trans a b d         -> Some [no (eq a b), no (eq b d), yes (eq a d)]
+        Cong h xs ys        ->
             match differing xs ys
                 Some ls -> Some (ls ++ [yes (eq (App h xs) (App h ys))])
                 None    -> None
-        Linear ls ks      -> if farkas ls ks then Some (negate_all ls) else None
-        EqLe a b          -> Some (eqle_clause a b)
-        EqGe a b          -> Some (eqge_clause a b)
-        Split a b         -> Some (split_clause a b)
-        SelCon t j        ->
+        Linear ls ks        -> if farkas ls ks then Some (negate_all ls) else None
+        EqLe a b            -> Some (eqle_clause a b)
+        EqGe a b            -> Some (eqge_clause a b)
+        Split a b           -> Some (split_clause a b)
+        SelCon t j          ->
             match t
                 App (Con d k _) xs ->
                     match list.head (list.drop j xs)
                         Some x -> Some [yes (eq (App (Sel d k j) [t]) x)]
                         None   -> None
                 _                  -> None
-        IsCon t l         ->
+        IsCon t l           ->
             match t
                 App (Con d k _) _ -> Some [Lit (k == l) (App (Is d l) [t])]
                 _                 -> None
-        Distinct t u      ->
+        Distinct t u        ->
             match (t, u)
                 (App (Con d k _) _, App (Con e l _) _) -> if d == e and k != l then Some [no (eq t u)] else None
                 _                                      -> None
-        Inject t u j      ->
+        Inject t u j        ->
             match (t, u)
                 (App (Con d k _) xs, App (Con e l _) ys) ->
                     if d == e and k == l
@@ -361,21 +391,27 @@ export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, 
                     else
                         None
                 _                                        -> None
-        Shape x k         -> shape_clause (term.signature c) x k
-        LenNonneg s       -> Some [yes (App (Prim Ge) [model.len_of s, App (Num 0) []])]
-        LenUnit x         -> Some [yes (eq (model.len_of (App (Prim SeqUnit) [x])) (App (Num 1) []))]
-        LenConcat xs      -> Some [yes (eq (model.len_of (App (Prim SeqConcat) xs)) (model.lengths xs))]
-        DivMod x k        -> if k != 0 then Some [yes (model.div_mod_atom x k)] else None
-        ModNonneg x k     -> if k != 0 then Some [yes (model.mod_nonneg_atom x k)] else None
-        ModBelow x k      -> if k != 0 then Some [yes (model.mod_below_atom x k)] else None
-        ModNonnegBy x k   -> Some [yes (eq k (App (Num 0) [])), yes (model.mod_by_nonneg_atom x k)]
-        ModBelowPos x k   -> Some [yes (App (Prim Le) [k, App (Num 0) []]), yes (model.mod_by_below_pos_atom x k)]
-        ModBelowNeg x k   -> Some [yes (App (Prim Ge) [k, App (Num 0) []]), yes (model.mod_by_below_neg_atom x k)]
-        IteThen t         ->
+        Shape x k           -> shape_clause (term.signature c) x k
+        LenNonneg s         -> Some [yes (App (Prim Ge) [model.len_of s, App (Num 0) []])]
+        LenUnit x           -> Some [yes (eq (model.len_of (App (Prim SeqUnit) [x])) (App (Num 1) []))]
+        LenConcat xs        -> Some [yes (eq (model.len_of (App (Prim SeqConcat) xs)) (model.lengths xs))]
+        DivMod x k          -> if k != 0 then Some [yes (model.div_mod_atom x k)] else None
+        ModNonneg x k       -> if k != 0 then Some [yes (model.mod_nonneg_atom x k)] else None
+        ModBelow x k        -> if k != 0 then Some [yes (model.mod_below_atom x k)] else None
+        ModNonnegBy x k     -> Some [yes (eq k (App (Num 0) [])), yes (model.mod_by_nonneg_atom x k)]
+        ModBelowPos x k     -> Some [yes (App (Prim Le) [k, App (Num 0) []]), yes (model.mod_by_below_pos_atom x k)]
+        ModBelowNeg x k     -> Some [yes (App (Prim Ge) [k, App (Num 0) []]), yes (model.mod_by_below_neg_atom x k)]
+        MulNonneg x y       -> Some [yes (App (Prim Lt) [x, App (Num 0) []]), yes (App (Prim Lt) [y, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, App (Num 0) []])]
+        MulNonpos x y       -> Some [yes (App (Prim Gt) [x, App (Num 0) []]), yes (App (Prim Gt) [y, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, App (Num 0) []])]
+        MulMixed x y        -> Some [yes (App (Prim Lt) [x, App (Num 0) []]), yes (App (Prim Gt) [y, App (Num 0) []]), yes (App (Prim Le) [model.mul_of x y, App (Num 0) []])]
+        MulMixedRev x y     -> Some [yes (App (Prim Gt) [x, App (Num 0) []]), yes (App (Prim Lt) [y, App (Num 0) []]), yes (App (Prim Le) [model.mul_of x y, App (Num 0) []])]
+        MulAtLeastRight x y -> Some [yes (App (Prim Lt) [x, App (Num 1) []]), yes (App (Prim Lt) [y, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, y])]
+        MulAtLeastLeft x y  -> Some [yes (App (Prim Lt) [y, App (Num 1) []]), yes (App (Prim Lt) [x, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, x])]
+        IteThen t           ->
             match t
                 App (Prim Ite) [p, a, _] -> Some [no p, yes (eq t a)]
                 _                        -> None
-        IteElse t         ->
+        IteElse t           ->
             match t
                 App (Prim Ite) [p, _, b] -> Some [yes p, yes (eq t b)]
                 _                        -> None
@@ -1073,6 +1109,12 @@ lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List
             ModNonnegBy x k      -> have mod_nonneg_by_sound c m x k
             ModBelowPos x k      -> have mod_below_pos_sound c m x k
             ModBelowNeg x k      -> have mod_below_neg_sound c m x k
+            MulNonneg x y        -> have mul_nonneg_sound c m x y
+            MulNonpos x y        -> have mul_nonpos_sound c m x y
+            MulMixed x y         -> have mul_mixed_sound c m x y
+            MulMixedRev x y      -> have mul_mixed_rev_sound c m x y
+            MulAtLeastRight x y  -> have mul_at_least_right_sound c m x y
+            MulAtLeastLeft x y   -> have mul_at_least_left_sound c m x y
             IteThen t            ->
                 match t
                     App (Prim Ite) [p, a, b] -> have ite_then_sound c m p a b
@@ -1625,6 +1667,66 @@ lemma mod_below_neg_sound c m x k : c~Context, m~Model, x~Term, k~Term,
     proof
         if not (model.holds c m (App (Prim Ge) [k, App (Num 0) []]))
             have model.mod_by_below_neg c m x k
+        else
+            auto
+
+# `MulNonneg`'s clause is true where its atoms have values.
+lemma mul_nonneg_sound c m x y : c~Context, m~Model, x~Term, y~Term, model.booleans c (atoms [yes (App (Prim Lt) [x, App (Num 0) []]), yes (App (Prim Lt) [y, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, App (Num 0) []])]),
+                                 valued c m (atoms [yes (App (Prim Lt) [x, App (Num 0) []]), yes (App (Prim Lt) [y, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, App (Num 0) []])])
+    ensures clause_holds c m [yes (App (Prim Lt) [x, App (Num 0) []]), yes (App (Prim Lt) [y, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, App (Num 0) []])]
+    proof
+        if not (model.holds c m (App (Prim Lt) [x, App (Num 0) []])) and not (model.holds c m (App (Prim Lt) [y, App (Num 0) []]))
+            have model.mul_nonneg c m x y
+        else
+            auto
+
+# `MulNonpos`'s clause is true where its atoms have values.
+lemma mul_nonpos_sound c m x y : c~Context, m~Model, x~Term, y~Term, model.booleans c (atoms [yes (App (Prim Gt) [x, App (Num 0) []]), yes (App (Prim Gt) [y, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, App (Num 0) []])]),
+                                 valued c m (atoms [yes (App (Prim Gt) [x, App (Num 0) []]), yes (App (Prim Gt) [y, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, App (Num 0) []])])
+    ensures clause_holds c m [yes (App (Prim Gt) [x, App (Num 0) []]), yes (App (Prim Gt) [y, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, App (Num 0) []])]
+    proof
+        if not (model.holds c m (App (Prim Gt) [x, App (Num 0) []])) and not (model.holds c m (App (Prim Gt) [y, App (Num 0) []]))
+            have model.mul_nonpos c m x y
+        else
+            auto
+
+# `MulMixed`'s clause is true where its atoms have values.
+lemma mul_mixed_sound c m x y : c~Context, m~Model, x~Term, y~Term, model.booleans c (atoms [yes (App (Prim Lt) [x, App (Num 0) []]), yes (App (Prim Gt) [y, App (Num 0) []]), yes (App (Prim Le) [model.mul_of x y, App (Num 0) []])]),
+                                valued c m (atoms [yes (App (Prim Lt) [x, App (Num 0) []]), yes (App (Prim Gt) [y, App (Num 0) []]), yes (App (Prim Le) [model.mul_of x y, App (Num 0) []])])
+    ensures clause_holds c m [yes (App (Prim Lt) [x, App (Num 0) []]), yes (App (Prim Gt) [y, App (Num 0) []]), yes (App (Prim Le) [model.mul_of x y, App (Num 0) []])]
+    proof
+        if not (model.holds c m (App (Prim Lt) [x, App (Num 0) []])) and not (model.holds c m (App (Prim Gt) [y, App (Num 0) []]))
+            have model.mul_mixed c m x y
+        else
+            auto
+
+# `MulMixedRev`'s clause is true where its atoms have values.
+lemma mul_mixed_rev_sound c m x y : c~Context, m~Model, x~Term, y~Term, model.booleans c (atoms [yes (App (Prim Gt) [x, App (Num 0) []]), yes (App (Prim Lt) [y, App (Num 0) []]), yes (App (Prim Le) [model.mul_of x y, App (Num 0) []])]),
+                                    valued c m (atoms [yes (App (Prim Gt) [x, App (Num 0) []]), yes (App (Prim Lt) [y, App (Num 0) []]), yes (App (Prim Le) [model.mul_of x y, App (Num 0) []])])
+    ensures clause_holds c m [yes (App (Prim Gt) [x, App (Num 0) []]), yes (App (Prim Lt) [y, App (Num 0) []]), yes (App (Prim Le) [model.mul_of x y, App (Num 0) []])]
+    proof
+        if not (model.holds c m (App (Prim Gt) [x, App (Num 0) []])) and not (model.holds c m (App (Prim Lt) [y, App (Num 0) []]))
+            have model.mul_mixed_rev c m x y
+        else
+            auto
+
+# `MulAtLeastRight`'s clause is true where its atoms have values.
+lemma mul_at_least_right_sound c m x y : c~Context, m~Model, x~Term, y~Term, model.booleans c (atoms [yes (App (Prim Lt) [x, App (Num 1) []]), yes (App (Prim Lt) [y, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, y])]),
+                                         valued c m (atoms [yes (App (Prim Lt) [x, App (Num 1) []]), yes (App (Prim Lt) [y, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, y])])
+    ensures clause_holds c m [yes (App (Prim Lt) [x, App (Num 1) []]), yes (App (Prim Lt) [y, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, y])]
+    proof
+        if not (model.holds c m (App (Prim Lt) [x, App (Num 1) []])) and not (model.holds c m (App (Prim Lt) [y, App (Num 0) []]))
+            have model.mul_at_least_right c m x y
+        else
+            auto
+
+# `MulAtLeastLeft`'s clause is true where its atoms have values.
+lemma mul_at_least_left_sound c m x y : c~Context, m~Model, x~Term, y~Term, model.booleans c (atoms [yes (App (Prim Lt) [y, App (Num 1) []]), yes (App (Prim Lt) [x, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, x])]),
+                                        valued c m (atoms [yes (App (Prim Lt) [y, App (Num 1) []]), yes (App (Prim Lt) [x, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, x])])
+    ensures clause_holds c m [yes (App (Prim Lt) [y, App (Num 1) []]), yes (App (Prim Lt) [x, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, x])]
+    proof
+        if not (model.holds c m (App (Prim Lt) [y, App (Num 1) []])) and not (model.holds c m (App (Prim Lt) [x, App (Num 0) []]))
+            have model.mul_at_least_left c m x y
         else
             auto
 
