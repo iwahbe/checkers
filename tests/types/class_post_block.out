@@ -1,18 +1,15 @@
-error[E0451]: cannot prove `match r …`, the postcondition of `Seq (Wrap s).uncons`
-  --> class_post_block.ck:12:5
+error[E0450]: cannot prove `match r …`, the postcondition of `Seq (Wrap s).uncons`
+  --> class_post_block.ck:13:5
    |
-12 |     fn uncons w
+13 |     fn uncons w
    |     ^^^^^^^^^^^ promised here
-13 |         match w.inner
-14 |             []        -> None
-   |                          ---- a value returned; facts in scope: `(uncons w.inner) == None`
-15 |             x :: rest -> Some (x, Wrap rest)
-   |                          ------------------- a value returned
+...
+16 |             x :: _    -> Some (x, w)
+   |                          ----------- the value returned
    = note: `match r …` in full:
                match r
                    None           -> size xs == 0
                    Some (_, rest) -> size rest < size xs
-   = note: this obligation is outside what the prover handles: it involves a dictionary whose functions use its class's types
-   = help: state the fact you need as a lemma and bring it in with `have`
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 class_post_block.ck: 1 error, 0 warnings

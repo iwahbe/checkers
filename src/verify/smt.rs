@@ -5745,6 +5745,18 @@ impl<'a> Builder<'a> {
                 };
                 ents.push(Ent::Ty(s, desc));
             } else if self.is_dict_ty(&dom) {
+                // A dictionary in scope (an instance's context in its own
+                // functions, `Seq s` of `Seq (View s)`): the value it is,
+                // so the instance's functions are read from the instance,
+                // not from a dictionary built of them.
+                if let Tm::Var(i) = self.zonk(env.len(), a) {
+                    if let Ok(Ent::Term(t, s @ Sort::Data(..))) = self.resolve(env, i) {
+                        parts.push(t.clone());
+                        ents.push(Ent::Term(t, s));
+                        dty = (*cod).clone();
+                        continue;
+                    }
+                }
                 let k = match self.known_fun(env, a) {
                     Some(k) => k,
                     None => match self.known_dict(env, a)? {

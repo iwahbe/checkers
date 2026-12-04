@@ -6,6 +6,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
+import std.list
 
 fn to_list v -> r : Seq s, v~s, r~List (Seq.Elem s)
     match v
