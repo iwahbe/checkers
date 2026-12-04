@@ -182,12 +182,16 @@ check solved (ints b"(assert (<= x 0))(assert (>= y 0))" b"(<= (* x y) 0)") 1000
 check solved (ints b"(assert (>= x 2))(assert (>= y 0))" b"(>= (* x y) y)") 10000 == Proved
 check solved (ints b"(assert (>= x 1))(assert (>= y (- 1)))" b"(>= (* x y) y)") 10000 == GaveUp Incomplete
 check solved (ints b"(assert (= x 2))(assert (= y 3))" b"(= (* x y) 6)") 10000 == GaveUp Incomplete
-check solved (ints b"" b"(= (* x y) (* y x))") 10000 == GaveUp Incomplete
+# Two products make twelve steps: this gives up, `Incomplete`, after
+# 32738 units of work.
+check solved (ints b"" b"(= (* x y) (* y x))") 100000 == GaveUp Incomplete
 check solved (ints b"" b"(< (mod x y) 2)") 10000 == GaveUp Incomplete
 check solved (ints b"(assert (> y 0))" b"(<= (mod x y) (- y 1))") 10000 == Proved
 check solved (ints b"(assert (not (= y 0)))" b"(>= (mod x y) 0)") 10000 == Proved
 check solved (ints b"(assert (< y 0))" b"(< (mod x y) y)") 10000 == GaveUp Incomplete
-check solved (ints b"(assert (> y 0))" b"(= x (+ (* y (div x y)) (mod x y)))") 10000 == GaveUp Incomplete
+# The product `(* y (div x y))` adds its steps to `mod`'s: this gives up,
+# `Incomplete`, after 11663 units of work.
+check solved (ints b"(assert (> y 0))" b"(= x (+ (* y (div x y)) (mod x y)))") 100000 == GaveUp Incomplete
 check solved (ints b"" b"(= (div x 1) x)") 10000 == Proved
 check solved (ints b"" b"(< (mod x 2) 2)") 10000 == Proved
 check solved (ints b"" b"(< (mod x (- 2)) 2)") 10000 == Proved
