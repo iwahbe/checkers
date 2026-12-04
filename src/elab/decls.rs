@@ -428,7 +428,7 @@ impl Elab {
 
     pub fn resolve(&self, name: &str, type_pos: bool) -> Option<Sym> {
         if name.starts_with('$') {
-            if let Some(s) = self.generated_sym(name).or_else(|| self.template_sym(name)) {
+            if let Some(s) = self.generated_sym(name, type_pos).or_else(|| self.template_sym(name)) {
                 return Some(s);
             }
         }
