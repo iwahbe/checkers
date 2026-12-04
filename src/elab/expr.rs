@@ -3389,7 +3389,8 @@ impl Elab {
         let Some(Sym::Def(m)) = prelude.values.get(method).copied() else { return None };
         let t = self.force(ty);
         let found = match &t {
-            Val::TyCon(id, _) if Some(*id) == self.g.well_known.int => false,
+            // A number's or a size's comparisons are built in (§5.3).
+            Val::TyCon(id, _) if Some(*id) == self.g.well_known.int || Some(*id) == self.g.well_known.size => false,
             Val::TyCon(id, _) => self.instances.contains_key(&(ctid, super::classes::HeadKey::Ty(*id))),
             Val::TupleTy(xs) if xs.is_empty() => self.instances.contains_key(&(ctid, super::classes::HeadKey::Unit)),
             Val::TupleTy(xs) if xs.len() >= 2 => self.instances.contains_key(&(ctid, super::classes::HeadKey::Pair)),

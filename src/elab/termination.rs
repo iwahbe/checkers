@@ -1032,6 +1032,9 @@ impl Elab {
         // The binders' names, for the measures' text.
         let mut names: Vec<Name> = Vec::new();
         let mut sizes: Vec<Measure> = Vec::new();
+        // Parameters' `size`s (§5.3): tried after the rest, and never added
+        // to anything, as a size isn't a number.
+        let mut of_size: Vec<Measure> = Vec::new();
         let mut ty = self.g.defs[d.0 as usize].ty.clone();
         let mut k = 0;
         while let Tm::Pi(x, _, icit, dom, body, _) = ty.clone() {
@@ -1060,7 +1063,7 @@ impl Elab {
                             let pos = crate::core::Pos::NONE;
                             let at = Tm::App(Rc::new(Tm::Def(f)), Rc::new(a), Icit::Impl, crate::core::Mult::Zero, pos);
                             let app = Tm::App(Rc::new(at), Rc::new(var), Icit::Expl, crate::core::Mult::Many, pos);
-                            sizes.push((vec![app], format!("size {x}")));
+                            of_size.push((vec![app], format!("size {x}")));
                         }
                     }
                 }
@@ -1114,6 +1117,9 @@ impl Elab {
             }
         }
         out.truncate(10);
+        for m in of_size {
+            push(m, &mut out);
+        }
         out
     }
 }

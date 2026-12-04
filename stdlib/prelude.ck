@@ -445,6 +445,11 @@ instance Functor (Result e)
 # the same type compare (`<`, `<=`, `==`), and that is all they do.
 export abstract enum Size +a : a~Type
 
+# Sizes in their order: what `list.sort` and `math.min` take them by.
+instance Ord (Size a)
+    transparent fn le x y
+        x <= y
+
 # How much `x` holds: a list's, an array's or a string's elements, as `len`
 # counts them; a number's distance from zero. What a recursive call on a
 # part of `x`, or on the rest `uncons` leaves, has less of.

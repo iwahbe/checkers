@@ -8,6 +8,7 @@ import std.io (Io)
 import std.terminal
 import std.string (debug)
 import std.list
+import std.math
 
 export enum Tree
     Leaf
@@ -34,6 +35,10 @@ check size (Meters (-7)) == size (Meters 7)
 check size (1, Pair 2 3) == size (6, Pair 0 0)
 check size (Some [1, 2]) > size (Some [3])
 check size True == size False
+
+# Sizes are ordered (`Ord`): sorted, and the least of two.
+check list.sort [size [1, 2], size [], size [3]] == [size [], size [3], size [1, 2]]
+check math.min (size "abc") (size "x") == size "y"
 
 # At a type parameter: given the type's descriptor.
 fn larger x y -> r : x~a, y~a, r~Bool

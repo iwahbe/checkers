@@ -1039,6 +1039,10 @@ enum DomOf<'t> {
     Array(&'t Tm, &'t Sort),
 }
 
+/// A datatype's size function (§5.3): its head and body in a
+/// `define-funs-rec`, and its declaration where definitions are left out.
+type SizeDef = (String, String, String);
+
 /// What defining an instance added to a builder, so another builder for the
 /// same module can reuse the translation (M12: the definitions are the same
 /// for every obligation; translating them was most of a cached check).
@@ -1048,6 +1052,8 @@ struct Delta {
     tuples: Vec<usize>,
     sorts: Vec<(String, usize)>,
     funs: Vec<(String, String)>,
+    /// Size functions' definitions (`size_fun`), as `size_defs` has them.
+    size_defs: Vec<(String, SizeDef)>,
     insts: Vec<Inst>,
     known: Vec<(String, Tm)>,
     dict_args: Vec<(String, Vec<Ent>)>,
@@ -1149,7 +1155,7 @@ pub struct Builder<'a> {
     /// Uninterpreted functions: name → declaration.
     funs: BTreeMap<String, String>,
     /// The structural size functions defined in `funs` (`size_fun`).
-    size_funs: HashSet<String>,
+    size_defs: BTreeMap<String, SizeDef>,
     /// A local function's type, over the locals before it (#580).
     fun_tys: BTreeMap<String, (usize, Tm)>,
     /// Reflected instances waiting for / with a definition.
@@ -1289,7 +1295,7 @@ impl<'a> Builder<'a> {
             need_values: HashMap::new(),
             known_values: HashSet::new(),
             funs: BTreeMap::new(),
-            size_funs: HashSet::new(),
+            size_defs: BTreeMap::new(),
             fun_tys: BTreeMap::new(),
             insts: BTreeMap::new(),
             known: BTreeMap::new(),
@@ -1402,7 +1408,7 @@ impl<'a> Builder<'a> {
         let (r, d) = match found {
             Some(x) => x,
             None => {
-                let mut saved_sizes = std::mem::take(&mut self.size_funs);
+                let mut saved_sizes = std::mem::take(&mut self.size_defs);
                 let saved = (
                     std::mem::take(&mut self.datatypes),
                     std::mem::take(&mut self.tuples),
@@ -1430,10 +1436,8 @@ impl<'a> Builder<'a> {
                     datatypes: std::mem::replace(&mut self.datatypes, saved.0).into_iter().collect(),
                     tuples: std::mem::replace(&mut self.tuples, saved.1).into_iter().collect(),
                     sorts: std::mem::replace(&mut self.sorts, saved.2).into_iter().collect(),
-                    funs: {
-                        self.size_funs = std::mem::take(&mut saved_sizes);
-                        std::mem::replace(&mut self.funs, saved.3).into_iter().collect()
-                    },
+                    funs: std::mem::replace(&mut self.funs, saved.3).into_iter().collect(),
+                    size_defs: std::mem::replace(&mut self.size_defs, std::mem::take(&mut saved_sizes)).into_iter().collect(),
                     insts: std::mem::replace(&mut self.insts, saved.4).into_keys().collect(),
                     known: self.known.iter().filter(|(k, _)| !known_before.contains(*k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
                     dict_args: self.dict_args.iter().filter(|(k, _)| !dict_before.contains(*k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -1463,6 +1467,9 @@ impl<'a> Builder<'a> {
         self.lam_sorts.extend(d.lam_sorts);
         for (k, v) in d.funs {
             self.funs.entry(k).or_insert(v);
+        }
+        for (k, v) in d.size_defs {
+            self.size_defs.entry(k).or_insert(v);
         }
         for i in d.insts {
             if &i != inst && !self.insts.contains_key(&i) {
@@ -4953,7 +4960,7 @@ impl<'a> Builder<'a> {
             None => {
                 // Translated once, in an empty builder, and replayed in each
                 // query's (as `define_shared` does for definitions).
-                let mut saved_sizes = std::mem::take(&mut self.size_funs);
+                let mut saved_sizes = std::mem::take(&mut self.size_defs);
                 let saved = (
                     std::mem::take(&mut self.datatypes),
                     std::mem::take(&mut self.tuples),
@@ -4973,10 +4980,8 @@ impl<'a> Builder<'a> {
                     datatypes: std::mem::replace(&mut self.datatypes, saved.0).into_iter().collect(),
                     tuples: std::mem::replace(&mut self.tuples, saved.1).into_iter().collect(),
                     sorts: std::mem::replace(&mut self.sorts, saved.2).into_iter().collect(),
-                    funs: {
-                        self.size_funs = std::mem::take(&mut saved_sizes);
-                        std::mem::replace(&mut self.funs, saved.3).into_iter().collect()
-                    },
+                    funs: std::mem::replace(&mut self.funs, saved.3).into_iter().collect(),
+                    size_defs: std::mem::replace(&mut self.size_defs, std::mem::take(&mut saved_sizes)).into_iter().collect(),
                     asserts: std::mem::replace(&mut self.asserts, saved.4),
                     tested: std::mem::replace(&mut self.tested, saved.6).into_iter().collect(),
                     doms: std::mem::replace(&mut self.doms, saved.7).into_iter().collect(),
@@ -5000,6 +5005,9 @@ impl<'a> Builder<'a> {
         self.sorts.extend(delta.sorts);
         for (k, v) in delta.funs {
             self.funs.entry(k).or_insert(v);
+        }
+        for (k, v) in delta.size_defs {
+            self.size_defs.entry(k).or_insert(v);
         }
         self.asserts.extend(delta.asserts);
         self.tested.extend(delta.tested);
@@ -5692,29 +5700,26 @@ impl<'a> Builder<'a> {
     /// of the type itself counts the values of the type below, through
     /// those fields (a list's cells, a tree's nodes); any other sums its
     /// fields' sizes. Fields not kept at run time aren't counted. Defined
-    /// with those of the datatype sorts it holds that hold it in turn (one
-    /// `define-funs-rec`); those it holds otherwise are defined before it
-    /// (each group's key starts with its height, so groups come in order,
-    /// whichever query or shared translation they were made for).
+    /// with those of the datatype sorts it holds, as the program's
+    /// functions are (`size_defs`, given with the reflected definitions):
+    /// a query that leaves definitions out leaves these out too.
     fn size_fun(&mut self, s: &Sort) -> Tx<String> {
         let name = |e: &Elab, s: &Sort| sym(&format!("size<{}>", s.render(e)));
         let f = name(self.e, s);
-        if self.size_funs.contains(&f) {
+        if self.size_defs.contains_key(&f) {
             return Ok(f);
         }
-        // Each datatype sort reachable through the fields it counts, with
-        // those fields: (constructor, field, sort) by constructor.
-        type Counted = Vec<(ConId, Vec<(usize, Sort)>)>;
-        let mut edges: BTreeMap<String, (Sort, Counted, Vec<Sort>)> = BTreeMap::new();
         let mut todo = vec![s.clone()];
+        let mut seen: HashSet<String> = HashSet::new();
         while let Some(x) = todo.pop() {
-            let key = x.render(self.e);
-            if edges.contains_key(&key) {
+            let fx = name(self.e, &x);
+            if !seen.insert(fx.clone()) || self.size_defs.contains_key(&fx) {
                 continue;
             }
             let Sort::Data(id, sargs) = &x else { continue };
             let senv = self.sort_env(*id, sargs);
-            let mut fields: Counted = Vec::new();
+            // The fields it counts, by constructor.
+            let mut fields: Vec<(ConId, Vec<(usize, Sort)>)> = Vec::new();
             for c in self.e.g.tys[id.0 as usize].ctors.clone() {
                 let kept: Vec<(usize, Sort)> = self.con_fields(c, &senv)?.into_iter().filter(|(k, _)| self.e.g.is_runtime_field(c, *k)).collect();
                 fields.push((c, kept));
@@ -5725,82 +5730,36 @@ impl<'a> Builder<'a> {
                     fs.retain(|(_, y)| *y == x);
                 }
             }
-            let mut held = Vec::new();
-            for (_, fs) in &fields {
-                for (_, y) in fs {
+            let r = x.render(self.e);
+            // As a `match` on the value is translated: each constructor
+            // tested in order, the last one the case left.
+            let mut cases = Vec::new();
+            for (c, fs) in fields {
+                let mut parts = Vec::new();
+                for (k, y) in fs {
+                    // The datatypes it holds get theirs.
                     let mut stack = vec![y.clone()];
                     while let Some(z) = stack.pop() {
                         match z {
                             Sort::Tuple(zs) => stack.extend(zs),
-                            Sort::Data(..) => {
-                                held.push(z.clone());
-                                todo.push(z);
-                            }
+                            Sort::Data(..) => todo.push(z),
                             _ => {}
                         }
                     }
+                    let t = format!("({} p0)", sel_sym(self.e, c, k));
+                    let part = self.size_field(&t, &y, &name);
+                    parts.push(if recursive { format!("(+ 1 {part})") } else { part });
                 }
+                cases.push((c, sum(parts)));
             }
-            edges.insert(key, (x.clone(), fields, held));
-        }
-        // Strongly connected groups, each with its height: one more than
-        // the highest group it holds.
-        let keys: Vec<String> = edges.keys().cloned().collect();
-        let idx: HashMap<String, usize> = keys.iter().enumerate().map(|(i, k)| (k.clone(), i)).collect();
-        let adj: Vec<Vec<usize>> = keys.iter().map(|k| edges[k].2.iter().filter_map(|y| idx.get(&y.render(self.e)).copied()).collect()).collect();
-        let groups = crate::elab::order::sccs(&adj);
-        let mut group_of = vec![0usize; keys.len()];
-        for (g, members) in groups.iter().enumerate() {
-            for &m in members {
-                group_of[m] = g;
+            let mut body = cases.pop().map_or_else(|| "0".to_string(), |(_, b)| b);
+            for (c, b) in cases.into_iter().rev() {
+                body = format!("(ite ({} p0) {b} {body})", tester(self.e, c));
             }
-        }
-        let mut height: Vec<Option<usize>> = vec![None; groups.len()];
-        fn height_of(g: usize, groups: &[Vec<usize>], adj: &[Vec<usize>], group_of: &[usize], height: &mut Vec<Option<usize>>) -> usize {
-            if let Some(h) = height[g] {
-                return h;
-            }
-            let mut h = 0;
-            for &m in &groups[g] {
-                for &n in &adj[m] {
-                    if group_of[n] != g {
-                        h = h.max(height_of(group_of[n], groups, adj, group_of, height) + 1);
-                    }
-                }
-            }
-            height[g] = Some(h);
-            h
-        }
-        for g in 0..groups.len() {
-            let h = height_of(g, &groups, &adj, &group_of, &mut height);
-            let members = &groups[g];
-            let names: Vec<String> = members.iter().map(|&m| name(self.e, &edges[&keys[m]].0)).collect();
-            if names.iter().all(|n| self.size_funs.contains(n)) {
-                continue;
-            }
-            let mut heads = Vec::new();
-            let mut bodies = Vec::new();
-            for &m in members {
-                let (x, fields, _) = edges[&keys[m]].clone();
-                let recursive = fields.iter().any(|(_, fs)| fs.iter().any(|(_, y)| *y == x));
-                let r = x.render(self.e);
-                let mut body = "0".to_string();
-                for (c, fs) in fields.into_iter().rev() {
-                    let mut parts = Vec::new();
-                    for (k, y) in fs {
-                        let t = format!("({} v)", sel_sym(self.e, c, k));
-                        let part = self.size_field(&t, &y, &name);
-                        parts.push(if recursive { format!("(+ 1 {part})") } else { part });
-                    }
-                    body = format!("(ite ({} v) {} {body})", tester(self.e, c), sum(parts));
-                }
-                heads.push(format!("({} ((v {r})) Int)", name(self.e, &x)));
-                bodies.push(body);
-                self.nat_axiom(&name(self.e, &x), &[r]);
-            }
-            self.size_funs.extend(names.iter().cloned());
-            let key = sym(&format!("size.{h:06}.{}", names.join(",")));
-            self.funs.insert(key, format!("(define-funs-rec ({}) ({}))", heads.join(" "), bodies.join(" ")));
+            self.nat_axiom(&fx, std::slice::from_ref(&r));
+            let head = format!("({fx} ((p0 {r})) Int)");
+            let decl = format!("(declare-fun {fx} ({r}) Int)");
+            self.size_defs.insert(fx, (head, body, decl));
         }
         Ok(f)
     }
@@ -6029,6 +5988,11 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
+        }
+        // Size functions (`size_fun`), with the definitions.
+        for (name, (head, body, decl)) in &self.size_defs {
+            opaque.push(decl.clone());
+            group.push((name.clone(), head.clone(), body.clone(), Some(decl.clone())));
         }
         let reflected = !group.is_empty();
         let mut copies = String::new();
