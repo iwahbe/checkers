@@ -341,8 +341,8 @@ pub struct InstRefine {
     /// instance (the instance's context first).
     pub result: Option<Ident>,
     pub constraints: Vec<Constraint>,
-    /// The class's declaration of the function, as written.
-    pub declared: String,
+    /// Where the class declares the function: its module and place.
+    pub declared: (String, Span),
 }
 
 /// An instance, once registered.
@@ -2288,8 +2288,7 @@ impl Elab {
                 && p.head_names.iter().zip(&head_names).all(|(a, b)| a.is_none() || b.is_none() || a == b)
         };
         if let Some(prev) = self.pending_insts.iter().find(|p| overlaps(p)) {
-            let line = self.sources.get(&self.cur).map(|f| f.line_col(prev.span.start).0).unwrap_or(0);
-            let prev_text = prev.text.clone();
+            let (prev_span, prev_text) = (prev.span, prev.text.clone());
             let help = if cparams.len() == 1 {
                 "a type has one instance of each class; give the other order through a wrapper type, or `sort_as`/`sort_by`"
             } else {
@@ -2297,7 +2296,8 @@ impl Elab {
             };
             self.err(
                 Diagnostic::error("E0283", format!("`instance {text}` overlaps another instance"), d.span)
-                    .with_label(format!("`{prev_text}` is already declared on line {line}"))
+                    .with_label(format!("overlaps `{prev_text}`"))
+                    .with_secondary(prev_span, format!("`{prev_text}` is declared here"))
                     .with_help(help),
             );
             return;
@@ -2584,11 +2584,7 @@ impl Elab {
                             // The class's types are the instance's (#133).
                             ics.extend(trw.constraints(&prw.constraints(&own, &[]), &[]));
                             ics.extend(pinned_cs.iter().cloned());
-                            let text = match foreign.as_deref() {
-                                Some(m) => self.text_in(m, cm.span()),
-                                None => self.src_text(cm.span()),
-                            };
-                            let declared = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                            let declared = (foreign.clone().unwrap_or_else(|| self.cur.clone()), cm.span());
                             self.inst_refines.insert(
                                 decls.len(),
                                 InstRefine { class: class.name.clone(), member: name.name.clone(), result, constraints: cs, declared },
@@ -3303,7 +3299,6 @@ impl Elab {
         };
         if let Some(other) = self.instances.get(&(class, key)).and_then(|v| v.iter().find(|o| o.pats.iter().zip(&pats).all(|(a, b)| same(a, b)))) {
             let (om, os) = (other.module.clone(), other.span);
-            let line = self.sources.get(&om).map(|f| f.line_col(os.start).0).unwrap_or(0);
             let help = if p.heads.len() == 1 {
                 "a type has one instance of each class; give the other order through a wrapper type, or `sort_as`/`sort_by`"
             } else {
@@ -3311,7 +3306,8 @@ impl Elab {
             };
             self.err(
                 Diagnostic::error("E0283", format!("`instance {}` overlaps another instance", p.text), p.span)
-                    .with_label(format!("`{}` is already declared at {om}:{line}", other.text))
+                    .with_label(format!("overlaps `{}`", other.text))
+                    .with_secondary_in(om, os, format!("`{}` is declared here", other.text))
                     .with_help(help),
             );
             return;
@@ -4193,7 +4189,8 @@ impl Elab {
         let csig = self.signature(params, cresult.as_ref(), &ccs);
         // The class's signature was checked where it was declared.
         self.diags.truncate(diags_before);
-        let note = format!("class `{class}` declares `{declared}`");
+        // Where the class declares it, shown with each error.
+        let in_class = |d: Diagnostic| d.with_secondary_in(declared.0.clone(), declared.1, format!("declared in class `{class}`"));
         // Its signature, without the instance's context (in its header).
         let header = constraints.iter().fold(name.span, |s, c| {
             let end = match c {
@@ -4297,10 +4294,9 @@ impl Elab {
                         let (mine_s, theirs_s) = (self.show_val(&wcx, &w), self.show_val(&cx, &b));
                         let span = result.as_ref().map_or(header, |r| type_span(&r.name));
                         self.err(
-                            Diagnostic::error("E0365", format!("`{member}`'s result doesn't match class `{class}`"), span)
+                            in_class(Diagnostic::error("E0365", format!("`{member}`'s result doesn't match class `{class}`"), span))
                                 .with_label(format!("`{rname}` is `{mine_s}` here, `{theirs_s}` in the class"))
-                                .with_help(same_help)
-                                .with_note(note),
+                                .with_help(same_help),
                         );
                         return Some(class_ty);
                     }
@@ -4343,7 +4339,7 @@ impl Elab {
                             };
                             diag = diag.with_label(format!("`{}` here, `{}` in the class", shown(m1, &mine_s), shown(m2, &theirs_s))).with_help(help);
                         }
-                        self.err(diag.with_note(note));
+                        self.err(in_class(diag));
                         return Some(class_ty);
                     }
                     cx.bind(x, (**d1).clone(), *m1);
@@ -4356,7 +4352,7 @@ impl Elab {
                 (Val::Pi(..), _) | (_, Val::Pi(..)) => {
                     let diag = Diagnostic::error("E0365", format!("`{member}` doesn't take the class's parameters and class clauses"), header)
                         .with_help("an instance's signature has the class's parameters, types and class clauses, at the instance's type");
-                    self.err(diag.with_note(note));
+                    self.err(in_class(diag));
                     return Some(class_ty);
                 }
                 _ => {
@@ -4366,10 +4362,9 @@ impl Elab {
                         let span = result.as_ref().map_or(header, |r| type_span(&r.name));
                         let help = var_help(self, &cx, &wcx, &unknowns, &b, &rname).unwrap_or_else(|| same_help.to_string());
                         self.err(
-                            Diagnostic::error("E0365", format!("`{member}`'s result doesn't match class `{class}`"), span)
+                            in_class(Diagnostic::error("E0365", format!("`{member}`'s result doesn't match class `{class}`"), span))
                                 .with_label(format!("`{rname}` is `{mine_s}` here, `{theirs_s}` in the class"))
-                                .with_help(help)
-                                .with_note(note),
+                                .with_help(help),
                         );
                         return Some(class_ty);
                     }
@@ -4409,7 +4404,7 @@ impl Elab {
             _ => {
                 let diag = Diagnostic::error("E0365", format!("`{member}`'s type parameters and class clauses don't match class `{class}`"), header)
                     .with_help("an instance's signature has the class's type parameters and class clauses, at the instance's type");
-                self.err(diag.with_note(note));
+                self.err(in_class(diag));
                 return Some(class_ty);
             }
         };
@@ -4432,7 +4427,7 @@ impl Elab {
         }
         // Each of the instance's type equations follows from the class's
         // (§9.3: a precondition), modulo them: the prover never sees one.
-        self.inst_teqs_implied(sig, &csig, &env, &ienv, rlvl, &class, &member, &note);
+        self.inst_teqs_implied(sig, &csig, &env, &ienv, rlvl, &class, &member, &declared);
         // Each of the instance's preconditions follows from the class's.
         for p in pres(sig) {
             let goal = self.inst_pred(&p, ienv.clone());
@@ -4452,7 +4447,7 @@ impl Elab {
             let k = kind_at(true, Some(at.clone()));
             let span = type_span(x);
             if let Some(g) = self.refined_implies_inside(&cx, &iv, &cv, span, k) {
-                self.inside_gained(&g, &at, true, &class, &member, span, &note);
+                self.inside_gained(&g, &at, true, &class, &member, span, &declared);
             }
         }
         // Its result, of the instance's type: with the instance's
@@ -4475,7 +4470,7 @@ impl Elab {
         let k = kind_at(false, Some(at.clone()));
         let span = result.as_ref().map_or(header, |r| type_span(&r.name));
         if let Some(g) = self.refined_implies_inside(&cx, &crty, &rty, span, k) {
-            self.inside_gained(&g, &at, false, &class, &member, span, &note);
+            self.inside_gained(&g, &at, false, &class, &member, span, &declared);
         }
         self.cur_fn = saved;
         None
@@ -4489,7 +4484,7 @@ impl Elab {
     /// then the result; `ienv`, the instance's binders as the class's;
     /// `lvl`, their number.
     #[allow(clippy::too_many_arguments)]
-    fn inst_teqs_implied(&mut self, sig: &super::decls::Sig, csig: &super::decls::Sig, env: &[Val], ienv: &[Val], lvl: usize, class: &str, member: &str, note: &str) {
+    fn inst_teqs_implied(&mut self, sig: &super::decls::Sig, csig: &super::decls::Sig, env: &[Val], ienv: &[Val], lvl: usize, class: &str, member: &str, declared: &(String, Span)) {
         if sig.teqs.is_empty() {
             return;
         }
@@ -4518,7 +4513,7 @@ impl Elab {
             self.err(
                 Diagnostic::error("E0371", format!("`{member}` requires `{}`, which class `{class}` doesn't", q.text), q.span)
                     .with_label("not implied by the class's signature")
-                    .with_note(note.to_string())
+                    .with_secondary_in(declared.0.clone(), declared.1, format!("declared in class `{class}`"))
                     .with_help(format!("a call through class `{class}` needn't establish it: remove it")),
             );
         }
@@ -4532,7 +4527,7 @@ impl Elab {
     /// reverse for a parameter). `at`: the parameter (`pre`) or result, its
     /// type in the instance and in the class.
     #[allow(clippy::too_many_arguments)]
-    fn inside_gained(&mut self, g: &super::refine::Gained, at: &(String, String, String), pre: bool, class: &str, member: &str, span: Span, note: &str) {
+    fn inside_gained(&mut self, g: &super::refine::Gained, at: &(String, String, String), pre: bool, class: &str, member: &str, span: Span, declared: &(String, Span)) {
         let (x, mine, theirs) = at;
         let (e, f) = (self.show_val(&g.cx, &g.expected), self.show_val(&g.cx, &g.found));
         let (msg, why, help) = if pre {
@@ -4551,7 +4546,7 @@ impl Elab {
         self.err(
             Diagnostic::error("E0371", msg, span)
                 .with_label(format!("`{mine}` here, `{theirs}` in the class"))
-                .with_note(note.to_string())
+                .with_secondary_in(declared.0.clone(), declared.1, format!("declared in class `{class}`"))
                 .with_note(format!("{why}: a refinement inside a type is never gained from an existing value"))
                 .with_help(help),
         );

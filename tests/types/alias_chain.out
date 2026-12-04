@@ -3,8 +3,9 @@ error[E0450]: cannot prove `r < 10`, the postcondition of `by_post`
    |
 19 | fn by_post x -> r : x~Int, x > 3, r~Mid
    |                 ^ promised here
+20 |     x
+   |     - the value returned
    = note: `r < 10` comes from `Small`, which `Mid` refines
-   = note: for the value returned on line 20: `x`
    = note: facts in scope: `x > 3`
    = note: counterexample: x = 10
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
@@ -44,9 +45,10 @@ error[E0450]: cannot prove `r < 10`, the postcondition of `by_depth`
    |
 34 | fn by_depth x -> r : x~Int, x > 3, r~Tiny
    |                  ^ promised here
+35 |     x
+   |     - the value returned
    = note: `r < 10` comes from `Small`, which `Mid` refines
    = note: `Tiny` refines `Mid`
-   = note: for the value returned on line 35: `x`
    = note: facts in scope: `x > 3`
    = note: counterexample: x = 10
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
@@ -56,7 +58,8 @@ error[E0450]: cannot prove `r < 6`, the postcondition of `by_depth`
    |
 34 | fn by_depth x -> r : x~Int, x > 3, r~Tiny
    |                  ^ promised here
-   = note: for the value returned on line 35: `x`
+35 |     x
+   |     - the value returned
    = note: facts in scope: `x > 3`
    = note: counterexample: x = 6
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
@@ -76,8 +79,9 @@ error[E0450]: cannot prove `b <= 9`, the postcondition of `by_params`
    |
 43 | fn by_params x -> b : x~Int, x > 3, b~Above 3 9
    |                   ^ promised here
+44 |     x
+   |     - the value returned
    = note: `b <= 9` comes from `Upto 9`, which `Above 3 9` refines
-   = note: for the value returned on line 44: `x`
    = note: facts in scope: `x > 3`
    = note: counterexample: x = 10
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
@@ -87,8 +91,9 @@ error[E0450]: cannot prove `r >= 0`, the postcondition of `byte`
    |
 46 | fn byte x -> r : x~Int, x < 5, r~U8
    |              ^ promised here
+47 |     x
+   |     - the value returned
    = note: `r >= 0` comes from `Nat`, which `U8` refines
-   = note: for the value returned on line 47: `x`
    = note: facts in scope: `x < 5`
    = note: counterexample: x = -1
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`

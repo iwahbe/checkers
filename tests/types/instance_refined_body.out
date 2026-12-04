@@ -3,7 +3,8 @@ error[E0450]: cannot prove `n >= 0`, the postcondition of `Size Box.size`
    |
 12 |     fn size b -> n : b~Box, n~Int, n >= 0
    |                                    ^^^^^^ promised here
-   = note: for the value returned on line 13: `b.v`
+13 |         b.v
+   |         --- the value returned
    = note: counterexample: b = Box -1
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 

@@ -857,18 +857,21 @@ impl Elab {
                 }
                 let mut route: Vec<String> = turn.iter().map(|x| format!("`{}`", name_of(x.caller))).collect();
                 route.push(format!("`{name}`"));
-                let file = self.sources.get(&self.cur);
-                let line = |sp: Span| file.map_or(0, |f| f.line_col(sp.start).0);
-                let note = (!cycle.is_empty() && turn.len() > 1).then(|| {
-                    let steps: Vec<String> = turn
-                        .iter()
-                        .map(|x| match &x.through {
-                            Some(t) => format!("`{}` calls `{}` through {t} on line {}", name_of(x.caller), name_of(x.callee), line(x.span)),
-                            None => format!("`{}` calls `{}` on line {}", name_of(x.caller), name_of(x.callee), line(x.span)),
+                // The cycle's other calls, each labelled where it is.
+                let steps: Vec<(Span, String)> = if !cycle.is_empty() && turn.len() > 1 {
+                    turn.iter()
+                        .filter(|x| x.span != c.span)
+                        .map(|x| {
+                            let call = match &x.through {
+                                Some(t) => format!("`{}` calls `{}` here, through {t}", name_of(x.caller), name_of(x.callee)),
+                                None => format!("`{}` calls `{}` here", name_of(x.caller), name_of(x.callee)),
+                            };
+                            (x.span, call)
                         })
-                        .collect();
-                    format!("the cycle: {}", steps.join(", then "))
-                });
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 let msg = if members.len() == 1 && turn.len() <= 1 {
                     format!("cannot show that `{name}` terminates: no argument gets structurally smaller in this recursive call")
                 } else if members.len() == 1 {
@@ -904,8 +907,8 @@ impl Elab {
                 };
                 let help = unkept.get(&c.span).cloned().unwrap_or(help);
                 let mut d = Diagnostic::error("E0301", msg, c.span).with_label(label);
-                if let Some(note) = note {
-                    d = d.with_note(note);
+                for (at, call) in steps {
+                    d = d.with_secondary(at, call);
                 }
                 v.errors.push(d.with_help(help));
             }

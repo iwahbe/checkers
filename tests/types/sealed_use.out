@@ -3,7 +3,8 @@ error[E0450]: cannot prove `y == 3 * x`, the postcondition of `sealed_body`
    |
 18 | fn sealed_body x -> y : x~Int, y~Int, y == 3 * x
    |                                       ^^^^^^^^^^ promised here
-   = note: for the value returned on line 19: `triple x`
+19 |     triple x
+   |     -------- the value returned
    = note: `triple` is sealed in `sealed_lib`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 

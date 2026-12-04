@@ -350,12 +350,13 @@ fn instance_orphan_rule_by_any_type() {
                 .to_string()
         )
     );
-    // Overlaps the dependency's `instance Hole Page a`: reported here.
+    // Overlaps the dependency's `instance Hole Page a`: reported here, with
+    // that instance shown in its file.
     assert_eq!(
         check("overlap", "instance Hole Page Mine\n    fn hole p m\n        p.title\n"),
         (
             Some(1),
-            "error[E0283]: `instance Hole Page Mine` overlaps another instance\n --> overlap.ck:8:1\n  |\n8 | instance Hole Page Mine\n  | ^^^^^^^^^^^^^^^^^^^^^^^ `Hole Page a` is already declared at lib.hole:15\n  = help: no two instances of a class may match the same types; make one of them for other types\n\noverlap.ck: 1 error, 0 warnings\n"
+            "error[E0283]: `instance Hole Page Mine` overlaps another instance\n  --> overlap.ck:8:1\n   |\n 8 | instance Hole Page Mine\n   | ^^^^^^^^^^^^^^^^^^^^^^^ overlaps `Hole Page a`\n  ::: <lib>/hole.ck:15:1\n   |\n15 | instance Hole Page a\n   | -------------------- `Hole Page a` is declared here\n   = help: no two instances of a class may match the same types; make one of them for other types\n\noverlap.ck: 1 error, 0 warnings\n"
                 .to_string()
         )
     );

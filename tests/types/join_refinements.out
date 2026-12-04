@@ -3,7 +3,9 @@ error[E0450]: cannot prove `r % 2 == 0`, the postcondition of `either_bad`
    |
 29 | fn either_bad c e o -> r : c~Bool, e~Even, o~Odd, r~Even
    |                        ^ promised here
-   = note: for the value returned on line 31: `x`
+30 |     let x = if c then e else o
+31 |     x
+   |     - the value returned
    = note: facts in scope: `(e % 2) == 0`, `(o % 2) == 1`
    = note: counterexample: c = False, e = 0, o = 1
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
@@ -13,7 +15,9 @@ error[E0450]: cannot prove `r % 2 == 0`, the postcondition of `plain`
    |
 38 | fn plain c e n -> r : c~Bool, e~Even, n~Int, r~Even
    |                   ^ promised here
-   = note: for the value returned on line 40: `x`
+39 |     let x = if c then e else n
+40 |     x
+   |     - the value returned
    = note: facts in scope: `(e % 2) == 0`
    = note: counterexample: c = False, e = 0, n = 1
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`

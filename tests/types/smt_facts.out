@@ -3,7 +3,8 @@ error[E0450]: cannot prove `j < len src`, the postcondition of `wrong`
    |
 21 | fn wrong src i p -> j : src~Bytes, i~Nat, p~Parsed Nat src i, j~Nat, j < len src
    |                                                                      ^^^^^^^^^^^ promised here
-   = note: for the value returned on line 22: `p.stop`
+22 |     p.stop
+   |     ------ the value returned
    = note: counterexample: src = b"\x06", i = 0, p = Parsed 32285 1
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 

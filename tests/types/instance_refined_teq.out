@@ -1,17 +1,21 @@
 error[E0371]: `f` requires `b == Int`, which class `C` doesn't
   --> instance_refined_teq.ck:11:38
    |
+ 8 |     fn f x y -> r : x~a, y~b, r~b
+   |     ----------------------------- declared in class `C`
+...
 11 |     fn f x y -> r : x~Int, y~b, r~b, b == Int
    |                                      ^^^^^^^^ not implied by the class's signature
-   = note: class `C` declares `fn f x y -> r : x~a, y~b, r~b`
    = help: a call through class `C` needn't establish it: remove it
 
 error[E0371]: `h` requires `c == Int`, which class `E` doesn't
   --> instance_refined_teq.ck:25:55
    |
+22 |     fn h x y z -> r : x~a, y~b, z~c, r~c, b == a
+   |     -------------------------------------------- declared in class `E`
+...
 25 |     fn h x y z -> r : x~Int, y~b, z~c, r~c, b == Int, c == Int
    |                                                       ^^^^^^^^ not implied by the class's signature
-   = note: class `E` declares `fn h x y z -> r : x~a, y~b, z~c, r~c, b == a`
    = help: a call through class `E` needn't establish it: remove it
 
 instance_refined_teq.ck: 2 errors, 0 warnings

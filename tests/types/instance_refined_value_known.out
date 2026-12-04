@@ -3,7 +3,9 @@ error[E0450]: cannot prove `r >= 0`, the postcondition of `by_let`
    |
 17 | fn by_let b -> r : b~Box, r~Nat
    |                ^ promised here
-   = note: for the value returned on line 19: `f (-5)`
+18 |     let f = pos b
+19 |     f (-5)
+   |     ------ the value returned
    = note: counterexample: b = Box 2
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 

@@ -2113,7 +2113,7 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
         d = d.with_note(v.clone());
     }
     if let ObKind::Refines { class, declared, at, .. } = &o.kind {
-        d = d.with_note(format!("class `{class}` declares `{declared}`"));
+        d = d.with_secondary_in(declared.0.clone(), declared.1, format!("declared in class `{class}`"));
         if at.is_some() {
             d = d.with_note(format!("it needs `{}`", crate::elab::first_line(&o.text)));
         }
@@ -2128,11 +2128,14 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     for n in &o.notes {
         d = d.with_note(n.clone());
     }
+    for (at, text) in &o.labels {
+        d = d.with_secondary_in(o.module.clone(), *at, text.clone());
+    }
     if let ObKind::KnownResult { inst, member, .. } = &o.kind {
         d = d.with_note(format!("this calls `instance {inst}`'s `{member}`, whose signature requires less than the class's and doesn't promise it here"));
     }
-    if let Some(n) = returned(e, o) {
-        d = d.with_note(n);
+    if let Some((m, at)) = returned(o) {
+        d = d.with_secondary_in(m, at, "the value returned");
     }
     // A case left out: the facts are the case itself.
     if let Some(n) = facts_note(e, o).filter(|_| !matches!(o.kind, ObKind::Uncovered { .. })) {
@@ -2203,14 +2206,25 @@ fn outside(e: &Elab, os: &[&Obligation], why: &str) -> Diagnostic {
         d = d.with_note(v.clone());
     }
     if let [o] = os {
-        d = d.with_notes(returned(e, o)).with_notes(facts_note(e, o));
+        if let Some((m, at)) = returned(o) {
+            d = d.with_secondary_in(m, at, "the value returned");
+        }
+        d = d.with_notes(facts_note(e, o));
+        for (at, text) in &o.labels {
+            d = d.with_secondary_in(o.module.clone(), *at, text.clone());
+        }
     } else {
+        // Each value returned, with its facts.
         for o in os {
-            let r = returned(e, o).unwrap_or_default();
-            d = d.with_note(match facts_note(e, o) {
-                Some(f) => format!("{r}; {f}"),
-                None => r,
-            });
+            let Some((m, at)) = returned(o) else { continue };
+            d = d.with_secondary_in(
+                m,
+                at,
+                match facts_note(e, o) {
+                    Some(f) => format!("a value returned; {f}"),
+                    None => "a value returned".to_string(),
+                },
+            );
         }
     }
     d.with_help("state the fact you need as a lemma and bring it in with `have`")
@@ -2225,13 +2239,10 @@ fn in_full(o: &Obligation) -> Option<String> {
     })
 }
 
-/// Which returned value a postcondition is about: its line and text.
-fn returned(e: &Elab, o: &Obligation) -> Option<String> {
+/// Which returned value a postcondition is about: its module and place.
+fn returned(o: &Obligation) -> Option<(String, crate::source::Span)> {
     let ObKind::Post { at, .. } = &o.kind else { return None };
-    let f = e.sources.get(&o.module)?;
-    let (line, _) = f.line_col(at.start);
-    let text: String = f.text.get(at.start as usize..at.end as usize).unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(format!("for the value returned on line {line}: `{text}`"))
+    Some((o.module.to_string(), *at))
 }
 
 /// Check Z3's counterexample against the facts its query `asked` left out:

@@ -1467,6 +1467,8 @@ impl Elab {
         let mut ty = fty.clone();
         let head_text = self.src_text(head.span);
         let saved_arg_of = self.arg_of.replace(head_text);
+        let head_fns = if matches!(head.kind, ExprKind::Var(_)) { Vec::new() } else { self.fns_given(cx, head, args.len()) };
+        let saved_head_fns = std::mem::replace(&mut self.head_fns, head_fns);
         let mut pending_own = Vec::new();
         for (k, a) in args.iter().enumerate() {
             let mut expected = None;
@@ -1569,6 +1571,7 @@ impl Elab {
             }
         }
         self.arg_of = saved_arg_of;
+        self.head_fns = saved_head_fns;
         self.name_span = head_name_span;
         let (t, ty) = self.insert(cx, t, ty);
         // A call at a known instance whose function has a signature of its
@@ -2205,6 +2208,59 @@ impl Elab {
             ty = apply_closure(&self.g, &c, self.eval(cx, a));
         }
         (!matches!(self.force(&ty), Val::Pi(..))).then_some(ty)
+    }
+
+    /// The functions `head`, a call's head that isn't a name, can give,
+    /// each where it is named: those in its value's places (an `if`'s
+    /// branches, a `match`'s arms, a lambda's body where the lambda is
+    /// applied, a block's last line), each named for a function of this
+    /// program or another module. `n` arguments are passed to it.
+    fn fns_given(&self, cx: &Cx, head: &Expr, n: usize) -> Vec<(Span, DefId)> {
+        let mut out = Vec::new();
+        let mut todo = vec![head];
+        // A lambda given more arguments than it takes: its body gives the
+        // function applied to the rest.
+        if let ExprKind::Lambda(ps, body) = &head.kind {
+            if n > ps.len() {
+                todo = vec![&**body];
+            }
+        }
+        while let Some(e) = todo.pop() {
+            match &e.kind {
+                ExprKind::Var(n) if cx.lookup(n).is_none() => {
+                    if let Some(super::Sym::Def(d)) = self.resolve(n, false) {
+                        out.push((e.span, d));
+                    }
+                }
+                ExprKind::If(_, t, f) => todo.extend([&**f, &**t]),
+                ExprKind::Match(_, arms) => todo.extend(arms.iter().rev().map(|a| &a.body)),
+                ExprKind::App(f, _) => match &f.kind {
+                    ExprKind::Lambda(ps, body) if ps.len() == 1 => todo.push(body),
+                    _ => {}
+                },
+                ExprKind::Block(b) => todo.push(&b.result),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// A label for each function the call's head can give, saying what it
+    /// requires (`head_fns`).
+    fn head_fn_labels(&self) -> Vec<(Span, String)> {
+        self.head_fns
+            .iter()
+            .map(|(at, d)| {
+                let name = crate::core::mark(crate::core::Marked::Def(*d), &self.g.defs[d.0 as usize].name);
+                let pres: Vec<String> = self
+                    .specs
+                    .get(d)
+                    .map(|s| s.preds.iter().filter(|p| !p.is_post).map(|p| format!("`{}`", crate::elab::first_line(&p.text))).collect())
+                    .unwrap_or_default();
+                let text = if pres.is_empty() { format!("`{name}` requires nothing") } else { format!("`{name}` requires {}", pres.join(", ")) };
+                (*at, text)
+            })
+            .collect()
     }
 
     /// The preconditions of `d`, called with `args` (at least its binders)
@@ -2998,12 +3054,13 @@ impl Elab {
                     let callee = self.arg_of.clone().unwrap_or_else(|| "the function".into());
                     // Its type equations (SPEC §9.3), at this argument.
                     self.want_alias_teqs(cx, d, &args, &av, from.to(a.span), &callee);
+                    let labels = self.head_fn_labels();
                     for c in self.alias_chain(Some(cx), d, args) {
                         let notes = c.notes(&c.pred.text);
                         let mut env = c.args;
                         env.push(av.clone());
                         let goal = self.inst_pred(&c.pred, env);
-                        self.oblige_noted(cx, a.span, ObKind::Pre { callee: callee.clone() }, c.pred.text, goal, notes);
+                        self.oblige_labelled(cx, a.span, ObKind::Pre { callee: callee.clone() }, c.pred.text, goal, notes, labels.clone());
                     }
                 }
                 (Tm::App(Rc::new(t), Rc::new(at), Icit::Expl, m, crate::core::Pos::new(from.to(a.span))), apply_closure(&self.g, &c, av))

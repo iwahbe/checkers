@@ -1,10 +1,12 @@
 error[E0301]: cannot show that `at_least_count`, `counts`, `count` terminate: they call each other, and no argument gets structurally smaller around `counts` → `count` → `counts`
   --> termination_sig_part.ck:29:5
    |
+26 |         Node kids -> counts t kids
+   |                      ------ `count` calls `counts` here
+...
 29 |     at_least_count t 0
    |     ^^^^^^^^^^^^^^^^^^ recursive call
    = note: the signature of `at_least_count` calls `count t` here
-   = note: the cycle: `counts` calls `count` through the signature of `at_least_count` on line 29, then `count` calls `counts` on line 26
    = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `counts`, or mark it `partial`
 
 error[E0301]: cannot show that `pong`, `above`, `ping` terminate: they call each other, and no argument gets structurally smaller around `ping` → `pong` → `ping`
@@ -12,16 +14,20 @@ error[E0301]: cannot show that `pong`, `above`, `ping` terminate: they call each
    |
 38 |         x :: _ -> above x a
    |                   ^^^^^^^^^ recursive call
+...
+47 |     ping d
+   |     ---- `pong` calls `ping` here
    = note: the signature of `above` calls `pong x a` here
-   = note: the cycle: `ping` calls `pong` through the signature of `above` on line 38, then `pong` calls `ping` on line 47
    = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `ping`, or mark it `partial`
 
 error[E0301]: cannot show that `tock`, `below`, `tick` terminate: they call each other, and no argument gets structurally smaller around `tock` → `tick` → `tock`
   --> termination_sig_part.ck:59:5
    |
+53 |         x :: _ -> below x a
+   |                   --------- `tick` calls `tock` here, through the signature of `below`
+...
 59 |     tick d []
    |     ^^^^ recursive call
-   = note: the cycle: `tock` calls `tick` on line 59, then `tick` calls `tock` through the signature of `below` on line 53
    = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `tock`, or mark it `partial`
 
 termination_sig_part.ck: 3 errors, 0 warnings

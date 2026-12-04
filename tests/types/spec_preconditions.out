@@ -3,7 +3,8 @@ error[E0450]: cannot prove `r == half x`, the postcondition of `unguarded`
    |
 15 | fn unguarded x -> r : x~Nat, r~Nat, r == half x
    |                                     ^^^^^^^^^^^ promised here
-   = note: for the value returned on line 16: `0`
+16 |     0
+   |     - the value returned
    = note: counterexample: x = 0
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 

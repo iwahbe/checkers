@@ -17,7 +17,8 @@ error[E0450]: cannot prove `r >= 0`, the postcondition of `result`
    |
 23 | fn result x -> r : x~Int, r~Int, r~Nat
    |                                    ^^^ promised here
-   = note: for the value returned on line 24: `x`
+24 |     x
+   |     - the value returned
    = note: counterexample: x = -1
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
@@ -33,7 +34,9 @@ error[E0450]: cannot prove `r >= 0`, the postcondition of `Pick Bool.pick`
    |
 36 |     fn pick w -> r : w~a, r~Int, r~Nat
    |                                    ^^^ promised here
-   = note: for the value returned on line 40: `-1`
+...
+40 |         -1
+   |         -- the value returned
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0450]: cannot prove `r >= 0`, the postcondition of `Pick Unit.pick`
@@ -41,15 +44,18 @@ error[E0450]: cannot prove `r >= 0`, the postcondition of `Pick Unit.pick`
    |
 43 |     fn pick w -> r : w~Unit, r~Int, r~Nat
    |                                       ^^^ promised here
-   = note: for the value returned on line 44: `-1`
+44 |         -1
+   |         -- the value returned
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0371]: `pick` doesn't promise `r >= 0`, which class `Pick` does
   --> typed_twice.ck:47:8
    |
+36 |     fn pick w -> r : w~a, r~Int, r~Nat
+   |     ---------------------------------- declared in class `Pick`
+...
 47 |     fn pick w -> r : w~Int, r~Int
    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^ `r >= 0` doesn't follow from this signature
-   = note: class `Pick` declares `fn pick w -> r : w~a, r~Int, r~Nat`
    = note: counterexample: r = -1
    = help: promise at least what class `Pick` does: add `r >= 0` to this signature, or a condition implying it
 

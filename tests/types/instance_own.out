@@ -15,9 +15,11 @@ error[E0404]: this drops a resource of type `Twice b`
 error[E0365]: `wrap`'s result doesn't match class `Chain`
   --> instance_own.ck:58:43
    |
+13 |     fn wrap f -> r : f~(Unit -> a), r~(Unit -> m a)
+   |     ----------------------------------------------- declared in class `Chain`
+...
 58 |     fn wrap f -> r : f~(Unit -> a), r~own (Unit -> Kept a)
    |                                           ^^^^^^^^^^^^^^^^ `r` is `own (Unit -> Kept a)` here, `Unit -> Kept a` in the class
-   = note: class `Chain` declares `fn wrap f -> r : f~(Unit -> a), r~(Unit -> m a)`
    = help: an instance's signature has the class's types at the instance's type; it may only refine them
 
 error[E0401]: `f` holds a resource (`File`), so it must be used exactly once, but `through` may use it more than once
