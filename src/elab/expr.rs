@@ -3083,7 +3083,15 @@ impl Elab {
                 (Tm::App(Rc::new(t), Rc::new(at), Icit::Expl, m, crate::core::Pos::new(from.to(a.span))), apply_closure(&self.g, &c, av))
             }
             Val::Neutral(Head::Meta(_), _) if self.default_if_numeric(&ty) => self.apply_one(cx, t, ty, from, a),
-            Val::Neutral(Head::Meta(_), sp) => {
+            // A number's type not known yet (a literal's `Seq.Elem s`, its
+            // dictionary not found yet) is never a function: E0205, below,
+            // unless it follows from a dictionary that isn't there, which
+            // is reported.
+            Val::Neutral(Head::Meta(m), _) if self.unknown_number(&ty) && self.follows_error(&m) => {
+                let _ = self.infer(cx, a);
+                (Tm::Error, Val::Error)
+            }
+            Val::Neutral(Head::Meta(_), sp) if !self.unknown_number(&ty) => {
                 // Refine `?m sp` to `(x~?d sp) -> ?c sp x`. The new metas take the
                 // same spine as `?m`, so the solution stays in `?m`'s scope.
                 let args: Vec<Val> = sp
