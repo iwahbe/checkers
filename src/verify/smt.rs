@@ -841,26 +841,25 @@ impl Lift<'_> {
         Sx::List(args)
     }
 
-    /// `x` with each `lambda` outside binders that applies a function of
-    /// the definition's own component (the definition recurses through the
-    /// function value it builds, `level`'s `\t -> value (level (n - 1)) t`)
-    /// made a definition of the parameters, its body the lambda. Z3 looks
-    /// for calls of the group's functions outside binders only, both where
-    /// it splits a definition into cases and where it decides whether a case
-    /// recurses (`compute_cases` in Z3's `recfun_decl_plugin.cpp`). It would
-    /// see no call in the arm holding the lambda, nor a split above it, so it
-    /// would unfold the definition wherever it is applied, and again wherever
-    /// the lambda is applied, without end. An application of the new
-    /// definition is a call it sees: it splits on the conditions above it,
-    /// and unfolds the arm only once the search decides them. The free
-    /// variables of a lambda outside binders are the parameters: a reflected
-    /// body has no `let`. Its sort is `lam_sorts`'s, the lambda as written.
+    /// `x` with each `lambda` outside binders made a definition of the
+    /// parameters, its body the lambda. Z3 looks for calls of the group's
+    /// functions outside binders only, both where it splits a definition into
+    /// cases and where it decides whether a case recurses (`compute_cases` in
+    /// Z3's `recfun_decl_plugin.cpp`). A definition recursing through the
+    /// function value it builds (`level`'s `\t -> value (level (n - 1)) t`)
+    /// would show it no call in the arm holding the lambda, nor a split above
+    /// it, so it would unfold the definition wherever it is applied, and
+    /// again wherever the lambda is applied, without end. An application of
+    /// the new definition is a call it sees: it splits on the conditions
+    /// above it, and unfolds the arm only once the search decides them. The
+    /// free variables of a lambda outside binders are the parameters: a
+    /// reflected body has no `let`. Its sort is `lam_sorts`'s, the lambda as
+    /// written.
     fn lambdas(&mut self, x: &Sx, lam_sorts: &HashMap<String, String>) -> Sx {
         let Sx::List(items) = x else { return x.clone() };
         if is_binder(items) {
-            let own = |a: &str| self.index.get(a.trim_matches('|')).is_some_and(|k| self.own.contains(k));
-            let recurses = matches!(items.first(), Some(Sx::Atom(a)) if a == "lambda") && atoms(x).any(own);
-            let sort = if recurses { lam_sorts.get(&super::print_sx(x)).and_then(|s| super::parse_sx(s).pop()) } else { None };
+            let lambda = matches!(items.first(), Some(Sx::Atom(a)) if a == "lambda");
+            let sort = if lambda { lam_sorts.get(&super::print_sx(x)).and_then(|s| super::parse_sx(s).pop()) } else { None };
             return match sort {
                 Some(sort) => self.define_of("fn", x.clone(), Vec::new(), sort),
                 None => x.clone(),
@@ -932,14 +931,6 @@ impl Lift<'_> {
             return Sx::List(vec![items[0].clone(), cond, t, e]);
         }
         Sx::List(items.iter().map(|y| self.inner(y, path, conds)).collect())
-    }
-}
-
-/// The atoms of `x`, binders' insides too.
-fn atoms(x: &Sx) -> Box<dyn Iterator<Item = &str> + '_> {
-    match x {
-        Sx::Atom(a) => Box::new(std::iter::once(a.as_str())),
-        Sx::List(items) => Box::new(items.iter().flat_map(atoms)),
     }
 }
 
@@ -1183,9 +1174,9 @@ pub struct Builder<'a> {
     def_refs: HashMap<DefId, Vec<DefId>>,
     /// How many lambdas and `forall`s are being translated.
     lam_depth: usize,
-    /// The sort of each lambda written, by its text: a reflected
-    /// definition's lambda that applies the definition again becomes a
-    /// definition of its own (`definitions`).
+    /// The sort of each lambda written, by its text: a lambda in a
+    /// recursive reflected definition becomes a definition of its own
+    /// (`definitions`).
     lam_sorts: HashMap<String, String>,
     /// The conditions of the `match` arms (and `if` branches) around the
     /// term being translated, inside the fact, goal or reflected body.
