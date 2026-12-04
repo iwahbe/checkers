@@ -3122,7 +3122,7 @@ impl Elab {
         if let Some((alias, args)) = self.refined_alias(&peeled) {
             for c in self.alias_chain(Some(cx), alias, args) {
                 let text = super::rename_words(&c.pred.text, &self.alias_names(cx, c.alias, &c.args, x));
-                let notes = c.notes(&text);
+                let notes = c.notes(&text, &self.g);
                 let mut env = c.args;
                 env.push(Val::var(l));
                 let goal = self.inst_pred(&c.pred, env);
@@ -4473,7 +4473,7 @@ impl Elab {
         for p in pres(sig) {
             let goal = self.inst_pred(&p, ienv.clone());
             let span = if p.span.start < p.span.end { p.span } else { header };
-            self.oblige_noted(&cx, span, kind(true), p.text.clone(), goal, super::refine::inherited(&p.text, &p.via));
+            self.oblige_noted(&cx, span, kind(true), p.text.clone(), goal, super::refine::inherited(&p.text, &p.via, &self.g));
         }
         // Refinements inside its parameters' types (a refinement at the
         // top is a precondition, above): every value of the class's type
@@ -4503,7 +4503,7 @@ impl Elab {
         }
         for p in posts(&csig) {
             let goal = self.inst_pred(&p, env.clone());
-            self.oblige_noted(&cx, header, kind(false), p.text.clone(), goal, super::refine::inherited(&p.text, &p.via));
+            self.oblige_noted(&cx, header, kind(false), p.text.clone(), goal, super::refine::inherited(&p.text, &p.via, &self.g));
         }
         // And the refinements inside its type: every value of the
         // instance's result type is one of the class's.
@@ -4857,7 +4857,7 @@ impl Elab {
     /// about a value inside the result. `None` where a part isn't reached
     /// so (under a recursive type, or a function).
     #[allow(clippy::type_complexity)]
-    pub(super) fn alias_goals_pub(&self, env: &[Val], v: &Tm, t: &Val, b: &Val) -> Option<Vec<(Tm, String, DefId, bool, Rc<[String]>)>> {
+    pub(super) fn alias_goals_pub(&self, env: &[Val], v: &Tm, t: &Val, b: &Val) -> Option<Vec<(Tm, String, DefId, bool, super::refine::Chain)>> {
         let goals = self.alias_goals(env, env.len(), v, t, b, None, &mut Vec::new()).ok()?;
         let inside = !self.alias_at_top(env.len(), t, b);
         goals
@@ -5088,7 +5088,7 @@ impl Elab {
                         _ => text,
                     };
                     let goal = self.eval(&cx, &g);
-                    let notes = super::refine::inherited(&text, &path);
+                    let notes = super::refine::inherited(&text, &path, &self.g);
                     self.oblige_noted(&cx, span, kind(None, inside, None), text, goal, notes);
                 }
                 AliasGoal::Part { t, b, inst, each, inside } => {
@@ -5361,7 +5361,7 @@ enum AliasGoal {
     /// A goal about the value (under `match`es reaching the part), the
     /// predicate as written, the alias, and the aliases from the one the
     /// predicate is written in to it (`ChainPred::path`).
-    Value(Tm, String, DefId, Rc<[String]>),
+    Value(Tm, String, DefId, super::refine::Chain),
     /// A part a finite walk doesn't reach (a recursive type, a function),
     /// inside the value or the value itself: its type at the alias and at
     /// the base (if they say nothing of values the walk bound), the

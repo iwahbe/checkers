@@ -1,11 +1,13 @@
 error[E0450]: cannot prove `r < 10`, the postcondition of `by_post`
   --> alias_chain.ck:19:17
    |
+ 9 | type Small = n~Int, n < 10
+   |                     ------ `r < 10` comes from `Small`, which `Mid` refines
+...
 19 | fn by_post x -> r : x~Int, x > 3, r~Mid
    |                 ^ promised here
 20 |     x
    |     - the value returned
-   = note: `r < 10` comes from `Small`, which `Mid` refines
    = note: facts in scope: `x > 3`
    = note: counterexample: x = 10
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
@@ -13,9 +15,11 @@ error[E0450]: cannot prove `r < 10`, the postcondition of `by_post`
 error[E0450]: cannot prove `m < 10`, required to call `takes`
   --> alias_chain.ck:26:5
    |
+ 9 | type Small = n~Int, n < 10
+   |                     ------ `m < 10` comes from `Small`, which `Mid` refines
+...
 26 |     takes x
    |     ^^^^^^^ `takes` requires `m < 10`
-   = note: `m < 10` comes from `Small`, which `Mid` refines
    = note: facts in scope: `x > 3`
    = note: counterexample: x = 10
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
@@ -23,9 +27,11 @@ error[E0450]: cannot prove `m < 10`, required to call `takes`
 error[E0450]: cannot prove that `x` is a `Mid` (`x < 10`)
   --> alias_chain.ck:29:10
    |
+ 9 | type Small = n~Int, n < 10
+   |                     ------ `x < 10` comes from `Small`, which `Mid` refines
+...
 29 |     Some x
    |          ^ this must be a `Mid`
-   = note: `x < 10` comes from `Small`, which `Mid` refines
    = note: facts in scope: `x > 3`
    = note: counterexample: x = 10
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `Mid`
@@ -33,21 +39,25 @@ error[E0450]: cannot prove that `x` is a `Mid` (`x < 10`)
 error[E0450]: cannot prove that every `(n~Int, n > 3)` is a `Mid`
   --> alias_chain.ck:32:5
    |
+ 9 | type Small = n~Int, n < 10
+   |                     ------ `n < 10` comes from `Small`, which `Mid` refines
+...
 32 |     xs
    |     ^^ `xs` holds `(n~Int, n > 3)` values where `Mid` values are expected
    = note: it needs `n < 10`
-   = note: `n < 10` comes from `Small`, which `Mid` refines
    = note: counterexample: n = 10
    = help: give the values the type `Mid` where they are built, so that each is checked there
 
 error[E0450]: cannot prove `r < 10`, the postcondition of `by_depth`
   --> alias_chain.ck:34:18
    |
+ 9 | type Small = n~Int, n < 10
+   |                     ------ `r < 10` comes from `Small`, which `Mid` refines
+...
 34 | fn by_depth x -> r : x~Int, x > 3, r~Tiny
    |                  ^ promised here
 35 |     x
    |     - the value returned
-   = note: `r < 10` comes from `Small`, which `Mid` refines
    = note: `Tiny` refines `Mid`
    = note: facts in scope: `x > 3`
    = note: counterexample: x = 10
@@ -67,9 +77,11 @@ error[E0450]: cannot prove `r < 6`, the postcondition of `by_depth`
 error[E0450]: cannot prove `value < 10`, required to build `Held`
   --> alias_chain.ck:41:5
    |
+ 9 | type Small = n~Int, n < 10
+   |                     ------ `value < 10` comes from `Small`, which `Mid` refines
+...
 41 |     Held x
    |     ^^^^^^ `Held` requires `value < 10`
-   = note: `value < 10` comes from `Small`, which `Mid` refines
    = note: facts in scope: `x > 3`
    = note: counterexample: x = 10
    = help: check the value before building it, e.g. with an `if`
@@ -77,11 +89,13 @@ error[E0450]: cannot prove `value < 10`, required to build `Held`
 error[E0450]: cannot prove `b <= 9`, the postcondition of `by_params`
   --> alias_chain.ck:43:19
    |
+15 | type Upto hi = n~Int, n <= hi
+   |                       ------- `b <= 9` comes from `Upto 9`, which `Above 3 9` refines
+...
 43 | fn by_params x -> b : x~Int, x > 3, b~Above 3 9
    |                   ^ promised here
 44 |     x
    |     - the value returned
-   = note: `b <= 9` comes from `Upto 9`, which `Above 3 9` refines
    = note: facts in scope: `x > 3`
    = note: counterexample: x = 10
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
@@ -93,7 +107,10 @@ error[E0450]: cannot prove `r >= 0`, the postcondition of `byte`
    |              ^ promised here
 47 |     x
    |     - the value returned
-   = note: `r >= 0` comes from `Nat`, which `U8` refines
+  ::: <std>/prelude.ck:51:26
+   |
+51 | export type Nat = n~Int, n >= 0
+   |                          ------ `r >= 0` comes from `Nat`, which `U8` refines
    = note: facts in scope: `x < 5`
    = note: counterexample: x = -1
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`

@@ -731,8 +731,8 @@ pub struct Obligation {
     pub owner: Option<DefId>,
     /// Notes for its message: where an inherited predicate comes from.
     pub notes: Vec<String>,
-    /// Other places in its module it concerns, labelled.
-    pub labels: Vec<(Span, String)>,
+    /// Other places it concerns, each in its module, labelled.
+    pub labels: Vec<(String, Span, String)>,
     /// The type equations in scope (#209): each type with a representative,
     /// and it. The prover sees every such type as its representative.
     pub reps: Vec<(Val, Val)>,
@@ -804,7 +804,7 @@ pub struct Pred {
     pub alias: Option<(usize, DefId)>,
     /// The aliases from the one it is written in to the one it is about
     /// (`ChainPred::path`): more than one if inherited.
-    pub via: Rc<[String]>,
+    pub via: refine::Chain,
 }
 
 /// The specification of a function or lemma. Predicates are terms over the
@@ -3428,16 +3428,19 @@ impl Elab {
 
     /// `oblige`, with notes for its message (where an inherited predicate
     /// comes from, `inherited`).
-    pub fn oblige_noted(&mut self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val, notes: Vec<String>) {
-        self.oblige_labelled(cx, span, kind, text, goal, notes, Vec::new());
+    pub fn oblige_noted(&mut self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val, from: refine::Inherited) {
+        self.oblige_labelled(cx, span, kind, text, goal, from, Vec::new());
     }
 
     /// `oblige_noted`, with labelled places of the module.
     #[allow(clippy::too_many_arguments)]
-    pub fn oblige_labelled(&mut self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val, notes: Vec<String>, labels: Vec<(Span, String)>) {
+    pub fn oblige_labelled(&mut self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val, from: refine::Inherited, labels: Vec<(Span, String)>) {
         if !self.spec_skips(span, &kind, &text) {
             let o = self.obligation(cx, span, kind, text, goal, None);
-            self.obligations.push(Obligation { notes, labels, ..o });
+            let cur = self.cur.clone();
+            let mut labels: Vec<(String, Span, String)> = labels.into_iter().map(|(at, t)| (cur.clone(), at, t)).collect();
+            labels.extend(from.label);
+            self.obligations.push(Obligation { notes: from.notes, labels, ..o });
         }
     }
 
@@ -3763,7 +3766,7 @@ impl Elab {
                 continue;
             }
             let goal = self.inst_pred(p, env.clone());
-            self.oblige_noted(cx, p.span, ObKind::Post { func: pt.func.clone(), at }, p.text.clone(), goal, refine::inherited(&p.text, &p.via));
+            self.oblige_noted(cx, p.span, ObKind::Post { func: pt.func.clone(), at }, p.text.clone(), goal, refine::inherited(&p.text, &p.via, &self.g));
         }
         let v = env.pop().unwrap_or(Val::Error);
         for inv in &pt.invariants {
@@ -3775,7 +3778,7 @@ impl Elab {
                 let mut env = args.clone();
                 env.push(subject.clone());
                 let goal = self.inst_pred(p, env);
-                self.oblige_noted(cx, at, ObKind::CownInvariant { alias: inv.alias.clone() }, p.text.clone(), goal, refine::inherited(&p.text, &p.via));
+                self.oblige_noted(cx, at, ObKind::CownInvariant { alias: inv.alias.clone() }, p.text.clone(), goal, refine::inherited(&p.text, &p.via, &self.g));
             }
         }
     }
@@ -3842,7 +3845,7 @@ impl Elab {
     /// alias (`U8`), its predicates about `subject` (#500, §7.1).
     /// Each with the alias it is written in, and the aliases from it to
     /// `ty`'s (`ChainPred::path`).
-    pub fn alias_facts(&self, cx: &Cx, at: usize, ty: &Tm, subject: Val) -> Vec<(Val, String, DefId, Rc<[String]>)> {
+    pub fn alias_facts(&self, cx: &Cx, at: usize, ty: &Tm, subject: Val) -> Vec<(Val, String, DefId, refine::Chain)> {
         let (h, args) = ty.spine();
         let Tm::Def(d) = h else { return Vec::new() };
         if !self.alias_preds.contains_key(d) {

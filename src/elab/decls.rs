@@ -11,7 +11,7 @@ type TypeInstance = (TyId, Vec<bool>);
 /// its text and span, the level it was made at, and the field's alias if it
 /// comes from a refinement-alias field type, and the aliases it
 /// comes through (`ChainPred::path`).
-type FieldInv = (Tm, String, Span, usize, Option<(usize, DefId)>, Rc<[String]>);
+type FieldInv = (Tm, String, Span, usize, Option<(usize, DefId)>, super::refine::Chain);
 /// A declaration's name's local and its type, if it is the declaration's.
 type NameLocal<'a> = dyn Fn(&Cx, &str) -> Option<(usize, Val)> + 'a;
 
