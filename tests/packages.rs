@@ -315,21 +315,23 @@ fn another_packages_private_names_get_a_note() {
 
 /// A package's `internal` declarations are seen by its own modules, as
 /// exports are, and are private to every other package: an unknown name
-/// whose note says it is internal to its package (SPEC §6 rule 10).
+/// whose note says it is internal to its package. A transparent body shows
+/// the `internal` functions it calls, as it shows private ones (SPEC §6
+/// rule 10).
 #[test]
 fn internal_declarations_stay_in_their_package() {
     let w = World::new("internal");
     w.write(
         "lib/shape.ck",
-        "module shape\n\ninternal fn twice n -> m : n~Nat, m~Nat, m == n + n\n    n + n\n\ninternal record Size\n    n~Nat\n",
+        "module shape\n\ninternal fn twice n -> m : n~Nat, m~Nat\n    n + n\n\ninternal record Size\n    n~Nat\n\nexport transparent fn quad n -> m : n~Nat, m~Nat\n    twice (twice n)\n",
     );
     w.write(
         "lib/area.ck",
-        "module area\n\nimport shape (twice, Size)\nimport shape as s\n\nexport fn area n -> m : n~Nat, m~Nat, m == n + n\n    let z = Size n\n    twice z.n\n\ncheck s.twice 2 == 4\n",
+        "module area\n\nimport shape (twice, Size)\nimport shape as s\n\nexport fn area n -> m : n~Nat, m~Nat\n    let z = Size n\n    twice z.n\n\ncheck s.twice 2 == 4\n",
     );
     w.write(
         "prog/p.ck",
-        "module p\n\nimport lib.shape (twice)\nimport lib.shape\nimport lib.area\n\ncheck shape.twice 1 == 2\ncheck shape.Size 1 == shape.Size 1\ncheck area.area 1 == 2\n",
+        "module p\n\nimport lib.shape (twice)\nimport lib.shape\nimport lib.area\n\ncheck shape.twice 1 == 2\ncheck shape.Size 1 == shape.Size 1\ncheck area.area 1 == 2\n\nlemma quadrupled n : n~Nat\n    ensures shape.quad n == 4 * n\n",
     );
     let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
     assert_eq!(out.status.code(), Some(1));
