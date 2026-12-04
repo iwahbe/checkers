@@ -140,7 +140,7 @@ impl U<'_> {
                 .or_else(|| self.e.local_spans.get(&(self.did, b.name.to_string())).copied())
                 .unwrap_or(meta.span),
         };
-        let fname = meta.name.clone();
+        let fname = self.e.named_def(self.did);
         let name = b.name.clone();
         if let (Some((_, ty)), Mult::One) = (&resource, b.mult) {
             // A function used exactly once (`own (Unit -> Unit)`, §8.4): a
@@ -241,7 +241,7 @@ impl U<'_> {
             (Mult::Zero, _, _) if b.field.is_some() => {
                 let Some((con, i)) = b.field else { return };
                 let ci = &self.e.g.cons[con.0 as usize];
-                let (field, cname) = (&ci.fields[i].0, &ci.name);
+                let (field, cname) = (&ci.fields[i].0, self.e.named_con(con));
                 // Where it is used at run time, if the elaborator saw it.
                 let used = self.e.ghost_uses.get(&(self.did, name.clone())).and_then(|v| v.first().copied());
                 let (message, label) = if name.starts_with('$') {
@@ -368,7 +368,8 @@ impl U<'_> {
     /// What a binder passed to `cown.new` or `actor.new` would be put in: a
     /// cown can't hold a resource (#643 k).
     fn cown_target(&self, lvl: usize) -> Option<String> {
-        match self.copied_by.get(&lvl).map(|(c, m, _)| (c.as_str(), m.as_str())) {
+        let plain = |c: &str| crate::core::plain(c);
+        match self.copied_by.get(&lvl).map(|(c, m, _)| (plain(c), m.as_str())).as_ref().map(|(c, m)| (c.as_str(), *m)) {
             Some(("new", "std.cown")) => Some("a cown".into()),
             Some(("new", "std.actor")) => Some("an actor's state".into()),
             _ => None,
@@ -584,10 +585,7 @@ impl U<'_> {
         // allows; a use inside it (`f` in `g (close f)`) happens once.
         let carried = self.carried(a);
         if m == Mult::Many {
-            if let Some(callee) = head_def(f).map(|d| {
-                let d = &self.e.g.defs[d.0 as usize];
-                (d.name.to_string(), d.module.to_string(), call)
-            }) {
+            if let Some(callee) = head_def(f).map(|d| (self.e.named_def(d), self.e.g.defs[d.0 as usize].module.to_string(), call)) {
                 for (lvl, c) in &used.uses {
                     if *c != Count::Zero && self.binders[*lvl].mult == Mult::One && carried.contains(lvl) {
                         self.copied_by.entry(*lvl).or_insert_with(|| callee.clone());
@@ -804,7 +802,9 @@ pub fn check_fn(e: &mut Elab, did: DefId, body: &Tm) {
             "E0403",
             format!(
                 "`{}` is a `ghost` field of `{}`: it may only appear in types and constraints, but `{}` reads it at runtime",
-                ci.fields[i].0, ci.name, meta.name
+                ci.fields[i].0,
+                u.e.named_con(con),
+                u.e.named_def(did)
             ),
             span,
         )

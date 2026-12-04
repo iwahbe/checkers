@@ -3,6 +3,6 @@ error[E0244]: unknown constructor `C`
    |
 18 |         Wrap C -> 0
    |              ^
-   = help: the constructors of `Inner` are `A`, `B`
+   = help: the constructors of `kinds.Inner` are `kinds.A`, `kinds.B`
 
 constructor_from_type.ck: 1 error, 0 warnings

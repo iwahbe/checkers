@@ -120,7 +120,10 @@ impl Elab {
             .collect();
         let plan = super::order::plan(m, &dicts, &classes, &after);
         for chain in &plan.cycles {
-            let name = |k: usize| decl_name(&m.decls[k]).map(|n| n.name.clone()).unwrap_or_default();
+            let name = |k: usize| {
+                let plain = decl_name(&m.decls[k]).map(|n| n.name.clone()).unwrap_or_default();
+                ids[k].map_or(plain, |s| self.named_sym(s))
+            };
             let span = decl_name(&m.decls[chain[0]]).map(|n| n.span).unwrap_or(m.decls[chain[0]].span);
             let shown: Vec<String> = chain.iter().map(|k| format!("`{}`", name(*k))).collect();
             let msg = if chain.len() <= 2 {
@@ -496,7 +499,7 @@ impl Elab {
                 .map(|(q, _)| format!("{q}.{name}"));
             let Some(f) = shortest(spellings.iter().map(|s| format!("{s}.{name}")).chain(through_module).collect()) else { continue };
             if best.as_ref().is_none_or(|(b, _)| (f.len(), &f) < (b.len(), b)) {
-                best = Some((f, shortest(spellings).unwrap_or_default()));
+                best = Some((f, crate::core::mark(Marked::Ty(t), &shortest(spellings).unwrap_or_default())));
             }
         }
         let (f, class) = best?;
@@ -520,15 +523,22 @@ impl Elab {
         let same_package = self.package_of(from) == self.package_of(module);
         // A constructor has no `export` of its own: it is visible exactly
         // when its type is exported and not `abstract`.
-        let ctor_ty = match self.modules.get(module).and_then(|m| m.values.get(name)) {
-            Some(Sym::Con(c)) => Some(&self.g.tys[self.g.cons[c.0 as usize].ty.0 as usize]),
+        let ctor_tid = match self.modules.get(module).and_then(|m| m.values.get(name)) {
+            Some(Sym::Con(c)) => Some(self.g.cons[c.0 as usize].ty),
             _ => None,
         };
+        let ctor_ty = ctor_tid.map(|t| &self.g.tys[t.0 as usize]);
         let ty_exported = |t: &TyInfo| self.modules[module].exported_types.contains(&*t.name);
-        let abstract_ty = ctor_ty.filter(|t| t.is_abstract && ty_exported(t)).map(|t| t.name.to_string());
+        let abstract_ty = ctor_ty.filter(|t| t.is_abstract && ty_exported(t)).and(ctor_tid).map(|t| self.named_ty(t));
         // A constructor of a type that isn't exported, named apart from it
         // (a record's constructor shares its type's name).
         let private_ty = ctor_ty.filter(|t| !ty_exported(t) && *t.name != *name);
+        // Named as `module` declares it: marked only where `from` has the
+        // name too, to tell the two apart.
+        let declared = |t: &TyInfo| match (ctor_tid, self.written_sym(from, &t.name, true)) {
+            (Some(tid), Some(_)) => self.named_ty(tid),
+            _ => t.name.to_string(),
+        };
         match (same_package, abstract_ty) {
             (true, Some(ty)) => d.with_help(format!(
                 "`{ty}` is `export abstract` in `{module}`, so its constructors are private; drop `abstract` there to use them here"
@@ -536,11 +546,11 @@ impl Elab {
             (true, None) => match private_ty {
                 Some(t) if t.is_abstract => d.with_help(format!(
                     "`{module}` declares `{}` but doesn't export it; mark it `export` without `abstract` there to use its constructor `{name}` here",
-                    t.name
+                    declared(t)
                 )),
                 Some(t) => d.with_help(format!(
                     "`{module}` declares `{}` but doesn't export it; mark it `export` there to use its constructor `{name}` here",
-                    t.name
+                    declared(t)
                 )),
                 None => d.with_help(format!(
                     "`{module}` declares `{name}` but doesn't export it; mark it `export` there to use it here"
@@ -567,8 +577,9 @@ impl Elab {
     fn declare(&mut self, name: &Ident, ty_ns: bool, sym: Sym, exported: bool) {
         let me = self.modules.get_mut(&self.cur).unwrap();
         let map = if ty_ns { &mut me.types } else { &mut me.values };
-        if map.contains_key(&name.name) {
-            let d = Diagnostic::error("E0350", format!("`{}` is defined twice in this module", name.name), name.span);
+        if let Some(&first) = map.get(&name.name) {
+            // Named as the first, which the name refers to.
+            let d = Diagnostic::error("E0350", format!("`{}` is defined twice in this module", self.named_sym(first)), name.span);
             self.err(d);
             match sym {
                 Sym::Def(d) => self.redefined.insert(crate::core::Marked::Def(d)),
@@ -740,6 +751,10 @@ impl Elab {
                                 self.g.well_known.bytes = Some(id);
                                 None
                             }
+                            "Unit" => {
+                                self.g.well_known.unit = Some(id);
+                                None
+                            }
                             "U8" => Some(Layout::U8),
                             "I8" => Some(Layout::I8),
                             "U16" => Some(Layout::U16),
@@ -847,7 +862,8 @@ impl Elab {
             _ => {
                 let shown = self.show_written(&cx, ty);
                 let help = "declare it with `fn main args sys -> code`";
-                self.report_main(vec![format!("`main` is `{shown}`, not a function")], at, Some(help));
+                let main = self.mark_written(&self.cur.clone(), "main", false, &[]);
+                self.report_main(vec![format!("`{main}` is `{shown}`, not a function")], at, Some(help));
                 return value;
             }
         }
@@ -907,10 +923,12 @@ impl Elab {
             let plural = if params.len() == 1 { "" } else { "s" };
             wrong.push(format!("it takes {} parameter{plural}, not 2", params.len()));
         } else {
-            for ((name, have), (want, shown)) in params.iter().zip([(args, "List Bytes"), (system, "System")]) {
+            let shown_args = format!("{} {}", self.std_named("List"), self.std_named("Bytes"));
+            let shown_system = self.std_named("System");
+            for ((name, have), (want, shown)) in params.iter().zip([(args, shown_args.as_str()), (system, shown_system.as_str())]) {
                 if unify(&self.g, lvl, &want, have).is_err() {
                     let is = self.show_written(cx, have);
-                    let why = if crate::core::plain(&is) == "Bool" { " (a name alone among the constraints is a condition, so a `Bool`)" } else { "" };
+                    let why = if crate::core::plain(&is) == "Bool" { format!(" (a name alone among the constraints is a condition, so a `{is}`)") } else { String::new() };
                     wrong.push(format!("`{name}` is `{is}`, not `{shown}`{why}"));
                 } else if self.has_precondition(have) {
                     wrong.push(format!("`{name}` has a precondition, which the runtime can't prove"));
@@ -927,11 +945,12 @@ impl Elab {
 
     fn report_main(&mut self, wrong: Vec<String>, at: Span, help: Option<&str>) {
         let Some(first) = wrong.first() else { return };
-        let mut d = Diagnostic::error("E0366", "this isn't `main`'s signature", at).with_label(first.clone());
+        let main = self.mark_written(&self.cur.clone(), "main", false, &[]);
+        let mut d = Diagnostic::error("E0366", format!("this isn't `{main}`'s signature"), at).with_label(first.clone());
         for w in &wrong[1..] {
             d = d.with_note(w.clone());
         }
-        d = d.with_note("`main` is `fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode`; a type left out is that one");
+        d = d.with_note(format!("`{main}` is `fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode`; a type left out is that one"));
         self.err(match help {
             Some(h) => d.with_help(h),
             None => d,
@@ -982,10 +1001,10 @@ impl Elab {
                     self.err(
                         Diagnostic::error(
                             "E0372",
-                            format!("`{n}` is given two types that don't agree: `{}` and `{}`", self.src_text(first.span), self.src_text(e.span)),
+                            format!("`{n}` is given two types that don't agree: `{}` and `{}`", self.src_marked(cx, first.span, true), self.src_marked(cx, e.span, true)),
                             e.span,
                         )
-                        .with_label(format!("`{n}` already has the type `{}`", self.src_text(first.span)))
+                        .with_label(format!("`{n}` already has the type `{}`", self.src_marked(cx, first.span, true)))
                         .with_help(format!("each typing of `{n}` may refine its type, as `{n}~Int, {n}~Nat` does, but they must have one base type")),
                     );
                     continue;
@@ -996,7 +1015,7 @@ impl Elab {
                     let n = &name.name;
                     self.err(
                         Diagnostic::error("E0372", format!("`{n}`'s types can't be combined: a refinement inside a type doesn't combine"), e.span)
-                            .with_label(format!("`{n}` already has the type `{}`", self.src_text(first.span)))
+                            .with_label(format!("`{n}` already has the type `{}`", self.src_marked(cx, first.span, true)))
                             .with_help(format!("give `{n}` one type with every refinement inside it")),
                     );
                     break;
@@ -1066,7 +1085,7 @@ impl Elab {
                 let shown = self.show_written(cx, &ty);
                 self.err(
                     Diagnostic::error("E0202", format!("expected a type, found a value of type `{shown}`"), e.span)
-                        .with_help("after `~` write a type, such as `Nat` or `List String`"),
+                        .with_help(format!("after `~` write a type, such as `{}` or `{} {}`", self.std_named("Nat"), self.std_named("List"), self.std_named("String"))),
                 );
                 Tm::Error
             }
@@ -1112,8 +1131,9 @@ impl Elab {
                 out.push((Rc::from(p.name.name.as_str()), ty));
             }
             let declared = |n: &str| params.iter().any(|p| p.name.name == n);
+            let shown = self.mark_written(&self.cur.clone(), &tname.name, true, &[]);
             self.stray_typings(&mut cx, cs, &declared, &|name| {
-                Diagnostic::error("E0355", format!("`{}` is not a parameter of `{}`", name.name, tname.name), name.span)
+                Diagnostic::error("E0355", format!("`{}` is not a parameter of `{shown}`", name.name), name.span)
                     .with_help("constraints can only give types to names in the header")
             });
             // The later typings' refinements are conditions on the type,
@@ -1160,7 +1180,7 @@ impl Elab {
                 free_vars(&ty, 0, &mut free);
                 if free.is_empty() {
                     self.err(
-                        Diagnostic::error("E0373", format!("`{}` mentions none of `{}`'s parameters", self.src_text(e.span), tname.name), e.span)
+                        Diagnostic::error("E0373", format!("`{}` mentions none of `{}`'s parameters", self.src_marked(&cx, e.span, true), self.mark_written(&self.cur.clone(), &tname.name, true, &[])), e.span)
                             .with_label("a class clause in a type's header is a condition on the type's parameters")
                             .with_help("write the clause on the functions that need it"),
                     );
@@ -1637,8 +1657,8 @@ impl Elab {
             if rejected.contains(tid) || self.has_values(*tid) || !groups.recursive.contains(tid) {
                 continue;
             }
+            let name = self.named_ty(*tid);
             let ti = &self.g.tys[tid.0 as usize];
-            let name = ti.name.clone();
             let help = if ti.is_record {
                 format!("hold the recursive field in a type that can be empty, such as `Option {name}` or `List {name}`")
             } else {
@@ -1734,7 +1754,7 @@ impl Elab {
                 _ => continue,
             };
             let ti = &self.g.tys[tid.0 as usize];
-            let (name, abstract_, has_ctors) = (ti.name.clone(), ti.is_abstract, !ti.ctors.is_empty());
+            let (name, abstract_, has_ctors) = (self.named_ty(*tid), ti.is_abstract, !ti.ctors.is_empty());
             if !abstract_ {
                 for p in params {
                     if let Some(pol) = p.polarity {
@@ -1757,7 +1777,7 @@ impl Elab {
                         let x = &p.name.name;
                         let (msg, note) = match c {
                             Some(c) => (
-                                format!("`{name}` marks `{mark}{x}`, but constructor `{}` fixes `{x}` with `{}`", self.g.cons[c.0 as usize].name, q.text),
+                                format!("`{name}` marks `{mark}{x}`, but constructor `{}` fixes `{x}` with `{}`", self.named_con(c), q.text),
                                 format!("a value of `{name}` says which type `{x}` is, so it must match exactly"),
                             ),
                             None => (
@@ -2177,7 +2197,7 @@ impl Elab {
         for (d, id) in m.decls.iter().zip(ids) {
             let Some(Sym::Ty(tid)) = id else { continue };
             let ctors = self.g.tys[tid.0 as usize].ctors.clone();
-            let holder = self.g.tys[tid.0 as usize].name.clone();
+            let holder = self.named_ty(*tid);
             for (ci, c) in ctors.iter().enumerate() {
                 let fields = self.g.cons[c.0 as usize].fields.clone();
                 let n = fields.len();
@@ -2192,29 +2212,30 @@ impl Elab {
                     group.sort_by_key(|x| (x != tid, *x));
                     group.dedup();
                     let Some(&me) = group.iter().find(|me| !self.ty_positive(t, **me)) else { continue };
-                    let name = self.g.tys[me.0 as usize].name.clone();
+                    let name = self.named_ty(me);
                     let field = if me == *tid { format!("field `{fname}`") } else { format!("field `{fname}` of `{holder}`") };
                     let diag = if let Some(a) = self.assoc_holder(t, me) {
                         Diagnostic::error("E0354", format!("`{name}` occurs in {field} as the argument of `{a}`, a type each instance gives, which may use it in a negative position"), d.span)
                             .with_help(format!("a recursive type can't hold a class's type at itself: the instance's type isn't known while `{name}` is checked; write that type in the field"))
                     } else if let Some(f) = self.param_holder(t, me, &self.g.tys[tid.0 as usize].params.clone(), n) {
                         Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, a parameter, which may use it in a negative position"), d.span)
-                            .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `List`; `{f}` could be any type constructor, so nothing is known of how it uses its argument"))
+                            .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `{}`; `{f}` could be any type constructor, so nothing is known of how it uses its argument", self.std_named("List")))
                     } else if let Some(f) = self.def_holder(t, me) {
-                        let f = self.g.defs[f.0 as usize].name.clone();
+                        let f = self.named_def(f);
                         Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, which may use it in a negative position"), d.span)
                             .with_help(format!("a recursive type may appear only where it is strictly positive; `{f}` uses that parameter to the left of an `->`"))
                     } else { match self.unmarked_holder(t, me) {
                         // Inside a type constructor that doesn't promise positivity.
                         Some(h) => {
                             let hi = &self.g.tys[h.0 as usize];
-                            let diag = Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{}`, which may use it in a negative position", hi.name), d.span);
+                            let hname = self.named_ty(h);
+                            let diag = Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{hname}`, which may use it in a negative position"), d.span);
                             if !hi.is_abstract {
-                                diag.with_help(format!("a recursive type may appear only where it is strictly positive; `{}` uses that parameter to the left of an `->`", hi.name))
+                                diag.with_help(format!("a recursive type may appear only where it is strictly positive; `{hname}` uses that parameter to the left of an `->`"))
                             } else {
-                                let diag = diag.with_note(format!("a recursive type may appear only directly or in a parameter marked `+`, and `{}`'s parameter has no mark", hi.name));
+                                let diag = diag.with_note(format!("a recursive type may appear only directly or in a parameter marked `+`, and `{hname}`'s parameter has no mark"));
                                 if self.can_change(&hi.module) {
-                                    diag.with_help(format!("`{}`'s module can mark it `+` if `{}` only holds values of it", hi.name, hi.name))
+                                    diag.with_help(format!("`{hname}`'s module can mark it `+` if `{hname}` only holds values of it"))
                                 } else {
                                     diag
                                 }
@@ -2231,14 +2252,14 @@ impl Elab {
                     let depth = self.g.arity_ty(*tid) + fi;
                     // A definition in the field's type gives a type that fails.
                     let diag = match self.hiding_def(written, depth, me) {
-                        Some(h) => diag.with_note(format!("field `{fname}`'s type is checked with `{}` unfolded to its definition", self.g.defs[h.0 as usize].name)),
+                        Some(h) => diag.with_note(format!("field `{fname}`'s type is checked with `{}` unfolded to its definition", self.named_def(h))),
                         None => diag,
                     };
                     let written = self.unfold_types(written, depth, &mut Vec::new());
                     let diag = if group.iter().all(|me| self.ty_positive(&written, *me)) {
                         let texts: Vec<String> =
                             self.ty_teqs.get(tid).into_iter().flatten().chain(self.con_teqs.get(c).into_iter().flatten()).map(|q| format!("`{}`", q.text)).collect();
-                        let con = self.g.cons[c.0 as usize].name.clone();
+                        let con = self.named_con(*c);
                         let s = if texts.len() == 1 { "s" } else { "" };
                         diag.with_note(format!("in a `match` arm for `{con}`, {} hold{s}, so `{name}` is in field `{fname}`'s type", texts.join(", ")))
                     } else {
@@ -2820,7 +2841,7 @@ impl Elab {
                     if let Some(bad) = super::expr::negative_forall(e, true) {
                         self.err(
                             Diagnostic::error("E0289", "this `forall` would have to be assumed where the function is called", bad)
-                                .with_label("a `forall` before `implies` or under `not`")
+                                .with_label(format!("a `forall` before `implies` or under `{}`", self.std_named("not")))
                                 .with_help("make it a precondition of its own: `name: forall …`"),
                         );
                     }
@@ -3072,7 +3093,7 @@ impl Elab {
                     );
                     if self.inst_refines.contains_key(&k) {
                         self.refined_inst_fns.insert(*did);
-                        class_ty = self.check_inst_refines(k, d, &sig, sig_failed);
+                        class_ty = self.check_inst_refines(k, *did, d, &sig, sig_failed);
                     }
                     sig
                 }
@@ -3192,7 +3213,7 @@ impl Elab {
                         self.err(Diagnostic::warning("W022", format!("this body never runs: {why}"), body.span).with_label("no call can meet these type equations"));
                     }
                     let posts: Vec<Pred> = sig.preds.iter().filter(|p| p.is_post).cloned().collect();
-                    let fname = self.g.defs[did.0 as usize].name.to_string();
+                    let fname = self.named_def(*did);
                     // A class's function: each instance proves its postconditions (#615).
                     let checked = !posts.is_empty() && !self.class_methods.contains(did);
                     self.post_target =
@@ -3258,8 +3279,11 @@ impl Elab {
                     match proof {
                         None => {
                             let kind = match self.class_type_checks.get(&name.name) {
-                                Some((n, g)) => ObKind::ClassType { name: n.clone(), given: g.clone() },
-                                None => ObKind::Lemma { name: name.name.clone() },
+                                Some((n, g)) => {
+                                    let cur = self.cur.clone();
+                                    ObKind::ClassType { name: self.class_type_named(&cur, n).0, given: self.mark_written(&cur, g, true, &[]) }
+                                }
+                                None => ObKind::Lemma { name: self.named_def(*did) },
                             };
                             self.oblige(&sig.cx, ensures.span, kind, ens.text.clone(), goal, None);
                         }
@@ -3357,7 +3381,7 @@ impl Elab {
             if let Some(bad) = super::expr::negative_forall(ensures, true) {
                 self.err(
                     Diagnostic::error("E0289", "this lemma would have to show a `forall` false, which takes a value it fails for", bad)
-                        .with_label("a `forall` before `implies` or under `not`")
+                        .with_label(format!("a `forall` before `implies` or under `{}`", self.std_named("not")))
                         .with_help("conclude what holds of that value instead"),
                 );
             }
@@ -3483,7 +3507,7 @@ impl Elab {
             let unknowns = self.unknowns(cx.lvl(), &v);
             let blamed = !unknowns.is_empty() && unknowns.iter().all(|m| self.follows_error(m));
             if has_unsolved(&self.g, cx.lvl(), &v) && !blamed {
-                let fname = self.g.defs[did.0 as usize].name.clone();
+                let fname = self.named_def(did);
                 self.err(
                     Diagnostic::error(
                         "E0203",

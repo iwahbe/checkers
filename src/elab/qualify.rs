@@ -11,7 +11,7 @@
 
 use super::index::Target;
 use super::{Elab, ModuleInfo, Sym};
-use crate::core::{marks, show_marked, unmark, Icit, Marked, Scope, Tm};
+use crate::core::{marks, show_marked, unmark, Icit, Marked, Scope, Tm, TyId};
 use crate::diag::Diagnostic;
 use crate::source::Span;
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,7 +26,7 @@ impl Elab {
             Marked::Def(d) => &self.g.defs[d.0 as usize].module,
             Marked::Ty(t) => &self.g.tys[t.0 as usize].module,
             Marked::Con(c) => &self.g.tys[self.g.cons[c.0 as usize].ty.0 as usize].module,
-            Marked::Var { .. } | Marked::Meta(_) => "",
+            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } => "",
         }
     }
 
@@ -38,7 +38,7 @@ impl Elab {
             Marked::Def(d) => (&self.g.defs[d.0 as usize].name, Sym::Def(d)),
             Marked::Ty(t) => (&self.g.tys[t.0 as usize].name, Sym::Ty(t)),
             Marked::Con(c) => (&self.g.cons[c.0 as usize].name, Sym::Con(c)),
-            Marked::Var { .. } | Marked::Meta(_) => return false,
+            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } => return false,
         };
         let home = self.home_of(m);
         if self.package_of(home) == self.package_of(module) {
@@ -125,6 +125,21 @@ impl Elab {
         }
     }
 
+    /// The class a class's type (`Seq.Elem`) is of, and the type's name.
+    fn class_type_of(&self, m: Marked) -> Option<(TyId, String)> {
+        let Marked::Def(d) = m else { return None };
+        let (con, _, _) = self.g.assoc_def(d)?;
+        let class = self.g.cons[con.0 as usize].ty;
+        let member = self.g.defs[d.0 as usize].name.rsplit('.').next()?.to_string();
+        Some((class, member))
+    }
+
+    /// A class's or an instance's function or lemma.
+    fn is_member(&self, m: Marked) -> bool {
+        let Marked::Def(d) = m else { return false };
+        self.class_methods.contains(&d) || self.class_lemmas.contains(&d) || self.inst_fns.contains(&d) || self.inst_member_of.contains_key(&d) || self.dict_defs.contains(&d)
+    }
+
     /// How `module` refers to `m`, named `name`: unqualified, or with a
     /// qualifier, and whether that is unqualified.
     pub(super) fn referred_as(&self, module: &str, m: Marked, name: &str) -> (String, bool) {
@@ -134,7 +149,7 @@ impl Elab {
             Marked::Def(d) => Sym::Def(d),
             Marked::Ty(t) => Sym::Ty(t),
             Marked::Con(c) => Sym::Con(c),
-            Marked::Var { .. } | Marked::Meta(_) => return (name.to_string(), true),
+            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } => return (name.to_string(), true),
         };
         if [true, false].into_iter().any(|type_pos| in_scope(mi, name, type_pos) == Some(sym)) {
             return (name.to_string(), true);
@@ -195,9 +210,30 @@ impl Elab {
             // A record's constructor shares its type's name: one module's
             // declarations of a name are one name.
             let homes: BTreeSet<&str> = ms.iter().map(|m| self.home_of(*m)).collect();
+            // Nothing to tell apart: each mark is shown as its text says
+            // (one declaration may be named two ways, `C T.f` and, inside
+            // the instance, `f`), but one whose name means something else
+            // in the module, or nothing, is shown as the module refers to
+            // it (`std.Seq` where the module declares its own `Seq`). Not
+            // a class's or an instance's member: it is named as one, by
+            // its class or instance (`Make Int.make`, "its `make`").
             if homes.len() < 2 {
                 for m in ms {
-                    shown.insert(*m, name.clone());
+                    // A class's type (`Seq.Elem`): through its class.
+                    if let Some((class, member)) = self.class_type_of(*m) {
+                        let cname = self.g.tys[class.0 as usize].name.to_string();
+                        let (r, plain) = self.referred_as(module, Marked::Ty(class), &cname);
+                        if !plain {
+                            shown.insert(*m, format!("{r}.{member}"));
+                        }
+                        continue;
+                    }
+                    if *self.marked_name(*m) == **name && !self.is_member(*m) {
+                        let (r, plain) = self.referred_as(module, *m, name);
+                        if !plain {
+                            shown.insert(*m, r);
+                        }
+                    }
                 }
                 continue;
             }
@@ -335,6 +371,7 @@ impl Elab {
     /// is filed through this.
     pub fn finish(&self, module: &str, d: &mut Diagnostic) {
         d.span = self.real_span(module, d.span);
+        self.resolve_written(module, d);
         // Names first: telling two of one name apart may add labels.
         self.name_globals(module, d);
         let labels = std::mem::take(&mut d.secondary);
@@ -360,6 +397,30 @@ impl Elab {
             }
             d.secondary.push(l);
         }
+    }
+
+    /// The names `d` gives as written (`Marked::Written`), each marked as
+    /// the declaration it is in `module`, or left as written if it is none.
+    fn resolve_written(&self, module: &str, d: &mut Diagnostic) {
+        let resolve = |s: &mut String| {
+            if !s.contains('\u{1}') {
+                return;
+            }
+            *s = unmark(s, &mut |m, n| match m {
+                Marked::Written { type_pos } => match self.written_sym(module, n, type_pos) {
+                    Some(Sym::Def(d)) => self.named_def(d),
+                    Some(Sym::Ty(t)) => self.named_ty(t),
+                    Some(Sym::Con(c)) => self.named_con(c),
+                    _ => n.to_string(),
+                },
+                m => crate::core::mark(m, n),
+            });
+        };
+        resolve(&mut d.message);
+        d.label.iter_mut().for_each(resolve);
+        d.help.iter_mut().for_each(resolve);
+        d.notes.iter_mut().for_each(resolve);
+        d.secondary.iter_mut().for_each(|l| resolve(&mut l.text));
     }
 
     /// Names for the declarations marked in `texts` (`by_name`, which
@@ -425,7 +486,7 @@ impl Elab {
             Marked::Def(d) => Target::Def(d),
             Marked::Ty(t) => Target::Ty(t),
             Marked::Con(c) => Target::Con(c),
-            Marked::Var { .. } | Marked::Meta(_) => return None,
+            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } => return None,
         };
         let (home, sp) = self.decl_at.get(&t)?;
         Some((home.clone(), self.real_span(home, *sp)))
@@ -439,19 +500,24 @@ impl Elab {
         texts.extend(d.help.as_deref());
         texts.extend(d.notes.iter().map(|n| n.as_str()));
         texts.extend(d.secondary.iter().map(|l| l.text.as_str()));
+        if names_checked() {
+            for name in self.unmarked(module, &texts) {
+                unmarked_found(format!("{} `{name}`", d.code), crate::core::plain(&d.message));
+            }
+        }
         if !texts.iter().any(|t| t.contains('\u{1}')) {
             return;
         }
         let Named { shown, help, notes, labels } = self.names_for(module, &texts);
-        let mut f = |m: Marked, n: &str| shown.get(&m).cloned().unwrap_or_else(|| n.to_string());
-        d.message = unmark(&d.message, &mut f);
-        d.label = d.label.as_deref().map(|l| unmark(l, &mut f));
-        d.help = d.help.as_deref().map(|h| unmark(h, &mut f));
+        let mut f = |s: &str| crate::core::articles(&unmark(s, &mut |m: Marked, n: &str| shown.get(&m).cloned().unwrap_or_else(|| n.to_string())));
+        d.message = f(&d.message);
+        d.label = d.label.as_deref().map(&mut f);
+        d.help = d.help.as_deref().map(&mut f);
         for n in &mut d.notes {
-            *n = unmark(n, &mut f);
+            *n = f(n);
         }
         for l in &mut d.secondary {
-            l.text = unmark(&l.text, &mut f);
+            l.text = f(&l.text);
         }
         d.notes.extend(notes);
         // Their files are found when the diagnostic is filed (`finish`).
@@ -474,7 +540,164 @@ impl Elab {
             return s.to_string();
         }
         let shown = self.names_for(module, &[s]).shown;
-        unmark(s, &mut |m, n| shown.get(&m).cloned().unwrap_or_else(|| n.to_string()))
+        crate::core::articles(&unmark(s, &mut |m, n| shown.get(&m).cloned().unwrap_or_else(|| n.to_string())))
+    }
+}
+
+thread_local! {
+    /// The names given without marks found on this thread, while
+    /// `collect_unmarked` collects them.
+    static UNMARKED: std::cell::RefCell<Option<Vec<(String, String)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Whether a diagnostic's names given without marks are reported: with
+/// `CHECKERS_NAME_CHECK=1`, on standard error, and on a thread collecting
+/// them (`collect_unmarked`). A diagnostic names a declaration only through
+/// a mark (`Elab::named_def`, `show_marked`), so that filing it can tell it
+/// apart from another of its name (§6 rule 8); one named in plain text is a
+/// compiler bug.
+fn names_checked() -> bool {
+    UNMARKED.with(|u| u.borrow().is_some()) || std::env::var_os("CHECKERS_NAME_CHECK").is_some()
+}
+
+/// `what` (a code and a name: `E0450 \`Nat\``) is given without a mark in
+/// a diagnostic whose message is `message`.
+fn unmarked_found(what: String, message: String) {
+    let collecting = UNMARKED.with(|u| u.borrow_mut().as_mut().map(|v| v.push((what.clone(), message.clone()))).is_some());
+    if !collecting {
+        eprintln!("checkers bug: {what} named without a mark in \"{message}\"");
+    }
+}
+
+/// Collects, on this thread, each name a diagnostic gives without a mark
+/// (for the golden tests), until `take_unmarked`.
+pub fn collect_unmarked() {
+    UNMARKED.with(|u| *u.borrow_mut() = Some(Vec::new()));
+}
+
+/// The names collected since `collect_unmarked`, each a code and a name
+/// (`E0450 \`Nat\``) with its diagnostic's message; collecting stops.
+pub fn take_unmarked() -> Vec<(String, String)> {
+    UNMARKED.with(|u| u.borrow_mut().take()).unwrap_or_default()
+}
+
+impl Elab {
+    /// `text`, as written in `module` (a type, or an expression when
+    /// `type_pos` is false), with each name in it that is a declaration
+    /// there marked, as `module` resolves it: so that a diagnostic quoting
+    /// what was written names declarations as one naming them itself does
+    /// (§6 rule 8). A local of the text's context (`locals`), a qualified
+    /// name (`b.T`), and words inside string or character literals are left
+    /// as written.
+    pub fn mark_written(&self, module: &str, text: &str, type_pos: bool, locals: &[&str]) -> String {
+        // The module being checked: its names are resolved when the
+        // diagnostic is filed, once its declarations exist.
+        let mi = self.modules.get(module);
+        if mi.is_none() && module != self.cur {
+            return text.to_string();
+        }
+        let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+        let chars: Vec<(usize, char)> = text.char_indices().collect();
+        let mut out = String::with_capacity(text.len());
+        let mut i = 0;
+        while i < chars.len() {
+            let (at, c) = chars[i];
+            // A literal: as written.
+            if c == '"' || (c == '\'' && (i == 0 || !ident(chars[i - 1].1))) {
+                let mut j = i + 1;
+                while j < chars.len() && chars[j].1 != c {
+                    j += if chars[j].1 == '\\' { 2 } else { 1 };
+                }
+                let end = chars.get(j + 1).map_or(text.len(), |x| x.0);
+                out.push_str(&text[at..end]);
+                i = j + 1;
+                continue;
+            }
+            if !(c.is_alphabetic() || c == '_') || (i > 0 && (ident(chars[i - 1].1) || chars[i - 1].1 == '.')) {
+                out.push(c);
+                i += 1;
+                continue;
+            }
+            let mut j = i;
+            while j < chars.len() && ident(chars[j].1) {
+                j += 1;
+            }
+            let end = chars.get(j).map_or(text.len(), |x| x.0);
+            let word = &text[at..end];
+            let qualified = chars.get(j).is_some_and(|x| x.1 == '.') && chars.get(j + 1).is_some_and(|x| x.1.is_alphabetic() || x.1 == '_');
+            // In the module being checked, its own declarations may not be
+            // declared yet: resolved when the diagnostic is filed.
+            let sym = (!qualified && !locals.contains(&word) && module != self.cur).then(|| mi.and_then(|mi| in_scope(mi, word, type_pos))).flatten();
+            match sym {
+                Some(Sym::Def(d)) => out.push_str(&self.named_def(d)),
+                Some(Sym::Ty(t)) => out.push_str(&self.named_ty(t)),
+                Some(Sym::Con(c)) => out.push_str(&self.named_con(c)),
+                // Not a declaration yet (one being declared): resolved when
+                // the diagnostic is filed.
+                None if !qualified && !locals.contains(&word) && module == self.cur => out.push_str(&crate::core::written(word, type_pos)),
+                _ => out.push_str(word),
+            }
+            i = j;
+        }
+        out
+    }
+
+    /// The standard library's declaration `name` (a type first, then a
+    /// value), as a diagnostic's own wording names it (`Nat` in "numbers
+    /// (`Nat` or `Int`)"): marked, so that it is told apart from a program's
+    /// own of that name (§6 rule 8). `std.prelude`'s first.
+    pub fn std_named(&self, name: &str) -> String {
+        let mut mods: Vec<&ModuleInfo> = self.modules.values().filter(|m| m.name.starts_with("std.")).collect();
+        mods.sort_by_key(|m| (m.name != "std.prelude", m.name.clone()));
+        let sym = mods.iter().find_map(|m| m.types.get(name).or_else(|| m.values.get(name)).copied());
+        match sym {
+            Some(Sym::Def(d)) => self.named_def(d),
+            Some(Sym::Ty(t)) => self.named_ty(t),
+            Some(Sym::Con(c)) => self.named_con(c),
+            _ => name.to_string(),
+        }
+    }
+
+    /// What `name`, as written in `module`, is there (in a type when
+    /// `type_pos`).
+    pub fn written_sym(&self, module: &str, name: &str, type_pos: bool) -> Option<Sym> {
+        in_scope(self.modules.get(module)?, name, type_pos)
+    }
+
+    /// A class's type written `C.T` in `module`, as a diagnostic names it:
+    /// whole, and by `T` alone, each marked where the class is known there.
+    pub fn class_type_named(&self, module: &str, full: &str) -> (String, String) {
+        let (class, short) = full.rsplit_once('.').unwrap_or(("", full));
+        let tid = match self.written_sym(module, class, true) {
+            Some(Sym::Ty(t)) if self.class_defs.contains_key(&t) => Some(t),
+            _ => None,
+        };
+        let def = tid.and_then(|t| self.assoc_defs.get(&(t, short.to_string())).copied());
+        let short_n = def.map_or(short.to_string(), |d| crate::core::mark(Marked::Def(d), short));
+        match tid {
+            Some(t) => (format!("{}.{short_n}", self.named_ty(t)), short_n),
+            None => (full.to_string(), short_n),
+        }
+    }
+
+    /// The names in `texts` given as `` `name` `` without marks that are
+    /// declarations in scope in `module`.
+    fn unmarked(&self, module: &str, texts: &[&str]) -> Vec<String> {
+        let Some(mi) = self.modules.get(module) else { return Vec::new() };
+        let mut out = Vec::new();
+        for t in texts {
+            // Marked names aren't looked at.
+            let plain = unmark(t, &mut |_, _| "\u{2}".to_string());
+            for (i, seg) in plain.split('`').enumerate() {
+                let ident = !seg.is_empty() && seg.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+                // `len` and `Type` are built in: one of each, never marked.
+                let declared = |t| in_scope(mi, seg, t).is_some_and(|s| !matches!(s, Sym::Len | Sym::Univ));
+                if i % 2 == 1 && ident && (declared(false) || declared(true)) {
+                    out.push(seg.to_string());
+                }
+            }
+        }
+        out
     }
 }
 

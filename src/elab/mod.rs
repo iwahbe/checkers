@@ -22,6 +22,7 @@ pub mod index;
 pub(crate) mod order;
 mod pattern;
 mod qualify;
+pub use qualify::{collect_unmarked, take_unmarked};
 pub use pattern::BINDING_HELP;
 mod reach;
 mod refine;
@@ -2300,7 +2301,7 @@ impl Elab {
                 }
             }
             if os.len() == 1 && os[0].1.arity > 0 {
-                p += ", a type constructor like `List`";
+                p += &format!(", a type constructor like `{}`", self.std_named("List"));
             }
             parts.push(p);
         }
@@ -2312,13 +2313,42 @@ impl Elab {
         Some((note, uses))
     }
 
+    /// `d` as a diagnostic names it: marked, so that filing it tells it
+    /// apart from another declaration of its name (§6 rule 8). A
+    /// diagnostic names a declaration only this way (`named_ty`,
+    /// `named_con`, `show_marked`).
+    pub(crate) fn named_def(&self, d: DefId) -> String {
+        crate::core::mark(Marked::Def(d), &self.g.defs[d.0 as usize].name)
+    }
+
+    /// The declaration `s` as a diagnostic names it (`named_def`).
+    pub(crate) fn named_sym(&self, s: Sym) -> String {
+        match s {
+            Sym::Def(d) => self.named_def(d),
+            Sym::Ty(t) => self.named_ty(t),
+            Sym::Con(c) => self.named_con(c),
+            Sym::Len => "len".into(),
+            Sym::Univ => "Type".into(),
+        }
+    }
+
+    /// `t` as a diagnostic names it (`named_def`).
+    pub(crate) fn named_ty(&self, t: TyId) -> String {
+        crate::core::mark(Marked::Ty(t), &self.g.tys[t.0 as usize].name)
+    }
+
+    /// `c` as a diagnostic names it (`named_def`).
+    pub(crate) fn named_con(&self, c: ConId) -> String {
+        crate::core::mark(Marked::Con(c), &self.g.cons[c.0 as usize].name)
+    }
+
     /// The name `m` is declared with.
     fn marked_name(&self, m: Marked) -> Name {
         match m {
             Marked::Def(d) => self.g.defs[d.0 as usize].name.clone(),
             Marked::Ty(t) => self.g.tys[t.0 as usize].name.clone(),
             Marked::Con(c) => self.g.cons[c.0 as usize].name.clone(),
-            Marked::Var { .. } | Marked::Meta(_) => Name::from(""),
+            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } => Name::from(""),
         }
     }
 }
@@ -3046,7 +3076,7 @@ impl Elab {
             ),
         };
         let dest = self.arg_dest.clone().filter(|d| d.span == at);
-        let fname = self.cur_fn.and_then(|f| self.fn_meta.get(&f)).map(|m| (m.name.clone(), m.result.clone()));
+        let fname = self.cur_fn.and_then(|f| self.fn_meta.get(&f).map(|m| (self.named_def(f), m.result.clone())));
         let (place, help) = match (dest, tail && self.fn_result, fname) {
             (Some(ArgDest { callee, param, head, k, .. }), _, _) => {
                 let p = param.unwrap_or_else(|| "f".into());
@@ -3562,7 +3592,13 @@ impl Elab {
         }
         let f = self.false_val();
         let ob = self.obligation(cx, at, ObKind::Have, String::new(), f, None);
-        self.vacuities.push(Vacuity { ob, kind, name: name.to_string(), at, conds, within });
+        // Named as written in the module: a type's name in a type.
+        let cur = self.cur.clone();
+        let type_pos = !matches!(kind, VacuityKind::Pre { .. } | VacuityKind::Fields);
+        let locals: Vec<&str> = cx.locals.iter().map(|l| &*l.name).collect();
+        let name = self.mark_written(&cur, name, type_pos, &locals);
+        let conds = conds.into_iter().map(|c| c.map(|t| self.mark_written(&cur, &t, false, &locals))).collect();
+        self.vacuities.push(Vacuity { ob, kind, name, at, conds, within });
     }
 
     /// Ask, in the proofs phase, whether the branch entered here can run.
@@ -3777,6 +3813,15 @@ impl Elab {
     }
 
     /// The source text of a span in the current module.
+    /// `span`'s source text, as a diagnostic quotes it: each name in it
+    /// that is a declaration marked, as the current module resolves it,
+    /// but for `cx`'s locals (`mark_written`). In a type when `type_pos`.
+    pub fn src_marked(&self, cx: &Cx, span: Span, type_pos: bool) -> String {
+        let text = self.src_text(span);
+        let locals: Vec<&str> = cx.locals.iter().map(|l| l.name.as_ref()).collect();
+        self.mark_written(&self.cur, &text, type_pos, &locals)
+    }
+
     pub fn src_text(&self, span: Span) -> String {
         if let Some(t) = self.text_override.get(&(self.cur.clone(), span.start, span.end)) {
             return t.clone();
@@ -3995,8 +4040,9 @@ impl Elab {
             "constructors" => "constructors are",
             _ => "fields are",
         };
-        Diagnostic::error("E0247", format!("`{}` is abstract: its {what} private to module `{m}`", ti.name), span)
-            .with_help(format!("use the functions module `{m}` exports for `{}`", ti.name))
+        let name = self.named_ty(t);
+        Diagnostic::error("E0247", format!("`{name}` is abstract: its {what} private to module `{m}`"), span)
+            .with_help(format!("use the functions module `{m}` exports for `{name}`"))
     }
 
     pub fn module(&self) -> &ModuleInfo {
@@ -4366,11 +4412,11 @@ impl Elab {
                     _ => quote(&self.g, d.lvl, &t),
                 };
                 let shown = crate::core::show_marked(&self.g, &d.names.to_vec(), &shown_tm);
+                let s = |n: &str| self.std_named(n);
                 let need = match d.kind {
-                    OpClass::Numeric => "numbers (`Nat` or `Int`)",
-                    OpClass::Ordered => "numbers (`Nat` or `Int`) to compare",
-                    OpClass::Concat => "a `String`, `List` or `Array`",
-                    OpClass::HasLen => "a `String`, `List` or `Array`",
+                    OpClass::Numeric => format!("numbers (`{}` or `{}`)", s("Nat"), s("Int")),
+                    OpClass::Ordered => format!("numbers (`{}` or `{}`) to compare", s("Nat"), s("Int")),
+                    OpClass::Concat | OpClass::HasLen => format!("a `{}`, `{}` or `{}`", s("String"), s("List"), s("Array")),
                     OpClass::Comparable | OpClass::Class => unreachable!(),
                 };
                 // A number where a class's type with a base type is expected
@@ -4403,8 +4449,9 @@ impl Elab {
                     diag = diag.with_help(match (class, &self.in_class_type_pred) {
                         (_, Some(help)) => help.clone(),
                         (Some(c), None) => format!(
-                            "`{shown}` is a type of its own, not a number: {} on it needs the clause `{c} {arg}`, in the signature or on the class's type",
-                            d.what
+                            "`{shown}` is a type of its own, not a number: {} on it needs the clause `{} {arg}`, in the signature or on the class's type",
+                            d.what,
+                            self.std_named(c)
                         ),
                         (None, None) => format!("`{shown}` is a type of its own, not a number: reach a number through its class's functions"),
                     });

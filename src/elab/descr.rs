@@ -278,9 +278,9 @@ impl Elab {
                 if !reported.insert((i.span.start, i.span.end, k)) {
                     continue;
                 }
-                let callee = self.g.defs[i.callee.0 as usize].name.to_string();
+                let callee = self.named_def(i.callee);
                 let param = self.type_formers(i.callee).into_iter().find(|(p, _)| *p == k).map(|(_, n)| n.to_string()).unwrap_or_default();
-                let root = self.g.defs[why.root.0 as usize].name.to_string();
+                let root = self.named_def(why.root);
                 let root_home = &self.g.defs[why.root.0 as usize].module;
                 let through = if why.root == i.callee {
                     String::new()
@@ -305,7 +305,7 @@ impl Elab {
                         let from = if l < np { ti.params[l].0.to_string() } else { ci.fields[l - np].0.to_string() };
                         format!(
                             "`{param}` is `{shown}` here, and the type of `{}`'s field `{}` is computed from `{from}`, which isn't kept when the program runs",
-                            ti.name, ci.fields[k].0
+                            self.named_ty(t), ci.fields[k].0
                         )
                     }
                 };

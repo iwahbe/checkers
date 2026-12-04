@@ -517,6 +517,8 @@ pub struct WellKnown {
     pub false_con: Option<ConId>,
     /// The prelude's `Nat`, a refinement alias of `Int` (#609).
     pub nat: Option<DefId>,
+    /// The prelude's `Unit`, the empty tuple's type as it is shown.
+    pub unit: Option<DefId>,
     pub int: Option<TyId>,
     pub string: Option<TyId>,
     /// `Bytes`, the prelude's alias of `Array U8` (#624).
@@ -2504,6 +2506,26 @@ thread_local! {
 const MARK: char = '\u{1}';
 const MARK_NAME: char = '\u{2}';
 const MARK_END: char = '\u{3}';
+/// `a` or `an`, for the shown text after it, which filing a diagnostic
+/// decides (`articles`).
+pub const ARTICLE: &str = "\u{4}";
+
+/// `s` with each `ARTICLE` made `a` or `an` for the word after it.
+pub fn articles(s: &str) -> String {
+    if !s.contains(ARTICLE) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find(ARTICLE) {
+        out.push_str(&rest[..i]);
+        rest = &rest[i + ARTICLE.len()..];
+        let first = rest.chars().find(|c| !matches!(c, ' ' | '`' | '(' | '\u{1}'..='\u{4}'));
+        out.push_str(if first.is_some_and(|c| "AEIOUaeiou".contains(c)) { "an" } else { "a" });
+    }
+    out.push_str(rest);
+    out
+}
 
 /// A global as named in a message: by `show_marked`, marked with which
 /// declaration it is, so a diagnostic can tell apart two of the same name
@@ -2522,6 +2544,16 @@ pub enum Marked {
     /// An unknown (`?a`, its name marked without the `?`): two of one
     /// name in a diagnostic are told apart (§6 rule 8).
     Meta(MetaId),
+    /// A name as written in the diagnostic's module (in a type when
+    /// `type_pos`), not yet known as a declaration (one being declared):
+    /// filing the diagnostic resolves it there (`written`).
+    Written { type_pos: bool },
+}
+
+/// `name` as written in a diagnostic's module, which filing the
+/// diagnostic resolves there (`Marked::Written`).
+pub fn written(name: &str, type_pos: bool) -> String {
+    mark(Marked::Written { type_pos }, name)
 }
 
 /// `m`, named `name`, marked for a diagnostic whatever is being shown.
@@ -2541,6 +2573,7 @@ fn global(m: Marked, name: &str) -> String {
         Marked::Ty(t) => format!("t{}", t.0),
         Marked::Con(c) => format!("c{}", c.0),
         Marked::Meta(m) => format!("m{}", m.0),
+        Marked::Written { type_pos } => format!("w{}", u8::from(type_pos)),
         Marked::Var { level, at, hidden_by, avoid } => {
             let pos = |a: Option<u32>| a.map_or("-".to_string(), |a| a.to_string());
             match hidden_by {
@@ -2596,7 +2629,7 @@ pub fn marks(s: &str) -> Vec<(Marked, String)> {
 
 /// `s` with its marks dropped: each global by its name as declared.
 pub fn plain(s: &str) -> String {
-    unmark(s, &mut |_, n| n.to_string())
+    articles(&unmark(s, &mut |_, n| n.to_string()))
 }
 
 /// `s` with each marked global replaced by `name(global, its name)`.
@@ -2617,6 +2650,7 @@ pub fn unmark(s: &str, name: &mut dyn FnMut(Marked, &str) -> String) -> String {
                 "t" => Marked::Ty(TyId(id.parse().ok()?)),
                 "c" => Marked::Con(ConId(id.parse().ok()?)),
                 "m" => Marked::Meta(MetaId(id.parse().ok()?)),
+                "w" => Marked::Written { type_pos: id == "1" },
                 "v" => {
                     let mut p = id.split('.');
                     let pos = |a: &str| if a == "-" { Some(None) } else { a.parse().ok().map(Some) };
@@ -2813,7 +2847,10 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
         Tm::Lit(Lit::Big(n)) => n.to_string(),
         Tm::Lit(Lit::Str(s)) => format!("{s:?}"),
         Tm::Lit(Lit::Bytes(b)) => format!("b{:?}", String::from_utf8_lossy(b)),
-        Tm::TupleTy(ts) if ts.is_empty() => "Unit".into(),
+        Tm::TupleTy(ts) if ts.is_empty() => match g.well_known.unit {
+            Some(d) => global(Marked::Def(d), "Unit"),
+            None => "Unit".into(),
+        },
         Tm::TupleTy(ts) | Tm::Tuple(ts) => {
             format!("({})", ts.iter().map(|x| show_prec(g, ns, x, 0)).collect::<Vec<_>>().join(", "))
         }

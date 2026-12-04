@@ -14,7 +14,7 @@ error[E0241]: `Y` is a constructor of `A1`, but the value being matched has type
    |      - `A1` is the `A` defined again here
 ...
 17 |         Y -> True
-   |         ^ expected a `A` pattern
+   |         ^ expected an `A` pattern
 
 error[E0201]: type mismatch: expected `A`, found `A1`
   --> same_name_redefined.ck:20:7

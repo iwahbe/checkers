@@ -1,7 +1,7 @@
-error[E0201]: type mismatch: expected `Io ExitCode`, found `Io Unit`
+error[E0201]: type mismatch: expected `std.io.Io system.ExitCode`, found `std.io.Io Unit`
   --> main_signature.ck:10:5
    |
 10 |     terminal.print_line "hello" term
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this expression has type `Io Unit`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this expression has type `std.io.Io Unit`
 
 main_signature.ck: 1 error, 0 warnings

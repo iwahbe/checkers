@@ -515,7 +515,7 @@ impl Elab {
             let at: Vec<Val> = t.args.iter().map(|a| self.inst_tm(a, &env)).collect();
             self.want_type_teq(cx, t.tid, &at, &t.q, span);
         }
-        let callee = self.g.defs[d.0 as usize].name.to_string();
+        let callee = self.named_def(d);
         for q in teqs {
             let params = names
                 .iter()
@@ -625,7 +625,7 @@ impl Elab {
             let ti = &self.g.tys[t.tid.0 as usize];
             let params = ti.params.iter().zip(&args).filter(|((n, _), _)| named(&t.q.text, n)).map(|((n, _), a)| (n.to_string(), quote(&self.g, l + 1, a))).collect();
             let shown = format!("{} == {}", shown(&lhs), shown(&rhs));
-            out.push(AliasTeq { lhs, rhs, text: t.q.text.clone(), ty: Some(ti.name.to_string()), params, shown });
+            out.push(AliasTeq { lhs, rhs, text: t.q.text.clone(), ty: Some(self.named_ty(t.tid)), params, shown });
         }
         out
     }
@@ -647,7 +647,7 @@ impl Elab {
         let teqs: Vec<TyEq> = self.con_teqs.get(&c).into_iter().flatten().filter(|q| !about_missing(q, &later)).cloned().collect();
         let mut env: Vec<Val> = args[..given].iter().map(|a| self.eval(cx, a)).collect();
         env.extend((given..arity).map(missing));
-        let con = self.g.cons[c.0 as usize].name.to_string();
+        let con = self.named_con(c);
         let taken_by = self.arg_of.clone();
         // The type's own equations on its parameters, at the value built.
         for q in self.ty_teqs.get(&tid).cloned().unwrap_or_default() {
@@ -695,7 +695,7 @@ impl Elab {
     /// The equation `l == r` of type `tid`'s header (as written, `text`),
     /// at a place it is written with arguments: wanted.
     pub fn want_type_teq(&mut self, cx: &Cx, tid: TyId, args: &[Val], q: &TyEq, span: Span) {
-        let ty = self.g.tys[tid.0 as usize].name.to_string();
+        let ty = self.named_ty(tid);
         let env = crate::core::Env::from(args.to_vec());
         let (lhs, rhs) = (eval(&self.g, &env, &q.lhs), eval(&self.g, &env, &q.rhs));
         // The type's parameters the equation names, at this use.
@@ -925,8 +925,13 @@ impl Elab {
     }
 }
 
-/// `a` or `an`, for a word shown after it.
+/// `a` or `an`, for a word shown after it: decided when the diagnostic
+/// is filed if `word` names a declaration, whose name may be shown
+/// qualified.
 pub fn article(word: &str) -> &'static str {
+    if word.contains('\u{1}') {
+        return crate::core::ARTICLE;
+    }
     match crate::core::plain(word).trim_start_matches('(').chars().next() {
         Some(c) if "AEIOUaeiou".contains(c) => "an",
         _ => "a",

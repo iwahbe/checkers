@@ -1,4 +1,4 @@
-error[E0201]: type mismatch: expected `(Future _, futures _)`, found `(Nat, Nat)`
+error[E0201]: type mismatch: expected `(Future _, future.futures _)`, found `(Nat, Nat)`
   --> join_infer.ck:24:31
    |
 24 |         (x, y) <- future.join (n, n)

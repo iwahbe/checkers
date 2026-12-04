@@ -260,11 +260,13 @@ impl Elab {
     /// `(x~Nat, contains xs x)`).
     fn show_link(&self, cx: Option<&Cx>, d: DefId, args: &[Val]) -> String {
         let name = self.g.defs[d.0 as usize].name.to_string();
-        let Some(cx) = cx.filter(|_| !args.is_empty()) else { return name };
-        if is_anon_alias(&self.g, d) {
+        // An anonymous alias is shown by its text, the type as written.
+        let anon = is_anon_alias(&self.g, d);
+        let Some(cx) = cx.filter(|_| !args.is_empty()) else { return if anon { name } else { self.named_def(d) } };
+        if anon {
             return rename_words(&name, &self.alias_param_names(cx, d, args));
         }
-        std::iter::once(name).chain(args.iter().map(|a| self.shown_operand(cx, a))).collect::<Vec<_>>().join(" ")
+        std::iter::once(self.named_def(d)).chain(args.iter().map(|a| self.shown_operand(cx, a))).collect::<Vec<_>>().join(" ")
     }
 
     /// Is `v` a refinement alias written directly (not reached through a meta)?
@@ -417,7 +419,7 @@ impl Elab {
             return None;
         }
         let mut cx2 = cx.clone();
-        let text = self.src_text(span);
+        let text = self.src_marked(cx, span, false);
         let value = match text.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
             Some(inner) if !inner.contains(['(', ')']) => inner.to_string(),
             _ => text,
@@ -719,7 +721,7 @@ impl Elab {
     /// The obligations for a value `v` checked against refinement alias
     /// `alias` applied to `args` (#554).
     pub fn refined_obligation(&mut self, cx: &Cx, alias: DefId, args: Vec<Val>, v: Val, span: Span) {
-        let name = self.g.defs[alias.0 as usize].name.to_string();
+        let name = self.named_def(alias);
         let value = self.src_text(span);
         let shown = if value.contains(' ') { format!("({value})") } else { value.clone() };
         for c in self.alias_chain(Some(cx), alias, args) {
@@ -741,7 +743,7 @@ impl Elab {
         let (e, f) = (self.show_val(cx, expected), self.show_val(cx, found));
         let (ge, gf) = (self.show_val(&g.cx, &g.expected), self.show_val(&g.cx, &g.found));
         let mut d = Diagnostic::error("E0262", format!("type mismatch: expected `{e}`, found `{f}`"), span);
-        let ty = |t: TyId| self.g.tys[t.0 as usize].name.to_string();
+        let ty = |t: TyId| self.named_ty(t);
         // A class's type with a base type (#360), where the value would
         // have to be one of its values.
         let (sub, sup) = if g.variance == Variance::Contra { (&g.expected, &g.found) } else { (&g.found, &g.expected) };
@@ -783,7 +785,7 @@ impl Elab {
     /// a place `via` made invariant, and the help to give, if any: `e` is
     /// the whole expected type.
     fn exact_reason(&self, cx: &Cx, via: &Via, gf: &str, ge: &str, e: &str) -> (String, Option<String>) {
-        let ty = |t: TyId| self.g.tys[t.0 as usize].name.to_string();
+        let ty = |t: TyId| self.named_ty(t);
         if let Via::Applied(h) = via {
             return (
                 format!("nothing says how `{}` uses its argument, so `{gf}` and `{ge}` must match exactly", self.show_val(cx, h)),
@@ -806,7 +808,7 @@ impl Elab {
         // constructor's, which the value fixes.
         if let Some((c, q)) = self.param_equation(t, k) {
             let note = match c {
-                Some(c) => format!("constructor `{}` of `{}` fixes its parameter with `{}`, so `{gf}` and `{ge}` must match exactly", self.g.cons[c.0 as usize].name, ty(t), q.text),
+                Some(c) => format!("constructor `{}` of `{}` fixes its parameter with `{}`, so `{gf}` and `{ge}` must match exactly", self.named_con(c), ty(t), q.text),
                 None => format!("`{}` needs `{}`, which holds only of identical types, so `{gf}` and `{ge}` must match exactly", ty(t), q.text),
             };
             return (note, None);
