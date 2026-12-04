@@ -485,6 +485,42 @@ instance Seq String
     transparent fn uncons s
         if len s.bytes == 0 then None else Some (string_first s, string_rest s)
 
+# The first `count` elements of `from`, sharing its storage: a piece
+# `split` cuts.
+export record View s
+    from~s
+    count~Nat
+
+instance Seq (View s) : Seq s
+    type Elem = Seq.Elem s
+    transparent fn size v
+        if v.count == 0 then 0 else Seq.size v.from
+    transparent fn uncons v
+        if v.count == 0
+            None
+        else
+            match Seq.uncons v.from
+                None           -> None
+                Some (x, rest) -> Some (x, View rest (v.count - 1))
+
+# The pieces of `xs` between the elements satisfying `p`, which are
+# dropped: `k` of them give `k + 1` pieces, empty ones included.
+export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)
+    decreasing Seq.size xs
+    let (n, rest) = split_skip p xs 0
+    match rest
+        []        -> [View xs n]
+        _ :: more -> View xs n :: split p more
+
+# How many elements at the front don't satisfy `p`, after `n`, and the
+# rest after them.
+fn split_skip p xs n -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, n~Nat, r~(Nat, s),
+                            match r
+                                (_, rest) -> Seq.size rest <= Seq.size xs
+    match xs
+        []        -> (n, xs)
+        x :: rest -> if p x then (n, xs) else split_skip p rest (n + 1)
+
 # All but the first element: a slice sharing the array's storage.
 fn array_rest xs -> r : xs~Array a, len xs > 0, r~Array a, len r + 1 == len xs
     __builtin
