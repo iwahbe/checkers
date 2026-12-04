@@ -14,7 +14,9 @@
 # its tester), a length fact of sequences (a length is never negative, a
 # unit's is 1, a concatenation's the sum of its parts'), a fact of `div`
 # and `mod` by a nonzero numeral `k` (the dividend is `k` times the
-# quotient plus the remainder, which is from 0 to `|k| - 1`), an `ite`
+# quotient plus the remainder, which is from 0 to `|k| - 1`), a bound of
+# `mod` by any term `k` (where `k` isn't 0 the remainder is at least 0,
+# and below `k` where `k` is positive, below `(- k)` where negative), an `ite`
 # term's value by its condition (`(ite p a b)` is `a` where `p` is true,
 # `b` where false), or a clause that
 # unit propagation on clauses before it shows to follow (in the style of
@@ -153,6 +155,18 @@ export enum Step
     ModNonneg x k        : x~Term, k~Int
     # `[(<= (mod x k) n)]`, `n` the numeral `|k| - 1`.
     ModBelow x k         : x~Term, k~Int
+    # ── Division by a term ──
+    # `k` is any term; the clause's first atom (`k` is 0, or `k` on the
+    # wrong side of 0) covers the models where the bound doesn't follow,
+    # `k` = 0 among them, so `model.value`'s `mod_zero` never enters. That
+    # `x` and `k` are `Int` terms is `run`'s `model.booleans`.
+    #
+    # `[(= k 0), (>= (mod x k) 0)]`.
+    ModNonnegBy x k      : x~Term, k~Term
+    # `[(<= k 0), (< (mod x k) k)]`.
+    ModBelowPos x k      : x~Term, k~Term
+    # `[(>= k 0), (< (mod x k) (- k))]`.
+    ModBelowNeg x k      : x~Term, k~Term
     # ── `ite` terms ──
     # `t` is `(ite p a b)`; any other term has no clause. That the atoms
     # are closed `Bool` terms (so `t` is closed, at any sort) is `run`'s
@@ -354,6 +368,9 @@ export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, 
         DivMod x k        -> if k != 0 then Some [yes (model.div_mod_atom x k)] else None
         ModNonneg x k     -> if k != 0 then Some [yes (model.mod_nonneg_atom x k)] else None
         ModBelow x k      -> if k != 0 then Some [yes (model.mod_below_atom x k)] else None
+        ModNonnegBy x k   -> Some [yes (eq k (App (Num 0) [])), yes (model.mod_by_nonneg_atom x k)]
+        ModBelowPos x k   -> Some [yes (App (Prim Le) [k, App (Num 0) []]), yes (model.mod_by_below_pos_atom x k)]
+        ModBelowNeg x k   -> Some [yes (App (Prim Ge) [k, App (Num 0) []]), yes (model.mod_by_below_neg_atom x k)]
         IteThen t         ->
             match t
                 App (Prim Ite) [p, a, _] -> Some [no p, yes (eq t a)]
@@ -1053,6 +1070,9 @@ lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List
             DivMod x k           -> have model.div_mod c m x k
             ModNonneg x k        -> have model.mod_nonneg c m x k
             ModBelow x k         -> have model.mod_below c m x k
+            ModNonnegBy x k      -> have mod_nonneg_by_sound c m x k
+            ModBelowPos x k      -> have mod_below_pos_sound c m x k
+            ModBelowNeg x k      -> have mod_below_neg_sound c m x k
             IteThen t            ->
                 match t
                     App (Prim Ite) [p, a, b] -> have ite_then_sound c m p a b
@@ -1568,6 +1588,43 @@ lemma ite_else_sound c m p a b : c~Context, m~Model, p~Term, a~Term, b~Term,
             match term.sort_of (term.signature c) [] (model.ite_of p a b)
                 Ok s -> have model.ite_else c m p a b s
                 _    -> auto
+        else
+            auto
+
+# `ModNonnegBy`'s clause is true where its atoms have values.
+lemma mod_nonneg_by_sound c m x k : c~Context, m~Model, x~Term, k~Term,
+                                    model.booleans c (atoms [yes (eq k (App (Num 0) [])), yes (model.mod_by_nonneg_atom x k)]),
+                                    valued c m (atoms [yes (eq k (App (Num 0) [])), yes (model.mod_by_nonneg_atom x k)])
+    ensures clause_holds c m [yes (eq k (App (Num 0) [])), yes (model.mod_by_nonneg_atom x k)]
+    proof
+        if not (model.holds c m (eq k (App (Num 0) [])))
+            have model.mod_by_nonneg c m x k
+        else
+            auto
+
+# `ModBelowPos`'s clause is true where its atoms have values.
+lemma mod_below_pos_sound c m x k : c~Context, m~Model, x~Term, k~Term,
+                                    model.booleans c (atoms [yes (App (Prim Le) [k, App (Num 0) []]),
+                                                             yes (model.mod_by_below_pos_atom x k)]),
+                                    valued c m (atoms [yes (App (Prim Le) [k, App (Num 0) []]),
+                                                       yes (model.mod_by_below_pos_atom x k)])
+    ensures clause_holds c m [yes (App (Prim Le) [k, App (Num 0) []]), yes (model.mod_by_below_pos_atom x k)]
+    proof
+        if not (model.holds c m (App (Prim Le) [k, App (Num 0) []]))
+            have model.mod_by_below_pos c m x k
+        else
+            auto
+
+# `ModBelowNeg`'s clause is true where its atoms have values.
+lemma mod_below_neg_sound c m x k : c~Context, m~Model, x~Term, k~Term,
+                                    model.booleans c (atoms [yes (App (Prim Ge) [k, App (Num 0) []]),
+                                                             yes (model.mod_by_below_neg_atom x k)]),
+                                    valued c m (atoms [yes (App (Prim Ge) [k, App (Num 0) []]),
+                                                       yes (model.mod_by_below_neg_atom x k)])
+    ensures clause_holds c m [yes (App (Prim Ge) [k, App (Num 0) []]), yes (model.mod_by_below_neg_atom x k)]
+    proof
+        if not (model.holds c m (App (Prim Ge) [k, App (Num 0) []]))
+            have model.mod_by_below_neg c m x k
         else
             auto
 

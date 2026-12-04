@@ -25,7 +25,8 @@
 # assignment survives the checks and calls for no new step, the length
 # steps at the units and concatenations of the measured sequences' classes
 # are made (`in_classes`), and the division steps at each `div` and `mod`
-# by a nonzero numeral (`DivMod`, `ModNonneg`, `ModBelow`) and at each
+# by a nonzero numeral (`DivMod`, `ModNonneg`, `ModBelow`), at each `mod`
+# by another term (`ModNonnegBy`, `ModBelowPos`, `ModBelowNeg`) and at each
 # non-`Bool` `ite` (`IteThen`, `IteElse`, `term_steps`); where none of
 # those is new either, it gives up
 # (`Incomplete`): that is not a model of the query, so it never answers
@@ -41,7 +42,8 @@ import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Da
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
-import cert (Linear, EqLe, EqGe, Split, LenNonneg, LenUnit, LenConcat, DivMod, ModNonneg, ModBelow, IteThen, IteElse)
+import cert (Linear, EqLe, EqGe, Split, LenNonneg, LenUnit, LenConcat, DivMod, ModNonneg, ModBelow, ModNonnegBy, ModBelowPos, ModBelowNeg,
+             IteThen, IteElse)
 import euf
 import lia
 
@@ -70,8 +72,8 @@ export enum GiveUp
     # and that calls for no datatype step, length step or `Split` not yet
     # added. The length steps at the units and concatenations of the
     # measured sequences' classes, the division steps at each `div` and
-    # `mod` by a nonzero numeral, and the steps at each non-`Bool` `ite`,
-    # are made only then, before giving up
+    # `mod` by a nonzero numeral and at each `mod` by another term, and the
+    # steps at each non-`Bool` `ite`, are made only then, before giving up
     # (`in_classes`, `term_steps`): this answer comes only where they are not
     # new either. That is not a model of the query: another theory (arrays,
     # quantifiers), or what the checks leave out, may make it impossible:
@@ -79,9 +81,12 @@ export enum GiveUp
     # the length pass finds (the empty sequence's, `seq.nth`, `seq.extract`,
     # equality of sequences); integer reasoning beyond `<` becoming `<= -1`
     # (`2x = 1` has a rational solution); equalities arithmetic implies,
-    # which the e-graph isn't given; and what is under an opaque term
-    # (`div` and `mod` by a term, a product of two terms, and a `div`,
-    # `mod` or `ite` under a `let` or a `lambda`).
+    # which the e-graph isn't given; congruence through a `Bool` argument
+    # (an equality of `Bool`s is a connective, not given to the e-graph,
+    # nor is what an atom is taken to be); and what is under an opaque term
+    # (a `div` by a term, of which nothing is said, a `mod` by a term
+    # beyond its bounds, a product of two terms, and a `div`, `mod` or
+    # `ite` under a `let` or a `lambda`).
     Incomplete
 
 # The work shared by every goal under `c`. Persistent: extending it with
@@ -348,6 +353,9 @@ fn step_hash s -> h : s~Step, h~Nat
         ModBelow x k      -> mix (mix 23 (hash x 3)) (zigzag k)
         IteThen t         -> mix 24 (hash t 3)
         IteElse t         -> mix 25 (hash t 3)
+        ModNonnegBy x k   -> mix (mix 26 (hash x 3)) (hash k 3)
+        ModBelowPos x k   -> mix (mix 27 (hash x 3)) (hash k 3)
+        ModBelowNeg x k   -> mix (mix 28 (hash x 3)) (hash k 3)
 
 # An integer as a natural number, each one its own: `2 k` for `k >= 0`,
 # `-2 k - 1` below.
@@ -462,6 +470,9 @@ fn step_size s -> r : s~Step, r~Nat
         ModBelow x k     -> 1 + term.size x + term.size (model.numeral k)
         IteThen t        -> 1 + term.size t
         IteElse t        -> 1 + term.size t
+        ModNonnegBy x k  -> 1 + term.size x + term.size k
+        ModBelowPos x k  -> 1 + term.size x + term.size k
+        ModBelowNeg x k  -> 1 + term.size x + term.size k
 
 fn flatten xss -> r : xss~List (List a), r~List a
     match xss
@@ -1518,6 +1529,11 @@ fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
         # branch's together).
         IteThen t        -> 2 + 2 * term.size t
         IteElse t        -> 2 + 2 * term.size t
+        # A unit and the atoms' nodes: `k` compared with `0`, and the
+        # remainder `(mod x k)` compared with `0`, `k` or `(- k)`.
+        ModNonnegBy x k  -> 6 + term.size x + 2 * term.size k
+        ModBelowPos x k  -> 5 + term.size x + 3 * term.size k
+        ModBelowNeg x k  -> 6 + term.size x + 3 * term.size k
 
 fn lits_size ls -> r : ls~List Lit, r~Nat
     match ls
@@ -2359,7 +2375,7 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 # measured sequence's size and its comparisons with those measured
 # before); `in_classes`'; and, while the walk is off, `turned`'s.
 
-# ── Division by a numeral, and `ite` terms ──────────────────────────────
+# ── Division, and `ite` terms ───────────────────────────────────────────
 # The steps at the atoms' `div`, `mod` and `ite` terms (#986), made in a
 # round that would otherwise give up, as `in_classes`' steps are; the
 # rounds go on with those that are new (`fresh_of`). The atoms are walked
@@ -2370,18 +2386,29 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 #   is `k` times the quotient plus the remainder, and the remainder is
 #   from 0 to `|k| - 1`. Arithmetic has them as linear facts about the
 #   `div` and `mod` terms, which it takes as opaque (`cert.sum_of` takes
-#   `(* k (div x k))` apart, `k` a numeral). `div` and `mod` by a term
-#   stay opaque.
+#   `(* k (div x k))` apart, `k` a numeral).
+# - At each `(mod x k)`, `k` not a numeral: `ModNonnegBy x k`,
+#   `ModBelowPos x k` and `ModBelowNeg x k`: `k` is 0 or the remainder is
+#   at least 0; `k` is at most 0 or the remainder is below `k`; `k` is at
+#   least 0 or it is below `(- k)`. The search splits on the comparisons
+#   of `k` with 0, and arithmetic has the bounds as linear facts about the
+#   `mod` term, which it takes as opaque. A `(div x k)` gets no step:
+#   nothing is said of the quotient (`x` as `k` times it plus the
+#   remainder is a product of two terms), and the bounds of a `(mod x k)`
+#   no atom has could take no part in a refutation.
 # - At each `(ite p a b)` whose sort is found and isn't `Bool` (a `Bool`
 #   one is `term.structure`'s; one with no sort gets no step): `IteThen`
 #   and `IteElse`, `p` false or the term equal to `a`, and `p` true or
 #   equal to `b`. The search then splits on `p` and gives the e-graph and
 #   arithmetic the equation.
 #
-# Finite: the steps name only terms the atoms have, so the walk of a later
-# round meets no `div`, `mod` or `ite` it hadn't met: their atoms are
+# Finite: the steps name only terms the atoms have, and `(mod x k)` for a
+# `(div x k)` by a numeral and `(- k)`, so the walk of a later round meets
+# no `div`, `mod` or `ite` whose steps it hadn't made: their atoms are
 # equations and comparisons of those terms, and the conditions, subterms
-# of them. `fresh_of` drops the steps made in an earlier round as known.
+# of them; the one new `mod`, `(mod x k)`, has the steps of `(div x k)`
+# (`division` gives the same `x` and `k` for both). `fresh_of`
+# drops the steps made in an earlier round as known.
 # An `ite`'s condition is a new atom, and may be a connective the walk
 # went through rather than one `gather` expanded: its structure clauses
 # are added (`expand`), so that the search splits on its parts. `expand`'s
@@ -2397,7 +2424,7 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 # units of 402.80M, and those made again 0.60M of them (#1054): too little
 # to carry the walk from round to round. Charged: `applications`' (a unit
 # per atom, and per term walked); for each `div` or `mod` by a numeral,
-# the size of the term per step made; for each `ite`, finding its sort
+# and each `mod` by a term, the size of the term per step made; for each `ite`, finding its sort
 # (`term.sorted`'s cost, the walk of the whole term done before the budget
 # is tested, as `step_cost`'s convention has it) and, where it isn't
 # `Bool`, the size of the term per step made; and `expand`'s, for the
@@ -2437,6 +2464,12 @@ fn steps_at c apps acc budget -> r : c~Context, apps~List Term, acc~List Step, b
                         steps_at c rest (ModBelow x k :: ModNonneg x k :: DivMod x k :: acc) (budget - cost)
                 None        ->
                     match t
+                        App (Prim Mod) [x, k] if numeral_of k == None ->
+                            let cost = 3 * term.size t
+                            if cost > budget
+                                Instances [] 0 False
+                            else
+                                steps_at c rest (ModBelowNeg x k :: ModBelowPos x k :: ModNonnegBy x k :: acc) (budget - cost)
                         App (Prim Ite) [_, _, _] ->
                             let sorted = term.sorted (term.signature c) [] t
                             let valued = match sorted.sort
@@ -3730,6 +3763,26 @@ let ONLY_X = match term.context [term.DeclareFun (term.FunDecl b"x" [] term.Int 
     Err _ -> term.empty
 check verdict (carried_in ONLY_X PARITY []).answer == Proved and (carried_in ONLY_X PARITY []).rounds >= 2
 check (carried_in ONLY_X PARITY FAR).work == (carried_in ONLY_X PARITY []).work + 3
+
+# By a term (`y`, not a numeral): a `mod` gives the three steps of its
+# bounds, a `div` none. Charged 15: the walk's 6 (a unit for the atom,
+# one per term of it) and `3 ×` the `mod`'s size 3, tested before they
+# are made. By the numeral 0, no step.
+let X_Y = match term.context [term.DeclareFun (term.FunDecl b"x" [] term.Int term.Constant),
+                              term.DeclareFun (term.FunDecl b"y" [] term.Int term.Constant)]
+    Ok c  -> c
+    Err _ -> term.empty
+let DIV_XY = App (Prim term.Div) [App (Fun 0) [], App (Fun 1) []]
+let MOD_XY = App (Prim term.Mod) [App (Fun 0) [], App (Fun 1) []]
+let BY_Y = [ModNonnegBy (App (Fun 0) []) (App (Fun 1) []), ModBelowPos (App (Fun 0) []) (App (Fun 1) []),
+            ModBelowNeg (App (Fun 0) []) (App (Fun 1) [])]
+
+check (term_steps X_Y (array.from_list [cert.eq DIV_XY (App (Num 3) [])]) 1000).steps == []
+check (term_steps X_Y (array.from_list [cert.eq MOD_XY (App (Num 3) [])]) 1000).steps == BY_Y
+check (term_steps X_Y (array.from_list [cert.eq MOD_XY (App (Num 3) [])]) 1000).left == 1000 - 15
+check not (term_steps X_Y (array.from_list [cert.eq MOD_XY (App (Num 3) [])]) 14).done
+check (term_steps X_Y (array.from_list [cert.eq (App (Prim term.Mod) [App (Fun 0) [], App (Num 0) []]) (App (Num 3) [])]) 1000).steps
+      == []
 
 # An out-of-range code in `prev` is charged and marks nothing; running out
 # at telling the literals new from old (`marking`, after reading them).

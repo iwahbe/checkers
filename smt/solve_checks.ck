@@ -171,11 +171,16 @@ check solved (ints b"(assert (<= (f x) (f y)))(assert (<= (f y) (f x)))" b"(= (f
 # Nothing goes from arithmetic to the e-graph: `x <= y` and `y <= x` don't
 # put `f x` and `f y` in one class.
 check solved (ints b"(assert (<= x y))(assert (<= y x))" b"(= (f x) (f y))") 10000 == GaveUp Incomplete
-# A product of two terms is an opaque term, and so are `div` and `mod` by
-# a term. By a nonzero numeral, the steps before giving up give their
-# facts.
+# A product of two terms is an opaque term, and so is `div` by a term; of
+# `mod` by a term, the steps before giving up give its bounds where the
+# divisor isn't 0, and by a nonzero numeral its range and the quotient's
+# equation.
 check solved (ints b"" b"(>= (* x x) 0)") 10000 == GaveUp Incomplete
 check solved (ints b"" b"(< (mod x y) 2)") 10000 == GaveUp Incomplete
+check solved (ints b"(assert (> y 0))" b"(<= (mod x y) (- y 1))") 10000 == Proved
+check solved (ints b"(assert (not (= y 0)))" b"(>= (mod x y) 0)") 10000 == Proved
+check solved (ints b"(assert (< y 0))" b"(< (mod x y) y)") 10000 == GaveUp Incomplete
+check solved (ints b"(assert (> y 0))" b"(= x (+ (* y (div x y)) (mod x y)))") 10000 == GaveUp Incomplete
 check solved (ints b"" b"(= (div x 1) x)") 10000 == Proved
 check solved (ints b"" b"(< (mod x 2) 2)") 10000 == Proved
 check solved (ints b"" b"(< (mod x (- 2)) 2)") 10000 == Proved

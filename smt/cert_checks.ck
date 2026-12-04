@@ -13,7 +13,8 @@ import std.list
 import smtlib (Query)
 import term (Sort, Term, Context, Var, App, Prim, Num, Boolean, Fun, Con, Is, Sel, Eq)
 import cert (Refutation, Lit, Fact, NotGoal, Structure, Resolve, Refl, Symm, Trans, Cong, Linear, EqLe, EqGe, Split)
-import cert (SelCon, IsCon, Distinct, Inject, Shape, LenNonneg, LenUnit, LenConcat, DivMod, ModNonneg, ModBelow, IteThen, IteElse)
+import cert (SelCon, IsCon, Distinct, Inject, Shape, LenNonneg, LenUnit, LenConcat, DivMod, ModNonneg, ModBelow, ModNonnegBy, ModBelowPos, ModBelowNeg,
+             IteThen, IteElse)
 import model (Model, Value, Truth, Element, ArrayElem, Countable, Constructed)
 import solve (Limits, Proved, GaveUp, Incomplete)
 
@@ -668,6 +669,59 @@ check model.eval (context DIV) DIV_M (model.div_of DX 3) == Ok (model.Integer (-
 check model.eval (context DIV) DIV_M (model.mod_of DX (-3)) == Ok (model.Integer 2)
 # … and a clause built wrongly, the bound one too small, is false there.
 check model.fails (context DIV) DIV_M (op term.Le (model.mod_of DX 3) (int 1))
+
+# ── Division by a term ───────────────────────────────────────────────────────
+
+# `x` and `y` are the 0th and 1st functions, `Int`s; `s` the 2nd, a
+# sequence. The facts say `y` is positive and `(mod x y)` at least `y`,
+# which no remainder by a positive `y` is.
+let BY = b"(set-logic ALL)(declare-const x Int)(declare-const y Int)(declare-const s (Seq Int))(assert (> y 0))(assert (>= (mod x y) y))(assert (not false))(check-sat)"
+let BX = App (Fun 0) []
+let BY_Y = App (Fun 1) []
+let BS = App (Fun 2) []
+let BMOD = model.mod_by BX BY_Y
+
+check cert.step_clause (context BY) (goal BY) (ModNonnegBy BX BY_Y)
+      == Some [yes (cert.eq BY_Y (int 0)), yes (op term.Ge BMOD (int 0))]
+check cert.step_clause (context BY) (goal BY) (ModBelowPos BX BY_Y) == Some [yes (op term.Le BY_Y (int 0)), yes (op term.Lt BMOD BY_Y)]
+check cert.step_clause (context BY) (goal BY) (ModBelowNeg BX BY_Y)
+      == Some [yes (op term.Ge BY_Y (int 0)), yes (op term.Lt BMOD (App (Prim term.Neg) [BY_Y]))]
+
+# Each step is accepted at `Int` terms, `k` a numeral too (its clause is
+# true, if of no use)…
+check accepted BY [ModNonnegBy BX BY_Y, ModBelowPos BX BY_Y, ModBelowNeg BX BY_Y]
+check accepted BY [ModNonnegBy (op term.Add BX (int 1)) (op term.Sub BY_Y BX), ModBelowPos BX (int 0), ModBelowNeg BX (int 3)]
+# … and refused at a term that isn't an `Int`, and at an open one.
+check not (accepted BY [ModNonnegBy BS BY_Y]) and not (accepted BY [ModBelowPos BX BS]) and not (accepted BY [ModBelowNeg BS BS])
+check not (accepted BY [ModNonnegBy (Var 0) BY_Y]) and not (accepted BY [ModBelowPos BX (Var 0)])
+
+# In a model with `x` = -7, each step's clause holds at `y` = 3, -3 and
+# 0, where the model gives `(mod -7 0)` as -5 (a remainder by 0 is any
+# integer): there the first atom of each clause is the one that holds…
+fn by_model y -> m : y~Int, m~Model
+    let funs = \f _ -> if f == 0 then Some (model.Integer (-7)) else if f == 1 then Some (model.Integer y) else Some (model.Sequence [])
+    model.without_arrays funs (\_ -> None) (\_ -> Some (-5)) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check holds_with BY (by_model 3) (ModNonnegBy BX BY_Y) and holds_with BY (by_model 3) (ModBelowPos BX BY_Y)
+      and holds_with BY (by_model 3) (ModBelowNeg BX BY_Y)
+check holds_with BY (by_model (-3)) (ModNonnegBy BX BY_Y) and holds_with BY (by_model (-3)) (ModBelowPos BX BY_Y)
+      and holds_with BY (by_model (-3)) (ModBelowNeg BX BY_Y)
+check holds_with BY (by_model 0) (ModNonnegBy BX BY_Y) and holds_with BY (by_model 0) (ModBelowPos BX BY_Y)
+      and holds_with BY (by_model 0) (ModBelowNeg BX BY_Y)
+check model.eval (context BY) (by_model 0) BMOD == Ok (model.Integer (-5))
+check model.eval (context BY) (by_model (-3)) BMOD == Ok (model.Integer 2)
+# … and a clause without its first atom, the bound alone, is false at 0.
+check model.fails (context BY) (by_model 0) (op term.Ge BMOD (int 0))
+
+# `ModBelowPos` and the facts refute the query: `y > 0`, so `(mod x y) < y`,
+# against `(mod x y) >= y`.
+let Y_POS = op term.Gt BY_Y (int 0)
+let NOT_BELOW = op term.Ge BMOD BY_Y
+
+check checks BY [Fact 0, Fact 1, ModBelowPos BX BY_Y, Linear [yes NOT_BELOW, yes (op term.Lt BMOD BY_Y)] [1, 1],
+                 Linear [yes Y_POS, yes (op term.Le BY_Y (int 0))] [1, 1], Resolve [] [0, 1, 4, 2, 3]]
+# Without it, the facts have no linear contradiction: refused.
+check not (checks BY [Fact 0, Fact 1, Linear [yes Y_POS, yes NOT_BELOW] [1, 1], Resolve [] [0, 1, 2]])
 
 # ── `ite` terms ──────────────────────────────────────────────────────────────
 
