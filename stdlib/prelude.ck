@@ -525,8 +525,11 @@ export record View s
 instance Seq (View s) : Seq s
     type Elem = Seq.Elem s
     type Piece = View s
+    # The smaller of its count and its sequence's size: what `uncons`
+    # makes smaller, the count while the sequence lasts.
     transparent fn size v
-        if v.count == 0 then 0 else Seq.size v.from
+        let n = Seq.size v.from
+        if v.count <= n then v.count else n
     transparent fn uncons v
         if v.count == 0
             None
