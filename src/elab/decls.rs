@@ -1652,8 +1652,14 @@ impl Elab {
 
     /// E0367 (#666). A type already rejected by E0354 gets no second error.
     fn check_recursive_types_have_values(&mut self, m: &ast::Module, ids: &[Option<Sym>], rejected: &BTreeSet<TyId>, groups: &TypeGroups) {
-        for (d, id) in m.decls.iter().zip(ids) {
+        for (k, (d, id)) in m.decls.iter().zip(ids).enumerate() {
             let Some(Sym::Ty(tid)) = id else { continue };
+            // A class's dictionary is built only by its instances, never by
+            // recursion: one holding its own (a clause of the class on one
+            // of its types) is made when asked for.
+            if matches!(self.decl_origin.get(k), Some(super::classes::Origin::ClassRecord)) {
+                continue;
+            }
             if rejected.contains(tid) || self.has_values(*tid) || !groups.recursive.contains(tid) {
                 continue;
             }

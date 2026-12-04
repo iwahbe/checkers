@@ -26,6 +26,16 @@ pub struct TyEq {
     pub span: Span,
 }
 
+/// A type equation between a class's types (§9.8): the type it is
+/// declared on, and each side's start, a class's type (its name and its
+/// field of the dictionary), with the side as written where it goes on
+/// through clauses (`Seq.Elem Piece`).
+#[derive(Clone, Debug)]
+pub struct ClassTeq {
+    pub on: String,
+    pub sides: [(String, usize, Option<String>); 2],
+}
+
 /// An equation of type `tid`'s header, where a signature's parameter's
 /// type has the type: its arguments over the signature's binders and
 /// result.
@@ -70,6 +80,10 @@ pub struct Wanted {
 pub enum WantedKind {
     /// `callee`'s equation; the parameters it names, at this call.
     Call { callee: String, params: Vec<(String, Val)> },
+    /// An instance's dictionary (`inst`, as its header names it), whose
+    /// class's types (each named, at this instance) don't meet the class's
+    /// equation; a side through clauses, as written, with its type here.
+    Instance { inst: String, types: Vec<(String, Val)>, through: Vec<(String, Val)>, label: String },
     /// Constructor `con` of type `tid`, at the type's arguments `args`; the
     /// parameter the equation fixes, if one side is one; the function it is
     /// an argument of, if any.
@@ -647,6 +661,45 @@ impl Elab {
         let teqs: Vec<TyEq> = self.con_teqs.get(&c).into_iter().flatten().filter(|q| !about_missing(q, &later)).cloned().collect();
         let mut env: Vec<Val> = args[..given].iter().map(|a| self.eval(cx, a)).collect();
         env.extend((given..arity).map(missing));
+        // A class's dictionary, built by an instance: its types must meet
+        // the class's equations, reported where the instance gives them.
+        if let Some(infos) = self.class_teqs.get(&c).cloned() {
+            let owner = self.cur_fn;
+            let dname = owner.map(|d| self.g.defs[d.0 as usize].name.to_string()).unwrap_or_default();
+            let (header, spans) = self.inst_type_spans.get(&dname).cloned().unwrap_or((span, Vec::new()));
+            let inst = owner.map(|d| self.named_def(d)).unwrap_or_default();
+            let teqs = self.con_teqs.get(&c).cloned().unwrap_or_default();
+            for (q, info) in teqs.iter().zip(&infos) {
+                let (lhs, rhs) = (self.inst_tm(&q.lhs, &env), self.inst_tm(&q.rhs, &env));
+                let mut types = Vec::new();
+                let mut through = Vec::new();
+                for ((name, field, written), side) in info.sides.iter().zip([&lhs, &rhs]) {
+                    if !types.iter().any(|(n, _): &(String, Val)| n == name) {
+                        types.push((name.clone(), env[np + field].clone()));
+                    }
+                    if let Some(w) = written {
+                        through.push((w.clone(), side.clone()));
+                    }
+                }
+                let on = info.on.clone();
+                let (at, label) = match spans.iter().find(|(n, _)| *n == info.on) {
+                    Some((_, s)) => (*s, format!("`{on}` is given here")),
+                    None => (header, format!("`{on}` is the class's default here")),
+                };
+                self.wanted.push(Wanted {
+                    lvl: cx.lvl(),
+                    names: cx.names(),
+                    lhs,
+                    rhs,
+                    span: at,
+                    text: q.text.clone(),
+                    kind: WantedKind::Instance { inst: inst.clone(), types, through, label },
+                    owner,
+                    givens: self.givens.clone(),
+                });
+            }
+            return;
+        }
         let con = self.named_con(c);
         let taken_by = self.arg_of.clone();
         // The type's own equations on its parameters, at the value built.
@@ -774,7 +827,9 @@ impl Elab {
         for w in ws {
             self.givens = w.givens.clone();
             // A class's type at a dictionary not found yet: once it is.
-            if self.class_type_pending(&w.lhs) || self.class_type_pending(&w.rhs) {
+            // Or at an instance's dictionary not defined yet: its own, where
+            // a clause on its class's type is the instance itself.
+            if self.class_type_pending(&w.lhs) || self.class_type_pending(&w.rhs) || self.dict_unsettled(&w.lhs) || self.dict_unsettled(&w.rhs) {
                 if !last {
                     self.wanted.push(w);
                 }
@@ -832,6 +887,14 @@ impl Elab {
         }
     }
 
+    /// A class's type read from an instance's dictionary whose definition
+    /// isn't elaborated yet.
+    fn dict_unsettled(&self, v: &Val) -> bool {
+        let v = self.force(v);
+        let Val::Neutral(Head::Def(d), _) = &v else { return false };
+        self.dict_defs.contains(d) && self.g.defs[d.0 as usize].body.is_none() && self.g.reads_type_field(&v)
+    }
+
     fn has_unknown(&self, lvl: usize, a: &Val, b: &Val) -> bool {
         [a, b].iter().any(|v| has_meta(&crate::core::zonk_metas(&self.g, lvl, &quote(&self.g, lvl, &force(&self.g, (*v).clone())))))
     }
@@ -865,6 +928,27 @@ impl Elab {
                     parts.join(" and ")
                 };
                 Diagnostic::error("E0294", format!("`{callee}` needs `{}`, but here {here}", w.text), w.span)
+            }
+            WantedKind::Instance { inst, types, through, label } => {
+                let mut parts: Vec<String> = Vec::new();
+                for (n, v) in types {
+                    let mut part = format!("`{n}` is `{}`", self.show_at(w, v));
+                    for (written, at) in through {
+                        // `C.Item Part`: its type here, after `Part`'s.
+                        let rest = written.strip_suffix(&format!(" {n}")).filter(|r| !r.contains(' '));
+                        if let Some(r) = rest {
+                            part.push_str(&format!(", whose `{r}` is `{}`", self.show_at(w, at)));
+                        }
+                    }
+                    parts.push(part);
+                }
+                for (written, at) in through {
+                    if !types.iter().any(|(n, _)| written.strip_suffix(&format!(" {n}")).is_some_and(|r| !r.contains(' '))) {
+                        parts.push(format!("`{written}` is `{}`", self.show_at(w, at)));
+                    }
+                }
+                Diagnostic::error("E0294", format!("`{inst}` needs `{}`, but here {}", w.text, parts.join(" and ")), w.span)
+                    .with_label(label.clone())
             }
             WantedKind::Passed { value, taken_by, param, assumed } => {
                 let caller = match taken_by {

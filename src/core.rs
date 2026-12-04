@@ -489,6 +489,12 @@ pub struct Globals {
     /// The base types of classes' types that have one (#360), by their
     /// field of the dictionary: closed types.
     pub type_bases: HashMap<(ConId, usize), Vec<Tm>>,
+    /// Type equations between a class's types (§9.8), as rewrites of a
+    /// type read from a dictionary not known: keyed by the type's field,
+    /// the rest of the longer side's path to it, and the shorter side's
+    /// path, both from the dictionary the equation is the class's of
+    /// (`d.$Part#0 ().$Item` is `d.$Item`).
+    pub class_type_eqs: HashMap<(ConId, usize), Vec<ClassTypeEq>>,
     /// The longest identity environment `id_env` gave.
     ids: RefCell<Env>,
     /// Known values kept across builds (§8.9): their keys and storage.
@@ -669,6 +675,7 @@ impl Globals {
             proved: false,
             fold_work: std::cell::Cell::new(None),
             type_bases: HashMap::new(),
+            class_type_eqs: HashMap::new(),
             known_disk: RefCell::new(Default::default()),
             keeping: Cell::new(crate::verify::cache_dir().is_some()),
             unfolds_left: Cell::new(u64::MAX),
@@ -1345,6 +1352,48 @@ pub fn class_type_at(g: &Globals, v: &Val) -> Option<Val> {
 /// A neutral value with one more eliminator: the spine is copied only if
 /// another value shares it, so applying a neutral to n arguments one at a
 /// time copies none of them.
+/// A step of a path from a dictionary to one of its class's types, or of
+/// its types' classes' (`class_type_eqs`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PathStep {
+    /// A field of the dictionary.
+    Field(ConId, usize),
+    /// A clause's dictionary made: its field applied to `()`.
+    Make,
+}
+
+/// A rewrite of `class_type_eqs`: the rest of the longer side's path, and
+/// the shorter side's.
+pub type ClassTypeEq = (Vec<PathStep>, Vec<PathStep>);
+
+/// `Neutral(h, sp)` ends with `path`: the elimination before it.
+fn strip_path(sp: &[Elim], path: &[PathStep]) -> Option<usize> {
+    let base = sp.len().checked_sub(path.len())?;
+    let same = sp[base..].iter().zip(path).all(|(e, p)| match (e, p) {
+        (Elim::Field(c, i), PathStep::Field(d, j)) => c == d && i == j,
+        (Elim::App(_, Icit::Expl), PathStep::Make) => true,
+        _ => false,
+    });
+    same.then_some(base)
+}
+
+/// A class's type read from a dictionary not known, `h sp` then field `i`
+/// of `c`, as the class's type equations make it (§9.8).
+fn class_type_eq(g: &Globals, h: &Head, sp: &[Elim], c: ConId, i: usize) -> Option<Val> {
+    for (rest, to) in g.class_type_eqs.get(&(c, i))? {
+        let Some(base) = strip_path(sp, rest) else { continue };
+        let mut v = Val::Neutral(h.clone(), Rc::new(sp[..base].to_vec()));
+        for step in to {
+            v = match step {
+                PathStep::Field(d, j) => field(g, v, *d, *j),
+                PathStep::Make => app(g, v, Val::Tuple(Rc::from(Vec::new())), Icit::Expl),
+            };
+        }
+        return Some(v);
+    }
+    None
+}
+
 fn with_elim(h: Head, mut sp: Rc<Vec<Elim>>, e: Elim) -> Val {
     Rc::make_mut(&mut sp).push(e);
     Val::Neutral(h, sp)
@@ -1451,7 +1500,10 @@ fn field(g: &Globals, v: Val, c: ConId, i: usize) -> Val {
         v @ Val::Neutral(..) if g.is_type_field(c, i) => match force(g, v.clone()) {
             f @ (Val::Con(..) | Val::Lit(_)) => field(g, f, c, i),
             f @ Val::Neutral(..) => match stuck_base(g, v, f) {
-                Val::Neutral(h, sp) => with_elim(h, sp, Elim::Field(c, i)),
+                Val::Neutral(h, sp) => match class_type_eq(g, &h, &sp, c, i) {
+                    Some(v) => v,
+                    None => with_elim(h, sp, Elim::Field(c, i)),
+                },
                 _ => Val::Error,
             },
             _ => Val::Error,

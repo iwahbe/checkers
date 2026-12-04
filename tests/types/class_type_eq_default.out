@@ -1,0 +1,7 @@
+error[E0294]: `Bundle Bool` needs `Bundle.Item Part == Item`, but here `Part` is `List Int`, whose `Bundle.Item` is `Int` and `Item` is `Bool`
+  --> class_type_eq_default.ck:16:1
+   |
+16 | instance Bundle Bool
+   | ^^^^^^^^^^^^^^^^^^^^ `Part` is the class's default here
+
+class_type_eq_default.ck: 1 error, 0 warnings
