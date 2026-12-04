@@ -9,8 +9,14 @@ record Box
 record Grows
     f~(x~Int -> r~Int, r > x)
 
+record Curried
+    f~(Int -> Int -> Nat)
+
 lemma by_param f : f~(Int -> Nat)
     ensures f 3 >= 0
+
+lemma by_forall
+    ensures forall f : f~(Int -> Nat), f 3 >= 0
 
 lemma by_field b : b~Box
     ensures b.f 3 >= 0
@@ -32,3 +38,6 @@ lemma by_refined_element gs : gs~List (x~Int -> r~Int, r > x)
     ensures match gs
         []     -> True
         g :: _ -> g 3 > 3
+
+lemma by_curried c : c~Curried
+    ensures c.f 1 2 >= 0
