@@ -465,6 +465,9 @@ export fn size x -> r : x~a, r~Size a
 export class Seq s
     # The elements' type.
     type Elem
+    # The pieces `span` and `split` cut: a `View` of the sequence, unless
+    # an instance cuts pieces of a type of its own.
+    type Piece = View s : Seq Piece, Seq.Elem Piece == Elem
     # The first element and the rest, which is smaller (its `size`, what
     # recursion on the rest makes smaller); `None` only when there are none.
     fn uncons xs -> r : xs~s, r~Option (Elem, s),
@@ -481,26 +484,50 @@ export class Seq s
         ensures Seq.len xs == match uncons xs
             None           -> 0
             Some (_, rest) -> 1 + Seq.len rest
+    # The longest prefix whose elements satisfy `p`, and the rest after it.
+    fn span p xs -> r : p~(Elem -> Bool), xs~s, r~(Piece, s),
+                        match r
+                            (_, rest) -> size rest <= size xs
+        match xs
+            []        -> (View xs 0, xs)
+            x :: rest ->
+                if p x
+                    let (front, back) = span p rest
+                    (View xs (front.count + 1), back)
+                else
+                    (View xs 0, xs)
 
 # A list's `match` is built in; this instance is for generic code.
+# Its pieces are lists: a prefix's cells are reused where the list isn't
+# shared, and copied where it is.
 instance Seq (List a)
     type Elem = a
+    type Piece = List a
     transparent fn uncons xs
         match xs
             []        -> None
             x :: rest -> Some (x, rest)
+    transparent fn span p xs
+        let (n, rest) = list_span p xs 0
+        (list_take n xs, rest)
 
-# The rest is a slice of the array: constant time; so is its length.
+# The rest is a slice of the array: constant time; so is its length. So
+# are its pieces.
 instance Seq (Array a)
     type Elem = a
+    type Piece = Array a
     transparent fn uncons xs
         if len xs == 0 then None else Some (xs[0], array_rest xs)
     transparent fn len xs
         len xs
+    transparent fn span p xs
+        let n = array_span p xs 0
+        (array_slice xs 0 n, array_slice xs n (len xs))
 
-# By characters.
+# By characters. Its pieces are strings sharing its bytes.
 instance Seq String
     type Elem = Char
+    type Piece = String
     transparent fn uncons s
         if len s.bytes == 0 then None else Some (string_first s, string_rest s)
     transparent fn len s
@@ -511,17 +538,21 @@ instance Seq String
                 auto
             else
                 have len (string_rest s) + 1 == len s
+    transparent fn span p s
+        let rest = string_span p s
+        (string_prefix s (len s.bytes - len rest.bytes), rest)
 
-# The first `count` elements of `from`, sharing its storage: a piece
-# `split` cuts.
+# The first `count` elements of `from`, sharing its storage: the pieces
+# `split` cuts from a sequence whose instance cuts none of its own type.
 export record View s
     from~s
     count~Nat
 
 # Its size is its sequence's and its count's, as a record's: `uncons`
-# makes both smaller.
+# makes both smaller. Its pieces are views of the same sequence.
 instance Seq (View s) : Seq s
     type Elem = Seq.Elem s
+    type Piece = View s
     transparent fn uncons v
         if v.count == 0
             None
@@ -536,27 +567,74 @@ instance Seq (View s) : Seq s
     lemma len_uncons v
         proof
             have Seq.len_uncons v.from
+    transparent fn span p v
+        let (n, rest) = view_span p v.from v.count 0
+        (View v.from n, View rest (v.count - n))
 
 # The pieces of `xs` between the elements satisfying `p`, which are
 # dropped: `k` of them give `k + 1` pieces, empty ones included.
-export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)
+export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)
     decreasing size xs
-    let (n, rest) = split_skip p xs 0
+    let (piece, rest) = span (\x -> not (p x)) xs
     match rest
-        []        -> [View xs n]
-        _ :: more -> View xs n :: split p more
+        []        -> [piece]
+        _ :: more -> piece :: split p more
 
-# How many elements at the front don't satisfy `p`, after `n`, and the
+# How many elements at the front of `xs` satisfy `p`, after `n`, and the
 # rest after them.
-fn split_skip p xs n -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, n~Nat, r~(Nat, s),
-                            match r
-                                (_, rest) -> size rest <= size xs
+fn list_span p xs n -> r : p~(a -> Bool), xs~List a, n~Nat, r~(Nat, List a),
+                           match r
+                               (_, rest) -> size rest <= size xs
     match xs
         []        -> (n, xs)
-        x :: rest -> if p x then (n, xs) else split_skip p rest (n + 1)
+        x :: rest -> if p x then list_span p rest (n + 1) else (n, xs)
+
+# The first `n` elements of `xs` (all of them if it is shorter): its cells,
+# reused where it isn't shared.
+fn list_take n xs -> r : n~Nat, xs~List a, r~List a
+    match xs
+        []        -> []
+        x :: rest -> if n == 0 then [] else x :: list_take (n - 1) rest
+
+# Where the elements of `xs` from `i` on stop satisfying `p`.
+fn array_span p xs i -> r : p~(a -> Bool), xs~Array a, i~Nat, i <= len xs, r~Nat, i <= r, r <= len xs
+    decreasing len xs - i
+    if i == len xs then i else if p xs[i] then array_span p xs (i + 1) else i
+
+# What is left of `s` after the characters at its front satisfying `p`.
+fn string_span p s -> r : p~(Char -> Bool), s~String, r~String, len r.bytes <= len s.bytes, len r <= len s
+    decreasing len s.bytes
+    if len s.bytes == 0
+        s
+    else if p (string_first s)
+        string_span p (string_rest s)
+    else
+        s
+
+# How many of the first `left` elements of `xs` satisfy `p`, after `n`,
+# and the rest after them (`Seq (View s)`'s `span`).
+fn view_span p xs left n -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, left~Nat, n~Nat, r~(Nat, s),
+                                match r
+                                    (k, rest) -> n <= k and k <= n + left and size rest <= size xs
+    decreasing left
+    if left == 0
+        (n, xs)
+    else
+        match xs
+            []        -> (n, xs)
+            x :: rest -> if p x then view_span p rest (left - 1) (n + 1) else (n, xs)
 
 # All but the first element: a slice sharing the array's storage.
 fn array_rest xs -> r : xs~Array a, len xs > 0, r~Array a, len r + 1 == len xs
+    __builtin
+
+# Elements `i` to `j` of `xs`, not `j`: a slice sharing its storage.
+fn array_slice xs i j -> r : xs~Array a, i~Nat, j~Nat, i <= j, j <= len xs, r~Array a, len r == j - i
+    __builtin
+
+# The first `k` bytes of `s`, sharing them: a run-time error unless a
+# character starts at `k` (or `k` is the end).
+fn string_prefix s k -> r : s~String, k~Nat, k <= len s.bytes, r~String, len r.bytes == k
     __builtin
 
 # A non-empty string's first character.
@@ -575,6 +653,8 @@ check string_rest "a" == ""
 check uncons "" == None
 check uncons "€x" == Some (c'€', "x")
 check array_rest b"abc" == b"bc"
+check array_slice b"abc" 1 2 == b"b"
+check string_prefix "€x" 3 == "€"
 
 # Whether `x` comes before `y` by their bytes (`Ord String`).
 fn string_le x y -> r : x~String, y~String, r~Bool

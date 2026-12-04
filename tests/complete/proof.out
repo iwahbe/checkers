@@ -41,7 +41,8 @@ replaces 11:26-11:26
   refl               lemma           export lemma refl x : Ord a, x~a  (documented)
   right_id           lemma           lemma right_id mx : mx~m a  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
-  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)  (documented)
+  span               function        fn span p xs -> r : p~(Elem -> Bool), xs~s, r~(Piece, s),  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   total              lemma           lemma total x y : x~a, y~a  (documented)
   trans              lemma           lemma trans x y z : x~a, y~a, z~a, le x y, le y z  (documented)
@@ -123,7 +124,8 @@ replaces 23:9-23:9
   refl               lemma           export lemma refl x : Ord a, x~a  (documented)
   right_id           lemma           lemma right_id mx : mx~m a  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
-  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)  (documented)
+  span               function        fn span p xs -> r : p~(Elem -> Bool), xs~s, r~(Piece, s),  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   total              lemma           lemma total x y : x~a, y~a  (documented)
   trans              lemma           lemma trans x y z : x~a, y~a, z~a, le x y, le y z  (documented)

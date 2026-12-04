@@ -2279,7 +2279,16 @@ impl<'a> Builder<'a> {
     }
 
     /// The SMT fields of a constructor: (field index, sort), skipping type-valued fields.
+    /// The sorts of constructor `c`'s fields that hold values, as its
+    /// datatype declares them: a class's dictionary's field making a
+    /// clause's dictionary (§9.8) is a stand-in (`made_clause`).
     fn con_fields(&mut self, c: ConId, env: &[Ent]) -> Tx<Vec<(usize, Sort)>> {
+        self.con_fields_as(c, env, false)
+    }
+
+    /// `con_fields`, with a field making a clause's dictionary at its own
+    /// sort where `made` (what reading it gives).
+    fn con_fields_as(&mut self, c: ConId, env: &[Ent], made: bool) -> Tx<Vec<(usize, Sort)>> {
         let fields = self.e.g.cons[c.0 as usize].fields.clone();
         let mut env = env.to_vec();
         let mut out_ = Vec::new();
@@ -2289,6 +2298,11 @@ impl<'a> Builder<'a> {
                     let s = self.type_field_sort(c, k, &env);
                     env.push(Ent::Ty(s, None));
                 }
+                _ if !made && self.made_clause(c, k) => {
+                    self.tuples.insert(0);
+                    out_.push((k, Sort::Tuple(Vec::new())));
+                    env.push(Ent::Term(String::new(), Sort::Tuple(Vec::new())));
+                }
                 ty => {
                     let s = self.sort_of(&env, ty)?;
                     out_.push((k, s.clone()));
@@ -2297,6 +2311,17 @@ impl<'a> Builder<'a> {
             }
         }
         Ok(out_)
+    }
+
+    /// Is field `k` of constructor `c` a class's dictionary's field making
+    /// the dictionary of a clause on one of its class's types (§9.8)? Its
+    /// sort may be the class's own at other types (`Seq Piece` in `Seq`),
+    /// which no datatype can hold: Z3 would make ever larger instances of
+    /// it. So the datatype holds a stand-in, and reading it is a function
+    /// of the dictionary, uninterpreted.
+    fn made_clause(&self, c: ConId, k: usize) -> bool {
+        let ty = self.e.g.cons[c.0 as usize].ty;
+        self.e.class_defs.get(&ty).is_some_and(|cd| cd.clauses.iter().any(|(_, _, f)| *f == k))
     }
 
     fn datatype_decl(&mut self, id: TyId) -> Tx<()> {
@@ -4014,6 +4039,18 @@ impl<'a> Builder<'a> {
                 if *id != self.e.g.cons[c.0 as usize].ty {
                     return Err(self.ill_sorted());
                 }
+                // A clause's dictionary (`made_clause`): a function of the
+                // dictionary, the same for every call.
+                if self.made_clause(*c, *i) {
+                    let fs = self.con_fields_as(*c, &self.sort_env(self.e.g.cons[c.0 as usize].ty, sargs), true)?;
+                    let Some((_, s)) = fs.iter().find(|(k, _)| k == i).cloned() else {
+                        return out("a type-valued field");
+                    };
+                    let Sort::Fun(_, r) = &s else { return out("a clause's dictionary that isn't made") };
+                    let name = sym(&format!("{}@{}", sel_sym(self.e, *c, *i).trim_matches('|'), xs.render(self.e)));
+                    self.funs.insert(name.clone(), format!("(declare-fun {name} ({}) {})", xs.render(self.e), r.render(self.e)));
+                    return Ok((format!("((as const {}) ({name} {xt}))", s.render(self.e)), s));
+                }
                 let fs = self.con_fields(*c, &self.sort_env(self.e.g.cons[c.0 as usize].ty, sargs))?;
                 let Some((_, s)) = fs.iter().find(|(k, _)| k == i).cloned() else {
                     return out("a type-valued field");
@@ -4189,6 +4226,8 @@ impl<'a> Builder<'a> {
         let mut ts = Vec::new();
         for (k, s) in &fs {
             let t = match s {
+                // A clause's dictionary: not held (`made_clause`).
+                _ if self.made_clause(c, *k) => self.term(env, &Tm::Tuple(Vec::new()))?.0,
                 Sort::Fun(..) => self.fun_value(env, &args[np + k], s)?,
                 _ => {
                     let (t, ts) = self.term(env, &args[np + k])?;

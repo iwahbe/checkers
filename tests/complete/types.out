@@ -90,7 +90,8 @@ replaces 16:33-16:33
   neg                function        fn neg x -> r : x~a, r~a
   pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
-  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)  (documented)
+  span               function        fn span p xs -> r : p~(Elem -> Bool), xs~s, r~(Piece, s),  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   zero               function        fn zero -> r : r~a

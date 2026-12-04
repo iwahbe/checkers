@@ -339,6 +339,27 @@ fn assoc_use(class: &str, params: &[String], name: &str, s: Span) -> Expr {
     e
 }
 
+/// The class's types with a default of their own that a function's
+/// signature names (§9.8): its default is checked at those defaults, and
+/// only an instance taking them takes it.
+fn relied_defaults(members: &[ClassMember], constraints: &[Constraint]) -> Vec<(String, Expr)> {
+    let named: Vec<String> = constraints
+        .iter()
+        .filter_map(|c| match c {
+            Constraint::Typed { ty, .. } => Some(vars_and_cons_in(ty)),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    members
+        .iter()
+        .filter_map(|m| match m {
+            ClassMember::Type { name, default: Some(d), .. } if named.contains(&name.name) => Some((name.name.clone(), d.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The dictionary's field holding the class's type `Name` (#133).
 fn assoc_field_name(name: &str) -> String {
     format!("${name}")
@@ -1745,6 +1766,16 @@ impl Elab {
                         }
                         self.default_ref_spans.insert(default_key(&self.cur, &name.name, &f.name), refs.into_inner());
                         let at = self.synthetic_span(f.span);
+                        // Checked at the defaults of the class's types its
+                        // signature names: given, as a type equation is.
+                        let mut cs = cs;
+                        for (tn, dty) in relied_defaults(members, constraints) {
+                            let s = dty.span;
+                            // The default first: it is how the body sees
+                            // the type (§9.3's representative).
+                            let eq = Expr { kind: ExprKind::Binary(Op::EqEq, Box::new(arw.expr(&dty, &[])), Box::new(assoc_use(&name.name, &pnames, &tn, s))), span: s };
+                            cs.push(Constraint::Pred(eq));
+                        }
                         self.default_decls.insert(decls.len(), default_key(&self.cur, &name.name, &f.name));
                         decls.push(Decl {
                             export: Export::No,
@@ -2506,9 +2537,13 @@ impl Elab {
                     // as if written in the instance, with the class's names
                     // for the parameters and the class's signature; what it
                     // does here is reported at the instance's header.
-                    let copy = given.is_none() && default.is_some();
+                    // A default checked at the defaults of the class's types
+                    // it names, at an instance giving one of them: not taken.
+                    let gives = |t: &str| members.iter().any(|m| matches!(m, InstMember::Type { name, .. } if name.name == t));
+                    let relied: Vec<String> = relied_defaults(&all_members, constraints).into_iter().map(|(t, _)| t).filter(|t| gives(t)).collect();
+                    let copy = given.is_none() && default.is_some() && relied.is_empty();
                     let given = given.or_else(|| {
-                        let dflt = default.as_ref()?;
+                        let dflt = default.as_ref().filter(|_| relied.is_empty())?;
                         let module = foreign.clone().unwrap_or_else(|| self.cur.clone());
                         // The class's functions it names (`f`, `C.f`): each
                         // the instance's own where the class's check found it
@@ -2567,11 +2602,16 @@ impl Elab {
                         Some((ps, None, decreasing, body, header, own_name, dflt.transparent))
                     });
                     let Some((iparams, isig, decreasing, body, span, own_name, transparent)) = given else {
-                        self.err(
-                            Diagnostic::error("E0364", format!("`instance {}` doesn't give `{}`", self.mark_written(&self.cur.clone(), &text, true, &[]), self.mark_written(&self.cur.clone(), &name.name, false, &[])), d.span)
-                                .with_label(format!("`{}` missing", self.mark_written(&self.cur.clone(), &name.name, false, &[])))
-                                .with_help(format!("add `fn {} {}` and its body", self.mark_written(&self.cur.clone(), &name.name, false, &[]), params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(" "))),
-                        );
+                        let fname = self.mark_written(&self.cur.clone(), &name.name, false, &[]);
+                        let mut diag = Diagnostic::error("E0364", format!("`instance {}` doesn't give `{fname}`", self.mark_written(&self.cur.clone(), &text, true, &[])), d.span)
+                            .with_label(format!("`{fname}` missing"))
+                            .with_help(format!("add `fn {fname} {}` and its body", params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(" ")));
+                        if default.is_some() && !relied.is_empty() {
+                            let ts = relied.iter().map(|t| format!("`{t}`")).collect::<Vec<_>>().join(" and ");
+                            let (them, gives) = if relied.len() == 1 { ("its default", "gives") } else { ("their defaults", "gives") };
+                            diag = diag.with_note(format!("the class's `{fname}` is for {them} {ts}, and this instance {gives} {ts}"));
+                        }
+                        self.err(diag);
                         bad = true;
                         continue;
                     };

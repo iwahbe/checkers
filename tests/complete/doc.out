@@ -59,6 +59,7 @@ replaces 1:68-1:70
   refl               function        
   right_id           function        
   size               function        
+  span               function        
   split              function        
   sub                function        
   total              function        
