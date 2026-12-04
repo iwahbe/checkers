@@ -3979,11 +3979,11 @@ impl Elab {
 
     /// A comparison just made waits for a dictionary (#133): remember it,
     /// to make again once the dictionary is found.
-    pub fn note_postponed(&mut self, lvl: usize, expected: &Val, actual: &Val, span: Span, names: Names) {
+    pub fn note_postponed(&mut self, lvl: usize, expected: &Val, actual: &Val, span: Span, names: Names, what: &str) {
         let any = !self.g.postponed.borrow().is_empty();
         if any {
             self.g.postponed.borrow_mut().clear();
-            self.waiting.push((lvl, expected.clone(), actual.clone(), span, names, true));
+            self.waiting.push((lvl, expected.clone(), actual.clone(), span, names, Some(what.to_string())));
         }
     }
 
@@ -4029,6 +4029,23 @@ impl Elab {
         t.map_sub(|x, n| self.reduce_assoc(lvl + n, x))
     }
 
+    /// The comparisons still waiting for a dictionary, once nothing else
+    /// can tell its type: a class's type at an unknown type compared with it
+    /// at another, `C.Name ?u` with `C.Name s`, is taken at that type, `?u`
+    /// is `s` (§9.8). Then the instances it tells are found, and what
+    /// waited for them is compared.
+    pub fn default_class_types(&mut self) {
+        if self.waiting.is_empty() && self.g.postponed.borrow().is_empty() {
+            return;
+        }
+        self.g.class_types_by_args.set(true);
+        self.retry_waiting(false);
+        self.g.class_types_by_args.set(false);
+        self.solve_instances(false);
+        self.retry_waiting(false);
+        self.solve_wanted(false);
+    }
+
     /// Make again the comparisons that waited for a dictionary. One that
     /// still waits at the `last` try is dropped: its dictionary's type was
     /// never known, which its use reports (E0285).
@@ -4038,7 +4055,7 @@ impl Elab {
         let strays: Vec<(usize, Val, Val)> = self.g.postponed.borrow_mut().drain(..).collect();
         for (l, a, b) in strays {
             let names = (0..l).map(|k| Name::from(format!("#{k}"))).collect();
-            self.waiting.push((l, a, b, self.name_span, names, false));
+            self.waiting.push((l, a, b, self.name_span, names, None));
         }
         for (l, a, b, span, names, directed) in std::mem::take(&mut self.waiting) {
             let mut r = unify(&self.g, l, &a, &b);
@@ -4061,7 +4078,7 @@ impl Elab {
                 // Expected and found: which way a value may go between a
                 // class's type with a base type and others (#360), now
                 // that its dictionary is known.
-                Ok(()) if directed && (self.based_inside(&a, l) || self.based_inside(&b, l)) => {
+                Ok(()) if directed.is_some() && (self.based_inside(&a, l) || self.based_inside(&b, l)) => {
                     let mut cx = Cx::default();
                     for n in names.to_vec() {
                         cx.bind(&n, Val::Error, Mult::Zero);
@@ -4081,7 +4098,12 @@ impl Elab {
                 Err(_) => {
                     let e = crate::core::show_marked(&self.g, &names.to_vec(), &self.reduce_assoc(l, &quote(&self.g, l, &a)));
                     let f = crate::core::show_marked(&self.g, &names.to_vec(), &self.reduce_assoc(l, &quote(&self.g, l, &b)));
-                    self.err(Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{f}`"), span));
+                    let mut d = Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{f}`"), span);
+                    // Expected and found, at what was checked.
+                    if let Some(what) = &directed {
+                        d = d.with_label(format!("{what} has type `{f}`"));
+                    }
+                    self.err(d);
                 }
             }
         }
