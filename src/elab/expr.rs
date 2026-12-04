@@ -157,7 +157,11 @@ impl Elab {
         if matches!(&e.kind, ExprKind::Var(n) if n == super::classes::FIND_DICT) {
             let mt = self.fresh_meta(cx);
             let mv = self.eval(cx, &mt);
+            let before = self.inst_reqs.len();
             self.note_dict(cx, &mv, &exp, e.span);
+            if let Some(r) = self.inst_reqs.get_mut(before) {
+                r.delayed = true;
+            }
             return mt;
         }
         // A name where a type is expected is the type, not a record's

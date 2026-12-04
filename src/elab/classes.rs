@@ -215,12 +215,24 @@ fn type_preds(constraints: &[Constraint]) -> (Option<&Ident>, Vec<&Expr>) {
     let preds = constraints
         .iter()
         .filter_map(|c| match c {
-            Constraint::Pred(e) if !is_clause_shape(e) => Some(e),
+            Constraint::Pred(e) if !is_clause_shape(e) && !is_type_eq(e) => Some(e),
             Constraint::Named(_, e) => Some(e),
             _ => None,
         })
         .collect();
     (binder, preds)
+}
+
+/// A type equation between a class's types (§9.8): `A == B` with a side
+/// that is a class's type, by how it is written (`Item`, `C.Item Part`).
+fn is_type_eq(e: &Expr) -> bool {
+    let ExprKind::Binary(crate::syntax::token::Op::EqEq, a, b) = &e.kind else { return false };
+    let typeish = |x: &Expr| match &x.kind {
+        ExprKind::Con(_) => true,
+        ExprKind::App(f, _) => matches!(&f.kind, ExprKind::Field(q, _) if matches!(q.kind, ExprKind::Con(_))),
+        _ => false,
+    };
+    typeish(a) || typeish(b)
 }
 
 /// The base types of a class's type (#360): the types of its predicates'
@@ -437,6 +449,9 @@ pub struct InstReq {
     pub of_type: Option<TyId>,
     /// Asked in the signature of an instance's function or dictionary.
     pub instance_sig: Option<DefId>,
+    /// An instance's dictionary's clause on its class's type (#176), made
+    /// when asked for: it may be the instance's own, which is no call.
+    pub delayed: bool,
 }
 
 /// A dictionary found through a refinement alias (#226): the instance of
@@ -1920,6 +1935,11 @@ impl Elab {
                         );
                         Expr { kind: ExprKind::Unit, span: e.span }
                     };
+                    // Made when generic code asks for it (`() -> D Name`):
+                    // an instance's dictionary may hold its own, where the
+                    // clause is of the class itself (`Seq Piece` in `Seq`).
+                    let unit = Expr { kind: ExprKind::Unit, span: e.span };
+                    let ty = Expr { kind: ExprKind::Arrow(Box::new(unit), Box::new(ty)), span: e.span };
                     clause_fields.push(ast::Field { name: ident(&clause_field_name(&t.name, k), e.span), mult: ast::Mult::Many, ty, preds: Vec::new(), span: e.span });
                 }
                 _ => {}
@@ -2861,13 +2881,16 @@ impl Elab {
         // given, reported at `type Name = T` (or the header, for a default).
         for (tn, _) in type_clauses(&all_members) {
             let at = given_types.iter().find(|(n, _, _)| *n == tn).map(|(_, _, s)| *s).unwrap_or(header);
-            body = app(body, var(FIND_DICT, at));
+            let found = var(FIND_DICT, at);
+            let delayed = Expr { kind: ExprKind::Lambda(vec![ast::Pattern { kind: ast::PatKind::Wild, span: at }], Box::new(found)), span: at };
+            body = app(body, delayed);
         }
         for cm in &cmembers {
             if let ClassMember::Fn { name, .. } = cm {
                 body = app(body, var(&gen(&name.name), sp));
             }
         }
+        self.inst_type_spans.insert(text.clone(), (header, given_types.iter().map(|(n, _, s)| (n.clone(), *s)).collect()));
         let mut cs = ctx_preds.clone();
         let dict_ty = tys.iter().fold(con(key, sp), |f, t| app(f, t.clone()));
         cs.push(Constraint::Typed { name: ident("$dict", sp), mult: ast::Mult::Many, ty: dict_ty });
@@ -2909,6 +2932,9 @@ impl Elab {
                 continue;
             };
             // Its types' clauses' dictionaries: fields after its types (#176).
+            // Registered first, so a clause of the class itself is found.
+            let def = ClassDef { module: self.cur.clone(), name, params, members: members.clone(), tid, span, clauses: Vec::new() };
+            self.class_defs.insert(tid, def);
             let tnames = type_names(&members);
             let clauses = type_clauses(&members)
                 .iter()
@@ -2918,9 +2944,16 @@ impl Elab {
                     Some((ty, self.class_clause(e)?, tnames.len() + j))
                 })
                 .collect();
-            let def = ClassDef { module: self.cur.clone(), name, params, members, tid, span, clauses };
+            let mut def = self.class_defs.remove(&tid).unwrap();
+            def.clauses = clauses;
             self.register_assoc(&def);
             self.class_defs.insert(tid, def);
+            // Its dictionary's fields, before its constructor is elaborated.
+            let nfields = m.decls.iter().find_map(|d| match &d.kind {
+                DeclKind::Record { name: n, fields, .. } if self.class_defs[&tid].name == n.name => Some(fields.len()),
+                _ => None,
+            });
+            self.register_class_type_eqs(tid, nfields.unwrap_or(0));
         }
         for (k, (o, id)) in self.decl_origin.clone().iter().zip(ids).enumerate() {
             match (o, id) {
@@ -2957,6 +2990,116 @@ impl Elab {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// The type equations between class `tid`'s types (§9.8): each a
+    /// rewrite of the side reached through more clauses into the other,
+    /// for generic code (`Globals::class_type_eqs`), and an equation of the
+    /// dictionary's constructor, wanted at each instance (E0294).
+    fn register_class_type_eqs(&mut self, tid: TyId, nfields: usize) {
+        let cd = self.class_defs[&tid].clone();
+        let Some(&c0) = self.g.tys[tid.0 as usize].ctors.first() else { return };
+        let np = self.g.arity_ty(tid);
+        let arity = np + nfields;
+        let tnames = cd.types();
+        for m in &cd.members {
+            let ClassMember::Type { name: tn, constraints, .. } = m else { continue };
+            for c in constraints {
+                let Constraint::Pred(e) = c else { continue };
+                if !is_type_eq(e) {
+                    continue;
+                }
+                let ExprKind::Binary(_, a, b) = &e.kind else { continue };
+                let sides = [a, b].map(|x| self.class_type_path(&cd, x));
+                let [Some(l), Some(r)] = sides else {
+                    let bad = if sides[0].is_none() { a } else { b };
+                    let help = match tnames.first() {
+                        Some(t) => format!("each side is one of the class's types (`{t}`), or a class's type of one of them through a clause on it"),
+                        None => "each side is one of the class's types, or a class's type of one of them through a clause on it".into(),
+                    };
+                    self.err(
+                        Diagnostic::error("E0370", format!("a type equation on `{}` relates the class's types", tn.name), bad.span)
+                            .with_label("not one of the class's types")
+                            .with_help(help),
+                    );
+                    continue;
+                };
+                // Wanted at each instance: over the dictionary's type's
+                // parameters and its fields.
+                let tm = |path: &[(TyId, usize)]| {
+                    let (_, t0) = path[0];
+                    let mut at = Tm::Var(arity - 1 - (np + t0));
+                    let mut class = tid;
+                    let mut ty = t0;
+                    let mut con = c0;
+                    for (k, &(next, t)) in path.iter().enumerate().skip(1) {
+                        let field = self.class_defs[&class].clauses.iter().find(|(u, ck, _)| *u == ty && *ck == next).map(|x| x.2).unwrap();
+                        let dict = if k == 1 { Tm::Var(arity - 1 - (np + field)) } else { Tm::Field(Rc::new(at.clone()), con, field, crate::core::Pos::NONE) };
+                        let dict = Tm::App(Rc::new(dict), Rc::new(Tm::Tuple(Vec::new())), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
+                        con = self.g.tys[next.0 as usize].ctors[0];
+                        at = Tm::Field(Rc::new(dict), con, t, crate::core::Pos::NONE);
+                        class = next;
+                        ty = t;
+                    }
+                    at
+                };
+                // The path from the class's own dictionary.
+                let steps = |path: &[(TyId, usize)]| {
+                    let mut out = Vec::new();
+                    let mut class = tid;
+                    let mut con = c0;
+                    let mut ty = path[0].1;
+                    for &(next, t) in &path[1..] {
+                        let field = self.class_defs[&class].clauses.iter().find(|(u, ck, _)| *u == ty && *ck == next).map(|x| x.2).unwrap();
+                        out.push(crate::core::PathStep::Field(con, field));
+                        out.push(crate::core::PathStep::Make);
+                        class = next;
+                        con = self.g.tys[next.0 as usize].ctors[0];
+                        ty = t;
+                    }
+                    out.push(crate::core::PathStep::Field(con, ty));
+                    out
+                };
+                let text = self.src_text(e.span);
+                self.con_teqs.entry(c0).or_default().push(super::tyeq::TyEq { lhs: tm(&l), rhs: tm(&r), text, span: e.span });
+                let side = |p: &[(TyId, usize)], x: &Expr| (tnames[p[0].1].clone(), p[0].1, (p.len() > 1).then(|| self.src_text(x.span)));
+                let sides = [side(&l, a), side(&r, b)];
+                self.class_teqs.entry(c0).or_default().push(super::tyeq::ClassTeq { on: tn.name.clone(), sides });
+                // The side reached through more clauses is the other; through
+                // as many, the one with later types.
+                let order = |p: &[(TyId, usize)]| (p.len(), p.iter().map(|x| x.1).collect::<Vec<_>>());
+                let (long, short) = match order(&l).cmp(&order(&r)) {
+                    std::cmp::Ordering::Greater => (l, r),
+                    std::cmp::Ordering::Less => (r, l),
+                    std::cmp::Ordering::Equal => continue,
+                };
+                let mut long = steps(&long);
+                let Some(crate::core::PathStep::Field(lc, li)) = long.pop() else { continue };
+                self.g.class_type_eqs.entry((lc, li)).or_default().push((long, steps(&short)));
+            }
+        }
+    }
+
+    /// A side of a type equation between class `cd`'s types: the class's
+    /// type `Name` (its index), then each class's type of it, through a
+    /// clause on it (`C.Item Part`: `C` and its type's index).
+    fn class_type_path(&self, cd: &ClassDef, e: &Expr) -> Option<Vec<(TyId, usize)>> {
+        match &e.kind {
+            ExprKind::Con(n) => Some(vec![(cd.tid, cd.types().iter().position(|t| t == n)?)]),
+            ExprKind::App(f, x) => {
+                let ExprKind::Field(q, n) = &f.kind else { return None };
+                let class = self.class_named(q, None)?;
+                let mut path = self.class_type_path(cd, x)?;
+                // The clause on the type before it, in its class.
+                let &(prev, ty) = path.last()?;
+                if !self.class_defs.get(&prev)?.clauses.iter().any(|(u, ck, _)| *u == ty && *ck == class) {
+                    return None;
+                }
+                path.push((class, self.class_defs.get(&class)?.types().iter().position(|t| *t == n.name)?));
+                Some(path)
+            }
+            _ => None,
         }
     }
 
@@ -3631,7 +3774,7 @@ impl Elab {
             }
         }
         // Using an instance of this module: a call, for termination (#615).
-        if inst.module == self.cur && !req.in_spec {
+        if inst.module == self.cur && !req.in_spec && !req.delayed {
             if let Some(caller) = req.owner {
                 self.calls.push(CallRec { caller, callee: inst.def, args: Vec::new(), same: Vec::new(), span: req.span, conds: Vec::new(), through: None });
             }
@@ -3651,7 +3794,9 @@ impl Elab {
         let cd = self.class_defs.get(&self.g.cons[c.0 as usize].ty)?;
         let (_, _, field) = cd.clauses.iter().find(|(t, k, _)| *t == *i && *k == class)?;
         let base = Val::Neutral(h.clone(), Rc::new(sp[..sp.len() - 1].to_vec()));
-        Some(Tm::Field(Rc::new(quote(&self.g, lvl, &base)), *c, *field, crate::core::Pos::NONE))
+        // The field makes it when asked (`() -> D Name`).
+        let made = Tm::Field(Rc::new(quote(&self.g, lvl, &base)), *c, *field, crate::core::Pos::NONE);
+        Some(Tm::App(Rc::new(made), Rc::new(Tm::Tuple(Vec::new())), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE))
     }
 
     /// The instances a request still waiting could mean, as written
@@ -4185,6 +4330,7 @@ impl Elab {
             cx: (self.in_spec == 0).then(|| cx.clone()),
             of_type: None,
             instance_sig: self.instance_sig,
+            delayed: false,
         });
     }
 }
