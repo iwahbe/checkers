@@ -1,0 +1,37 @@
+error[E0450]: cannot prove lemma `sealed_here`
+  --> package_visible.ck:20:13
+   |
+20 |     ensures g.sealed x == x + 1
+   |             ^^^^^^^^^^^^^^^^^^^ `g.sealed x == x + 1`
+   = note: `g.sealed` is sealed in `package_visible.geometry`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0247]: `Token` is abstract: its constructor is private to module `package_visible.geometry`
+  --> package_visible.ck:28:5
+   |
+28 |     Token 1
+   |     ^^^^^
+   = help: use the functions module `package_visible.geometry` gives its package for `Token`
+
+error[E0206]: module `package_visible.geometry` has no export named `hidden`
+  --> package_visible.ck:30:9
+   |
+30 | check g.hidden 1 == 1
+   |         ^^^^^^
+   = help: `package_visible.geometry` keeps `hidden` private; mark it `internal` there to use it here
+
+error[E0206]: module `package_visible.geometry` has no export named `Square`
+  --> package_visible.ck:31:9
+   |
+31 | check g.Square 2 == g.Square 2
+   |         ^^^^^^
+   = help: `package_visible.geometry` keeps `Shape` private; mark it `internal` there to use its constructor `Square` here
+
+error[E0206]: module `package_visible.geometry` has no export named `Square`
+  --> package_visible.ck:31:23
+   |
+31 | check g.Square 2 == g.Square 2
+   |                       ^^^^^^
+   = help: `package_visible.geometry` keeps `Shape` private; mark it `internal` there to use its constructor `Square` here
+
+package_visible.ck: 5 errors, 0 warnings

@@ -22,18 +22,18 @@ fn whole b -> r : b~Bytes, r~Option Nat
         None           -> None
 
 # A whole number, as a `Nat`.
-export fn nat_of j -> r : j~Json, r~Option Nat
+internal fn nat_of j -> r : j~Json, r~Option Nat
     match j
         Num d -> whole (string.bytes (decimal.render d))
         _     -> None
 
-export fn num n -> j : n~Nat, j~Json
+internal fn num n -> j : n~Nat, j~Json
     Num (decimal.of_int n)
 
 # ── Objects ──────────────────────────────────────────────────────────────────
 
 # The value of `key` in an object.
-export partial fn get key j -> r : key~String, j~Json, r~Option Json
+internal partial fn get key j -> r : key~String, j~Json, r~Option Json
     match j
         Obj fields -> find key fields
         _          -> None
@@ -44,7 +44,7 @@ partial fn find key fields -> r : key~String, fields~List (String, Json), r~Opti
         (k, v) :: rest -> if k == key then Some v else find key rest
 
 # The value at a path of keys.
-export partial fn at keys j -> r : keys~List String, j~Json, r~Option Json
+internal partial fn at keys j -> r : keys~List String, j~Json, r~Option Json
     match keys
         []        -> Some j
         k :: rest ->
@@ -52,19 +52,19 @@ export partial fn at keys j -> r : keys~List String, j~Json, r~Option Json
                 Some v -> at rest v
                 None   -> None
 
-export partial fn str_at keys j -> r : keys~List String, j~Json, r~Option String
+internal partial fn str_at keys j -> r : keys~List String, j~Json, r~Option String
     match at keys j
         Some (Str s) -> Some s
         _            -> None
 
-export partial fn nat_at keys j -> r : keys~List String, j~Json, r~Option Nat
+internal partial fn nat_at keys j -> r : keys~List String, j~Json, r~Option Nat
     match at keys j
         Some v -> nat_of v
         None   -> None
 
 # An object from pairs whose keys are known to differ; a repeated key keeps
 # its first value.
-export partial fn obj pairs -> j : pairs~List (String, Json), j~Json
+internal partial fn obj pairs -> j : pairs~List (String, Json), j~Json
     Obj (dedup pairs [])
 
 partial fn dedup pairs seen -> r : pairs~List (String, Json), seen~List (String, Json),
@@ -106,7 +106,7 @@ fn skip_spaces b -> r : b~Bytes, r~Bytes
         []        -> b
 
 # What reading a message gave.
-export enum Incoming
+internal enum Incoming
     Message m     : m~Json
     Malformed why : why~String
     Closed
@@ -129,7 +129,7 @@ partial fn headers found f -> r : found~Option Nat, f~File, r~Io (Option (Option
                         None   -> headers found f
 
 # The next message on `f`.
-export partial fn read f -> r : f~File, r~Io (Incoming, File)
+internal partial fn read f -> r : f~File, r~Io (Incoming, File)
     do
         (h, f) <- headers None f
         match h
@@ -146,7 +146,7 @@ export partial fn read f -> r : f~File, r~Io (Incoming, File)
                                 Err _ -> pure (Malformed "a message that isn't JSON", f)
 
 # Write `v` as a message, at once: the client is waiting for it.
-export fn write v f -> r : v~Json, f~File, r~Io (Result IoError Unit, File)
+internal fn write v f -> r : v~Json, f~File, r~Io (Result IoError Unit, File)
     let body = string.bytes (json.render v)
     let head = string.bytes string.format"Content-Length: {len body}\r\n\r\n"
     do
@@ -155,12 +155,12 @@ export fn write v f -> r : v~Json, f~File, r~Io (Result IoError Unit, File)
             Ok _  -> files.flush f
             Err e -> pure (Err e, f)
 
-export partial fn response id result -> j : id~Json, result~Json, j~Json
+internal partial fn response id result -> j : id~Json, result~Json, j~Json
     obj [("jsonrpc", Str "2.0"), ("id", id), ("result", result)]
 
-export partial fn error_response id code message -> j : id~Json, code~Int, message~String, j~Json
+internal partial fn error_response id code message -> j : id~Json, code~Int, message~String, j~Json
     let e = obj [("code", Num (decimal.of_int code)), ("message", Str message)]
     obj [("jsonrpc", Str "2.0"), ("id", id), ("error", e)]
 
-export partial fn notification method params -> j : method~String, params~Json, j~Json
+internal partial fn notification method params -> j : method~String, params~Json, j~Json
     obj [("jsonrpc", Str "2.0"), ("method", Str method), ("params", params)]

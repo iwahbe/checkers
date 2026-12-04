@@ -18,14 +18,14 @@ import std.list
 import ck.manifest (Version, Source, Git, Path, Dep, Manifest, Locked, Pinned, PinnedGit, PinnedPath, PackageName)
 
 # What resolving needs.
-export record Caps
+internal record Caps
     fs~Fs
     env~Env
     proc~Proc
     term~Term
 
 # A package of the build: its directory and the packages it may import.
-export record Package
+internal record Package
     name~PackageName
     dir~String
     uses~List PackageName
@@ -68,7 +68,7 @@ fn absolute s : s~String
     len b > 0 and b[0] == '/'
 
 # `d` relative to `base`, tidied.
-export partial fn join base d -> r : base~String, d~String, r~String
+internal partial fn join base d -> r : base~String, d~String, r~String
     let whole = if absolute d then d else base ++ "/" ++ d
     let parts = tidy (split (string.bytes whole) 0 0 []) []
     let body = list.join "/" parts
@@ -108,7 +108,7 @@ partial fn read_line path c -> r : path~String, c~Caps, r~Io (Option String)
 # `$XDG_CACHE_HOME/checkers/packages`, else `~/.cache/…`. The directory is
 # given to `ckc` as an argument, so it must be text: a variable's value that
 # isn't UTF-8 is an error that shows it.
-export partial fn cache c -> r : c~Caps, r~Io (Result String String)
+internal partial fn cache c -> r : c~Caps, r~Io (Result String String)
     do
         xdg <- env.get b"XDG_CACHE_HOME" c.env
         match xdg
@@ -169,8 +169,8 @@ partial fn clone url rev tmp c -> r : url~String, rev~String, tmp~String, c~Caps
 
 # `name` at version `v`: its directory and commit. `known` is the commit if
 # the lock file or the cache already says which it is.
-export partial fn fetch name url v known c -> r : name~PackageName, url~String, v~Version, known~Option String,
-                                                  c~Caps, r~Io (Result String (String, String))
+internal partial fn fetch name url v known c -> r : name~PackageName, url~String, v~Version, known~Option String,
+                                                    c~Caps, r~Io (Result String (String, String))
     do
         cached <- cache c
         match cached
@@ -319,7 +319,7 @@ partial fn locked lock name url v -> r : lock~List Locked, name~PackageName, url
                 PinnedGit u w k -> if l.name == name and u == url and w == v then Some k else locked rest name url v
                 PinnedPath _    -> locked rest name url v
 
-export partial fn read_manifest dir c -> r : dir~String, c~Caps, r~Io (Result String Manifest)
+internal partial fn read_manifest dir c -> r : dir~String, c~Caps, r~Io (Result String Manifest)
     let path = if dir == "." then "checkers.json" else dir ++ "/checkers.json"
     do
         read <- files.read (string.bytes path) c.fs
@@ -334,7 +334,7 @@ partial fn needs m base -> r : m~Manifest, base~String, r~List Need
     list.map (\d -> Need d base m.name) m.deps
 
 # This `checkers`'s version: a package's `toolchain` may not be newer.
-export let TOOLCHAIN = Version 0 1 0
+internal let TOOLCHAIN = Version 0 1 0
 
 # Visit every package version reached from `todo` (Go's minimal version
 # selection reads every manifest it reaches).
@@ -438,7 +438,7 @@ partial fn build_list todo nodes acc -> r : todo~List PackageName, nodes~List No
                         build_list (rest ++ uses) nodes (Package name n.dir uses n.pin :: acc)
 
 # The root package's manifest, its lock file, and its packages.
-export record Build
+internal record Build
     root~Manifest
     packages~List Package
 
@@ -496,12 +496,12 @@ partial fn write_lock root ps c -> r : root~String, ps~List Package, c~Caps, r~I
 
 # Read `checkers.json` in the current directory, resolve and fetch its
 # dependencies, and update `checkers.lock`.
-export partial fn resolve c -> r : c~Caps, r~Io (Result String Build)
+internal partial fn resolve c -> r : c~Caps, r~Io (Result String Build)
     resolve_in "." c
 
 # The same for the package in `root`. Paths in its manifest and lock are
 # relative to `root`; its packages' directories, to the current directory.
-export partial fn resolve_in root c -> r : root~String, c~Caps, r~Io (Result String Build)
+internal partial fn resolve_in root c -> r : root~String, c~Caps, r~Io (Result String Build)
     do
         read <- read_manifest root c
         match read
@@ -546,5 +546,5 @@ fn uses_flag name uses -> r : name~String, uses~List PackageName, r~List String
         _  -> ["--uses", name ++ "=" ++ list.join "," uses]
 
 # The flags that tell `ckc` about the build's packages (#608).
-export partial fn flags b -> r : b~Build, r~List String
+internal partial fn flags b -> r : b~Build, r~List String
     package_flags b.packages ++ uses_flag "." (list.map dep_name b.root.deps)

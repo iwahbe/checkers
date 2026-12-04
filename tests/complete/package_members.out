@@ -1,0 +1,4 @@
+== line 8, column 12
+replaces 8:12-8:12
+  area               function        export fn area w h -> a : w~Nat, h~Nat, a~Nat
+  twice              function        internal fn twice x -> y : x~Nat, y~Nat

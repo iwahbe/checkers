@@ -2,7 +2,7 @@
 # by name, used unqualified or qualified (E0204, E0206, E0221). The module is
 # in this package, so the help says what to change there: for a constructor
 # of an abstract type, dropping `abstract`; for a constructor of a type that
-# isn't exported, exporting the type.
+# isn't exported, marking the type `internal`.
 module private_name
 
 import private.shapes (area, perimeter, Size)

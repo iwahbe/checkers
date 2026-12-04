@@ -229,7 +229,8 @@ impl Elab {
             return true;
         }
         match self.modules.get(m) {
-            Some(info) => !(if is_type { info.exported_types.contains(&name) } else { info.exported_values.contains(&name) }),
+            // Seen from no other module: neither exported nor `internal`.
+            Some(info) => !info.shows(&name, is_type, true),
             None => false,
         }
     }

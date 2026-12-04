@@ -58,6 +58,10 @@ pub struct ModuleInfo {
     pub values: HashMap<String, Sym>,
     pub exported_types: HashSet<String>,
     pub exported_values: HashSet<String>,
+    /// Names declared `internal` (§6 rule 10): seen like exports by the
+    /// package's other modules, private outside it.
+    pub internal_types: HashSet<String>,
+    pub internal_values: HashSet<String>,
     /// Unqualified names brought in by imports.
     pub import_types: HashMap<String, Sym>,
     pub import_values: HashMap<String, Sym>,
@@ -65,6 +69,48 @@ pub struct ModuleInfo {
     pub qualifiers: HashMap<String, String>,
     /// Qualifiers of imports that failed: their uses are already reported.
     pub failed_imports: HashSet<String>,
+}
+
+impl ModuleInfo {
+    /// Whether another module sees the type (`ty_ns`) or value `name`
+    /// this module declares: exported, or `internal` and seen from a
+    /// module of the same package (§6 rule 10).
+    pub fn shows(&self, name: &str, ty_ns: bool, same_package: bool) -> bool {
+        let (exported, internal) =
+            if ty_ns { (&self.exported_types, &self.internal_types) } else { (&self.exported_values, &self.internal_values) };
+        exported.contains(name) || same_package && internal.contains(name)
+    }
+
+    /// Whether `name` is `internal` here, as a type (`ty_ns`) or value.
+    pub fn is_internal(&self, name: &str, ty_ns: bool) -> bool {
+        if ty_ns { self.internal_types.contains(name) } else { self.internal_values.contains(name) }
+    }
+}
+
+/// Who sees a declaration outside its module (§6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Vis {
+    Private,
+    /// `internal`: the package's other modules (§6 rule 10).
+    Package,
+    /// `export`: every importer.
+    Public,
+}
+
+impl Vis {
+    pub fn of(d: &crate::syntax::ast::Decl) -> Vis {
+        match (d.export, d.internal) {
+            (crate::syntax::ast::Export::No, _) => Vis::Private,
+            (_, true) => Vis::Package,
+            (_, false) => Vis::Public,
+        }
+    }
+
+    /// The same, for what a declaration's visibility gives its
+    /// constructors: none, where its type is abstract.
+    pub fn unless(self, hidden: bool) -> Vis {
+        if hidden { Vis::Private } else { self }
+    }
 }
 
 /// The binder of explicit parameter `k`, given the leading implicit
@@ -4044,8 +4090,10 @@ impl Elab {
             _ => "fields are",
         };
         let name = self.named_ty(t);
+        // An `internal abstract` type's functions are its package's (§6 rule 10).
+        let gives = if self.modules.get(&m).is_some_and(|mi| mi.is_internal(&ti.name, true)) { "gives its package" } else { "exports" };
         Diagnostic::error("E0247", format!("`{name}` is abstract: its {what} private to module `{m}`"), span)
-            .with_help(format!("use the functions module `{m}` exports for `{name}`"))
+            .with_help(format!("use the functions module `{m}` {gives} for `{name}`"))
     }
 
     pub fn module(&self) -> &ModuleInfo {
