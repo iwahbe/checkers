@@ -1414,10 +1414,8 @@ impl Elab {
     /// `Seq.size` of occurrence `occ`, a measure to guess for the
     /// function (§5.3): `call`, `uncons` applied to it, with `size` for
     /// `uncons` (the two take the same implicit arguments).
-    fn note_seq_size(&mut self, cx: &Cx, call: &Tm, occ: usize) {
+    fn note_seq_size(&mut self, cx: &Cx, call: &Tm, occ: usize, size: DefId) {
         let Some(f) = self.cur_fn else { return };
-        let Some(prelude) = self.modules.get("std.prelude") else { return };
-        let Some(Sym::Def(size)) = prelude.values.get("size").copied() else { return };
         fn head_to(t: &Tm, to: DefId) -> Option<Tm> {
             match t {
                 Tm::App(a, b, i, m, at) => Some(Tm::App(Rc::new(head_to(a, to)?), b.clone(), *i, *m, *at)),
@@ -1439,6 +1437,24 @@ impl Elab {
     fn compile_seq(&mut self, cx: &mut Cx, rows: Vec<Row>, occ: usize, m: DefId, expected: &Val, tail: bool) -> Tm {
         let span = self.match_span;
         let occ_ty = cx.ty_of(occ);
+        // In a default an instance takes (#338): where the class's check
+        // found `uncons` at the class's parameter, the instance's own, as
+        // for one written there; its `size` for the measure.
+        let own = self.copied_from.get(&(self.cur.clone(), span.start)).filter(|(key, orig, _)| self.own_refs.contains(&(key.clone(), *orig))).and_then(|(_, _, inst)| {
+            let def = |n: &str| match self.resolve(&format!("{inst}.{n}"), false) {
+                Some(Sym::Def(d)) => Some(d),
+                _ => None,
+            };
+            Some((def("uncons")?, def("size")?))
+        });
+        let size = match own {
+            Some((_, size)) => Some(size),
+            None => match self.modules.get("std.prelude").and_then(|p| p.values.get("size").copied()) {
+                Some(Sym::Def(size)) => Some(size),
+                _ => None,
+            },
+        };
+        let m = own.map_or(m, |(uncons, _)| uncons);
         let (f, fty) = self.sym_term(cx, Sym::Def(m), span);
         self.name_span = span;
         let (f, fty) = self.insert(cx, f, fty);
@@ -1447,7 +1463,9 @@ impl Elab {
         // type (`Char` for a string), which the patterns' variables have.
         self.solve_instances(false);
         let rty = self.reduce_type(&rty);
-        self.note_seq_size(cx, &call, occ);
+        if let Some(size) = size {
+            self.note_seq_size(cx, &call, occ, size);
+        }
         let start = cx.lvl();
         let v = self.eval(cx, &call);
         let tyt = quote(&self.g, cx.lvl(), &rty);

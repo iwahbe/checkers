@@ -1321,6 +1321,11 @@ pub struct Elab {
     /// dictionary is the class's own clause (at the class's parameter): its
     /// `default_key` and the reference's span.
     pub own_refs: HashSet<(String, Span)>,
+    /// A copied default's spans (#338), by module and start: the default
+    /// (its key), the span it copies, and the instance (its declaration's
+    /// name, which its functions' names start with), for what the copy
+    /// calls with no name written (a sequence pattern's `uncons`, §9.8).
+    pub copied_from: HashMap<(String, u32), (String, Span, String)>,
     /// Each reference of a copied default to a class's function: its
     /// default's key, its span in the class, the instance's own function,
     /// and the class's (through the dictionary).
@@ -1635,6 +1640,7 @@ impl Elab {
             failed_defaults: HashSet::new(),
             default_ref_spans: HashMap::new(),
             own_refs: HashSet::new(),
+            copied_from: HashMap::new(),
             default_refs: Vec::new(),
             copy_diags: Vec::new(),
             refined_inst_fns: HashSet::new(),

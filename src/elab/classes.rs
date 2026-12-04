@@ -2556,6 +2556,9 @@ impl Elab {
                             })
                             .collect();
                         self.default_refs.extend(entries);
+                        for (orig, copy) in &spans {
+                            self.copied_from.insert((self.cur.clone(), copy.start), (dkey.clone(), *orig, text.clone()));
+                        }
                         let own_name = self.synthetic_span(header);
                         Some((ps, None, decreasing, body, header, own_name, dflt.transparent))
                     });

@@ -973,13 +973,21 @@ impl Elab {
     /// Set up guessing a measure for a recursive group with none written
     /// (#641): every member a total function, every recursive call a full
     /// call, and candidates for each. False if it can't be.
+    /// Is `inner` within `outer`? In a default an instance takes (#338),
+    /// each span is one of its own: compared as the spans it copies.
+    fn span_within(&self, inner: Span, outer: Span) -> bool {
+        let orig = |s: Span| self.copied_from.get(&(self.cur.clone(), s.start)).map_or(s, |c| c.1);
+        let (i, o) = (orig(inner), orig(outer));
+        i == o || o.start <= i.start && i.end <= o.end
+    }
+
     fn guess_measure(&self, members: &[DefId], metas: &[FnMeta], inner: &[&CallRec], rec_calls: &[NotedCall], prefer: Vec<Span>) -> Option<GuessGroup> {
         if metas.iter().any(|m| m.partial || m.decreasing) {
             return None;
         }
         let calls: Vec<&NotedCall> = rec_calls.iter().filter(|c| members.contains(&c.caller) && members.contains(&c.callee)).collect();
         // Each recursive call must be one we can compare measures at.
-        if inner.iter().any(|c| !calls.iter().any(|r| r.at.span == c.span || r.at.span.start <= c.span.start && c.span.end <= r.at.span.end)) {
+        if inner.iter().any(|c| !calls.iter().any(|r| self.span_within(c.span, r.at.span))) {
             return None;
         }
         let calls: Vec<RecCall> = calls
@@ -1151,7 +1159,17 @@ fn reindex(t: &Tm, from: usize, to: usize, depth: usize) -> Option<Tm> {
         Tm::Field(b, c, k, at) => Tm::Field(Rc::new(go(b, depth)?), *c, *k, *at),
         Tm::Proj(b, k, r) => Tm::Proj(Rc::new(go(b, depth)?), *k, *r),
         Tm::Def(_) | Tm::Con(_) | Tm::TyCon(_) | Tm::Lit(_) => t.clone(),
-        _ => return None,
+        Tm::TyConApp(id, xs) => Tm::TyConApp(*id, xs.iter().map(|x| go(x, depth)).collect::<Option<_>>()?),
+        // Anything else without the caller's locals (a type, `Seq.size`'s
+        // at a known instance: `List Int`) is the same over any binders.
+        _ => {
+            let mut fv = std::collections::BTreeSet::new();
+            crate::core::free_vars(t, depth, &mut fv);
+            if !fv.is_empty() {
+                return None;
+            }
+            t.clone()
+        }
     })
 }
 
