@@ -173,6 +173,19 @@ fn checkers_run_passes_a_programs_arguments_on() {
 }
 
 #[test]
+fn checkers_fmt_reports_a_file_it_cant_read_by_its_name() {
+    // A name that isn't UTF-8 and names no file: on macOS, no file can have it.
+    let dir = scratch("fmt-missing");
+    let file = dir.join(os(b"x\xff.ck"));
+    let out = Command::new(checkers()).arg("fmt").arg(&file).output().expect("run checkers");
+    std::fs::remove_dir_all(&dir).ok();
+    let mut said = file.as_os_str().as_bytes().to_vec();
+    said.extend_from_slice(b": No such file or directory\n");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&said));
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
 #[cfg_attr(target_os = "macos", ignore = "macOS's file systems refuse a name that isn't UTF-8")]
 fn checkers_fmt_formats_a_file_whatever_its_name() {
     let dir = scratch("fmt");
