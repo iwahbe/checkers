@@ -86,8 +86,9 @@ export enum GiveUp
     # equality of sequences); integer reasoning beyond `<` becoming `<= -1`
     # (`2x = 1` has a rational solution); equalities arithmetic implies,
     # which the e-graph isn't given; congruence through a `Bool` argument
-    # (an equality of `Bool`s is a connective, not given to the e-graph,
-    # nor is what an atom is taken to be); and what is under an opaque term
+    # by an atom's value (that `p` is true doesn't put `p` in one class
+    # with `true`); an equality under a `let` or a `lambda`, which the
+    # e-graph isn't given; and what is under an opaque term
     # (a `div` by a term, of which nothing is said, a `mod` by a term
     # beyond its bounds, a product of two terms beyond its bounds by its
     # factors, which say it isn't negative or isn't positive but not its
@@ -1093,7 +1094,9 @@ fn mix h x -> r : h~Nat, x~Nat, r~Nat
 # in one class each. Each conflict gives the steps that rule it out: the
 # explanation's `Symm`, `Trans` and `Cong` (and, for two applications,
 # `Cong` of them and the structure of the equality it gives). `=` between
-# `Bool`s is a connective (`term.IffOf`), not an equality here.
+# `Bool`s is a connective (`term.IffOf`) to the search, and an equality
+# here as any other is; an atom's value isn't one (that `p` is true
+# doesn't put `p` in one class with `true`).
 #
 # What isn't a conflict here: two different constructors' applications in
 # one class, which the datatype steps rule out (`datatypes`, below), and two
@@ -1125,11 +1128,11 @@ record Checked
     found~Found
     left~Nat
 
-# An equality atom's sides, if they aren't `Bool`s, given its left
-# side's sort `s` (`sort_of_sides`).
+# An equality atom's sides, `Bool`s too, given its left side's sort `s`
+# (`sort_of_sides`).
 fn sides t s -> r : t~Term, s~Option term.Sort, r~Option (Term, Term)
     match (t, s)
-        (App (Prim Eq) [x, y], Some k) -> if k == term.Bool then None else Some (x, y)
+        (App (Prim Eq) [x, y], Some _) -> Some (x, y)
         _                              -> None
 
 # An application that isn't a connective or an equality: a predicate.
@@ -1221,7 +1224,7 @@ record Base
     sides~List Sides
     count~Nat, count == list.length sides, count == list.length terms
 
-# An atom's terms in the e-graph: an equality's sides (not `Bool`s), a
+# An atom's terms in the e-graph: an equality's sides (`Bool`s too), a
 # predicate, or neither (any other atom). A predicate's number is read only
 # to tell it is a term of the e-graph (`Stray`); its term is there for
 # congruence.
@@ -1234,7 +1237,7 @@ fn base_for -> r : r~Base
     Base euf.empty [] [] 0
 
 # Whether `e` is what `based_on` gives for atom `t` under `c`: an
-# equality's sides (not `Bool`s) a `Pair`, a predicate a `Single`, any
+# equality's sides (`Bool`s too) a `Pair`, a predicate a `Single`, any
 # other atom `Neither`. Not what their numbers are (#1002).
 fn fits c t e -> r : c~Context, t~Term, e~Sides, r~Bool
     match sides t (sort_of_sides c t)
@@ -3576,8 +3579,9 @@ check (rehash KINDS.atoms 64).sorts == KINDS.atoms.sorts
 check (number_all term.empty (atoms_for 1) [Input [EQ_XY] (Fact 0)] [] (1 + sorting term.empty (cert.eq CX CY))).done
 check not (number_all term.empty (atoms_for 1) [Input [EQ_XY] (Fact 0)] [] (sorting term.empty (cert.eq CX CY))).done
 
-# The atoms' terms in the e-graph (`based_on`): an equality's sides, not a
-# `Bool` equality's or a comparison's, each term once (`x` of `(= x x)`).
+# The atoms' terms in the e-graph (`based_on`): an equality's sides (a
+# `Bool` equality's too), not a comparison's, each term once (`x` of
+# `(= x x)`).
 # `based_on` where its preconditions hold.
 fn base_of c base ts ss budget -> r : c~Context, base~Base, ts~List Term, ss~List (Option term.Sort), budget~Nat, r~Extended
     if shaped c base.terms base.sides and extends ts base.terms and sorted_as c ts ss and list.length ss == list.length ts
@@ -3586,15 +3590,17 @@ fn base_of c base ts ss budget -> r : c~Context, base~Base, ts~List Term, ss~Lis
         Extended base 0 False
 
 let BASE = base_of WITH_D base_for KINDS.atoms.terms KINDS.atoms.sorts 1000
-check BASE.done and BASE.base.count == 4 and euf.size BASE.base.graph == 3
-check BASE.base.sides == [Neither, Pair 2 2, Neither, Pair 0 1]
-check BASE.left == 1000 - adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - adding_cost euf.empty [App (Fun 0) [], App (Fun 0) []]
+check BASE.done and BASE.base.count == 4 and euf.size BASE.base.graph == 5
+check BASE.base.sides == [Neither, Pair 4 4, Pair 2 3, Pair 0 1]
+check BASE.left
+      == 1000 - adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - adding_cost euf.empty [App (Boolean True) [], App (Boolean False) []]
+         - adding_cost euf.empty [App (Fun 0) [], App (Fun 0) []]
 # The next round: the atoms already there cost nothing, a new one its
 # terms, and its sides that are there keep their numbers.
 check (base_of WITH_D BASE.base KINDS.atoms.terms KINDS.atoms.sorts 1000).left == 1000
 let EQ_13 = cert.eq (App (Num 1) []) (App (Num 3) [])
 let NEXT = base_of WITH_D BASE.base (EQ_13 :: KINDS.atoms.terms) (Some term.Int :: KINDS.atoms.sorts) 1000
-check NEXT.done and NEXT.base.sides == Pair 0 3 :: BASE.base.sides and euf.size NEXT.base.graph == 4
+check NEXT.done and NEXT.base.sides == Pair 0 5 :: BASE.base.sides and euf.size NEXT.base.graph == 6
 check NEXT.left == 1000 - adding_cost BASE.base.graph [App (Num 1) [], App (Num 3) []]
 # A round's merges stay out of the base the next round starts from.
 check euf.equal (merged BASE.base.graph [(0, 1, EQ_INT)]) 0 1 and not (euf.equal BASE.base.graph 0 1)

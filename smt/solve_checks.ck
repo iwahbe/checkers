@@ -99,10 +99,12 @@ fn rounds_in src work -> n : src~Bytes, work~Nat, n~Nat
 let FLIPS = euf b"(assert (or (= a b) (= a c)))(assert (not (= (f a) (f b))))" b"(= (f a) (f c))"
 check solved FLIPS 10000 == Proved and rounds_in FLIPS 10000 == 3
 check learned (euf b"(assert (= (p a) (p b)))(assert (p a))" b"(p b)") 10000 == 0
-# A gap of keeping it a connective: congruence over `Bool` arguments.
-# `p = q` and `f p != f q` contradict, but `(= p q)` is not an equality
-# the e-graph merges, so the search finds no conflict.
+# Congruence over a `Bool` argument: `p = q` and `f p != f q`
+# contradict, as the e-graph is given `(= p q)`. Not an atom's value:
+# where `p` holds, `f p` isn't `f true`.
 check solved b"(set-logic ALL)(declare-sort U 0)(declare-fun f (Bool) U)(declare-const p Bool)(declare-const q Bool)(assert (= p q))(assert (not (= (f p) (f q))))(check-sat)" 10000
+      == Proved
+check solved b"(set-logic ALL)(declare-fun f (Bool) Int)(declare-const p Bool)(assert p)(assert (not (= (f p) (f true))))(check-sat)" 10000
       == GaveUp Incomplete
 # Two constructors in one class are a conflict, through `Distinct`. Two
 # numerals are one for arithmetic (below).
@@ -358,7 +360,7 @@ check worked SIX_LEAF 100000 == 224
 let FLAG = b"(set-logic ALL)(declare-datatypes ((B 0)) (((mk (flag Bool)))))(declare-const x B)(declare-const p Bool)(assert (= x (mk p)))(assert (not (= (flag x) p)))(check-sat)"
 
 check solved FLAG 100000 == Proved
-check worked FLAG 100000 == 920
+check worked FLAG 100000 == 967
 
 # Equalities between selections from terms of a deep sort: finding their
 # sort (`term.sort_cost`: the selector's field instantiated) costs more as
