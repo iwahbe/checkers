@@ -1,18 +1,25 @@
-error[E0301]: cannot show that `walk_all`, `through`, `walk` terminate: no measure found that every recursive call makes smaller
+error[E0301]: cannot show that `walk_all`, `through`, `walk` terminate: they call each other, and no argument gets structurally smaller around `through` → `walk_all` → `walk` → `through`
   --> termination_group_span.ck:18:5
    |
+15 |         Node kids -> through kids
+   |                      ------- `walk` calls `through` here
+...
 18 |     walk_all (Leaf :: kids)
-   |     ^^^^^^^^^^^^^^^^^^^^^^^ recursive call
-   = note: measures tried, none shown smaller here: `len ts` and `len kids` and `size t`
-   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+   |     ^^^^^^^^ recursive call
+...
+23 |         t :: rest -> walk t + walk_all rest
+   |                      ---- `walk_all` calls `walk` here
+   = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `through`, or mark it `partial`
 
-error[E0301]: cannot show that `lose`, `keep` terminate: no measure found that every recursive call makes smaller
+error[E0301]: cannot show that `lose`, `keep` terminate: they call each other, and no argument gets structurally smaller around `lose` → `keep` → `lose`
   --> termination_group_span.ck:32:19
    |
+27 |     lose t
+   |     ---- `keep` calls `lose` here
+...
 32 |         Node _ -> keep (Node [t])
-   |                   ^^^^^^^^^^^^^^^ recursive call
-   = note: measures tried, none shown smaller here: `size t` and `size t`
-   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+   |                   ^^^^ recursive call
+   = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `lose`, or mark it `partial`
 
 error[E0301]: cannot show that `up`, `same` terminate: no measure found that every recursive call makes smaller
   --> termination_group_span.ck:39:27

@@ -1,22 +1,15 @@
-error[E0241]: `Nil` is a constructor of `List`, but the value being matched has type `Wrap s`
- --> class_post_block.ck:8:1
-  |
-8 | instance Seq (Wrap s) : Seq s
-  | ^^^^^^^^^^^^^^^^^^^^^ expected a `Wrap s` pattern
-  = help: `[]` and `x :: rest` take apart a list, or a value of a type with a `Seq` instance; `Wrap s` has none
-
-error[E0241]: `Cons` is a constructor of `List`, but the value being matched has type `Wrap s`
- --> class_post_block.ck:8:1
-  |
-8 | instance Seq (Wrap s) : Seq s
-  | ^^^^^^^^^^^^^^^^^^^^^ expected a `Wrap s` pattern
-  = help: `[]` and `x :: rest` take apart a list, or a value of a type with a `Seq` instance; `Wrap s` has none
-
-error[E0363]: class `Seq` has no function `size`
-  --> class_post_block.ck:10:8
+error[E0450]: cannot prove `match r …`, the postcondition of `Seq (Wrap s).uncons`
+  --> class_post_block.ck:11:5
    |
-10 |     fn size w
-   |        ^^^^
-   = help: its members are `Elem`, `uncons`, `len`, `len_uncons`
+11 |     fn uncons w
+   |     ^^^^^^^^^^^ promised here
+...
+14 |             x :: _ -> Some (x, w)
+   |                       ----------- the value returned
+   = note: `match r …` in full:
+               match r
+                   None           -> True
+                   Some (_, rest) -> size rest < size xs
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
-class_post_block.ck: 3 errors, 0 warnings
+class_post_block.ck: 1 error, 0 warnings

@@ -980,6 +980,13 @@ impl Elab {
         self.g.tys[id.0 as usize].ctors.iter().any(|c| self.g.cons[c.0 as usize].fields.iter().any(|f| mentions(&f.3, id)))
     }
 
+    /// Whether type `id` has an instance of the prelude's `Seq`, whose
+    /// `uncons` gives a rest structural recursion can't see is smaller.
+    fn has_seq_instance(&self, id: TyId) -> bool {
+        let Some(Sym::Ty(seq)) = self.modules.get("std.prelude").and_then(|m| m.types.get("Seq")).copied() else { return false };
+        self.instances.contains_key(&(seq, super::classes::HeadKey::Ty(id)))
+    }
+
     /// Is `inner` within `outer`? In a default an instance takes (#338),
     /// each span is one of its own: compared as the spans it copies.
     fn span_within(&self, inner: Span, outer: Span) -> bool {
@@ -1042,11 +1049,11 @@ impl Elab {
                     }
                     // Any other value: its size (§5.3), which the rest
                     // `uncons` leaves of a sequence, or a record holding
-                    // less, has less of. Not a recursive type's: what its
-                    // size counts, its parts of its own type, structural
-                    // recursion already follows.
+                    // less, has less of. Not a recursive type's without a
+                    // `Seq` instance: what its size counts, its parts of
+                    // its own type, structural recursion already follows.
                     Val::Univ(_) | Val::Pi(..) => {}
-                    Val::TyCon(id, _) if self.recursive_ty(id) => {}
+                    Val::TyCon(id, _) if self.recursive_ty(id) && !self.has_seq_instance(id) => {}
                     dv => {
                         if let Some(f) = self.size_fn() {
                             let a = quote(&self.g, n, &dv);

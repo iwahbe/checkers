@@ -1,28 +1,7 @@
 -- stdout
+3
+0
+6
+2
 -- stderr
-error[E0293]: `Weigh Bool.weigh` measures values of type `s` (through `size`), so `s` must be known when the program is compiled
-  --> class_member_clause.ck:15:10
-   |
-15 | instance Weigh Bool
-   |          ^^^^^ `s` is `s` here, which depends on `s`
-
-error[E0201]: type mismatch: expected `Int`, found `Size s`
-  --> class_member_clause.ck:17:20
-   |
-17 |         if by then size xs else 0
-   |                    ^^^^^^^ this expression has type `Size s`
-
-error[E0293]: `Weigh Int.weigh` measures values of type `s` (through `size`), so `s` must be known when the program is compiled
-  --> class_member_clause.ck:19:10
-   |
-19 | instance Weigh Int
-   |          ^^^^^ `s` is `s` here, which depends on `s`
-
-error[E0201]: type mismatch: expected `Int`, found `Size s`
-  --> class_member_clause.ck:21:14
-   |
-21 |         by * size xs
-   |              ^^^^^^^ this expression has type `Size s`
-
-class_member_clause.ck: 4 errors, 0 warnings
--- exit 2
+-- exit 0

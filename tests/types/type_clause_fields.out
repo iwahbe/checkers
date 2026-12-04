@@ -1,14 +1,1 @@
-error[E0225]: `NonEmpty` depends on itself: `NonEmpty` → `size` → `NonEmpty`
- --> type_clause_fields.ck:7:8
-  |
-7 | record NonEmpty s : Seq s
-  |        ^^^^^^^^
-  = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
-
-error[E0205]: too many arguments: this has type `NonEmpty ?s`, which is not a function
-  --> type_clause_fields.ck:13:22
-   |
-13 | check size (NonEmpty [1, 2]) == 2
-   |                      ^^^^^^ extra argument
-
-type_clause_fields.ck: 2 errors, 0 warnings
+type_clause_fields.ck: 0 errors, 0 warnings; 2 obligations proved
