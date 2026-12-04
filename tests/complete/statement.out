@@ -27,6 +27,7 @@ replaces 19:5-19:5
   Some               constructor     Some x : x~a  (of `Option`)
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
+  View               constructor     export record View s  (documented)
   add                function        fn add x y -> r : x~a, y~a, r~a
   bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
   char               module          module std.char
@@ -38,6 +39,7 @@ replaces 19:5-19:5
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
   pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   valid_utf8         function        export fn valid_utf8 b -> r : b~Bytes, r~Bool  (documented)
@@ -71,6 +73,7 @@ replaces 24:5-24:7
   Some               constructor     Some x : x~a  (of `Option`)
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
+  View               constructor     export record View s  (documented)
   add                function        fn add x y -> r : x~a, y~a, r~a
   bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
   char               module          module std.char
@@ -82,6 +85,7 @@ replaces 24:5-24:7
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
   pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   valid_utf8         function        export fn valid_utf8 b -> r : b~Bytes, r~Bool  (documented)
@@ -111,6 +115,7 @@ replaces 28:10-28:10
   Some               constructor     Some x : x~a  (of `Option`)
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
+  View               constructor     export record View s  (documented)
   add                function        fn add x y -> r : x~a, y~a, r~a
   bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
   char               module          module std.char
@@ -122,6 +127,7 @@ replaces 28:10-28:10
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
   pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   valid_utf8         function        export fn valid_utf8 b -> r : b~Bytes, r~Bool  (documented)
@@ -168,6 +174,7 @@ replaces 46:11-46:11
   Some               constructor     Some x : x~a  (of `Option`)
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
+  View               constructor     export record View s  (documented)
   add                function        fn add x y -> r : x~a, y~a, r~a
   bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
   char               module          module std.char
@@ -179,6 +186,7 @@ replaces 46:11-46:11
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
   pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   valid_utf8         function        export fn valid_utf8 b -> r : b~Bytes, r~Bool  (documented)

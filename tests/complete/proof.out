@@ -18,6 +18,7 @@ replaces 11:26-11:26
   Some               constructor     Some x : x~a  (of `Option`)
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
+  View               constructor     export record View s  (documented)
   add                function        fn add x y -> r : x~a, y~a, r~a
   add_zero           lemma           lemma add_zero x : Add a, x~a  (documented)
   antisym            lemma           lemma antisym x y : x~a, y~a, le x y, le y x  (documented)
@@ -40,6 +41,7 @@ replaces 11:26-11:26
   refl               lemma           export lemma refl x : Ord a, x~a  (documented)
   right_id           lemma           lemma right_id mx : mx~m a  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   total              lemma           lemma total x y : x~a, y~a  (documented)
   trans              lemma           lemma trans x y z : x~a, y~a, z~a, le x y, le y z  (documented)
@@ -98,6 +100,7 @@ replaces 23:9-23:9
   Some               constructor     Some x : x~a  (of `Option`)
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
+  View               constructor     export record View s  (documented)
   add                function        fn add x y -> r : x~a, y~a, r~a
   add_zero           lemma           lemma add_zero x : Add a, x~a  (documented)
   antisym            lemma           lemma antisym x y : x~a, y~a, le x y, le y x  (documented)
@@ -120,6 +123,7 @@ replaces 23:9-23:9
   refl               lemma           export lemma refl x : Ord a, x~a  (documented)
   right_id           lemma           lemma right_id mx : mx~m a  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   total              lemma           lemma total x y : x~a, y~a  (documented)
   trans              lemma           lemma trans x y z : x~a, y~a, z~a, le x y, le y z  (documented)
