@@ -17,9 +17,10 @@
 # quotient plus the remainder, which is from 0 to `|k| - 1`), a bound of
 # `mod` by any term `k` (where `k` isn't 0 the remainder is at least 0,
 # and below `k` where `k` is positive, below `(- k)` where negative), a
-# bound of a product of any two terms (its sign from its factors', and at
-# least either factor where the other is at least 1 and that one isn't
-# negative), an `ite`
+# bound of a product of any two terms (not negative where both factors
+# are at least 0 or both at most 0, not positive where one is at least 0
+# and the other at most 0, and at least either factor where the other is
+# at least 1 and that one isn't negative), an `ite`
 # term's value by its condition (`(ite p a b)` is `a` where `p` is true,
 # `b` where false), or a clause that
 # unit propagation on clauses before it shows to follow (in the style of

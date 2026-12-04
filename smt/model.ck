@@ -3361,8 +3361,8 @@ export lemma mul_nonneg c m x y : c~Context, m~Model, x~Term, y~Term, has_value 
         let Ok w1 = eval c m (App (Prim Lt) [x, App (Num 0) []])
         let Ok w2 = eval c m (App (Prim Lt) [y, App (Num 0) []])
         have int_meaning c m Ge (mul_of x y) (App (Num 0) []) v
-        have int_meaning c m Lt (x) (App (Num 0) []) w1
-        have int_meaning c m Lt (y) (App (Num 0) []) w2
+        have int_meaning c m Lt x (App (Num 0) []) w1
+        have int_meaning c m Lt y (App (Num 0) []) w2
         let Ok u0 = eval c m (App (Num 0) [])
         have num_meaning c m 0 u0
         let Ok r = eval c m (mul_of x y)
@@ -3381,8 +3381,8 @@ export lemma mul_nonpos c m x y : c~Context, m~Model, x~Term, y~Term, has_value 
         let Ok w1 = eval c m (App (Prim Gt) [x, App (Num 0) []])
         let Ok w2 = eval c m (App (Prim Gt) [y, App (Num 0) []])
         have int_meaning c m Ge (mul_of x y) (App (Num 0) []) v
-        have int_meaning c m Gt (x) (App (Num 0) []) w1
-        have int_meaning c m Gt (y) (App (Num 0) []) w2
+        have int_meaning c m Gt x (App (Num 0) []) w1
+        have int_meaning c m Gt y (App (Num 0) []) w2
         let Ok u0 = eval c m (App (Num 0) [])
         have num_meaning c m 0 u0
         let Ok r = eval c m (mul_of x y)
@@ -3401,8 +3401,8 @@ export lemma mul_mixed c m x y : c~Context, m~Model, x~Term, y~Term, has_value c
         let Ok w1 = eval c m (App (Prim Lt) [x, App (Num 0) []])
         let Ok w2 = eval c m (App (Prim Gt) [y, App (Num 0) []])
         have int_meaning c m Le (mul_of x y) (App (Num 0) []) v
-        have int_meaning c m Lt (x) (App (Num 0) []) w1
-        have int_meaning c m Gt (y) (App (Num 0) []) w2
+        have int_meaning c m Lt x (App (Num 0) []) w1
+        have int_meaning c m Gt y (App (Num 0) []) w2
         let Ok u0 = eval c m (App (Num 0) [])
         have num_meaning c m 0 u0
         let Ok r = eval c m (mul_of x y)
@@ -3421,8 +3421,8 @@ export lemma mul_mixed_rev c m x y : c~Context, m~Model, x~Term, y~Term, has_val
         let Ok w1 = eval c m (App (Prim Gt) [x, App (Num 0) []])
         let Ok w2 = eval c m (App (Prim Lt) [y, App (Num 0) []])
         have int_meaning c m Le (mul_of x y) (App (Num 0) []) v
-        have int_meaning c m Gt (x) (App (Num 0) []) w1
-        have int_meaning c m Lt (y) (App (Num 0) []) w2
+        have int_meaning c m Gt x (App (Num 0) []) w1
+        have int_meaning c m Lt y (App (Num 0) []) w2
         let Ok u0 = eval c m (App (Num 0) [])
         have num_meaning c m 0 u0
         let Ok r = eval c m (mul_of x y)
@@ -3440,9 +3440,9 @@ export lemma mul_at_least_right c m x y : c~Context, m~Model, x~Term, y~Term, ha
         let Ok v = eval c m (App (Prim Ge) [mul_of x y, y])
         let Ok w1 = eval c m (App (Prim Lt) [x, App (Num 1) []])
         let Ok w2 = eval c m (App (Prim Lt) [y, App (Num 0) []])
-        have int_meaning c m Ge (mul_of x y) (y) v
-        have int_meaning c m Lt (x) (App (Num 1) []) w1
-        have int_meaning c m Lt (y) (App (Num 0) []) w2
+        have int_meaning c m Ge (mul_of x y) y v
+        have int_meaning c m Lt x (App (Num 1) []) w1
+        have int_meaning c m Lt y (App (Num 0) []) w2
         let Ok u0 = eval c m (App (Num 0) [])
         have num_meaning c m 0 u0
         let Ok u1 = eval c m (App (Num 1) [])
@@ -3462,9 +3462,9 @@ export lemma mul_at_least_left c m x y : c~Context, m~Model, x~Term, y~Term, has
         let Ok v = eval c m (App (Prim Ge) [mul_of x y, x])
         let Ok w1 = eval c m (App (Prim Lt) [y, App (Num 1) []])
         let Ok w2 = eval c m (App (Prim Lt) [x, App (Num 0) []])
-        have int_meaning c m Ge (mul_of x y) (x) v
-        have int_meaning c m Lt (y) (App (Num 1) []) w1
-        have int_meaning c m Lt (x) (App (Num 0) []) w2
+        have int_meaning c m Ge (mul_of x y) x v
+        have int_meaning c m Lt y (App (Num 1) []) w1
+        have int_meaning c m Lt x (App (Num 0) []) w2
         let Ok u0 = eval c m (App (Num 0) [])
         have num_meaning c m 0 u0
         let Ok u1 = eval c m (App (Num 1) [])

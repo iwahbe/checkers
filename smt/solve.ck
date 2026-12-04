@@ -89,9 +89,10 @@ export enum GiveUp
     # (an equality of `Bool`s is a connective, not given to the e-graph,
     # nor is what an atom is taken to be); and what is under an opaque term
     # (a `div` by a term, of which nothing is said, a `mod` by a term
-    # beyond its bounds, a product of two terms beyond its sign and its
-    # bounds by its factors, and a `div`, `mod`, `*` or `ite` under a `let`
-    # or a `lambda`).
+    # beyond its bounds, a product of two terms beyond its bounds by its
+    # factors, which say it isn't negative or isn't positive but not its
+    # strict sign, and a `div`, `mod`, `*` or `ite` under a `let` or a
+    # `lambda`).
     Incomplete
 
 # The work shared by every goal under `c`. Persistent: extending it with
@@ -2421,21 +2422,28 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 #   nothing is said of the quotient (`x` as `k` times it plus the
 #   remainder is a product of two terms), and the bounds of a `(mod x k)`
 #   no atom has could take no part in a refutation.
-# - At each `(* x y)`, neither `x` nor `y` a numeral (a product with a
-#   numeral is linear, `cert.sum_of`'s), six steps; `p` is the product,
-#   and each clause is `cert.step_clause`'s, true by the `smt.model`
-#   lemma named: `MulNonneg`, `[(< x 0), (< y 0), (>= p 0)]`
-#   (`mul_nonneg`); `MulNonpos`, `[(> x 0), (> y 0), (>= p 0)]`
-#   (`mul_nonpos`); `MulMixed`, `[(< x 0), (> y 0), (<= p 0)]`
+# - At each `(* x y)` that arithmetic takes as an opaque term
+#   (`opaque_product`: `cert.sum_of` keeps it whole, as neither factor's
+#   sum is a constant; a product with a constant factor, such as
+#   `(* 2 y)` or `(* (+ 1 1) y)`, is linear and gets no step), six steps;
+#   `p` is the product, and each clause is `cert.step_clause`'s, true by
+#   the `smt.model` lemma named: `MulNonneg`, `[(< x 0), (< y 0),
+#   (>= p 0)]` (`mul_nonneg`); `MulNonpos`, `[(> x 0), (> y 0),
+#   (>= p 0)]` (`mul_nonpos`); `MulMixed`, `[(< x 0), (> y 0), (<= p 0)]`
 #   (`mul_mixed`); `MulMixedRev`, `[(> x 0), (< y 0), (<= p 0)]`
 #   (`mul_mixed_rev`); `MulAtLeastRight`, `[(< x 1), (< y 0), (>= p y)]`
 #   (`mul_at_least_right`); `MulAtLeastLeft`, `[(< y 1), (< x 0),
-#   (>= p x)]` (`mul_at_least_left`). The search splits on the
+#   (>= p x)]` (`mul_at_least_left`). Where `x` is `y`, four:
+#   `MulMixedRev x x` is `MulMixed x x`'s clause, and `MulAtLeastLeft x x`
+#   is `MulAtLeastRight x x`'s (`product_steps`). The search splits on the
 #   comparisons of `x` and `y` with 0 and 1, and arithmetic has the
-#   product as an opaque term with these bounds. Nothing else of it: not
-#   its value where the factors' are known (`(* x y)` is not 6 where `x`
-#   is 2 and `y` 3), nor that `(* x y)` and `(* y x)` are equal, nor a
-#   bound beyond these (where `x` is 2, nothing says `p` is `y + y`).
+#   product as an opaque term with these bounds: that it isn't negative,
+#   or isn't positive, by its factors' signs, and at least a factor. Nothing
+#   else of it: not its value where the factors' are known (`(* x y)` is
+#   not 6 where `x` is 2 and `y` 3), nor its strict sign (where `x` and `y`
+#   are negative, nothing says `p` is positive, nor that it isn't 0
+#   where neither factor is), nor that `(* x y)` and `(* y x)` are equal,
+#   nor a bound beyond these (where `x` is 2, nothing says `p` is `y + y`).
 # - At each `(ite p a b)` whose sort is found and isn't `Bool` (a `Bool`
 #   one is `term.structure`'s; one with no sort gets no step): `IteThen`
 #   and `IteElse`, `p` false or the term equal to `a`, and `p` true or
@@ -2464,8 +2472,11 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 # units of 402.80M, and those made again 0.60M of them (#1054): too little
 # to carry the walk from round to round. Charged: `applications`' (a unit
 # per atom, and per term walked); for each `div` or `mod` by a numeral,
-# and each `mod` by a term and each product of two terms, the size of the
-# term per step made; for each `ite`, finding its sort
+# and each `mod` by a term, the size of the term per step made; for each
+# product, the size of the term for telling whether it is opaque and
+# whether its factors are one term (`opaque_product`, `product_steps`),
+# and, where it is opaque, the size of the term per step made; for each
+# `ite`, finding its sort
 # (`term.sorted`'s cost, the walk of the whole term done before the budget
 # is tested, as `step_cost`'s convention has it) and, where it isn't
 # `Bool`, the size of the term per step made; and `expand`'s, for the
@@ -2511,14 +2522,22 @@ fn steps_at c apps acc budget -> r : c~Context, apps~List Term, acc~List Step, b
                                 Instances [] 0 False
                             else
                                 steps_at c rest (ModBelowNeg x k :: ModBelowPos x k :: ModNonnegBy x k :: acc) (budget - cost)
-                        App (Prim Mul) [x, y] if numeral_of x == None and numeral_of y == None ->
-                            let cost = 6 * term.size t
-                            if cost > budget
+                        App (Prim Mul) [x, y]    ->
+                            # Telling whether arithmetic keeps it opaque
+                            # (`cert.sum_of` of each factor) and whether
+                            # `x` is `y`: a walk of each, the size of `t`.
+                            let look = term.size t
+                            if look > budget
                                 Instances [] 0 False
+                            else if not (opaque_product x y)
+                                steps_at c rest acc (budget - look)
                             else
-                                let made = [MulNonneg x y, MulNonpos x y, MulMixed x y, MulMixedRev x y, MulAtLeastRight x y,
-                                            MulAtLeastLeft x y]
-                                steps_at c rest (list.reverse made ++ acc) (budget - cost)
+                                let made = product_steps x y
+                                let cost = list.length made * term.size t
+                                if cost > budget - look
+                                    Instances [] 0 False
+                                else
+                                    steps_at c rest (list.reverse made ++ acc) (budget - look - cost)
                         App (Prim Ite) [_, _, _] ->
                             let sorted = term.sorted (term.signature c) [] t
                             let valued = match sorted.sort
@@ -2532,6 +2551,25 @@ fn steps_at c apps acc budget -> r : c~Context, apps~List Term, acc~List Step, b
                             else
                                 steps_at c rest acc (budget - cost)
                         _                        -> steps_at c rest acc budget
+
+# Whether arithmetic takes `(* x y)` as an opaque term: `cert.sum_of`
+# takes a product apart where either factor's sum has no terms (a
+# constant, such as `2`, `(+ 1 1)` or `(* 2 3)`), and keeps it whole
+# otherwise.
+fn opaque_product x y -> r : x~Term, y~Term, r~Bool
+    match (cert.sum_of x, cert.sum_of y)
+        (([], _), _) -> False
+        (_, ([], _)) -> False
+        _            -> True
+
+# The product steps at `(* x y)`: six, or four where `x` is `y`, as
+# `MulMixed x x` and `MulMixedRev x x` have one clause, and so do
+# `MulAtLeastRight x x` and `MulAtLeastLeft x x`.
+fn product_steps x y -> r : x~Term, y~Term, r~List Step
+    if x == y
+        [MulNonneg x x, MulNonpos x x, MulMixed x x, MulAtLeastRight x x]
+    else
+        [MulNonneg x y, MulNonpos x y, MulMixed x y, MulMixedRev x y, MulAtLeastRight x y, MulAtLeastLeft x y]
 
 # `(x, k)` where `t` is `(div x k)` or `(mod x k)`, `k` a nonzero numeral.
 fn division t -> r : t~Term, r~Option (Term, Int)
@@ -3833,18 +3871,38 @@ check not (term_steps X_Y (array.from_list [cert.eq MOD_XY (App (Num 3) [])]) 14
 check (term_steps X_Y (array.from_list [cert.eq (App (Prim term.Mod) [App (Fun 0) [], App (Num 0) []]) (App (Num 3) [])]) 1000).steps
       == []
 
-# A product of two terms gives the six product steps. Charged 24: the
-# walk's 6 and `6 ×` the product's size 3, tested before they are made. A
-# product with a numeral is linear: no step.
+# A product of two terms gives the six product steps. Charged 27: the
+# walk's 6, the product's size 3 for telling it is opaque, and `6 ×` its
+# size, each tested before it is spent. A product of a term with itself
+# gives four (21: 6, 3 and `4 × 3`). A product with a constant factor is
+# linear: no step, charged the walk's and the size of the term.
 let MUL_XY = App (Prim term.Mul) [App (Fun 0) [], App (Fun 1) []]
 let X0 = App (Fun 0) []
 let Y1 = App (Fun 1) []
 
 check (term_steps X_Y (array.from_list [cert.eq MUL_XY (App (Num 3) [])]) 1000).steps
       == [MulNonneg X0 Y1, MulNonpos X0 Y1, MulMixed X0 Y1, MulMixedRev X0 Y1, MulAtLeastRight X0 Y1, MulAtLeastLeft X0 Y1]
-check (term_steps X_Y (array.from_list [cert.eq MUL_XY (App (Num 3) [])]) 1000).left == 1000 - 24
-check not (term_steps X_Y (array.from_list [cert.eq MUL_XY (App (Num 3) [])]) 23).done
-check (term_steps X_Y (array.from_list [cert.eq (App (Prim term.Mul) [App (Num 2) [], X0]) (App (Num 3) [])]) 1000).steps == []
+check (term_steps X_Y (array.from_list [cert.eq MUL_XY (App (Num 3) [])]) 1000).left == 1000 - 27
+check not (term_steps X_Y (array.from_list [cert.eq MUL_XY (App (Num 3) [])]) 26).done
+check not (term_steps X_Y (array.from_list [cert.eq MUL_XY (App (Num 3) [])]) 8).done
+
+let MUL_XX = App (Prim term.Mul) [X0, X0]
+
+check (term_steps X_Y (array.from_list [cert.eq MUL_XX (App (Num 3) [])]) 1000).steps
+      == [MulNonneg X0 X0, MulNonpos X0 X0, MulMixed X0 X0, MulAtLeastRight X0 X0]
+check (term_steps X_Y (array.from_list [cert.eq MUL_XX (App (Num 3) [])]) 1000).left == 1000 - 21
+check not (term_steps X_Y (array.from_list [cert.eq MUL_XX (App (Num 3) [])]) 20).done
+
+let MUL_2X = App (Prim term.Mul) [App (Num 2) [], X0]
+
+check (term_steps X_Y (array.from_list [cert.eq MUL_2X (App (Num 3) [])]) 1000).steps == []
+check (term_steps X_Y (array.from_list [cert.eq MUL_2X (App (Num 3) [])]) 1000).left == 1000 - 9
+check (term_steps X_Y (array.from_list [cert.eq (App (Prim term.Mul) [App (Prim term.Add) [App (Num 1) [], App (Num 1) []], Y1])
+                                        (App (Num 3) [])]) 1000).steps
+      == []
+check (term_steps X_Y (array.from_list [cert.eq (App (Prim term.Mul) [X0, App (Prim term.Mul) [App (Num 2) [], App (Num 3) []]])
+                                        (App (Num 3) [])]) 1000).steps
+      == []
 
 # An out-of-range code in `prev` is charged and marks nothing; running out
 # at telling the literals new from old (`marking`, after reading them).

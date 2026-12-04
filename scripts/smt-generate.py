@@ -47,8 +47,10 @@ and an exchange query needs no other); or if `OURS why` doesn't say
 `unsat` and OURS doesn't is counted, not an error: the datatype steps
 leave out that some tester holds and acyclicity (`x` is never
 `(cons a x)`); nor is a linear query, which may have only a rational
-solution, nor a lengths, a divisions, a quotients, a products or an `ites` query,
-which may too. For each query OURS refutes it also asks `OURS why` how many
+solution, nor a lengths, a divisions, a quotients or an `ites` query, which
+may too; nor a products query, as the product steps give only bounds of
+a product (not its value where the factors' are known, nor its strict
+sign). For each query OURS refutes it also asks `OURS why` how many
 clauses the refutation learned (none when unit propagation alone refutes
 it; at least one when the search needed a decision), and prints how many
 needed one and the largest refutations.
