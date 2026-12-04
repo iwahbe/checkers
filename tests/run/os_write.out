@@ -1,0 +1,4 @@
+-- stdout
+b"data/missing/f": No such file or directory
+-- stderr
+-- exit 0

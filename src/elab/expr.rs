@@ -898,8 +898,7 @@ impl Elab {
                     if matches!(e.kind, ExprKind::Auto) {
                         // The goal as written, its names as the module refers to them.
                         let cur = self.cur.clone();
-                        let locals: Vec<&str> = cx.locals.iter().map(|l| &*l.name).collect();
-                        let text = self.mark_written(&cur, &text, false, &locals);
+                        let text = self.mark_written_by(&cur, &text, false, &|w| cx.lookup(w).is_some());
                         self.oblige(cx, e.span, ObKind::Auto, text, goal, None);
                     } else {
                         self.admits.push(Admit { module: self.cur.clone(), span: e.span, what: format!("admit: {text}") });
