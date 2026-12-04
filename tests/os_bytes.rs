@@ -2,6 +2,15 @@
 //! a path, an environment variable and a program's arguments that aren't
 //! UTF-8 reach a program, and go back to the operating system, exactly. A
 //! golden run case can't give them: its `.args` and `.env` files are text.
+//!
+//! macOS's file systems (APFS, HFS+) refuse a file name that isn't UTF-8:
+//! creating one fails with EILSEQ, "Illegal byte sequence". There, a test
+//! that needs such a file can't run (each says so with `ignore`), and
+//! `a_file_is_written_at_the_path_it_is_given` shows instead that a program
+//! asking for one gets the operating system's refusal as a value: the name
+//! reached it as its bytes, where a name decoded with replacement characters
+//! would have been accepted. Arguments and environment variables that aren't
+//! UTF-8 exist on every platform.
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -43,6 +52,28 @@ fn succeeded(out: &Output) -> Vec<u8> {
 }
 
 #[test]
+fn a_file_is_written_at_the_path_it_is_given() {
+    let dir = scratch("write");
+    let mut path = dir.as_os_str().as_bytes().to_vec();
+    path.extend_from_slice(b"/a\xff");
+    let out = run("os_write", &[&path]).output().expect("run ckc");
+    let written: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+    let contents = std::fs::read(os(&path));
+    std::fs::remove_dir_all(&dir).ok();
+    let shown = format!("b\"{}/a\\xff\"", dir.display());
+    if cfg!(target_os = "macos") {
+        // The file system refuses the name, and nothing is created.
+        assert_eq!(String::from_utf8_lossy(&succeeded(&out)), format!("{shown}: Illegal byte sequence\n"));
+        assert!(written.is_empty(), "{written:?}");
+    } else {
+        assert_eq!(String::from_utf8_lossy(&succeeded(&out)), format!("{shown}: written\n"));
+        assert_eq!(written, [os(b"a\xff")]);
+        assert_eq!(contents.unwrap(), b"x");
+    }
+}
+
+#[test]
+#[cfg_attr(target_os = "macos", ignore = "macOS's file systems refuse a name that isn't UTF-8")]
 fn a_name_files_list_gives_names_its_file() {
     let dir = scratch("names");
     std::fs::write(dir.join(os(b"a\xff")), "one").unwrap();
@@ -56,6 +87,7 @@ fn a_name_files_list_gives_names_its_file() {
 }
 
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "macOS's file systems refuse a name that isn't UTF-8")]
 fn a_path_given_as_an_argument_is_read() {
     let dir = scratch("path");
     let mut sub = dir.as_os_str().as_bytes().to_vec();
@@ -85,7 +117,11 @@ fn an_environment_variable_is_its_bytes() {
 fn a_program_and_its_arguments_are_passed_on_as_they_are() {
     let out = run("os_exec", &[b"printf", b"%s", b"a\xffb"]).output().expect("run ckc");
     assert_eq!(succeeded(&out), b"b\"a\\xffb\"\n");
-    // A program whose path isn't UTF-8.
+}
+
+#[test]
+#[cfg_attr(target_os = "macos", ignore = "macOS's file systems refuse a name that isn't UTF-8")]
+fn a_program_whose_path_isnt_utf8_is_run() {
     let dir = scratch("program");
     let mut program = dir.as_os_str().as_bytes().to_vec();
     program.extend_from_slice(b"/p\xff");
@@ -97,6 +133,7 @@ fn a_program_and_its_arguments_are_passed_on_as_they_are() {
 }
 
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "macOS's file systems refuse a name that isn't UTF-8")]
 fn the_executable_path_is_its_bytes() {
     let dir = scratch("exe");
     // `ckc`'s own arguments are UTF-8 (§15.1): the executable is renamed.
@@ -136,6 +173,30 @@ fn checkers_run_passes_a_programs_arguments_on() {
 }
 
 #[test]
+fn checkers_fmt_reports_a_file_it_cant_read_by_its_name() {
+    // A name that isn't UTF-8 and names no file: on macOS, no file can have it.
+    // macOS's words for that aren't known here (it may say the name itself is
+    // refused), so there only the name is compared.
+    let dir = scratch("fmt-missing");
+    let file = dir.join(os(b"x\xff.ck"));
+    let out = Command::new(checkers()).arg("fmt").arg(&file).output().expect("run checkers");
+    std::fs::remove_dir_all(&dir).ok();
+    let mut named = file.as_os_str().as_bytes().to_vec();
+    named.extend_from_slice(b": ");
+    assert!(
+        out.stderr.starts_with(&named) && out.stderr.ends_with(b"\n") && out.stderr.iter().filter(|&&b| b == b'\n').count() == 1,
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if !cfg!(target_os = "macos") {
+        named.extend_from_slice(b"No such file or directory\n");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&named));
+    }
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+#[cfg_attr(target_os = "macos", ignore = "macOS's file systems refuse a name that isn't UTF-8")]
 fn checkers_fmt_formats_a_file_whatever_its_name() {
     let dir = scratch("fmt");
     let file = dir.join(os(b"x\xff.ck"));

@@ -273,7 +273,8 @@ fn ckc_package_flags_and_messages() {
 }
 
 /// A total function may not call a dependency's `partial` function, as it
-/// may not call one of its own module (E0302).
+/// may not call one of its own module (E0302). `down` is imported only
+/// through its module, so the message names it `loop.down` (SPEC §6 rule 8).
 #[test]
 fn a_dependencys_partial_function() {
     let w = World::new("partial");
@@ -283,7 +284,7 @@ fn a_dependencys_partial_function() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         text(&out.stderr),
-        "error[E0302]: `down` is `partial`, so `total` cannot call it\n --> p.ck:6:5\n  |\n6 |     loop.down n\n  |     ^^^^^^^^^\n  = help: mark `total` as `partial fn` too\n\np.ck: 1 error, 0 warnings\n"
+        "error[E0302]: `loop.down` is `partial`, so `total` cannot call it\n --> p.ck:6:5\n  |\n6 |     loop.down n\n  |     ^^^^^^^^^\n  = help: mark `total` as `partial fn` too\n\np.ck: 1 error, 0 warnings\n"
     );
 }
 
@@ -315,15 +316,15 @@ fn another_packages_private_names_get_a_note() {
 
 /// A package's `internal` declarations are seen by its own modules, as
 /// exports are, and are private to every other package: an unknown name
-/// whose note says it is internal to its package. A transparent body shows
-/// the `internal` functions it calls, as it shows private ones (SPEC §6
-/// rule 10).
+/// whose note says it is internal to its package. A transparent body that
+/// calls an `internal` function shows that function's body only where it is
+/// `internal transparent` itself, as for an export (SPEC §6 rule 10).
 #[test]
 fn internal_declarations_stay_in_their_package() {
     let w = World::new("internal");
     w.write(
         "lib/shape.ck",
-        "module shape\n\ninternal fn twice n -> m : n~Nat, m~Nat\n    n + n\n\ninternal record Size\n    n~Nat\n\nexport transparent fn quad n -> m : n~Nat, m~Nat\n    twice (twice n)\n",
+        "module shape\n\ninternal fn twice n -> m : n~Nat, m~Nat\n    n + n\n\ninternal transparent fn thrice n -> m : n~Nat, m~Nat\n    n + n + n\n\ninternal record Size\n    n~Nat\n\nexport transparent fn quad n -> m : n~Nat, m~Nat\n    twice (twice n)\n\nexport transparent fn six n -> m : n~Nat, m~Nat\n    thrice (n + n)\n",
     );
     w.write(
         "lib/area.ck",
@@ -331,7 +332,7 @@ fn internal_declarations_stay_in_their_package() {
     );
     w.write(
         "prog/p.ck",
-        "module p\n\nimport lib.shape (twice)\nimport lib.shape\nimport lib.area\n\ncheck shape.twice 1 == 2\ncheck shape.Size 1 == shape.Size 1\ncheck area.area 1 == 2\n\nlemma quadrupled n : n~Nat\n    ensures shape.quad n == 4 * n\n",
+        "module p\n\nimport lib.shape (twice)\nimport lib.shape\nimport lib.area\n\ncheck shape.twice 1 == 2\ncheck shape.Size 1 == shape.Size 1\ncheck area.area 1 == 2\n\nlemma quadrupled n : n~Nat\n    ensures shape.quad n == 4 * n\n\nlemma sixfold n : n~Nat\n    ensures shape.six n == 6 * n\n",
     );
     let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
     assert_eq!(out.status.code(), Some(1));

@@ -187,14 +187,14 @@ impl Elab {
         // A transparent function's private helpers are visible to the prover
         // too, or its body would say nothing (#537): close the set over calls.
         // An exported function it calls is not a helper: its signature is its
-        // interface, so it stays sealed (#244). An `internal` one is, as a
-        // private one is: to other packages it is private (§6 rule 10).
+        // interface, so it stays sealed (#244); so does an `internal` one,
+        // as an export does within its package (§6 rule 10).
         let exported: HashSet<DefId> = m
             .decls
             .iter()
             .zip(&ids)
             .filter_map(|(d, id)| match (&d.kind, id) {
-                (DeclKind::Fn { .. }, Some(Sym::Def(did))) if d.export == Export::Yes && !d.internal => Some(*did),
+                (DeclKind::Fn { .. }, Some(Sym::Def(did))) if d.export == Export::Yes => Some(*did),
                 _ => None,
             })
             .collect();
@@ -429,7 +429,7 @@ impl Elab {
 
     pub fn resolve(&self, name: &str, type_pos: bool) -> Option<Sym> {
         if name.starts_with('$') {
-            if let Some(s) = self.generated_sym(name).or_else(|| self.template_sym(name)) {
+            if let Some(s) = self.generated_sym(name, type_pos).or_else(|| self.template_sym(name)) {
                 return Some(s);
             }
         }

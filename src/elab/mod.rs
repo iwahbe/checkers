@@ -3644,9 +3644,9 @@ impl Elab {
         // Named as written in the module: a type's name in a type.
         let cur = self.cur.clone();
         let type_pos = !matches!(kind, VacuityKind::Pre { .. } | VacuityKind::Fields);
-        let locals: Vec<&str> = cx.locals.iter().map(|l| &*l.name).collect();
-        let name = self.mark_written(&cur, name, type_pos, &locals);
-        let conds = conds.into_iter().map(|c| c.map(|t| self.mark_written(&cur, &t, false, &locals))).collect();
+        let is_local = |w: &str| cx.lookup(w).is_some();
+        let name = self.mark_written_by(&cur, name, type_pos, &is_local);
+        let conds = conds.into_iter().map(|c| c.map(|t| self.mark_written_by(&cur, &t, false, &is_local))).collect();
         self.vacuities.push(Vacuity { ob, kind, name, at, conds, within });
     }
 
@@ -3867,8 +3867,7 @@ impl Elab {
     /// but for `cx`'s locals (`mark_written`). In a type when `type_pos`.
     pub fn src_marked(&self, cx: &Cx, span: Span, type_pos: bool) -> String {
         let text = self.src_text(span);
-        let locals: Vec<&str> = cx.locals.iter().map(|l| l.name.as_ref()).collect();
-        self.mark_written(&self.cur, &text, type_pos, &locals)
+        self.mark_written_by(&self.cur, &text, type_pos, &|w| cx.lookup(w).is_some())
     }
 
     pub fn src_text(&self, span: Span) -> String {
