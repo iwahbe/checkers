@@ -11,7 +11,8 @@
 //!   `type`, `enum`, `record`, `let`), its signature as written, its
 //!   description (#617), and for an enum or record that isn't abstract, its
 //!   constructors or fields (`{"name":…,"signature":…,"doc":…}`);
-//! - `{"kind":"private","name":…}` for each declaration not exported, so a
+//! - `{"kind":"private","name":…}` for each declaration not exported (or
+//!   `internal`, which isn't public documentation), so a
 //!   link to it is told apart from one to nothing (W031, #642 c).
 
 use crate::json;
@@ -80,7 +81,8 @@ fn item(text: &str, name: &str, start: usize, end: usize) -> String {
 
 /// One declaration's line, if it is exported and documented at all.
 fn decl(text: &str, d: &Decl, line_of: &dyn Fn(usize) -> usize) -> Option<String> {
-    if d.export == Export::No {
+    // An `internal` declaration isn't public documentation (§6 rule 10).
+    if d.export == Export::No || d.internal {
         return None;
     }
     let start = d.span.start as usize;
@@ -166,8 +168,9 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str) -> Vec<String> {
         ));
     }
     out.extend(module.decls.iter().filter_map(|d| decl(text, d, &line_of)));
-    // The names not exported: a link to one is W031, not W030 (#642 c).
-    for d in module.decls.iter().filter(|d| d.export == Export::No) {
+    // The names not exported (`internal` ones too): a link to one is W031,
+    // not W030 (#642 c).
+    for d in module.decls.iter().filter(|d| d.export == Export::No || d.internal) {
         let name = match &d.kind {
             DeclKind::Fn { name, .. }
             | DeclKind::Lemma { name, .. }

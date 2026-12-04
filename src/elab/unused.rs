@@ -119,7 +119,8 @@ impl Elab {
                 _ => "check",
             };
             let name = super::decls::decl_name(d).map(|n| (n.name.clone(), n.span));
-            v.push(Entry { span: d.span, name, what, sym: *id, export: d.export != Export::No, origin });
+            // An `internal` declaration is no root (§6 rule 10, §9.7).
+            v.push(Entry { span: d.span, name, what, sym: *id, export: d.export != Export::No && !d.internal, origin });
         }
         self.decl_table.insert(name.to_string(), v);
     }

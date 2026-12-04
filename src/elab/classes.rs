@@ -1262,7 +1262,10 @@ impl Elab {
         };
         let q = |q: &str, n: &str, s: Span| -> Option<Expr> {
             let m = mi.qualifiers.get(q)?;
-            let name = Self::sym_name_at(self.resolve_qualified(m, n, true)?, self.resolve_qualified(m, n, false)?);
+            let name = Self::sym_name_at(
+                self.resolve_qualified_from(&c.module, m, n, true)?,
+                self.resolve_qualified_from(&c.module, m, n, false)?,
+            );
             Some(var(&name, s))
         };
         let rw = Rewrite { var: &v, con: &k, qualified: &q };
@@ -1680,6 +1683,7 @@ impl Elab {
                     }
                     decls.push(Decl {
                         export: if d.export == Export::No { Export::No } else { Export::Transparent },
+                        internal: d.internal,
                         kind: DeclKind::Fn {
                             partial: false,
                             name: f.clone(),
@@ -1729,6 +1733,7 @@ impl Elab {
                         self.default_decls.insert(decls.len(), default_key(&self.cur, &name.name, &f.name));
                         decls.push(Decl {
                             export: Export::No,
+                            internal: false,
                             kind: DeclKind::Fn {
                                 partial: false,
                                 name: ident(&default_fn_name(&name.name, &f.name), at),
@@ -1748,6 +1753,7 @@ impl Elab {
                     cs.extend(arw.constraints(constraints, &[]));
                     decls.push(Decl {
                         export: if d.export == Export::No { Export::No } else { Export::Yes },
+                        internal: d.internal,
                         kind: DeclKind::Lemma {
                             name: l.clone(),
                             params: params.clone(),
@@ -1849,6 +1855,7 @@ impl Elab {
         }
         decls.push(Decl {
             export: if d.export == Export::No { Export::No } else { Export::Abstract },
+            internal: d.internal,
             kind: DeclKind::Record {
                 name: name.clone(),
                 params: params.iter().map(|p| ast::Param { polarity: None, name: p.clone() }).collect(),
@@ -2662,6 +2669,7 @@ impl Elab {
                     }
                     decls.push(Decl {
                         export: Export::No,
+                        internal: false,
                         kind: DeclKind::Fn {
                             partial: false,
                             name: ident(&gname, own_name),
@@ -2747,6 +2755,7 @@ impl Elab {
                     member_list.push((name.name.clone(), decls.len()));
                     decls.push(Decl {
                         export: Export::No,
+                        internal: false,
                         kind: DeclKind::Lemma {
                             name: ident(&gname, name_span),
                             params: all_iparams,
@@ -2802,6 +2811,7 @@ impl Elab {
                 cs.push(Constraint::Typed { name: ident(&binder.name, s), mult: ast::Mult::Many, ty: ty.clone() });
                 decls.push(Decl {
                     export: Export::No,
+                    internal: false,
                     kind: DeclKind::Lemma {
                         name: ident(&lname, Span { start: at.start, end: at.start }),
                         params: vec![ident(&binder.name, s)],
@@ -2852,6 +2862,7 @@ impl Elab {
         cs.push(Constraint::Typed { name: ident("$dict", sp), mult: ast::Mult::Many, ty: dict_ty });
         decls.push(Decl {
             export: Export::No,
+            internal: false,
             kind: DeclKind::Fn {
                 partial: false,
                 name: ident(&text, Span { start: sp.start, end: sp.start }),

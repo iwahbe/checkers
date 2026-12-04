@@ -72,4 +72,8 @@ export fn undocumented x -> y : x~Int, y~Int
 fn hidden x -> y : x~Int, y~Int
     x
 
+# Internal to the package: not documented either.
+internal fn shared x -> y : x~Int, y~Int
+    x
+
 check down 3 == 0

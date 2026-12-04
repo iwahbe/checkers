@@ -17,6 +17,7 @@ $ ckc doc tests/doc/pkg/shapes.ck
 {"kind":"decl","what":"let","name":"TABLE","line":66,"signature":"export let TABLE = …","doc":"A table too long to show.","items":[]}
 {"kind":"decl","what":"fn","name":"undocumented","line":68,"signature":"export fn undocumented x -> y : x~Int, y~Int","doc":null,"items":[]}
 {"kind":"private","name":"hidden"}
+{"kind":"private","name":"shared"}
 -- stderr
 -- exit 0
 $ ckc doc tests/doc/pkg/sub/broken.ck
