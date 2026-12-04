@@ -609,11 +609,10 @@ fn let_chain_usage(dir: &Path, n: usize) -> (u64, f64) {
 /// of the one before, had a query that doubled with each `let`: each was
 /// put in for its local wherever it was used, the one before it twice
 /// (4 lets: 24,449 bytes; 8: 496,829; 12: 8,299,212; 16: 133,108,441, and
-/// 18 s to check; 32 ran out of memory). Now a `let` is a constant equal to
-/// its value, and its value, wherever it is part of another, is the
-/// constant: 16 lets take a query of 33,353 bytes, 32 of 67,257, 64 of
-/// 135,065. Each doubling may
-/// add at most three times what the one before added (two for linear
+/// 18 s to check; 32 ran out of memory). Now a `let`'s value is named once
+/// in the query, and is that name wherever it is part of another: 16 lets
+/// take a query of 30,068 bytes, 32 of 60,596, 64 of 121,652. Each doubling
+/// may add at most three times what the one before added (two for linear
 /// growth), and 64 lets may take at most four times the proofs phase of 16
 /// (most of it the standard library's, the same at each size).
 #[cfg(target_os = "linux")]

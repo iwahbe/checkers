@@ -1762,7 +1762,13 @@ pub fn app_key(v: &Val) -> Option<u64> {
 /// prefix's length; not one holding `own`. `holding` gives the levels of
 /// the locals holding an application by its key (`app_key`), outermost
 /// first; `value` a local's value.
-pub fn held_prefix<'v>(h: &Head, sp: &[Elim], own: Option<usize>, holding: impl Fn(u64) -> Vec<usize>, value: impl Fn(usize) -> &'v Val) -> Option<(usize, usize)> {
+pub fn held_prefix<'v, I: DoubleEndedIterator<Item = usize>>(
+    h: &Head,
+    sp: &[Elim],
+    own: Option<usize>,
+    holding: impl Fn(u64) -> I,
+    value: impl Fn(usize) -> &'v Val,
+) -> Option<(usize, usize)> {
     use std::hash::{Hash, Hasher};
     let ids = spine_idents(h, sp);
     // `ids[..=k]` is the application to `sp[..k]`.
@@ -1774,7 +1780,6 @@ pub fn held_prefix<'v>(h: &Head, sp: &[Elim], own: Option<usize>, holding: impl 
     }
     (1..keys.len()).rev().find_map(|k| {
         holding(keys[k])
-            .into_iter()
             .rev()
             .find(|&l| match value(l) {
                 v @ Val::Neutral(h2, sp2) => sp2.len() == k && (own.is_none() || shared_node(v) != own) && spine_idents(h2, sp2) == ids[..=k],
@@ -1809,6 +1814,11 @@ impl LetHolds {
         }
         self.values[level] = v.clone();
     }
+
+    /// Whether the local at `level` holds a value (`add`).
+    pub fn holds(&self, level: usize) -> bool {
+        self.values.get(level).is_some_and(|v| !matches!(v, Val::Error))
+    }
 }
 
 impl Holds for LetHolds {
@@ -1816,7 +1826,7 @@ impl Holds for LetHolds {
         self.holding.get(&shared_node(v)?)?.last().copied()
     }
     fn part(&self, h: &Head, sp: &[Elim]) -> Option<(usize, usize)> {
-        held_prefix(h, sp, None, |k| self.holding_apps.get(&k).cloned().unwrap_or_default(), |l| &self.values[l])
+        held_prefix(h, sp, None, |k| self.holding_apps.get(&k).into_iter().flatten().copied(), |l| &self.values[l])
     }
 }
 
@@ -1836,7 +1846,7 @@ impl Holds for HoldsBut<'_> {
         self.holds.holding.get(&k)?.last().copied()
     }
     fn part(&self, h: &Head, sp: &[Elim]) -> Option<(usize, usize)> {
-        held_prefix(h, sp, self.own, |k| self.holds.holding_apps.get(&k).cloned().unwrap_or_default(), |l| &self.holds.values[l])
+        held_prefix(h, sp, self.own, |k| self.holds.holding_apps.get(&k).into_iter().flatten().copied(), |l| &self.holds.values[l])
     }
 }
 

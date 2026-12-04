@@ -6,7 +6,7 @@ error[E0450]: cannot prove `r <= 4`, the postcondition of `wider`
 ...
 50 |     s
    |     - the value returned
-   = note: counterexample: c = 0, n = 5, m = 4, s = 5
+   = note: counterexample: c = 0, n = 5
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0201]: type mismatch: expected `String`, found `(n~Nat, 1 <= n, n <= 4)`

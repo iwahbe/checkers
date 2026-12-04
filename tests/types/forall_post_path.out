@@ -7,7 +7,7 @@ error[E0450]: cannot prove `r == 0`, the postcondition of `by_let`
 18 |     if k == 0 then y else k + y - 5
    |                           --------- the value returned
    = note: facts in scope: `not (k == 0)`
-   = note: counterexample: k = -1, y = 5
+   = note: counterexample: k = -1
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0450]: `auto` cannot prove `if k == 0 then f k == 0 else False`
@@ -35,7 +35,7 @@ error[E0450]: cannot prove `r == 0`, the postcondition of `by_let_through`
 52 |     if k == 0 then y else k + y - 5
    |                           --------- the value returned
    = note: facts in scope: `not (k == 0)`
-   = note: counterexample: k = -1, y = 5
+   = note: counterexample: k = -1
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 forall_post_path.ck: 4 errors, 0 warnings

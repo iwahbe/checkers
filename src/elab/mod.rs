@@ -379,7 +379,7 @@ impl Cx {
     /// the application of `h` to `sp` (a copy of each of its parts), with
     /// the prefix's length; not one holding `own`.
     fn held_part(&self, h: &Head, sp: &[crate::core::Elim], own: Option<usize>) -> Option<(usize, usize)> {
-        crate::core::held_prefix(h, sp, own, |k| self.holding_apps.get(&k).map(|ls| ls.iter().copied().collect()).unwrap_or_default(), |l| &self.env[l])
+        crate::core::held_prefix(h, sp, own, |k| self.holding_apps.get(&k).into_iter().flat_map(|ls| ls.iter().copied()), |l| &self.env[l])
     }
     pub fn assume(&mut self, fact: Val) {
         self.facts.push((self.locals.len(), fact));
@@ -710,9 +710,9 @@ pub struct Obligation {
 impl Obligation {
     /// The values this obligation's `let`s hold, for `quote_by`: each as
     /// its local, so that a chain of `let`s, each made of the ones before,
-    /// is as big quoted as it is written (§7.1). Only a `let` of a value,
-    /// not of a type or a function: the prover takes such a local as a
-    /// constant equal to its value.
+    /// is as big quoted as it is written (§7.3). Only a `let` of a value,
+    /// not of a type or a function: the prover names such a local's value
+    /// once, and the name is the value wherever it is used.
     pub fn let_holds(&self, g: &crate::core::Globals) -> crate::core::LetHolds {
         self.let_holds_where(g, |_| true)
     }

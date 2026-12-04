@@ -1152,6 +1152,10 @@ pub struct Builder<'a> {
     ctx_src: Vec<ObLocal>,
     /// The values the obligation's `let`s hold (`quote_ctx`).
     lets: crate::core::LetHolds,
+    /// The `let`s held whose values are outside the fragment, each with why.
+    lets_outside: HashMap<usize, Outside>,
+    /// Each `let` named (`define_let`): its value's text, by its name.
+    let_values: HashMap<String, String>,
     /// The type equations' representatives in scope (#209).
     reps: Vec<(Val, Val)>,
     in_assoc_rep: bool,
@@ -1251,6 +1255,8 @@ impl<'a> Builder<'a> {
             ctx: Vec::new(),
             ctx_src: Vec::new(),
             lets: Default::default(),
+            lets_outside: HashMap::new(),
+            let_values: HashMap::new(),
             reps: Vec::new(),
             in_assoc_rep: false,
             in_base: Vec::new(),
@@ -2415,6 +2421,9 @@ impl<'a> Builder<'a> {
 
     /// `local`'s work: declare the local `lvl`, with its facts.
     fn declare_local(&mut self, lvl: usize) -> Tx<Ent> {
+        if self.lets.holds(lvl) {
+            return self.define_let(lvl);
+        }
         let l = self.ctx_src[lvl].clone();
         let env: Vec<Ent> = (0..lvl).map(|k| Ent::Opaque(format!("@{k}"))).collect();
         let ty = force(&self.e.g, l.ty.clone());
@@ -2498,6 +2507,59 @@ impl<'a> Builder<'a> {
             }
         }
         Ok(ent)
+    }
+
+    /// A `let`-bound local holding a value (`lets`): its value, named once
+    /// (`define-fun` with no parameters, which Z3 expands where the name is
+    /// used, so the query means what it would with the value written at
+    /// each use, and is as long as the program's chain of `let`s). A value
+    /// outside the fragment makes each use of the local outside it too,
+    /// as the value written there would.
+    fn define_let(&mut self, lvl: usize) -> Tx<Ent> {
+        if let Some(why) = self.lets_outside.get(&lvl) {
+            return Err(why.clone());
+        }
+        let l = self.ctx_src[lvl].clone();
+        let def = l.def.as_ref().expect("a held local is defined");
+        let tm = self.quote_ctx(lvl, def);
+        // The value as it is, not under the conditions of the place it is
+        // first used at.
+        let saved_path = std::mem::take(&mut self.path);
+        let r = self.term_ctx(lvl, &tm);
+        self.path = saved_path;
+        match r {
+            Ok((v, vs)) => {
+                let name = sym(&format!("{}#{lvl}", l.name));
+                self.consts.push(format!("(define-fun {name} () {} {v})", vs.render(self.e)));
+                self.let_values.insert(name.trim_matches('|').to_string(), v);
+                let ent = Ent::Term(name, vs);
+                self.ctx[lvl] = Some(ent.clone());
+                Ok(ent)
+            }
+            Err(why) => {
+                self.lets_outside.insert(lvl, why.clone());
+                Err(why)
+            }
+        }
+    }
+
+    /// `text` and the values of the `let`s it names (`define_let`), and of
+    /// those they name: what it says with each name read as its value, for
+    /// looking at what it mentions.
+    fn with_let_values(&self, text: &str) -> String {
+        let mut out = text.to_string();
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut todo: Vec<&str> = symbols(text).collect();
+        while let Some(n) = todo.pop() {
+            if let Some((name, v)) = self.let_values.get_key_value(n) {
+                if seen.insert(name) {
+                    out.push('\n');
+                    out.push_str(v);
+                    todo.extend(symbols(v));
+                }
+            }
+        }
+        out
     }
 
     /// The prelude's `valid_utf8`, applied to `t` (bytes): its term.
@@ -6492,9 +6554,9 @@ impl<'a> Builder<'a> {
     pub fn query(mut self, ob: &Obligation) -> Tx<Query> {
         self.ctx = vec![None; ob.ctx.len()];
         self.ctx_src = ob.ctx.clone();
-        // A `let`-bound local is a constant equal to its value
-        // (`declare_local`): its value, wherever it is part of another, is
-        // the constant, so the query has it once however often it is used.
+        // A value a `let` holds, wherever it is part of another, is the
+        // local, named once (`define_let`): the query has it once however
+        // often it is used.
         self.lets = ob.let_holds(&self.e.g);
         self.reps = ob.reps.clone();
         let lvl = ob.ctx.len();
@@ -6591,6 +6653,8 @@ impl<'a> Builder<'a> {
             self.doms.retain(|p, _| needed.contains(p));
             let strip = |t: &mut String| *t = strip_apps(t, &unneeded);
             self.asserts.iter_mut().for_each(strip);
+            // A `let`'s value (`define_let`).
+            self.consts.iter_mut().for_each(strip);
             facts.iter_mut().for_each(strip);
             self.axioms.values_mut().for_each(strip);
             self.body_axioms.values_mut().for_each(strip);
@@ -6700,8 +6764,9 @@ impl<'a> Builder<'a> {
             format!("{}{decls}{}{}", &text[..defs_at], &text[defs_end..body_at], &text[split + axioms.len()..])
         });
         let with_defs = |d: String| format!("{}{d}{}{}", &text[..defs_at], &text[defs_end..split], &text[split + axioms.len()..]);
-        let focused = focus.mentioned_in(&goal, false).map(with_defs);
-        let premised = focus.mentioned_in(&facts.join("\n"), true).map(with_defs);
+        // A `let`'s name mentions what its value does.
+        let focused = focus.mentioned_in(&self.with_let_values(&goal), false).map(with_defs);
+        let premised = focus.mentioned_in(&self.with_let_values(&facts.join("\n")), true).map(with_defs);
         // Tables' elements go only in the full query: the weaker ones first
         // try without them, and most proofs about a table need only its
         // length (#638).

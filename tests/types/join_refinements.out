@@ -7,7 +7,7 @@ error[E0450]: cannot prove `r % 2 == 0`, the postcondition of `either_bad`
 31 |     x
    |     - the value returned
    = note: facts in scope: `(e % 2) == 0`, `(o % 2) == 1`
-   = note: counterexample: c = False, e = 0, o = 1, x = 1
+   = note: counterexample: c = False, e = 0, o = 1
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0450]: cannot prove `r % 2 == 0`, the postcondition of `plain`
@@ -19,7 +19,7 @@ error[E0450]: cannot prove `r % 2 == 0`, the postcondition of `plain`
 40 |     x
    |     - the value returned
    = note: facts in scope: `(e % 2) == 0`
-   = note: counterexample: c = False, e = 0, n = 1, x = 1
+   = note: counterexample: c = False, e = 0, n = 1
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0201]: type mismatch: expected `String`, found `(n~Int, c and n % 2 == 0 or not (c) and n % 2 == 1)`
