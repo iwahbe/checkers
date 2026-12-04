@@ -9,6 +9,7 @@ pub mod fold;
 pub mod inline;
 pub mod ir;
 pub mod lower;
+pub mod once;
 pub mod rc;
 pub mod spec;
 pub mod tailrec;
@@ -145,6 +146,7 @@ fn field_template(g: &Globals, c: crate::core::ConId, k: usize, fns: &[(crate::c
 /// functions return at most `max_parts` words (`codegen::return_words`).
 fn prepare(g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, max_parts: usize) -> lower::Program {
     let mut p = lower::lower(g, staged, main);
+    once::program(&mut p);
     p.max_parts = max_parts;
     rc_new(g, &mut p);
     p
@@ -212,6 +214,10 @@ pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
     }
     if std::env::var_os("CHECKERS_NATIVE_DUMP").is_some() {
         for (i, f) in p.funcs.iter().enumerate().skip(from) {
+            if let lower::FnKind::Merged { into } = f.kind {
+                eprintln!("ckf_{i} {}: put into ckf_{into}, its one caller", f.name);
+                continue;
+            }
             let rets = if f.rets == 1 { String::new() } else { format!(", {} results", f.rets) };
             eprintln!("ckf_{i} {} ({} params{rets}):\n{}", f.name, f.params.len(), dump(&f.body, 1));
         }
@@ -892,6 +898,36 @@ mod tests {
                     assert!(!c.contains("ext_name"), "{triple}: `{f}` calls the runtime:\n{c}");
                 }
                 assert!(code_of(&code, "product").contains("ext_name"), "{triple}: `product` without its overflow path");
+            }
+        })
+    }
+
+    /// A chain of five `bind`s (tests/run/bind_chain.ck) is one function,
+    /// each continuation's copy of `bind` put into the copy before it, the
+    /// one caller: the same machine code as the same steps written one
+    /// after the other, so it does the same work.
+    #[test]
+    fn bind_chains_compile_as_the_direct_style() {
+        crate::with_big_stack(|| {
+            for (triple, _) in MACHINES {
+                let code = machine_code("bind_chain", triple);
+                assert_eq!(code_of(&code, "bind"), code_of(&code, "direct"), "{triple}");
+            }
+        })
+    }
+
+    /// A function called from one place is put there with its parameters'
+    /// bounds (tests/run/merged_bounds.ck): `sum_bytes`, put into `picked`,
+    /// adds the `U8`s `picked` reads from fields as it did as a function of
+    /// its own, with no overflow path (`ckw_add`), though fields' types
+    /// give no bounds.
+    #[test]
+    fn merged_functions_keep_their_bounds() {
+        crate::with_big_stack(|| {
+            for (triple, _) in MACHINES {
+                let code = machine_code("merged_bounds", triple);
+                let c = code_of(&code, "picked");
+                assert!(!c.contains("ckw_add"), "{triple}: `picked` has an overflow path:\n{c}");
             }
         })
     }
