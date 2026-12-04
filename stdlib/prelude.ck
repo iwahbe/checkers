@@ -518,7 +518,7 @@ instance Seq String
 #
 # ```
 # check fold (\acc x -> acc + x) 0 [1, 2, 3] == 6
-# check fold (\n c -> n * 10 + (c - c'0')) 0 "123" == 123
+# check fold (\acc c -> c :: acc) [] "abc" == [c'c', c'b', c'a']
 # ```
 export transparent fn fold f init xs -> r : Seq s, f~(b -> Seq.Elem s -> b), init~b, xs~s, r~b
     match xs

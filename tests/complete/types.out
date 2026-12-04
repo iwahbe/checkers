@@ -82,6 +82,7 @@ replaces 16:33-16:33
   add                function        fn add x y -> r : x~a, y~a, r~a
   bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
+  fold               function        export transparent fn fold f init xs -> r : Seq s, f~(b -> Seq.Elem s -> b), init~b, xs~s, r~b  (documented)
   len                function        
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a

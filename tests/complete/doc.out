@@ -46,6 +46,7 @@ replaces 1:68-1:70
   fmap               function        
   fmap_comp          function        
   fmap_id            function        
+  fold               function        
   funext             function        
   le                 function        
   left_id            function        
