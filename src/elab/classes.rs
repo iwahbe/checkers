@@ -3847,8 +3847,17 @@ impl Elab {
             if !matches!(self.force(&r.meta), Val::Neutral(Head::Meta(_), _)) {
                 // Found already, by comparing types: a class's type may still
                 // be defined through itself.
+                let t = quote(&self.g, r.lvl, &force_meta(&self.g, r.meta.clone()));
+                // The use's own dictionary, one in scope: as if found there
+                // (`find_dict`). In a class's default, a call whose types
+                // tell its dictionary only through a class's type
+                // (`p~(Elem -> Bool)`) is still at the class's parameter.
+                if let Tm::Var(i) = t {
+                    if let Some(k) = req_given_at(&r, i) {
+                        self.note_own_ref(&r, r.class, k);
+                    }
+                }
                 if r.assoc.is_some() {
-                    let t = quote(&self.g, r.lvl, &force_meta(&self.g, r.meta.clone()));
                     self.assoc_cycle(&r, &t);
                 }
                 continue;
@@ -4134,6 +4143,13 @@ impl Elab {
             instance_sig: self.instance_sig,
         });
     }
+}
+
+/// Which of `r`'s clauses in scope (`r.given`) is the variable `i` (a de
+/// Bruijn index at `r.lvl`), if one of `r`'s class is.
+fn req_given_at(r: &InstReq, i: usize) -> Option<usize> {
+    let l = r.lvl.checked_sub(i + 1)?;
+    r.given.iter().position(|(gl, c, _)| *gl == l && *c == r.class)
 }
 
 impl Elab {
