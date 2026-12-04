@@ -3935,11 +3935,11 @@ impl Elab {
 
     /// A comparison just made waits for a dictionary (#133): remember it,
     /// to make again once the dictionary is found.
-    pub fn note_postponed(&mut self, lvl: usize, expected: &Val, actual: &Val, span: Span, names: Names) {
+    pub fn note_postponed(&mut self, lvl: usize, expected: &Val, actual: &Val, span: Span, names: Names, what: &str) {
         let any = !self.g.postponed.borrow().is_empty();
         if any {
             self.g.postponed.borrow_mut().clear();
-            self.waiting.push((lvl, expected.clone(), actual.clone(), span, names, true));
+            self.waiting.push((lvl, expected.clone(), actual.clone(), span, names, Some(what.to_string())));
         }
     }
 
@@ -3994,7 +3994,7 @@ impl Elab {
         let strays: Vec<(usize, Val, Val)> = self.g.postponed.borrow_mut().drain(..).collect();
         for (l, a, b) in strays {
             let names = (0..l).map(|k| Name::from(format!("#{k}"))).collect();
-            self.waiting.push((l, a, b, self.name_span, names, false));
+            self.waiting.push((l, a, b, self.name_span, names, None));
         }
         for (l, a, b, span, names, directed) in std::mem::take(&mut self.waiting) {
             let mut r = unify(&self.g, l, &a, &b);
@@ -4017,7 +4017,7 @@ impl Elab {
                 // Expected and found: which way a value may go between a
                 // class's type with a base type and others (#360), now
                 // that its dictionary is known.
-                Ok(()) if directed && (self.based_inside(&a, l) || self.based_inside(&b, l)) => {
+                Ok(()) if directed.is_some() && (self.based_inside(&a, l) || self.based_inside(&b, l)) => {
                     let mut cx = Cx::default();
                     for n in names.to_vec() {
                         cx.bind(&n, Val::Error, Mult::Zero);
@@ -4037,7 +4037,12 @@ impl Elab {
                 Err(_) => {
                     let e = crate::core::show_marked(&self.g, &names.to_vec(), &self.reduce_assoc(l, &quote(&self.g, l, &a)));
                     let f = crate::core::show_marked(&self.g, &names.to_vec(), &self.reduce_assoc(l, &quote(&self.g, l, &b)));
-                    self.err(Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{f}`"), span));
+                    let mut d = Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{f}`"), span);
+                    // Expected and found, at what was checked.
+                    if let Some(what) = &directed {
+                        d = d.with_label(format!("{what} has type `{f}`"));
+                    }
+                    self.err(d);
                 }
             }
         }

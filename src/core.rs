@@ -2208,6 +2208,16 @@ fn dict_fields(g: &Globals, t: &Tm) -> Tm {
     t.map_sub(|x, _| dict_fields(g, x))
 }
 
+/// Is `d sp` a class's type (`C.Name t {dict}`) whose dictionary is an
+/// unknown not solved yet?
+fn class_dict_unknown(g: &Globals, d: DefId, sp: &[Elim]) -> bool {
+    let Some((_, _, n)) = g.assoc_def(d) else { return false };
+    match sp.get(n) {
+        Some(Elim::App(dict, _)) if sp.len() == n + 1 => matches!(force(g, dict.clone()), Val::Neutral(Head::Meta(_), _)),
+        _ => false,
+    }
+}
+
 /// The unknowns in a term.
 fn metas_in(t: &Tm, out: &mut std::collections::HashSet<MetaId>) {
     if let Tm::Meta(m) = t {
@@ -2296,6 +2306,16 @@ fn unify_whnf(g: &Globals, l: usize, a: &Val, b: &Val) -> Result<(), UnifyError>
                 .or_else(|e| invert_case(g, l, *m, sp, other).unwrap_or(Err(e)))
         }
         (Val::Neutral(Head::Var(x), s1), Val::Neutral(Head::Var(y), s2)) if x == y => unify_sp(g, l, s1, s2),
+        // A class's type at two types, one of whose dictionaries isn't found
+        // yet: `C.Name ?u` and `C.Name s` may be equal with `?u` not `s`
+        // (two instances may give one type), so it doesn't tell `?u`, and
+        // the comparison waits until the dictionary is found (§9.8).
+        (Val::Neutral(Head::Def(x), s1), Val::Neutral(Head::Def(y), s2))
+            if x == y && (class_dict_unknown(g, *x, s1) || class_dict_unknown(g, *y, s2)) =>
+        {
+            g.postponed.borrow_mut().push((l, a.clone(), b.clone()));
+            Ok(())
+        }
         (Val::Neutral(Head::Def(x), s1), Val::Neutral(Head::Def(y), s2)) if x == y => unify_sp(g, l, s1, s2),
         (Val::Neutral(Head::Prim(p1, a1), s1), Val::Neutral(Head::Prim(p2, a2), s2)) if p1 == p2 => {
             unify_many(g, l, a1, a2)?;

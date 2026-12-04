@@ -1362,9 +1362,9 @@ pub struct Elab {
     pub inst_implied: HashMap<DefId, Vec<Tm>>,
     /// Comparisons waiting for a dictionary (#133): level, expected,
     /// actual, where, the locals' names.
-    pub waiting: Vec<(usize, Val, Val, Span, Names, bool)>,
+    pub waiting: Vec<(usize, Val, Val, Span, Names, Option<String>)>,
     /// Those waiting for an instance's dictionary to be elaborated (#146).
-    pub waiting_late: Vec<(usize, Val, Val, Span, Names, bool)>,
+    pub waiting_late: Vec<(usize, Val, Val, Span, Names, Option<String>)>,
     /// This module's classes, until their types are registered.
     pub pending_classes: Vec<(String, Vec<String>, Vec<ast::ClassMember>, Span)>,
     /// A class function's parameters' multiplicities, by `module.Class.function`,
@@ -2109,7 +2109,7 @@ impl Elab {
             }
         }
         if r.is_ok() {
-            self.note_postponed(cx.lvl(), expected, actual, span, cx.names());
+            self.note_postponed(cx.lvl(), expected, actual, span, cx.names(), what);
         } else {
             self.g.postponed.borrow_mut().clear();
         }
