@@ -1151,7 +1151,17 @@ fn reindex(t: &Tm, from: usize, to: usize, depth: usize) -> Option<Tm> {
         Tm::Field(b, c, k, at) => Tm::Field(Rc::new(go(b, depth)?), *c, *k, *at),
         Tm::Proj(b, k, r) => Tm::Proj(Rc::new(go(b, depth)?), *k, *r),
         Tm::Def(_) | Tm::Con(_) | Tm::TyCon(_) | Tm::Lit(_) => t.clone(),
-        _ => return None,
+        Tm::TyConApp(id, xs) => Tm::TyConApp(*id, xs.iter().map(|x| go(x, depth)).collect::<Option<_>>()?),
+        // Anything else without the caller's locals (a type, `Seq.size`'s
+        // at a known instance: `List Int`) is the same over any binders.
+        _ => {
+            let mut fv = std::collections::BTreeSet::new();
+            crate::core::free_vars(t, depth, &mut fv);
+            if !fv.is_empty() {
+                return None;
+            }
+            t.clone()
+        }
     })
 }
 
