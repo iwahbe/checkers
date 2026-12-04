@@ -325,7 +325,7 @@ Decidable fragment, following Liquid Haskell: quantifier-free linear integer ari
 | function `f` defined in this module, or imported `transparent` | **reflected** (#506) as `define-fun-rec`, instantiated per type; Z3 unfolds the definition where needed |
 | other imported functions, builtins | uninterpreted, plus their postconditions, and the values of their calls known at compile time (§7.1, §8.9) |
 | `Io a` (§8) | an uninterpreted sort; `pure`, `bind` and the builtins with effects are uninterpreted functions, and `Io`'s three monad laws axioms (§8.1) |
-| `match`, `if`, `let` | `ite` on testers, `let` |
+| `match`, `if`, `let` | `ite` on testers, `let`; a `let`-bound local of the obligation's context whose value is a value (not a type or a function) is a constant, with its definition asserted once and its type's facts, as a parameter's (`n >= 0` for a `Nat`); wherever its value is part of another, in the goal, the facts or another `let`'s value, it is that constant, so a chain of `let`s, each using the ones before, is a query as big as the chain, not each `let`'s value written out again at each use; a counterexample shows the constant's value with the other locals' |
 
 A sequence pattern (§9.8) is the `match` on `Seq.uncons`'s result it stands for: at a known instance its functions are the instance's (the prelude's `Seq` instances for lists, arrays and strings are `transparent`, so their bodies are visible everywhere), and at a clause `Seq s` `uncons` and `size` are uninterpreted, with `uncons`'s postcondition at each call.
 

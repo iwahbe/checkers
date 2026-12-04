@@ -549,3 +549,80 @@ fn independent_declarations_check_in_linear_time() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(large < 8.0 * small.max(20.0), "500 of each declaration took {small:.0} ms, 2000 took {large:.0} ms");
 }
+
+/// A function of n `let`s, each calling `step` on two fields of the one
+/// before, and an obligation about the last: its largest query's size in
+/// bytes (from `CHECKERS_SMT_TIME`) and the module's proofs phase's time in
+/// milliseconds. A run that takes longer than `DEADLINE` fails.
+#[cfg(target_os = "linux")]
+fn let_chain_usage(dir: &Path, n: usize) -> (u64, f64) {
+    let name = format!("let_chain{n}");
+    let mut s = format!(
+        "module {name}\n\nrecord R\n    items~List Nat\n    left~Nat\n\n\
+         fn step xs budget -> r : xs~List Nat, budget~Nat, r~R, r.left <= budget\n    R xs budget\n\n\
+         fn need left budget -> r : left~Nat, budget~Nat, left <= budget, r~Nat\n    left\n\n\
+         export fn chain xs budget -> r : xs~List Nat, budget~Nat, r~Nat\n    let r0 = step xs budget\n"
+    );
+    for i in 1..n {
+        s += &format!("    let r{i} = step (r{}.items ++ [{i}]) r{}.left\n", i - 1, i - 1);
+    }
+    s += &format!("    need r{}.left budget\n", n - 1);
+    std::fs::write(dir.join(format!("{name}.ck")), s).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ckc"))
+        .args(["check", "--no-cache", &format!("{name}.ck")])
+        .current_dir(dir)
+        .env("CHECKERS_PHASE_TIME", "1")
+        .env("CHECKERS_SMT_TIME", "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("run ckc");
+    let started = std::time::Instant::now();
+    while child.try_wait().expect("wait for ckc").is_none() {
+        if started.elapsed() > DEADLINE {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{name}: ckc took more than {} s", DEADLINE.as_secs());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let out = child.wait_with_output().expect("run ckc");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let said = format!("{}{err}", String::from_utf8_lossy(&out.stdout));
+    assert!(out.status.success(), "{name}: ckc failed:\n{said}");
+    assert!(said.contains(&format!("{name}.ck: 0 errors, 0 warnings")), "{name}: not every obligation proved:\n{said}");
+    // `smt <ms> ms <bytes> bytes …`, for the module's own queries.
+    let largest = err
+        .lines()
+        .filter(|l| l.starts_with("smt ") && l.contains(&format!("#{name}.")))
+        .filter_map(|l| l.split_whitespace().nth(3)?.parse().ok())
+        .max()
+        .unwrap_or_else(|| panic!("{name}: no queries timed in\n{err}"));
+    let proofs = err
+        .lines()
+        .find_map(|l| l.strip_prefix(&format!("{name}.ck: proofs "))?.strip_suffix(" ms")?.parse().ok())
+        .unwrap_or_else(|| panic!("{name}: no proofs phase time in\n{err}"));
+    (largest, proofs)
+}
+
+/// An obligation after a chain of `let`s, each calling `step` on two fields
+/// of the one before, had a query that doubled with each `let`: each was
+/// put in for its local wherever it was used, the one before it twice
+/// (4 lets: 24,449 bytes; 8: 496,829; 12: 8,299,212; 16: 133,108,441, and
+/// 18 s to check; 32 ran out of memory). Now a `let` is a constant equal to
+/// its value, and its value, wherever it is part of another, is the
+/// constant: 16 lets take a query of 33,353 bytes, 32 of 67,257, 64 of
+/// 135,065. Each doubling may
+/// add at most three times what the one before added (two for linear
+/// growth), and 64 lets may take at most four times the proofs phase of 16
+/// (most of it the standard library's, the same at each size).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_chain_of_lets_proves_with_a_query_linear_in_its_length() {
+    let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-let-chain", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let [(s16, t16), (s32, _), (s64, t64)] = [16, 32, 64].map(|n| let_chain_usage(&dir, n));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(s64 - s32 <= 3 * (s32 - s16), "largest query: 16 lets {s16} bytes, 32 lets {s32}, 64 lets {s64}");
+    assert!(t64 <= 4.0 * t16, "proofs phase: 16 lets took {t16:.0} ms, 64 took {t64:.0} ms");
+}

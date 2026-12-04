@@ -6,7 +6,7 @@ error[E0450]: cannot prove `r == 0`, the postcondition of `h`
 ...
 12 |         y :: _ -> if y < 128 then 0 else 1
    |                                          - the value returned
-   = note: counterexample: xs = [127]
+   = note: counterexample: xs = [127], ys = [128]
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0450]: cannot prove that `x + 1` is a `I8` (`(x + 1) < 128`)

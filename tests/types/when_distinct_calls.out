@@ -27,6 +27,7 @@ error[E0450]: cannot prove `x != y`, required to call `exchange`
    |
 65 |         exchange d e sched              # `make_two` may give one cown twice
    |         ^^^^^^^^^^^^^^^^^^ `exchange` requires `x != y`
+   = note: counterexample: d = e
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
 when_distinct_calls.ck: 4 errors, 0 warnings

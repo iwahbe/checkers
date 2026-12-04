@@ -1,12 +1,12 @@
-error[E0450]: cannot prove `r > 0`, the postcondition of `bad`
+error[E0450]: cannot prove `r == 1`, the postcondition of `bad`
   --> reflect_domain.ck:19:31
    |
-19 | fn bad n -> r : n~Nat, r~Nat, r > 0
-   |                               ^^^^^ promised here
+19 | fn bad n -> r : n~Nat, r~Nat, r == 1
+   |                               ^^^^^^ promised here
 20 |     let x = half 0
 21 |     x + 1
    |     ----- the value returned
-   = note: counterexample: n = 0
+   = note: counterexample: n = 0, x = 1
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0450]: cannot prove `x >= 1`, required to call `half`

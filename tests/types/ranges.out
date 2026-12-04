@@ -7,7 +7,7 @@ error[E0450]: cannot prove `r < 256`, the postcondition of `wrong`
 35 |     y
    |     - the value returned
    = note: facts in scope: `x < 256`
-   = note: counterexample: x = 255
+   = note: counterexample: x = 255, y = 256
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0201]: type mismatch: expected `String`, found `(n~Nat, n <= 510)`
@@ -25,7 +25,7 @@ error[E0450]: cannot prove `r <= 510`, the postcondition of `mixed`
 46 |     s
    |     - the value returned
    = note: facts in scope: `x < 256`, `y < 4294967296`
-   = note: counterexample: x = 255, y = 256
+   = note: counterexample: x = 255, y = 256, s = 511
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 ranges.ck: 3 errors, 0 warnings

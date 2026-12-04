@@ -15,8 +15,8 @@ lemma half_eight
         auto
 
 # E0450 twice: the call's precondition, and the postcondition, which needs
-# a value `half 0` doesn't have.
-fn bad n -> r : n~Nat, r~Nat, r > 0
+# a value `half 0` doesn't have (`x` is a `Nat`, but which one is unknown).
+fn bad n -> r : n~Nat, r~Nat, r == 1
     let x = half 0
     x + 1
 
