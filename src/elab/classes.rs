@@ -3985,6 +3985,23 @@ impl Elab {
         t.map_sub(|x, n| self.reduce_assoc(lvl + n, x))
     }
 
+    /// The comparisons still waiting for a dictionary, once nothing else
+    /// can tell its type: a class's type at an unknown type compared with it
+    /// at another, `C.Name ?u` with `C.Name s`, is taken at that type, `?u`
+    /// is `s` (§9.8). Then the instances it tells are found, and what
+    /// waited for them is compared.
+    pub fn default_class_types(&mut self) {
+        if self.waiting.is_empty() && self.g.postponed.borrow().is_empty() {
+            return;
+        }
+        self.g.class_types_by_args.set(true);
+        self.retry_waiting(false);
+        self.g.class_types_by_args.set(false);
+        self.solve_instances(false);
+        self.retry_waiting(false);
+        self.solve_wanted(false);
+    }
+
     /// Make again the comparisons that waited for a dictionary. One that
     /// still waits at the `last` try is dropped: its dictionary's type was
     /// never known, which its use reports (E0285).

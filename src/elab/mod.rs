@@ -4377,6 +4377,7 @@ impl Elab {
             }
             self.decide_operator(d, &site, class);
         }
+        self.default_class_types();
         self.solve_instances(true);
         self.retry_waiting(true);
         self.solve_wanted(true);

@@ -2,18 +2,18 @@ error[E0201]: type mismatch: expected `MoneyOption`, found `string.IntOption`
   --> display_options.ck:26:16
    |
 26 |     display m [Hex]
-   |                ^^^
+   |                ^^^ this expression has type `string.IntOption`
 
 error[E0201]: type mismatch: expected `MoneyOption`, found `string.IntOption`
   --> display_options.ck:29:24
    |
 29 |     format"{m | Cents, Hex}"
-   |                        ^^^
+   |                        ^^^ this expression has type `string.IntOption`
 
 error[E0201]: type mismatch: expected `string.IntOption`, found `MoneyOption`
   --> display_options.ck:32:17
    |
 32 |     format"{n | Cents}"
-   |                 ^^^^^
+   |                 ^^^^^ this expression has type `MoneyOption`
 
 display_options.ck: 3 errors, 0 warnings
