@@ -590,6 +590,14 @@ impl Elab {
     /// name (`b.T`), and words inside string or character literals are left
     /// as written.
     pub fn mark_written(&self, module: &str, text: &str, type_pos: bool, locals: &[&str]) -> String {
+        self.mark_written_by(module, text, type_pos, &|w| locals.contains(&w))
+    }
+
+    /// `mark_written`, with `is_local` saying whether a word is a local of
+    /// the text's context: in a context, asked of its map of names
+    /// (`Cx::lookup`), so that quoting a text costs nothing for each local
+    /// in scope.
+    pub fn mark_written_by(&self, module: &str, text: &str, type_pos: bool, is_local: &dyn Fn(&str) -> bool) -> String {
         // The module being checked: its names are resolved when the
         // diagnostic is filed, once its declarations exist.
         let mi = self.modules.get(module);
@@ -627,14 +635,14 @@ impl Elab {
             let qualified = chars.get(j).is_some_and(|x| x.1 == '.') && chars.get(j + 1).is_some_and(|x| x.1.is_alphabetic() || x.1 == '_');
             // In the module being checked, its own declarations may not be
             // declared yet: resolved when the diagnostic is filed.
-            let sym = (!qualified && !locals.contains(&word) && module != self.cur).then(|| mi.and_then(|mi| in_scope(mi, word, type_pos))).flatten();
+            let sym = (!qualified && !is_local(word) && module != self.cur).then(|| mi.and_then(|mi| in_scope(mi, word, type_pos))).flatten();
             match sym {
                 Some(Sym::Def(d)) => out.push_str(&self.named_def(d)),
                 Some(Sym::Ty(t)) => out.push_str(&self.named_ty(t)),
                 Some(Sym::Con(c)) => out.push_str(&self.named_con(c)),
                 // Not a declaration yet (one being declared): resolved when
                 // the diagnostic is filed.
-                None if !qualified && !locals.contains(&word) && module == self.cur => out.push_str(&crate::core::written(word, type_pos)),
+                None if !qualified && !is_local(word) && module == self.cur => out.push_str(&crate::core::written(word, type_pos)),
                 _ => out.push_str(word),
             }
             i = j;

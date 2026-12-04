@@ -1178,18 +1178,25 @@ impl Elab {
         }
     }
 
-    /// The symbol a generated name stands for: `$sym##506` (a definition),
-    /// `$sym#T3` (a type), `$sym#C4` (a constructor), or `$mk#mod.Name`
-    /// (the constructor of class `Name`'s dictionary).
-    pub fn generated_sym(&self, name: &str) -> Option<Sym> {
+    /// The symbol a generated name stands for: `$sym#D506` (a definition),
+    /// `$sym#T3` (a type), `$sym#C4` (a constructor), `$sym#T3|C4` (a name
+    /// meaning one in a type and the other elsewhere, `sym_name_at`), or
+    /// `$mk#mod.Name` (a class's dictionary constructor). In a type when
+    /// `type_pos`.
+    pub fn generated_sym(&self, name: &str, type_pos: bool) -> Option<Sym> {
         if let Some(rest) = name.strip_prefix("$sym#") {
-            let (k, n) = rest.split_at(1);
+            let code = match rest.split_once('|') {
+                Some((in_type, elsewhere)) => if type_pos { in_type } else { elsewhere },
+                None => rest,
+            };
+            let (k, n) = code.split_at(1);
             let n: u32 = n.parse().ok()?;
             return Some(match k {
                 "D" => Sym::Def(DefId(n)),
                 "T" => Sym::Ty(TyId(n)),
                 "C" => Sym::Con(ConId(n)),
                 "U" => Sym::Univ,
+                "L" => Sym::Len,
                 _ => return None,
             });
         }
@@ -1202,12 +1209,29 @@ impl Elab {
 
     pub(super) fn sym_name(s: Sym) -> String {
         match s {
-            Sym::Def(d) => format!("$sym#D{}", d.0),
-            Sym::Ty(t) => format!("$sym#T{}", t.0),
-            Sym::Con(c) => format!("$sym#C{}", c.0),
-            Sym::Univ => "$sym#U0".into(),
             Sym::Len => "len".into(),
+            s => format!("$sym#{}", Self::sym_code(s)),
         }
+    }
+
+    fn sym_code(s: Sym) -> String {
+        match s {
+            Sym::Def(d) => format!("D{}", d.0),
+            Sym::Ty(t) => format!("T{}", t.0),
+            Sym::Con(c) => format!("C{}", c.0),
+            Sym::Univ => "U0".into(),
+            Sym::Len => "L0".into(),
+        }
+    }
+
+    /// A generated name for a name that means `in_type` in a type and
+    /// `elsewhere` in any other place (a record's type and its
+    /// constructor): resolved by where it is used, as the name itself is.
+    fn sym_name_at(in_type: Sym, elsewhere: Sym) -> String {
+        if in_type == elsewhere {
+            return Self::sym_name(in_type);
+        }
+        format!("$sym#{}|{}", Self::sym_code(in_type), Self::sym_code(elsewhere))
     }
 
     /// The members of a class declared in another module, with every name
@@ -1223,23 +1247,23 @@ impl Elab {
             let seconds = if type_pos { [&mi.values, &mi.import_values] } else { [&mi.types, &mi.import_types] };
             firsts.into_iter().chain(seconds).find_map(|m| m.get(n).copied())
         };
-        let v = |n: &str, s: Span| -> Option<Expr> {
-            let sym = lookup(n, false)?;
-            Some(var(&Self::sym_name(sym), s))
-        };
+        // A name keeps both its meanings, a type's and a value's (a
+        // record's type and its constructor), each used where the name
+        // would mean it.
+        let at = |n: &str| -> Option<String> { Some(Self::sym_name_at(lookup(n, true)?, lookup(n, false)?)) };
+        let v = |n: &str, s: Span| -> Option<Expr> { Some(var(&at(n)?, s)) };
         // The class's own types stay by name: each instance gives them.
         let tnames = c.types();
         let k = |n: &str, s: Span| -> Option<Expr> {
             if tnames.iter().any(|t| t == n) {
                 return None;
             }
-            let sym = lookup(n, true)?;
-            Some(con(&Self::sym_name(sym), s))
+            Some(con(&at(n)?, s))
         };
         let q = |q: &str, n: &str, s: Span| -> Option<Expr> {
             let m = mi.qualifiers.get(q)?;
-            let sym = self.resolve_qualified(m, n, false)?;
-            Some(var(&Self::sym_name(sym), s))
+            let name = Self::sym_name_at(self.resolve_qualified(m, n, true)?, self.resolve_qualified(m, n, false)?);
+            Some(var(&name, s))
         };
         let rw = Rewrite { var: &v, con: &k, qualified: &q };
         // A default's body (#338) keeps the class's functions by name: at
