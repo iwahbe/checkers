@@ -4169,8 +4169,11 @@ impl Elab {
         });
         match hit {
             Some((dty, lvl)) => {
+                // Settled only if it is now known: a class's type at a
+                // dictionary not found yet (`Seq.Elem ?s`) is compared once
+                // it is, not now.
                 let n = self.nat();
-                unify(&self.g, lvl, &dty, &n).is_ok()
+                unify(&self.g, lvl, &dty, &n).is_ok() && !matches!(self.force(ty), Val::Neutral(Head::Meta(m2), _) if m2 == m)
             }
             None => false,
         }

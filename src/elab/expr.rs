@@ -830,7 +830,7 @@ impl Elab {
                 let saved_lam = self.lam_body.take();
                 let (bt, bty) = self.infer(cx, &body);
                 self.lam_body = saved_lam;
-                let bty = crate::core::strengthen(&self.g, &bty, start);
+                let bty = crate::core::strengthen(&self.g, &bty, start, cx.lvl());
                 // An action holding a resource, as the lambda's result, is
                 // an action: each call holds what the lambda and its
                 // arguments hold (§8.4).
@@ -1475,6 +1475,15 @@ impl Elab {
         let saved_head_fns = std::mem::replace(&mut self.head_fns, head_fns);
         let mut pending_own = Vec::new();
         for (k, a) in args.iter().enumerate() {
+            // Every parameter given: what the arguments decide together is
+            // decided before the result is applied to more (an argument too
+            // many, or one of the function it gives), which its type tells.
+            if !joins.is_empty() {
+                (t, ty) = self.insert(cx, t, ty);
+                if !matches!(self.force(&ty), Val::Pi(_, _, Icit::Expl, ..)) {
+                    self.join_args(cx, &joined, std::mem::take(&mut joins));
+                }
+            }
             let mut expected = None;
             let mut own_later = None;
             if let Some(l) = late.iter().find(|l| l.binder == super::expl_binder(n_implicit, &inner, k)) {
@@ -3030,6 +3039,10 @@ impl Elab {
         ready: Option<(Tm, Val)>,
     ) -> (Tm, Val) {
         let (t, ty) = self.insert(cx, t, ty);
+        // A class's type at a dictionary not found yet (`Seq.Elem s` of
+        // `s` just inferred): whether it is a function is known once the
+        // dictionary is.
+        self.find_type_dicts(&ty);
         match self.force(&ty) {
             Val::Pi(_, m, Icit::Expl, dom, c, _) => {
                 if let Some((at, av)) = ready {
