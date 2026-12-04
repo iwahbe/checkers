@@ -1741,6 +1741,121 @@ pub fn shared_node(v: &Val) -> Option<usize> {
     }
 }
 
+/// The key of an application a local holds (`LetHolds`, `Cx`'s): the hash
+/// of its idents (`spine_idents`), if each of its parts has one.
+pub fn app_key(v: &Val) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let Val::Neutral(h, sp) = v else { return None };
+    let ids = spine_idents(h, sp);
+    if sp.is_empty() || ids.len() != sp.len() + 1 {
+        return None;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for id in &ids {
+        id.hash(&mut hasher);
+    }
+    Some(hasher.finish())
+}
+
+/// The innermost local holding the longest proper prefix of the
+/// application of `h` to `sp` (a copy of each of its parts), with the
+/// prefix's length; not one holding `own`. `holding` gives the levels of
+/// the locals holding an application by its key (`app_key`), outermost
+/// first; `value` a local's value.
+pub fn held_prefix<'v, I: DoubleEndedIterator<Item = usize>>(
+    h: &Head,
+    sp: &[Elim],
+    own: Option<usize>,
+    holding: impl Fn(u64) -> I,
+    value: impl Fn(usize) -> &'v Val,
+) -> Option<(usize, usize)> {
+    use std::hash::{Hash, Hasher};
+    let ids = spine_idents(h, sp);
+    // `ids[..=k]` is the application to `sp[..k]`.
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut keys = Vec::new();
+    for id in ids.iter().take(sp.len()) {
+        id.hash(&mut hasher);
+        keys.push(hasher.finish());
+    }
+    (1..keys.len()).rev().find_map(|k| {
+        holding(keys[k])
+            .rev()
+            .find(|&l| match value(l) {
+                v @ Val::Neutral(h2, sp2) => sp2.len() == k && (own.is_none() || shared_node(v) != own) && spine_idents(h2, sp2) == ids[..=k],
+                _ => false,
+            })
+            .map(|l| (l, k))
+    })
+}
+
+/// The values a context's `let`s hold, for `quote_by`: each as its local,
+/// so a chain of `let`s, each made of the one before, is quoted as big as
+/// it is written, not with every earlier `let`'s value again at each use.
+#[derive(Default)]
+pub struct LetHolds {
+    holding: std::collections::HashMap<usize, Vec<usize>>,
+    holding_apps: std::collections::HashMap<u64, Vec<usize>>,
+    /// Each local's value (`Error` for a local that holds none).
+    values: Vec<Val>,
+}
+
+impl LetHolds {
+    /// The local at `level` (each added after the ones before it) holds `v`.
+    pub fn add(&mut self, level: usize, v: &Val) {
+        if let Some(k) = shared_node(v) {
+            self.holding.entry(k).or_default().push(level);
+        }
+        if let Some(k) = app_key(v) {
+            self.holding_apps.entry(k).or_default().push(level);
+        }
+        if self.values.len() <= level {
+            self.values.resize(level + 1, Val::Error);
+        }
+        self.values[level] = v.clone();
+    }
+
+    /// Whether the local at `level` holds a value (`add`).
+    pub fn holds(&self, level: usize) -> bool {
+        self.values.get(level).is_some_and(|v| !matches!(v, Val::Error))
+    }
+}
+
+impl Holds for LetHolds {
+    fn whole(&self, v: &Val) -> Option<usize> {
+        self.holding.get(&shared_node(v)?)?.last().copied()
+    }
+    fn part(&self, h: &Head, sp: &[Elim]) -> Option<(usize, usize)> {
+        held_prefix(h, sp, None, |k| self.holding_apps.get(&k).into_iter().flatten().copied(), |l| &self.values[l])
+    }
+}
+
+/// `LetHolds`, but not a local holding `own` (a value shown as what it is,
+/// even if a `let` holds it).
+struct HoldsBut<'a> {
+    holds: &'a LetHolds,
+    own: Option<usize>,
+}
+
+impl Holds for HoldsBut<'_> {
+    fn whole(&self, v: &Val) -> Option<usize> {
+        let k = shared_node(v)?;
+        if Some(k) == self.own {
+            return None;
+        }
+        self.holds.holding.get(&k)?.last().copied()
+    }
+    fn part(&self, h: &Head, sp: &[Elim]) -> Option<(usize, usize)> {
+        held_prefix(h, sp, self.own, |k| self.holds.holding_apps.get(&k).into_iter().flatten().copied(), |l| &self.holds.values[l])
+    }
+}
+
+/// `v` quoted at level `l`, each value a `let` of `holds` holds in it as
+/// that local, but `v` itself as it is.
+pub fn quote_held_in(g: &Globals, l: usize, v: &Val, holds: &LetHolds) -> Tm {
+    quote_by(g, l, v, &HoldsBut { holds, own: shared_node(v) })
+}
+
 /// `quote`, where a value `held` gives a level for (a local holding it) is
 /// that local: a `let`'s value is its name, not the whole value again.
 pub fn quote_by<H: Holds>(g: &Globals, l: usize, v: &Val, held: &H) -> Tm {
