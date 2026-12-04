@@ -71,6 +71,8 @@ enum Exact {
     /// `std.array.set`: the elements before the one set, it, and those
     /// after.
     ArraySet,
+    /// `std.prelude.size`: its definition, by its argument's sort (§5.3).
+    Size,
 }
 
 fn exact(e: &Elab, d: DefId) -> Option<Exact> {
@@ -86,6 +88,7 @@ fn exact(e: &Elab, d: DefId) -> Option<Exact> {
         ("std.prelude", "array_rest") => Exact::ArrayRest,
         ("std.bytes", "matches_at") => Exact::MatchesAt,
         ("std.array", "set") => Exact::ArraySet,
+        ("std.prelude", "size") => Exact::Size,
         _ => return None,
     })
 }
@@ -200,6 +203,15 @@ impl Sort {
             Sort::Unin(n, args) => apply_sort(sym(n), args, e),
             Sort::Fun(p, r) => format!("(Array {} {})", p.render(e), r.render(e)),
         }
+    }
+}
+
+/// A sum of terms, for Z3: `0` for none.
+fn sum(parts: Vec<String>) -> String {
+    match parts.len() {
+        0 => "0".into(),
+        1 => parts.into_iter().next().unwrap_or_default(),
+        _ => format!("(+ {})", parts.join(" ")),
     }
 }
 
@@ -1027,6 +1039,10 @@ enum DomOf<'t> {
     Array(&'t Tm, &'t Sort),
 }
 
+/// A datatype's size function (§5.3): its head and body in a
+/// `define-funs-rec`, and its declaration where definitions are left out.
+type SizeDef = (String, String, String);
+
 /// What defining an instance added to a builder, so another builder for the
 /// same module can reuse the translation (M12: the definitions are the same
 /// for every obligation; translating them was most of a cached check).
@@ -1036,6 +1052,8 @@ struct Delta {
     tuples: Vec<usize>,
     sorts: Vec<(String, usize)>,
     funs: Vec<(String, String)>,
+    /// Size functions' definitions (`size_fun`), as `size_defs` has them.
+    size_defs: Vec<(String, SizeDef)>,
     insts: Vec<Inst>,
     known: Vec<(String, Tm)>,
     dict_args: Vec<(String, Vec<Ent>)>,
@@ -1136,6 +1154,8 @@ pub struct Builder<'a> {
     known_values: HashSet<String>,
     /// Uninterpreted functions: name → declaration.
     funs: BTreeMap<String, String>,
+    /// The structural size functions defined in `funs` (`size_fun`).
+    size_defs: BTreeMap<String, SizeDef>,
     /// A local function's type, over the locals before it (#580).
     fun_tys: BTreeMap<String, (usize, Tm)>,
     /// Reflected instances waiting for / with a definition.
@@ -1275,6 +1295,7 @@ impl<'a> Builder<'a> {
             need_values: HashMap::new(),
             known_values: HashSet::new(),
             funs: BTreeMap::new(),
+            size_defs: BTreeMap::new(),
             fun_tys: BTreeMap::new(),
             insts: BTreeMap::new(),
             known: BTreeMap::new(),
@@ -1387,6 +1408,7 @@ impl<'a> Builder<'a> {
         let (r, d) = match found {
             Some(x) => x,
             None => {
+                let mut saved_sizes = std::mem::take(&mut self.size_defs);
                 let saved = (
                     std::mem::take(&mut self.datatypes),
                     std::mem::take(&mut self.tuples),
@@ -1415,6 +1437,7 @@ impl<'a> Builder<'a> {
                     tuples: std::mem::replace(&mut self.tuples, saved.1).into_iter().collect(),
                     sorts: std::mem::replace(&mut self.sorts, saved.2).into_iter().collect(),
                     funs: std::mem::replace(&mut self.funs, saved.3).into_iter().collect(),
+                    size_defs: std::mem::replace(&mut self.size_defs, std::mem::take(&mut saved_sizes)).into_iter().collect(),
                     insts: std::mem::replace(&mut self.insts, saved.4).into_keys().collect(),
                     known: self.known.iter().filter(|(k, _)| !known_before.contains(*k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
                     dict_args: self.dict_args.iter().filter(|(k, _)| !dict_before.contains(*k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -1444,6 +1467,9 @@ impl<'a> Builder<'a> {
         self.lam_sorts.extend(d.lam_sorts);
         for (k, v) in d.funs {
             self.funs.entry(k).or_insert(v);
+        }
+        for (k, v) in d.size_defs {
+            self.size_defs.entry(k).or_insert(v);
         }
         for i in d.insts {
             if &i != inst && !self.insts.contains_key(&i) {
@@ -1899,6 +1925,12 @@ impl<'a> Builder<'a> {
                             // Reduced to a variable: a type parameter, or a
                             // dictionary's argument (`type E = a`).
                             Val::Neutral(crate::core::Head::Var(_), sp) if sp.is_empty() => self.sort_under(env, extra, &v),
+                            // At a known dictionary's argument that is a
+                            // dictionary itself (`Seq s` of `Seq (Wrap s)`).
+                            Val::Neutral(crate::core::Head::Var(l), sp) if sp.len() == 1 && *l >= n && *l - n < extra.len() => match (&sp[0], &extra[*l - n]) {
+                                (crate::core::Elim::Field(c, i), Ent::Term(_, Sort::Data(_, sargs))) if !sargs.is_empty() => Ok(self.dict_field_sort(*c, *i, sargs)),
+                                _ => out("a class's type at a dictionary it can't name"),
+                            },
                             Val::Neutral(..) => out("a class's type at a dictionary it can't name"),
                             _ => self.sort_under(env, extra, &v),
                         }
@@ -2108,7 +2140,8 @@ impl<'a> Builder<'a> {
         let wk = &e.g.well_known;
         // An action run exactly once is an action (§8.4).
         let id = if Some(id) == wk.io_once { wk.io.unwrap_or(id) } else { id };
-        if Some(id) == wk.int {
+        // A size is a count (§5.3): code can only compare it.
+        if Some(id) == wk.int || Some(id) == wk.size {
             return Ok(Sort::Int);
         }
         if Some(id) == wk.bool_ty {
@@ -2788,7 +2821,7 @@ impl<'a> Builder<'a> {
         let ts = self.class_type_terms(env, &ty, x, xs);
         add(&mut out, ts);
         if top {
-            if self.is_nat_tm(&ty) {
+            if self.is_nat_tm(&ty) || matches!(ty.head(), Tm::TyCon(id) | Tm::TyConApp(id, _) if Some(*id) == self.e.g.well_known.size) {
                 out.push(format!("(>= {x} 0)"));
             }
             if let Some(p) = self.member_pred(xs) {
@@ -4927,6 +4960,7 @@ impl<'a> Builder<'a> {
             None => {
                 // Translated once, in an empty builder, and replayed in each
                 // query's (as `define_shared` does for definitions).
+                let mut saved_sizes = std::mem::take(&mut self.size_defs);
                 let saved = (
                     std::mem::take(&mut self.datatypes),
                     std::mem::take(&mut self.tuples),
@@ -4947,6 +4981,7 @@ impl<'a> Builder<'a> {
                     tuples: std::mem::replace(&mut self.tuples, saved.1).into_iter().collect(),
                     sorts: std::mem::replace(&mut self.sorts, saved.2).into_iter().collect(),
                     funs: std::mem::replace(&mut self.funs, saved.3).into_iter().collect(),
+                    size_defs: std::mem::replace(&mut self.size_defs, std::mem::take(&mut saved_sizes)).into_iter().collect(),
                     asserts: std::mem::replace(&mut self.asserts, saved.4),
                     tested: std::mem::replace(&mut self.tested, saved.6).into_iter().collect(),
                     doms: std::mem::replace(&mut self.doms, saved.7).into_iter().collect(),
@@ -4970,6 +5005,9 @@ impl<'a> Builder<'a> {
         self.sorts.extend(delta.sorts);
         for (k, v) in delta.funs {
             self.funs.entry(k).or_insert(v);
+        }
+        for (k, v) in delta.size_defs {
+            self.size_defs.entry(k).or_insert(v);
         }
         self.asserts.extend(delta.asserts);
         self.tested.extend(delta.tested);
@@ -5112,7 +5150,9 @@ impl<'a> Builder<'a> {
             }
             // A type the function is given the descriptor of (§9.11): the
             // descriptor picks the instance too.
-            let described = self.e.g.well_known.desc_params.get(&d).is_some_and(|ps| ps.contains(&k));
+            // `size` is translated by its definition (§5.3), whatever
+            // descriptor it is given when the program runs.
+            let described = exact(self.e, d).is_none() && self.e.g.well_known.desc_params.get(&d).is_some_and(|ps| ps.contains(&k));
             if self.is_kind(&a) {
                 // A type constructor (M25): it picks the instance.
                 let mut e = self.ty_fun(env, arg).ok_or_else(|| Outside("a type constructor the prover can't see".into()))?;
@@ -5267,6 +5307,11 @@ impl<'a> Builder<'a> {
             Some(Exact::BagSum) => {
                 let elem = tys.first().cloned().unwrap_or(Sort::Int);
                 return Ok((format!("((_ map (+ (Int Int) Int)) {} {})", vals[0], vals[1]), Sort::Bag(Box::new(elem))));
+            }
+            // How much a value holds, counted as its type says.
+            Some(Exact::Size) => {
+                let s = tys.first().cloned().ok_or_else(|| Outside("`size` without its type".into()))?;
+                return Ok((self.size_term(&vals[0], &s)?, Sort::Int));
             }
             // A string is already its UTF-8 bytes.
             Some(Exact::Bytes) => return Ok((vals[0].clone(), Sort::Seq(Box::new(Sort::Int)))),
@@ -5465,7 +5510,11 @@ impl<'a> Builder<'a> {
             }
         }
         let mut ts = Vec::new();
-        let n = if matches!(p, Prim::Sub | Prim::Index | Prim::Eq | Prim::Ne) { 2 } else { args.len() };
+        let n = match p {
+            Prim::Sub | Prim::Index | Prim::Eq | Prim::Ne => 2,
+            Prim::Len => 1,
+            _ => args.len(),
+        };
         for a in &args[..n.min(args.len())] {
             ts.push(self.term(env, a)?);
         }
@@ -5523,7 +5572,8 @@ impl<'a> Builder<'a> {
             },
             Prim::Len => match &ts[0].1 {
                 Sort::Seq(_) => Ok((format!("(seq.len {})", ts[0].0), Sort::Int)),
-                Sort::Str => Ok((format!("(seq.len {})", ts[0].0), Sort::Int)),
+                // A string's length is its characters.
+                Sort::Str => Ok((format!("({} {})", self.chars_fun(), ts[0].0), Sort::Int)),
                 s if is_list(s) => {
                     let s = s.clone();
                     let f = self.list_fun("len", &s, 1, Sort::Int)?;
@@ -5564,6 +5614,170 @@ impl<'a> Builder<'a> {
                 None => format!("the builtin `{n}`"),
             }),
             Prim::Forall => out("a `forall`"),
+        }
+    }
+
+    /// The size (§5.3) of term `t` of sort `s`, a count: an integer's
+    /// absolute value; an array's elements; a string's characters; the sum
+    /// of a tuple's parts; a datatype's by its rule (`size_fun`); nothing
+    /// for a truth value, a function or another built-in type; and for a
+    /// type parameter's, a count Z3 knows nothing more of.
+    fn size_term(&mut self, t: &str, s: &Sort) -> Tx<String> {
+        Ok(match s {
+            Sort::Data(..) => {
+                let f = self.size_fun(s)?;
+                let app = format!("({f} {t})");
+                self.nat_fact(&app);
+                app
+            }
+            Sort::Tuple(ss) => {
+                let mut parts = Vec::new();
+                for (k, x) in ss.iter().enumerate() {
+                    parts.push(self.size_term(&format!("({} {t})", tuple_sel(ss.len(), k)), x)?);
+                }
+                sum(parts)
+            }
+            Sort::Unin(..) => match self.size_unin(s) {
+                Some(f) => {
+                    let app = format!("({f} {t})");
+                    self.nat_fact(&app);
+                    app
+                }
+                None => "0".into(),
+            },
+            _ => self.size_flat(t, s),
+        })
+    }
+
+    /// The size of a term of a sort that holds no datatype's values.
+    fn size_flat(&mut self, t: &str, s: &Sort) -> String {
+        match s {
+            Sort::Int => format!("(abs {t})"),
+            Sort::Seq(_) => format!("(seq.len {t})"),
+            Sort::Str => format!("({} {t})", self.chars_fun()),
+            _ => "0".into(),
+        }
+    }
+
+    /// The number of characters in a string's bytes: those that don't
+    /// continue a character (`0x80`–`0xBF`). Z3 is given what it is for no
+    /// bytes, for one, and for bytes after bytes, which is enough for
+    /// literals and `++`, and doesn't unfold down a sequence.
+    fn chars_fun(&mut self) -> String {
+        let f = sym("chars");
+        if !self.funs.contains_key(&f) {
+            self.funs.insert(f.clone(), format!("(declare-fun {f} ((Seq Int)) Int)"));
+            self.nat_axiom(&f, &["(Seq Int)".to_string()]);
+            self.axioms.insert(format!("{f}.empty"), format!("(= ({f} (as seq.empty (Seq Int))) 0)"));
+            self.axioms.insert(
+                format!("{f}.unit"),
+                format!("(forall ((b Int)) (! (= ({f} (seq.unit b)) (ite (and (<= 128 b) (< b 192)) 0 1)) :pattern (({f} (seq.unit b)))))"),
+            );
+            self.axioms.insert(
+                format!("{f}.concat"),
+                format!("(forall ((x (Seq Int)) (y (Seq Int))) (! (= ({f} (seq.++ x y)) (+ ({f} x) ({f} y))) :pattern (({f} (seq.++ x y)))))"),
+            );
+        }
+        f
+    }
+
+    /// The size function of an uninterpreted sort: a type parameter's (or
+    /// an opaque datatype's), a `Nat` Z3 knows nothing more of; none for a
+    /// built-in type without constructors, whose values have size zero.
+    fn size_unin(&mut self, s: &Sort) -> Option<String> {
+        let Sort::Unin(n, _) = s else { return None };
+        if self.e.g.tys.iter().any(|t| t.ctors.is_empty() && format!("{}.{}", t.module, t.name) == *n) {
+            return None;
+        }
+        let f = sym(&format!("size<{}>", s.render(self.e)));
+        let r = s.render(self.e);
+        self.funs.entry(f.clone()).or_insert_with(|| format!("(declare-fun {f} ({r}) Int)"));
+        self.nat_axiom(&f, &[r]);
+        Some(f)
+    }
+
+    /// The size function of datatype sort `s` (§5.3): a type with a field
+    /// of the type itself counts the values of the type below, through
+    /// those fields (a list's cells, a tree's nodes); any other sums its
+    /// fields' sizes. Fields not kept at run time aren't counted. Defined
+    /// with those of the datatype sorts it holds, as the program's
+    /// functions are (`size_defs`, given with the reflected definitions):
+    /// a query that leaves definitions out leaves these out too.
+    fn size_fun(&mut self, s: &Sort) -> Tx<String> {
+        let name = |e: &Elab, s: &Sort| sym(&format!("size<{}>", s.render(e)));
+        let f = name(self.e, s);
+        if self.size_defs.contains_key(&f) {
+            return Ok(f);
+        }
+        let mut todo = vec![s.clone()];
+        let mut seen: HashSet<String> = HashSet::new();
+        while let Some(x) = todo.pop() {
+            let fx = name(self.e, &x);
+            if !seen.insert(fx.clone()) || self.size_defs.contains_key(&fx) {
+                continue;
+            }
+            let Sort::Data(id, sargs) = &x else { continue };
+            let senv = self.sort_env(*id, sargs);
+            // The fields it counts, by constructor.
+            let mut fields: Vec<(ConId, Vec<(usize, Sort)>)> = Vec::new();
+            for c in self.e.g.tys[id.0 as usize].ctors.clone() {
+                let kept: Vec<(usize, Sort)> = self.con_fields(c, &senv)?.into_iter().filter(|(k, _)| self.e.g.is_runtime_field(c, *k)).collect();
+                fields.push((c, kept));
+            }
+            let recursive = fields.iter().any(|(_, fs)| fs.iter().any(|(_, y)| *y == x));
+            if recursive {
+                for (_, fs) in fields.iter_mut() {
+                    fs.retain(|(_, y)| *y == x);
+                }
+            }
+            let r = x.render(self.e);
+            // As a `match` on the value is translated: each constructor
+            // tested in order, the last one the case left.
+            let mut cases = Vec::new();
+            for (c, fs) in fields {
+                let mut parts = Vec::new();
+                for (k, y) in fs {
+                    // The datatypes it holds get theirs.
+                    let mut stack = vec![y.clone()];
+                    while let Some(z) = stack.pop() {
+                        match z {
+                            Sort::Tuple(zs) => stack.extend(zs),
+                            Sort::Data(..) => todo.push(z),
+                            _ => {}
+                        }
+                    }
+                    let t = format!("({} p0)", sel_sym(self.e, c, k));
+                    let part = self.size_field(&t, &y, &name);
+                    parts.push(if recursive { format!("(+ 1 {part})") } else { part });
+                }
+                cases.push((c, sum(parts)));
+            }
+            let mut body = cases.pop().map_or_else(|| "0".to_string(), |(_, b)| b);
+            for (c, b) in cases.into_iter().rev() {
+                body = format!("(ite ({} p0) {b} {body})", tester(self.e, c));
+            }
+            self.nat_axiom(&fx, std::slice::from_ref(&r));
+            let head = format!("({fx} ((p0 {r})) Int)");
+            let decl = format!("(declare-fun {fx} ({r}) Int)");
+            self.size_defs.insert(fx, (head, body, decl));
+        }
+        Ok(f)
+    }
+
+    /// A field's size in a size function's body: a datatype's by its
+    /// function (`name`), defined with it or before it.
+    fn size_field(&mut self, t: &str, s: &Sort, name: &dyn Fn(&Elab, &Sort) -> String) -> String {
+        match s {
+            Sort::Data(..) => format!("({} {t})", name(self.e, s)),
+            Sort::Tuple(ss) => {
+                let parts = ss.iter().enumerate().map(|(k, x)| self.size_field(&format!("({} {t})", tuple_sel(ss.len(), k)), x, name)).collect();
+                sum(parts)
+            }
+            Sort::Unin(..) => match self.size_unin(s) {
+                Some(f) => format!("({f} {t})"),
+                None => "0".into(),
+            },
+            _ => self.size_flat(t, s),
         }
     }
 
@@ -5775,6 +5989,11 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+        // Size functions (`size_fun`), with the definitions.
+        for (name, (head, body, decl)) in &self.size_defs {
+            opaque.push(decl.clone());
+            group.push((name.clone(), head.clone(), body.clone(), Some(decl.clone())));
+        }
         let reflected = !group.is_empty();
         let mut copies = String::new();
         if reflected {
@@ -5876,6 +6095,18 @@ impl<'a> Builder<'a> {
                 };
                 ents.push(Ent::Ty(s, desc));
             } else if self.is_dict_ty(&dom) {
+                // A dictionary in scope (an instance's context in its own
+                // functions, `Seq s` of `Seq (Wrap s)`): the value it is,
+                // so the instance's functions are read from the instance,
+                // not from a dictionary built of them.
+                if let Tm::Var(i) = self.zonk(env.len(), a) {
+                    if let Ok(Ent::Term(t, s @ Sort::Data(..))) = self.resolve(env, i) {
+                        parts.push(t.clone());
+                        ents.push(Ent::Term(t, s));
+                        dty = (*cod).clone();
+                        continue;
+                    }
+                }
                 let k = match self.known_fun(env, a) {
                     Some(k) => k,
                     None => match self.known_dict(env, a)? {
@@ -6739,7 +6970,7 @@ impl<'a> Builder<'a> {
             }
         }
         for f in self.funs.values() {
-            if f.starts_with("(define-fun-rec") {
+            if f.starts_with("(define-fun-rec") || f.starts_with("(define-funs-rec") {
                 text += f;
                 text += "\n";
             }

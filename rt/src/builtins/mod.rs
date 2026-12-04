@@ -65,9 +65,10 @@ pub const MODULES: &[&[Builtin]] = &[
 ];
 
 /// Builtins that get their type parameters' words: `std.array`'s, as
-/// element layouts (#624); `debug`, as its type's descriptor (#170).
+/// element layouts (#624); `debug` and `size`, as their type's descriptor
+/// (#170, §5.3).
 pub fn keeps_types(name: &str) -> bool {
-    name.starts_with("std.array.") || name == "std.string.debug"
+    name.starts_with("std.array.") || name == "std.string.debug" || name == "std.prelude.size"
 }
 
 /// Builtins called through their wrapper function, which owns its

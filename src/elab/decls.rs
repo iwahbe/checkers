@@ -835,6 +835,7 @@ impl Elab {
             ("std.prelude", "Int") => wk.int = Some(tid),
             ("std.prelude", "String") => wk.string = Some(tid),
             ("std.prelude", "Array") => wk.array = Some(tid),
+            ("std.prelude", "Size") => wk.size = Some(tid),
             ("std.prelude", "List") => {
                 wk.list = Some(tid);
                 wk.nil = ctors.first().copied();
@@ -3516,13 +3517,31 @@ impl Elab {
         }
     }
 
-    /// A measure: a `Nat`, or a tuple of `Nat`s compared lexicographically.
+    /// A measure: a `Nat` or a size, or a tuple of them compared
+    /// lexicographically.
     fn check_measure(&mut self, cx: &mut Cx, e: &Expr) -> Vec<Tm> {
-        let n = self.nat();
-        match &e.kind {
-            ExprKind::Tuple(items) => items.iter().map(|it| self.check(cx, it, &n, false)).collect(),
-            _ => vec![self.check(cx, e, &n, false)],
+        let items: Vec<&Expr> = match &e.kind {
+            ExprKind::Tuple(items) => items.iter().collect(),
+            _ => vec![e],
+        };
+        // For the prover: never compiled.
+        self.in_proof += 1;
+        let r = items.into_iter().map(|it| self.check_measure_part(cx, it)).collect();
+        self.in_proof -= 1;
+        r
+    }
+
+    /// One part of a measure: a size (`size xs`) as it is, else a `Nat`.
+    fn check_measure_part(&mut self, cx: &mut Cx, e: &Expr) -> Tm {
+        let sized = self.trial(|el| {
+            let (_, ty) = el.infer(cx, e);
+            el.is_size_ty(&ty)
+        });
+        if sized {
+            return self.infer(cx, e).0;
         }
+        let n = self.nat();
+        self.check(cx, e, &n, false)
     }
 
     fn report_unsolved_sig(&mut self, did: DefId, sig: &Sig, span: Span) {
@@ -3768,3 +3787,4 @@ pub(crate) fn is_ghost_type(cs: &[Constraint], name: &str) -> bool {
         matches!(c, Constraint::Typed { name: n, mult: ast::Mult::Ghost, ty } if n.name == name && matches!(&ty.kind, ExprKind::Con(t) if t == "Type" || *t == Elab::sym_name(Sym::Univ)))
     })
 }
+

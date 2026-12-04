@@ -2352,16 +2352,24 @@ impl Elab {
         method_vars(&tys.iter().collect::<Vec<_>>(), &[], &|n| self.names_value(n), &mut head_vars);
         let gen = |n: &str| format!("{text}.{n}");
         // Each member's name in this instance.
+        // A name the prelude gives a built-in (`len`, #1160) stays the
+        // built-in inside the instance too: the class's function is `C.f`.
+        let class_module = class_tid.map(|t| self.class_defs[&t].module.clone()).unwrap_or_else(|| self.cur.clone());
+        let builtin = |n: &str| class_module == "std.prelude" && n == "len";
         let mut rename: HashMap<String, String> = HashMap::new();
         for m in members {
             if let InstMember::Fn { name, .. } | InstMember::Lemma { name, .. } = m {
-                rename.insert(name.name.clone(), gen(&name.name));
+                if !builtin(&name.name) {
+                    rename.insert(name.name.clone(), gen(&name.name));
+                }
             }
         }
         // A default it takes (#338) is its own function too.
         for cm in &cmembers {
             if let ClassMember::Fn { name, default: Some(_), .. } = cm {
-                rename.entry(name.name.clone()).or_insert_with(|| gen(&name.name));
+                if !builtin(&name.name) {
+                    rename.entry(name.name.clone()).or_insert_with(|| gen(&name.name));
+                }
             }
         }
         let cur = self.cur.clone();
@@ -2493,7 +2501,7 @@ impl Elab {
                         // Through the dictionary, the class's function by
                         // its symbol (another module's needn't be imported).
                         let through = |f: &str, e: &Expr| -> Expr {
-                            let sym = class_tid.and_then(|t| self.modules.get(&self.class_defs[&t].module)).and_then(|mi| mi.values.get(f).copied());
+                            let sym = class_tid.and_then(|t| self.class_fn_sym(&self.class_defs[&t].module, f));
                             match sym {
                                 Some(s) => var(&Self::sym_name(s), e.span),
                                 None => e.clone(),
@@ -2532,6 +2540,9 @@ impl Elab {
                             })
                             .collect();
                         self.default_refs.extend(entries);
+                        for (orig, copy) in &spans {
+                            self.copied_from.insert((self.cur.clone(), copy.start), (dkey.clone(), *orig, text.clone()));
+                        }
                         let own_name = self.synthetic_span(header);
                         Some((ps, None, decreasing, body, header, own_name, dflt.transparent))
                     });
@@ -5547,3 +5558,18 @@ fn embeds(s: &Tm, t: &Tm) -> bool {
     go(s, t, &mut HashMap::new())
 }
 
+impl Elab {
+    /// The value `name` names in module `module`, as a class's function
+    /// there: where a built-in has the name in the prelude (`len`, the
+    /// built-in, and `Seq.len`), the class's function.
+    pub fn class_fn_sym(&self, module: &str, name: &str) -> Option<Sym> {
+        let s = self.modules.get(module)?.values.get(name).copied()?;
+        if s != Sym::Len {
+            return Some(s);
+        }
+        self.class_methods.iter().copied().find(|d| {
+            let info = &self.g.defs[d.0 as usize];
+            &*info.module == module && &*info.name == name
+        }).map(Sym::Def).or(Some(s))
+    }
+}

@@ -42,7 +42,7 @@ instance Seq Countdown
         if c.from == 0 then None else Some (c.from, Countdown (c.from - 1))
 
 fn count xs -> n : Seq s, xs~s, n~Nat
-    decreasing Seq.size xs
+    decreasing size xs
     match Seq.uncons xs
         None           -> 0
         Some (_, rest) -> 1 + count rest

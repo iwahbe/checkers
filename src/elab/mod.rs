@@ -1260,7 +1260,7 @@ pub struct Elab {
     pub spec_vias: HashMap<Span, String>,
     /// For each function, `Seq.size` of what its sequence patterns take
     /// apart (§9.8): a term at a level, and its text; measures to guess.
-    pub seq_sizes: HashMap<DefId, Vec<(Tm, usize, String)>>,
+
     /// Recursive groups whose measure is guessed in the proofs phase (#641).
     pub guess_groups: Vec<termination::GuessGroup>,
     /// Their functions: terminating by a measure, as with `decreasing`.
@@ -1383,6 +1383,11 @@ pub struct Elab {
     /// dictionary is the class's own clause (at the class's parameter): its
     /// `default_key` and the reference's span.
     pub own_refs: HashSet<(String, Span)>,
+    /// A copied default's spans (#338), by module and start: the default
+    /// (its key), the span it copies, and the instance (its declaration's
+    /// name, which its functions' names start with), for what the copy
+    /// calls with no name written (a sequence pattern's `uncons`, §9.8).
+    pub copied_from: HashMap<(String, u32), (String, Span, String)>,
     /// Each reference of a copied default to a class's function: its
     /// default's key, its span in the class, the instance's own function,
     /// and the class's (through the dictionary).
@@ -1660,7 +1665,6 @@ impl Elab {
             ends_everywhere: Default::default(),
             rec_calls: Vec::new(),
             spec_vias: HashMap::new(),
-            seq_sizes: HashMap::new(),
             guess_groups: Vec::new(),
             guessed: HashSet::new(),
             saturated_heads: HashSet::new(),
@@ -1695,6 +1699,7 @@ impl Elab {
             failed_defaults: HashSet::new(),
             default_ref_spans: HashMap::new(),
             own_refs: HashSet::new(),
+            copied_from: HashMap::new(),
             default_refs: Vec::new(),
             copy_diags: Vec::new(),
             refined_inst_fns: HashSet::new(),
@@ -4050,6 +4055,22 @@ impl Elab {
         }
     }
 
+    /// The prelude's `size` (§5.3).
+    pub fn size_fn(&self) -> Option<DefId> {
+        self.g.defs.iter().position(|d| &*d.name == "size" && &*d.module == "std.prelude").map(|i| DefId(i as u32))
+    }
+
+    /// Whether `d` is the prelude's `size`.
+    pub fn is_size_fn(&self, d: DefId) -> bool {
+        let info = &self.g.defs[d.0 as usize];
+        &*info.name == "size" && &*info.module == "std.prelude"
+    }
+
+    /// Whether `ty` is a size, the prelude's `Size a`.
+    pub fn is_size_ty(&self, ty: &Val) -> bool {
+        matches!(self.force(ty), Val::TyCon(id, _) if Some(id) == self.g.well_known.size)
+    }
+
     /// `Nat`, the prelude's refinement of `Int` (#609).
     pub fn nat(&self) -> Val {
         match self.g.well_known.nat {
@@ -4469,9 +4490,9 @@ impl Elab {
             let ok = match (&t, d.kind) {
                 (Val::Error, _) => true,
                 (Val::Neutral(Head::Meta(_), _), _) => true,
-                (Val::TyCon(id, _), OpClass::Numeric | OpClass::Ordered) => {
-                    Some(*id) == wk.int
-                }
+                (Val::TyCon(id, _), OpClass::Numeric) => Some(*id) == wk.int,
+                // Sizes compare, and do nothing else (§5.3).
+                (Val::TyCon(id, _), OpClass::Ordered) => Some(*id) == wk.int || Some(*id) == wk.size,
                 (Val::TyCon(id, _), OpClass::Concat | OpClass::HasLen) => {
                     Some(*id) == wk.string || Some(*id) == wk.array || Some(*id) == wk.list
                 }
@@ -4510,6 +4531,10 @@ impl Elab {
                 }
                 let mut diag = Diagnostic::error("E0210", format!("{} needs {need}, but this is `{shown}`", d.what), d.span)
                     .with_label(format!("has type `{shown}`"));
+                // A size only compares (§5.3).
+                if d.kind == OpClass::Numeric && matches!(&t, Val::TyCon(id, _) if Some(*id) == wk.size) {
+                    diag = diag.with_help("a size can only be compared with another (`<`, `<=`, `==`)");
+                }
                 // A class's type (#176): an operator needs its class as a clause.
                 if matches!(d.kind, OpClass::Numeric | OpClass::Ordered) && self.g.reads_type_field(&t) {
                     let class = match d.what.as_str() {

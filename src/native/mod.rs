@@ -32,7 +32,14 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
             .collect();
         let templates: Vec<String> = (0..c.fields.len()).map(|k| field_template(g, crate::core::ConId(i as u32), k, &fns).write()).collect();
         let templates = if templates.is_empty() { "-".to_string() } else { templates.join(";") };
-        d += &format!("con {} {} {} {} {} {templates}\n", c.name, g.arity_con(crate::core::ConId(i as u32)), g.arity_ty(c.ty), shown, c.ty.0);
+        // The fields a value's size counts (§5.3): values kept at run time.
+        let counted: String = (0..c.fields.len())
+            .map(|k| {
+                let ci = crate::core::ConId(i as u32);
+                if g.is_runtime_field(ci, k) && !g.is_type_field(ci, k) { '1' } else { '0' }
+            })
+            .collect();
+        d += &format!("con {} {} {} {} {} {templates} {counted}\n", c.name, g.arity_con(crate::core::ConId(i as u32)), g.arity_ty(c.ty), shown, c.ty.0);
     }
     // Types shown otherwise than by their constructors (#170).
     let wk = &g.well_known;
@@ -42,6 +49,10 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
             "list"
         } else if id == wk.array {
             "array"
+        } else if id == wk.string {
+            "string"
+        } else if id == wk.size {
+            "size"
         } else if &*t.module == "std.bag" && &*t.name == "Bag" {
             "bag"
         } else if id == wk.io || id == wk.io_once {
