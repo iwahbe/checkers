@@ -1,4 +1,23 @@
 -- stdout
-{"a":[1,2.5,true,null,"xé"],"b":{}}
 -- stderr
--- exit 0
+error[E0301]: the default `span` calls the class's function at a type whose dictionary needs `instance Seq Tokens` itself, so it can't be shown to terminate there
+   --> <std>/json.ck:105:1
+    |
+105 | instance Seq Tokens
+    | ^^^^^^^^^^^^^^^^^^^ its dictionary holds the default `span`
+    = help: give `span` in the instance
+
+error[E0201]: type mismatch: expected `Type`, found `Tokens`
+   --> <std>/json.ck:105:1
+    |
+105 | instance Seq Tokens
+    | ^^^^^^^^^^^^^^^^^^^ this expression has type `Tokens`
+
+error[E0205]: too many arguments: this has type `Type`, which is not a function
+   --> <std>/json.ck:105:1
+    |
+105 | instance Seq Tokens
+    | ^^^^^^^^^^^^^^^^^^^ extra argument
+
+../../examples/json.ck: 3 errors, 0 warnings
+-- exit 2

@@ -10,6 +10,8 @@ pub const TABLE: &[Builtin] = &[
     ("std.prelude.array_rest", "ckb_array_rest", ckb_array_rest),
     ("std.prelude.string_first", "ckb_string_first", ckb_string_first),
     ("std.prelude.string_rest", "ckb_string_rest", ckb_string_rest),
+    ("std.prelude.array_slice", "ckb_array_slice_of", ckb_array_slice_of),
+    ("std.prelude.string_prefix", "ckb_string_prefix", ckb_string_prefix),
 ];
 
 // Whether bytes are UTF-8: what every string is (#170).
@@ -41,4 +43,21 @@ builtin!(ckb_string_rest, |a| {
         Some(c) => crate::array::slice(w, c.len_utf8(), blob(w).len()),
         None => bug("string_rest of the empty string"),
     }
+});
+
+// Elements `i` to `j` of an array: a slice sharing its storage (`Seq`'s
+// `span` for arrays).
+builtin!(ckb_array_slice_of, |a| crate::array::slice(a[0], n(a[1]), n(a[2])));
+
+// The first `k` bytes of a string, sharing them (`Seq`'s `span` for
+// strings). Its only caller cuts where `uncons` stopped, so a character
+// starts at `k`: checked, as the prover can't show the prefix is UTF-8.
+builtin!(ckb_string_prefix, |a| {
+    let w = s_obj(a[0]);
+    let k = n(a[1]);
+    let bytes = blob(w);
+    if k < bytes.len() && bytes[k] & 0xC0 == 0x80 {
+        bug("string_prefix inside a character");
+    }
+    crate::array::slice(w, 0, k)
 });

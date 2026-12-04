@@ -39,7 +39,8 @@ replaces 19:5-19:5
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
   pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        fn size xs -> n : xs~s, n~Nat  (documented)
-  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)  (documented)
+  span               function        fn span p xs -> r : p~(Elem -> Bool), xs~s, r~(Piece, s),  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   valid_utf8         function        export fn valid_utf8 b -> r : b~Bytes, r~Bool  (documented)
@@ -85,7 +86,8 @@ replaces 24:5-24:7
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
   pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        fn size xs -> n : xs~s, n~Nat  (documented)
-  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)  (documented)
+  span               function        fn span p xs -> r : p~(Elem -> Bool), xs~s, r~(Piece, s),  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   valid_utf8         function        export fn valid_utf8 b -> r : b~Bytes, r~Bool  (documented)
@@ -127,7 +129,8 @@ replaces 28:10-28:10
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
   pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        fn size xs -> n : xs~s, n~Nat  (documented)
-  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)  (documented)
+  span               function        fn span p xs -> r : p~(Elem -> Bool), xs~s, r~(Piece, s),  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   valid_utf8         function        export fn valid_utf8 b -> r : b~Bytes, r~Bool  (documented)
@@ -186,7 +189,8 @@ replaces 46:11-46:11
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
   pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        fn size xs -> n : xs~s, n~Nat  (documented)
-  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)  (documented)
+  span               function        fn span p xs -> r : p~(Elem -> Bool), xs~s, r~(Piece, s),  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   valid_utf8         function        export fn valid_utf8 b -> r : b~Bytes, r~Bool  (documented)
