@@ -175,13 +175,23 @@ fn checkers_run_passes_a_programs_arguments_on() {
 #[test]
 fn checkers_fmt_reports_a_file_it_cant_read_by_its_name() {
     // A name that isn't UTF-8 and names no file: on macOS, no file can have it.
+    // macOS's words for that aren't known here (it may say the name itself is
+    // refused), so there only the name is compared.
     let dir = scratch("fmt-missing");
     let file = dir.join(os(b"x\xff.ck"));
     let out = Command::new(checkers()).arg("fmt").arg(&file).output().expect("run checkers");
     std::fs::remove_dir_all(&dir).ok();
-    let mut said = file.as_os_str().as_bytes().to_vec();
-    said.extend_from_slice(b": No such file or directory\n");
-    assert_eq!(String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&said));
+    let mut named = file.as_os_str().as_bytes().to_vec();
+    named.extend_from_slice(b": ");
+    assert!(
+        out.stderr.starts_with(&named) && out.stderr.ends_with(b"\n") && out.stderr.iter().filter(|&&b| b == b'\n').count() == 1,
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if !cfg!(target_os = "macos") {
+        named.extend_from_slice(b"No such file or directory\n");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&named));
+    }
     assert_eq!(out.status.code(), Some(1));
 }
 
