@@ -2155,8 +2155,11 @@ impl Elab {
                 self.blamed.extend(unknowns.iter().copied());
                 let mut d = Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{a}`"), span)
                     .with_label(format!("{what} has type `{a}`"));
-                if let Some(n) = self.unknowns_note(&unknowns, why, &e, &a) {
+                if let Some((n, uses)) = self.unknowns_note(&unknowns, why, &e, &a) {
                     d = d.with_note(n);
+                    for (m, at, text) in uses {
+                        d = d.with_secondary_in(&*m, at, text);
+                    }
                 }
                 // A sealed function in a type never unfolds outside its module (#537).
                 let mut sealed = Vec::new();
@@ -2229,11 +2232,18 @@ impl Elab {
     /// What the named unknowns in a message stand for (#627): "`?f` is
     /// `doubled`'s type parameter `f`, a type constructor like `List`", and
     /// why `?f x` can't be the other type. Where one function is used more
-    /// than once among them, each use's are said apart, by where it is
-    /// ("`?a` is `nothing`'s type parameter `a` at its use on line 7,
-    /// column 6; `?a1` is …"). The unknowns are marked, so the
-    /// diagnostic tells apart two of one name (§6 rule 8).
-    fn unknowns_note(&self, unknowns: &[MetaId], why: crate::core::UnifyError, e: &str, a: &str) -> Option<String> {
+    /// than once among them, each use's are said apart by a label there
+    /// (module, place and text: "`?a1` is from this `nothing`"). The
+    /// unknowns are marked, so the diagnostic tells apart two of one name
+    /// (§6 rule 8).
+    #[allow(clippy::type_complexity)]
+    fn unknowns_note(
+        &self,
+        unknowns: &[MetaId],
+        why: crate::core::UnifyError,
+        e: &str,
+        a: &str,
+    ) -> Option<(String, Vec<(Name, crate::source::Span, String)>)> {
         let origins = self.g.meta_origins.borrow();
         let named: Vec<(MetaId, &crate::core::MetaOrigin)> = unknowns.iter().filter_map(|m| origins.get(m).map(|o| (*m, o))).collect();
         if named.is_empty() {
@@ -2252,13 +2262,7 @@ impl Elab {
                 None => groups.push((o.owner, at, vec![(m, o)])),
             }
         }
-        // Each use's line, and column where another use is on its line.
-        let place = |at: &(Name, u32)| {
-            let f = self.sources.get(&*at.0)?;
-            let sp = self.real_span(&at.0, crate::source::Span { start: at.1, end: at.1 });
-            Some(f.line_col(sp.start))
-        };
-        let places: Vec<Option<(usize, usize)>> = groups.iter().map(|g| g.1.as_ref().and_then(place)).collect();
+        let mut uses = Vec::new();
         let not_applied = match why {
             crate::core::UnifyError::NotApplied(m) => origins.get(&m).map(|_| {
                 // The side without the unknown.
@@ -2267,7 +2271,7 @@ impl Elab {
             crate::core::UnifyError::Mismatch => None,
         };
         let mut parts = Vec::new();
-        for (i, (owner, at, os)) in groups.iter().enumerate() {
+        for (owner, at, os) in &groups {
             let unk = os.iter().map(|(m, o)| shown(*m, o)).collect::<Vec<_>>();
             let params = os.iter().map(|(_, o)| format!("`{}`", o.name)).collect::<Vec<_>>();
             let kind = if os.iter().all(|(_, o)| o.is_type) { "type parameter" } else { "implicit parameter" };
@@ -2280,14 +2284,13 @@ impl Elab {
             } else {
                 format!("{} are {whose}{kind}s {}", and_list(&unk), and_list(&params))
             };
-            if at.is_some() {
-                p += &match places[i] {
-                    Some((line, col)) if places.iter().enumerate().any(|(j, q)| j != i && q.is_some_and(|q| q.0 == line)) => {
-                        format!(" at its use on line {line}, column {col}")
-                    }
-                    Some((line, _)) => format!(" at its use on line {line}"),
-                    None => String::new(),
-                };
+            // The use, where it has a place in the source.
+            if let (Some((m, start)), Some(f)) = (at, owner) {
+                if let Some(sp) = self.name_span(m, *start) {
+                    let f = crate::core::mark(*f, &self.marked_name(*f));
+                    let are = if os.len() == 1 { "is" } else { "are" };
+                    uses.push((m.clone(), sp, format!("{} {are} from this `{f}`", and_list(&unk))));
+                }
             }
             if os.len() == 1 && os[0].1.arity > 0 {
                 p += ", a type constructor like `List`";
@@ -2299,7 +2302,7 @@ impl Elab {
             let one = named.len() == 1 && named[0].1.arity > 0;
             note += &if one { format!("; `{other}` isn't one applied to a type") } else { format!("; `{other}` isn't a type constructor applied to a type") };
         }
-        Some(note)
+        Some((note, uses))
     }
 
     /// The name `m` is declared with.

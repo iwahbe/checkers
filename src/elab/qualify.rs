@@ -13,6 +13,7 @@ use super::index::Target;
 use super::{Elab, ModuleInfo, Sym};
 use crate::core::{marks, show_marked, unmark, Icit, Marked, Scope, Tm};
 use crate::diag::Diagnostic;
+use crate::source::Span;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A place a diagnostic's labels point at: module, span, label.
@@ -155,11 +156,11 @@ impl Elab {
     /// from when one of them is imported unqualified.
     ///
     /// A local hidden where the diagnostic is, by a later one of its name,
-    /// is told apart too: shown with a number (`a1`), and a note says
-    /// where each is bound. So is an unknown after the first of its name
-    /// (`?a1`); the note that says what the unknowns are says which call
-    /// each comes from.
-    fn names_for(&self, module: &str, texts: &[&str]) -> (BTreeMap<Marked, String>, Option<String>, Vec<String>, Vec<Place>) {
+    /// is told apart too: shown with a number (`a1`), and labels show
+    /// where each is bound (`Named::labels`). So is an unknown after the
+    /// first of its name (`?a1`); the note that says what the unknowns are
+    /// has a label at the call each comes from.
+    fn names_for(&self, module: &str, texts: &[&str]) -> Named {
         let mut by_name: BTreeMap<String, BTreeSet<Marked>> = BTreeMap::new();
         let mut vars: BTreeMap<String, BTreeMap<u32, Marked>> = BTreeMap::new();
         // Unknowns in order of first appearance.
@@ -187,7 +188,7 @@ impl Elab {
             }
         }
         let mut helps = Vec::new();
-        let notes = self.name_locals(module, texts, &vars, &mut shown);
+        let (notes, labels) = self.name_locals(module, texts, &vars, &mut shown);
         let redefined = self.name_redefined(module, texts, &mut by_name, &mut shown);
         name_unknowns(&metas, &mut shown);
         for (name, ms) in &by_name {
@@ -235,7 +236,7 @@ impl Elab {
         }
         // Where each declaration defined again is, and the one its name
         // refers to.
-        let mut places: Vec<Place> = Vec::new();
+        let mut places: Vec<Place> = labels.into_iter().map(|(at, text)| (module.to_string(), at, text)).collect();
         for (e, first, name) in redefined {
             if let Some(f) = first {
                 let shown_first = shown.get(&f).cloned().unwrap_or_else(|| self.referred_as(module, f, &name).0);
@@ -249,25 +250,23 @@ impl Elab {
                 places.push((home, sp, format!("`{}` is the `{name}` defined again here", shown[&e])));
             }
         }
-        (shown, (!helps.is_empty()).then(|| helps.join("; ")), notes, places)
+        Named { shown, help: (!helps.is_empty()).then(|| helps.join("; ")), notes, labels: places }
     }
 
     /// Names for the locals marked in `texts` (`vars`, by name and
     /// level): the one the name means where the diagnostic is by its name;
     /// one hidden there by another of its name numbered (`a1`, a name not
-    /// otherwise in the texts), with a note saying where each is bound.
+    /// otherwise in the texts). Labels show where each is bound: `` `a1`
+    /// is this `a` `` at the one hidden, `` this `a` hides `a1` `` at the
+    /// one hiding it; a note says it where the one hidden has no place in
+    /// the source.
     fn name_locals(
         &self,
         module: &str,
         texts: &[&str],
         vars: &BTreeMap<String, BTreeMap<u32, Marked>>,
         shown: &mut BTreeMap<Marked, String>,
-    ) -> Vec<String> {
-        let line = |at: Option<u32>| {
-            let f = self.sources.get(module)?;
-            let sp = self.real_span(module, crate::source::Span { start: at?, end: at? });
-            Some(f.line_col(sp.start).0)
-        };
+    ) -> (Vec<String>, Vec<(Span, String)>) {
         let mut taken: BTreeSet<String> = texts
             .iter()
             .flat_map(|t| {
@@ -278,6 +277,12 @@ impl Elab {
             })
             .collect();
         let mut notes = Vec::new();
+        // Labels by place, in order: two said at one place are one label.
+        let mut labels: Vec<(Span, Vec<String>)> = Vec::new();
+        let mut label = |at: Span, text: String| match labels.iter_mut().find(|l| l.0 == at) {
+            Some(l) => l.1.push(text),
+            None => labels.push((at, vec![text])),
+        };
         for (name, levels) in vars {
             // Innermost first: the lowest number for the nearest.
             for m in levels.values().rev() {
@@ -295,14 +300,31 @@ impl Elab {
                 let renamed = format!("{name}{k}");
                 taken.insert(renamed.clone());
                 shown.insert(*m, renamed.clone());
-                notes.push(match (line(at), line(by)) {
-                    (Some(a), Some(b)) => format!("`{renamed}` is the `{name}` bound on line {a}, hidden here by the `{name}` bound on line {b}"),
-                    (Some(a), None) => format!("`{renamed}` is the `{name}` bound on line {a}, hidden here by another `{name}`"),
-                    _ => format!("`{renamed}` is an outer `{name}`, hidden here by another `{name}`"),
-                });
+                match at.and_then(|a| self.name_span(module, a)) {
+                    Some(a) => {
+                        label(a, format!("`{renamed}` is this `{name}`"));
+                        if let Some(b) = by.and_then(|b| self.name_span(module, b)) {
+                            label(b, format!("this `{name}` hides `{renamed}`"));
+                        }
+                    }
+                    None => notes.push(format!("`{renamed}` is an outer `{name}`, hidden here by another `{name}`")),
+                }
             }
         }
-        notes
+        (notes, labels.into_iter().map(|(at, ts)| (at, ts.join("; "))).collect())
+    }
+
+    /// The place of the name that starts at `at` in `module`'s source (a
+    /// local's binding, a function's use), if it has one.
+    pub(super) fn name_span(&self, module: &str, at: u32) -> Option<Span> {
+        let sp = self.real_span(module, Span { start: at, end: at });
+        if at >= super::SYNTHETIC && sp == Span::default() {
+            return None;
+        }
+        let text = &self.sources.get(module)?.text;
+        let rest = text.get(sp.start as usize..)?;
+        let len: usize = rest.chars().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '\'' | '.')).map(char::len_utf8).sum();
+        (len > 0).then(|| Span { start: sp.start, end: sp.start + len as u32 })
     }
 
     /// A diagnostic of module `module` as filed: its places in the source
@@ -420,7 +442,7 @@ impl Elab {
         if !texts.iter().any(|t| t.contains('\u{1}')) {
             return;
         }
-        let (shown, help, notes, places) = self.names_for(module, &texts);
+        let Named { shown, help, notes, labels } = self.names_for(module, &texts);
         let mut f = |m: Marked, n: &str| shown.get(&m).cloned().unwrap_or_else(|| n.to_string());
         d.message = unmark(&d.message, &mut f);
         d.label = d.label.as_deref().map(|l| unmark(l, &mut f));
@@ -433,7 +455,7 @@ impl Elab {
         }
         d.notes.extend(notes);
         // Their files are found when the diagnostic is filed (`finish`).
-        for (home, span, text) in places {
+        for (home, span, text) in labels {
             let module = (home != module).then_some(home);
             d.secondary.push(crate::diag::Label { module, span, text, file: None });
         }
@@ -451,9 +473,20 @@ impl Elab {
         if !s.contains('\u{1}') {
             return s.to_string();
         }
-        let (shown, _, _, _) = self.names_for(module, &[s]);
+        let shown = self.names_for(module, &[s]).shown;
         unmark(s, &mut |m, n| shown.get(&m).cloned().unwrap_or_else(|| n.to_string()))
     }
+}
+
+/// How the names marked in a diagnostic's texts are shown, and what it
+/// gains to tell apart two of one name: a `help:` saying where same-named
+/// declarations come from, notes, and labels (§6 rule 8).
+struct Named {
+    shown: BTreeMap<Marked, String>,
+    help: Option<String>,
+    notes: Vec<String>,
+    /// Module, place and text.
+    labels: Vec<Place>,
 }
 
 /// Names for the unknowns marked in a diagnostic, in order of first
