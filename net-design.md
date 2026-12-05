@@ -48,13 +48,12 @@ export record SocketAddr
     ip~Ip
     port~U16
 
-export fn v4 a b c d -> r : a~U8, b~U8, c~U8, d~U8, r~Ip                  # v4 127 0 0 1
-export fn v6 a b c d e f g h -> r : a~U16, b~U16, c~U16, d~U16, e~U16, f~U16, g~U16, h~U16, r~Ip
-                                                                         # v6 0 0 0 0 0 0 0 1, with zone 0
-export let any_v4 = v4 0 0 0 0
-export let loopback_v4 = v4 127 0 0 1
-export let any_v6 = v6 0 0 0 0 0 0 0 0
-export let loopback_v6 = v6 0 0 0 0 0 0 0 1
+export fn v4 octets -> r : octets~(o~List U8, len o == 4), r~Ip           # v4 [127, 0, 0, 1]
+export fn v6 groups -> r : groups~(g~List U16, len g == 8), r~Ip          # v6 [0, 0, 0, 0, 0, 0, 0, 1], with zone 0
+export let any_v4 = v4 [0, 0, 0, 0]
+export let loopback_v4 = v4 [127, 0, 0, 1]
+export let any_v6 = v6 [0, 0, 0, 0, 0, 0, 0, 0]
+export let loopback_v6 = v6 [0, 0, 0, 0, 0, 0, 0, 1]
 
 export fn parse_ip s -> r : s~Bytes, r~Option Ip                     # "10.0.0.1", "::1", "fe80::1%3"
 export fn parse_socket_addr s -> r : s~Bytes, r~Option SocketAddr    # "10.0.0.1:80", "[::1]:443"
@@ -64,9 +63,10 @@ instance Display SocketAddr
 
 Both kinds of address are their bytes, as they go on the wire: 4 for IPv4,
 16 for IPv6, as Rust's `Ipv4Addr`/`Ipv6Addr` and Go's older `net.IP`
-store them. `v4` and `v6` build them from the usual notation, four
-octets for IPv4 and eight 16-bit groups for IPv6, each a parameter, as
-Rust's `Ipv4Addr::new` and `Ipv6Addr::new` take them. A zone goes with the IPv6
+store them. `v4` and `v6` build them from the usual notation, a list
+of exactly four octets for IPv4 and of exactly eight 16-bit groups for
+IPv6: a call with a literal list of the right length needs nothing more,
+and one with another list needs its length proved. A zone goes with the IPv6
 address, as in Go's `netip.Addr`. Lemma, proved: `parse_ip` reads back what
 `display` writes. Addresses are ordinary data, comparable with `==` and
 `Ord`.
