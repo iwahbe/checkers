@@ -1062,9 +1062,10 @@ struct Delta {
     reached_defs: Vec<(String, (String, Vec<String>))>,
     asserts: Vec<String>,
     consts: Vec<String>,
-    /// The sorts its recognizers are applied at: each query that uses the
-    /// translation may need them declared (see `query`).
-    tested: Vec<Sort>,
+    /// The datatype instances it uses or reaches (see `inst_sorts` of the
+    /// translator): each query that uses the translation may need them
+    /// written (see `query`).
+    inst_sorts: Vec<Sort>,
     /// Membership predicates' definitions (`dom_pred`).
     doms: Vec<(String, (String, Vec<String>))>,
     dom_guards: Vec<String>,
@@ -1237,8 +1238,10 @@ pub struct Builder<'a> {
     real_values: Vec<(String, TyId)>,
     /// Datatypes given a stand-in base constructor, so Z3 accepts them.
     based: BTreeSet<TyId>,
-    /// The sorts a constructor's recognizer is applied at (see `query`).
-    tested: BTreeSet<Sort>,
+    /// The sorts of parametric datatypes and tuples whose recognizers are
+    /// applied at them, or that a datatype's fields have at the sorts it is
+    /// used at (`con_fields`): Z3 may need them written (see `query`).
+    inst_sorts: BTreeSet<Sort>,
     /// Give `forall` facts to Z3, quantified: only to check a counterexample
     /// against them, never to prove (#632).
     foralls: bool,
@@ -1331,7 +1334,7 @@ impl<'a> Builder<'a> {
             in_assoc_rep: false,
             in_base: Vec::new(),
             shown: Vec::new(),
-            tested: BTreeSet::new(),
+            inst_sorts: BTreeSet::new(),
             string_vars: Vec::new(),
             array_vars: Vec::new(),
             real_values: Vec::new(),
@@ -1419,7 +1422,7 @@ impl<'a> Builder<'a> {
                     std::mem::take(&mut self.axioms),
                     std::mem::take(&mut self.asserts),
                     std::mem::take(&mut self.consts),
-                    std::mem::take(&mut self.tested),
+                    std::mem::take(&mut self.inst_sorts),
                     std::mem::take(&mut self.body_axioms),
                     std::mem::take(&mut self.reached_defs),
                     std::mem::take(&mut self.doms),
@@ -1444,7 +1447,7 @@ impl<'a> Builder<'a> {
                     axioms: std::mem::replace(&mut self.axioms, saved.6).into_iter().collect(),
                     asserts: std::mem::replace(&mut self.asserts, saved.7),
                     consts: std::mem::replace(&mut self.consts, saved.8),
-                    tested: std::mem::replace(&mut self.tested, saved.9).into_iter().collect(),
+                    inst_sorts: std::mem::replace(&mut self.inst_sorts, saved.9).into_iter().collect(),
                     body_axioms: std::mem::replace(&mut self.body_axioms, saved.10).into_iter().collect(),
                     reached_defs: std::mem::replace(&mut self.reached_defs, saved.11).into_iter().collect(),
                     doms: std::mem::replace(&mut self.doms, saved.12).into_iter().collect(),
@@ -1502,7 +1505,7 @@ impl<'a> Builder<'a> {
                 self.consts.push(c);
             }
         }
-        self.tested.extend(d.tested);
+        self.inst_sorts.extend(d.inst_sorts);
         r
     }
 
@@ -2278,8 +2281,40 @@ impl<'a> Builder<'a> {
             .collect()
     }
 
-    /// The SMT fields of a constructor: (field index, sort), skipping type-valued fields.
+    /// The SMT fields of a constructor at the sorts its datatype is used at
+    /// (`sort_env`): (field index, sort), skipping type-valued fields. The
+    /// parametric datatypes and tuples inside them are kept (`inst_sorts`):
+    /// a field's sort is the datatype's, with the arguments put in, which Z3
+    /// doesn't write for itself (a dictionary's `s -> (s, s)`).
     fn con_fields(&mut self, c: ConId, env: &[Ent]) -> Tx<Vec<(usize, Sort)>> {
+        let fs = self.decl_fields(c, env)?;
+        fn instances(s: &Sort, out_: &mut BTreeSet<Sort>) {
+            match s {
+                Sort::Data(_, xs) | Sort::Tuple(xs) => {
+                    if !xs.is_empty() {
+                        out_.insert(s.clone());
+                    }
+                    xs.iter().for_each(|x| instances(x, out_));
+                }
+                Sort::Unin(_, xs) => xs.iter().for_each(|x| instances(x, out_)),
+                Sort::Seq(x) | Sort::Bag(x) => instances(x, out_),
+                Sort::Fun(p, r) => {
+                    instances(p, out_);
+                    instances(r, out_);
+                }
+                Sort::Int | Sort::Bool | Sort::Str => {}
+            }
+        }
+        for (_, s) in &fs {
+            instances(s, &mut self.inst_sorts);
+        }
+        Ok(fs)
+    }
+
+    /// The SMT fields of a constructor: (field index, sort), skipping
+    /// type-valued fields. In a datatype's declaration (`decl_env`), or
+    /// through `con_fields`.
+    fn decl_fields(&mut self, c: ConId, env: &[Ent]) -> Tx<Vec<(usize, Sort)>> {
         let fields = self.e.g.cons[c.0 as usize].fields.clone();
         let mut env = env.to_vec();
         let mut out_ = Vec::new();
@@ -2302,7 +2337,7 @@ impl<'a> Builder<'a> {
     fn datatype_decl(&mut self, id: TyId) -> Tx<()> {
         let env = self.decl_env(id);
         for c in self.e.g.tys[id.0 as usize].ctors.clone() {
-            self.con_fields(c, &env)?;
+            self.decl_fields(c, &env)?;
         }
         Ok(())
     }
@@ -2355,7 +2390,7 @@ impl<'a> Builder<'a> {
             let mut deps = BTreeSet::new();
             let mut sorts = Vec::new();
             for c in self.e.g.tys[id.0 as usize].ctors.clone() {
-                let fs = self.con_fields(c, &env)?;
+                let fs = self.decl_fields(c, &env)?;
                 fs.iter().for_each(|(_, s)| mentions(s, &mut deps));
                 sorts.push(fs.iter().map(|(_, s)| s.clone()).collect());
                 let fields: Vec<String> =
@@ -2997,7 +3032,7 @@ impl<'a> Builder<'a> {
             }
             let all = if facts.len() == 1 { facts.pop().unwrap() } else { format!("(and {})", facts.join(" ")) };
             if ctors.len() != 1 {
-                self.tested.insert(Sort::Data(id, sargs.to_vec()));
+                self.inst_sorts.insert(Sort::Data(id, sargs.to_vec()));
             }
             out.push(if ctors.len() == 1 { all } else { format!("(=> ({} {x}) {all})", tester(self.e, c)) });
         }
@@ -3366,7 +3401,7 @@ impl<'a> Builder<'a> {
             }
             let mut body = cases.last().map(|c| c.1.clone()).unwrap_or_else(|| rx.to_string());
             if cases.len() > 1 {
-                self.tested.insert(Sort::Data(id, sargs.to_vec()));
+                self.inst_sorts.insert(Sort::Data(id, sargs.to_vec()));
             }
             for (c, b) in cases.iter().rev().skip(1) {
                 if *b != body {
@@ -3513,7 +3548,7 @@ impl<'a> Builder<'a> {
             let guard = if ctors.len() == 1 {
                 format!("({p} {x})")
             } else {
-                self.tested.insert(Sort::Data(id, sargs.to_vec()));
+                self.inst_sorts.insert(Sort::Data(id, sargs.to_vec()));
                 format!("(and ({p} {x}) ({} {x}))", tester(self.e, c))
             };
             let Some(facts) = self.apart(|b| b.con_terms(env, &args, x, None, id, sargs, c, None)) else { continue };
@@ -4999,7 +5034,7 @@ impl<'a> Builder<'a> {
                     std::mem::take(&mut self.funs),
                     std::mem::take(&mut self.asserts),
                     std::mem::take(&mut self.table_facts),
-                    std::mem::take(&mut self.tested),
+                    std::mem::take(&mut self.inst_sorts),
                     std::mem::take(&mut self.doms),
                     std::mem::take(&mut self.dom_memo),
                     std::mem::take(&mut self.dom_guards),
@@ -5014,7 +5049,7 @@ impl<'a> Builder<'a> {
                     funs: std::mem::replace(&mut self.funs, saved.3).into_iter().collect(),
                     size_defs: std::mem::replace(&mut self.size_defs, std::mem::take(&mut saved_sizes)).into_iter().collect(),
                     asserts: std::mem::replace(&mut self.asserts, saved.4),
-                    tested: std::mem::replace(&mut self.tested, saved.6).into_iter().collect(),
+                    inst_sorts: std::mem::replace(&mut self.inst_sorts, saved.6).into_iter().collect(),
                     doms: std::mem::replace(&mut self.doms, saved.7).into_iter().collect(),
                     dom_guards: std::mem::replace(&mut self.dom_guards, saved.9).into_iter().collect(),
                     ..Delta::default()
@@ -5041,7 +5076,7 @@ impl<'a> Builder<'a> {
             self.size_defs.entry(k).or_insert(v);
         }
         self.asserts.extend(delta.asserts);
-        self.tested.extend(delta.tested);
+        self.inst_sorts.extend(delta.inst_sorts);
         self.doms.extend(delta.doms);
         self.dom_guards.extend(delta.dom_guards);
         self.table_facts.extend(facts);
@@ -5853,7 +5888,7 @@ impl<'a> Builder<'a> {
                 }
             }
             Sort::Data(id, sargs) => {
-                self.tested.insert(ss.clone());
+                self.inst_sorts.insert(ss.clone());
                 let senv = self.sort_env(*id, sargs);
                 for (con, n, body) in &c.branches {
                     if matches!(body, Tm::Error) {
@@ -7058,22 +7093,39 @@ impl<'a> Builder<'a> {
         if !self.shown.is_empty() {
             text += &format!("(get-value ({}))\n", self.shown.iter().map(|s| s.0.clone()).collect::<Vec<_>>().join(" "));
         }
-        // Z3 instantiates a parametric datatype at a sort only once the
-        // sort is written: a recognizer at `(Option s)` reached only through
-        // another datatype's field (a dictionary's `s -> Option s`) is an
-        // unknown constant without it. Declared only where a recognizer
-        // comes before the sort is written, so other queries are unchanged
-        // (and their cached answers kept).
+        // Z3 instantiates a parametric datatype (a tuple too) at a sort only
+        // once the sort is written: its recognizers, fields and constructor
+        // at `(Option s)` reached only through another datatype's field (a
+        // dictionary's `s -> Option s`) are unknown without it, or
+        // ambiguous once two other instances could be meant (`(s, s)`
+        // beside `(Int, s)` and `(Bool, s)`, all with a second part of `s`).
+        // Qualifying the symbol (`as`) can't help: it names the result's
+        // sort, not the argument's, and Z3 has no instance to pick. So each
+        // such sort not written before its datatype's first use is
+        // declared, after the datatypes; the rest of the query is unchanged
+        // (and other queries' cached answers kept).
         let mut written = String::new();
-        for (k, s) in self.tested.iter().enumerate() {
-            let Sort::Data(id, args) = s else { continue };
-            if args.is_empty() {
-                continue;
-            }
+        let uses = &text[sorts_end..];
+        for (k, s) in self.inst_sorts.iter().enumerate() {
+            let syms: Vec<String> = match s {
+                Sort::Data(id, args) if !args.is_empty() => self.e.g.tys[id.0 as usize]
+                    .ctors
+                    .iter()
+                    .flat_map(|&c| {
+                        let n = self.e.g.cons[c.0 as usize].fields.len();
+                        [tester(self.e, c), con_sym(self.e, c)].into_iter().chain((0..n).map(move |j| sel_sym(self.e, c, j)))
+                    })
+                    .collect(),
+                Sort::Tuple(xs) if !xs.is_empty() => {
+                    let n = xs.len();
+                    std::iter::once(tuple_con(n)).chain((0..n).map(|j| tuple_sel(n, j))).collect()
+                }
+                _ => continue,
+            };
             let r = s.render(self.e);
-            let first_test = self.e.g.tys[id.0 as usize].ctors.iter().filter_map(|c| text.find(&format!("({} ", tester(self.e, *c)))).min();
-            if first_test.is_some_and(|t| text.find(&r).is_none_or(|w| w > t)) {
-                written += &format!("(declare-const |tested#{k}| {r})\n");
+            let first_use = syms.iter().filter_map(|f| uses.find(&format!("({f} "))).min();
+            if first_use.is_some_and(|t| uses.find(&r).is_none_or(|w| w > t)) {
+                written += &format!("(declare-const |sort#{k}| {r})\n");
             }
         }
         text.insert_str(sorts_end, &written);
