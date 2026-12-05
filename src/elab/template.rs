@@ -224,7 +224,7 @@ impl Elab {
             None => self.infer(cx, &body),
         };
         cx.pop();
-        let bty = crate::core::strengthen(&self.g, &bty, cx.lvl());
+        let bty = crate::core::strengthen(&self.g, &bty, cx.lvl(), cx.lvl() + 1);
         (Tm::Let(Rc::from(name), mult, Rc::new(tyt), Rc::new(t0), Rc::new(bt)), bty)
     }
 

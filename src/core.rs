@@ -2166,12 +2166,13 @@ fn prune(g: &Globals, m2: MetaId, sp: &[Elim], p: &PartialRenaming) -> Option<(M
 /// lambda's parameters, for its inferred result type) solved by one that
 /// doesn't, when the spine is all arguments: the result type then can't
 /// depend on the parameters, so the lambda can be applied to anything,
-/// not only to distinct variables.
-pub fn strengthen(g: &Globals, v: &Val, outer: usize) -> Val {
+/// not only to distinct variables. `v` is over `l` variables, its spine's
+/// arguments that aren't variables too.
+pub fn strengthen(g: &Globals, v: &Val, outer: usize, l: usize) -> Val {
     let v = force_meta(g, v.clone());
     if let Val::Neutral(Head::Meta(m), sp) = &v {
         let ren: HashMap<usize, usize> = (0..outer).map(|x| (x, x)).collect();
-        let p = PartialRenaming { dom: outer, cod: outer, ren };
+        let p = PartialRenaming { dom: outer, cod: l, ren };
         if prune(g, *m, sp, &p).is_some() {
             return force_meta(g, v.clone());
         }
