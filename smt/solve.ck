@@ -82,8 +82,9 @@ export enum GiveUp
     # new either. That is not a model of the query: another theory (arrays,
     # quantifiers), or what the checks leave out, may make it impossible:
     # that some tester holds, and acyclicity; sequences beyond the lengths
-    # the length pass finds (the empty sequence's, `seq.nth`, `seq.extract`,
-    # equality of sequences); integer reasoning beyond `<` becoming `<= -1`
+    # the length pass finds (the empty sequence's, `seq.nth` beyond that two
+    # `Bool` ones in one class have one value, `seq.extract`, equality of
+    # sequences); integer reasoning beyond `<` becoming `<= -1`
     # (`2x = 1` has a rational solution); equalities arithmetic implies,
     # which the e-graph isn't given; congruence through a `Bool` argument
     # by an atom's value (that `p` is true doesn't put `p` in one class
@@ -1147,13 +1148,13 @@ fn is_predicate t -> r : t~Term, r~Bool
 
 # The atoms by kind, with their values: the equalities assigned true, by
 # their sides' numbers in the e-graph and the atom (`merges`); the sides'
-# numbers of those assigned false (`pairs`); and the predicates, with
-# their numbers in the e-graph.
+# numbers of those assigned false (`pairs`); the predicates assigned true
+# (`holds`, for the datatype steps); and the predicates' numbers in the
+# e-graph, by value (`held`, `failed`).
 record Kinds
     merges~List (Nat, Nat, Term)
     pairs~List (Nat, Nat)
     holds~List Term
-    fails~List Term
     held~List Nat
     failed~List Nat
     # Whether a number of `sides` isn't one of the e-graph's (`Stray`).
@@ -1172,15 +1173,15 @@ fn split atoms sides values n v acc -> r : atoms~Array Term, sides~Array Sides, 
             Pair x y ->
                 let stray = acc.stray or x >= n or y >= n
                 if b
-                    Kinds ((x, y, t) :: acc.merges) acc.pairs acc.holds acc.fails acc.held acc.failed stray
+                    Kinds ((x, y, t) :: acc.merges) acc.pairs acc.holds acc.held acc.failed stray
                 else
-                    Kinds acc.merges ((x, y) :: acc.pairs) acc.holds acc.fails acc.held acc.failed stray
+                    Kinds acc.merges ((x, y) :: acc.pairs) acc.holds acc.held acc.failed stray
             Single k ->
                 let stray = acc.stray or k >= n
                 if b
-                    Kinds acc.merges acc.pairs (t :: acc.holds) acc.fails (k :: acc.held) acc.failed stray
+                    Kinds acc.merges acc.pairs (t :: acc.holds) (k :: acc.held) acc.failed stray
                 else
-                    Kinds acc.merges acc.pairs acc.holds (t :: acc.fails) acc.held (k :: acc.failed) stray
+                    Kinds acc.merges acc.pairs acc.holds acc.held (k :: acc.failed) stray
             Neither  -> acc
         split atoms sides values n (v + 1) next
     else
@@ -1231,9 +1232,9 @@ record Base
     count~Nat, count == list.length sides, count == list.length terms
 
 # An atom's terms in the e-graph: an equality's sides (`Bool`s too), a
-# predicate, or neither (any other atom). A predicate's number is read only
-# to tell it is a term of the e-graph (`Stray`); its term is there for
-# congruence.
+# predicate, or neither (any other atom). A predicate's number tells it is
+# a term of the e-graph (`Stray`), and is the one its class is found by
+# (`predicate_conflicts`).
 enum Sides
     Pair a b : a~Nat, b~Nat
     Single k : k~Nat
@@ -1347,9 +1348,10 @@ record Assessed
 # before (`sequences_of`, from `lengths`, which it gives back). `base` has
 # the atoms' terms, with no merge, and `sides` their numbers there
 # (`Base`). Charged: `equality_cost` (the atoms looked at); per pair of
-# applications compared, a unit, their heads and their arguments added
-# again (`congruence`); the explanations' work (`euf.explain`: a unit per
-# pair explained and per step made), and the datatype and length passes'.
+# predicates compared, a unit, and per conflict between them, a unit per
+# step of their equality's structure (`predicate_conflicts`); the
+# explanations' work (`euf.explain`: a unit per pair explained and per step
+# made), and the datatype and length passes'.
 # Not charged: the e-graph's closure inside `merge`, which its own fuel
 # bounds (`count² + 1` per call, `count` the terms). Running out leaves no
 # work (`NoWork`, `left` 0).
@@ -1361,7 +1363,7 @@ fn equality c atoms base sides values shapes lengths budget -> r : c~Context, at
     if cost > budget
         Assessed NoWork euf.empty [] lengths 0
     else
-        let s = split atoms sides values (euf.size base) 0 (Kinds [] [] [] [] [] [] False)
+        let s = split atoms sides values (euf.size base) 0 (Kinds [] [] [] [] [] False)
         if s.stray
             Assessed Stray base [] lengths (budget - cost)
         else
@@ -2248,7 +2250,7 @@ fn in_marked g marked t -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), 
 #
 # An equality between `Bool`s that a `SelCon` or an `Inject` names (a
 # field of sort `Bool`) is a connective, so the pass adds its structure's
-# clauses too, as `congruence` does (`bool_structure`).
+# clauses too, as a conflict between predicates does (`bool_structure`).
 #
 # Charged: a unit per term looked at (in each pass), per pair of
 # constructor applications compared, per field compared, per step made and
@@ -2824,8 +2826,8 @@ record Instances
 
 # The datatype steps the e-graph `g` calls for, `holds` the predicates
 # assigned true, within `budget`; and for each equality between `Bool`s a
-# `SelCon` or `Inject` names, the clauses of its structure, as `congruence`
-# adds them (an equality between `Bool`s is a connective, `term.IffOf`,
+# `SelCon` or `Inject` names, the clauses of its structure, as a conflict
+# between predicates adds them (an equality between `Bool`s is a connective, `term.IffOf`,
 # whose clauses are otherwise made only for the first round's terms).
 fn datatypes c g holds shapes budget -> r : c~Context, g~euf.Egraph, holds~List Term, shapes~List Candidate, budget~Nat,
                                             r~Instances, r.left <= budget
