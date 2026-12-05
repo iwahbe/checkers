@@ -40,7 +40,7 @@ module solve
 import std.array
 import std.list
 import term (Term, Context, ConstOf, NotOf, AndOf, OrOf, Var, App, Let, Lam)
-import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Data, SeqLen, SeqUnit, SeqConcat, Div, Mod, Neg, Ite)
+import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Data, Select, SeqLen, SeqNth, SeqUnit, SeqConcat, Div, Mod, Neg, Ite)
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
@@ -82,8 +82,9 @@ export enum GiveUp
     # new either. That is not a model of the query: another theory (arrays,
     # quantifiers), or what the checks leave out, may make it impossible:
     # that some tester holds, and acyclicity; sequences beyond the lengths
-    # the length pass finds (the empty sequence's, `seq.nth`, `seq.extract`,
-    # equality of sequences); integer reasoning beyond `<` becoming `<= -1`
+    # the length pass finds (the empty sequence's, `seq.nth` beyond that two
+    # `Bool` ones in one class have one value, `seq.extract`, equality of
+    # sequences); integer reasoning beyond `<` becoming `<= -1`
     # (`2x = 1` has a rational solution); equalities arithmetic implies,
     # which the e-graph isn't given; congruence through a `Bool` argument
     # by an atom's value (that `p` is true doesn't put `p` in one class
@@ -1089,11 +1090,11 @@ fn mix h x -> r : h~Nat, x~Nat, r~Nat
 # ── Equality ─────────────────────────────────────────────────────────────────
 # An assignment the search found, checked against equality and congruence
 # (`smt.euf`): the equalities assigned true are merged; a conflict is an
-# equality assigned false whose sides are in one class, or two
-# applications of one head, one true and one false, whose arguments are
-# in one class each. Each conflict gives the steps that rule it out: the
-# explanation's `Symm`, `Trans` and `Cong` (and, for two applications,
-# `Cong` of them and the structure of the equality it gives). `=` between
+# equality assigned false whose sides are in one class, or two predicates
+# in one class (`is_predicate`: applications of a function, a selector or
+# a tester, `select` and `seq.nth`), one true and one false. Each conflict
+# gives the steps that rule it out: the explanation's `Symm`, `Trans` and
+# `Cong` (and, for two predicates, the structure of their equality). `=` between
 # `Bool`s is a connective (`term.IffOf`) to the search, and an equality
 # here as any other is; an atom's value isn't one (that `p` is true
 # doesn't put `p` in one class with `true`).
@@ -1135,21 +1136,27 @@ fn sides t s -> r : t~Term, s~Option term.Sort, r~Option (Term, Term)
         (App (Prim Eq) [x, y], Some _) -> Some (x, y)
         _                              -> None
 
-# An application that isn't a connective or an equality: a predicate.
+# An application that isn't a connective, an equality or a comparison: a
+# predicate (a `select` or `seq.nth` atom too).
 fn is_predicate t -> r : t~Term, r~Bool
     match t
-        App (Prim _) _ -> False
-        App _ _        -> term.structure t == term.Atom
-        _              -> False
+        App (Prim Select) _ -> True
+        App (Prim SeqNth) _ -> True
+        App (Prim _) _      -> False
+        App _ _             -> term.structure t == term.Atom
+        _                   -> False
 
 # The atoms by kind, with their values: the equalities assigned true, by
 # their sides' numbers in the e-graph and the atom (`merges`); the sides'
-# numbers of those assigned false (`pairs`); and the predicates.
+# numbers of those assigned false (`pairs`); the predicates assigned true
+# (`holds`, for the datatype steps); and the predicates' numbers in the
+# e-graph, by value (`held`, `failed`).
 record Kinds
     merges~List (Nat, Nat, Term)
     pairs~List (Nat, Nat)
     holds~List Term
-    fails~List Term
+    held~List Nat
+    failed~List Nat
     # Whether a number of `sides` isn't one of the e-graph's (`Stray`).
     stray~Bool
 
@@ -1166,15 +1173,15 @@ fn split atoms sides values n v acc -> r : atoms~Array Term, sides~Array Sides, 
             Pair x y ->
                 let stray = acc.stray or x >= n or y >= n
                 if b
-                    Kinds ((x, y, t) :: acc.merges) acc.pairs acc.holds acc.fails stray
+                    Kinds ((x, y, t) :: acc.merges) acc.pairs acc.holds acc.held acc.failed stray
                 else
-                    Kinds acc.merges ((x, y) :: acc.pairs) acc.holds acc.fails stray
+                    Kinds acc.merges ((x, y) :: acc.pairs) acc.holds acc.held acc.failed stray
             Single k ->
                 let stray = acc.stray or k >= n
                 if b
-                    Kinds acc.merges acc.pairs (t :: acc.holds) acc.fails stray
+                    Kinds acc.merges acc.pairs (t :: acc.holds) (k :: acc.held) acc.failed stray
                 else
-                    Kinds acc.merges acc.pairs acc.holds (t :: acc.fails) stray
+                    Kinds acc.merges acc.pairs acc.holds acc.held (k :: acc.failed) stray
             Neither  -> acc
         split atoms sides values n (v + 1) next
     else
@@ -1225,9 +1232,9 @@ record Base
     count~Nat, count == list.length sides, count == list.length terms
 
 # An atom's terms in the e-graph: an equality's sides (`Bool`s too), a
-# predicate, or neither (any other atom). A predicate's number is read only
-# to tell it is a term of the e-graph (`Stray`); its term is there for
-# congruence.
+# predicate, or neither (any other atom). A predicate's number tells it is
+# a term of the e-graph (`Stray`), and is the one its class is found by
+# (`predicate_conflicts`).
 enum Sides
     Pair a b : a~Nat, b~Nat
     Single k : k~Nat
@@ -1341,9 +1348,10 @@ record Assessed
 # before (`sequences_of`, from `lengths`, which it gives back). `base` has
 # the atoms' terms, with no merge, and `sides` their numbers there
 # (`Base`). Charged: `equality_cost` (the atoms looked at); per pair of
-# applications compared, a unit, their heads and their arguments added
-# again (`congruence`); the explanations' work (`euf.explain`: a unit per
-# pair explained and per step made), and the datatype and length passes'.
+# predicates compared, a unit, and per conflict between them, a unit per
+# step of their equality's structure (`predicate_conflicts`); the
+# explanations' work (`euf.explain`: a unit per pair explained and per step
+# made), and the datatype and length passes'.
 # Not charged: the e-graph's closure inside `merge`, which its own fuel
 # bounds (`count² + 1` per call, `count` the terms). Running out leaves no
 # work (`NoWork`, `left` 0).
@@ -1355,7 +1363,7 @@ fn equality c atoms base sides values shapes lengths budget -> r : c~Context, at
     if cost > budget
         Assessed NoWork euf.empty [] lengths 0
     else
-        let s = split atoms sides values (euf.size base) 0 (Kinds [] [] [] [] False)
+        let s = split atoms sides values (euf.size base) 0 (Kinds [] [] [] [] [] False)
         if s.stray
             Assessed Stray base [] lengths (budget - cost)
         else
@@ -1369,7 +1377,7 @@ fn checked_graph c atoms s g unequal shapes lengths left -> r : c~Context, atoms
                                                                 lengths~Walk, left~Nat, r~Assessed, r.left <= left
     let a = unequal_conflicts g unequal [] left
     let e = match a.found
-        Conflicts first -> predicate_conflicts g s.holds s.fails first a.left
+        Conflicts first -> predicate_conflicts g s.held s.failed first a.left
         _               -> a
     match e.found
         NoWork -> Assessed NoWork g [] lengths 0
@@ -1408,78 +1416,42 @@ fn unequal_conflicts g ts steps budget -> r : g~euf.Egraph, ts~List (Nat, Nat), 
                         None        -> unequal_conflicts g rest (steps ++ e.steps) e.left
                 None   -> unequal_conflicts g rest steps budget
 
-# The steps for each pair of applications of one head, one true and one
-# false, with their arguments in one class each.
-fn predicate_conflicts g holds fails steps budget -> r : g~euf.Egraph, holds~List Term, fails~List Term, steps~List Step,
+# The steps for each pair of predicates in one class, one assigned true
+# and one false (their numbers in `g`): the explanation of their equality
+# and its structure, which with their values is a conflict.
+fn predicate_conflicts g held failed steps budget -> r : g~euf.Egraph, held~List Nat, failed~List Nat, steps~List Step,
                                                          budget~Nat, r~Checked, r.left <= budget
-    match holds
+    match held
         []        -> Checked (if steps == [] then Consistent else Conflicts steps) budget
-        t :: rest ->
-            let one = against g t fails steps budget
+        k :: rest ->
+            let one = against g k failed steps budget
             match one.found
-                Conflicts more -> predicate_conflicts g rest fails more one.left
+                Conflicts more -> predicate_conflicts g rest failed more one.left
                 _              -> one
 
-fn against g t fails steps budget -> r : g~euf.Egraph, t~Term, fails~List Term, steps~List Step, budget~Nat, r~Checked,
-                                         r.left <= budget
-    match fails
+# A unit per pair compared, then the explanation's work (`euf.explain`)
+# and a unit per step of the equality's structure.
+fn against g k failed steps budget -> r : g~euf.Egraph, k~Nat, failed~List Nat, steps~List Step, budget~Nat, r~Checked,
+                                          r.left <= budget
+    match failed
         []        -> Checked (Conflicts steps) budget
-        u :: rest ->
+        l :: rest ->
             if budget == 0
                 Checked NoWork 0
             else
-                let one = congruence g t u (budget - 1)
-                match one.found
-                    Conflicts more -> against g t rest (steps ++ more) one.left
-                    Consistent     -> against g t rest steps one.left
-                    _              -> one
-
-# If `t` and `u` apply one head to arguments in one class each: the steps
-# deriving `(= t u)` and the structure of that equality between `Bool`s
-# (`Conflicts`), within `budget`; `Consistent` if they don't.
-fn congruence g t u budget -> r : g~euf.Egraph, t~Term, u~Term, budget~Nat, r~Checked, r.left <= budget
-    match (t, u)
-        (App h xs, App k ys) ->
-            # Comparing the heads (their sorts), then adding the arguments
-            # (`euf.add_all`: they are in `g` already, but it walks them).
-            let heads = term.size (App h [])
-            if heads > budget
-                Checked NoWork 0
-            else if h != k or list.length xs != list.length ys
-                Checked Consistent (budget - heads)
-            else
-                let adding = heads + adding_cost g (xs ++ ys)
-                if adding > budget
-                    Checked NoWork 0
-                else
-                    let (g1, ks) = euf.add_all g xs
-                    let (g2, ls) = euf.add_all g1 ys
-                    explained_congruence g2 h xs ys (differing ks ls) (budget - adding)
-        _                    -> Checked Consistent budget
-
-# The steps deriving `(= (h xs) (h ys))` from the explanations of `pairs`,
-# within `budget`; `Consistent` if they aren't all in one class.
-fn explained_congruence g h xs ys pairs budget -> r : g~euf.Egraph, h~term.Head, xs~List Term, ys~List Term,
-                                                      pairs~List (Nat, Nat), budget~Nat, r~Checked, r.left <= budget
-    match euf.explain_all g pairs budget
-        Some e ->
-            match ending e
-                Some NoWork -> Checked NoWork 0
-                Some other  -> Checked other e.left
-                None        ->
-                    let p = cert.eq (App h xs) (App h ys)
-                    let more = [Cong h xs ys, Structure p 0, Structure p 1, Structure p 2, Structure p 3]
-                    if list.length more > e.left
-                        Checked NoWork 0
-                    else
-                        Checked (Conflicts (e.steps ++ more)) (e.left - list.length more)
-        None   -> Checked Consistent budget
-
-# The pairs of arguments that differ.
-fn differing ks ls -> r : ks~List Nat, ls~List Nat, r~List (Nat, Nat)
-    match (ks, ls)
-        (k :: kr, l :: lr) -> if k == l then differing kr lr else (k, l) :: differing kr lr
-        _                  -> []
+                match euf.explain g k l (budget - 1)
+                    Some e ->
+                        match ending e
+                            Some NoWork -> Checked NoWork 0
+                            Some other  -> Checked other e.left
+                            None        ->
+                                let p = cert.eq (euf.term_of g k) (euf.term_of g l)
+                                let more = [Structure p 0, Structure p 1, Structure p 2, Structure p 3]
+                                if list.length more > e.left
+                                    Checked NoWork 0
+                                else
+                                    against g k rest (steps ++ e.steps ++ more) (e.left - list.length more)
+                    None   -> against g k rest steps (budget - 1)
 
 # Each step as an input: its clause and the step, within `budget`, each
 # charged before its clause is made (`step_cost`); `None` if a step has no
@@ -2278,7 +2250,7 @@ fn in_marked g marked t -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), 
 #
 # An equality between `Bool`s that a `SelCon` or an `Inject` names (a
 # field of sort `Bool`) is a connective, so the pass adds its structure's
-# clauses too, as `congruence` does (`bool_structure`).
+# clauses too, as a conflict between predicates does (`bool_structure`).
 #
 # Charged: a unit per term looked at (in each pass), per pair of
 # constructor applications compared, per field compared, per step made and
@@ -2854,8 +2826,8 @@ record Instances
 
 # The datatype steps the e-graph `g` calls for, `holds` the predicates
 # assigned true, within `budget`; and for each equality between `Bool`s a
-# `SelCon` or `Inject` names, the clauses of its structure, as `congruence`
-# adds them (an equality between `Bool`s is a connective, `term.IffOf`,
+# `SelCon` or `Inject` names, the clauses of its structure, as a conflict
+# between predicates adds them (an equality between `Bool`s is a connective, `term.IffOf`,
 # whose clauses are otherwise made only for the first round's terms).
 fn datatypes c g holds shapes budget -> r : c~Context, g~euf.Egraph, holds~List Term, shapes~List Candidate, budget~Nat,
                                             r~Instances, r.left <= budget

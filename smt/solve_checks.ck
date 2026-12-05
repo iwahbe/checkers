@@ -82,6 +82,9 @@ check solved (euf b"(assert (= a b))(assert (= b c))" b"(= a c)") 10000 == Prove
 check solved (euf b"(assert (or (= a b) (= a c)))(assert (= b c))" b"(= (f a) (f c))") 10000 == Proved
 # A predicate true at `a` and false at `b`, with `a = b`.
 check solved (euf b"(assert (= a b))(assert (p a))" b"(p b)") 10000 == Proved
+# Two `select` atoms in one class, one true and one false.
+check solved b"(set-logic ALL)(declare-const a (Array Int Bool))(declare-const i Int)(declare-const j Int)(assert (= i j))(assert (select a i))(assert (not (select a j)))(check-sat)" 10000
+      == Proved
 # Satisfiable: `f a = f b` with `a != b`.
 check solved (euf b"(assert (= (f a) (f b)))" b"(= a b)") 10000 == GaveUp Incomplete
 # `=` between `Bool`s stays a connective: `(= (p a) (p b))` and `(p a)`
@@ -356,11 +359,13 @@ check solved SIX_LEAF 100000 == Proved
 check worked SIX_LEAF 100000 == 224
 
 # A field of sort `Bool`: the equality `SelCon` names is a connective, so
-# its structure is added, its sort found first (`bool_structure`).
+# its structure is added, its sort found first (`bool_structure`). Once it
+# is merged, `p`, `(flag x)` and `(flag (mk p))` are one class, and each
+# pair of them with different values is a conflict.
 let FLAG = b"(set-logic ALL)(declare-datatypes ((B 0)) (((mk (flag Bool)))))(declare-const x B)(declare-const p Bool)(assert (= x (mk p)))(assert (not (= (flag x) p)))(check-sat)"
 
 check solved FLAG 100000 == Proved
-check worked FLAG 100000 == 967
+check worked FLAG 100000 == 1195
 
 # Equalities between selections from terms of a deep sort: finding their
 # sort (`term.sort_cost`: the selector's field instantiated) costs more as
@@ -377,8 +382,8 @@ check solved (boxed 1) 100000 == Proved and solved (boxed 8) 100000 == Proved
 check worked (boxed 1) 100000 == 366 and worked (boxed 8) 100000 == 534
 
 # A predicate true of one application and false of another whose arguments
-# are equal: comparing them adds the arguments again (`congruence`).
-check worked (euf b"(assert (= a b))(assert (p (f (f (f (f a))))))" b"(p (f (f (f (f b)))))") 100000 == 940
+# are equal: one class by congruence, their equality explained.
+check worked (euf b"(assert (= a b))(assert (p (f (f (f (f a))))))" b"(p (f (f (f (f b)))))") 100000 == 930
 
 # A long multiplier: `10^30 x <= 5` and `x >= 1`.
 let LONG_MULTIPLIER = ints b"(assert (<= (* 1000000000000000000000000000000 x) 5))" b"(< x 1)"
