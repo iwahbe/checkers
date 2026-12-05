@@ -215,8 +215,10 @@ impl<'g> Compiler<'g> {
                 Some(v) => self.go(&v),
                 None => Ir::Global(self.reported(*d)),
             },
-            // A constructor stored as its one kept field (#170), used as a
-            // function: it returns that argument.
+            // A constructor without arguments is the value it builds; one
+            // stored as its one kept field (#170), used as a function,
+            // returns that argument.
+            Tm::Con(c) if self.g.arity_con(*c) == 0 => Ir::Con(*c, Vec::new()),
             Tm::Con(c) => match self.g.unboxed_field(*c) {
                 Some(k) => {
                     let np = self.g.arity_ty(self.g.cons[c.0 as usize].ty);
@@ -444,14 +446,20 @@ impl<'g> Compiler<'g> {
                     xs.push(Arc::new(Ir::Var(0)));
                     return Ir::Lam(self.owner, Arc::new(Ir::Prim(Op::When, xs, false)));
                 }
-                // The flag: `Nat` subtraction (checked), or indexing an
-                // `Array U8`, whose element is a byte (#624).
+                // The flag: `Nat` subtraction (checked), indexing an
+                // `Array U8`, whose element is a byte (#624), or a string's
+                // length, its characters.
                 let nat = match p {
                     Prim::Sub => args.get(2).is_some_and(|ty| self.is_nat(ty)),
                     Prim::Index => args.get(2).is_some_and(|ty| self.is_bytes_elem(ty)),
+                    Prim::Len => args.get(1).is_some_and(|ty| self.is_string(ty)),
                     _ => false,
                 };
-                let n = if matches!(p, Prim::Sub | Prim::Index) { 2 } else { args.len() };
+                let n = match p {
+                    Prim::Sub | Prim::Index | Prim::Eq | Prim::Ne => 2,
+                    Prim::Len => 1,
+                    _ => args.len(),
+                };
                 match Op::of(p) {
                     Some(op) => Ir::Prim(op, args.iter().take(n).map(|a| self.compile(a)).collect(), nat),
                     None => Ir::Fail(FAIL_PRIMITIVE),
@@ -775,6 +783,15 @@ impl<'g> Compiler<'g> {
         let depth = max_var(ty).map_or(0, |m| m + 1);
         let env = (0..depth).map(Val::var).collect::<crate::core::Env>();
         self.in_module(|| crate::core::layout_of(self.g, &eval(self.g, &env, ty))) == Ok(checkers_rt::array::Layout::U8 as u8)
+    }
+
+    /// Is this type term `String`? It may mention local variables and
+    /// solved metas.
+    fn is_string(&self, ty: &Tm) -> bool {
+        let depth = max_var(ty).map_or(0, |m| m + 1);
+        let env = (0..depth).map(Val::var).collect::<crate::core::Env>();
+        let v = self.in_module(|| crate::core::force(self.g, eval(self.g, &env, ty)));
+        matches!(v, Val::TyCon(id, _) if Some(id) == self.g.well_known.string)
     }
 
     /// Is this type term `Nat`? It may mention local variables and solved metas.

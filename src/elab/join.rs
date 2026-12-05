@@ -95,14 +95,24 @@ impl Elab {
     }
 
     /// A branch's type as its join's: the type without the refinements at
-    /// its top (a number's base, `Nat` or `Int`). What a later branch's
-    /// inference may use of an earlier one's type: never its refinements,
-    /// which the join decides.
+    /// its top (a number's base, `Nat` or `Int`), and with a fresh unknown
+    /// for each number literal's type in it (`Some 300`). What a later
+    /// branch's inference may use of an earlier one's type: never its
+    /// refinements, nor its literals' ranges, which the join decides.
     pub fn join_skeleton(&self, ty: &Val) -> Val {
+        let top = self.join_skeleton_top(ty);
+        self.fresh_literals(&top).unwrap_or(top)
+    }
+
+    fn join_skeleton_top(&self, ty: &Val) -> Val {
         if self.type_range(ty).is_some() {
             return self.arith_base(ty);
         }
         let mut v = self.peel(ty);
+        // No refinement at its top: the type as it is written.
+        if self.refined_alias(&v).is_none() {
+            return ty.clone();
+        }
         while self.refined_alias(&v).is_some() {
             match crate::core::unfold(&self.g, &v) {
                 Some(u) => v = self.peel(&u),
@@ -110,6 +120,42 @@ impl Elab {
             }
         }
         v
+    }
+
+    /// `ty` with a fresh unknown for each number literal's type in it,
+    /// where a type constructor is covariant and in tuples' items: `None`
+    /// where it has none.
+    fn fresh_literals(&self, ty: &Val) -> Option<Val> {
+        match self.force(ty) {
+            Val::Neutral(Head::Meta(_), sp) if self.literal_range(ty).is_some() => Some(Val::Neutral(Head::Meta(self.g.fresh_meta()), sp)),
+            Val::TyCon(t, args) => {
+                let vs = self.variance(t);
+                let parts: Vec<Option<Val>> = args.iter().enumerate().map(|(k, a)| (vs.get(k) == Some(&Variance::Co)).then(|| self.fresh_literals(a)).flatten()).collect();
+                parts.iter().any(Option::is_some).then(|| Val::TyCon(t, args.iter().zip(parts).map(|(a, p)| p.unwrap_or_else(|| a.clone())).collect()))
+            }
+            Val::TupleTy(xs) => {
+                let parts: Vec<Option<Val>> = xs.iter().map(|a| self.fresh_literals(a)).collect();
+                parts.iter().any(Option::is_some).then(|| Val::TupleTy(xs.iter().zip(parts).map(|(a, p)| p.unwrap_or_else(|| a.clone())).collect()))
+            }
+            _ => None,
+        }
+    }
+
+    /// `ty`, an unknown type that only number literals have (`300` in
+    /// `Some 300`, checked against a type parameter): the range of their
+    /// values. `None` for any other type.
+    pub fn literal_range(&self, ty: &Val) -> Option<Range> {
+        let Val::Neutral(Head::Meta(m), _) = self.force(ty) else { return None };
+        let mut range: Option<Range> = None;
+        for d in &self.deferred {
+            if !matches!(self.force(&d.ty), Val::Neutral(Head::Meta(m2), _) if m2 == m) {
+                continue;
+            }
+            let Some((_, Tm::Lit(Lit::Num(n)))) = &d.lit else { return None };
+            let r = Range::exact(*n);
+            range = Some(range.map_or(r, |a| a.hull(r)));
+        }
+        range
     }
 
     /// Does `v`, over `at` locals, mention only the first `outer`?
@@ -172,7 +218,7 @@ impl Elab {
         // A test the prover reads, never run: its arms use no variable, and
         // no variable's type is refined in them, so none is freed there.
         let case =
-            CaseTm { branches: vec![(*c, n, self.bool_lit(true))], lits: Vec::new(), default: Some(self.bool_lit(false)), moot: Vec::new() };
+            CaseTm { branches: vec![(*c, n, self.bool_lit(true))], lits: Vec::new(), default: Some(self.bool_lit(false)), moot: Vec::new(), arms: Vec::new() };
         let test = Tm::Case(Rc::new(quote(&self.g, cx.lvl(), v)), Rc::new(case));
         Some(Self::prim_val(Prim::Eq, vec![self.eval(cx, &test), self.bool_val(true)]))
     }
@@ -182,10 +228,22 @@ impl Elab {
     /// the name a refinement made here gives its value.
     fn join_at(&mut self, cx: &mut Cx, sides: &[Side], pol: Variance, subject: Option<&str>) -> Option<Val> {
         // An unknown type (unified with the others) and an error say nothing.
-        let known: Vec<&Side> = sides.iter().filter(|s| !matches!(self.peel(&s.ty), Val::Neutral(Head::Meta(_), _) | Val::Error)).collect();
+        let mut known: Vec<&Side> = sides.iter().filter(|s| !matches!(self.peel(&s.ty), Val::Neutral(Head::Meta(_), _) | Val::Error)).collect();
+        // A number literal whose type nothing else gives, joined with
+        // numbers, is its own range (§7.5), at any depth (`Some 300`).
+        let literals: Vec<Side> = match pol == Variance::Co && !known.is_empty() && known.iter().all(|s| self.type_range(&s.ty).is_some()) {
+            true => {
+                let found: Vec<(Range, &Side)> = sides.iter().filter_map(|s| Some((self.literal_range(&s.ty)?, s))).collect();
+                found.into_iter().map(|(r, s)| Side { ty: self.range_type(r), guard: s.guard.clone() }).collect()
+            }
+            false => Vec::new(),
+        };
+        known.extend(literals.iter());
         let Some(first) = known.first() else { return sides.first().map(|s| s.ty.clone()) };
         let p0 = self.peel(&first.ty);
-        if known.iter().all(|s| self.same_type(&p0, &self.peel(&s.ty))) {
+        // Values of one type join to it, as it is written (`pick b`, not
+        // what it unfolds to).
+        if known.iter().all(|s| self.same_type(&first.ty, &s.ty) || self.same_type(&p0, &self.peel(&s.ty))) {
             // Equal but for `own` on a function type: one that may hold a
             // function to call exactly once holds one (§8.4).
             let own = known.iter().find(|s| self.val_linear(&self.peel(&s.ty)));
@@ -364,7 +422,13 @@ impl Elab {
         let with = |k: usize, ty: &Val| Side { ty: ty.clone(), guard: sides[k].guard.clone() };
         let forced: Vec<Val> = skels.iter().map(|s| self.force(s)).collect();
         match &forced[0] {
-            Val::TyCon(t, args) if forced.iter().all(|f| matches!(f, Val::TyCon(u, a) if u == t && a.len() == args.len())) => {
+            Val::TyCon(t, args) if forced.iter().all(|f| matches!(f, Val::TyCon(u, a) if (u == t || self.g.same_action(*u, *t)) && a.len() == args.len())) => {
+                // An action and one that holds a resource (`own (Io a)`):
+                // one that may hold one holds one (§8.4).
+                let t = match forced.iter().find(|f| matches!(f, Val::TyCon(u, _) if Some(*u) == self.g.well_known.io_once)) {
+                    Some(Val::TyCon(u, _)) => u,
+                    _ => t,
+                };
                 let vs = self.variance(*t);
                 let mut out = Vec::new();
                 for k in 0..args.len() {

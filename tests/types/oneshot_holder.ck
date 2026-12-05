@@ -62,18 +62,18 @@ fn caller_twice file -> r : file~File, r~Io Unit
         k ()
         k ()
 
-fn opened_twice path fs -> r : path~String, fs~Fs, r~Io Unit
+fn opened_twice path fs -> r : path~Bytes, fs~Fs, r~Io Unit
     do
         k <- opened path fs
         k ()
         k ()
 
-fn opened_dropped path fs -> r : path~String, fs~Fs, r~Io Unit
+fn opened_dropped path fs -> r : path~Bytes, fs~Fs, r~Io Unit
     do
         _ <- opened path fs
         pure ()
 
-fn opened_passed path fs -> r : path~String, fs~Fs, r~Io Unit
+fn opened_passed path fs -> r : path~Bytes, fs~Fs, r~Io Unit
     do
         k <- opened path fs
         many k
@@ -117,14 +117,14 @@ fn caller_once file -> r : file~File, r~Io Unit
     let k = returned file
     k ()
 
-fn opened_once path fs -> r : path~String, fs~Fs, r~Io Unit
+fn opened_once path fs -> r : path~Bytes, fs~Fs, r~Io Unit
     do
         k <- opened path fs
         k ()
 
 # A closure over a file it opens itself: only the result's `own` tells the
 # caller to call it exactly once.
-fn opened path fs -> k : path~String, fs~Fs, k~Io (own (Unit -> Io Unit))
+fn opened path fs -> k : path~Bytes, fs~Fs, k~Io (own (Unit -> Io Unit))
     do
         r <- files.open path fs
         match r

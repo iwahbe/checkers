@@ -1,0 +1,11 @@
+error[E0450]: cannot prove `r > x`, the postcondition of `wrong`
+  --> applied_if_of_lambdas.ck:29:43
+   |
+29 | fn wrong c x -> r : c~Bool, x~Int, r~Int, r > x
+   |                                           ^^^^^ promised here
+30 |     (if c then \y -> y + 1 else \y -> y) x
+   |     -------------------------------------- the value returned
+   = note: counterexample: c = False, x = 0
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+applied_if_of_lambdas.ck: 1 error, 0 warnings

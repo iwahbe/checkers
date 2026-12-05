@@ -10,7 +10,7 @@ import std.list
 
 # ── Tokens ───────────────────────────────────────────────────────────────────
 
-export enum Kind
+internal enum Kind
     Name                       # lower-case names, keywords, `and`, `or`, `implies`
     Upper                      # capitalised names
     Number
@@ -20,7 +20,7 @@ export enum Kind
 
 # A token: its text, the column it starts at and its width (in characters),
 # and whether it follows whitespace or the start of its line.
-export record Tok
+internal record Tok
     kind~Kind
     text~Bytes
     col~Nat
@@ -28,12 +28,12 @@ export record Tok
     spaced~Bool
 
 # A physical line: its number (from 1), its code and its trailing comment.
-export record Line
+internal record Line
     num~Nat
     toks~List Tok
     comment~Option Tok
 
-export record SyntaxError
+internal record SyntaxError
     line~Nat
     col~Nat
     message~String
@@ -273,31 +273,31 @@ fn lex_lines src i n acc -> r : src~Bytes, i~Nat, i <= len src, n~Nat, acc~List 
                 Ok (reverse (l :: acc))
 
 # The physical lines of a file.
-export fn lex src -> r : src~Bytes, r~Result SyntaxError (List Line)
+internal fn lex src -> r : src~Bytes, r~Result SyntaxError (List Line)
     lex_lines src 0 1 []
 
 # ── Token classes ────────────────────────────────────────────────────────────
 
-export fn is_text t s : t~Tok, s~Bytes
+internal fn is_text t s : t~Tok, s~Bytes
     t.text == s
 
-export fn is_punct t s : t~Tok, s~Bytes
+internal fn is_punct t s : t~Tok, s~Bytes
     match t.kind
         Punct -> t.text == s
         _     -> False
 
-export fn is_keyword t : t~Tok
+internal fn is_keyword t : t~Tok
     match t.kind
         Name -> list.contains KEYWORDS t.text
         _    -> False
 
-export let KEYWORDS = [b"module", b"import", b"as", b"export", b"abstract", b"transparent", b"fn", b"enum",
-                       b"record", b"type", b"let", b"lemma", b"ensures", b"proof", b"have", b"auto", b"admit",
-                       b"check", b"match", b"if", b"then", b"else", b"do", b"decreasing", b"partial",
-                       b"ghost", b"own", b"comptime", b"when", b"using", b"par", b"class", b"instance", b"forall"]
+internal let KEYWORDS = [b"module", b"import", b"as", b"export", b"internal", b"abstract", b"transparent", b"fn",
+                         b"enum", b"record", b"type", b"let", b"lemma", b"ensures", b"proof", b"have", b"auto", b"admit",
+                         b"check", b"match", b"if", b"then", b"else", b"do", b"decreasing", b"partial",
+                         b"ghost", b"own", b"comptime", b"when", b"using", b"par", b"class", b"instance", b"forall"]
 
 # A binary operator (§9.4), including `|` between patterns.
-export fn is_binop t : t~Tok
+internal fn is_binop t : t~Tok
     match t.kind
         Punct -> list.contains BINOPS t.text
         Name  -> t.text == b"and" or t.text == b"or" or t.text == b"implies"
@@ -306,14 +306,14 @@ export fn is_binop t : t~Tok
 let BINOPS = [b".", b"*", b"/", b"%", b"+", b"-", b"++", b"::", b"==", b"!=", b"<", b"<=", b">",
               b">=", b"$", b"|"]
 
-export fn is_open t : t~Tok
+internal fn is_open t : t~Tok
     is_punct t b"(" or is_punct t b"[" or is_punct t b"{"
 
-export fn is_close t : t~Tok
+internal fn is_close t : t~Tok
     is_punct t b")" or is_punct t b"]" or is_punct t b"}"
 
 # The bracket depth after `toks`, starting from `d`.
-export fn depth_after toks d -> r : toks~List Tok, d~Nat, r~Nat
+internal fn depth_after toks d -> r : toks~List Tok, d~Nat, r~Nat
     match toks
         []        -> d
         t :: rest ->
@@ -331,7 +331,7 @@ export fn depth_after toks d -> r : toks~List Tok, d~Nat, r~Nat
 # level of the line it belongs with. A logical line starting a block that a
 # continuation line opened (indented past it) is `Nested`; one starting the
 # next block of that continuation's logical line, after it, is `Fresh` (§9.1).
-export enum Role
+internal enum Role
     Blank
     Start lvl  : lvl~Nat
     Nested lvl : lvl~Nat
@@ -340,14 +340,14 @@ export enum Role
     Note lvl   : lvl~Nat
 
 # The block level of a line that starts a logical line.
-export fn starts r -> o : r~Role, o~Option Nat
+internal fn starts r -> o : r~Role, o~Option Nat
     match r
         Start lvl  -> Some lvl
         Nested lvl -> Some lvl
         Fresh lvl  -> Some lvl
         _          -> None
 
-export record Placed
+internal record Placed
     role~Role
     line~Line
 
@@ -381,7 +381,7 @@ fn open_ended st : st~State
 fn starts_only t : t~Tok
     is_keyword t and list.contains LINE_KEYWORDS t.text
 
-let LINE_KEYWORDS = [b"module", b"import", b"export", b"fn", b"partial", b"enum", b"record", b"type",
+let LINE_KEYWORDS = [b"module", b"import", b"export", b"internal", b"fn", b"partial", b"enum", b"record", b"type",
                      b"lemma", b"class", b"instance", b"check", b"let", b"have", b"when", b"ensures",
                      b"proof", b"decreasing"]
 
@@ -400,7 +400,7 @@ fn continues st toks : st~State, toks~List Tok
 
 # A `-` glued to the token after it, at the start of a line or after white
 # space or an opening bracket: a sign, not a subtraction (#657).
-export fn is_sign t rest : t~Tok, rest~List Tok
+internal fn is_sign t rest : t~Tok, rest~List Tok
     match rest
         n :: _ -> is_punct t b"-" and n.col == t.col + t.wide and not (is_close n or is_punct n b",")
         []     -> False
@@ -500,7 +500,7 @@ fn resolve placed next acc -> r : placed~List Placed, next~Option (Nat, Nat), ac
                 _              -> resolve rest next (p :: acc)
 
 # The lines of a file, each with its role.
-export fn layout lines -> r : lines~List Line, r~Result SyntaxError (List Placed)
+internal fn layout lines -> r : lines~List Line, r~Result SyntaxError (List Placed)
     do
         placed <- place lines (State [(0, False)] 0 None 0 0 0 False) []
         Ok (resolve (reverse placed) None [])
@@ -609,7 +609,7 @@ fn all_toks lines -> r : lines~List Line, r~List Tok
 # when its first token is `first`: inside brackets, aligned with what follows
 # the innermost one, or one level in from its line; after a line that opens
 # a block or doesn't end, one level in; else at the level of the line before.
-export fn indent_after lines first -> c : lines~List Line, first~Option Tok, c~Nat
+internal fn indent_after lines first -> c : lines~List Line, first~Option Tok, c~Nat
     match layout lines
         Err _     -> 0
         Ok placed ->

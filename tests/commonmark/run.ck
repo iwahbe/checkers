@@ -76,7 +76,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
 
 fn run path only term fs -> code : path~String, only~String, term~Term, fs~Fs, code~Io ExitCode
     do
-        read <- files.read path fs
+        read <- files.read (string.bytes path) fs
         match read
             Err e  ->
                 do

@@ -704,6 +704,7 @@ fn never_bracketed(t: &Tok) -> bool {
             Kw::Module
                 | Kw::Import
                 | Kw::Export
+                | Kw::Internal
                 | Kw::Fn
                 | Kw::Partial
                 | Kw::Enum

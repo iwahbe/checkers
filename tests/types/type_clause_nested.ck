@@ -9,6 +9,6 @@ record Packed s : Seq s
 fn sizes ps -> r : ps~List (Packed s), r~List Nat
     match ps
         []        -> []
-        p :: rest -> Seq.size p.items :: sizes rest
+        p :: rest -> Seq.len p.items :: sizes rest
 
 check sizes [Packed [1, 2], Packed [3]] == [2, 1]

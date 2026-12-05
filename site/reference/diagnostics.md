@@ -35,7 +35,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0110` | `_` outside a pattern |
 | `E0112` | `when` without `using` and a scheduler |
 | `E0115` | `par` without a tuple of two or more |
-| `E0120` | `export` on an instance |
+| `E0120` | `export` or `internal` on an instance |
 | `E0121` | a class's lemma with a proof, or an instance's lemma with a statement |
 | `E0122` | a keyword where a name belongs |
 | `E0123` | `ghost`, `comptime`, or `own` other than on a function type's parameter, written inside a type |
@@ -44,6 +44,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0126` | a `forall` clause that mentions none of its variables, before any clause but their types, so the `forall` would have no conclusion |
 | `E0127` | `<-` outside a `do` block |
 | `E0128` | a `do` block that ends with a bind |
+| `E0129` | a declaration both `export` and `internal` |
 
 ## Names and types
 
@@ -164,7 +165,6 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0455` | a release build of a program that relies on an `admit` |
 | `E0456` | a class used at a refinement alias, whose instance (the type the alias stands for) isn't shown to give values of the alias: a result, or a value it passes to a function parameter |
 | `E0457` | conditions that can never all hold: a function's or lemma's preconditions, a type's conditions on its parameters, a constructor's invariants, an alias's predicates, the predicates on a class's type |
-| `E0458` | a lemma or function used at a refined type where its proof may conclude about functions over that type from all of its representation's values: `funext` or `bind_ext` where `a` is `Nat` |
 
 ## Warnings
 

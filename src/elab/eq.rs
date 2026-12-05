@@ -98,7 +98,7 @@ impl Elab {
             return None;
         }
         match &*ti.name {
-            "Int" | "String" | "Bytes" | "Bag" | "Decimal" | "IoError" => None,
+            "Int" | "String" | "Bytes" | "Bag" | "Decimal" | "IoError" | "Size" => None,
             "Cown" => Some("a cown"),
             "Future" => Some("a future"),
             "File" => Some("a file"),
@@ -141,7 +141,7 @@ impl Elab {
         Some(if self.g.tys[id.0 as usize].ctors.len() == 1 {
             format!("field `{field}`")
         } else {
-            format!("constructor `{}`'s field `{field}`", ci.name)
+            format!("constructor `{}`'s field `{field}`", self.named_con(c))
         })
     }
 
@@ -388,14 +388,14 @@ impl Elab {
                 if !reported.insert((i.span.start, i.span.end, param.clone())) {
                     continue;
                 }
-                let callee = self.g.defs[i.callee.0 as usize].name.to_string();
+                let callee = self.named_def(i.callee);
                 // A dictionary: its instance's functions compare them.
                 let callee = if self.instances.values().flatten().any(|x| x.def == i.callee) {
                     format!("the instance `{callee}`")
                 } else {
                     format!("`{callee}`")
                 };
-                let root = self.g.defs[r.root.0 as usize].name.to_string();
+                let root = self.named_def(r.root);
                 let root_home = &self.g.defs[r.root.0 as usize].module;
                 let through = if r.root == i.callee {
                     String::new()

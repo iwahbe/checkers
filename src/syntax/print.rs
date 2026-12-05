@@ -34,11 +34,14 @@ fn ind(n: usize) -> String {
 }
 
 fn decl(d: &Decl) -> String {
-    let ex = match d.export {
-        Export::No => "",
-        Export::Yes => "export ",
-        Export::Abstract => "export-abstract ",
-        Export::Transparent => "export-transparent ",
+    let ex = match (d.export, d.internal) {
+        (Export::No, _) => "",
+        (Export::Yes, false) => "export ",
+        (Export::Abstract, false) => "export-abstract ",
+        (Export::Transparent, false) => "export-transparent ",
+        (Export::Yes, true) => "internal ",
+        (Export::Abstract, true) => "internal-abstract ",
+        (Export::Transparent, true) => "internal-transparent ",
     };
     match &d.kind {
         DeclKind::Fn { partial, name, params, result, constraints, decreasing, body } => {

@@ -12,7 +12,6 @@ mod effects;
 pub mod complete;
 mod decls;
 mod expr;
-mod extensional;
 mod descr;
 mod eq;
 mod interval;
@@ -23,6 +22,7 @@ pub mod index;
 pub(crate) mod order;
 mod pattern;
 mod qualify;
+pub use qualify::{collect_unmarked, take_unmarked};
 pub use pattern::BINDING_HELP;
 mod reach;
 mod refine;
@@ -58,6 +58,10 @@ pub struct ModuleInfo {
     pub values: HashMap<String, Sym>,
     pub exported_types: HashSet<String>,
     pub exported_values: HashSet<String>,
+    /// Names declared `internal` (§6 rule 10): seen like exports by the
+    /// package's other modules, private outside it.
+    pub internal_types: HashSet<String>,
+    pub internal_values: HashSet<String>,
     /// Unqualified names brought in by imports.
     pub import_types: HashMap<String, Sym>,
     pub import_values: HashMap<String, Sym>,
@@ -65,6 +69,48 @@ pub struct ModuleInfo {
     pub qualifiers: HashMap<String, String>,
     /// Qualifiers of imports that failed: their uses are already reported.
     pub failed_imports: HashSet<String>,
+}
+
+impl ModuleInfo {
+    /// Whether another module sees the type (`ty_ns`) or value `name`
+    /// this module declares: exported, or `internal` and seen from a
+    /// module of the same package (§6 rule 10).
+    pub fn shows(&self, name: &str, ty_ns: bool, same_package: bool) -> bool {
+        let (exported, internal) =
+            if ty_ns { (&self.exported_types, &self.internal_types) } else { (&self.exported_values, &self.internal_values) };
+        exported.contains(name) || same_package && internal.contains(name)
+    }
+
+    /// Whether `name` is `internal` here, as a type (`ty_ns`) or value.
+    pub fn is_internal(&self, name: &str, ty_ns: bool) -> bool {
+        if ty_ns { self.internal_types.contains(name) } else { self.internal_values.contains(name) }
+    }
+}
+
+/// Who sees a declaration outside its module (§6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Vis {
+    Private,
+    /// `internal`: the package's other modules (§6 rule 10).
+    Package,
+    /// `export`: every importer.
+    Public,
+}
+
+impl Vis {
+    pub fn of(d: &crate::syntax::ast::Decl) -> Vis {
+        match (d.export, d.internal) {
+            (crate::syntax::ast::Export::No, _) => Vis::Private,
+            (_, true) => Vis::Package,
+            (_, false) => Vis::Public,
+        }
+    }
+
+    /// The same, for what a declaration's visibility gives its
+    /// constructors: none, where its type is abstract.
+    pub fn unless(self, hidden: bool) -> Vis {
+        if hidden { Vis::Private } else { self }
+    }
 }
 
 /// The binder of explicit parameter `k`, given the leading implicit
@@ -95,6 +141,9 @@ pub struct FnMeta {
     pub partial: bool,
     pub decreasing: bool,
     pub is_fn: bool,
+    /// An instance's function or a class's default: never `partial` (its
+    /// class's signature promises a total function).
+    pub member: bool,
     /// Explicit parameter names and multiplicities, in order.
     pub params: Vec<(String, Mult, Span)>,
     pub n_implicit: usize,
@@ -294,7 +343,7 @@ impl Cx {
             ls.push(l);
             self.holding.insert(k, ls);
         }
-        if let Some(k) = app_key(&val) {
+        if let Some(k) = crate::core::app_key(&val) {
             let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
             ls.push(l);
             self.holding_apps.insert(k, ls);
@@ -340,7 +389,7 @@ impl Cx {
                     self.holding.insert(k, ls);
                 }
             }
-            if let Some(k) = app_key(&self.env[l]) {
+            if let Some(k) = crate::core::app_key(&self.env[l]) {
                 let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
                 ls.pop();
                 if ls.is_empty() {
@@ -376,25 +425,7 @@ impl Cx {
     /// the application of `h` to `sp` (a copy of each of its parts), with
     /// the prefix's length; not one holding `own`.
     fn held_part(&self, h: &Head, sp: &[crate::core::Elim], own: Option<usize>) -> Option<(usize, usize)> {
-        use std::hash::{Hash, Hasher};
-        let ids = crate::core::spine_idents(h, sp);
-        // `ids[..=k]` is the application to `sp[..k]`.
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        let mut keys = Vec::new();
-        for id in ids.iter().take(sp.len()) {
-            id.hash(&mut hasher);
-            keys.push(hasher.finish());
-        }
-        (1..keys.len()).rev().find_map(|k| {
-            let ls = self.holding_apps.get(&keys[k])?;
-            ls.iter().rev().copied().find(|&l| match &self.env[l] {
-                Val::Neutral(h2, sp2) => {
-                    sp2.len() == k && (own.is_none() || crate::core::shared_node(&self.env[l]) != own) && crate::core::spine_idents(h2, sp2) == ids[..=k]
-                }
-                _ => false,
-            })
-            .map(|l| (l, k))
-        })
+        crate::core::held_prefix(h, sp, own, |k| self.holding_apps.get(&k).into_iter().flat_map(|ls| ls.iter().copied()), |l| &self.env[l])
     }
     pub fn assume(&mut self, fact: Val) {
         self.facts.push((self.locals.len(), fact));
@@ -410,22 +441,6 @@ impl Cx {
     pub fn bound(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
         self.bound.iter().copied()
     }
-}
-
-/// The key of an application a local holds (`Cx::holding_apps`): the hash
-/// of its idents, if each of its parts has one.
-fn app_key(v: &Val) -> Option<u64> {
-    use std::hash::{Hash, Hasher};
-    let Val::Neutral(h, sp) = v else { return None };
-    let ids = crate::core::spine_idents(h, sp);
-    if sp.is_empty() || ids.len() != sp.len() + 1 {
-        return None;
-    }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    for id in &ids {
-        id.hash(&mut hasher);
-    }
-    Some(hasher.finish())
 }
 
 /// The values the locals of `cx` hold, for `Cx::quote_held`: not `own`.
@@ -460,6 +475,35 @@ pub struct Deferred {
     /// use of a value holding it, `let xs = [0]` then `xs` as a `List Pos`)
     /// that is a refinement alias is one it must satisfy (§7.1).
     pub lit: Option<(Cx, Tm)>,
+    /// An operator whose operands' type wasn't known where it is (§9.8):
+    /// a number's or a class's function, decided once the type is known.
+    pub site: Option<OpSite>,
+}
+
+/// An operator written where its operands' type isn't known (`\p -> p + p`):
+/// its term is an unknown function, `meta` applied to the locals in scope,
+/// applied to the operands. It is a class's function if the type has an
+/// instance of the operator's class, else the built-in operator.
+#[derive(Clone)]
+pub struct OpSite {
+    pub op: SiteOp,
+    pub meta: MetaId,
+    /// The unknown function's term in `cx`.
+    pub head: Tm,
+    pub cx: Cx,
+    /// The operator, for the class's function's call.
+    pub span: Span,
+    /// The type of arithmetic's result (`+ - *`, negation), an unknown
+    /// settled as a number's (`ArithResult`, or negation's when decided) or,
+    /// for a class's function, its result.
+    pub result: Option<Val>,
+}
+
+/// The operator an `OpSite` is: a binary one (`+`, `<`), or negation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SiteOp {
+    Binary(crate::syntax::token::Op),
+    Neg,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -470,6 +514,9 @@ pub enum OpClass {
     HasLen,
     /// `==`/`!=` in compiled code: no functions (#614).
     Comparable,
+    /// An operator decided to be a class's function (§9.8): nothing more
+    /// to check.
+    Class,
 }
 
 /// A use of a generic function in compiled code: its type parameters'
@@ -569,7 +616,7 @@ pub enum ObKind {
     /// class's declaration of the function, as written. `at`: a refinement
     /// inside a parameter's (`pre`) or the result's type: its name, its
     /// type in the instance, and in the class.
-    Refines { class: String, member: String, pre: bool, declared: String, at: Option<(String, String, String)> },
+    Refines { class: String, member: String, pre: bool, declared: (String, Span), at: Option<(String, String, String)> },
     /// A class used at a refinement alias runs the instance of the type the
     /// alias stands for (#226): a value of the class's type that instance
     /// gives must be of the alias. The class, the alias and its type, the
@@ -696,12 +743,72 @@ pub struct Obligation {
     pub owner: Option<DefId>,
     /// Notes for its message: where an inherited predicate comes from.
     pub notes: Vec<String>,
+    /// Other places it concerns, each in its module, labelled.
+    pub labels: Vec<(String, Span, String)>,
     /// The type equations in scope (#209): each type with a representative,
     /// and it. The prover sees every such type as its representative.
     pub reps: Vec<(Val, Val)>,
     /// The levels of the values a `forall` goal is proved at, in the proof
     /// of a lemma that concludes one (`Cx::goal_vars`).
     pub fresh: Vec<usize>,
+}
+
+impl Obligation {
+    /// The values this obligation's `let`s hold, for `quote_by`: each as
+    /// its local, so that a chain of `let`s, each made of the ones before,
+    /// is as big quoted as it is written (§7.3). Only a `let` of a value,
+    /// not of a type or a function: the prover names such a local's value
+    /// once, and the name is the value wherever it is used.
+    pub fn let_holds(&self, g: &crate::core::Globals) -> crate::core::LetHolds {
+        self.let_holds_where(g, |_| true)
+    }
+
+    /// `let_holds`, of the `let`s `keep` keeps (those a message can name).
+    pub fn let_holds_where(&self, g: &crate::core::Globals, keep: impl Fn(&ObLocal) -> bool) -> crate::core::LetHolds {
+        let mut holds = crate::core::LetHolds::default();
+        for (l, x) in self.ctx.iter().enumerate() {
+            if let Some(def) = x.def.as_ref().filter(|_| keep(x)) {
+                if !matches!(crate::core::force(g, x.ty.clone()), Val::Univ(_) | Val::Pi(..)) {
+                    holds.add(l, def);
+                }
+            }
+        }
+        holds
+    }
+
+    /// `v`, over the first `l` locals, quoted with each value a `let`
+    /// holds as that local (`let_holds`).
+    pub fn quote_held(&self, g: &crate::core::Globals, holds: &crate::core::LetHolds, l: usize, v: &Val) -> Tm {
+        crate::core::quote_by(g, l, v, holds)
+    }
+
+    /// `vs`, over all the locals, quoted (`quote_held`), and the value of
+    /// each `let` they reach, quoted over the locals before it: every term
+    /// they are made of, each once, with the number of locals it is over.
+    pub fn held_terms<'v>(&self, g: &crate::core::Globals, vs: impl IntoIterator<Item = &'v Val>) -> Vec<(usize, Tm)> {
+        let holds = self.let_holds(g);
+        let n = self.ctx.len();
+        let mut out: Vec<(usize, Tm)> = vs.into_iter().map(|v| (n, self.quote_held(g, &holds, n, v))).collect();
+        let mut seen = vec![false; n];
+        let mut k = 0;
+        while k < out.len() {
+            let mut vars = std::collections::BTreeSet::new();
+            crate::core::free_vars(&out[k].1, 0, &mut vars);
+            let at = out[k].0;
+            for i in vars {
+                let Some(l) = at.checked_sub(i + 1) else { continue };
+                if seen[l] {
+                    continue;
+                }
+                seen[l] = true;
+                if let Some(def) = &self.ctx[l].def {
+                    out.push((l, self.quote_held(g, &holds, l, def)));
+                }
+            }
+            k += 1;
+        }
+        out
+    }
 }
 
 /// An obligation kept to be made later, only if it turns out to be one: a
@@ -752,6 +859,9 @@ pub struct ArithResult {
     pub span: Span,
     pub givens: Vec<tyeq::Given>,
     pub owner: Option<DefId>,
+    /// From an operator whose operands' type wasn't known (`OpSite`): its
+    /// unknown function. Not a number's result until that is decided.
+    pub site: Option<MetaId>,
 }
 
 #[derive(Clone)]
@@ -764,7 +874,7 @@ pub struct Pred {
     pub alias: Option<(usize, DefId)>,
     /// The aliases from the one it is written in to the one it is about
     /// (`ChainPred::path`): more than one if inherited.
-    pub via: Rc<[String]>,
+    pub via: refine::Chain,
 }
 
 /// The specification of a function or lemma. Predicates are terms over the
@@ -860,6 +970,13 @@ pub struct Mark {
     lens: [usize; 21],
 }
 
+impl Mark {
+    /// How many diagnostics there were at the mark.
+    pub fn diags(&self) -> usize {
+        self.lens[1]
+    }
+}
+
 /// Each module's key (`verify::module_keys`), by module name.
 pub type ModuleKeys = std::rc::Rc<HashMap<String, crate::verify::ModuleKey>>;
 
@@ -868,6 +985,51 @@ pub type ModuleKeys = std::rc::Rc<HashMap<String, crate::verify::ModuleKey>>;
 /// type, the argument's, its term, its span, and whether it is in tail
 /// position.
 pub type OwnLost = (Val, Val, Tm, Span, bool);
+
+/// An argument being checked (§8.4, E0401): where it is passed.
+#[derive(Clone)]
+pub struct ArgDest {
+    pub span: Span,
+    /// The function it is passed to, as written.
+    pub callee: String,
+    /// The parameter's name, if it has one.
+    pub param: Option<String>,
+    /// The function, if it is a constructor (`Tm::Con`) or a global
+    /// function (`Tm::Def`): its parameter's type as declared.
+    pub head: Option<Tm>,
+    /// The argument's place among the call's explicit ones.
+    pub k: usize,
+}
+
+/// A value given `own` (§8.4) where a type that decides nothing itself
+/// has none: a callee's type parameter (`Some`'s `x~a`) decided by the
+/// type expected of the call, an item of a tuple or a list, a lambda's
+/// result. What holds it (the call, the tuple or list, the lambda) has
+/// `own` there in turn, and the loss is reported there, at the type that
+/// decided it; or here, if what holds it can't be.
+pub struct OnceLift {
+    /// The argument's place among the call's explicit ones; `None` for a
+    /// part (an item, a lambda's result).
+    pub k: Option<usize>,
+    /// The argument's or part's span (an `if`'s, for its branch); a
+    /// lambda's for its result.
+    pub span: Span,
+    /// Its type, at `cx`.
+    pub given: Val,
+    pub cx: Cx,
+    /// What is reported here if what holds it can't be: the expected type,
+    /// the given one, the term, its span, whether it is in tail position;
+    /// where it is passed; whether a tail position is the function's result.
+    pub lost: OwnLost,
+    pub dest: Option<ArgDest>,
+    pub fn_result: bool,
+    /// Where it is: the `if` or `match` it is a branch of, if it is one.
+    pub at: Span,
+}
+
+/// For each parameter of a definition, whether it is strictly positive,
+/// and whether it occurs only negatively (`def_polarity`).
+pub type ParamPolarity = (Vec<bool>, Vec<bool>);
 
 pub struct Elab {
     pub g: Globals,
@@ -885,6 +1047,10 @@ pub struct Elab {
     pub uid: u64,
     /// Where each global is declared: module and the span of its name.
     pub decl_at: HashMap<index::Target, (String, Span)>,
+    /// Declarations whose name their module already declares (E0350): the
+    /// name never refers to them, so diagnostics show them numbered (§6
+    /// rule 8).
+    pub redefined: HashSet<crate::core::Marked>,
     /// A declaration's header as written, for hover.
     pub decl_sig: HashMap<index::Target, String>,
     /// `function`, `lemma`, `constant` or `type` (an alias).
@@ -892,7 +1058,7 @@ pub struct Elab {
     pub diags: Vec<(String, Diagnostic)>,
     /// Each module's declarations: span and what they declare (#599).
     pub decl_spans: HashMap<String, Vec<(Span, Option<Sym>)>>,
-    seen: HashSet<(String, u32, u32, String)>,
+    pub(super) seen: HashSet<(String, u32, u32, String)>,
     pub cur: String,
     loading: Vec<String>,
     /// Where `import a.b` looks for `a/b.ck` (#548).
@@ -922,6 +1088,10 @@ pub struct Elab {
     /// Inferred `if`s and `match`es: the branches checked so far, whose
     /// types join (§7.5).
     pub joins: HashMap<MetaId, Vec<join::JoinBranch>>,
+    /// The monad a join's branches are computations of, where it is given
+    /// (a `do` block's line, §9.2): a call as a branch is a computation of
+    /// it, giving a type of its own.
+    pub join_monads: HashMap<MetaId, Val>,
     /// The type `check` inferred for what it checked, if it did.
     pub last_checked: Option<Val>,
     /// An arithmetic operation's operands' own types (#616).
@@ -971,17 +1141,6 @@ pub struct Elab {
     pub givens: Vec<tyeq::Given>,
     /// Type equations uses must meet, waiting for their types (#209).
     pub wanted: Vec<tyeq::Wanted>,
-    /// Each declaration's type parameters a premise is quantified over
-    /// (`extensional`, §7.3).
-    pub neg_params: HashMap<DefId, Rc<BTreeSet<usize>>>,
-    /// Extensional type parameters (§7.3): where a declaration's premises
-    /// about them are used at every value of their representation; why,
-    /// where it is so through another declaration's.
-    pub extensional: HashMap<DefId, BTreeMap<usize, Option<extensional::ExtWhy>>>,
-    /// Lemmas assumed rather than proved here (axioms, a class's lemmas).
-    pub ext_assumed: Vec<DefId>,
-    /// Uses of declarations with negative type parameters, in this module.
-    pub ext_uses: Vec<extensional::ExtUse>,
     /// A type's conditions on its parameters, over the parameters (#136):
     /// obligations where the type is applied, facts in its fields.
     pub ty_conds: HashMap<TyId, Vec<Pred>>,
@@ -1031,6 +1190,10 @@ pub struct Elab {
     pub result_metas: HashMap<MetaId, DefId>,
     /// The function whose argument is being checked, for messages (#579).
     pub arg_of: Option<String>,
+    /// The functions a call's head that isn't a name can give (`inv` and
+    /// `plain` in `(if c then inv else plain) 0`), each where it is: a
+    /// precondition of the call shows each and what it requires (#888).
+    pub head_fns: Vec<(Span, DefId)>,
     /// Inside a type or specification: no obligations (§7.1).
     pub in_spec: usize,
     /// Inside a lemma's proof, which is never compiled (#614).
@@ -1097,7 +1260,7 @@ pub struct Elab {
     pub spec_vias: HashMap<Span, String>,
     /// For each function, `Seq.size` of what its sequence patterns take
     /// apart (§9.8): a term at a level, and its text; measures to guess.
-    pub seq_sizes: HashMap<DefId, Vec<(Tm, usize, String)>>,
+
     /// Recursive groups whose measure is guessed in the proofs phase (#641).
     pub guess_groups: Vec<termination::GuessGroup>,
     /// Their functions: terminating by a measure, as with `decreasing`.
@@ -1155,6 +1318,10 @@ pub struct Elab {
     /// explicit argument `s` equals a strict part of argument `c` (#102);
     /// for the module being checked.
     pub memberships: std::cell::RefCell<HashMap<(DefId, usize, usize), bool>>,
+    /// The polarity of the parameters of each recursive function giving a
+    /// type that strict positivity has met stuck (SPEC §5.2): strictly
+    /// positive, and only negative, by parameter (`def_polarity`).
+    pub def_polarity: std::cell::RefCell<HashMap<DefId, ParamPolarity>>,
     /// Span of the `match` being compiled (for exhaustiveness errors).
     pub match_span: Span,
     /// The `match` being checked is a binding's one pattern (a `let`, a
@@ -1216,6 +1383,11 @@ pub struct Elab {
     /// dictionary is the class's own clause (at the class's parameter): its
     /// `default_key` and the reference's span.
     pub own_refs: HashSet<(String, Span)>,
+    /// A copied default's spans (#338), by module and start: the default
+    /// (its key), the span it copies, and the instance (its declaration's
+    /// name, which its functions' names start with), for what the copy
+    /// calls with no name written (a sequence pattern's `uncons`, §9.8).
+    pub copied_from: HashMap<(String, u32), (String, Span, String)>,
     /// Each reference of a copied default to a class's function: its
     /// default's key, its span in the class, the instance's own function,
     /// and the class's (through the dictionary).
@@ -1265,9 +1437,9 @@ pub struct Elab {
     pub inst_implied: HashMap<DefId, Vec<Tm>>,
     /// Comparisons waiting for a dictionary (#133): level, expected,
     /// actual, where, the locals' names.
-    pub waiting: Vec<(usize, Val, Val, Span, Names, bool)>,
+    pub waiting: Vec<(usize, Val, Val, Span, Names, Option<String>)>,
     /// Those waiting for an instance's dictionary to be elaborated (#146).
-    pub waiting_late: Vec<(usize, Val, Val, Span, Names, bool)>,
+    pub waiting_late: Vec<(usize, Val, Val, Span, Names, Option<String>)>,
     /// This module's classes, until their types are registered.
     pub pending_classes: Vec<(String, Vec<String>, Vec<ast::ClassMember>, Span)>,
     /// A class function's parameters' multiplicities, by `module.Class.function`,
@@ -1285,13 +1457,35 @@ pub struct Elab {
     /// Variables a field read or index of was reported for dropping part of
     /// them (E0406, E0407): the usage check says nothing more about them.
     pub part_reported: HashSet<(DefId, String)>,
-    /// The argument being checked: its span, the function it is passed to
-    /// and the parameter's name, if it has one; the constructor, if the
-    /// function is one.
-    pub arg_dest: Option<(Span, String, Option<String>, Option<ConId>)>,
+    /// The argument being checked, and where it is passed.
+    pub arg_dest: Option<ArgDest>,
+    /// The item of a tuple or a list (or an operand of `::`) being checked
+    /// against the type expected of it: its span.
+    pub once_part: Option<Span>,
+    /// A branch of an `if` or a `match`, or a block's result, and the
+    /// expression it is the value of: it is where that expression is
+    /// (an argument, an item), innermost last.
+    pub once_through: Vec<(Span, Span)>,
+    /// Checking a lambda's body against the type expected of it: the
+    /// lambda's span. A tail position there is its result.
+    pub lam_body: Option<Span>,
+    /// Values given `own` where what holds them is to blame (`OnceLift`),
+    /// innermost last.
+    pub once_lifted: Vec<OnceLift>,
+    /// A call checked against the type expected of it (`presolve_result`),
+    /// one of whose arguments has `own` under a type parameter that type
+    /// decided: its span, its type with that `own`, and the arguments.
+    pub once_call: Option<(Span, Val, Vec<OnceLift>)>,
+    /// Reporting a loss of `own` where it was found (`OnceLift`), not
+    /// where what holds it is.
+    pub no_lift: bool,
     /// The types of the values a `do` block's line's call of a named
     /// function is given, for what its parameter binds (§8.5).
     pub do_line_given: Option<Vec<Val>>,
+    /// Where a `do` block's line's `bind` is visible to the prover: when it
+    /// calls the rest of the block (`bind_calls`), the line's computation,
+    /// and its type (§9.2).
+    pub do_line_calls: Option<(Tm, Val, Val)>,
     /// An argument (its span) whose parameter a class's instance, not
     /// known yet, may take `own`, and the loss of `own` found checking it,
     /// reported only if the instance doesn't (`instance_own_param`).
@@ -1386,6 +1580,7 @@ impl Elab {
             arith_results: Vec::new(),
             ranges: HashMap::new(),
             joins: HashMap::new(),
+            join_monads: HashMap::new(),
             last_checked: None,
             operand_types: None,
             fn_meta: HashMap::new(),
@@ -1414,6 +1609,7 @@ impl Elab {
                 NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             },
             decl_at: HashMap::new(),
+            redefined: HashSet::new(),
             decl_sig: HashMap::new(),
             def_class: HashMap::new(),
             checks: Vec::new(),
@@ -1425,10 +1621,6 @@ impl Elab {
             con_teqs: HashMap::new(),
             givens: Vec::new(),
             wanted: Vec::new(),
-            neg_params: HashMap::new(),
-            extensional: HashMap::new(),
-            ext_assumed: Vec::new(),
-            ext_uses: Vec::new(),
             ty_conds: HashMap::new(),
             ty_param_typings: HashMap::new(),
             ty_cond_defer: None,
@@ -1447,6 +1639,7 @@ impl Elab {
             alias_teqs: HashMap::new(),
             result_metas: HashMap::new(),
             arg_of: None,
+            head_fns: Vec::new(),
             in_spec: 0,
             in_proof: 0,
             in_erased: 0,
@@ -1472,7 +1665,6 @@ impl Elab {
             ends_everywhere: Default::default(),
             rec_calls: Vec::new(),
             spec_vias: HashMap::new(),
-            seq_sizes: HashMap::new(),
             guess_groups: Vec::new(),
             guessed: HashSet::new(),
             saturated_heads: HashSet::new(),
@@ -1490,6 +1682,7 @@ impl Elab {
             elem_cond_at: HashMap::new(),
             body_elems: HashMap::new(),
             memberships: Default::default(),
+            def_polarity: Default::default(),
             match_span: Span::default(),
             match_binding: false,
             pm: Default::default(),
@@ -1506,6 +1699,7 @@ impl Elab {
             failed_defaults: HashSet::new(),
             default_ref_spans: HashMap::new(),
             own_refs: HashSet::new(),
+            copied_from: HashMap::new(),
             default_refs: Vec::new(),
             copy_diags: Vec::new(),
             refined_inst_fns: HashSet::new(),
@@ -1534,7 +1728,14 @@ impl Elab {
             class_types_at_inst: HashSet::new(),
             part_reported: HashSet::new(),
             arg_dest: None,
+            once_part: None,
+            once_through: Vec::new(),
+            lam_body: None,
+            once_lifted: Vec::new(),
+            once_call: None,
+            no_lift: false,
             do_line_given: None,
+            do_line_calls: None,
             own_later: None,
             own_tyvars: Vec::new(),
             fn_result: false,
@@ -1638,14 +1839,25 @@ impl Elab {
         }
     }
 
+    /// A type headed by an alias (`type T = …`, a refinement or not).
+    pub fn is_alias(&self, v: &Val) -> bool {
+        matches!(v, Val::Neutral(Head::Def(d), _) if self.alias_subject.contains_key(d))
+    }
+
     /// A type with type functions at its head computed (`values (Last ?a)`
     /// is `?a`), stopping at an alias, whose name carries facts (`Nat`):
     /// for the types of variables a pattern or `let` binds (#662).
     pub fn reduce_type(&self, v: &Val) -> Val {
+        self.reduce_type_to(v, false)
+    }
+
+    /// `reduce_type`, stopping at any alias with `every_alias`, one
+    /// without a refinement too (`Bytes`): how a message shows a type.
+    fn reduce_type_to(&self, v: &Val, every_alias: bool) -> Val {
         let mut v = crate::core::force_meta(&self.g, v.clone());
         // However many: unfolding ends (see `core::unfold`).
         while let Val::Neutral(Head::Def(d), _) = &v {
-            if self.alias_preds.contains_key(d) {
+            if self.alias_preds.contains_key(d) || (every_alias && self.alias_subject.contains_key(d)) {
                 break;
             }
             match crate::core::unfold(&self.g, &v) {
@@ -1828,18 +2040,20 @@ impl Elab {
     }
 
     /// A type for a message: computed (`BadPlaceholder`, not the call that
-    /// gives it), but a refinement alias by its name (`Nat`, not `Int`).
+    /// gives it), but an alias by its name and arguments, as written
+    /// (`Nat`, not `Int`; `Bytes`, not `Array U8`), the one a type
+    /// function gives too.
     pub fn show_written(&self, cx: &Cx, v: &Val) -> String {
-        let t = quote(&self.g, cx.lvl(), v);
-        match crate::core::head_def(&t) {
-            Some(d) if self.alias_preds.contains_key(&d) => self.show_val(cx, v),
+        let r = self.reduce_type_to(v, true);
+        if self.is_alias(&r) {
+            return self.show_val(cx, &r);
+        }
+        match self.force(v) {
             // Stuck on an unknown: as written (`values s Int`), not `match s …`.
-            _ => match self.force(v) {
-                Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, Elim::Case(..))) => self.show_val(cx, v),
-                // A class's type at a type parameter (#133): `Display.Options a`.
-                Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, Elim::Field(c, i) if self.g.is_type_field(*c, *i))) => self.show_val(cx, v),
-                f => self.show_val(cx, &f),
-            },
+            Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, Elim::Case(..))) => self.show_val(cx, v),
+            // A class's type at a type parameter (#133): `Display.Options a`.
+            Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, Elim::Field(c, i) if self.g.is_type_field(*c, *i))) => self.show_val(cx, v),
+            f => self.show_val(cx, &f),
         }
     }
 
@@ -1970,7 +2184,7 @@ impl Elab {
             }
         }
         if r.is_ok() {
-            self.note_postponed(cx.lvl(), expected, actual, span, cx.names());
+            self.note_postponed(cx.lvl(), expected, actual, span, cx.names(), what);
         } else {
             self.g.postponed.borrow_mut().clear();
         }
@@ -2024,8 +2238,11 @@ impl Elab {
                 self.blamed.extend(unknowns.iter().copied());
                 let mut d = Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{a}`"), span)
                     .with_label(format!("{what} has type `{a}`"));
-                if let Some(n) = self.unknowns_note(&unknowns, why, &e, &a) {
+                if let Some((n, uses)) = self.unknowns_note(&unknowns, why, &e, &a) {
                     d = d.with_note(n);
+                    for (m, at, text) in uses {
+                        d = d.with_secondary_in(&*m, at, text);
+                    }
                 }
                 // A sealed function in a type never unfolds outside its module (#537).
                 let mut sealed = Vec::new();
@@ -2098,11 +2315,18 @@ impl Elab {
     /// What the named unknowns in a message stand for (#627): "`?f` is
     /// `doubled`'s type parameter `f`, a type constructor like `List`", and
     /// why `?f x` can't be the other type. Where one function is used more
-    /// than once among them, each use's are said apart, by where it is
-    /// ("`?a` is `nothing`'s type parameter `a` at its use on line 7,
-    /// column 6; `?a1` is …"). The unknowns are marked, so the
-    /// diagnostic tells apart two of one name (§6 rule 8).
-    fn unknowns_note(&self, unknowns: &[MetaId], why: crate::core::UnifyError, e: &str, a: &str) -> Option<String> {
+    /// than once among them, each use's are said apart by a label there
+    /// (module, place and text: "`?a1` is from this `nothing`"). The
+    /// unknowns are marked, so the diagnostic tells apart two of one name
+    /// (§6 rule 8).
+    #[allow(clippy::type_complexity)]
+    fn unknowns_note(
+        &self,
+        unknowns: &[MetaId],
+        why: crate::core::UnifyError,
+        e: &str,
+        a: &str,
+    ) -> Option<(String, Vec<(Name, crate::source::Span, String)>)> {
         let origins = self.g.meta_origins.borrow();
         let named: Vec<(MetaId, &crate::core::MetaOrigin)> = unknowns.iter().filter_map(|m| origins.get(m).map(|o| (*m, o))).collect();
         if named.is_empty() {
@@ -2121,13 +2345,7 @@ impl Elab {
                 None => groups.push((o.owner, at, vec![(m, o)])),
             }
         }
-        // Each use's line, and column where another use is on its line.
-        let place = |at: &(Name, u32)| {
-            let f = self.sources.get(&*at.0)?;
-            let sp = self.real_span(&at.0, crate::source::Span { start: at.1, end: at.1 });
-            Some(f.line_col(sp.start))
-        };
-        let places: Vec<Option<(usize, usize)>> = groups.iter().map(|g| g.1.as_ref().and_then(place)).collect();
+        let mut uses = Vec::new();
         let not_applied = match why {
             crate::core::UnifyError::NotApplied(m) => origins.get(&m).map(|_| {
                 // The side without the unknown.
@@ -2136,7 +2354,7 @@ impl Elab {
             crate::core::UnifyError::Mismatch => None,
         };
         let mut parts = Vec::new();
-        for (i, (owner, at, os)) in groups.iter().enumerate() {
+        for (owner, at, os) in &groups {
             let unk = os.iter().map(|(m, o)| shown(*m, o)).collect::<Vec<_>>();
             let params = os.iter().map(|(_, o)| format!("`{}`", o.name)).collect::<Vec<_>>();
             let kind = if os.iter().all(|(_, o)| o.is_type) { "type parameter" } else { "implicit parameter" };
@@ -2149,17 +2367,16 @@ impl Elab {
             } else {
                 format!("{} are {whose}{kind}s {}", and_list(&unk), and_list(&params))
             };
-            if at.is_some() {
-                p += &match places[i] {
-                    Some((line, col)) if places.iter().enumerate().any(|(j, q)| j != i && q.is_some_and(|q| q.0 == line)) => {
-                        format!(" at its use on line {line}, column {col}")
-                    }
-                    Some((line, _)) => format!(" at its use on line {line}"),
-                    None => String::new(),
-                };
+            // The use, where it has a place in the source.
+            if let (Some((m, start)), Some(f)) = (at, owner) {
+                if let Some(sp) = self.name_span(m, *start) {
+                    let f = crate::core::mark(*f, &self.marked_name(*f));
+                    let are = if os.len() == 1 { "is" } else { "are" };
+                    uses.push((m.clone(), sp, format!("{} {are} from this `{f}`", and_list(&unk))));
+                }
             }
             if os.len() == 1 && os[0].1.arity > 0 {
-                p += ", a type constructor like `List`";
+                p += &format!(", a type constructor like `{}`", self.std_named("List"));
             }
             parts.push(p);
         }
@@ -2168,7 +2385,36 @@ impl Elab {
             let one = named.len() == 1 && named[0].1.arity > 0;
             note += &if one { format!("; `{other}` isn't one applied to a type") } else { format!("; `{other}` isn't a type constructor applied to a type") };
         }
-        Some(note)
+        Some((note, uses))
+    }
+
+    /// `d` as a diagnostic names it: marked, so that filing it tells it
+    /// apart from another declaration of its name (§6 rule 8). A
+    /// diagnostic names a declaration only this way (`named_ty`,
+    /// `named_con`, `show_marked`).
+    pub(crate) fn named_def(&self, d: DefId) -> String {
+        crate::core::mark(Marked::Def(d), &self.g.defs[d.0 as usize].name)
+    }
+
+    /// The declaration `s` as a diagnostic names it (`named_def`).
+    pub(crate) fn named_sym(&self, s: Sym) -> String {
+        match s {
+            Sym::Def(d) => self.named_def(d),
+            Sym::Ty(t) => self.named_ty(t),
+            Sym::Con(c) => self.named_con(c),
+            Sym::Len => "len".into(),
+            Sym::Univ => "Type".into(),
+        }
+    }
+
+    /// `t` as a diagnostic names it (`named_def`).
+    pub(crate) fn named_ty(&self, t: TyId) -> String {
+        crate::core::mark(Marked::Ty(t), &self.g.tys[t.0 as usize].name)
+    }
+
+    /// `c` as a diagnostic names it (`named_def`).
+    pub(crate) fn named_con(&self, c: ConId) -> String {
+        crate::core::mark(Marked::Con(c), &self.g.cons[c.0 as usize].name)
     }
 
     /// The name `m` is declared with.
@@ -2177,7 +2423,7 @@ impl Elab {
             Marked::Def(d) => self.g.defs[d.0 as usize].name.clone(),
             Marked::Ty(t) => self.g.tys[t.0 as usize].name.clone(),
             Marked::Con(c) => self.g.cons[c.0 as usize].name.clone(),
-            Marked::Var { .. } | Marked::Meta(_) => Name::from(""),
+            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } => Name::from(""),
         }
     }
 }
@@ -2543,20 +2789,32 @@ impl Elab {
     /// closure that holds one): then the closure is a resource, called
     /// exactly once (§8.4).
     pub fn holds_once(&self, cx: &Cx, t: &Tm, depth: usize) -> Option<Name> {
-        // What the value uses at run time: an erased argument (a type, an
-        // unknown's arguments) holds nothing.
+        self.held_once(cx, t, depth).first().map(|l| cx.locals[*l].name.clone())
+    }
+
+    /// Every local (its level) that `t`, under `depth` binders of its own,
+    /// holds and that must be used exactly once, in order.
+    pub fn held_once(&self, cx: &Cx, t: &Tm, depth: usize) -> Vec<usize> {
+        // What the value uses at run time: an erased argument (a type)
+        // holds nothing, and neither does an unknown not solved yet (an
+        // instance to find, a value to infer): its arguments are the locals
+        // it may depend on, not what it uses (`pure ()` in a closure, its
+        // `Monad` not known yet, holds nothing of the block it is in). A
+        // solved one is what it was solved with.
         fn runtime(t: &Tm) -> Tm {
             match t {
+                _ if matches!(t.head(), Tm::Meta(_)) => Tm::Error,
                 Tm::App(f, _, i, Mult::Zero, p) => Tm::App(Rc::new(runtime(f)), Rc::new(Tm::Error), *i, Mult::Zero, *p),
                 _ => t.map_sub(|x, _| runtime(x)),
             }
         }
+        let t = crate::core::zonk_metas(&self.g, cx.lvl() + depth, t);
         let mut fv = std::collections::BTreeSet::new();
-        crate::core::free_vars(&runtime(t), depth, &mut fv);
+        crate::core::free_vars(&runtime(&t), depth, &mut fv);
         fv.into_iter()
             .filter_map(|i| cx.lvl().checked_sub(1 + i))
-            .find(|l| cx.locals[*l].mult == Mult::One)
-            .map(|l| cx.locals[l].name.clone())
+            .filter(|l| cx.locals[*l].mult == Mult::One)
+            .collect()
     }
 
     /// A type written with free variables, evaluated with each unknown.
@@ -2660,9 +2918,28 @@ impl Elab {
         Mult::One
     }
 
+    /// `named_mult` for a name bound to the value of `from` (a term at the
+    /// current level): a part of a parameter declared without `own` holds
+    /// no resource through the type variables of `own` parameters, since
+    /// its callers give it none (§8.4). Only a type that is a resource
+    /// itself (`File`) makes it `own`.
+    pub fn named_mult_from(&mut self, cx: &Cx, name: &str, ty: &Val, span: Span, declared: Mult, from: &Tm) -> Mult {
+        if !part_of_plain_param(cx, from, cx.lvl()) {
+            return self.named_mult(cx, name, ty, span, declared);
+        }
+        let tyvars = std::mem::take(&mut self.own_tyvars);
+        let mult = self.named_mult(cx, name, ty, span, declared);
+        self.own_tyvars = tyvars;
+        mult
+    }
+
     /// A resource's type for a message: a computed type (`pipe_end Pipe`) is
     /// shown as what it computes to (`File`); an alias keeps its name.
     pub fn show_resource(&self, cx: &Cx, ty: &Val) -> String {
+        let r = self.reduce_type_to(ty, true);
+        if self.is_alias(&r) {
+            return self.show_val(cx, &r);
+        }
         match force_meta(&self.g, ty.clone()) {
             Val::Neutral(Head::Def(_), _) | Val::Neutral(Head::Prim(..), _) => {
                 let f = self.force(ty);
@@ -2801,6 +3078,41 @@ impl Elab {
     /// is: E0401. `held`: what the closure holds, if it is one made here.
     /// `tail`: it is the function's result.
     pub fn once_into_many(&mut self, cx: &Cx, expected: &Val, given: &Val, t: &Tm, span: Span, tail: bool) {
+        // A branch is where the `if` or `match` is.
+        let mut at = span;
+        while let Some(&(_, outer)) = self.once_through.iter().rev().find(|(b, _)| *b == at) {
+            at = outer;
+        }
+        // What holds it, and so has `own` there in turn, may be to blame:
+        // reported there (`OnceLift`).
+        if !self.no_lift {
+            let dest = self.arg_dest.clone().filter(|d| d.span == at);
+            let lam = self.lam_body.filter(|_| tail && !self.fn_result);
+            let holder = if let Some(lam) = lam {
+                // A lambda's result (a curried lambda's inner one shares
+                // its span: checked first).
+                Some((None, lam, span))
+            } else if let Some(d) = &dest {
+                // An argument with `own` only under a type parameter of the
+                // callee (`Some`'s `x~a`): what decided it is to blame.
+                d.head.as_ref().filter(|h| self.param_once(h, d.k, given, cx).is_none()).map(|_| (Some(d.k), at, at))
+            } else {
+                (self.once_part == Some(at)).then_some((None, at, at))
+            };
+            if let Some((k, holder, at)) = holder {
+                self.once_lifted.push(OnceLift {
+                    k,
+                    span: holder,
+                    given: given.clone(),
+                    cx: cx.clone(),
+                    lost: (expected.clone(), given.clone(), t.clone(), span, tail),
+                    dest,
+                    fn_result: self.fn_result,
+                    at,
+                });
+                return;
+            }
+        }
         let shown = self.show_val(cx, expected);
         // A closure made here: what it holds.
         let held = if matches!(t, Tm::Lam(..)) { self.holds_once(cx, t, 0) } else { None };
@@ -2838,17 +3150,17 @@ impl Elab {
                 "the function it holds must be called exactly once",
             ),
         };
-        let dest = self.arg_dest.clone().filter(|(s, ..)| *s == span);
-        let fname = self.cur_fn.and_then(|f| self.fn_meta.get(&f)).map(|m| (m.name.clone(), m.result.clone()));
+        let dest = self.arg_dest.clone().filter(|d| d.span == at);
+        let fname = self.cur_fn.and_then(|f| self.fn_meta.get(&f).map(|m| (self.named_def(f), m.result.clone())));
         let (place, help) = match (dest, tail && self.fn_result, fname) {
-            (Some((_, callee, param, con)), _, _) => {
+            (Some(ArgDest { callee, param, head, k, .. }), _, _) => {
                 let p = param.unwrap_or_else(|| "f".into());
-                if let Some(c) = con {
-                    // The message shows the field at this use's type; the
-                    // help, what to write in the declaration: the field as
-                    // declared (`Unit -> a` of `Later a`), with `own` where
-                    // it is needed (§8.4).
-                    let once = self.field_once(c, &p, given, cx).unwrap_or(once);
+                // The message shows the parameter at this use's type; the
+                // help, what to write in the declaration: the parameter as
+                // declared (`Unit -> a` of `Later a`), with `own` where it
+                // is needed (§8.4).
+                let once = head.as_ref().and_then(|h| self.param_once(h, k, given, cx)).unwrap_or(once);
+                if matches!(head, Some(Tm::Con(_))) {
                     (
                         format!("`{callee}`'s field `{p}` is `{shown}`, {}", may.replace("it may call", "may be called").replace("it may run", "may be run")),
                         format!("declare the field `{p}~{once}`; then a `{callee}` holds a resource, used exactly once"),
@@ -2882,21 +3194,160 @@ impl Elab {
         }
     }
 
-    /// The field `p` of constructor `c` as its type declares it, with
-    /// `own` wherever `given`, the argument's type at `cx`, has it there:
-    /// shown over the type's parameters and earlier fields. `None` if the
-    /// field as declared has no function type where `given` is `own`.
-    fn field_once(&self, c: ConId, p: &str, given: &Val, cx: &Cx) -> Option<String> {
-        let con = &self.g.cons[c.0 as usize];
-        let j = con.fields.iter().position(|f| f.0.as_ref() == p && f.2 == Icit::Expl)?;
-        let mut names: Vec<Name> = self.g.tys[con.ty.0 as usize].params.iter().map(|x| x.0.clone()).collect();
-        names.extend(con.fields[..j].iter().map(|f| f.0.clone()));
-        let declared = &con.fields[j].3;
+    /// The `k`th explicit parameter of `head` (a constructor's field, a
+    /// global function's parameter) as declared, with `own` wherever
+    /// `given`, the argument's type at `cx`, has it there: shown over the
+    /// parameters before it (a type's parameters and earlier fields).
+    /// `None` if the parameter as declared has no function type where
+    /// `given` is `own`: it is lost under a type parameter (`Some`'s
+    /// `x~a`).
+    fn param_once(&self, head: &Tm, k: usize, given: &Val, cx: &Cx) -> Option<String> {
+        let sig = self.declared_type(head)?;
+        let mut names: Vec<Name> = Vec::new();
+        let mut t = &sig;
+        let mut n = 0;
+        let declared = loop {
+            let Tm::Pi(x, _, i, d, b, _) = t else { return None };
+            if *i == Icit::Expl {
+                if n == k {
+                    break d;
+                }
+                n += 1;
+            }
+            names.push(x.clone());
+            t = b;
+        };
         let given = quote(&self.g, cx.lvl(), given);
         let (shown, once) = (show_marked(&self.g, &names, declared), show_marked(&self.g, &names, &self.or_once_tm(declared, &given)));
-        // Lost under a type parameter (`Some`'s `x~a`): what decided it is
-        // to blame, not the field.
         (shown != once).then_some(once)
+    }
+
+    /// The type of a constructor or a global function, as declared.
+    fn declared_type(&self, head: &Tm) -> Option<Tm> {
+        match head {
+            Tm::Con(c) => Some(self.con_type(*c)),
+            Tm::Def(d) => Some(self.g.defs[d.0 as usize].ty.clone()),
+            _ => None,
+        }
+    }
+
+    /// The type of `t`, a call of a constructor or a global function whose
+    /// type is `ty`, with `own` wherever an argument of `lifted` has it
+    /// under one of the callee's type parameters: the result type at the
+    /// type parameters those arguments give (`Option (own (Unit -> Io
+    /// Unit))` for `Some k`). `None` if that adds no `own`.
+    pub fn lift_call(&self, cx: &Cx, t: &Tm, ty: &Val, lifted: &[OnceLift]) -> Option<Val> {
+        let (head, spine) = t.spine();
+        let sig = self.declared_type(head)?;
+        let sig = eval(&self.g, &Env::new(), &sig);
+        // Each parameter that isn't explicit stands for itself (a level
+        // no local has) while the arguments' types are matched against
+        // their parameters' as declared.
+        let base = cx.lvl() + (1 << 32);
+        let mut binds: Vec<Option<Val>> = vec![None; spine.len()];
+        let mut cur = sig.clone();
+        let mut k = 0;
+        for (j, a) in spine.iter().enumerate() {
+            let Val::Pi(_, _, i, dom, c, _) = self.force(&cur) else { return None };
+            let v = if i == Icit::Expl {
+                for l in lifted.iter().filter(|l| l.k == Some(k)) {
+                    self.bind_params(cx, &dom, &l.given, cx.lvl(), base, &mut binds);
+                }
+                k += 1;
+                self.eval(cx, a)
+            } else {
+                Val::var(base + j)
+            };
+            cur = apply_closure(&self.g, &c, v);
+        }
+        if binds.iter().all(Option::is_none) {
+            return None;
+        }
+        let mut cur = sig;
+        for (j, a) in spine.iter().enumerate() {
+            let Val::Pi(_, _, _, _, c, _) = self.force(&cur) else { return None };
+            let v = binds[j].clone().unwrap_or_else(|| self.eval(cx, a));
+            cur = apply_closure(&self.g, &c, v);
+        }
+        let lifted = self.eval(cx, &self.or_once(cx.lvl(), ty, &cur));
+        self.once_lost(cx.lvl(), &lifted, ty).then_some(lifted)
+    }
+
+    /// Match `declared`, a parameter's type over the callee's parameters
+    /// (levels from `base`), against `given`, the argument's type: each
+    /// parameter that `declared` is, somewhere, takes what `given` has
+    /// there (into `binds`, by position).
+    fn bind_params(&self, cx: &Cx, declared: &Val, given: &Val, lvl: usize, base: usize, binds: &mut [Option<Val>]) {
+        match (self.force(declared), self.force(given)) {
+            (Val::Neutral(Head::Var(l), sp), g) if sp.is_empty() && l >= base && l - base < binds.len() => {
+                // Not what a binder inside the type gives (`a` of `x~a ->
+                // a`, matched under it).
+                if lvl > cx.lvl() {
+                    let mut fv = BTreeSet::new();
+                    crate::core::free_vars(&quote(&self.g, lvl, &g), 0, &mut fv);
+                    if fv.iter().any(|i| lvl - 1 - i >= cx.lvl()) {
+                        return;
+                    }
+                }
+                let j = l - base;
+                binds[j] = Some(match binds[j].take() {
+                    Some(b) => self.eval(cx, &self.or_once(cx.lvl(), &b, &g)),
+                    None => g,
+                });
+            }
+            (Val::Pi(_, _, _, _, c1, _), Val::Pi(_, _, _, _, c2, _)) => {
+                let v = Val::var(lvl);
+                self.bind_params(cx, &apply_closure(&self.g, &c1, v.clone()), &apply_closure(&self.g, &c2, v), lvl + 1, base, binds);
+            }
+            (Val::TyCon(a, x1), Val::TyCon(b, x2)) if (a == b || self.g.same_action(a, b)) && x1.len() == x2.len() => {
+                for (x, y) in x1.iter().zip(x2.iter()) {
+                    self.bind_params(cx, x, y, lvl, base, binds);
+                }
+            }
+            (Val::TupleTy(x1), Val::TupleTy(x2)) if x1.len() == x2.len() => {
+                for (x, y) in x1.iter().zip(x2.iter()) {
+                    self.bind_params(cx, x, y, lvl, base, binds);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `base` with `own` wherever one of `givens` has it.
+    pub fn or_once_all(&self, cx: &Cx, base: &Val, givens: impl IntoIterator<Item = Val>) -> Val {
+        givens.into_iter().fold(base.clone(), |acc, g| {
+            let q = self.or_once(cx.lvl(), &acc, &g);
+            self.eval(cx, &q)
+        })
+    }
+
+    /// What holds the values of `lifted` (`OnceLift`): its type `given`,
+    /// with `own` where they have it, where `expected` is expected. The
+    /// loss is reported for it, or, if it has none, for each of them,
+    /// where it was found.
+    #[allow(clippy::too_many_arguments)]
+    pub fn once_holder(&mut self, cx: &Cx, expected: &Val, given: &Val, t: &Tm, span: Span, tail: bool, lifted: Vec<OnceLift>) {
+        if self.once_lost(cx.lvl(), given, expected) {
+            self.once_into_many(cx, expected, given, t, span, tail);
+        } else {
+            self.once_unlifted(lifted);
+        }
+    }
+
+    /// Report each of `lifted` where it was found (`OnceLift`).
+    pub fn once_unlifted(&mut self, lifted: Vec<OnceLift>) {
+        for l in lifted {
+            let saved = (std::mem::replace(&mut self.arg_dest, l.dest), std::mem::replace(&mut self.fn_result, l.fn_result), std::mem::replace(&mut self.no_lift, true));
+            let (expected, given, t, span, tail) = l.lost;
+            // Where it was found: a branch is still where its `if` is.
+            let through = self.once_through.len();
+            if span != l.at {
+                self.once_through.push((span, l.at));
+            }
+            self.once_into_many(&l.cx, &expected, &given, &t, span, tail);
+            self.once_through.truncate(through);
+            (self.arg_dest, self.fn_result, self.no_lift) = saved;
+        }
     }
 
     /// `or_once` on terms: `a`, as written, with `own` wherever `b`, a type
@@ -2909,8 +3360,26 @@ impl Elab {
                 Tm::TyConApp(id, x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once_tm(x, y)).collect())
             }
             (Tm::TupleTy(x1), Tm::TupleTy(x2)) if x1.len() == x2.len() => Tm::TupleTy(x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once_tm(x, y)).collect()),
+            // A type constructor applied as written (`Option (Unit -> Int)`).
+            (Tm::App(..), Tm::TyConApp(id2, x2)) if a.spine().1.len() == x2.len() => self.or_once_app(a, *id2, x2).unwrap_or_else(|| a.clone()),
             _ => a.clone(),
         }
+    }
+
+    /// `or_once_tm` of `a`, a type constructor applied to `x2.len()`
+    /// arguments as written, and the type constructor `id2` applied to
+    /// `x2`.
+    fn or_once_app(&self, a: &Tm, id2: TyId, x2: &[Tm]) -> Option<Tm> {
+        let Tm::App(f, x, i, m, pos) = a else { return None };
+        let (last, before) = x2.split_last()?;
+        let f = match &**f {
+            Tm::TyCon(id) if before.is_empty() && (*id == id2 || self.g.same_action(*id, id2)) => {
+                Tm::TyCon(if *id != id2 { self.g.well_known.io_once.unwrap_or(*id) } else { *id })
+            }
+            f if !before.is_empty() => self.or_once_app(f, id2, before)?,
+            _ => return None,
+        };
+        Some(Tm::App(Rc::new(f), Rc::new(self.or_once_tm(x, last)), *i, *m, *pos))
     }
 
     /// Is `given` a function to call exactly once (`own (a -> b)`, §8.4)
@@ -3034,10 +3503,19 @@ impl Elab {
 
     /// `oblige`, with notes for its message (where an inherited predicate
     /// comes from, `inherited`).
-    pub fn oblige_noted(&mut self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val, notes: Vec<String>) {
+    pub fn oblige_noted(&mut self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val, from: refine::Inherited) {
+        self.oblige_labelled(cx, span, kind, text, goal, from, Vec::new());
+    }
+
+    /// `oblige_noted`, with labelled places of the module.
+    #[allow(clippy::too_many_arguments)]
+    pub fn oblige_labelled(&mut self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val, from: refine::Inherited, labels: Vec<(Span, String)>) {
         if !self.spec_skips(span, &kind, &text) {
             let o = self.obligation(cx, span, kind, text, goal, None);
-            self.obligations.push(Obligation { notes, ..o });
+            let cur = self.cur.clone();
+            let mut labels: Vec<(String, Span, String)> = labels.into_iter().map(|(at, t)| (cur.clone(), at, t)).collect();
+            labels.extend(from.label);
+            self.obligations.push(Obligation { notes: from.notes, labels, ..o });
         }
     }
 
@@ -3174,7 +3652,7 @@ impl Elab {
             .collect();
         let facts = cx.facts.iter().map(|(_, v)| self.rep_deep_in_as(givens, cx.lvl(), v, true)).collect();
         let goal = rep(cx.lvl(), &goal);
-        Obligation { module: module.to_string(), span, kind, text, ctx, facts, goal, only_if_nat, owner, reps: self.rep_pairs_in(givens), notes: Vec::new(), fresh: cx.goal_vars.clone() }
+        Obligation { module: module.to_string(), span, kind, text, ctx, facts, goal, only_if_nat, owner, reps: self.rep_pairs_in(givens), notes: Vec::new(), labels: Vec::new(), fresh: cx.goal_vars.clone() }
     }
 
     /// Whether branches here are asked about (#633 d): the program's own
@@ -3192,7 +3670,13 @@ impl Elab {
         }
         let f = self.false_val();
         let ob = self.obligation(cx, at, ObKind::Have, String::new(), f, None);
-        self.vacuities.push(Vacuity { ob, kind, name: name.to_string(), at, conds, within });
+        // Named as written in the module: a type's name in a type.
+        let cur = self.cur.clone();
+        let type_pos = !matches!(kind, VacuityKind::Pre { .. } | VacuityKind::Fields);
+        let is_local = |w: &str| cx.lookup(w).is_some();
+        let name = self.mark_written_by(&cur, name, type_pos, &is_local);
+        let conds = conds.into_iter().map(|c| c.map(|t| self.mark_written_by(&cur, &t, false, &is_local))).collect();
+        self.vacuities.push(Vacuity { ob, kind, name, at, conds, within });
     }
 
     /// Ask, in the proofs phase, whether the branch entered here can run.
@@ -3357,7 +3841,7 @@ impl Elab {
                 continue;
             }
             let goal = self.inst_pred(p, env.clone());
-            self.oblige_noted(cx, p.span, ObKind::Post { func: pt.func.clone(), at }, p.text.clone(), goal, refine::inherited(&p.text, &p.via));
+            self.oblige_noted(cx, p.span, ObKind::Post { func: pt.func.clone(), at }, p.text.clone(), goal, refine::inherited(&p.text, &p.via, &self.g));
         }
         let v = env.pop().unwrap_or(Val::Error);
         for inv in &pt.invariants {
@@ -3369,7 +3853,7 @@ impl Elab {
                 let mut env = args.clone();
                 env.push(subject.clone());
                 let goal = self.inst_pred(p, env);
-                self.oblige_noted(cx, at, ObKind::CownInvariant { alias: inv.alias.clone() }, p.text.clone(), goal, refine::inherited(&p.text, &p.via));
+                self.oblige_noted(cx, at, ObKind::CownInvariant { alias: inv.alias.clone() }, p.text.clone(), goal, refine::inherited(&p.text, &p.via, &self.g));
             }
         }
     }
@@ -3407,6 +3891,14 @@ impl Elab {
     }
 
     /// The source text of a span in the current module.
+    /// `span`'s source text, as a diagnostic quotes it: each name in it
+    /// that is a declaration marked, as the current module resolves it,
+    /// but for `cx`'s locals (`mark_written`). In a type when `type_pos`.
+    pub fn src_marked(&self, cx: &Cx, span: Span, type_pos: bool) -> String {
+        let text = self.src_text(span);
+        self.mark_written_by(&self.cur, &text, type_pos, &|w| cx.lookup(w).is_some())
+    }
+
     pub fn src_text(&self, span: Span) -> String {
         if let Some(t) = self.text_override.get(&(self.cur.clone(), span.start, span.end)) {
             return t.clone();
@@ -3427,7 +3919,7 @@ impl Elab {
     /// alias (`U8`), its predicates about `subject` (#500, §7.1).
     /// Each with the alias it is written in, and the aliases from it to
     /// `ty`'s (`ChainPred::path`).
-    pub fn alias_facts(&self, cx: &Cx, at: usize, ty: &Tm, subject: Val) -> Vec<(Val, String, DefId, Rc<[String]>)> {
+    pub fn alias_facts(&self, cx: &Cx, at: usize, ty: &Tm, subject: Val) -> Vec<(Val, String, DefId, refine::Chain)> {
         let (h, args) = ty.spine();
         let Tm::Def(d) = h else { return Vec::new() };
         if !self.alias_preds.contains_key(d) {
@@ -3563,6 +4055,22 @@ impl Elab {
         }
     }
 
+    /// The prelude's `size` (§5.3).
+    pub fn size_fn(&self) -> Option<DefId> {
+        self.g.defs.iter().position(|d| &*d.name == "size" && &*d.module == "std.prelude").map(|i| DefId(i as u32))
+    }
+
+    /// Whether `d` is the prelude's `size`.
+    pub fn is_size_fn(&self, d: DefId) -> bool {
+        let info = &self.g.defs[d.0 as usize];
+        &*info.name == "size" && &*info.module == "std.prelude"
+    }
+
+    /// Whether `ty` is a size, the prelude's `Size a`.
+    pub fn is_size_ty(&self, ty: &Val) -> bool {
+        matches!(self.force(ty), Val::TyCon(id, _) if Some(id) == self.g.well_known.size)
+    }
+
     /// `Nat`, the prelude's refinement of `Int` (#609).
     pub fn nat(&self) -> Val {
         match self.g.well_known.nat {
@@ -3625,8 +4133,11 @@ impl Elab {
             "constructors" => "constructors are",
             _ => "fields are",
         };
-        Diagnostic::error("E0247", format!("`{}` is abstract: its {what} private to module `{m}`", ti.name), span)
-            .with_help(format!("use the functions module `{m}` exports for `{}`", ti.name))
+        let name = self.named_ty(t);
+        // An `internal abstract` type's functions are its package's (§6 rule 10).
+        let gives = if self.modules.get(&m).is_some_and(|mi| mi.is_internal(&ti.name, true)) { "gives its package" } else { "exports" };
+        Diagnostic::error("E0247", format!("`{name}` is abstract: its {what} private to module `{m}`"), span)
+            .with_help(format!("use the functions module `{m}` {gives} for `{name}`"))
     }
 
     pub fn module(&self) -> &ModuleInfo {
@@ -3658,11 +4169,28 @@ impl Elab {
         });
         match hit {
             Some((dty, lvl)) => {
+                // Settled only if it is now known: a class's type at a
+                // dictionary not found yet (`Seq.Elem ?s`) is compared once
+                // it is, not now.
                 let n = self.nat();
-                unify(&self.g, lvl, &dty, &n).is_ok()
+                unify(&self.g, lvl, &dty, &n).is_ok() && !matches!(self.force(ty), Val::Neutral(Head::Meta(m2), _) if m2 == m)
             }
             None => false,
         }
+    }
+
+    /// Whether `ty` is unknown and may be a type other than a number's,
+    /// one an operator may be a class's function on (§9.8): a literal of
+    /// it, an operator only numbers have (`/`), or arithmetic's result,
+    /// makes it a number's.
+    pub fn maybe_class_type(&self, ty: &Val) -> bool {
+        let Val::Neutral(Head::Meta(m), _) = self.force(ty) else { return false };
+        let is_m = |v: &Val| matches!(self.force(v), Val::Neutral(Head::Meta(m2), _) if m2 == m);
+        // The latest first: in a chain (`1 + 1 + …`) the left operand's type
+        // is the last arithmetic's result.
+        let number = self.arith_results.iter().rev().any(|a| a.site.is_none() && is_m(&a.result))
+            || self.deferred.iter().rev().any(|d| matches!(d.kind, OpClass::Numeric | OpClass::Ordered) && d.site.is_none() && is_m(&d.ty));
+        !number
     }
 
     /// Each operator's or literal's number type in `ds` still unknown, but
@@ -3710,6 +4238,7 @@ impl Elab {
                 span,
                 givens: self.givens.clone(),
                 owner: self.cur_fn,
+                site: None,
             });
             return r;
         }
@@ -3780,13 +4309,128 @@ impl Elab {
         let _ = unify(&self.g, a.lvl, &a.result, &t);
     }
 
+    /// Decide each operator whose operands' type wasn't known where it is
+    /// and now has an instance of its class: the class's function (§9.8).
+    /// Again while deciding one makes another's type known.
+    fn decide_class_operators(&mut self) {
+        loop {
+            let mut decided = false;
+            for i in 0..self.deferred.len() {
+                let d = &self.deferred[i];
+                let Some(site) = d.site.clone().filter(|_| matches!(d.kind, OpClass::Numeric | OpClass::Ordered)) else { continue };
+                let d = d.clone();
+                if self.operator_is_class(&d, &site) {
+                    self.deferred[i].kind = OpClass::Class;
+                    self.decide_operator(&d, &site, true);
+                    decided = true;
+                }
+            }
+            if !decided {
+                break;
+            }
+            self.solve_wanted(false);
+            self.solve_instances(false);
+            self.retry_waiting(false);
+        }
+    }
+
+    /// Whether operator `site`'s operands' type, now, has an instance of
+    /// its class (or a dictionary of it is in scope there).
+    fn operator_is_class(&mut self, d: &Deferred, site: &OpSite) -> bool {
+        let saved = std::mem::replace(&mut self.givens, d.givens.clone());
+        let t = self.force(&d.ty);
+        let found = match site.op {
+            SiteOp::Binary(op) => self.has_class_operator(&site.cx, op, &t),
+            SiteOp::Neg => self.operator_method(&site.cx, "Neg", "neg", &t).is_some(),
+        };
+        self.givens = saved;
+        found
+    }
+
+    /// Fill in operator `site`'s unknown function: the class's function,
+    /// or the built-in operator on numbers. An arithmetic's result is then
+    /// the class function's, not a number's.
+    fn decide_operator(&mut self, d: &Deferred, site: &OpSite, class: bool) {
+        let givens = std::mem::replace(&mut self.givens, d.givens.clone());
+        let owner = std::mem::replace(&mut self.cur_fn, d.owner);
+        let mut cx = site.cx.clone();
+        let l = cx.lvl();
+        let ty = self.force(&d.ty);
+        let arity = if site.op == SiteOp::Neg { 1 } else { 2 };
+        for name in ["x", "y"].into_iter().take(arity) {
+            cx.bind(name, ty.clone(), Mult::Many);
+        }
+        let (x, y) = (cx.var(l), cx.var(l + arity - 1));
+        let tm = match (class, site.op) {
+            (true, op) => {
+                let call = match op {
+                    SiteOp::Binary(op) => self.class_operator_tms(&mut cx, op, x, y, &ty, site.span),
+                    SiteOp::Neg => self.operator_method(&cx, "Neg", "neg", &ty).map(|m| {
+                        let (f, fty) = self.sym_term(&cx, Sym::Def(m), site.span);
+                        self.name_span = site.span;
+                        let (f, fty) = self.insert(&cx, f, fty);
+                        self.apply_tm(&cx, f, fty, x, &ty, site.span)
+                    }),
+                };
+                match call {
+                    Some((t, rty)) => {
+                        if let Some(r) = &site.result {
+                            self.arith_results.retain(|a| a.site != Some(site.meta));
+                            let _ = unify(&self.g, cx.lvl(), r, &rty);
+                        }
+                        t
+                    }
+                    None => Tm::Error,
+                }
+            }
+            (false, SiteOp::Neg) => {
+                if let Some(r) = &site.result {
+                    let rty = self.neg_type(&ty);
+                    let _ = unify(&self.g, cx.lvl(), r, &rty);
+                }
+                Tm::PrimApp(Prim::Neg, vec![x])
+            }
+            (false, SiteOp::Binary(op)) => self.binary_prim(op, x, y, &ty, cx.lvl()),
+        };
+        let head = self.eval(&site.cx, &site.head);
+        let f = (l..l + arity).fold(head, |f, k| app(&self.g, f, Val::var(k), Icit::Expl));
+        let v = self.eval(&cx, &tm);
+        let solved = unify(&self.g, cx.lvl(), &f, &v);
+        debug_assert!(solved.is_ok(), "an operator's function is its unknown's solution");
+        self.givens = givens;
+        self.cur_fn = owner;
+    }
+
+    /// The built-in operator `op` on numbers `x` and `y` of type `ty`.
+    fn binary_prim(&self, op: crate::syntax::token::Op, x: Tm, y: Tm, ty: &Val, lvl: usize) -> Tm {
+        {
+            let prim = match op {
+                crate::syntax::token::Op::Add => Prim::Add,
+                crate::syntax::token::Op::Sub => Prim::Sub,
+                crate::syntax::token::Op::Mul => Prim::Mul,
+                crate::syntax::token::Op::Lt => Prim::Lt,
+                crate::syntax::token::Op::Le => Prim::Le,
+                crate::syntax::token::Op::Gt => Prim::Gt,
+                crate::syntax::token::Op::Ge => Prim::Ge,
+                _ => unreachable!("only a class's operator waits for its type"),
+            };
+            let mut args = vec![x, y];
+            // The runtime and the evaluator tell `Nat` subtraction by its type.
+            if prim == Prim::Sub {
+                args.push(quote(&self.g, lvl, ty));
+            }
+            Tm::PrimApp(prim, args)
+        }
+    }
+
     pub fn solve_deferred(&mut self) {
         self.solve_wanted(false);
         self.solve_instances(false);
         self.retry_waiting(false);
         self.solve_wanted(false);
         self.solve_instances(false);
-        let ds = std::mem::take(&mut self.deferred);
+        self.decide_class_operators();
+        let mut ds = std::mem::take(&mut self.deferred);
         // A number literal whose type its uses made a refinement alias
         // satisfies it; one whose type is still unknown is a `Nat` below.
         for d in &ds {
@@ -3804,11 +4448,31 @@ impl Elab {
                 _ => None,
             })
             .collect();
+        // Negation's operand never known is an `Int`, as negation gives.
+        for d in &ds {
+            if d.site.as_ref().is_some_and(|s| s.op == SiteOp::Neg) && d.kind == OpClass::Numeric {
+                if let Val::Neutral(Head::Meta(_), _) = self.force(&d.ty) {
+                    let int = self.int();
+                    let _ = unify(&self.g, d.lvl, &d.ty, &int);
+                }
+            }
+        }
         self.default_numeric(&ds, &results);
         for a in std::mem::take(&mut self.arith_results) {
             self.settle_arith(a);
         }
         self.default_numeric(&ds, &HashSet::new());
+        // The operators still waiting: their type is a number's, or one
+        // with no instance of their class (reported below), or never known.
+        for d in &mut ds {
+            let Some(site) = d.site.clone().filter(|_| matches!(d.kind, OpClass::Numeric | OpClass::Ordered)) else { continue };
+            let class = self.operator_is_class(d, &site);
+            if class {
+                d.kind = OpClass::Class;
+            }
+            self.decide_operator(d, &site, class);
+        }
+        self.default_class_types();
         self.solve_instances(true);
         self.retry_waiting(true);
         self.solve_wanted(true);
@@ -3816,6 +4480,9 @@ impl Elab {
         for d in ds {
             if d.kind == OpClass::Comparable {
                 self.solve_comparable(&d);
+                continue;
+            }
+            if d.kind == OpClass::Class {
                 continue;
             }
             // Seen through the type equations where the operator is (#209).
@@ -3826,30 +4493,30 @@ impl Elab {
             let ok = match (&t, d.kind) {
                 (Val::Error, _) => true,
                 (Val::Neutral(Head::Meta(_), _), _) => true,
-                (Val::TyCon(id, _), OpClass::Numeric | OpClass::Ordered) => {
-                    Some(*id) == wk.int
-                }
+                (Val::TyCon(id, _), OpClass::Numeric) => Some(*id) == wk.int,
+                // Sizes compare, and do nothing else (§5.3).
+                (Val::TyCon(id, _), OpClass::Ordered) => Some(*id) == wk.int || Some(*id) == wk.size,
                 (Val::TyCon(id, _), OpClass::Concat | OpClass::HasLen) => {
                     Some(*id) == wk.string || Some(*id) == wk.array || Some(*id) == wk.list
                 }
                 _ => false,
             };
             if !ok {
-                // A refinement alias by its name (`Small`, not `Nat`), as in E0201.
+                // An alias by its name (`Small`, not `Nat`), as in E0201.
                 let declared = quote(&self.g, d.lvl, &d.ty);
                 let shown_tm = match crate::core::head_def(&declared) {
-                    Some(a) if self.alias_preds.contains_key(&a) => declared,
+                    Some(a) if self.alias_subject.contains_key(&a) => declared,
                     // A class's type as written (`Seq.Elem s`), not its dictionary's field.
                     _ if self.g.reads_type_field(&t) => declared,
                     _ => quote(&self.g, d.lvl, &t),
                 };
                 let shown = crate::core::show_marked(&self.g, &d.names.to_vec(), &shown_tm);
+                let s = |n: &str| self.std_named(n);
                 let need = match d.kind {
-                    OpClass::Numeric => "numbers (`Nat` or `Int`)",
-                    OpClass::Ordered => "numbers (`Nat` or `Int`) to compare",
-                    OpClass::Concat => "a `String`, `List` or `Array`",
-                    OpClass::HasLen => "a `String`, `List` or `Array`",
-                    OpClass::Comparable => unreachable!(),
+                    OpClass::Numeric => format!("numbers (`{}` or `{}`)", s("Nat"), s("Int")),
+                    OpClass::Ordered => format!("numbers (`{}` or `{}`) to compare", s("Nat"), s("Int")),
+                    OpClass::Concat | OpClass::HasLen => format!("a `{}`, `{}` or `{}`", s("String"), s("List"), s("Array")),
+                    OpClass::Comparable | OpClass::Class => unreachable!(),
                 };
                 // A number where a class's type with a base type is expected
                 // (#360): its values are numbers, but not every number.
@@ -3867,6 +4534,10 @@ impl Elab {
                 }
                 let mut diag = Diagnostic::error("E0210", format!("{} needs {need}, but this is `{shown}`", d.what), d.span)
                     .with_label(format!("has type `{shown}`"));
+                // A size only compares (§5.3).
+                if d.kind == OpClass::Numeric && matches!(&t, Val::TyCon(id, _) if Some(*id) == wk.size) {
+                    diag = diag.with_help("a size can only be compared with another (`<`, `<=`, `==`)");
+                }
                 // A class's type (#176): an operator needs its class as a clause.
                 if matches!(d.kind, OpClass::Numeric | OpClass::Ordered) && self.g.reads_type_field(&t) {
                     let class = match d.what.as_str() {
@@ -3881,8 +4552,9 @@ impl Elab {
                     diag = diag.with_help(match (class, &self.in_class_type_pred) {
                         (_, Some(help)) => help.clone(),
                         (Some(c), None) => format!(
-                            "`{shown}` is a type of its own, not a number: {} on it needs the clause `{c} {arg}`, in the signature or on the class's type",
-                            d.what
+                            "`{shown}` is a type of its own, not a number: {} on it needs the clause `{} {arg}`, in the signature or on the class's type",
+                            d.what,
+                            self.std_named(c)
                         ),
                         (None, None) => format!("`{shown}` is a type of its own, not a number: reach a number through its class's functions"),
                     });
@@ -4247,5 +4919,28 @@ pub fn once_fn(t: &Tm) -> Tm {
     match t {
         Tm::Pi(x, m, Icit::Expl, a, b, _) => Tm::Pi(x.clone(), *m, Icit::Expl, a.clone(), Rc::new(once_fn(b)), true),
         other => other.clone(),
+    }
+}
+
+/// Whether `t`, a term at level `at`, is a parameter of the current
+/// function declared without `own`, or a part of one: a field read of it,
+/// a part a `match` on it takes, a `let` of either.
+fn part_of_plain_param(cx: &Cx, t: &Tm, at: usize) -> bool {
+    match t {
+        Tm::Var(i) => {
+            let Some(l) = at.checked_sub(1 + i) else { return false };
+            let local = &cx.locals[l];
+            if local.mult != Mult::Many {
+                return false;
+            }
+            match (&local.part_of, &local.def) {
+                (Some(whole), _) => part_of_plain_param(cx, whole, l),
+                (None, _) if local.bound => local.param.is_some(),
+                (None, Some(def)) => part_of_plain_param(cx, def, l),
+                (None, None) => false,
+            }
+        }
+        Tm::Field(x, ..) | Tm::Proj(x, ..) => part_of_plain_param(cx, x, at),
+        _ => false,
     }
 }

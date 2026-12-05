@@ -1,0 +1,26 @@
+error[E0205]: too many arguments: this has type `Nat`, which is not a function
+  --> extra_arg_seq_elem.ck:11:19
+   |
+11 | check first 1 [2] [3] == 1
+   |                   ^^^ extra argument
+
+error[E0284]: no instance of `Seq` for `(x~Nat) -> Nat`
+  --> extra_arg_seq_elem.ck:17:7
+   |
+17 | check first 1 same [2] == 1
+   |       ^^^^^ needs `Seq ((x~Nat) -> Nat)`
+   = help: declare `instance Seq …` for this type, beside the type
+
+error[E0210]: a number literal needs numbers (`Nat` or `Int`), but this is `(x~List Nat) -> _`
+  --> extra_arg_seq_elem.ck:20:21
+   |
+20 | check (\ys -> first 1 ys [3]) [2] == 1
+   |                     ^ has type `(x~List Nat) -> _`
+
+error[E0210]: a number literal needs numbers (`Nat` or `Int`), but this is `(x~List Nat) -> _`
+  --> extra_arg_seq_elem.ck:20:32
+   |
+20 | check (\ys -> first 1 ys [3]) [2] == 1
+   |                                ^ has type `(x~List Nat) -> _`
+
+extra_arg_seq_elem.ck: 4 errors, 0 warnings

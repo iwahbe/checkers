@@ -126,7 +126,7 @@ import std.io (Io)
 import std.files (Fs, IoError)
 import std.files
 
-fn both a b fs -> r : a~String, b~String, fs~Fs, r~Io (Result IoError (Bytes, Bytes))
+fn both a b fs -> r : a~Bytes, b~Bytes, fs~Fs, r~Io (Result IoError (Bytes, Bytes))
     do
         x <- files.read a fs
         y <- files.read b fs
@@ -140,7 +140,7 @@ When the program runs, the actions of a `do` block run in the order it writes th
 
 A closure that captured an authority may also be called any number of times, passed to `list.map`, returned or stored; each call with the same argument is the same action. Only a closure or an action that holds a resource must be used exactly once ([One-shot closures and actions](#one-shot-closures-and-actions)).
 
-**Attenuation.** An authority can be narrowed: `files.within dir fs` is an `Fs` that reaches only `dir` (absolute paths and `..` are refused, and so is a symbolic link that leads out of it). Passing a narrowed capability bounds what a function can do.
+**Attenuation.** An authority can be narrowed: `files.within dir fs` is an `Fs` that reaches only `dir` (absolute paths and `..` are refused, and so is a symbolic link that leads out of it). It does nothing itself: each operation through it finds `dir` again, and fails if it isn't there. Passing a narrowed capability bounds what a function can do.
 
 ## Resources
 
@@ -153,7 +153,7 @@ import std.io (Io)
 import std.files (Fs, File)
 import std.files
 
-fn leak path fs -> r : path~String, fs~Fs, r~Io Bool
+fn leak path fs -> r : path~Bytes, fs~Fs, r~Io Bool
     do
         opened <- files.open path fs
         match opened
@@ -262,6 +262,34 @@ fn keep x -> r : x~own a, r~a
 
 `files.read path fs` and `files.write path bytes fs` read or write a whole file in one action, without a resource. `terminal.print_line`, `eprint_line`, `write` and `read_line` are shorthands on `Term`, which is not threaded: `terminal.read_line term` gives `Result IoError (Option Bytes)`, the same line, end and error as `files.read_line`.
 
+**Paths are bytes.** A path, a name in a directory, an environment variable and a program's arguments are what the operating system has, which need not be UTF-8, so `std.files`, `std.env` and `std.proc` take and give them as `Bytes`, and nothing is decoded: `files.list` gives each `Entry`'s `name` as bytes that name its file, and `files.read` takes any of them back. A literal path is `b"data/in.txt"`; a `String` is passed as its bytes with `string.bytes s`, and `string.from_utf8 b` gives the text of bytes that are UTF-8. Text the program writes stays a `String` (`terminal.print_line`, `files.write_line`).
+
+```checkers
+import std.io (Io)
+import std.files (Fs, Entry, IoError)
+import std.files
+
+# Every file of a directory, read by the name the directory gives.
+fn read_all dir fs -> r : dir~Bytes, fs~Fs, r~Io (Result IoError (List Bytes))
+    do
+        listed <- files.list dir fs
+        match listed
+            Ok es -> read_each dir es fs
+            Err e -> pure (Err e)
+
+fn read_each dir es fs -> r : dir~Bytes, es~List Entry, fs~Fs, r~Io (Result IoError (List Bytes))
+    match es
+        []        -> pure (Ok [])
+        e :: rest ->
+            do
+                one <- if e.dir then pure (Ok b"") else files.read (dir ++ b"/" ++ e.name) fs
+                others <- read_each dir rest fs
+                match (one, others)
+                    (Ok x, Ok xs) -> pure (Ok (x :: xs))
+                    (Err e, _)    -> pure (Err e)
+                    (_, Err e)    -> pure (Err e)
+```
+
 ## Processes
 
 `std.proc` runs other programs with a `Proc`:
@@ -281,7 +309,7 @@ import std.files
 
 fn listing p -> r : p~Proc, r~Io (Result IoError Bytes)
     do
-        spawned <- proc.spawn "ls" [] (Streams Discard Pipe Inherit) p
+        spawned <- proc.spawn b"ls" [] (Streams Discard Pipe Inherit) p
         match spawned
             Ok (Spawned child () out ()) ->
                 do

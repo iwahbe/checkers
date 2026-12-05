@@ -1,8 +1,11 @@
 error[E0283]: `instance Hole Format String` overlaps another instance
   --> class_params_errors.ck:30:1
    |
+17 | instance Hole Format a
+   | ---------------------- `Hole Format a` is declared here
+...
 30 | instance Hole Format String
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Hole Format a` is already declared on line 17
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ overlaps `Hole Format a`
    = help: no two instances of a class may match the same types; make one of them for other types
 
 error[E0281]: the first type of `instance Hole a Bool` can't be a type variable

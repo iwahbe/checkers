@@ -444,6 +444,8 @@ fn emit_new(
     seen: &mut std::collections::HashMap<String, usize>,
     out: &mut dyn FnMut(String),
 ) {
+    // The path of a module's file, as `path` is for each file's own.
+    let path_of = |m: &str, f: &SourceFile| e.and_then(|e| e.paths.get(m)).cloned().unwrap_or_else(|| std::path::PathBuf::from(&f.name));
     let mut files: Vec<(String, std::path::PathBuf, &SourceFile, &[Diagnostic])> = Vec::new();
     for (m, f, ds) in &c.others {
         let path = e.and_then(|e| e.paths.get(m)).cloned().unwrap_or_else(|| std::path::PathBuf::from(&f.name));
@@ -453,32 +455,67 @@ fn emit_new(
     for (key, path, f, ds) in files {
         let from = seen.get(&key).copied().unwrap_or(0);
         for d in ds.iter().skip(from) {
-            out(diagnostic_json(phase, &path, f, d));
+            out(diagnostic_json(phase, &path, f, d, &path_of));
         }
         seen.insert(key, ds.len());
     }
     let from = seen.get("\0internal").copied().unwrap_or(0);
     for m in c.internal.iter().skip(from) {
         let d = Diagnostic::error("internal", m.trim_end().to_string(), source::Span::new(0, 0));
-        out(diagnostic_json(phase, main, &c.file, &d));
+        out(diagnostic_json(phase, main, &c.file, &d, &path_of));
     }
     seen.insert("\0internal".into(), c.internal.len());
 }
 
-fn diagnostic_json(phase: &str, path: &std::path::Path, f: &SourceFile, d: &Diagnostic) -> String {
+/// One diagnostic of the file `f` at `path`; `path_of` gives another
+/// module's path, for its places there.
+fn diagnostic_json(
+    phase: &str,
+    path: &std::path::Path,
+    f: &SourceFile,
+    d: &Diagnostic,
+    path_of: &dyn Fn(&str, &SourceFile) -> std::path::PathBuf,
+) -> String {
     let (sl, sc) = f.line_byte(d.span.start);
     let (el, ec) = f.line_byte(d.span.end);
     let notes: Vec<String> = d.notes.iter().map(|n| json::string(n)).collect();
+    let others: Vec<String> = d
+        .secondary
+        .iter()
+        .filter_map(|l| {
+            // A label in the diagnostic's file has no path; one in another
+            // file has that file's.
+            let (lf, lpath) = match (&l.module, &l.file) {
+                (None, _) => (f, None),
+                (Some(m), Some(lf)) => (&**lf, Some(path_of(m, lf))),
+                (Some(_), None) => return None,
+            };
+            let ((sl, sc), (el, ec)) = (lf.line_byte(l.span.start), lf.line_byte(l.span.end));
+            let at = lpath.map_or(String::new(), |p| format!(r#""path":{},"#, json::string(&p.to_string_lossy())));
+            Some(format!(r#"{{{at}"start":[{sl},{sc}],"end":[{el},{ec}],"label":{}}}"#, json::string(&l.text)))
+        })
+        .collect();
     format!(
-        r#"{{"kind":"diagnostic","phase":"{phase}","path":{},"start":[{sl},{sc}],"end":[{el},{ec}],"severity":"{}","code":"{}","message":{},"label":{},"notes":[{}],"help":{}}}"#,
+        r#"{{"kind":"diagnostic","phase":"{phase}","path":{},"start":[{sl},{sc}],"end":[{el},{ec}],"severity":"{}","code":"{}","message":{},"label":{},"labels":[{}],"notes":[{}],"help":{}}}"#,
         json::string(&path.to_string_lossy()),
         if d.is_error() { "error" } else { "warning" },
         d.code,
         json::string(&d.message),
         json::opt(d.label.as_deref()),
+        others.join(","),
         notes.join(","),
         json::opt(d.help.as_deref()),
     )
+}
+
+/// A runtime error's text (`runtime error in \`f\`: …`) with the
+/// definition it names marked, as `module` refers to it (§6 rule 8): the
+/// runtime gives its name alone.
+fn runtime_error_named(e: &elab::Elab, module: &str, why: String) -> String {
+    match why.split_once("runtime error in `").and_then(|(a, b)| Some((a, b.split_once('`')?))) {
+        Some((before, (name, after))) => format!("{before}runtime error in `{}`{after}", e.mark_written(module, name, false, &[])),
+        None => why,
+    }
 }
 
 /// Stage the program (§8.9): report where compile-time evaluation fails, and
@@ -495,7 +532,8 @@ fn stage_module(c: &mut Checked, e: &elab::Elab, user: &str) {
         }
         // At the call that failed, else at the function's name.
         let span = at.or_else(|| e.fn_meta.get(&d).map(|m| m.span)).unwrap_or_default();
-        let dg = diag::Diagnostic::error("E0273", format!("compile-time evaluation failed in `{}`", info.name), span).with_note(why);
+        let why = runtime_error_named(e, user, why);
+        let dg = diag::Diagnostic::error("E0273", format!("compile-time evaluation failed in `{}`", e.named_def(d)), span).with_note(why);
         route(c, e, user, user, dg);
     }
     let names: Vec<String> = staged.extra.iter().map(|x| x.0.clone()).collect();
@@ -523,8 +561,7 @@ pub fn check_stdlib() -> String {
     for (m, d) in &e.diags {
         if let Some(f) = e.sources.get(m) {
             let mut d = d.clone();
-            d.span = e.real_span(m, d.span);
-            e.name_globals(m, &mut d);
+            e.finish(m, &mut d);
             out += &d.render(f);
         }
     }
@@ -534,8 +571,7 @@ pub fn check_stdlib() -> String {
     for m in &modules {
         let mut v = verify::proofs(&e, m);
         for d in &mut v.diags {
-            d.span = e.real_span(m, d.span);
-            e.name_globals(m, d);
+            e.finish(m, d);
         }
         if let Some(f) = e.sources.get(m) {
             out += &diag::render_all(f, &v.diags);
@@ -569,8 +605,7 @@ fn std_modules(e: &elab::Elab) -> Vec<String> {
 
 /// File a diagnostic of module `m` where it belongs.
 fn route(c: &mut Checked, e: &elab::Elab, user: &str, m: &str, mut d: Diagnostic) {
-    d.span = e.real_span(m, d.span);
-    e.name_globals(m, &mut d);
+    e.finish(m, &mut d);
     if m == user {
         c.diags.push(d);
     } else if e.sources.contains_key(m) {
@@ -813,7 +848,7 @@ fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
         }
         match ev.eval(t) {
             Ok(v) if ev.is_false(v) => {
-                let mut d = diag::Diagnostic::error("E0260", "this `check` is false", *span).with_label("evaluates to `False`");
+                let mut d = diag::Diagnostic::error("E0260", "this `check` is false", *span).with_label(format!("evaluates to `{}`", e.g.well_known.false_con.map_or("False".to_string(), |c| e.named_con(c))));
                 if let core::Tm::PrimApp(core::Prim::Eq, sides) = t {
                     if let [l, r] = sides.as_slice() {
                         if let (Ok(lv), Ok(rv)) = (ev.eval(l), ev.eval(r)) {
@@ -836,7 +871,7 @@ fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
                 m,
                 diag::Diagnostic::error("E0261", "this `check` stopped with a runtime error", *span)
                     .with_label("evaluating this failed")
-                    .with_note(err),
+                    .with_note(runtime_error_named(e, m, err)),
             ),
         }
     }

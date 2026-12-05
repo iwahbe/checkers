@@ -421,11 +421,11 @@ A class's type takes a type for each parameter outside the class: `Hole.Options 
 
 | Class | Members | Instances in the prelude |
 |---|---|---|
-| `Ord a` | `le`; lemmas `trans`, `total`, `antisym` | `Int` (and so `Nat`, `Char` and the fixed-width numbers), `Bool` (`False` first), `String` (by scalar values), `List a` (lexicographic), `Option a` (`None` first) |
+| `Ord a` | `le`; lemmas `trans`, `total`, `antisym` | `Int` (and so `Nat`, `Char` and the fixed-width numbers), `Bool` (`False` first), `String` (by scalar values), `List a` (lexicographic), `Option a` (`None` first), `Size a` (by size) |
 | `Add a`, `Sub a`, `Mul a`, `Neg a` | `add`, `sub`, `mul`, `neg` | `Int` |
 | `Monoid a` | `zero`; lemmas `assoc`, `zero_add`, `add_zero` | `Int` |
 | `Functor f` | `fmap`; lemmas `fmap_id`, `fmap_comp` | `List`, `Option`, `Result e`; `Array` in `std.array` |
 | `Monad m` | `pure`, `bind`; lemmas `left_id`, `right_id`, `assoc` (as `Monad.assoc`); what a [`do` block](expressions.md#do-blocks) joins | `Io`, `Option`, `Result e`, `List` |
-| `Seq s` | the type `Elem`; `size`, `uncons` | `List a`, `Array a` (and so `Bytes`), `String` (its characters); [sequence patterns](patterns.md#sequence-patterns) use it |
+| `Seq s` | the type `Elem`; `uncons`, `len`; lemma `len_uncons` | `List a`, `Array a` (and so `Bytes`), `String` (its characters); [sequence patterns](patterns.md#sequence-patterns) use it |
 
 The prelude also has the lemma `refl` (`le x x`), which follows from `total`.

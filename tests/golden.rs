@@ -1,9 +1,17 @@
 //! Golden tests (SPEC §12).
 //!
+//! Compiler tests (parse, check, types, stage, run, stress, complete, json) use
+//! `ckc` directly: its code in this process, or this build's binary. Tests of
+//! the tools written in Checkers (fmt, tool, doc, lsp) use `checkers`.
+//!
+//! Every diagnostic must name declarations through marks (§6 rule 8): a
+//! name given without one fails the case (in this process, or reported by
+//! `ckc` with `CHECKERS_NAME_CHECK=1`).
+//!
 //! tests/parse/NAME.ck  → NAME.out is the syntax tree, followed by any diagnostics.
 //! tests/check/NAME.ck  → NAME.out is the parse + lint report.
 //! tests/types/NAME.ck  → NAME.out is the full report (type checking included).
-//! tests/stage/NAME.ck  → NAME.out is the staged code (`checkers stage`), or the
+//! tests/stage/NAME.ck  → NAME.out is the staged code (`ckc stage`), or the
 //!                         report if checking fails (SPEC §8.9).
 //! tests/run/NAME.args  → run the program named on its first line (SPEC §13.6);
 //!                         NAME.out is its stdout, stderr and exit code, from
@@ -13,9 +21,10 @@
 //!                         modules they import go in subdirectories.
 //! tests/stress/NAME.args → as a run test, but with 8 threads, several times
 //!                         (CHECKERS_STRESS_RUNS, default 10): once through the
-//!                         JIT, then from one built executable, each in a fresh
-//!                         process; stdout lines are
-//!                         compared sorted, since behaviours that share no cown
+//!                         JIT (`ckc run --threads 8`), then from one executable
+//!                         built with `ckc build` (CHECKERS_THREADS=8), each in
+//!                         a fresh process; stdout lines are compared sorted,
+//!                         since behaviours that share no cown
 //!                         may print in any order (SPEC §13.5, #566, #559).
 //!                         Every .ck file in tests/stress/ is some case's program.
 //! tests/complete/NAME.ck → each `‸` in it is a cursor: NAME.out is what
@@ -115,6 +124,7 @@ fn build_stress(args_path: &Path) -> Result<BuiltStress, String> {
     let exe = Removed(std::env::temp_dir().join(format!("checkers-stress-{}-{name}", std::process::id())));
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
         .env("CHECKERS_NO_CACHE", "1")
+        .env("CHECKERS_NAME_CHECK", "1")
         .env("CHECKERS_RESIDUAL_CHECK", "1")
         .envs(vars.lines().filter_map(|l| l.split_once('=')))
         .args(["build", program, "-o"])
@@ -147,6 +157,7 @@ fn run_case(args_path: &Path, threads: usize, built: Option<&BuiltStress>) -> St
     };
     command
         .env("CHECKERS_NO_CACHE", "1")
+        .env("CHECKERS_NAME_CHECK", "1")
         // Every operation on values known when compiling is computed then
         // (§8.9): checked for each program run.
         .env("CHECKERS_RESIDUAL_CHECK", "1")
@@ -189,6 +200,7 @@ fn run_with(exe: &Path, args: &[&str], stdin: &[u8], dir: &Path) -> std::process
         .args(args)
         .env("CKC", env!("CARGO_BIN_EXE_ckc"))
         .env("CHECKERS_NO_CACHE", "1")
+        .env("CHECKERS_NAME_CHECK", "1")
         .env("CHECKERS_THREADS", "1")
         .current_dir(dir)
         .stdin(std::process::Stdio::piped())
@@ -310,6 +322,7 @@ fn build_tool(pool: &Pool, root: &'static Path, update: bool) -> Outcome {
     let exe = std::env::temp_dir().join(format!("checkers-golden-{}-tool", std::process::id()));
     let built = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
         .env("CHECKERS_NO_CACHE", "1")
+        .env("CHECKERS_NAME_CHECK", "1")
         .env("CHECKERS_RESIDUAL_CHECK", "1")
         .args(["build", "tools/checkers.ck", "-o"])
         .arg(&exe)
@@ -545,11 +558,18 @@ fn run(path: &Path, mode: &str) -> String {
     // Imported modules are found beside the test, and shown by their relative path.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = path.parent().unwrap().strip_prefix(root).unwrap_or(Path::new("")).to_path_buf();
+    checkers::elab::collect_unmarked();
     let c = if mode == "types" || mode == "stage" {
         checkers::check_in(&name, &text, &dir)
     } else {
         checkers::parse_only(&name, &text)
     };
+    // A diagnostic names a declaration only through a mark (§6 rule 8).
+    let mut unmarked: Vec<String> = checkers::elab::take_unmarked().into_iter().map(|(what, message)| format!("{what} in \"{message}\"")).collect();
+    if !unmarked.is_empty() {
+        unmarked.dedup();
+        return format!("{}\n-- checkers bug: named without a mark (`Elab::named_def`, `show_marked`):\n{}\n", c.report(), unmarked.join("\n"));
+    }
     // A program without type errors loses no term to one (§7.3): the
     // prover found its sorts don't fit, so checkers has a bug.
     if c.errors() == 0 && c.ill_sorted > 0 {
@@ -776,6 +796,7 @@ fn golden() {
                 let overlay = format!("{{{}:{}}}", json_str(&rel), json_str(&text));
                 let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
                     .env("CHECKERS_NO_CACHE", "1")
+                    .env("CHECKERS_NAME_CHECK", "1")
                     .current_dir(root)
                     .args(["complete", "--overlay", "-", &rel, &line.to_string(), &col.to_string()])
                     .stdin(std::process::Stdio::piped())
@@ -803,7 +824,7 @@ fn golden() {
             let mut failures = Vec::new();
             let rel = path.strip_prefix(root).unwrap().to_string_lossy().to_string();
             let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"));
-            cmd.env("CHECKERS_NO_CACHE", "1").current_dir(root).arg("check").arg("--json");
+            cmd.env("CHECKERS_NO_CACHE", "1").env("CHECKERS_NAME_CHECK", "1").current_dir(root).arg("check").arg("--json");
             let overlay = path.with_extension("overlay");
             if overlay.exists() {
                 cmd.arg("--overlay").arg(&overlay);
@@ -876,13 +897,14 @@ fn golden() {
         });
     }
 
-    // Executables (`checkers build`): built, then run like a run case.
+    // Executables (`ckc build`): built, then run like a run case.
     for (i, (args_name, program)) in [("wc_stdin", "examples/wc.ck"), ("behaviours", "tests/run/behaviours.ck")].into_iter().enumerate() {
         let run_dir = run_dir.clone();
         pool.add((8, i), format!("build {program}"), move |_| {
             let exe = Removed(std::env::temp_dir().join(format!("checkers-golden-{}-{args_name}", std::process::id())));
             let built = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
                 .env("CHECKERS_NO_CACHE", "1")
+                .env("CHECKERS_NAME_CHECK", "1")
                 .env("CHECKERS_RESIDUAL_CHECK", "1")
                 .args(["build", program, "-o"])
                 .arg(&exe.0)
@@ -949,6 +971,7 @@ fn golden() {
                 let exe = Removed(std::env::temp_dir().join(format!("checkers-golden-{}-folded-{i}", std::process::id())));
                 let built = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
                     .env("CHECKERS_NO_CACHE", "1")
+                    .env("CHECKERS_NAME_CHECK", "1")
                     .env("CHECKERS_RESIDUAL_CHECK", "1")
                     .arg("build")
                     .arg(&path)
@@ -1211,6 +1234,7 @@ fn lsp_session(exe: &Path, root: &Path, path: &Path) -> String {
         .arg("lsp")
         .env("CKC", env!("CARGO_BIN_EXE_ckc"))
         .env("CHECKERS_NO_CACHE", "1")
+        .env("CHECKERS_NAME_CHECK", "1")
         .env("CHECKERS_THREADS", "1")
         .current_dir(dir)
         .stdin(std::process::Stdio::piped())

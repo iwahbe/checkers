@@ -1,4 +1,4 @@
-error[E0450]: `auto` cannot prove `len (string.bytes s) == len s + 1`
+error[E0450]: `auto` cannot prove `len (string.bytes s) == len s.bytes + 1`
   --> prover_knows.ck:16:9
    |
 16 |         auto
@@ -6,7 +6,7 @@ error[E0450]: `auto` cannot prove `len (string.bytes s) == len s + 1`
    = note: counterexample: s = "\u{2}"
    = help: split into cases with `match`, or add facts with `have`
 
-error[E0450]: `auto` cannot prove `len (utf8.encode s) == len s + 1`
+error[E0450]: `auto` cannot prove `len (utf8.encode s) == len s.bytes + 1`
   --> prover_knows.ck:22:9
    |
 22 |         auto
@@ -35,8 +35,8 @@ error[E0450]: `auto` cannot prove `bytes.slice (string.bytes s) 0 1 == b"a"`
    |
 40 |         auto
    |         ^^^^ the goal here
-   = note: facts in scope: `(len s) >= 2`
-   = note: `slice` is built into `std.bytes`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   = note: facts in scope: `(len s.bytes) >= 2`
+   = note: `bytes.slice` is built into `std.bytes`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: split into cases with `match`, or add facts with `have`
 
 error[E0450]: `auto` cannot prove `bytes.slice b 0 1 == b"a"`
@@ -45,7 +45,7 @@ error[E0450]: `auto` cannot prove `bytes.slice b 0 1 == b"a"`
 46 |         auto
    |         ^^^^ the goal here
    = note: facts in scope: `(len b) >= 2`
-   = note: `slice` is built into `std.bytes`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   = note: `bytes.slice` is built into `std.bytes`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: split into cases with `match`, or add facts with `have`
 
 error[E0450]: `auto` cannot prove `valid_utf8 b`

@@ -29,8 +29,11 @@ error[E0282]: `instance Ord Int` must be in the package of `Ord` or of the type
 error[E0283]: `instance Show Name` overlaps another instance
   --> class_errors.ck:37:1
    |
+29 | instance Show Name
+   | ------------------ `Show Name` is declared here
+...
 37 | instance Show Name
-   | ^^^^^^^^^^^^^^^^^^ `Show Name` is already declared on line 29
+   | ^^^^^^^^^^^^^^^^^^ overlaps `Show Name`
    = help: a type has one instance of each class; give the other order through a wrapper type, or `sort_as`/`sort_by`
 
 error[E0365]: `show` takes 1 parameter in class `Show`, but 2 here

@@ -12,6 +12,7 @@ import std.files (Fs, Entry)
 import std.files
 import std.proc
 import std.json (Json, Null, Str, Arr)
+import std.string (debug)
 import std.string
 import std.bytes
 import std.list
@@ -22,9 +23,9 @@ import ck.manifest (PackageName)
 import ck.manifest
 import ck.packages (Caps)
 import ck.packages
-import ck.text (ends_with, hidden, join_path, as_string)
+import ck.text (ends_with, bytes_end_with, hidden, join_path, as_string, readable)
 
-export let USAGE = string.concat [
+internal let USAGE = string.concat [
     "usage: checkers doc DIR -o OUT [--name NAME] [--root PATH] [--label TEXT]\n",
     "       checkers site SRC -o OUT\n\n",
     "`doc` documents the package in DIR (every .ck file under it): OUT/NAME/index and\n",
@@ -50,29 +51,38 @@ partial fn trim_slash path -> r : path~String, r~String
     if len b > 1 and b[len b - 1] == '/' then trim_slash (as_string (bytes.slice b 0 (len b - 1))) else path
 
 # The files under `dir` whose names end with `suffix`, sorted, as paths
-# below `dir` (`a/b.ck`).
-partial fn files_under dir rel suffix fs -> r : dir~String, rel~String, suffix~String, fs~Fs, r~Io (List String)
+# below `dir` (`a/b.ck`). Their paths are written into pages and given to
+# `ckc`, so they must be text: a name that isn't UTF-8 is an error.
+partial fn files_under dir rel suffix fs -> r : dir~String, rel~String, suffix~String, fs~Fs,
+                                                r~Io (Result String (List String))
     do
-        listed <- files.list (join_path dir rel) fs
+        listed <- files.list (string.bytes (join_path dir rel)) fs
         match listed
             Ok es -> entries dir rel suffix es fs
-            Err _ -> pure []
+            Err _ -> pure (Ok [])
 
 partial fn entries dir rel suffix es fs -> r : dir~String, rel~String, suffix~String, es~List Entry, fs~Fs,
-                                               r~Io (List String)
+                                               r~Io (Result String (List String))
     match es
-        []        -> pure []
+        []        -> pure (Ok [])
         e :: rest ->
-            let path = join_path rel e.name
-            do
-                here <- if e.dir and not (hidden e.name)
-                    files_under dir path suffix fs
-                else if not e.dir and ends_with e.name suffix
-                    pure [path]
-                else
-                    pure []
-                others <- entries dir rel suffix rest fs
-                pure (here ++ others)
+            let wanted = e.dir and not (hidden e.name) or not e.dir and bytes_end_with e.name (string.bytes suffix)
+            match string.from_utf8 e.name
+                None if wanted ->
+                    pure (Err (join_path dir rel ++ ": the name " ++ debug e.name ++ " isn't UTF-8"))
+                Some name if wanted ->
+                    let path = join_path rel name
+                    do
+                        here <- if e.dir then files_under dir path suffix fs else pure (Ok [path])
+                        others <- entries dir rel suffix rest fs
+                        pure (both here others)
+                _ -> entries dir rel suffix rest fs
+
+fn both a b -> r : a~Result String (List String), b~Result String (List String), r~Result String (List String)
+    match (a, b)
+        (Ok xs, Ok ys) -> Ok (xs ++ ys)
+        (Err e, _)     -> Err e
+        (_, Err e)     -> Err e
 
 # ── Pages ────────────────────────────────────────────────────────────────────
 
@@ -197,12 +207,12 @@ partial fn write_page dir name text root label side body fs -> r : dir~String, n
         Some t -> as_string t
         None   -> name
     do
-        md <- files.write (join_path dir (name ++ ".md")) (lit.without_hidden text) fs
+        md <- files.write (string.bytes (join_path dir (name ++ ".md"))) (lit.without_hidden text) fs
         match md
             Err e -> pure (Err (join_path dir (name ++ ".md") ++ ": " ++ files.describe e))
             Ok _  ->
                 do
-                    html <- files.write (join_path dir (name ++ ".html")) (page title name root label side body) fs
+                    html <- files.write (string.bytes (join_path dir (name ++ ".html"))) (page title name root label side body) fs
                     match html
                         Err e -> pure (Err (join_path dir (name ++ ".html") ++ ": " ++ files.describe e))
                         Ok _  -> pure (Ok ())
@@ -288,15 +298,15 @@ partial fn module_of lines file -> r : lines~List Bytes, file~String, r~Module
         []     -> Module "" "" [] [] file []
 
 # The module in `file`, as `ckc doc` reads it.
-partial fn read_module ckc file p -> r : ckc~String, file~String, p~Proc, r~Io (Result String Module)
+partial fn read_module ckc file p -> r : ckc~Bytes, file~String, p~Proc, r~Io (Result String Module)
     do
-        ran <- proc.run ckc ["doc", file] b"" p
+        ran <- proc.run ckc [b"doc", string.bytes file] b"" p
         match ran
-            Err e  -> pure (Err ("could not run `" ++ ckc ++ "`: " ++ files.describe e))
+            Err e  -> pure (Err ("could not run `" ++ readable ckc ++ "`: " ++ files.describe e))
             Ok out ->
                 let m = module_of (lit.lines_of out.stdout) file
                 if m.name == ""
-                    pure (Err (file ++ ": `" ++ ckc ++ " doc` gave nothing (" ++ as_string out.stderr ++ ")"))
+                    pure (Err (file ++ ": `" ++ readable ckc ++ " doc` gave nothing (" ++ as_string out.stderr ++ ")"))
                 else
                     pure (Ok m)
 
@@ -517,7 +527,7 @@ partial fn module_lines package ms -> r : package~PackageName, ms~List Module, r
                 "<li><a href=\"", page_name package m.name, ".html\">", esc (page_name package m.name), "</a></li>\n"]
             line :: module_lines package rest
 
-partial fn read_all ckc dir rels p acc -> r : ckc~String, dir~String, rels~List String, p~Proc,
+partial fn read_all ckc dir rels p acc -> r : ckc~Bytes, dir~String, rels~List String, p~Proc,
                                               acc~List Module, r~Io (Result String (List Module))
     match rels
         []          -> pure (Ok (list.reverse acc))
@@ -581,9 +591,9 @@ partial fn decl_scope owner d -> r : owner~String, d~Item, r~List (String, Strin
     named_in owner d.name :: ctors
 
 # The standard library's modules, as `ckc doc --std` gives them.
-partial fn std_modules ckc p -> r : ckc~String, p~Proc, r~Io (List Module)
+partial fn std_modules ckc p -> r : ckc~Bytes, p~Proc, r~Io (List Module)
     do
-        ran <- proc.run ckc ["doc", "--std"] b"" p
+        ran <- proc.run ckc [b"doc", b"--std"] b"" p
         match ran
             Ok out -> pure (list.reverse (modules_of (lit.lines_of out.stdout) (Module "" "" [] [] "" []) []))
             Err _  -> pure []
@@ -627,7 +637,7 @@ partial fn line_for places at best -> r : places~List (Nat, Nat), at~Nat, best~N
 partial fn work_dir key fs -> r : key~String, fs~Fs, r~Io String
     let dir = "/tmp/checkers-samples/" ++ as_string (lit.slug (string.bytes key))
     do
-        files.create_dirs dir fs
+        files.create_dirs (string.bytes dir) fs
         pure dir
 
 # The directory module `m`'s name is relative to (#548): its file's, less a
@@ -708,7 +718,7 @@ partial fn package_name a fs -> r : a~DocArgs, fs~Fs, r~Io (Result String Packag
         pure (valid_package a.name)
     else
         do
-            read <- files.read path fs
+            read <- files.read (string.bytes path) fs
             match read
                 Err _   -> pure (valid_package (base_name a.dir))
                 Ok text ->
@@ -727,7 +737,7 @@ fn valid_package name -> r : name~String, r~Result String PackageName
 # (§16.4), for the code blocks; none without a manifest or dependencies.
 partial fn dependency_flags dir c -> r : dir~String, c~Caps, r~Io (Result String (List String))
     do
-        read <- files.read (join_path dir "checkers.json") c.fs
+        read <- files.read (string.bytes (join_path dir "checkers.json")) c.fs
         match read
             Err _ -> pure (Ok [])
             Ok _  ->
@@ -746,8 +756,8 @@ partial fn dependency_flags dir c -> r : dir~String, c~Caps, r~Io (Result String
                                         Ok b  -> pure (Ok (packages.flags b))
 
 # `checkers doc DIR -o OUT [--name NAME] [--root PATH] [--label TEXT]`.
-export partial fn run args ckc term fs e p -> code : args~List String, ckc~String, term~Term, fs~Fs, e~Env,
-                                                     p~Proc, code~Io ExitCode
+internal partial fn run args ckc term fs e p -> code : args~List String, ckc~Bytes, term~Term, fs~Fs, e~Env,
+                                                       p~Proc, code~Io ExitCode
     match doc_args args (DocArgs "" "" "" "../.." "")
         None   ->
             do
@@ -766,23 +776,25 @@ export partial fn run args ckc term fs e p -> code : args~List String, ckc~Strin
                                 Ok flags -> document a package flags ckc term fs p
 
 partial fn document a package flags ckc term fs p -> code : a~DocArgs, package~PackageName, flags~List String,
-                                                            ckc~String, term~Term, fs~Fs, p~Proc, code~Io ExitCode
+                                                            ckc~Bytes, term~Term, fs~Fs, p~Proc, code~Io ExitCode
     let out = join_path a.out package
     let root = with_slash a.root
     do
-        rels <- files_under a.dir "." ".ck" fs
-        read <- read_all ckc a.dir rels p []
+        found <- files_under a.dir "." ".ck" fs
+        read <- match found
+            Ok rels -> read_all ckc a.dir rels p []
+            Err e   -> pure (Err e)
         match read
             Err e -> fail e term
             Ok ms ->
                 do
-                    made <- files.create_dirs out fs
+                    made <- files.create_dirs (string.bytes out) fs
                     match made
                         Err e -> fail (out ++ ": " ++ files.describe e) term
                         Ok _  ->
                             let readme_path = join_path a.dir "README.md"
                             do
-                                readme_read <- files.read readme_path fs
+                                readme_read <- files.read (string.bytes readme_path) fs
                                 let readme = match readme_read
                                     Ok text -> text
                                     Err _   -> b""
@@ -826,7 +838,7 @@ partial fn render_pages src out pages cx fs p term -> r : src~String, out~String
         rel :: rest ->
             let path = join_path src rel
             do
-                read <- files.read path fs
+                read <- files.read (string.bytes path) fs
                 match read
                     Err e   -> pure (Err (path ++ ": " ++ files.describe e))
                     Ok text ->
@@ -839,7 +851,7 @@ partial fn render_pages src out pages cx fs p term -> r : src~String, out~String
                             page_warnings ws path text term
                             # A page in a directory (`reference/types.md`) goes in
                             # the same directory under `out`.
-                            files.create_dirs (join_path out (dir_name rel)) fs
+                            files.create_dirs (string.bytes (join_path out (dir_name rel))) fs
                             side <- section_side src rel fs
                             written <- write_page out (strip_md rel) text root "" side body fs
                             match written
@@ -855,7 +867,7 @@ partial fn section_side src rel fs -> r : src~String, rel~String, fs~Fs, r~Io By
         pure b""
     else
         do
-            read <- files.read (join_path src (join_path dir "index.md")) fs
+            read <- files.read (string.bytes (join_path src (join_path dir "index.md"))) fs
             match read
                 Err _    -> pure b""
                 Ok index ->
@@ -894,7 +906,7 @@ partial fn page_of rel -> r : rel~String, r~String
 # A page's title, without code marks, or its name.
 partial fn page_title path name fs -> r : path~String, name~String, fs~Fs, r~Io String
     do
-        read <- files.read path fs
+        read <- files.read (string.bytes path) fs
         match read
             Ok text ->
                 match lit.title text
@@ -946,7 +958,7 @@ partial fn first_paragraph ls seen acc -> r : ls~List Bytes, seen~Bool, acc~List
 
 partial fn link_line out rel fs -> r : out~String, rel~String, fs~Fs, r~Io String
     do
-        read <- files.read (join_path out rel) fs
+        read <- files.read (string.bytes (join_path out rel)) fs
         let title = match read
             Ok text ->
                 match lit.title text
@@ -973,7 +985,7 @@ partial fn only_docs rels -> r : rels~List String, r~List String
         []        -> []
         x :: rest -> if in_docs x then x :: only_docs rest else only_docs rest
 
-partial fn llms out pages index fs -> r : out~String, pages~List String, index~Bytes, fs~Fs, r~Io String
+partial fn llms out pages index fs -> r : out~String, pages~List String, index~Bytes, fs~Fs, r~Io (Result String String)
     let title = match lit.title index
         Some t -> as_string t
         None   -> "Checkers"
@@ -981,8 +993,14 @@ partial fn llms out pages index fs -> r : out~String, pages~List String, index~B
         "# ", title, "\n\n> ", summary index, "\n\n",
         "Every page of this site is also Markdown: replace `.html` with `.md`.\n\n## Pages\n\n"]
     do
-        all <- files_under out "." ".md" fs
-        let docs = only_docs all
+        found <- files_under out "." ".md" fs
+        match found
+            Err e  -> pure (Err e)
+            Ok all -> llms_of out pages head (only_docs all) fs
+
+partial fn llms_of out pages head docs fs -> r : out~String, pages~List String, head~String, docs~List String, fs~Fs,
+                                                 r~Io (Result String String)
+    do
         listed <- link_lines out pages fs
         documented <- if docs == []
             pure []
@@ -990,39 +1008,49 @@ partial fn llms out pages index fs -> r : out~String, pages~List String, index~B
             do
                 lines <- link_lines out docs fs
                 pure ("\n## Packages\n\n" :: lines)
-        pure (string.concat (head :: listed ++ documented))
+        pure (Ok (string.concat (head :: listed ++ documented)))
 
 # `checkers site SRC -o OUT`.
-export partial fn site args ckc term fs p -> code : args~List String, ckc~String, term~Term, fs~Fs, p~Proc,
-                                                    code~Io ExitCode
+internal partial fn site args ckc term fs p -> code : args~List String, ckc~Bytes, term~Term, fs~Fs, p~Proc,
+                                                      code~Io ExitCode
     match args
         [src, "-o", out] ->
             do
-                pages <- files_under src "." ".md" fs
+                found <- files_under src "." ".md" fs
                 std <- std_modules ckc p
                 let none = \q n ty -> None
                 have manifest.std_is_a_name
                 let cx = Context (symbols_of "std" "" std) (prelude_scope std) "docs/latest/std/" (Compiler ckc "" []) none None
-                made <- files.create_dirs out fs
+                made <- files.create_dirs (string.bytes out) fs
                 match made
                     Err e -> fail (out ++ ": " ++ files.describe e) term
                     Ok _  ->
-                        do
-                            rendered <- render_pages src out pages cx fs p term
-                            match rendered
-                                Err e -> fail e term
-                                Ok _  ->
-                                    do
-                                        read <- files.read (join_path src "index.md") fs
-                                        let index = match read
-                                            Ok t  -> t
-                                            Err _ -> b""
-                                        text <- llms out pages index fs
-                                        written <- files.write (join_path out "llms.txt") (string.bytes text) fs
-                                        match written
-                                            Err e -> fail ("llms.txt: " ++ files.describe e) term
-                                            Ok _  -> pure Success
+                        match found
+                            Err e    -> fail e term
+                            Ok pages -> written_site src out pages cx fs p term
         _                ->
             do
                 terminal.eprint_line USAGE term
                 pure (Failure 2)
+
+partial fn written_site src out pages cx fs p term -> code : src~String, out~String, pages~List String, cx~Context, fs~Fs,
+                                                             p~Proc, term~Term, code~Io ExitCode
+    do
+        rendered <- render_pages src out pages cx fs p term
+        match rendered
+            Err e -> fail e term
+            Ok _  ->
+                do
+                    read <- files.read (string.bytes (join_path src "index.md")) fs
+                    let index = match read
+                        Ok t  -> t
+                        Err _ -> b""
+                    made <- llms out pages index fs
+                    match made
+                        Err e   -> fail e term
+                        Ok text ->
+                            do
+                                written <- files.write (string.bytes (join_path out "llms.txt")) (string.bytes text) fs
+                                match written
+                                    Err e -> fail ("llms.txt: " ++ files.describe e) term
+                                    Ok _  -> pure Success

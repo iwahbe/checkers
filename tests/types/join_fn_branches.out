@@ -10,6 +10,8 @@ error[E0450]: cannot prove `c implies x > 3`, required to call `(if c then above
   --> join_fn_branches.ck:43:34
    |
 43 |     (if c then above else below) 2
+   |                ----- `above` requires `x > 3`
+   |                           ----- `below` requires `x < 6`
    |                                  ^ `(if c then above else below)` requires `c implies x > 3`
    = note: counterexample: c = True
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
@@ -18,6 +20,8 @@ error[E0450]: cannot prove `not (c) implies x < 6`, required to call `(if c then
   --> join_fn_branches.ck:47:34
    |
 47 |     (if c then above else below) 7
+   |                ----- `above` requires `x > 3`
+   |                           ----- `below` requires `x < 6`
    |                                  ^ `(if c then above else below)` requires `not (c) implies x < 6`
    = note: counterexample: c = False
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition

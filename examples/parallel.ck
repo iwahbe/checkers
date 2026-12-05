@@ -10,7 +10,7 @@ import std.io (Io)
 import std.terminal (Term)
 import std.files (Fs, IoError)
 import std.future (Future)
-import std.string (debug, from_utf8)
+import std.string
 import std.list (length, take, drop, sorted, perm)
 
 # ── Pure parallelism ─────────────────────────────────────────────────────────
@@ -51,28 +51,19 @@ fn merge l r -> out : l~List Int, r~List Int, sorted l, sorted r,
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { fs, term, sched } = sys
     match args
-        [a1, a2] ->
-            match (from_utf8 a1, from_utf8 a2)
-                (Some p1, Some p2) ->
-                    do
-                        a <- future.fork sched (files.read p1 fs)
-                        b <- future.fork sched (files.read p2 fs)
-                        (x, y) <- future.join (a, b)
-                        compare_files p1 x p2 y term
-                (None, _)          -> not_text a1 term
-                (_, None)          -> not_text a2 term
+        [p1, p2] ->
+            do
+                a <- future.fork sched (files.read p1 fs)
+                b <- future.fork sched (files.read p2 fs)
+                (x, y) <- future.join (a, b)
+                compare_files p1 x p2 y term
         _        ->
             do
                 terminal.eprint_line "usage: parallel FILE1 FILE2" term
                 pure (Failure 2)
 
-fn not_text arg term -> code : arg~Bytes, term~Term, code~Io ExitCode
-    do
-        terminal.eprint_line ("parallel: the argument " ++ debug arg ++ " isn't UTF-8") term
-        pure (Failure 2)
-
-fn compare_files p1 r1 p2 r2 term -> code : p1~String, r1~Result IoError Bytes,
-                                            p2~String, r2~Result IoError Bytes,
+fn compare_files p1 r1 p2 r2 term -> code : p1~Bytes, r1~Result IoError Bytes,
+                                            p2~Bytes, r2~Result IoError Bytes,
                                             term~Term, code~Io ExitCode
     match (r1, r2)
         (Ok x, Ok y) if x == y ->
@@ -86,10 +77,19 @@ fn compare_files p1 r1 p2 r2 term -> code : p1~String, r1~Result IoError Bytes,
         (Err e, _)   -> read_failed p1 e term
         (_, Err e)   -> read_failed p2 e term
 
-fn read_failed path e term -> code : path~String, e~IoError, term~Term, code~Io ExitCode
+fn read_failed path e term -> code : path~Bytes, e~IoError, term~Term, code~Io ExitCode
     do
-        terminal.eprint_line ("parallel: " ++ path ++ ": " ++ files.describe e) term
+        eprint_bytes (b"parallel: " ++ path ++ b": " ++ string.bytes (files.describe e)) term
         pure (Failure 2)
+
+# Write `msg` and a newline to standard error: a path in it as its bytes,
+# whatever they are.
+fn eprint_bytes msg term -> r : msg~Bytes, term~Term, r~Io Unit
+    do
+        out <- terminal.stderr term
+        (_, out) <- files.write_bytes (msg ++ b"\n") out
+        files.close out
+        pure ()
 
 check sort [3, 1, 2] == [1, 2, 3]
 check sort [] == []

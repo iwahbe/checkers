@@ -4,16 +4,20 @@
 
 module ck.text
 
+import std.string (debug)
 import std.string
 import std.bytes
 import std.char
 import std.list
 import std.parse (Parsable)
+import std.io (Io)
+import std.terminal (Term)
+import std.files
 
 # The whole number whose digits `b` starts with, and the bytes after them;
 # `None` if `b` doesn't start with a digit, so a sign (`-1`, `+1`, `-0`)
 # isn't read.
-export fn natural b -> r : b~Bytes, r~Option (Nat, Bytes)
+internal fn natural b -> r : b~Bytes, r~Option (Nat, Bytes)
     if len b > 0 and char.is_digit b[0]
         match Parsable.parse b Int Int
             Ok (n, rest) -> if n >= 0 then Some (n, rest) else None
@@ -22,28 +26,51 @@ export fn natural b -> r : b~Bytes, r~Option (Nat, Bytes)
         None
 
 # Whether `s` ends with `suffix`; then it is at least as long.
-export fn ends_with s suffix -> r : s~String, suffix~String, r~Bool,
-                                    r implies len (string.bytes suffix) <= len (string.bytes s)
+internal fn ends_with s suffix -> r : s~String, suffix~String, r~Bool,
+                                      r implies len (string.bytes suffix) <= len (string.bytes s)
     let b = string.bytes s
     let x = string.bytes suffix
     len x <= len b and bytes.matches_at b (len b - len x) x
 
-# A file or directory whose name starts with `.`.
-export fn hidden name : name~String
-    let b = string.bytes name
-    len b > 1 and b[0] == '.'
+# Whether `b` ends with `suffix`; then it is at least as long.
+internal fn bytes_end_with b suffix -> r : b~Bytes, suffix~Bytes, r~Bool, r implies len suffix <= len b
+    len suffix <= len b and bytes.matches_at b (len b - len suffix) suffix
 
-export fn join_path dir name -> p : dir~String, name~String, p~String
+# A file or directory whose name starts with `.`.
+internal fn hidden name : name~Bytes
+    len name > 1 and name[0] == '.'
+
+internal fn join_path dir name -> p : dir~String, name~String, p~String
     if dir == "." then name else dir ++ "/" ++ name
 
+# A path's bytes, as the operating system has them: `dir` then `name`.
+internal fn join_path_bytes dir name -> p : dir~Bytes, name~Bytes, p~Bytes
+    if dir == b"." then name else dir ++ b"/" ++ name
+
+# Write `msg` and a newline to standard error, as its bytes are: a path in it
+# is written as the operating system gave it.
+internal fn eprint_bytes msg term -> r : msg~Bytes, term~Term, r~Io Unit
+    do
+        out <- terminal.stderr term
+        (_, out) <- files.write_bytes (msg ++ b"\n") out
+        files.close out
+        pure ()
+
+# `b` in a message: its text, or if it isn't UTF-8, `b"…"` with each byte
+# that isn't written as an escape, so nothing is lost.
+internal fn readable b -> s : b~Bytes, s~String
+    match string.from_utf8 b
+        Some s -> s
+        None   -> debug b
+
 # The text of `b`; none if it is not UTF-8.
-export fn as_string b -> s : b~Bytes, s~String
+internal fn as_string b -> s : b~Bytes, s~String
     match string.from_utf8 b
         Some s -> s
         None   -> ""
 
 # The byte offset where line `line` (from 0) starts, if the text has it.
-export partial fn line_start text line -> r : text~Bytes, line~Nat, r~Option Nat
+internal partial fn line_start text line -> r : text~Bytes, line~Nat, r~Option Nat
     starts text 0 line
 
 partial fn starts text i line -> r : text~Bytes, i~Nat, line~Nat, r~Option Nat
@@ -57,7 +84,7 @@ partial fn starts text i line -> r : text~Bytes, i~Nat, line~Nat, r~Option Nat
         starts text (i + 1) line
 
 # The bytes of line `line`, without its line break; empty past the end.
-export partial fn line_at text line -> r : text~Bytes, line~Nat, r~Bytes
+internal partial fn line_at text line -> r : text~Bytes, line~Nat, r~Bytes
     match line_start text line
         Some i if i <= len text -> bytes.slice text i (line_end text i)
         _ -> b""
@@ -69,7 +96,7 @@ partial fn line_end text i -> r : text~Bytes, i~Nat, i <= len text, r~Nat, i <= 
         i
 
 # How many lines the text has (a final line break ends a line, not starts one).
-export partial fn line_count text -> n : text~Bytes, n~Nat
+internal partial fn line_count text -> n : text~Bytes, n~Nat
     count_breaks text 0 0 + (if len text > 0 and text[len text - 1] != '\n' then 1 else 0)
 
 partial fn count_breaks text i acc -> n : text~Bytes, i~Nat, acc~Nat, n~Nat
@@ -84,7 +111,7 @@ fn units b -> n : b~U8, n~Nat
     if b < 0x80 then 1 else if b < 0xC0 then 0 else if b < 0xF0 then 1 else 2
 
 # The UTF-16 column of byte column `col` in `line`.
-export partial fn utf16_of line col -> n : line~Bytes, col~Nat, n~Nat
+internal partial fn utf16_of line col -> n : line~Bytes, col~Nat, n~Nat
     count16 line 0 col 0
 
 partial fn count16 line i col acc -> n : line~Bytes, i~Nat, col~Nat, acc~Nat, n~Nat
@@ -95,7 +122,7 @@ partial fn count16 line i col acc -> n : line~Bytes, i~Nat, col~Nat, acc~Nat, n~
 
 # The byte column of UTF-16 column `col` in `line` (past the end: beyond it,
 # one byte per unit, as clients may ask for).
-export partial fn byte_of line col -> n : line~Bytes, col~Nat, n~Nat
+internal partial fn byte_of line col -> n : line~Bytes, col~Nat, n~Nat
     find_byte line 0 col
 
 partial fn find_byte line i left -> n : line~Bytes, i~Nat, left~Nat, n~Nat
@@ -138,7 +165,7 @@ fn byte v -> r : v~Nat, r~Bytes
     if v < 256 then bytes.slice table v (v + 1) else b""
 
 # The path of a `file:` URI, if it is one.
-export partial fn path_of uri -> r : uri~String, r~Option String
+internal partial fn path_of uri -> r : uri~String, r~Option String
     let b = string.bytes uri
     let scheme = b"file://"
     if bytes.matches_at b 0 scheme
@@ -163,7 +190,7 @@ partial fn escape b i acc -> r : b~Bytes, i~Nat, acc~List Bytes, r~Bytes
         escape b (i + 1) (hex_digit (b[i] % 16) :: hex_digit (b[i] / 16) :: b"%" :: acc)
 
 # The `file:` URI of an absolute path.
-export partial fn uri_of path -> r : path~String, r~String
+internal partial fn uri_of path -> r : path~String, r~String
     match string.from_utf8 (escape (string.bytes path) 0 [b"file://"])
         Some u -> u
         None   -> "file://" ++ path

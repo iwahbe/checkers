@@ -214,6 +214,11 @@ pub struct CaseTm {
     /// since its levels wouldn't hold there. The usage check reads it only
     /// in the term the elaborator built.
     pub moot: Vec<(ConId, usize)>,
+    /// For the usage check's messages (§8.4): per arm (the branches, then
+    /// the literals, then the default), where its code is in the source:
+    /// the arms of the `match` (or the branch of the `if`) whose bodies
+    /// values reach through it. Empty where unknown. Kept as `moot` is.
+    pub arms: Vec<Vec<crate::source::Span>>,
 }
 
 impl Tm {
@@ -274,6 +279,7 @@ impl Tm {
                     lits: c.lits.iter().map(|(l, b)| (l.clone(), f(b, 0))).collect(),
                     default: c.default.as_ref().map(|b| f(b, 0)),
                     moot: Vec::new(),
+                    arms: Vec::new(),
                 }),
             ),
         }
@@ -431,6 +437,10 @@ pub struct Globals {
     pub metas: RefCell<Vec<MetaEntry>>,
     /// The implicit parameters unknowns stand for, for messages (#627).
     pub meta_origins: RefCell<HashMap<MetaId, MetaOrigin>>,
+    /// The unknowns that stand for an operator's function where its
+    /// operands' type wasn't known (a number's or a class's, §9.8):
+    /// filled in with their operands as written, not computed (`zonk_metas`).
+    pub op_metas: RefCell<std::collections::HashSet<MetaId>>,
     /// Remaining δ-unfoldings before evaluation stops unfolding (guards against
     /// non-terminating definitions whose termination isn't checked yet).
     pub fuel: Cell<u64>,
@@ -439,6 +449,10 @@ pub struct Globals {
     /// another type (#133): neither failed nor guessed, they wait for the
     /// dictionary (level, the two types).
     pub postponed: RefCell<Vec<(usize, Val, Val)>>,
+    /// Comparing a class's type at an unknown type with it at another,
+    /// `C.Name ?u` with `C.Name s`, takes `?u` as `s`: set only once nothing
+    /// else has told `?u` (§9.8, `Elab::default_class_types`).
+    pub class_types_by_args: Cell<bool>,
     /// Unknowns compared with an error: what they are isn't known because
     /// of an error already reported, so what follows from them isn't
     /// reported either.
@@ -507,11 +521,15 @@ pub struct WellKnown {
     pub false_con: Option<ConId>,
     /// The prelude's `Nat`, a refinement alias of `Int` (#609).
     pub nat: Option<DefId>,
+    /// The prelude's `Unit`, the empty tuple's type as it is shown.
+    pub unit: Option<DefId>,
     pub int: Option<TyId>,
     pub string: Option<TyId>,
     /// `Bytes`, the prelude's alias of `Array U8` (#624).
     pub bytes: Option<DefId>,
     pub array: Option<TyId>,
+    /// The prelude's `Size`: a value's size, which only compares (§5.3).
+    pub size: Option<TyId>,
     /// The prelude's fixed-width aliases and `Char`, with the layout of an
     /// array of them (`checkers_rt::array::Layout`, #624).
     pub layouts: Vec<(DefId, u8)>,
@@ -643,9 +661,11 @@ impl Globals {
             cons: Vec::new(),
             metas: RefCell::new(Vec::new()),
             meta_origins: RefCell::new(HashMap::new()),
+            op_metas: RefCell::new(std::collections::HashSet::new()),
             fuel: Cell::new(DEFAULT_FUEL),
             well_known: WellKnown::default(),
             postponed: RefCell::new(Vec::new()),
+            class_types_by_args: Cell::new(false),
             errored: RefCell::new(std::collections::HashSet::new()),
             value_params: RefCell::new(HashMap::new()),
             bounds: HashMap::new(),
@@ -1264,6 +1284,22 @@ pub fn without_delta<T>(g: &Globals, f: impl FnOnce() -> T) -> T {
     r
 }
 
+/// `v` with the definition at its head unfolded once, whatever `delta` and
+/// fuel say, and nothing else: its body is applied to the arguments
+/// without unfolding any other definition, so a `match` on a call stays
+/// a `match` on that call. `None` if the head is no definition with a body.
+pub fn unfold_head(g: &Globals, v: &Val) -> Option<Val> {
+    let Val::Neutral(Head::Def(d), sp) = v else { return None };
+    let body = g.defs[d.0 as usize].body.as_ref()?;
+    Some(without_delta(g, || {
+        let mut r = eval(g, &Env::new(), body);
+        for e in sp.iter() {
+            r = elim(g, r, e.clone());
+        }
+        force_meta(g, r)
+    }))
+}
+
 /// Does `info`'s body stay folded here: sealed by its module (§6), and
 /// that module isn't open (`with_module_open`)?
 pub fn sealed_here(g: &Globals, info: &DefInfo) -> bool {
@@ -1588,7 +1624,7 @@ fn prim_value(g: &Globals, p: &Prim, args: &[Val]) -> Option<Val> {
         },
         Prim::Len => match &args[0] {
             Val::Lit(Lit::Bytes(b)) => Some(Val::Lit(Lit::Num(b.len() as i128))),
-            Val::Lit(Lit::Str(s)) => Some(Val::Lit(Lit::Num(s.len() as i128))),
+            Val::Lit(Lit::Str(s)) => Some(Val::Lit(Lit::Num(s.chars().count() as i128))),
             _ => None,
         },
         Prim::Index => match (&args[0], num(&args[1])) {
@@ -1712,6 +1748,121 @@ pub fn shared_node(v: &Val) -> Option<usize> {
     }
 }
 
+/// The key of an application a local holds (`LetHolds`, `Cx`'s): the hash
+/// of its idents (`spine_idents`), if each of its parts has one.
+pub fn app_key(v: &Val) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let Val::Neutral(h, sp) = v else { return None };
+    let ids = spine_idents(h, sp);
+    if sp.is_empty() || ids.len() != sp.len() + 1 {
+        return None;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for id in &ids {
+        id.hash(&mut hasher);
+    }
+    Some(hasher.finish())
+}
+
+/// The innermost local holding the longest proper prefix of the
+/// application of `h` to `sp` (a copy of each of its parts), with the
+/// prefix's length; not one holding `own`. `holding` gives the levels of
+/// the locals holding an application by its key (`app_key`), outermost
+/// first; `value` a local's value.
+pub fn held_prefix<'v, I: DoubleEndedIterator<Item = usize>>(
+    h: &Head,
+    sp: &[Elim],
+    own: Option<usize>,
+    holding: impl Fn(u64) -> I,
+    value: impl Fn(usize) -> &'v Val,
+) -> Option<(usize, usize)> {
+    use std::hash::{Hash, Hasher};
+    let ids = spine_idents(h, sp);
+    // `ids[..=k]` is the application to `sp[..k]`.
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut keys = Vec::new();
+    for id in ids.iter().take(sp.len()) {
+        id.hash(&mut hasher);
+        keys.push(hasher.finish());
+    }
+    (1..keys.len()).rev().find_map(|k| {
+        holding(keys[k])
+            .rev()
+            .find(|&l| match value(l) {
+                v @ Val::Neutral(h2, sp2) => sp2.len() == k && (own.is_none() || shared_node(v) != own) && spine_idents(h2, sp2) == ids[..=k],
+                _ => false,
+            })
+            .map(|l| (l, k))
+    })
+}
+
+/// The values a context's `let`s hold, for `quote_by`: each as its local,
+/// so a chain of `let`s, each made of the one before, is quoted as big as
+/// it is written, not with every earlier `let`'s value again at each use.
+#[derive(Default)]
+pub struct LetHolds {
+    holding: std::collections::HashMap<usize, Vec<usize>>,
+    holding_apps: std::collections::HashMap<u64, Vec<usize>>,
+    /// Each local's value (`Error` for a local that holds none).
+    values: Vec<Val>,
+}
+
+impl LetHolds {
+    /// The local at `level` (each added after the ones before it) holds `v`.
+    pub fn add(&mut self, level: usize, v: &Val) {
+        if let Some(k) = shared_node(v) {
+            self.holding.entry(k).or_default().push(level);
+        }
+        if let Some(k) = app_key(v) {
+            self.holding_apps.entry(k).or_default().push(level);
+        }
+        if self.values.len() <= level {
+            self.values.resize(level + 1, Val::Error);
+        }
+        self.values[level] = v.clone();
+    }
+
+    /// Whether the local at `level` holds a value (`add`).
+    pub fn holds(&self, level: usize) -> bool {
+        self.values.get(level).is_some_and(|v| !matches!(v, Val::Error))
+    }
+}
+
+impl Holds for LetHolds {
+    fn whole(&self, v: &Val) -> Option<usize> {
+        self.holding.get(&shared_node(v)?)?.last().copied()
+    }
+    fn part(&self, h: &Head, sp: &[Elim]) -> Option<(usize, usize)> {
+        held_prefix(h, sp, None, |k| self.holding_apps.get(&k).into_iter().flatten().copied(), |l| &self.values[l])
+    }
+}
+
+/// `LetHolds`, but not a local holding `own` (a value shown as what it is,
+/// even if a `let` holds it).
+struct HoldsBut<'a> {
+    holds: &'a LetHolds,
+    own: Option<usize>,
+}
+
+impl Holds for HoldsBut<'_> {
+    fn whole(&self, v: &Val) -> Option<usize> {
+        let k = shared_node(v)?;
+        if Some(k) == self.own {
+            return None;
+        }
+        self.holds.holding.get(&k)?.last().copied()
+    }
+    fn part(&self, h: &Head, sp: &[Elim]) -> Option<(usize, usize)> {
+        held_prefix(h, sp, self.own, |k| self.holds.holding_apps.get(&k).into_iter().flatten().copied(), |l| &self.holds.values[l])
+    }
+}
+
+/// `v` quoted at level `l`, each value a `let` of `holds` holds in it as
+/// that local, but `v` itself as it is.
+pub fn quote_held_in(g: &Globals, l: usize, v: &Val, holds: &LetHolds) -> Tm {
+    quote_by(g, l, v, &HoldsBut { holds, own: shared_node(v) })
+}
+
 /// `quote`, where a value `held` gives a level for (a local holding it) is
 /// that local: a `let`'s value is its name, not the whole value again.
 pub fn quote_by<H: Holds>(g: &Globals, l: usize, v: &Val, held: &H) -> Tm {
@@ -1775,6 +1926,7 @@ fn quote_case<H: Holds>(g: &Globals, l: usize, c: &Rc<CaseTm>, env: &Env, held: 
         lits: c.lits.iter().map(|(lit, b)| (lit.clone(), qb(0, b))).collect(),
         default: c.default.as_ref().map(|b| qb(0, b)),
         moot: Vec::new(),
+        arms: Vec::new(),
     })
 }
 
@@ -1909,15 +2061,27 @@ fn rename(g: &Globals, m: MetaId, p: &PartialRenaming, v: &Val) -> Result<Tm, Un
 /// Pruning: `?m2 x y`, where `y` is out of the solution's scope, can only
 /// not depend on `y`. So `?m2 := λx y. ?m3 x`, and the solution mentions
 /// `?m3 x` (an unknown made inside a `match` arm, in a type the `match`
-/// has outside it). `None` when every argument is in scope, or one isn't a
-/// variable (then nothing is pruned).
+/// has outside it). An argument that isn't a variable is kept: `?m2 x y
+/// Unit`, an arm's unknown type constructor applied to a type, is
+/// `?m3 x Unit`. `None` when every variable is in scope, or the spine
+/// isn't all arguments, or an argument that isn't a variable mentions one
+/// out of scope (then nothing is pruned).
 fn prune(g: &Globals, m2: MetaId, sp: &[Elim], p: &PartialRenaming) -> Option<(MetaId, Vec<Elim>)> {
     let mut keep = Vec::new();
     for e in sp {
         match e {
             Elim::App(a, i) => match force(g, a.clone()) {
                 Val::Neutral(Head::Var(x), s) if s.is_empty() => keep.push((p.ren.contains_key(&x), *i, a.clone())),
-                _ => return None,
+                // Kept only if it is in scope itself: otherwise nothing
+                // can be solved, so nothing is pruned.
+                _ => {
+                    let mut fv = std::collections::BTreeSet::new();
+                    free_vars(&quote(g, p.cod, a), 0, &mut fv);
+                    if !fv.iter().all(|x| p.ren.contains_key(&(p.cod - 1 - x))) {
+                        return None;
+                    }
+                    keep.push((true, *i, a.clone()))
+                }
             },
             _ => return None,
         }
@@ -1948,14 +2112,15 @@ fn prune(g: &Globals, m2: MetaId, sp: &[Elim], p: &PartialRenaming) -> Option<(M
 
 /// An unknown whose spine mentions variables at or above `outer` (a
 /// lambda's parameters, for its inferred result type) solved by one that
-/// doesn't, when the spine is all variables: the result type then can't
+/// doesn't, when the spine is all arguments: the result type then can't
 /// depend on the parameters, so the lambda can be applied to anything,
-/// not only to distinct variables.
-pub fn strengthen(g: &Globals, v: &Val, outer: usize) -> Val {
+/// not only to distinct variables. `v` is over `l` variables, its spine's
+/// arguments that aren't variables too.
+pub fn strengthen(g: &Globals, v: &Val, outer: usize, l: usize) -> Val {
     let v = force_meta(g, v.clone());
     if let Val::Neutral(Head::Meta(m), sp) = &v {
         let ren: HashMap<usize, usize> = (0..outer).map(|x| (x, x)).collect();
-        let p = PartialRenaming { dom: outer, cod: outer, ren };
+        let p = PartialRenaming { dom: outer, cod: l, ren };
         if prune(g, *m, sp, &p).is_some() {
             return force_meta(g, v.clone());
         }
@@ -1965,7 +2130,7 @@ pub fn strengthen(g: &Globals, v: &Val, outer: usize) -> Val {
 
 /// Each unsolved unknown in `t` (a term over `l` variables) applied to the
 /// variable at level `x` solved by one that isn't, when its spine is all
-/// variables: what `t` says can then no longer depend on `x` through an
+/// arguments: what `t` says can then no longer depend on `x` through an
 /// unknown that nothing determined (an implicit argument a function type's
 /// predicate left open must not make it look like a postcondition, #576).
 pub fn forget_var(g: &Globals, l: usize, t: &Tm, x: usize) {
@@ -1996,6 +2161,7 @@ fn rename_case(g: &Globals, m: MetaId, p: &PartialRenaming, c: &Rc<CaseTm>, env:
         lits: c.lits.iter().map(|(lit, b)| Ok((lit.clone(), rb(0, b)?))).collect::<Result<_, _>>()?,
         default: c.default.as_ref().map(|b| rb(0, b)).transpose()?,
         moot: Vec::new(),
+        arms: Vec::new(),
     }))
 }
 
@@ -2165,6 +2331,22 @@ fn dict_fields(g: &Globals, t: &Tm) -> Tm {
     t.map_sub(|x, _| dict_fields(g, x))
 }
 
+/// Are `d s1` and `d s2` a class's type (`C.Name t {dict}`) at two
+/// dictionaries, one of them an unknown not solved yet?
+fn class_dicts_differ(g: &Globals, d: DefId, s1: &[Elim], s2: &[Elim]) -> bool {
+    let Some((_, _, n)) = g.assoc_def(d) else { return false };
+    let dict = |sp: &[Elim]| match sp.get(n) {
+        Some(Elim::App(v, _)) if sp.len() == n + 1 => Some(force(g, v.clone())),
+        _ => None,
+    };
+    let (Some(d1), Some(d2)) = (dict(s1), dict(s2)) else { return false };
+    match (&d1, &d2) {
+        (Val::Neutral(Head::Meta(m1), _), Val::Neutral(Head::Meta(m2), _)) if m1 == m2 => false,
+        (Val::Neutral(Head::Meta(_), _), _) | (_, Val::Neutral(Head::Meta(_), _)) => true,
+        _ => false,
+    }
+}
+
 /// The unknowns in a term.
 fn metas_in(t: &Tm, out: &mut std::collections::HashSet<MetaId>) {
     if let Tm::Meta(m) = t {
@@ -2253,6 +2435,17 @@ fn unify_whnf(g: &Globals, l: usize, a: &Val, b: &Val) -> Result<(), UnifyError>
                 .or_else(|e| invert_case(g, l, *m, sp, other).unwrap_or(Err(e)))
         }
         (Val::Neutral(Head::Var(x), s1), Val::Neutral(Head::Var(y), s2)) if x == y => unify_sp(g, l, s1, s2),
+        // A class's type at two dictionaries, one not found yet: `C.Name ?u`
+        // and `C.Name s` may be equal with `?u` not `s` (two instances may
+        // give one type), so it doesn't tell `?u`, and the comparison waits
+        // until the dictionary is found (§9.8), or until nothing else can
+        // tell `?u`. At one dictionary, it is for one type.
+        (Val::Neutral(Head::Def(x), s1), Val::Neutral(Head::Def(y), s2))
+            if x == y && !g.class_types_by_args.get() && class_dicts_differ(g, *x, s1, s2) =>
+        {
+            g.postponed.borrow_mut().push((l, a.clone(), b.clone()));
+            Ok(())
+        }
         (Val::Neutral(Head::Def(x), s1), Val::Neutral(Head::Def(y), s2)) if x == y => unify_sp(g, l, s1, s2),
         (Val::Neutral(Head::Prim(p1, a1), s1), Val::Neutral(Head::Prim(p2, a2), s2)) if p1 == p2 => {
             unify_many(g, l, a1, a2)?;
@@ -2463,6 +2656,26 @@ thread_local! {
 const MARK: char = '\u{1}';
 const MARK_NAME: char = '\u{2}';
 const MARK_END: char = '\u{3}';
+/// `a` or `an`, for the shown text after it, which filing a diagnostic
+/// decides (`articles`).
+pub const ARTICLE: &str = "\u{4}";
+
+/// `s` with each `ARTICLE` made `a` or `an` for the word after it.
+pub fn articles(s: &str) -> String {
+    if !s.contains(ARTICLE) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find(ARTICLE) {
+        out.push_str(&rest[..i]);
+        rest = &rest[i + ARTICLE.len()..];
+        let first = rest.chars().find(|c| !matches!(c, ' ' | '`' | '(' | '\u{1}'..='\u{4}'));
+        out.push_str(if first.is_some_and(|c| "AEIOUaeiou".contains(c)) { "an" } else { "a" });
+    }
+    out.push_str(rest);
+    out
+}
 
 /// A global as named in a message: by `show_marked`, marked with which
 /// declaration it is, so a diagnostic can tell apart two of the same name
@@ -2481,6 +2694,16 @@ pub enum Marked {
     /// An unknown (`?a`, its name marked without the `?`): two of one
     /// name in a diagnostic are told apart (§6 rule 8).
     Meta(MetaId),
+    /// A name as written in the diagnostic's module (in a type when
+    /// `type_pos`), not yet known as a declaration (one being declared):
+    /// filing the diagnostic resolves it there (`written`).
+    Written { type_pos: bool },
+}
+
+/// `name` as written in a diagnostic's module, which filing the
+/// diagnostic resolves there (`Marked::Written`).
+pub fn written(name: &str, type_pos: bool) -> String {
+    mark(Marked::Written { type_pos }, name)
 }
 
 /// `m`, named `name`, marked for a diagnostic whatever is being shown.
@@ -2500,6 +2723,7 @@ fn global(m: Marked, name: &str) -> String {
         Marked::Ty(t) => format!("t{}", t.0),
         Marked::Con(c) => format!("c{}", c.0),
         Marked::Meta(m) => format!("m{}", m.0),
+        Marked::Written { type_pos } => format!("w{}", u8::from(type_pos)),
         Marked::Var { level, at, hidden_by, avoid } => {
             let pos = |a: Option<u32>| a.map_or("-".to_string(), |a| a.to_string());
             match hidden_by {
@@ -2555,7 +2779,7 @@ pub fn marks(s: &str) -> Vec<(Marked, String)> {
 
 /// `s` with its marks dropped: each global by its name as declared.
 pub fn plain(s: &str) -> String {
-    unmark(s, &mut |_, n| n.to_string())
+    articles(&unmark(s, &mut |_, n| n.to_string()))
 }
 
 /// `s` with each marked global replaced by `name(global, its name)`.
@@ -2576,6 +2800,7 @@ pub fn unmark(s: &str, name: &mut dyn FnMut(Marked, &str) -> String) -> String {
                 "t" => Marked::Ty(TyId(id.parse().ok()?)),
                 "c" => Marked::Con(ConId(id.parse().ok()?)),
                 "m" => Marked::Meta(MetaId(id.parse().ok()?)),
+                "w" => Marked::Written { type_pos: id == "1" },
                 "v" => {
                     let mut p = id.split('.');
                     let pos = |a: &str| if a == "-" { Some(None) } else { a.parse().ok().map(Some) };
@@ -2772,7 +2997,10 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
         Tm::Lit(Lit::Big(n)) => n.to_string(),
         Tm::Lit(Lit::Str(s)) => format!("{s:?}"),
         Tm::Lit(Lit::Bytes(b)) => format!("b{:?}", String::from_utf8_lossy(b)),
-        Tm::TupleTy(ts) if ts.is_empty() => "Unit".into(),
+        Tm::TupleTy(ts) if ts.is_empty() => match g.well_known.unit {
+            Some(d) => global(Marked::Def(d), "Unit"),
+            None => "Unit".into(),
+        },
         Tm::TupleTy(ts) | Tm::Tuple(ts) => {
             format!("({})", ts.iter().map(|x| show_prec(g, ns, x, 0)).collect::<Vec<_>>().join(", "))
         }
@@ -2851,6 +3079,10 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
                     }
                     if let (Prim::Index, [a, i, ..]) = (pr, args.as_slice()) {
                         return format!("{}[{}]", show_prec(g, ns, a, 3), show_prec(g, ns, i, 0));
+                    }
+                    // `len`'s operand's type is for compiling it.
+                    if let (Prim::Len, [a, ..]) = (pr, args.as_slice()) {
+                        return paren(p > 1, format!("len {}", show_prec(g, ns, a, 2)));
                     }
                     let name = match pr {
                         Prim::Builtin(n) => n.to_string(),
@@ -2954,7 +3186,10 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
     fn go(g: &Globals, l: usize, t: &Tm) -> Option<Tm> {
         let h = t.head();
         if let Tm::Meta(m) = h {
-            if g.meta(*m).is_some() {
+            if let Some(sol) = g.meta(*m) {
+                if g.op_metas.borrow().contains(m) {
+                    return Some(fill_operator(g, l, t, sol));
+                }
                 return Some(fix_mults(g, &quote(g, l, &eval(g, &g.id_env(l), t))));
             }
         }
@@ -3003,6 +3238,7 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
                             default: c.default.as_ref().zip(nd).map(|(b, x)| x.unwrap_or_else(|| b.clone())),
                             // Metas filled in: the same variables.
                             moot: c.moot.clone(),
+                            arms: c.arms.clone(),
                         }),
                     )
                 })
@@ -3011,6 +3247,42 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
         }
     }
     go(g, l, t).unwrap_or_else(|| t.clone())
+}
+
+/// An operator's unknown function applied to its arguments (the locals in
+/// scope, then the operands), `t`, filled in with `sol`: its arguments are
+/// put in as they are written, zonked, not evaluated, so an operand keeps
+/// its `let`s and calls (`Globals::op_metas`).
+fn fill_operator(g: &Globals, l: usize, t: &Tm, sol: Val) -> Tm {
+    let mut args = Vec::new();
+    let mut h = t;
+    while let Tm::App(f, a, i, _, _) = h {
+        args.push((a.clone(), *i));
+        h = f;
+    }
+    args.reverse();
+    let k = args.len();
+    let v = args.iter().enumerate().fold(sol, |v, (j, (_, i))| app(g, v, Val::var(l + j), *i));
+    let body = fix_mults(g, &quote(g, l + k, &v));
+    let zonked: Vec<Tm> = args.iter().map(|(a, _)| zonk_metas(g, l, a)).collect();
+    subst_last(&body, 0, l, &zonked)
+}
+
+/// `t`, a term over `l + args.len()` variables under `depth` binders, with
+/// the last `args.len()` of them replaced by `args` (terms over `l`).
+fn subst_last(t: &Tm, depth: usize, l: usize, args: &[Tm]) -> Tm {
+    let k = args.len();
+    match t {
+        Tm::Var(i) if *i >= depth => {
+            let level = l + k - 1 - (i - depth);
+            if level >= l {
+                rename_free(&args[level - l], 0, &|j| j + depth)
+            } else {
+                Tm::Var(i - k)
+            }
+        }
+        _ => t.map_sub(|x, n| subst_last(x, depth + n, l, args)),
+    }
 }
 
 /// A quoted application of a definition, with each argument's multiplicity

@@ -19,4 +19,11 @@ error[E0401]: `k` is `own (Int -> Io Unit)`, a function to call exactly once, bu
    |         ^
    = help: a function of type `own (…)` is used up by its call
 
-oneshot_nested.ck: 3 errors, 0 warnings
+error[E0401]: `k` is `own (Nat -> Io Unit)`, a function to call exactly once, but `lambda_second_twice` may call it more than once
+  --> oneshot_nested.ck:45:13
+   |
+45 |         let k = j 1
+   |             ^
+   = help: a function of type `own (…)` is used up by its call
+
+oneshot_nested.ck: 4 errors, 0 warnings

@@ -2,6 +2,8 @@ error[E0450]: cannot prove `x > 0`, required to call `(if c then inv else inv)`
   --> fn_value_call_head.ck:13:30
    |
 13 |     (if c then inv else inv) 0
+   |                --- `inv` requires `x > 0`
+   |                         --- `inv` requires `x > 0`
    |                              ^ `(if c then inv else inv)` requires `x > 0`
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
@@ -9,6 +11,8 @@ error[E0450]: cannot prove `c implies x > 0`, required to call `(if c then inv e
   --> fn_value_call_head.ck:16:32
    |
 16 |     (if c then inv else plain) 0
+   |                --- `inv` requires `x > 0`
+   |                         ----- `plain` requires nothing
    |                                ^ `(if c then inv else plain)` requires `c implies x > 0`
    = note: counterexample: c = True
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
@@ -17,6 +21,7 @@ error[E0450]: cannot prove `x > 0`, required to call `(\y -> inv)`
   --> fn_value_call_head.ck:22:19
    |
 22 |     (\y -> inv) 1 0
+   |            --- `inv` requires `x > 0`
    |                   ^ `(\y -> inv)` requires `x > 0`
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 

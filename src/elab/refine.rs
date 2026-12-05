@@ -248,9 +248,10 @@ impl Elab {
         let shown: Vec<String> = links.iter().map(|(d, args)| self.show_link(cx, *d, args)).collect();
         let mut out = Vec::new();
         for (k, (d, args)) in links.into_iter().enumerate().rev() {
-            let path: Rc<[String]> = shown[..=k].iter().rev().cloned().collect();
+            let names: Rc<[String]> = shown[..=k].iter().rev().cloned().collect();
             for p in self.alias_preds.get(&d).into_iter().flatten() {
-                out.push(ChainPred { alias: d, pred: p.clone(), args: args.clone(), path: path.clone() });
+                let path = Chain { names: names.clone(), at: Some((d, p.span)) };
+                out.push(ChainPred { alias: d, pred: p.clone(), args: args.clone(), path });
             }
         }
         out
@@ -260,11 +261,13 @@ impl Elab {
     /// `(x~Nat, contains xs x)`).
     fn show_link(&self, cx: Option<&Cx>, d: DefId, args: &[Val]) -> String {
         let name = self.g.defs[d.0 as usize].name.to_string();
-        let Some(cx) = cx.filter(|_| !args.is_empty()) else { return name };
-        if is_anon_alias(&self.g, d) {
+        // An anonymous alias is shown by its text, the type as written.
+        let anon = is_anon_alias(&self.g, d);
+        let Some(cx) = cx.filter(|_| !args.is_empty()) else { return if anon { name } else { self.named_def(d) } };
+        if anon {
             return rename_words(&name, &self.alias_param_names(cx, d, args));
         }
-        std::iter::once(name).chain(args.iter().map(|a| self.shown_operand(cx, a))).collect::<Vec<_>>().join(" ")
+        std::iter::once(self.named_def(d)).chain(args.iter().map(|a| self.shown_operand(cx, a))).collect::<Vec<_>>().join(" ")
     }
 
     /// Is `v` a refinement alias written directly (not reached through a meta)?
@@ -327,6 +330,12 @@ impl Elab {
     /// whatever its polarity (SPEC §7.5): the value fixes it, as `t == Nat`
     /// builds only an `F Nat`.
     pub fn variance(&self, t: TyId) -> Vec<Variance> {
+        // An action that holds a resource (`own (Io a)`) is an `Io a` in
+        // every other way.
+        let t = match self.g.well_known.io {
+            Some(io) if self.g.same_action(t, io) => io,
+            _ => t,
+        };
         let ti = &self.g.tys[t.0 as usize];
         (0..ti.params.len())
             .map(|j| {
@@ -411,7 +420,7 @@ impl Elab {
             return None;
         }
         let mut cx2 = cx.clone();
-        let text = self.src_text(span);
+        let text = self.src_marked(cx, span, false);
         let value = match text.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
             Some(inner) if !inner.contains(['(', ')']) => inner.to_string(),
             _ => text,
@@ -680,7 +689,7 @@ impl Elab {
         cx.bind(&name, sub.clone(), Mult::Zero);
         for c in self.alias_chain(Some(cx), alias, args.clone()) {
             let text = rename_words(&c.pred.text, &self.alias_names(cx, c.alias, &c.args, &name));
-            let notes = c.notes(&text);
+            let notes = c.notes(&text, &self.g);
             let mut env = c.args;
             env.push(Val::var(l));
             let goal = self.inst_pred(&c.pred, env);
@@ -713,7 +722,7 @@ impl Elab {
     /// The obligations for a value `v` checked against refinement alias
     /// `alias` applied to `args` (#554).
     pub fn refined_obligation(&mut self, cx: &Cx, alias: DefId, args: Vec<Val>, v: Val, span: Span) {
-        let name = self.g.defs[alias.0 as usize].name.to_string();
+        let name = self.named_def(alias);
         let value = self.src_text(span);
         let shown = if value.contains(' ') { format!("({value})") } else { value.clone() };
         for c in self.alias_chain(Some(cx), alias, args) {
@@ -722,7 +731,7 @@ impl Elab {
             }
             // The predicates in this use's names: `p <= 100`, not `n <= 100`.
             let text = rename_words(&c.pred.text, &self.alias_names(cx, c.alias, &c.args, &shown));
-            let notes = c.notes(&text);
+            let notes = c.notes(&text, &self.g);
             let mut env = c.args;
             env.push(v.clone());
             let goal = self.inst_pred(&c.pred, env);
@@ -735,7 +744,7 @@ impl Elab {
         let (e, f) = (self.show_val(cx, expected), self.show_val(cx, found));
         let (ge, gf) = (self.show_val(&g.cx, &g.expected), self.show_val(&g.cx, &g.found));
         let mut d = Diagnostic::error("E0262", format!("type mismatch: expected `{e}`, found `{f}`"), span);
-        let ty = |t: TyId| self.g.tys[t.0 as usize].name.to_string();
+        let ty = |t: TyId| self.named_ty(t);
         // A class's type with a base type (#360), where the value would
         // have to be one of its values.
         let (sub, sup) = if g.variance == Variance::Contra { (&g.expected, &g.found) } else { (&g.found, &g.expected) };
@@ -777,7 +786,7 @@ impl Elab {
     /// a place `via` made invariant, and the help to give, if any: `e` is
     /// the whole expected type.
     fn exact_reason(&self, cx: &Cx, via: &Via, gf: &str, ge: &str, e: &str) -> (String, Option<String>) {
-        let ty = |t: TyId| self.g.tys[t.0 as usize].name.to_string();
+        let ty = |t: TyId| self.named_ty(t);
         if let Via::Applied(h) = via {
             return (
                 format!("nothing says how `{}` uses its argument, so `{gf}` and `{ge}` must match exactly", self.show_val(cx, h)),
@@ -800,7 +809,7 @@ impl Elab {
         // constructor's, which the value fixes.
         if let Some((c, q)) = self.param_equation(t, k) {
             let note = match c {
-                Some(c) => format!("constructor `{}` of `{}` fixes its parameter with `{}`, so `{gf}` and `{ge}` must match exactly", self.g.cons[c.0 as usize].name, ty(t), q.text),
+                Some(c) => format!("constructor `{}` of `{}` fixes its parameter with `{}`, so `{gf}` and `{ge}` must match exactly", self.named_con(c), ty(t), q.text),
                 None => format!("`{}` needs `{}`, which holds only of identical types, so `{gf}` and `{ge}` must match exactly", ty(t), q.text),
             };
             return (note, None);
@@ -1254,26 +1263,45 @@ pub struct ChainPred {
     pub alias: DefId,
     pub pred: Pred,
     pub args: Vec<Val>,
-    /// The aliases from the one it is written in to the one asked about,
-    /// as shown (`Small`, `Mid`): more than one if it is inherited.
-    pub path: Rc<[String]>,
+    pub path: Chain,
+}
+
+/// The aliases from the one a predicate is written in to the one asked
+/// about, as shown (`Small`, `Mid`): more than one if it is inherited. And
+/// where it is written: that alias, and the predicate's place in its module.
+#[derive(Clone, Default)]
+pub struct Chain {
+    pub names: Rc<[String]>,
+    pub at: Option<(DefId, Span)>,
 }
 
 impl ChainPred {
-    /// Where the predicate, shown as `text`, comes from, if inherited: a
-    /// note for each alias the chain passes through.
-    pub fn notes(&self, text: &str) -> Vec<String> {
-        inherited(text, &self.path)
+    /// Where the predicate, shown as `text`, comes from, if inherited.
+    pub fn notes(&self, text: &str, g: &Globals) -> Inherited {
+        inherited(text, &self.path, g)
     }
 }
 
-/// Notes on where an inherited predicate comes from: "`r < 10` comes from
-/// `Small`, which `Mid` refines", then a note for each further alias.
-pub fn inherited(text: &str, path: &[String]) -> Vec<String> {
-    let Some((first, rest)) = path.split_first() else { return Vec::new() };
-    let Some(next) = rest.first() else { return Vec::new() };
+/// Where an inherited predicate comes from: a label where it is written,
+/// "`r < 10` comes from `Small`, which `Mid` refines", then a note for
+/// each further alias.
+#[derive(Clone, Default)]
+pub struct Inherited {
+    pub notes: Vec<String>,
+    /// The module, place and text.
+    pub label: Option<(String, Span, String)>,
+}
+
+pub fn inherited(text: &str, path: &Chain, g: &Globals) -> Inherited {
+    let Some((first, rest)) = path.names.split_first() else { return Inherited::default() };
+    let Some(next) = rest.first() else { return Inherited::default() };
     let text = crate::elab::first_line(text);
-    let mut notes = vec![format!("`{text}` comes from `{first}`, which `{next}` refines")];
-    notes.extend(rest.windows(2).map(|w| format!("`{}` refines `{}`", w[1], w[0])));
-    notes
+    let said = format!("`{text}` comes from `{first}`, which `{next}` refines");
+    let mut out = Inherited::default();
+    match path.at {
+        Some((d, span)) if span != Span::default() => out.label = Some((g.defs[d.0 as usize].module.to_string(), span, said)),
+        _ => out.notes.push(said),
+    }
+    out.notes.extend(rest.windows(2).map(|w| format!("`{}` refines `{}`", w[1], w[0])));
+    out
 }

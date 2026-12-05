@@ -10,20 +10,22 @@ import std.terminal (Term)
 import std.files (Fs)
 import std.env
 import std.proc
+import std.string (debug)
 import std.string
 import std.bytes
 import std.list (contains, reverse)
+import std.list
 import ck.manifest (Version, Source, Git, Path, Dep, Manifest, Locked, Pinned, PinnedGit, PinnedPath, PackageName)
 
 # What resolving needs.
-export record Caps
+internal record Caps
     fs~Fs
     env~Env
     proc~Proc
     term~Term
 
 # A package of the build: its directory and the packages it may import.
-export record Package
+internal record Package
     name~PackageName
     dir~String
     uses~List PackageName
@@ -66,7 +68,7 @@ fn absolute s : s~String
     len b > 0 and b[0] == '/'
 
 # `d` relative to `base`, tidied.
-export partial fn join base d -> r : base~String, d~String, r~String
+internal partial fn join base d -> r : base~String, d~String, r~String
     let whole = if absolute d then d else base ++ "/" ++ d
     let parts = tidy (split (string.bytes whole) 0 0 []) []
     let body = list.join "/" parts
@@ -76,14 +78,14 @@ export partial fn join base d -> r : base~String, d~String, r~String
 
 partial fn run program args c -> ok : program~String, args~List String, c~Caps, ok~Io Bool
     do
-        ran <- proc.exec program args c.proc
+        ran <- proc.exec (string.bytes program) (list.map string.bytes args) c.proc
         match ran
             Ok n  -> pure (n == 0)
             Err _ -> pure False
 
 partial fn exists dir c -> r : dir~String, c~Caps, r~Io Bool
     do
-        listed <- files.list dir c.fs
+        listed <- files.list (string.bytes dir) c.fs
         match listed
             Ok _  -> pure True
             Err _ -> pure False
@@ -94,7 +96,7 @@ partial fn first_line b i -> r : b~Bytes, i~Nat, r~Nat
 
 partial fn read_line path c -> r : path~String, c~Caps, r~Io (Option String)
     do
-        read <- files.read path c.fs
+        read <- files.read (string.bytes path) c.fs
         match read
             Ok b  ->
                 let s = piece b 0 (first_line b 0)
@@ -103,20 +105,28 @@ partial fn read_line path c -> r : path~String, c~Caps, r~Io (Option String)
 
 # ── Git ──────────────────────────────────────────────────────────────────────
 
-# `$XDG_CACHE_HOME/checkers/packages`, else `~/.cache/…`.
-export partial fn cache c -> r : c~Caps, r~Io (Result String String)
+# `$XDG_CACHE_HOME/checkers/packages`, else `~/.cache/…`. The directory is
+# given to `ckc` as an argument, so it must be text: a variable's value that
+# isn't UTF-8 is an error that shows it.
+internal partial fn cache c -> r : c~Caps, r~Io (Result String String)
     do
-        xdg <- env.get "XDG_CACHE_HOME" c.env
+        xdg <- env.get b"XDG_CACHE_HOME" c.env
         match xdg
-            Some d -> if d != "" then pure (Ok (d ++ "/checkers/packages")) else home c
+            Some d -> if d != b"" then pure (in_dir "XDG_CACHE_HOME" d "/checkers/packages") else home c
             None   -> home c
 
 partial fn home c -> r : c~Caps, r~Io (Result String String)
     do
-        found <- env.get "HOME" c.env
+        found <- env.get b"HOME" c.env
         match found
-            Some h -> pure (Ok (h ++ "/.cache/checkers/packages"))
+            Some h -> pure (in_dir "HOME" h "/.cache/checkers/packages")
             None   -> pure (Err "neither XDG_CACHE_HOME nor HOME is set, so there is nowhere to keep git dependencies")
+
+# The directory `rest` in the variable `name`'s value `dir`.
+fn in_dir name dir rest -> r : name~String, dir~Bytes, rest~String, r~Result String String
+    match string.from_utf8 dir
+        Some d -> Ok (d ++ rest)
+        None   -> Err (name ++ " is " ++ debug dir ++ ", which isn't UTF-8, so `ckc` can't be given the dependencies kept in it")
 
 fn tag v -> s : v~Version, s~String
     "v" ++ manifest.show v
@@ -135,7 +145,7 @@ partial fn line_start b j -> r : b~Bytes, j~Nat, r~Nat
 # Run git: the first line of its output, or what it said went wrong.
 partial fn git args c -> r : args~List String, c~Caps, r~Io (Result String String)
     do
-        ran <- proc.run "git" args b"" c.proc
+        ran <- proc.run b"git" (list.map string.bytes args) b"" c.proc
         match ran
             Err e -> pure (Err ("can't run git: " ++ files.describe e))
             Ok o  ->
@@ -159,8 +169,8 @@ partial fn clone url rev tmp c -> r : url~String, rev~String, tmp~String, c~Caps
 
 # `name` at version `v`: its directory and commit. `known` is the commit if
 # the lock file or the cache already says which it is.
-export partial fn fetch name url v known c -> r : name~PackageName, url~String, v~Version, known~Option String,
-                                                  c~Caps, r~Io (Result String (String, String))
+internal partial fn fetch name url v known c -> r : name~PackageName, url~String, v~Version, known~Option String,
+                                                    c~Caps, r~Io (Result String (String, String))
     do
         cached <- cache c
         match cached
@@ -245,7 +255,7 @@ partial fn settle name tmp base k remembered c -> r : name~PackageName, tmp~Stri
         placed <- if there then run "rm" ["-rf", tmp] c else run "mv" [tmp, dir] c
         if placed
             do
-                files.write remembered (string.bytes (k ++ "\n")) c.fs
+                files.write (string.bytes remembered) (string.bytes (k ++ "\n")) c.fs
                 pure (Ok (dir, k))
         else
             pure (Err ("could not move `" ++ name ++ "` into " ++ dir))
@@ -309,10 +319,10 @@ partial fn locked lock name url v -> r : lock~List Locked, name~PackageName, url
                 PinnedGit u w k -> if l.name == name and u == url and w == v then Some k else locked rest name url v
                 PinnedPath _    -> locked rest name url v
 
-export partial fn read_manifest dir c -> r : dir~String, c~Caps, r~Io (Result String Manifest)
+internal partial fn read_manifest dir c -> r : dir~String, c~Caps, r~Io (Result String Manifest)
     let path = if dir == "." then "checkers.json" else dir ++ "/checkers.json"
     do
-        read <- files.read path c.fs
+        read <- files.read (string.bytes path) c.fs
         match read
             Err e   -> pure (Err (path ++ ": " ++ files.describe e))
             Ok text ->
@@ -324,7 +334,7 @@ partial fn needs m base -> r : m~Manifest, base~String, r~List Need
     list.map (\d -> Need d base m.name) m.deps
 
 # This `checkers`'s version: a package's `toolchain` may not be newer.
-export let TOOLCHAIN = Version 0 1 0
+internal let TOOLCHAIN = Version 0 1 0
 
 # Visit every package version reached from `todo` (Go's minimal version
 # selection reads every manifest it reaches).
@@ -428,14 +438,14 @@ partial fn build_list todo nodes acc -> r : todo~List PackageName, nodes~List No
                         build_list (rest ++ uses) nodes (Package name n.dir uses n.pin :: acc)
 
 # The root package's manifest, its lock file, and its packages.
-export record Build
+internal record Build
     root~Manifest
     packages~List Package
 
 partial fn read_lock root c -> r : root~String, c~Caps, r~Io (Result String (List Locked))
     let path = join root "checkers.lock"
     do
-        read <- files.read path c.fs
+        read <- files.read (string.bytes path) c.fs
         match read
             Err _   -> pure (Ok [])
             Ok text ->
@@ -471,7 +481,7 @@ partial fn write_lock root ps c -> r : root~String, ps~List Package, c~Caps, r~I
     let path = join root "checkers.lock"
     let text = string.bytes (manifest.render_lock (pins ps []))
     do
-        read <- files.read path c.fs
+        read <- files.read (string.bytes path) c.fs
         let old = match read
             Ok b  -> b
             Err _ -> b""
@@ -479,19 +489,19 @@ partial fn write_lock root ps c -> r : root~String, ps~List Package, c~Caps, r~I
             pure (Ok ())
         else
             do
-                written <- files.write path text c.fs
+                written <- files.write (string.bytes path) text c.fs
                 match written
                     Ok _  -> pure (Ok ())
                     Err e -> pure (Err (path ++ ": " ++ files.describe e))
 
 # Read `checkers.json` in the current directory, resolve and fetch its
 # dependencies, and update `checkers.lock`.
-export partial fn resolve c -> r : c~Caps, r~Io (Result String Build)
+internal partial fn resolve c -> r : c~Caps, r~Io (Result String Build)
     resolve_in "." c
 
 # The same for the package in `root`. Paths in its manifest and lock are
 # relative to `root`; its packages' directories, to the current directory.
-export partial fn resolve_in root c -> r : root~String, c~Caps, r~Io (Result String Build)
+internal partial fn resolve_in root c -> r : root~String, c~Caps, r~Io (Result String Build)
     do
         read <- read_manifest root c
         match read
@@ -536,5 +546,5 @@ fn uses_flag name uses -> r : name~String, uses~List PackageName, r~List String
         _  -> ["--uses", name ++ "=" ++ list.join "," uses]
 
 # The flags that tell `ckc` about the build's packages (#608).
-export partial fn flags b -> r : b~Build, r~List String
+internal partial fn flags b -> r : b~Build, r~List String
     package_flags b.packages ++ uses_flag "." (list.map dep_name b.root.deps)

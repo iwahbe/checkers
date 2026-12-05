@@ -1,6 +1,6 @@
 # Two unknowns in one message for parameters of the same name: the first
-# is shown by the name, each other one with a number, and the note says
-# which call each comes from.
+# is shown by the name, each other one with a number, and a label at each
+# call says which come from it.
 module unknowns_same_name
 
 fn nothing u -> r : u~Unit, r~Option a
@@ -15,7 +15,7 @@ fn empty u -> r : u~Unit, r~(Option a, Option b)
 fn numbered u -> r : u~Unit, r~Option a1
     None
 
-# Two calls on one line: told apart by their columns.
+# Two calls on one line.
 fn twice u -> r : u~Unit, r~Int
     (nothing (), nothing ())
 

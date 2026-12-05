@@ -3,7 +3,9 @@ error[E0450]: cannot prove `r > 0`, the postcondition of `bad`
    |
 19 | fn bad n -> r : n~Nat, r~Nat, r > 0
    |                               ^^^^^ promised here
-   = note: for the value returned on line 21: `x + 1`
+20 |     let x = half 0
+21 |     x + 1
+   |     ----- the value returned
    = note: counterexample: n = 0
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 

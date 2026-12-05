@@ -2,7 +2,8 @@
 
 pub mod smt;
 
-use crate::core::quote;
+use crate::core::Tm;
+use std::rc::Rc;
 use crate::diag::Diagnostic;
 use crate::elab::{Elab, ObKind, Obligation, Probe, ProbeKind, Vacuity, VacuityKind, WeakenRole};
 use crate::source::Span;
@@ -1391,7 +1392,7 @@ fn guess_measures(e: &Elab, user: &str, v: &mut Verified) {
 /// Guess group `gr`'s measure (#641), as `guess_measures`: whether one is
 /// proved.
 fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, v: &mut Verified) -> bool {
-    use crate::core::{eval, quote, Lit, Prim, Tm, Val};
+    use crate::core::{eval, Lit, Prim, Tm, Val};
     use crate::elab::termination::Measure;
     // Combinations to try: one measure per member.
     let mut combos: Vec<Vec<Measure>> = Vec::new();
@@ -1434,13 +1435,13 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
     let and = |a: Tm, b: Tm| {
         Tm::Case(
             std::rc::Rc::new(a),
-            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, Tm::ConApp(fc, vec![])), (tc, 0, b)], lits: vec![], default: None, moot: Vec::new() }),
+            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, Tm::ConApp(fc, vec![])), (tc, 0, b)], lits: vec![], default: None, moot: Vec::new(), arms: Vec::new() }),
         )
     };
     let or = |a: Tm, b: Tm| {
         Tm::Case(
             std::rc::Rc::new(a),
-            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, b), (tc, 0, Tm::ConApp(tc, vec![]))], lits: vec![], default: None, moot: Vec::new() }),
+            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, b), (tc, 0, Tm::ConApp(tc, vec![]))], lits: vec![], default: None, moot: Vec::new(), arms: Vec::new() }),
         )
     };
     // The obligation at each call, for each combination.
@@ -1460,8 +1461,11 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             let n_caller = e.specs.get(&c.caller).map_or(0, |s| s.n_binders);
             let here: crate::core::Env = (0..n_caller).map(Val::var).collect::<crate::core::Env>();
             let there: crate::core::Env = crate::core::Env::from(c.args.clone());
-            let a: Vec<Tm> = theirs.0.iter().map(|t| quote(&e.g, lvl, &eval(&e.g, &there, t))).collect();
-            let b: Vec<Tm> = mine.0.iter().map(|t| quote(&e.g, lvl, &eval(&e.g, &here, t))).collect();
+            // A value a `let` holds is that local, so the measures are as
+            // big as written (the goal's `env` gives each its value).
+            let holds = c.ob.let_holds(&e.g);
+            let a: Vec<Tm> = theirs.0.iter().map(|t| c.ob.quote_held(&e.g, &holds, lvl, &eval(&e.g, &there, t))).collect();
+            let b: Vec<Tm> = mine.0.iter().map(|t| c.ob.quote_held(&e.g, &holds, lvl, &eval(&e.g, &here, t))).collect();
             if c.caller == c.callee && a.iter().zip(&b).all(|(x, y)| format!("{x:?}") == format!("{y:?}")) {
                 same_at = same_at.or(Some(c.ob.span));
                 same.push(c.ob.span);
@@ -1481,7 +1485,7 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             let env: crate::core::Env = c.ob.ctx.iter().enumerate().map(|(l, x)| x.def.clone().unwrap_or_else(|| Val::var(l))).collect();
             let mut o = c.ob.clone();
             o.goal = eval(&e.g, &env, &goal);
-            let func = e.g.defs[c.caller.0 as usize].name.to_string();
+            let func = e.named_def(c.caller);
             let via = match &c.ob.kind {
                 ObKind::Measure { via, .. } => via.clone(),
                 _ => None,
@@ -1580,19 +1584,29 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             else {
                 return false;
             };
-            let names: Vec<String> = gr.members.iter().map(|d| format!("`{}`", e.g.defs[d.0 as usize].name)).collect();
-            let src = e.sources.get(user);
-            let line = |sp: Span| src.map(|f| f.line_col(sp.start).0).unwrap_or(0);
-            let shown: Vec<String> = tried
-                .iter()
-                .take(8)
-                .enumerate()
-                .map(|(ci, (m, f))| match f {
-                    Some(sp) if *sp != at && !sames[ci].contains(&at) => format!("{m} (not shown smaller at line {})", line(*sp)),
-                    _ => m.clone(),
-                })
-                .collect();
-            let note = format!("measures tried, none shown smaller here: {}", shown.join(", "));
+            let names: Vec<String> = gr.members.iter().map(|d| format!("`{}`", e.named_def(*d))).collect();
+            // A measure that fails at another call: labelled there.
+            let mut elsewhere: Vec<(Span, Vec<String>)> = Vec::new();
+            for (ci, (m, f)) in tried.iter().take(8).enumerate() {
+                if let Some(sp) = f.filter(|sp| *sp != at && !sames[ci].contains(&at)) {
+                    match elsewhere.iter_mut().find(|(s, _)| *s == sp) {
+                        Some((_, ms)) => ms.push(m.clone()),
+                        None => elsewhere.push((sp, vec![m.clone()])),
+                    }
+                }
+            }
+            let shown: Vec<String> = tried.iter().take(8).map(|(m, _)| m.clone()).collect();
+            let note = if elsewhere.is_empty() {
+                format!("measures tried, none shown smaller here: {}", shown.join(", "))
+            } else {
+                format!("measures tried, none shown smaller at every recursive call: {}", shown.join(", "))
+            };
+            let labelled = |mut d: Diagnostic| {
+                for (sp, ms) in &elsewhere {
+                    d = d.with_secondary(*sp, format!("{} not shown smaller here", ms.join(", ")));
+                }
+                d
+            };
             // A lemma using itself: an induction (#76).
             let lemma = gr.members.len() == 1 && e.fn_meta.get(&gr.members[0]).is_some_and(|m| !m.is_fn);
             if lemma {
@@ -1601,7 +1615,7 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
                     .with_label("the induction hypothesis")
                     .with_note(note)
                     .with_help(format!("use {name} only on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of its proof"));
-                v.diags.push(d);
+                v.diags.push(labelled(d));
                 return false;
             }
             let who = if names.len() == 1 { format!("{} terminates", names[0]) } else { format!("{} terminate", names.join(", ")) };
@@ -1610,7 +1624,7 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             if let Some(ObKind::Measure { via: Some(v), .. }) = gr.calls.iter().find(|c| c.ob.span == at).map(|c| &c.ob.kind) {
                 d = d.with_note(v.clone());
             }
-            d = d.with_note(note);
+            d = labelled(d.with_note(note));
             v.diags.push(d.with_help("add `decreasing <measure>` as the first line of the function, or mark it `partial`"));
         }
     }
@@ -1822,13 +1836,61 @@ fn known_calls(e: &Elab, o: &Obligation) -> Vec<crate::core::Val> {
         }
         t.each_sub(|x, d| collect(e, x, depth + d, out));
     }
-    let lvl = o.ctx.len();
-    let mut found = Vec::new();
-    for v in std::iter::once(&o.goal).chain(&o.facts) {
-        collect(e, &quote(&e.g, lvl, v), 0, &mut found);
+    // The goal, the facts and the values of the `let`s they use, each
+    // once (a chain of `let`s isn't its whole self again at each).
+    let mut out = Vec::new();
+    for (at, t) in o.held_terms(&e.g, std::iter::once(&o.goal).chain(&o.facts)) {
+        let mut found = Vec::new();
+        collect(e, &t, 0, &mut found);
+        let env = (0..at).map(Val::var).collect::<crate::core::Env>();
+        out.extend(found.into_iter().map(|(t, n)| crate::core::eval(&e.g, &env, &Tm::PrimApp(Prim::Eq, vec![t, Tm::Lit(Lit::Num(n))]))));
     }
-    let env = (0..lvl).map(Val::var).collect::<crate::core::Env>();
-    found.into_iter().map(|(t, n)| crate::core::eval(&e.g, &env, &Tm::PrimApp(Prim::Eq, vec![t, Tm::Lit(Lit::Num(n))]))).collect()
+    out
+}
+
+/// A fact that is a test of which constructor a value is (what a `do`
+/// block's rest knows of its line, §9.2: `match` arms giving `True`, or
+/// that a local is one of the arm's fields, every other arm `False`), as
+/// the equations it says, joined by `or`: `(som x) == (Som y _)`, each
+/// field the local is or `_`. `None` for any other fact.
+fn pattern_test(e: &Elab, names: &[crate::core::Name], t: &Tm) -> Option<String> {
+    use crate::core::{CaseTm, Prim};
+    let wk = &e.g.well_known;
+    let is_con = |t: &Tm, c: Option<crate::core::ConId>| matches!(t, Tm::ConApp(k, v) if Some(*k) == c && v.is_empty());
+    let Tm::PrimApp(Prim::Eq, xs) = t else { return None };
+    let [Tm::Case(s, ct), tru] = &xs[..] else { return None };
+    let ct: &CaseTm = ct;
+    if !is_con(tru, wk.true_con) || !ct.lits.iter().all(|(_, b)| is_con(b, wk.false_con)) || ct.default.as_ref().is_some_and(|b| !is_con(b, wk.false_con)) {
+        return None;
+    }
+    // `_` for a field no local is: a name past the context's.
+    let mut names = names.to_vec();
+    names.push(crate::core::Name::from("_"));
+    let lvl = names.len();
+    let mut arms = Vec::new();
+    for (c, n, b) in &ct.branches {
+        if is_con(b, wk.false_con) {
+            continue;
+        }
+        // The fields, by position: the local each is, else `_` (level `lvl - 1`).
+        let mut fields: Vec<usize> = vec![lvl - 1; *n];
+        match b {
+            _ if is_con(b, wk.true_con) => {}
+            Tm::PrimApp(Prim::Eq, ys) => match &ys[..] {
+                [Tm::Var(x), Tm::Var(j)] if *x >= *n && *j < *n => fields[*n - 1 - *j] = lvl - 2 - (*x - *n),
+                _ => return None,
+            },
+            _ => return None,
+        }
+        // Over the context with `_` in it: one more variable.
+        let scrut = crate::stage::shift(s, 1, 0);
+        let mut con = Tm::Con(*c);
+        for l in fields {
+            con = Tm::App(Rc::new(con), Rc::new(Tm::Var(lvl - 1 - l)), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE);
+        }
+        arms.push(crate::core::show_marked(&e.g, &names, &Tm::PrimApp(Prim::Eq, vec![scrut, con])));
+    }
+    (!arms.is_empty()).then(|| arms.join(" or "))
 }
 
 /// The facts in scope, as Checkers source, most recent last.
@@ -1839,8 +1901,11 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
     let implied: Vec<String> =
         o.ctx.iter().filter(|l| crate::core::is_nat(&e.g, &l.ty)).map(|l| format!("{} >= 0", l.name)).collect();
     let mut shown: Vec<String> = implied.clone();
+    // A value a `let` holds is shown as its name: one the program names.
+    let holds = o.let_holds_where(&e.g, |l| !l.name.starts_with('$'));
     for f in &o.facts {
-        let s = crate::elab::shown_fact(crate::core::show_marked(&e.g, &names, &quote(&e.g, lvl, f)));
+        let t = crate::core::quote_held_in(&e.g, lvl, f, &holds);
+        let s = pattern_test(e, &names, &t).unwrap_or_else(|| crate::elab::shown_fact(crate::core::show_marked(&e.g, &names, &t)));
         // `True` says nothing (a fact about new cowns of different types).
         if !shown.contains(&s) && !s.contains('$') && crate::core::plain(&s) != "True" {
             shown.push(s);
@@ -1855,7 +1920,12 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
     Some(format!("facts in scope{}: {}", if n > 6 { " (last 6)" } else { "" }, tail.join(", ")))
 }
 
-fn headline(o: &Obligation) -> (String, String, String) {
+/// `Nat`, as a diagnostic names it (§6 rule 8).
+fn nat(e: &Elab) -> String {
+    e.g.well_known.nat.map_or("Nat".to_string(), |d| e.named_def(d))
+}
+
+fn headline(e: &Elab, o: &Obligation) -> (String, String, String) {
     // A block's first line: the rest is in a note (`in_full`).
     let o = &Obligation { text: crate::elab::first_line(&o.text), ..o.clone() };
     match &o.kind {
@@ -1937,8 +2007,8 @@ fn headline(o: &Obligation) -> (String, String, String) {
             },
         ),
         ObKind::NatSub => (
-            "cannot prove that this `Nat` subtraction stays at or above zero".into(),
-            "`-` on `Nat` needs the left side to be at least the right".into(),
+            format!("cannot prove that this `{}` subtraction stays at or above zero", nat(e)),
+            format!("`-` on `{}` needs the left side to be at least the right", nat(e)),
             "check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result".into(),
         ),
         ObKind::Div => (
@@ -2107,7 +2177,7 @@ fn merge_uncovered(mut d: Diagnostic, cases: &[String]) -> Diagnostic {
 }
 
 fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
-    let (msg, label, help) = headline(o);
+    let (msg, label, help) = headline(e, o);
     let code = match o.kind {
         ObKind::Uncovered { .. } => "E0240",
         ObKind::Refines { .. } => "E0371",
@@ -2119,7 +2189,7 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
         d = d.with_note(v.clone());
     }
     if let ObKind::Refines { class, declared, at, .. } = &o.kind {
-        d = d.with_note(format!("class `{class}` declares `{declared}`"));
+        d = d.with_secondary_in(declared.0.clone(), declared.1, format!("declared in class `{class}`"));
         if at.is_some() {
             d = d.with_note(format!("it needs `{}`", crate::elab::first_line(&o.text)));
         }
@@ -2134,11 +2204,14 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     for n in &o.notes {
         d = d.with_note(n.clone());
     }
+    for (m, at, text) in &o.labels {
+        d = d.with_secondary_in(m.clone(), *at, text.clone());
+    }
     if let ObKind::KnownResult { inst, member, .. } = &o.kind {
         d = d.with_note(format!("this calls `instance {inst}`'s `{member}`, whose signature requires less than the class's and doesn't promise it here"));
     }
-    if let Some(n) = returned(e, o) {
-        d = d.with_note(n);
+    if let Some((m, at)) = returned(o) {
+        d = d.with_secondary_in(m, at, "the value returned");
     }
     // A case left out: the facts are the case itself.
     if let Some(n) = facts_note(e, o).filter(|_| !matches!(o.kind, ObKind::Uncovered { .. })) {
@@ -2148,8 +2221,11 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     // of the first it can't see into, by how its calls are translated (a
     // builtin may be translated exactly).
     let mut sealed = Vec::new();
-    let lvl = o.ctx.len();
-    crate::elab::collect_sealed(&quote(&e.g, lvl, &o.goal), &e.g, &o.module, &mut sealed);
+    // In the goal and the values of the `let`s it uses.
+    let terms = o.held_terms(&e.g, [&o.goal]);
+    for (_, t) in &terms {
+        crate::elab::collect_sealed(t, &e.g, &o.module, &mut sealed);
+    }
     sealed.retain(|s| !smt::known(e, &o.module, s.def, s.class_fn).sees_into());
     let names: Vec<crate::core::Name> = o.ctx.iter().map(|l| l.name.clone()).collect();
     // What the prover is given of a function it can't see into.
@@ -2160,10 +2236,13 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     // A class's default another module seals (#338).
     let hidden_default = sealed
         .is_empty()
-        .then(|| e.hidden_default_in(&quote(&e.g, lvl, &o.goal)))
+        .then(|| terms.iter().find_map(|(_, t)| e.hidden_default_in(t)))
         .flatten()
         .filter(|(d, via, _)| !smt::known(e, &o.module, *d, *via).sees_into())
-        .map(|(d, via, c)| format!("`{}` at `{}` is the default of class `{}`, sealed in `{}`: {}", c.name, c.at, c.class, c.module, knows(d, via, "its")));
+        .map(|(d, via, c)| {
+            let n = e.default_named(d, c);
+            format!("`{}` at `{}` is the default of class `{}`, sealed in `{}`: {}", n.name, n.at, n.class, c.module, knows(d, via, "its"))
+        });
     let sealed_note = sealed.first().map(|s| {
         let info = &e.g.defs[s.def.0 as usize];
         let (subject, plural, hidden) = e.sealed_subject(&o.module, s, &names);
@@ -2199,7 +2278,7 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
 /// several values returned, each with its facts.
 fn outside(e: &Elab, os: &[&Obligation], why: &str) -> Diagnostic {
     let o = os[0];
-    let (msg, label, _) = headline(o);
+    let (msg, label, _) = headline(e, o);
     let code = if matches!(o.kind, ObKind::Uncovered { .. }) { "E0240" } else { "E0451" };
     let mut d = Diagnostic::error(code, msg, o.span)
         .with_label(label)
@@ -2209,14 +2288,25 @@ fn outside(e: &Elab, os: &[&Obligation], why: &str) -> Diagnostic {
         d = d.with_note(v.clone());
     }
     if let [o] = os {
-        d = d.with_notes(returned(e, o)).with_notes(facts_note(e, o));
+        if let Some((m, at)) = returned(o) {
+            d = d.with_secondary_in(m, at, "the value returned");
+        }
+        d = d.with_notes(facts_note(e, o));
+        for (m, at, text) in &o.labels {
+            d = d.with_secondary_in(m.clone(), *at, text.clone());
+        }
     } else {
+        // Each value returned, with its facts.
         for o in os {
-            let r = returned(e, o).unwrap_or_default();
-            d = d.with_note(match facts_note(e, o) {
-                Some(f) => format!("{r}; {f}"),
-                None => r,
-            });
+            let Some((m, at)) = returned(o) else { continue };
+            d = d.with_secondary_in(
+                m,
+                at,
+                match facts_note(e, o) {
+                    Some(f) => format!("a value returned; {f}"),
+                    None => "a value returned".to_string(),
+                },
+            );
         }
     }
     d.with_help("state the fact you need as a lemma and bring it in with `have`")
@@ -2231,13 +2321,10 @@ fn in_full(o: &Obligation) -> Option<String> {
     })
 }
 
-/// Which returned value a postcondition is about: its line and text.
-fn returned(e: &Elab, o: &Obligation) -> Option<String> {
+/// Which returned value a postcondition is about: its module and place.
+fn returned(o: &Obligation) -> Option<(String, crate::source::Span)> {
     let ObKind::Post { at, .. } = &o.kind else { return None };
-    let f = e.sources.get(&o.module)?;
-    let (line, _) = f.line_col(at.start);
-    let text: String = f.text.get(at.start as usize..at.end as usize).unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(format!("for the value returned on line {line}: `{text}`"))
+    Some((o.module.to_string(), *at))
 }
 
 /// Check Z3's counterexample against the facts its query `asked` left out:

@@ -13,7 +13,7 @@ import std.string (debug)
 export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let System { term, proc = p } = sys
-        spawned <- proc.spawn "sleep" ["60"] (Streams Discard Discard Discard) p
+        spawned <- proc.spawn b"sleep" [b"60"] (Streams Discard Discard Discard) p
         match spawned
             Err e                       ->
                 do

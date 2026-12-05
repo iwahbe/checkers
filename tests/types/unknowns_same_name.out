@@ -3,14 +3,20 @@ error[E0201]: type mismatch: expected `Int`, found `(Option ?a, Option ?a1)`
    |
 20 |     (nothing (), nothing ())
    |     ^^^^^^^^^^^^^^^^^^^^^^^^ this expression has type `(Option ?a, Option ?a1)`
-   = note: `?a` is `nothing`'s type parameter `a` at its use on line 20, column 6; `?a1` is `nothing`'s type parameter `a` at its use on line 20, column 18
+   |      ------- `?a` is from this `nothing`
+   |                  ------- `?a1` is from this `nothing`
+   = note: `?a` is `nothing`'s type parameter `a`; `?a1` is `nothing`'s type parameter `a`
 
 error[E0201]: type mismatch: expected `Int`, found `(Option ?a, Option ?a1)`
   --> unknowns_same_name.ck:26:5
    |
+24 |     let x = nothing ()
+   |             ------- `?a` is from this `nothing`
+25 |     let y = nothing ()
+   |             ------- `?a1` is from this `nothing`
 26 |     (x, y)
    |     ^^^^^^ this expression has type `(Option ?a, Option ?a1)`
-   = note: `?a` is `nothing`'s type parameter `a` at its use on line 24; `?a1` is `nothing`'s type parameter `a` at its use on line 25
+   = note: `?a` is `nothing`'s type parameter `a`; `?a1` is `nothing`'s type parameter `a`
 
 error[E0201]: type mismatch: expected `Int`, found `(Option ?a, Option ?a1)`
   --> unknowns_same_name.ck:30:5
@@ -24,13 +30,17 @@ error[E0201]: type mismatch: expected `Int`, found `((Option ?a, Option ?b), (Op
    |
 34 |     (empty (), empty ())
    |     ^^^^^^^^^^^^^^^^^^^^ this expression has type `((Option ?a, Option ?b), (Option ?a1, Option ?b1))`
-   = note: `?a` and `?b` are `empty`'s type parameters `a` and `b` at its use on line 34, column 6; `?a1` and `?b1` are `empty`'s type parameters `a` and `b` at its use on line 34, column 16
+   |      ----- `?a` and `?b` are from this `empty`
+   |                ----- `?a1` and `?b1` are from this `empty`
+   = note: `?a` and `?b` are `empty`'s type parameters `a` and `b`; `?a1` and `?b1` are `empty`'s type parameters `a` and `b`
 
 error[E0201]: type mismatch: expected `Int`, found `(Option ?a, Option ?a1, Option ?a2)`
   --> unknowns_same_name.ck:38:5
    |
 38 |     (nothing (), numbered (), nothing ())
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this expression has type `(Option ?a, Option ?a1, Option ?a2)`
-   = note: `?a` is `nothing`'s type parameter `a` at its use on line 38, column 6; `?a1` is `numbered`'s type parameter `a1`; `?a2` is `nothing`'s type parameter `a` at its use on line 38, column 31
+   |      ------- `?a` is from this `nothing`
+   |                               ------- `?a2` is from this `nothing`
+   = note: `?a` is `nothing`'s type parameter `a`; `?a1` is `numbered`'s type parameter `a1`; `?a2` is `nothing`'s type parameter `a`
 
 unknowns_same_name.ck: 5 errors, 0 warnings

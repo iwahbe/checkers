@@ -1,0 +1,18 @@
+error[E0402]: `k` is `own (a -> Option b)`, but `skips` calls it on some paths and not on others
+  --> own_part_of_plain.ck:21:13
+   |
+21 | fn skips mx k -> r : mx~Option a, k~own (a -> Option b), r~Option b
+   |             ^
+22 |     match mx
+23 |         None   -> None
+   |         -------------- `skips` doesn't call `k` here
+   = help: call it exactly once on every path
+
+error[E0401]: `f` holds a resource (`File`), so it must be used exactly once, but `drops` never uses it
+  --> own_part_of_plain.ck:32:16
+   |
+32 |         Holder f -> ()
+   |                ^
+   = help: close it, or pass it on
+
+own_part_of_plain.ck: 2 errors, 0 warnings

@@ -1,18 +1,20 @@
 error[E0450]: cannot prove `r == 0`, the postcondition of `h`
- --> arith_refined.ck:9:35
-  |
-9 | fn h xs -> r : xs~List I8, r~Nat, r == 0
-  |                                   ^^^^^^ promised here
-  = note: for the value returned on line 12: `1`
-  = note: counterexample: xs = [127]
-  = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+  --> arith_refined.ck:9:35
+   |
+ 9 | fn h xs -> r : xs~List I8, r~Nat, r == 0
+   |                                   ^^^^^^ promised here
+...
+12 |         y :: _ -> if y < 128 then 0 else 1
+   |                                          - the value returned
+   = note: counterexample: xs = [127]
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0450]: cannot prove that `x + 1` is a `I8` (`(x + 1) < 128`)
   --> arith_refined.ck:17:21
    |
 17 |     list.map (\x -> x + 1) xs
    |                     ^^^^^ this must be a `I8`
-   = note: facts in scope: `-128 <= x`, `x < 128`, `contains xs x`
+   = note: facts in scope: `-128 <= x`, `x < 128`, `list.contains xs x`
    = note: counterexample: xs = [127], x = 127
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `I8`
 

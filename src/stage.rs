@@ -75,6 +75,7 @@ pub fn stage_program(g: &Globals) -> (Staged, Vec<Failure>) {
         ev: None,
         depth: 0,
         failed_at: None,
+        failure: None,
         active: Vec::new(),
         wanted: HashSet::new(),
         spec_ids: HashMap::new(),
@@ -111,6 +112,9 @@ struct Stager<'g> {
     /// The innermost call of the function's own body (not of an expansion)
     /// that failed: where the failure is reported.
     failed_at: Option<Span>,
+    /// The runtime error of the last computation that failed at compile
+    /// time: why a `comptime` argument isn't known.
+    failure: Option<String>,
     /// Expansions in progress, by function and compile-time arguments.
     active: Vec<String>,
     /// Expansions that reached themselves again: they become functions.
@@ -212,7 +216,7 @@ impl<'g> Stager<'g> {
             },
             Tm::PrimApp(p, args) => {
                 // `Sub` carries its operand type as a third argument.
-                let n = if *p == Prim::Sub { 2 } else { args.len() };
+                let n = if matches!(p, Prim::Sub | Prim::Eq | Prim::Ne) { 2 } else { args.len() };
                 let mut out = Vec::new();
                 let mut all = !matches!(p, Prim::When);
                 for (k, a) in args.iter().enumerate() {
@@ -226,9 +230,13 @@ impl<'g> Stager<'g> {
                 }
                 let t = Tm::PrimApp(p.clone(), out);
                 if all && closed(&t, 0) && self.g.computable(&t, &mut self.computable) {
-                    match self.compute(&t) {
-                        Some(v) => R::S(v),
-                        None => R::D(t),
+                    match self.compute_as(&t, None) {
+                        Ok(Some(v)) => R::S(v),
+                        Ok(None) => R::D(t),
+                        Err(why) => {
+                            self.failure = Some(why);
+                            R::D(t)
+                        }
                     }
                 } else {
                     R::D(t)
@@ -242,21 +250,23 @@ impl<'g> Stager<'g> {
     /// Compute a closed term at compile time; `None` if it fails there (it
     /// will fail at run time instead) or its value can't be written as a term.
     fn compute(&mut self, t: &Tm) -> Option<Tm> {
-        self.compute_as(t, None)
+        self.compute_as(t, None).ok().flatten()
     }
 
-    /// `compute`, read back as a value of type `ty` where it is known: a
-    /// type stored as its one kept field (#170) needs it.
-    fn compute_as(&mut self, t: &Tm, ty: Option<&Tm>) -> Option<Tm> {
+    /// Compute a closed term at compile time, read back as a value of type
+    /// `ty` where it is known (a type stored as its one kept field, #170,
+    /// needs it): the runtime error if it fails, `None` if its value can't
+    /// be written as a term.
+    fn compute_as(&mut self, t: &Tm, ty: Option<&Tm>) -> Res<Option<Tm>> {
         let g = self.g;
         let ev = self.ev.get_or_insert_with(|| Evaluator::new(g));
-        let v = ev.eval(t).ok()?;
+        let v = ev.eval(t)?;
         let r = match ty {
             Some(ty) => ev.reify_as(v, ty),
             None => ev.reify(v),
         };
         ev.release(v);
-        r
+        Ok(r)
     }
 
     /// The type of a closed application of a definition or constructor, if
@@ -377,13 +387,21 @@ impl<'g> Stager<'g> {
             out = Tm::App(Rc::new(out), Rc::new(a), i, m, crate::core::Pos::NONE);
         }
         // Everything known, and nothing the call reaches is kept for run
-        // time (a `partial` function, `blackbox`): compute it.
+        // time (a `partial` function, `blackbox`): compute it. A value with
+        // no term form is known as the call itself; a call that fails is not
+        // known (§8.9): it stays runtime code, computed where it is written,
+        // so a `let` of it stays a `let` and its error comes at the same
+        // point.
         if all && closed(&out, 0) && self.g.computable(&out, &mut self.computable) {
             let erased = erase_types(&out);
             let ty = self.result_type(&out);
             return Ok(match self.compute_as(&erased, ty.as_ref()) {
-                Some(v) => R::S(v),
-                None => R::S(out),
+                Ok(Some(v)) => R::S(v),
+                Ok(None) => R::S(out),
+                Err(why) => {
+                    self.failure = Some(why);
+                    R::D(out)
+                }
             });
         }
         Ok(R::D(out))
@@ -409,11 +427,15 @@ impl<'g> Stager<'g> {
                 continue;
             }
             // Earlier `let`s shift the argument's output context.
+            self.failure = None;
             let r = self.pe(a, env, lvl)?;
             match r {
                 R::S(s) => ents.push(Ent::Stat(s)),
                 R::D(_) if comptime.contains(&k) => {
-                    return Err(format!("an argument of `{what}` that must be known at compile time isn't"));
+                    return Err(match self.failure.take() {
+                        Some(why) => format!("an argument of `{what}` that must be known at compile time fails: {why}"),
+                        None => format!("an argument of `{what}` that must be known at compile time isn't"),
+                    });
                 }
                 R::D(Tm::Var(i)) => ents.push(Ent::Dyn(lvl - 1 - i)),
                 R::D(d) => {
@@ -430,11 +452,13 @@ impl<'g> Stager<'g> {
     fn expand(&mut self, d: DefId, spine: &[(Rc<Tm>, crate::core::Icit, Mult)], env: &[Ent], lvl: usize) -> Res<R> {
         let info = &self.g.defs[d.0 as usize];
         let name = info.name.to_string();
+        // Marked in errors, each a diagnostic's note (§6 rule 8).
+        let marked = crate::core::mark(crate::core::Marked::Def(d), &name);
         let comptime = info.comptime.clone();
         let ar = arity(&info.ty);
-        let mut body = info.body.clone().ok_or_else(|| format!("`{name}` has no body to expand"))?;
+        let mut body = info.body.clone().ok_or_else(|| format!("`{marked}` has no body to expand"))?;
         if spine.len() < ar {
-            return Err(format!("`{name}` is not called with all its arguments"));
+            return Err(format!("`{marked}` is not called with all its arguments"));
         }
         let mut binders = Vec::new();
         let mut ty = &info.ty;
@@ -443,15 +467,15 @@ impl<'g> Stager<'g> {
             ty = b;
         }
         for _ in 0..ar {
-            let Tm::Lam(_, _, _, b) = body else { return Err(format!("`{name}` has an unexpected body")) };
+            let Tm::Lam(_, _, _, b) = body else { return Err(format!("`{marked}` has an unexpected body")) };
             body = (*b).clone();
         }
         self.depth += 1;
         if self.depth > MAX_DEPTH {
-            return Err(format!("expanding `{name}` nests too deeply: its compile-time arguments keep changing"));
+            return Err(format!("expanding `{marked}` nests too deeply: its compile-time arguments keep changing"));
         }
         let names: Vec<crate::core::Name> = binders.iter().map(|b| b.0.clone()).collect();
-        let (ents, lets, l) = self.bind_args(spine, env, lvl, &comptime, &name, &names)?;
+        let (ents, lets, l) = self.bind_args(spine, env, lvl, &comptime, &marked, &names)?;
         // The expansion's identity: the function and its compile-time
         // arguments (a known value by its hash).
         let key = format!("{}|{}", d.0, comptime.iter().map(|&k| format!("{:?}", stat_of(&ents[k]))).collect::<Vec<_>>().join("|"));
@@ -628,7 +652,7 @@ impl<'g> Stager<'g> {
             Some(d) => Some(self.pe(d, env, lvl)?.tm()),
             None => None,
         };
-        Ok(R::D(Tm::Case(Rc::new(st), Rc::new(CaseTm { branches, lits, default, moot: Vec::new() }))))
+        Ok(R::D(Tm::Case(Rc::new(st), Rc::new(CaseTm { branches, lits, default, moot: Vec::new(), arms: Vec::new() }))))
     }
 }
 

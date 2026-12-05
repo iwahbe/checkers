@@ -50,7 +50,12 @@ pub enum Export {
 
 #[derive(Clone, Debug)]
 pub struct Decl {
+    /// Whether, and how, the declaration is seen outside its module:
+    /// after `export` or `internal`.
     pub export: Export,
+    /// Written `internal` (§6 rule 10): `export` is seen by the package's
+    /// other modules only, and is private outside the package.
+    pub internal: bool,
     pub kind: DeclKind,
     pub span: Span,
 }

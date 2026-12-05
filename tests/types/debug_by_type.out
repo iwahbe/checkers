@@ -11,7 +11,8 @@ error[E0450]: cannot prove `r`, the postcondition of `through`
    |
 16 | fn through s -> r : s~String, r~Bool, r
    |                                       ^ promised here
-   = note: for the value returned on line 17: `shown (Some s) == shown (Some (string.bytes s))`
+17 |     shown (Some s) == shown (Some (string.bytes s))
+   |     ----------------------------------------------- the value returned
    = note: counterexample: s = "\u{4}"
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 

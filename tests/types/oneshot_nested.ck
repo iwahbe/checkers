@@ -23,6 +23,33 @@ fn branch_first_plain c fs -> r : c~Bool, fs~Fs, r~Io Unit
         k 1
         k 2
 
+fn lambda_second file c -> r : file~File, c~Bool, r~Io Unit
+    do
+        j <- if c
+            do
+                close file
+                pure ignore
+        else
+            pure (\a b -> close file)
+        let k = j 1
+        k 2
+
+fn lambda_second_twice file c -> r : file~File, c~Bool, r~Io Unit
+    do
+        j <- if c
+            do
+                close file
+                pure ignore
+        else
+            pure (\a b -> close file)
+        let k = j 1
+        do
+            k 2
+            k 3
+
+fn ignore a b -> r : a~Nat, b~Nat, r~Io Unit
+    pure ()
+
 fn twice g fs -> r : g~(Fs -> Io (Int -> Io Unit)), fs~Fs, r~Io Unit
     do
         k <- g fs
@@ -46,7 +73,7 @@ fn open_none fs -> k : fs~Fs, k~Io (Int -> Io Unit)
 # A closure that closes a file it opens, once it is opened.
 fn open_later fs -> k : fs~Fs, k~Io (own (Int -> Io Unit))
     do
-        r <- files.open "x" fs
+        r <- files.open b"x" fs
         match r
             Ok f  -> pure (later f)
             Err _ -> pure (\_ -> pure ())

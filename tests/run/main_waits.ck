@@ -23,7 +23,7 @@ fn send w -> r : w~File, r~Io Unit
 export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, proc = p, sched } = sys
     do
-        spawned <- proc.spawn "cat" [] (Streams Pipe Pipe Discard) p
+        spawned <- proc.spawn b"cat" [] (Streams Pipe Pipe Discard) p
         match spawned
             Err e                              ->
                 do

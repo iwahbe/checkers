@@ -93,7 +93,7 @@ impl Elab {
     /// A call of a template's tag, `tag x` (#126): a function whose result
     /// has a `Template` instance, called outside a template. A type error
     /// at the call or at its first argument gets a help line saying so.
-    pub(super) fn note_tag_call(&mut self, head: &Expr, ft: &Val, call: Span, arg: &Expr) {
+    pub(super) fn note_tag_call(&mut self, cx: &Cx, head: &Expr, ft: &Val, call: Span, arg: &Expr) {
         let ExprKind::Var(n) = &head.kind else { return };
         if self.in_tag {
             return;
@@ -110,7 +110,8 @@ impl Elab {
             return;
         }
         let x = unparen(self.src_text(arg.span).trim());
-        let help = format!("`{n}` is a template's tag: write `{n}\"…{{{x}}}…\"` to put `{x}` in a template");
+        let tag = self.src_marked(cx, head.span, false);
+        let help = format!("`{tag}` is a template's tag: write `{n}\"…{{{x}}}…\"` to put `{x}` in a template");
         for s in [call, arg.span] {
             self.tag_calls.insert((self.cur.clone(), s.start, s.end), help.clone());
         }
@@ -172,19 +173,21 @@ impl Elab {
         if matches!(t0, Tm::Error) {
             return (Tm::Error, Val::Error);
         }
+        let written = ty0.clone();
         let ty0 = self.reduce_type(&ty0);
         if !self.may_be_formatter(cx, &ty0) {
             if !matches!(ty0, Val::Error) {
-                let shown = self.show_val(cx, &ty0);
-                let tag_text = self.src_text(ts);
+                let shown = self.show_written(cx, &written);
+                let tag_text = self.src_marked(cx, ts, false);
+                let template = self.std_named("Template");
                 let param = matches!(self.force(&ty0), Val::Neutral(Head::Var(_), _));
                 let help = if param {
-                    format!("add `Template {shown}` to the function's signature (`Template` is `std.string`'s)")
+                    format!("add `{template} {shown}` to the function's signature (`{template}` is `std.string`'s)")
                 } else {
-                    "a tag gives a formatter: a type with an instance of `Template` (from `std.string`)".to_string()
+                    format!("a tag gives a formatter: a type with an instance of `{template}` (from `std.string`)")
                 };
                 self.err(
-                    Diagnostic::error("E0284", format!("no instance of `Template` for `{shown}`: `{tag_text}` isn't a template's tag"), ts)
+                    Diagnostic::error("E0284", format!("no instance of `{template}` for `{shown}`: `{tag_text}` isn't a template's tag"), ts)
                         .with_label(format!("its result is `{shown}`"))
                         .with_help(help),
                 );
@@ -221,7 +224,7 @@ impl Elab {
             None => self.infer(cx, &body),
         };
         cx.pop();
-        let bty = crate::core::strengthen(&self.g, &bty, cx.lvl());
+        let bty = crate::core::strengthen(&self.g, &bty, cx.lvl(), cx.lvl() + 1);
         (Tm::Let(Rc::from(name), mult, Rc::new(tyt), Rc::new(t0), Rc::new(bt)), bty)
     }
 

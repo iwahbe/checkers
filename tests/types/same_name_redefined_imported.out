@@ -1,0 +1,20 @@
+error[E0350]: `A` is defined twice in this module
+ --> tests/types/same_name/redefined.ck:6:13
+  |
+6 | export enum A
+  |             ^
+
+error[E0201]: type mismatch: expected `A`, found `A1`
+ --> same_name_redefined_imported.ck:8:5
+  |
+8 |     Y
+  |     ^ this expression has type `A1`
+ ::: tests/types/same_name/redefined.ck:3:13
+  |
+3 | export enum A
+  |             - `A` is defined here
+...
+6 | export enum A
+  |             - `A1` is the `A` defined again here
+
+same_name_redefined_imported.ck: 2 errors, 0 warnings

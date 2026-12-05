@@ -274,7 +274,7 @@ impl Elab {
         let saved = self.cur_fn;
         for PendingDistinct { cx, owner, span, held } in pending {
             self.cur_fn = owner;
-            let func = owner.map(|d| self.g.defs[d.0 as usize].name.to_string());
+            let func = owner.map(|d| self.named_def(d));
             let lvl = cx.lvl();
             let shown = |t: &String| if t.contains(' ') { format!("({t})") } else { t.clone() };
             for j in 1..held.len() {
