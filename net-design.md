@@ -281,8 +281,9 @@ partial fn serve l handler clock sched -> r : l~Listener, …, r~Io Unit
 
 # Read until `stop` appears, at most `max` bytes, against the connection's
 # deadlines. A program's own buffering: what is read past `stop` is returned.
+# `find` (the first index of `stop`) is a few lines over `bytes.matches_at`.
 partial fn read_until stop max got c -> r : …, r~Io (Result NetError (Option (Bytes, Bytes)), Conn)
-    match bytes.find stop got
+    match find stop got
         Some i -> pure (Ok (Some (bytes.slice got 0 i, bytes.slice got i (len got))), c)
         None   ->
             if len got >= max then pure (Ok None, c) else
