@@ -59,8 +59,8 @@ instance Display SocketAddr
 ```
 
 Both kinds of address are their bytes, as they go on the wire: 4 for IPv4,
-16 for IPv6. Go's `netip.Addr` and Rust's `Ipv4Addr`/`Ipv6Addr` store them
-the same way. `v4` and `v6` build them from the usual notation, dotted
+16 for IPv6, as Rust's `Ipv4Addr`/`Ipv6Addr` and Go's older `net.IP`
+store them. `v4` and `v6` build them from the usual notation, dotted
 octets for IPv4 and eight 16-bit groups for IPv6. A zone goes with the IPv6
 address, as in Go's `netip.Addr`. Lemma, proved: `parse_ip` reads back what
 `display` writes. Addresses are ordinary data, comparable with `==` and
