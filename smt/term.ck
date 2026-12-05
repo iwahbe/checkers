@@ -554,7 +554,9 @@ fn bound_sorts sig env bs -> r : sig~Sig, env~List Sort, bs~List (Name, Term), r
 export fn sort_cost sig env t -> n : sig~Sig, env~List Sort, t~Term, n~Nat
     (sorted sig env t).cost
 
-record Sorted
+# A term's sort (`sort_of`'s, `sorted` says) with what finding it cost
+# (`sort_cost`'s, which is defined as this).
+export record Sorted
     sort~Result Problem Sort
     cost~Nat
 
@@ -562,7 +564,7 @@ record SortedAll
     sorts~Result Problem (List Sort)
     cost~Nat
 
-fn sorted sig env t -> r : sig~Sig, env~List Sort, t~Term, r~Sorted
+export fn sorted sig env t -> r : sig~Sig, env~List Sort, t~Term, r~Sorted, r.sort == sort_of sig env t
     match t
         Var i          ->
             match list.head (list.drop i env)
@@ -593,7 +595,7 @@ fn sorted sig env t -> r : sig~Sig, env~List Sort, t~Term, r~Sorted
                         Err e -> Sorted (Err e) (checking + b.cost)
                 Err e -> Sorted (Err e) checking
 
-fn sorted_all sig env ts -> r : sig~Sig, env~List Sort, ts~List Term, r~SortedAll
+fn sorted_all sig env ts -> r : sig~Sig, env~List Sort, ts~List Term, r~SortedAll, r.sorts == sorts_of sig env ts
     match ts
         []        -> SortedAll (Ok []) 0
         t :: rest ->
@@ -606,7 +608,8 @@ fn sorted_all sig env ts -> r : sig~Sig, env~List Sort, ts~List Term, r~SortedAl
                         Err e -> SortedAll (Err e) (a.cost + more.cost)
                 Err e -> SortedAll (Err e) a.cost
 
-fn sorted_binds sig env bs -> r : sig~Sig, env~List Sort, bs~List (Name, Term), r~SortedAll
+fn sorted_binds sig env bs -> r : sig~Sig, env~List Sort, bs~List (Name, Term), r~SortedAll,
+                                  r.sorts == bound_sorts sig env bs
     match bs
         []             -> SortedAll (Ok []) 0
         (_, t) :: rest ->
@@ -625,7 +628,7 @@ fn sorted_binds sig env bs -> r : sig~Sig, env~List Sort, bs~List (Name, Term), 
 # field's size times the arguments'); for a selector, finding it and its
 # field's sort instantiated; for a constant array or an empty sequence,
 # checking its sort.
-fn apply_cost sig h found -> n : sig~Sig, h~Head, found~List Sort, n~Nat
+export fn apply_cost sig h found -> n : sig~Sig, h~Head, found~List Sort, n~Nat
     let compared = sort_sizes found
     match h
         Con d k args ->

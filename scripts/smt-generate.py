@@ -3,7 +3,7 @@
 
     scripts/smt-generate.py OURS COUNT [SEED]
 
-Writes COUNT random queries in the subset `ckc` writes, an eighth of each
+Writes COUNT random queries in the subset `ckc` writes, a tenth of each
 kind: propositional (Boolean constants under `and`, `or`, `not`, `=>`, `ite`
 and `=`); also with `let` and with uninterpreted functions and integer
 comparisons as atoms (an atom under a `let` is one of its own); equalities
@@ -22,7 +22,18 @@ the equalities arithmetic takes from the e-graph); and sequence lengths
 (`lengths`: sequences of integers, their units and concatenations,
 nested, and atoms that compare their lengths with each other and with
 numerals or equate a sequence with such a term, for the length steps,
-#986). It answers each with
+#986); and division by numerals (`divisions`: integer constants, their
+`div` and `mod` by nonzero numerals, negative ones too, compared with
+each other and with numerals, for the division steps, #986); and division
+by terms (`quotients`: integer constants, their `div` and `mod` by each
+other and by sums, compared with each other, with the divisors and with
+numerals, for the steps by a term, #986); and products of two terms
+(`products`: integer constants, their products, compared with each
+other, with the factors and with numerals, under facts that bound the
+factors, for the product steps, #986); and `ite`
+terms (`ites`: integer constants and `ite`s of them, nested, under
+conditions that compare them, in sums and comparisons, for the `ite`
+steps, #986). It answers each with
 OURS (`smt/main.ck` built: `OURS < QUERY`) and with `z3 -in`, prints how
 many got each pair of answers, and exits 1, printing those queries, if
 OURS answered `unsat` where Z3 did not; if, for a propositional, an
@@ -36,7 +47,10 @@ and an exchange query needs no other); or if `OURS why` doesn't say
 `unsat` and OURS doesn't is counted, not an error: the datatype steps
 leave out that some tester holds and acyclicity (`x` is never
 `(cons a x)`); nor is a linear query, which may have only a rational
-solution, nor a lengths query, which may too. For each query OURS refutes it also asks `OURS why` how many
+solution, nor a lengths, a divisions, a quotients or an `ites` query, which
+may too; nor a products query, as the product steps give only bounds of
+a product (not its value where the factors' are known, nor its strict
+sign). For each query OURS refutes it also asks `OURS why` how many
 clauses the refutation learned (none when unit propagation alone refutes
 it; at least one when the search needed a decision), and prints how many
 needed one and the largest refutations.
@@ -343,6 +357,150 @@ def lengths_query(rng):
     return "\n".join(lines) + "\n"
 
 
+def divisions_query(rng):
+    """Division by numerals: `(div x k)` and `(mod x k)` for integer
+    constants `x` and nonzero numerals `k`, negative ones written
+    `(- n)`, in sums compared with each other and with numerals."""
+    xs = [f"x{i}" for i in range(rng.randint(1, 3))]
+    lines = ["(set-logic ALL)"] + [f"(declare-const {n} Int)" for n in xs]
+
+    def num(c):
+        return f"(- {-c})" if c < 0 else str(c)
+
+    def term():
+        k = rng.random()
+        if k < 0.25:
+            return rng.choice(xs)
+        d = num(rng.choice([2, 3, 5, 7, -2, -3]))
+        return f"({'div' if k < 0.6 else 'mod'} {rng.choice(xs)} {d})"
+
+    def side():
+        t = term()
+        if rng.random() < 0.3:
+            c = rng.choice([2, 3, -2])
+            t = f"(* {num(c)} {t})"
+        return f"(+ {t} {term()})" if rng.random() < 0.3 else t
+
+    atoms = []
+    for _ in range(rng.randint(2, 6)):
+        rhs = num(rng.randint(-6, 8)) if rng.random() < 0.6 else side()
+        atoms.append(f"({rng.choice(['<=', '<', '>=', '>', '='])} {side()} {rhs})")
+    facts = [formula(rng, atoms, rng.randint(0, 2), False) for _ in range(rng.randint(1, 4))]
+    for fct in facts:
+        lines.append(f"(assert {fct})")
+    lines.append(f"(assert (not {formula(rng, atoms, rng.randint(0, 2), False)}))")
+    lines.append("(check-sat)")
+    return "\n".join(lines) + "\n"
+
+
+def quotients_query(rng):
+    """Division by terms: `(div x y)` and `(mod x y)` for integer
+    constants `x` and divisors that are constants or sums of them (never
+    numerals), in sums compared with each other, with the divisors and
+    with numerals."""
+    xs = [f"x{i}" for i in range(rng.randint(2, 4))]
+    lines = ["(set-logic ALL)"] + [f"(declare-const {n} Int)" for n in xs]
+
+    def num(c):
+        return f"(- {-c})" if c < 0 else str(c)
+
+    def divisor():
+        return rng.choice(xs) if rng.random() < 0.7 else f"(+ {rng.choice(xs)} {rng.choice(xs)})"
+
+    def term():
+        k = rng.random()
+        if k < 0.25:
+            return rng.choice(xs)
+        return f"({'div' if k < 0.5 else 'mod'} {rng.choice(xs)} {divisor()})"
+
+    def side():
+        t = term()
+        return f"(+ {t} {term()})" if rng.random() < 0.3 else t
+
+    atoms = []
+    for _ in range(rng.randint(2, 6)):
+        r = rng.random()
+        rhs = num(rng.randint(-4, 6)) if r < 0.4 else divisor() if r < 0.7 else f"(- {divisor()})" if r < 0.8 else side()
+        atoms.append(f"({rng.choice(['<=', '<', '>=', '>', '='])} {side()} {rhs})")
+    for _ in range(rng.randint(0, 2)):
+        atoms.append(f"({rng.choice(['<', '>', '='])} {divisor()} 0)")
+    facts = [formula(rng, atoms, rng.randint(0, 2), False) for _ in range(rng.randint(1, 4))]
+    for fct in facts:
+        lines.append(f"(assert {fct})")
+    lines.append(f"(assert (not {formula(rng, atoms, rng.randint(0, 2), False)}))")
+    lines.append("(check-sat)")
+    return "\n".join(lines) + "\n"
+
+
+def products_query(rng):
+    """Products of two terms: `(* x y)` for integer constants `x` and `y`,
+    in sums compared with each other, with the constants and with
+    numerals, beside facts that compare the constants with 0 and 1."""
+    xs = [f"x{i}" for i in range(rng.randint(2, 3))]
+    lines = ["(set-logic ALL)"] + [f"(declare-const {n} Int)" for n in xs]
+
+    def num(c):
+        return f"(- {-c})" if c < 0 else str(c)
+
+    def term():
+        if rng.random() < 0.3:
+            return rng.choice(xs)
+        return f"(* {rng.choice(xs)} {rng.choice(xs)})"
+
+    def side():
+        t = term()
+        return f"(+ {t} {term()})" if rng.random() < 0.3 else t
+
+    atoms = []
+    for _ in range(rng.randint(2, 5)):
+        r = rng.random()
+        rhs = num(rng.randint(-4, 6)) if r < 0.5 else rng.choice(xs) if r < 0.8 else side()
+        atoms.append(f"({rng.choice(['<=', '<', '>=', '>', '='])} {side()} {rhs})")
+    for _ in range(rng.randint(1, 3)):
+        atoms.append(f"({rng.choice(['<', '<=', '>', '>=', '='])} {rng.choice(xs)} {rng.choice(['0', '1', '(- 1)'])})")
+    facts = [formula(rng, atoms, rng.randint(0, 1), False) for _ in range(rng.randint(1, 4))]
+    for fct in facts:
+        lines.append(f"(assert {fct})")
+    lines.append(f"(assert (not {formula(rng, atoms, rng.randint(0, 2), False)}))")
+    lines.append("(check-sat)")
+    return "\n".join(lines) + "\n"
+
+
+def ites_query(rng):
+    """`ite` terms: integer constants and `ite`s of them (nested up to
+    twice), each under a condition that compares constants, in sums and
+    comparisons with each other and with numerals."""
+    xs = [f"x{i}" for i in range(rng.randint(1, 3))]
+    lines = ["(set-logic ALL)"] + [f"(declare-const {n} Int)" for n in xs]
+
+    def num(c):
+        return f"(- {-c})" if c < 0 else str(c)
+
+    def cond():
+        return f"({rng.choice(['<=', '<', '>=', '>', '='])} {rng.choice(xs)} {rng.choice(xs + [num(rng.randint(-3, 5))])})"
+
+    def term(depth):
+        k = rng.random()
+        if depth == 0 or k < 0.35:
+            return rng.choice(xs) if rng.random() < 0.7 else num(rng.randint(-3, 5))
+        return f"(ite {cond()} {term(depth - 1)} {term(depth - 1)})"
+
+    def side():
+        t = term(2)
+        return f"(+ {t} {term(1)})" if rng.random() < 0.3 else t
+
+    atoms = []
+    for _ in range(rng.randint(2, 6)):
+        rhs = num(rng.randint(-4, 8)) if rng.random() < 0.6 else side()
+        atoms.append(f"({rng.choice(['<=', '<', '>=', '>', '='])} {side()} {rhs})")
+    facts = [formula(rng, atoms, rng.randint(0, 2), False) for _ in range(rng.randint(1, 4))]
+    for fct in facts:
+        lines.append(f"(assert {fct})")
+    lines.append(f"(assert (not {formula(rng, atoms, rng.randint(0, 2), False)}))")
+    lines.append("(check-sat)")
+    return "\n".join(lines) + "\n"
+
+
 def main():
     if len(sys.argv) not in (3, 4):
         print(__doc__, file=sys.stderr)
@@ -351,9 +509,12 @@ def main():
     rng = random.Random(int(sys.argv[3]) if len(sys.argv) == 4 else 0)
     pairs = {}
     bad = []
-    kinds = ["propositional", "functions", "equality", "datatypes", "difference", "linear", "exchange", "lengths"]
+    kinds = ["propositional", "functions", "equality", "datatypes", "difference", "linear", "exchange", "lengths",
+             "divisions", "quotients", "products", "ites"]
     makers = {"equality": equality_query, "datatypes": datatype_query, "difference": difference_query,
-              "linear": linear_query, "exchange": exchange_query, "lengths": lengths_query}
+              "linear": linear_query, "exchange": exchange_query, "lengths": lengths_query,
+              "divisions": divisions_query, "quotients": quotients_query, "products": products_query,
+              "ites": ites_query}
     learned = {k: [] for k in kinds}
     for i in range(count):
         kind = kinds[i % len(kinds)]

@@ -3120,6 +3120,432 @@ lemma lengths_value low mode c m env senv xs : low~Lower, mode~Mode, c~Context, 
                                     Err _ -> auto
                     Err _ -> auto
 
+# ── Division by a numeral ────────────────────────────────────────────────────
+# What `smt.cert`'s division steps (`DivMod`, `ModNonneg`, `ModBelow`)
+# rely on: each step's one atom is true wherever it has a value. By a
+# nonzero `k`, `div` and `mod` are Checkers' `/` and `%` (`prim`), which
+# are Euclidean, so these hold in every model; the model's `div_zero` and
+# `mod_zero` never enter, and `checks_sound` needs no premise for them.
+
+# The integer `k` as a numeral: `k`, or `(- n)` where `k` is `-n`.
+export transparent fn numeral k -> t : k~Int, t~Term
+    if k >= 0 then App (Num k) [] else App (Prim Neg) [App (Num (0 - k)) []]
+
+# `(div x k)` and `(mod x k)`, `k` a numeral.
+export transparent fn div_of x k -> t : x~Term, k~Int, t~Term
+    App (Prim Div) [x, numeral k]
+
+export transparent fn mod_of x k -> t : x~Term, k~Int, t~Term
+    App (Prim Mod) [x, numeral k]
+
+# `(= x (+ (* k (div x k)) (mod x k)))`.
+export transparent fn div_mod_atom x k -> t : x~Term, k~Int, t~Term
+    App (Prim Eq) [x, App (Prim Add) [App (Prim Mul) [numeral k, div_of x k], mod_of x k]]
+
+# `(>= (mod x k) 0)`.
+export transparent fn mod_nonneg_atom x k -> t : x~Term, k~Int, t~Term
+    App (Prim Ge) [mod_of x k, App (Num 0) []]
+
+# `(<= (mod x k) n)`, `n` the numeral `|k| - 1`.
+export transparent fn mod_below_atom x k -> t : x~Term, k~Int, k != 0, t~Term
+    App (Prim Le) [mod_of x k, App (Num (if k > 0 then k - 1 else 0 - k - 1)) []]
+
+# `x` is `k` times its quotient by `k` plus its remainder, wherever the
+# atom has a value.
+export lemma div_mod c m x k : c~Context, m~Model, x~Term, k~Int, k != 0, has_value c m (div_mod_atom x k)
+    ensures holds c m (div_mod_atom x k)
+    proof
+        have eval_is c m (div_mod_atom x k)
+        have div_mod_value (level AsGiven c m m.fuel) AsGiven c m [] [] x k
+
+# A remainder by a nonzero `k` is never negative, wherever the atom has a
+# value.
+export lemma mod_nonneg c m x k : c~Context, m~Model, x~Term, k~Int, k != 0, has_value c m (mod_nonneg_atom x k)
+    ensures holds c m (mod_nonneg_atom x k)
+    proof
+        have eval_is c m (mod_nonneg_atom x k)
+        have mod_nonneg_value (level AsGiven c m m.fuel) AsGiven c m [] [] x k
+
+# A remainder by a nonzero `k` is at most `|k| - 1`, wherever the atom has
+# a value.
+export lemma mod_below c m x k : c~Context, m~Model, x~Term, k~Int, k != 0, has_value c m (mod_below_atom x k)
+    ensures holds c m (mod_below_atom x k)
+    proof
+        have eval_is c m (mod_below_atom x k)
+        have mod_below_value (level AsGiven c m m.fuel) AsGiven c m [] [] x k
+
+lemma numeral_value low mode c m env senv k : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
+                                              senv~List Sort, k~Int
+    ensures value low mode c m env senv (numeral k) == Ok (Integer k)
+    proof
+        if k >= 0
+            have num_value low mode c m env senv k
+        else
+            have num_value low mode c m env senv (0 - k)
+            have app_value low mode c m env senv (Prim Neg) [App (Num (0 - k)) []]
+
+# The values of `(div x k)` and `(mod x k)`, where `x` has an integer one.
+lemma quotient_value low mode c m env senv x k : low~Lower, mode~Mode, c~Context, m~Model,
+                                                 env~List (Result Unknown Value), senv~List Sort, x~Term, k~Int, k != 0
+    ensures match value low mode c m env senv x
+        Ok (Integer n) -> value low mode c m env senv (div_of x k) == Ok (Integer (n / k))
+                          and value low mode c m env senv (mod_of x k) == Ok (Integer (n % k))
+        _              -> True
+    proof
+        have numeral_value low mode c m env senv k
+        have app_value low mode c m env senv (Prim Div) [x, numeral k]
+        have app_value low mode c m env senv (Prim Mod) [x, numeral k]
+
+lemma div_mod_value low mode c m env senv x k : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
+                                                senv~List Sort, x~Term, k~Int, k != 0
+    ensures match value low mode c m env senv (div_mod_atom x k)
+        Ok v  -> v == Truth True
+        Err _ -> True
+    proof
+        have numeral_value low mode c m env senv k
+        have quotient_value low mode c m env senv x k
+        have app_value low mode c m env senv (Prim Mul) [numeral k, div_of x k]
+        have app_value low mode c m env senv (Prim Add) [App (Prim Mul) [numeral k, div_of x k], mod_of x k]
+        have app_value low mode c m env senv (Prim Eq) [x, App (Prim Add) [App (Prim Mul) [numeral k, div_of x k], mod_of x k]]
+        match value low mode c m env senv x
+            Ok (Integer n) ->
+                let q = App (Prim Mul) [numeral k, div_of x k]
+                let sum = App (Prim Add) [q, mod_of x k]
+                have value low mode c m env senv (div_of x k) == Ok (Integer (n / k))
+                have value low mode c m env senv (mod_of x k) == Ok (Integer (n % k))
+                have value low mode c m env senv q == Ok (Integer (k * (n / k)))
+                have value low mode c m env senv sum == Ok (Integer (k * (n / k) + n % k))
+                have euclid n k
+            _              -> auto
+
+# Checkers' `/` and `%` are Euclidean: by a nonzero `k`, `n` is `k` times
+# its quotient plus its remainder.
+lemma euclid n k : n~Int, k~Int, k != 0
+    ensures n == k * (n / k) + n % k
+
+lemma mod_nonneg_value low mode c m env senv x k : low~Lower, mode~Mode, c~Context, m~Model,
+                                                   env~List (Result Unknown Value), senv~List Sort, x~Term, k~Int, k != 0
+    ensures match value low mode c m env senv (mod_nonneg_atom x k)
+        Ok v  -> v == Truth True
+        Err _ -> True
+    proof
+        have quotient_value low mode c m env senv x k
+        have num_value low mode c m env senv 0
+        have app_value low mode c m env senv (Prim Ge) [mod_of x k, App (Num 0) []]
+
+lemma mod_below_value low mode c m env senv x k : low~Lower, mode~Mode, c~Context, m~Model,
+                                                  env~List (Result Unknown Value), senv~List Sort, x~Term, k~Int, k != 0
+    ensures match value low mode c m env senv (mod_below_atom x k)
+        Ok v  -> v == Truth True
+        Err _ -> True
+    proof
+        let n = if k > 0 then k - 1 else 0 - k - 1
+        have quotient_value low mode c m env senv x k
+        have num_value low mode c m env senv n
+        have app_value low mode c m env senv (Prim Le) [mod_of x k, App (Num n) []]
+
+# ── Division by a term ───────────────────────────────────────────────────────
+# What `smt.cert`'s steps for a remainder by any term (`ModNonnegBy`,
+# `ModBelowPos`, `ModBelowNeg`) rely on: where `k`'s value isn't 0, a
+# remainder by `k` is Checkers' `%` (`prim`), which is Euclidean. Each
+# step's clause has an atom true wherever `k` could be 0, so the model's
+# `mod_zero` never enters.
+
+# `(mod x k)`, `k` any term.
+export transparent fn mod_by x k -> t : x~Term, k~Term, t~Term
+    App (Prim Mod) [x, k]
+
+# `(>= (mod x k) 0)`.
+export transparent fn mod_by_nonneg_atom x k -> t : x~Term, k~Term, t~Term
+    App (Prim Ge) [mod_by x k, App (Num 0) []]
+
+# `(< (mod x k) k)`.
+export transparent fn mod_by_below_pos_atom x k -> t : x~Term, k~Term, t~Term
+    App (Prim Lt) [mod_by x k, k]
+
+# `(< (mod x k) (- k))`.
+export transparent fn mod_by_below_neg_atom x k -> t : x~Term, k~Term, t~Term
+    App (Prim Lt) [mod_by x k, App (Prim Neg) [k]]
+
+# Where `(mod x k)` has a value and `k`'s isn't 0, `x` and `k` are integers
+# and the value is `x % k`.
+lemma mod_by_meaning c m x k r : c~Context, m~Model, x~Term, k~Term, r~Value, eval c m (mod_by x k) == Ok r
+    ensures match (eval c m x, eval c m k)
+        (Ok (Integer n), Ok (Integer d)) -> d == 0 or r == Integer (n % d)
+        _                                -> False
+    proof
+        let sig = term.signature c
+        have eval_is c m (mod_by x k)
+        have term.sort_of_app sig [] (Prim Mod) [x, k]
+        have term.sorts_of_cons sig [] x [k]
+        have term.sorts_of_cons sig [] k []
+        have eval_is c m x
+        have eval_is c m k
+        match (term.sort_of sig [] x, term.sort_of sig [] k)
+            (Ok _, Ok _) ->
+                have closed c x and closed c k
+                have mod_by_value (level AsGiven c m m.fuel) AsGiven c m [] [] x k r
+            _            -> auto
+
+lemma mod_by_value low mode c m env senv x k r : low~Lower, mode~Mode, c~Context, m~Model,
+                                                 env~List (Result Unknown Value), senv~List Sort, x~Term, k~Term,
+                                                 r~Value, value low mode c m env senv (mod_by x k) == Ok r
+    ensures match (value low mode c m env senv x, value low mode c m env senv k)
+        (Ok (Integer n), Ok (Integer d)) -> d == 0 or r == Integer (n % d)
+        _                                -> False
+    proof
+        have app_value low mode c m env senv (Prim Mod) [x, k]
+        match (value low mode c m env senv x, value low mode c m env senv k)
+            (Ok (Integer _), Ok (Integer _)) -> auto
+            _                                -> auto
+
+# A remainder by `k` is at least 0 where `k` isn't 0.
+export lemma mod_by_nonneg c m x k : c~Context, m~Model, x~Term, k~Term, has_value c m (mod_by_nonneg_atom x k),
+                                     boolean c (App (Prim Eq) [k, App (Num 0) []]),
+                                     has_value c m (App (Prim Eq) [k, App (Num 0) []]),
+                                     not (holds c m (App (Prim Eq) [k, App (Num 0) []]))
+    ensures holds c m (mod_by_nonneg_atom x k)
+    proof
+        let z = App (Num 0) []
+        have has_value_def c m (mod_by_nonneg_atom x k)
+        have has_value_def c m (App (Prim Eq) [k, z])
+        let Ok v = eval c m (mod_by_nonneg_atom x k)
+        have int_meaning c m Ge (mod_by x k) z v
+        let Ok u = eval c m z
+        have num_meaning c m 0 u
+        let Ok r = eval c m (mod_by x k)
+        have mod_by_meaning c m x k r
+        have eq_meaning c m k z
+
+# A remainder by `k` is below `k` where `k` is positive.
+export lemma mod_by_below_pos c m x k : c~Context, m~Model, x~Term, k~Term, has_value c m (mod_by_below_pos_atom x k),
+                                        has_value c m (App (Prim Le) [k, App (Num 0) []]),
+                                        not (holds c m (App (Prim Le) [k, App (Num 0) []]))
+    ensures holds c m (mod_by_below_pos_atom x k)
+    proof
+        let z = App (Num 0) []
+        have has_value_def c m (mod_by_below_pos_atom x k)
+        have has_value_def c m (App (Prim Le) [k, z])
+        let Ok v = eval c m (mod_by_below_pos_atom x k)
+        let Ok w = eval c m (App (Prim Le) [k, z])
+        have int_meaning c m Lt (mod_by x k) k v
+        have int_meaning c m Le k z w
+        let Ok u = eval c m z
+        have num_meaning c m 0 u
+        let Ok r = eval c m (mod_by x k)
+        have mod_by_meaning c m x k r
+
+# A remainder by `k` is below `-k` where `k` is negative.
+export lemma mod_by_below_neg c m x k : c~Context, m~Model, x~Term, k~Term, has_value c m (mod_by_below_neg_atom x k),
+                                        has_value c m (App (Prim Ge) [k, App (Num 0) []]),
+                                        not (holds c m (App (Prim Ge) [k, App (Num 0) []]))
+    ensures holds c m (mod_by_below_neg_atom x k)
+    proof
+        let z = App (Num 0) []
+        let nk = App (Prim Neg) [k]
+        have has_value_def c m (mod_by_below_neg_atom x k)
+        have has_value_def c m (App (Prim Ge) [k, z])
+        let Ok v = eval c m (mod_by_below_neg_atom x k)
+        let Ok w = eval c m (App (Prim Ge) [k, z])
+        have int_meaning c m Lt (mod_by x k) nk v
+        have int_meaning c m Ge k z w
+        let Ok u = eval c m z
+        have num_meaning c m 0 u
+        let Ok r = eval c m (mod_by x k)
+        have mod_by_meaning c m x k r
+        let Ok y = eval c m nk
+        have neg_meaning c m k y
+
+# ── Products of two terms ────────────────────────────────────────────────────
+# What `smt.cert`'s steps for a product of any two terms (`MulNonneg`,
+# `MulNonpos`, `MulMixed`, `MulMixedRev`, `MulAtLeastRight`,
+# `MulAtLeastLeft`) rely on: `*` is `int_op`'s `Mul`, total, so each
+# step's clause holds in every model where its atoms have values: where
+# its first two atoms (bounds of `x` and `y`) are false, its last holds.
+
+# `(* x y)`, `x` and `y` any terms.
+export transparent fn mul_of x y -> t : x~Term, y~Term, t~Term
+    App (Prim Mul) [x, y]
+
+# A product is at least 0 where neither factor is negative.
+export lemma mul_nonneg c m x y : c~Context, m~Model, x~Term, y~Term, has_value c m (App (Prim Ge) [mul_of x y, App (Num 0) []]),
+                                  has_value c m (App (Prim Lt) [x, App (Num 0) []]), not (holds c m (App (Prim Lt) [x, App (Num 0) []])),
+                                  has_value c m (App (Prim Lt) [y, App (Num 0) []]), not (holds c m (App (Prim Lt) [y, App (Num 0) []]))
+    ensures holds c m (App (Prim Ge) [mul_of x y, App (Num 0) []])
+    proof
+        have has_value_def c m (App (Prim Ge) [mul_of x y, App (Num 0) []])
+        have has_value_def c m (App (Prim Lt) [x, App (Num 0) []])
+        have has_value_def c m (App (Prim Lt) [y, App (Num 0) []])
+        let Ok v = eval c m (App (Prim Ge) [mul_of x y, App (Num 0) []])
+        let Ok w1 = eval c m (App (Prim Lt) [x, App (Num 0) []])
+        let Ok w2 = eval c m (App (Prim Lt) [y, App (Num 0) []])
+        have int_meaning c m Ge (mul_of x y) (App (Num 0) []) v
+        have int_meaning c m Lt x (App (Num 0) []) w1
+        have int_meaning c m Lt y (App (Num 0) []) w2
+        let Ok u0 = eval c m (App (Num 0) [])
+        have num_meaning c m 0 u0
+        let Ok r = eval c m (mul_of x y)
+        have int_meaning c m Mul x y r
+
+# A product is at least 0 where neither factor is positive.
+export lemma mul_nonpos c m x y : c~Context, m~Model, x~Term, y~Term, has_value c m (App (Prim Ge) [mul_of x y, App (Num 0) []]),
+                                  has_value c m (App (Prim Gt) [x, App (Num 0) []]), not (holds c m (App (Prim Gt) [x, App (Num 0) []])),
+                                  has_value c m (App (Prim Gt) [y, App (Num 0) []]), not (holds c m (App (Prim Gt) [y, App (Num 0) []]))
+    ensures holds c m (App (Prim Ge) [mul_of x y, App (Num 0) []])
+    proof
+        have has_value_def c m (App (Prim Ge) [mul_of x y, App (Num 0) []])
+        have has_value_def c m (App (Prim Gt) [x, App (Num 0) []])
+        have has_value_def c m (App (Prim Gt) [y, App (Num 0) []])
+        let Ok v = eval c m (App (Prim Ge) [mul_of x y, App (Num 0) []])
+        let Ok w1 = eval c m (App (Prim Gt) [x, App (Num 0) []])
+        let Ok w2 = eval c m (App (Prim Gt) [y, App (Num 0) []])
+        have int_meaning c m Ge (mul_of x y) (App (Num 0) []) v
+        have int_meaning c m Gt x (App (Num 0) []) w1
+        have int_meaning c m Gt y (App (Num 0) []) w2
+        let Ok u0 = eval c m (App (Num 0) [])
+        have num_meaning c m 0 u0
+        let Ok r = eval c m (mul_of x y)
+        have int_meaning c m Mul x y r
+
+# A product is at most 0 where `x` isn't negative and `y` isn't positive.
+export lemma mul_mixed c m x y : c~Context, m~Model, x~Term, y~Term, has_value c m (App (Prim Le) [mul_of x y, App (Num 0) []]),
+                                 has_value c m (App (Prim Lt) [x, App (Num 0) []]), not (holds c m (App (Prim Lt) [x, App (Num 0) []])),
+                                 has_value c m (App (Prim Gt) [y, App (Num 0) []]), not (holds c m (App (Prim Gt) [y, App (Num 0) []]))
+    ensures holds c m (App (Prim Le) [mul_of x y, App (Num 0) []])
+    proof
+        have has_value_def c m (App (Prim Le) [mul_of x y, App (Num 0) []])
+        have has_value_def c m (App (Prim Lt) [x, App (Num 0) []])
+        have has_value_def c m (App (Prim Gt) [y, App (Num 0) []])
+        let Ok v = eval c m (App (Prim Le) [mul_of x y, App (Num 0) []])
+        let Ok w1 = eval c m (App (Prim Lt) [x, App (Num 0) []])
+        let Ok w2 = eval c m (App (Prim Gt) [y, App (Num 0) []])
+        have int_meaning c m Le (mul_of x y) (App (Num 0) []) v
+        have int_meaning c m Lt x (App (Num 0) []) w1
+        have int_meaning c m Gt y (App (Num 0) []) w2
+        let Ok u0 = eval c m (App (Num 0) [])
+        have num_meaning c m 0 u0
+        let Ok r = eval c m (mul_of x y)
+        have int_meaning c m Mul x y r
+
+# A product is at most 0 where `x` isn't positive and `y` isn't negative.
+export lemma mul_mixed_rev c m x y : c~Context, m~Model, x~Term, y~Term, has_value c m (App (Prim Le) [mul_of x y, App (Num 0) []]),
+                                     has_value c m (App (Prim Gt) [x, App (Num 0) []]), not (holds c m (App (Prim Gt) [x, App (Num 0) []])),
+                                     has_value c m (App (Prim Lt) [y, App (Num 0) []]), not (holds c m (App (Prim Lt) [y, App (Num 0) []]))
+    ensures holds c m (App (Prim Le) [mul_of x y, App (Num 0) []])
+    proof
+        have has_value_def c m (App (Prim Le) [mul_of x y, App (Num 0) []])
+        have has_value_def c m (App (Prim Gt) [x, App (Num 0) []])
+        have has_value_def c m (App (Prim Lt) [y, App (Num 0) []])
+        let Ok v = eval c m (App (Prim Le) [mul_of x y, App (Num 0) []])
+        let Ok w1 = eval c m (App (Prim Gt) [x, App (Num 0) []])
+        let Ok w2 = eval c m (App (Prim Lt) [y, App (Num 0) []])
+        have int_meaning c m Le (mul_of x y) (App (Num 0) []) v
+        have int_meaning c m Gt x (App (Num 0) []) w1
+        have int_meaning c m Lt y (App (Num 0) []) w2
+        let Ok u0 = eval c m (App (Num 0) [])
+        have num_meaning c m 0 u0
+        let Ok r = eval c m (mul_of x y)
+        have int_meaning c m Mul x y r
+
+# A product is at least `y` where `x` is at least 1 and `y` isn't negative.
+export lemma mul_at_least_right c m x y : c~Context, m~Model, x~Term, y~Term, has_value c m (App (Prim Ge) [mul_of x y, y]),
+                                          has_value c m (App (Prim Lt) [x, App (Num 1) []]), not (holds c m (App (Prim Lt) [x, App (Num 1) []])),
+                                          has_value c m (App (Prim Lt) [y, App (Num 0) []]), not (holds c m (App (Prim Lt) [y, App (Num 0) []]))
+    ensures holds c m (App (Prim Ge) [mul_of x y, y])
+    proof
+        have has_value_def c m (App (Prim Ge) [mul_of x y, y])
+        have has_value_def c m (App (Prim Lt) [x, App (Num 1) []])
+        have has_value_def c m (App (Prim Lt) [y, App (Num 0) []])
+        let Ok v = eval c m (App (Prim Ge) [mul_of x y, y])
+        let Ok w1 = eval c m (App (Prim Lt) [x, App (Num 1) []])
+        let Ok w2 = eval c m (App (Prim Lt) [y, App (Num 0) []])
+        have int_meaning c m Ge (mul_of x y) y v
+        have int_meaning c m Lt x (App (Num 1) []) w1
+        have int_meaning c m Lt y (App (Num 0) []) w2
+        let Ok u0 = eval c m (App (Num 0) [])
+        have num_meaning c m 0 u0
+        let Ok u1 = eval c m (App (Num 1) [])
+        have num_meaning c m 1 u1
+        let Ok r = eval c m (mul_of x y)
+        have int_meaning c m Mul x y r
+
+# A product is at least `x` where `y` is at least 1 and `x` isn't negative.
+export lemma mul_at_least_left c m x y : c~Context, m~Model, x~Term, y~Term, has_value c m (App (Prim Ge) [mul_of x y, x]),
+                                         has_value c m (App (Prim Lt) [y, App (Num 1) []]), not (holds c m (App (Prim Lt) [y, App (Num 1) []])),
+                                         has_value c m (App (Prim Lt) [x, App (Num 0) []]), not (holds c m (App (Prim Lt) [x, App (Num 0) []]))
+    ensures holds c m (App (Prim Ge) [mul_of x y, x])
+    proof
+        have has_value_def c m (App (Prim Ge) [mul_of x y, x])
+        have has_value_def c m (App (Prim Lt) [y, App (Num 1) []])
+        have has_value_def c m (App (Prim Lt) [x, App (Num 0) []])
+        let Ok v = eval c m (App (Prim Ge) [mul_of x y, x])
+        let Ok w1 = eval c m (App (Prim Lt) [y, App (Num 1) []])
+        let Ok w2 = eval c m (App (Prim Lt) [x, App (Num 0) []])
+        have int_meaning c m Ge (mul_of x y) x v
+        have int_meaning c m Lt y (App (Num 1) []) w1
+        have int_meaning c m Lt x (App (Num 0) []) w2
+        let Ok u0 = eval c m (App (Num 0) [])
+        have num_meaning c m 0 u0
+        let Ok u1 = eval c m (App (Num 1) [])
+        have num_meaning c m 1 u1
+        let Ok r = eval c m (mul_of x y)
+        have int_meaning c m Mul x y r
+
+# ── `ite` terms ──────────────────────────────────────────────────────────────
+# What `smt.cert`'s `ite` steps (`IteThen`, `IteElse`) rely on: an `ite`
+# term is its first branch's value where its condition is true and its
+# second's where it is false, at any sort (`ite_meaning` is the `Bool`
+# case, through `term.structure`).
+
+# `(ite p a b)`.
+export transparent fn ite_of p a b -> t : p~Term, a~Term, b~Term, t~Term
+    App (Prim Ite) [p, a, b]
+
+# Where `p` is true, a closed `(ite p a b)` (one with a sort) is `a`.
+export lemma ite_then c m p a b s : c~Context, m~Model, p~Term, a~Term, b~Term, s~Sort,
+                                    term.sort_of (term.signature c) [] (ite_of p a b) == Ok s, holds c m p
+    ensures eval c m (ite_of p a b) == eval c m a
+    proof
+        have ite_closed c m p a b s
+        have holds_is c m p
+        have bool_of (eval c m p)
+        have choose_of (as_bool (eval c m p)) (eval c m a) (eval c m b)
+
+# Where `p` is false, a closed `(ite p a b)` is `b`.
+export lemma ite_else c m p a b s : c~Context, m~Model, p~Term, a~Term, b~Term, s~Sort,
+                                    term.sort_of (term.signature c) [] (ite_of p a b) == Ok s, fails c m p
+    ensures eval c m (ite_of p a b) == eval c m b
+    proof
+        have ite_closed c m p a b s
+        have holds_is c m p
+        have bool_of (eval c m p)
+        have choose_of (as_bool (eval c m p)) (eval c m a) (eval c m b)
+
+# A closed `(ite p a b)`'s value is `choose`'s of its parts': `p`, `a`
+# and `b` are closed too, so `eval` is `value` at each.
+lemma ite_closed c m p a b s : c~Context, m~Model, p~Term, a~Term, b~Term, s~Sort,
+                               term.sort_of (term.signature c) [] (ite_of p a b) == Ok s
+    ensures eval c m (ite_of p a b) == choose (as_bool (eval c m p)) (eval c m a) (eval c m b)
+    proof
+        let sig = term.signature c
+        let t = ite_of p a b
+        have term.sort_of_app sig [] (Prim Ite) [p, a, b]
+        have term.sorts_of_cons sig [] p [a, b]
+        have term.sorts_of_cons sig [] a [b]
+        have term.sorts_of_cons sig [] b []
+        let low = level AsGiven c m m.fuel
+        have closed c t
+        have closed c p and closed c a and closed c b
+        have eval_is c m t
+        have eval_is c m p
+        have eval_is c m a
+        have eval_is c m b
+        have eval c m t == value low AsGiven c m [] [] t
+        have eval c m p == value low AsGiven c m [] [] p
+        have eval c m a == value low AsGiven c m [] [] a
+        have eval c m b == value low AsGiven c m [] [] b
+        have ite_value low AsGiven c m [] [] p a b
+
 # Congruence: one head applied to arguments of the same sorts, whose
 # values (or lack of one) are the same, gives the same value (or the same
 # lack of one).
