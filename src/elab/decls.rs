@@ -3481,11 +3481,15 @@ impl Elab {
         // Its type equations hold in the body (#209).
         self.givens.clear();
         let mut eqs: Vec<(Val, Val, String)> = sig.teqs.iter().map(|q| (eval(&self.g, &env, &q.lhs), eval(&self.g, &env, &q.rhs), q.text.clone())).collect();
+        let written = eqs.clone();
         for t in &sig.ty_teqs {
             let at = crate::core::Env::from(t.args.iter().map(|a| eval(&self.g, &env, a)).collect::<Vec<_>>());
             eqs.push((eval(&self.g, &at, &t.q.lhs), eval(&self.g, &at, &t.q.rhs), t.q.text.clone()));
         }
         self.assume_teqs(eqs);
+        // The dictionaries its own equations make the same.
+        let dicts = self.clause_dict_teqs(&sig.cx, &written);
+        self.assume_dict_teqs(dicts);
         for (k, p) in sig.preds.iter().enumerate().filter(|(_, p)| !p.is_post) {
             let v = self.stated(|| eval(&self.g, &env, &p.tm));
             if let Some((n, _)) = sig.hyps.iter().find(|(_, i)| *i == k) {

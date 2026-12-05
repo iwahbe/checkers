@@ -66,6 +66,8 @@ enum Exact {
     Bytes,
     /// `std.prelude.array_rest`: the slice after the first element.
     ArrayRest,
+    /// `std.prelude.array_slice`: the elements from `i` to `j`, a slice.
+    ArraySlice,
     /// `std.bytes.matches_at`: the Rust primitive, exactly.
     MatchesAt,
     /// `std.array.set`: the elements before the one set, it, and those
@@ -86,6 +88,7 @@ fn exact(e: &Elab, d: DefId) -> Option<Exact> {
         ("std.bag", "sum") => Exact::BagSum,
         ("std.utf8", "encode") | ("std.string", "bytes") => Exact::Bytes,
         ("std.prelude", "array_rest") => Exact::ArrayRest,
+        ("std.prelude", "array_slice") => Exact::ArraySlice,
         ("std.bytes", "matches_at") => Exact::MatchesAt,
         ("std.array", "set") => Exact::ArraySet,
         ("std.prelude", "size") => Exact::Size,
@@ -1417,7 +1420,10 @@ impl<'a> Builder<'a> {
     /// instances), translating it in an empty builder, so replaying it is
     /// enough wherever it is used.
     fn define_shared(&mut self, inst: &Inst) -> Tx<Defn> {
-        let Some(defs) = self.defs else { return self.define(inst) };
+        // Under type equations (`reps`, #209) a class's type is written as
+        // its representative, so a dictionary's sort, and every definition
+        // over it, differs from the module's other queries': not shared.
+        let Some(defs) = self.defs.filter(|_| self.reps.is_empty()) else { return self.define(inst) };
         let found = defs.0.borrow().get(inst).cloned();
         let (r, d) = match found {
             Some(x) => x,
@@ -4290,6 +4296,8 @@ impl<'a> Builder<'a> {
                 }
                 self.term(&env2, b)
             }
+            // A known instance's clause's dictionary, made (`() -> d`):
+            // the dictionary it gives (`known_dict_field`).
             Tm::App(..) | Tm::Def(_) | Tm::Con(_) => self.app(env, t),
             Tm::ConApp(c, args) => {
                 let args: Vec<Tm> = args.clone();
@@ -5546,6 +5554,12 @@ impl<'a> Builder<'a> {
                 let xs = &vals[0];
                 return Ok((self.seq_extract(xs, "1", &format!("(- (seq.len {xs}) 1)")), rs));
             }
+            // Elements `i` to `j`, not `j`: the slice the runtime's
+            // primitive makes, so its elements are known.
+            Some(Exact::ArraySlice) => {
+                let (xs, i, j) = (&vals[0], &vals[1], &vals[2]);
+                return Ok((self.seq_extract(xs, i, &format!("(- {j} {i})")), rs));
+            }
             // `xs` with element `i` replaced by `x`: the elements before it,
             // `x`, and the elements after it, so each element of the result
             // is known (`index_parts`), and so is its length.
@@ -6483,6 +6497,9 @@ impl<'a> Builder<'a> {
 
     fn known_fun(&mut self, env: &[Ent], arg: &Tm) -> Option<String> {
         let arg = self.zonk(env.len(), arg);
+        if let Some(k) = self.made_known(env, &arg) {
+            return Some(k);
+        }
         if let Tm::Var(i) = &arg {
             return match self.resolve(env, *i).ok()? {
                 Ent::Known(k) => Some(k),
@@ -6526,6 +6543,45 @@ impl<'a> Builder<'a> {
             }
         };
         self.known.insert(key.clone(), arg);
+        Some(key)
+    }
+
+    /// `arg`, a clause's dictionary read from a known one (`d.$clause ()`,
+    /// `made_clause`): the dictionary the instance makes for it, known too
+    /// (`known_dict_field`). It is over the same arguments as `d`, where
+    /// `d` is an instance's function applied to them (`dict_args`).
+    fn made_known(&mut self, env: &[Ent], arg: &Tm) -> Option<String> {
+        let Tm::App(g, u, ..) = arg else { return None };
+        if !matches!(&**u, Tm::Tuple(v) if v.is_empty()) {
+            return None;
+        }
+        let Tm::Field(x, c, i, _) = &**g else { return None };
+        if !self.made_clause(*c, *i) {
+            return None;
+        }
+        let Tm::Var(v) = **x else { return None };
+        let Ok(Ent::Known(k)) = self.resolve(env, v) else { return None };
+        let tm = self.known.get(&k)?.clone();
+        let made = |d: &Tm| match crate::native::ir::known_dict_field(&self.e.g, d, *c, *i)? {
+            Tm::Lam(_, _, _, body) => Some(crate::core::rename_free(&body, 0, &|x| x - 1)),
+            _ => None,
+        };
+        if closed(&tm, 0) {
+            let d = made(&tm)?;
+            return if closed(&d, 0) { self.known_fun(&[], &d) } else { None };
+        }
+        // Over `d`'s arguments: the made dictionary must be an instance's
+        // function applied to them, in their order.
+        let (f, m) = dict_over_vars(&tm)?;
+        let ents = self.dict_args.get(&k)?.clone();
+        let d = made(&f)?;
+        let (dh, dargs) = d.spine();
+        if !matches!(dh, Tm::Def(_)) || dargs.len() != m || dargs.iter().enumerate().any(|(j, a)| !matches!(***a, Tm::Var(x) if x == m - 1 - j)) {
+            return None;
+        }
+        let key = format!("{k}#{}", i);
+        self.known.insert(key.clone(), d);
+        self.dict_args.insert(key.clone(), ents);
         Some(key)
     }
 

@@ -4375,6 +4375,71 @@ impl Elab {
     }
 }
 
+impl Elab {
+    /// Equations between dictionaries that the type equations given in a
+    /// body (`givens`) make (#209): where a class's type read from a
+    /// dictionary (`Seq.Piece s`) is a known type (`View s`), a clause the
+    /// class declares on it (`Seq Piece`) is that type's instance
+    /// (coherence), so reading the clause's dictionary is that instance's.
+    /// The instance first: it is the representative the prover sees.
+    pub fn clause_dict_teqs(&mut self, cx: &Cx, eqs: &[(Val, Val, String)]) -> Vec<(Val, Val, String)> {
+        // The signature's dictionaries, found: a class's type is read from one.
+        self.solve_instances(false);
+        let mut out = Vec::new();
+        // Over the locals and the result's slot, as the body's givens are.
+        let lvl = cx.lvl() + 1;
+        let env = crate::core::push(&cx.env, Val::var(cx.lvl()));
+        let mut given = Vec::new();
+        for l in cx.bound() {
+            if let Val::TyCon(c, a) = self.force(&cx.locals[l].ty) {
+                if self.class_defs.contains_key(&c) && !a.is_empty() {
+                    given.push((l, c, a.to_vec()));
+                }
+            }
+        }
+        for (a, b, text) in eqs {
+            for (read_ty, known) in [(a, b), (b, a)] {
+                if !matches!(self.shape(lvl, known), Shape::Known(..)) {
+                    continue;
+                }
+                // As the dictionary reads it, not as the equations show it.
+                let read_ty = &crate::core::force(&self.g, force_meta(&self.g, read_ty.clone()));
+                let Val::Neutral(_, sp) = read_ty else { continue };
+                let Some(Elim::Field(c, i)) = sp.last().cloned() else { continue };
+                if !self.g.is_type_field(c, i) {
+                    continue;
+                }
+                let Some(cd) = self.class_defs.get(&self.g.cons[c.0 as usize].ty) else { continue };
+                let classes: Vec<TyId> = cd.clauses.iter().filter(|(t, _, _)| *t == i).map(|(_, k, _)| *k).collect();
+                for class in classes {
+                    let Some(read) = self.clause_of_class_type(lvl, class, std::slice::from_ref(read_ty)) else { continue };
+                    let req = InstReq {
+                        meta: known.clone(),
+                        class,
+                        tys: vec![known.clone()],
+                        lvl,
+                        names: cx.names(),
+                        span: Span::default(),
+                        owner: self.cur_fn,
+                        in_spec: true,
+                        given: given.clone(),
+                        assoc: None,
+                        fallback: None,
+                        cx: None,
+                        of_type: None,
+                        instance_sig: self.instance_sig,
+                        delayed: true,
+                    };
+                    if let Ok(dict) = self.find_dict(&req, class, std::slice::from_ref(known), &mut Vec::new()) {
+                        out.push((eval(&self.g, &env, &dict), eval(&self.g, &env, &read), text.clone()));
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
 /// Which of `r`'s clauses in scope (`r.given`) is the variable `i` (a de
 /// Bruijn index at `r.lvl`), if one of `r`'s class is.
 fn req_given_at(r: &InstReq, i: usize) -> Option<usize> {
@@ -4805,12 +4870,12 @@ impl Elab {
         };
         let at = |e: &Self, t: &Tm| norm(e, &e.inst_tm(t, env));
         let iat = |e: &Self, t: &Tm| norm(e, &e.inst_tm(t, ienv));
-        let mut givens: Vec<super::tyeq::Given> = csig.teqs.iter().map(|q| super::tyeq::Given { a: at(self, &q.lhs), b: at(self, &q.rhs), text: q.text.clone() }).collect();
+        let mut givens: Vec<super::tyeq::Given> = csig.teqs.iter().map(|q| super::tyeq::Given { a: at(self, &q.lhs), b: at(self, &q.rhs), text: q.text.clone(), dict: false }).collect();
         // Its parameters' types' equations, at their types' arguments there.
         for t in &csig.ty_teqs {
             let args = crate::core::Env::from(t.args.iter().map(|a| self.inst_tm(a, env)).collect::<Vec<_>>());
             let (a, b) = (eval(&self.g, &args, &t.q.lhs), eval(&self.g, &args, &t.q.rhs));
-            givens.push(super::tyeq::Given { a: norm(self, &a), b: norm(self, &b), text: t.q.text.clone() });
+            givens.push(super::tyeq::Given { a: norm(self, &a), b: norm(self, &b), text: t.q.text.clone(), dict: false });
         }
         for q in &sig.teqs {
             let (l, r) = (iat(self, &q.lhs), iat(self, &q.rhs));

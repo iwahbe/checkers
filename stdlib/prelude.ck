@@ -493,11 +493,11 @@ export class Seq s
             match xs
                 []        -> False
                 _ :: rest -> at_least (n - 1) rest
-    # The first `n` elements, and the rest after them, the other
-    # `Seq.len xs - n`, in time proportional to `n`.
+    # The first `n` elements, a piece of `n`, and the rest after them, the
+    # other `Seq.len xs - n`, in time proportional to `n`.
     fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),
                             match r
-                                (_, rest) -> size rest <= size xs and Seq.len rest + n == Seq.len xs
+                                (piece, rest) -> size rest <= size xs and Seq.len rest + n == Seq.len xs and Seq.len piece == n
         have len_uncons xs
         if n == 0
             (View xs 0, xs)
@@ -505,8 +505,8 @@ export class Seq s
             match xs
                 []        -> (View xs 0, xs)
                 _ :: rest ->
-                    let (front, back) = split_at (n - 1) rest
-                    (View xs (front.count + 1), back)
+                    let (_, back) = split_at (n - 1) rest
+                    (View xs n, back)
 
 # A list's `match` is built in; this instance is for generic code.
 # Its pieces are lists: a prefix's cells are reused where the list isn't
@@ -552,7 +552,10 @@ instance Seq String
                 have len (string_rest s) + 1 == len s
     transparent fn split_at n s
         let rest = string_drop n s
-        (string_prefix s (len s.bytes - len rest.bytes), rest)
+        let k = len s.bytes - len rest.bytes
+        # Its bytes and the rest's are the string's, so their characters are.
+        have (string_prefix s k).bytes ++ rest.bytes == s.bytes
+        (string_prefix s k, rest)
 
 # The first `count` elements of `from`, sharing its storage: the pieces
 # `split` cuts from a sequence whose instance cuts none of its own type.
@@ -584,8 +587,9 @@ instance Seq (View s) : Seq s
     transparent fn split_at n v
         (View v.from n, View (seq_drop n v.from) (v.count - n))
 
-# The first `n` elements of `xs`, as a `Seq.Piece`: `split_at`'s piece.
-export fn take n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~Seq.Piece s
+# The first `n` elements of `xs`, as a `Seq.Piece`: `split_at`'s piece,
+# of `n` elements.
+export fn take n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~Seq.Piece s, Seq.len r == n
     let (front, _) = split_at n xs
     front
 
@@ -632,7 +636,7 @@ fn count_while p xs n -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, n~Nat, r~Nat, 
 
 # The first `n` elements of `xs` (all of them if it is shorter): its cells,
 # reused where it isn't shared.
-fn list_take n xs -> r : n~Nat, xs~List a, r~List a
+fn list_take n xs -> r : n~Nat, xs~List a, n <= Seq.len xs, r~List a, Seq.len r == n
     match xs
         []        -> []
         x :: rest -> if n == 0 then [] else x :: list_take (n - 1) rest
@@ -644,9 +648,17 @@ fn list_drop n xs -> r : n~Nat, xs~List a, n <= Seq.len xs, r~List a, size r <= 
         _ :: rest -> if n == 0 then xs else list_drop (n - 1) rest
 
 # What is left of `s` after its first `n` characters.
-fn string_drop n s -> r : n~Nat, s~String, n <= len s, r~String, len r.bytes <= len s.bytes, len r + n == len s
+fn string_drop n s -> r : n~Nat, s~String, n <= len s, r~String, len r.bytes <= len s.bytes, len r + n == len s,
+                          r.bytes == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
     decreasing len s.bytes
-    if n == 0 or len s.bytes == 0 then s else string_drop (n - 1) (string_rest s)
+    if n == 0 or len s.bytes == 0
+        s
+    else
+        let t = string_rest s
+        let r = string_drop (n - 1) t
+        # What is left of what is left of `s` is what is left of `s`.
+        have array_slice t.bytes (len t.bytes - len r.bytes) (len t.bytes) == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
+        r
 
 # What is left of `xs` after its first `n` elements (`Seq (View s)`'s
 # `split_at`).
@@ -669,7 +681,8 @@ fn array_slice xs i j -> r : xs~Array a, i~Nat, j~Nat, i <= j, j <= len xs, r~Ar
 
 # The first `k` bytes of `s`, sharing them: a run-time error unless a
 # character starts at `k` (or `k` is the end).
-fn string_prefix s k -> r : s~String, k~Nat, k <= len s.bytes, r~String, len r.bytes == k
+fn string_prefix s k -> r : s~String, k~Nat, k <= len s.bytes, r~String, len r.bytes == k,
+                            r.bytes == array_slice s.bytes 0 k
     __builtin
 
 # A non-empty string's first character.
@@ -678,7 +691,8 @@ fn string_first s -> c : s~String, len s.bytes > 0, c~Char
 
 # All but a non-empty string's first character: a slice sharing its bytes.
 fn string_rest s -> r : s~String, len s.bytes > 0, r~String,
-                        len r.bytes < len s.bytes, len r + 1 == len s
+                        len r.bytes < len s.bytes, len r + 1 == len s,
+                        r.bytes == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
     __builtin
 
 check string_first "€x" == c'€'
