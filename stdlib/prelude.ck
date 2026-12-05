@@ -512,6 +512,49 @@ instance Seq String
             else
                 have len (string_rest s) + 1 == len s
 
+# The first `count` elements of `from`, sharing its storage: a piece
+# `split` cuts.
+export record View s
+    from~s
+    count~Nat
+
+# Its size is its sequence's and its count's, as a record's: `uncons`
+# makes both smaller.
+instance Seq (View s) : Seq s
+    type Elem = Seq.Elem s
+    transparent fn uncons v
+        if v.count == 0
+            None
+        else
+            match Seq.uncons v.from
+                None           -> None
+                Some (x, rest) -> Some (x, View rest (v.count - 1))
+    # The smaller of its count and its sequence's length.
+    transparent fn len v
+        let n = Seq.len v.from
+        if v.count <= n then v.count else n
+    lemma len_uncons v
+        proof
+            have Seq.len_uncons v.from
+
+# The pieces of `xs` between the elements satisfying `p`, which are
+# dropped: `k` of them give `k + 1` pieces, empty ones included.
+export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (View s)
+    decreasing size xs
+    let (n, rest) = split_skip p xs 0
+    match rest
+        []        -> [View xs n]
+        _ :: more -> View xs n :: split p more
+
+# How many elements at the front don't satisfy `p`, after `n`, and the
+# rest after them.
+fn split_skip p xs n -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, n~Nat, r~(Nat, s),
+                            match r
+                                (_, rest) -> size rest <= size xs
+    match xs
+        []        -> (n, xs)
+        x :: rest -> if p x then (n, xs) else split_skip p rest (n + 1)
+
 # All but the first element: a slice sharing the array's storage.
 fn array_rest xs -> r : xs~Array a, len xs > 0, r~Array a, len r + 1 == len xs
     __builtin

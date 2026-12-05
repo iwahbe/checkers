@@ -37,6 +37,7 @@ replaces 1:68-1:70
   U64                function        
   U8                 function        
   Unit               function        
+  View               constructor     
   add                function        
   add_zero           function        
   antisym            function        
@@ -58,6 +59,7 @@ replaces 1:68-1:70
   refl               function        
   right_id           function        
   size               function        
+  split              function        
   sub                function        
   total              function        
   trans              function        
