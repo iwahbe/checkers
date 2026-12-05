@@ -1282,6 +1282,8 @@ pub struct Builder<'a> {
     in_dom_body: bool,
     /// The function types (`fun_pred`'s keys) whose membership says nothing.
     fun_quiet: HashSet<String>,
+    /// Translating a guard written in a `lambda` (`restrict_fun`).
+    in_lambda_guard: bool,
 }
 
 impl<'a> Builder<'a> {
@@ -1352,6 +1354,7 @@ impl<'a> Builder<'a> {
             dom_guards: BTreeSet::new(),
             in_dom_body: false,
             fun_quiet: HashSet::new(),
+            in_lambda_guard: false,
         }
     }
 
@@ -1431,6 +1434,7 @@ impl<'a> Builder<'a> {
                     std::mem::take(&mut self.dom_probe),
                     std::mem::take(&mut self.dom_quiet),
                     std::mem::take(&mut self.lam_sorts),
+                    std::mem::take(&mut self.fun_quiet),
                 );
                 let known_before: HashSet<String> = self.known.keys().cloned().collect();
                 let dict_before: HashSet<String> = self.dict_args.keys().cloned().collect();
@@ -1457,6 +1461,7 @@ impl<'a> Builder<'a> {
                 self.dom_memo = saved.13;
                 self.dom_probe = saved.15;
                 self.dom_quiet = saved.16;
+                self.fun_quiet = saved.18;
                 self.inst_queue = saved.5;
                 defs.0.borrow_mut().insert(inst.clone(), (r.clone(), d.clone()));
                 (r, d)
@@ -2497,13 +2502,15 @@ impl<'a> Builder<'a> {
     }
 
     /// `f`, a translation of its own (a local's facts, a definition, a
-    /// constructor's invariants, over their own variables), run where a
-    /// lambda's calls are being gathered (`lam_posts`): its calls are not
-    /// the lambda's.
+    /// constructor's invariants, a membership predicate's facts, over their
+    /// own variables), run where a lambda's or a definition's calls are
+    /// being gathered (`lam_posts`, `body_posts`): its calls are not theirs.
     fn apart<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let saved = self.lam_posts.take();
+        let saved_body = self.body_posts.take();
         let r = f(self);
         self.lam_posts = saved;
+        self.body_posts = saved_body;
         r
     }
 
@@ -2849,7 +2856,12 @@ impl<'a> Builder<'a> {
             format!("(declare-fun {name} ({}) Bool)", sorts.join(" "))
         };
         self.funs.insert(name.clone(), decl);
-        let Some(body) = self.fun_terms(&inner, ty, f, None) else {
+        // A translation of its own: its calls are not those of a lambda
+        // it is used in.
+        let in_guard = std::mem::replace(&mut self.in_lambda_guard, false);
+        let body = self.apart(|b| b.fun_terms(&inner, ty, f, None));
+        self.in_lambda_guard = in_guard;
+        let Some(body) = body else {
             self.funs.remove(&name);
             self.fun_quiet.insert(key);
             return Some(None);
@@ -2895,12 +2907,12 @@ impl<'a> Builder<'a> {
         // A function is a member of its type where its applications are:
         // the same fact of a parameter (`fun_axiom`) and of a function held
         // in a value.
-        // As a guard, that fact is its type's membership predicate
-        // (`fun_pred`), which can be written where a quantifier can't: in a
-        // `lambda` (`restrict_fun`).
+        // As a guard in a `lambda` (`restrict_fun`), where Z3 can't have a
+        // quantifier, that fact is its type's membership predicate
+        // (`fun_pred`).
         if matches!(xs, Sort::Fun(..)) {
             if top {
-                if inside.is_none() {
+                if inside.is_none() && self.in_lambda_guard && !self.in_dom_body {
                     if let Some(p) = self.fun_pred(env, &ty, x, xs) {
                         out.extend(p);
                         return out;
@@ -3354,7 +3366,9 @@ impl<'a> Builder<'a> {
                 // A parameter of function type, or a part of one, is a
                 // member of its type by its predicate (`fun_pred`): Z3
                 // can't have a quantifier inside a `lambda`.
+                let in_guard = std::mem::replace(&mut self.in_lambda_guard, true);
                 let ds = self.domain_terms(&inner, &dom, &v, &ps);
+                self.in_lambda_guard = in_guard;
                 if ds.iter().any(|t| t.contains("(forall ")) {
                     return out("a comparison of functions whose parameter's type is computed from a value");
                 }
@@ -6452,14 +6466,18 @@ impl<'a> Builder<'a> {
             } else if self.is_type(&a) {
                 // A type it is given the descriptor of: the instance's.
                 let described = self.e.g.well_known.desc_params.get(&inst.def).is_some_and(|ps| ps.contains(&k));
+                let sort = inst.tys.get(tk).cloned().unwrap_or(Sort::Int);
                 let desc = if described {
                     let d = inst.descs.get(dk).cloned().ok_or_else(|| Outside(NO_DESC.into()))?;
                     dk += 1;
                     Some(d)
                 } else {
-                    None
+                    // Not given one, the descriptor its sort names, if it
+                    // names one type: what the body's types show by, as
+                    // where it is called at that type.
+                    self.sort_type(&sort).and_then(|t| self.desc_key(&[], &t))
                 };
-                env.push(Ent::Ty(inst.tys.get(tk).cloned().unwrap_or(Sort::Int), desc));
+                env.push(Ent::Ty(sort, desc));
                 tk += 1;
             } else if self.is_dict_ty(&a) || matches!(self.zonk(env.len(), &a), Tm::Pi(..)) {
                 let key = inst.funs.get(fk).cloned().ok_or_else(|| Outside("a function parameter".into()))?;
@@ -6488,6 +6506,27 @@ impl<'a> Builder<'a> {
         }
         let r = self.sort_of(&env, &t)?;
         Ok((env, params, r))
+    }
+
+    /// The type a sort is the sort of, where it is of one type only: a
+    /// datatype's of types that are, a tuple's. Not `Int` (`Nat`, `U8`) nor
+    /// a sequence's (`Bytes`, `Array a`).
+    fn sort_type(&self, s: &Sort) -> Option<Tm> {
+        match s {
+            Sort::Data(id, args) => {
+                let ti = &self.e.g.tys[id.0 as usize];
+                if ti.params.len() != args.len() || !ti.params.iter().all(|(_, t)| crate::core::is_type_former(t)) {
+                    return None;
+                }
+                if args.is_empty() {
+                    return Some(Tm::TyCon(*id));
+                }
+                let ts = args.iter().map(|a| self.sort_type(a)).collect::<Option<Vec<_>>>()?;
+                Some(Tm::TyConApp(*id, ts))
+            }
+            Sort::Tuple(ss) => Some(Tm::TupleTy(ss.iter().map(|a| self.sort_type(a)).collect::<Option<Vec<_>>>()?)),
+            _ => None,
+        }
     }
 
     /// An instance's declaration, uninterpreted. Its sorts are those of its
