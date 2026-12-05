@@ -16,6 +16,15 @@ error[E0450]: cannot prove `r`, the postcondition of `distinct_calls`
    |     ------------------------------------ the value returned
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
+error[E0450]: cannot prove `r > 3`, the postcondition of `obliged`
+  --> function_arg_post_fails.ck:12:81
+   |
+12 | fn obliged body -> r : body~(f~(k~Nat -> j~Nat, j > k) -> n~Nat, n > 3), r~Nat, r > 3
+   |                                                                                 ^^^^^ promised here
+13 |     body (\k -> k)
+   |     -------------- the value returned
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
 error[E0450]: cannot prove that `k` is a `(j~Nat, j > k)` (`k > k`)
   --> function_arg_post_fails.ck:13:17
    |
@@ -24,4 +33,4 @@ error[E0450]: cannot prove that `k` is a `(j~Nat, j > k)` (`k > k`)
    = note: counterexample: k = 0
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `(j~Nat, j > k)`
 
-function_arg_post_fails.ck: 3 errors, 0 warnings
+function_arg_post_fails.ck: 4 errors, 0 warnings
