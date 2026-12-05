@@ -1543,9 +1543,10 @@ fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
         # `x` twice.
         NthUnit x           -> 5 + 2 * term.size x
         # A unit and the atoms' nodes: `(<= 0 i)`, `(< i (seq.len x_0))`, and
-        # `=` between `(seq.nth (seq.++ xs…) i)` and `(seq.nth x_0 i)`: `i`
-        # four times, `x_0` twice (once among `xs`).
-        NthLeft xs i        -> 10 + term.sizes xs + 4 * term.size i + 2 * first_size xs
+        # `=` between `(seq.nth (seq.++ xs…) i)` and `(seq.nth x_0 i)`, eight
+        # besides `xs`, `i` and `x_0`; `i` four times, `x_0` three times (once
+        # among `xs`).
+        NthLeft xs i        -> 9 + term.sizes xs + 4 * term.size i + 2 * first_size xs
 
 # The size of the first of `ts`, 0 for none.
 fn first_size ts -> r : ts~List Term, r~Nat

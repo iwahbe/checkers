@@ -678,15 +678,38 @@ check not (accepted NTH_SRC [NthLeft [] NI])
 check not (accepted NTH_SRC [NthUnit (Var 0)])
 check not (accepted NTH_SRC [NthLeft [NA, NB] NA])
 check not (accepted NTH_SRC [NthLeft [int 3, NA] NI])
+# … or parts of different sorts: `a` a sequence of `Int`, `(seq.unit a)`
+# one of sequences.
+check not (accepted NTH_SRC [NthLeft [NA, App (Prim term.SeqUnit) [NA]] NI])
+# An empty part is a part like any other, first or not.
+let EMPTY = App (term.EmptySeq (term.Seq term.Int)) []
+
+check accepted NTH_SRC [NthLeft [EMPTY, NA] NI, NthLeft [NA, EMPTY, NB] NI]
+
+# Elements of other sorts: `p` a `Bool`, `s` and `t` sequences of `Bool`.
+let NTH_BOOL = b"(set-logic ALL)(declare-const p Bool)(declare-const s (Seq Bool))(declare-const t (Seq Bool))(declare-const i Int)(assert (not false))(check-sat)"
+
+check accepted NTH_BOOL [NthUnit (App (Fun 0) []), NthLeft [App (Fun 1) [], App (Fun 2) []] (App (Fun 3) [])]
 
 # In `SEQ_M` (`a` = `[1, 2]`, `b` = `[3]`), each clause holds where its
 # atoms have values…
 check holds_with SEQ SEQ_M (NthUnit (int 3)) and holds_with SEQ SEQ_M (NthUnit SA)
 check holds_with SEQ SEQ_M (NthLeft [SA, SB] (int 0)) and holds_with SEQ SEQ_M (NthLeft [SA, SB] (int 1))
+check holds_with SEQ SEQ_M (NthLeft [SA, SB, SA] (int 0)) and holds_with SEQ SEQ_M (NthLeft [SA, SB, SA] (int 1))
+check holds_with SEQ SEQ_M (NthLeft [SA, EMPTY, SB] (int 1))
 # … past `a`, `(seq.nth a 2)` has none (the model doesn't say), so nothing is
 # claimed there…
 check not (model.has_value (context SEQ) SEQ_M (model.nth_of SA (int 2)))
 check model.eval (context SEQ) SEQ_M (model.nth_of AB (int 1)) == Ok (model.Integer 2)
+# … unless the model says: in `SEQ_OUT`, every element outside a sequence is
+# 0, so the clause has a value at `i` = `len a`, at a negative `i`, and
+# where the first part is empty, and holds there because a bound is false.
+let SEQ_OUT = model.without_arrays (\f _ -> if f == 0 then Some (model.Sequence [model.Integer 1, model.Integer 2]) else Some (model.Sequence [model.Integer 3])) (\_ -> None) (\_ -> None) (\_ _ _ -> Some (model.Integer 0)) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check model.eval (context SEQ) SEQ_OUT (model.nth_of SA (int 2)) == Ok (model.Integer 0)
+check model.fails (context SEQ) SEQ_OUT (model.nth_left_atom [SA, SB] SA (int 2))
+check holds_with SEQ SEQ_OUT (NthLeft [SA, SB] (int 2)) and holds_with SEQ SEQ_OUT (NthLeft [SA, SB] (model.numeral (-1)))
+check holds_with SEQ SEQ_OUT (NthLeft [EMPTY, SB] (int 0))
 # … and a clause built wrongly, `(a ++ b)`'s element taken as `b`'s, is
 # false there.
 check model.fails (context SEQ) SEQ_M (cert.eq (model.nth_of AB (int 0)) (model.nth_of SB (int 0)))

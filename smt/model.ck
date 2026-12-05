@@ -3159,8 +3159,6 @@ export lemma nth_left c m xs x i : c~Context, m~Model, xs~List Term, x~Term, i~T
         have eval_is c m (nth_from_atom i)
         have eval_is c m (nth_below_atom x i)
         have eval_is c m t
-        have value low AsGiven c m [] [] (nth_from_atom i) == Ok (Truth True)
-        have value low AsGiven c m [] [] (nth_below_atom x i) == Ok (Truth True)
         have nth_left_value low AsGiven c m [] [] xs x i
         match value low AsGiven c m [] [] t
             Ok v  -> have eval c m t == Ok v
@@ -3182,7 +3180,6 @@ lemma nth_left_value low mode c m env senv xs x i : low~Lower, mode~Mode, c~Cont
                         if 0 <= n and n < list.length ys
                             have concat_items low mode c m env senv y rest ys zs
                             have list.drop_append_within n ys zs
-                            have list.head_drop n ys
                             have nth_in low mode c m env senv (App (Prim SeqConcat) xs) i (ys ++ zs) n
                             have nth_in low mode c m env senv x i ys n
                             have app_value low mode c m env senv (Prim Eq) [nth_of (App (Prim SeqConcat) xs) i, nth_of x i]
