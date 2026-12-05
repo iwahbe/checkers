@@ -46,7 +46,7 @@ import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
 import cert (Linear, EqLe, EqGe, Split, LenNonneg, LenUnit, LenConcat, DivMod, ModNonneg, ModBelow, ModNonnegBy, ModBelowPos, ModBelowNeg,
              MulNonneg, MulNonpos, MulMixed, MulMixedRev, MulAtLeastRight, MulAtLeastLeft,
-             IteThen, IteElse)
+             IteThen, IteElse, NthUnit, NthLeft)
 import euf
 import lia
 
@@ -370,6 +370,8 @@ fn step_hash s -> h : s~Step, h~Nat
         MulMixedRev x y     -> mix (mix 32 (hash x 3)) (hash y 3)
         MulAtLeastRight x y -> mix (mix 33 (hash x 3)) (hash y 3)
         MulAtLeastLeft x y  -> mix (mix 34 (hash x 3)) (hash y 3)
+        NthUnit x           -> mix 35 (hash x 3)
+        NthLeft xs i        -> mix (hash_all xs 2 36) (hash i 3)
 
 # An integer as a natural number, each one its own: `2 k` for `k >= 0`,
 # `-2 k - 1` below.
@@ -493,6 +495,8 @@ fn step_size s -> r : s~Step, r~Nat
         MulMixedRev x y     -> 1 + term.size x + term.size y
         MulAtLeastRight x y -> 1 + term.size x + term.size y
         MulAtLeastLeft x y  -> 1 + term.size x + term.size y
+        NthUnit x           -> 1 + term.size x
+        NthLeft xs i        -> 1 + term.sizes xs + term.size i
 
 fn flatten xss -> r : xss~List (List a), r~List a
     match xss
@@ -1535,6 +1539,20 @@ fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
         MulMixedRev x y     -> 8 + 2 * (term.size x + term.size y)
         MulAtLeastRight x y -> 7 + 2 * term.size x + 3 * term.size y
         MulAtLeastLeft x y  -> 7 + 3 * term.size x + 2 * term.size y
+        # A unit and the atom's nodes: `=`, `seq.nth`, `seq.unit`, `0`, and
+        # `x` twice.
+        NthUnit x           -> 5 + 2 * term.size x
+        # A unit and the atoms' nodes: `(<= 0 i)`, `(< i (seq.len x_0))`, and
+        # `=` between `(seq.nth (seq.++ xs…) i)` and `(seq.nth x_0 i)`, eight
+        # besides `xs`, `i` and `x_0`; `i` four times, `x_0` three times (once
+        # among `xs`).
+        NthLeft xs i        -> 9 + term.sizes xs + 4 * term.size i + 2 * first_size xs
+
+# The size of the first of `ts`, 0 for none.
+fn first_size ts -> r : ts~List Term, r~Nat
+    match ts
+        t :: _ -> term.size t
+        []     -> 0
 
 fn lits_size ls -> r : ls~List Lit, r~Nat
     match ls

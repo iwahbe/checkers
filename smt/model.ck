@@ -3101,6 +3101,151 @@ lemma lengths_value low mode c m env senv xs : low~Lower, mode~Mode, c~Context, 
                                     Err _ -> auto
                     Err _ -> auto
 
+# ── Elements of sequences ───────────────────────────────────────────────────
+# What `smt.cert`'s element steps (`NthUnit`, `NthLeft`) rely on: where its
+# index is inside the sequence, `(seq.nth s i)` is `s`'s element there
+# (`prim`), so a unit's element 0 is its argument, and a concatenation's
+# element at an index inside its first part is that part's. Outside, the
+# model says (`nth_out`), and nothing here is claimed: `NthLeft`'s clause
+# has the bounds as literals of its own.
+
+# `(seq.nth s i)`.
+export transparent fn nth_of s i -> t : s~Term, i~Term, t~Term
+    App (Prim SeqNth) [s, i]
+
+# `NthUnit`'s atom: `(= (seq.nth (seq.unit x) 0) x)`.
+export transparent fn nth_unit_atom x -> t : x~Term, t~Term
+    App (Prim Eq) [nth_of (App (Prim SeqUnit) [x]) (App (Num 0) []), x]
+
+# `NthLeft`'s atoms, `x` the first of `xs`: `(<= 0 i)`, `(< i (seq.len x))`
+# and `(= (seq.nth (seq.++ xs) i) (seq.nth x i))`.
+export transparent fn nth_from_atom i -> t : i~Term, t~Term
+    App (Prim Le) [App (Num 0) [], i]
+
+export transparent fn nth_below_atom x i -> t : x~Term, i~Term, t~Term
+    App (Prim Lt) [i, len_of x]
+
+export transparent fn nth_left_atom xs x i -> t : xs~List Term, x~Term, i~Term, t~Term
+    App (Prim Eq) [nth_of (App (Prim SeqConcat) xs) i, nth_of x i]
+
+# A unit's element 0 is its argument, wherever the atom has a value.
+export lemma nth_unit c m x : c~Context, m~Model, x~Term, has_value c m (nth_unit_atom x)
+    ensures holds c m (nth_unit_atom x)
+    proof
+        have eval_is c m (nth_unit_atom x)
+        have nth_unit_value (level AsGiven c m m.fuel) AsGiven c m [] [] x
+
+lemma nth_unit_value low mode c m env senv x : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                               senv~List Sort, x~Term
+    ensures match value low mode c m env senv (nth_unit_atom x)
+        Ok v  -> v == Truth True
+        Err _ -> True
+    proof
+        let u = App (Prim SeqUnit) [x]
+        have app_value low mode c m env senv (Prim SeqUnit) [x]
+        have num_value low mode c m env senv 0
+        have app_value low mode c m env senv (Prim SeqNth) [u, App (Num 0) []]
+        have app_value low mode c m env senv (Prim Eq) [nth_of u (App (Num 0) []), x]
+
+# A concatenation's element at an index inside its first part is that
+# part's, wherever the three atoms have values and the bounds hold.
+export lemma nth_left c m xs x i : c~Context, m~Model, xs~List Term, x~Term, i~Term, list.head xs == Some x,
+                                   holds c m (nth_from_atom i), holds c m (nth_below_atom x i),
+                                   has_value c m (nth_left_atom xs x i)
+    ensures holds c m (nth_left_atom xs x i)
+    proof
+        let low = level AsGiven c m m.fuel
+        let t = nth_left_atom xs x i
+        have eval_is c m (nth_from_atom i)
+        have eval_is c m (nth_below_atom x i)
+        have eval_is c m t
+        have nth_left_value low AsGiven c m [] [] xs x i
+        match value low AsGiven c m [] [] t
+            Ok v  -> have eval c m t == Ok v
+            Err _ -> auto
+
+lemma nth_left_value low mode c m env senv xs x i : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                                    senv~List Sort, xs~List Term, x~Term, i~Term, list.head xs == Some x
+    ensures match (value low mode c m env senv (nth_from_atom i), value low mode c m env senv (nth_below_atom x i),
+                   value low mode c m env senv (nth_left_atom xs x i))
+        (Ok (Truth True), Ok (Truth True), Ok v) -> v == Truth True
+        _                                        -> True
+    proof
+        match xs
+            y :: rest ->
+                match (items (value low mode c m env senv y), concat_all (values low mode c m env senv rest),
+                       as_int (value low mode c m env senv i))
+                    (Ok ys, Ok zs, Ok n) ->
+                        have bounds_value low mode c m env senv x i
+                        if 0 <= n and n < list.length ys
+                            have concat_items low mode c m env senv y rest ys zs
+                            have list.drop_append_within n ys zs
+                            have nth_in low mode c m env senv (App (Prim SeqConcat) xs) i (ys ++ zs) n
+                            have nth_in low mode c m env senv x i ys n
+                            have app_value low mode c m env senv (Prim Eq) [nth_of (App (Prim SeqConcat) xs) i, nth_of x i]
+                        else
+                            auto
+                    _                    ->
+                        have bounds_value low mode c m env senv x i
+                        have nth_left_failed low mode c m env senv y rest i
+            []        -> auto
+
+# Where `(<= 0 i)` and `(< i (seq.len x))` are true, `i` and `x` have
+# values, the index inside `x`'s items.
+lemma bounds_value low mode c m env senv x i : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                               senv~List Sort, x~Term, i~Term
+    ensures match (value low mode c m env senv (nth_from_atom i), value low mode c m env senv (nth_below_atom x i))
+        (Ok (Truth True), Ok (Truth True)) ->
+            match (as_int (value low mode c m env senv i), items (value low mode c m env senv x))
+                (Ok n, Ok ys) -> 0 <= n and n < list.length ys
+                _             -> False
+        _                                  -> True
+    proof
+        have num_value low mode c m env senv 0
+        have app_value low mode c m env senv (Prim Le) [App (Num 0) [], i]
+        have app_value low mode c m env senv (Prim Lt) [i, len_of x]
+        have len_value low mode c m env senv x
+
+# Where the first part or the rest has no items, or the index no integer,
+# the equality has no value or the bounds aren't both true.
+lemma nth_left_failed low mode c m env senv y rest i : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                                       senv~List Sort, y~Term, rest~List Term, i~Term
+    ensures match (items (value low mode c m env senv y), concat_all (values low mode c m env senv rest),
+                   as_int (value low mode c m env senv i))
+        (Ok _, Ok _, Ok _) -> True
+        _                  ->
+            match value low mode c m env senv (nth_left_atom (y :: rest) y i)
+                Ok _  -> match (value low mode c m env senv (nth_from_atom i), value low mode c m env senv (nth_below_atom y i))
+                    (Ok (Truth True), Ok (Truth True)) -> False
+                    _                                  -> True
+                Err _ -> True
+    proof
+        have bounds_value low mode c m env senv y i
+        have app_value low mode c m env senv (Prim SeqConcat) (y :: rest)
+        have app_value low mode c m env senv (Prim SeqNth) [App (Prim SeqConcat) (y :: rest), i]
+        have app_value low mode c m env senv (Prim Eq) [nth_of (App (Prim SeqConcat) (y :: rest)) i, nth_of y i]
+
+# A concatenation's items are its first part's, then the rest's.
+lemma concat_items low mode c m env senv y rest ys zs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                                        senv~List Sort, y~Term, rest~List Term, ys~List Value, zs~List Value,
+                                                        items (value low mode c m env senv y) == Ok ys,
+                                                        concat_all (values low mode c m env senv rest) == Ok zs
+    ensures items (value low mode c m env senv (App (Prim SeqConcat) (y :: rest))) == Ok (ys ++ zs)
+    proof
+        have app_value low mode c m env senv (Prim SeqConcat) (y :: rest)
+
+# Inside its items, `(seq.nth s i)` is the element there.
+lemma nth_in low mode c m env senv s i ys n : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+                                              senv~List Sort, s~Term, i~Term, ys~List Value, n~Int,
+                                              items (value low mode c m env senv s) == Ok ys,
+                                              as_int (value low mode c m env senv i) == Ok n, 0 <= n, n < list.length ys
+    ensures match list.head (list.drop n ys)
+        Some v -> value low mode c m env senv (nth_of s i) == Ok v
+        None   -> False
+    proof
+        have list.head_drop n ys
+        have app_value low mode c m env senv (Prim SeqNth) [s, i]
+
 # ── Division by a numeral ────────────────────────────────────────────────────
 # What `smt.cert`'s division steps (`DivMod`, `ModNonneg`, `ModBelow`)
 # rely on: each step's one atom is true wherever it has a value. By a
