@@ -4,6 +4,9 @@ Goal: TCP primitives that a production web server can be written against.
 They should need no change later, and they should not constrain how the
 runtime implements them.
 
+The module is `std.net`, in the standard library; SPEC §16.3's
+"networking waits for a program that needs it" goes.
+
 Out of scope here, each its own task: narrowing `Net`; Unix-domain sockets;
 UDP; TLS; HTTP.
 
@@ -46,11 +49,12 @@ export record SocketAddr
     port~U16
 
 export fn v4 a b c d -> r : a~U8, b~U8, c~U8, d~U8, r~Ip                  # v4 127 0 0 1
-export fn v6 groups -> r : groups~(g~List U16, len g == 8), r~Ip           # v6 [0, 0, 0, 0, 0, 0, 0, 1]
+export fn v6 a b c d e f g h -> r : a~U16, b~U16, c~U16, d~U16, e~U16, f~U16, g~U16, h~U16, r~Ip
+                                                                         # v6 0 0 0 0 0 0 0 1, with zone 0
 export let any_v4 = v4 0 0 0 0
 export let loopback_v4 = v4 127 0 0 1
-export let any_v6 = v6 [0, 0, 0, 0, 0, 0, 0, 0]
-export let loopback_v6 = v6 [0, 0, 0, 0, 0, 0, 0, 1]
+export let any_v6 = v6 0 0 0 0 0 0 0 0
+export let loopback_v6 = v6 0 0 0 0 0 0 0 1
 
 export fn parse_ip s -> r : s~Bytes, r~Option Ip                     # "10.0.0.1", "::1", "fe80::1%3"
 export fn parse_socket_addr s -> r : s~Bytes, r~Option SocketAddr    # "10.0.0.1:80", "[::1]:443"
@@ -60,8 +64,9 @@ instance Display SocketAddr
 
 Both kinds of address are their bytes, as they go on the wire: 4 for IPv4,
 16 for IPv6, as Rust's `Ipv4Addr`/`Ipv6Addr` and Go's older `net.IP`
-store them. `v4` and `v6` build them from the usual notation, dotted
-octets for IPv4 and eight 16-bit groups for IPv6. A zone goes with the IPv6
+store them. `v4` and `v6` build them from the usual notation, four
+octets for IPv4 and eight 16-bit groups for IPv6, each a parameter, as
+Rust's `Ipv4Addr::new` and `Ipv6Addr::new` take them. A zone goes with the IPv6
 address, as in Go's `netip.Addr`. Lemma, proved: `parse_ip` reads back what
 `display` writes. Addresses are ordinary data, comparable with `==` and
 `Ord`.
@@ -101,7 +106,8 @@ export fn connect addr until net -> r : addr~SocketAddr, until~Option Instant, n
                                         r~Io (Result NetError Conn)
 
 # At most `max` bytes, waiting until at least one is there. Empty only when
-# the peer has finished sending (it shut down its sending side, or closed).
+# the peer has finished sending (it shut down its sending side, or closed),
+# as `files.read_some` is empty only at the end of a file.
 export fn read_some max c -> r : max~Nat, max > 0, c~Conn,
                                  r~Io (Result NetError (b~Bytes, len b <= max), Conn)
 
@@ -271,9 +277,3 @@ partial fn read_until stop max got c -> r : …, r~Io (Result NetError (Option (
                         Ok b  -> if len b == 0 then pure (Ok None, c) else read_until stop max (got ++ b) c
                         Err e -> pure (Err e, c)
 ```
-
-## 7. Open choices (for Ian)
-
-1. **`read_some` gives empty `Bytes` at the end** (as `files.read_some` does), or an enum `Data b | Ended`.
-2. **Where it lives:** `std.net` in `std`, which reverses SPEC §16.3's "networking waits for a program that needs it".
-3. **A warning for a `when` body that waits on the network** while holding cowns. A parked behaviour keeps them (§13.8), so one slow peer stalls every behaviour waiting on those cowns.
