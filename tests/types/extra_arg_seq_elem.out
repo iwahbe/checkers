@@ -11,16 +11,16 @@ error[E0284]: no instance of `Seq` for `(x~Nat) -> Nat`
    |       ^^^^^ needs `Seq ((x~Nat) -> Nat)`
    = help: declare `instance Seq …` for this type, beside the type
 
-error[E0210]: a number literal needs numbers (`Nat` or `Int`), but this is `(x~List Nat) -> _`
-  --> extra_arg_seq_elem.ck:20:21
+error[E0205]: too many arguments: this has type `Seq.Elem _`, which is not a function
+  --> extra_arg_seq_elem.ck:21:26
    |
-20 | check (\ys -> first 1 ys [3]) [2] == 1
-   |                     ^ has type `(x~List Nat) -> _`
+21 | check (\ys -> first 1 ys [3]) [2] == 1
+   |                          ^^^ extra argument
 
-error[E0210]: a number literal needs numbers (`Nat` or `Int`), but this is `(x~List Nat) -> _`
-  --> extra_arg_seq_elem.ck:20:32
+error[E0205]: too many arguments: this has type `Seq.Elem _`, which is not a function
+  --> extra_arg_seq_elem.ck:25:31
    |
-20 | check (\ys -> first 1 ys [3]) [2] == 1
-   |                                ^ has type `(x~List Nat) -> _`
+25 |     let f = \zs -> first 1 zs [3]
+   |                               ^^^ extra argument
 
 extra_arg_seq_elem.ck: 4 errors, 0 warnings
