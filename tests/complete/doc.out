@@ -44,6 +44,7 @@ replaces 1:68-1:70
   assoc              function        
   bind               function        
   bind_ext           function        
+  drop               function        
   fmap               function        
   fmap_comp          function        
   fmap_id            function        
@@ -61,7 +62,9 @@ replaces 1:68-1:70
   size               function        
   span               function        
   split              function        
+  split_at           function        
   sub                function        
+  take               function        
   total              function        
   trans              function        
   twice              function        

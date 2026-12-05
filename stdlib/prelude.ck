@@ -484,18 +484,19 @@ export class Seq s
         ensures Seq.len xs == match uncons xs
             None           -> 0
             Some (_, rest) -> 1 + Seq.len rest
-    # The longest prefix whose elements satisfy `p`, and the rest after it.
-    fn span p xs -> r : p~(Elem -> Bool), xs~s, r~(Piece, s),
-                        match r
-                            (_, rest) -> size rest <= size xs
-        match xs
-            []        -> (View xs 0, xs)
-            x :: rest ->
-                if p x
-                    let (front, back) = span p rest
+    # The first `n` elements, and the rest after them: all of `xs` and
+    # nothing after it if it has fewer. In time proportional to `n`.
+    fn split_at n xs -> r : n~Nat, xs~s, r~(Piece, s),
+                            match r
+                                (_, rest) -> size rest <= size xs
+        if n == 0
+            (View xs 0, xs)
+        else
+            match xs
+                []        -> (View xs 0, xs)
+                _ :: rest ->
+                    let (front, back) = split_at (n - 1) rest
                     (View xs (front.count + 1), back)
-                else
-                    (View xs 0, xs)
 
 # A list's `match` is built in; this instance is for generic code.
 # Its pieces are lists: a prefix's cells are reused where the list isn't
@@ -507,8 +508,8 @@ instance Seq (List a)
         match xs
             []        -> None
             x :: rest -> Some (x, rest)
-    transparent fn span p xs
-        let (n, rest) = list_span p xs 0
+    transparent fn split_at n xs
+        let rest = list_drop n xs
         (list_take n xs, rest)
 
 # The rest is a slice of the array: constant time; so is its length. So
@@ -520,9 +521,9 @@ instance Seq (Array a)
         if len xs == 0 then None else Some (xs[0], array_rest xs)
     transparent fn len xs
         len xs
-    transparent fn span p xs
-        let n = array_span p xs 0
-        (array_slice xs 0 n, array_slice xs n (len xs))
+    transparent fn split_at n xs
+        let k = if n <= len xs then n else len xs
+        (array_slice xs 0 k, array_slice xs k (len xs))
 
 # By characters. Its pieces are strings sharing its bytes.
 instance Seq String
@@ -538,8 +539,8 @@ instance Seq String
                 auto
             else
                 have len (string_rest s) + 1 == len s
-    transparent fn span p s
-        let rest = string_span p s
+    transparent fn split_at n s
+        let rest = string_drop n s
         (string_prefix s (len s.bytes - len rest.bytes), rest)
 
 # The first `count` elements of `from`, sharing its storage: the pieces
@@ -567,9 +568,28 @@ instance Seq (View s) : Seq s
     lemma len_uncons v
         proof
             have Seq.len_uncons v.from
-    transparent fn span p v
-        let (n, rest) = view_span p v.from v.count 0
-        (View v.from n, View rest (v.count - n))
+    transparent fn split_at n v
+        let k = if n <= v.count then n else v.count
+        (View v.from k, View (seq_drop k v.from) (v.count - k))
+
+# The first `n` elements of `xs` (all of them if it has fewer), as a
+# `Seq.Piece`: `split_at`'s piece.
+export fn take n xs -> r : Seq s, n~Nat, xs~s, r~Seq.Piece s
+    let (front, _) = split_at n xs
+    front
+
+# What is left of `xs` after its first `n` elements (nothing if it has
+# fewer): `split_at`'s rest.
+export fn drop n xs -> r : Seq s, n~Nat, xs~s, r~s, size r <= size xs
+    let (_, rest) = split_at n xs
+    rest
+
+# The longest prefix of `xs` whose elements satisfy `p`, and the rest after
+# it: counted with `uncons`, then cut with `split_at`.
+export fn span p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),
+                           match r
+                               (_, rest) -> size rest <= size xs
+    split_at (count_while p xs 0) xs
 
 # The pieces of `xs` between the elements satisfying `p`, which are
 # dropped: `k` of them give `k + 1` pieces, empty ones included.
@@ -580,14 +600,11 @@ export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Pie
         []        -> [piece]
         _ :: more -> piece :: split p more
 
-# How many elements at the front of `xs` satisfy `p`, after `n`, and the
-# rest after them.
-fn list_span p xs n -> r : p~(a -> Bool), xs~List a, n~Nat, r~(Nat, List a),
-                           match r
-                               (_, rest) -> size rest <= size xs
+# How many elements at the front of `xs` satisfy `p`, after `n`.
+fn count_while p xs n -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, n~Nat, r~Nat
     match xs
-        []        -> (n, xs)
-        x :: rest -> if p x then list_span p rest (n + 1) else (n, xs)
+        []        -> n
+        x :: rest -> if p x then count_while p rest (n + 1) else n
 
 # The first `n` elements of `xs` (all of them if it is shorter): its cells,
 # reused where it isn't shared.
@@ -596,33 +613,26 @@ fn list_take n xs -> r : n~Nat, xs~List a, r~List a
         []        -> []
         x :: rest -> if n == 0 then [] else x :: list_take (n - 1) rest
 
-# Where the elements of `xs` from `i` on stop satisfying `p`.
-fn array_span p xs i -> r : p~(a -> Bool), xs~Array a, i~Nat, i <= len xs, r~Nat, i <= r, r <= len xs
-    decreasing len xs - i
-    if i == len xs then i else if p xs[i] then array_span p xs (i + 1) else i
+# What is left of `xs` after its first `n` elements.
+fn list_drop n xs -> r : n~Nat, xs~List a, r~List a, size r <= size xs
+    match xs
+        []        -> xs
+        _ :: rest -> if n == 0 then xs else list_drop (n - 1) rest
 
-# What is left of `s` after the characters at its front satisfying `p`.
-fn string_span p s -> r : p~(Char -> Bool), s~String, r~String, len r.bytes <= len s.bytes, len r <= len s
+# What is left of `s` after its first `n` characters.
+fn string_drop n s -> r : n~Nat, s~String, r~String, len r.bytes <= len s.bytes, len r <= len s
     decreasing len s.bytes
-    if len s.bytes == 0
-        s
-    else if p (string_first s)
-        string_span p (string_rest s)
-    else
-        s
+    if n == 0 or len s.bytes == 0 then s else string_drop (n - 1) (string_rest s)
 
-# How many of the first `left` elements of `xs` satisfy `p`, after `n`,
-# and the rest after them (`Seq (View s)`'s `span`).
-fn view_span p xs left n -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, left~Nat, n~Nat, r~(Nat, s),
-                                match r
-                                    (k, rest) -> n <= k and k <= n + left and size rest <= size xs
-    decreasing left
-    if left == 0
-        (n, xs)
+# What is left of `xs` after its first `n` elements (`Seq (View s)`'s
+# `split_at`).
+fn seq_drop n xs -> r : Seq s, n~Nat, xs~s, r~s, size r <= size xs
+    if n == 0
+        xs
     else
         match xs
-            []        -> (n, xs)
-            x :: rest -> if p x then view_span p rest (left - 1) (n + 1) else (n, xs)
+            []        -> xs
+            _ :: rest -> seq_drop (n - 1) rest
 
 # All but the first element: a slice sharing the array's storage.
 fn array_rest xs -> r : xs~Array a, len xs > 0, r~Array a, len r + 1 == len xs
