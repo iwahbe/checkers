@@ -493,11 +493,11 @@ export class Seq s
             match xs
                 []        -> False
                 _ :: rest -> at_least (n - 1) rest
-    # The first `n` elements, and the rest after them, in time
-    # proportional to `n`.
+    # The first `n` elements, and the rest after them, the other
+    # `Seq.len xs - n`, in time proportional to `n`.
     fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),
                             match r
-                                (_, rest) -> size rest <= size xs
+                                (_, rest) -> size rest <= size xs and Seq.len rest + n == Seq.len xs
         have len_uncons xs
         if n == 0
             (View xs 0, xs)
@@ -590,7 +590,7 @@ export fn take n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~Seq.Piece s
     front
 
 # What is left of `xs` after its first `n` elements: `split_at`'s rest.
-export fn drop n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~s, size r <= size xs
+export fn drop n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~s, size r <= size xs, Seq.len r + n == Seq.len xs
     let (_, rest) = split_at n xs
     rest
 
@@ -638,19 +638,20 @@ fn list_take n xs -> r : n~Nat, xs~List a, r~List a
         x :: rest -> if n == 0 then [] else x :: list_take (n - 1) rest
 
 # What is left of `xs` after its first `n` elements.
-fn list_drop n xs -> r : n~Nat, xs~List a, r~List a, size r <= size xs
+fn list_drop n xs -> r : n~Nat, xs~List a, n <= Seq.len xs, r~List a, size r <= size xs, Seq.len r + n == Seq.len xs
     match xs
         []        -> xs
         _ :: rest -> if n == 0 then xs else list_drop (n - 1) rest
 
 # What is left of `s` after its first `n` characters.
-fn string_drop n s -> r : n~Nat, s~String, r~String, len r.bytes <= len s.bytes, len r <= len s
+fn string_drop n s -> r : n~Nat, s~String, n <= len s, r~String, len r.bytes <= len s.bytes, len r + n == len s
     decreasing len s.bytes
     if n == 0 or len s.bytes == 0 then s else string_drop (n - 1) (string_rest s)
 
 # What is left of `xs` after its first `n` elements (`Seq (View s)`'s
 # `split_at`).
-fn seq_drop n xs -> r : Seq s, n~Nat, xs~s, r~s, size r <= size xs
+fn seq_drop n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~s, size r <= size xs, Seq.len r + n == Seq.len xs
+    have Seq.len_uncons xs
     if n == 0
         xs
     else
