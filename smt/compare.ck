@@ -93,7 +93,7 @@ export fn run args io fs p clock -> code : args~List String, io~Term, fs~Fs, p~P
                 None     -> stop USAGE io
                 Some dir ->
                     do
-                        version <- proc.run o.z3 ["-version"] b"" p
+                        version <- proc.run (string.bytes o.z3) [b"-version"] b"" p
                         match version
                             Err e   -> stop ("error: can't run " ++ o.z3 ++ ": " ++ files.describe e) io
                             Ok said ->
@@ -121,7 +121,7 @@ fn stop message io -> code : message~String, io~Term, code~Io ExitCode
 # The corpus's modules, by name.
 fn modules dir fs -> r : dir~String, fs~Fs, r~Io (Result files.IoError (List String))
     do
-        listed <- files.list dir fs
+        listed <- files.list (string.bytes dir) fs
         match listed
             Err e -> pure (Err e)
             Ok es -> pure (Ok (list.sort (dirs es)))
@@ -129,7 +129,7 @@ fn modules dir fs -> r : dir~String, fs~Fs, r~Io (Result files.IoError (List Str
 fn dirs es -> r : es~List Entry, r~List String
     match es
         []        -> []
-        e :: rest -> if e.dir then e.name :: dirs rest else dirs rest
+        e :: rest -> if e.dir then text e.name :: dirs rest else dirs rest
 
 # The queries of a module, by hash: the names of its `.smt2` files without
 # the extension.
@@ -137,7 +137,7 @@ fn hashes es -> r : es~List Entry, r~List String
     match es
         []        -> []
         e :: rest ->
-            let b = string.bytes e.name
+            let b = e.name
             if not e.dir and len b > 5 and bytes.matches_at b (len b - 5) b".smt2"
                 text (bytes.slice b 0 (len b - 5)) :: hashes rest
             else
@@ -146,7 +146,7 @@ fn hashes es -> r : es~List Entry, r~List String
 # The Z3 the corpus names, from its `z3-version`.
 fn corpus_z3 dir fs -> r : dir~String, fs~Fs, r~Io Bytes
     do
-        read <- files.read (dir ++ "/z3-version") fs
+        read <- files.read (string.bytes (dir ++ "/z3-version")) fs
         match read
             Ok b  -> pure (line_of b)
             Err _ -> pure b"(no z3-version)"
@@ -158,7 +158,7 @@ fn each_module dir ms z3 io fs p clock acc -> r : dir~String, ms~List String, z3
         []        -> pure (Ok acc)
         m :: rest ->
             do
-                listed <- files.list (dir ++ "/" ++ m) fs
+                listed <- files.list (string.bytes (dir ++ "/" ++ m)) fs
                 match listed
                     Err e -> pure (Err ("error: " ++ dir ++ "/" ++ m ++ ": " ++ files.describe e))
                     Ok es ->
@@ -176,14 +176,14 @@ fn each_query dir m hs z3 io fs p clock acc -> r : dir~String, m~String, hs~List
         h :: rest ->
             let base = dir ++ "/" ++ m ++ "/" ++ h
             do
-                query <- files.read (base ++ ".smt2") fs
-                answer <- files.read (base ++ ".z3") fs
+                query <- files.read (string.bytes (base ++ ".smt2")) fs
+                answer <- files.read (string.bytes (base ++ ".z3")) fs
                 match (query, answer)
                     (Err e, _)       -> pure (Err ("error: " ++ base ++ ".smt2: " ++ files.describe e))
                     (_, Err e)       -> pure (Err ("error: " ++ base ++ ".z3: " ++ files.describe e))
                     (Ok src, Ok rec) ->
                         do
-                            ran <- proc.run z3 ["-in"] (src ++ b"(get-info :all-statistics)\n") p
+                            ran <- proc.run (string.bytes z3) [b"-in"] (src ++ b"(get-info :all-statistics)\n") p
                             match ran
                                 Err e   -> pure (Err ("error: can't run " ++ z3 ++ ": " ++ files.describe e))
                                 Ok said ->
@@ -509,7 +509,7 @@ fn join_lines ls -> r : ls~List String, r~List String
 
 fn written path contents io fs -> ok : path~String, contents~String, io~Term, fs~Fs, ok~Io Bool
     do
-        wrote <- files.write path (string.bytes contents) fs
+        wrote <- files.write (string.bytes path) (string.bytes contents) fs
         match wrote
             Ok () -> pure True
             Err e ->
@@ -522,7 +522,7 @@ fn written path contents io fs -> ok : path~String, contents~String, io~Term, fs
 fn against_baseline path changed current io fs -> ok : path~String, changed~Option String,
                                                        current~List (String, String), io~Term, fs~Fs, ok~Io Bool
     do
-        read <- files.read path fs
+        read <- files.read (string.bytes path) fs
         match read
             Err e ->
                 do

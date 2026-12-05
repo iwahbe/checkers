@@ -90,8 +90,8 @@ fn command args sys -> code : args~List String, sys~System, code~Io ExitCode
 fn model_one query ans terminating io fs -> code : query~String, ans~String, terminating~Bool, io~Term, fs~Fs,
                                                    code~Io ExitCode
     do
-        q <- files.read query fs
-        a <- files.read ans fs
+        q <- files.read (string.bytes query) fs
+        a <- files.read (string.bytes ans) fs
         match (q, a)
             (Ok src, Ok z3) ->
                 do
@@ -238,7 +238,7 @@ fn in_dirs dirs io fs t -> r : dirs~List String, io~Term, fs~Fs, t~Tally, t.same
         []          -> pure (Some t)
         dir :: rest ->
             do
-                listed <- files.list dir fs
+                listed <- files.list (string.bytes dir) fs
                 match listed
                     Err e ->
                         do
@@ -250,9 +250,8 @@ fn in_dirs dirs io fs t -> r : dirs~List String, io~Term, fs~Fs, t~Tally, t.same
                             in_dirs rest io fs u
 
 # Whether `name` is a query's file.
-fn is_query name -> r : name~String, r~Bool
-    let b = string.bytes name
-    len b > 5 and bytes.matches_at b (len b - 5) b".smt2"
+fn is_query name -> r : name~Bytes, r~Bool
+    len name > 5 and bytes.matches_at name (len name - 5) b".smt2"
 
 fn each dir es io fs t -> r : dir~String, es~List Entry, io~Term, fs~Fs, t~Tally, t.same <= t.read,
                               r~Io (u~Tally, u.same <= u.read)
@@ -262,14 +261,14 @@ fn each dir es io fs t -> r : dir~String, es~List Entry, io~Term, fs~Fs, t~Tally
             if e.dir or not (is_query e.name)
                 each dir rest io fs t
             else
-                let path = dir ++ "/" ++ e.name
+                let path = string.bytes dir ++ b"/" ++ e.name
                 do
                     ok <- one path io fs
                     each dir rest io fs (Tally (t.read + 1) (if ok then t.same + 1 else t.same))
 
 # Whether the query at `path` reads, and writing it gives it back; if not,
 # say why.
-fn one path io fs -> ok : path~String, io~Term, fs~Fs, ok~Io Bool
+fn one path io fs -> ok : path~Bytes, io~Term, fs~Fs, ok~Io Bool
     do
         read <- files.read path fs
         match read
@@ -319,7 +318,7 @@ fn first_difference sig xs ys n -> r : sig~term.Sig, xs~List Shape, ys~List Shap
         (x :: _, [])       -> Some (n, Some x, None)
         ([], y :: _)       -> Some (n, None, Some y)
 
-fn report path what io -> ok : path~String, what~Bytes, io~Term, ok~Io Bool
+fn report path what io -> ok : path~Bytes, what~Bytes, io~Term, ok~Io Bool
     do
-        terminal.write_bytes (string.bytes path ++ b": " ++ what ++ b"\n") io
+        terminal.write_bytes (path ++ b": " ++ what ++ b"\n") io
         pure False

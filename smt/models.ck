@@ -324,7 +324,7 @@ fn ask t z3 p src -> o : t~Bool, z3~String, p~Proc, src~Bytes, o~Io Outcome
         Err e -> pure (QueryUnread (smtlib.describe src e))
         Ok q  ->
             do
-                ran <- proc.run z3 ["-in"] (src ++ b"(get-model)\n") p
+                ran <- proc.run (string.bytes z3) [b"-in"] (src ++ b"(get-model)\n") p
                 pure $ match ran
                     Err e   -> NotRun (string.bytes z3 ++ b": " ++ string.bytes (files.describe e))
                     Ok said ->
@@ -350,16 +350,18 @@ fn ask t z3 p src -> o : t~Bool, z3~String, p~Proc, src~Bytes, o~Io Outcome
 # ── The corpus ───────────────────────────────────────────────────────────────
 
 # Whether `name` ends with `suffix`.
-fn ends_with name suffix -> r : name~String, suffix~Bytes, r~Bool
-    let b = string.bytes name
-    len b > len suffix and bytes.matches_at b (len b - len suffix) suffix
+fn ends_with name suffix -> r : name~Bytes, suffix~Bytes, r~Bool
+    len name > len suffix and bytes.matches_at name (len name - len suffix) suffix
 
 # `name` without its last `k` bytes.
-fn stem name k -> r : name~String, k~Nat, r~String
-    let b = string.bytes name
-    match string.from_utf8 (if len b >= k then bytes.slice b 0 (len b - k) else b)
+fn stem name k -> r : name~Bytes, k~Nat, r~Bytes
+    if len name >= k then bytes.slice name 0 (len name - k) else name
+
+# A path as text: itself if it is UTF-8, else its bytes as `debug` shows them.
+fn shown path -> r : path~Bytes, r~String
+    match string.from_utf8 path
         Some s -> s
-        None   -> name
+        None   -> string.debug path
 
 # Every file in `dirs`, accounted for: each query with its answer (checked
 # if Z3 answered `sat`), and anything else listed; `None` if a directory or
@@ -370,7 +372,7 @@ fn in_dirs how dirs io fs -> r : how~(Bytes -> Bytes -> Io Outcome), dirs~List S
         []          -> pure (Some [])
         dir :: rest ->
             do
-                listed <- files.list dir fs
+                listed <- files.list (string.bytes dir) fs
                 match listed
                     Err e ->
                         do
@@ -379,38 +381,38 @@ fn in_dirs how dirs io fs -> r : how~(Bytes -> Bytes -> Io Outcome), dirs~List S
                     Ok es ->
                         let names = list.map (\e -> e.name) es
                         do
-                            here <- each how dir names es io fs
+                            here <- each how (string.bytes dir) names es io fs
                             more <- in_dirs how rest io fs
                             match (here, more)
                                 (Some xs, Some ys) -> pure (Some (xs ++ ys))
                                 _                  -> pure None
 
-fn each how dir names es io fs -> r : how~(Bytes -> Bytes -> Io Outcome), dir~String, names~List String, es~List Entry,
+fn each how dir names es io fs -> r : how~(Bytes -> Bytes -> Io Outcome), dir~Bytes, names~List Bytes, es~List Entry,
                                       io~Term, fs~Fs, r~Io (Option (List (Bytes, Outcome)))
     match es
         []        -> pure (Some [])
         e :: rest ->
-            let base = \k -> (if ends_with dir b"/" then dir else dir ++ "/") ++ stem e.name k
+            let base = \k -> (if ends_with dir b"/" then dir else dir ++ b"/") ++ stem e.name k
             do
                 here <-
                     if e.dir
-                        pure (Some (Some (string.bytes (dir ++ "/" ++ e.name), Stray b"a directory")))
+                        pure (Some (Some (dir ++ b"/" ++ e.name, Stray b"a directory")))
                     else if ends_with e.name b".z3"
-                        if list.contains names (stem e.name 3 ++ ".smt2")
+                        if list.contains names (stem e.name 3 ++ b".smt2")
                             do
                                 paired <- pair how (base 3) io fs
                                 match paired
-                                    Some o -> pure (Some (Some (string.bytes (base 3), o)))
+                                    Some o -> pure (Some (Some (base 3, o)))
                                     None   -> pure None
                         else
-                            pure (Some (Some (string.bytes (base 3), QueryUnread b"no such file, beside its answer")))
+                            pure (Some (Some (base 3, QueryUnread b"no such file, beside its answer")))
                     else if ends_with e.name b".smt2"
-                        if list.contains names (stem e.name 5 ++ ".z3")
+                        if list.contains names (stem e.name 5 ++ b".z3")
                             pure (Some None)
                         else
-                            pure (Some (Some (string.bytes (base 5), AnswerUnread b"no such file, beside its query")))
+                            pure (Some (Some (base 5, AnswerUnread b"no such file, beside its query")))
                     else
-                        pure (Some (Some (string.bytes (dir ++ "/" ++ e.name), Stray b"neither a query (`.smt2`) nor an answer (`.z3`)")))
+                        pure (Some (Some (dir ++ b"/" ++ e.name, Stray b"neither a query (`.smt2`) nor an answer (`.z3`)")))
                 later <- each how dir names rest io fs
                 match (here, later)
                     (Some (Some x), Some more) -> pure (Some (x :: more))
@@ -419,20 +421,20 @@ fn each how dir names es io fs -> r : how~(Bytes -> Bytes -> Io Outcome), dir~St
 
 # The query `base.smt2` and its answer `base.z3`: checked if Z3 answered
 # `sat`.
-fn pair how base io fs -> r : how~(Bytes -> Bytes -> Io Outcome), base~String, io~Term, fs~Fs, r~Io (Option Outcome)
-    let z3_path = base ++ ".z3"
-    let query_path = base ++ ".smt2"
+fn pair how base io fs -> r : how~(Bytes -> Bytes -> Io Outcome), base~Bytes, io~Term, fs~Fs, r~Io (Option Outcome)
+    let z3_path = base ++ b".z3"
+    let query_path = base ++ b".smt2"
     do
         answer_read <- files.read z3_path fs
         query_read <- files.read query_path fs
         match (answer_read, query_read)
             (Err err, _)    ->
                 do
-                    terminal.eprint_line ("error: " ++ z3_path ++ ": " ++ files.describe err) io
+                    terminal.eprint_line ("error: " ++ shown z3_path ++ ": " ++ files.describe err) io
                     pure None
             (_, Err err)    ->
                 do
-                    terminal.eprint_line ("error: " ++ query_path ++ ": " ++ files.describe err) io
+                    terminal.eprint_line ("error: " ++ shown query_path ++ ": " ++ files.describe err) io
                     pure None
             (Ok z3, Ok src) ->
                 match answer.verdict z3
