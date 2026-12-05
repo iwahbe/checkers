@@ -1287,6 +1287,10 @@ pub struct Builder<'a> {
     dom_guards: BTreeSet<String>,
     /// Translating a membership predicate's body.
     in_dom_body: bool,
+    /// The function types (`fun_pred`'s keys) whose membership says nothing.
+    fun_quiet: HashSet<String>,
+    /// Translating a guard written in a `lambda` (`restrict_fun`).
+    in_lambda_guard: bool,
 }
 
 impl<'a> Builder<'a> {
@@ -1357,6 +1361,8 @@ impl<'a> Builder<'a> {
             doms: BTreeMap::new(),
             dom_guards: BTreeSet::new(),
             in_dom_body: false,
+            fun_quiet: HashSet::new(),
+            in_lambda_guard: false,
         }
     }
 
@@ -1436,6 +1442,7 @@ impl<'a> Builder<'a> {
                     std::mem::take(&mut self.dom_probe),
                     std::mem::take(&mut self.dom_quiet),
                     std::mem::take(&mut self.lam_sorts),
+                    std::mem::take(&mut self.fun_quiet),
                 );
                 let known_before: HashSet<String> = self.known.keys().cloned().collect();
                 let dict_before: HashSet<String> = self.dict_args.keys().cloned().collect();
@@ -1462,6 +1469,7 @@ impl<'a> Builder<'a> {
                 self.dom_memo = saved.13;
                 self.dom_probe = saved.15;
                 self.dom_quiet = saved.16;
+                self.fun_quiet = saved.18;
                 self.inst_queue = saved.5;
                 defs.0.borrow_mut().insert(inst.clone(), (r.clone(), d.clone()));
                 (r, d)
@@ -2534,13 +2542,15 @@ impl<'a> Builder<'a> {
     }
 
     /// `f`, a translation of its own (a local's facts, a definition, a
-    /// constructor's invariants, over their own variables), run where a
-    /// lambda's calls are being gathered (`lam_posts`): its calls are not
-    /// the lambda's.
+    /// constructor's invariants, a membership predicate's facts, over their
+    /// own variables), run where a lambda's or a definition's calls are
+    /// being gathered (`lam_posts`, `body_posts`): its calls are not theirs.
     fn apart<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let saved = self.lam_posts.take();
+        let saved_body = self.body_posts.take();
         let r = f(self);
         self.lam_posts = saved;
+        self.body_posts = saved_body;
         r
     }
 
@@ -2818,6 +2828,88 @@ impl<'a> Builder<'a> {
         Some(name_binders(&format!("(forall ({}) (! {body} :pattern ({app})))", binds.join(" ")), &d))
     }
 
+    /// The membership predicate of a function type `ty` (sort `xs`, §7.3)
+    /// applied to `x`: `(p x a…)`, where `a…` are the values the type
+    /// mentions (`n` in `Int -> r~Int, r > n`). Defined by an axiom at its
+    /// applications as what `fun_terms` says, so a guard on it is a term
+    /// with no quantifier, which can be written in a `lambda`. `Some(None)`
+    /// where its type says nothing of it (`Int -> Int`); `None` where the
+    /// type mentions what a definition can't name.
+    fn fun_pred(&mut self, env: &[Ent], ty: &Tm, x: &str, xs: &Sort) -> Option<Option<String>> {
+        let mut fv = BTreeSet::new();
+        crate::core::free_vars(ty, 0, &mut fv);
+        let order: Vec<usize> = fv.iter().copied().collect();
+        // The type with its free variables numbered in order, each with
+        // what it is: a type's sort, a value's sort (a parameter), or a
+        // known function.
+        let mut parts = Vec::new();
+        let mut params: Vec<(usize, String, Sort)> = Vec::new();
+        for &i in &order {
+            match self.resolve(env, i).ok()? {
+                Ent::Ty(s, _) => parts.push(format!("type {}", s.render(self.e))),
+                Ent::Term(t, s) => {
+                    parts.push(format!("value {}", s.render(self.e)));
+                    params.push((i, t, s));
+                }
+                Ent::Known(k) => parts.push(format!("known {k}")),
+                _ => return None,
+            }
+        }
+        let at = crate::core::rename_free(ty, 0, &|i| order.iter().position(|&j| j == i).unwrap_or(i));
+        let key = format!("{at:?}{parts:?}{}", xs.render(self.e));
+        let name = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            key.hash(&mut h);
+            format!("|fun-in#{:016x}|", h.finish())
+        };
+        let app = |name: &str| {
+            let mut a = format!("({name} {x}");
+            for (_, t, _) in &params {
+                a.push(' ');
+                a.push_str(t);
+            }
+            a + ")"
+        };
+        if self.funs.contains_key(&name) {
+            return Some(Some(app(&name)));
+        }
+        if self.fun_quiet.contains(&key) {
+            return Some(None);
+        }
+        // Its definition: over a function and the values, bound.
+        let f = "|fun-in.f|";
+        let mut inner = env.to_vec();
+        let mut binds = vec![format!("({f} {})", xs.render(self.e))];
+        let mut head = format!("({name} {f}");
+        for (k, (i, _, s)) in params.iter().enumerate() {
+            let v = format!("|fun-in.a{k}|");
+            let at = inner.len() - 1 - i;
+            inner[at] = Ent::Term(v.clone(), s.clone());
+            binds.push(format!("({v} {})", s.render(self.e)));
+            head.push(' ');
+            head.push_str(&v);
+        }
+        head.push(')');
+        let decl = {
+            let sorts: Vec<String> = std::iter::once(xs).chain(params.iter().map(|p| &p.2)).map(|s| s.render(self.e)).collect();
+            format!("(declare-fun {name} ({}) Bool)", sorts.join(" "))
+        };
+        self.funs.insert(name.clone(), decl);
+        // A translation of its own: its calls are not those of a lambda
+        // it is used in.
+        let in_guard = std::mem::replace(&mut self.in_lambda_guard, false);
+        let body = self.apart(|b| b.fun_terms(&inner, ty, f, None));
+        self.in_lambda_guard = in_guard;
+        let Some(body) = body else {
+            self.funs.remove(&name);
+            self.fun_quiet.insert(key);
+            return Some(None);
+        };
+        self.axioms.insert(name.clone(), format!("(forall ({}) (! (= {head} {body}) :pattern ({head})))", binds.join(" ")));
+        Some(Some(app(&name)))
+    }
+
     /// What a value `x` of type `ty` (sort `xs`) satisfies beyond its sort
     /// (#554, #576): a `Nat` is non-negative, a refinement alias's predicates
     /// hold, and so do those of its parts and fields, nested: a tuple's
@@ -2855,8 +2947,17 @@ impl<'a> Builder<'a> {
         // A function is a member of its type where its applications are:
         // the same fact of a parameter (`fun_axiom`) and of a function held
         // in a value.
+        // As a guard in a `lambda` (`restrict_fun`), where Z3 can't have a
+        // quantifier, that fact is its type's membership predicate
+        // (`fun_pred`).
         if matches!(xs, Sort::Fun(..)) {
             if top {
+                if inside.is_none() && self.in_lambda_guard && !self.in_dom_body {
+                    if let Some(p) = self.fun_pred(env, &ty, x, xs) {
+                        out.extend(p);
+                        return out;
+                    }
+                }
                 out.extend(self.fun_terms(env, &ty, x, inside));
             }
             return out;
@@ -3302,12 +3403,16 @@ impl<'a> Builder<'a> {
                     return out("a comparison of polymorphic functions");
                 }
                 let v = format!("|lam{d}.{}|", vars.len());
-                // A function's membership (`fun_terms`) is a quantifier,
-                // which Z3 can't have inside a `lambda`: a parameter of
-                // function type, or a part of one, is compared at every
-                // function of its sort (#1169).
+                // A parameter of function type, or a part of one, is a
+                // member of its type by its predicate (`fun_pred`): Z3
+                // can't have a quantifier inside a `lambda`.
+                let in_guard = std::mem::replace(&mut self.in_lambda_guard, true);
                 let ds = self.domain_terms(&inner, &dom, &v, &ps);
-                guards.extend(ds.into_iter().filter(|t| !t.starts_with("(forall ")));
+                self.in_lambda_guard = in_guard;
+                if ds.iter().any(|t| t.contains("(forall ")) {
+                    return out("a comparison of functions whose parameter's type is computed from a value");
+                }
+                guards.extend(ds);
                 vars.push((v.clone(), (*ps).clone()));
                 inner.push(Ent::Term(v, (*ps).clone()));
                 t = (*cod).clone();
@@ -6477,14 +6582,18 @@ impl<'a> Builder<'a> {
             } else if self.is_type(&a) {
                 // A type it is given the descriptor of: the instance's.
                 let described = self.e.g.well_known.desc_params.get(&inst.def).is_some_and(|ps| ps.contains(&k));
+                let sort = inst.tys.get(tk).cloned().unwrap_or(Sort::Int);
                 let desc = if described {
                     let d = inst.descs.get(dk).cloned().ok_or_else(|| Outside(NO_DESC.into()))?;
                     dk += 1;
                     Some(d)
                 } else {
-                    None
+                    // Not given one, the descriptor its sort names, if it
+                    // names one type: what the body's types show by, as
+                    // where it is called at that type.
+                    self.sort_type(&sort).and_then(|t| self.desc_key(&[], &t))
                 };
-                env.push(Ent::Ty(inst.tys.get(tk).cloned().unwrap_or(Sort::Int), desc));
+                env.push(Ent::Ty(sort, desc));
                 tk += 1;
             } else if self.is_dict_ty(&a) || matches!(self.zonk(env.len(), &a), Tm::Pi(..)) {
                 let key = inst.funs.get(fk).cloned().ok_or_else(|| Outside("a function parameter".into()))?;
@@ -6513,6 +6622,27 @@ impl<'a> Builder<'a> {
         }
         let r = self.sort_of(&env, &t)?;
         Ok((env, params, r))
+    }
+
+    /// The type a sort is the sort of, where it is of one type only: a
+    /// datatype's of types that are, a tuple's. Not `Int` (`Nat`, `U8`) nor
+    /// a sequence's (`Bytes`, `Array a`).
+    fn sort_type(&self, s: &Sort) -> Option<Tm> {
+        match s {
+            Sort::Data(id, args) => {
+                let ti = &self.e.g.tys[id.0 as usize];
+                if ti.params.len() != args.len() || !ti.params.iter().all(|(_, t)| crate::core::is_type_former(t)) {
+                    return None;
+                }
+                if args.is_empty() {
+                    return Some(Tm::TyCon(*id));
+                }
+                let ts = args.iter().map(|a| self.sort_type(a)).collect::<Option<Vec<_>>>()?;
+                Some(Tm::TyConApp(*id, ts))
+            }
+            Sort::Tuple(ss) => Some(Tm::TupleTy(ss.iter().map(|a| self.sort_type(a)).collect::<Option<Vec<_>>>()?)),
+            _ => None,
+        }
     }
 
     /// An instance's declaration, uninterpreted. Its sorts are those of its
