@@ -4194,13 +4194,22 @@ impl Elab {
     /// it, an operator only numbers have (`/`), or arithmetic's result,
     /// makes it a number's.
     pub fn maybe_class_type(&self, ty: &Val) -> bool {
-        let Val::Neutral(Head::Meta(m), _) = self.force(ty) else { return false };
-        let is_m = |v: &Val| matches!(self.force(v), Val::Neutral(Head::Meta(m2), _) if m2 == m);
+        matches!(self.force(ty), Val::Neutral(Head::Meta(_), _)) && !self.unknown_number(ty)
+    }
+
+    /// Whether `ty` is unknown but a number's type, never a function's: a
+    /// literal's, one of an operator only numbers have (`/`), or
+    /// arithmetic's result.
+    pub fn unknown_number(&self, ty: &Val) -> bool {
+        let ty = self.force(ty);
+        if !matches!(ty, Val::Neutral(Head::Meta(_), _)) {
+            return false;
+        }
+        let is_ty = |v: &Val| self.same_type(&self.force(v), &ty);
         // The latest first: in a chain (`1 + 1 + …`) the left operand's type
         // is the last arithmetic's result.
-        let number = self.arith_results.iter().rev().any(|a| a.site.is_none() && is_m(&a.result))
-            || self.deferred.iter().rev().any(|d| matches!(d.kind, OpClass::Numeric | OpClass::Ordered) && d.site.is_none() && is_m(&d.ty));
-        !number
+        self.arith_results.iter().rev().any(|a| a.site.is_none() && is_ty(&a.result))
+            || self.deferred.iter().rev().any(|d| matches!(d.kind, OpClass::Numeric | OpClass::Ordered) && d.site.is_none() && is_ty(&d.ty))
     }
 
     /// Each operator's or literal's number type in `ds` still unknown, but
