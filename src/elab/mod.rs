@@ -1137,6 +1137,14 @@ pub struct Elab {
     /// Constructors' type equations (#209), over the type's parameters then
     /// the fields.
     pub con_teqs: HashMap<ConId, Vec<tyeq::TyEq>>,
+    /// A class's type equations (§9.8), as its dictionary's constructor's
+    /// `con_teqs`: the type each is declared on, and each side's class's
+    /// type it starts from (its name and field) and, through clauses, the
+    /// side as written.
+    pub class_teqs: HashMap<ConId, Vec<tyeq::ClassTeq>>,
+    /// An instance's dictionary's definition, by name: its header, and
+    /// where it gives each of its class's types (§9.8).
+    pub inst_type_spans: HashMap<String, (Span, Vec<(String, Span)>)>,
     /// The type equations that hold where elaboration is (#209).
     pub givens: Vec<tyeq::Given>,
     /// Type equations uses must meet, waiting for their types (#209).
@@ -1619,6 +1627,8 @@ impl Elab {
             transparent: HashSet::new(),
             con_invs: HashMap::new(),
             con_teqs: HashMap::new(),
+            class_teqs: HashMap::new(),
+            inst_type_spans: HashMap::new(),
             givens: Vec::new(),
             wanted: Vec::new(),
             ty_conds: HashMap::new(),
