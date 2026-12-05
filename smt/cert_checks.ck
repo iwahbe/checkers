@@ -13,7 +13,7 @@ import std.list
 import smtlib (Query)
 import term (Sort, Term, Context, Var, App, Prim, Num, Boolean, Fun, Con, Is, Sel, Eq)
 import cert (Refutation, Lit, Fact, NotGoal, Structure, Resolve, Refl, Symm, Trans, Cong, Linear, EqLe, EqGe, Split)
-import cert (SelCon, IsCon, Distinct, Inject, Shape, LenNonneg, LenUnit, LenConcat, DivMod, ModNonneg, ModBelow, ModNonnegBy, ModBelowPos, ModBelowNeg,
+import cert (SelCon, IsCon, Distinct, Inject, Shape, LenNonneg, LenUnit, LenConcat, NthUnit, NthLeft, DivMod, ModNonneg, ModBelow, ModNonnegBy, ModBelowPos, ModBelowNeg,
              MulNonneg, MulNonpos, MulMixed, MulMixedRev, MulAtLeastRight, MulAtLeastLeft,
              IteThen, IteElse)
 import model (Model, Value, Truth, Element, ArrayElem, Countable, Constructed)
@@ -631,6 +631,65 @@ check model.eval (context SEQ) SEQ_M LEN_AB == Ok (model.Integer 3)
 # … and a clause built wrongly, a concatenation's length off by one, is
 # false there.
 check model.fails (context SEQ) SEQ_M (cert.eq LEN_AB (op term.Add (model.lengths [SA, SB]) (int 1)))
+
+# ── Elements of sequences ───────────────────────────────────────────────────
+
+# `NthUnit` in a refutation: the fact says a unit's element 0 isn't its
+# argument.
+let NTH_UNIT_SRC = b"(set-logic ALL)(declare-const x Int)(assert (not (= (seq.nth (seq.unit x) 0) x)))(assert (not false))(check-sat)"
+let NTH_UNIT_EQ = model.nth_unit_atom (App (Fun 0) [])
+
+check checks NTH_UNIT_SRC [Fact 0, Structure (App (Prim term.Not) [NTH_UNIT_EQ]) 0, NthUnit (App (Fun 0) []), Resolve [] [0, 1, 2]]
+check not (checks NTH_UNIT_SRC [Fact 0, Structure (App (Prim term.Not) [NTH_UNIT_EQ]) 0, Resolve [] [0, 1]])
+
+# `NthLeft` in a refutation: `a` the 0th function and `b` the 1st, sequences
+# of `Int`, `i` the 2nd. The facts put `i` inside `a` and say `(a ++ b)`'s
+# element `i` isn't `a`'s.
+let NTH_SRC = b"(set-logic ALL)(declare-const a (Seq Int))(declare-const b (Seq Int))(declare-const i Int)(assert (<= 0 i))(assert (< i (seq.len a)))(assert (not (= (seq.nth (seq.++ a b) i) (seq.nth a i))))(assert (not false))(check-sat)"
+let NA = App (Fun 0) []
+let NB = App (Fun 1) []
+let NI = App (Fun 2) []
+let NTH_EQ = model.nth_left_atom [NA, NB] NA NI
+
+check checks NTH_SRC [Fact 0, Fact 1, Fact 2, Structure (App (Prim term.Not) [NTH_EQ]) 0, NthLeft [NA, NB] NI, Resolve [] [0, 1, 2, 3, 4]]
+# Without it, nothing gives the equality.
+check not (checks NTH_SRC [Fact 0, Fact 1, Fact 2, Structure (App (Prim term.Not) [NTH_EQ]) 0, Resolve [] [0, 1, 2, 3]])
+# At a mismatched term, its clause is about another index, or another
+# first part, and doesn't resolve with the facts.
+check not (checks NTH_SRC [Fact 0, Fact 1, Fact 2, Structure (App (Prim term.Not) [NTH_EQ]) 0, NthLeft [NA, NB] (int 0),
+                           Resolve [] [0, 1, 2, 3, 4]])
+check not (checks NTH_SRC [Fact 0, Fact 1, Fact 2, Structure (App (Prim term.Not) [NTH_EQ]) 0, NthLeft [NB, NA] NI,
+                           Resolve [] [0, 1, 2, 3, 4]])
+
+# With a weaker bound, `i` at most `a`'s length, the clause's own bound
+# `(< i (seq.len a))` is left: the refutation is refused.
+let NTH_PAST_SRC = b"(set-logic ALL)(declare-const a (Seq Int))(declare-const b (Seq Int))(declare-const i Int)(assert (<= 0 i))(assert (<= i (seq.len a)))(assert (not (= (seq.nth (seq.++ a b) i) (seq.nth a i))))(assert (not false))(check-sat)"
+
+check not (checks NTH_PAST_SRC [Fact 0, Fact 1, Fact 2, Structure (App (Prim term.Not) [NTH_EQ]) 0, NthLeft [NA, NB] NI,
+                                Resolve [] [0, 1, 2, 3, 4]])
+
+# Each step is accepted at well-sorted terms…
+check accepted NTH_SRC [NthUnit (int 3), NthUnit NI, NthLeft [NA, NB] NI, NthLeft [NA, NB, NA] NI, NthLeft [NA, NB] (int 1)]
+# … and refused where it has no clause (a concatenation of fewer than two
+# parts) or its atoms no sort: an open term, an index that isn't an
+# integer, a first part that isn't a sequence.
+check not (accepted NTH_SRC [NthLeft [NA] NI])
+check not (accepted NTH_SRC [NthLeft [] NI])
+check not (accepted NTH_SRC [NthUnit (Var 0)])
+check not (accepted NTH_SRC [NthLeft [NA, NB] NA])
+check not (accepted NTH_SRC [NthLeft [int 3, NA] NI])
+
+# In `SEQ_M` (`a` = `[1, 2]`, `b` = `[3]`), each clause holds where its
+# atoms have values…
+check holds_with SEQ SEQ_M (NthUnit (int 3)) and holds_with SEQ SEQ_M (NthUnit SA)
+check holds_with SEQ SEQ_M (NthLeft [SA, SB] (int 0)) and holds_with SEQ SEQ_M (NthLeft [SA, SB] (int 1))
+# … past `a`, `(seq.nth a 2)` has none (the model doesn't say), so nothing is
+# claimed there…
+check not (model.has_value (context SEQ) SEQ_M (model.nth_of SA (int 2)))
+check model.eval (context SEQ) SEQ_M (model.nth_of AB (int 1)) == Ok (model.Integer 2)
+# … and a clause built wrongly, `(a ++ b)`'s element taken as `b`'s, is
+# false there.
+check model.fails (context SEQ) SEQ_M (cert.eq (model.nth_of AB (int 0)) (model.nth_of SB (int 0)))
 
 # ── Division by a numeral ────────────────────────────────────────────────────
 
