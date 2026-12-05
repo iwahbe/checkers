@@ -1739,11 +1739,11 @@ impl Elab {
                     // compiles it as its own (`desugar_instance`).
                     if let Some(dflt) = default {
                         let bound: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
-                        // Where it names the class's functions, `f` or
-                        // `C.f`: at an instance, those at the class's
+                        // Where it names the class's functions or lemmas, `f`
+                        // or `C.f`: at an instance, those at the class's
                         // parameter are the instance's own.
                         let methods: Vec<String> = members.iter().filter_map(|m| match m {
-                            ClassMember::Fn { name, .. } => Some(name.name.clone()),
+                            ClassMember::Fn { name, .. } | ClassMember::Lemma { name, .. } => Some(name.name.clone()),
                             _ => None,
                         }).collect();
                         let refs = std::cell::RefCell::new(Vec::new());

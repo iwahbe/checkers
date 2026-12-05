@@ -18,8 +18,10 @@ replaces 7:15-7:15
   True               constructor     True  (of `Bool`)
   View               constructor     export record View s  (documented)
   add                function        fn add x y -> r : x~a, y~a, r~a
+  at_least           function        fn at_least n xs -> r : n~Nat, xs~s, r~Bool, r == (Seq.len xs >= n)  (documented)
   bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
-  drop               function        export fn drop n xs -> r : Seq s, n~Nat, xs~s, r~s, size r <= size xs  (documented)
+  drop               function        export fn drop n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~s, size r <= size xs  (documented)
+  drop_while         function        export fn drop_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~s, size r <= size xs  (documented)
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
   len                function        
@@ -28,11 +30,12 @@ replaces 7:15-7:15
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
   pure               function        fn pure x -> r : x~a, r~m a  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
-  span               function        export fn span p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),  (documented)
   split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
-  split_at           function        fn split_at n xs -> r : n~Nat, xs~s, r~(Piece, s),  (documented)
+  split_at           function        fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),  (documented)
+  split_while        function        export fn split_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
-  take               function        export fn take n xs -> r : Seq s, n~Nat, xs~s, r~Seq.Piece s  (documented)
+  take               function        export fn take n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~Seq.Piece s  (documented)
+  take_while         function        export fn take_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Seq.Piece s  (documented)
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   valid_utf8         function        export fn valid_utf8 b -> r : b~Bytes, r~Bool  (documented)
   zero               function        fn zero -> r : r~a

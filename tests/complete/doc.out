@@ -42,9 +42,11 @@ replaces 1:68-1:70
   add_zero           function        
   antisym            function        
   assoc              function        
+  at_least           function        
   bind               function        
   bind_ext           function        
   drop               function        
+  drop_while         function        
   fmap               function        
   fmap_comp          function        
   fmap_id            function        
@@ -60,11 +62,12 @@ replaces 1:68-1:70
   refl               function        
   right_id           function        
   size               function        
-  span               function        
   split              function        
   split_at           function        
+  split_while        function        
   sub                function        
   take               function        
+  take_while         function        
   total              function        
   trans              function        
   twice              function        

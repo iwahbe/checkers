@@ -465,8 +465,8 @@ export fn size x -> r : x~a, r~Size a
 export class Seq s
     # The elements' type.
     type Elem
-    # The pieces `span` and `split` cut: a `View` of the sequence, unless
-    # an instance cuts pieces of a type of its own.
+    # The pieces `split_at` cuts: a `View` of the sequence, unless an
+    # instance cuts pieces of a type of its own.
     type Piece = View s : Seq Piece, Seq.Elem Piece == Elem
     # The first element and the rest, which is smaller (its `size`, what
     # recursion on the rest makes smaller); `None` only when there are none.
@@ -484,11 +484,21 @@ export class Seq s
         ensures Seq.len xs == match uncons xs
             None           -> 0
             Some (_, rest) -> 1 + Seq.len rest
-    # The first `n` elements, and the rest after them: all of `xs` and
-    # nothing after it if it has fewer. In time proportional to `n`.
-    fn split_at n xs -> r : n~Nat, xs~s, r~(Piece, s),
+    # Whether `xs` has at least `n` elements, walking at most `n` of them.
+    fn at_least n xs -> r : n~Nat, xs~s, r~Bool, r == (Seq.len xs >= n)
+        have len_uncons xs
+        if n == 0
+            True
+        else
+            match xs
+                []        -> False
+                _ :: rest -> at_least (n - 1) rest
+    # The first `n` elements, and the rest after them, in time
+    # proportional to `n`.
+    fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),
                             match r
                                 (_, rest) -> size rest <= size xs
+        have len_uncons xs
         if n == 0
             (View xs 0, xs)
         else
@@ -521,9 +531,10 @@ instance Seq (Array a)
         if len xs == 0 then None else Some (xs[0], array_rest xs)
     transparent fn len xs
         len xs
+    transparent fn at_least n xs
+        len xs >= n
     transparent fn split_at n xs
-        let k = if n <= len xs then n else len xs
-        (array_slice xs 0 k, array_slice xs k (len xs))
+        (array_slice xs 0 n, array_slice xs n (len xs))
 
 # By characters. Its pieces are strings sharing its bytes.
 instance Seq String
@@ -568,40 +579,53 @@ instance Seq (View s) : Seq s
     lemma len_uncons v
         proof
             have Seq.len_uncons v.from
+    transparent fn at_least n v
+        if n <= v.count then Seq.at_least n v.from else False
     transparent fn split_at n v
-        let k = if n <= v.count then n else v.count
-        (View v.from k, View (seq_drop k v.from) (v.count - k))
+        (View v.from n, View (seq_drop n v.from) (v.count - n))
 
-# The first `n` elements of `xs` (all of them if it has fewer), as a
-# `Seq.Piece`: `split_at`'s piece.
-export fn take n xs -> r : Seq s, n~Nat, xs~s, r~Seq.Piece s
+# The first `n` elements of `xs`, as a `Seq.Piece`: `split_at`'s piece.
+export fn take n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~Seq.Piece s
     let (front, _) = split_at n xs
     front
 
-# What is left of `xs` after its first `n` elements (nothing if it has
-# fewer): `split_at`'s rest.
-export fn drop n xs -> r : Seq s, n~Nat, xs~s, r~s, size r <= size xs
+# What is left of `xs` after its first `n` elements: `split_at`'s rest.
+export fn drop n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~s, size r <= size xs
     let (_, rest) = split_at n xs
     rest
 
 # The longest prefix of `xs` whose elements satisfy `p`, and the rest after
 # it: counted with `uncons`, then cut with `split_at`.
-export fn span p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),
-                           match r
-                               (_, rest) -> size rest <= size xs
+export fn split_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),
+                                  match r
+                                      (_, rest) -> size rest <= size xs
     split_at (count_while p xs 0) xs
+
+# The longest prefix of `xs` whose elements satisfy `p`: `split_while`'s
+# piece.
+export fn take_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Seq.Piece s
+    let (front, _) = split_while p xs
+    front
+
+# What is left of `xs` after the elements at its front satisfying `p`:
+# `split_while`'s rest.
+export fn drop_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~s, size r <= size xs
+    let (_, rest) = split_while p xs
+    rest
 
 # The pieces of `xs` between the elements satisfying `p`, which are
 # dropped: `k` of them give `k + 1` pieces, empty ones included.
 export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)
     decreasing size xs
-    let (piece, rest) = span (\x -> not (p x)) xs
+    let (piece, rest) = split_while (\x -> not (p x)) xs
     match rest
         []        -> [piece]
         _ :: more -> piece :: split p more
 
-# How many elements at the front of `xs` satisfy `p`, after `n`.
-fn count_while p xs n -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, n~Nat, r~Nat
+# How many elements at the front of `xs` satisfy `p`, after `n`: at most
+# all of them.
+fn count_while p xs n -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, n~Nat, r~Nat, r <= n + Seq.len xs
+    have Seq.len_uncons xs
     match xs
         []        -> n
         x :: rest -> if p x then count_while p rest (n + 1) else n
