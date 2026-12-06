@@ -599,9 +599,9 @@ impl Cases {
 
 /// Every case, the longest first: the threads take them in this order. The
 /// build of `checkers` comes first; the cases that run it wait for it, so
-/// they come after the type checker's cases, by when it is built, the
-/// longest of them (the site's, a minute) first, so that much other work is
-/// left to run beside them.
+/// they come after the type checker's cases, by when it is built: the
+/// longest of them (the site's, a minute) first, with the run cases and
+/// others still to run beside them.
 fn cases() -> Vec<Trial> {
     let root: &'static Path = Path::new(ROOT);
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
@@ -671,6 +671,63 @@ fn cases() -> Vec<Trial> {
             // links resolve and their code compiles (and runs) with no warnings (#642 e).
             for (i, (case_name, what)) in [("literate/site", "site/"), ("literate/README", "README.md"), ("literate/stdlib", "the standard library's documentation")].into_iter().enumerate() {
                 cases.push_tool(case_name, move |exe| literate_clean(exe, root, i, what));
+            }
+
+            // `checkers fmt -` and `checkers` commands give their golden output.
+            for path in ck_files(&root.join("tests").join("fmt")) {
+                cases.push_tool(name(&path), move |exe| {
+                    let mut failures = Vec::new();
+                    let actual = shown(&fmt(exe, &fs::read(&path).unwrap(), root));
+                    compare(root, &path.with_extension("out"), &actual, update, &mut failures);
+                    failures
+                });
+            }
+            for path in files_with(&root.join("tests").join("tool"), "args") {
+                cases.push_tool(name(&path), move |exe| {
+                    let mut failures = Vec::new();
+                    let mut actual = String::new();
+                    for line in fs::read_to_string(&path).unwrap().lines() {
+                        let (tool, rest) = match line.strip_prefix("ckc ") {
+                            Some(rest) => ("ckc", rest),
+                            None => ("checkers", line),
+                        };
+                        let program = if tool == "ckc" { Path::new(env!("CARGO_BIN_EXE_ckc")) } else { exe };
+                        let args: Vec<&str> = rest.split_whitespace().collect();
+                        actual += &format!("$ {tool} {rest}\n{}", shown(&run_with(program, &args, b"", root)));
+                    }
+                    compare(root, &path.with_extension("out"), &actual, update, &mut failures);
+                    failures
+                });
+            }
+
+            // Documentation (§15.6): a package's `ckc doc` lines and the pages
+            // `checkers doc` writes; a site's pages and llms.txt.
+            let doc_dir = root.join("tests").join("doc");
+            let mut docs: Vec<PathBuf> = fs::read_dir(&doc_dir).map(|rd| rd.map(|e| e.unwrap().path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
+            docs.sort();
+            for dir in docs {
+                let doc_dir = doc_dir.clone();
+                cases.push_tool(name(&dir), move |exe| doc_case(exe, root, &doc_dir, &dir, update));
+            }
+
+            for path in files_with(&root.join("tests").join("lsp"), "session") {
+                cases.push_tool(name(&path), move |exe| {
+                    let mut failures = Vec::new();
+                    let actual = lsp_session(exe, root, &path);
+                    compare(root, &path.with_extension("out"), &actual, update, &mut failures);
+                    failures
+                });
+            }
+
+            // The repository: formatted where it should be; everywhere, formatting
+            // is a fixed point that keeps the syntax tree.
+            let mut all = Vec::new();
+            for d in ["tools", "examples", "bench", "stdlib", "tests"] {
+                ck_tree(&root.join(d), &mut all);
+            }
+            for path in all {
+                let rel = path.strip_prefix(root).unwrap().display().to_string();
+                cases.push_tool(format!("formatted/{rel}"), move |exe| formatted(exe, root, &path));
             }
         }
     }
@@ -842,63 +899,6 @@ fn cases() -> Vec<Trial> {
                 if built.status.success() { vec![] } else { vec![format!("── build {} ──\n{}", path.display(), String::from_utf8_lossy(&built.stderr))] }
             });
         }
-    }
-
-    // `checkers fmt -` and `checkers` commands give their golden output.
-    for path in ck_files(&root.join("tests").join("fmt")) {
-        cases.push_tool(name(&path), move |exe| {
-            let mut failures = Vec::new();
-            let actual = shown(&fmt(exe, &fs::read(&path).unwrap(), root));
-            compare(root, &path.with_extension("out"), &actual, update, &mut failures);
-            failures
-        });
-    }
-    for path in files_with(&root.join("tests").join("tool"), "args") {
-        cases.push_tool(name(&path), move |exe| {
-            let mut failures = Vec::new();
-            let mut actual = String::new();
-            for line in fs::read_to_string(&path).unwrap().lines() {
-                let (tool, rest) = match line.strip_prefix("ckc ") {
-                    Some(rest) => ("ckc", rest),
-                    None => ("checkers", line),
-                };
-                let program = if tool == "ckc" { Path::new(env!("CARGO_BIN_EXE_ckc")) } else { exe };
-                let args: Vec<&str> = rest.split_whitespace().collect();
-                actual += &format!("$ {tool} {rest}\n{}", shown(&run_with(program, &args, b"", root)));
-            }
-            compare(root, &path.with_extension("out"), &actual, update, &mut failures);
-            failures
-        });
-    }
-
-    // Documentation (§15.6): a package's `ckc doc` lines and the pages
-    // `checkers doc` writes; a site's pages and llms.txt.
-    let doc_dir = root.join("tests").join("doc");
-    let mut docs: Vec<PathBuf> = fs::read_dir(&doc_dir).map(|rd| rd.map(|e| e.unwrap().path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
-    docs.sort();
-    for dir in docs {
-        let doc_dir = doc_dir.clone();
-        cases.push_tool(name(&dir), move |exe| doc_case(exe, root, &doc_dir, &dir, update));
-    }
-
-    for path in files_with(&root.join("tests").join("lsp"), "session") {
-        cases.push_tool(name(&path), move |exe| {
-            let mut failures = Vec::new();
-            let actual = lsp_session(exe, root, &path);
-            compare(root, &path.with_extension("out"), &actual, update, &mut failures);
-            failures
-        });
-    }
-
-    // The repository: formatted where it should be; everywhere, formatting
-    // is a fixed point that keeps the syntax tree.
-    let mut all = Vec::new();
-    for d in ["tools", "examples", "bench", "stdlib", "tests"] {
-        ck_tree(&root.join(d), &mut all);
-    }
-    for path in all {
-        let rel = path.strip_prefix(root).unwrap().display().to_string();
-        cases.push_tool(format!("formatted/{rel}"), move |exe| formatted(exe, root, &path));
     }
 
     cases.0
