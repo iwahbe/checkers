@@ -252,6 +252,7 @@ export lemma member_intersection x s t : Ord a, Hash a, x~a, s~Set a, t~Set a
         have inter_has x (root s) (root t) None None None
         have member_has x s
         have member_has x t
+        have intersection s t == make (tree_inter (root s) (root t))
         have member_has x (intersection s t)
 
 # A difference has the elements of the first set not in the second.
@@ -1406,24 +1407,25 @@ lemma union_ok t1 t2 lo hi top : Ord a, Hash a, t1~Node a, t2~Node a, lo~Option 
                         if below y x
                             let c = cut x t2
                             have split_le x t2
-                            have split_count x t2
                             have retop t2 lo hi top (Some x)
                             have split_ok x t2 lo hi (Some x)
                             have union_ok l1 c.lo lo (Some x) (Some x)
                             have union_ok r1 c.hi (Some x) hi (Some x)
+                            have tree_union t1 t2 == node (tree_union l1 c.lo) x (tree_union r1 c.hi) hx
                         else
                             let c = cut y t1
                             have split_le y t1
-                            have split_count y t1
                             if x == y
                                 have union_ok c.lo l2 lo (Some y) (Some y)
                                 have union_ok c.hi r2 (Some y) hi (Some y)
+                                have tree_union t1 t2 == node (tree_union c.lo l2) y (tree_union c.hi r2) hy
                             else
                                 have below_total x y
                                 have retop t1 lo hi top (Some y)
                                 have split_ok y t1 lo hi (Some y)
                                 have union_ok c.lo l2 lo (Some y) (Some y)
                                 have union_ok c.hi r2 (Some y) hi (Some y)
+                                have tree_union t1 t2 == node (tree_union c.lo l2) y (tree_union c.hi r2) hy
                     _                   -> auto
             _                   -> auto
 
@@ -1445,6 +1447,7 @@ lemma union_has w t1 t2 lo hi top : Ord a, Hash a, w~a, t1~Node a, t2~Node a, lo
                             have split_has w x t2 lo hi (Some x)
                             have union_has w l1 c.lo lo (Some x) (Some x)
                             have union_has w r1 c.hi (Some x) hi (Some x)
+                            have tree_union t1 t2 == node (tree_union l1 c.lo) x (tree_union r1 c.hi) hx
                             have cmp w x
                         else
                             let c = cut y t1
@@ -1454,6 +1457,7 @@ lemma union_has w t1 t2 lo hi top : Ord a, Hash a, w~a, t1~Node a, t2~Node a, lo
                             if x == y
                                 have union_has w c.lo l2 lo (Some y) (Some y)
                                 have union_has w c.hi r2 (Some y) hi (Some y)
+                                have tree_union t1 t2 == node (tree_union c.lo l2) y (tree_union c.hi r2) hy
                                 have bound_if w l2 lo (Some y) (Some y)
                                 have bound_if w r2 (Some y) hi (Some y)
                                 have lt_asym w y
@@ -1463,6 +1467,7 @@ lemma union_has w t1 t2 lo hi top : Ord a, Hash a, w~a, t1~Node a, t2~Node a, lo
                                 have split_ok y t1 lo hi (Some y)
                                 have union_has w c.lo l2 lo (Some y) (Some y)
                                 have union_has w c.hi r2 (Some y) hi (Some y)
+                                have tree_union t1 t2 == node (tree_union c.lo l2) y (tree_union c.hi r2) hy
                                 have bound_if w l2 lo (Some y) (Some y)
                                 have bound_if w r2 (Some y) hi (Some y)
                                 have lt_asym w y
@@ -1515,6 +1520,7 @@ lemma inter_ok t1 t2 lo hi top : Ord a, Hash a, t1~Node a, t2~Node a, lo~Option 
                             have split_ok x t2 lo hi (Some x)
                             let u = tree_inter l1 c.lo
                             let v = tree_inter r1 c.hi
+                            have tree_inter t1 t2 == (if c.found then node u x v hx else join u v)
                             have inter_ok l1 c.lo lo (Some x) (Some x)
                             have inter_ok r1 c.hi (Some x) hi (Some x)
                             have ok_bare u lo (Some x) (Some x)
@@ -1527,6 +1533,7 @@ lemma inter_ok t1 t2 lo hi top : Ord a, Hash a, t1~Node a, t2~Node a, lo~Option 
                             have split_le y t1
                             let u = tree_inter c.lo l2
                             let v = tree_inter c.hi r2
+                            have tree_inter t1 t2 == (if c.found then node u y v hy else join u v)
                             have cmp x y
                             if x == y
                                 have inter_ok c.lo l2 lo (Some y) (Some y)
@@ -1563,6 +1570,7 @@ lemma inter_has w t1 t2 lo hi top : Ord a, Hash a, w~a, t1~Node a, t2~Node a, lo
                             have split_has w x t2 lo hi (Some x)
                             let u = tree_inter l1 c.lo
                             let v = tree_inter r1 c.hi
+                            have tree_inter t1 t2 == (if c.found then node u x v hx else join u v)
                             have inter_ok l1 c.lo lo (Some x) (Some x)
                             have inter_ok r1 c.hi (Some x) hi (Some x)
                             have inter_has w l1 c.lo lo (Some x) (Some x)
@@ -1580,6 +1588,7 @@ lemma inter_has w t1 t2 lo hi top : Ord a, Hash a, w~a, t1~Node a, t2~Node a, lo
                             have split_has w y t1 lo hi top
                             let u = tree_inter c.lo l2
                             let v = tree_inter c.hi r2
+                            have tree_inter t1 t2 == (if c.found then node u y v hy else join u v)
                             have bound_if w l2 lo (Some y) (Some y)
                             have bound_if w r2 (Some y) hi (Some y)
                             have lt_asym w y
@@ -1644,6 +1653,7 @@ lemma diff_ok t1 t2 lo hi top : Ord a, Hash a, t1~Node a, t2~Node a, lo~Option a
                             have split_ok x t2 lo hi (Some x)
                             let u = tree_diff l1 c.lo
                             let v = tree_diff r1 c.hi
+                            have tree_diff t1 t2 == (if c.found then join u v else node u x v hx)
                             have diff_ok l1 c.lo lo (Some x) (Some x)
                             have diff_ok r1 c.hi (Some x) hi (Some x)
                             have ok_bare u lo (Some x) (Some x)
@@ -1658,6 +1668,7 @@ lemma diff_ok t1 t2 lo hi top : Ord a, Hash a, t1~Node a, t2~Node a, lo~Option a
                             have split_count y t1
                             let u = tree_diff c.lo l2
                             let v = tree_diff c.hi r2
+                            have tree_diff t1 t2 == join u v
                             have cmp x y
                             if x == y
                                 have diff_ok c.lo l2 lo (Some y) (Some y)
@@ -1699,6 +1710,7 @@ lemma diff_has w t1 t2 lo hi top : Ord a, Hash a, w~a, t1~Node a, t2~Node a, lo~
                             have split_has w x t2 lo hi (Some x)
                             let u = tree_diff l1 c.lo
                             let v = tree_diff r1 c.hi
+                            have tree_diff t1 t2 == (if c.found then join u v else node u x v hx)
                             have diff_ok l1 c.lo lo (Some x) (Some x)
                             have diff_ok r1 c.hi (Some x) hi (Some x)
                             have diff_has w l1 c.lo lo (Some x) (Some x)
@@ -1716,6 +1728,7 @@ lemma diff_has w t1 t2 lo hi top : Ord a, Hash a, w~a, t1~Node a, t2~Node a, lo~
                             have split_has w y t1 lo hi top
                             let u = tree_diff c.lo l2
                             let v = tree_diff c.hi r2
+                            have tree_diff t1 t2 == join u v
                             have bound_if w l2 lo (Some y) (Some y)
                             have bound_if w r2 (Some y) hi (Some y)
                             have lt_asym w y
