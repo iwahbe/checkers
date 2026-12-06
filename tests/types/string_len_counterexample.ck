@@ -1,7 +1,6 @@
 # A failed precondition on a string's length in characters has a
-# counterexample. Z3 gives up on the full query (the axioms of a string's
-# length), and the counterexample of the query without them is checked
-# against every byte being at most 255 in that query, not the full one.
+# counterexample: a model of the query whose string's length is defined by
+# recursion on its bytes, checked against every byte being at most 255.
 module string_len_counterexample
 
 fn need s -> r : s~String, len s >= 3, r~String

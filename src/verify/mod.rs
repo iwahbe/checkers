@@ -1266,6 +1266,33 @@ fn solve(
             }
         }
     }
+    // 5b. Where no query proved it, the full query for a model, where it
+    //     has lemmas (facts that follow from the definitions it gives):
+    //     without them, and with the functions they describe defined. Its
+    //     answer is as final, and Z3 finds a model of it where checking one
+    //     against a lemma would take enumerating a function's arguments, or
+    //     induction.
+    let for_model: Vec<Option<String>> = queries
+        .iter()
+        .enumerate()
+        .map(|(k, q)| match q {
+            Ok(q) if !proven[k] && answers[k].is_none() && !with_bodies[k] => q.without_lemmas(lean_of(q)).map(|t| with_limit(&t, FIRST_RLIMIT)),
+            _ => None,
+        })
+        .collect();
+    if for_model.iter().any(Option::is_some) {
+        for (k, a) in ask_all(&for_model).into_iter().enumerate() {
+            match a {
+                Some(Answer::Unsat) => {
+                    proven[k] = true;
+                    answers[k] = a;
+                }
+                Some(Answer::Sat(_)) if bodies[k] => with_bodies[k] = true,
+                Some(a @ Answer::Sat(_)) => answers[k] = Some(a),
+                _ => {}
+            }
+        }
+    }
     // 6. Everything, with the full work limit: the query whose
     //    counterexample is real.
     let rest: Vec<Option<&str>> = lean
@@ -2291,7 +2318,8 @@ fn returned(o: &Obligation) -> Option<(String, crate::source::Span)> {
 ///
 /// A model of the query without the quantified axioms (`weak`, Z3 having
 /// given up on the full one, §7.2) is checked in that query: with the
-/// axioms, Z3 would give up again.
+/// axioms, Z3 would give up again. Any other in the full query for a model
+/// (`Query::without_lemmas`), whose answers are the full query's.
 fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: bool, defs: &smt::Defs, model: &str) -> (Option<String>, Option<String>) {
     let why = |broken: bool| {
         Some(if asked.foralls {
@@ -2311,9 +2339,17 @@ fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: b
             b
         }
     };
-    // The text Z3 is asked: the full query's, or the one without the
-    // quantified axioms that gave a `weak` model.
-    let asked_text = |q: &smt::Query| if weak { q.without_axioms.clone().unwrap_or_else(|| q.text.clone()) } else { q.text.clone() };
+    // The text Z3 is asked: the full query's (without its lemmas, which a
+    // model of the definitions satisfies, and which Z3 can't check one
+    // against), or the one without the quantified axioms that gave a
+    // `weak` model.
+    let asked_text = |q: &smt::Query| {
+        if weak {
+            q.without_axioms.clone().unwrap_or_else(|| q.text.clone())
+        } else {
+            q.without_lemmas(&q.text).unwrap_or_else(|| q.text.clone())
+        }
+    };
     let b = if asked.elements { builder().with_elements() } else { builder() };
     let Ok(q) = b.query(o) else { return (None, why(false)) };
     let text = with_limit(&asked_text(&q), QUICK_RLIMIT);
@@ -2328,7 +2364,7 @@ fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: b
         if let Ok(shaped) = builder().with_lengths(lengths).query(o) {
             let full = with_limit(&asked_text(&shaped), QUICK_RLIMIT);
             // Without the axioms, without those postconditions too.
-            let lean = shaped.without_bodies.as_deref().filter(|_| !weak).map(|t| with_limit(t, QUICK_RLIMIT));
+            let lean = shaped.without_bodies.as_deref().filter(|_| !weak).map(|t| with_limit(&shaped.without_lemmas(t).unwrap_or_else(|| t.to_string()), QUICK_RLIMIT));
             if let Answer::Sat(m) = ask(lean.as_deref().unwrap_or(&full)) {
                 if lean.is_none() {
                     return (Some(m), None);

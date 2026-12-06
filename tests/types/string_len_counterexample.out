@@ -1,17 +1,17 @@
 error[E0450]: cannot prove `len s >= 3`, required to call `need`
-  --> string_len_counterexample.ck:11:5
+  --> string_len_counterexample.ck:10:5
    |
-11 |     need s
+10 |     need s
    |     ^^^^^^ `need` requires `len s >= 3`
-   = note: counterexample: s = "\u{2}"
+   = note: counterexample: s = ""
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
 error[E0450]: cannot prove `n <= Seq.len xs`, required to call `take`
-  --> string_len_counterexample.ck:14:5
+  --> string_len_counterexample.ck:13:5
    |
-14 |     take 3 s
+13 |     take 3 s
    |     ^^^^^^^^ `take` requires `n <= Seq.len xs`
-   = note: counterexample: s = "\u{2}"
+   = note: counterexample: s = ""
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
 string_len_counterexample.ck: 2 errors, 0 warnings
