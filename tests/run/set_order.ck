@@ -1,0 +1,72 @@
+# Sets from `std.set`: built in different orders they are `==`, `debug`
+# shows them in increasing order, and sequence patterns, `foldl` and `take`
+# walk them from the smallest element.
+module set_order
+
+import std.system (System, ExitCode)
+import std.io (Io)
+import std.terminal (Term)
+import std.terminal
+import std.list
+import std.set (Set)
+import std.set
+import std.string (debug)
+
+fn show x term -> r : x~a, term~Term, r~Io Unit
+    terminal.print_line (debug x) term
+
+# The elements, from the smallest, by `x :: rest`.
+fn walk s -> r : s~Set Int, r~List Int
+    match s
+        x :: rest -> x :: walk rest
+        []        -> []
+
+# The first two elements, by a list pattern.
+fn first_two s -> r : s~Set Int, r~Option (Int, Int)
+    match s
+        [x, y]      -> Some (x, y)
+        x :: y :: _ -> Some (x, y)
+        _           -> None
+
+# The first `n` elements, if there are as many, by `take`.
+fn front n s -> r : n~Nat, s~Set Int, r~List Int
+    if at_least n s then list.foldl (\acc x -> acc ++ [x]) [] (take n s) else []
+
+# `xs`, one by one, into `s`.
+fn insert_all xs s -> r : xs~List Int, s~Set Int, r~Set Int
+    match xs
+        x :: rest -> insert_all rest (set.insert x s)
+        []        -> s
+
+# The numbers from `n` down to 1, from the arguments so they aren't known
+# when compiling.
+fn down n -> r : n~Nat, r~List Int
+    if n == 0 then [] else n :: down (n - 1)
+
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let t = sys.term
+        let k = 10 + list.length args
+        let up = list.reverse (down k)
+        let a = insert_all up set.empty
+        let b = insert_all (down k) set.empty
+        let c = set.from_list (list.reverse (down k) ++ down k)
+        show (a == b) t
+        show (a == c) t
+        show (set.remove 3 a == set.remove 3 b) t
+        show (set.insert 3 (set.remove 3 a) == a) t
+        show (a == set.remove k b) t
+        show a t
+        show (set.from_list ["pear", "fig", "apple", "fig"]) t
+        show (set.empty == set.from_list (list.take 0 up)) t
+        show (insert_all [] set.empty) t
+        show (walk a) t
+        show (first_two a) t
+        show (first_two (set.singleton 7)) t
+        show (list.foldl (\acc x -> acc + x) 0 a) t
+        show (list.foldl (\acc x -> x :: acc) [] (set.from_list [3, 1, 2])) t
+        show (Seq.len a) t
+        show (front 4 a) t
+        show (if at_least 7 a then walk (drop 7 a) else []) t
+        show (Some (set.from_list [2, 1]), [set.singleton (Some True)]) t
+        pure Success
