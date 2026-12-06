@@ -25,8 +25,12 @@
 # assignment survives the checks and calls for no new step, the length
 # steps at the units and concatenations of the measured sequences' classes
 # are made (`in_classes`), and the division steps at each `div` and `mod`
-# by a nonzero numeral (`DivMod`, `ModNonneg`, `ModBelow`, `divisions`);
-# where none of those is new either, it gives up
+# by a nonzero numeral (`DivMod`, `ModNonneg`, `ModBelow`), at each `mod`
+# by another term (`ModNonnegBy`, `ModBelowPos`, `ModBelowNeg`), the
+# product steps at each product of two terms (`MulNonneg`, `MulNonpos`,
+# `MulMixed`, `MulMixedRev`, `MulAtLeastRight`, `MulAtLeastLeft`) and at
+# each non-`Bool` `ite` (`IteThen`, `IteElse`, `term_steps`); where none of
+# those is new either, it gives up
 # (`Incomplete`): that is not a model of the query, so it never answers
 # `Invalid`; that needs the other theories (S6e). The search is not
 # proved; its answers are checked.
@@ -35,12 +39,14 @@ module solve
 
 import std.array
 import std.list
-import term (Term, Context, ConstOf, Var, App, Let, Lam)
-import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Data, SeqLen, SeqUnit, SeqConcat, Div, Mod, Neg)
+import term (Term, Context, ConstOf, NotOf, AndOf, OrOf, Var, App, Let, Lam)
+import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Data, Select, SeqLen, SeqNth, SeqUnit, SeqConcat, Div, Mod, Neg, Ite)
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
-import cert (Linear, EqLe, EqGe, Split, LenNonneg, LenUnit, LenConcat, DivMod, ModNonneg, ModBelow)
+import cert (Linear, EqLe, EqGe, Split, LenNonneg, LenUnit, LenConcat, DivMod, ModNonneg, ModBelow, ModNonnegBy, ModBelowPos, ModBelowNeg,
+             MulNonneg, MulNonpos, MulMixed, MulMixedRev, MulAtLeastRight, MulAtLeastLeft,
+             IteThen, IteElse, NthUnit, NthLeft)
 import euf
 import lia
 
@@ -68,18 +74,27 @@ export enum GiveUp
     # added), that equality and congruence don't rule out, nor arithmetic,
     # and that calls for no datatype step, length step or `Split` not yet
     # added. The length steps at the units and concatenations of the
-    # measured sequences' classes, and the division steps at each `div` and
-    # `mod` by a nonzero numeral, are made only then, before giving up
-    # (`in_classes`, `divisions`): this answer comes only where they are not
+    # measured sequences' classes, the division steps at each `div` and
+    # `mod` by a nonzero numeral and at each `mod` by another term, the
+    # product steps, and the steps at each non-`Bool` `ite`, are made only
+    # then, before giving up
+    # (`in_classes`, `term_steps`): this answer comes only where they are not
     # new either. That is not a model of the query: another theory (arrays,
     # quantifiers), or what the checks leave out, may make it impossible:
     # that some tester holds, and acyclicity; sequences beyond the lengths
-    # the length pass finds (the empty sequence's, `seq.nth`, `seq.extract`,
-    # equality of sequences); integer reasoning beyond `<` becoming `<= -1`
+    # the length pass finds (the empty sequence's, `seq.nth` beyond that two
+    # `Bool` ones in one class have one value, `seq.extract`, equality of
+    # sequences); integer reasoning beyond `<` becoming `<= -1`
     # (`2x = 1` has a rational solution); equalities arithmetic implies,
-    # which the e-graph isn't given; and what is under an opaque term
-    # (`ite`, `div` and `mod` by a term, a product of two terms, and a `div`
-    # or `mod` under a `let` or a `lambda`).
+    # which the e-graph isn't given; congruence through a `Bool` argument
+    # by an atom's value (that `p` is true doesn't put `p` in one class
+    # with `true`); an equality under a `let` or a `lambda`, which the
+    # e-graph isn't given; and what is under an opaque term
+    # (a `div` by a term, of which nothing is said, a `mod` by a term
+    # beyond its bounds, a product of two terms beyond its bounds by its
+    # factors, which say it isn't negative or isn't positive but not its
+    # strict sign, and a `div`, `mod`, `*` or `ite` under a `let` or a
+    # `lambda`).
     Incomplete
 
 # The work shared by every goal under `c`. Persistent: extending it with
@@ -142,7 +157,7 @@ fn solve_from p goal lim lengths -> r : p~Prepared c, goal~Term, lim~Limits, len
         Outcome (Unknown OutOfWork None) spent 0 0
     else
         let lits = lits_in made.inputs 0
-        rounds p goal lim made.inputs made.inputs (atoms_for lits) base_for [] (steps_for lits) [] lengths made.left 1
+        rounds p goal lim made.inputs made.inputs (atoms_for lits) base_for [] (steps_for lits) [] lengths made.left 1 []
 
 # The search over `inputs`, and, while what it finds is an assignment that
 # equality or arithmetic rules out, or that calls for datatype steps,
@@ -157,19 +172,21 @@ fn solve_from p goal lim lengths -> r : p~Prepared c, goal~Term, lim~Limits, len
 # `inputs` is stated. `known` are the steps added so far, and `shapes` the
 # `Shape`s the query's terms may call for, found in the first round
 # (`candidates`) and never again; `lengths` the length pass's walk so
-# far, so that each atom is walked once (`sequences_of`). Where nothing
+# far, so that each atom is walked once (`sequences_of`); `prev` the codes
+# of the literals the last arithmetic pass gave `lia` (`Arith`'s `codes`),
+# none before the first, kept through a round without one. Where nothing
 # else is new, the length steps `in_classes` makes, and again with those
 # if one is new. Every round spends work, so the rounds end.
-fn rounds p goal lim inputs fresh table base done known shapes lengths budget round -> r : p~Prepared c, goal~Term, lim~Limits,
-                                                                                           inputs~List Input, fresh~List Input,
-                                                                                           table~Atoms, kept c table, base~Base, extends table.terms base.terms,
-                                                                                           shaped c base.terms base.sides,
-                                                                                           done~List (List Nat),
-                                                                                           list.length done + list.length fresh
-                                                                                           == list.length inputs,
-                                                                                           known~Steps, shapes~List Candidate,
-                                                                                           lengths~Walk, budget~Nat, budget <= lim.work,
-                                                                                           round~Nat, r~Outcome c goal lim
+fn rounds p goal lim inputs fresh table base done known shapes lengths budget round prev -> r : p~Prepared c, goal~Term, lim~Limits,
+                                                                                                inputs~List Input, fresh~List Input,
+                                                                                                table~Atoms, kept c table, base~Base, extends table.terms base.terms,
+                                                                                                shaped c base.terms base.sides,
+                                                                                                done~List (List Nat),
+                                                                                                list.length done + list.length fresh
+                                                                                                == list.length inputs,
+                                                                                                known~Steps, shapes~List Candidate,
+                                                                                                lengths~Walk, budget~Nat, budget <= lim.work,
+                                                                                                round~Nat, prev~List Nat, r~Outcome c goal lim
     decreasing (budget, 1)
     let c = p.context
     let numbered = number_all c table fresh done budget
@@ -230,7 +247,7 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                             let checked = equality c atoms based.base.graph numbers vals cands.list (if round == 1 then measuring lengths cands.measures else lengths) based.left
                             match checked.found
                                 Consistent      ->
-                                    let a = arithmetic round clauses numbered.atoms.count checked.graph atoms sorts vals checked.left
+                                    let a = arithmetic prev round clauses numbered.atoms.count checked.graph atoms sorts vals checked.left
                                     match a.stop
                                         Some why -> Outcome (Unknown why None) (lim.work - a.left) 0 round
                                         None     ->
@@ -251,13 +268,13 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                                                         if not more.done
                                                             Outcome (Unknown OutOfWork None) lim.work 0 round
                                                         else if found != [] or more.steps != []
-                                                            again p goal lim inputs numbered.atoms based.base numbered.backwards more.known cands.list checked.lengths (found ++ more.steps) more.left budget round
+                                                            again p goal lim inputs numbered.atoms based.base numbered.backwards more.known cands.list checked.lengths (found ++ more.steps) more.left budget round a.codes
                                                         else if a.complete
                                                             let x = in_classes checked.graph checked.lengths.measured [] [] more.left
                                                             match ended x
                                                                 Some why -> Outcome (Unknown why None) (lim.work - x.left) 0 round
                                                                 None     ->
-                                                                    let d = divisions atoms x.left
+                                                                    let d = term_steps c atoms x.left
                                                                     if not d.done
                                                                         Outcome (Unknown OutOfWork None) lim.work 0 round
                                                                     else
@@ -265,7 +282,7 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                                                                         if not deep.done
                                                                             Outcome (Unknown OutOfWork None) lim.work 0 round
                                                                         else if deep.steps != []
-                                                                            again p goal lim inputs numbered.atoms based.base numbered.backwards deep.known cands.list checked.lengths deep.steps deep.left budget round
+                                                                            again p goal lim inputs numbered.atoms based.base numbered.backwards deep.known cands.list checked.lengths deep.steps deep.left budget round a.codes
                                                                         else
                                                                             Outcome (Unknown Incomplete None) (lim.work - deep.left) 0 round
                                                         else
@@ -296,7 +313,7 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                                                 if not more.done
                                                     Outcome (Unknown OutOfWork None) lim.work 0 round
                                                 else
-                                                    again p goal lim inputs numbered.atoms based.base numbered.backwards more.known cands.list checked.lengths (found ++ more.steps) more.left budget round
+                                                    again p goal lim inputs numbered.atoms based.base numbered.backwards more.known cands.list checked.lengths (found ++ more.steps) more.left budget round prev
             Failed what                   -> Outcome (Unknown (Unsupported ("the search erred: " ++ what)) None) work 0 round
             Exhausted                     -> Outcome (Unknown OutOfWork None) work 0 round
 
@@ -319,29 +336,42 @@ fn steps_for n -> r : n~Nat, r~Steps
 # A hash of a step: equal steps have equal hashes.
 fn step_hash s -> h : s~Step, h~Nat
     match s
-        Fact k            -> mix 1 k
-        NotGoal           -> 2
-        Structure t which -> mix (mix 3 (hash t 3)) which
-        Resolve cl hints  -> hash_nats hints (hash_lits cl (mix 4 (list.length hints)))
-        Refl a            -> mix 5 (hash a 3)
-        Symm a b          -> mix (mix 6 (hash a 3)) (hash b 3)
-        Trans a b d       -> mix (mix (mix 7 (hash a 3)) (hash b 3)) (hash d 3)
-        Cong h xs ys      -> hash_all ys 2 (hash_all xs 2 (mix 8 (head_hash h)))
-        SelCon t j        -> mix (mix 9 (hash t 3)) j
-        IsCon t l         -> mix (mix 10 (hash t 3)) l
-        Distinct t u      -> mix (mix 11 (hash t 3)) (hash u 3)
-        Inject t u j      -> mix (mix (mix 12 (hash t 3)) (hash u 3)) j
-        Shape x k         -> mix (mix 13 (hash x 3)) k
-        Linear ls ks      -> hash_nats ks (hash_lits ls 14)
-        EqLe a b          -> mix (mix 15 (hash a 3)) (hash b 3)
-        EqGe a b          -> mix (mix 16 (hash a 3)) (hash b 3)
-        Split a b         -> mix (mix 17 (hash a 3)) (hash b 3)
-        LenNonneg t       -> mix 18 (hash t 3)
-        LenUnit x         -> mix 19 (hash x 3)
-        LenConcat xs      -> hash_all xs 2 20
-        DivMod x k        -> mix (mix 21 (hash x 3)) (zigzag k)
-        ModNonneg x k     -> mix (mix 22 (hash x 3)) (zigzag k)
-        ModBelow x k      -> mix (mix 23 (hash x 3)) (zigzag k)
+        Fact k              -> mix 1 k
+        NotGoal             -> 2
+        Structure t which   -> mix (mix 3 (hash t 3)) which
+        Resolve cl hints    -> hash_nats hints (hash_lits cl (mix 4 (list.length hints)))
+        Refl a              -> mix 5 (hash a 3)
+        Symm a b            -> mix (mix 6 (hash a 3)) (hash b 3)
+        Trans a b d         -> mix (mix (mix 7 (hash a 3)) (hash b 3)) (hash d 3)
+        Cong h xs ys        -> hash_all ys 2 (hash_all xs 2 (mix 8 (head_hash h)))
+        SelCon t j          -> mix (mix 9 (hash t 3)) j
+        IsCon t l           -> mix (mix 10 (hash t 3)) l
+        Distinct t u        -> mix (mix 11 (hash t 3)) (hash u 3)
+        Inject t u j        -> mix (mix (mix 12 (hash t 3)) (hash u 3)) j
+        Shape x k           -> mix (mix 13 (hash x 3)) k
+        Linear ls ks        -> hash_nats ks (hash_lits ls 14)
+        EqLe a b            -> mix (mix 15 (hash a 3)) (hash b 3)
+        EqGe a b            -> mix (mix 16 (hash a 3)) (hash b 3)
+        Split a b           -> mix (mix 17 (hash a 3)) (hash b 3)
+        LenNonneg t         -> mix 18 (hash t 3)
+        LenUnit x           -> mix 19 (hash x 3)
+        LenConcat xs        -> hash_all xs 2 20
+        DivMod x k          -> mix (mix 21 (hash x 3)) (zigzag k)
+        ModNonneg x k       -> mix (mix 22 (hash x 3)) (zigzag k)
+        ModBelow x k        -> mix (mix 23 (hash x 3)) (zigzag k)
+        IteThen t           -> mix 24 (hash t 3)
+        IteElse t           -> mix 25 (hash t 3)
+        ModNonnegBy x k     -> mix (mix 26 (hash x 3)) (hash k 3)
+        ModBelowPos x k     -> mix (mix 27 (hash x 3)) (hash k 3)
+        ModBelowNeg x k     -> mix (mix 28 (hash x 3)) (hash k 3)
+        MulNonneg x y       -> mix (mix 29 (hash x 3)) (hash y 3)
+        MulNonpos x y       -> mix (mix 30 (hash x 3)) (hash y 3)
+        MulMixed x y        -> mix (mix 31 (hash x 3)) (hash y 3)
+        MulMixedRev x y     -> mix (mix 32 (hash x 3)) (hash y 3)
+        MulAtLeastRight x y -> mix (mix 33 (hash x 3)) (hash y 3)
+        MulAtLeastLeft x y  -> mix (mix 34 (hash x 3)) (hash y 3)
+        NthUnit x           -> mix 35 (hash x 3)
+        NthLeft xs i        -> mix (hash_all xs 2 36) (hash i 3)
 
 # An integer as a natural number, each one its own: `2 k` for `k >= 0`,
 # `-2 k - 1` below.
@@ -431,29 +461,42 @@ fn steps_size ss -> r : ss~List Step, r~Nat
 # and its numbers. What hashing it or comparing it with another costs.
 fn step_size s -> r : s~Step, r~Nat
     match s
-        Fact _           -> 1
-        NotGoal          -> 1
-        Structure t _    -> 1 + term.size t
-        Resolve cl hints -> 1 + lits_size cl + list.length hints
-        Refl a           -> 1 + term.size a
-        Symm a b         -> 1 + term.size a + term.size b
-        Trans a b d      -> 1 + term.size a + term.size b + term.size d
-        Cong _ xs ys     -> 1 + term.sizes xs + term.sizes ys
-        Linear ls ks     -> 1 + lits_size ls + multipliers_size ks
-        EqLe a b         -> 1 + term.size a + term.size b
-        EqGe a b         -> 1 + term.size a + term.size b
-        Split a b        -> 1 + term.size a + term.size b
-        SelCon t _       -> 1 + term.size t
-        IsCon t _        -> 1 + term.size t
-        Distinct t u     -> 1 + term.size t + term.size u
-        Inject t u _     -> 1 + term.size t + term.size u
-        Shape x _        -> 1 + term.size x
-        LenNonneg t      -> 1 + term.size t
-        LenUnit x        -> 1 + term.size x
-        LenConcat xs     -> 1 + term.sizes xs
-        DivMod x k       -> 1 + term.size x + term.size (model.numeral k)
-        ModNonneg x k    -> 1 + term.size x + term.size (model.numeral k)
-        ModBelow x k     -> 1 + term.size x + term.size (model.numeral k)
+        Fact _              -> 1
+        NotGoal             -> 1
+        Structure t _       -> 1 + term.size t
+        Resolve cl hints    -> 1 + lits_size cl + list.length hints
+        Refl a              -> 1 + term.size a
+        Symm a b            -> 1 + term.size a + term.size b
+        Trans a b d         -> 1 + term.size a + term.size b + term.size d
+        Cong _ xs ys        -> 1 + term.sizes xs + term.sizes ys
+        Linear ls ks        -> 1 + lits_size ls + multipliers_size ks
+        EqLe a b            -> 1 + term.size a + term.size b
+        EqGe a b            -> 1 + term.size a + term.size b
+        Split a b           -> 1 + term.size a + term.size b
+        SelCon t _          -> 1 + term.size t
+        IsCon t _           -> 1 + term.size t
+        Distinct t u        -> 1 + term.size t + term.size u
+        Inject t u _        -> 1 + term.size t + term.size u
+        Shape x _           -> 1 + term.size x
+        LenNonneg t         -> 1 + term.size t
+        LenUnit x           -> 1 + term.size x
+        LenConcat xs        -> 1 + term.sizes xs
+        DivMod x k          -> 1 + term.size x + term.size (model.numeral k)
+        ModNonneg x k       -> 1 + term.size x + term.size (model.numeral k)
+        ModBelow x k        -> 1 + term.size x + term.size (model.numeral k)
+        IteThen t           -> 1 + term.size t
+        IteElse t           -> 1 + term.size t
+        ModNonnegBy x k     -> 1 + term.size x + term.size k
+        ModBelowPos x k     -> 1 + term.size x + term.size k
+        ModBelowNeg x k     -> 1 + term.size x + term.size k
+        MulNonneg x y       -> 1 + term.size x + term.size y
+        MulNonpos x y       -> 1 + term.size x + term.size y
+        MulMixed x y        -> 1 + term.size x + term.size y
+        MulMixedRev x y     -> 1 + term.size x + term.size y
+        MulAtLeastRight x y -> 1 + term.size x + term.size y
+        MulAtLeastLeft x y  -> 1 + term.size x + term.size y
+        NthUnit x           -> 1 + term.size x
+        NthLeft xs i        -> 1 + term.sizes xs + term.size i
 
 fn flatten xss -> r : xss~List (List a), r~List a
     match xss
@@ -475,15 +518,15 @@ fn insert_all steps known -> r : steps~List Step, known~Steps, r~Steps
 # unit for the round, and the clauses' (`step_inputs`). `table` and `done`
 # are the atoms and the clauses (the last first) of `inputs` so far, kept
 # for the next round to number only the new inputs (`rounds`).
-fn again p goal lim inputs table base done known shapes lengths fresh left budget round -> r : p~Prepared c, goal~Term, lim~Limits,
-                                                                                               inputs~List Input, table~Atoms, kept c table, base~Base, extends table.terms base.terms,
-                                                                                               shaped c base.terms base.sides,
-                                                                                               done~List (List Nat),
-                                                                                               list.length done == list.length inputs,
-                                                                                               known~Steps,
-                                                                                               shapes~List Candidate, lengths~Walk, fresh~List Step, left~Nat,
-                                                                                               budget~Nat, left <= budget, budget <= lim.work,
-                                                                                               round~Nat, r~Outcome c goal lim
+fn again p goal lim inputs table base done known shapes lengths fresh left budget round prev -> r : p~Prepared c, goal~Term, lim~Limits,
+                                                                                                    inputs~List Input, table~Atoms, kept c table, base~Base, extends table.terms base.terms,
+                                                                                                    shaped c base.terms base.sides,
+                                                                                                    done~List (List Nat),
+                                                                                                    list.length done == list.length inputs,
+                                                                                                    known~Steps,
+                                                                                                    shapes~List Candidate, lengths~Walk, fresh~List Step, left~Nat,
+                                                                                                    budget~Nat, left <= budget, budget <= lim.work,
+                                                                                                    round~Nat, prev~List Nat, r~Outcome c goal lim
     decreasing (budget, 0)
     let c = p.context
     if left == 0
@@ -494,14 +537,15 @@ fn again p goal lim inputs table base done known shapes lengths fresh left budge
                 let t = if made.done then turned lengths made.inputs made.left else Turned lengths 0 False
                 if t.done
                     have list.length_append inputs made.inputs
-                    rounds p goal lim (inputs ++ made.inputs) made.inputs table base done known shapes t.lengths t.left (round + 1)
+                    rounds p goal lim (inputs ++ made.inputs) made.inputs table base done known shapes t.lengths t.left (round + 1) prev
                 else
                     Outcome (Unknown OutOfWork None) lim.work 0 round
             None      ->
                 # Not expected: equality, datatypes, the length pass, the
-                # division steps and arithmetic make their steps from the
-                # e-graph's terms and the assignment's atoms, closed and of
-                # their sorts. A bug if it happens; never an answer.
+                # division and `ite` steps (with their conditions' structure
+                # clauses) and arithmetic make their steps from the e-graph's
+                # terms and the assignment's atoms, closed and of their
+                # sorts. A bug if it happens; never an answer.
                 Outcome (Unknown (Unsupported "a step a theory check made has no clause") None) (lim.work - left) 0 round
 
 # Whether every clause has a literal true under `values` (atom `v`'s value
@@ -541,69 +585,296 @@ record Input
     lits~List Lit
     step~Step
 
-# Clauses made, and the work left after making them: one unit for each
-# term looked at and each clause made. `done` is false if the work ran out
-# first; then `inputs` is what was made before it did.
+# Clauses made, and the work left after making them. `done` is false if
+# the work ran out first; then `inputs` is what was made before it did.
 record Made
     inputs~List Input
     left~Nat
     done~Bool
 
 # The facts, the goal taken as false, and the clauses of the Boolean
-# structure of every connective reachable from them, within `budget`.
+# structure of every connective reachable from them, within `budget`:
+# `expanded`'s walk of the goal and the facts, which finds their sorts,
+# then a unit for the goal and one per fact (`fact_units`' walk), those
+# whose sort is `Bool` taken as units.
 fn gather c goal budget -> r : c~Context, goal~Term, budget~Nat, r~Made, r.left <= budget
     let facts = term.facts c
-    let units = fact_units c facts 0 budget
-    if not units.done
-        units
-    else if units.left == 0
-        Made units.inputs 0 False
+    let sig = term.signature c
+    let e = expanded c (goal :: facts) budget
+    if not e.made.done
+        e.made
+    else if e.made.left == 0
+        Made [] 0 False
     else
-        let g = if model.boolean c goal then [Input [Lit False goal] NotGoal] else []
-        let more = expand c (goal :: facts) [] (units.left - 1)
-        Made (units.inputs ++ g ++ more.inputs) more.left more.done
+        let s :: ss = e.sorts
+        let g = if is_bool s then [Input [Lit False goal] NotGoal] else []
+        let units = fact_units sig facts ss 0 (g ++ e.made.inputs) (e.made.left - 1)
+        units
 
-fn fact_units c fs k budget -> r : c~Context, fs~List Term, k~Nat, budget~Nat, r~Made, r.left <= budget
+# A unit clause for each fact whose sort (`sorts`, in order) is `Bool`,
+# the `k`-th fact first, in front of `tail`: a unit per fact.
+fn fact_units sig fs sorts k tail budget -> r : sig~term.Sig, fs~List Term, sorts~List (Result term.Sort term.Problem),
+                                                sorts == list.map (sort_at sig) fs, k~Nat, tail~List Input, budget~Nat, r~Made,
+                                                r.left <= budget
     match fs
-        []        -> Made [] budget True
+        []        -> Made tail budget True
         f :: rest ->
             if budget == 0
                 Made [] 0 False
             else
-                let more = fact_units c rest (k + 1) (budget - 1)
-                let here = if model.boolean c f then [Input [Lit True f] (Fact k)] else []
-                Made (here ++ more.inputs) more.left more.done
+                let s :: more = sorts
+                let after = fact_units sig rest more (k + 1) tail (budget - 1)
+                if is_bool s then Made (Input [Lit True f] (Fact k) :: after.inputs) after.left after.done else after
 
-# The structure clauses of each connective reachable from `todo` through
-# parts, skipping those in `seen`, within `budget`.
-fn expand c todo seen budget -> r : c~Context, todo~List Term, seen~List Term, budget~Nat, r~Made, r.left <= budget
-    decreasing budget
-    match todo
+# The structure clauses of each connective reachable from `roots` through
+# parts, within `budget`: those of a connective that is a `Bool` and whose
+# parts are all `Bool`s, and those of `true` and `false`, in preorder (a
+# connective's before its parts', the roots in order). A connective
+# reached twice gives its clauses twice: each root is walked as a tree,
+# each node once for each place it has in it. Charged: `walked`'s, and
+# `emitted`'s.
+fn expand c roots budget -> r : c~Context, roots~List Term, budget~Nat, r~Made, r.left <= budget
+    (expanded c roots budget).made
+
+# `expand`'s clauses, and the roots' sorts, in order, as `term.sort_of`
+# gives them.
+record Expanded
+    sorts~List (Result term.Sort term.Problem)
+    made~Made
+
+fn expanded c roots budget -> r : c~Context, roots~List Term, budget~Nat, r~Expanded, r.made.left <= budget,
+                                  not r.made.done or r.sorts == list.map (sort_at (term.signature c)) roots
+    let sig = term.signature c
+    let w = walked_all sig roots [] budget
+    if not w.done
+        Expanded [] (Made [] w.left False)
+    else
+        let made = emitted w.entries w.left
+        if made.done then Expanded w.sorts made else Expanded [] made
+
+# A term's sort, `term.sort_of`'s, with no variable bound.
+fn sort_at sig t -> r : sig~term.Sig, t~Term, r~Result term.Sort term.Problem
+    term.sort_of sig [] t
+
+fn is_bool s -> r : s~Result term.Sort term.Problem, r~Bool
+    s == Ok term.Bool
+
+# What `walked` found of a connective, or a constant: its term; whether
+# it is a `Bool` (`bool`) and its parts are all `Bool`s (`parts_bool`; a
+# constant's always are, as it has none), which `emitted` requires of it;
+# how many of its clauses `structure_of` is asked for (`count`); and
+# `work`, a bound on making them (`clause_work`).
+record Entry
+    term~Term
+    bool~Bool
+    parts_bool~Bool
+    count~Nat
+    work~Nat
+
+# The clauses of `entries`, in order: an entry that gives none, a unit;
+# one that does, its `work`, charged before they are made.
+fn emitted entries budget -> r : entries~List Entry, budget~Nat, r~Made, r.left <= budget
+    match entries
         []        -> Made [] budget True
+        e :: rest ->
+            let gives = e.bool and e.parts_bool
+            let cost = if gives then e.work else 1
+            if cost > budget
+                Made [] budget False
+            else
+                let made = if gives then structure_of e.term 0 e.count else []
+                let more = emitted rest (budget - cost)
+                Made (made ++ more.inputs) more.left more.done
+
+# A bound on the work of making the clauses of `s`, `t`'s structure, `n`
+# parts, `t` under `lets` nested `let`s: `cert.structure_clause` asked
+# `calls` times (`structure_of` stops at the first `None`), a unit each
+# (and its clause put in front of the others'); each time it finds
+# `term.structure t` again, `lets * (n + 1)` under `let`s (`term.under`
+# maps the parts at each); and for an `and` or an `or`, the parts listed
+# in clause 0 (`n`), and the parts dropped to reach part `i` in clause
+# `1 + i` (`i`) and by the last call, which finds none (`n`):
+# `n (n + 1) / 2` in all.
+fn clause_work s n lets -> r : s~term.Connective, n~Nat, lets~Nat, r~Nat
+    let calls = match s
+        ConstOf _ -> 1
+        NotOf _   -> 3
+        AndOf _   -> n + 2
+        OrOf _    -> n + 2
+        _         -> 5
+    let wide = match s
+        AndOf _ -> n + n * (n + 1) / 2
+        OrOf _  -> n + n * (n + 1) / 2
+        _       -> 0
+    calls + calls * lets * (n + 1) + wide
+
+# How many `let`s `t` is under: `Let binds (Let binds' … body)`.
+fn let_depth t -> r : t~Term, r~Nat
+    match t
+        Let _ body -> 1 + let_depth body
+        _          -> 0
+
+# One term's walk (`walked`): its sort, as `term.sort_of` gives it, and
+# the entries before, this term's and its parts' put in front.
+record Shaped
+    sort~Result term.Sort term.Problem
+    entries~List Entry
+    left~Nat
+    done~Bool
+
+# The walk of `t` through its connectives, `entries` those found before:
+# each connective's sort found from its parts' (`term.apply_sort`, as
+# `term.sort_of` finds it), and each atom's by `term.sorted`, once each.
+# Its entry and its parts' are put in front of `entries` in preorder: its
+# parts are walked last to first (`walked_all`), and it is put in front
+# of theirs. Charged:
+# - `term.structure t`: a unit (a connective's charged before its parts
+#   are walked), and under `lets` nested `let`s,
+#   `lets * (n + 1)` (`term.under` maps the `n` parts at each) and `lets`
+#   to count them (`let_depth`), these walks done before the budget is
+#   tested, as `term.sorted`'s are;
+# - an atom: `term.sorted`'s cost, its walk done before the test;
+# - a connective: `walked_all`'s (a unit per part), two per part
+#   (`firsts` and `list.all` over the parts' sorts), and its sort from
+#   theirs, `term.apply_cost`; or, under a `let` (its parts are
+#   `Let binds part`, not subterms), `term.sorted`'s cost, its walk done
+#   before the test.
+# The sort is `term.sort_of`'s, and each entry says whether
+# `term.sort_of` gives its term and each of its parts `Bool` (`exact`).
+fn walked sig t entries budget -> r : sig~term.Sig, t~Term, entries~List Entry, exact sig entries, budget~Nat, r~Shaped,
+                                      r.left <= budget, not r.done or r.sort == sort_at sig t,
+                                      not r.done or exact sig r.entries
+    decreasing (budget, 0)
+    let s = term.structure t
+    let ps = cert.parts s
+    let lets = let_depth t
+    if ps == []
+        let here = 1 + 2 * lets
+        match s
+            ConstOf _ ->
+                have constant_sort sig t
+                if here > budget
+                    Shaped (Ok term.Bool) [] budget False
+                else
+                    Shaped (Ok term.Bool) (Entry t True True 1 (clause_work s 0 lets) :: entries) (budget - here) True
+            _         ->
+                let one = term.sorted sig [] t
+                if here + one.cost > budget then Shaped one.sort [] budget False else Shaped one.sort entries (budget - here - one.cost) True
+    else if budget == 0
+        Shaped (Ok term.Bool) [] 0 False
+    else
+        let parts = walked_all sig ps entries (budget - 1)
+        let n = parts.count
+        let here = lets * (n + 1) + lets + 2 * n
+        if not parts.done or here > parts.left
+            Shaped (Ok term.Bool) [] parts.left False
+        else
+            let bools = list.all is_bool parts.sorts
+            let mine = sort_from sig t parts.sorts
+            have sort_from_exact sig t
+            if mine.cost > parts.left - here
+                Shaped mine.sort [] parts.left False
+            else
+                let e = Entry t (is_bool mine.sort) bools (n + 4) (clause_work s n lets)
+                Shaped mine.sort (e :: parts.entries) (parts.left - here - mine.cost) True
+
+# Whether each entry of `es` says exactly whether `term.sort_of` gives
+# its term `Bool`, and each of its parts.
+fn exact sig es -> r : sig~term.Sig, es~List Entry, r~Bool
+    match es
+        []        -> True
+        e :: rest ->
+            e.bool == is_bool (sort_at sig e.term)
+                and e.parts_bool == list.all is_bool (list.map (sort_at sig) (cert.parts (term.structure e.term)))
+                and exact sig rest
+
+# `true` and `false` are `Bool`s.
+lemma constant_sort sig t : sig~term.Sig, t~Term
+    ensures not (term.structure t == ConstOf True or term.structure t == ConstOf False) or sort_at sig t == Ok term.Bool
+    proof
+        match t
+            App h args ->
+                have term.sort_of_app sig [] h args
+                have term.sorts_of_nil sig []
+                match h
+                    Boolean b -> have term.apply_boolean sig b []
+                    _         -> auto
+            _          -> auto
+
+# The sort of the connective `t` from its parts' sorts `found`, as
+# `term.sort_of` finds it, with what that cost.
+fn sort_from sig t found -> r : sig~term.Sig, t~Term, found~List (Result term.Sort term.Problem), r~term.Sorted
+    match t
+        App h _ ->
+            match firsts found
+                Ok ss -> term.Sorted (term.apply_sort sig h ss) (term.apply_cost sig h ss)
+                Err e -> term.Sorted (Err e) 0
+        _       -> term.sorted sig [] t
+
+# The first `Err` of `rs`, or each one's sort.
+fn firsts rs -> r : rs~List (Result term.Sort term.Problem), r~Result (List term.Sort) term.Problem
+    match rs
+        []           -> Ok []
+        Ok s :: rest ->
+            match firsts rest
+                Ok ss -> Ok (s :: ss)
+                Err e -> Err e
+        Err e :: _   -> Err e
+
+lemma firsts_each sig ts : sig~term.Sig, ts~List Term
+    ensures firsts (list.map (sort_at sig) ts) == term.sorts_of sig [] ts
+    proof
+        match ts
+            []        -> have term.sorts_of_nil sig []
+            t :: rest ->
+                have firsts_each sig rest
+                have term.sorts_of_cons sig [] t rest
+
+# A connective's sort from its parts' is `term.sort_of`'s.
+lemma sort_from_exact sig t : sig~term.Sig, t~Term
+    ensures cert.parts (term.structure t) == []
+            or (sort_from sig t (list.map (sort_at sig) (cert.parts (term.structure t)))).sort == sort_at sig t
+    proof
+        match t
+            App h args ->
+                have parts_app h args
+                have firsts_each sig args
+                have term.sort_of_app sig [] h args
+            _          -> auto
+
+# An application's parts, where it is a connective, are its arguments.
+lemma parts_app h args : h~term.Head, args~List Term
+    ensures cert.parts (term.structure (App h args)) == [] or cert.parts (term.structure (App h args)) == args
+    proof
+        auto
+
+# All of `ts`' walks (`walked`), the last first: their sorts, in order,
+# and their entries in front of `entries` (the first's in front), a unit
+# per term.
+record ShapedAll
+    sorts~List (Result term.Sort term.Problem)
+    entries~List Entry
+    count~Nat
+    left~Nat
+    done~Bool
+
+fn walked_all sig ts entries budget -> r : sig~term.Sig, ts~List Term, entries~List Entry, exact sig entries, budget~Nat,
+                                           r~ShapedAll, r.left <= budget,
+                                           not r.done or r.sorts == list.map (sort_at sig) ts,
+                                           not r.done or r.count == list.length ts, not r.done or exact sig r.entries
+    decreasing (budget, list.length ts + 1)
+    match ts
+        []        -> ShapedAll [] entries 0 budget True
         t :: rest ->
             if budget == 0
-                Made [] 0 False
-            else if list.contains seen t
-                expand c rest seen (budget - 1)
+                ShapedAll [] [] 0 0 False
             else
-                let ps = cert.parts (term.structure t)
-                let made = if ps != [] and model.boolean c t and model.booleans c ps
-                    structure_of t 0 (list.length ps + 4)
-                else if model.boolean c t and is_constant t
-                    structure_of t 0 1
+                let more = walked_all sig rest entries (budget - 1)
+                if not more.done
+                    ShapedAll [] [] 0 more.left False
                 else
-                    []
-                let cost = 1 + list.length made
-                if cost > budget
-                    Made [] budget False
-                else
-                    let more = expand c (ps ++ rest) (t :: seen) (budget - cost)
-                    Made (made ++ more.inputs) more.left more.done
-
-fn is_constant t -> r : t~Term, r~Bool
-    match term.structure t
-        ConstOf _ -> True
-        _         -> False
+                    let w = walked sig t more.entries more.left
+                    if not w.done then ShapedAll [] [] 0 w.left False else ShapedAll (w.sort :: more.sorts) w.entries (more.count + 1) w.left True
 
 # Clauses `which`, `which + 1`, … of `t`'s structure, at most `count`.
 fn structure_of t which count -> r : t~Term, which~Nat, count~Nat, r~List Input
@@ -823,12 +1094,14 @@ fn mix h x -> r : h~Nat, x~Nat, r~Nat
 # ── Equality ─────────────────────────────────────────────────────────────────
 # An assignment the search found, checked against equality and congruence
 # (`smt.euf`): the equalities assigned true are merged; a conflict is an
-# equality assigned false whose sides are in one class, or two
-# applications of one head, one true and one false, whose arguments are
-# in one class each. Each conflict gives the steps that rule it out: the
-# explanation's `Symm`, `Trans` and `Cong` (and, for two applications,
-# `Cong` of them and the structure of the equality it gives). `=` between
-# `Bool`s is a connective (`term.IffOf`), not an equality here.
+# equality assigned false whose sides are in one class, or two predicates
+# in one class (`is_predicate`: applications of a function, a selector or
+# a tester, `select` and `seq.nth`), one true and one false. Each conflict
+# gives the steps that rule it out: the explanation's `Symm`, `Trans` and
+# `Cong` (and, for two predicates, the structure of their equality). `=` between
+# `Bool`s is a connective (`term.IffOf`) to the search, and an equality
+# here as any other is; an atom's value isn't one (that `p` is true
+# doesn't put `p` in one class with `true`).
 #
 # What isn't a conflict here: two different constructors' applications in
 # one class, which the datatype steps rule out (`datatypes`, below), and two
@@ -860,28 +1133,34 @@ record Checked
     found~Found
     left~Nat
 
-# An equality atom's sides, if they aren't `Bool`s, given its left
-# side's sort `s` (`sort_of_sides`).
+# An equality atom's sides, `Bool`s too, given its left side's sort `s`
+# (`sort_of_sides`).
 fn sides t s -> r : t~Term, s~Option term.Sort, r~Option (Term, Term)
     match (t, s)
-        (App (Prim Eq) [x, y], Some k) -> if k == term.Bool then None else Some (x, y)
+        (App (Prim Eq) [x, y], Some _) -> Some (x, y)
         _                              -> None
 
-# An application that isn't a connective or an equality: a predicate.
+# An application that isn't a connective, an equality or a comparison: a
+# predicate (a `select` or `seq.nth` atom too).
 fn is_predicate t -> r : t~Term, r~Bool
     match t
-        App (Prim _) _ -> False
-        App _ _        -> term.structure t == term.Atom
-        _              -> False
+        App (Prim Select) _ -> True
+        App (Prim SeqNth) _ -> True
+        App (Prim _) _      -> False
+        App _ _             -> term.structure t == term.Atom
+        _                   -> False
 
 # The atoms by kind, with their values: the equalities assigned true, by
 # their sides' numbers in the e-graph and the atom (`merges`); the sides'
-# numbers of those assigned false (`pairs`); and the predicates.
+# numbers of those assigned false (`pairs`); the predicates assigned true
+# (`holds`, for the datatype steps); and the predicates' numbers in the
+# e-graph, by value (`held`, `failed`).
 record Kinds
     merges~List (Nat, Nat, Term)
     pairs~List (Nat, Nat)
     holds~List Term
-    fails~List Term
+    held~List Nat
+    failed~List Nat
     # Whether a number of `sides` isn't one of the e-graph's (`Stray`).
     stray~Bool
 
@@ -898,15 +1177,15 @@ fn split atoms sides values n v acc -> r : atoms~Array Term, sides~Array Sides, 
             Pair x y ->
                 let stray = acc.stray or x >= n or y >= n
                 if b
-                    Kinds ((x, y, t) :: acc.merges) acc.pairs acc.holds acc.fails stray
+                    Kinds ((x, y, t) :: acc.merges) acc.pairs acc.holds acc.held acc.failed stray
                 else
-                    Kinds acc.merges ((x, y) :: acc.pairs) acc.holds acc.fails stray
+                    Kinds acc.merges ((x, y) :: acc.pairs) acc.holds acc.held acc.failed stray
             Single k ->
                 let stray = acc.stray or k >= n
                 if b
-                    Kinds acc.merges acc.pairs (t :: acc.holds) acc.fails stray
+                    Kinds acc.merges acc.pairs (t :: acc.holds) (k :: acc.held) acc.failed stray
                 else
-                    Kinds acc.merges acc.pairs acc.holds (t :: acc.fails) stray
+                    Kinds acc.merges acc.pairs acc.holds acc.held (k :: acc.failed) stray
             Neither  -> acc
         split atoms sides values n (v + 1) next
     else
@@ -956,10 +1235,10 @@ record Base
     sides~List Sides
     count~Nat, count == list.length sides, count == list.length terms
 
-# An atom's terms in the e-graph: an equality's sides (not `Bool`s), a
-# predicate, or neither (any other atom). A predicate's number is read only
-# to tell it is a term of the e-graph (`Stray`); its term is there for
-# congruence.
+# An atom's terms in the e-graph: an equality's sides (`Bool`s too), a
+# predicate, or neither (any other atom). A predicate's number tells it is
+# a term of the e-graph (`Stray`), and is the one its class is found by
+# (`predicate_conflicts`).
 enum Sides
     Pair a b : a~Nat, b~Nat
     Single k : k~Nat
@@ -969,7 +1248,7 @@ fn base_for -> r : r~Base
     Base euf.empty [] [] 0
 
 # Whether `e` is what `based_on` gives for atom `t` under `c`: an
-# equality's sides (not `Bool`s) a `Pair`, a predicate a `Single`, any
+# equality's sides (`Bool`s too) a `Pair`, a predicate a `Single`, any
 # other atom `Neither`. Not what their numbers are (#1002).
 fn fits c t e -> r : c~Context, t~Term, e~Sides, r~Bool
     match sides t (sort_of_sides c t)
@@ -1073,9 +1352,10 @@ record Assessed
 # before (`sequences_of`, from `lengths`, which it gives back). `base` has
 # the atoms' terms, with no merge, and `sides` their numbers there
 # (`Base`). Charged: `equality_cost` (the atoms looked at); per pair of
-# applications compared, a unit, their heads and their arguments added
-# again (`congruence`); the explanations' work (`euf.explain`: a unit per
-# pair explained and per step made), and the datatype and length passes'.
+# predicates compared, a unit, and per conflict between them, a unit per
+# step of their equality's structure (`predicate_conflicts`); the
+# explanations' work (`euf.explain`: a unit per pair explained and per step
+# made), and the datatype and length passes'.
 # Not charged: the e-graph's closure inside `merge`, which its own fuel
 # bounds (`count² + 1` per call, `count` the terms). Running out leaves no
 # work (`NoWork`, `left` 0).
@@ -1087,7 +1367,7 @@ fn equality c atoms base sides values shapes lengths budget -> r : c~Context, at
     if cost > budget
         Assessed NoWork euf.empty [] lengths 0
     else
-        let s = split atoms sides values (euf.size base) 0 (Kinds [] [] [] [] False)
+        let s = split atoms sides values (euf.size base) 0 (Kinds [] [] [] [] [] False)
         if s.stray
             Assessed Stray base [] lengths (budget - cost)
         else
@@ -1101,7 +1381,7 @@ fn checked_graph c atoms s g unequal shapes lengths left -> r : c~Context, atoms
                                                                 lengths~Walk, left~Nat, r~Assessed, r.left <= left
     let a = unequal_conflicts g unequal [] left
     let e = match a.found
-        Conflicts first -> predicate_conflicts g s.holds s.fails first a.left
+        Conflicts first -> predicate_conflicts g s.held s.failed first a.left
         _               -> a
     match e.found
         NoWork -> Assessed NoWork g [] lengths 0
@@ -1140,78 +1420,42 @@ fn unequal_conflicts g ts steps budget -> r : g~euf.Egraph, ts~List (Nat, Nat), 
                         None        -> unequal_conflicts g rest (steps ++ e.steps) e.left
                 None   -> unequal_conflicts g rest steps budget
 
-# The steps for each pair of applications of one head, one true and one
-# false, with their arguments in one class each.
-fn predicate_conflicts g holds fails steps budget -> r : g~euf.Egraph, holds~List Term, fails~List Term, steps~List Step,
+# The steps for each pair of predicates in one class, one assigned true
+# and one false (their numbers in `g`): the explanation of their equality
+# and its structure, which with their values is a conflict.
+fn predicate_conflicts g held failed steps budget -> r : g~euf.Egraph, held~List Nat, failed~List Nat, steps~List Step,
                                                          budget~Nat, r~Checked, r.left <= budget
-    match holds
+    match held
         []        -> Checked (if steps == [] then Consistent else Conflicts steps) budget
-        t :: rest ->
-            let one = against g t fails steps budget
+        k :: rest ->
+            let one = against g k failed steps budget
             match one.found
-                Conflicts more -> predicate_conflicts g rest fails more one.left
+                Conflicts more -> predicate_conflicts g rest failed more one.left
                 _              -> one
 
-fn against g t fails steps budget -> r : g~euf.Egraph, t~Term, fails~List Term, steps~List Step, budget~Nat, r~Checked,
-                                         r.left <= budget
-    match fails
+# A unit per pair compared, then the explanation's work (`euf.explain`)
+# and a unit per step of the equality's structure.
+fn against g k failed steps budget -> r : g~euf.Egraph, k~Nat, failed~List Nat, steps~List Step, budget~Nat, r~Checked,
+                                          r.left <= budget
+    match failed
         []        -> Checked (Conflicts steps) budget
-        u :: rest ->
+        l :: rest ->
             if budget == 0
                 Checked NoWork 0
             else
-                let one = congruence g t u (budget - 1)
-                match one.found
-                    Conflicts more -> against g t rest (steps ++ more) one.left
-                    Consistent     -> against g t rest steps one.left
-                    _              -> one
-
-# If `t` and `u` apply one head to arguments in one class each: the steps
-# deriving `(= t u)` and the structure of that equality between `Bool`s
-# (`Conflicts`), within `budget`; `Consistent` if they don't.
-fn congruence g t u budget -> r : g~euf.Egraph, t~Term, u~Term, budget~Nat, r~Checked, r.left <= budget
-    match (t, u)
-        (App h xs, App k ys) ->
-            # Comparing the heads (their sorts), then adding the arguments
-            # (`euf.add_all`: they are in `g` already, but it walks them).
-            let heads = term.size (App h [])
-            if heads > budget
-                Checked NoWork 0
-            else if h != k or list.length xs != list.length ys
-                Checked Consistent (budget - heads)
-            else
-                let adding = heads + adding_cost g (xs ++ ys)
-                if adding > budget
-                    Checked NoWork 0
-                else
-                    let (g1, ks) = euf.add_all g xs
-                    let (g2, ls) = euf.add_all g1 ys
-                    explained_congruence g2 h xs ys (differing ks ls) (budget - adding)
-        _                    -> Checked Consistent budget
-
-# The steps deriving `(= (h xs) (h ys))` from the explanations of `pairs`,
-# within `budget`; `Consistent` if they aren't all in one class.
-fn explained_congruence g h xs ys pairs budget -> r : g~euf.Egraph, h~term.Head, xs~List Term, ys~List Term,
-                                                      pairs~List (Nat, Nat), budget~Nat, r~Checked, r.left <= budget
-    match euf.explain_all g pairs budget
-        Some e ->
-            match ending e
-                Some NoWork -> Checked NoWork 0
-                Some other  -> Checked other e.left
-                None        ->
-                    let p = cert.eq (App h xs) (App h ys)
-                    let more = [Cong h xs ys, Structure p 0, Structure p 1, Structure p 2, Structure p 3]
-                    if list.length more > e.left
-                        Checked NoWork 0
-                    else
-                        Checked (Conflicts (e.steps ++ more)) (e.left - list.length more)
-        None   -> Checked Consistent budget
-
-# The pairs of arguments that differ.
-fn differing ks ls -> r : ks~List Nat, ls~List Nat, r~List (Nat, Nat)
-    match (ks, ls)
-        (k :: kr, l :: lr) -> if k == l then differing kr lr else (k, l) :: differing kr lr
-        _                  -> []
+                match euf.explain g k l (budget - 1)
+                    Some e ->
+                        match ending e
+                            Some NoWork -> Checked NoWork 0
+                            Some other  -> Checked other e.left
+                            None        ->
+                                let p = cert.eq (euf.term_of g k) (euf.term_of g l)
+                                let more = [Structure p 0, Structure p 1, Structure p 2, Structure p 3]
+                                if list.length more > e.left
+                                    Checked NoWork 0
+                                else
+                                    against g k rest (steps ++ e.steps ++ more) (e.left - list.length more)
+                    None   -> against g k rest steps (budget - 1)
 
 # Each step as an input: its clause and the step, within `budget`, each
 # charged before its clause is made (`step_cost`); `None` if a step has no
@@ -1244,39 +1488,71 @@ fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step,
 # only so that the function is total over `Step`.
 fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
     match s
-        Fact k           ->
+        Fact k              ->
             match list.head (list.drop k (term.facts c))
                 Some f -> 1 + k + term.size f
                 None   -> 1 + k
-        NotGoal          -> 1 + term.size goal
-        Structure t _    -> 1 + 2 * term.size t
-        Resolve cl hints -> 1 + lits_size cl + list.length hints
-        Refl a           -> 2 + 2 * term.size a
-        Symm a b         -> 3 + 2 * (term.size a + term.size b)
-        Trans a b d      -> 4 + 2 * (term.size a + term.size b + term.size d)
-        Cong _ xs ys     -> 4 + 3 * (term.sizes xs + term.sizes ys)
-        Linear ls ks     -> 1 + lits_size ls + multipliers_size ks + lia.farkas_cost ls ks
-        EqLe a b         -> 3 + 2 * (term.size a + term.size b)
-        EqGe a b         -> 3 + 2 * (term.size a + term.size b)
-        Split a b        -> 4 + 3 * (term.size a + term.size b)
-        SelCon t j       -> 3 + j + 2 * term.size t
-        IsCon t _        -> 2 + term.size t
-        Distinct t u     -> 2 + term.size t + term.size u
-        Inject t u j     -> 3 + j + 2 * (term.size t + term.size u)
-        Shape x k        ->
+        NotGoal             -> 1 + term.size goal
+        Structure t _       -> 1 + 2 * term.size t
+        Resolve cl hints    -> 1 + lits_size cl + list.length hints
+        Refl a              -> 2 + 2 * term.size a
+        Symm a b            -> 3 + 2 * (term.size a + term.size b)
+        Trans a b d         -> 4 + 2 * (term.size a + term.size b + term.size d)
+        Cong _ xs ys        -> 4 + 3 * (term.sizes xs + term.sizes ys)
+        Linear ls ks        -> 1 + lits_size ls + multipliers_size ks + lia.farkas_cost ls ks
+        EqLe a b            -> 3 + 2 * (term.size a + term.size b)
+        EqGe a b            -> 3 + 2 * (term.size a + term.size b)
+        Split a b           -> 4 + 3 * (term.size a + term.size b)
+        SelCon t j          -> 3 + j + 2 * term.size t
+        IsCon t _           -> 2 + term.size t
+        Distinct t u        -> 2 + term.size t + term.size u
+        Inject t u j        -> 3 + j + 2 * (term.size t + term.size u)
+        Shape x k           ->
             let n = term.size x
             let (fields, ctors) = fields_of c x k
             1 + k + ctors + term.sort_cost (term.signature c) [] x + (3 + fields) * (1 + n)
-        LenNonneg t      -> 3 + 2 * term.size t
-        LenUnit x        -> 5 + term.size x
-        LenConcat xs     -> 5 + 3 * term.sizes xs + 2 * list.length xs
+        LenNonneg t         -> 3 + 2 * term.size t
+        LenUnit x           -> 5 + term.size x
+        LenConcat xs        -> 5 + 3 * term.sizes xs + 2 * list.length xs
         # A unit and the atom's nodes: `x` and the numeral three times
         # each in `DivMod`'s, with `=`, `+`, `*`, `div` and `mod`; once
         # each in the others', with the comparison, `mod`, and `0` or the
         # bound `|k| - 1` (a numeral, its size at most the divisor's).
-        DivMod x k       -> 6 + 3 * term.size x + 3 * term.size (model.numeral k)
-        ModNonneg x k    -> 4 + term.size x + term.size (model.numeral k)
-        ModBelow x k     -> 3 + term.size x + 2 * term.size (model.numeral k)
+        DivMod x k          -> 6 + 3 * term.size x + 3 * term.size (model.numeral k)
+        ModNonneg x k       -> 4 + term.size x + term.size (model.numeral k)
+        ModBelow x k        -> 3 + term.size x + 2 * term.size (model.numeral k)
+        # A unit and the atoms' nodes: the condition, and `=` with `t`
+        # and the branch (`t`'s size bounds the condition's and the
+        # branch's together).
+        IteThen t           -> 2 + 2 * term.size t
+        IteElse t           -> 2 + 2 * term.size t
+        # A unit and the atoms' nodes: `k` compared with `0`, and the
+        # remainder `(mod x k)` compared with `0`, `k` or `(- k)`.
+        ModNonnegBy x k     -> 6 + term.size x + 2 * term.size k
+        ModBelowPos x k     -> 5 + term.size x + 3 * term.size k
+        ModBelowNeg x k     -> 6 + term.size x + 3 * term.size k
+        # A unit and the atoms' nodes: `x` and `y` compared with `0` or `1`,
+        # and the product `(* x y)` compared with `0`, `y` or `x`.
+        MulNonneg x y       -> 8 + 2 * (term.size x + term.size y)
+        MulNonpos x y       -> 8 + 2 * (term.size x + term.size y)
+        MulMixed x y        -> 8 + 2 * (term.size x + term.size y)
+        MulMixedRev x y     -> 8 + 2 * (term.size x + term.size y)
+        MulAtLeastRight x y -> 7 + 2 * term.size x + 3 * term.size y
+        MulAtLeastLeft x y  -> 7 + 3 * term.size x + 2 * term.size y
+        # A unit and the atom's nodes: `=`, `seq.nth`, `seq.unit`, `0`, and
+        # `x` twice.
+        NthUnit x           -> 5 + 2 * term.size x
+        # A unit and the atoms' nodes: `(<= 0 i)`, `(< i (seq.len x_0))`, and
+        # `=` between `(seq.nth (seq.++ xs…) i)` and `(seq.nth x_0 i)`, eight
+        # besides `xs`, `i` and `x_0`; `i` four times, `x_0` three times (once
+        # among `xs`).
+        NthLeft xs i        -> 9 + term.sizes xs + 4 * term.size i + 2 * first_size xs
+
+# The size of the first of `ts`, 0 for none.
+fn first_size ts -> r : ts~List Term, r~Nat
+    match ts
+        t :: _ -> term.size t
+        []     -> 0
 
 fn lits_size ls -> r : ls~List Lit, r~Nat
     match ls
@@ -1310,6 +1586,11 @@ fn fields_of c x k -> r : c~Context, x~Term, k~Nat, r~(Nat, Nat)
 #   `EqLe t u`, `EqGe t u` give. An equality between two opaque terms is
 #   left to these: given both, its own would say the same.
 #
+# Where some of the first two kinds are new since the last pass and some
+# not (a class literal is never new), `lia` is first given those sharing
+# terms with a new one, transitively, the class literals' included
+# (`changed_first`), and all of them only if those have no conflict.
+#
 # A conflict it finds is a `Linear` step, with the steps giving each
 # literal it uses that isn't an atom: the next round derives those
 # literals by unit propagation. Where `lia` finds none, each integer
@@ -1327,6 +1608,10 @@ record Arith
     complete~Bool
     stop~Option GiveUp
     left~Nat
+    # The codes of the literals read for `lia` (`read`), those whose
+    # constraint `opaque` doesn't make included, for the next pass to tell
+    # which are new (`changed_first`).
+    codes~List Nat
 
 # Where a literal given to `lia` comes from: an atom of the assignment, an
 # `EqLe` or `EqGe` of an equality assigned true, or one of two terms of a
@@ -1339,15 +1624,19 @@ enum Origin
 # A literal for `lia`, where it comes from, and whether it is a root
 # literal (#1024): its atom, or for an `EqLe` or `EqGe` its equality, is
 # that of a one-literal input clause (`root_first`).
-record Entry
+record LiaLit
     lit~Lit
     origin~Origin
     root~Bool
 
-# The atoms read: the literals for `lia` (in reverse), the integer
-# equalities assigned false, the work left, and whether it sufficed.
+# The atoms read: the literals for `lia` and their codes (both in
+# reverse), the integer equalities assigned false, the work left, and
+# whether it sufficed. A literal's code is its atom's literal (`2 v` if
+# atom `v` is assigned true, `2 v + 1` if false), as `smt.cdcl` numbers
+# them; for the `EqLe` and `EqGe` of an equality assigned true, its own.
 record Read
-    lits~List Entry
+    lits~List LiaLit
+    codes~List Nat
     unequal~List (Term, Term)
     left~Nat
     done~Bool
@@ -1356,7 +1645,10 @@ record Read
 # checked against arithmetic within `budget`, each stage charged before it
 # runs, but for the walk that finds its cost, which is no longer than the
 # cost: in round 1, finding the atoms of the unit clauses (`rooting`: the
-# `count` atoms and the clauses); reading each atom (`reading_atom`); per literal a unit, making its
+# `count` atoms and the clauses); reading each atom (`reading_atom`);
+# telling the literals new since the last pass, whose codes are `prev` (a
+# table of every code an atom has, `prev` marked in it, and each literal's
+# code looked up); per literal a unit, making its
 # constraint (`lia.made`) and adding its opaque terms to the e-graph
 # (`adding_cost`); twice the e-graph's terms and a unit per opaque
 # term (the tables of `classes`); then, for the class literals and the
@@ -1364,32 +1656,37 @@ record Read
 # terms, a unit per opaque term and per literal given, and the literals'
 # sizes (`origins` compares a conflict's literals with them); then
 # `root_first`'s work (the root literals' pass first in round 1, and
-# picking them out of `given` if it found the conflicts, a unit each),
-# then `lia.refute_numbered`'s; for each conflict it found (every one of
+# picking them out of `given` if it found the conflicts, a unit each, then
+# `changed_first`'s); for each conflict it found (every one of
 # the pass that found one, in order), its literals' count times their
 # sizes (`contradictory`) and the explanations' work (`euf.explain`), and
 # for each after the first, matching its literals to their origins again
 # (a unit per literal given and their sizes, `conflicts_steps`);
 # where there is none, each `Split`'s check (`splits`). Not charged: the
 # e-graph's closure inside `add`, as for `equality`.
-fn arithmetic round clauses count g atoms sorts values budget -> r : round~Nat, clauses~List (List Nat), count~Nat,
-                                                                     g~euf.Egraph, atoms~Array Term,
-                                                                     sorts~Array (Option term.Sort), len sorts == len atoms,
-                                                                     values~Array Bool, budget~Nat, r~Arith, r.left <= budget
+fn arithmetic prev round clauses count g atoms sorts values budget -> r : prev~List Nat, round~Nat, clauses~List (List Nat),
+                                                                          count~Nat, g~euf.Egraph, atoms~Array Term,
+                                                                          sorts~Array (Option term.Sort), len sorts == len atoms,
+                                                                          values~Array Bool, budget~Nat, r~Arith, r.left <= budget
     # The atoms of the unit input clauses, in round 1 only (`rooting`,
     # #1024), `count` of them.
     let rooted = rooting round clauses count budget
-    let s = if rooted.done then read rooted.units atoms sorts values 0 (Read [] [] rooted.left True) else Read [] [] 0 False
+    let s = if rooted.done then read rooted.units atoms sorts values 0 (Read [] [] [] rooted.left True) else Read [] [] [] 0 False
     # In order, each with whether it is a root literal; then without that.
     # Walks no longer than the atoms read, each charged at least a unit for
     # each literal it gives (`reading_atom`).
     let entries = list.reverse s.lits
     let given = list.map (\x -> (x.lit, x.origin)) entries
-    let o = if s.done then opaque g entries [] [] [] s.left else Opaque g [] [] [] 0 False
+    let marking = 2 * len atoms + list.length prev + list.length s.codes
+    let o = if s.done and marking <= s.left
+        let news = changed s.codes (marked prev (array.repeat (2 * len atoms) False)) []
+        opaque g entries news [] [] [] 0 0 [] (s.left - marking)
+    else
+        Opaque g [] [] [] 0 0 [] 0 False
     # The tables of `classes`, before it.
     let grouping = 2 * euf.size o.graph + list.length o.terms
     if not o.done or grouping > o.left
-        Arith [] False True (Some OutOfWork) 0
+        Arith [] False True (Some OutOfWork) 0 []
     else
         let cl = classes o.graph o.terms
         # Making the class literals and their constraints, and numbering
@@ -1400,35 +1697,189 @@ fn arithmetic round clauses count g atoms sorts values budget -> r : round~Nat, 
         let making = 10 * list.length cl.pairs + euf.size o.graph + list.length o.terms + list.length given
                      + sizes_of given + pair_sizes cl.pairs
         if making > o.left - grouping
-            Arith [] False True (Some OutOfWork) 0
+            Arith [] False True (Some OutOfWork) 0 []
         else
             let lits = given ++ class_lits cl.pairs
-            let (numbered, n) = renumbered (o.numbered ++ class_numbered cl.pairs) (array.repeat (euf.size o.graph) None) 0 []
-            let tried = root_first o.rooted numbered n (euf.size o.graph) (o.left - grouping - making)
+            let numbered = renumbered (o.numbered ++ class_numbered cl.pairs) (array.repeat (euf.size o.graph) None) 0 [] 0 0
+            let tried = root_first o.rooted numbered o.flags o.given o.new (euf.size o.graph) (o.left - grouping - making)
             let found = tried.searched
             match found.found
                 Conflict first more ->
                     let m = matched tried.root entries lits found.left
                     if not m.done
-                        Arith [] False True (Some OutOfWork) 0
+                        Arith [] False True (Some OutOfWork) 0 []
                     else
                         let all = conflicts_steps o.graph m.lits first more m.left
                         match all.stop
-                            Some why -> Arith [] False True (Some why) all.left
-                            None     -> Arith all.steps True (euf.complete o.graph) None all.left
+                            Some why -> Arith [] False True (Some why) all.left []
+                            None     -> Arith all.steps True (euf.complete o.graph) None all.left s.codes
                 Feasible            ->
                     let sp = splits o.graph cl.marked s.unequal [] found.left
                     if sp.done
-                        Arith sp.steps False (euf.complete o.graph) None sp.left
+                        Arith sp.steps False (euf.complete o.graph) None sp.left s.codes
                     else
-                        Arith [] False True (Some OutOfWork) 0
-                NoWork              -> Arith [] False True (Some OutOfWork) 0
+                        Arith [] False True (Some OutOfWork) 0 []
+                NoWork              -> Arith [] False True (Some OutOfWork) 0 []
                 Refused             ->
                     # Not expected: `lia` checks its conflicts with
                     # `cert.farkas`. A bug if it happens; never an answer,
                     # as a later conflict's explanation failing other than
                     # by running out isn't (`conflicts_steps`).
-                    Arith [] False True (Some (Unsupported "a combination of comparisons `cert.farkas` refuses")) found.left
+                    Arith [] False True (Some (Unsupported "a combination of comparisons `cert.farkas` refuses")) found.left []
+
+# `table` with each of `cs` (codes) set; a code not below its length is
+# left out.
+fn marked cs table -> r : cs~List Nat, table~Array Bool, r~Array Bool
+    match cs
+        []        -> table
+        c :: rest -> marked rest (if c < len table then array.set table c True else table)
+
+# For each of `cs` (codes, the last first), whether it isn't set in
+# `seen` (a code not below its length isn't), put before `acc`, the first
+# first.
+fn changed cs seen acc -> r : cs~List Nat, seen~Array Bool, acc~List Bool, r~List Bool
+    match cs
+        []        -> acc
+        c :: rest -> changed rest seen (not (c < len seen and seen[c]) :: acc)
+
+# `lia.refute_numbered` on `all` within `budget`, but first, on part of
+# its constraints when some of the `given` first ones (those `opaque`
+# made; the class literals' come after them and are never new) are new
+# since the last pass (`new` of them, flagged in `flags`, in order) and
+# not all of them: those connected to a new one through the terms they
+# share, transitively, and those without terms, their terms numbered
+# again. When all of the `given` are new, every class literal's
+# constraint shares a term with one of them (`classes` pairs only the
+# opaque terms of the literals given), so the part would be all of them:
+# there is no first pass. The first pass's result is the result, unless
+# it is `Feasible`: then all of them are searched with the work left
+# (#996). Every term is numbered below `n` (`renumbered`); the tables'
+# reads and writes are guarded all the same. Each walk is charged before it,
+# but for the one that finds its charge, which is no longer than the
+# charge: with `m` the constraints, `k` their terms and `n` the numbers
+# (as `renumbered` counted them), the table of the terms reached (`n`),
+# walking the flags (`m`) and marking the terms of each constraint
+# reached (`k`: each is reached once); each pass looking for constraints
+# not reached that have a term reached (a unit, `m` and `k`), until one
+# marks no new term; picking those reached (`m`); and numbering their
+# terms again (`n`, and a unit per constraint picked and per term).
+fn changed_first all flags given new budget -> r : all~Renumbered, flags~List Bool, given~Nat, new~Nat, budget~Nat, r~lia.Searched,
+                                                   r.left <= budget
+    let ns = all.numbered
+    let n = all.count
+    if new == 0 or new >= given
+        lia.refute_numbered ns n budget
+    else
+        let marking = n + all.constraints + all.terms
+        if marking > budget
+            lia.Searched lia.NoWork 0
+        else
+            let start = entered ns flags (array.repeat n False) 0
+            let reached = closure ns start (1 + all.constraints + all.terms) (budget - marking)
+            let picking = all.constraints
+            if not reached.done or picking > reached.left
+                lia.Searched lia.NoWork 0
+            else
+                let part = picked ns reached.marks.ins
+                let numbering = n + part.constraints + reached.marks.terms
+                if part.constraints == all.constraints
+                    lia.refute_numbered ns n (reached.left - picking)
+                else if numbering > reached.left - picking
+                    lia.Searched lia.NoWork 0
+                else
+                    let sub = renumbered part.list (array.repeat n None) 0 [] 0 0
+                    let first = lia.refute_numbered sub.numbered sub.count (reached.left - picking - numbering)
+                    match first.found
+                        Feasible -> lia.refute_numbered ns n first.left
+                        _        -> first
+
+# Which constraints are reached (`ins`, one per constraint, in order),
+# the terms reached (`table`), how many terms the constraints reached
+# have, and whether a pass marked a term not marked before (`grew`).
+record Marks
+    ins~List Bool
+    table~Array Bool
+    terms~Nat
+    grew~Bool
+
+# The constraints flagged new (`flags`; those after its end are not)
+# reached, and their terms marked in `table`; `terms` counted so far.
+fn entered ns flags table terms -> r : ns~List lia.Numbered, flags~List Bool, table~Array Bool, terms~Nat, r~Marks
+    match ns
+        []        -> Marks [] table terms False
+        x :: rest ->
+            let (flag, more) = match flags
+                f :: others -> (f, others)
+                []          -> (False, [])
+            if flag
+                let (marked_now, _, count) = mark_terms x.terms table False 0
+                let m = entered rest more marked_now (terms + count)
+                Marks (True :: m.ins) m.table m.terms False
+            else
+                let m = entered rest more table terms
+                Marks (False :: m.ins) m.table m.terms False
+
+# `table` with each of `ts`'s terms marked, whether one wasn't before (or
+# `grew`), and how many there are (with `count`).
+fn mark_terms ts table grew count -> r : ts~List (Nat, Int), table~Array Bool, grew~Bool, count~Nat, r~(Array Bool, Bool, Nat)
+    match ts
+        []             -> (table, grew, count)
+        (i, _) :: rest ->
+            if i < len table and not table[i]
+                mark_terms rest (array.set table i True) True (count + 1)
+            else
+                mark_terms rest table grew (count + 1)
+
+# Whether one of `ts`'s terms is marked in `table`.
+fn touches ts table -> r : ts~List (Nat, Int), table~Array Bool, r~Bool
+    list.any (\(i, _) -> i < len table and table[i]) ts
+
+# What the passes over the constraints reached, and the work left.
+record Reached
+    marks~Marks
+    left~Nat
+    done~Bool
+
+# Passes over `ns` from `marks` (`spread`), each charged `pass` before
+# it, until one marks no new term.
+fn closure ns marks pass budget -> r : ns~List lia.Numbered, marks~Marks, pass~Nat, pass >= 1, budget~Nat, r~Reached,
+                                       r.left <= budget
+    decreasing budget
+    if pass > budget
+        Reached marks 0 False
+    else
+        let next = spread ns marks.ins marks.table marks.terms False
+        if next.grew then closure ns next pass (budget - pass) else Reached next (budget - pass) True
+
+# Each of `ns` not reached (`ins`) that has a term marked in `table`
+# reached, in order, and its terms marked.
+fn spread ns ins table terms grew -> r : ns~List lia.Numbered, ins~List Bool, table~Array Bool, terms~Nat, grew~Bool, r~Marks
+    match (ns, ins)
+        (x :: rest, i :: more) ->
+            if i
+                let m = spread rest more table terms grew
+                Marks (True :: m.ins) m.table m.terms m.grew
+            else if touches x.terms table
+                let (marked_now, g, count) = mark_terms x.terms table grew 0
+                let m = spread rest more marked_now (terms + count) g
+                Marks (True :: m.ins) m.table m.terms m.grew
+            else
+                let m = spread rest more table terms grew
+                Marks (False :: m.ins) m.table m.terms m.grew
+        _                      -> Marks [] table terms grew
+
+# The constraints of `ns` reached (`ins`), or without terms, in order,
+# and how many.
+record Picked
+    list~List lia.Numbered
+    constraints~Nat
+
+fn picked ns ins -> r : ns~List lia.Numbered, ins~List Bool, r~Picked
+    match (ns, ins)
+        (x :: rest, i :: more) ->
+            let p = picked rest more
+            if i or x.terms == [] then Picked (x :: p.list) (p.constraints + 1) else p
+        _                      -> Picked [] 0
 
 # The steps of each conflict `lia` found in a pass (#998), in its order.
 # The first's are as `conflict_steps` charges them, and if it fails, the
@@ -1498,25 +1949,26 @@ fn later_steps g lits matching cs backwards budget -> r : g~euf.Egraph, lits~Lis
 # - A root literal's sign is the search's value of its atom. It is the
 #   unit clause's own: `rounds` checked that the assignment satisfies
 #   every clause (`satisfies`) before any theory check.
-fn root_first rooted numbered n size budget -> r : rooted~List lia.Numbered, numbered~List lia.Numbered, n~Nat,
-                                                   size~Nat, budget~Nat, r~Tried, r.searched.left <= budget
+fn root_first rooted numbered flags given new size budget -> r : rooted~List lia.Numbered, numbered~Renumbered, flags~List Bool,
+                                                                 given~Nat, new~Nat, size~Nat, budget~Nat, r~Tried,
+                                                                 r.searched.left <= budget
     match rooted
-        []     -> Tried (lia.refute_numbered numbered n budget) False
+        []     -> Tried (changed_first numbered flags given new budget) False
         _ :: _ ->
-            let counting = list.length rooted + list.length numbered
+            let counting = list.length rooted + numbered.constraints
             if counting > budget
                 Tried (lia.Searched lia.NoWork 0) False
-            else if list.length rooted >= list.length numbered
-                Tried (lia.refute_numbered numbered n (budget - counting)) False
+            else if list.length rooted >= numbered.constraints
+                Tried (changed_first numbered flags given new (budget - counting)) False
             else
                 let numbering = size + terms_in rooted
                 if counting + numbering > budget
                     Tried (lia.Searched lia.NoWork 0) False
                 else
-                    let (ns, count) = renumbered rooted (array.repeat size None) 0 []
-                    let first = lia.refute_numbered ns count (budget - counting - numbering)
+                    let part = renumbered rooted (array.repeat size None) 0 [] 0 0
+                    let first = lia.refute_numbered part.numbered part.count (budget - counting - numbering)
                     match first.found
-                        Feasible -> Tried (lia.refute_numbered numbered n first.left) False
+                        Feasible -> Tried (changed_first numbered flags given new first.left) False
                         _        -> Tried first True
 
 # What `root_first` found, and whether the root pass found it (`root`).
@@ -1542,7 +1994,7 @@ record Matched
 # literals given in the atoms' order), a root literal is always given
 # before any equal one, and `origins` would find it first anyway; this
 # keeps that from resting on the order.
-fn matched root entries lits budget -> r : root~Bool, entries~List Entry, lits~List (Lit, Origin), budget~Nat,
+fn matched root entries lits budget -> r : root~Bool, entries~List LiaLit, lits~List (Lit, Origin), budget~Nat,
                                            r~Matched, r.left <= budget
     if not root
         Matched lits budget True
@@ -1552,7 +2004,7 @@ fn matched root entries lits budget -> r : root~Bool, entries~List Entry, lits~L
         Matched (roots_of entries) (budget - list.length entries) True
 
 # The root literals of `es`, in order.
-fn roots_of es -> r : es~List Entry, r~List (Lit, Origin)
+fn roots_of es -> r : es~List LiaLit, r~List (Lit, Origin)
     match es
         []        -> []
         x :: rest -> if x.root then (x.lit, x.origin) :: roots_of rest else roots_of rest
@@ -1625,22 +2077,22 @@ fn read units atoms sorts values v acc -> r : units~Option (Array Bool), atoms~A
             Some us -> v < len us and us[v]
             None    -> False
         if cost > acc.left
-            Read [] [] 0 False
+            Read [] [] [] 0 False
         else
             let left = acc.left - cost
             let next = if lia.walk t > 1
-                Read (Entry (Lit b t) Assigned u :: acc.lits) acc.unequal left True
+                Read (LiaLit (Lit b t) Assigned u :: acc.lits) ((2 * v + (if b then 0 else 1)) :: acc.codes) acc.unequal left True
             else
                 match integer_sides t sorts[v]
                     Some (x, y) ->
                         if not b
-                            Read acc.lits ((x, y) :: acc.unequal) left True
+                            Read acc.lits acc.codes ((x, y) :: acc.unequal) left True
                         else if opaque_term x and opaque_term y
-                            Read acc.lits acc.unequal left True
+                            Read acc.lits acc.codes acc.unequal left True
                         else
-                            let both = [Entry (Lit True (ge x y)) (Implied (EqGe x y)) u, Entry (Lit True (le x y)) (Implied (EqLe x y)) u]
-                            Read (both ++ acc.lits) acc.unequal left True
-                    None        -> Read acc.lits acc.unequal left True
+                            let both = [LiaLit (Lit True (ge x y)) (Implied (EqGe x y)) u, LiaLit (Lit True (le x y)) (Implied (EqLe x y)) u]
+                            Read (both ++ acc.lits) (2 * v :: 2 * v :: acc.codes) acc.unequal left True
+                    None        -> Read acc.lits acc.codes acc.unequal left True
             read units atoms sorts values (v + 1) next
     else
         acc
@@ -1680,35 +2132,47 @@ record Opaque
     numbered~List lia.Numbered
     # Those of `numbered` from root literals, in order (#1024).
     rooted~List lia.Numbered
+    # For each of `numbered`, whether it is new since the last pass; how
+    # many are, and how many `numbered` are.
+    flags~List Bool
+    new~Nat
+    given~Nat
     terms~List (Term, Nat)
     left~Nat
     done~Bool
 
 # Each literal's constraint (`cert.constraints`), its opaque terms added
-# to `g` and numbered by it (`lia.Numbered`), and each occurrence of an
-# opaque term with its number, in order; those of root literals also
-# apart. Charged before each: a unit and making the constraint
-# (`lia.made`), then adding its opaque terms (`adding_cost`).
-fn opaque g ls ns rooted acc budget -> r : g~euf.Egraph, ls~List Entry, ns~List lia.Numbered, rooted~List lia.Numbered,
-                                           acc~List (Term, Nat), budget~Nat, r~Opaque, r.left <= budget
+# to `g` and numbered by it (`lia.Numbered`), with its flag of `cs` (one
+# per literal of `ls`, in order: whether it is new), how many are new and
+# how many there are, and each occurrence of an opaque term with its
+# number, in order; those of root literals also apart. Charged before
+# each: a unit and making the constraint (`lia.made`), then adding its
+# opaque terms (`adding_cost`).
+fn opaque g ls cs ns rooted fs new given acc budget -> r : g~euf.Egraph, ls~List LiaLit, cs~List Bool, ns~List lia.Numbered,
+                                                           rooted~List lia.Numbered, fs~List Bool, new~Nat, given~Nat,
+                                                           acc~List (Term, Nat), budget~Nat, r~Opaque, r.left <= budget
     match ls
-        []        -> Opaque g (list.reverse ns) (list.reverse rooted) (list.reverse acc) budget True
+        []        -> Opaque g (list.reverse ns) (list.reverse rooted) (list.reverse fs) new given (list.reverse acc) budget True
         e :: rest ->
             let l = e.lit
+            let (flag, more_cs) = match cs
+                c :: others -> (c, others)
+                []          -> (False, [])
             let making = 1 + lia.made l.atom
             if making > budget
-                Opaque g [] [] [] 0 False
+                Opaque g [] [] [] 0 0 [] 0 False
             else
                 match cert.constraints l
                     Some [k] ->
                         let adding = adding_cost g (list.map (\(t, _) -> t) k.terms)
                         if making + adding > budget
-                            Opaque g [] [] [] 0 False
+                            Opaque g [] [] [] 0 0 [] 0 False
                         else
                             let (g1, ts, more) = added g k.terms [] acc
                             let x = lia.Numbered l ts k.bound
-                            opaque g1 rest (x :: ns) (if e.root then x :: rooted else rooted) more (budget - making - adding)
-                    _        -> opaque g rest ns rooted acc (budget - making)
+                            let rooted1 = if e.root then x :: rooted else rooted
+                            opaque g1 rest more_cs (x :: ns) rooted1 (flag :: fs) (if flag then new + 1 else new) (given + 1) more (budget - making - adding)
+                    _        -> opaque g rest more_cs ns rooted fs new given acc (budget - making)
 
 # What `euf.add` costs on `ts`, one after another: their sizes (it walks
 # each), and for each leaf it reaches (a `let` or a `lambda`, as a whole,
@@ -1778,29 +2242,38 @@ fn class_numbered pairs -> r : pairs~List (Term, Nat, Term, Nat), r~List lia.Num
             let both = [lia.Numbered (Lit True (le t u)) [(k, 1), (l, -1)] 0, lia.Numbered (Lit True (ge t u)) [(l, 1), (k, -1)] 0]
             both ++ class_numbered rest
 
-# The constraints with their terms numbered again from `next`, in the
-# order met, through `index` (the e-graph's numbers to the new ones); and
-# how many numbers there are.
-fn renumbered ns index next acc -> r : ns~List lia.Numbered, index~Array (Option Nat), next~Nat, acc~List lia.Numbered,
-                                       r~(List lia.Numbered, Nat)
-    match ns
-        []        -> (list.reverse acc, next)
-        x :: rest ->
-            let (ts, index1, next1) = renumber_terms x.terms index next []
-            renumbered rest index1 next1 (lia.Numbered x.lit ts x.bound :: acc)
+# Constraints with their terms numbered again: how many numbers there
+# are, how many constraints, and how many terms they have (counted in the
+# walk that numbers them).
+record Renumbered
+    numbered~List lia.Numbered
+    count~Nat
+    constraints~Nat
+    terms~Nat
 
-fn renumber_terms ts index next acc -> r : ts~List (Nat, Int), index~Array (Option Nat), next~Nat, acc~List (Nat, Int),
-                                           r~(List (Nat, Int), Array (Option Nat), Nat)
+# The constraints with their terms numbered again from `next`, in the
+# order met, through `index` (the e-graph's numbers to the new ones); `acc`
+# those so far (the last first, `m` of them, with `k` terms).
+fn renumbered ns index next acc m k -> r : ns~List lia.Numbered, index~Array (Option Nat), next~Nat, acc~List lia.Numbered,
+                                           m~Nat, k~Nat, r~Renumbered
+    match ns
+        []        -> Renumbered (list.reverse acc) next m k
+        x :: rest ->
+            let (ts, index1, next1, k1) = renumber_terms x.terms index next [] k
+            renumbered rest index1 next1 (lia.Numbered x.lit ts x.bound :: acc) (m + 1) k1
+
+fn renumber_terms ts index next acc k -> r : ts~List (Nat, Int), index~Array (Option Nat), next~Nat, acc~List (Nat, Int), k~Nat,
+                                             r~(List (Nat, Int), Array (Option Nat), Nat, Nat)
     match ts
-        []             -> (list.reverse acc, index, next)
-        (k, j) :: rest ->
-            if k < len index
-                match index[k]
-                    Some i -> renumber_terms rest index next ((i, j) :: acc)
-                    None   -> renumber_terms rest (array.set index k (Some next)) (next + 1) ((next, j) :: acc)
+        []             -> (list.reverse acc, index, next, k)
+        (t, j) :: rest ->
+            if t < len index
+                match index[t]
+                    Some i -> renumber_terms rest index next ((i, j) :: acc) (k + 1)
+                    None   -> renumber_terms rest (array.set index t (Some next)) (next + 1) ((next, j) :: acc) (k + 1)
             else
                 # Not expected: every number is the e-graph's. Kept apart.
-                renumber_terms rest index (next + 1) ((next, j) :: acc)
+                renumber_terms rest index (next + 1) ((next, j) :: acc) (k + 1)
 
 # The classes of the opaque terms: for each class with more than one, its
 # first term and each other (`pairs`), and, by number, which terms are in
@@ -1948,7 +2421,7 @@ fn in_marked g marked t -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), 
 #
 # An equality between `Bool`s that a `SelCon` or an `Inject` names (a
 # field of sort `Bool`) is a connective, so the pass adds its structure's
-# clauses too, as `congruence` does (`bool_structure`).
+# clauses too, as a conflict between predicates does (`bool_structure`).
 #
 # Charged: a unit per term looked at (in each pass), per pair of
 # constructor applications compared, per field compared, per step made and
@@ -2074,31 +2547,109 @@ fn walk todo acc budget -> r : todo~List Term, acc~List Term, budget~Nat, r~Walk
 # measured sequence's size and its comparisons with those measured
 # before); `in_classes`'; and, while the walk is off, `turned`'s.
 
-# ── Division by a numeral ────────────────────────────────────────────────
-# The division steps (#986): at each `(div x k)` and `(mod x k)` the atoms
-# have (`walk`: not under a `let` or a `lambda`), `k` a nonzero numeral
-# (`numeral_of`), `DivMod x k`, `ModNonneg x k` and `ModBelow x k`: `x`
-# is `k` times the quotient plus the remainder, and the remainder is from
-# 0 to `|k| - 1`. Arithmetic then has them as linear facts about the
-# `div` and `mod` terms, which it takes as opaque (`cert.sum_of` takes
-# `(* k (div x k))` apart, `k` a numeral). Made only in a round that
-# would otherwise give up, as `in_classes`' steps are, and the rounds go
-# on with those that are new (`fresh_of`). Finite: the steps name only
-# `div` and `mod` terms the atoms have, and their atoms have no other
-# (only the same `x` and `k`, whose steps `fresh_of` drops as known).
-# `div` and `mod` by a term, and those under a `let` or a `lambda`, stay
-# opaque. Each round that would give up walks every atom and makes the
-# steps again, those made before dropped by `fresh_of`: measured on the
-# corpus, the walks and steps cost 4.30M units of 402.80M, and those
-# made again 0.60M of them (#1054): too little to carry the walk from
-# round to round. Charged: `applications`' (a unit per atom, and per term
-# walked), and for each `div` or `mod` by a numeral, the size of the term
-# per step made.
-fn divisions atoms budget -> r : atoms~Array Term, budget~Nat, r~Instances, r.left <= budget
+# ── Division, products, and `ite` terms ─────────────────────────────────
+# The steps at the atoms' `div`, `mod`, `*` and `ite` terms (#986), made in a
+# round that would otherwise give up, as `in_classes`' steps are; the
+# rounds go on with those that are new (`fresh_of`). The atoms are walked
+# with `applications` (not under a `let` or a `lambda`).
+#
+# - At each `(div x k)` and `(mod x k)`, `k` a nonzero numeral
+#   (`numeral_of`): `DivMod x k`, `ModNonneg x k` and `ModBelow x k`: `x`
+#   is `k` times the quotient plus the remainder, and the remainder is
+#   from 0 to `|k| - 1`. Arithmetic has them as linear facts about the
+#   `div` and `mod` terms, which it takes as opaque (`cert.sum_of` takes
+#   `(* k (div x k))` apart, `k` a numeral).
+# - At each `(mod x k)`, `k` not a numeral: `ModNonnegBy x k`,
+#   `ModBelowPos x k` and `ModBelowNeg x k`: `k` is 0 or the remainder is
+#   at least 0; `k` is at most 0 or the remainder is below `k`; `k` is at
+#   least 0 or it is below `(- k)`. The search splits on the comparisons
+#   of `k` with 0, and arithmetic has the bounds as linear facts about the
+#   `mod` term, which it takes as opaque. A `(div x k)` gets no step:
+#   nothing is said of the quotient (`x` as `k` times it plus the
+#   remainder is a product of two terms), and the bounds of a `(mod x k)`
+#   no atom has could take no part in a refutation.
+# - At each `(* x y)` that arithmetic takes as an opaque term
+#   (`opaque_product`: `cert.sum_of` keeps it whole, as neither factor's
+#   sum is a constant; a product with a constant factor, such as
+#   `(* 2 y)` or `(* (+ 1 1) y)`, is linear and gets no step), six steps;
+#   `p` is the product, and each clause is `cert.step_clause`'s, true by
+#   the `smt.model` lemma named: `MulNonneg`, `[(< x 0), (< y 0),
+#   (>= p 0)]` (`mul_nonneg`); `MulNonpos`, `[(> x 0), (> y 0),
+#   (>= p 0)]` (`mul_nonpos`); `MulMixed`, `[(< x 0), (> y 0), (<= p 0)]`
+#   (`mul_mixed`); `MulMixedRev`, `[(> x 0), (< y 0), (<= p 0)]`
+#   (`mul_mixed_rev`); `MulAtLeastRight`, `[(< x 1), (< y 0), (>= p y)]`
+#   (`mul_at_least_right`); `MulAtLeastLeft`, `[(< y 1), (< x 0),
+#   (>= p x)]` (`mul_at_least_left`). Where `x` is `y`, four:
+#   `MulMixedRev x x` is `MulMixed x x`'s clause, and `MulAtLeastLeft x x`
+#   is `MulAtLeastRight x x`'s (`product_steps`). The search splits on the
+#   comparisons of `x` and `y` with 0 and 1, and arithmetic has the
+#   product as an opaque term with these bounds: that it isn't negative,
+#   or isn't positive, by its factors' signs, and at least a factor. Nothing
+#   else of it: not its value where the factors' are known (`(* x y)` is
+#   not 6 where `x` is 2 and `y` 3), nor its strict sign (where `x` and `y`
+#   are negative, nothing says `p` is positive, nor that it isn't 0
+#   where neither factor is), nor that `(* x y)` and `(* y x)` are equal,
+#   nor a bound beyond these (where `x` is 2, nothing says `p` is `y + y`).
+# - At each `(ite p a b)` whose sort is found and isn't `Bool` (a `Bool`
+#   one is `term.structure`'s; one with no sort gets no step): `IteThen`
+#   and `IteElse`, `p` false or the term equal to `a`, and `p` true or
+#   equal to `b`. The search then splits on `p` and gives the e-graph and
+#   arithmetic the equation.
+#
+# Finite: the steps name only terms the atoms have, and `(mod x k)` for a
+# `(div x k)` by a numeral and `(- k)`, so the walk of a later round meets
+# no `div`, `mod`, `*` or `ite` whose steps it hadn't made: their atoms are
+# equations and comparisons of those terms, and the conditions, subterms
+# of them; the one new `mod`, `(mod x k)`, has the steps of `(div x k)`
+# (`division` gives the same `x` and `k` for both). `fresh_of`
+# drops the steps made in an earlier round as known.
+# An `ite`'s condition is a new atom, and may be a connective the walk
+# went through rather than one `gather` expanded: its structure clauses
+# are added (`expand`), so that the search splits on its parts. `expand`'s
+# atoms may be `Let binds part` (`term.structure` of a connective under a
+# `let`), which `walk` doesn't enter, so they bring no step. Where
+# `gather` expanded a condition already (it is reachable from a fact or
+# the goal), its structure clauses are made again, and added again: what
+# `fresh_of` knows starts empty, not with `gather`'s steps (a check below
+# measures the choice); so is a condition two `ite`s share, as `expand`
+# keeps no record of what it expanded. Each round that would give up walks every atom and
+# makes the steps again, those made before dropped by `fresh_of`: measured
+# on the corpus for the division steps, the walks and steps cost 4.30M
+# units of 402.80M, and those made again 0.60M of them (#1054): too little
+# to carry the walk from round to round. Charged: `applications`' (a unit
+# per atom, and per term walked); for each `div` or `mod` by a numeral,
+# and each `mod` by a term, the size of the term per step made; for each
+# product, the size of the term for telling whether it is opaque and
+# whether its factors are one term (`opaque_product`, `product_steps`),
+# and, where it is opaque, the size of the term per step made; for each
+# `ite`, finding its sort
+# (`term.sorted`'s cost, the walk of the whole term done before the budget
+# is tested, as `step_cost`'s convention has it) and, where it isn't
+# `Bool`, the size of the term per step made; and `expand`'s, for the
+# conditions.
+fn term_steps c atoms budget -> r : c~Context, atoms~Array Term, budget~Nat, r~Instances, r.left <= budget
     let w = applications atoms budget
-    if w.done then divided w.apps [] w.left else Instances [] 0 False
+    if w.done
+        let d = steps_at c w.apps [] w.left
+        if d.done
+            # The conditions' connectives, as `gather` expands the facts'.
+            let e = expand c (conditions d.steps) d.left
+            if e.done then Instances (d.steps ++ list.map (\i -> i.step) e.inputs) e.left True else Instances [] 0 False
+        else
+            d
+    else
+        Instances [] 0 False
 
-fn divided apps acc budget -> r : apps~List Term, acc~List Step, budget~Nat, r~Instances, r.left <= budget
+# The condition of each `IteThen` among `steps`.
+fn conditions steps -> r : steps~List Step, r~List Term
+    match steps
+        []                                         -> []
+        IteThen (App (Prim Ite) [p, _, _]) :: rest -> p :: conditions rest
+        _ :: rest                                  -> conditions rest
+
+# The steps at the applications `apps` (`applications`' walk), onto `acc`
+# (the latest first), within `budget`.
+fn steps_at c apps acc budget -> r : c~Context, apps~List Term, acc~List Step, budget~Nat, r~Instances, r.left <= budget
     match apps
         []        -> Instances (list.reverse acc) budget True
         t :: rest ->
@@ -2108,8 +2659,63 @@ fn divided apps acc budget -> r : apps~List Term, acc~List Step, budget~Nat, r~I
                     if cost > budget
                         Instances [] 0 False
                     else
-                        divided rest (ModBelow x k :: ModNonneg x k :: DivMod x k :: acc) (budget - cost)
-                None        -> divided rest acc budget
+                        steps_at c rest (ModBelow x k :: ModNonneg x k :: DivMod x k :: acc) (budget - cost)
+                None        ->
+                    match t
+                        App (Prim Mod) [x, k] if numeral_of k == None ->
+                            let cost = 3 * term.size t
+                            if cost > budget
+                                Instances [] 0 False
+                            else
+                                steps_at c rest (ModBelowNeg x k :: ModBelowPos x k :: ModNonnegBy x k :: acc) (budget - cost)
+                        App (Prim Mul) [x, y]    ->
+                            # Telling whether arithmetic keeps it opaque
+                            # (`cert.sum_of` of each factor) and whether
+                            # `x` is `y`: a walk of each, the size of `t`.
+                            let look = term.size t
+                            if look > budget
+                                Instances [] 0 False
+                            else if not (opaque_product x y)
+                                steps_at c rest acc (budget - look)
+                            else
+                                let made = product_steps x y
+                                let cost = list.length made * term.size t
+                                if cost > budget - look
+                                    Instances [] 0 False
+                                else
+                                    steps_at c rest (list.reverse made ++ acc) (budget - look - cost)
+                        App (Prim Ite) [_, _, _] ->
+                            let sorted = term.sorted (term.signature c) [] t
+                            let valued = match sorted.sort
+                                Ok s -> s != term.Bool
+                                _    -> False
+                            let cost = sorted.cost + (if valued then 2 * term.size t else 0)
+                            if cost > budget
+                                Instances [] 0 False
+                            else if valued
+                                steps_at c rest (IteElse t :: IteThen t :: acc) (budget - cost)
+                            else
+                                steps_at c rest acc (budget - cost)
+                        _                        -> steps_at c rest acc budget
+
+# Whether arithmetic takes `(* x y)` as an opaque term: `cert.sum_of`
+# takes a product apart where either factor's sum has no terms (a
+# constant, such as `2`, `(+ 1 1)` or `(* 2 3)`), and keeps it whole
+# otherwise.
+fn opaque_product x y -> r : x~Term, y~Term, r~Bool
+    match (cert.sum_of x, cert.sum_of y)
+        (([], _), _) -> False
+        (_, ([], _)) -> False
+        _            -> True
+
+# The product steps at `(* x y)`: six, or four where `x` is `y`, as
+# `MulMixed x x` and `MulMixedRev x x` have one clause, and so do
+# `MulAtLeastRight x x` and `MulAtLeastLeft x x`.
+fn product_steps x y -> r : x~Term, y~Term, r~List Step
+    if x == y
+        [MulNonneg x x, MulNonpos x x, MulMixed x x, MulAtLeastRight x x]
+    else
+        [MulNonneg x y, MulNonpos x y, MulMixed x y, MulMixedRev x y, MulAtLeastRight x y, MulAtLeastLeft x y]
 
 # `(x, k)` where `t` is `(div x k)` or `(mod x k)`, `k` a nonzero numeral.
 fn division t -> r : t~Term, r~Option (Term, Int)
@@ -2391,8 +2997,8 @@ record Instances
 
 # The datatype steps the e-graph `g` calls for, `holds` the predicates
 # assigned true, within `budget`; and for each equality between `Bool`s a
-# `SelCon` or `Inject` names, the clauses of its structure, as `congruence`
-# adds them (an equality between `Bool`s is a connective, `term.IffOf`,
+# `SelCon` or `Inject` names, the clauses of its structure, as a conflict
+# between predicates adds them (an equality between `Bool`s is a connective, `term.IffOf`,
 # whose clauses are otherwise made only for the first round's terms).
 fn datatypes c g holds shapes budget -> r : c~Context, g~euf.Egraph, holds~List Term, shapes~List Candidate, budget~Nat,
                                             r~Instances, r.left <= budget
@@ -2848,9 +3454,160 @@ let WITH_ST = match term.context [term.DeclareFun (term.FunDecl b"s" [] (term.Se
     Ok c  -> c
     Err _ -> term.empty
 let LEN_STEP = Cong (Prim SeqLen) [App (Fun 0) []] [App (Fun 1) []]
-let SWITCHED = again (prepare WITH_ST) (App (Boolean False) []) (Limits 100000) [] (atoms_for 0) base_for [] (steps_for 0) [] OFF [LEN_STEP] 100000 100000 1
+let SWITCHED = again (prepare WITH_ST) (App (Boolean False) []) (Limits 100000) [] (atoms_for 0) base_for [] (steps_for 0) [] OFF [LEN_STEP] 100000 100000 1 []
 
 check SWITCHED.rounds == 4
+
+# The gate's `ite` steps (`term_steps`): at `(ite (not (> n 10)) n 10)`,
+# `IteThen` and `IteElse`, then the structure clauses of the condition, a
+# connective (`(not (> n 10))` false or `(> n 10)` false, and one of them
+# true), so that the search splits on `(> n 10)`, which arithmetic
+# reads. A `Bool` `ite` gets no step.
+let WITH_N = match term.context [term.DeclareFun (term.FunDecl b"n" [] term.Int term.Constant)]
+    Ok c  -> c
+    Err _ -> term.empty
+let N = App (Fun 0) []
+let ABOVE = App (Prim term.Gt) [N, App (Num 10) []]
+let NOT_ABOVE = App (Prim term.Not) [ABOVE]
+let CLAMP = App (Prim Ite) [NOT_ABOVE, N, App (Num 10) []]
+let CLAMPED = App (Prim term.Le) [CLAMP, App (Num 10) []]
+
+check (term_steps WITH_N (array.from_list [CLAMPED]) 1000).steps
+      == [IteThen CLAMP, IteElse CLAMP, cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1]
+let ONE = term_steps WITH_N (array.from_list [CLAMPED]) 1000
+
+# Charged 63: a unit for the atom and nine for the terms walked
+# (`applications`), 20 for the `ite`'s sort (`term.sorted`), 14 for its two
+# steps (twice its size, 7), and `expand`'s 19: a unit for the root
+# (`walked_all`); four for the `not` (a unit, a unit for its one part, and
+# two for `firsts` and `list.all` over its sort); for `(> n 10)`, a unit
+# for its `term.structure` and eight for its sort (`term.sorted`); two for
+# the `not`'s sort from its part's (`term.apply_cost`); and three for
+# making its clauses, a unit per `cert.structure_clause` asked
+# (`clause_work`); pinned, so that dropping any of them shows.
+check ONE.done and term.sort_cost (term.signature WITH_N) [] ABOVE == 8 and ONE.left == 937
+check not (term_steps WITH_N (array.from_list [CLAMPED]) 10).done
+let BOOL_ITE = term_steps WITH_N (array.from_list [App (Prim Ite) [ABOVE, ABOVE, NOT_ABOVE]]) 1000
+
+check BOOL_ITE.done and BOOL_ITE.steps == []
+# A condition that is an `and`: its structure clauses, three for two parts.
+let BOTH = App (Prim term.And) [ABOVE, App (Prim term.Gt) [N, App (Num 20) []]]
+let CLAMP_BOTH = App (Prim Ite) [BOTH, N, App (Num 10) []]
+
+check (term_steps WITH_N (array.from_list [App (Prim term.Le) [CLAMP_BOTH, App (Num 10) []]]) 1000).steps
+      == [IteThen CLAMP_BOTH, IteElse CLAMP_BOTH, cert.Structure BOTH 0, cert.Structure BOTH 1, cert.Structure BOTH 2]
+# An `ite` inside another's condition: the walk goes through the
+# condition, so both get their steps, the outer first.
+let INNER = App (Prim Ite) [ABOVE, N, App (Num 5) []]
+let OUTER = App (Prim Ite) [App (Prim term.Gt) [INNER, App (Num 10) []], N, App (Num 10) []]
+
+check (term_steps WITH_N (array.from_list [App (Prim term.Le) [OUTER, App (Num 10) []]]) 1000).steps
+      == [IteThen OUTER, IteElse OUTER, IteThen INNER, IteElse INNER]
+# The same `ite` in two atoms: its steps twice, as the walk meets it, and
+# its condition's structure clauses twice (`expand` keeps no record of the
+# connectives it has expanded); `fresh_of` keeps one of each.
+check (term_steps WITH_N (array.from_list [CLAMPED, App (Prim term.Ge) [CLAMP, App (Num 0) []]]) 1000).steps
+      == [IteThen CLAMP, IteElse CLAMP, IteThen CLAMP, IteElse CLAMP, cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1,
+          cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1]
+# Under a `lambda` the walk doesn't look: no step.
+let UNDER = App (Prim term.Select) [Lam b"y" term.Int (App (Prim Ite) [App (Prim term.Gt) [Var 0, App (Num 0) []], Var 0, App (Num 0) []]), N]
+
+check (term_steps WITH_N (array.from_list [App (Prim term.Ge) [UNDER, App (Num 0) []]]) 1000).steps == []
+# Through `solve`: with `n >= 0`, the clamp is at most 10, by a
+# refutation `cert.checks` accepts (`Proved` is given only then). Without
+# the condition's structure clauses it is `Incomplete`: `(not (> n 10))`
+# would be an atom arithmetic doesn't read (measured: the golden
+# `ite_clamp` is `unknown` without them).
+let N_NONNEG = match term.context [term.DeclareFun (term.FunDecl b"n" [] term.Int term.Constant), term.Assert (App (Prim term.Ge) [N, App (Num 0) []]) None]
+    Ok c  -> c
+    Err _ -> term.empty
+
+check verdict (solve_from (prepare N_NONNEG) CLAMPED (Limits 100000) (Walk True 0 None [])).answer == Proved
+
+# A condition `gather` expanded already, the fact `(not (> n 10))`: the
+# gate makes its structure clauses again, and the round adds them again,
+# since what `fresh_of` knows starts empty (`steps_for`), not with
+# `gather`'s steps. Repeated clauses change no answer. Seeding what
+# `fresh_of` knows with `gather`'s steps was measured on the corpus: no
+# answer gained, 6 more rows out of work and 12.2M more work (441.20M
+# against 428.97M), since every query pays for hashing them; the repeats
+# were found in 75 queries.
+let N_CAPPED = match term.context [term.DeclareFun (term.FunDecl b"n" [] term.Int term.Constant), term.Assert NOT_ABOVE None]
+    Ok c  -> c
+    Err _ -> term.empty
+let GATHERED = list.map (\i -> i.step) (gather N_CAPPED CLAMPED 1000).inputs
+
+check list.contains GATHERED (cert.Structure NOT_ABOVE 0) and list.contains GATHERED (cert.Structure NOT_ABOVE 1)
+check list.contains (term_steps N_CAPPED (array.from_list [CLAMPED]) 1000).steps (cert.Structure NOT_ABOVE 0)
+check verdict (solve_from (prepare N_CAPPED) CLAMPED (Limits 100000) (Walk True 0 None [])).answer == Proved
+
+# A connective two facts share, `(or p q)`, the second fact's part: its
+# structure clauses twice, once from each fact, as `expand` walks each
+# root as a tree and keeps no record of what it expanded. The walks are
+# bounded by the roots' sizes as trees; repeated clauses change no answer.
+let WITH_PQR = match term.context [term.DeclareFun (term.FunDecl b"p" [] term.Bool term.Constant), term.DeclareFun (term.FunDecl b"q" [] term.Bool term.Constant), term.DeclareFun (term.FunDecl b"r" [] term.Bool term.Constant), term.Assert (App (Prim term.Or) [App (Fun 0) [], App (Fun 1) []]) None, term.Assert (App (Prim term.And) [App (Prim term.Or) [App (Fun 0) [], App (Fun 1) []], App (Fun 2) []]) None]
+    Ok c  -> c
+    Err _ -> term.empty
+let P_OR_Q = App (Prim term.Or) [App (Fun 0) [], App (Fun 1) []]
+let BOTH_FACTS = App (Prim term.And) [P_OR_Q, App (Fun 2) []]
+
+check list.map (\i -> i.step) (gather WITH_PQR (App (Fun 2) []) 1000).inputs
+      == [cert.Fact 0, cert.Fact 1, NotGoal, Structure P_OR_Q 0, Structure P_OR_Q 1, Structure P_OR_Q 2, Structure BOTH_FACTS 0,
+          Structure BOTH_FACTS 1, Structure BOTH_FACTS 2, Structure P_OR_Q 0, Structure P_OR_Q 1, Structure P_OR_Q 2]
+check verdict (solve_from (prepare WITH_PQR) (App (Fun 2) []) (Limits 100000) (Walk True 0 None [])).answer == Proved
+
+# A connective that isn't a `Bool` gets no clauses, nor does one with a
+# part that isn't: a one-part `and` has `term.structure`'s shape of a
+# connective, but no sort (`term.prim_sort`), so neither it nor an `or`
+# with it as a part gives clauses, nor is either taken as the goal (their
+# sorts' `Err`, `firsts`' for the `or`). The facts' are as above.
+let P = App (Fun 0) []
+let Q = App (Fun 1) []
+let FACTS_PQR = [cert.Fact 0, cert.Fact 1, Structure P_OR_Q 0, Structure P_OR_Q 1, Structure P_OR_Q 2, Structure BOTH_FACTS 0,
+                 Structure BOTH_FACTS 1, Structure BOTH_FACTS 2, Structure P_OR_Q 0, Structure P_OR_Q 1, Structure P_OR_Q 2]
+
+check list.map (\i -> i.step) (gather WITH_PQR (App (Prim term.And) [P]) 1000).inputs == FACTS_PQR
+check list.map (\i -> i.step) (gather WITH_PQR (App (Prim term.Or) [App (Prim term.And) [P], Q]) 1000).inputs == FACTS_PQR
+
+# A connective under a `let`: its parts are `Let binds part`, atoms
+# here, and its sort is `term.sorted`'s of the whole term.
+let LET_AND = Let [(b"a", P)] (App (Prim term.And) [Var 0, Q])
+
+check list.map (\i -> i.step) (expand WITH_PQR [LET_AND] 1000).inputs
+      == [Structure LET_AND 0, Structure LET_AND 1, Structure LET_AND 2]
+# Charged 61, of which `term.sorted`'s cost of the whole term, 11, for its
+# sort, and 21 for its clauses (`clause_work`): four calls of
+# `cert.structure_clause`, each finding `term.structure` again under the
+# `let` (three each, `term.under` mapping the two parts), and five for
+# the parts listed and dropped.
+check term.sort_cost (term.signature WITH_PQR) [] LET_AND == 11 and clause_work (term.structure LET_AND) 2 1 == 21
+check (expand WITH_PQR [LET_AND] 1000).left == 939
+
+# A wide `and`, of 100 parts: making its clauses takes about 100^2 / 2
+# steps (`cert.structure_clause` drops `i` parts to reach part `i`), and
+# that is charged before they are made (`clause_work`: 5252 of the 5955
+# its walk and clauses cost), so a budget that would cover a unit per
+# clause runs out.
+fn copies n t -> r : n~Nat, t~Term, r~List Term
+    decreasing n
+    if n == 0 then [] else t :: copies (n - 1) t
+
+let WIDE = App (Prim term.And) (copies 100 P)
+
+check clause_work (term.structure WIDE) 100 0 == 5252
+check (expand WITH_PQR [WIDE] 100000).done and (expand WITH_PQR [WIDE] 100000).left == 100000 - 5955
+check not (expand WITH_PQR [WIDE] 5954).done
+check not (expand WITH_PQR [WIDE] 2000).done
+
+# A `Bool` `ite` as a function's argument gets no step, and stays opaque
+# to the e-graph: `(f (ite p true true))` and `(f true)` aren't joined.
+let WITH_FP = match term.context [term.DeclareFun (term.FunDecl b"f" [term.Bool] term.Int term.Declared), term.DeclareFun (term.FunDecl b"p" [] term.Bool term.Constant)]
+    Ok c  -> c
+    Err _ -> term.empty
+let TRUE = App (Boolean True) []
+let F_ITE = App (Prim term.Eq) [App (Fun 0) [App (Prim Ite) [App (Fun 1) [], TRUE, TRUE]], App (Fun 0) [TRUE]]
+
+check verdict (solve_from (prepare WITH_FP) F_ITE (Limits 100000) (Walk True 0 None [])).answer == GaveUp Incomplete
 
 # How the gate ends: the closure out of fuel first (`complete` false, and
 # `done` with it), then the work out, else on with the steps.
@@ -2965,8 +3722,9 @@ check (rehash KINDS.atoms 64).sorts == KINDS.atoms.sorts
 check (number_all term.empty (atoms_for 1) [Input [EQ_XY] (Fact 0)] [] (1 + sorting term.empty (cert.eq CX CY))).done
 check not (number_all term.empty (atoms_for 1) [Input [EQ_XY] (Fact 0)] [] (sorting term.empty (cert.eq CX CY))).done
 
-# The atoms' terms in the e-graph (`based_on`): an equality's sides, not a
-# `Bool` equality's or a comparison's, each term once (`x` of `(= x x)`).
+# The atoms' terms in the e-graph (`based_on`): an equality's sides (a
+# `Bool` equality's too), not a comparison's, each term once (`x` of
+# `(= x x)`).
 # `based_on` where its preconditions hold.
 fn base_of c base ts ss budget -> r : c~Context, base~Base, ts~List Term, ss~List (Option term.Sort), budget~Nat, r~Extended
     if shaped c base.terms base.sides and extends ts base.terms and sorted_as c ts ss and list.length ss == list.length ts
@@ -2975,15 +3733,17 @@ fn base_of c base ts ss budget -> r : c~Context, base~Base, ts~List Term, ss~Lis
         Extended base 0 False
 
 let BASE = base_of WITH_D base_for KINDS.atoms.terms KINDS.atoms.sorts 1000
-check BASE.done and BASE.base.count == 4 and euf.size BASE.base.graph == 3
-check BASE.base.sides == [Neither, Pair 2 2, Neither, Pair 0 1]
-check BASE.left == 1000 - adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - adding_cost euf.empty [App (Fun 0) [], App (Fun 0) []]
+check BASE.done and BASE.base.count == 4 and euf.size BASE.base.graph == 5
+check BASE.base.sides == [Neither, Pair 4 4, Pair 2 3, Pair 0 1]
+check BASE.left
+      == 1000 - adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - adding_cost euf.empty [App (Boolean True) [], App (Boolean False) []]
+         - adding_cost euf.empty [App (Fun 0) [], App (Fun 0) []]
 # The next round: the atoms already there cost nothing, a new one its
 # terms, and its sides that are there keep their numbers.
 check (base_of WITH_D BASE.base KINDS.atoms.terms KINDS.atoms.sorts 1000).left == 1000
 let EQ_13 = cert.eq (App (Num 1) []) (App (Num 3) [])
 let NEXT = base_of WITH_D BASE.base (EQ_13 :: KINDS.atoms.terms) (Some term.Int :: KINDS.atoms.sorts) 1000
-check NEXT.done and NEXT.base.sides == Pair 0 3 :: BASE.base.sides and euf.size NEXT.base.graph == 4
+check NEXT.done and NEXT.base.sides == Pair 0 5 :: BASE.base.sides and euf.size NEXT.base.graph == 6
 check NEXT.left == 1000 - adding_cost BASE.base.graph [App (Num 1) [], App (Num 3) []]
 # A round's merges stay out of the base the next round starts from.
 check euf.equal (merged BASE.base.graph [(0, 1, EQ_INT)]) 0 1 and not (euf.equal BASE.base.graph 0 1)
@@ -3082,26 +3842,29 @@ check THREE.steps == [FIRST_LINEAR] and THREE.stop == None and THREE.left == 0
 let R_LE = lia.Numbered (Lit True (App (Prim term.Le) [CX, App (Num 0) []])) [(0, 1)] 0
 let R_GE = lia.Numbered (Lit True (App (Prim term.Ge) [CX, App (Num 1) []])) [(0, -1)] (0 - 1)
 let R_OTHER = lia.Numbered (Lit True (App (Prim term.Le) [CY, App (Num 5) []])) [(1, 1)] 5
+# The same, as `arithmetic` gives them to `root_first`: numbered again, none new.
+let RN_THREE = renumbered [R_LE, R_GE, R_OTHER] (array.repeat 2 None) 0 [] 0 0
+let RN_TWO = renumbered [R_LE, R_GE] (array.repeat 2 None) 0 [] 0 0
 fn spent ns n budget -> r : ns~List lia.Numbered, n~Nat, budget~Nat, r~Nat
     budget - (lia.refute_numbered ns n budget).left
-let ROOT_FEASIBLE = root_first [R_LE] [R_LE, R_GE, R_OTHER] 2 2 10000
+let ROOT_FEASIBLE = root_first [R_LE] RN_THREE [] 3 0 2 10000
 check ROOT_FEASIBLE.searched.found == (lia.refute_numbered [R_LE, R_GE, R_OTHER] 2 10000).found and not ROOT_FEASIBLE.root
       and ROOT_FEASIBLE.searched.left == 10000 - 4 - 3 - spent [R_LE] 1 10000 - spent [R_LE, R_GE, R_OTHER] 2 10000
-let ROOT_CONFLICT = root_first [R_LE, R_GE] [R_LE, R_GE, R_OTHER] 2 2 10000
+let ROOT_CONFLICT = root_first [R_LE, R_GE] RN_THREE [] 3 0 2 10000
 check ROOT_CONFLICT.root and ROOT_CONFLICT.searched.found == (lia.refute_numbered [R_LE, R_GE] 1 10000).found
       and ROOT_CONFLICT.searched.left == 10000 - 5 - 4 - spent [R_LE, R_GE] 1 10000
 # No root literals, or all of them: the one pass, with no root pass's
 # charges (counting only when there are some).
-check root_first [] [R_LE, R_GE] 1 1 10000 == Tried (lia.refute_numbered [R_LE, R_GE] 1 10000) False
-check not (root_first [R_LE, R_GE] [R_LE, R_GE] 1 1 10000).root
-      and (root_first [R_LE, R_GE] [R_LE, R_GE] 1 1 10000).searched.left + 4 == (lia.refute_numbered [R_LE, R_GE] 1 10000).left
+check root_first [] RN_TWO [] 2 0 1 10000 == Tried (lia.refute_numbered [R_LE, R_GE] 1 10000) False
+check not (root_first [R_LE, R_GE] RN_TWO [] 2 0 1 10000).root
+      and (root_first [R_LE, R_GE] RN_TWO [] 2 0 1 10000).searched.left + 4 == (lia.refute_numbered [R_LE, R_GE] 1 10000).left
 # Running out: before counting (3 of its 4), before numbering (6 of the
 # 7), and inside the root pass (one unit short of its work). A root
 # pass that runs out is final: the pass on all three never runs.
-check root_first [R_LE] [R_LE, R_GE, R_OTHER] 2 2 3 == Tried (lia.Searched lia.NoWork 0) False
-check root_first [R_LE] [R_LE, R_GE, R_OTHER] 2 2 6 == Tried (lia.Searched lia.NoWork 0) False
-check (root_first [R_LE] [R_LE, R_GE, R_OTHER] 2 2 (7 + spent [R_LE] 1 10000 - 1)).searched.found == lia.NoWork
-      and (root_first [R_LE] [R_LE, R_GE, R_OTHER] 2 2 (7 + spent [R_LE] 1 10000 - 1)).root
+check root_first [R_LE] RN_THREE [] 3 0 2 3 == Tried (lia.Searched lia.NoWork 0) False
+check root_first [R_LE] RN_THREE [] 3 0 2 6 == Tried (lia.Searched lia.NoWork 0) False
+check (root_first [R_LE] RN_THREE [] 3 0 2 (7 + spent [R_LE] 1 10000 - 1)).searched.found == lia.NoWork
+      and (root_first [R_LE] RN_THREE [] 3 0 2 (7 + spent [R_LE] 1 10000 - 1)).root
 # The atoms of the unit clauses (`units_of`), in round 1 only
 # (`rooting`): charged the atoms and the clauses (4 and 3), and nothing in
 # another round.
@@ -3116,7 +3879,7 @@ check rooting 2 [[1], [2, 5], [4]] 4 6 == Rooting None 6 True
 # literals alone (`matched`, for the root pass's), the `EqGe` step comes
 # first. Picking the root literals out costs a unit per literal given.
 let SHARED = Lit True (App (Prim term.Ge) [CX, CY])
-let SHARED_ENTRIES = [Entry SHARED Assigned False, Entry SHARED (Implied (EqGe CX CY)) True]
+let SHARED_ENTRIES = [LiaLit SHARED Assigned False, LiaLit SHARED (Implied (EqGe CX CY)) True]
 let SHARED_LITS = [(SHARED, Assigned), (SHARED, Implied (EqGe CX CY))]
 check matched True SHARED_ENTRIES SHARED_LITS 10 == Matched [(SHARED, Implied (EqGe CX CY))] 8 True
 check matched True SHARED_ENTRIES SHARED_LITS 1 == Matched [] 0 False
@@ -3124,3 +3887,321 @@ check matched False SHARED_ENTRIES SHARED_LITS 1 == Matched SHARED_LITS 1 True
 check (conflict_steps euf.empty SHARED_LITS [SHARED] [1] 1000).steps == [Linear [SHARED] [1]]
 check (conflict_steps euf.empty (matched True SHARED_ENTRIES SHARED_LITS 1000).lits [SHARED] [1] 1000).steps
       == [EqGe CX CY, Linear [SHARED] [1]]
+
+# ── Arithmetic on what changed first (#996) ──────────────────────────────────
+
+let CZ = App (Fun 2) []
+fn le_n t k -> l : t~Term, k~Nat, l~Lit
+    Lit True (App (Prim term.Le) [t, App (Num k) []])
+fn ge_n t k -> l : t~Term, k~Nat, l~Lit
+    Lit True (App (Prim term.Ge) [t, App (Num k) []])
+let X_LE_Y = Lit True (App (Prim term.Le) [App (Prim term.Sub) [CX, CY], App (Num 0) []])
+
+# Constraints as `arithmetic` makes them for `changed_first`: `opaque`
+# numbering their terms in an e-graph, with `flags`, then `renumbered`.
+record MadeFor
+    all~Renumbered
+    flags~List Bool
+    given~Nat
+    new~Nat
+
+fn made_for ls flags -> r : ls~List Lit, flags~List Bool, r~MadeFor
+    let o = opaque euf.empty (list.map (\l -> LiaLit l Assigned False) ls) flags [] [] [] 0 0 [] 100000
+    MadeFor (renumbered o.numbered (array.repeat (euf.size o.graph) None) 0 [] 0 0) o.flags o.given o.new
+
+fn first_with ls flags budget -> r : ls~List Lit, flags~List Bool, budget~Nat, r~lia.Searched
+    let m = made_for ls flags
+    changed_first m.all m.flags m.given m.new budget
+
+fn plain ls budget -> r : ls~List Lit, budget~Nat, r~lia.Searched
+    let m = made_for ls []
+    lia.refute_numbered m.all.numbered m.all.count budget
+
+# `x <= 0` new, `x >= 1`, `z <= 0` and `z >= 0` not: `lia` is given
+# `x <= 0` and `x >= 1` first, and their conflict is the result. Charged
+# before it, with 4 constraints of a term each and 2 numbers: the table and
+# marking (2 + 4 + 4), one pass that marks nothing new (1 + 4 + 4),
+# picking (4), numbering the two again (2 + 2 + 2).
+let SUBSET = [le_n CZ 0, ge_n CZ 0, le_n CX 0, ge_n CX 1]
+let NEW_X = [False, False, True, False]
+let SUBSET_CHARGES = 10 + 9 + 4 + 6
+check made_for SUBSET NEW_X == MadeFor (Renumbered (made_for SUBSET []).all.numbered 2 4 4) NEW_X 4 1
+check first_with SUBSET NEW_X 10000 == plain [le_n CX 0, ge_n CX 1] (10000 - SUBSET_CHARGES)
+check match (first_with SUBSET NEW_X 10000).found
+    Conflict first [] -> first.lits == [le_n CX 0, ge_n CX 1]
+    _                 -> False
+let SUBSET_WORK = 10000 - SUBSET_CHARGES - (plain [le_n CX 0, ge_n CX 1] (10000 - SUBSET_CHARGES)).left
+check SUBSET_WORK > 0
+# Running out of work at each charge, and in the pass on the subset.
+check first_with SUBSET NEW_X (10 - 1) == lia.Searched lia.NoWork 0
+check first_with SUBSET NEW_X (10 + 9 - 1) == lia.Searched lia.NoWork 0
+check first_with SUBSET NEW_X (10 + 9 + 4 - 1) == lia.Searched lia.NoWork 0
+check first_with SUBSET NEW_X (SUBSET_CHARGES - 1) == lia.Searched lia.NoWork 0
+check first_with SUBSET NEW_X (SUBSET_CHARGES + SUBSET_WORK - 1) == lia.Searched lia.NoWork 0
+check (first_with SUBSET NEW_X (SUBSET_CHARGES + SUBSET_WORK)).found != lia.NoWork
+
+# `x <= 0` new, `x >= 0`, `z <= 0` and `z >= 1` not: the subset has no
+# conflict (`Feasible`), so all four are searched with the work left, and
+# their conflict is `z`'s.
+let APART = [le_n CZ 0, ge_n CZ 1, le_n CX 0, ge_n CX 0]
+let APART_FIRST = plain [le_n CX 0, ge_n CX 0] (10000 - SUBSET_CHARGES)
+check APART_FIRST.found == lia.Feasible
+check first_with APART NEW_X 10000 == plain APART APART_FIRST.left
+check match (first_with APART NEW_X 10000).found
+    Conflict first [] -> first.lits == [le_n CZ 0, ge_n CZ 1]
+    _                 -> False
+let APART_WORK = 10000 - (plain APART 10000).left
+check first_with APART NEW_X (10000 - APART_FIRST.left + APART_WORK - 1) == lia.Searched lia.NoWork 0
+check (first_with APART NEW_X (10000 - APART_FIRST.left + APART_WORK)).found != lia.NoWork
+
+# None new, or all: no first pass, and nothing more charged.
+check first_with SUBSET [] 10000 == plain SUBSET 10000
+check first_with SUBSET [False, False, False, False] 10000 == plain SUBSET 10000
+check first_with SUBSET [True, True, True, True] 10000 == plain SUBSET 10000
+# All of them reached from `x <= 0`, through `x - y <= 0`: no first pass,
+# after the table and marking (2 + 3 + 4), two passes, the second marking
+# nothing new (2 (1 + 3 + 4)), and picking (3). The work runs out in the
+# second pass, and in picking.
+let CHAIN = [le_n CX 0, X_LE_Y, ge_n CY 1]
+let CHAIN_CHARGES = 9 + 16 + 3
+check first_with CHAIN [True] 10000 == plain CHAIN (10000 - CHAIN_CHARGES)
+check first_with CHAIN [True] (9 + 16 - 1) == lia.Searched lia.NoWork 0
+check first_with CHAIN [True] (CHAIN_CHARGES - 1) == lia.Searched lia.NoWork 0
+
+# `arithmetic` gives each literal's code, and tells those in `prev` from
+# the new ones: `x <= 0` false is atom 0's `1`, `z <= 0` true atom 1's
+# `2`. With neither in `prev`, or both, there is no first pass, and `prev`
+# costs a unit each to mark; with `x`'s, `z <= 0` is searched first.
+let TWO_ATOMS = array.from_list [(le_n CX 0).atom, (le_n CZ 0).atom]
+let TWO_SORTS = array.from_list [None, None]
+fn arith_after prev budget -> r : prev~List Nat, budget~Nat, r~Arith
+    arithmetic prev 2 [] 0 euf.empty TWO_ATOMS TWO_SORTS (array.from_list [False, True]) budget
+check (arith_after [] 10000).codes == [2, 1] and (arith_after [1] 10000).codes == [2, 1]
+check (arith_after [1, 2] 10000).left + 2 == (arith_after [] 10000).left
+check (arith_after [1] 10000).left < (arith_after [1, 2] 10000).left
+check (arith_after [] 10000).stop == None and (arith_after [1] 10000).stop == None
+
+# The codes carried from round to round (`rounds`' `prev`). With `f`,
+# `x`, `y`, `z`, the facts `x = y`, `f x = f y or x <= 0` and `z <= 0`: the
+# first round's search makes `f x = f y` false (`smt.cdcl` tries false
+# first), which equality rules out; the second's makes it true and `x <= 0`
+# false, which arithmetic doesn't, and nothing else is new: the second
+# round is the last (`Incomplete`). Its pass's `z <= 0` (atom 2, code `4`)
+# is old if `prev` has it, from before the first round: `x`'s literals
+# are then searched first. With no `prev`, every literal is new, as in
+# `solve`.
+let WITH_F = match term.context [term.DeclareFun (term.FunDecl b"f" [term.Int] term.Int term.Declared),
+                                 term.DeclareFun (term.FunDecl b"x" [] term.Int term.Constant),
+                                 term.DeclareFun (term.FunDecl b"y" [] term.Int term.Constant),
+                                 term.DeclareFun (term.FunDecl b"z" [] term.Int term.Constant),
+                                 term.Assert (cert.eq (App (Fun 1) []) (App (Fun 2) [])) None,
+                                 term.Assert (App (Prim term.Or) [cert.eq (App (Fun 0) [App (Fun 1) []]) (App (Fun 0) [App (Fun 2) []]),
+                                                                  App (Prim term.Le) [App (Fun 1) [], App (Num 0) []]]) None,
+                                 term.Assert (App (Prim term.Le) [App (Fun 3) [], App (Num 0) []]) None]
+    Ok c  -> c
+    Err _ -> term.empty
+let NO_GOAL = App (Boolean False) []
+
+let CARRYING = Limits 100000
+
+# `solve` of `goal` under `c`, its first round given `prev`.
+fn carried_in c goal prev -> r : c~Context, goal~Term, prev~List Nat, r~Outcome c goal CARRYING
+    let made = gather c goal CARRYING.work
+    if not made.done
+        Outcome (Unknown OutOfWork None) 0 0 0
+    else
+        let lits = lits_in made.inputs 0
+        let walk = Walk True 0 None []
+        rounds (prepare c) goal CARRYING made.inputs made.inputs (atoms_for lits) base_for [] (steps_for lits) [] walk made.left 1 prev
+
+fn carried prev -> r : prev~List Nat, r~Outcome WITH_F NO_GOAL CARRYING
+    carried_in WITH_F NO_GOAL prev
+
+let F_MADE = gather WITH_F NO_GOAL 100000
+let F_ATOMS = number_all WITH_F (atoms_for (lits_in F_MADE.inputs 0)) F_MADE.inputs [] 100000
+check (atom_number WITH_F F_ATOMS.atoms (App (Prim term.Le) [App (Fun 3) [], App (Num 0) []]) 1000).number == 2
+check (carried []).rounds == 2 and verdict (carried []).answer == GaveUp Incomplete
+check (carried []).work == (solve (prepare WITH_F) NO_GOAL CARRYING).work
+check (carried [4, 5]).rounds == 2 and (carried [4, 5]).work > (carried []).work
+# Codes no atom has (`2 v + 1` at most, `v` below the atoms' count) are
+# charged a unit each to mark, and are no literal's: given before the first
+# round, they reach the second's pass, as `prev` passes through the first.
+let FAR = [1000, 1001, 1002]
+check (carried FAR).work == (carried []).work + 3
+
+# After a round with an arithmetic pass, the next is given that pass's
+# codes (`Arith`'s `codes`), not `prev`: codes given before the first round
+# are charged in its pass alone. With `x >= 1`, `y >= 1` and
+# `x <= 0 or y <= 0`, the first two rounds' passes each find a conflict,
+# and the third round's search refutes the clauses.
+let WITH_X = match term.context [term.DeclareFun (term.FunDecl b"x" [] term.Int term.Constant),
+                                 term.DeclareFun (term.FunDecl b"y" [] term.Int term.Constant),
+                                 term.Assert (App (Prim term.Ge) [App (Fun 0) [], App (Num 1) []]) None,
+                                 term.Assert (App (Prim term.Ge) [App (Fun 1) [], App (Num 1) []]) None,
+                                 term.Assert (App (Prim term.Or) [App (Prim term.Le) [App (Fun 0) [], App (Num 0) []],
+                                                                  App (Prim term.Le) [App (Fun 1) [], App (Num 0) []]]) None]
+    Ok c  -> c
+    Err _ -> term.empty
+check (carried_in WITH_X NO_GOAL []).rounds == 3 and verdict (carried_in WITH_X NO_GOAL []).answer == Proved
+check (carried_in WITH_X NO_GOAL FAR).work == (carried_in WITH_X NO_GOAL []).work + 3
+# The same after a round whose pass finds nothing and whose `div` and
+# `mod` steps are new (`term_steps`): `x mod 2` is 0 or 1, proved in a
+# later round.
+let MOD_X = App (Prim term.Mod) [App (Fun 0) [], App (Num 2) []]
+let PARITY = App (Prim term.Or) [cert.eq MOD_X (App (Num 0) []), cert.eq MOD_X (App (Num 1) [])]
+let ONLY_X = match term.context [term.DeclareFun (term.FunDecl b"x" [] term.Int term.Constant)]
+    Ok c  -> c
+    Err _ -> term.empty
+check verdict (carried_in ONLY_X PARITY []).answer == Proved and (carried_in ONLY_X PARITY []).rounds >= 2
+check (carried_in ONLY_X PARITY FAR).work == (carried_in ONLY_X PARITY []).work + 3
+
+# By a term (`y`, not a numeral): a `mod` gives the three steps of its
+# bounds, a `div` none. Charged 15: the walk's 6 (a unit for the atom,
+# one per term of it) and `3 ×` the `mod`'s size 3, tested before they
+# are made. By the numeral 0, no step.
+let X_Y = match term.context [term.DeclareFun (term.FunDecl b"x" [] term.Int term.Constant),
+                              term.DeclareFun (term.FunDecl b"y" [] term.Int term.Constant)]
+    Ok c  -> c
+    Err _ -> term.empty
+let DIV_XY = App (Prim term.Div) [App (Fun 0) [], App (Fun 1) []]
+let MOD_XY = App (Prim term.Mod) [App (Fun 0) [], App (Fun 1) []]
+let BY_Y = [ModNonnegBy (App (Fun 0) []) (App (Fun 1) []), ModBelowPos (App (Fun 0) []) (App (Fun 1) []),
+            ModBelowNeg (App (Fun 0) []) (App (Fun 1) [])]
+
+check (term_steps X_Y (array.from_list [cert.eq DIV_XY (App (Num 3) [])]) 1000).steps == []
+check (term_steps X_Y (array.from_list [cert.eq MOD_XY (App (Num 3) [])]) 1000).steps == BY_Y
+check (term_steps X_Y (array.from_list [cert.eq MOD_XY (App (Num 3) [])]) 1000).left == 1000 - 15
+check not (term_steps X_Y (array.from_list [cert.eq MOD_XY (App (Num 3) [])]) 14).done
+check (term_steps X_Y (array.from_list [cert.eq (App (Prim term.Mod) [App (Fun 0) [], App (Num 0) []]) (App (Num 3) [])]) 1000).steps
+      == []
+
+# A product of two terms gives the six product steps. Charged 27: the
+# walk's 6, the product's size 3 for telling it is opaque, and `6 ×` its
+# size, each tested before it is spent. A product of a term with itself
+# gives four (21: 6, 3 and `4 × 3`). A product with a constant factor is
+# linear: no step, charged the walk's and the size of the term.
+let MUL_XY = App (Prim term.Mul) [App (Fun 0) [], App (Fun 1) []]
+let X0 = App (Fun 0) []
+let Y1 = App (Fun 1) []
+
+check (term_steps X_Y (array.from_list [cert.eq MUL_XY (App (Num 3) [])]) 1000).steps
+      == [MulNonneg X0 Y1, MulNonpos X0 Y1, MulMixed X0 Y1, MulMixedRev X0 Y1, MulAtLeastRight X0 Y1, MulAtLeastLeft X0 Y1]
+check (term_steps X_Y (array.from_list [cert.eq MUL_XY (App (Num 3) [])]) 1000).left == 1000 - 27
+check not (term_steps X_Y (array.from_list [cert.eq MUL_XY (App (Num 3) [])]) 26).done
+check not (term_steps X_Y (array.from_list [cert.eq MUL_XY (App (Num 3) [])]) 8).done
+
+let MUL_XX = App (Prim term.Mul) [X0, X0]
+
+check (term_steps X_Y (array.from_list [cert.eq MUL_XX (App (Num 3) [])]) 1000).steps
+      == [MulNonneg X0 X0, MulNonpos X0 X0, MulMixed X0 X0, MulAtLeastRight X0 X0]
+check (term_steps X_Y (array.from_list [cert.eq MUL_XX (App (Num 3) [])]) 1000).left == 1000 - 21
+check not (term_steps X_Y (array.from_list [cert.eq MUL_XX (App (Num 3) [])]) 20).done
+
+let MUL_2X = App (Prim term.Mul) [App (Num 2) [], X0]
+
+check (term_steps X_Y (array.from_list [cert.eq MUL_2X (App (Num 3) [])]) 1000).steps == []
+check (term_steps X_Y (array.from_list [cert.eq MUL_2X (App (Num 3) [])]) 1000).left == 1000 - 9
+check (term_steps X_Y (array.from_list [cert.eq (App (Prim term.Mul) [App (Prim term.Add) [App (Num 1) [], App (Num 1) []], Y1])
+                                        (App (Num 3) [])]) 1000).steps
+      == []
+check (term_steps X_Y (array.from_list [cert.eq (App (Prim term.Mul) [X0, App (Prim term.Mul) [App (Num 2) [], App (Num 3) []]])
+                                        (App (Num 3) [])]) 1000).steps
+      == []
+
+# An out-of-range code in `prev` is charged and marks nothing; running out
+# at telling the literals new from old (`marking`, after reading them).
+check (arith_after [1000] 10000).left + 1 == (arith_after [] 10000).left
+let TWO_READ = reading_atom (le_n CX 0).atom None + reading_atom (le_n CZ 0).atom None
+check (arith_after [] (TWO_READ + 2 * 2 + 2 - 1)).stop == Some OutOfWork and (arith_after [] (TWO_READ + 2 * 2 + 2 - 1)).left == 0
+
+# A chain met against the order in which it reaches: `x3 - x4 <= 0`,
+# `x2 - x3 <= 0`, `x1 - x2 <= 0`, then `x1 <= 0` new, and `w <= 0`. Four
+# passes, each reaching one more constraint but the last: with 5
+# constraints, 8 terms and 5 numbers, the table and marking (5 + 5 + 8),
+# four passes (4 (1 + 5 + 8)), picking (5), numbering the four again
+# (5 + 4 + 7). They have no conflict; all five are searched after.
+fn below_n a b -> l : a~Term, b~Term, l~Lit
+    Lit True (App (Prim term.Le) [App (Prim term.Sub) [a, b], App (Num 0) []])
+let C3 = App (Fun 3) []
+let C4 = App (Fun 4) []
+let BACKWARD = [below_n C3 C4, below_n CY C3, below_n CX CY, le_n CX 0, le_n CZ 0]
+let BACKWARD_FIRST = plain [below_n C3 C4, below_n CY C3, below_n CX CY, le_n CX 0] (10000 - (18 + 56 + 5 + 16))
+check BACKWARD_FIRST.found == lia.Feasible
+check first_with BACKWARD [False, False, False, True] 10000 == plain BACKWARD BACKWARD_FIRST.left
+check first_with BACKWARD [False, False, False, True] (18 + 56 - 1) == lia.Searched lia.NoWork 0
+check first_with BACKWARD [False, False, False, True] (18 + 56 + 5 - 1) == lia.Searched lia.NoWork 0
+
+# A constraint without terms (`1 <= 0`) is in the part searched first,
+# reached or not: there it is the conflict. Charged: the table and marking
+# (2 + 3 + 2), one pass (1 + 3 + 2), picking (3), numbering two (2 + 2 + 1).
+let ONE_LE_ZERO = Lit True (App (Prim term.Le) [App (Num 1) [], App (Num 0) []])
+check first_with [le_n CZ 0, ONE_LE_ZERO, le_n CX 0] [False, False, True] 10000 == plain [ONE_LE_ZERO, le_n CX 0] (10000 - 21)
+check match (first_with [le_n CZ 0, ONE_LE_ZERO, le_n CX 0] [False, False, True] 10000).found
+    Conflict first [] -> first.lits == [ONE_LE_ZERO]
+    _                 -> False
+
+# A first pass `cert.farkas` refuses (constraints that aren't their
+# literals': `x <= 0` said to be `x <= -1`) is the result: not searched
+# again. Charged: the table and marking (2 + 3 + 3), one pass (1 + 3 + 3),
+# picking (3), numbering two (2 + 2 + 2).
+let LYING = [lia.Numbered (le_n CX 0) [(0, 1)] (-1), lia.Numbered (ge_n CX 0) [(0, -1)] 0, lia.Numbered (le_n CZ 0) [(1, 1)] 0]
+let LYING_ALL = renumbered LYING (array.repeat 2 None) 0 [] 0 0
+check (changed_first LYING_ALL [True] 3 1 10000).found == lia.Refused
+check changed_first LYING_ALL [True] 3 1 10000
+      == lia.refute_numbered (renumbered [lia.Numbered (le_n CX 0) [(0, 1)] (-1), lia.Numbered (ge_n CX 0) [(0, -1)] 0] (array.repeat 2 None) 0 [] 0 0).numbered 1 (10000 - 24)
+
+# Class literals' constraints come after the literals given, and are
+# never new (`flags` is shorter). `x <= 0` new, `z <= 0` and `y >= 1` not,
+# `x` and `y` in one class: the first pass reaches `y >= 1` through the
+# class's `x <= y` and `x >= y`, and finds `x <= 0`, `x >= y`, `y >= 1`.
+# Charged: with 5 constraints, 7 terms and 3 numbers, the table and marking
+# (3 + 5 + 7), two passes (2 (1 + 5 + 7)), picking (5), numbering four
+# (3 + 4 + 6).
+fn number_in ts t -> r : ts~List (Term, Nat), t~Term, r~Nat
+    match ts
+        []             -> 0
+        (u, k) :: rest -> if u == t then k else number_in rest t
+
+fn classed ls flags t u -> r : ls~List Lit, flags~List Bool, t~Term, u~Term, r~MadeFor
+    let o = opaque euf.empty (list.map (\l -> LiaLit l Assigned False) ls) flags [] [] [] 0 0 [] 100000
+    let pairs = [(t, number_in o.terms t, u, number_in o.terms u)]
+    MadeFor (renumbered (o.numbered ++ class_numbered pairs) (array.repeat (euf.size o.graph) None) 0 [] 0 0) o.flags o.given o.new
+
+let THROUGH = classed [le_n CZ 0, le_n CX 0, ge_n CY 1] [False, True] CX CY
+let THROUGH_PART = renumbered (list.drop 1 THROUGH.all.numbered) (array.repeat 3 None) 0 [] 0 0
+check THROUGH.all.constraints == 5 and THROUGH.all.terms == 7 and THROUGH.all.count == 3 and THROUGH.given == 3
+check changed_first THROUGH.all THROUGH.flags THROUGH.given THROUGH.new 10000
+      == lia.refute_numbered THROUGH_PART.numbered THROUGH_PART.count (10000 - (15 + 26 + 5 + 13))
+check match (changed_first THROUGH.all THROUGH.flags THROUGH.given THROUGH.new 10000).found
+    Conflict first _ -> not (list.contains first.lits (le_n CZ 0)) and list.contains first.lits (ge_n CY 1)
+    _                -> False
+# Every literal given new, a class's after them: no first pass, nothing
+# charged.
+let ALL_NEW = classed [le_n CX 0, ge_n CY 1] [True, True] CX CY
+check changed_first ALL_NEW.all ALL_NEW.flags ALL_NEW.given ALL_NEW.new 10000
+      == lia.refute_numbered ALL_NEW.all.numbered ALL_NEW.all.count 10000
+
+# Through `arithmetic`: `x = y + 1` (an `EqGe` and an `EqLe`), `x <= u`,
+# `w <= y` and `z <= 0` true, `u` and `w` in one class of the e-graph.
+# With `z <= 0`'s code (`6`) old, the first pass is given the others and
+# the class's literals, and finds `x >= y + 1`, `x <= u`, `u <= w`,
+# `w <= y`: its steps are those of the pass on all of them, the `EqGe`
+# step first, then the class literal's `EqLe` and its explanation.
+let CU = C3
+let CW = C4
+let Y_1 = App (Prim term.Add) [CY, App (Num 1) []]
+let FIVE_ATOMS = array.from_list [cert.eq CX Y_1, App (Prim term.Le) [CX, CU], App (Prim term.Le) [CW, CY], App (Prim term.Le) [CZ, App (Num 0) []]]
+let FIVE_SORTS = array.from_list [Some term.Int, None, None, None]
+let U_IS_W = match euf.add euf.empty CU
+    (g1, ku) ->
+        match euf.add g1 CW
+            (g2, kw) -> euf.merge g2 ku kw (euf.Given (cert.eq CU CW))
+check len FIVE_SORTS == len FIVE_ATOMS
+fn through_classes prev -> r : prev~List Nat, r~Arith
+    arithmetic prev 2 [] 0 U_IS_W FIVE_ATOMS FIVE_SORTS (array.from_list [True, True, True, True]) 100000
+check (through_classes [6]).conflict and (through_classes [6]).stop == None
+check (through_classes [6]).steps == (through_classes []).steps
+check (through_classes [6]).steps
+      == [EqGe CX Y_1, EqLe CU CW,
+          Linear [Lit True (App (Prim term.Ge) [CX, Y_1]), Lit True (App (Prim term.Le) [CX, CU]), Lit True (App (Prim term.Le) [CW, CY]),
+                  Lit True (App (Prim term.Le) [CU, CW])] [1, 1, 1, 1]]
