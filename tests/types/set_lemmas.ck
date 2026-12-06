@@ -45,6 +45,20 @@ lemma both x s t : x~a, s~Set a, t~Set a, member x (intersection s t)
         have set.member_union x s t
         have set.member_difference x s t
 
+lemma smallest x s : x~a, s~Set a, member x s
+    ensures match set.min s
+        Some m -> m <= x
+        None   -> False
+    proof
+        have set.min_member x s
+
+lemma largest x s : x~a, s~Set a, member x s
+    ensures match set.max s
+        Some m -> x <= m and member m s
+        None   -> False
+    proof
+        have set.max_member x s
+
 # Two orders of insertion have the same members.
 lemma same_members x y s : x~a, y~a, s~Set a
     ensures forall w : w~a, member w (insert x (insert y s)) == member w (insert y (insert x s))

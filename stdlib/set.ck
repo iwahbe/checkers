@@ -333,6 +333,41 @@ export lemma member_from_list x xs : Ord a, Hash a, x~a, xs~List a
         else
             have insert_all_member x xs empty
 
+# `min s` is an element of `s` before or with every other; it is `None`
+# only for the empty set.
+export lemma min_member x s : x~a, s~Set a
+    ensures match min s
+        None   -> not (member x s)
+        Some m -> member m s and (member x s implies m <= x)
+    proof
+        have uncons_member x s
+        match s
+            Set n z ->
+                match z
+                    Step y r up hy ->
+                        have uncons_member y s
+                        have cmp x y
+                    _              -> auto
+
+# `max s` is an element of `s` after or with every other; it is `None`
+# only for the empty set.
+export lemma max_member x s : x~a, s~Set a
+    ensures match max s
+        None   -> not (member x s)
+        Some m -> member m s and (member x s implies x <= m)
+    proof
+        have member_has x s
+        have root_ok s
+        match s
+            Set n z ->
+                have has_close x z Leaf
+                have peak_has x z Leaf
+                match peak z
+                    Some m ->
+                        have member_has m s
+                        have has_close m z Leaf
+                    None   -> auto
+
 # `to_list s` has the elements of `s`.
 export lemma to_list_member x s : Ord a, Hash a, x~a, s~Set a
     ensures list.contains (to_list s) x == member x s
@@ -1718,6 +1753,48 @@ fn peak z -> r : z~Node a, r~Option a
                 Step _ _ _ _ -> peak up
                 _            -> Some (rightmost x r)
         _              -> None
+
+# The largest element of a path's tree is in the path, and every element
+# of the tree is before or with it.
+lemma peak_has w z t : Ord a, Hash a, w~a, z~Node a, t~Node a, path z, ok (close z t) None None None
+    ensures match peak z
+        Some m -> has m z and (has w (close z t) implies le w m)
+        None   -> first z == None
+    proof
+        match z
+            Step x r up hx   ->
+                have close_focus up (node t x r hx)
+                match up
+                    Step _ _ _ _ -> have peak_has w up (node t x r hx)
+                    _            ->
+                        have close_focus z t
+                        have rightmost_max w x r (Some x) (Some x)
+                        have rightmost_max x x r (Some x) (Some x)
+                        have bound_if w t None (Some x) (Some x)
+                        have cmp w x
+                        have le_trans_if w x (rightmost x r)
+            Leaf             -> auto
+            Branch _ _ _ _ _ -> auto
+
+# `rightmost x t` is `x` or in `t`, and `x` and the elements of `t` are before
+# or with it, for `t` a treap after `x`.
+lemma rightmost_max w x t lo top : Ord a, Hash a, w~a, x~a, t~Node a, lo~Option a, top~Option a, ok t (Some x) None top
+    ensures (rightmost x t == x or has (rightmost x t) t) and ((w == x or has w t) implies le w (rightmost x t))
+    proof
+        match t
+            Branch l y r _ hy ->
+                have rightmost_max w y r (Some y) (Some y)
+                have rightmost_max y y r (Some y) (Some y)
+                have bound_if w l (Some x) (Some y) (Some y)
+                have refl x
+                have cmp w y
+                have cmp x y
+                have cmp w x
+                have le_trans_if w y (rightmost y r)
+                have le_trans_if x y (rightmost y r)
+                have lt_trans_if x w y
+            Leaf              -> have refl x
+            Step _ _ _ _      -> auto
 
 # The last element of `x` followed by the tree `t`.
 fn rightmost x t -> r : x~a, t~Node a, r~a
