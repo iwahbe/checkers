@@ -2555,9 +2555,75 @@ struct Shown<'a> {
     /// The query's sorts' declarations, which a term of the model is
     /// simplified under.
     decls: String,
+    /// `std.bag`'s `of`, which a bag held in a bag's value is made with to
+    /// order it (`in_value_order`).
+    bag_of: Option<crate::core::DefId>,
+    /// What orders a bag's values, made when a bag has two.
+    ev: std::cell::RefCell<Option<crate::native::eval::Evaluator<'a>>>,
 }
 
-impl Shown<'_> {
+impl<'a> Shown<'a> {
+    /// `entries`, values with how many times each is in a bag, in value
+    /// order (§13.2): the runtime's own (`ops::order`), of the values as
+    /// compiled code makes them, so a counterexample's bag is in the order
+    /// `debug` shows it in. In the model's order where a value can't be
+    /// made (one no program builds).
+    fn in_value_order(&self, mut entries: Vec<(Tm, usize)>) -> Vec<(Tm, usize)> {
+        use crate::core::Shown as S;
+        if entries.len() < 2 {
+            return entries;
+        }
+        // A bag held in a value is `bag.of` its values; a value no program
+        // builds can't be made.
+        fn made(t: &Tm, bag_of: Option<crate::core::DefId>, m: &Shown) -> Option<Tm> {
+            match t {
+                Tm::Shown(S::Bag(xs)) => {
+                    let list = m.list(xs.iter().map(|x| made(x, bag_of, m)).collect::<Option<_>>()?)?;
+                    Some(Tm::App(Rc::new(Tm::Def(bag_of?)), Rc::new(list), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE))
+                }
+                Tm::Shown(_) | Tm::PrimApp(crate::core::Prim::Builtin(_), _) => None,
+                _ => {
+                    let mut ok = true;
+                    let r = t.map_sub(|x, _| match made(x, bag_of, m) {
+                        Some(y) => y,
+                        None => {
+                            ok = false;
+                            Tm::Error
+                        }
+                    });
+                    ok.then_some(r)
+                }
+            }
+        }
+        let Some(list) = entries.iter().map(|(t, _)| made(t, self.bag_of, self)).collect::<Option<Vec<_>>>().and_then(|xs| self.list(xs)) else {
+            return entries;
+        };
+        let mut ev = self.ev.borrow_mut();
+        let ev = ev.get_or_insert_with(|| crate::native::eval::Evaluator::new(self.g));
+        let Ok(v) = ev.eval(&list) else { return entries };
+        let order = ev.within_program(|| {
+            let mut words = Vec::new();
+            let mut l = v;
+            while words.len() < entries.len() && checkers_rt::word::is_ptr(l) {
+                words.push(checkers_rt::word::field(l, 0));
+                l = checkers_rt::word::field(l, 1);
+            }
+            let mut ix: Vec<usize> = (0..words.len()).collect();
+            let mut ok = words.len() == entries.len();
+            ix.sort_by(|&a, &b| {
+                checkers_rt::ops::order(words[a], words[b]).unwrap_or_else(|_| {
+                    ok = false;
+                    std::cmp::Ordering::Equal
+                })
+            });
+            ok.then_some(ix)
+        });
+        ev.release(v);
+        let Some(order) = order else { return entries };
+        let mut taken: Vec<Option<(Tm, usize)>> = entries.drain(..).map(Some).collect();
+        order.into_iter().filter_map(|k| taken[k].take()).collect()
+    }
+
     /// `x`, a term over `ARG` of sort `p`, as Z3's simplifier writes it;
     /// `None` where Z3 can't read it (a value of an abstract sort, say).
     fn simplify(&self, x: &Sx, p: &Sort) -> Option<Sx> {
@@ -2654,7 +2720,7 @@ fn model_value(x: &Sx, s: Option<&Sort>, m: &Shown) -> Option<Tm> {
             let items = seq_items(x)?;
             return m.array(items.iter().map(|x| model_value(x, Some(e), m)).collect::<Option<_>>()?);
         }
-        Some(Sort::Bag(_)) => return None,
+        Some(Sort::Bag(e)) => return model_bag(x, e, m),
         _ => {}
     }
     // A byte sequence: a `String` (its UTF-8 bytes, §7.3) or `Bytes`.
@@ -2708,22 +2774,7 @@ fn model_fun(x: &Sx, s: &Sort, depth: usize, m: &Shown) -> Tm {
     use crate::core::{Icit, Mult, Shown as S};
     let table = || -> Option<Tm> {
         let Sort::Fun(p, r) = s else { return None };
-        // The arguments given their own values, the last stored first:
-        // it is the one that holds.
-        let mut stored: Vec<(&Sx, &Sx)> = Vec::new();
-        let mut t = x;
-        let default = loop {
-            match t {
-                Sx::List(l) if l.len() == 4 && matches!(&l[0], Sx::Atom(a) if a == "store") => {
-                    if !stored.iter().any(|(k, _)| *k == &l[2]) {
-                        stored.push((&l[2], &l[3]));
-                    }
-                    t = &l[1];
-                }
-                Sx::List(l) if l.len() == 2 && is_const(&l[0]) => break &l[1],
-                _ => return None,
-            }
-        };
+        let (default, stored) = array_table(x)?;
         // Its keys differ, so their order is free: those of one value
         // together, which Z3 joins into one test.
         let mut grouped: Vec<(&Sx, &Sx)> = Vec::with_capacity(stored.len());
@@ -2747,6 +2798,52 @@ fn model_fun(x: &Sx, s: &Sort, depth: usize, m: &Shown) -> Tm {
         Some(Tm::Lam(crate::core::Name::from(name), Mult::Many, Icit::Expl, Rc::new(body)))
     };
     table().unwrap_or(Tm::Shown(S::Function))
+}
+
+/// An array in a model as its table: the value at every index but those
+/// stored, and each stored index with its value, the last stored first
+/// (the one that holds), each index once.
+fn array_table(x: &Sx) -> Option<(&Sx, Vec<(&Sx, &Sx)>)> {
+    let mut stored: Vec<(&Sx, &Sx)> = Vec::new();
+    let mut t = x;
+    loop {
+        match t {
+            Sx::List(l) if l.len() == 4 && matches!(&l[0], Sx::Atom(a) if a == "store") => {
+                if !stored.iter().any(|(k, _)| *k == &l[2]) {
+                    stored.push((&l[2], &l[3]));
+                }
+                t = &l[1];
+            }
+            Sx::List(l) if l.len() == 2 && is_const(&l[0]) => return Some((&l[1], stored)),
+            _ => return None,
+        }
+    }
+}
+
+/// A bag in a model, of elements of sort `e` (its table counts each
+/// value, §7.3): its values in value order, each as many times as it is
+/// there (§11, `<Bag {1, 3, 3}>`). A table that counts infinitely many
+/// values, or one a negative number of times, is no value a program
+/// builds: `…`.
+fn model_bag(x: &Sx, e: &Sort, m: &Shown) -> Option<Tm> {
+    use crate::core::Shown as S;
+    let (default, stored) = array_table(x)?;
+    let count = |c: &Sx| match model_value(c, Some(&Sort::Int), m) {
+        Some(Tm::Lit(Lit::Num(n))) => Some(n),
+        _ => None,
+    };
+    if count(default)? != 0 {
+        return Some(Tm::Shown(S::Elided));
+    }
+    let mut entries: Vec<(Tm, usize)> = Vec::new();
+    for (k, c) in stored {
+        let Ok(c) = usize::try_from(count(c)?) else { return Some(Tm::Shown(S::Elided)) };
+        if c > 0 {
+            entries.push((model_value(k, Some(e), m)?, c));
+        }
+    }
+    let entries = m.in_value_order(entries);
+    Some(Tm::Shown(S::Bag(entries.into_iter().flat_map(|(v, c)| std::iter::repeat_n(v, c)).collect())))
 }
 
 /// The SMT name of a function table's argument, in `model_fun`'s term:
@@ -3011,7 +3108,8 @@ fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> 
     let from_list = e.g.defs.iter().position(|d| &*d.module == "std.array" && &*d.name == "from_list").map(|i| crate::core::DefId(i as u32));
     let not = e.g.defs.iter().position(|d| &*d.module == "std.prelude" && &*d.name == "not").map(|i| crate::core::DefId(i as u32));
     let decls = q.query.lines().filter(|l| l.starts_with("(declare-sort ") || l.starts_with("(declare-datatypes ")).map(|l| format!("{l}\n")).collect();
-    let m = Shown { e, g: &e.g, hide, cons: q.cons, from_list, not, decls };
+    let bag_of = e.g.defs.iter().position(|d| &*d.module == "std.bag" && &*d.name == "of").map(|i| crate::core::DefId(i as u32));
+    let m = Shown { e, g: &e.g, hide, cons: q.cons, from_list, not, decls, bag_of, ev: Default::default() };
     let sx = parse_sx(text);
     let Some(Sx::List(pairs)) = sx.first() else { return String::new() };
     let mut found: Vec<(usize, String)> = Vec::new();
