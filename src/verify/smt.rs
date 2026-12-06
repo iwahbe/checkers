@@ -2858,10 +2858,122 @@ impl<'a> Builder<'a> {
         if posts.is_empty() {
             return None;
         }
+        // The pattern is the application, with each part of `x` Z3 can't
+        // have in a pattern a variable of the fact equal to it.
+        let xs = vars.iter().rev().fold(rs.render(self.e), |r, (_, s)| format!("(Array {} {r})", s.render(self.e)));
+        let (mut pat, parts) = self.pattern_of(env, x, &xs, |k| format!("|all{d}.{}|", vars.len() + k));
+        for (v, _) in &vars {
+            pat = format!("(select {pat} {v})");
+        }
+        let mut binds: Vec<String> = vars.iter().map(|(v, s)| format!("({v} {})", s.render(self.e))).collect();
+        let pres: Vec<String> = parts.iter().map(|(z, _, u)| format!("(= {z} {u})")).chain(pres).collect();
+        binds.extend(parts.into_iter().map(|(z, s, _)| format!("({z} {s})")));
         let conj = |xs: &[String]| if xs.len() == 1 { xs[0].clone() } else { format!("(and {})", xs.join(" ")) };
         let body = if pres.is_empty() { conj(&posts) } else { format!("(=> {} {})", conj(&pres), conj(&posts)) };
-        let binds: Vec<String> = vars.iter().map(|(v, s)| format!("({v} {})", s.render(self.e))).collect();
-        Some(name_binders(&format!("(forall ({}) (! {body} :pattern ({app})))", binds.join(" ")), &d))
+        Some(name_binders(&format!("(forall ({}) (! {body} :pattern ({pat})))", binds.join(" ")), &d))
+    }
+
+    /// `x` (of sort `xs`, rendered) as part of a quantifier's pattern: each
+    /// part of it Z3 can't have in a pattern (`patternable`: an `ite`, a
+    /// connective, as in a function value restricted to its domain,
+    /// `restrict_fun`) a fresh variable `var(k)`, the fact's to bind,
+    /// with its sort and the part it stands for, to be equal to it. Z3 drops
+    /// a pattern holding one, and the fact would no longer be used where it
+    /// is meant to be: a part with a sort of its own is made a variable, so
+    /// the pattern still matches the application it is of, and its fact
+    /// holds where the variable is that part.
+    fn pattern_of(&mut self, env: &[Ent], x: &str, xs: &str, var: impl Fn(usize) -> String) -> (String, Vec<PatternPart>) {
+        let Some(sx) = super::parse_sx(x).pop() else { return (x.to_string(), Vec::new()) };
+        if patternable(&sx) {
+            return (x.to_string(), Vec::new());
+        }
+        let mut parts = Vec::new();
+        let pat = match self.pattern_parts(env, &sx, &var, &mut parts) {
+            Some(p) => p,
+            None => pattern_var(&sx, xs.to_string(), &var, &mut parts),
+        };
+        (super::print_sx(&pat), parts)
+    }
+
+    /// `pattern_of` below the top: `x` with its parts Z3 can't have in a
+    /// pattern each a variable, or None where `x` is such a part whose sort
+    /// isn't known here (its application, then, is the variable instead).
+    fn pattern_parts(&mut self, env: &[Ent], x: &Sx, var: &dyn Fn(usize) -> String, parts: &mut Vec<PatternPart>) -> Option<Sx> {
+        if patternable(x) {
+            return Some(x.clone());
+        }
+        let Sx::List(items) = x else { return None };
+        // An application of a symbol Z3 takes in a pattern: its arguments.
+        let opens = match items.first() {
+            Some(Sx::Atom(h)) => !PATTERN_REFUSED.contains(&h.as_str()) && !["lambda", "forall", "exists", "let", "!"].contains(&h.as_str()),
+            Some(Sx::List(_)) => true,
+            None => false,
+        };
+        if !opens {
+            return None;
+        }
+        let mut out = vec![items[0].clone()];
+        for a in &items[1..] {
+            let p = match self.pattern_parts(env, a, var, parts) {
+                Some(p) => p,
+                None => {
+                    let s = self.text_sort(env, a)?;
+                    pattern_var(a, s, var, parts)
+                }
+            };
+            out.push(p);
+        }
+        Some(Sx::List(out))
+    }
+
+    /// The sort of the term `x` (rendered), where it is known from the
+    /// term alone, the values in scope `env`, the symbols declared and the
+    /// lambdas written: the sort of a part of a pattern Z3 can't have
+    /// (`pattern_of`).
+    fn text_sort(&self, env: &[Ent], x: &Sx) -> Option<String> {
+        let text = super::print_sx(x);
+        for e in env.iter().rev() {
+            if let Ent::Term(t, s) = e {
+                if *t == text {
+                    return Some(s.render(self.e));
+                }
+            }
+        }
+        if let Some(s) = self.lam_sorts.get(&text) {
+            return Some(s.clone());
+        }
+        let declared = |f: &str| -> Option<String> {
+            // `(declare-fun f (…) S)`, `(define-fun f (…) S …)`.
+            let d = self.funs.get(f)?;
+            match super::parse_sx(d).pop()? {
+                Sx::List(items) if items.len() >= 4 => Some(super::print_sx(&items[3])),
+                _ => None,
+            }
+        };
+        let items = match x {
+            Sx::Atom(a) if a.bytes().all(|b| b.is_ascii_digit()) => return Some("Int".into()),
+            Sx::Atom(a) if a == "true" || a == "false" => return Some("Bool".into()),
+            Sx::Atom(a) => return declared(a),
+            Sx::List(items) => items,
+        };
+        match items.first()? {
+            Sx::Atom(h) => match h.as_str() {
+                "ite" => items.get(2).and_then(|t| self.text_sort(env, t)).or_else(|| items.get(3).and_then(|e| self.text_sort(env, e))),
+                "and" | "or" | "not" | "=>" | "xor" | "=" | "distinct" | "<" | "<=" | ">" | ">=" | "forall" | "exists" => Some("Bool".into()),
+                "+" | "-" | "*" | "div" | "mod" | "abs" | "seq.len" => Some("Int".into()),
+                "as" => items.get(2).map(super::print_sx),
+                "select" => match super::parse_sx(&self.text_sort(env, items.get(1)?)?).pop()? {
+                    Sx::List(a) if a.len() == 3 && matches!(&a[0], Sx::Atom(h) if h == "Array") => Some(super::print_sx(&a[2])),
+                    _ => None,
+                },
+                f => declared(f),
+            },
+            // `((as const S) v)`.
+            Sx::List(h) => match &h[..] {
+                [Sx::Atom(a), _, s] if a == "as" => Some(super::print_sx(s)),
+                _ => None,
+            },
+        }
     }
 
     /// The membership predicate of a function type `ty` (sort `xs`, §7.3)
@@ -7761,6 +7873,34 @@ fn abstract_args(mut p: PostUse, app: &str, mark: &str, first: usize) -> Option<
     };
     p.env[last] = Ent::Term(pattern.clone(), s);
     Some((p, pattern, vars))
+}
+
+/// A part of a pattern Z3 can't have, made a variable of the fact
+/// (`pattern_of`): the variable, its sort, and the part, all as text.
+type PatternPart = (String, String, String);
+
+/// The variable `var(k)` standing for the part `u` (of sort `sort`) in a
+/// pattern: the one `parts` gives it already, or a new one.
+fn pattern_var(u: &Sx, sort: String, var: &dyn Fn(usize) -> String, parts: &mut Vec<PatternPart>) -> Sx {
+    let text = super::print_sx(u);
+    if let Some(p) = parts.iter().find(|p| p.2 == text) {
+        return Sx::Atom(p.0.clone());
+    }
+    let z = var(parts.len());
+    parts.push((z.clone(), sort, text));
+    Sx::Atom(z)
+}
+
+/// The operators Z3 refuses in a pattern, anywhere in it (a lambda's body
+/// too): it warns and drops the pattern (`pattern_validator`).
+const PATTERN_REFUSED: [&str; 7] = ["ite", "and", "or", "not", "=>", "xor", "distinct"];
+
+/// Whether Z3 takes `x` in a pattern: no operator of `PATTERN_REFUSED`.
+fn patternable(x: &Sx) -> bool {
+    match x {
+        Sx::Atom(_) => true,
+        Sx::List(items) => !matches!(items.first(), Some(Sx::Atom(h)) if PATTERN_REFUSED.contains(&h.as_str())) && items.iter().all(patternable),
+    }
 }
 
 /// Whether `t` can be a quantifier's pattern: applications of the program's
