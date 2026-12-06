@@ -55,12 +55,12 @@ export let LOOPBACK_V6 = v6 [0, 0, 0, 0, 0, 0, 0, 1]
 # with a zone's number after `%`. `parse_ip_display` says it reads back what
 # `display` writes.
 export fn parse_ip s -> r : s~Bytes, r~Option Ip
-    ip_of (array.to_list s)
+    ip_of (listed s 0)
 
 # The address and port that `s` writes: `10.0.0.1:80`, or `[::1]:443` with
 # the IPv6 address in brackets.
 export fn parse_socket_addr s -> r : s~Bytes, r~Option SocketAddr
-    socket_addr_of (array.to_list s)
+    socket_addr_of (listed s 0)
 
 # RFC 5952's form: IPv4 in dotted decimal; IPv6 in lowercase hexadecimal
 # without leading zeros, the longest run of two or more zero groups (the
@@ -69,7 +69,7 @@ export fn parse_socket_addr s -> r : s~Bytes, r~Option SocketAddr
 # after `%`.
 instance Display Ip
     fn display ip os
-        from_chars (ip_text ip)
+        from_chars (ip_onto ip [])
 
 # `10.0.0.1:80`, or `[::1]:443`.
 instance Display SocketAddr
@@ -157,43 +157,45 @@ instance Ord SocketAddr
 # Addresses are written and read as lists of ASCII bytes, which the proofs
 # take apart by their constructors.
 
-fn ip_text ip -> t : ip~Ip, t~List U8
+# The address's text, before `rest`.
+fn ip_onto ip rest -> t : ip~Ip, rest~List U8, t~List U8
     match ip
-        V4 b      -> dotted (array.to_list b)
-        V6 b zone -> v6_text (array.to_list b) ++ zone_text zone
+        V4 b      -> dotted_onto (array.to_list b) rest
+        V6 b zone -> v6_onto (array.to_list b) (zone_onto zone rest)
 
 fn socket_addr_text a -> t : a~SocketAddr, t~List U8
     match a.ip
-        V4 _   -> ip_text a.ip ++ (':' :: decimal a.port)
-        V6 _ _ -> '[' :: (ip_text a.ip ++ (']' :: ':' :: decimal a.port))
+        V4 _   -> ip_onto a.ip (':' :: decimal_onto a.port [])
+        V6 _ _ -> '[' :: ip_onto a.ip (']' :: ':' :: decimal_onto a.port [])
 
-# Four octets in dotted decimal.
-fn dotted q -> t : q~List U8, t~List U8
+# Four octets in dotted decimal, before `rest`.
+fn dotted_onto q rest -> t : q~List U8, rest~List U8, t~List U8
     match q
-        [a, b, c, d] -> dec_text a ++ ('.' :: dec_text b ++ ('.' :: dec_text c ++ ('.' :: dec_text d)))
-        _            -> []
+        [a, b, c, d] -> dec_onto a ('.' :: dec_onto b ('.' :: dec_onto c ('.' :: dec_onto d rest)))
+        _            -> rest
 
 # The first 12 bytes of an IPv4-mapped IPv6 address.
 let MAPPED = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255]
 
-# An IPv6 address's 16 bytes as RFC 5952 writes them.
-fn v6_text bs -> t : bs~List U8, t~List U8
+# An IPv6 address's 16 bytes as RFC 5952 writes them, before `rest`.
+fn v6_onto bs rest -> t : bs~List U8, rest~List U8, t~List U8
     if list.take 12 bs == MAPPED
-        [':', ':', 'f', 'f', 'f', 'f', ':'] ++ dotted (list.drop 12 bs)
+        ':' :: ':' :: 'f' :: 'f' :: 'f' :: 'f' :: ':' :: dotted_onto (list.drop 12 bs) rest
     else
         match gap bs 0 None
-            None        -> groups_text bs
-            Some (s, l) -> groups_text (list.take (2 * s) bs) ++ (':' :: ':' :: groups_text (list.drop (2 * (s + l)) bs))
+            None        -> groups_onto bs rest
+            Some (s, l) -> groups_onto (list.take (2 * s) bs) (':' :: ':' :: groups_onto (list.drop (2 * (s + l)) bs) rest)
 
-# Groups of two bytes each in hexadecimal, separated by `:`.
-fn groups_text bs -> t : bs~List U8, t~List U8
+# Groups of two bytes each in hexadecimal, separated by `:`, before `rest`.
+fn groups_onto bs rest -> t : bs~List U8, rest~List U8, t~List U8
     match bs
-        [a, b]         -> hex_text (a * 256 + b)
-        a :: b :: rest -> hex_text (a * 256 + b) ++ (':' :: groups_text rest)
-        _              -> []
+        [a, b]         -> hex_onto (a * 256 + b) rest
+        a :: b :: more -> hex_onto (a * 256 + b) (':' :: groups_onto more rest)
+        _              -> rest
 
-fn zone_text zone -> t : zone~U32, t~List U8
-    if zone == 0 then [] else '%' :: decimal zone
+# A zone other than 0 after `%`, before `rest`.
+fn zone_onto zone rest -> t : zone~U32, rest~List U8, t~List U8
+    if zone == 0 then rest else '%' :: decimal_onto zone rest
 
 # The longest run of two or more zero groups of the 16 bytes `bs`, the
 # first of the longest: the group it starts at and how many groups it has.
@@ -205,7 +207,6 @@ fn gap bs i best -> r : bs~List U8, i~Nat, i <= 8, best~Option (Nat, Nat), zero_
         best
     else
         let k = zero_groups (list.drop (2 * i) bs)
-        have zeros_within (list.drop (2 * i) bs) k
         let longer = match best
             None        -> k >= 2
             Some (_, l) -> k > l
@@ -232,16 +233,6 @@ fn zeros_first k bs -> r : k~Nat, bs~List U8, r~Bool
             x :: rest -> x == 0 and zeros_first (k - 1) rest
             []        -> False
 
-lemma zeros_within bs k : bs~List U8, k~Nat, zeros_first (2 * k) bs
-    ensures 2 * k <= list.length bs
-    proof
-        if k == 0
-            auto
-        else
-            match bs
-                _ :: _ :: rest -> have zeros_within rest (k - 1)
-                _              -> auto
-
 # `k` zero bytes.
 fn zeros k -> r : k~Nat, r~List U8, list.length r == k
     if k == 0 then [] else 0 :: zeros (k - 1)
@@ -250,32 +241,37 @@ fn zeros k -> r : k~Nat, r~List U8, list.length r == k
 fn hex_digit d -> c : d~Nat, d < 16, c~U8
     if d < 10 then '0' + d else 'a' + (d - 10)
 
-# A group in hexadecimal, lowercase, without leading zeros.
-fn hex_text n -> t : n~Nat, n < 65536, t~List U8
+# A group in hexadecimal, lowercase, without leading zeros, before `rest`.
+fn hex_onto n rest -> t : n~Nat, n < 65536, rest~List U8, t~List U8
     if n < 16
-        [hex_digit n]
+        hex_digit n :: rest
     else if n < 256
-        [hex_digit (n / 16), hex_digit (n % 16)]
+        hex_digit (n / 16) :: hex_digit (n % 16) :: rest
     else if n < 4096
-        [hex_digit (n / 256), hex_digit (n / 16 % 16), hex_digit (n % 16)]
+        hex_digit (n / 256) :: hex_digit (n / 16 % 16) :: hex_digit (n % 16) :: rest
     else
-        [hex_digit (n / 4096), hex_digit (n / 256 % 16), hex_digit (n / 16 % 16), hex_digit (n % 16)]
+        hex_digit (n / 4096) :: hex_digit (n / 256 % 16) :: hex_digit (n / 16 % 16) :: hex_digit (n % 16) :: rest
 
-# An octet in decimal, without leading zeros.
-fn dec_text n -> t : n~Nat, n < 256, t~List U8
+# An octet in decimal, without leading zeros, before `rest`.
+fn dec_onto n rest -> t : n~Nat, n < 256, rest~List U8, t~List U8
     if n < 10
-        ['0' + n]
+        '0' + n :: rest
     else if n < 100
-        ['0' + n / 10, '0' + n % 10]
+        '0' + n / 10 :: '0' + n % 10 :: rest
     else
-        ['0' + n / 100, '0' + n / 10 % 10, '0' + n % 10]
+        '0' + n / 100 :: '0' + n / 10 % 10 :: '0' + n % 10 :: rest
 
-# A number in decimal, without leading zeros.
-fn decimal n -> t : n~Nat, t~List U8
+# A number in decimal, without leading zeros, before `rest`.
+fn decimal_onto n rest -> t : n~Nat, rest~List U8, t~List U8
     decreasing n
-    if n < 10 then ['0' + n] else decimal (n / 10) ++ ['0' + n % 10]
+    if n < 10 then '0' + n :: rest else decimal_onto (n / 10) ('0' + n % 10 :: rest)
 
 # ── Reading addresses ────────────────────────────────────────────────────────
+
+# The bytes of `s` from `i` on.
+fn listed s i -> r : s~Bytes, i~Nat, i <= len s, r~List U8
+    decreasing len s - i
+    if i < len s then s[i] :: listed s (i + 1) else []
 
 fn ip_of xs -> r : xs~List U8, r~Option Ip
     match element xs
@@ -476,6 +472,495 @@ fn with_zone bs z -> r : bs~List U8, z~Option (List U8), r~Option (List U8, U32)
             match number ds
                 Some n -> if n < 4294967296 then Some (bs, n) else None
                 None   -> None
+
+# ── Reading back what is written ─────────────────────────────────────────────
+
+# `parse_ip` reads back what `display` writes.
+export lemma parse_ip_display ip : ip~Ip
+    ensures parse_ip (display ip []).bytes == Some ip
+    proof
+        let t = ip_onto ip []
+        have ip_ascii ip
+        have listed_chars t
+        have display ip [] == from_chars t
+        have parse_ip (display ip []).bytes == ip_of t
+        match ip
+            V4 b      ->
+                let q = array.to_list b
+                have t == dotted_onto q []
+                have element_dotted q []
+                have ip_of t == Some (V4 (array.from_list q))
+                have array.from_list_to_list b
+            V6 b zone ->
+                have v6_back (array.to_list b) zone
+                have array.from_list_to_list b
+
+# The text of an address is ASCII.
+lemma ip_ascii ip : ip~Ip
+    ensures ascii (ip_onto ip [])
+    proof
+        match ip
+            V4 b      -> have dotted_ascii (array.to_list b) []
+            V6 b zone ->
+                have zone_ascii zone []
+                have v6_ascii (array.to_list b) (zone_onto zone [])
+
+lemma hex_ascii g rest : g~Nat, g < 65536, rest~List U8, ascii rest
+    ensures ascii (hex_onto g rest)
+    proof
+        auto
+
+lemma dec_ascii n rest : n~Nat, n < 256, rest~List U8, ascii rest
+    ensures ascii (dec_onto n rest)
+    proof
+        auto
+
+lemma dotted_ascii q rest : q~List U8, rest~List U8, ascii rest
+    ensures ascii (dotted_onto q rest)
+    proof
+        match q
+            [a, b, c, d] ->
+                have dec_ascii d rest
+                have dec_ascii c ('.' :: dec_onto d rest)
+                have dec_ascii b ('.' :: dec_onto c ('.' :: dec_onto d rest))
+                have dec_ascii a ('.' :: dec_onto b ('.' :: dec_onto c ('.' :: dec_onto d rest)))
+            _            -> auto
+
+lemma decimal_ascii n rest : n~Nat, rest~List U8, ascii rest
+    ensures ascii (decimal_onto n rest)
+    proof
+        if n < 10
+            auto
+        else
+            have decimal_ascii (n / 10) ('0' + n % 10 :: rest)
+
+lemma zone_ascii zone rest : zone~U32, rest~List U8, ascii rest
+    ensures ascii (zone_onto zone rest)
+    proof
+        have decimal_ascii zone rest
+
+lemma groups_ascii bs rest : bs~List U8, rest~List U8, ascii rest
+    ensures ascii (groups_onto bs rest)
+    proof
+        match bs
+            [a, b]         -> have hex_ascii (a * 256 + b) rest
+            a :: b :: more ->
+                have groups_ascii more rest
+                have hex_ascii (a * 256 + b) (':' :: groups_onto more rest)
+            _              -> auto
+
+lemma v6_ascii bs rest : bs~List U8, rest~List U8, ascii rest
+    ensures ascii (v6_onto bs rest)
+    proof
+        if list.take 12 bs == MAPPED
+            have dotted_ascii (list.drop 12 bs) rest
+        else
+            match gap bs 0 None
+                None        -> have groups_ascii bs rest
+                Some (s, l) ->
+                    let t = groups_onto (list.drop (2 * (s + l)) bs) rest
+                    have groups_ascii (list.drop (2 * (s + l)) bs) rest
+                    have groups_ascii (list.take (2 * s) bs) (':' :: ':' :: t)
+
+# Whether every byte of `t` is ASCII.
+fn ascii t -> r : t~List U8, r~Bool
+    match t
+        []        -> True
+        c :: rest -> c < 128 and ascii rest
+
+# Bytes after others are read as they are on their own.
+lemma listed_shift x y j : x~Bytes, y~Bytes, j~Nat, j <= len y
+    ensures listed (x ++ y) (len x + j) == listed y j
+    proof
+        decreasing len y - j
+        if j < len y
+            have listed_shift x y (j + 1)
+        else
+            auto
+
+# The bytes of ASCII characters are the characters.
+lemma listed_chars t : t~List U8, ascii t
+    ensures listed (from_chars t).bytes 0 == t
+    proof
+        match t
+            []        ->
+                have string.from_chars_nil
+            c :: rest ->
+                have string.from_chars_cons c rest
+                have string.from_char_bytes c
+                have listed_shift (string.from_char c).bytes (from_chars rest).bytes 0
+                have listed_chars rest
+
+# Whether `rest` doesn't start with a digit (a hexadecimal one if `hex`).
+fn stops hex rest -> r : hex~Bool, rest~List U8, r~Bool
+    match rest
+        []    -> True
+        x :: _ -> not (accepts hex x)
+
+# A run of digits ends where they do.
+lemma run_stops hex rest : hex~Bool, rest~List U8, stops hex rest
+    ensures run hex rest == ([], rest)
+    proof
+        match rest
+            []     -> auto
+            _ :: _ -> auto
+
+# `octet` reads back an octet `dec_onto` writes.
+lemma octet_onto n rest : n~Nat, n < 256, rest~List U8, stops False rest
+    ensures octet (dec_onto n rest) == Some (n, rest)
+    proof
+        have run_stops False rest
+
+# `quad` reads back the four octets `dotted_onto` writes.
+lemma quad_onto q rest : q~List U8, list.length q == 4, rest~List U8, stops False rest
+    ensures quad (dotted_onto q rest) == Some (q, rest)
+    proof
+        match q
+            [a, b, c, d] ->
+                have octet_onto d rest
+                have octet_onto c ('.' :: dec_onto d rest)
+                have octet_onto b ('.' :: dec_onto c ('.' :: dec_onto d rest))
+                have octet_onto a ('.' :: dec_onto b ('.' :: dec_onto c ('.' :: dec_onto d rest)))
+            _            -> auto
+
+# Whether `rest` may follow a group: nothing, `:` or `%`.
+fn after_group rest -> r : rest~List U8, r~Bool
+    match rest
+        []     -> True
+        x :: _ -> x == ':' or x == '%'
+
+# A digit `hex_digit` writes is one, worth what it was written for.
+lemma hex_digit_value d : d~Nat, d < 16
+    ensures is_hex (hex_digit d) and digit_value (hex_digit d) == d and hex_digit d != ':'
+    proof
+        auto
+
+# A run of hexadecimal digits reads a group `hex_onto` writes.
+lemma run_hex g rest : g~Nat, g < 65536, rest~List U8, stops True rest
+    ensures run True (hex_onto g rest) == (hex_onto g [], rest)
+        and hex_from 0 (hex_onto g []) == g
+        and list.length (hex_onto g []) >= 1 and list.length (hex_onto g []) <= 4
+    proof
+        have run_stops True rest
+        have hex_digit_value (g % 16)
+        if g < 16
+            have hex_digit_value g
+        else if g < 256
+            have hex_digit_value (g / 16)
+        else if g < 4096
+            have hex_digit_value (g / 16 % 16)
+            have hex_digit_value (g / 256)
+        else
+            have hex_digit_value (g / 16 % 16)
+            have hex_digit_value (g / 256 % 16)
+            have hex_digit_value (g / 4096)
+            let h0 = hex_digit (g % 16)
+            let h1 = hex_digit (g / 16 % 16)
+            let h2 = hex_digit (g / 256 % 16)
+            let h3 = hex_digit (g / 4096)
+            have run True (h0 :: rest) == ([h0], rest)
+            have run True (h1 :: h0 :: rest) == ([h1, h0], rest)
+            have run True (h2 :: h1 :: h0 :: rest) == ([h2, h1, h0], rest)
+            have run True (h3 :: h2 :: h1 :: h0 :: rest) == ([h3, h2, h1, h0], rest)
+            have g / 256 == g / 4096 * 16 + g / 256 % 16
+            have g / 16 == g / 256 * 16 + g / 16 % 16
+            have g == g / 16 * 16 + g % 16
+            have hex_from 0 [h3, h2, h1, h0] == ((g / 4096 * 16 + g / 256 % 16) * 16 + g / 16 % 16) * 16 + g % 16
+
+# `element` reads back a group `hex_onto` writes.
+lemma element_hex g rest : g~Nat, g < 65536, rest~List U8, after_group rest
+    ensures element (hex_onto g rest) == Some ([g / 256, g % 256], rest)
+    proof
+        have run_hex g rest
+
+# `element` reads back an IPv4 address `dotted_onto` writes.
+lemma element_dotted q rest : q~List U8, list.length q == 4, rest~List U8, after_group rest
+    ensures element (dotted_onto q rest) == Some (q, rest)
+    proof
+        have quad_onto q rest
+        match q
+            [a, b, c, d] ->
+                have run_stops True ('.' :: dec_onto b ('.' :: dec_onto c ('.' :: dec_onto d rest)))
+            _            -> auto
+
+# Whether `rest` may end an address: nothing, or a zone after `%`.
+fn ends rest -> r : rest~List U8, r~Bool
+    match rest
+        []     -> True
+        x :: _ -> x == '%'
+
+# The zone's digits that `pieces` finds in `rest`.
+fn zone_of rest -> r : rest~List U8, r~Option (List U8)
+    match rest
+        '%' :: z -> Some z
+        _        -> None
+
+# A group's text starts with a digit, not `:`.
+lemma hex_head g rest : g~Nat, g < 65536, rest~List U8
+    ensures match hex_onto g rest
+        x :: _ -> x != ':'
+        []     -> False
+    proof
+        if g < 16
+            have hex_digit_value g
+        else if g < 256
+            have hex_digit_value (g / 16)
+        else if g < 4096
+            have hex_digit_value (g / 256)
+        else
+            have hex_digit_value (g / 4096)
+
+# So does the text of groups.
+lemma groups_head bs rest : bs~List U8, list.length bs >= 2, rest~List U8
+    ensures match groups_onto bs rest
+        x :: _ -> x != ':'
+        []     -> False
+    proof
+        match bs
+            a :: b :: more ->
+                have hex_head (a * 256 + b) rest
+                have hex_head (a * 256 + b) (':' :: groups_onto more rest)
+            _              -> auto
+
+# `pieces` reads back the groups `groups_onto` writes at the end of an address.
+lemma pieces_end bs rest : bs~List U8, list.length bs >= 2, list.length bs % 2 == 0, rest~List U8, ends rest
+    ensures pieces (groups_onto bs rest) == Some (End bs (zone_of rest))
+    proof
+        match bs
+            a :: b :: more ->
+                let g = a * 256 + b
+                have g / 256 == a and g % 256 == b
+                if more == []
+                    have element_hex g rest
+                    have bs == [a, b]
+                else
+                    have element_hex g (':' :: groups_onto more rest)
+                    have groups_head more rest
+                    have pieces_end more rest
+            _              -> auto
+
+# `pieces` reads back the groups `groups_onto` writes before `::`.
+lemma pieces_gap bs after : bs~List U8, list.length bs >= 2, list.length bs % 2 == 0, after~List U8
+    ensures pieces (groups_onto bs (':' :: ':' :: after)) == Some (Gap bs after)
+    proof
+        match bs
+            a :: b :: more ->
+                let g = a * 256 + b
+                have g / 256 == a and g % 256 == b
+                if more == []
+                    have element_hex g (':' :: ':' :: after)
+                    have bs == [a, b]
+                else
+                    have element_hex g (':' :: groups_onto more (':' :: ':' :: after))
+                    have groups_head more (':' :: ':' :: after)
+                    have pieces_gap more after
+            _              -> auto
+
+# Whether every byte of `ds` is a digit (a hexadecimal one if `hex`).
+fn all_accept hex ds -> r : hex~Bool, ds~List U8, r~Bool
+    match ds
+        []        -> True
+        d :: rest -> accepts hex d and all_accept hex rest
+
+# A run of digits takes digits to the end.
+lemma run_all hex ds : hex~Bool, ds~List U8, all_accept hex ds
+    ensures run hex ds == (ds, [])
+    proof
+        match ds
+            []        -> auto
+            _ :: rest -> have run_all hex rest
+
+# `decimal_onto` writes digits.
+lemma decimal_digits n acc : n~Nat, acc~List U8, all_accept False acc
+    ensures all_accept False (decimal_onto n acc) and decimal_onto n acc != []
+    proof
+        if n < 10
+            auto
+        else
+            have decimal_digits (n / 10) ('0' + n % 10 :: acc)
+
+# `decimal_onto` writes the digits, then `acc`.
+lemma decimal_split n acc : n~Nat, acc~List U8
+    ensures decimal_onto n acc == decimal_onto n [] ++ acc
+    proof
+        if n < 10
+            auto
+        else
+            let d = '0' + n % 10
+            have decimal_split (n / 10) (d :: acc)
+            have decimal_split (n / 10) [d]
+            have list.append_assoc (decimal_onto (n / 10) []) [d] acc
+
+# Reading digits after more digits.
+lemma dec_append a xs ys : a~Nat, xs~List U8, ys~List U8
+    ensures dec_from a (xs ++ ys) == dec_from (dec_from a xs) ys
+    proof
+        match xs
+            []        -> auto
+            x :: rest -> have dec_append (a * 10 + digit_value x) rest ys
+
+# `dec_from` reads back what `decimal_onto` writes.
+lemma decimal_value n : n~Nat
+    ensures dec_from 0 (decimal_onto n []) == n
+    proof
+        if n < 10
+            auto
+        else
+            let d = '0' + n % 10
+            have decimal_split (n / 10) [d]
+            have dec_append 0 (decimal_onto (n / 10) []) [d]
+            have decimal_value (n / 10)
+
+# `with_zone` reads back the zone `zone_onto` writes.
+lemma zone_back bs zone : bs~List U8, zone~U32
+    ensures with_zone bs (zone_of (zone_onto zone [])) == Some (bs, zone)
+    proof
+        if zone == 0
+            auto
+        else
+            have decimal_digits zone []
+            have run_all False (decimal_onto zone [])
+            have decimal_value zone
+
+# `k` zero bytes that start `ys`, and the rest of `ys`, are `ys`.
+lemma zeros_back k ys : k~Nat, ys~List U8, zeros_first k ys
+    ensures zeros k ++ list.drop k ys == ys
+    proof
+        if k == 0
+            auto
+        else
+            match ys
+                _ :: rest -> have zeros_back (k - 1) rest
+                []        -> auto
+
+# Dropping `a`, then `b`, drops `a + b`.
+lemma drop_drop a b xs : a~Nat, b~Nat, xs~List U8
+    ensures list.drop (a + b) xs == list.drop b (list.drop a xs)
+    proof
+        if a == 0
+            auto
+        else
+            match xs
+                _ :: rest -> have drop_drop (a - 1) b rest
+                []        -> auto
+
+# The bytes before a run of zero groups, the zeros, and the bytes after it
+# are the address.
+lemma gap_back bs s l : bs~List U8, s~Nat, l~Nat, zero_run bs (Some (s, l))
+    ensures list.take (2 * s) bs ++ (zeros (2 * l) ++ list.drop (2 * (s + l)) bs) == bs
+    proof
+        let after = list.drop (2 * s) bs
+        have zeros_back (2 * l) after
+        have drop_drop (2 * s) (2 * l) bs
+        have list.take_drop (2 * s) bs
+
+# `pieces` reads back an IPv4 address `dotted_onto` writes at the end.
+lemma pieces_dotted q rest : q~List U8, list.length q == 4, rest~List U8, ends rest
+    ensures pieces (dotted_onto q rest) == Some (End q (zone_of rest))
+    proof
+        have element_dotted q rest
+
+# After `::`, `after_gap` reads back the groups `groups_onto` writes.
+lemma after_gap_back h tl z : h~List U8, tl~List U8, list.length tl % 2 == 0, z~List U8, ends z
+    ensures after_gap h (groups_onto tl z) == filled h tl (zone_of z)
+    proof
+        if list.length tl >= 2
+            have pieces_end tl z
+            have groups_head tl z
+        else
+            match tl
+                []     -> auto
+                _ :: _ -> auto
+
+# What `ip_of` needs of an IPv6 address's text: `v6_of` reads it back, and
+# it doesn't read as an IPv4 address.
+fn v6_reads xs bs zone -> r : xs~List U8, bs~List U8, zone~U32, r~Bool
+    let quad = match element xs
+        Some (q, []) -> list.length q == 4
+        _            -> False
+    v6_of xs == Some (bs, zone) and not quad
+
+# An IPv4 address's text starts with a digit, not `:`.
+lemma dotted_head q rest : q~List U8, list.length q == 4, rest~List U8
+    ensures match dotted_onto q rest
+        x :: _ -> x != ':'
+        []     -> False
+    proof
+        match q
+            [a, b, c, d] ->
+                have a < 10 or (a < 100 and a / 10 < 10) or a / 100 < 10
+            _            -> auto
+
+# An IPv4-mapped address's text reads back.
+lemma mapped_back bs zone : bs~List U8, list.length bs == 16, list.take 12 bs == MAPPED, zone~U32
+    ensures v6_reads (v6_onto bs (zone_onto zone [])) bs zone
+    proof
+        let z = zone_onto zone []
+        let q = list.drop 12 bs
+        let d = dotted_onto q z
+        let f = 'f'
+        let text = f :: f :: f :: f :: ':' :: d
+        have hex_onto 65535 (':' :: d) == text
+        have element_hex 65535 (':' :: d)
+        have dotted_head q z
+        have pieces_dotted q z
+        have pieces text == Some (End ([255, 255] ++ q) (zone_of z))
+        have v6_onto bs z == ':' :: ':' :: text
+        have after_gap [] text == filled [] ([255, 255] ++ q) (zone_of z)
+        have v6_of (':' :: ':' :: text) == after_gap [] text
+        have list.take_drop 12 bs
+        have zeros 10 ++ ([255, 255] ++ q) == MAPPED ++ q
+        have zone_back bs zone
+        have run_stops True (':' :: ':' :: text)
+
+# An IPv6 address's text reads back.
+lemma v6_back bs zone : bs~List U8, list.length bs == 16, zone~U32
+    ensures v6_reads (v6_onto bs (zone_onto zone [])) bs zone
+    proof
+        let z = zone_onto zone []
+        have zone_back bs zone
+        if list.take 12 bs == MAPPED
+            have mapped_back bs zone
+        else
+            match gap bs 0 None
+                None        ->
+                    have v6_onto bs z == groups_onto bs z
+                    have pieces_end bs z
+                    have groups_head bs z
+                    have v6_of (groups_onto bs z) == with_zone bs (zone_of z)
+                    match bs
+                        a :: b :: more ->
+                            have more != []
+                            have groups_onto bs z == hex_onto (a * 256 + b) (':' :: groups_onto more z)
+                            have element_hex (a * 256 + b) (':' :: groups_onto more z)
+                        _              -> auto
+                Some (s, l) ->
+                    let h = list.take (2 * s) bs
+                    let tl = list.drop (2 * (s + l)) bs
+                    let t = groups_onto tl z
+                    have zero_run bs (Some (s, l))
+                    have list.length tl + 2 * (s + l) == 16 and list.length h == 2 * s
+                    have v6_onto bs z == groups_onto h (':' :: ':' :: t)
+                    have gap_back bs s l
+                    have after_gap_back h tl z
+                    have filled h tl (zone_of z) == with_zone bs (zone_of z)
+                    if s == 0
+                        have h == []
+                        have run_stops True (':' :: ':' :: t)
+                        have v6_of (':' :: ':' :: t) == after_gap [] t
+                        have groups_onto h (':' :: ':' :: t) == ':' :: ':' :: t
+                        have element (':' :: ':' :: t) == None
+                    else
+                        have pieces_gap h t
+                        have groups_head h (':' :: ':' :: t)
+                        have v6_of (groups_onto h (':' :: ':' :: t)) == after_gap h t
+                        match h
+                            a :: b :: more ->
+                                if more == []
+                                    have element_hex (a * 256 + b) (':' :: ':' :: t)
+                                else
+                                    have element_hex (a * 256 + b) (':' :: groups_onto more (':' :: ':' :: t))
+                            _              -> auto
 
 # ── Connections ──────────────────────────────────────────────────────────────
 
