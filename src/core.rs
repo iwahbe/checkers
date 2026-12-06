@@ -202,13 +202,16 @@ pub enum Tm {
 }
 
 /// A value a counterexample shows without code for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum Shown {
     /// A function the model gives no table for: `<function>` (§11).
     Function,
     /// A value no program builds, or of another package's private type
     /// (§6 rule 9): `…`.
     Elided,
+    /// A bag, its values in value order, each as many times as it is
+    /// there: `<Bag {1, 3, 3}>` (§11).
+    Bag(Rc<[Tm]>),
 }
 
 #[derive(Debug)]
@@ -3229,6 +3232,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
         Tm::Error => "_".into(),
         Tm::Shown(Shown::Function) => "<function>".into(),
         Tm::Shown(Shown::Elided) => "…".into(),
+        Tm::Shown(Shown::Bag(xs)) => format!("<Bag {{{}}}>", xs.iter().map(|x| show_prec(g, ns, x, 0)).collect::<Vec<_>>().join(", ")),
     }
 }
 

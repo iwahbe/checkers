@@ -3231,6 +3231,14 @@ impl<'a> Builder<'a> {
             }
             let ts = self.alias_terms(env, &ty, x, xs);
             add(&mut out, ts);
+            // A bag counts finitely many values, none a negative number of
+            // times: it is some list's (§7.3). Of a value the program has,
+            // not as a guard, where it would be an existential.
+            if let (Sort::Bag(es), Some(_), false) = (xs, inside.as_ref(), self.in_def) {
+                if let Ok(t) = self.bag_list(es, x) {
+                    out.push(t);
+                }
+            }
         }
         // Its shape: through the aliases it is written with.
         let shape = match ty.head() {
@@ -5735,7 +5743,14 @@ impl<'a> Builder<'a> {
                 let f = self.ensure_bag_of(&elem)?;
                 return Ok((format!("({f} {})", vals.join(" ")), Sort::Bag(Box::new(elem))));
             }
-            Some(Exact::BagCount) => return Ok((format!("(select {} {})", vals[1], vals[0]), Sort::Int)),
+            Some(Exact::BagCount) => {
+                // A count is a `Nat`, as at a call of any function giving
+                // one: Z3's array could count a value negatively, a
+                // program's bag can't.
+                let app = format!("(select {} {})", vals[1], vals[0]);
+                self.nat_fact(&app);
+                return Ok((app, Sort::Int));
+            }
             Some(Exact::BagSum) => {
                 let elem = tys.first().cloned().unwrap_or(Sort::Int);
                 return Ok((format!("((_ map (+ (Int Int) Int)) {} {})", vals[0], vals[1]), Sort::Bag(Box::new(elem))));
@@ -5912,6 +5927,18 @@ impl<'a> Builder<'a> {
             }
         }
         Ok((app, rs))
+    }
+
+    /// That the bag `x`, of values of sort `elem`, is a list's: `bag.of`
+    /// of the list `bag.list` gives for it.
+    fn bag_list(&mut self, elem: &Sort, x: &str) -> Tx<String> {
+        let of = self.ensure_bag_of(elem)?;
+        let es = elem.render(self.e);
+        let Some(list) = self.e.g.well_known.list else { return out("no lists") };
+        let name = if *elem == Sort::Int { "|bag.list|".to_string() } else { sym(&format!("bag.list<{es}>")) };
+        let l = ty_sym(self.e, list);
+        self.funs.entry(name.clone()).or_insert_with(|| format!("(declare-fun {name} ((Array {es} Int)) ({l} {es}))"));
+        Ok(format!("(= {x} ({of} ({name} {x})))"))
     }
 
     /// `bag.of` on lists of `elem` (#553, #625).
