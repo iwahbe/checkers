@@ -5309,7 +5309,13 @@ impl<'a> Builder<'a> {
     }
 
     fn def_app(&mut self, env: &[Ent], d: DefId, args: &[(Tm, Mult)]) -> Tx<(String, Sort)> {
-        if args.iter().any(|(a, m)| *m != Mult::Zero && matches!(a, Tm::Lam(..))) {
+        // Only a lambda that would be a function value (one that mentions
+        // the variables around it): a closed one picks a specialized copy
+        // of the function (`known_fun`), one definition however many
+        // calls give it, where writing the body out at each call would
+        // make the query grow with the calls.
+        let n = env.len();
+        if args.iter().any(|(a, m)| *m != Mult::Zero && matches!(a, Tm::Lam(..)) && !closed(&self.zonk(n, a), 0)) {
             if let Some(r) = self.unfolded_at_lambda(env, d, args)? {
                 return Ok(r);
             }
