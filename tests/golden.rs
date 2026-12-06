@@ -78,9 +78,10 @@
 //!     cargo test --release --test golden -- --list            # every case
 //!
 //! `--skip`, `--test-threads` (or RUST_TEST_THREADS; default: one per core)
-//! and `--ignored` work too. The cases run in parallel, the longest first.
-//! `checkers` is built once per run, by the first case that needs it, only if
-//! one is selected; the others that need it wait for it. Each `ckc` the cases
+//! and `--ignored` work too. A filter matches `formatted/tests/types/…` too,
+//! which runs `checkers`; `--skip formatted/` leaves those out. The cases run
+//! in parallel, the longest first. `checkers` is built once per run, as it
+//! starts and only if a selected case runs it; those cases wait for it. Each `ckc` the cases
 //! start proves its own modules from scratch (CHECKERS_NO_CACHE) and shares the
 //! standard library's proofs with the others: one directory per run
 //! (CHECKERS_STD_CACHE, for the tests only).
@@ -319,8 +320,8 @@ fn tree(name: &str, text: &str) -> Option<String> {
     c.diags.is_empty().then(|| checkers::syntax::print::module(&c.module))
 }
 
-/// The build tool (M11, #586), built from tools/checkers.ck by the first
-/// case that needs it, once per run; the cases that need it wait for it.
+/// The build tool (M11, #586), built from tools/checkers.ck once per run, as
+/// the run starts, if a selected case needs it; those cases wait for it.
 static TOOL: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
 
 fn tool_path() -> PathBuf {
@@ -347,14 +348,6 @@ fn tool() -> Result<&'static Path, &'static str> {
         }
     });
     built.as_ref().map(|p| p.as_path()).map_err(|e| e.as_str())
-}
-
-/// A case that runs `checkers`: it fails if `checkers` doesn't build.
-fn with_tool(case: impl FnOnce(&Path) -> Vec<String>) -> Vec<String> {
-    match tool() {
-        Ok(exe) => case(exe),
-        Err(_) => vec!["── `checkers` did not build (compiled/tools/checkers says why) ──".into()],
-    }
 }
 
 fn fmt(exe: &Path, text: &[u8], root: &Path) -> std::process::Output {
@@ -575,7 +568,18 @@ fn main() -> std::process::ExitCode {
     let std_cache = RemovedDir(std::env::temp_dir().join(format!("checkers-golden-std-{}", std::process::id())));
     std::env::set_var("CHECKERS_STD_CACHE", &std_cache.0);
 
-    let conclusion = libtest_mimic::run(&args, cases());
+    // `checkers` is built once, as the run starts, if a case that runs it
+    // is to run.
+    let cases = cases();
+    let needed = !args.list && cases.trials.iter().any(|t| cases.tool.contains(t.name()) && !args.is_filtered_out(t) && !args.is_ignored(t));
+    let build = needed.then(|| std::thread::spawn(|| {
+        let _ = tool();
+    }));
+
+    let conclusion = libtest_mimic::run(&args, cases.trials);
+    if let Some(build) = build {
+        let _ = build.join();
+    }
     if let Some(Ok(exe)) = TOOL.get() {
         let _ = fs::remove_file(exe);
     }
@@ -586,22 +590,43 @@ fn main() -> std::process::ExitCode {
     conclusion.exit_code()
 }
 
-/// Every case, the longest first: the threads take them in this order.
-fn cases() -> Vec<Trial> {
+/// The cases, in the order the threads take them, and which run `checkers`.
+#[derive(Default)]
+struct Cases {
+    trials: Vec<Trial>,
+    tool: std::collections::HashSet<String>,
+}
+
+impl Cases {
+    fn push(&mut self, name: impl Into<String>, run: impl FnOnce() -> Vec<String> + Send + 'static) {
+        self.trials.push(case(name, run));
+    }
+
+    /// A case that runs `checkers`: it fails if `checkers` doesn't build.
+    fn push_tool(&mut self, name: impl Into<String>, run: impl FnOnce(&Path) -> Vec<String> + Send + 'static) {
+        let name = name.into();
+        self.tool.insert(name.clone());
+        self.push(name, move || match tool() {
+            Ok(exe) => run(exe),
+            Err(_) => vec!["── `checkers` did not build (compiled/tools/checkers says why) ──".into()],
+        });
+    }
+}
+
+/// Every case, the longest first: the threads take them in this order. The
+/// cases that run `checkers` wait for its build, which starts with the run
+/// (on a thread of its own), so the longest of them start once the threads
+/// have done about as much work as the build takes.
+fn cases() -> Cases {
     let root: &'static Path = Path::new(ROOT);
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
     let name = |p: &Path| p.strip_prefix(root.join("tests")).unwrap_or(p).with_extension("").display().to_string();
-    let mut cases = Vec::new();
-
-    // The build tool (M11, #586): it builds with every operation on values
-    // known when compiling computed then (§8.9). The cases that use it wait
-    // for its build, so it starts first.
-    cases.push(case("compiled/tools/checkers", || tool().err().map(String::from).into_iter().collect()));
+    let mut cases = Cases::default();
 
     // Stress tests: every run on many threads must give the same result.
     let runs: usize = std::env::var("CHECKERS_STRESS_RUNS").ok().and_then(|n| n.parse().ok()).unwrap_or(10).max(1);
     for path in files_with(&root.join("tests").join("stress"), "args") {
-        cases.push(case(name(&path), move || {
+        cases.push(name(&path), move || {
             let mut failures = Vec::new();
             // Exercise the JIT too, then stress the scheduler without
             // checking and compiling the same source on every repetition.
@@ -625,22 +650,16 @@ fn cases() -> Vec<Trial> {
                 compare_as(root, &path, &path.with_extension("out"), &seen[0], update, &mut failures);
             }
             failures
-        }));
-    }
-
-    // The site, the README and the standard library's documentation: their
-    // links resolve and their code compiles (and runs) with no warnings (#642 e).
-    for (i, (case_name, what)) in [("literate/site", "site/"), ("literate/README", "README.md"), ("literate/stdlib", "the standard library's documentation")].into_iter().enumerate() {
-        cases.push(case(case_name, move || with_tool(|exe| literate_clean(exe, root, i, what))));
+        });
     }
 
     // The standard library's own lemmas and postconditions are proven too.
-    cases.push(case("stdlib", || {
+    cases.push("stdlib", || {
         let stdlib = checkers::check_stdlib();
         if stdlib.is_empty() { vec![] } else { vec![format!("── the standard library must verify ──\n{stdlib}")] }
-    }));
+    });
 
-    cases.push(case("tools/checkers", move || {
+    cases.push("tools/checkers", move || {
         let tools = root.join("tools");
         let c = checkers::check_in("checkers.ck", &fs::read_to_string(tools.join("checkers.ck")).unwrap(), &tools);
         let mut failures = if c.diags.is_empty() { vec![] } else { vec![format!("── tools/checkers.ck must be clean ──\n{}", c.report())] };
@@ -648,21 +667,27 @@ fn cases() -> Vec<Trial> {
             failures.push(format!("── tools/checkers.ck: {} terms left out of proofs for a type error, with none reported (a checkers bug) ──", c.ill_sorted));
         }
         failures
-    }));
+    });
+
+    // The site, the README and the standard library's documentation: their
+    // links resolve and their code compiles (and runs) with no warnings (#642 e).
+    for (i, (case_name, what)) in [("literate/site", "site/"), ("literate/README", "README.md"), ("literate/stdlib", "the standard library's documentation")].into_iter().enumerate() {
+        cases.push_tool(case_name, move |exe| literate_clean(exe, root, i, what));
+    }
 
     for mode in ["parse", "check", "types", "stage"] {
         for path in ck_files(&root.join("tests").join(mode)) {
-            cases.push(case(name(&path), move || {
+            cases.push(name(&path), move || {
                 let mut failures = Vec::new();
                 compare_as(root, &path, &path.with_extension("out"), &run(&path, mode), update, &mut failures);
                 failures
-            }));
+            });
         }
     }
 
     // `ckc complete` (§15.5, #626): each `‸` in the file is a cursor.
     for path in ck_files(&root.join("tests").join("complete")) {
-        cases.push(case(name(&path), move || {
+        cases.push(name(&path), move || {
             let mut failures = Vec::new();
             let rel = path.strip_prefix(root).unwrap().to_string_lossy().to_string();
             let marked = fs::read_to_string(&path).unwrap();
@@ -695,12 +720,12 @@ fn cases() -> Vec<Trial> {
             }
             compare(root, &path.with_extension("out"), &actual, update, &mut failures);
             failures
-        }));
+        });
     }
 
     // `ckc check --json` (§15.5).
     for path in ck_files(&root.join("tests").join("json")) {
-        cases.push(case(name(&path), move || {
+        cases.push(name(&path), move || {
             let mut failures = Vec::new();
             let rel = path.strip_prefix(root).unwrap().to_string_lossy().to_string();
             let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"));
@@ -716,22 +741,22 @@ fn cases() -> Vec<Trial> {
                 + &String::from_utf8_lossy(&out.stderr);
             compare_as(root, &path, &path.with_extension("out"), &actual, update, &mut failures);
             failures
-        }));
+        });
     }
 
     let run_dir = root.join("tests").join("run");
     for path in files_with(&run_dir, "args") {
-        cases.push(case(name(&path), move || {
+        cases.push(name(&path), move || {
             let mut failures = Vec::new();
             compare_as(root, &path, &path.with_extension("out"), &run_native(&path, 1), update, &mut failures);
             failures
-        }));
+        });
     }
 
     // Every program in tests/run/ and tests/stress/ is run by a case: a
     // `.ck` file no `.args` names on its first line would never be run.
     for dir in ["run", "stress"] {
-        cases.push(case(format!("programs/{dir}"), move || {
+        cases.push(format!("programs/{dir}"), move || {
             let dir = root.join("tests").join(dir);
             let run: Vec<PathBuf> = files_with(&dir, "args")
                 .iter()
@@ -742,13 +767,13 @@ fn cases() -> Vec<Trial> {
                 .filter(|ck| !run.contains(&ck.canonicalize().unwrap()))
                 .map(|ck| format!("── {}: no `.args` runs it (a module the cases import goes in a subdirectory) ──", ck.strip_prefix(root).unwrap().display()))
                 .collect()
-        }));
+        });
     }
 
     // Executables (`ckc build`): built, then run like a run case.
     for (args_name, program) in [("wc_stdin", "examples/wc.ck"), ("behaviours", "tests/run/behaviours.ck")] {
         let run_dir = run_dir.clone();
-        cases.push(case(format!("built/{args_name}"), move || {
+        cases.push(format!("built/{args_name}"), move || {
             let exe = Removed(std::env::temp_dir().join(format!("checkers-golden-{}-{args_name}", std::process::id())));
             let built = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
                 .env("CHECKERS_NO_CACHE", "1")
@@ -784,13 +809,13 @@ fn cases() -> Vec<Trial> {
             );
             let expected = fs::read_to_string(args_path.with_extension("out")).unwrap_or_default();
             if actual == expected { vec![] } else { vec![format!("── built {program} ──\n--- expected\n{expected}\n--- actual\n{actual}")] }
-        }));
+        });
     }
 
     for dir in ["examples", "bench"] {
         for path in ck_files(&root.join(dir)) {
             let file = path.file_name().unwrap().to_string_lossy().to_string();
-            cases.push(case(format!("{dir}/{}", path.file_stem().unwrap().to_string_lossy()), move || {
+            cases.push(format!("{dir}/{}", path.file_stem().unwrap().to_string_lossy()), move || {
                 let text = fs::read_to_string(&path).unwrap();
                 let c = checkers::check_in(&file, &text, &root.join(dir));
                 let mut failures = if c.diags.is_empty() { vec![] } else { vec![format!("── {dir}/{file} must be clean ──\n{}", c.report())] };
@@ -799,7 +824,7 @@ fn cases() -> Vec<Trial> {
                     failures.push(format!("── {dir}/{file}: {} terms left out of proofs for a type error, with none reported (a checkers bug) ──", c.ill_sorted));
                 }
                 failures
-            }));
+            });
         }
     }
 
@@ -811,7 +836,7 @@ fn cases() -> Vec<Trial> {
                 continue;
             }
             let stem = path.file_stem().unwrap().to_string_lossy().to_string();
-            cases.push(case(format!("compiled/{dir}/{stem}"), move || {
+            cases.push(format!("compiled/{dir}/{stem}"), move || {
                 let exe = Removed(std::env::temp_dir().join(format!("checkers-golden-{}-compiled-{dir}-{stem}", std::process::id())));
                 let built = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
                     .env("CHECKERS_NO_CACHE", "1")
@@ -825,39 +850,35 @@ fn cases() -> Vec<Trial> {
                     .output()
                     .expect("run ckc build");
                 if built.status.success() { vec![] } else { vec![format!("── build {} ──\n{}", path.display(), String::from_utf8_lossy(&built.stderr))] }
-            }));
+            });
         }
     }
 
     // `checkers fmt -` and `checkers` commands give their golden output.
     for path in ck_files(&root.join("tests").join("fmt")) {
-        cases.push(case(name(&path), move || {
-            with_tool(|exe| {
-                let mut failures = Vec::new();
-                let actual = shown(&fmt(exe, &fs::read(&path).unwrap(), root));
-                compare(root, &path.with_extension("out"), &actual, update, &mut failures);
-                failures
-            })
-        }));
+        cases.push_tool(name(&path), move |exe| {
+            let mut failures = Vec::new();
+            let actual = shown(&fmt(exe, &fs::read(&path).unwrap(), root));
+            compare(root, &path.with_extension("out"), &actual, update, &mut failures);
+            failures
+        });
     }
     for path in files_with(&root.join("tests").join("tool"), "args") {
-        cases.push(case(name(&path), move || {
-            with_tool(|exe| {
-                let mut failures = Vec::new();
-                let mut actual = String::new();
-                for line in fs::read_to_string(&path).unwrap().lines() {
-                    let (tool, rest) = match line.strip_prefix("ckc ") {
-                        Some(rest) => ("ckc", rest),
-                        None => ("checkers", line),
-                    };
-                    let program = if tool == "ckc" { Path::new(env!("CARGO_BIN_EXE_ckc")) } else { exe };
-                    let args: Vec<&str> = rest.split_whitespace().collect();
-                    actual += &format!("$ {tool} {rest}\n{}", shown(&run_with(program, &args, b"", root)));
-                }
-                compare(root, &path.with_extension("out"), &actual, update, &mut failures);
-                failures
-            })
-        }));
+        cases.push_tool(name(&path), move |exe| {
+            let mut failures = Vec::new();
+            let mut actual = String::new();
+            for line in fs::read_to_string(&path).unwrap().lines() {
+                let (tool, rest) = match line.strip_prefix("ckc ") {
+                    Some(rest) => ("ckc", rest),
+                    None => ("checkers", line),
+                };
+                let program = if tool == "ckc" { Path::new(env!("CARGO_BIN_EXE_ckc")) } else { exe };
+                let args: Vec<&str> = rest.split_whitespace().collect();
+                actual += &format!("$ {tool} {rest}\n{}", shown(&run_with(program, &args, b"", root)));
+            }
+            compare(root, &path.with_extension("out"), &actual, update, &mut failures);
+            failures
+        });
     }
 
     // Documentation (§15.6): a package's `ckc doc` lines and the pages
@@ -867,18 +888,16 @@ fn cases() -> Vec<Trial> {
     docs.sort();
     for dir in docs {
         let doc_dir = doc_dir.clone();
-        cases.push(case(name(&dir), move || with_tool(|exe| doc_case(exe, root, &doc_dir, &dir, update))));
+        cases.push_tool(name(&dir), move |exe| doc_case(exe, root, &doc_dir, &dir, update));
     }
 
     for path in files_with(&root.join("tests").join("lsp"), "session") {
-        cases.push(case(name(&path), move || {
-            with_tool(|exe| {
-                let mut failures = Vec::new();
-                let actual = lsp_session(exe, root, &path);
-                compare(root, &path.with_extension("out"), &actual, update, &mut failures);
-                failures
-            })
-        }));
+        cases.push_tool(name(&path), move |exe| {
+            let mut failures = Vec::new();
+            let actual = lsp_session(exe, root, &path);
+            compare(root, &path.with_extension("out"), &actual, update, &mut failures);
+            failures
+        });
     }
 
     // The repository: formatted where it should be; everywhere, formatting
@@ -889,8 +908,14 @@ fn cases() -> Vec<Trial> {
     }
     for path in all {
         let rel = path.strip_prefix(root).unwrap().display().to_string();
-        cases.push(case(format!("formatted/{rel}"), move || with_tool(|exe| formatted(exe, root, &path))));
+        cases.push_tool(format!("formatted/{rel}"), move |exe| formatted(exe, root, &path));
     }
+
+    // The build tool (M11, #586): it builds with every operation on values
+    // known when compiling computed then (§8.9). Last, since it waits for
+    // the build.
+    cases.tool.insert("compiled/tools/checkers".into());
+    cases.push("compiled/tools/checkers", || tool().err().map(String::from).into_iter().collect());
 
     cases
 }
