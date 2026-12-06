@@ -25,7 +25,7 @@ error[E0450]: cannot prove lemma `in_record_ne`
    |
 49 |     ensures h != Handler h.name h.run
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^ `h != Handler h.name h.run`
-   = note: no counterexample: the one Z3 found holds array elements that are not values of their type, and it found none that are
+   = note: counterexample: h = Handler "\u{2}" (\x -> 2)
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `in_array_ne`
