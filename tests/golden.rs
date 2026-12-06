@@ -62,16 +62,38 @@
 //!                         and `checkers doc` give no warnings: links resolve, code
 //!                         blocks compile and run (#642).
 //!
-//! The cases run in parallel, on CHECKERS_GOLDEN_THREADS threads (default: one
-//! per core); failures are reported in the order above. Each `ckc` they start
-//! proves its own modules from scratch (CHECKERS_NO_CACHE) and shares the
-//! standard library's proofs with the others (CHECKERS_STD_CACHE, for the tests only).
+//! Each case is a test of its own (libtest-mimic), named by its file under
+//! tests/ without the extension (`types/fun_eq_domain`, `run/size`,
+//! `doc/literate`), or by what it checks: `examples/NAME` and `bench/NAME`
+//! (clean), `compiled/examples/NAME`, `compiled/bench/NAME` and
+//! `compiled/tools/checkers` (built with CHECKERS_RESIDUAL_CHECK=1),
+//! `built/NAME` (an executable run), `tools/checkers` (clean), `stdlib` (its
+//! proofs), `literate/site`, `literate/README`, `literate/stdlib`,
+//! `programs/run` and `programs/stress` (every program is some case's), and
+//! `formatted/PATH` (a .ck file's formatting). So the standard test arguments
+//! select them:
 //!
-//! `UPDATE_GOLDEN=1 cargo test --test golden` rewrites the .out files.
+//!     cargo test --release --test golden -- types/fun_eq      # names containing it
+//!     cargo test --release --test golden -- --exact run/size  # that one
+//!     cargo test --release --test golden -- --list            # every case
+//!
+//! `--skip`, `--test-threads` (or RUST_TEST_THREADS; default: one per core)
+//! and `--ignored` work too. A filter matches `formatted/tests/types/…` too,
+//! which runs `checkers`; `--skip formatted/` leaves those out. The cases run
+//! in parallel, the longest first. `checkers` is built once per run, by the
+//! first selected case that runs it; the others wait for it. Each `ckc` the cases
+//! start proves its own modules from scratch (CHECKERS_NO_CACHE) and shares the
+//! standard library's proofs with the others: one directory per run
+//! (CHECKERS_STD_CACHE, for the tests only).
+//!
+//! `UPDATE_GOLDEN=1 cargo test --test golden` rewrites the .out files (of the
+//! selected cases only, given a filter).
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+
+use libtest_mimic::{Arguments, Trial};
 
 fn files_with(dir: &Path, ext: &str) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = fs::read_dir(dir)
@@ -298,112 +320,34 @@ fn tree(name: &str, text: &str) -> Option<String> {
     c.diags.is_empty().then(|| checkers::syntax::print::module(&c.module))
 }
 
-/// The build tool (M11, #586): it builds; `checkers fmt` and `checkers`
-/// commands give their golden output; the repository is formatted. The
-/// cases that run `checkers` are added as jobs once it is built.
-fn build_tool(pool: &Pool, root: &'static Path, update: bool) -> Outcome {
-    let exe = std::env::temp_dir().join(format!("checkers-golden-{}-tool", std::process::id()));
-    let built = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
-        .env("CHECKERS_NO_CACHE", "1")
-        .env("CHECKERS_NAME_CHECK", "1")
-        .env("CHECKERS_RESIDUAL_CHECK", "1")
-        .args(["build", "tools/checkers.ck", "-o"])
-        .arg(&exe)
-        .current_dir(root)
-        .output()
-        .expect("run ckc build");
-    if !built.status.success() {
-        return (0, vec![format!("── build tools/checkers.ck ──\n{}", String::from_utf8_lossy(&built.stderr))]);
-    }
-    let exe = std::sync::Arc::new(Removed(exe));
-    let rel = |p: &Path| p.strip_prefix(root).unwrap_or(p).display().to_string();
-    // Reported in this order (keys from 2: 0 and 1 are the check and the build).
-    let mut jobs: Vec<(String, Task)> = Vec::new();
-    // Started first: the site takes longest.
-    let mut first: Vec<(String, Task)> = Vec::new();
+/// The build tool (M11, #586), built from tools/checkers.ck once per run, by
+/// the first case that needs it; the others that need it wait for it.
+static TOOL: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
 
-    for path in ck_files(&root.join("tests").join("fmt")) {
-        let exe = exe.clone();
-        jobs.push((
-            rel(&path),
-            Box::new(move |_: &Pool| {
-                let mut failures = Vec::new();
-                let actual = shown(&fmt(&exe.0, &fs::read(&path).unwrap(), root));
-                compare(root, &path.with_extension("out"), &actual, update, &mut failures);
-                (1, failures)
-            }),
-        ));
-    }
-    for path in files_with(&root.join("tests").join("tool"), "args") {
-        let exe = exe.clone();
-        jobs.push((
-            rel(&path),
-            Box::new(move |_: &Pool| {
-                let mut failures = Vec::new();
-                let mut actual = String::new();
-                for line in fs::read_to_string(&path).unwrap().lines() {
-                    let (tool, rest) = match line.strip_prefix("ckc ") {
-                        Some(rest) => ("ckc", rest),
-                        None => ("checkers", line),
-                    };
-                    let program = if tool == "ckc" { Path::new(env!("CARGO_BIN_EXE_ckc")) } else { exe.0.as_path() };
-                    let args: Vec<&str> = rest.split_whitespace().collect();
-                    actual += &format!("$ {tool} {rest}\n{}", shown(&run_with(program, &args, b"", root)));
-                }
-                compare(root, &path.with_extension("out"), &actual, update, &mut failures);
-                (1, failures)
-            }),
-        ));
-    }
+fn tool_path() -> PathBuf {
+    std::env::temp_dir().join(format!("checkers-golden-{}-tool", std::process::id()))
+}
 
-    // Documentation (§15.6): a package's `ckc doc` lines and the pages
-    // `checkers doc` writes; a site's pages and llms.txt.
-    let doc_dir = root.join("tests").join("doc");
-    let mut cases: Vec<PathBuf> = fs::read_dir(&doc_dir).map(|rd| rd.map(|e| e.unwrap().path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
-    cases.sort();
-    for case in cases {
-        let exe = exe.clone();
-        let doc_dir = doc_dir.clone();
-        jobs.push((rel(&case), Box::new(move |_: &Pool| (1, doc_case(&exe.0, root, &doc_dir, &case, update)))));
-    }
-
-    for path in files_with(&root.join("tests").join("lsp"), "session") {
-        let exe = exe.clone();
-        jobs.push((
-            rel(&path),
-            Box::new(move |_: &Pool| {
-                let mut failures = Vec::new();
-                let actual = lsp_session(&exe.0, root, &path);
-                compare(root, &path.with_extension("out"), &actual, update, &mut failures);
-                (1, failures)
-            }),
-        ));
-    }
-
-    // The repository: formatted where it should be; everywhere, formatting
-    // is a fixed point that keeps the syntax tree.
-    let mut all = Vec::new();
-    for d in ["tools", "examples", "bench", "stdlib", "tests"] {
-        ck_tree(&root.join(d), &mut all);
-    }
-    for path in all {
-        let exe = exe.clone();
-        jobs.push((rel(&path), Box::new(move |_: &Pool| formatted(&exe.0, root, &path))));
-    }
-
-    // The site, the README and the standard library's documentation: their
-    // links resolve and their code compiles (and runs) with no warnings (#642 e).
-    for (i, what) in ["site/", "README.md", "the standard library's documentation"].into_iter().enumerate() {
-        let exe = exe.clone();
-        first.push((what.to_string(), Box::new(move |_: &Pool| literate_clean(&exe.0, root, i, what))));
-    }
-
-    let n = jobs.len();
-    let keyed = |j: Vec<(String, Task)>, from: usize| j.into_iter().enumerate().map(move |(i, (name, t))| ((9, from + i), name, t));
-    let mut queue: Vec<(Key, String, Task)> = keyed(first, 2 + n).collect();
-    queue.extend(keyed(jobs, 2));
-    pool.add_first(queue);
-    (0, Vec::new())
+/// `checkers`, built if no case has built it yet; its build's errors if it fails.
+fn tool() -> Result<&'static Path, &'static str> {
+    let built = TOOL.get_or_init(|| {
+        let exe = tool_path();
+        let built = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
+            .env("CHECKERS_NO_CACHE", "1")
+            .env("CHECKERS_NAME_CHECK", "1")
+            .env("CHECKERS_RESIDUAL_CHECK", "1")
+            .args(["build", "tools/checkers.ck", "-o"])
+            .arg(&exe)
+            .current_dir(ROOT)
+            .output()
+            .expect("run ckc build");
+        if built.status.success() {
+            Ok(exe)
+        } else {
+            Err(format!("── build tools/checkers.ck ──\n{}", String::from_utf8_lossy(&built.stderr)))
+        }
+    });
+    built.as_ref().map(|p| p.as_path()).map_err(|e| e.as_str())
 }
 
 fn fmt(exe: &Path, text: &[u8], root: &Path) -> std::process::Output {
@@ -471,7 +415,7 @@ fn doc_case(exe: &Path, root: &Path, doc_dir: &Path, case: &Path, update: bool) 
 /// One `.ck` file of the repository: formatting it twice changes nothing
 /// more, keeps its syntax tree, and, where the repository must be
 /// formatted, changes nothing at all.
-fn formatted(exe: &Path, root: &Path, path: &Path) -> Outcome {
+fn formatted(exe: &Path, root: &Path, path: &Path) -> Vec<String> {
     const FORMATTED: [&str; 8] = ["tools", "examples", "bench", "stdlib", "tests/types", "tests/run", "tests/stage", "tests/stress"];
     let mut failures = Vec::new();
     let rel = path.strip_prefix(root).unwrap();
@@ -479,7 +423,7 @@ fn formatted(exe: &Path, root: &Path, path: &Path) -> Outcome {
     let text = fs::read(path).unwrap();
     let once = fmt(exe, &text, root);
     if !once.status.success() {
-        return (0, failures); // not lexically valid: tests/check has such files on purpose
+        return failures; // not lexically valid: tests/check has such files on purpose
     }
     let twice = fmt(exe, &once.stdout, root);
     if twice.stdout != once.stdout {
@@ -494,12 +438,12 @@ fn formatted(exe: &Path, root: &Path, path: &Path) -> Outcome {
     if FORMATTED.iter().any(|d| rel.starts_with(d)) && once.stdout != text {
         failures.push(format!("── {name} is not formatted (`checkers fmt {name}`) ──"));
     }
-    (1, failures)
+    failures
 }
 
 /// The site (0), the README (1) or the standard library's documentation (2):
 /// no warnings (#642 e).
-fn literate_clean(exe: &Path, root: &Path, which: usize, what: &str) -> Outcome {
+fn literate_clean(exe: &Path, root: &Path, which: usize, what: &str) -> Vec<String> {
     let tmp = std::env::temp_dir().join(format!("checkers-golden-{}-literate-{which}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp).unwrap();
@@ -517,9 +461,9 @@ fn literate_clean(exe: &Path, root: &Path, which: usize, what: &str) -> Outcome 
     let o = run_with(exe, &args, b"", root);
     let _ = fs::remove_dir_all(&tmp);
     if !o.status.success() || !o.stderr.is_empty() {
-        return (1, vec![format!("── {what} must have no warnings (#642) ──\n{}", String::from_utf8_lossy(&o.stderr))]);
+        return vec![format!("── {what} must have no warnings (#642) ──\n{}", String::from_utf8_lossy(&o.stderr))];
     }
-    (1, Vec::new())
+    Vec::new()
 }
 
 /// A run result with its stdout lines sorted.
@@ -573,97 +517,23 @@ fn run(path: &Path, mode: &str) -> String {
     }
 }
 
-fn main() {
-    // Checking recurses deeply: a big stack (each worker has one too).
-    checkers::with_big_stack(golden);
-}
+/// The repository.
+const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
-/// What a job reports: how many cases it ran, and their failures.
-type Outcome = (usize, Vec<String>);
-type Task = Box<dyn FnOnce(&Pool) -> Outcome + Send>;
-
-/// Where a job's failures are reported: its section, then its place in it.
-type Key = (usize, usize);
-
-/// The cases as jobs, run by several threads. A job can add jobs: the cases
-/// that need `checkers` wait for its build. Failures are reported in the
-/// order of their keys, whatever order the jobs finish in.
-#[derive(Default)]
-struct Pool {
-    state: std::sync::Mutex<PoolState>,
-    ready: std::sync::Condvar,
-}
-
-#[derive(Default)]
-struct PoolState {
-    queue: std::collections::VecDeque<(Key, String, Task)>,
-    running: usize,
-    outcomes: Vec<(Key, Outcome)>,
-}
-
-impl Pool {
-    fn lock(&self) -> std::sync::MutexGuard<'_, PoolState> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Add a job after those waiting.
-    fn add(&self, key: Key, name: String, task: impl FnOnce(&Pool) -> Outcome + Send + 'static) {
-        self.lock().queue.push_back((key, name, Box::new(task)));
-        self.ready.notify_one();
-    }
-
-    /// Add jobs before those waiting, in this order.
-    fn add_first(&self, jobs: Vec<(Key, String, Task)>) {
-        let mut st = self.lock();
-        for job in jobs.into_iter().rev() {
-            st.queue.push_front(job);
+/// A case: it passes if it gives no failures. It runs on a thread with a big
+/// stack, since checking recurses deeply.
+fn case(name: impl Into<String>, run: impl FnOnce() -> Vec<String> + Send + 'static) -> Trial {
+    Trial::test(name, move || {
+        let failures = checkers::with_big_stack(run);
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join("\n").into())
         }
-        drop(st);
-        self.ready.notify_all();
-    }
-
-    /// Run every job, and every job they add, on `threads` threads.
-    fn run(&self, threads: usize) -> Outcome {
-        std::thread::scope(|s| {
-            for _ in 0..threads.max(1) {
-                std::thread::Builder::new().stack_size(1 << 30).spawn_scoped(s, || self.work()).expect("spawn a golden worker");
-            }
-        });
-        let mut outcomes = std::mem::take(&mut self.lock().outcomes);
-        outcomes.sort_by_key(|(k, _)| *k);
-        let count = outcomes.iter().map(|(_, (n, _))| n).sum();
-        (count, outcomes.into_iter().flat_map(|(_, (_, f))| f).collect())
-    }
-
-    fn work(&self) {
-        loop {
-            let mut st = self.lock();
-            let (key, name, task) = loop {
-                if let Some(job) = st.queue.pop_front() {
-                    st.running += 1;
-                    break job;
-                }
-                if st.running == 0 {
-                    return;
-                }
-                st = self.ready.wait(st).unwrap_or_else(|e| e.into_inner());
-            };
-            drop(st);
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| task(self))).unwrap_or_else(|p| {
-                let why = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
-                (1, vec![format!("── {name} panicked ──\n{why}\n")])
-            });
-            let mut st = self.lock();
-            st.running -= 1;
-            st.outcomes.push((key, outcome));
-            if st.running == 0 && st.queue.is_empty() {
-                self.ready.notify_all();
-            }
-        }
-    }
+    })
 }
 
-/// A file removed when the last job using it is done.
+/// A file removed when the case using it is done.
 struct Removed(PathBuf);
 
 impl Drop for Removed {
@@ -681,33 +551,71 @@ impl Drop for RemovedDir {
     }
 }
 
-fn golden() {
-    let root: &'static Path = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let update = std::env::var_os("UPDATE_GOLDEN").is_some();
-    let threads = std::env::var("CHECKERS_GOLDEN_THREADS")
-        .ok()
-        .and_then(|n| n.parse().ok())
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
-    let pool = Pool::default();
-    let rel = |p: &Path| p.strip_prefix(root).unwrap_or(p).display().to_string();
+fn main() -> std::process::ExitCode {
+    let mut args = Arguments::from_args();
+    // As Rust's own test harness does, `RUST_TEST_THREADS` sets the number
+    // of threads when `--test-threads` doesn't.
+    if args.test_threads.is_none() {
+        args.test_threads = std::env::var("RUST_TEST_THREADS").ok().and_then(|n| n.parse().ok());
+    }
 
     // Every `ckc` this run starts proves the standard library's modules once
     // between them: their verified modules, and Z3's answers to their
     // queries, are kept in a directory of this run's (inherited before any
     // is started). Each case's own modules are proved from scratch, as
-    // `CHECKERS_NO_CACHE` says; the standard library's own job, in this
+    // `CHECKERS_NO_CACHE` says; the standard library's own case, in this
     // process, proves it from scratch.
     let std_cache = RemovedDir(std::env::temp_dir().join(format!("checkers-golden-std-{}", std::process::id())));
     std::env::set_var("CHECKERS_STD_CACHE", &std_cache.0);
 
-    // The longest jobs start first: the build of `checkers` (the site waits
-    // for it), the stress tests, the standard library.
-    pool.add((9, 1), "build tools/checkers.ck".into(), move |pool| build_tool(pool, root, update));
+    let conclusion = libtest_mimic::run(&args, cases());
+    if let Some(Ok(exe)) = TOOL.get() {
+        let _ = fs::remove_file(exe);
+    }
+    drop(std_cache);
+    if conclusion.has_failed() && std::env::var_os("UPDATE_GOLDEN").is_none() {
+        println!("UPDATE_GOLDEN=1 to accept the output the failing cases give");
+    }
+    conclusion.exit_code()
+}
+
+/// The cases, in the order the threads take them.
+#[derive(Default)]
+struct Cases(Vec<Trial>);
+
+impl Cases {
+    fn push(&mut self, name: impl Into<String>, run: impl FnOnce() -> Vec<String> + Send + 'static) {
+        self.0.push(case(name, run));
+    }
+
+    /// A case that runs `checkers`: it fails if `checkers` doesn't build.
+    fn push_tool(&mut self, name: impl Into<String>, run: impl FnOnce(&Path) -> Vec<String> + Send + 'static) {
+        self.push(name, move || match tool() {
+            Ok(exe) => run(exe),
+            Err(_) => vec!["── `checkers` did not build (compiled/tools/checkers says why) ──".into()],
+        });
+    }
+}
+
+/// Every case, the longest first: the threads take them in this order. The
+/// build of `checkers` comes first; the cases that run it wait for it, so
+/// they come after the type checker's cases, by when it is built: the
+/// longest of them (the site's, a minute) first, with the run cases and
+/// others still to run beside them.
+fn cases() -> Vec<Trial> {
+    let root: &'static Path = Path::new(ROOT);
+    let update = std::env::var_os("UPDATE_GOLDEN").is_some();
+    let name = |p: &Path| p.strip_prefix(root.join("tests")).unwrap_or(p).with_extension("").display().to_string();
+    let mut cases = Cases::default();
+
+    // The build tool (M11, #586): it builds with every operation on values
+    // known when compiling computed then (§8.9).
+    cases.push("compiled/tools/checkers", || tool().err().map(String::from).into_iter().collect());
 
     // Stress tests: every run on many threads must give the same result.
     let runs: usize = std::env::var("CHECKERS_STRESS_RUNS").ok().and_then(|n| n.parse().ok()).unwrap_or(10).max(1);
-    for (i, path) in files_with(&root.join("tests").join("stress"), "args").into_iter().enumerate() {
-        pool.add((7, i), rel(&path), move |_| {
+    for path in files_with(&root.join("tests").join("stress"), "args") {
+        cases.push(name(&path), move || {
             let mut failures = Vec::new();
             // Exercise the JIT too, then stress the scheduler without
             // checking and compiling the same source on every repetition.
@@ -715,7 +623,7 @@ fn golden() {
             if runs > 1 {
                 let built = match build_stress(&path) {
                     Ok(built) => built,
-                    Err(e) => return (1, vec![e]),
+                    Err(e) => return vec![e],
                 };
                 for _ in 1..runs {
                     let actual = sorted_stdout(&run_case(&path, 8, Some(&built)));
@@ -730,41 +638,103 @@ fn golden() {
             } else {
                 compare_as(root, &path, &path.with_extension("out"), &seen[0], update, &mut failures);
             }
-            (1, failures)
+            failures
         });
     }
 
     // The standard library's own lemmas and postconditions are proven too.
-    pool.add((11, 0), "the standard library".into(), |_| {
+    cases.push("stdlib", || {
         let stdlib = checkers::check_stdlib();
-        (1, if stdlib.is_empty() { vec![] } else { vec![format!("── the standard library must verify ──\n{stdlib}")] })
+        if stdlib.is_empty() { vec![] } else { vec![format!("── the standard library must verify ──\n{stdlib}")] }
     });
 
-    pool.add((9, 0), "check tools/checkers.ck".into(), move |_| {
+    cases.push("tools/checkers", move || {
         let tools = root.join("tools");
         let c = checkers::check_in("checkers.ck", &fs::read_to_string(tools.join("checkers.ck")).unwrap(), &tools);
         let mut failures = if c.diags.is_empty() { vec![] } else { vec![format!("── tools/checkers.ck must be clean ──\n{}", c.report())] };
         if c.errors() == 0 && c.ill_sorted > 0 {
             failures.push(format!("── tools/checkers.ck: {} terms left out of proofs for a type error, with none reported (a checkers bug) ──", c.ill_sorted));
         }
-        (1, failures)
+        failures
     });
 
-    for (m, mode) in ["parse", "check", "types", "stage"].into_iter().enumerate() {
-        for (i, path) in ck_files(&root.join("tests").join(mode)).into_iter().enumerate() {
-            let name = rel(&path);
-            let job = move |_: &Pool| {
+    for mode in ["parse", "check", "types", "stage"] {
+        for path in ck_files(&root.join("tests").join(mode)) {
+            cases.push(name(&path), move || {
                 let mut failures = Vec::new();
                 compare_as(root, &path, &path.with_extension("out"), &run(&path, mode), update, &mut failures);
-                (1, failures)
-            };
-            pool.add((m, i), name, job);
+                failures
+            });
+        }
+        if mode == "types" {
+            // The site, the README and the standard library's documentation: their
+            // links resolve and their code compiles (and runs) with no warnings (#642 e).
+            for (i, (case_name, what)) in [("literate/site", "site/"), ("literate/README", "README.md"), ("literate/stdlib", "the standard library's documentation")].into_iter().enumerate() {
+                cases.push_tool(case_name, move |exe| literate_clean(exe, root, i, what));
+            }
+
+            // `checkers fmt -` and `checkers` commands give their golden output.
+            for path in ck_files(&root.join("tests").join("fmt")) {
+                cases.push_tool(name(&path), move |exe| {
+                    let mut failures = Vec::new();
+                    let actual = shown(&fmt(exe, &fs::read(&path).unwrap(), root));
+                    compare(root, &path.with_extension("out"), &actual, update, &mut failures);
+                    failures
+                });
+            }
+            for path in files_with(&root.join("tests").join("tool"), "args") {
+                cases.push_tool(name(&path), move |exe| {
+                    let mut failures = Vec::new();
+                    let mut actual = String::new();
+                    for line in fs::read_to_string(&path).unwrap().lines() {
+                        let (tool, rest) = match line.strip_prefix("ckc ") {
+                            Some(rest) => ("ckc", rest),
+                            None => ("checkers", line),
+                        };
+                        let program = if tool == "ckc" { Path::new(env!("CARGO_BIN_EXE_ckc")) } else { exe };
+                        let args: Vec<&str> = rest.split_whitespace().collect();
+                        actual += &format!("$ {tool} {rest}\n{}", shown(&run_with(program, &args, b"", root)));
+                    }
+                    compare(root, &path.with_extension("out"), &actual, update, &mut failures);
+                    failures
+                });
+            }
+
+            // Documentation (§15.6): a package's `ckc doc` lines and the pages
+            // `checkers doc` writes; a site's pages and llms.txt.
+            let doc_dir = root.join("tests").join("doc");
+            let mut docs: Vec<PathBuf> = fs::read_dir(&doc_dir).map(|rd| rd.map(|e| e.unwrap().path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
+            docs.sort();
+            for dir in docs {
+                let doc_dir = doc_dir.clone();
+                cases.push_tool(name(&dir), move |exe| doc_case(exe, root, &doc_dir, &dir, update));
+            }
+
+            for path in files_with(&root.join("tests").join("lsp"), "session") {
+                cases.push_tool(name(&path), move |exe| {
+                    let mut failures = Vec::new();
+                    let actual = lsp_session(exe, root, &path);
+                    compare(root, &path.with_extension("out"), &actual, update, &mut failures);
+                    failures
+                });
+            }
+
+            // The repository: formatted where it should be; everywhere, formatting
+            // is a fixed point that keeps the syntax tree.
+            let mut all = Vec::new();
+            for d in ["tools", "examples", "bench", "stdlib", "tests"] {
+                ck_tree(&root.join(d), &mut all);
+            }
+            for path in all {
+                let rel = path.strip_prefix(root).unwrap().display().to_string();
+                cases.push_tool(format!("formatted/{rel}"), move |exe| formatted(exe, root, &path));
+            }
         }
     }
 
     // `ckc complete` (§15.5, #626): each `‸` in the file is a cursor.
-    for (i, path) in ck_files(&root.join("tests").join("complete")).into_iter().enumerate() {
-        pool.add((4, i), rel(&path), move |_| {
+    for path in ck_files(&root.join("tests").join("complete")) {
+        cases.push(name(&path), move || {
             let mut failures = Vec::new();
             let rel = path.strip_prefix(root).unwrap().to_string_lossy().to_string();
             let marked = fs::read_to_string(&path).unwrap();
@@ -787,7 +757,6 @@ fn golden() {
                     .stderr(std::process::Stdio::piped())
                     .spawn()
                     .expect("run ckc complete");
-                use std::io::Write as _;
                 child.stdin.take().unwrap().write_all(overlay.as_bytes()).unwrap();
                 let out = child.wait_with_output().unwrap();
                 actual += &format!("== line {}, column {}\n", line + 1, col + 1);
@@ -797,13 +766,13 @@ fn golden() {
                 actual += &String::from_utf8_lossy(&out.stderr);
             }
             compare(root, &path.with_extension("out"), &actual, update, &mut failures);
-            (1, failures)
+            failures
         });
     }
 
     // `ckc check --json` (§15.5).
-    for (i, path) in ck_files(&root.join("tests").join("json")).into_iter().enumerate() {
-        pool.add((5, i), rel(&path), move |_| {
+    for path in ck_files(&root.join("tests").join("json")) {
+        cases.push(name(&path), move || {
             let mut failures = Vec::new();
             let rel = path.strip_prefix(root).unwrap().to_string_lossy().to_string();
             let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"));
@@ -818,41 +787,40 @@ fn golden() {
                 .replace(&root_text, "$ROOT")
                 + &String::from_utf8_lossy(&out.stderr);
             compare_as(root, &path, &path.with_extension("out"), &actual, update, &mut failures);
-            (1, failures)
+            failures
+        });
+    }
+
+    let run_dir = root.join("tests").join("run");
+    for path in files_with(&run_dir, "args") {
+        cases.push(name(&path), move || {
+            let mut failures = Vec::new();
+            compare_as(root, &path, &path.with_extension("out"), &run_native(&path, 1), update, &mut failures);
+            failures
         });
     }
 
     // Every program in tests/run/ and tests/stress/ is run by a case: a
     // `.ck` file no `.args` names on its first line would never be run.
-    for (section, dir) in [(6, "run"), (7, "stress")] {
-        pool.add((section, usize::MAX), format!("tests/{dir} cases"), move |_| {
+    for dir in ["run", "stress"] {
+        cases.push(format!("programs/{dir}"), move || {
             let dir = root.join("tests").join(dir);
             let run: Vec<PathBuf> = files_with(&dir, "args")
                 .iter()
                 .filter_map(|args| fs::read_to_string(args).unwrap().lines().next().and_then(|p| dir.join(p).canonicalize().ok()))
                 .collect();
-            let failures = ck_files(&dir)
+            ck_files(&dir)
                 .into_iter()
                 .filter(|ck| !run.contains(&ck.canonicalize().unwrap()))
                 .map(|ck| format!("── {}: no `.args` runs it (a module the cases import goes in a subdirectory) ──", ck.strip_prefix(root).unwrap().display()))
-                .collect();
-            (1, failures)
-        });
-    }
-
-    let run_dir = root.join("tests").join("run");
-    for (i, path) in files_with(&run_dir, "args").into_iter().enumerate() {
-        pool.add((6, i), rel(&path), move |_| {
-            let mut failures = Vec::new();
-            compare_as(root, &path, &path.with_extension("out"), &run_native(&path, 1), update, &mut failures);
-            (1, failures)
+                .collect()
         });
     }
 
     // Executables (`ckc build`): built, then run like a run case.
-    for (i, (args_name, program)) in [("wc_stdin", "examples/wc.ck"), ("behaviours", "tests/run/behaviours.ck")].into_iter().enumerate() {
+    for (args_name, program) in [("wc_stdin", "examples/wc.ck"), ("behaviours", "tests/run/behaviours.ck")] {
         let run_dir = run_dir.clone();
-        pool.add((8, i), format!("build {program}"), move |_| {
+        cases.push(format!("built/{args_name}"), move || {
             let exe = Removed(std::env::temp_dir().join(format!("checkers-golden-{}-{args_name}", std::process::id())));
             let built = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
                 .env("CHECKERS_NO_CACHE", "1")
@@ -864,7 +832,7 @@ fn golden() {
                 .output()
                 .expect("run ckc build");
             if !built.status.success() {
-                return (1, vec![format!("── build {program} ──\n{}", String::from_utf8_lossy(&built.stderr))]);
+                return vec![format!("── build {program} ──\n{}", String::from_utf8_lossy(&built.stderr))];
             }
             let args_path = run_dir.join(format!("{args_name}.args"));
             let spec = fs::read_to_string(&args_path).unwrap();
@@ -887,15 +855,14 @@ fn golden() {
                 out.status.code().unwrap_or(-1)
             );
             let expected = fs::read_to_string(args_path.with_extension("out")).unwrap_or_default();
-            (1, if actual == expected { vec![] } else { vec![format!("── built {program} ──\n--- expected\n{expected}\n--- actual\n{actual}")] })
+            if actual == expected { vec![] } else { vec![format!("── built {program} ──\n--- expected\n{expected}\n--- actual\n{actual}")] }
         });
     }
 
-    let mut i = 0;
     for dir in ["examples", "bench"] {
         for path in ck_files(&root.join(dir)) {
-            pool.add((10, i), rel(&path), move |_| {
-                let file = path.file_name().unwrap().to_string_lossy().to_string();
+            let file = path.file_name().unwrap().to_string_lossy().to_string();
+            cases.push(format!("{dir}/{}", path.file_stem().unwrap().to_string_lossy()), move || {
                 let text = fs::read_to_string(&path).unwrap();
                 let c = checkers::check_in(&file, &text, &root.join(dir));
                 let mut failures = if c.diags.is_empty() { vec![] } else { vec![format!("── {dir}/{file} must be clean ──\n{}", c.report())] };
@@ -903,22 +870,21 @@ fn golden() {
                 if c.errors() == 0 && c.ill_sorted > 0 {
                     failures.push(format!("── {dir}/{file}: {} terms left out of proofs for a type error, with none reported (a checkers bug) ──", c.ill_sorted));
                 }
-                (1, failures)
+                failures
             });
-            i += 1;
         }
     }
 
     // Every example and benchmark with a `main` compiled with the check on
     // (§8.9): every operation on values known when compiling is computed then.
-    let mut i = 0;
     for dir in ["examples", "bench"] {
         for path in ck_files(&root.join(dir)) {
             if !fs::read_to_string(&path).unwrap().lines().any(|l| l.starts_with("export ") && l.contains("fn main ")) {
                 continue;
             }
-            pool.add((11, i), format!("{} compiled", rel(&path)), move |_| {
-                let exe = Removed(std::env::temp_dir().join(format!("checkers-golden-{}-folded-{i}", std::process::id())));
+            let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+            cases.push(format!("compiled/{dir}/{stem}"), move || {
+                let exe = Removed(std::env::temp_dir().join(format!("checkers-golden-{}-compiled-{dir}-{stem}", std::process::id())));
                 let built = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
                     .env("CHECKERS_NO_CACHE", "1")
                     .env("CHECKERS_NAME_CHECK", "1")
@@ -930,26 +896,12 @@ fn golden() {
                     .current_dir(root)
                     .output()
                     .expect("run ckc build");
-                let failed = !built.status.success();
-                (1, if failed { vec![format!("── build {} ──\n{}", path.display(), String::from_utf8_lossy(&built.stderr))] } else { vec![] })
+                if built.status.success() { vec![] } else { vec![format!("── build {} ──\n{}", path.display(), String::from_utf8_lossy(&built.stderr))] }
             });
-            i += 1;
         }
     }
 
-    let start = std::time::Instant::now();
-    let (count, failures) = pool.run(threads);
-    let took = start.elapsed().as_secs_f64();
-    if failures.is_empty() {
-        println!("golden: {count} files ok ({took:.0}s on {threads} threads)");
-    } else {
-        for f in &failures {
-            println!("{f}");
-        }
-        println!("golden: {} of {count} failed (UPDATE_GOLDEN=1 to accept)", failures.len());
-        drop(std_cache);
-        std::process::exit(1);
-    }
+    cases.0
 }
 
 /// Run a `tests/lsp/NAME.session` against `checkers lsp` (§15.5).
