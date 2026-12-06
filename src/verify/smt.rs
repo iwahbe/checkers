@@ -5309,13 +5309,16 @@ impl<'a> Builder<'a> {
     }
 
     fn def_app(&mut self, env: &[Ent], d: DefId, args: &[(Tm, Mult)]) -> Tx<(String, Sort)> {
-        // Only a lambda that would be a function value (one that mentions
-        // the variables around it): a closed one picks a specialized copy
-        // of the function (`known_fun`), one definition however many
-        // calls give it, where writing the body out at each call would
-        // make the query grow with the calls.
+        // Only where a lambda would be a function value: one that mentions
+        // the variables around it, or any given to a class's function
+        // (whose call is the instance's function, `member_app`, with no
+        // copy of its own). A function called directly with closed lambdas
+        // picks a specialized copy (`known_fun`), one definition however
+        // many calls give it, where writing the body out at each call
+        // would make the query grow with the calls.
         let n = env.len();
-        if args.iter().any(|(a, m)| *m != Mult::Zero && matches!(a, Tm::Lam(..)) && !closed(&self.zonk(n, a), 0)) {
+        let lambdas = args.iter().filter(|(a, m)| *m != Mult::Zero && matches!(a, Tm::Lam(..))).collect::<Vec<_>>();
+        if !lambdas.is_empty() && (self.e.class_methods.contains(&d) || lambdas.iter().any(|(a, _)| !closed(&self.zonk(n, a), 0))) {
             if let Some(r) = self.unfolded_at_lambda(env, d, args)? {
                 return Ok(r);
             }
