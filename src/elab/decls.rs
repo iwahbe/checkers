@@ -65,6 +65,7 @@ impl Elab {
         self.modules.insert(name.to_string(), ModuleInfo { name: name.to_string(), ..Default::default() });
 
         self.imports(m, name);
+        self.g.meta_scope(name.into());
         // `CHECKERS_ELAB_TIME=1`: each module's elaboration time, its imports'
         // not included (to find what makes the types phase slow).
         let started = std::time::Instant::now();
@@ -147,6 +148,8 @@ impl Elab {
             keep.sort_unstable();
             keep.dedup();
             let mask: Vec<(usize, Option<Sym>)> = keep.into_iter().filter(|k| ids[*k].is_some()).map(|k| (k, ids[k])).collect();
+            let label = mask.iter().map(|(_, id)| self.scope_label(*id)).collect::<Vec<_>>().join(" ");
+            self.g.meta_scope(label.into());
             match group[0] {
                 super::order::Node::Head(k) => match &m.decls[k].kind {
                     DeclKind::Enum { .. } | DeclKind::Record { .. } | DeclKind::Alias { .. } => {
@@ -177,6 +180,7 @@ impl Elab {
         self.phase_positivity(m, &ids);
         let all: Vec<(usize, Option<Sym>)> = ids.iter().copied().enumerate().collect();
         self.phase_bodies(m, &all, HashMap::new(), true);
+        self.g.meta_scope(format!("{name}#end").into());
         self.retry_late();
         // Those that couldn't be proved before the module's end.
         for d in self.module_fns.clone() {
@@ -3218,9 +3222,22 @@ impl Elab {
         sigs
     }
 
+    /// Declaration `id` of this module, by qualified name, as unknowns
+    /// made elaborating it are named (`Globals::meta_scope`).
+    fn scope_label(&self, id: Option<Sym>) -> String {
+        let name = match id {
+            Some(Sym::Def(d)) => &self.g.defs[d.0 as usize].name,
+            Some(Sym::Ty(t)) => &self.g.tys[t.0 as usize].name,
+            Some(Sym::Con(c)) => &self.g.cons[c.0 as usize].name,
+            _ => "",
+        };
+        format!("{}.{name}", self.cur)
+    }
+
     fn phase_bodies(&mut self, m: &ast::Module, sel: &Sel, mut sigs: HashMap<usize, Sig>, checks: bool) {
         for &(k, ref id) in sel {
             let d = &m.decls[k];
+            self.g.meta_scope(self.scope_label(*id).into());
             self.g.fuel.set(DEFAULT_FUEL);
             // A body's type equations hold in it alone (#209).
             self.givens.clear();

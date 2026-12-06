@@ -437,6 +437,9 @@ pub struct Globals {
     pub metas: RefCell<Vec<MetaEntry>>,
     /// The implicit parameters unknowns stand for, for messages (#627).
     pub meta_origins: RefCell<HashMap<MetaId, MetaOrigin>>,
+    /// What made the unknowns (`meta_scope`): from each unknown on, until
+    /// the next entry, the declaration being elaborated, by qualified name.
+    pub meta_scopes: RefCell<Vec<(u32, Rc<str>)>>,
     /// The unknowns that stand for an operator's function where its
     /// operands' type wasn't known (a number's or a class's, §9.8):
     /// filled in with their operands as written, not computed (`zonk_metas`).
@@ -667,6 +670,7 @@ impl Globals {
             cons: Vec::new(),
             metas: RefCell::new(Vec::new()),
             meta_origins: RefCell::new(HashMap::new()),
+            meta_scopes: RefCell::new(Vec::new()),
             op_metas: RefCell::new(std::collections::HashSet::new()),
             fuel: Cell::new(DEFAULT_FUEL),
             well_known: WellKnown::default(),
@@ -695,6 +699,37 @@ impl Globals {
         let mut m = self.metas.borrow_mut();
         m.push(MetaEntry::Unsolved);
         MetaId(m.len() as u32 - 1)
+    }
+
+    /// The unknowns made from now on are made elaborating `label`: a
+    /// declaration (or the declarations of a group elaborated together),
+    /// by qualified name.
+    pub fn meta_scope(&self, label: Rc<str>) {
+        let at = self.metas.borrow().len() as u32;
+        let mut scopes = self.meta_scopes.borrow_mut();
+        if scopes.last().is_some_and(|(a, _)| *a == at) {
+            scopes.pop();
+        }
+        if scopes.last().is_none_or(|(_, l)| *l != label) {
+            scopes.push((at, label));
+        }
+    }
+
+    /// A name of unknown `m` that the unknowns other declarations made
+    /// don't change, unlike its number: what made it (`meta_scope`) and how
+    /// many unknowns that made before it.
+    pub fn meta_name(&self, m: MetaId) -> String {
+        let scopes = self.meta_scopes.borrow();
+        let i = scopes.partition_point(|(a, _)| *a <= m.0);
+        let Some(k) = i.checked_sub(1) else { return format!("{}", m.0) };
+        let label = &scopes[k].1;
+        let mut before = m.0 - scopes[k].0;
+        for j in 0..k {
+            if scopes[j].1 == *label {
+                before += scopes[j + 1].0 - scopes[j].0;
+            }
+        }
+        format!("{label}.{before}")
     }
 
     pub fn meta(&self, m: MetaId) -> Option<Val> {
