@@ -2578,8 +2578,8 @@ fn model_value(x: &Sx, s: Option<&Sort>, m: &Shown) -> Option<Tm> {
         // A function giving only a stand-in (from an empty type) is no
         // function a program has.
         Some(Sort::Fun(..)) => {
-            let empty = matches!(x, Sx::List(l) if l.len() == 2 && matches!(&l[0], Sx::List(h) if matches!(h.get(1), Some(Sx::Atom(c)) if c == "const")) && matches!(model_value(&l[1], None, m), Some(Tm::Shown(S::Elided))));
-            return Some(Tm::Shown(if empty { S::Elided } else { S::Function }));
+            let empty = matches!(x, Sx::List(l) if l.len() == 2 && is_const(&l[0]) && matches!(model_value(&l[1], None, m), Some(Tm::Shown(S::Elided))));
+            return Some(if empty { Tm::Shown(S::Elided) } else { model_fun(x, s?, 0, m) });
         }
         // A sequence of anything but integers is an array (#624); one of
         // integers may be bytes, a string or an array.
@@ -2624,6 +2624,54 @@ fn model_value(x: &Sx, s: Option<&Sort>, m: &Shown) -> Option<Tm> {
             _ => None,
         },
     }
+}
+
+/// Whether `h` is Z3's constant array's head, `(as const (Array …))`.
+fn is_const(h: &Sx) -> bool {
+    matches!(h, Sx::List(h) if matches!(h.first(), Some(Sx::Atom(a)) if a == "as") && matches!(h.get(1), Some(Sx::Atom(c)) if c == "const"))
+}
+
+/// A function of sort `s` in a model, under `depth` lambdas: the lambda
+/// its table is (§7.2), one value for every argument but those given their
+/// own (`(store (store ((as const (Array Int Int)) 7) 1 5) 2 6)` is
+/// `\x -> if x == 2 then 6 else if x == 1 then 5 else 7`), or
+/// `<function>` where the model gives no table.
+fn model_fun(x: &Sx, s: &Sort, depth: usize, m: &Shown) -> Tm {
+    use crate::core::{CaseTm, Icit, Mult, Prim, Shown as S};
+    let table = || -> Option<Tm> {
+        let Sort::Fun(p, r) = s else { return None };
+        let value = |v: &Sx| match &**r {
+            Sort::Fun(..) => Some(model_fun(v, r, depth + 1, m)),
+            _ => model_value(v, Some(r), m),
+        };
+        // The arguments given their own values, the last stored first:
+        // it is the one that holds.
+        let mut stored: Vec<(&Sx, &Sx)> = Vec::new();
+        let mut t = x;
+        let default = loop {
+            match t {
+                Sx::List(l) if l.len() == 4 && matches!(&l[0], Sx::Atom(a) if a == "store") => {
+                    if !stored.iter().any(|(k, _)| *k == &l[2]) {
+                        stored.push((&l[2], &l[3]));
+                    }
+                    t = &l[1];
+                }
+                Sx::List(l) if l.len() == 2 && is_const(&l[0]) => break &l[1],
+                _ => return None,
+            }
+        };
+        let (yes, no) = (m.g.well_known.true_con?, m.g.well_known.false_con?);
+        let mut body = value(default)?;
+        for (k, v) in stored.into_iter().rev() {
+            let test = Tm::PrimApp(Prim::Eq, vec![Tm::Var(0), model_value(k, Some(p), m)?]);
+            let arms = CaseTm { branches: vec![(no, 0, body), (yes, 0, value(v)?)], lits: Vec::new(), default: None, moot: Vec::new(), arms: Vec::new() };
+            body = Tm::Case(Rc::new(test), Rc::new(arms));
+        }
+        // Its parameters named `x`, `y`, `z`, `w`, `x1`, … in order (§11).
+        let name = ["x", "y", "z", "w"].get(depth).map_or_else(|| format!("x{}", depth - 3), |n| n.to_string());
+        Some(Tm::Lam(crate::core::Name::from(name), Mult::Many, Icit::Expl, Rc::new(body)))
+    };
+    table().unwrap_or(Tm::Shown(S::Function))
 }
 
 /// An integer in a model.
@@ -2787,7 +2835,7 @@ fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> 
     for p in pairs {
         if let Sx::List(kv) = p {
             if let (Some(Sx::Atom(k)), Some(v)) = (kv.first(), kv.get(1)) {
-                if let Some(pos) = shown.iter().position(|(n, _, s)| n == k && !matches!(s, Sort::Fun(..))) {
+                if let Some(pos) = shown.iter().position(|(n, _, _)| n == k) {
                     let v = unlet(v, &[]);
                     let sort = &shown[pos].2;
                     let t = match seq_bytes(&v) {

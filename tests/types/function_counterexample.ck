@@ -2,8 +2,9 @@ module function_counterexample
 
 import std.array
 
-# A function in a counterexample is shown as `<function>`, wherever it is
-# inside a value; a variable whose whole value is a function isn't listed.
+# A function in a counterexample is shown as a lambda wherever it is: a
+# variable, a field, a constructor's argument, a list, an option, a tuple,
+# an array.
 
 record Handler
     name~Int

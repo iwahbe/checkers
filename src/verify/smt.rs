@@ -2648,6 +2648,9 @@ impl<'a> Builder<'a> {
                 };
                 self.fun_tys.insert(name.clone(), (at, spec));
                 self.fun_axiom(&name, at);
+                if !l.name.starts_with('$') && !l.name.starts_with('_') {
+                    self.shown.push((name.clone(), l.name.to_string(), s.clone()));
+                }
                 Ent::Term(name.clone(), s)
             }
             _ => {
