@@ -966,6 +966,11 @@ fn mentions(x: &Sx, a: &Sx) -> bool {
     }
 }
 
+/// Each datatype constructor by its SMT name (without the quotes): which
+/// constructor, and its fields the solver has, as (index among its
+/// fields, sort at its datatype's parameters `T0`, `T1`, …).
+pub type ConSorts = BTreeMap<String, (ConId, Vec<(usize, Sort)>)>;
+
 pub struct Query {
     pub text: String,
     /// The full query without tables' elements (#638), when it has some.
@@ -1010,7 +1015,7 @@ pub struct Query {
     /// which constructor, and its fields the solver has (their indices
     /// among its fields) with their sorts, at its datatype's parameters
     /// `T0`, `T1`, …: how a counterexample's value of it is shown.
-    pub con_sorts: BTreeMap<String, (ConId, Vec<(usize, Sort)>)>,
+    pub con_sorts: ConSorts,
     /// The SMT names of `String` locals (shown as text, not bytes).
     pub string_vars: Vec<String>,
     /// Shown variables that are arrays of anything but `U8` (#624).
@@ -1253,7 +1258,7 @@ pub struct Builder<'a> {
     in_base: Vec<(ConId, usize)>,
     pub shown: Vec<(String, String, Sort)>,
     /// Each constructor and its fields' sorts (`Query::con_sorts`).
-    con_sorts: BTreeMap<String, (ConId, Vec<(usize, Sort)>)>,
+    con_sorts: ConSorts,
     string_vars: Vec<String>,
     array_vars: Vec<String>,
     /// Values the program names, by their datatype: none is a type's

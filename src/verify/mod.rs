@@ -2,13 +2,13 @@
 
 pub mod smt;
 
-use crate::core::{ConId, Lit, Tm};
+use crate::core::{Lit, Tm};
 use std::rc::Rc;
 use crate::diag::Diagnostic;
 use crate::elab::{Elab, ObKind, Obligation, Probe, ProbeKind, Vacuity, VacuityKind, WeakenRole};
 use crate::source::Span;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use smt::Sort;
 
 #[derive(Clone)]
@@ -2486,7 +2486,7 @@ struct ShownVars<'a> {
     shown: &'a [(String, String, Sort)],
     strings: &'a [String],
     arrays: &'a [String],
-    cons: &'a BTreeMap<String, (ConId, Vec<(usize, Sort)>)>,
+    cons: &'a smt::ConSorts,
 }
 
 /// What a counterexample's values are made into terms by: the program's
@@ -2497,7 +2497,7 @@ struct ShownVars<'a> {
 struct Shown<'a> {
     g: &'a crate::core::Globals,
     hide: &'a HashSet<String>,
-    cons: &'a BTreeMap<String, (ConId, Vec<(usize, Sort)>)>,
+    cons: &'a smt::ConSorts,
     from_list: Option<crate::core::DefId>,
 }
 
