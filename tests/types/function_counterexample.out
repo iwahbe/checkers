@@ -1,0 +1,64 @@
+error[E0450]: cannot prove lemma `field`
+  --> function_counterexample.ck:17:13
+   |
+17 |     ensures h != Handler h.name h.run
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^ `h != Handler h.name h.run`
+   = note: counterexample: h = Handler 2 <function>
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `argument`
+  --> function_counterexample.ck:20:13
+   |
+20 |     ensures c != Call g
+   |             ^^^^^^^^^^^ `c != Call g`
+   = note: counterexample: c = Call <function>
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `variable`
+  --> function_counterexample.ck:23:13
+   |
+23 |     ensures f x == x
+   |             ^^^^^^^^ `f x == x`
+   = note: counterexample: x = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `curried`
+  --> function_counterexample.ck:26:13
+   |
+26 |     ensures f 1 2 == 3
+   |             ^^^^^^^^^^ `f 1 2 == 3`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `in_list`
+  --> function_counterexample.ck:29:13
+   |
+29 |     ensures fs == []
+   |             ^^^^^^^^ `fs == []`
+   = note: counterexample: fs = [<function>]
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `in_option`
+  --> function_counterexample.ck:32:13
+   |
+32 |     ensures o == None
+   |             ^^^^^^^^^ `o == None`
+   = note: counterexample: o = Some <function>
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `in_tuple`
+  --> function_counterexample.ck:35:13
+   |
+35 |     ensures p != (n, f)
+   |             ^^^^^^^^^^^ `p != (n, f)`
+   = note: counterexample: p = (0, <function>), n = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `in_array`
+  --> function_counterexample.ck:38:13
+   |
+38 |     ensures len xs == 0
+   |             ^^^^^^^^^^^ `len xs == 0`
+   = note: counterexample: xs = array.from_list [<function>]
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+function_counterexample.ck: 8 errors, 0 warnings
