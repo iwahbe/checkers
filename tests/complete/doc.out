@@ -67,6 +67,7 @@ replaces 1:68-1:70
   split_while        function        
   sub                function        
   take               function        
+  take_until         function        
   take_while         function        
   total              function        
   trans              function        

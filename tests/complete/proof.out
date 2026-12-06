@@ -49,6 +49,7 @@ replaces 11:26-11:26
   split_while        function        export fn split_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   take               function        export fn take n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~Seq.Piece s, Seq.len r == n  (documented)
+  take_until         function        export fn take_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Seq.Piece s  (documented)
   take_while         function        export fn take_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Seq.Piece s  (documented)
   total              lemma           lemma total x y : x~a, y~a  (documented)
   trans              lemma           lemma trans x y z : x~a, y~a, z~a, le x y, le y z  (documented)
@@ -138,6 +139,7 @@ replaces 23:9-23:9
   split_while        function        export fn split_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   take               function        export fn take n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~Seq.Piece s, Seq.len r == n  (documented)
+  take_until         function        export fn take_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Seq.Piece s  (documented)
   take_while         function        export fn take_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Seq.Piece s  (documented)
   total              lemma           lemma total x y : x~a, y~a  (documented)
   trans              lemma           lemma trans x y z : x~a, y~a, z~a, le x y, le y z  (documented)
