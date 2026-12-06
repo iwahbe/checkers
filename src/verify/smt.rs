@@ -1645,7 +1645,7 @@ impl<'a> Builder<'a> {
                 _ => return None,
             },
             Desc::Dict(l, c, i) => match self.peek(env, at(*l)?)? {
-                Ent::Known(key) => format!("{key}.{}.{i}", c.0),
+                Ent::Known(key) => format!("{key}.{}.{i}", self.tm_text(&Tm::Con(*c))?),
                 _ => return None,
             },
             // A type constructor applied: as the type it makes is
@@ -1768,12 +1768,14 @@ impl<'a> Builder<'a> {
     /// The sort of an unknown type: one nothing in the program fixes, once
     /// the module it is in has had its bodies checked, is a type of its
     /// own, like a type parameter, whatever it is applied to. One that may
-    /// still be solved isn't known.
+    /// still be solved isn't known. It is named by the declaration that
+    /// made it (`Globals::meta_name`), not by its number, which unknowns
+    /// made anywhere before it change.
     fn unknown_sort(&mut self, m: crate::core::MetaId) -> Tx<Sort> {
         if (m.0 as usize) >= self.e.settled_metas {
             return out("a type the checker could not work out");
         }
-        let name = format!("?{}", m.0);
+        let name = format!("?{}", self.e.g.meta_name(m));
         self.sorts.insert(name.clone(), 0);
         Ok(Sort::Unin(name, vec![]))
     }
@@ -2051,7 +2053,7 @@ impl<'a> Builder<'a> {
             return Ok(s);
         }
         let key = match self.ty_fun(env, a) {
-            Some(Ent::TyFun(t, ps, _)) => format!("tyfun#{t:?}{ps:?}"),
+            Some(Ent::TyFun(t, ps, _)) => format!("tyfun#{}", self.tyfun_text(t, &ps)),
             Some(Ent::TyVar(n)) => format!("tyvar#{n}"),
             _ => return out("a class's type at a dictionary it can't name"),
         };
@@ -2892,7 +2894,7 @@ impl<'a> Builder<'a> {
             }
         }
         let at = crate::core::rename_free(ty, 0, &|i| order.iter().position(|&j| j == i).unwrap_or(i));
-        let key = format!("{at:?}{parts:?}{}", xs.render(self.e));
+        let key = format!("{}{parts:?}{}", self.tm_text(&at)?, xs.render(self.e));
         let name = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -3756,10 +3758,9 @@ impl<'a> Builder<'a> {
                 let mut all = v.clone();
                 all.append(&mut args);
                 args = all;
-                format!("T{}", id.0)
+                self.tm_text(&Tm::TyCon(*id))?
             }
-            Tm::TyCon(id) => format!("T{}", id.0),
-            Tm::Def(d) => format!("D{}", d.0),
+            Tm::TyCon(_) | Tm::Def(_) => self.tm_text(h)?,
             Tm::Var(i) if *i >= depth => match self.resolve(env, i - depth) {
                 Ok(Ent::Ty(s, _)) => s.render(self.e),
                 _ => return None,
@@ -3776,7 +3777,7 @@ impl<'a> Builder<'a> {
                 }
                 let order: Vec<usize> = fv.iter().copied().collect();
                 let at = crate::core::rename_free(ty, depth, &|i| order.iter().position(|&j| j == i).unwrap_or(i));
-                return Some(format!("{at:?}{sorts:?}"));
+                return Some(format!("{}{sorts:?}", self.tm_text(&at)?));
             }
         };
         let mut out = head;
@@ -5393,13 +5394,13 @@ impl<'a> Builder<'a> {
                         if ds.iter().any(|d| d.is_none()) {
                             return out(NO_DESC);
                         }
-                        let key = format!("tyfun#{t:?}{ps:?}{ds:?}");
+                        let key = format!("tyfun#{}{ds:?}", self.tyfun_text(*t, ps));
                         descs.push(key.clone());
                         key
                     }
                     Ent::TyFun(t, ps, ds) => {
                         ds.iter_mut().for_each(|d| *d = None);
-                        format!("tyfun#{t:?}{ps:?}")
+                        format!("tyfun#{}", self.tyfun_text(*t, ps))
                     }
                     Ent::TyVar(n) => {
                         if described {
@@ -6377,7 +6378,7 @@ impl<'a> Builder<'a> {
                 let described = self.e.g.well_known.desc_params.get(dd).is_some_and(|ps| ps.contains(&ents.len()));
                 parts.push(match &mut e {
                     Ent::TyFun(t, ps, ds) => {
-                        let mut part = format!("{t:?}{}", ps.iter().map(|p| p.render(self.e)).collect::<Vec<_>>().join(","));
+                        let mut part = self.tyfun_text(*t, ps);
                         if !described {
                             ds.iter_mut().for_each(|d| *d = None);
                         } else if ds.iter().any(|d| d.is_none()) {
@@ -6495,6 +6496,22 @@ impl<'a> Builder<'a> {
         r
     }
 
+    /// `t` as text naming what it mentions by module and name, never by
+    /// number (`KnownCache::text`). Every name this encoding derives from a
+    /// term or type is made of such text, so adding an unrelated
+    /// declaration, which renumbers definitions, renames nothing in a
+    /// query: Z3's search depends on names. `None` if `t` holds an unknown.
+    fn tm_text(&self, t: &Tm) -> Option<String> {
+        self.e.g.known_disk.borrow_mut().text(&self.e.g, t)
+    }
+
+    /// The key of type constructor `t` applied to arguments of sorts `ps`
+    /// (`Ent::TyFun`), its last argument missing.
+    fn tyfun_text(&self, t: TyId, ps: &[Sort]) -> String {
+        let head = self.tm_text(&Tm::TyCon(t)).unwrap_or_default();
+        format!("{head}[{}]", ps.iter().map(|p| p.render(self.e)).collect::<Vec<_>>().join(","))
+    }
+
     fn known_fun(&mut self, env: &[Ent], arg: &Tm) -> Option<String> {
         let arg = self.zonk(env.len(), arg);
         if let Some(k) = self.made_known(env, &arg) {
@@ -6520,21 +6537,10 @@ impl<'a> Builder<'a> {
                 format!("{}.{}", info.module, info.name)
             }
             _ => {
-                // Binder names don't matter: `\x -> …` written twice is one function.
-                let mut text = format!("{arg:?}");
-                for binder in ["Lam(\"", "Pi(\"", "Let(\""] {
-                    let mut out_ = String::new();
-                    let mut rest = text.as_str();
-                    while let Some(k) = rest.find(binder) {
-                        out_ += &rest[..k + binder.len()];
-                        rest = &rest[k + binder.len()..];
-                        if let Some(e) = rest.find('"') {
-                            rest = &rest[e..];
-                        }
-                    }
-                    out_ += rest;
-                    text = out_;
-                }
+                // Binder names don't matter: `\x -> …` written twice is one
+                // function. Definitions are named by module and name, so an
+                // unrelated declaration doesn't rename the function.
+                let text = self.tm_text(&arg)?;
                 let key = fun_name(self.e.uid, text);
                 if std::env::var_os("CHECKERS_KNOWN_DUMP").is_some() {
                     eprintln!("KNOWN {key} {arg:?}");
