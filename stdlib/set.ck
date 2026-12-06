@@ -23,7 +23,7 @@ export abstract enum Set a : Ord a, Hash a
 
 # Taken apart from the smallest element: the step at the bottom of the
 # path, whose right subtree's left spine becomes the bottom of the rest.
-instance Seq (Set a) : Ord a, Hash a
+instance Seq (Set a)
     type Elem = a
     fn uncons s
         match s
