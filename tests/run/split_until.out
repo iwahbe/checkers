@@ -1,0 +1,7 @@
+-- stdout
+[3, 2], then 0
+[3, 2], none
+("ab", "€c")
+-- stderr
+checkers runtime: 0 objects live at exit
+-- exit 0

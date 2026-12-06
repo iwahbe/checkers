@@ -86,6 +86,7 @@ replaces 16:33-16:33
   add                function        fn add x y -> r : x~a, y~a, r~a
   bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
   drop               function        export fn drop n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~s, size r <= size xs, Seq.len r + n == Seq.len xs  (documented)
+  drop_until         function        export fn drop_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~s, size r <= size xs  (documented)
   drop_while         function        export fn drop_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~s, size r <= size xs  (documented)
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
   len                function        
@@ -95,9 +96,11 @@ replaces 16:33-16:33
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
   split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
   split_at           function        fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),  (documented)
+  split_until        function        export fn split_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),  (documented)
   split_while        function        export fn split_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
   take               function        export fn take n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~Seq.Piece s, Seq.len r == n  (documented)
+  take_until         function        export fn take_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Seq.Piece s  (documented)
   take_while         function        export fn take_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Seq.Piece s  (documented)
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   zero               function        fn zero -> r : r~a

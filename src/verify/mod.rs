@@ -2,13 +2,14 @@
 
 pub mod smt;
 
-use crate::core::Tm;
+use crate::core::{Lit, Tm};
 use std::rc::Rc;
 use crate::diag::Diagnostic;
 use crate::elab::{Elab, ObKind, Obligation, Probe, ProbeKind, Vacuity, VacuityKind, WeakenRole};
 use crate::source::Span;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use smt::Sort;
 
 #[derive(Clone)]
 pub struct Verified {
@@ -1039,7 +1040,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
                 // hold elements no program can build (#692): shown only once
                 // checked against them.
                 let (shown, broken) = if q.foralls || q.elements { check_model(e, user, o, q, weak[k], &defs, &model) } else { (Some(model.clone()), None) };
-                let shown = shown.map(|m| render_model(&m, &q.shown, &q.string_vars, &q.array_vars, &private_cons(e, user)));
+                let shown = shown.map(|m| render_model(e, &m, &ShownVars { shown: &q.shown, strings: &q.string_vars, arrays: &q.array_vars, cons: &q.con_sorts }, &private_cons(e, user)));
                 let any = shown.is_some();
                 let mut d = failed(e, o, shown);
                 if let Some(n) = broken {
@@ -1197,6 +1198,9 @@ fn solve(
             if let Ok(q) = &mut queries.borrow_mut()[k] {
                 if matches!(a, Answer::Unsat) || matches!(a, Answer::Sat(_)) && !bodies.borrow()[k] {
                     q.forget_texts();
+                    if matches!(a, Answer::Unsat) {
+                        q.forget_shown();
+                    }
                 } else {
                     q.fit_texts();
                 }
@@ -2487,124 +2491,244 @@ fn parse_one(c: &[char], i: &mut usize) -> Option<Sx> {
     }
 }
 
-/// `|prelude.Cons|` → `Cons`.
-fn short(a: &str) -> String {
-    let a = a.trim_matches('|');
-    a.rsplit('.').next().unwrap_or(a).to_string()
+/// The variables a counterexample shows: (SMT name, display name, sort),
+/// which are `String`s and which arrays of anything but `U8` (#624), and
+/// each constructor with its fields' sorts (`Query::con_sorts`).
+struct ShownVars<'a> {
+    shown: &'a [(String, String, Sort)],
+    strings: &'a [String],
+    arrays: &'a [String],
+    cons: &'a smt::ConSorts,
 }
 
-/// A value in a model, as Checkers source; a value of a constructor in
-/// `hide` (another package's private one, §6 rule 9) is `…`.
-fn pretty(x: &Sx, hide: &HashSet<String>) -> String {
-    let hidden = |a: &str| hide.contains(a.trim_matches('|'));
+/// What a counterexample's values are made into terms by: the program's
+/// declarations, the constructors in `hide` (another package's private
+/// ones, §6 rule 9), each constructor's fields' sorts (`ShownVars::cons`),
+/// and `std.array`'s `from_list` where it is loaded, which an array is
+/// shown built with.
+struct Shown<'a> {
+    g: &'a crate::core::Globals,
+    hide: &'a HashSet<String>,
+    cons: &'a smt::ConSorts,
+    from_list: Option<crate::core::DefId>,
+}
+
+impl Shown<'_> {
+    /// An array of `items`: `array.from_list [a, b]`, named as the
+    /// module refers to it; where `std.array` isn't loaded, the builtin
+    /// itself, `std.array.from_list [a, b]`.
+    fn array(&self, items: Vec<Tm>) -> Option<Tm> {
+        let list = self.list(items)?;
+        Some(match self.from_list {
+            Some(f) => Tm::App(Rc::new(Tm::Def(f)), Rc::new(list), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE),
+            None => Tm::PrimApp(crate::core::Prim::Builtin(Rc::from("std.array.from_list")), vec![list]),
+        })
+    }
+
+    /// A list of `items`.
+    fn list(&self, items: Vec<Tm>) -> Option<Tm> {
+        let (cons, nil) = (self.g.well_known.cons?, self.g.well_known.nil?);
+        let np = self.g.arity_ty(self.g.cons[cons.0 as usize].ty);
+        let mut t = Tm::ConApp(nil, vec![Tm::Error; np]);
+        for x in items.into_iter().rev() {
+            let mut args = vec![Tm::Error; np];
+            args.extend([x, t]);
+            t = Tm::ConApp(cons, args);
+        }
+        Some(t)
+    }
+
+    /// Bytes as text: a `String` where they are UTF-8 (§7.3), else `Bytes`.
+    fn text(b: Vec<u8>) -> Tm {
+        match String::from_utf8(b) {
+            Ok(t) => Tm::Lit(Lit::Str(Rc::from(t))),
+            Err(e) => Tm::Lit(Lit::Bytes(Rc::from(e.into_bytes()))),
+        }
+    }
+}
+
+/// `s` with its datatype's parameters `T0`, `T1`, … (`Query::con_sorts`)
+/// replaced by `args`.
+fn subst(s: &Sort, args: &[Sort]) -> Sort {
+    let all = |xs: &[Sort]| xs.iter().map(|x| subst(x, args)).collect();
+    match s {
+        Sort::Unin(n, xs) if xs.is_empty() => match n.strip_prefix('T').and_then(|k| k.parse::<usize>().ok()).and_then(|k| args.get(k)) {
+            Some(a) => a.clone(),
+            None => s.clone(),
+        },
+        Sort::Unin(n, xs) => Sort::Unin(n.clone(), all(xs)),
+        Sort::Int | Sort::Bool | Sort::Str => s.clone(),
+        Sort::Seq(x) => Sort::Seq(Box::new(subst(x, args))),
+        Sort::Bag(x) => Sort::Bag(Box::new(subst(x, args))),
+        Sort::Data(t, xs) => Sort::Data(*t, all(xs)),
+        Sort::Tuple(xs) => Sort::Tuple(all(xs)),
+        Sort::Fun(p, r) => Sort::Fun(Box::new(subst(p, args)), Box::new(subst(r, args))),
+    }
+}
+
+/// Whether `con`, an SMT symbol, is a tuple's constructor
+/// (`smt::tuple_con`), which Z3 writes without its quotes (`tuple2`).
+fn is_tuple(con: &str) -> bool {
+    con.trim_matches('|').strip_prefix("tuple").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether `con`, an SMT symbol, is a datatype's stand-in base constructor
+/// (`smt::base_sym`): no value a program can build.
+fn is_base(con: &str) -> bool {
+    con.trim_matches('|').ends_with("#base")
+}
+
+/// A value in a model, of sort `s` where that is known, as a term the
+/// compiler shows as it shows any value (`core::show_marked`): a function
+/// is `<function>` (§11), a value no program builds `…`, and a value of
+/// another package's private constructor is that constructor alone, which
+/// filing the diagnostic shows as `…` (§6 rule 9). `None` for a value
+/// that says nothing (of an abstract type), or one not understood.
+fn model_value(x: &Sx, s: Option<&Sort>, m: &Shown) -> Option<Tm> {
+    use crate::core::Shown as S;
+    match s {
+        // A function giving only a stand-in (from an empty type) is no
+        // function a program has.
+        Some(Sort::Fun(..)) => {
+            let empty = matches!(x, Sx::List(l) if l.len() == 2 && is_const(&l[0]) && matches!(model_value(&l[1], None, m), Some(Tm::Shown(S::Elided))));
+            return Some(if empty { Tm::Shown(S::Elided) } else { model_fun(x, s?, 0, m) });
+        }
+        // A sequence of anything but integers is an array (#624); one of
+        // integers may be bytes, a string or an array.
+        Some(Sort::Seq(e)) if **e != Sort::Int => {
+            let items = seq_items(x)?;
+            return m.array(items.iter().map(|x| model_value(x, Some(e), m)).collect::<Option<_>>()?);
+        }
+        Some(Sort::Bag(_)) => return None,
+        _ => {}
+    }
     // A byte sequence: a `String` (its UTF-8 bytes, §7.3) or `Bytes`.
     if let Some(b) = seq_bytes(x) {
-        return match std::str::from_utf8(&b) {
-            Ok(t) => format!("{t:?}"),
-            Err(_) => checkers_rt::ops::show_bytes(&b),
-        };
-    }
-    if let Sx::List(l) = x {
-        if matches!(l.first(), Some(Sx::Atom(h)) if h == "seq.unit" || h == "seq.++") {
-            return "…".into();
-        }
+        return Some(Shown::text(b));
     }
     match x {
+        // Elements past a byte: no value a program builds.
+        Sx::List(l) if matches!(l.first(), Some(Sx::Atom(h)) if h == "seq.unit" || h == "seq.++") => Some(Tm::Shown(S::Elided)),
         Sx::Atom(a) => match a.as_str() {
-            "true" => "True".into(),
-            "false" => "False".into(),
-            a if a.starts_with('"') => a.replace("\"\"", "\\\""),
-            a if short(a) == "Nil" => "[]".into(),
-            // A datatype's stand-in base constructor (`smt::base_sym`): no
-            // value a program can build.
-            a if a.trim_matches('|').ends_with("#base") => "…".into(),
-            a if hidden(a) => "…".into(),
-            a => short(a),
+            "true" => Some(Tm::ConApp(m.g.well_known.true_con?, vec![])),
+            "false" => Some(Tm::ConApp(m.g.well_known.false_con?, vec![])),
+            a if a.starts_with('"') => Some(Tm::Lit(Lit::Str(Rc::from(a.strip_prefix('"')?.strip_suffix('"')?.replace("\"\"", "\""))))),
+            a if a.starts_with(|c: char| c.is_ascii_digit()) => number(a),
+            a => model_con(a, &[], s, m),
         },
-        Sx::List(items) => {
-            let head = match items.first() {
-                Some(Sx::Atom(h)) => h.as_str(),
-                Some(Sx::List(l)) if matches!(l.first(), Some(Sx::Atom(a)) if a == "as") => {
-                    if let Some(Sx::Atom(c)) = l.get(1) {
-                        if hidden(c) {
-                            return "…".into();
-                        }
-                        return pretty_con(&short(c), &items[1..], hide);
-                    }
-                    ""
-                }
-                _ => "",
-            };
-            match head {
-                "-" if items.len() == 2 => format!("-{}", pretty(&items[1], hide)),
-                "as" => match items.get(1) {
-                    Some(Sx::Atom(c)) if hidden(c) => "…".into(),
-                    Some(Sx::Atom(c)) => pretty_con(&short(c), &[], hide),
-                    _ => "?".into(),
-                },
-                h if h.starts_with("|tuple") => {
-                    format!("({})", items[1..].iter().map(|x| pretty(x, hide)).collect::<Vec<_>>().join(", "))
-                }
-                "" => "?".into(),
-                h if hidden(h) => "…".into(),
-                h => pretty_con(&short(h), &items[1..], hide),
-            }
-        }
+        Sx::List(items) => match items.first()? {
+            Sx::Atom(h) if h == "-" && items.len() == 2 => match model_value(&items[1], s, m)? {
+                Tm::Lit(Lit::Num(n)) => Some(Tm::Lit(Lit::Num(-n))),
+                Tm::Lit(Lit::Big(n)) => Some(Tm::Lit(Lit::Big(Rc::new(-(*n).clone())))),
+                _ => None,
+            },
+            // `(as C sort)`: a constructor without fields.
+            Sx::Atom(h) if h == "as" => match items.get(1)? {
+                Sx::Atom(c) => model_con(c, &[], s, m),
+                _ => None,
+            },
+            Sx::Atom(h) => model_con(h, &items[1..], s, m),
+            // `((as C sort) fields…)`.
+            Sx::List(l) if matches!(l.first(), Some(Sx::Atom(a)) if a == "as") => match l.get(1)? {
+                Sx::Atom(c) => model_con(c, &items[1..], s, m),
+                _ => None,
+            },
+            _ => None,
+        },
     }
 }
 
-fn pretty_con(c: &str, args: &[Sx], hide: &HashSet<String>) -> String {
-    // A datatype's stand-in base constructor (`smt::base_sym`), or a
-    // function giving only it (from an empty type): no value to show.
-    if c.ends_with("#base") || c == "const" && args.len() == 1 && pretty(&args[0], hide) == "…" {
-        return "…".into();
-    }
-    if c == "Nil" && args.is_empty() {
-        return "[]".into();
-    }
-    if c == "Cons" && args.len() == 2 {
-        let mut items = vec![pretty(&args[0], hide)];
-        let mut rest = args[1].clone();
-        loop {
-            match &rest {
-                Sx::List(l) if l.len() == 3 && matches!(&l[0], Sx::Atom(a) if short(a) == "Cons")
-                    || l.len() == 3 && matches!(&l[0], Sx::List(x) if matches!(x.get(1), Some(Sx::Atom(a)) if short(a) == "Cons")) =>
-                {
-                    items.push(pretty(&l[1], hide));
-                    rest = l[2].clone();
-                }
-                other => {
-                    let tail = pretty(other, hide);
-                    if tail != "[]" {
-                        return format!("{} :: {tail}", items.join(" :: "));
+/// Whether `h` is Z3's constant array's head, `(as const (Array …))`.
+fn is_const(h: &Sx) -> bool {
+    matches!(h, Sx::List(h) if matches!(h.first(), Some(Sx::Atom(a)) if a == "as") && matches!(h.get(1), Some(Sx::Atom(c)) if c == "const"))
+}
+
+/// A function of sort `s` in a model, under `depth` lambdas: the lambda
+/// its table is (§7.2), one value for every argument but those given their
+/// own (`(store (store ((as const (Array Int Int)) 7) 1 5) 2 6)` is
+/// `\x -> if x == 2 then 6 else if x == 1 then 5 else 7`), or
+/// `<function>` where the model gives no table.
+fn model_fun(x: &Sx, s: &Sort, depth: usize, m: &Shown) -> Tm {
+    use crate::core::{CaseTm, Icit, Mult, Prim, Shown as S};
+    let table = || -> Option<Tm> {
+        let Sort::Fun(p, r) = s else { return None };
+        let value = |v: &Sx| match &**r {
+            Sort::Fun(..) => Some(model_fun(v, r, depth + 1, m)),
+            _ => model_value(v, Some(r), m),
+        };
+        // The arguments given their own values, the last stored first:
+        // it is the one that holds.
+        let mut stored: Vec<(&Sx, &Sx)> = Vec::new();
+        let mut t = x;
+        let default = loop {
+            match t {
+                Sx::List(l) if l.len() == 4 && matches!(&l[0], Sx::Atom(a) if a == "store") => {
+                    if !stored.iter().any(|(k, _)| *k == &l[2]) {
+                        stored.push((&l[2], &l[3]));
                     }
-                    break;
+                    t = &l[1];
                 }
+                Sx::List(l) if l.len() == 2 && is_const(&l[0]) => break &l[1],
+                _ => return None,
             }
+        };
+        let (yes, no) = (m.g.well_known.true_con?, m.g.well_known.false_con?);
+        let mut body = value(default)?;
+        for (k, v) in stored.into_iter().rev() {
+            let test = Tm::PrimApp(Prim::Eq, vec![Tm::Var(0), model_value(k, Some(p), m)?]);
+            let arms = CaseTm { branches: vec![(no, 0, body), (yes, 0, value(v)?)], lits: Vec::new(), default: None, moot: Vec::new(), arms: Vec::new() };
+            body = Tm::Case(Rc::new(test), Rc::new(arms));
         }
-        // A long list: its start and its length are what matter.
-        if items.len() > 8 {
-            let n = items.len();
-            items.truncate(3);
-            return format!("[{}, … ({n} items)]", items.join(", "));
-        }
-        return format!("[{}]", items.join(", "));
+        // Its parameters named `x`, `y`, `z`, `w`, `x1`, … in order (§11).
+        let name = ["x", "y", "z", "w"].get(depth).map_or_else(|| format!("x{}", depth - 3), |n| n.to_string());
+        Some(Tm::Lam(crate::core::Name::from(name), Mult::Many, Icit::Expl, Rc::new(body)))
+    };
+    table().unwrap_or(Tm::Shown(S::Function))
+}
+
+/// An integer in a model.
+fn number(a: &str) -> Option<Tm> {
+    match a.parse::<i128>() {
+        Ok(n) => Some(Tm::Lit(Lit::Num(n))),
+        Err(_) => a.parse::<num_bigint::BigInt>().ok().map(|n| Tm::Lit(Lit::Big(Rc::new(n)))),
     }
-    if args.is_empty() {
-        return c.to_string();
+}
+
+/// A value of the constructor whose SMT symbol is `con`, with fields
+/// `args`, of sort `s` where known.
+fn model_con(con: &str, args: &[Sx], s: Option<&Sort>, m: &Shown) -> Option<Tm> {
+    use crate::core::Shown as S;
+    if is_base(con) {
+        return Some(Tm::Shown(S::Elided));
     }
-    let parts: Vec<String> = args
-        .iter()
-        .map(|a| {
-            let p = pretty(a, hide);
-            if p.contains(' ') && !p.starts_with('[') && !p.starts_with('(') {
-                format!("({p})")
-            } else {
-                p
-            }
-        })
-        .collect();
-    format!("{c} {}", parts.join(" "))
+    if is_tuple(con) {
+        let sorts = match s {
+            Some(Sort::Tuple(xs)) => xs.as_slice(),
+            _ => &[],
+        };
+        return Some(Tm::Tuple(args.iter().enumerate().map(|(k, x)| model_value(x, sorts.get(k), m)).collect::<Option<_>>()?));
+    }
+    let key = con.trim_matches('|');
+    if m.hide.contains(key) {
+        return Some(m.cons.get(key).map_or(Tm::Shown(S::Elided), |(c, _)| Tm::Con(*c)));
+    }
+    let (c, fields) = m.cons.get(key)?;
+    let ci = &m.g.cons[c.0 as usize];
+    if fields.len() != args.len() {
+        return None;
+    }
+    let mut all: Vec<Tm> = vec![Tm::Error; m.g.arity_ty(ci.ty)];
+    // A field the solver doesn't have (a type) is shown as `…`.
+    let mut shown: Vec<Tm> = vec![Tm::Shown(S::Elided); ci.fields.len()];
+    for ((k, f), x) in fields.iter().zip(args) {
+        let f = match s {
+            Some(Sort::Data(_, a)) => subst(f, a),
+            _ => f.clone(),
+        };
+        shown[*k] = model_value(x, Some(&f), m)?;
+    }
+    all.extend(shown);
+    Some(Tm::ConApp(*c, all))
 }
 
 /// Substitute Z3's `(let ((x v) …) body)` in a model value.
@@ -2709,8 +2833,13 @@ fn is_hidden(x: &Sx, hide: &HashSet<String>) -> bool {
 /// The counterexample `text` gives, for the variables `shown`. A value of
 /// a constructor in `hide` (another package's private one, §6 rule 9) is
 /// `…`; a variable whose whole value is one isn't listed, but variables
-/// with the same such value are shown equal, as cowns are.
-fn render_model(text: &str, shown: &[(String, String)], strings: &[String], arrays: &[String], hide: &HashSet<String>) -> String {
+/// with the same such value are shown equal, as cowns are. A function
+/// is `<function>` inside another value, and a variable whose whole value
+/// is one isn't listed: it would say nothing.
+fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> String {
+    let (shown, strings, arrays) = (q.shown, q.strings, q.arrays);
+    let from_list = e.g.defs.iter().position(|d| &*d.module == "std.array" && &*d.name == "from_list").map(|i| crate::core::DefId(i as u32));
+    let m = Shown { g: &e.g, hide, cons: q.cons, from_list };
     let sx = parse_sx(text);
     let Some(Sx::List(pairs)) = sx.first() else { return String::new() };
     let mut found: Vec<(usize, String)> = Vec::new();
@@ -2718,22 +2847,22 @@ fn render_model(text: &str, shown: &[(String, String)], strings: &[String], arra
     for p in pairs {
         if let Sx::List(kv) = p {
             if let (Some(Sx::Atom(k)), Some(v)) = (kv.first(), kv.get(1)) {
-                if let Some(pos) = shown.iter().position(|(n, _)| n == k) {
+                if let Some(pos) = shown.iter().position(|(n, _, _)| n == k) {
                     let v = unlet(v, &[]);
-                    let items = if arrays.contains(k) { seq_items(&v) } else { None };
-                    let s = match seq_bytes(&v) {
+                    let sort = &shown[pos].2;
+                    let t = match seq_bytes(&v) {
                         // An array of anything but `U8` (#624).
-                        _ if items.is_some() => {
-                            let shown: Vec<String> = items.unwrap_or_default().iter().map(|x| pretty(x, hide)).collect();
-                            format!("array.from_list [{}]", shown.join(", "))
+                        _ if arrays.contains(k) => {
+                            let elem = match sort {
+                                Sort::Seq(e) => Some(&**e),
+                                _ => None,
+                            };
+                            seq_items(&v).and_then(|items| m.array(items.iter().map(|x| model_value(x, elem, &m)).collect::<Option<_>>()?))
                         }
                         // A `String` is its UTF-8 bytes to the solver (§7.3).
-                        Some(b) if strings.contains(k) => match String::from_utf8(b.clone()) {
-                            Ok(t) => format!("{t:?}"),
-                            Err(_) => checkers_rt::ops::show_bytes(&b),
-                        },
-                        Some(b) => checkers_rt::ops::show_bytes(&b),
-                        None => pretty(&v, hide),
+                        Some(b) if strings.contains(k) => Some(Shown::text(b)),
+                        Some(b) => Some(Tm::Lit(Lit::Bytes(Rc::from(b)))),
+                        None => model_value(&v, Some(sort), &m),
                     };
                     let lvl: usize = k.trim_matches('|').rsplit('#').next().and_then(|n| n.parse().ok()).unwrap_or(pos);
                     // Values of abstract types (capabilities, type variables)
@@ -2745,8 +2874,8 @@ fn render_model(text: &str, shown: &[(String, String)], strings: &[String], arra
                             Some((_, _, names)) => names.push(shown[pos].1.clone()),
                             None => cowns.push((raw, lvl, vec![shown[pos].1.clone()])),
                         }
-                    } else if !s.contains('!') && !s.contains('?') {
-                        found.push((lvl, format!("{} = {s}", shown[pos].1)));
+                    } else if let Some(t) = t {
+                        found.push((lvl, format!("{} = {}", shown[pos].1, crate::core::show_marked(&e.g, &[] as &[crate::core::Name], &t))));
                     }
                 }
             }
@@ -2793,11 +2922,20 @@ mod tests {
     /// only a value of another package's private constructor is left out.
     #[test]
     fn an_unshowable_value_is_listed() {
-        use std::collections::HashSet;
-        let model = "((|#xs#0| (seq.unit 300)) (|#ys#1| (seq.++ (seq.unit 300) (seq.unit 1))) (|#t#2| (|std.time.Instant| 5)))";
-        let shown = [("|#xs#0|", "xs"), ("|#ys#1|", "ys"), ("|#t#2|", "t")].map(|(k, n)| (k.to_string(), n.to_string()));
-        let hide: HashSet<String> = ["std.time.Instant".to_string()].into();
-        assert_eq!(super::render_model(model, &shown, &[], &[], &hide), "xs = …, ys = …");
+        crate::with_big_stack(|| {
+            use std::collections::HashSet;
+            let model = "((|#xs#0| (seq.unit 300)) (|#ys#1| (seq.++ (seq.unit 300) (seq.unit 1))) (|#t#2| (|std.time.Instant| 5)))";
+            let bytes = || super::Sort::Seq(Box::new(super::Sort::Int));
+            let sorts = [bytes(), bytes(), super::Sort::Int];
+            let shown = [("|#xs#0|", "xs"), ("|#ys#1|", "ys"), ("|#t#2|", "t")].map(|(k, n)| (k.to_string(), n.to_string()));
+            let shown: Vec<_> = shown.into_iter().zip(sorts).map(|((k, n), s)| (k, n, s)).collect();
+            let hide: HashSet<String> = ["std.time.Instant".to_string()].into();
+            let cons = Default::default();
+            let vars = super::ShownVars { shown: &shown, strings: &[], arrays: &[], cons: &cons };
+            let (_, e) = crate::elaborate("main.ck", "module main\n", &std::env::temp_dir());
+            let (e, _) = e.unwrap();
+            assert_eq!(super::render_model(&e, model, &vars, &hide), "xs = …, ys = …");
+        })
     }
 
     /// A module verified before (#628) is proved for the compile-time gate

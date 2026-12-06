@@ -617,6 +617,24 @@ export fn drop_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~s, size 
     let (_, rest) = split_while p xs
     rest
 
+# The elements of `xs` before the first that satisfies `p`, all of them if
+# none does, and the rest, from that element on: `split_while` of `p`'s
+# negation. Whether the rest is empty tells whether one does.
+export fn split_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),
+                                  match r
+                                      (_, rest) -> size rest <= size xs
+    split_while (\x -> not (p x)) xs
+
+# The elements of `xs` before the first that satisfies `p`, all of them if
+# none does: `split_until`'s piece.
+export fn take_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Seq.Piece s
+    take_while (\x -> not (p x)) xs
+
+# What is left of `xs` from the first element that satisfies `p` on, empty
+# if none does: `split_until`'s rest.
+export fn drop_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~s, size r <= size xs
+    drop_while (\x -> not (p x)) xs
+
 # The pieces of `xs` between the elements satisfying `p`, which are
 # dropped: `k` of them give `k + 1` pieces, empty ones included.
 export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)

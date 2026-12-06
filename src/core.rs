@@ -196,6 +196,19 @@ pub enum Tm {
     Known(crate::known::Value),
     /// Placeholder after an error has been reported; unifies with anything.
     Error,
+    /// A value shown in a diagnostic that no source names (a
+    /// counterexample's, §7.2): only ever shown, never checked or run.
+    Shown(Shown),
+}
+
+/// A value a counterexample shows without code for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// A function the model gives no table for: `<function>` (§11).
+    Function,
+    /// A value no program builds, or of another package's private type
+    /// (§6 rule 9): `…`.
+    Elided,
 }
 
 #[derive(Debug)]
@@ -227,7 +240,7 @@ impl Tm {
     /// puts it under, and is not asked again once it has held.
     pub fn any_sub(&self, mut f: impl FnMut(&Tm, usize) -> bool) -> bool {
         match self {
-            Tm::Var(_) | Tm::Def(_) | Tm::TyCon(_) | Tm::Con(_) | Tm::Meta(_) | Tm::Univ(_) | Tm::Lit(_) | Tm::Known(_) | Tm::Error => false,
+            Tm::Var(_) | Tm::Def(_) | Tm::TyCon(_) | Tm::Con(_) | Tm::Meta(_) | Tm::Univ(_) | Tm::Lit(_) | Tm::Known(_) | Tm::Error | Tm::Shown(_) => false,
             Tm::Pi(_, _, _, a, b, _) => f(a, 0) || f(b, 1),
             Tm::Lam(_, _, _, b) => f(b, 1),
             Tm::App(a, b, _, _, _) => f(a, 0) || f(b, 0),
@@ -260,7 +273,7 @@ impl Tm {
     /// `any_sub`); a term with no subterms is itself.
     pub fn map_sub(&self, mut f: impl FnMut(&Tm, usize) -> Tm) -> Tm {
         match self {
-            Tm::Var(_) | Tm::Def(_) | Tm::TyCon(_) | Tm::Con(_) | Tm::Meta(_) | Tm::Univ(_) | Tm::Lit(_) | Tm::Known(_) | Tm::Error => self.clone(),
+            Tm::Var(_) | Tm::Def(_) | Tm::TyCon(_) | Tm::Con(_) | Tm::Meta(_) | Tm::Univ(_) | Tm::Lit(_) | Tm::Known(_) | Tm::Error | Tm::Shown(_) => self.clone(),
             Tm::Pi(x, m, i, a, b, o) => Tm::Pi(x.clone(), *m, *i, Rc::new(f(a, 0)), Rc::new(f(b, 1)), *o),
             Tm::Lam(x, m, i, b) => Tm::Lam(x.clone(), *m, *i, Rc::new(f(b, 1))),
             Tm::App(a, b, i, m, s) => Tm::App(Rc::new(f(a, 0)), Rc::new(f(b, 0)), *i, *m, *s),
@@ -903,7 +916,7 @@ pub fn eval(g: &Globals, env: &Env, t: &Tm) -> Val {
         Tm::PrimApp(p, args) => prim(g, p, args.iter().map(|a| eval(g, env, a)).collect()),
         Tm::Case(s, c) => case(g, eval(g, env, s), c.clone(), env.clone()),
         Tm::Known(k) => known_val(k),
-        Tm::Error => Val::Error,
+        Tm::Error | Tm::Shown(_) => Val::Error,
     }
 }
 
@@ -3083,7 +3096,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
         Tm::Lit(Lit::Num(n)) => n.to_string(),
         Tm::Lit(Lit::Big(n)) => n.to_string(),
         Tm::Lit(Lit::Str(s)) => format!("{s:?}"),
-        Tm::Lit(Lit::Bytes(b)) => format!("b{:?}", String::from_utf8_lossy(b)),
+        Tm::Lit(Lit::Bytes(b)) => checkers_rt::ops::show_bytes(b),
         Tm::TupleTy(ts) if ts.is_empty() => match g.well_known.unit {
             Some(d) => global(Marked::Def(d), "Unit"),
             None => "Unit".into(),
@@ -3118,6 +3131,10 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             let ci = &g.cons[c.0 as usize];
             let np = g.arity_ty(ci.ty);
             if c.0 as usize == g.well_known.cons.map(|c| c.0 as usize).unwrap_or(usize::MAX) && args.len() == np + 2 {
+                // A whole list, as written: `[1, 2]` (§11).
+                if let Some(items) = list_items(g, t) {
+                    return format!("[{}]", items.iter().map(|x| show_prec(g, ns, x, 0)).collect::<Vec<_>>().join(", "));
+                }
                 let s = format!("{} :: {}", show_prec(g, ns, &args[np], 3), show_prec(g, ns, &args[np + 1], 1));
                 return paren(p > 0, s);
             }
@@ -3210,6 +3227,25 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             paren(p > 0, format!("match {} …", show_prec(g, ns, s, 0)))
         }
         Tm::Error => "_".into(),
+        Tm::Shown(Shown::Function) => "<function>".into(),
+        Tm::Shown(Shown::Elided) => "…".into(),
+    }
+}
+
+/// The elements of `t` when it is a whole list, `Cons`es ending in `Nil`.
+fn list_items<'a>(g: &Globals, mut t: &'a Tm) -> Option<Vec<&'a Tm>> {
+    let (cons, nil) = (g.well_known.cons?, g.well_known.nil?);
+    let mut items = Vec::new();
+    loop {
+        match t {
+            Tm::ConApp(c, args) if *c == cons && args.len() >= 2 => {
+                items.push(&args[args.len() - 2]);
+                t = &args[args.len() - 1];
+            }
+            Tm::ConApp(c, _) if *c == nil => return Some(items),
+            Tm::Con(c) if *c == nil => return Some(items),
+            _ => return None,
+        }
     }
 }
 
