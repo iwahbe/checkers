@@ -402,7 +402,9 @@ check worked LONG_MULTIPLIER 100000 == 484
 # #1021), 62 more for #1026's scan of `seq.len` terms, 6 more for telling
 # the literals new since the last arithmetic pass (#996), 186 more for
 # charging `expand`'s walks of the sorts and its clauses (#1119), 8 more
-# for finding the root literals (#1024: the atoms and the clauses, once).
+# for the root literals (#1024): 4 for finding them (the atoms and the
+# clauses, once) and 4 for counting them and the constraints, though the
+# root pass then doesn't run, as the root literals are all of them.
 fn times_two n -> b : n~Nat, b~Bytes
     decreasing n
     if n == 0 then b"x" else b"(* 2 " ++ times_two (n - 1) ++ b")"
@@ -445,7 +447,12 @@ check solved LONG_BOUND 1000000 == Proved and worked LONG_BOUND 1000000 == 3108
 # `y_k = 1` and `x_k = x_(k-1) + y_k`, with `x_k >= 0` and `y_k >= 0` if
 # `bounded`; and the goal `x_d >= d`. Eliminating a link's term pairs the rows of two
 # links; a row made twice is kept once (`lia.distinct`), so the rows, and
-# the work, grow with the length, not exponentially.
+# the work, grow with the length, not exponentially. Every assertion is a
+# one-literal clause, so these pin the root pass (`root_first`, #1024):
+# it finds the conflict among the facts and the goal, and the full pass,
+# with the class literals, never runs. With no root literals they would
+# be 8899, 52140, 120882 and 109385, 657930, the full pass's: as before
+# the root pass, plus finding the roots.
 fn chain d bounded -> src : d~Nat, bounded~Bool, src~Bytes
     b"(set-logic ALL)(declare-const x0 Int)" ++ chain_decls 1 d ++ b"(assert (>= x0 0))" ++ chain_links 1 d bounded
         ++ b"(assert (not (>= x" ++ smtlib.numeral d ++ b" " ++ smtlib.numeral d ++ b")))(check-sat)"
@@ -536,8 +543,15 @@ fn rounds_of src work -> n : src~Bytes, work~Nat, n~Nat
 check solved THROUGH_GOAL 100000 == Proved and rounds_of THROUGH_GOAL 100000 == 2
 check worked THROUGH_GOAL 100000 == 2057
 # A root conflict that is a literal and its negation (`contradictory`):
-# the fact `not (x + 1 >= y)` and the `EqGe` of the fact `x + 1 = y`. Its
-# steps are the `EqGe` alone, with no `Linear` step, and round 2 ends it.
-let ROOT_NEGATION = b"(set-logic ALL)(declare-const x Int)(declare-const y Int)(declare-const p Bool)(assert (or p (< y 0)))(assert (= (+ x 1) y))(assert (not (>= (+ x 1) y)))(assert (not false))(check-sat)"
+# the fact `not (x + 1 >= y)` and the `EqGe` of the fact `x + 1 = y`. The
+# search must also pick `x + y < 0` or `x + y < -5`, neither a root, so
+# the root literals are fewer than all and the root pass runs; it finds
+# that conflict (a build where a root pass's conflict ends the round out
+# of work answers this out of work). The conflict's steps are the `EqGe`
+# alone, with no `Linear` step, and round 2 ends it. Without the root
+# pass (`smt` d3424fcc) the full pass reaches the same refutation, in the
+# same rounds and steps, for 1315 units: the work is what fails without it.
+let ROOT_NEGATION = b"(set-logic ALL)(declare-const x Int)(declare-const y Int)(assert (>= x 0))(assert (>= y 0))(assert (or (< (+ x y) 0) (< (+ x y) (- 5))))(assert (= (+ x 1) y))(assert (not (>= (+ x 1) y)))(check-sat)"
 
 check solved ROOT_NEGATION 100000 == Proved and rounds_of ROOT_NEGATION 100000 == 2 and linear_steps ROOT_NEGATION 100000 == 0
+check worked ROOT_NEGATION 100000 == 910

@@ -1990,11 +1990,22 @@ fn later_steps g lits matching cs backwards budget -> r : g~euf.Egraph, lits~Lis
 # `size` terms and a unit for each term of theirs.
 #
 # What this gives up:
+# - Work on every query whose round 1 has root literals, conflict or not:
+#   finding them (`rooting`), counting, and when they are fewer than all,
+#   the root pass. On the corpus (`smt/corpus`) three queries proved
+#   without it run out of work with it: `std.html`'s 561667e9e4c8d0e5,
+#   88ab17705e74acfd and 9a817518cd89b6c8, each needing about 15,100
+#   units more than its 1,000,000 (about 4,300 for finding the roots,
+#   10,800 for a root pass with no conflict).
 # - Any result of the root pass but `Feasible` is final: when the root
 #   literals run out of work, the round ends out of work, though the pass
 #   on every literal might have found a conflict within it. On the
-#   corpus (`smt/corpus`) the root pass never runs out: a build that
-#   ends the round with an unsupported answer instead changes no row.
+#   corpus the root pass never runs out: a build that ends the round with
+#   an unsupported answer instead gives that answer for no query.
+# - Round 1 only: if round 1 ends before `arithmetic` (`equality` finds
+#   conflicts), `arithmetic` first runs in a later round, where nothing is
+#   a root, and the root pass never runs for that query. On the corpus 79
+#   queries are such.
 # - The roots are the atoms of one-literal input clauses only: not what
 #   unit propagation forces, nor a unit clause a later round adds, nor an
 #   equality of two opaque terms, which reaches `lia` only as a class's
