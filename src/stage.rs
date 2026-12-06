@@ -243,7 +243,7 @@ impl<'g> Stager<'g> {
                 }
             }
             Tm::Case(s, c) => return self.case(s, c, env, lvl),
-            Tm::Error => R::D(Tm::Error),
+            Tm::Error | Tm::Shown(_) => R::D(Tm::Error),
         })
     }
 

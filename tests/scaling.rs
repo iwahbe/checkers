@@ -633,3 +633,65 @@ fn a_chain_of_lets_proves_with_a_query_linear_in_its_length() {
     assert!(s64 - s32 <= 3 * (s32 - s16), "largest query: 16 lets {s16} bytes, 32 lets {s32}, 64 lets {s64}");
     assert!(t64 <= 4.0 * t16, "proofs phase: 16 lets took {t16:.0} ms, 64 took {t64:.0} ms");
 }
+
+/// A module whose record has `n` function fields, and a lemma about a
+/// value built of three copies of one: the work limit of the query that
+/// proves the lemma's goal, and the work it took (`CHECKERS_SMT_TIME`).
+#[cfg(target_os = "linux")]
+fn function_fields_proof(dir: &Path, n: usize) -> (u64, u64) {
+    let name = format!("fields{n}");
+    let mut s = format!("module {name}\n\nrecord Model\n");
+    for i in 0..n {
+        s += &format!("    f{i}~(Nat -> Nat -> Option Nat)\n");
+    }
+    s += "    fuel~Nat\n\n\
+          fn step m k j -> r : m~Model, k~Nat, j~Nat, r~Option Nat\n    match m.f0 k j\n        \
+          Some l -> if l > k then Some l else None\n        None -> None\n\n\
+          fn walk m k n -> r : m~Model, k~Nat, n~Nat, r~Nat\n    decreasing n\n    if n == 0\n        k\n    \
+          else\n        match step m k n\n            Some l -> walk m l (n - 1)\n            None -> walk m k (n - 1)\n\n\
+          fn twin m -> r : m~Model, r~Model\n    Model (\\k j -> if j < k then Some (k + j) else None)";
+    for i in 1..n {
+        s += &format!(" m.f{i}");
+    }
+    s += " m.fuel\n\nlemma grows m k : m~Model, k~Nat\n    ensures walk (twin (twin (twin m))) k 5 >= k\n";
+    std::fs::write(dir.join(format!("{name}.ck")), s).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
+        .args(["check", "--no-cache", &format!("{name}.ck")])
+        .current_dir(dir)
+        .env("CHECKERS_SMT_TIME", "1")
+        .env("CHECKERS_STD_CACHE", dir.join("std"))
+        .output()
+        .expect("run ckc");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let said = format!("{}{err}", String::from_utf8_lossy(&out.stdout));
+    assert!(said.contains(&format!("{name}.ck: 0 errors, 0 warnings")), "{name}: not every obligation proved:\n{said}");
+    // `smt <ms> ms <bytes> bytes unsat rlimit <limit> used <work> <goal>`.
+    err.lines()
+        .filter(|l| l.starts_with("smt ") && l.contains(&format!("#{name}.twin")))
+        .find_map(|l| {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            (w.get(5) == Some(&"unsat")).then(|| (w[7].parse().unwrap(), w[9].parse().unwrap()))
+        })
+        .unwrap_or_else(|| panic!("{name}: no query proved the lemma in\n{err}"))
+}
+
+/// A function held in a record's field is a member of its type: applied
+/// to values of its parameters' types, it gives a value of its result
+/// type. That is a quantified fact for each field of each record value in
+/// the query, and the weaker queries leave it out, as they leave out the
+/// other functions' quantified postconditions: with them, each function
+/// field made the lemma's proof search more, and a record of 10 or 40
+/// fields needed the full query (1,158,966 and 1,226,825 work; with one
+/// field, 998,676 in a weaker one). Without them, a weaker query proves it
+/// with 591,208 and 552,810.
+#[cfg(target_os = "linux")]
+#[test]
+fn function_fields_leave_a_weaker_query_proving() {
+    let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-function-fields", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let proofs = [10, 40].map(|n| (n, function_fields_proof(&dir, n)));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (n, (limit, work)) in proofs {
+        assert!(limit < 6_000_000, "{n} function fields: the lemma needed the full query ({work} work)");
+    }
+}
