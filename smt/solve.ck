@@ -345,7 +345,7 @@ fn complete p goal lim inputs table base done known shapes checked atoms left bu
                                                                                                        prev~List Nat, r~Outcome c goal lim
     decreasing (budget, 1)
     let c = p.context
-    let x = in_classes checked.graph checked.lengths.measured [] [] left
+    let x = in_classes c checked.graph checked.lengths.measured [] [] left
     match ended x
         Some why -> Outcome (Unknown why None) (lim.work - x.left) 0 round
         None     ->
@@ -2816,11 +2816,20 @@ fn measured_before s n measured acc -> r : s~Term, n~Nat, measured~List (Term, N
 # sequence closes the e-graph within its fuel; if an addition runs out, a
 # merge may be missing: not expected (a new node has no uses), and it
 # ends (`complete` false, `rounds` answers `Unsupported`), never
-# `Incomplete` with classes unlooked at.
-fn in_classes g measured roots acc budget -> r : g~euf.Egraph, measured~List (Term, Nat), roots~List Nat, acc~List Step,
-                                                 budget~Nat, r~ClassSteps, r.left <= budget
+# `Incomplete` with classes unlooked at. Then, every sequence looked in,
+# the element steps at `g`'s `seq.nth` terms (`elements`), each with the
+# structure clauses of its equality where that is between `Bool`s
+# (`bool_structure`): the steps come after the length steps.
+fn in_classes c g measured roots acc budget -> r : c~Context, g~euf.Egraph, measured~List (Term, Nat), roots~List Nat, acc~List Step,
+                                                   budget~Nat, r~ClassSteps, r.left <= budget
     match measured
-        []             -> ClassSteps (list.reverse acc) budget True True
+        []             ->
+            let e = elements g 0 [] budget
+            if not e.done
+                ClassSteps [] 0 False True
+            else
+                let b = bool_structure c e.steps e.steps e.left
+                if b.done then ClassSteps (list.reverse acc ++ b.steps) b.left True True else ClassSteps [] 0 False True
         (s, n) :: rest ->
             let adding = adding_sized g s n
             let (g1, k0) = euf.add g s
@@ -2831,12 +2840,54 @@ fn in_classes g measured roots acc budget -> r : g~euf.Egraph, measured~List (Te
             else if not (euf.complete g1)
                 ClassSteps [] (budget - looked) False False
             else if list.contains roots k
-                in_classes g1 rest roots acc (budget - looked)
+                in_classes c g1 rest roots acc (budget - looked)
             else
                 let members = euf.members g1 k
                 let (steps, made) = class_lengths g1 members (acc, 0)
                 let cost = looked + list.length members + made
-                if cost > budget then ClassSteps [] 0 False True else in_classes g1 rest (k :: roots) steps (budget - cost)
+                if cost > budget then ClassSteps [] 0 False True else in_classes c g1 rest (k :: roots) steps (budget - cost)
+
+# The element steps at each `(seq.nth s i)` of the e-graph `g`, from node
+# `k` on, onto `acc`: for each unit `(seq.unit x)` in `s`'s class, where
+# `i`'s class has the numeral 0, `NthUnit x`; for each concatenation
+# `(seq.++ xs…)` there, `NthLeft xs i`. A concatenation of `n` parts gives
+# one step per `seq.nth` term whose sequence is in its class; the step's
+# clause adds `(seq.nth x_0 i)`, a term at `x_0`, a part, so a later
+# round's steps are at parts of parts: as many rounds as the
+# concatenations nest. Charged before each: a unit per node; at a
+# `seq.nth`, a unit per member of `s`'s class and of `i`'s, and per step
+# made.
+fn elements g k acc budget -> r : g~euf.Egraph, k~Nat, acc~List Step, budget~Nat, r~Instances, r.left <= budget
+    decreasing if k < euf.size g then euf.size g - k else 0
+    if k < euf.size g
+        if budget == 0
+            Instances [] 0 False
+        else
+            match (euf.term_of g k, euf.args_of g k)
+                (App (Prim SeqNth) [_, i], Some [sk, ik]) ->
+                    let members = euf.members g (euf.find g sk)
+                    let indices = euf.members g (euf.find g ik)
+                    let zero = list.any (\j -> euf.term_of g j == App (Num 0) []) indices
+                    let (made, count) = element_steps g members i zero (acc, 0)
+                    let cost = 1 + list.length members + list.length indices + count
+                    if cost > budget then Instances [] 0 False else elements g (k + 1) made (budget - cost)
+                _                                         -> elements g (k + 1) acc (budget - 1)
+    else
+        Instances (list.reverse acc) budget True
+
+# The element steps at the units and concatenations among `ks`, the
+# members of a `seq.nth`'s sequence's class, `i` its index and `zero`
+# whether `i`'s class has the numeral 0; onto `acc` (the latest first,
+# with how many were made).
+fn element_steps g ks i zero acc -> r : g~euf.Egraph, ks~List Nat, i~Term, zero~Bool, acc~(List Step, Nat), r~(List Step, Nat)
+    let (steps, made) = acc
+    match ks
+        []        -> acc
+        k :: rest ->
+            match euf.term_of g k
+                App (Prim SeqUnit) [x]                -> element_steps g rest i zero (if zero then (NthUnit x :: steps, made + 1) else acc)
+                App (Prim SeqConcat) (x :: y :: more) -> element_steps g rest i zero (NthLeft (x :: y :: more) i :: steps, made + 1)
+                _                                     -> element_steps g rest i zero acc
 
 record ClassSteps
     steps~List Step
@@ -3065,8 +3116,9 @@ fn shape_steps g holds firsts shapes acc budget -> r : g~euf.Egraph, holds~List 
                 else
                     shape_steps g holds firsts rest acc (budget - cost)
 
-# The structure clauses of each equality between `Bool`s that a `SelCon`
-# or an `Inject` of `todo` names, added to `acc`: a unit per step looked
+# The structure clauses of each equality between `Bool`s that a `SelCon`,
+# an `Inject`, an `NthUnit` or an `NthLeft` of `todo` names, added to
+# `acc`: a unit per step looked
 # at, per clause, and finding its equality's sort (`term.sort_cost`): the
 # cost is found by finding it, which costs no more.
 fn bool_structure c todo acc budget -> r : c~Context, todo~List Step, acc~List Step, budget~Nat, r~Instances,
@@ -3084,15 +3136,23 @@ fn bool_structure c todo acc budget -> r : c~Context, todo~List Step, acc~List S
             let cost = 1 + finding + list.length more
             if cost > budget then Instances [] 0 False else bool_structure c rest (more ++ acc) (budget - cost)
 
-# The equality a `SelCon` or an `Inject` names, if its sides are `Bool`s.
+# The equality a `SelCon`, an `Inject`, an `NthUnit` or an `NthLeft`
+# names, if its sides are `Bool`s.
 fn bool_equality c s -> r : c~Context, s~Step, r~Option Term
     match named_equality s
         Some q -> if is_bool_equality c q then Some q else None
         None   -> None
 
-# The equality a `SelCon` or an `Inject` names.
+# The equality a `SelCon`, an `Inject`, an `NthUnit` or an `NthLeft`
+# names: for `NthLeft`, the clause's last literal, the concatenation's
+# element and its first part's.
 fn named_equality s -> r : s~Step, r~Option Term
     match s
+        NthUnit x    -> Some (model.nth_unit_atom x)
+        NthLeft xs i ->
+            match xs
+                x :: _ :: _ -> Some (model.nth_left_atom xs x i)
+                _           -> None
         SelCon t j   ->
             match t
                 App (Con d k _) xs ->
@@ -3252,11 +3312,13 @@ check list.length (sequences [DEEP, DEEP] [] [] 100000).measured == 1
 check list.length (sequences [DEEP, App (Prim SeqLen) [nest 999]] [] [] 100000).steps == 4
 check (sequences [DEEP] [] [] 100000).steps == top_steps (nest 1000)
 
-let NESTED = in_classes euf.empty [(nest 1000, 3001)] [] [] 100000
+let NESTED = in_classes WITH_S euf.empty [(nest 1000, 3001)] [] [] 100000
 
 check NESTED.done and NESTED.complete
 check NESTED.steps == list.drop 1 (top_steps (nest 1000))
-check NESTED.left == 100000 - adding_sized euf.empty (nest 1000) 3001 - (1 + 1)
+# … and a unit per node of the e-graph, 1002 here, for the element pass
+# (`elements`), which finds no `seq.nth`.
+check NESTED.left == 100000 - adding_sized euf.empty (nest 1000) 3001 - (1 + 1) - 1002
 
 # The gate on a nest 100 deep whose levels are all measured, as the rounds
 # leave it: each level, the unit and `x` in a class of its own. A step at
@@ -3272,11 +3334,12 @@ fn levels n -> r : n~Nat, r~List (Term, Nat)
     decreasing n
     if n == 0 then [(CX, 1)] else (nest n, term.size (nest n)) :: levels (n - 1)
 
-let ALL_LEVELS = in_classes euf.empty ((App (Prim SeqUnit) [CX], 2) :: levels 100) [] [] 10000000
+let ALL_LEVELS = in_classes WITH_S euf.empty ((App (Prim SeqUnit) [CX], 2) :: levels 100) [] [] 10000000
 
 check ALL_LEVELS.done and ALL_LEVELS.complete
 check list.length ALL_LEVELS.steps == 101
-check ALL_LEVELS.left == 10000000 - 20607
+# With the element pass's unit per node, 102.
+check ALL_LEVELS.left == 10000000 - 20607 - 102
 
 # The every-round pass makes no step at a part: its walk of
 # `(seq.len (nest 3))` makes `LenNonneg` and `LenConcat` there, and
@@ -3517,15 +3580,15 @@ fn cx_cy_merged -> g : g~euf.Egraph
 
 let MERGED = cx_cy_merged
 
-check (in_classes MERGED [(CY, 1), (CX, 1)] [] [] 1000).left == 1000 - (1 + 2) - (1 + 1)
+check (in_classes WITH_S MERGED [(CY, 1), (CX, 1)] [] [] 1000).left == 1000 - (1 + 2) - (1 + 1) - 2
 check adding_sized THREE_LEAVES TWO_UNDER (term.size TWO_UNDER) == adding_cost THREE_LEAVES [TWO_UNDER]
 
 # A measured `let` leaf: adding it compares it with every leaf there is
 # (`adding_cost`); its class of one makes no step.
-let LET_ALONE = in_classes THREE_LEAVES [(leaf 4, 4)] [] [] 1000
+let LET_ALONE = in_classes WITH_S THREE_LEAVES [(leaf 4, 4)] [] [] 1000
 
 check LET_ALONE.steps == [] and LET_ALONE.done
-check LET_ALONE.left == 1000 - adding_cost THREE_LEAVES [leaf 4] - 1
+check LET_ALONE.left == 1000 - adding_cost THREE_LEAVES [leaf 4] - 1 - 4
 
 # The same leaf in one class with a concatenation, as after `(= (let …)
 # (seq.++ x y))`: the step at the concatenation.
@@ -3535,7 +3598,7 @@ fn let_with_concat -> g : g~euf.Egraph
         a :: b :: _ -> euf.merge two a b (euf.Given (cert.eq (leaf 4) (App (Prim SeqConcat) [CX, CY])))
         _           -> two
 
-check (in_classes let_with_concat [(leaf 4, 4)] [] [] 1000).steps == [LenConcat [CX, CY]]
+check (in_classes WITH_S let_with_concat [(leaf 4, 4)] [] [] 1000).steps == [LenConcat [CX, CY]]
 
 # The numbering kept (`number_all`): the inputs numbered in two calls, the
 # first from a table of one bucket, give the clauses one call gives. The

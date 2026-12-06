@@ -1,0 +1,10 @@
+; `NthLeft` with `Bool` elements: the elements are atoms.
+(set-logic ALL)
+(declare-const a (Seq Bool))
+(declare-const b (Seq Bool))
+(declare-const i Int)
+(assert (<= 0 i))
+(assert (< i (seq.len a)))
+(assert (seq.nth (seq.++ a b) i))
+(assert (not (seq.nth a i)))
+(check-sat)
