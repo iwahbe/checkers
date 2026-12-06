@@ -985,7 +985,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
     }
     let with_values = with_known_values(e, &obs);
     let obs: Vec<&Obligation> = with_values.iter().collect();
-    let (defs, queries, answers, _) = solve(e, user, &obs);
+    let (defs, queries, answers, weak) = solve(e, user, &obs);
     // Cases one `match` leaves out that may occur: one error (E0240).
     let mut uncovered: Vec<(Span, Vec<String>, usize)> = Vec::new();
     // A call whose result isn't shown to be of its type (E0456, or at a
@@ -1039,7 +1039,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
                 // them, and one without every array's elements refined may
                 // hold elements no program can build (#692): shown only once
                 // checked against them.
-                let (shown, broken) = if q.foralls || q.elements { check_model(e, user, o, q, &defs, &model) } else { (Some(model.clone()), None) };
+                let (shown, broken) = if q.foralls || q.elements { check_model(e, user, o, q, weak[k], &defs, &model) } else { (Some(model.clone()), None) };
                 let shown = shown.map(|m| render_model(e, &m, &ShownVars { shown: &q.shown, strings: &q.string_vars, arrays: &q.array_vars, cons: &q.con_sorts }, &private_cons(e, user)));
                 let any = shown.is_some();
                 let mut d = failed(e, o, shown);
@@ -1148,13 +1148,16 @@ pub fn prove_now(e: &Elab, user: &str, obs: &[&Obligation], guesses: &[&crate::e
 }
 
 /// Ask Z3 about `obs`, of module `user`: each one's query (or why it has
-/// none), its answer, and whether a query proved it.
+/// none), its answer, and whether that answer is a model of the query
+/// without the quantified axioms (step 7), Z3 having given up on the full
+/// one.
 #[allow(clippy::type_complexity)]
 fn solve(
     e: &Elab,
     user: &str,
     obs: &[&Obligation],
 ) -> (smt::Defs, Vec<Result<smt::Query, smt::Outside>>, Vec<Option<Answer>>, Vec<bool>) {
+    let mut weak = vec![false; obs.len()];
     // Translate on this thread (the elaborator isn't `Send`), solve in
     // parallel: each query's first ask (step 1) as soon as it is made.
     let defs = smt::Defs::default();
@@ -1226,7 +1229,7 @@ fn solve(
     // Usually the first answers settle the whole batch. Don't copy the
     // queries or prepare retry tiers when none of them can be used.
     if queries.iter().zip(&answers).all(|(q, a)| q.is_err() || a.is_some()) {
-        return (defs, queries, answers, proven);
+        return (defs, queries, answers, weak);
     }
     // The texts of the queries not answered yet (the others' are gone).
     let open = |k: usize| answers[k].is_none();
@@ -1337,13 +1340,14 @@ fn solve(
         .map(|(a, f)| if matches!(a, Some(Answer::Unknown(_))) { *f } else { None })
         .collect();
     if retry.iter().any(|r| r.is_some()) {
-        for (a, r) in answers.iter_mut().zip(ask_all(&retry)) {
+        for ((a, w), r) in answers.iter_mut().zip(&mut weak).zip(ask_all(&retry)) {
             if let Some(r @ Answer::Sat(_)) = r {
                 *a = Some(r);
+                *w = true;
             }
         }
     }
-    (defs, queries, answers, proven)
+    (defs, queries, answers, weak)
 }
 
 /// Guess each recursive group's measure (#641): the first candidate, alone
@@ -2303,7 +2307,11 @@ fn returned(o: &Obligation) -> Option<(String, crate::source::Span)> {
 /// it breaks them (as where Z3 gives up on the full query, §7.2). Then the
 /// quantified query, free. The first model is the counterexample; without
 /// one, the note saying why none is shown.
-fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, defs: &smt::Defs, model: &str) -> (Option<String>, Option<String>) {
+///
+/// A model of the query without the quantified axioms (`weak`, Z3 having
+/// given up on the full one, §7.2) is checked in that query: with the
+/// axioms, Z3 would give up again.
+fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: bool, defs: &smt::Defs, model: &str) -> (Option<String>, Option<String>) {
     let why = |broken: bool| {
         Some(if asked.foralls {
             format!(
@@ -2322,9 +2330,12 @@ fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, defs: &
             b
         }
     };
+    // The text Z3 is asked: the full query's, or the one without the
+    // quantified axioms that gave a `weak` model.
+    let asked_text = |q: &smt::Query| if weak { q.without_axioms.clone().unwrap_or_else(|| q.text.clone()) } else { q.text.clone() };
     let b = if asked.elements { builder().with_elements() } else { builder() };
     let Ok(q) = b.query(o) else { return (None, why(false)) };
-    let text = with_limit(&q.text, QUICK_RLIMIT);
+    let text = with_limit(&asked_text(&q), QUICK_RLIMIT);
     let broken = match ask(&pinned(&text, model)) {
         Answer::Sat(m) => return (Some(m), None),
         // Broken by a `forall`, unless its elements could be what broke.
@@ -2334,8 +2345,9 @@ fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, defs: &
     let lengths: HashMap<String, usize> = model_values(model).filter_map(|(k, v)| Some((k, seq_items(&unlet(&v, &[]))?.len()))).collect();
     if asked.elements && !lengths.is_empty() {
         if let Ok(shaped) = builder().with_lengths(lengths).query(o) {
-            let full = with_limit(&shaped.text, QUICK_RLIMIT);
-            let lean = shaped.without_bodies.as_deref().map(|t| with_limit(t, QUICK_RLIMIT));
+            let full = with_limit(&asked_text(&shaped), QUICK_RLIMIT);
+            // Without the axioms, without those postconditions too.
+            let lean = shaped.without_bodies.as_deref().filter(|_| !weak).map(|t| with_limit(t, QUICK_RLIMIT));
             if let Answer::Sat(m) = ask(lean.as_deref().unwrap_or(&full)) {
                 if lean.is_none() {
                     return (Some(m), None);
