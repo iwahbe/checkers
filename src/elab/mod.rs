@@ -4750,7 +4750,7 @@ fn touches(t: &Tm, g: &Globals, defs: &HashSet<DefId>, tys: &HashSet<TyId>) -> b
         Tm::Def(d) => defs.contains(d),
         Tm::TyCon(ty) => tys.contains(ty),
         Tm::Con(c) => con(c),
-        Tm::Var(_) | Tm::Meta(_) | Tm::Univ(_) | Tm::Lit(_) => false,
+        Tm::Var(_) | Tm::Meta(_) | Tm::Univ(_) | Tm::Lit(_) | Tm::Shown(_) => false,
         Tm::Known(k) => k.any_con(|c| con(&c)),
         Tm::Pi(_, _, _, a, b, _) | Tm::App(a, b, ..) => go(a) || go(b),
         Tm::Lam(_, _, _, b) | Tm::Proj(b, _, _) => go(b),

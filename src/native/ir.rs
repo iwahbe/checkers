@@ -481,7 +481,7 @@ impl<'g> Compiler<'g> {
                 }
                 _ => Ir::Case(self.compile(s), Arc::new(self.case(c))),
             },
-            Tm::Error => Ir::Fail(FAIL_MATCH),
+            Tm::Error | Tm::Shown(_) => Ir::Fail(FAIL_MATCH),
         }
     }
 
