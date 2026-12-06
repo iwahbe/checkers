@@ -74,17 +74,18 @@ export enum GiveUp
     # added), that equality and congruence don't rule out, nor arithmetic,
     # and that calls for no datatype step, length step or `Split` not yet
     # added. The length steps at the units and concatenations of the
-    # measured sequences' classes, the division steps at each `div` and
-    # `mod` by a nonzero numeral and at each `mod` by another term, the
-    # product steps, and the steps at each non-`Bool` `ite`, are made only
-    # then, before giving up
-    # (`in_classes`, `term_steps`): this answer comes only where they are not
-    # new either. That is not a model of the query: another theory (arrays,
+    # measured sequences' classes, the element steps at the atoms'
+    # `seq.nth` terms, the division steps at each `div` and `mod` by a
+    # nonzero numeral and at each `mod` by another term, the product steps,
+    # and the steps at each non-`Bool` `ite`, are made only then, before
+    # giving up (`in_classes`, `term_steps`): this answer comes only where
+    # they are not new either. That is not a model of the query: another theory (arrays,
     # quantifiers), or what the checks leave out, may make it impossible:
     # that some tester holds, and acyclicity; sequences beyond the lengths
     # the length pass finds (the empty sequence's, `seq.nth` beyond that two
-    # `Bool` ones in one class have one value, `seq.extract`, equality of
-    # sequences); integer reasoning beyond `<` becoming `<= -1`
+    # `Bool` ones in one class have one value and the element steps, which
+    # say nothing past a concatenation's first part, `seq.extract`, equality
+    # of sequences); integer reasoning beyond `<` becoming `<= -1`
     # (`2x = 1` has a rational solution); equalities arithmetic implies,
     # which the e-graph isn't given; congruence through a `Bool` argument
     # by an atom's value (that `p` is true doesn't put `p` in one class
@@ -144,7 +145,7 @@ export record Outcome c goal lim : c~ghost Context, goal~ghost Term, lim~ghost L
 
 # A pure function of its arguments: the same answer whatever else was solved.
 export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome c goal lim
-    solve_from p goal lim (Walk True 0 None [])
+    solve_from p goal lim (Walk True 0 None [] (atoms_for 0))
 
 # `solve`, its length walk starting from `lengths` (`solve`'s has walked
 # nothing; a check gives it one that has, to reach `Unexpected`).
@@ -328,9 +329,9 @@ fn consistent p goal lim inputs table base done known shapes checked atoms sorts
                         else
                             Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - more.left) 0 round
 
-# `consistent` where nothing else is new: the length steps `in_classes`
-# makes and the term steps, and again with those that are new; else the
-# search is incomplete.
+# `consistent` where nothing else is new: the length and element steps
+# `in_classes` makes and the term steps, and again with those that are
+# new; else the search is incomplete.
 fn complete p goal lim inputs table base done known shapes checked atoms left budget round prev -> r : p~Prepared c, goal~Term, lim~Limits,
                                                                                                        inputs~List Input, table~Atoms,
                                                                                                        kept c table, base~Base,
@@ -345,7 +346,7 @@ fn complete p goal lim inputs table base done known shapes checked atoms left bu
                                                                                                        prev~List Nat, r~Outcome c goal lim
     decreasing (budget, 1)
     let c = p.context
-    let x = in_classes c checked.graph checked.lengths.measured [] [] left
+    let x = in_classes c checked.graph checked.lengths.measured checked.lengths.indexed.terms [] [] left
     match ended x
         Some why -> Outcome (Unknown why None) (lim.work - x.left) 0 round
         None     ->
@@ -585,11 +586,12 @@ fn again p goal lim inputs table base done known shapes lengths fresh left budge
                 else
                     Outcome (Unknown OutOfWork None) lim.work 0 round
             None      ->
-                # Not expected: equality, datatypes, the length pass, the
-                # division and `ite` steps (with their conditions' structure
-                # clauses) and arithmetic make their steps from the e-graph's
-                # terms and the assignment's atoms, closed and of their
-                # sorts. A bug if it happens; never an answer.
+                # Not expected: equality, datatypes, the length and element
+                # passes (the element steps with their equalities' structure
+                # clauses), the division and `ite` steps (with their
+                # conditions' structure clauses) and arithmetic make their
+                # steps from the e-graph's terms and the assignment's atoms,
+                # closed and of their sorts. A bug if it happens; never an answer.
                 Outcome (Unknown (Unsupported "a step a theory check made has no clause") None) (lim.work - left) 0 round
 
 # Whether every clause has a literal true under `values` (atom `v`'s value
@@ -2331,7 +2333,7 @@ record Candidate
 
 record Cands
     list~List Candidate
-    # Whether a `seq.len` is among the terms walked.
+    # Whether a `seq.len` or a `seq.nth` is among the terms walked.
     measures~Bool
     left~Nat
     done~Bool
@@ -2347,6 +2349,7 @@ fn candidates c apps acc measures budget -> r : c~Context, apps~List Term, acc~L
         t :: rest ->
             let (found, length) = match t
                 App (Prim SeqLen) _ -> (None, True)
+                App (Prim SeqNth) _ -> (None, True)
                 App h args          -> (candidate c h args, False)
                 _                   -> (None, False)
             let cost = match found
@@ -2640,15 +2643,22 @@ fn numeral_of d -> r : d~Term, r~Option Int
 # `Unsupported` (`Unexpected`), never `Incomplete` with lengths unlooked
 # at.
 record Walk
-    # False where the atoms walked so far have no `seq.len` (the first
-    # round's, `measuring`): the pass is not run until a new step's clause
-    # has one (`turned`).
+    # False where the atoms walked so far have no `seq.len` and no
+    # `seq.nth` (the first round's, `measuring`): the pass is not run
+    # until a new step's clause has one (`turned`).
     active~Bool
     walked~Nat
     last~Option Term
     # `s` of each `(seq.len s)` among the terms looked at, once each, with
     # its size.
     measured~List (Term, Nat)
+    # Each `(seq.nth s i)` among the terms looked at, once each, in a table
+    # as `Atoms` keeps the atoms (its sorts unused, each `None`): the
+    # element pass's terms (`in_classes` adds them to the e-graph, as it
+    # does `measured`), so that one inside a comparison, which equality's
+    # e-graph doesn't have, is looked at too. A table, not a list: a query
+    # can have thousands, and comparing each with all before is quadratic.
+    indexed~Atoms
 
 # The length steps of the atoms `atoms` after those walked before, within
 # `budget`, and the walk with them (as it was, unless `done`);
@@ -2669,7 +2679,7 @@ record Lengths
 # the first atom.
 fn measuring lengths measures -> r : lengths~Walk, measures~Bool, r~Walk
     match lengths
-        Walk _ walked last measured -> Walk measures walked last measured
+        Walk _ walked last measured indexed -> Walk measures walked last measured indexed
 
 # The walk `lengths`, turned on if it is off and the clauses of `inputs`,
 # a round's new steps', have a `seq.len` (not under a `let` or a
@@ -2697,6 +2707,7 @@ fn atoms_of inputs acc -> r : inputs~List Input, acc~List Term, r~List Term
 fn is_length t -> r : t~Term, r~Bool
     match t
         App (Prim SeqLen) _ -> True
+        App (Prim SeqNth) _ -> True
         _                   -> False
 
 # The length steps of this round's new atoms. Charged: checking the
@@ -2715,14 +2726,14 @@ fn sequences_of atoms lengths budget -> r : atoms~Array Term, lengths~Walk, budg
         Lengths [] lengths (budget - checking) False (Some "the atoms the length pass walked changed between rounds")
     else
         match lengths
-            Walk active walked _ measured ->
+            Walk active walked _ measured indexed ->
                 let w = walk (array.to_list (array.slice atoms walked (len atoms))) [] (budget - first)
                 if not w.done
                     Lengths [] lengths 0 False None
                 else
-                    let q = sequences w.apps [] measured w.left
+                    let q = sequences w.apps [] measured indexed w.left
                     let last = if len atoms == 0 then None else Some atoms[len atoms - 1]
-                    let after = Walk active (len atoms) last q.measured
+                    let after = Walk active (len atoms) last q.measured q.indexed
                     if not q.done
                         Lengths [] lengths 0 False None
                     else
@@ -2738,6 +2749,7 @@ fn still_first atoms lengths -> r : atoms~Array Term, lengths~Walk, r~Bool, r im
 record Measured
     steps~List Step
     measured~List (Term, Nat)
+    indexed~Atoms
     left~Nat
     done~Bool
 
@@ -2748,10 +2760,11 @@ record Measured
 # and, if it is new, a unit per step made, all done before the test, as
 # `step_cost`'s walk is. A sequence measured before has no steps made
 # again. Its parts' steps come in later rounds, one level a round.
-fn sequences apps acc measured budget -> r : apps~List Term, acc~List Step, measured~List (Term, Nat), budget~Nat,
-                                             r~Measured, r.left <= budget
+fn sequences apps acc measured indexed budget -> r : apps~List Term, acc~List Step, measured~List (Term, Nat),
+                                                     indexed~Atoms, budget~Nat,
+                                                     r~Measured, r.left <= budget
     match apps
-        []        -> Measured (list.reverse acc) measured budget True
+        []        -> Measured (list.reverse acc) measured indexed budget True
         t :: rest ->
             match t
                 App (Prim SeqLen) [s] ->
@@ -2760,8 +2773,14 @@ fn sequences apps acc measured budget -> r : apps~List Term, acc~List Step, meas
                     # Measured before: its steps were made then.
                     let made = if before then [] else top_steps s
                     let cost = 1 + n + comparing + list.length made
-                    if cost > budget then Measured [] [] 0 False else sequences rest (list.reverse made ++ acc) (if before then measured else (s, n) :: measured) (budget - cost)
-                _                     -> if budget == 0 then Measured [] [] 0 False else sequences rest acc measured (budget - 1)
+                    if cost > budget then Measured [] [] (atoms_for 0) 0 False else sequences rest (list.reverse made ++ acc) (if before then measured else (s, n) :: measured) indexed (budget - cost)
+                App (Prim SeqNth) _   ->
+                    # Looked up in the table, and added if new
+                    # (`index_term`), charged with a unit for the term.
+                    let ix = index_term indexed t (term.size t)
+                    let cost = 1 + ix.cost
+                    if cost > budget then Measured [] [] (atoms_for 0) 0 False else sequences rest acc measured ix.indexed (budget - cost)
+                _                     -> if budget == 0 then Measured [] [] (atoms_for 0) 0 False else sequences rest acc measured indexed (budget - 1)
 
 # The steps at a written `(seq.len s)`: `LenNonneg s`, and `s`'s own
 # (`own_step`).
@@ -2793,6 +2812,30 @@ fn measured_before s n measured acc -> r : s~Term, n~Nat, measured~List (Term, N
             else
                 measured_before s n rest (False, cost + 1 + n)
 
+# `t`, of size `n`, among the `seq.nth` terms of `indexed`, added if it is
+# new, numbered as `atom_number` numbers an atom; the table grows first
+# where it would hold more terms than it has buckets (`rehash`). Charged:
+# `n` to hash `t`, `n` per term of its bucket compared with it, and in
+# growing, a unit per term and per bucket, as `number_all` charges: the
+# work done before the test.
+record Indexing
+    indexed~Atoms
+    cost~Nat
+
+fn index_term indexed t n -> r : indexed~Atoms, t~Term, n~Nat, r~Indexing
+    let bucket = indexed.buckets[hash t 3 % len indexed.buckets]
+    let looking = n + n * list.length bucket
+    match find bucket t
+        Some _ -> Indexing indexed looking
+        None   ->
+            let grows = indexed.count + 1 > len indexed.buckets
+            let size = if grows then buckets_for (indexed.count + 1) (len indexed.buckets) else len indexed.buckets
+            let room = if grows then rehash indexed size else indexed
+            let b = hash t 3 % len room.buckets
+            let v = room.count
+            let added = Atoms (array.set room.buckets b ((t, v) :: room.buckets[b])) (t :: room.terms) (v + 1) (None :: room.sorts)
+            Indexing added (looking + (if grows then indexed.count + size else 0))
+
 # For each sequence `s` of `measured`, the length steps at the units and
 # concatenations of its class in the e-graph `g` (`member_steps`): the
 # e-graph joins `(seq.len s)` to theirs, so arithmetic has them through an
@@ -2820,12 +2863,16 @@ fn measured_before s n measured acc -> r : s~Term, n~Nat, measured~List (Term, N
 # the element steps at `g`'s `seq.nth` terms (`elements`), each with the
 # structure clauses of its equality where that is between `Bool`s
 # (`bool_structure`): the steps come after the length steps.
-fn in_classes c g measured roots acc budget -> r : c~Context, g~euf.Egraph, measured~List (Term, Nat), roots~List Nat, acc~List Step,
-                                                   budget~Nat, r~ClassSteps, r.left <= budget
+fn in_classes c g measured indexed roots acc budget -> r : c~Context, g~euf.Egraph, measured~List (Term, Nat), indexed~List Term,
+                                                           roots~List Nat, acc~List Step,
+                                                           budget~Nat, r~ClassSteps, r.left <= budget
     match measured
         []             ->
-            let e = elements g 0 [] budget
-            if not e.done
+            let ix = with_indexed g indexed budget
+            let e = if ix.done then elements ix.graph 0 [] ix.left else Instances [] 0 False
+            if not ix.done
+                ClassSteps [] ix.left False ix.complete
+            else if not e.done
                 ClassSteps [] 0 False True
             else
                 let b = bool_structure c e.steps e.steps e.left
@@ -2840,23 +2887,49 @@ fn in_classes c g measured roots acc budget -> r : c~Context, g~euf.Egraph, meas
             else if not (euf.complete g1)
                 ClassSteps [] (budget - looked) False False
             else if list.contains roots k
-                in_classes c g1 rest roots acc (budget - looked)
+                in_classes c g1 rest indexed roots acc (budget - looked)
             else
                 let members = euf.members g1 k
                 let (steps, made) = class_lengths g1 members (acc, 0)
                 let cost = looked + list.length members + made
-                if cost > budget then ClassSteps [] 0 False True else in_classes c g1 rest (k :: roots) steps (budget - cost)
+                if cost > budget then ClassSteps [] 0 False True else in_classes c g1 rest indexed (k :: roots) steps (budget - cost)
+
+# `g` with each term of `indexed` added (the atoms' `seq.nth` terms, from
+# the length pass's walk), for the element pass: charged as `in_classes`
+# charges a measured sequence's adding (`adding_cost`), before the test. As there, an addition that leaves the e-graph
+# incomplete ends it (`complete` false), never `Incomplete`.
+record Indexed
+    graph~euf.Egraph
+    left~Nat
+    done~Bool
+    complete~Bool
+
+fn with_indexed g indexed budget -> r : g~euf.Egraph, indexed~List Term, budget~Nat, r~Indexed, r.left <= budget
+    match indexed
+        []        -> Indexed g budget True True
+        t :: rest ->
+            let adding = adding_cost g [t]
+            if adding > budget
+                Indexed g 0 False True
+            else
+                let (g1, _) = euf.add g t
+                if not (euf.complete g1) then Indexed g1 (budget - adding) False False else with_indexed g1 rest (budget - adding)
 
 # The element steps at each `(seq.nth s i)` of the e-graph `g`, from node
 # `k` on, onto `acc`: for each unit `(seq.unit x)` in `s`'s class, where
 # `i`'s class has the numeral 0, `NthUnit x`; for each concatenation
-# `(seq.++ xs…)` there, `NthLeft xs i`. A concatenation of `n` parts gives
-# one step per `seq.nth` term whose sequence is in its class; the step's
-# clause adds `(seq.nth x_0 i)`, a term at `x_0`, a part, so a later
-# round's steps are at parts of parts: as many rounds as the
-# concatenations nest. Charged before each: a unit per node; at a
-# `seq.nth`, a unit per member of `s`'s class and of `i`'s, and per step
-# made.
+# `(seq.++ xs…)` there, `NthLeft xs i`. A concatenation gives one step per
+# `seq.nth` term whose sequence is in its class; the step's clause adds
+# `(seq.nth x_0 i)`, a term at `x_0`, a part, so a later round's steps are
+# at parts of parts: as many rounds as the concatenations nest.
+# The steps are finitely many: a step is a pair of a unit or concatenation
+# term and an index term, and the steps' clauses bring in no sequence
+# term but a part of a concatenation there already, and no index term but
+# those there and the numeral 0. Each pair is made again each round,
+# classes that are cycles too, and `fresh_of` drops it as known.
+# Charged: a unit per node; at a `seq.nth`, a unit per member of `s`'s
+# class and of `i`'s, and per step made: the walk done before the test,
+# as `in_classes`' is, bounded by the two classes' sizes.
 fn elements g k acc budget -> r : g~euf.Egraph, k~Nat, acc~List Step, budget~Nat, r~Instances, r.left <= budget
     decreasing if k < euf.size g then euf.size g - k else 0
     if k < euf.size g
@@ -3118,9 +3191,9 @@ fn shape_steps g holds firsts shapes acc budget -> r : g~euf.Egraph, holds~List 
 
 # The structure clauses of each equality between `Bool`s that a `SelCon`,
 # an `Inject`, an `NthUnit` or an `NthLeft` of `todo` names, added to
-# `acc`: a unit per step looked
-# at, per clause, and finding its equality's sort (`term.sort_cost`): the
-# cost is found by finding it, which costs no more.
+# `acc`: a unit per step looked at, per clause, and finding its equality's
+# sort (`term.sort_cost`): the cost is found by finding it, which costs no
+# more.
 fn bool_structure c todo acc budget -> r : c~Context, todo~List Step, acc~List Step, budget~Nat, r~Instances,
                                            r.left <= budget
     match todo
@@ -3306,13 +3379,29 @@ fn nest n -> t : n~Nat, t~Term
 let DEEP = App (Prim SeqLen) [nest 1000]
 
 check term.size (nest 1000) == 3001
-check (sequences [DEEP] [] [] 100000).left == 100000 - (1 + 3001 + 2)
-check (sequences [DEEP, DEEP] [] [] 100000).left == 100000 - (1 + 3001 + 2) - (1 + 3001 + (1 + 3001))
-check list.length (sequences [DEEP, DEEP] [] [] 100000).measured == 1
-check list.length (sequences [DEEP, App (Prim SeqLen) [nest 999]] [] [] 100000).steps == 4
-check (sequences [DEEP] [] [] 100000).steps == top_steps (nest 1000)
+check (sequences [DEEP] [] [] (atoms_for 0) 100000).left == 100000 - (1 + 3001 + 2)
+check (sequences [DEEP, DEEP] [] [] (atoms_for 0) 100000).left == 100000 - (1 + 3001 + 2) - (1 + 3001 + (1 + 3001))
+check list.length (sequences [DEEP, DEEP] [] [] (atoms_for 0) 100000).measured == 1
+check list.length (sequences [DEEP, App (Prim SeqLen) [nest 999]] [] [] (atoms_for 0) 100000).steps == 4
+check (sequences [DEEP] [] [] (atoms_for 0) 100000).steps == top_steps (nest 1000)
 
-let NESTED = in_classes WITH_S euf.empty [(nest 1000, 3001)] [] [] 100000
+# The `seq.nth` terms the walk meets, each once, in a table
+# (`index_term`): the first in a table of one bucket costs its size to
+# hash; the second, its size, its size again for the term in its bucket,
+# and the table's growth to 4 buckets, a unit per term and per bucket. A
+# term met again is found, not added.
+let NTH_A = App (Prim SeqNth) [CX, App (Num 0) []]
+let NTH_B = App (Prim SeqNth) [CY, App (Num 0) []]
+let NTH_FIRST = index_term (atoms_for 0) NTH_A (term.size NTH_A)
+let NTH_SECOND = index_term NTH_FIRST.indexed NTH_B (term.size NTH_B)
+
+check NTH_FIRST.indexed.terms == [NTH_A] and NTH_FIRST.cost == term.size NTH_A
+check NTH_SECOND.indexed.terms == [NTH_B, NTH_A] and len NTH_SECOND.indexed.buckets == 4
+check NTH_SECOND.cost == term.size NTH_B + term.size NTH_B + (1 + 4)
+check (index_term NTH_SECOND.indexed NTH_A (term.size NTH_A)).indexed.count == 2
+check (sequences [NTH_A, NTH_B, NTH_A] [] [] (atoms_for 0) 1000).indexed.terms == [NTH_B, NTH_A]
+
+let NESTED = in_classes WITH_S euf.empty [(nest 1000, 3001)] [] [] [] 100000
 
 check NESTED.done and NESTED.complete
 check NESTED.steps == list.drop 1 (top_steps (nest 1000))
@@ -3334,7 +3423,7 @@ fn levels n -> r : n~Nat, r~List (Term, Nat)
     decreasing n
     if n == 0 then [(CX, 1)] else (nest n, term.size (nest n)) :: levels (n - 1)
 
-let ALL_LEVELS = in_classes WITH_S euf.empty ((App (Prim SeqUnit) [CX], 2) :: levels 100) [] [] 10000000
+let ALL_LEVELS = in_classes WITH_S euf.empty ((App (Prim SeqUnit) [CX], 2) :: levels 100) [] [] [] 10000000
 
 check ALL_LEVELS.done and ALL_LEVELS.complete
 check list.length ALL_LEVELS.steps == 101
@@ -3344,7 +3433,7 @@ check ALL_LEVELS.left == 10000000 - 20607 - 102
 # The every-round pass makes no step at a part: its walk of
 # `(seq.len (nest 3))` makes `LenNonneg` and `LenConcat` there, and
 # measures the nest alone.
-let SHALLOW = sequences_of (array.from_list [App (Prim SeqLen) [nest 3]]) (Walk True 0 None []) 1000
+let SHALLOW = sequences_of (array.from_list [App (Prim SeqLen) [nest 3]]) (Walk True 0 None [] (atoms_for 0)) 1000
 
 check SHALLOW.steps == top_steps (nest 3)
 check SHALLOW.lengths.measured == [(nest 3, 10)]
@@ -3356,7 +3445,7 @@ fn part_lengths n -> r : n~Nat, r~List Term
     decreasing n
     if n == 0 then [App (Prim SeqLen) [CX]] else App (Prim SeqLen) [nest (n - 1)] :: App (Prim SeqLen) [App (Prim SeqUnit) [CX]] :: part_lengths (n - 1)
 
-check (sequences (part_lengths 100) [] (sequences (part_lengths 100) [] [] 10000000).measured 10000000).steps == []
+check (sequences (part_lengths 100) [] (sequences (part_lengths 100) [] [] (atoms_for 0) 10000000).measured (atoms_for 0) 10000000).steps == []
 
 # A walk off (the first round's atoms have no `seq.len`) has walked
 # nothing and makes no step. A new step's clause with a `seq.len` turns
@@ -3364,7 +3453,7 @@ check (sequences (part_lengths 100) [] (sequences (part_lengths 100) [] [] 10000
 # clause's atoms: `(= (seq.len x) (seq.len y))` has five. One without
 # leaves it off, charged the same way; one on is given back uncharged.
 # Turned on, the next round's walk measures from the first atom.
-let OFF = Walk False 0 None []
+let OFF = Walk False 0 None [] (atoms_for 0)
 let LEN_X = App (Prim SeqLen) [CX]
 let LEN_Y = App (Prim SeqLen) [CY]
 let LEN_CONG = Input [Lit True (cert.eq LEN_X LEN_Y)] (Cong (Prim SeqLen) [CX] [CY])
@@ -3374,13 +3463,13 @@ let ON = turned OFF [LEN_CONG] 1000
 check (sequences_of (array.from_list [DEEP]) OFF 100000).steps == []
 check ON.done and ON.lengths.active and ON.left == 1000 - 5
 check (turned OFF [PLAIN] 1000).done and not (turned OFF [PLAIN] 1000).lengths.active and (turned OFF [PLAIN] 1000).left == 1000 - 3
-check (turned (Walk True 0 None []) [LEN_CONG] 1000).left == 1000
+check (turned (Walk True 0 None [] (atoms_for 0)) [LEN_CONG] 1000).left == 1000
 check not (turned OFF [LEN_CONG] 4).done
 check (sequences_of (array.from_list [cert.eq LEN_X LEN_Y]) ON.lengths 1000).steps == [LenNonneg CX, LenNonneg CY]
 
 # The carried walk is checked: the atom at `walked - 1` must be the last
 # walked, else the round answers `Unsupported` (`Unexpected`).
-let WALKED = Walk True 2 (Some CY) []
+let WALKED = Walk True 2 (Some CY) [] (atoms_for 0)
 
 check still_first (array.from_list [CX, CY, CX]) WALKED
 check not (still_first (array.from_list [CY, CX]) WALKED)
@@ -3396,7 +3485,7 @@ let WITH_S = match term.context [term.DeclareFun (term.FunDecl b"s" [] (term.Seq
     Err _ -> term.empty
 let S_NONNEG = App (Prim term.Le) [App (Num 0) [], App (Prim SeqLen) [App (Fun 0) []]]
 
-check verdict (solve_from (prepare WITH_S) S_NONNEG (Limits 100000) (Walk True 0 None [])).answer == Proved
+check verdict (solve_from (prepare WITH_S) S_NONNEG (Limits 100000) (Walk True 0 None [] (atoms_for 0))).answer == Proved
 check verdict (solve_from (prepare WITH_S) S_NONNEG (Limits 100000) WALKED).answer
       == GaveUp (Unsupported "the atoms the length pass walked changed between rounds")
 
@@ -3476,7 +3565,7 @@ let N_NONNEG = match term.context [term.DeclareFun (term.FunDecl b"n" [] term.In
     Ok c  -> c
     Err _ -> term.empty
 
-check verdict (solve_from (prepare N_NONNEG) CLAMPED (Limits 100000) (Walk True 0 None [])).answer == Proved
+check verdict (solve_from (prepare N_NONNEG) CLAMPED (Limits 100000) (Walk True 0 None [] (atoms_for 0))).answer == Proved
 
 # A condition `gather` expanded already, the fact `(not (> n 10))`: the
 # gate makes its structure clauses again, and the round adds them again,
@@ -3493,7 +3582,7 @@ let GATHERED = list.map (\i -> i.step) (gather N_CAPPED CLAMPED 1000).inputs
 
 check list.contains GATHERED (cert.Structure NOT_ABOVE 0) and list.contains GATHERED (cert.Structure NOT_ABOVE 1)
 check list.contains (term_steps N_CAPPED (array.from_list [CLAMPED]) 1000).steps (cert.Structure NOT_ABOVE 0)
-check verdict (solve_from (prepare N_CAPPED) CLAMPED (Limits 100000) (Walk True 0 None [])).answer == Proved
+check verdict (solve_from (prepare N_CAPPED) CLAMPED (Limits 100000) (Walk True 0 None [] (atoms_for 0))).answer == Proved
 
 # A connective two facts share, `(or p q)`, the second fact's part: its
 # structure clauses twice, once from each fact, as `expand` walks each
@@ -3508,7 +3597,7 @@ let BOTH_FACTS = App (Prim term.And) [P_OR_Q, App (Fun 2) []]
 check list.map (\i -> i.step) (gather WITH_PQR (App (Fun 2) []) 1000).inputs
       == [cert.Fact 0, cert.Fact 1, NotGoal, Structure P_OR_Q 0, Structure P_OR_Q 1, Structure P_OR_Q 2, Structure BOTH_FACTS 0,
           Structure BOTH_FACTS 1, Structure BOTH_FACTS 2, Structure P_OR_Q 0, Structure P_OR_Q 1, Structure P_OR_Q 2]
-check verdict (solve_from (prepare WITH_PQR) (App (Fun 2) []) (Limits 100000) (Walk True 0 None [])).answer == Proved
+check verdict (solve_from (prepare WITH_PQR) (App (Fun 2) []) (Limits 100000) (Walk True 0 None [] (atoms_for 0))).answer == Proved
 
 # A connective that isn't a `Bool` gets no clauses, nor does one with a
 # part that isn't: a one-part `and` has `term.structure`'s shape of a
@@ -3561,7 +3650,7 @@ let WITH_FP = match term.context [term.DeclareFun (term.FunDecl b"f" [term.Bool]
 let TRUE = App (Boolean True) []
 let F_ITE = App (Prim term.Eq) [App (Fun 0) [App (Prim Ite) [App (Fun 1) [], TRUE, TRUE]], App (Fun 0) [TRUE]]
 
-check verdict (solve_from (prepare WITH_FP) F_ITE (Limits 100000) (Walk True 0 None [])).answer == GaveUp Incomplete
+check verdict (solve_from (prepare WITH_FP) F_ITE (Limits 100000) (Walk True 0 None [] (atoms_for 0))).answer == GaveUp Incomplete
 
 # How the gate ends: the closure out of fuel first (`complete` false, and
 # `done` with it), then the work out, else on with the steps.
@@ -3580,12 +3669,12 @@ fn cx_cy_merged -> g : g~euf.Egraph
 
 let MERGED = cx_cy_merged
 
-check (in_classes WITH_S MERGED [(CY, 1), (CX, 1)] [] [] 1000).left == 1000 - (1 + 2) - (1 + 1) - 2
+check (in_classes WITH_S MERGED [(CY, 1), (CX, 1)] [] [] [] 1000).left == 1000 - (1 + 2) - (1 + 1) - 2
 check adding_sized THREE_LEAVES TWO_UNDER (term.size TWO_UNDER) == adding_cost THREE_LEAVES [TWO_UNDER]
 
 # A measured `let` leaf: adding it compares it with every leaf there is
 # (`adding_cost`); its class of one makes no step.
-let LET_ALONE = in_classes WITH_S THREE_LEAVES [(leaf 4, 4)] [] [] 1000
+let LET_ALONE = in_classes WITH_S THREE_LEAVES [(leaf 4, 4)] [] [] [] 1000
 
 check LET_ALONE.steps == [] and LET_ALONE.done
 check LET_ALONE.left == 1000 - adding_cost THREE_LEAVES [leaf 4] - 1 - 4
@@ -3598,7 +3687,51 @@ fn let_with_concat -> g : g~euf.Egraph
         a :: b :: _ -> euf.merge two a b (euf.Given (cert.eq (leaf 4) (App (Prim SeqConcat) [CX, CY])))
         _           -> two
 
-check (in_classes WITH_S let_with_concat [(leaf 4, 4)] [] [] 1000).steps == [LenConcat [CX, CY]]
+check (in_classes WITH_S let_with_concat [(leaf 4, 4)] [] [] [] 1000).steps == [LenConcat [CX, CY]]
+
+# The element pass: `(seq.nth x 0)`, only among the atoms' terms
+# (`indexed`, as inside a comparison), is added to the e-graph, where `x`'s
+# class has a unit `(seq.unit y)` and a concatenation `(seq.++ y x)`; the
+# index's class has 0. Both steps are made: `NthUnit y` and
+# `NthLeft [y, x] 0`.
+let NTH_X = App (Prim SeqNth) [CX, App (Num 0) []]
+
+fn unit_and_concat -> g : g~euf.Egraph
+    let (three, ks) = euf.add_all euf.empty [CX, App (Prim SeqUnit) [CY], App (Prim SeqConcat) [CY, CX]]
+    match ks
+        a :: b :: d :: _ ->
+            let one = euf.merge three a b (euf.Given (cert.eq CX (App (Prim SeqUnit) [CY])))
+            euf.merge one a d (euf.Given (cert.eq CX (App (Prim SeqConcat) [CY, CX])))
+        _                -> three
+
+let UNIT_AND_CONCAT = unit_and_concat
+let ELEMENTS = in_classes WITH_S UNIT_AND_CONCAT [] [NTH_X] [] [] 1000
+
+check ELEMENTS.done and ELEMENTS.complete
+check list.length ELEMENTS.steps == 2 and list.contains ELEMENTS.steps (NthUnit CY)
+      and list.contains ELEMENTS.steps (NthLeft [CY, CX] (App (Num 0) []))
+# Charged: adding `(seq.nth x 0)` (`adding_sized`); a unit per other node
+# (`x`, `y`, the unit, the concatenation, `0`: 5); at the `seq.nth`, a unit,
+# one per member of `x`'s class (3) and of `0`'s (1), and one per step (2);
+# and `bool_structure`'s unit per step and finding each equality's sort.
+check ELEMENTS.left
+      == 1000 - adding_cost UNIT_AND_CONCAT [NTH_X] - 5 - (1 + 3 + 1 + 2)
+         - (1 + term.sort_cost (term.signature WITH_S) [] (App (Prim SeqNth) [App (Prim SeqUnit) [CY], App (Num 0) []]))
+         - (1 + term.sort_cost (term.signature WITH_S) [] (App (Prim SeqNth) [App (Prim SeqConcat) [CY, CX], App (Num 0) []]))
+# Without the index's 0, no `NthUnit`; past the work, `OutOfWork`.
+check (in_classes WITH_S UNIT_AND_CONCAT [] [App (Prim SeqNth) [CX, App (Num 1) []]] [] [] 1000).steps
+      == [NthLeft [CY, CX] (App (Num 1) [])]
+# The budgets below what it needs at which it isn't done, none of them:
+# running out at any point is `OutOfWork`.
+fn elements_short b top -> r : b~Nat, top~Nat, b <= top, r~List Nat
+    decreasing top - b
+    if b < top
+        let rest = elements_short (b + 1) top
+        if (in_classes WITH_S UNIT_AND_CONCAT [] [NTH_X] [] [] b).done then b :: rest else rest
+    else
+        []
+
+check elements_short 0 (1000 - ELEMENTS.left) == []
 
 # The numbering kept (`number_all`): the inputs numbered in two calls, the
 # first from a table of one bucket, give the clauses one call gives. The
@@ -3709,11 +3842,11 @@ check not (base_of WITH_D base_for [EQ_INT] [Some term.Int] (adding_cost euf.emp
 let STRAY_ATOMS = array.from_list [EQ_INT]
 let STRAY_SIDES = array.from_list [Pair 5 6]
 check len STRAY_SIDES == len STRAY_ATOMS
-      and (equality WITH_D STRAY_ATOMS euf.empty STRAY_SIDES (array.from_list [True]) [] (Walk True 0 None []) 1000).found == Stray
+      and (equality WITH_D STRAY_ATOMS euf.empty STRAY_SIDES (array.from_list [True]) [] (Walk True 0 None [] (atoms_for 0)) 1000).found == Stray
 # The same through an equality assigned false, whose sides aren't merged
 # but compared.
 check len STRAY_SIDES == len STRAY_ATOMS
-      and (equality WITH_D STRAY_ATOMS euf.empty STRAY_SIDES (array.from_list [False]) [] (Walk True 0 None []) 1000).found == Stray
+      and (equality WITH_D STRAY_ATOMS euf.empty STRAY_SIDES (array.from_list [False]) [] (Walk True 0 None [] (atoms_for 0)) 1000).found == Stray
 # A predicate (`p`, a `Bool` constant) is added as itself (`Single`).
 let WITH_P = match term.context [term.DeclareFun (term.FunDecl b"p" [] term.Bool term.Constant)]
     Ok c  -> c
@@ -3910,7 +4043,7 @@ fn carried_in c goal prev -> r : c~Context, goal~Term, prev~List Nat, r~Outcome 
         Outcome (Unknown OutOfWork None) 0 0 0
     else
         let lits = lits_in made.inputs 0
-        let walk = Walk True 0 None []
+        let walk = Walk True 0 None [] (atoms_for 0)
         rounds (prepare c) goal CARRYING made.inputs made.inputs (atoms_for lits) base_for [] (steps_for lits) [] walk made.left 1 prev
 
 fn carried prev -> r : prev~List Nat, r~Outcome WITH_F NO_GOAL CARRYING

@@ -1,10 +1,11 @@
-; `NthLeft` with `Bool` elements: the elements are atoms.
+; `NthLeft` with `Bool` elements: the concatenation's element 0 is its
+; first part's, a unit of a comparison (`NthUnit`, through its equality's
+; structure clauses). `NthLeft`'s own equality is between two `seq.nth`
+; predicates, which one class gives one value.
 (set-logic ALL)
-(declare-const a (Seq Bool))
 (declare-const b (Seq Bool))
-(declare-const i Int)
-(assert (<= 0 i))
-(assert (< i (seq.len a)))
-(assert (seq.nth (seq.++ a b) i))
-(assert (not (seq.nth a i)))
+(declare-const x Int)
+(assert (< x 0))
+(assert (not (seq.nth (seq.++ (seq.unit (< x 0)) b) 0)))
+(assert (not false))
 (check-sat)
