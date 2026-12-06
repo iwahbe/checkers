@@ -304,7 +304,7 @@ fn consistent p goal lim inputs table base done known shapes checked atoms sorts
                                                                                                                              r~Outcome c goal lim
     decreasing (budget, 2)
     # In round 1, `arithmetic` finds the atoms of the unit clauses among
-    # `clauses`, `count` of them (#1024).
+    # `clauses`; `count` is how many atoms there are (#1024).
     let a = arithmetic prev round clauses count checked.graph atoms sorts vals checked.left
     match a.stop
         Some why -> Outcome (Unknown why None) (lim.work - a.left) 0 round
@@ -1669,8 +1669,10 @@ enum Origin
     Class k l step : k~Nat, l~Nat, step~Step
 
 # A literal for `lia`, where it comes from, and whether it is a root
-# literal (#1024): its atom, or for an `EqLe` or `EqGe` its equality, is
-# that of a one-literal input clause (`root_first`).
+# literal (#1024): in round 1, its atom, or for an `EqLe` or `EqGe` its
+# equality, is that of a one-literal input clause (`root_first`). In any
+# later round no literal is a root (`rooting` marks none), so `root` is
+# always `False` there.
 record LiaLit
     lit~Lit
     origin~Origin
@@ -1702,9 +1704,10 @@ record Read
 # numbering (`renumbered`), ten units per pair of a class, the e-graph's
 # terms, a unit per opaque term and per literal given, and the literals'
 # sizes (`origins` compares a conflict's literals with them); then
-# `root_first`'s work (the root literals' pass first in round 1, and
-# picking them out of `given` if it found the conflicts, a unit each, then
-# `changed_first`'s); for each conflict it found (every one of
+# `root_first`'s work (the root literals' pass first in round 1, then
+# `changed_first`'s); if the root pass found the conflicts, picking the
+# root literals out of `entries` (`matched`), a unit per literal read;
+# for each conflict it found (every one of
 # the pass that found one, in order), its literals' count times their
 # sizes (`contradictory`) and the explanations' work (`euf.explain`), and
 # for each after the first, matching its literals to their origins again
@@ -1716,7 +1719,7 @@ fn arithmetic prev round clauses count g atoms sorts values budget -> r : prev~L
                                                                           sorts~Array (Option term.Sort), len sorts == len atoms,
                                                                           values~Array Bool, budget~Nat, r~Arith, r.left <= budget
     # The atoms of the unit input clauses, in round 1 only (`rooting`,
-    # #1024), `count` of them.
+    # #1024), marked in an array of all `count` atoms.
     let rooted = rooting round clauses count budget
     let s = if rooted.done then read rooted.units atoms sorts values 0 (Read [] [] [] rooted.left True) else Read [] [] [] 0 False
     # In order, each with whether it is a root literal; then without that.
@@ -1979,9 +1982,12 @@ fn later_steps g lits matching cs backwards budget -> r : g~euf.Egraph, lits~Lis
 # chose. Only when the root literals have none (`Feasible`) does `lia` run
 # on all of `numbered`, with the work left; when there are none, or they
 # are all of them, it runs on `numbered` alone. Charged before each:
-# counting both lists; numbering the root literals' terms again among
-# themselves (`renumbered`): an entry for each of the e-graph's `size`
-# terms and a unit for each term of theirs.
+# counting: a unit per root literal (a walk of `rooted`) and a unit per
+# constraint of `numbered` (its count is kept, `numbered.constraints`, not
+# walked), charged even when the root pass is then skipped because the
+# root literals are all of them; numbering the root literals' terms again
+# among themselves (`renumbered`): an entry for each of the e-graph's
+# `size` terms and a unit for each term of theirs.
 #
 # What this gives up:
 # - Any result of the root pass but `Feasible` is final: when the root
