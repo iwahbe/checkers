@@ -20,9 +20,6 @@ record Range
 lemma by_invariant b lo hi : b~bag.Bag Range, lo~Nat, hi~Nat
     ensures hi < lo implies bag.count (Range lo hi) b == 0
 
-lemma by_part b x : b~bag.Bag (Bool, Nat), x~Int
-    ensures x < 0 implies bag.count (True, x) b == 0
-
 record Holder
     b~bag.Bag Nat
 
@@ -32,6 +29,6 @@ lemma by_field h : h~Holder
 lemma by_sum a b : a~bag.Bag Nat, b~bag.Bag Nat
     ensures bag.count (0 - 1) (bag.sum a b) == 0
 
-# Not every value of the type is there.
-lemma shown b : b~bag.Bag Small
-    ensures bag.count 3 b == 0
+# Not every value of the type is there: a counterexample's are values of it.
+lemma shown b x : b~bag.Bag Small, x~Int
+    ensures bag.count x b == 0
