@@ -192,7 +192,7 @@ fn socket(a: &NetAddr) -> Result<OwnedFd, Fail> {
     #[cfg(target_vendor = "apple")]
     {
         set_nonblocking(fd.as_raw_fd());
-        set(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_NOSIGPIPE, 1)?;
+        set_option(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_NOSIGPIPE, 1)?;
     }
     Ok(fd)
 }
@@ -206,7 +206,7 @@ fn set_nonblocking(fd: RawFd) {
 }
 
 /// Set an integer socket option.
-fn set(fd: RawFd, level: i32, name: i32, v: i32) -> Result<(), Fail> {
+fn set_option(fd: RawFd, level: i32, name: i32, v: i32) -> Result<(), Fail> {
     let r = unsafe { libc::setsockopt(fd, level, name, &v as *const i32 as *const libc::c_void, std::mem::size_of::<i32>() as libc::socklen_t) };
     if r == 0 { Ok(()) } else { Err(Fail::last()) }
 }
@@ -225,25 +225,25 @@ const DEFAULTS: Opts = Opts { nodelay: true, keepalive: Some(15_000_000_000), se
 
 fn configure(fd: RawFd, o: &Opts) -> Result<(), Fail> {
     let int = |n: u64| i32::try_from(n).unwrap_or(i32::MAX);
-    set(fd, libc::IPPROTO_TCP, libc::TCP_NODELAY, o.nodelay as i32)?;
+    set_option(fd, libc::IPPROTO_TCP, libc::TCP_NODELAY, o.nodelay as i32)?;
     match o.keepalive {
-        None => set(fd, libc::SOL_SOCKET, libc::SO_KEEPALIVE, 0)?,
+        None => set_option(fd, libc::SOL_SOCKET, libc::SO_KEEPALIVE, 0)?,
         Some(ns) => {
             // Whole seconds, at least one: what the system counts in.
             let secs = int(ns.div_ceil(1_000_000_000).max(1));
-            set(fd, libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1)?;
+            set_option(fd, libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1)?;
             #[cfg(target_os = "linux")]
-            set(fd, libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, secs)?;
+            set_option(fd, libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, secs)?;
             #[cfg(target_vendor = "apple")]
-            set(fd, libc::IPPROTO_TCP, libc::TCP_KEEPALIVE, secs)?;
-            set(fd, libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, secs)?;
+            set_option(fd, libc::IPPROTO_TCP, libc::TCP_KEEPALIVE, secs)?;
+            set_option(fd, libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, secs)?;
         }
     }
     if let Some(n) = o.send {
-        set(fd, libc::SOL_SOCKET, libc::SO_SNDBUF, int(n as u64))?;
+        set_option(fd, libc::SOL_SOCKET, libc::SO_SNDBUF, int(n as u64))?;
     }
     if let Some(n) = o.recv {
-        set(fd, libc::SOL_SOCKET, libc::SO_RCVBUF, int(n as u64))?;
+        set_option(fd, libc::SOL_SOCKET, libc::SO_RCVBUF, int(n as u64))?;
     }
     Ok(())
 }
@@ -320,12 +320,12 @@ fn listen(a: &NetAddr, backlog: usize, reuse_port: bool, v6_only: bool) -> Resul
     let fd = socket(a)?;
     let raw = fd.as_raw_fd();
     // A port whose earlier connections are still closing can be used at once.
-    set(raw, libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
+    set_option(raw, libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
     if reuse_port {
-        set(raw, libc::SOL_SOCKET, libc::SO_REUSEPORT, 1)?;
+        set_option(raw, libc::SOL_SOCKET, libc::SO_REUSEPORT, 1)?;
     }
     if a.0.len() == 16 {
-        set(raw, libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, v6_only as i32)?;
+        set_option(raw, libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, v6_only as i32)?;
     }
     let (ss, n) = sockaddr(a);
     if unsafe { libc::bind(raw, &ss as *const _ as *const libc::sockaddr, n) } != 0 {
@@ -360,7 +360,7 @@ fn accept(s: &Sock) -> Result<W, Fail> {
     #[cfg(target_vendor = "apple")]
     {
         set_nonblocking(got.as_raw_fd());
-        set(got.as_raw_fd(), libc::SOL_SOCKET, libc::SO_NOSIGPIPE, 1)?;
+        set_option(got.as_raw_fd(), libc::SOL_SOCKET, libc::SO_NOSIGPIPE, 1)?;
     }
     let peer = from_sockaddr(&ss).ok_or_else(|| Fail::os(libc::EAFNOSUPPORT))?;
     let c = new_conn(got, peer.clone())?;

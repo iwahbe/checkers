@@ -46,7 +46,7 @@ export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io E
                     reply <- future.fork sched (client addr n)
                     (got, l) <- net.accept l
                     match got
-                        Err e                    -> terminal.print_line (net.describe e) term
+                        Err e                   -> terminal.print_line (net.describe e) term
                         Ok (Accepted conn peer) ->
                             do
                                 terminal.print_line ("peer: " ++ display peer.ip []) term

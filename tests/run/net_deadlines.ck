@@ -29,7 +29,7 @@ export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io E
                         Err e -> terminal.print_line (net.describe e) term
                         Ok c  ->
                             match accepted
-                                Err e                 ->
+                                Err e             ->
                                     do
                                         terminal.print_line (net.describe e) term
                                         net.close c

@@ -276,7 +276,7 @@ fn listed s i -> r : s~Bytes, i~Nat, i <= len s, r~List U8
 fn ip_of xs -> r : xs~List U8, r~Option Ip
     match element xs
         Some (q, []) if list.length q == 4 -> Some (V4 (array.from_list q))
-        _                                  ->
+        _ ->
             match v6_of xs
                 Some (bs, zone) -> if list.length bs == 16 then Some (V6 (array.from_list bs) zone) else None
                 None            -> None
@@ -594,7 +594,7 @@ lemma listed_chars t : t~List U8, ascii t
 # Whether `rest` doesn't start with a digit (a hexadecimal one if `hex`).
 fn stops hex rest -> r : hex~Bool, rest~List U8, r~Bool
     match rest
-        []    -> True
+        []     -> True
         x :: _ -> not (accepts hex x)
 
 # A run of digits ends where they do.
@@ -1196,19 +1196,19 @@ fn alternate xs ys -> r : xs~List SocketAddr, ys~List SocketAddr, r~List SocketA
 
 # Why a network operation failed.
 export enum NetError
-    TimedOut                  # a deadline passed
-    Stopped                   # a Stopper stopped it
-    Denied                    # the system forbids it (a privileged port, say)
-    Refused                   # nothing listens at the address
-    Reset                     # the peer went away
-    Aborted                   # the peer gave up before `accept` took the connection: retry
-    Unreachable               # no route to the network or host
-    AddrInUse                 # something already listens at the address
-    AddrUnavailable           # the address isn't this machine's
-    Exhausted                 # out of descriptors or memory: back off
-    NoSuchHost                # the resolver found no address for the name
-    ResolveFailed reason      : reason~String     # the resolver failed (perhaps for now)
-    Other code                : code~Nat          # a system error this list doesn't name
+    TimedOut                                 # a deadline passed
+    Stopped                                  # a Stopper stopped it
+    Denied                                   # the system forbids it (a privileged port, say)
+    Refused                                  # nothing listens at the address
+    Reset                                    # the peer went away
+    Aborted                                  # the peer gave up before `accept` took the connection: retry
+    Unreachable                              # no route to the network or host
+    AddrInUse                                # something already listens at the address
+    AddrUnavailable                          # the address isn't this machine's
+    Exhausted                                # out of descriptors or memory: back off
+    NoSuchHost                               # the resolver found no address for the name
+    ResolveFailed reason : reason~String     # the resolver failed (perhaps for now)
+    Other code           : code~Nat          # a system error this list doesn't name
 
 # The error in words.
 export fn describe e -> s : e~NetError, s~String

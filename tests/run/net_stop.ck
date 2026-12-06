@@ -22,11 +22,11 @@ fn later clock s -> r : clock~Clock, s~Stopper, r~Io Unit
 
 # A read on a connection `c` accepted from `l`, stopped from elsewhere.
 partial fn stopped_read l c clock sched term -> r : l~net.Listener, c~net.Conn, clock~Clock, sched~Sched, term~Term,
-                                                   r~Io net.Listener
+                                                    r~Io net.Listener
     do
         (got, l) <- net.accept l
         match got
-            Err e                 ->
+            Err e             ->
                 do
                     terminal.print_line ("accept: " ++ debug e) term
                     net.close c

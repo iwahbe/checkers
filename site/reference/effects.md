@@ -144,7 +144,7 @@ A closure that captured an authority may also be called any number of times, pas
 
 ## Resources
 
-A **resource** is an open, stateful thing that must be released: an open `File` (a file, a pipe, or a standard stream), or a `Child` process. A resource has multiplicity 1: every variable that holds one must be used exactly once on every path that finishes. So forgetting to close a file, or to wait for a child, is a compile error.
+A **resource** is an open, stateful thing that must be released: an open `File` (a file, a pipe, or a standard stream), a `Child` process, or a socket (`Listener`, `Conn`). A resource has multiplicity 1: every variable that holds one must be used exactly once on every path that finishes. So forgetting to close a file, or to wait for a child, is a compile error.
 
 A type is a resource if it is one of these, or holds one: a tuple, record or enum with a field of a resource type (`(Option String, File)`, `Result IoError File`), or a `Future` of one. `Option Int` is not a resource, `Option File` is.
 
@@ -319,3 +319,39 @@ fn listing p -> r : p~Proc, r~Io (Result IoError Bytes)
                     pure text
             Err e                        -> pure (Err e)
 ```
+
+## Network
+
+`std.net` gives TCP connections with a `Net`, in the same way: a `Listener` and a `Conn` are resources, each operation gives the socket back with its result, and `close_listener` and `close` release them. Every failure is a `NetError` the program handles, running out of descriptors (`Exhausted`) included, and the socket comes back with it, still usable.
+
+- `net.listen addr opts n` listens on a `SocketAddr` (an `Ip` and a port; port 0 asks the system for one, which `net.local` tells). `net.accept l` waits for the next connection and gives it as an `Accepted`, with the peer's address.
+- `net.connect addr until n` connects, waiting up to `until`; `net.dial host port until n` resolves a name and tries its addresses in turn.
+- `net.read_some max c` gives at most `max` bytes, waiting until at least one is there; empty only once the peer has finished sending. `net.write b c` writes all of `b`, waiting while the peer isn't taking it. `net.shutdown_write c` tells the peer this side has finished.
+- A connection holds **deadlines**, absolute `Instant`s: `net.with_deadlines (Deadlines read write) c`. A read or write that has to wait past its deadline gives `Err TimedOut` and the connection back, still usable.
+- `net.stopper l` (or `net.conn_stopper c`) gives a `Stopper`, an ordinary value: `net.stop s`, from any behaviour, ends the wait in progress with `Err Stopped`, and every later one.
+
+A waiting `accept`, read or write parks its behaviour and holds no thread, so a server forks a behaviour for each connection and goes straight back to `accept`:
+
+```checkers,no_run
+import std.io (Io)
+import std.net (Accepted, Conn, Listener)
+import std.net
+import std.future
+import std.cown (Sched)
+
+partial fn serve l handle sched -> r : l~Listener, handle~(Conn -> Io Unit), sched~Sched, r~Io Unit
+    do
+        (got, l) <- net.accept l
+        match got
+            Ok (Accepted conn _) ->
+                do
+                    _ <- future.fork sched (handle conn)
+                    serve l handle sched
+            Err Stopped          ->
+                do
+                    _ <- net.close_listener l
+                    pure ()
+            Err _                -> serve l handle sched
+```
+
+Addresses are data: `parse_ip b"fe80::1%3"` reads one, `display` writes it as RFC 5952 does (`2001:db8::1`), and the standard library proves that `parse_ip` reads back what `display` writes.

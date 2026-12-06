@@ -533,3 +533,50 @@ pub fn wait_until(fd: RawFd, write: bool, deadline: Option<u64>, stop: &std::syn
     drop(st);
     ended(stop).unwrap_or(Woke::Ready)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    /// A wait off a fiber ends at its deadline, not before.
+    #[test]
+    fn a_wait_ends_at_its_deadline() {
+        let (read, _write) = pipe().unwrap();
+        let start = now();
+        let w = wait_until(read.as_raw_fd(), false, Some(start + 30_000_000), &Arc::new(Stop::default()));
+        assert_eq!(w, Woke::TimedOut);
+        assert!(now() >= start + 30_000_000);
+    }
+
+    /// A stop from another thread ends a wait with no deadline, and every
+    /// later one at once.
+    #[test]
+    fn a_stop_ends_a_wait() {
+        let (read, _write) = pipe().unwrap();
+        let stop = Arc::new(Stop::default());
+        let s = stop.clone();
+        let stopper = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            s.stop();
+        });
+        assert_eq!(wait_until(read.as_raw_fd(), false, None, &stop), Woke::Stopped);
+        stopper.join().unwrap();
+        assert_eq!(wait_until(read.as_raw_fd(), false, None, &stop), Woke::Stopped);
+    }
+
+    /// A descriptor that becomes ready ends the wait before its deadline.
+    #[test]
+    fn a_ready_descriptor_ends_a_wait() {
+        let (read, write) = pipe().unwrap();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            unsafe { libc::write(write.as_raw_fd(), [1u8].as_ptr() as *const libc::c_void, 1) };
+            write
+        });
+        let deadline = now() + 10_000_000_000;
+        assert_eq!(wait_until(read.as_raw_fd(), false, Some(deadline), &Arc::new(Stop::default())), Woke::Ready);
+        assert!(now() < deadline);
+        drop(writer.join().unwrap());
+    }
+}
