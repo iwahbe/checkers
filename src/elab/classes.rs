@@ -339,6 +339,27 @@ fn assoc_use(class: &str, params: &[String], name: &str, s: Span) -> Expr {
     e
 }
 
+/// The class's types with a default of their own that a function's
+/// signature names (§9.8): its default is checked at those defaults, and
+/// only an instance taking them takes it.
+fn relied_defaults(members: &[ClassMember], constraints: &[Constraint]) -> Vec<(String, Expr)> {
+    let named: Vec<String> = constraints
+        .iter()
+        .filter_map(|c| match c {
+            Constraint::Typed { ty, .. } => Some(vars_and_cons_in(ty)),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    members
+        .iter()
+        .filter_map(|m| match m {
+            ClassMember::Type { name, default: Some(d), .. } if named.contains(&name.name) => Some((name.name.clone(), d.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The dictionary's field holding the class's type `Name` (#133).
 fn assoc_field_name(name: &str) -> String {
     format!("${name}")
@@ -1718,11 +1739,11 @@ impl Elab {
                     // compiles it as its own (`desugar_instance`).
                     if let Some(dflt) = default {
                         let bound: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
-                        // Where it names the class's functions, `f` or
-                        // `C.f`: at an instance, those at the class's
+                        // Where it names the class's functions or lemmas, `f`
+                        // or `C.f`: at an instance, those at the class's
                         // parameter are the instance's own.
                         let methods: Vec<String> = members.iter().filter_map(|m| match m {
-                            ClassMember::Fn { name, .. } => Some(name.name.clone()),
+                            ClassMember::Fn { name, .. } | ClassMember::Lemma { name, .. } => Some(name.name.clone()),
                             _ => None,
                         }).collect();
                         let refs = std::cell::RefCell::new(Vec::new());
@@ -1745,6 +1766,16 @@ impl Elab {
                         }
                         self.default_ref_spans.insert(default_key(&self.cur, &name.name, &f.name), refs.into_inner());
                         let at = self.synthetic_span(f.span);
+                        // Checked at the defaults of the class's types its
+                        // signature names: given, as a type equation is.
+                        let mut cs = cs;
+                        for (tn, dty) in relied_defaults(members, constraints) {
+                            let s = dty.span;
+                            // The default first: it is how the body sees
+                            // the type (§9.3's representative).
+                            let eq = Expr { kind: ExprKind::Binary(Op::EqEq, Box::new(arw.expr(&dty, &[])), Box::new(assoc_use(&name.name, &pnames, &tn, s))), span: s };
+                            cs.push(Constraint::Pred(eq));
+                        }
                         self.default_decls.insert(decls.len(), default_key(&self.cur, &name.name, &f.name));
                         decls.push(Decl {
                             export: Export::No,
@@ -2506,9 +2537,13 @@ impl Elab {
                     // as if written in the instance, with the class's names
                     // for the parameters and the class's signature; what it
                     // does here is reported at the instance's header.
-                    let copy = given.is_none() && default.is_some();
+                    // A default checked at the defaults of the class's types
+                    // it names, at an instance giving one of them: not taken.
+                    let gives = |t: &str| members.iter().any(|m| matches!(m, InstMember::Type { name, .. } if name.name == t));
+                    let relied: Vec<String> = relied_defaults(&all_members, constraints).into_iter().map(|(t, _)| t).filter(|t| gives(t)).collect();
+                    let copy = given.is_none() && default.is_some() && relied.is_empty();
                     let given = given.or_else(|| {
-                        let dflt = default.as_ref()?;
+                        let dflt = default.as_ref().filter(|_| relied.is_empty())?;
                         let module = foreign.clone().unwrap_or_else(|| self.cur.clone());
                         // The class's functions it names (`f`, `C.f`): each
                         // the instance's own where the class's check found it
@@ -2567,11 +2602,16 @@ impl Elab {
                         Some((ps, None, decreasing, body, header, own_name, dflt.transparent))
                     });
                     let Some((iparams, isig, decreasing, body, span, own_name, transparent)) = given else {
-                        self.err(
-                            Diagnostic::error("E0364", format!("`instance {}` doesn't give `{}`", self.mark_written(&self.cur.clone(), &text, true, &[]), self.mark_written(&self.cur.clone(), &name.name, false, &[])), d.span)
-                                .with_label(format!("`{}` missing", self.mark_written(&self.cur.clone(), &name.name, false, &[])))
-                                .with_help(format!("add `fn {} {}` and its body", self.mark_written(&self.cur.clone(), &name.name, false, &[]), params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(" "))),
-                        );
+                        let fname = self.mark_written(&self.cur.clone(), &name.name, false, &[]);
+                        let mut diag = Diagnostic::error("E0364", format!("`instance {}` doesn't give `{fname}`", self.mark_written(&self.cur.clone(), &text, true, &[])), d.span)
+                            .with_label(format!("`{fname}` missing"))
+                            .with_help(format!("add `fn {fname} {}` and its body", params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(" ")));
+                        if default.is_some() && !relied.is_empty() {
+                            let ts = relied.iter().map(|t| format!("`{t}`")).collect::<Vec<_>>().join(" and ");
+                            let (them, gives) = if relied.len() == 1 { ("its default", "gives") } else { ("their defaults", "gives") };
+                            diag = diag.with_note(format!("the class's `{fname}` is for {them} {ts}, and this instance {gives} {ts}"));
+                        }
+                        self.err(diag);
                         bad = true;
                         continue;
                     };
@@ -4335,6 +4375,71 @@ impl Elab {
     }
 }
 
+impl Elab {
+    /// Equations between dictionaries that the type equations given in a
+    /// body (`givens`) make (#209): where a class's type read from a
+    /// dictionary (`Seq.Piece s`) is a known type (`View s`), a clause the
+    /// class declares on it (`Seq Piece`) is that type's instance
+    /// (coherence), so reading the clause's dictionary is that instance's.
+    /// The instance first: it is the representative the prover sees.
+    pub fn clause_dict_teqs(&mut self, cx: &Cx, eqs: &[(Val, Val, String)]) -> Vec<(Val, Val, String)> {
+        // The signature's dictionaries, found: a class's type is read from one.
+        self.solve_instances(false);
+        let mut out = Vec::new();
+        // Over the locals and the result's slot, as the body's givens are.
+        let lvl = cx.lvl() + 1;
+        let env = crate::core::push(&cx.env, Val::var(cx.lvl()));
+        let mut given = Vec::new();
+        for l in cx.bound() {
+            if let Val::TyCon(c, a) = self.force(&cx.locals[l].ty) {
+                if self.class_defs.contains_key(&c) && !a.is_empty() {
+                    given.push((l, c, a.to_vec()));
+                }
+            }
+        }
+        for (a, b, text) in eqs {
+            for (read_ty, known) in [(a, b), (b, a)] {
+                if !matches!(self.shape(lvl, known), Shape::Known(..)) {
+                    continue;
+                }
+                // As the dictionary reads it, not as the equations show it.
+                let read_ty = &crate::core::force(&self.g, force_meta(&self.g, read_ty.clone()));
+                let Val::Neutral(_, sp) = read_ty else { continue };
+                let Some(Elim::Field(c, i)) = sp.last().cloned() else { continue };
+                if !self.g.is_type_field(c, i) {
+                    continue;
+                }
+                let Some(cd) = self.class_defs.get(&self.g.cons[c.0 as usize].ty) else { continue };
+                let classes: Vec<TyId> = cd.clauses.iter().filter(|(t, _, _)| *t == i).map(|(_, k, _)| *k).collect();
+                for class in classes {
+                    let Some(read) = self.clause_of_class_type(lvl, class, std::slice::from_ref(read_ty)) else { continue };
+                    let req = InstReq {
+                        meta: known.clone(),
+                        class,
+                        tys: vec![known.clone()],
+                        lvl,
+                        names: cx.names(),
+                        span: Span::default(),
+                        owner: self.cur_fn,
+                        in_spec: true,
+                        given: given.clone(),
+                        assoc: None,
+                        fallback: None,
+                        cx: None,
+                        of_type: None,
+                        instance_sig: self.instance_sig,
+                        delayed: true,
+                    };
+                    if let Ok(dict) = self.find_dict(&req, class, std::slice::from_ref(known), &mut Vec::new()) {
+                        out.push((eval(&self.g, &env, &dict), eval(&self.g, &env, &read), text.clone()));
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
 /// Which of `r`'s clauses in scope (`r.given`) is the variable `i` (a de
 /// Bruijn index at `r.lvl`), if one of `r`'s class is.
 fn req_given_at(r: &InstReq, i: usize) -> Option<usize> {
@@ -4765,12 +4870,12 @@ impl Elab {
         };
         let at = |e: &Self, t: &Tm| norm(e, &e.inst_tm(t, env));
         let iat = |e: &Self, t: &Tm| norm(e, &e.inst_tm(t, ienv));
-        let mut givens: Vec<super::tyeq::Given> = csig.teqs.iter().map(|q| super::tyeq::Given { a: at(self, &q.lhs), b: at(self, &q.rhs), text: q.text.clone() }).collect();
+        let mut givens: Vec<super::tyeq::Given> = csig.teqs.iter().map(|q| super::tyeq::Given { a: at(self, &q.lhs), b: at(self, &q.rhs), text: q.text.clone(), dict: false }).collect();
         // Its parameters' types' equations, at their types' arguments there.
         for t in &csig.ty_teqs {
             let args = crate::core::Env::from(t.args.iter().map(|a| self.inst_tm(a, env)).collect::<Vec<_>>());
             let (a, b) = (eval(&self.g, &args, &t.q.lhs), eval(&self.g, &args, &t.q.rhs));
-            givens.push(super::tyeq::Given { a: norm(self, &a), b: norm(self, &b), text: t.q.text.clone() });
+            givens.push(super::tyeq::Given { a: norm(self, &a), b: norm(self, &b), text: t.q.text.clone(), dict: false });
         }
         for q in &sig.teqs {
             let (l, r) = (iat(self, &q.lhs), iat(self, &q.rhs));

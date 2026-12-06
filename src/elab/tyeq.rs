@@ -101,6 +101,10 @@ pub struct Given {
     pub a: Val,
     pub b: Val,
     pub text: String,
+    /// An equation between dictionaries the type equations make
+    /// (`clause_dict_teqs`): `a` the instance's, `b` a clause's read. Not
+    /// a type's: the prover sees `a` wherever `b` is written.
+    pub dict: bool,
 }
 
 /// The classes of equal types the givens make: each class's members, its
@@ -229,7 +233,7 @@ impl Elab {
     fn eq_classes(&self, givens: &[Given]) -> Classes {
         let mut members: Vec<Vec<(Val, String)>> = Vec::new();
         let find = |members: &Vec<Vec<(Val, String)>>, v: &Val| members.iter().position(|c| c.iter().any(|(m, _)| self.same_plain(m, v)));
-        for g in givens {
+        for g in givens.iter().filter(|g| !g.dict) {
             let (ia, ib) = (find(&members, &g.a), find(&members, &g.b));
             match (ia, ib) {
                 (Some(i), Some(j)) if i != j => {
@@ -443,8 +447,21 @@ impl Elab {
     fn rep_tm(&self, givens: &[Given], lvl: usize, t: &Tm) -> Tm {
         if !matches!(t, Tm::Lit(_) | Tm::Univ(_) | Tm::Error) {
             let env = (0..lvl).map(Val::var).collect::<crate::core::Env>();
-            if let Some(r) = self.rep_of_in(givens, &eval(&self.g, &env, t)) {
+            let v = eval(&self.g, &env, t);
+            if let Some(r) = self.rep_of_in(givens, &v) {
                 return quote(&self.g, lvl, &r);
+            }
+            // A clause's dictionary read where the instance is known: the
+            // same when written the same, as a dictionary in scope is
+            // matched (`find_dict_in`).
+            if matches!(v, Val::Neutral(..)) && givens.iter().any(|g| g.dict) {
+                // Compared at one level deeper than any here, so that each
+                // is written over the same variables.
+                let at = 1 << 20;
+                let shown = format!("{:?}", quote(&self.g, at, &v));
+                if let Some(g) = givens.iter().find(|g| g.dict && format!("{:?}", quote(&self.g, at, &g.b)) == shown) {
+                    return quote(&self.g, lvl, &g.a);
+                }
             }
         }
         t.map_sub(|x, k| self.rep_tm(givens, lvl + k, x))
@@ -455,9 +472,17 @@ impl Elab {
     pub fn assume_teqs(&mut self, eqs: Vec<(Val, Val, String)>) -> usize {
         let n = self.givens.len();
         for (a, b, text) in eqs {
-            self.givens.push(Given { a, b, text });
+            self.givens.push(Given { a, b, text, dict: false });
         }
         n
+    }
+
+    /// Assume equations between dictionaries (`Given::dict`), each the
+    /// instance's, a clause's read and its text.
+    pub fn assume_dict_teqs(&mut self, eqs: Vec<(Val, Val, String)>) {
+        for (a, b, text) in eqs {
+            self.givens.push(Given { a, b, text, dict: true });
+        }
     }
 
     // ── wanted ──────────────────────────────────────────────────────────

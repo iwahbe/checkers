@@ -2833,7 +2833,6 @@ impl Elab {
                 preds.push(Pred { tm, text, span, is_post: k == nb, alias: None, via });
             }
         }
-        let _ = rl;
         // While the signature is elaborated, each condition is known to the
         // ones after it, so a call in one may rely on those before (M17);
         // the body gets its facts its own way, so these are dropped after.
@@ -2900,6 +2899,14 @@ impl Elab {
         let base = |n: &str, first: bool| cx.lookup(n).map(|l| if !first || late_at.contains(&l) { nb } else { l });
         let named = |k: usize| if k < nb { Some(binders[k].0.to_string()) } else { result.map(|r| r.name.clone()) };
         self.rely_on_typings(obligations_from, cs, &cx, &preds, &base, &named);
+        // A precondition never mentions the result, which the body doesn't
+        // bind; an unknown left open in one, elaborated with the result in
+        // scope, is made not to depend on it, as a function type's
+        // predicate's is (`forget_var`, #576).
+        for p in preds.iter_mut().filter(|p| !p.is_post) {
+            crate::core::forget_var(&self.g, cx.lvl(), &p.tm, rl);
+            p.tm = crate::core::zonk_metas(&self.g, cx.lvl(), &p.tm);
+        }
         // The types' conditions, from the preconditions only.
         cx.facts.truncate(facts_before);
         for p in preds.iter().filter(|p| !p.is_post) {
@@ -3474,11 +3481,15 @@ impl Elab {
         // Its type equations hold in the body (#209).
         self.givens.clear();
         let mut eqs: Vec<(Val, Val, String)> = sig.teqs.iter().map(|q| (eval(&self.g, &env, &q.lhs), eval(&self.g, &env, &q.rhs), q.text.clone())).collect();
+        let written = eqs.clone();
         for t in &sig.ty_teqs {
             let at = crate::core::Env::from(t.args.iter().map(|a| eval(&self.g, &env, a)).collect::<Vec<_>>());
             eqs.push((eval(&self.g, &at, &t.q.lhs), eval(&self.g, &at, &t.q.rhs), t.q.text.clone()));
         }
         self.assume_teqs(eqs);
+        // The dictionaries its own equations make the same.
+        let dicts = self.clause_dict_teqs(&sig.cx, &written);
+        self.assume_dict_teqs(dicts);
         for (k, p) in sig.preds.iter().enumerate().filter(|(_, p)| !p.is_post) {
             let v = self.stated(|| eval(&self.g, &env, &p.tm));
             if let Some((n, _)) = sig.hyps.iter().find(|(_, i)| *i == k) {

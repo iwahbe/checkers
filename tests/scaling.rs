@@ -148,26 +148,14 @@ fn source_usage(dir: &Path, name: &str, source: &str) -> (f64, u64) {
 fn source_usage_with(dir: &Path, name: &str, source: &str, envs: &[(&str, &Path)]) -> (f64, u64) {
     let file = dir.join(format!("{name}.ck"));
     std::fs::write(&file, source).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ckc"))
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ckc"));
+    cmd
         .args(["check", "--no-cache", &format!("{name}.ck")])
         .current_dir(dir)
         .env("CHECKERS_PHASE_TIME", "1")
         .env("CHECKERS_PEAK_HEAP", "1")
-        .envs(envs.iter().copied())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("run ckc");
-    let started = std::time::Instant::now();
-    while child.try_wait().expect("wait for ckc").is_none() {
-        if started.elapsed() > DEADLINE {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("{name}: ckc took more than {} s", DEADLINE.as_secs());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let out = child.wait_with_output().expect("run ckc");
+        .envs(envs.iter().copied());
+    let out = output_within_deadline(&mut cmd, name);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{name}: ckc failed:\n{err}{}", String::from_utf8_lossy(&out.stdout));
     let prefix = format!("{name}.ck: ");
@@ -183,6 +171,38 @@ fn source_usage_with(dir: &Path, name: &str, source: &str, envs: &[(&str, &Path)
         .find_map(|l| l.strip_prefix("peak heap: ")?.strip_suffix(" bytes")?.parse().ok())
         .unwrap_or_else(|| panic!("{name}: no peak heap in\n{err}"));
     (times.iter().sum(), heap)
+}
+
+/// Runs `cmd` to its end and gives what it printed, or panics once it has
+/// run longer than `DEADLINE`. Its output is read while it runs: a program
+/// printing more than a pipe holds (64 KiB on Linux) waits for it to be
+/// read, and would never end.
+#[cfg(target_os = "linux")]
+fn output_within_deadline(cmd: &mut Command, name: &str) -> std::process::Output {
+    use std::io::Read;
+    let mut child = cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().expect("run ckc");
+    let drain = |mut r: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            r.read_to_end(&mut buf).expect("read ckc's output");
+            buf
+        })
+    };
+    let stdout = drain(Box::new(child.stdout.take().unwrap()));
+    let stderr = drain(Box::new(child.stderr.take().unwrap()));
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("wait for ckc") {
+            break status;
+        }
+        if started.elapsed() > DEADLINE {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{name}: ckc took more than {} s", DEADLINE.as_secs());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    std::process::Output { status, stdout: stdout.join().unwrap(), stderr: stderr.join().unwrap() }
 }
 
 /// The longest `source_usage` waits for one run of `ckc`: the largest
@@ -568,25 +588,13 @@ fn let_chain_usage(dir: &Path, n: usize) -> (u64, f64) {
     }
     s += &format!("    need r{}.left budget\n", n - 1);
     std::fs::write(dir.join(format!("{name}.ck")), s).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ckc"))
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ckc"));
+    cmd
         .args(["check", "--no-cache", &format!("{name}.ck")])
         .current_dir(dir)
         .env("CHECKERS_PHASE_TIME", "1")
-        .env("CHECKERS_SMT_TIME", "1")
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("run ckc");
-    let started = std::time::Instant::now();
-    while child.try_wait().expect("wait for ckc").is_none() {
-        if started.elapsed() > DEADLINE {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("{name}: ckc took more than {} s", DEADLINE.as_secs());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let out = child.wait_with_output().expect("run ckc");
+        .env("CHECKERS_SMT_TIME", "1");
+    let out = output_within_deadline(&mut cmd, &name);
     let err = String::from_utf8_lossy(&out.stderr);
     let said = format!("{}{err}", String::from_utf8_lossy(&out.stdout));
     assert!(out.status.success(), "{name}: ckc failed:\n{said}");

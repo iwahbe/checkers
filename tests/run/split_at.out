@@ -1,0 +1,9 @@
+-- stdout
+"a€b"
+[0, 1]
+[4, 5, 6]
+View (Ints [7, 8, 9, 0]) 3
+(View [0, 1, 2, 3] 2, View [2, 3] 1)
+-- stderr
+checkers runtime: 0 objects live at exit
+-- exit 0

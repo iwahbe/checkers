@@ -66,6 +66,8 @@ enum Exact {
     Bytes,
     /// `std.prelude.array_rest`: the slice after the first element.
     ArrayRest,
+    /// `std.prelude.array_slice`: the elements from `i` to `j`, a slice.
+    ArraySlice,
     /// `std.bytes.matches_at`: the Rust primitive, exactly.
     MatchesAt,
     /// `std.array.set`: the elements before the one set, it, and those
@@ -86,6 +88,7 @@ fn exact(e: &Elab, d: DefId) -> Option<Exact> {
         ("std.bag", "sum") => Exact::BagSum,
         ("std.utf8", "encode") | ("std.string", "bytes") => Exact::Bytes,
         ("std.prelude", "array_rest") => Exact::ArrayRest,
+        ("std.prelude", "array_slice") => Exact::ArraySlice,
         ("std.bytes", "matches_at") => Exact::MatchesAt,
         ("std.array", "set") => Exact::ArraySet,
         ("std.prelude", "size") => Exact::Size,
@@ -1417,7 +1420,10 @@ impl<'a> Builder<'a> {
     /// instances), translating it in an empty builder, so replaying it is
     /// enough wherever it is used.
     fn define_shared(&mut self, inst: &Inst) -> Tx<Defn> {
-        let Some(defs) = self.defs else { return self.define(inst) };
+        // Under type equations (`reps`, #209) a class's type is written as
+        // its representative, so a dictionary's sort, and every definition
+        // over it, differs from the module's other queries': not shared.
+        let Some(defs) = self.defs.filter(|_| self.reps.is_empty()) else { return self.define(inst) };
         let found = defs.0.borrow().get(inst).cloned();
         let (r, d) = match found {
             Some(x) => x,
@@ -2298,9 +2304,17 @@ impl<'a> Builder<'a> {
     /// (`sort_env`): (field index, sort), skipping type-valued fields. The
     /// parametric datatypes and tuples inside them are kept (`inst_sorts`):
     /// a field's sort is the datatype's, with the arguments put in, which Z3
-    /// doesn't write for itself (a dictionary's `s -> (s, s)`).
+    /// doesn't write for itself (a dictionary's `s -> (s, s)`). A class's
+    /// dictionary's field making a clause's dictionary (§9.8) is a stand-in
+    /// (`made_clause`).
     fn con_fields(&mut self, c: ConId, env: &[Ent]) -> Tx<Vec<(usize, Sort)>> {
-        let fs = self.decl_fields(c, env)?;
+        self.con_fields_as(c, env, false)
+    }
+
+    /// `con_fields`, with a field making a clause's dictionary at its own
+    /// sort where `made` (what reading it gives).
+    fn con_fields_as(&mut self, c: ConId, env: &[Ent], made: bool) -> Tx<Vec<(usize, Sort)>> {
+        let fs = self.decl_fields_as(c, env, made)?;
         fn instances(s: &Sort, out_: &mut BTreeSet<Sort>) {
             match s {
                 Sort::Data(_, xs) | Sort::Tuple(xs) => {
@@ -2328,6 +2342,12 @@ impl<'a> Builder<'a> {
     /// type-valued fields. In a datatype's declaration (`decl_env`), or
     /// through `con_fields`.
     fn decl_fields(&mut self, c: ConId, env: &[Ent]) -> Tx<Vec<(usize, Sort)>> {
+        self.decl_fields_as(c, env, false)
+    }
+
+    /// `decl_fields`, with a field making a clause's dictionary at its own
+    /// sort where `made`.
+    fn decl_fields_as(&mut self, c: ConId, env: &[Ent], made: bool) -> Tx<Vec<(usize, Sort)>> {
         let fields = self.e.g.cons[c.0 as usize].fields.clone();
         let mut env = env.to_vec();
         let mut out_ = Vec::new();
@@ -2337,6 +2357,11 @@ impl<'a> Builder<'a> {
                     let s = self.type_field_sort(c, k, &env);
                     env.push(Ent::Ty(s, None));
                 }
+                _ if !made && self.made_clause(c, k) => {
+                    self.tuples.insert(0);
+                    out_.push((k, Sort::Tuple(Vec::new())));
+                    env.push(Ent::Term(String::new(), Sort::Tuple(Vec::new())));
+                }
                 ty => {
                     let s = self.sort_of(&env, ty)?;
                     out_.push((k, s.clone()));
@@ -2345,6 +2370,17 @@ impl<'a> Builder<'a> {
             }
         }
         Ok(out_)
+    }
+
+    /// Is field `k` of constructor `c` a class's dictionary's field making
+    /// the dictionary of a clause on one of its class's types (§9.8)? Its
+    /// sort may be the class's own at other types (`Seq Piece` in `Seq`),
+    /// which no datatype can hold: Z3 would make ever larger instances of
+    /// it. So the datatype holds a stand-in, and reading it is a function
+    /// of the dictionary, uninterpreted.
+    fn made_clause(&self, c: ConId, k: usize) -> bool {
+        let ty = self.e.g.cons[c.0 as usize].ty;
+        self.e.class_defs.get(&ty).is_some_and(|cd| cd.clauses.iter().any(|(_, _, f)| *f == k))
     }
 
     fn datatype_decl(&mut self, id: TyId) -> Tx<()> {
@@ -4190,6 +4226,18 @@ impl<'a> Builder<'a> {
                 if *id != self.e.g.cons[c.0 as usize].ty {
                     return Err(self.ill_sorted());
                 }
+                // A clause's dictionary (`made_clause`): a function of the
+                // dictionary, the same for every call.
+                if self.made_clause(*c, *i) {
+                    let fs = self.con_fields_as(*c, &self.sort_env(self.e.g.cons[c.0 as usize].ty, sargs), true)?;
+                    let Some((_, s)) = fs.iter().find(|(k, _)| k == i).cloned() else {
+                        return out("a type-valued field");
+                    };
+                    let Sort::Fun(_, r) = &s else { return out("a clause's dictionary that isn't made") };
+                    let name = sym(&format!("{}@{}", sel_sym(self.e, *c, *i).trim_matches('|'), xs.render(self.e)));
+                    self.funs.insert(name.clone(), format!("(declare-fun {name} ({}) {})", xs.render(self.e), r.render(self.e)));
+                    return Ok((format!("((as const {}) ({name} {xt}))", s.render(self.e)), s));
+                }
                 let fs = self.con_fields(*c, &self.sort_env(self.e.g.cons[c.0 as usize].ty, sargs))?;
                 let Some((_, s)) = fs.iter().find(|(k, _)| k == i).cloned() else {
                     return out("a type-valued field");
@@ -4248,6 +4296,8 @@ impl<'a> Builder<'a> {
                 }
                 self.term(&env2, b)
             }
+            // A known instance's clause's dictionary, made (`() -> d`):
+            // the dictionary it gives (`known_dict_field`).
             Tm::App(..) | Tm::Def(_) | Tm::Con(_) => self.app(env, t),
             Tm::ConApp(c, args) => {
                 let args: Vec<Tm> = args.clone();
@@ -4369,6 +4419,8 @@ impl<'a> Builder<'a> {
         let mut ts = Vec::new();
         for (k, s) in &fs {
             let t = match s {
+                // A clause's dictionary: not held (`made_clause`).
+                _ if self.made_clause(c, *k) => self.term(env, &Tm::Tuple(Vec::new()))?.0,
                 Sort::Fun(..) => self.fun_value(env, &args[np + k], s)?,
                 _ => {
                     let (t, ts) = self.term(env, &args[np + k])?;
@@ -5502,6 +5554,12 @@ impl<'a> Builder<'a> {
                 let xs = &vals[0];
                 return Ok((self.seq_extract(xs, "1", &format!("(- (seq.len {xs}) 1)")), rs));
             }
+            // Elements `i` to `j`, not `j`: the slice the runtime's
+            // primitive makes, so its elements are known.
+            Some(Exact::ArraySlice) => {
+                let (xs, i, j) = (&vals[0], &vals[1], &vals[2]);
+                return Ok((self.seq_extract(xs, i, &format!("(- {j} {i})")), rs));
+            }
             // `xs` with element `i` replaced by `x`: the elements before it,
             // `x`, and the elements after it, so each element of the result
             // is known (`index_parts`), and so is its length.
@@ -6439,6 +6497,9 @@ impl<'a> Builder<'a> {
 
     fn known_fun(&mut self, env: &[Ent], arg: &Tm) -> Option<String> {
         let arg = self.zonk(env.len(), arg);
+        if let Some(k) = self.made_known(env, &arg) {
+            return Some(k);
+        }
         if let Tm::Var(i) = &arg {
             return match self.resolve(env, *i).ok()? {
                 Ent::Known(k) => Some(k),
@@ -6482,6 +6543,45 @@ impl<'a> Builder<'a> {
             }
         };
         self.known.insert(key.clone(), arg);
+        Some(key)
+    }
+
+    /// `arg`, a clause's dictionary read from a known one (`d.$clause ()`,
+    /// `made_clause`): the dictionary the instance makes for it, known too
+    /// (`known_dict_field`). It is over the same arguments as `d`, where
+    /// `d` is an instance's function applied to them (`dict_args`).
+    fn made_known(&mut self, env: &[Ent], arg: &Tm) -> Option<String> {
+        let Tm::App(g, u, ..) = arg else { return None };
+        if !matches!(&**u, Tm::Tuple(v) if v.is_empty()) {
+            return None;
+        }
+        let Tm::Field(x, c, i, _) = &**g else { return None };
+        if !self.made_clause(*c, *i) {
+            return None;
+        }
+        let Tm::Var(v) = **x else { return None };
+        let Ok(Ent::Known(k)) = self.resolve(env, v) else { return None };
+        let tm = self.known.get(&k)?.clone();
+        let made = |d: &Tm| match crate::native::ir::known_dict_field(&self.e.g, d, *c, *i)? {
+            Tm::Lam(_, _, _, body) => Some(crate::core::rename_free(&body, 0, &|x| x - 1)),
+            _ => None,
+        };
+        if closed(&tm, 0) {
+            let d = made(&tm)?;
+            return if closed(&d, 0) { self.known_fun(&[], &d) } else { None };
+        }
+        // Over `d`'s arguments: the made dictionary must be an instance's
+        // function applied to them, in their order.
+        let (f, m) = dict_over_vars(&tm)?;
+        let ents = self.dict_args.get(&k)?.clone();
+        let d = made(&f)?;
+        let (dh, dargs) = d.spine();
+        if !matches!(dh, Tm::Def(_)) || dargs.len() != m || dargs.iter().enumerate().any(|(j, a)| !matches!(***a, Tm::Var(x) if x == m - 1 - j)) {
+            return None;
+        }
+        let key = format!("{k}#{}", i);
+        self.known.insert(key.clone(), d);
+        self.dict_args.insert(key.clone(), ents);
         Some(key)
     }
 

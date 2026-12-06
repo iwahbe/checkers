@@ -859,6 +859,39 @@ pub fn shift(ir: &Ir, k: usize, cutoff: usize) -> Ir {
     go(ir, k, cutoff)
 }
 
+/// Field `field` of `dict`, a dictionary an instance's function builds
+/// from all its arguments (`d` of `instance C (T a) : C a`): the value the
+/// instance gives it, with the arguments put in.
+pub fn known_dict_field(g: &Globals, dict: &Tm, con: ConId, field: usize) -> Option<Tm> {
+    let (dh, dargs) = dict.spine();
+    let Tm::Def(b) = dh else { return None };
+    if !g.well_known.dict_fns.contains(b) {
+        return None;
+    }
+    let mut built = g.defs.get(b.0 as usize)?.body.as_ref()?;
+    let mut n = 0;
+    while let Tm::Lam(_, _, _, x) = built {
+        n += 1;
+        built = x;
+    }
+    if n != dargs.len() {
+        return None;
+    }
+    let (bh, fields) = built.spine_cloned();
+    let (c, all) = match (built, bh) {
+        (Tm::ConApp(c, v), _) => (*c, v.clone()),
+        (_, Tm::Con(c)) if fields.len() == g.arity_con(*c) => (*c, fields),
+        _ => return None,
+    };
+    if c != con {
+        return None;
+    }
+    let np = g.arity_ty(g.cons[c.0 as usize].ty);
+    let member = all.get(np + field)?;
+    let dargs: Vec<Tm> = dargs.iter().map(|a| (***a).clone()).collect();
+    Some(subst(member, &dargs, 0))
+}
+
 /// A class's function at a known instance's dictionary, as a direct
 /// call of that instance's function (§14; and for its preconditions,
 /// #225): `f {Seq (Array a)} xs` is

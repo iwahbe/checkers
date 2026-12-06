@@ -79,7 +79,7 @@ pub const OWNING: &[&str] = &["ckb_array_set", "ckb_array_rest", "ckb_string_res
 /// Builtins that compute a value and nothing else, and can't fail where
 /// they are called (their callers establish their preconditions first):
 /// a `let` of one may be moved to where it is used (`float_in`, SPEC §14).
-pub const PURE: &[&str] = &["ckb_array_rest", "ckb_string_first", "ckb_string_rest"];
+pub const PURE: &[&str] = &["ckb_array_rest", "ckb_string_first", "ckb_string_rest", "ckb_array_slice_of"];
 
 /// The builtins with effects (SPEC §8): each reads or changes the world
 /// outside the program, the clock or the scheduler. In the standard library
