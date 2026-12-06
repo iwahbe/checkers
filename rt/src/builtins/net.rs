@@ -291,13 +291,18 @@ fn close_sock(s: &Sock) -> W {
 }
 
 /// Do `op` on the socket until it doesn't need to wait: on `EAGAIN` wait for
-/// it to be ready (to write if `write`), up to `deadline`. The socket's
-/// `Stopper` ends the wait, and every later one.
+/// it to be ready (to write if `write`), up to `deadline`. Once the deadline
+/// has passed, or the socket's `Stopper` has stopped it, `op` isn't tried
+/// again, as in Go: a deadline bounds the whole phase, however the bytes
+/// arrive.
 fn retrying<T>(s: &Sock, write: bool, deadline: Option<u64>, mut op: impl FnMut(RawFd) -> isize, done: impl FnOnce(isize) -> T) -> Result<T, Fail> {
     let fd = fd_of(s);
     loop {
         if s.stop.stopped() {
             return Err(Fail::of(Kind::Stopped));
+        }
+        if deadline.is_some_and(|d| crate::poll::now() >= d) {
+            return Err(Fail::of(Kind::TimedOut));
         }
         let n = op(fd);
         if n >= 0 {
@@ -393,6 +398,9 @@ fn deadline(w: W) -> Option<u64> {
 }
 
 fn connect(a: &NetAddr, until: Option<u64>) -> Result<W, Fail> {
+    if until.is_some_and(|d| crate::poll::now() >= d) {
+        return Err(Fail::of(Kind::TimedOut));
+    }
     let fd = socket(a)?;
     let raw = fd.as_raw_fd();
     let (ss, n) = sockaddr(a);

@@ -1065,9 +1065,10 @@ export fn local_of c -> r : c~Conn, r~Io (SocketAddr, Conn)
 
 # ── Deadlines ────────────────────────────────────────────────────────────────
 
-# When a connection's reads and writes stop waiting. A read or write that
-# waits past its deadline gives `Err TimedOut` and hands the connection
-# back, still usable.
+# When a connection's reads and writes stop. A read or write once its
+# deadline has passed, or one that would wait past it, gives `Err TimedOut`
+# and hands the connection back, still usable: so a deadline bounds a whole
+# phase, however the bytes arrive.
 export record Deadlines
     read~Option Instant
     write~Option Instant

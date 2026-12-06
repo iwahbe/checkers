@@ -327,7 +327,7 @@ fn listing p -> r : p~Proc, r~Io (Result IoError Bytes)
 - `net.listen addr opts n` listens on a `SocketAddr` (an `Ip` and a port; port 0 asks the system for one, which `net.local` tells). `net.accept l` waits for the next connection and gives it as an `Accepted`, with the peer's address.
 - `net.connect addr until n` connects, waiting up to `until`; `net.dial host port until n` resolves a name and tries its addresses in turn.
 - `net.read_some max c` gives at most `max` bytes, waiting until at least one is there; empty only once the peer has finished sending. `net.write b c` writes all of `b`, waiting while the peer isn't taking it. `net.shutdown_write c` tells the peer this side has finished.
-- A connection holds **deadlines**, absolute `Instant`s: `net.with_deadlines (Deadlines read write) c`. A read or write that has to wait past its deadline gives `Err TimedOut` and the connection back, still usable.
+- A connection holds **deadlines**, absolute `Instant`s: `net.with_deadlines (Deadlines read write) c`. A read or write once its deadline has passed, or one that would wait past it, gives `Err TimedOut` and the connection back, still usable.
 - `net.stopper l` (or `net.conn_stopper c`) gives a `Stopper`, an ordinary value: `net.stop s`, from any behaviour, ends the wait in progress with `Err Stopped`, and every later one.
 
 A waiting `accept`, read or write parks its behaviour and holds no thread, so a server forks a behaviour for each connection and goes straight back to `accept`:
