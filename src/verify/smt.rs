@@ -6513,6 +6513,10 @@ impl<'a> Builder<'a> {
         // lambda in a body and in a lemma, one with its pattern `let`s still
         // there) is one key.
         let arg = if matches!(arg, Tm::Def(_)) { arg } else { quote(&self.e.g, 0, &eval(&self.e.g, &crate::core::Env::new(), &arg)) };
+        // And one way of writing what it means: `==` in a specification
+        // carries the type it compares at, in a body it doesn't, and they
+        // mean the same where that type holds no functions (`eq_at`).
+        let arg = self.plain_eqs(&arg);
         let h = arg.head();
         let key = match h {
             Tm::Def(d) if matches!(arg, Tm::Def(_)) => {
@@ -6544,6 +6548,25 @@ impl<'a> Builder<'a> {
         };
         self.known.insert(key.clone(), arg);
         Some(key)
+    }
+
+    /// `t` with each `==` and `!=` that carries the type it compares at
+    /// written without it where that type is closed and holds no
+    /// functions: there the prover reads both the same (`prim`, `eq_at`),
+    /// so a lambda in a body and the same lambda in a specification are one
+    /// function (§7.3).
+    fn plain_eqs(&mut self, t: &Tm) -> Tm {
+        if let Tm::PrimApp(p @ (Prim::Eq | Prim::Ne), args) = t {
+            if args.len() == 3 && closed(&args[2], 0) {
+                let saved = (self.sorts.clone(), self.datatypes.clone(), self.tuples.clone());
+                let plain = self.sort_of(&[], &args[2]).is_ok_and(|s| !self.holds_fun(&s));
+                (self.sorts, self.datatypes, self.tuples) = saved;
+                if plain {
+                    return Tm::PrimApp(p.clone(), vec![self.plain_eqs(&args[0]), self.plain_eqs(&args[1])]);
+                }
+            }
+        }
+        t.map_sub(|x, _| self.plain_eqs(x))
     }
 
     /// `arg`, a clause's dictionary read from a known one (`d.$clause ()`,
