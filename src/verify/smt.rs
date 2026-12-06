@@ -1093,6 +1093,7 @@ impl Query {
 enum DomOf<'t> {
     Data(TyId, &'t [Sort]),
     Array(&'t Tm, &'t Sort),
+    Bag(&'t Tm, &'t Sort),
 }
 
 /// A datatype's size function (§5.3): its head and body in a
@@ -3270,6 +3271,20 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+        // A bag's values are members of their type, those it counts at
+        // least once (§7.3). Unlike an array's element, which has its
+        // type's facts where it is read, a value counted has them only
+        // through the predicate, so it is kept where no guard uses it.
+        if let (Some(ety), Sort::Bag(es)) = (self.bag_elem(&shape), xs) {
+            if inside.as_ref().is_none_or(|i| i.is_empty()) {
+                if let Some(p) = self.dom_pred(env, &shape, DomOf::Bag(&ety, es), xs) {
+                    if !self.in_dom_body {
+                        self.dom_guards.insert(p.clone());
+                    }
+                    out.push(format!("({p} {x})"));
+                }
+            }
+        }
         match (&shape, xs) {
             (Tm::TupleTy(ts), Sort::Tuple(ss)) => {
                 let mut inside = inside;
@@ -3832,6 +3847,7 @@ impl<'a> Builder<'a> {
             let tname = match of {
                 DomOf::Data(id, _) => self.e.g.tys[id.0 as usize].name.to_string(),
                 DomOf::Array(..) => "Array".into(),
+                DomOf::Bag(..) => "Bag".into(),
             };
             format!("|in-#{}.{:016x}|", tname.replace('|', "_"), h.finish())
         };
@@ -3866,6 +3882,7 @@ impl<'a> Builder<'a> {
         let axioms = match of {
             DomOf::Data(id, sargs) => self.dom_axioms(env, ty, id, sargs, xs, &name),
             DomOf::Array(ety, es) => self.array_dom_axioms(env, ety, es, xs, &name),
+            DomOf::Bag(ety, es) => self.bag_dom_axioms(env, ety, es, xs, &name),
         };
         self.doms.insert(name.clone(), (format!("(declare-fun {name} ({}) Bool)", xs.render(self.e)), axioms));
         Some(name)
@@ -4004,6 +4021,17 @@ impl<'a> Builder<'a> {
         (Some(id) == self.e.g.well_known.array).then(|| first.cloned()).flatten()
     }
 
+    /// The element type of a bag type.
+    fn bag_elem(&self, ty: &Tm) -> Option<Tm> {
+        let (h, args) = ty.spine_cloned();
+        let (id, first) = match h {
+            Tm::TyConApp(id, v) => (*id, v.first().or(args.first())),
+            Tm::TyCon(id) => (*id, args.first()),
+            _ => return None,
+        };
+        self.is_bag(id).then(|| first.cloned()).flatten()
+    }
+
     /// What `array_dom_axioms` says of an array's element `at`.
     fn element_terms(&mut self, env: &[Ent], ety: &Tm, es: &Sort, at: &str) -> Vec<String> {
         let saved = std::mem::replace(&mut self.in_def, true);
@@ -4042,10 +4070,37 @@ impl<'a> Builder<'a> {
         ]
     }
 
+    /// The membership predicate `p` of a bag type (sort `xs`) whose values
+    /// are of type `ety` (sort `es`), as facts at the terms Z3 has: a
+    /// value a member counts at least once is a member of `ety`, where its
+    /// count is read; and the bags built of members are members: the
+    /// empty one, a sum, and a member with one value's count set, positive
+    /// only for a member (as `bag.of` builds a list's).
+    fn bag_dom_axioms(&mut self, env: &[Ent], ety: &Tm, es: &Sort, xs: &Sort, p: &str) -> Vec<String> {
+        let s = xs.render(self.e);
+        let e = es.render(self.e);
+        let conj = |xs: &[String]| match xs.len() {
+            0 => "true".to_string(),
+            1 => xs[0].clone(),
+            _ => format!("(and {})", xs.join(" ")),
+        };
+        let elem = conj(&self.element_terms(env, ety, es, "|dom.e|"));
+        let at = "(select |dom.x| |dom.e|)";
+        let stored = "(store |dom.x| |dom.e| |dom.n|)";
+        let sum = "((_ map (+ (Int Int) Int)) |dom.x| |dom.y|)";
+        vec![
+            format!("(forall ((|dom.x| {s}) (|dom.e| {e})) (! (=> (and ({p} |dom.x|) (> {at} 0)) {elem}) :pattern (({p} |dom.x|) {at})))"),
+            format!("({p} ((as const {s}) 0))"),
+            format!("(forall ((|dom.x| {s}) (|dom.y| {s})) (! (=> (and ({p} |dom.x|) ({p} |dom.y|)) ({p} {sum})) :pattern (({p} {sum}))))"),
+            format!("(forall ((|dom.x| {s}) (|dom.e| {e}) (|dom.n| Int)) (! (=> (and ({p} |dom.x|) (or (<= |dom.n| 0) {elem})) ({p} {stored})) :pattern (({p} {stored}))))"),
+        ]
+    }
+
     fn dom_body(&mut self, env: &[Ent], ty: &Tm, of: DomOf) -> Vec<String> {
         let (id, sargs) = match of {
             DomOf::Data(id, sargs) => (id, sargs),
             DomOf::Array(ety, es) => return self.element_terms(env, ety, es, "(seq.nth |dom.x| |dom.i|)"),
+            DomOf::Bag(ety, es) => return self.element_terms(env, ety, es, "|dom.e|"),
         };
         let saved = std::mem::replace(&mut self.in_def, true);
         let saved_body = std::mem::replace(&mut self.in_dom_body, true);
