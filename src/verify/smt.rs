@@ -1006,10 +1006,11 @@ pub struct Query {
     pub elements: bool,
     /// (SMT name, display name, sort) of the locals, for a counterexample.
     pub shown: Vec<(String, String, Sort)>,
-    /// Each datatype constructor's fields' sorts, by its SMT name (without
-    /// the quotes), at its datatype's parameters `T0`, `T1`, …: what a
-    /// counterexample's value inside it is (a function is `<function>`).
-    pub con_sorts: BTreeMap<String, Vec<Sort>>,
+    /// Each datatype constructor by its SMT name (without the quotes):
+    /// which constructor, and its fields the solver has (their indices
+    /// among its fields) with their sorts, at its datatype's parameters
+    /// `T0`, `T1`, …: how a counterexample's value of it is shown.
+    pub con_sorts: BTreeMap<String, (ConId, Vec<(usize, Sort)>)>,
     /// The SMT names of `String` locals (shown as text, not bytes).
     pub string_vars: Vec<String>,
     /// Shown variables that are arrays of anything but `U8` (#624).
@@ -1251,8 +1252,8 @@ pub struct Builder<'a> {
     /// Classes' types whose base types' sorts are being worked out (#360).
     in_base: Vec<(ConId, usize)>,
     pub shown: Vec<(String, String, Sort)>,
-    /// Each constructor's fields' sorts (`Query::con_sorts`).
-    con_sorts: BTreeMap<String, Vec<Sort>>,
+    /// Each constructor and its fields' sorts (`Query::con_sorts`).
+    con_sorts: BTreeMap<String, (ConId, Vec<(usize, Sort)>)>,
     string_vars: Vec<String>,
     array_vars: Vec<String>,
     /// Values the program names, by their datatype: none is a type's
@@ -2460,7 +2461,7 @@ impl<'a> Builder<'a> {
                 let fs = self.decl_fields(c, &env)?;
                 fs.iter().for_each(|(_, s)| mentions(s, &mut deps));
                 sorts.push(fs.iter().map(|(_, s)| s.clone()).collect());
-                self.con_sorts.insert(con_sym(self.e, c).trim_matches('|').to_string(), fs.iter().map(|(_, s)| s.clone()).collect());
+                self.con_sorts.insert(con_sym(self.e, c).trim_matches('|').to_string(), (c, fs.clone()));
                 let fields: Vec<String> =
                     fs.iter().map(|(k, s)| format!("({} {})", sel_sym(self.e, c, *k), s.render(self.e))).collect();
                 ctors.push(if fields.is_empty() {

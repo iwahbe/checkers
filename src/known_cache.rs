@@ -1103,7 +1103,7 @@ impl KnownCache {
                 tok(out, "K");
                 tok(out, &escape(&text));
             }
-            Tm::Error => tok(out, "!"),
+            Tm::Error | Tm::Shown(_) => tok(out, "!"),
         }
         Some(())
     }
