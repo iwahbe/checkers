@@ -614,9 +614,10 @@ impl Cases {
 }
 
 /// Every case, the longest first: the threads take them in this order. The
-/// cases that run `checkers` wait for its build, which starts with the run
-/// (on a thread of its own), so the longest of them start once the threads
-/// have done about as much work as the build takes.
+/// cases that run `checkers` wait for its build, which starts with the run on
+/// a thread of its own, so they come after the type checker's cases, by when
+/// it is built; the longest of them (the site's, a minute) first, so that
+/// much other work is left to run beside them.
 fn cases() -> Cases {
     let root: &'static Path = Path::new(ROOT);
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
@@ -669,12 +670,6 @@ fn cases() -> Cases {
         failures
     });
 
-    // The site, the README and the standard library's documentation: their
-    // links resolve and their code compiles (and runs) with no warnings (#642 e).
-    for (i, (case_name, what)) in [("literate/site", "site/"), ("literate/README", "README.md"), ("literate/stdlib", "the standard library's documentation")].into_iter().enumerate() {
-        cases.push_tool(case_name, move |exe| literate_clean(exe, root, i, what));
-    }
-
     for mode in ["parse", "check", "types", "stage"] {
         for path in ck_files(&root.join("tests").join(mode)) {
             cases.push(name(&path), move || {
@@ -682,6 +677,13 @@ fn cases() -> Cases {
                 compare_as(root, &path, &path.with_extension("out"), &run(&path, mode), update, &mut failures);
                 failures
             });
+        }
+        if mode == "types" {
+            // The site, the README and the standard library's documentation: their
+            // links resolve and their code compiles (and runs) with no warnings (#642 e).
+            for (i, (case_name, what)) in [("literate/site", "site/"), ("literate/README", "README.md"), ("literate/stdlib", "the standard library's documentation")].into_iter().enumerate() {
+                cases.push_tool(case_name, move |exe| literate_clean(exe, root, i, what));
+            }
         }
     }
 
