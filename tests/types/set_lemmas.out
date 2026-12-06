@@ -1,7 +1,7 @@
 error[E0450]: `auto` cannot prove `Seq.len (insert x s) == Seq.len s + 1`
-  --> set_lemmas.ck:80:9
+  --> set_lemmas.ck:94:9
    |
-80 |         auto
+94 |         auto
    |         ^^^^ the goal here
    = note: facts in scope: `not (member x s)`
    = note: `Seq (Set a).len` is sealed in `std.set`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`
