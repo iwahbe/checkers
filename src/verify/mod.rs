@@ -1040,7 +1040,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
                 // hold elements no program can build (#692): shown only once
                 // checked against them.
                 let (shown, broken) = if q.foralls || q.elements { check_model(e, user, o, q, weak[k], &defs, &model) } else { (Some(model.clone()), None) };
-                let shown = shown.map(|m| render_model(e, &m, &ShownVars { shown: &q.shown, strings: &q.string_vars, arrays: &q.array_vars, cons: &q.con_sorts }, &private_cons(e, user)));
+                let shown = shown.map(|m| render_model(e, &m, &ShownVars { query: &q.text, shown: &q.shown, strings: &q.string_vars, arrays: &q.array_vars, cons: &q.con_sorts }, &private_cons(e, user)));
                 let any = shown.is_some();
                 let mut d = failed(e, o, shown);
                 if let Some(n) = broken {
@@ -2531,6 +2531,8 @@ fn parse_one(c: &[char], i: &mut usize) -> Option<Sx> {
 /// which are `String`s and which arrays of anything but `U8` (#624), and
 /// each constructor with its fields' sorts (`Query::con_sorts`).
 struct ShownVars<'a> {
+    /// The query: its sorts' declarations.
+    query: &'a str,
     shown: &'a [(String, String, Sort)],
     strings: &'a [String],
     arrays: &'a [String],
@@ -2543,13 +2545,96 @@ struct ShownVars<'a> {
 /// and `std.array`'s `from_list` where it is loaded, which an array is
 /// shown built with.
 struct Shown<'a> {
+    e: &'a Elab,
     g: &'a crate::core::Globals,
     hide: &'a HashSet<String>,
     cons: &'a smt::ConSorts,
     from_list: Option<crate::core::DefId>,
+    /// `not`, which a negation Z3 writes is shown with.
+    not: Option<crate::core::DefId>,
+    /// The query's sorts' declarations, which a term of the model is
+    /// simplified under.
+    decls: String,
+    /// `std.bag`'s `of`, which a bag held in a bag's value is made with to
+    /// order it (`in_value_order`).
+    bag_of: Option<crate::core::DefId>,
+    /// What orders a bag's values, made when a bag has two.
+    ev: std::cell::RefCell<Option<crate::native::eval::Evaluator<'a>>>,
 }
 
-impl Shown<'_> {
+impl<'a> Shown<'a> {
+    /// `entries`, values with how many times each is in a bag, in value
+    /// order (§13.2): the runtime's own (`ops::order`), of the values as
+    /// compiled code makes them, so a counterexample's bag is in the order
+    /// `debug` shows it in. In the model's order where a value can't be
+    /// made (one no program builds).
+    fn in_value_order(&self, mut entries: Vec<(Tm, usize)>) -> Vec<(Tm, usize)> {
+        use crate::core::Shown as S;
+        if entries.len() < 2 {
+            return entries;
+        }
+        // A bag held in a value is `bag.of` its values; a value no program
+        // builds can't be made.
+        fn made(t: &Tm, bag_of: Option<crate::core::DefId>, m: &Shown) -> Option<Tm> {
+            match t {
+                Tm::Shown(S::Bag(xs)) => {
+                    let list = m.list(xs.iter().map(|x| made(x, bag_of, m)).collect::<Option<_>>()?)?;
+                    Some(Tm::App(Rc::new(Tm::Def(bag_of?)), Rc::new(list), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE))
+                }
+                Tm::Shown(_) | Tm::PrimApp(crate::core::Prim::Builtin(_), _) => None,
+                _ => {
+                    let mut ok = true;
+                    let r = t.map_sub(|x, _| match made(x, bag_of, m) {
+                        Some(y) => y,
+                        None => {
+                            ok = false;
+                            Tm::Error
+                        }
+                    });
+                    ok.then_some(r)
+                }
+            }
+        }
+        let Some(list) = entries.iter().map(|(t, _)| made(t, self.bag_of, self)).collect::<Option<Vec<_>>>().and_then(|xs| self.list(xs)) else {
+            return entries;
+        };
+        let mut ev = self.ev.borrow_mut();
+        let ev = ev.get_or_insert_with(|| crate::native::eval::Evaluator::new(self.g));
+        let Ok(v) = ev.eval(&list) else { return entries };
+        let order = ev.within_program(|| {
+            let mut words = Vec::new();
+            let mut l = v;
+            while words.len() < entries.len() && checkers_rt::word::is_ptr(l) {
+                words.push(checkers_rt::word::field(l, 0));
+                l = checkers_rt::word::field(l, 1);
+            }
+            let mut ix: Vec<usize> = (0..words.len()).collect();
+            let mut ok = words.len() == entries.len();
+            ix.sort_by(|&a, &b| {
+                checkers_rt::ops::order(words[a], words[b]).unwrap_or_else(|_| {
+                    ok = false;
+                    std::cmp::Ordering::Equal
+                })
+            });
+            ok.then_some(ix)
+        });
+        ev.release(v);
+        let Some(order) = order else { return entries };
+        let mut taken: Vec<Option<(Tm, usize)>> = entries.drain(..).map(Some).collect();
+        order.into_iter().filter_map(|k| taken[k].take()).collect()
+    }
+
+    /// `x`, a term over `ARG` of sort `p`, as Z3's simplifier writes it;
+    /// `None` where Z3 can't read it (a value of an abstract sort, say).
+    fn simplify(&self, x: &Sx, p: &Sort) -> Option<Sx> {
+        let script = format!("{}(declare-const {ARG} {})\n(simplify {})\n", self.decls, p.render(self.e), print_sx(x));
+        let out = run_z3(&script);
+        if rejection(&out).is_some() {
+            return None;
+        }
+        parse_sx(&out).into_iter().next()
+    }
+
     /// An array of `items`: `array.from_list [a, b]`, named as the
     /// module refers to it; where `std.array` isn't loaded, the builtin
     /// itself, `std.array.from_list [a, b]`.
@@ -2681,25 +2766,33 @@ fn is_const(h: &Sx) -> bool {
 
 /// A function of sort `s` in a model, under `depth` lambdas: the lambda
 /// its table is (§7.2), one value for every argument but those given their
-/// own (`(store (store ((as const (Array Int Int)) 7) 1 5) 2 6)` is
-/// `\x -> if x == 2 then 6 else if x == 1 then 5 else 7`), or
-/// `<function>` where the model gives no table.
+/// own, as Z3's simplifier writes it (`Shown::simplify`):
+/// `(store (store ((as const (Array Int Int)) 7) 1 5) 2 5)` is
+/// `\x -> if x == 1 or x == 2 then 5 else 7`; or `<function>` where the
+/// model gives no table.
 fn model_fun(x: &Sx, s: &Sort, depth: usize, m: &Shown) -> Tm {
-    use crate::core::{CaseTm, Icit, Mult, Prim, Shown as S};
+    use crate::core::{Icit, Mult, Shown as S};
     let table = || -> Option<Tm> {
         let Sort::Fun(p, r) = s else { return None };
-        let value = |v: &Sx| match &**r {
-            Sort::Fun(..) => Some(model_fun(v, r, depth + 1, m)),
-            _ => model_value(v, Some(r), m),
-        };
         let (default, stored) = array_table(x)?;
-        let (yes, no) = (m.g.well_known.true_con?, m.g.well_known.false_con?);
-        let mut body = value(default)?;
-        for (k, v) in stored.into_iter().rev() {
-            let test = Tm::PrimApp(Prim::Eq, vec![Tm::Var(0), model_value(k, Some(p), m)?]);
-            let arms = CaseTm { branches: vec![(no, 0, body), (yes, 0, value(v)?)], lits: Vec::new(), default: None, moot: Vec::new(), arms: Vec::new() };
-            body = Tm::Case(Rc::new(test), Rc::new(arms));
+        // Its keys differ, so their order is free: those of one value
+        // together, which Z3 joins into one test.
+        let mut grouped: Vec<(&Sx, &Sx)> = Vec::with_capacity(stored.len());
+        for &(_, v) in &stored {
+            if !grouped.iter().any(|(_, w)| *w == v) {
+                grouped.extend(stored.iter().filter(|(_, w)| *w == v));
+            }
         }
+        let stored = grouped;
+        // The table as one term over the argument: Z3 doesn't simplify a
+        // `select` from a `store`, but does an `ite`.
+        let atom = |a: &str| Sx::Atom(a.to_string());
+        let mut ite = default.clone();
+        for (k, v) in stored.into_iter().rev() {
+            let test = Sx::List(vec![atom("="), atom(ARG), k.clone()]);
+            ite = Sx::List(vec![atom("ite"), test, v.clone(), ite]);
+        }
+        let body = m.simplify(&ite, p).and_then(|t| model_body(&t, Some(r), p, depth, m)).or_else(|| model_body(&ite, Some(r), p, depth, m))?;
         // Its parameters named `x`, `y`, `z`, `w`, `x1`, … in order (§11).
         let name = ["x", "y", "z", "w"].get(depth).map_or_else(|| format!("x{}", depth - 3), |n| n.to_string());
         Some(Tm::Lam(crate::core::Name::from(name), Mult::Many, Icit::Expl, Rc::new(body)))
@@ -2749,90 +2842,114 @@ fn model_bag(x: &Sx, e: &Sort, m: &Shown) -> Option<Tm> {
             entries.push((model_value(k, Some(e), m)?, c));
         }
     }
-    entries.sort_by(|a, b| value_order(m.g, &a.0, &b.0));
+    let entries = m.in_value_order(entries);
     Some(Tm::Shown(S::Bag(entries.into_iter().flat_map(|(v, c)| std::iter::repeat_n(v, c)).collect())))
 }
 
-/// The order a bag shows its values in (§13.2), of the values a model
-/// gives as terms: numbers by value, constructors in the order their type
-/// declares them and then by their fields, tuples by their components,
-/// arrays, strings and bytes element by element (one that begins the
-/// other first), bags value by value, each value then how many times it
-/// is there.
-fn value_order(g: &crate::core::Globals, a: &Tm, b: &Tm) -> std::cmp::Ordering {
-    use crate::core::Shown as S;
-    use std::cmp::Ordering;
-    fn by(g: &crate::core::Globals, xs: &[Tm], ys: &[Tm]) -> Ordering {
-        xs.iter().zip(ys).map(|(x, y)| value_order(g, x, y)).find(|o| o.is_ne()).unwrap_or(xs.len().cmp(&ys.len()))
-    }
-    // An array's elements, from `array.from_list [..]` (`Shown::array`).
-    let elems = |t: &Tm| -> Option<Vec<Tm>> {
-        let list = match t {
-            Tm::App(_, l, ..) => &**l,
-            Tm::PrimApp(_, l) if l.len() == 1 => &l[0],
-            _ => return None,
-        };
-        let (cons, nil) = (g.well_known.cons?, g.well_known.nil?);
-        let np = g.arity_ty(g.cons[cons.0 as usize].ty);
-        let mut out = Vec::new();
-        let mut t = list;
-        loop {
-            match t {
-                Tm::ConApp(c, args) if *c == cons && args.len() == np + 2 => {
-                    out.push(args[np].clone());
-                    t = &args[np + 1];
-                }
-                Tm::ConApp(c, _) if *c == nil => return Some(out),
-                _ => return None,
-            }
-        }
+/// The SMT name of a function table's argument, in `model_fun`'s term:
+/// no symbol of a query is written so (`smt::sym` quotes each).
+const ARG: &str = "arg!";
+
+/// A function table's body, of sort `r`, as `model_fun` makes it and Z3's
+/// simplifier writes it: Boolean and arithmetic operations over its
+/// argument `ARG` (of sort `p`, the lambda's variable) and the model's
+/// values, where a function's values are tables of their own, under one
+/// more lambda. `None` for a form not understood.
+fn model_body(x: &Sx, r: Option<&Sort>, p: &Sort, depth: usize, m: &Shown) -> Option<Tm> {
+    use crate::core::{CaseTm, Prim};
+    let (yes, no) = (m.g.well_known.true_con?, m.g.well_known.false_con?);
+    let bool_sort = Some(&Sort::Bool);
+    // `if c then a else b`, as `and` and `or` are too.
+    let ite = |c: Tm, a: Tm, b: Tm| {
+        let arms = CaseTm { branches: vec![(no, 0, b), (yes, 0, a)], lits: Vec::new(), default: None, moot: Vec::new(), arms: Vec::new() };
+        Tm::Case(Rc::new(c), Rc::new(arms))
     };
-    let bytes = |t: &Tm| match t {
-        Tm::Lit(Lit::Str(s)) => Some(s.as_bytes().to_vec()),
-        Tm::Lit(Lit::Bytes(b)) => Some(b.to_vec()),
-        _ => None,
+    let lit = |c| Tm::ConApp(c, vec![]);
+    // An operand of a comparison: of the argument's sort where the other
+    // side is the argument.
+    let operands = |xs: &[Sx]| -> Option<Vec<Tm>> {
+        let s = xs.iter().any(|x| matches!(x, Sx::Atom(a) if a == ARG)).then_some(p);
+        xs.iter().map(|x| model_body(x, s, p, depth, m)).collect()
     };
-    let num = |t: &Tm| match t {
-        Tm::Lit(Lit::Num(n)) => Some(num_bigint::BigInt::from(*n)),
-        Tm::Lit(Lit::Big(n)) => Some((**n).clone()),
-        _ => None,
-    };
-    if let (Some(x), Some(y)) = (num(a), num(b)) {
-        return x.cmp(&y);
-    }
-    if let (Some(x), Some(y)) = (bytes(a), bytes(b)) {
-        return x.cmp(&y);
-    }
-    match (a, b) {
-        (Tm::ConApp(c, xs), Tm::ConApp(d, ys)) => {
-            let (ci, di) = (&g.cons[c.0 as usize], &g.cons[d.0 as usize]);
-            let (np, nq) = (g.arity_ty(ci.ty), g.arity_ty(di.ty));
-            ci.tag.cmp(&di.tag).then_with(|| by(g, &xs[np.min(xs.len())..], &ys[nq.min(ys.len())..]))
-        }
-        (Tm::Tuple(xs), Tm::Tuple(ys)) => by(g, xs, ys),
-        (Tm::Shown(S::Bag(xs)), Tm::Shown(S::Bag(ys))) => {
-            // Entry by entry: each its value, then how many times it is there.
-            fn entries<'t>(g: &crate::core::Globals, xs: &'t [Tm]) -> Vec<(&'t Tm, usize)> {
-                let mut out: Vec<(&Tm, usize)> = Vec::new();
-                for x in xs {
-                    match out.last_mut() {
-                        Some((v, n)) if value_order(g, v, x).is_eq() => *n += 1,
-                        _ => out.push((x, 1)),
+    match x {
+        Sx::Atom(a) if a == ARG => return Some(Tm::Var(0)),
+        Sx::List(l) => {
+            if let Some(Sx::Atom(h)) = l.first() {
+                let args = &l[1..];
+                let all = |s: Option<&Sort>| args.iter().map(|x| model_body(x, s, p, depth, m)).collect::<Option<Vec<_>>>();
+                let fold = |xs: Vec<Tm>, f: &dyn Fn(Tm, Tm) -> Tm| xs.into_iter().rev().reduce(|acc, x| f(x, acc));
+                match (h.as_str(), args.len()) {
+                    ("ite", 3) => {
+                        let c = model_body(&args[0], bool_sort, p, depth, m)?;
+                        return Some(ite(c, model_body(&args[1], r, p, depth, m)?, model_body(&args[2], r, p, depth, m)?));
                     }
+                    ("not", 1) => {
+                        // `a != b` where Z3 says `(not (= a b))`.
+                        if let Sx::List(e) = &args[0] {
+                            if matches!(e.first(), Some(Sx::Atom(q)) if q == "=") && e.len() == 3 {
+                                return Some(Tm::PrimApp(Prim::Ne, operands(&e[1..])?));
+                            }
+                        }
+                        let a = model_body(&args[0], bool_sort, p, depth, m)?;
+                        return Some(match m.not {
+                            Some(not) => Tm::App(Rc::new(Tm::Def(not)), Rc::new(a), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE),
+                            None => ite(a, lit(no), lit(yes)),
+                        });
+                    }
+                    ("and", n) if n > 0 => return fold(all(bool_sort)?, &|a, b| ite(a, b, lit(no))),
+                    ("or", n) if n > 0 => return fold(all(bool_sort)?, &|a, b| ite(a, lit(yes), b)),
+                    ("=>", 2) => {
+                        let xs = all(bool_sort)?;
+                        let [a, b] = <[Tm; 2]>::try_from(xs).ok()?;
+                        return Some(ite(a, b, lit(yes)));
+                    }
+                    // Every pair of operands differs.
+                    ("distinct", n) if n > 1 => {
+                        let mut pairs = Vec::new();
+                        for i in 0..n {
+                            for j in i + 1..n {
+                                pairs.push(Tm::PrimApp(Prim::Ne, operands(&[args[i].clone(), args[j].clone()])?));
+                            }
+                        }
+                        return fold(pairs, &|a, b| ite(a, b, lit(no)));
+                    }
+                    ("=", n) if n > 1 => {
+                        let xs = operands(args)?;
+                        let eqs = xs.windows(2).map(|w| Tm::PrimApp(Prim::Eq, w.to_vec())).collect();
+                        return fold(eqs, &|a, b| ite(a, b, lit(no)));
+                    }
+                    ("<" | "<=" | ">" | ">=", 2) => {
+                        let op = match h.as_str() {
+                            "<" => Prim::Lt,
+                            "<=" => Prim::Le,
+                            ">" => Prim::Gt,
+                            _ => Prim::Ge,
+                        };
+                        return Some(Tm::PrimApp(op, operands(args)?));
+                    }
+                    // A negative literal is a value; anything else negated
+                    // is `-`.
+                    ("-", 1) if !matches!(&args[0], Sx::Atom(a) if a.starts_with(|c: char| c.is_ascii_digit())) => {
+                        return Some(Tm::PrimApp(Prim::Neg, vec![model_body(&args[0], Some(&Sort::Int), p, depth, m)?]));
+                    }
+                    ("+" | "-" | "*", n) if n > 1 => {
+                        let op = match h.as_str() {
+                            "+" => Prim::Add,
+                            "-" => Prim::Sub,
+                            _ => Prim::Mul,
+                        };
+                        return all(Some(&Sort::Int))?.into_iter().reduce(|a, b| Tm::PrimApp(op.clone(), vec![a, b]));
+                    }
+                    _ => {}
                 }
-                out
             }
-            let (es, fs) = (entries(g, xs), entries(g, ys));
-            es.iter()
-                .zip(&fs)
-                .map(|((x, n), (y, k))| value_order(g, x, y).then(n.cmp(k)))
-                .find(|o| o.is_ne())
-                .unwrap_or(es.len().cmp(&fs.len()))
         }
-        _ => match (elems(a), elems(b)) {
-            (Some(xs), Some(ys)) => by(g, &xs, &ys),
-            _ => Ordering::Equal,
-        },
+        Sx::Atom(_) => {}
+    }
+    // A value of the model: a function's is a table of its own.
+    match r {
+        Some(f @ Sort::Fun(..)) => Some(model_fun(x, f, depth + 1, m)),
+        _ => model_value(x, r, m),
     }
 }
 
@@ -2989,7 +3106,10 @@ fn is_hidden(x: &Sx, hide: &HashSet<String>) -> bool {
 fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> String {
     let (shown, strings, arrays) = (q.shown, q.strings, q.arrays);
     let from_list = e.g.defs.iter().position(|d| &*d.module == "std.array" && &*d.name == "from_list").map(|i| crate::core::DefId(i as u32));
-    let m = Shown { g: &e.g, hide, cons: q.cons, from_list };
+    let not = e.g.defs.iter().position(|d| &*d.module == "std.prelude" && &*d.name == "not").map(|i| crate::core::DefId(i as u32));
+    let decls = q.query.lines().filter(|l| l.starts_with("(declare-sort ") || l.starts_with("(declare-datatypes ")).map(|l| format!("{l}\n")).collect();
+    let bag_of = e.g.defs.iter().position(|d| &*d.module == "std.bag" && &*d.name == "of").map(|i| crate::core::DefId(i as u32));
+    let m = Shown { e, g: &e.g, hide, cons: q.cons, from_list, not, decls, bag_of, ev: Default::default() };
     let sx = parse_sx(text);
     let Some(Sx::List(pairs)) = sx.first() else { return String::new() };
     let mut found: Vec<(usize, String)> = Vec::new();
@@ -3081,7 +3201,7 @@ mod tests {
             let shown: Vec<_> = shown.into_iter().zip(sorts).map(|((k, n), s)| (k, n, s)).collect();
             let hide: HashSet<String> = ["std.time.Instant".to_string()].into();
             let cons = Default::default();
-            let vars = super::ShownVars { shown: &shown, strings: &[], arrays: &[], cons: &cons };
+            let vars = super::ShownVars { query: "", shown: &shown, strings: &[], arrays: &[], cons: &cons };
             let (_, e) = crate::elaborate("main.ck", "module main\n", &std::env::temp_dir());
             let (e, _) = e.unwrap();
             assert_eq!(super::render_model(&e, model, &vars, &hide), "xs = …, ys = …");

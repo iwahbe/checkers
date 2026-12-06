@@ -192,7 +192,7 @@ impl Sort {
         }
     }
 
-    fn render(&self, e: &Elab) -> String {
+    pub(crate) fn render(&self, e: &Elab) -> String {
         match self {
             Sort::Int => "Int".into(),
             Sort::Bool => "Bool".into(),

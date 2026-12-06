@@ -45,6 +45,9 @@ target-lexicon = "0.13.5"
 # each returns in registers (src/native/mod.rs).
 [dev-dependencies]
 cranelift-codegen = { version = "0.137.1", features = ["x86", "arm64"] }
+# The golden tests (tests/golden.rs) as one test per case, so the standard
+# test arguments select and run some of them.
+libtest-mimic = "0.8"
 
 # Z3, built from source (`static-z3`), is optimized in development builds
 # too: a debug Z3 is ~15 times slower, which can push a test's query past
