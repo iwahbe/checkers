@@ -29,3 +29,7 @@ lemma by_colour f : f~(Colour -> Int), f Red == 1
 # A function the model gives as a lambda, not a table: `<function>`.
 lemma no_table f : f~(Int -> Int), f == (\x -> x + 1)
     ensures f 0 == 2
+
+# A function giving `Bool`s.
+lemma predicate p : p~(Int -> Bool), p 1
+    ensures p 2
