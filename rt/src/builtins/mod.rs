@@ -35,6 +35,7 @@ pub mod future;
 pub mod array;
 pub mod env;
 pub mod proc;
+pub mod net;
 pub mod time;
 pub mod prelude;
 pub mod hint;
@@ -59,6 +60,7 @@ pub const MODULES: &[&[Builtin]] = &[
     array::TABLE,
     env::TABLE,
     proc::TABLE,
+    net::TABLE,
     time::TABLE,
     prelude::TABLE,
     hint::TABLE,
@@ -106,6 +108,22 @@ pub const EFFECTS: &[&str] = &[
     "std.files.flush",
     "std.future.fork",
     "std.future.join",
+    "std.net.os_listen",
+    "std.net.os_accept",
+    "std.net.os_local",
+    "std.net.os_close_listener",
+    "std.net.os_connect",
+    "std.net.os_read",
+    "std.net.os_write",
+    "std.net.os_shutdown_write",
+    "std.net.os_close",
+    "std.net.os_peer",
+    "std.net.os_local_of",
+    "std.net.os_configure",
+    "std.net.os_resolve",
+    "std.net.stopper",
+    "std.net.conn_stopper",
+    "std.net.stop",
     "std.proc.exec",
     "std.proc.run",
     "std.proc.spawn",
