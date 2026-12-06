@@ -57,7 +57,34 @@ error[E0450]: cannot prove lemma `predicate`
 35 |     ensures p 2
    |             ^^^ `p 2`
    = note: facts in scope: `p 1`
-   = note: counterexample: p = \x -> x == 1 and True
+   = note: counterexample: p = \x -> x == 1
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
-function_table.ck: 7 errors, 0 warnings
+error[E0450]: cannot prove lemma `two_keys`
+  --> function_table.ck:39:13
+   |
+39 |     ensures p 3 or p 4 or p 5
+   |             ^^^^^^^^^^^^^^^^^ `p 3 or p 4 or p 5`
+   = note: facts in scope: `p 1`, `p 2`
+   = note: counterexample: p = \x -> x == 1 or x == 2
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `shared`
+  --> function_table.ck:43:13
+   |
+43 |     ensures f 0 == 5
+   |             ^^^^^^^^ `f 0 == 5`
+   = note: facts in scope: `(f 1) == 5`, `(f 2) == 5`, `(f 3) == 7`, `(f 4) == 7`
+   = note: counterexample: f = \x -> if x == 3 or x == 4 then 7 else if x == 0 then 6 else 5
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `by_bool`
+  --> function_table.ck:47:13
+   |
+47 |     ensures f False == 1
+   |             ^^^^^^^^^^^^ `f False == 1`
+   = note: facts in scope: `(f True) == 1`
+   = note: counterexample: f = \x -> if x then 1 else 2
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+function_table.ck: 10 errors, 0 warnings
