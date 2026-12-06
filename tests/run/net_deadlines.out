@@ -1,0 +1,10 @@
+-- stdout
+read: Err TimedOut
+again: Err TimedOut
+then wrote: Ok ()
+the peer read: Ok b"still usable"
+past the deadline, with bytes there: Err TimedOut
+without it: Ok b"there"
+a write the peer doesn't take: Err TimedOut
+-- stderr
+-- exit 0
