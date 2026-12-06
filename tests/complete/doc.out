@@ -46,6 +46,7 @@ replaces 1:68-1:70
   bind               function        
   bind_ext           function        
   drop               function        
+  drop_until         function        
   drop_while         function        
   fmap               function        
   fmap_comp          function        
@@ -64,9 +65,11 @@ replaces 1:68-1:70
   size               function        
   split              function        
   split_at           function        
+  split_until        function        
   split_while        function        
   sub                function        
   take               function        
+  take_until         function        
   take_while         function        
   total              function        
   trans              function        
