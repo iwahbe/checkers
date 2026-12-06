@@ -80,8 +80,8 @@
 //! `--skip`, `--test-threads` (or RUST_TEST_THREADS; default: one per core)
 //! and `--ignored` work too. A filter matches `formatted/tests/types/…` too,
 //! which runs `checkers`; `--skip formatted/` leaves those out. The cases run
-//! in parallel, the longest first. `checkers` is built once per run, as it
-//! starts and only if a selected case runs it; those cases wait for it. Each `ckc` the cases
+//! in parallel, the longest first. `checkers` is built once per run, by the
+//! first selected case that runs it; the others wait for it. Each `ckc` the cases
 //! start proves its own modules from scratch (CHECKERS_NO_CACHE) and shares the
 //! standard library's proofs with the others: one directory per run
 //! (CHECKERS_STD_CACHE, for the tests only).
@@ -320,8 +320,8 @@ fn tree(name: &str, text: &str) -> Option<String> {
     c.diags.is_empty().then(|| checkers::syntax::print::module(&c.module))
 }
 
-/// The build tool (M11, #586), built from tools/checkers.ck once per run, as
-/// the run starts, if a selected case needs it; those cases wait for it.
+/// The build tool (M11, #586), built from tools/checkers.ck once per run, by
+/// the first case that needs it; the others that need it wait for it.
 static TOOL: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
 
 fn tool_path() -> PathBuf {
@@ -568,18 +568,7 @@ fn main() -> std::process::ExitCode {
     let std_cache = RemovedDir(std::env::temp_dir().join(format!("checkers-golden-std-{}", std::process::id())));
     std::env::set_var("CHECKERS_STD_CACHE", &std_cache.0);
 
-    // `checkers` is built once, as the run starts, if a case that runs it
-    // is to run.
-    let cases = cases();
-    let needed = !args.list && cases.trials.iter().any(|t| cases.tool.contains(t.name()) && !args.is_filtered_out(t) && !args.is_ignored(t));
-    let build = needed.then(|| std::thread::spawn(|| {
-        let _ = tool();
-    }));
-
-    let conclusion = libtest_mimic::run(&args, cases.trials);
-    if let Some(build) = build {
-        let _ = build.join();
-    }
+    let conclusion = libtest_mimic::run(&args, cases());
     if let Some(Ok(exe)) = TOOL.get() {
         let _ = fs::remove_file(exe);
     }
@@ -590,22 +579,17 @@ fn main() -> std::process::ExitCode {
     conclusion.exit_code()
 }
 
-/// The cases, in the order the threads take them, and which run `checkers`.
+/// The cases, in the order the threads take them.
 #[derive(Default)]
-struct Cases {
-    trials: Vec<Trial>,
-    tool: std::collections::HashSet<String>,
-}
+struct Cases(Vec<Trial>);
 
 impl Cases {
     fn push(&mut self, name: impl Into<String>, run: impl FnOnce() -> Vec<String> + Send + 'static) {
-        self.trials.push(case(name, run));
+        self.0.push(case(name, run));
     }
 
     /// A case that runs `checkers`: it fails if `checkers` doesn't build.
     fn push_tool(&mut self, name: impl Into<String>, run: impl FnOnce(&Path) -> Vec<String> + Send + 'static) {
-        let name = name.into();
-        self.tool.insert(name.clone());
         self.push(name, move || match tool() {
             Ok(exe) => run(exe),
             Err(_) => vec!["── `checkers` did not build (compiled/tools/checkers says why) ──".into()],
@@ -614,15 +598,19 @@ impl Cases {
 }
 
 /// Every case, the longest first: the threads take them in this order. The
-/// cases that run `checkers` wait for its build, which starts with the run on
-/// a thread of its own, so they come after the type checker's cases, by when
-/// it is built; the longest of them (the site's, a minute) first, so that
-/// much other work is left to run beside them.
-fn cases() -> Cases {
+/// build of `checkers` comes first; the cases that run it wait for it, so
+/// they come after the type checker's cases, by when it is built, the
+/// longest of them (the site's, a minute) first, so that much other work is
+/// left to run beside them.
+fn cases() -> Vec<Trial> {
     let root: &'static Path = Path::new(ROOT);
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
     let name = |p: &Path| p.strip_prefix(root.join("tests")).unwrap_or(p).with_extension("").display().to_string();
     let mut cases = Cases::default();
+
+    // The build tool (M11, #586): it builds with every operation on values
+    // known when compiling computed then (§8.9).
+    cases.push("compiled/tools/checkers", || tool().err().map(String::from).into_iter().collect());
 
     // Stress tests: every run on many threads must give the same result.
     let runs: usize = std::env::var("CHECKERS_STRESS_RUNS").ok().and_then(|n| n.parse().ok()).unwrap_or(10).max(1);
@@ -913,13 +901,7 @@ fn cases() -> Cases {
         cases.push_tool(format!("formatted/{rel}"), move |exe| formatted(exe, root, &path));
     }
 
-    // The build tool (M11, #586): it builds with every operation on values
-    // known when compiling computed then (§8.9). Last, since it waits for
-    // the build.
-    cases.tool.insert("compiled/tools/checkers".into());
-    cases.push("compiled/tools/checkers", || tool().err().map(String::from).into_iter().collect());
-
-    cases
+    cases.0
 }
 
 /// Run a `tests/lsp/NAME.session` against `checkers lsp` (§15.5).
