@@ -619,9 +619,17 @@ fn ask_out(query: &str) -> String {
 const Z3_PINNED: (u32, u32) = (5, 3);
 
 /// Warn once if the linked Z3 is not the pinned release.
-fn check_z3_version() {
+/// Set Z3 up, once, before its first context: check its version, and turn
+/// its warnings off. Z3 writes a warning (a pattern it drops, say) to one
+/// stream for the whole process, set by whichever thread last began to
+/// evaluate a script, so warnings while several threads ask queries write
+/// to a stream another thread may have freed. Nothing of ours needs them:
+/// an answer is read from the output alone (`answer`).
+fn init_z3() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
+        // SAFETY: two NUL-terminated strings; no context exists yet.
+        unsafe { z3_sys::Z3_global_param_set(c"warning".as_ptr(), c"false".as_ptr()) };
         let (mut major, mut minor, mut build, mut rev) = (0, 0, 0, 0);
         // SAFETY: writes four integers.
         unsafe { z3_sys::Z3_get_version(&mut major, &mut minor, &mut build, &mut rev) };
@@ -636,7 +644,7 @@ fn check_z3_version() {
 
 /// Evaluate one SMT-LIB script in a fresh Z3 context: Z3's output.
 fn run_z3(query: &str) -> String {
-    check_z3_version();
+    init_z3();
     let Ok(text) = std::ffi::CString::new(query) else { return "unknown\n(a NUL byte in the query)".into() };
     // SAFETY: the config and context are created, used and deleted on this
     // thread only; the returned string is copied before the context is deleted.
@@ -653,7 +661,13 @@ fn run_z3(query: &str) -> String {
         z3_sys::Z3_del_config(cfg);
         out
     };
-    out
+    without_warnings(&out)
+}
+
+/// Z3's output without its warnings, were it to print any (`init_z3`): a
+/// warning is not an answer, nor part of a model or a core.
+fn without_warnings(out: &str) -> String {
+    out.split_inclusive('\n').filter(|l| !l.starts_with("WARNING:")).collect()
 }
 
 /// What Z3's output says.
@@ -667,6 +681,7 @@ fn answer(out: String) -> Answer {
     if let Some(err) = rejection(&out) {
         return Answer::Unknown(format!("Z3 rejected the query (a checkers bug): {err}"));
     }
+    let out = without_warnings(&out);
     let mut lines = out.splitn(2, '\n');
     let first = lines.next().unwrap_or("").trim().to_string();
     let rest = lines.next().unwrap_or("").to_string();
@@ -2856,6 +2871,21 @@ mod tests {
             assert!(c.errors() > 0, "{name} has type errors");
             assert_eq!(super::rejected() - before, 0, "Z3 rejected a query checking {name}");
         }
+    }
+
+    /// A query with a pattern Z3 drops (an `ite` in it), solved on several
+    /// threads at once: each answer is Z3's, whatever it warns of, and
+    /// nothing crashes.
+    #[test]
+    fn a_dropped_pattern_neither_hides_the_answer_nor_crashes() {
+        const GOAL: &str = "(declare-fun h (Int) Int)\n(assert (forall ((y Int)) (! (> (h y) 0) :pattern ((h (ite (> y 0) y 0))))))\n(assert (not (> (h 1) 0)))\n(check-sat)\n";
+        let threads: Vec<_> = (0..8)
+            .map(|_| std::thread::spawn(|| (0..50).map(|_| super::answer(super::run_z3(&(super::options(super::FIRST_RLIMIT) + GOAL)))).collect::<Vec<_>>()))
+            .collect();
+        for t in threads {
+            assert!(t.join().unwrap().iter().all(|a| matches!(a, super::Answer::Unsat)));
+        }
+        assert!(matches!(super::answer("WARNING: (2,61): 'if' cannot be used in patterns.\nunsat\n".into()), super::Answer::Unsat));
     }
 
     /// Queries solved at the same time with different work limits (two

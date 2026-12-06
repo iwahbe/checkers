@@ -1701,7 +1701,7 @@ impl<'a> Builder<'a> {
                 _ => return None,
             },
             Desc::Dict(l, c, i) => match self.peek(env, at(*l)?)? {
-                Ent::Known(key) => format!("{key}.{}.{i}", c.0),
+                Ent::Known(key) => format!("{key}.{}.{i}", self.tm_text(&Tm::Con(*c))?),
                 _ => return None,
             },
             // A type constructor applied: as the type it makes is
@@ -1824,12 +1824,14 @@ impl<'a> Builder<'a> {
     /// The sort of an unknown type: one nothing in the program fixes, once
     /// the module it is in has had its bodies checked, is a type of its
     /// own, like a type parameter, whatever it is applied to. One that may
-    /// still be solved isn't known.
+    /// still be solved isn't known. It is named by the declaration that
+    /// made it (`Globals::meta_name`), not by its number, which unknowns
+    /// made anywhere before it change.
     fn unknown_sort(&mut self, m: crate::core::MetaId) -> Tx<Sort> {
         if (m.0 as usize) >= self.e.settled_metas {
             return out("a type the checker could not work out");
         }
-        let name = format!("?{}", m.0);
+        let name = format!("?{}", self.e.g.meta_name(m));
         self.sorts.insert(name.clone(), 0);
         Ok(Sort::Unin(name, vec![]))
     }
@@ -2107,7 +2109,7 @@ impl<'a> Builder<'a> {
             return Ok(s);
         }
         let key = match self.ty_fun(env, a) {
-            Some(Ent::TyFun(t, ps, _)) => format!("tyfun#{t:?}{ps:?}"),
+            Some(Ent::TyFun(t, ps, _)) => format!("tyfun#{}", self.tyfun_text(t, &ps)),
             Some(Ent::TyVar(n)) => format!("tyvar#{n}"),
             _ => return out("a class's type at a dictionary it can't name"),
         };
@@ -2914,10 +2916,122 @@ impl<'a> Builder<'a> {
         if posts.is_empty() {
             return None;
         }
+        // The pattern is the application, with each part of `x` Z3 can't
+        // have in a pattern a variable of the fact equal to it.
+        let xs = vars.iter().rev().fold(rs.render(self.e), |r, (_, s)| format!("(Array {} {r})", s.render(self.e)));
+        let (mut pat, parts) = self.pattern_of(env, x, &xs, |k| format!("|all{d}.{}|", vars.len() + k));
+        for (v, _) in &vars {
+            pat = format!("(select {pat} {v})");
+        }
+        let mut binds: Vec<String> = vars.iter().map(|(v, s)| format!("({v} {})", s.render(self.e))).collect();
+        let pres: Vec<String> = parts.iter().map(|(z, _, u)| format!("(= {z} {u})")).chain(pres).collect();
+        binds.extend(parts.into_iter().map(|(z, s, _)| format!("({z} {s})")));
         let conj = |xs: &[String]| if xs.len() == 1 { xs[0].clone() } else { format!("(and {})", xs.join(" ")) };
         let body = if pres.is_empty() { conj(&posts) } else { format!("(=> {} {})", conj(&pres), conj(&posts)) };
-        let binds: Vec<String> = vars.iter().map(|(v, s)| format!("({v} {})", s.render(self.e))).collect();
-        Some(name_binders(&format!("(forall ({}) (! {body} :pattern ({app})))", binds.join(" ")), &d))
+        Some(name_binders(&format!("(forall ({}) (! {body} :pattern ({pat})))", binds.join(" ")), &d))
+    }
+
+    /// `x` (of sort `xs`, rendered) as part of a quantifier's pattern: each
+    /// part of it Z3 can't have in a pattern (`patternable`: an `ite`, a
+    /// connective, as in a function value restricted to its domain,
+    /// `restrict_fun`) a fresh variable `var(k)`, the fact's to bind,
+    /// with its sort and the part it stands for, to be equal to it. Z3 drops
+    /// a pattern holding one, and the fact would no longer be used where it
+    /// is meant to be: a part with a sort of its own is made a variable, so
+    /// the pattern still matches the application it is of, and its fact
+    /// holds where the variable is that part.
+    fn pattern_of(&mut self, env: &[Ent], x: &str, xs: &str, var: impl Fn(usize) -> String) -> (String, Vec<PatternPart>) {
+        let Some(sx) = super::parse_sx(x).pop() else { return (x.to_string(), Vec::new()) };
+        if patternable(&sx) {
+            return (x.to_string(), Vec::new());
+        }
+        let mut parts = Vec::new();
+        let pat = match self.pattern_parts(env, &sx, &var, &mut parts) {
+            Some(p) => p,
+            None => pattern_var(&sx, xs.to_string(), &var, &mut parts),
+        };
+        (super::print_sx(&pat), parts)
+    }
+
+    /// `pattern_of` below the top: `x` with its parts Z3 can't have in a
+    /// pattern each a variable, or None where `x` is such a part whose sort
+    /// isn't known here (its application, then, is the variable instead).
+    fn pattern_parts(&mut self, env: &[Ent], x: &Sx, var: &dyn Fn(usize) -> String, parts: &mut Vec<PatternPart>) -> Option<Sx> {
+        if patternable(x) {
+            return Some(x.clone());
+        }
+        let Sx::List(items) = x else { return None };
+        // An application of a symbol Z3 takes in a pattern: its arguments.
+        let opens = match items.first() {
+            Some(Sx::Atom(h)) => !PATTERN_REFUSED.contains(&h.as_str()) && !["lambda", "forall", "exists", "let", "!"].contains(&h.as_str()),
+            Some(Sx::List(_)) => true,
+            None => false,
+        };
+        if !opens {
+            return None;
+        }
+        let mut out = vec![items[0].clone()];
+        for a in &items[1..] {
+            let p = match self.pattern_parts(env, a, var, parts) {
+                Some(p) => p,
+                None => {
+                    let s = self.text_sort(env, a)?;
+                    pattern_var(a, s, var, parts)
+                }
+            };
+            out.push(p);
+        }
+        Some(Sx::List(out))
+    }
+
+    /// The sort of the term `x` (rendered), where it is known from the
+    /// term alone, the values in scope `env`, the symbols declared and the
+    /// lambdas written: the sort of a part of a pattern Z3 can't have
+    /// (`pattern_of`).
+    fn text_sort(&self, env: &[Ent], x: &Sx) -> Option<String> {
+        let text = super::print_sx(x);
+        for e in env.iter().rev() {
+            if let Ent::Term(t, s) = e {
+                if *t == text {
+                    return Some(s.render(self.e));
+                }
+            }
+        }
+        if let Some(s) = self.lam_sorts.get(&text) {
+            return Some(s.clone());
+        }
+        let declared = |f: &str| -> Option<String> {
+            // `(declare-fun f (…) S)`, `(define-fun f (…) S …)`.
+            let d = self.funs.get(f)?;
+            match super::parse_sx(d).pop()? {
+                Sx::List(items) if items.len() >= 4 => Some(super::print_sx(&items[3])),
+                _ => None,
+            }
+        };
+        let items = match x {
+            Sx::Atom(a) if a.bytes().all(|b| b.is_ascii_digit()) => return Some("Int".into()),
+            Sx::Atom(a) if a == "true" || a == "false" => return Some("Bool".into()),
+            Sx::Atom(a) => return declared(a),
+            Sx::List(items) => items,
+        };
+        match items.first()? {
+            Sx::Atom(h) => match h.as_str() {
+                "ite" => items.get(2).and_then(|t| self.text_sort(env, t)).or_else(|| items.get(3).and_then(|e| self.text_sort(env, e))),
+                "and" | "or" | "not" | "=>" | "xor" | "=" | "distinct" | "<" | "<=" | ">" | ">=" | "forall" | "exists" => Some("Bool".into()),
+                "+" | "-" | "*" | "div" | "mod" | "abs" | "seq.len" => Some("Int".into()),
+                "as" => items.get(2).map(super::print_sx),
+                "select" => match super::parse_sx(&self.text_sort(env, items.get(1)?)?).pop()? {
+                    Sx::List(a) if a.len() == 3 && matches!(&a[0], Sx::Atom(h) if h == "Array") => Some(super::print_sx(&a[2])),
+                    _ => None,
+                },
+                f => declared(f),
+            },
+            // `((as const S) v)`.
+            Sx::List(h) => match &h[..] {
+                [Sx::Atom(a), _, s] if a == "as" => Some(super::print_sx(s)),
+                _ => None,
+            },
+        }
     }
 
     /// The membership predicate of a function type `ty` (sort `xs`, §7.3)
@@ -2948,7 +3062,7 @@ impl<'a> Builder<'a> {
             }
         }
         let at = crate::core::rename_free(ty, 0, &|i| order.iter().position(|&j| j == i).unwrap_or(i));
-        let key = format!("{at:?}{parts:?}{}", xs.render(self.e));
+        let key = format!("{}{parts:?}{}", self.tm_text(&at)?, xs.render(self.e));
         let name = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -3812,10 +3926,9 @@ impl<'a> Builder<'a> {
                 let mut all = v.clone();
                 all.append(&mut args);
                 args = all;
-                format!("T{}", id.0)
+                self.tm_text(&Tm::TyCon(*id))?
             }
-            Tm::TyCon(id) => format!("T{}", id.0),
-            Tm::Def(d) => format!("D{}", d.0),
+            Tm::TyCon(_) | Tm::Def(_) => self.tm_text(h)?,
             Tm::Var(i) if *i >= depth => match self.resolve(env, i - depth) {
                 Ok(Ent::Ty(s, _)) => s.render(self.e),
                 _ => return None,
@@ -3832,7 +3945,7 @@ impl<'a> Builder<'a> {
                 }
                 let order: Vec<usize> = fv.iter().copied().collect();
                 let at = crate::core::rename_free(ty, depth, &|i| order.iter().position(|&j| j == i).unwrap_or(i));
-                return Some(format!("{at:?}{sorts:?}"));
+                return Some(format!("{}{sorts:?}", self.tm_text(&at)?));
             }
         };
         let mut out = head;
@@ -5454,13 +5567,13 @@ impl<'a> Builder<'a> {
                         if ds.iter().any(|d| d.is_none()) {
                             return out(NO_DESC);
                         }
-                        let key = format!("tyfun#{t:?}{ps:?}{ds:?}");
+                        let key = format!("tyfun#{}{ds:?}", self.tyfun_text(*t, ps));
                         descs.push(key.clone());
                         key
                     }
                     Ent::TyFun(t, ps, ds) => {
                         ds.iter_mut().for_each(|d| *d = None);
-                        format!("tyfun#{t:?}{ps:?}")
+                        format!("tyfun#{}", self.tyfun_text(*t, ps))
                     }
                     Ent::TyVar(n) => {
                         if described {
@@ -6448,7 +6561,7 @@ impl<'a> Builder<'a> {
                 let described = self.e.g.well_known.desc_params.get(dd).is_some_and(|ps| ps.contains(&ents.len()));
                 parts.push(match &mut e {
                     Ent::TyFun(t, ps, ds) => {
-                        let mut part = format!("{t:?}{}", ps.iter().map(|p| p.render(self.e)).collect::<Vec<_>>().join(","));
+                        let mut part = self.tyfun_text(*t, ps);
                         if !described {
                             ds.iter_mut().for_each(|d| *d = None);
                         } else if ds.iter().any(|d| d.is_none()) {
@@ -6566,6 +6679,22 @@ impl<'a> Builder<'a> {
         r
     }
 
+    /// `t` as text naming what it mentions by module and name, never by
+    /// number (`KnownCache::text`). Every name this encoding derives from a
+    /// term or type is made of such text, so adding an unrelated
+    /// declaration, which renumbers definitions, renames nothing in a
+    /// query: Z3's search depends on names. `None` if `t` holds an unknown.
+    fn tm_text(&self, t: &Tm) -> Option<String> {
+        self.e.g.known_disk.borrow_mut().text(&self.e.g, t)
+    }
+
+    /// The key of type constructor `t` applied to arguments of sorts `ps`
+    /// (`Ent::TyFun`), its last argument missing.
+    fn tyfun_text(&self, t: TyId, ps: &[Sort]) -> String {
+        let head = self.tm_text(&Tm::TyCon(t)).unwrap_or_default();
+        format!("{head}[{}]", ps.iter().map(|p| p.render(self.e)).collect::<Vec<_>>().join(","))
+    }
+
     fn known_fun(&mut self, env: &[Ent], arg: &Tm) -> Option<String> {
         let arg = self.zonk(env.len(), arg);
         if let Some(k) = self.made_known(env, &arg) {
@@ -6584,6 +6713,10 @@ impl<'a> Builder<'a> {
         // lambda in a body and in a lemma, one with its pattern `let`s still
         // there) is one key.
         let arg = if matches!(arg, Tm::Def(_)) { arg } else { quote(&self.e.g, 0, &eval(&self.e.g, &crate::core::Env::new(), &arg)) };
+        // And one way of writing what it means: `==` in a specification
+        // carries the type it compares at, in a body it doesn't, and they
+        // mean the same where that type holds no functions (`eq_at`).
+        let arg = self.plain_eqs(&arg);
         let h = arg.head();
         let key = match h {
             Tm::Def(d) if matches!(arg, Tm::Def(_)) => {
@@ -6591,21 +6724,10 @@ impl<'a> Builder<'a> {
                 format!("{}.{}", info.module, info.name)
             }
             _ => {
-                // Binder names don't matter: `\x -> …` written twice is one function.
-                let mut text = format!("{arg:?}");
-                for binder in ["Lam(\"", "Pi(\"", "Let(\""] {
-                    let mut out_ = String::new();
-                    let mut rest = text.as_str();
-                    while let Some(k) = rest.find(binder) {
-                        out_ += &rest[..k + binder.len()];
-                        rest = &rest[k + binder.len()..];
-                        if let Some(e) = rest.find('"') {
-                            rest = &rest[e..];
-                        }
-                    }
-                    out_ += rest;
-                    text = out_;
-                }
+                // Binder names don't matter: `\x -> …` written twice is one
+                // function. Definitions are named by module and name, so an
+                // unrelated declaration doesn't rename the function.
+                let text = self.tm_text(&arg)?;
                 let key = fun_name(self.e.uid, text);
                 if std::env::var_os("CHECKERS_KNOWN_DUMP").is_some() {
                     eprintln!("KNOWN {key} {arg:?}");
@@ -6615,6 +6737,25 @@ impl<'a> Builder<'a> {
         };
         self.known.insert(key.clone(), arg);
         Some(key)
+    }
+
+    /// `t` with each `==` and `!=` that carries the type it compares at
+    /// written without it where that type is closed and holds no
+    /// functions: there the prover reads both the same (`prim`, `eq_at`),
+    /// so a lambda in a body and the same lambda in a specification are one
+    /// function (§7.3).
+    fn plain_eqs(&mut self, t: &Tm) -> Tm {
+        if let Tm::PrimApp(p @ (Prim::Eq | Prim::Ne), args) = t {
+            if args.len() == 3 && closed(&args[2], 0) {
+                let saved = (self.sorts.clone(), self.datatypes.clone(), self.tuples.clone());
+                let plain = self.sort_of(&[], &args[2]).is_ok_and(|s| !self.holds_fun(&s));
+                (self.sorts, self.datatypes, self.tuples) = saved;
+                if plain {
+                    return Tm::PrimApp(p.clone(), vec![self.plain_eqs(&args[0]), self.plain_eqs(&args[1])]);
+                }
+            }
+        }
+        t.map_sub(|x, _| self.plain_eqs(x))
     }
 
     /// `arg`, a clause's dictionary read from a known one (`d.$clause ()`,
@@ -7837,6 +7978,34 @@ fn abstract_args(mut p: PostUse, app: &str, mark: &str, first: usize) -> Option<
     };
     p.env[last] = Ent::Term(pattern.clone(), s);
     Some((p, pattern, vars))
+}
+
+/// A part of a pattern Z3 can't have, made a variable of the fact
+/// (`pattern_of`): the variable, its sort, and the part, all as text.
+type PatternPart = (String, String, String);
+
+/// The variable `var(k)` standing for the part `u` (of sort `sort`) in a
+/// pattern: the one `parts` gives it already, or a new one.
+fn pattern_var(u: &Sx, sort: String, var: &dyn Fn(usize) -> String, parts: &mut Vec<PatternPart>) -> Sx {
+    let text = super::print_sx(u);
+    if let Some(p) = parts.iter().find(|p| p.2 == text) {
+        return Sx::Atom(p.0.clone());
+    }
+    let z = var(parts.len());
+    parts.push((z.clone(), sort, text));
+    Sx::Atom(z)
+}
+
+/// The operators Z3 refuses in a pattern, anywhere in it (a lambda's body
+/// too): it warns and drops the pattern (`pattern_validator`).
+const PATTERN_REFUSED: [&str; 7] = ["ite", "and", "or", "not", "=>", "xor", "distinct"];
+
+/// Whether Z3 takes `x` in a pattern: no operator of `PATTERN_REFUSED`.
+fn patternable(x: &Sx) -> bool {
+    match x {
+        Sx::Atom(_) => true,
+        Sx::List(items) => !matches!(items.first(), Some(Sx::Atom(h)) if PATTERN_REFUSED.contains(&h.as_str())) && items.iter().all(patternable),
+    }
 }
 
 /// Whether `t` can be a quantifier's pattern: applications of the program's
