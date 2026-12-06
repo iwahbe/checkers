@@ -7471,9 +7471,7 @@ impl<'a> Builder<'a> {
             let decls: String = opaque_defs.iter().map(|d| format!("{d}\n")).collect();
             format!("{}{decls}{}{}", &text[..defs_at], &text[defs_end..body_at], &text[split + axioms.len()..])
         });
-        let full_tail = text[split + axioms.len()..].to_string();
-        let bc_tail = if std::env::var("CK_MEM").as_deref() == Ok("d") { &full_tail } else { &lean_tail };
-        let with_defs = |d: String| format!("{}{d}{}{bc_tail}", &text[..defs_at], &text[defs_end..split]);
+        let with_defs = |d: String| format!("{}{d}{}{lean_tail}", &text[..defs_at], &text[defs_end..split]);
         // A `let`'s name mentions what its value does.
         let focused = focus.mentioned_in(&self.with_let_values(&goal), false).map(with_defs);
         let premised = focus.mentioned_in(&self.with_let_values(&facts.join("\n")), true).map(with_defs);
@@ -7522,7 +7520,7 @@ impl<'a> Builder<'a> {
 /// negation or in a condition) said true, so what is left is weaker. `None`
 /// where it has none.
 fn without_members(a: &str) -> Option<String> {
-    if !a.contains("(forall ((|all") || std::env::var("CK_MEM").as_deref() == Ok("off") {
+    if !a.contains("(forall ((|all") {
         return None;
     }
     let x = super::parse_sx(a).into_iter().next()?;
@@ -7543,13 +7541,6 @@ fn is_membership(x: &Sx) -> bool {
         }
         _ => false,
     };
-    if std::env::var("CK_MEM_PARAMS").as_deref() == Ok("0") {
-        // innermost applied function is an atom: a parameter
-        fn inner(x: &Sx) -> bool {
-            match x { Sx::List(v) if matches!(v.first(), Some(Sx::Atom(s)) if s == "select") => match &v[1] { Sx::Atom(_) => true, y => inner(y) }, _ => false }
-        }
-        if let Sx::List(items) = x { if let Sx::List(body) = &items[2] { if let Sx::List(ps) = &body[3] { if inner(&ps[0]) { return false; } } } }
-    }
     q == "forall" && first_bound && pattern
 }
 
