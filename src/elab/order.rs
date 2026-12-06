@@ -21,11 +21,16 @@ pub enum Node {
     Head(usize),
     Body(usize),
     /// The dictionaries of the instances of one class: `Some(k)`, the
-    /// module's class whose record is declaration `k`; `None`, every class
-    /// of other modules. A function or lemma that may use one of them needs
-    /// this one node, and it needs them all, rather than each needing each
-    /// (functions times instances edges, #926). Never in a group of `Plan`.
+    /// module's class whose record is declaration `k`; `None`, every
+    /// instance of another module's class at no type of the module's. A
+    /// function or lemma that may use one of them needs this one node, and
+    /// it needs them all, rather than each needing each (functions times
+    /// instances edges, #926). Never in a group of `Plan`.
     Dicts(Option<usize>),
+    /// The dictionaries of the instances of other modules' classes at the
+    /// module's type `k` (`instance Ord Digit`, `instance Seq (Set a)`).
+    /// Never in a group of `Plan`.
+    TypeDicts(usize),
 }
 
 impl Node {
@@ -33,7 +38,7 @@ impl Node {
     pub fn decl(self) -> usize {
         match self {
             Node::Head(k) | Node::Body(k) => k,
-            Node::Dicts(_) => unreachable!("the dictionaries' node is no declaration's"),
+            Node::Dicts(_) | Node::TypeDicts(_) => unreachable!("the dictionaries' node is no declaration's"),
         }
     }
 }
@@ -183,11 +188,29 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
     let builtin = |k: usize| matches!(&m.decls[k].kind, DeclKind::Fn { body, .. } if super::decls::is_builtin(body));
     let is_dict: HashSet<usize> = dicts.iter().map(|(d, _)| *d).collect();
     let uses_dicts = |k: usize| has_body(k) && !is_dict.contains(&k) && !builtin(k);
+    // An instance of another module's class is found by its types: only
+    // what has a value of one of them can need it, so only what reaches
+    // one of the module's types it is at (`instance Ord Digit`: `Digit`).
+    // One at none of the module's types: from anywhere.
+    let mut at_types: Vec<usize> = Vec::new();
     for &(d, class) in dicts {
-        edges.entry(Node::Dicts(class)).or_default().insert(Node::Head(d));
+        match class {
+            Some(_) => {
+                edges.entry(Node::Dicts(class)).or_default().insert(Node::Head(d));
+            }
+            None => {
+                let ts = instance_types(m, d, &names, &edges, &is_type);
+                if ts.is_empty() {
+                    edges.entry(Node::Dicts(None)).or_default().insert(Node::Head(d));
+                }
+                for t in ts {
+                    edges.entry(Node::TypeDicts(t)).or_default().insert(Node::Head(d));
+                    at_types.push(t);
+                }
+            }
+        }
     }
-    // Another module's class: from anywhere.
-    if dicts.iter().any(|(_, c)| c.is_none()) {
+    if edges.contains_key(&Node::Dicts(None)) {
         for k in (0..m.decls.len()).filter(|k| uses_dicts(*k)) {
             edges.entry(Node::Head(k)).or_default().insert(Node::Dicts(None));
             edges.entry(Node::Body(k)).or_default().insert(Node::Dicts(None));
@@ -196,19 +219,44 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
     // The module's class: only from what reaches it, through what it needs
     // (its functions, a clause, a type mentioning it). Reaching a class
     // reaches its instances' dictionaries too: one that mentions another
-    // class (its context) is found with that class's.
+    // class (its context) is found with that class's. So does reaching a
+    // type its instances of other modules' classes. A signature some of
+    // whose types are inferred reaches what its body does; a body, what
+    // its signature does.
     let mut local: Vec<usize> = dicts.iter().filter_map(|(_, c)| *c).collect();
     local.sort_unstable();
     local.dedup();
-    if !local.is_empty() {
+    at_types.sort_unstable();
+    at_types.dedup();
+    if !local.is_empty() || !at_types.is_empty() {
         let mut through = edges.clone();
         for &c in &local {
             through.entry(Node::Head(c)).or_default().insert(Node::Dicts(Some(c)));
         }
+        for &t in &at_types {
+            through.entry(Node::Head(t)).or_default().insert(Node::TypeDicts(t));
+        }
+        for k in (0..m.decls.len()).filter(|k| has_body(*k)) {
+            through.entry(Node::Body(k)).or_default().insert(Node::Head(k));
+            if inferred(&m.decls[k].kind) {
+                through.entry(Node::Head(k)).or_default().insert(Node::Body(k));
+            }
+        }
+        let mut targets: Vec<usize> = local.iter().chain(&at_types).copied().collect();
+        targets.sort_unstable();
+        targets.dedup();
         let users: Vec<Node> = (0..m.decls.len()).filter(|k| uses_dicts(*k)).flat_map(|k| [Node::Head(k), Node::Body(k)]).collect();
-        let reached = reaching(&users, &through, &local);
-        for (n, cs) in users.iter().zip(reached) {
-            edges.entry(*n).or_default().extend(cs.into_iter().map(|c| Node::Dicts(Some(c))));
+        let reached = reaching(&users, &through, &targets);
+        for (n, ks) in users.iter().zip(reached) {
+            let e = edges.entry(*n).or_default();
+            for k in ks {
+                if local.binary_search(&k).is_ok() {
+                    e.insert(Node::Dicts(Some(k)));
+                }
+                if at_types.binary_search(&k).is_ok() {
+                    e.insert(Node::TypeDicts(k));
+                }
+            }
         }
     }
     for &(k, j) in after {
@@ -257,7 +305,7 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
     for mut scc in sccs {
         // The dictionaries' node only stands for its edges.
         let with_dicts = scc.clone();
-        scc.retain(|n| !matches!(n, Node::Dicts(_)));
+        scc.retain(|n| !matches!(n, Node::Dicts(_) | Node::TypeDicts(_)));
         if scc.is_empty() {
             continue;
         }
@@ -291,6 +339,57 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
     plan
 }
 
+/// The module's types an instance's dictionary `d` is at: those its type
+/// (the type of its result, `Ord Digit`) mentions, and those an alias among
+/// them stands for, as a value of the alias is a value of those.
+fn instance_types(
+    m: &ast::Module,
+    d: usize,
+    names: &HashMap<&str, usize>,
+    edges: &HashMap<Node, HashSet<Node>>,
+    is_type: &impl Fn(usize) -> bool,
+) -> Vec<usize> {
+    let DeclKind::Fn { result: Some(r), constraints, .. } = &m.decls[d].kind else { return Vec::new() };
+    let mut refs = Refs::default();
+    for c in constraints {
+        if let Constraint::Typed { name, ty, .. } = c {
+            if name.name == r.name {
+                refs.expr(ty, &[], true);
+            }
+        }
+    }
+    let mut out: Vec<usize> = refs.0.iter().filter_map(|(n, _)| names.get(n.as_str()).copied()).filter(|k| is_type(*k)).collect();
+    let mut todo = out.clone();
+    while let Some(k) = todo.pop() {
+        if !matches!(m.decls[k].kind, DeclKind::Alias { .. }) {
+            continue;
+        }
+        for n in edges.get(&Node::Head(k)).into_iter().flatten() {
+            if let Node::Head(j) = *n {
+                if is_type(j) && !out.contains(&j) {
+                    out.push(j);
+                    todo.push(j);
+                }
+            }
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// Whether a function's or lemma's signature leaves some of its types to
+/// be inferred from its body: a parameter or result with no typing.
+fn inferred(kind: &DeclKind) -> bool {
+    let typed = |cs: &[Constraint], x: &str| cs.iter().any(|c| matches!(c, Constraint::Typed { name, .. } if name.name == x));
+    match kind {
+        DeclKind::Fn { params, result, constraints, .. } => {
+            result.is_none() || params.iter().chain(result).any(|p| !typed(constraints, &p.name))
+        }
+        DeclKind::Lemma { params, constraints, .. } => params.iter().any(|p| !typed(constraints, &p.name)),
+        _ => false,
+    }
+}
+
 /// A chain of declarations through an SCC, back to its start.
 fn cycle_in(scc: &[Node], edges: &HashMap<Node, HashSet<Node>>) -> Vec<usize> {
     let members: HashSet<Node> = scc.iter().copied().collect();
@@ -298,7 +397,7 @@ fn cycle_in(scc: &[Node], edges: &HashMap<Node, HashSet<Node>>) -> Vec<usize> {
     let next_of = |n: Node| -> Vec<Node> {
         let mut next: Vec<Node> = Vec::new();
         for x in edges.get(&n).into_iter().flatten() {
-            if matches!(x, Node::Dicts(_)) {
+            if matches!(x, Node::Dicts(_) | Node::TypeDicts(_)) {
                 next.extend(edges.get(x).into_iter().flatten().copied().filter(|y| members.contains(y)));
             } else if members.contains(x) {
                 next.push(*x);
