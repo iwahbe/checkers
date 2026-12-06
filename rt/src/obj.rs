@@ -80,6 +80,22 @@ pub struct ChildCell {
     pub reaped: Mutex<bool>,
 }
 
+/// An address as `std.net` passes it to and from the runtime: the IP
+/// address's bytes (4 or 16, in network order), an IPv6 zone, the port.
+pub type NetAddr = (Vec<u8>, u32, u16);
+
+/// A socket (`std.net`): its descriptor, non-blocking, until it is closed;
+/// what stops its waits; a connection's read and write deadlines (`now`'s
+/// nanoseconds); its own address and its peer's, as they were when it was
+/// made.
+pub struct Sock {
+    pub fd: Mutex<Option<std::os::fd::OwnedFd>>,
+    pub stop: Arc<crate::poll::Stop>,
+    pub deadlines: Mutex<(Option<u64>, Option<u64>)>,
+    pub local: NetAddr,
+    pub peer: NetAddr,
+}
+
 /// One value of a bag (one reference, to show it by its type, #170), and
 /// how many times it is there.
 pub struct BagEntry {
@@ -109,6 +125,12 @@ pub enum Obj {
     Child(Arc<ChildCell>),
     /// A way to end a child, shared freely (`proc.killer`).
     Killer(Arc<ChildCell>),
+    /// A listening socket (`std.net`), until it is closed.
+    Listener(Arc<Sock>),
+    /// A TCP connection (`std.net`), until it is closed.
+    Conn(Arc<Sock>),
+    /// A way to end a socket's waits, shared freely (`net.stopper`).
+    Stopper(Arc<crate::poll::Stop>),
     IoErr(String),
     /// A file system capability confined to a directory (`files.within`).
     Fs(Arc<crate::confine::Root>),

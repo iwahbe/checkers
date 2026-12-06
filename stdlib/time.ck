@@ -21,6 +21,12 @@ export record Duration
 export fn now c -> t : c~Clock, t~Io Instant
     bind (monotonic c) (\n -> pure (Reading n))
 
+# The reading in nanoseconds, for the runtime (`std.net`'s deadlines): to
+# the standard library only, as the clock's numbers mean nothing elsewhere.
+internal fn nanos t -> n : t~Instant, n~Nat
+    match t
+        Reading n -> n
+
 # The time from `earlier` to `later`: zero if `earlier` is after `later`.
 export fn since later earlier -> d : later~Instant, earlier~Instant, d~Duration
     match later
