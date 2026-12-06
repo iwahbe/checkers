@@ -347,6 +347,29 @@ fn internal_declarations_stay_in_their_package() {
     );
 }
 
+/// A dependency's `export` signature can't name its own `internal`
+/// declarations (E0374, SPEC §6 rule 2), reported in the dependency; this
+/// package's `internal` and `export` signatures may name its exports.
+#[test]
+fn export_signatures_name_no_internal_declarations() {
+    let w = World::new("exposed");
+    w.write(
+        "lib/shape.ck",
+        "module shape\n\ninternal record Size\n    n~Nat\n\nexport record Box\n    n~Nat\n\nexport fn size n -> s : n~Nat, s~Size\n    Size n\n\nexport fn boxed n -> b : n~Nat, b~Box\n    Box n\n",
+    );
+    w.write(
+        "prog/p.ck",
+        "module p\n\nimport lib.shape (Box, boxed)\n\ninternal fn inside n -> b : n~Nat, b~Box\n    boxed n\n\nexport fn outside n -> b : n~Nat, b~Box\n    inside n\n",
+    );
+    let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "error[E0374]: `size` is exported, but its signature names `Size`, which is `internal` to the package\n --> <lib>/shape.ck:9:34\n  |\n3 | internal record Size\n  |                 ---- declared `internal` here\n...\n9 | export fn size n -> s : n~Nat, s~Size\n  |                                  ^^^^ `internal`\n  = help: export `Size` instead of `internal` (`export abstract record Size` keeps its fields private), or make `size` `internal`\n\n\
+         p.ck: 1 error, 0 warnings\n"
+    );
+}
+
 /// An instance of a class of several types goes in the package of the class
 /// or of one of its types, with no bare variable before that type (Rust's
 /// orphan rule, #145); an overlap with a dependency's instance is found here.

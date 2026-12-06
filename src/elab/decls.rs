@@ -48,11 +48,6 @@ pub struct Sig {
 /// in the module's order.
 type Sel = [(usize, Option<Sym>)];
 
-/// The declarations `sel` selects, with what each registered.
-fn decls_of<'a>(m: &'a ast::Module, sel: &'a Sel) -> impl Iterator<Item = (&'a ast::Decl, &'a Option<Sym>)> {
-    sel.iter().map(|(k, id)| (&m.decls[*k], id))
-}
-
 impl Elab {
     pub fn elab_module(&mut self, name: &str, m: &ast::Module, is_stdlib: bool) {
         if self.loading.iter().any(|n| n == name) {
@@ -1189,12 +1184,14 @@ impl Elab {
     /// The refinements of the parameters' types come first (`lo >= 0` from
     /// `lo~Nat`, every typing's): they are conditions as the predicates are.
     fn phase_type_conds(&mut self, m: &ast::Module, sel: &Sel) {
-        for (d, id) in decls_of(m, sel) {
+        for &(k, ref id) in sel {
+            let d = &m.decls[k];
             let (tname, params, cs) = match &d.kind {
                 DeclKind::Enum { name, params, constraints, .. } | DeclKind::Record { name, params, constraints, .. } => (name, params, constraints),
                 _ => continue,
             };
             let Some(Sym::Ty(tid)) = id else { continue };
+            self.iface = self.iface_of(k, d, *id, super::exposed::Part::Clause);
             self.g.fuel.set(DEFAULT_FUEL);
             let mut cx = self.bind_type_params(*tid);
             let mut preds = Vec::new();
@@ -1261,6 +1258,7 @@ impl Elab {
                     preds.push(p);
                 }
             }
+            self.iface = None;
             self.solve_deferred();
             let conds = preds.iter().map(|p| Some(p.text.clone())).collect();
             self.ask_vacuity(&cx, VacuityKind::TypeParams, &tname.name, tname.span, conds, None);
@@ -1281,7 +1279,8 @@ impl Elab {
     }
 
     fn phase_aliases(&mut self, m: &ast::Module, sel: &Sel) {
-        for (d, id) in decls_of(m, sel) {
+        for &(k, ref id) in sel {
+            let d = &m.decls[k];
             let DeclKind::Alias { name: alias_name, params, constraints } = &d.kind else { continue };
             let Some(Sym::Def(did)) = id else { continue };
             self.g.fuel.set(DEFAULT_FUEL);
@@ -1299,6 +1298,7 @@ impl Elab {
             let Some(Constraint::Typed { name, ty, .. }) = constraints.first() else {
                 continue; // reported by the parser
             };
+            self.iface = self.iface_of(k, d, *id, super::exposed::Part::Definition);
             let t = self.elab_type(&mut cx, ty);
             let tv = self.eval(&cx, &t);
             let l = cx.bind(&name.name, tv, Mult::Zero);
@@ -1319,6 +1319,7 @@ impl Elab {
                     }
                 }
             }
+            self.iface = None;
             self.solve_deferred();
             // Whether its predicates can all hold, with its type's (E0457).
             let mut all = cx.clone();
@@ -1359,8 +1360,10 @@ impl Elab {
     }
 
     fn phase_ctors(&mut self, m: &ast::Module, sel: &Sel) {
-        for (d, id) in decls_of(m, sel) {
+        for &(k, ref id) in sel {
+            let d = &m.decls[k];
             let Some(Sym::Ty(tid)) = id else { continue };
+            self.iface = self.iface_of(k, d, *id, super::exposed::Part::Fields);
             let ctors = self.g.tys[tid.0 as usize].ctors.clone();
             match &d.kind {
                 DeclKind::Enum { name: tname, ctors: cs, .. } => {
@@ -1384,6 +1387,7 @@ impl Elab {
                 }
                 _ => {}
             }
+            self.iface = None;
         }
     }
 
@@ -1551,7 +1555,7 @@ impl Elab {
                         }
                         continue;
                     }
-                    let p = self.elab_pred(&mut cx, e, false);
+                    let p = self.in_part(super::exposed::Part::Invariant, |el| el.elab_pred(&mut cx, e, false));
                     let v = self.fact(&cx, &p.tm);
                     cx.assume(v);
                     invs.push((p.tm, p.text, p.span, cx.lvl(), None, p.via));
@@ -1570,7 +1574,7 @@ impl Elab {
                 }
                 continue;
             }
-            let p = self.elab_pred(&mut cx, e, false);
+            let p = self.in_part(super::exposed::Part::Invariant, |el| el.elab_pred(&mut cx, e, false));
             let v = self.fact(&cx, &p.tm);
             cx.assume(v);
             invs.push((p.tm, p.text, p.span, cx.lvl(), None, p.via));
@@ -2488,7 +2492,8 @@ impl Elab {
     }
 
     fn phase_consts(&mut self, m: &ast::Module, sel: &Sel) {
-        for (d, id) in decls_of(m, sel) {
+        for &(k, ref id) in sel {
+            let d = &m.decls[k];
             let DeclKind::Const { name, value } = &d.kind else { continue };
             let Some(Sym::Def(did)) = id else { continue };
             self.g.fuel.set(DEFAULT_FUEL);
@@ -2499,6 +2504,10 @@ impl Elab {
                 t = self.check_main_const(t, &ty, name.span);
             }
             let tyt = quote(&self.g, 0, &ty);
+            let tyt = crate::core::zonk_metas(&self.g, 0, &tyt);
+            self.iface = self.iface_of(k, d, *id, super::exposed::Part::Type);
+            self.check_exposed_type(&tyt, name.span);
+            self.iface = None;
             let t = crate::core::zonk_metas(&self.g, 0, &t);
             let info = &mut self.g.defs[did.0 as usize];
             // A constant can't need its own value (#557): a type one
@@ -2887,7 +2896,8 @@ impl Elab {
                 if named {
                     self.forall_ok += 1;
                 }
-                let p = self.elab_pred(&mut cx, e, is_post);
+                let part = if is_post { super::exposed::Part::Post } else { super::exposed::Part::Pre };
+                let p = self.in_part(part, |el| el.elab_pred(&mut cx, e, is_post));
                 if named {
                     self.forall_ok -= 1;
                 }
@@ -3042,7 +3052,9 @@ impl Elab {
                         let explicit = params.iter().map(|p| p.name.clone()).collect();
                         self.sig_vacuity = Some((VacuityKind::Pre { params: explicit, lemma: false }, name.name.clone(), name.span));
                     }
+                    self.iface = self.iface_of(k, d, *id, super::exposed::Part::Signature);
                     let mut sig = self.signature(params, result.as_ref(), constraints);
+                    self.iface = None;
                     let sig_failed = self.diags.len() > diags_before;
                     if name.name == "main" && d.export != Export::No && !d.internal && self.root.as_deref() == Some(self.cur.as_str()) {
                         self.check_main(&sig, name.span);
@@ -3148,7 +3160,9 @@ impl Elab {
                         let explicit = params.iter().map(|p| p.name.clone()).collect();
                         self.sig_vacuity = Some((VacuityKind::Pre { params: explicit, lemma: true }, name.name.clone(), name.span));
                     }
+                    self.iface = self.iface_of(k, d, *id, super::exposed::Part::Statement);
                     let sig = self.signature(params, None, constraints);
+                    self.iface = None;
                     self.fn_meta.insert(
                         *did,
                         FnMeta {
@@ -3423,7 +3437,9 @@ impl Elab {
             for v in hyps {
                 cx.assume(v);
             }
+            self.iface = self.iface_of(k, d, *id, super::exposed::Part::Statement);
             let lets_tm = self.lemma_lets(&mut cx, lets);
+            let iface = self.iface.take();
             // The induction's measure (#76), over the parameters and `let`s;
             // kept over the parameters alone, the `let`s replaced by their values.
             let measure = decreasing.as_ref().map(|e| {
@@ -3444,7 +3460,9 @@ impl Elab {
                 );
             }
             self.forall_ok += 1;
+            self.iface = iface;
             let ens = self.elab_pred(&mut cx, ensures, true);
+            self.iface = None;
             self.forall_ok -= 1;
             self.solve_deferred();
             self.lemma_stmts.insert(*did, (cx, ens.clone()));

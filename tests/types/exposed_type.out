@@ -1,0 +1,51 @@
+error[E0374]: `ByField` is exported, but its fields name `Inner`, which is private to `exposed_type`
+  --> exposed_type.ck:16:11
+   |
+ 6 | record Inner
+   |        ----- declared here, without `export`
+...
+16 |     inner~Inner
+   |           ^^^^^ private
+   = help: export `Inner` (`export abstract record Inner` keeps its fields private), or make `ByField` abstract (`export abstract record ByField`)
+
+error[E0374]: `ByConstructor` is exported, but its fields name `Inner`, which is private to `exposed_type`
+  --> exposed_type.ck:20:19
+   |
+ 6 | record Inner
+   |        ----- declared here, without `export`
+...
+20 |     Holding i : i~Inner
+   |                   ^^^^^ private
+   = help: export `Inner` (`export abstract record Inner` keeps its fields private), or make `ByConstructor` abstract (`export abstract enum ByConstructor`)
+
+error[E0374]: `ByInvariant` is exported, but its invariant names `positive`, which is private to `exposed_type`
+  --> exposed_type.ck:23:12
+   |
+ 9 | fn positive x -> r : x~Int, r~Bool
+   |    -------- declared here, without `export`
+...
+23 |     n~Int, positive n
+   |            ^^^^^^^^ private
+   = help: export `positive` (its body stays sealed), or make `ByInvariant` abstract (`export abstract record ByInvariant`)
+
+error[E0374]: `ByClause` is exported, but its class clause names `Weigh`, which is private to `exposed_type`
+  --> exposed_type.ck:25:28
+   |
+12 | class Weigh a
+   |       ----- declared here, without `export`
+...
+25 | export record ByClause a : Weigh a
+   |                            ^^^^^ private
+   = help: export `Weigh`, or make `ByClause` private
+
+error[E0374]: `ByFieldInternal` is `internal`, but its fields name `Inner`, which is private to `exposed_type`
+  --> exposed_type.ck:33:11
+   |
+ 6 | record Inner
+   |        ----- declared here, without `internal`
+...
+33 |     inner~Inner
+   |           ^^^^^ private
+   = help: mark `Inner` `internal` (`internal abstract record Inner` keeps its fields private), or make `ByFieldInternal` abstract (`internal abstract record ByFieldInternal`)
+
+exposed_type.ck: 5 errors, 0 warnings

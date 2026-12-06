@@ -141,6 +141,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0371` | an instance function's own signature that doesn't refine the class's: a precondition the class's don't imply, or a postcondition of the class's it doesn't promise |
 | `E0372` | typings of one name that don't combine: their base types differ (`x~Int, x~Bool`), or one has a refinement inside it and they aren't the same type (`xs~List Int, xs~List Nat`) |
 | `E0373` | a class clause in a type's header whose types mention none of the type's parameters (`record Box a : Ord Int`) |
+| `E0374` | a declaration's interface names a declaration less visible than it: an `export fn` whose signature names a private type, a precondition calling a private function, an exported record's field of an `internal` type |
 
 ## Usage: resources and `ghost`
 
