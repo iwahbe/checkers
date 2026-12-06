@@ -11,7 +11,7 @@ record Handler
 
 enum Choice
     Plain n : n~Int
-    Call f : f~(Int -> Bool)
+    Call f  : f~(Int -> Bool)
 
 lemma field h : h~Handler
     ensures h != Handler h.name h.run
