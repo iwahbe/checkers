@@ -7532,9 +7532,25 @@ impl<'a> Builder<'a> {
             text += c;
             text += "\n";
         }
+        // The facts in scope, and the same without the memberships of
+        // functions (`without_members`), for the variants of the query
+        // that leave out the quantified axioms.
+        let asserts_at = text.len();
+        let mut lean_asserts = String::new();
+        let mut members = false;
         for (k, a) in self.asserts.iter().enumerate() {
-            text += &if self.named { format!("(assert (! {a} :named |given.{k}|))\n") } else { format!("(assert {a})\n") };
+            let lean = without_members(a);
+            members |= lean.is_some();
+            let lean = lean.as_deref().unwrap_or(a);
+            if self.named {
+                text += &format!("(assert (! {a} :named |given.{k}|))\n");
+                lean_asserts += &format!("(assert (! {lean} :named |given.{k}|))\n");
+            } else {
+                text += &format!("(assert {a})\n");
+                lean_asserts += &format!("(assert {lean})\n");
+            }
         }
+        let asserts_end = text.len();
         for a in &facts {
             text += &format!("(assert {a})\n");
         }
@@ -7582,14 +7598,21 @@ impl<'a> Builder<'a> {
         }
         text.insert_str(sorts_end, &written);
         let (defs_at, defs_end, split) = (defs_at + written.len(), defs_end + written.len(), split + written.len());
-        let without_axioms = (!axioms.is_empty()).then(|| format!("{}{}", &text[..split], &text[split + axioms.len()..]));
+        let (asserts_at, asserts_end) = (asserts_at + written.len(), asserts_end + written.len());
+        // What follows the axioms, without the memberships of functions.
+        let lean_tail = if members {
+            format!("{}{lean_asserts}{}", &text[split + axioms.len()..asserts_at], &text[asserts_end..])
+        } else {
+            text[split + axioms.len()..].to_string()
+        };
+        let without_axioms = (!axioms.is_empty() || members).then(|| format!("{}{lean_tail}", &text[..split]));
         let body_at = split + axioms.len() - body_axioms.len();
         let without_bodies = (!body_axioms.is_empty()).then(|| format!("{}{}", &text[..body_at], &text[split + axioms.len()..]));
         let facts_only = reflected.then(|| {
             let decls: String = opaque_defs.iter().map(|d| format!("{d}\n")).collect();
             format!("{}{decls}{}{}", &text[..defs_at], &text[defs_end..body_at], &text[split + axioms.len()..])
         });
-        let with_defs = |d: String| format!("{}{d}{}{}", &text[..defs_at], &text[defs_end..split], &text[split + axioms.len()..]);
+        let with_defs = |d: String| format!("{}{d}{}{lean_tail}", &text[..defs_at], &text[defs_end..split]);
         // A `let`'s name mentions what its value does.
         let focused = focus.mentioned_in(&self.with_let_values(&goal), false).map(with_defs);
         let premised = focus.mentioned_in(&self.with_let_values(&facts.join("\n")), true).map(with_defs);
@@ -7631,6 +7654,61 @@ impl<'a> Builder<'a> {
             array_vars: self.array_vars,
         })
     }
+}
+
+/// The fact `a` without the memberships of functions it assumes (§7.2):
+/// each `forall` that `fun_terms` makes, where it is a fact (not under a
+/// negation or in a condition) said true, so what is left is weaker. `None`
+/// where it has none.
+fn without_members(a: &str) -> Option<String> {
+    if !a.contains("(forall ((|all") {
+        return None;
+    }
+    let x = super::parse_sx(a).into_iter().next()?;
+    let mut changed = false;
+    let x = drop_members(x, &mut changed);
+    changed.then(|| super::print_sx(&x))
+}
+
+/// A function's membership, as `fun_terms` makes it: `(forall ((|all…| s)
+/// …) (! φ :pattern ((select f …))))`.
+fn is_membership(x: &Sx) -> bool {
+    let Sx::List(items) = x else { return false };
+    let [Sx::Atom(q), Sx::List(binds), Sx::List(body)] = &items[..] else { return false };
+    let first_bound = matches!(binds.first(), Some(Sx::List(b)) if matches!(b.first(), Some(Sx::Atom(v)) if v.starts_with("|all")));
+    let pattern = match &body[..] {
+        [Sx::Atom(bang), _, Sx::Atom(k), Sx::List(ps)] => {
+            bang == "!" && k == ":pattern" && matches!(&ps[..], [Sx::List(app)] if matches!(app.first(), Some(Sx::Atom(s)) if s == "select"))
+        }
+        _ => false,
+    };
+    q == "forall" && first_bound && pattern
+}
+
+/// `x`, a fact, with each function's membership said where `x` holds only
+/// if it does (a conjunct, a consequence, a branch, a quantifier's body)
+/// replaced by `true`.
+fn drop_members(x: Sx, changed: &mut bool) -> Sx {
+    if is_membership(&x) {
+        *changed = true;
+        return Sx::Atom("true".into());
+    }
+    let Sx::List(items) = x else { return x };
+    let head = match items.first() {
+        Some(Sx::Atom(h)) => h.as_str(),
+        _ => return Sx::List(items),
+    };
+    // The positions of `items` where a fact is said true.
+    let n = items.len();
+    let positive: Box<dyn Fn(usize) -> bool> = match head {
+        "and" => Box::new(|k| k >= 1),
+        "=>" => Box::new(move |k| k == n - 1 && k >= 2),
+        "ite" => Box::new(|k| k == 2 || k == 3),
+        "forall" | "let" => Box::new(|k| k == 2),
+        "!" => Box::new(|k| k == 1),
+        _ => return Sx::List(items),
+    };
+    Sx::List(items.into_iter().enumerate().map(|(k, y)| if positive(k) { drop_members(y, changed) } else { y }).collect())
 }
 
 /// `t` without the membership predicates among `doms` that only ground
