@@ -1,20 +1,23 @@
 module function_counterexample
 
-# A function in a counterexample is shown as `<function>`, wherever it is.
+import std.array
+
+# A function in a counterexample is shown as `<function>`, wherever it is
+# inside a value; a variable whose whole value is a function isn't listed.
 
 record Handler
     name~Int
     run~Nat -> Int
 
-type Choice
-    Plain Int
-    Call (Int -> Bool)
+enum Choice
+    Plain n : n~Int
+    Call f : f~(Int -> Bool)
 
 lemma field h : h~Handler
     ensures h != Handler h.name h.run
 
-lemma argument c : c~Choice
-    ensures c != Call (\x -> x > 0)
+lemma argument c g : c~Choice, g~(Int -> Bool)
+    ensures c != Call g
 
 lemma variable f x : f~(Int -> Int), x~Int
     ensures f x == x
@@ -28,8 +31,8 @@ lemma in_list fs : fs~List (Int -> Int)
 lemma in_option o : o~Option (Int -> Int)
     ensures o == None
 
-lemma in_tuple p : p~(Int, Int -> Int)
-    ensures p.0 == 0
+lemma in_tuple p n f : p~(Int, Int -> Int), n~Int, f~(Int -> Int)
+    ensures p != (n, f)
 
 lemma in_array xs : xs~Array (Int -> Int)
-    ensures array.len xs == 0
+    ensures len xs == 0

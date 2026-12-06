@@ -8,7 +8,8 @@ use crate::diag::Diagnostic;
 use crate::elab::{Elab, ObKind, Obligation, Probe, ProbeKind, Vacuity, VacuityKind, WeakenRole};
 use crate::source::Span;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use smt::Sort;
 
 #[derive(Clone)]
 pub struct Verified {
@@ -1024,7 +1025,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
                 // hold elements no program can build (#692): shown only once
                 // checked against them.
                 let (shown, broken) = if q.foralls || q.elements { check_model(e, user, o, q, &defs, &model) } else { (Some(model.clone()), None) };
-                let shown = shown.map(|m| render_model(&m, &q.shown, &q.string_vars, &q.array_vars, &private_cons(e, user)));
+                let shown = shown.map(|m| render_model(&m, &ShownVars { shown: &q.shown, strings: &q.string_vars, arrays: &q.array_vars, cons: &q.con_sorts }, &private_cons(e, user)));
                 let any = shown.is_some();
                 let mut d = failed(e, o, shown);
                 if let Some(n) = broken {
@@ -2466,10 +2467,62 @@ fn short(a: &str) -> String {
     a.rsplit('.').next().unwrap_or(a).to_string()
 }
 
-/// A value in a model, as Checkers source; a value of a constructor in
-/// `hide` (another package's private one, §6 rule 9) is `…`.
-fn pretty(x: &Sx, hide: &HashSet<String>) -> String {
-    let hidden = |a: &str| hide.contains(a.trim_matches('|'));
+/// The variables a counterexample shows: (SMT name, display name, sort),
+/// which are `String`s and which arrays of anything but `U8` (#624), and
+/// each constructor's fields' sorts (`Query::con_sorts`).
+struct ShownVars<'a> {
+    shown: &'a [(String, String, Sort)],
+    strings: &'a [String],
+    arrays: &'a [String],
+    cons: &'a BTreeMap<String, Vec<Sort>>,
+}
+
+/// What a counterexample's values are shown by: the constructors in
+/// `hide` (another package's private ones, §6 rule 9) are `…`, and each
+/// constructor's fields have the sorts in `cons` (`Query::con_sorts`).
+struct Shown<'a> {
+    hide: &'a HashSet<String>,
+    cons: &'a BTreeMap<String, Vec<Sort>>,
+}
+
+/// `s` with its datatype's parameters `T0`, `T1`, … (`Query::con_sorts`)
+/// replaced by `args`.
+fn subst(s: &Sort, args: &[Sort]) -> Sort {
+    let all = |xs: &[Sort]| xs.iter().map(|x| subst(x, args)).collect();
+    match s {
+        Sort::Unin(n, xs) if xs.is_empty() => match n.strip_prefix('T').and_then(|k| k.parse::<usize>().ok()).and_then(|k| args.get(k)) {
+            Some(a) => a.clone(),
+            None => s.clone(),
+        },
+        Sort::Unin(n, xs) => Sort::Unin(n.clone(), all(xs)),
+        Sort::Int | Sort::Bool | Sort::Str => s.clone(),
+        Sort::Seq(x) => Sort::Seq(Box::new(subst(x, args))),
+        Sort::Bag(x) => Sort::Bag(Box::new(subst(x, args))),
+        Sort::Data(t, xs) => Sort::Data(*t, all(xs)),
+        Sort::Tuple(xs) => Sort::Tuple(all(xs)),
+        Sort::Fun(p, r) => Sort::Fun(Box::new(subst(p, args)), Box::new(subst(r, args))),
+    }
+}
+
+/// A value in a model, as Checkers source, where it has sort `s` when
+/// that is known: a function is `<function>` (§11, `Debug`), and a value
+/// of a constructor in `hide` is `…`.
+fn pretty(x: &Sx, s: Option<&Sort>, m: &Shown) -> String {
+    let hidden = |a: &str| m.hide.contains(a.trim_matches('|'));
+    match s {
+        // A function giving only a stand-in (from an empty type) has no
+        // value to show.
+        Some(Sort::Fun(..)) => return if pretty(x, None, m) == "…" { "…".into() } else { "<function>".into() },
+        // A sequence of anything but integers is an array (#624); one of
+        // integers may be bytes, a string or an array.
+        Some(Sort::Seq(e)) if **e != Sort::Int => {
+            if let Some(items) = seq_items(x) {
+                let shown: Vec<String> = items.iter().map(|x| pretty(x, Some(e), m)).collect();
+                return format!("array.from_list [{}]", shown.join(", "));
+            }
+        }
+        _ => {}
+    }
     // A byte sequence: a `String` (its UTF-8 bytes, §7.3) or `Bytes`.
     if let Some(b) = seq_bytes(x) {
         return match std::str::from_utf8(&b) {
@@ -2502,52 +2555,78 @@ fn pretty(x: &Sx, hide: &HashSet<String>) -> String {
                         if hidden(c) {
                             return "…".into();
                         }
-                        return pretty_con(&short(c), &items[1..], hide);
+                        if is_tuple(c) {
+                            return pretty_tuple(&items[1..], s, m);
+                        }
+                        return pretty_con(c, &items[1..], s, m);
                     }
                     ""
                 }
                 _ => "",
             };
             match head {
-                "-" if items.len() == 2 => format!("-{}", pretty(&items[1], hide)),
+                "-" if items.len() == 2 => format!("-{}", pretty(&items[1], None, m)),
                 "as" => match items.get(1) {
                     Some(Sx::Atom(c)) if hidden(c) => "…".into(),
-                    Some(Sx::Atom(c)) => pretty_con(&short(c), &[], hide),
+                    Some(Sx::Atom(c)) => pretty_con(c, &[], s, m),
                     _ => "?".into(),
                 },
-                h if h.starts_with("|tuple") => {
-                    format!("({})", items[1..].iter().map(|x| pretty(x, hide)).collect::<Vec<_>>().join(", "))
-                }
+                h if is_tuple(h) => pretty_tuple(&items[1..], s, m),
                 "" => "?".into(),
                 h if hidden(h) => "…".into(),
-                h => pretty_con(&short(h), &items[1..], hide),
+                h => pretty_con(h, &items[1..], s, m),
             }
         }
     }
 }
 
-fn pretty_con(c: &str, args: &[Sx], hide: &HashSet<String>) -> String {
+/// Whether `con` is a tuple's constructor (`smt::tuple_con`), which Z3
+/// writes without its quotes (`tuple2`).
+fn is_tuple(con: &str) -> bool {
+    con.trim_matches('|').strip_prefix("tuple").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// A tuple with components `items`, of sort `s` when known.
+fn pretty_tuple(items: &[Sx], s: Option<&Sort>, m: &Shown) -> String {
+    let sorts = match s {
+        Some(Sort::Tuple(xs)) => xs.as_slice(),
+        _ => &[],
+    };
+    let parts: Vec<String> = items.iter().enumerate().map(|(k, x)| pretty(x, sorts.get(k), m)).collect();
+    format!("({})", parts.join(", "))
+}
+
+/// A value of the constructor whose SMT name is `con`, with fields
+/// `args`, of sort `s` when known.
+fn pretty_con(con: &str, args: &[Sx], s: Option<&Sort>, m: &Shown) -> String {
+    let c = &short(con);
     // A datatype's stand-in base constructor (`smt::base_sym`), or a
     // function giving only it (from an empty type): no value to show.
-    if c.ends_with("#base") || c == "const" && args.len() == 1 && pretty(&args[0], hide) == "…" {
+    if c.ends_with("#base") || c == "const" && args.len() == 1 && pretty(&args[0], None, m) == "…" {
         return "…".into();
     }
+    // The fields' sorts, with the datatype's arguments put in.
+    let sorts: Vec<Sort> = match (m.cons.get(con.trim_matches('|')), s) {
+        (Some(fs), Some(Sort::Data(_, a))) => fs.iter().map(|f| subst(f, a)).collect(),
+        (Some(fs), _) => fs.clone(),
+        (None, _) => Vec::new(),
+    };
     if c == "Nil" && args.is_empty() {
         return "[]".into();
     }
     if c == "Cons" && args.len() == 2 {
-        let mut items = vec![pretty(&args[0], hide)];
+        let mut items = vec![pretty(&args[0], sorts.first(), m)];
         let mut rest = args[1].clone();
         loop {
             match &rest {
                 Sx::List(l) if l.len() == 3 && matches!(&l[0], Sx::Atom(a) if short(a) == "Cons")
                     || l.len() == 3 && matches!(&l[0], Sx::List(x) if matches!(x.get(1), Some(Sx::Atom(a)) if short(a) == "Cons")) =>
                 {
-                    items.push(pretty(&l[1], hide));
+                    items.push(pretty(&l[1], sorts.first(), m));
                     rest = l[2].clone();
                 }
                 other => {
-                    let tail = pretty(other, hide);
+                    let tail = pretty(other, sorts.get(1), m);
                     if tail != "[]" {
                         return format!("{} :: {tail}", items.join(" :: "));
                     }
@@ -2568,8 +2647,9 @@ fn pretty_con(c: &str, args: &[Sx], hide: &HashSet<String>) -> String {
     }
     let parts: Vec<String> = args
         .iter()
-        .map(|a| {
-            let p = pretty(a, hide);
+        .enumerate()
+        .map(|(k, a)| {
+            let p = pretty(a, sorts.get(k), m);
             if p.contains(' ') && !p.starts_with('[') && !p.starts_with('(') {
                 format!("({p})")
             } else {
@@ -2682,8 +2762,12 @@ fn is_hidden(x: &Sx, hide: &HashSet<String>) -> bool {
 /// The counterexample `text` gives, for the variables `shown`. A value of
 /// a constructor in `hide` (another package's private one, §6 rule 9) is
 /// `…`; a variable whose whole value is one isn't listed, but variables
-/// with the same such value are shown equal, as cowns are.
-fn render_model(text: &str, shown: &[(String, String)], strings: &[String], arrays: &[String], hide: &HashSet<String>) -> String {
+/// with the same such value are shown equal, as cowns are. A function
+/// is `<function>` inside another value, and a variable whose whole value
+/// is one isn't listed: it would say nothing.
+fn render_model(text: &str, q: &ShownVars, hide: &HashSet<String>) -> String {
+    let (shown, strings, arrays) = (q.shown, q.strings, q.arrays);
+    let m = Shown { hide, cons: q.cons };
     let sx = parse_sx(text);
     let Some(Sx::List(pairs)) = sx.first() else { return String::new() };
     let mut found: Vec<(usize, String)> = Vec::new();
@@ -2691,13 +2775,18 @@ fn render_model(text: &str, shown: &[(String, String)], strings: &[String], arra
     for p in pairs {
         if let Sx::List(kv) = p {
             if let (Some(Sx::Atom(k)), Some(v)) = (kv.first(), kv.get(1)) {
-                if let Some(pos) = shown.iter().position(|(n, _)| n == k) {
+                if let Some(pos) = shown.iter().position(|(n, _, s)| n == k && !matches!(s, Sort::Fun(..))) {
                     let v = unlet(v, &[]);
+                    let sort = &shown[pos].2;
                     let items = if arrays.contains(k) { seq_items(&v) } else { None };
                     let s = match seq_bytes(&v) {
                         // An array of anything but `U8` (#624).
                         _ if items.is_some() => {
-                            let shown: Vec<String> = items.unwrap_or_default().iter().map(|x| pretty(x, hide)).collect();
+                            let elem = match sort {
+                                Sort::Seq(e) => Some(&**e),
+                                _ => None,
+                            };
+                            let shown: Vec<String> = items.unwrap_or_default().iter().map(|x| pretty(x, elem, &m)).collect();
                             format!("array.from_list [{}]", shown.join(", "))
                         }
                         // A `String` is its UTF-8 bytes to the solver (§7.3).
@@ -2706,7 +2795,7 @@ fn render_model(text: &str, shown: &[(String, String)], strings: &[String], arra
                             Err(_) => checkers_rt::ops::show_bytes(&b),
                         },
                         Some(b) => checkers_rt::ops::show_bytes(&b),
-                        None => pretty(&v, hide),
+                        None => pretty(&v, Some(sort), &m),
                     };
                     let lvl: usize = k.trim_matches('|').rsplit('#').next().and_then(|n| n.parse().ok()).unwrap_or(pos);
                     // Values of abstract types (capabilities, type variables)
@@ -2768,9 +2857,13 @@ mod tests {
     fn an_unshowable_value_is_listed() {
         use std::collections::HashSet;
         let model = "((|#xs#0| (seq.unit 300)) (|#ys#1| (seq.++ (seq.unit 300) (seq.unit 1))) (|#t#2| (|std.time.Instant| 5)))";
+        let bytes = || super::Sort::Seq(Box::new(super::Sort::Int));
+        let sorts = [bytes(), bytes(), super::Sort::Int];
         let shown = [("|#xs#0|", "xs"), ("|#ys#1|", "ys"), ("|#t#2|", "t")].map(|(k, n)| (k.to_string(), n.to_string()));
+        let shown: Vec<_> = shown.into_iter().zip(sorts).map(|((k, n), s)| (k, n, s)).collect();
         let hide: HashSet<String> = ["std.time.Instant".to_string()].into();
-        assert_eq!(super::render_model(model, &shown, &[], &[], &hide), "xs = …, ys = …");
+        let vars = super::ShownVars { shown: &shown, strings: &[], arrays: &[], cons: &Default::default() };
+        assert_eq!(super::render_model(model, &vars, &hide), "xs = …, ys = …");
     }
 
     /// A module verified before (#628) is proved for the compile-time gate
