@@ -2707,6 +2707,18 @@ impl Elab {
                 self.bind_dict(&mut cx, &mut binders, k, e);
             }
         }
+        // An instance's function (§9.8): its implied clauses come before
+        // its parameters, whichever of them has the type: its head's are
+        // its context's, and the others the class's field takes after its
+        // own type variables and clauses. One whose type needs a parameter
+        // comes right before the first that needs it, below.
+        if self.inst_fn_sig {
+            for e in params.iter().chain(result).filter_map(|p| Self::typed_constraint(cs, &p.name)).map(|(e, _)| e) {
+                for (name, ty) in self.implied_into(&mut cx, e) {
+                    binders.push((name, Mult::Many, Icit::Impl, ty));
+                }
+            }
+        }
         let n_implicit = binders.len();
         let mut inner = Vec::new();
         let mut comptime = Vec::new();
@@ -3046,6 +3058,7 @@ impl Elab {
             self.g.fuel.set(DEFAULT_FUEL);
             self.sig_inst = self.sig_inst_of(k);
             self.instance_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_) | super::classes::Origin::InstDict(_))).then_some(*did);
+            self.inst_fn_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_)));
             // An instance's function whose signature doesn't have the
             // class's shape (#225): the class's type.
             let mut class_ty = None;
@@ -3240,6 +3253,7 @@ impl Elab {
         }
         self.sig_inst = None;
         self.instance_sig = None;
+        self.inst_fn_sig = false;
         sigs
     }
 
@@ -3435,6 +3449,7 @@ impl Elab {
             self.g.fuel.set(DEFAULT_FUEL);
             self.sig_inst = self.sig_inst_of(k);
             self.instance_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_) | super::classes::Origin::InstDict(_))).then_some(*did);
+            self.inst_fn_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_)));
             let mut cx = sig.cx.clone();
             // The hypotheses are known while the conclusion is elaborated (M17).
             // They were elaborated with a (lemma-less) result in scope.
@@ -3491,6 +3506,7 @@ impl Elab {
         }
         self.sig_inst = None;
         self.instance_sig = None;
+        self.inst_fn_sig = false;
     }
 
     /// Elaborate a lemma's header `let`s into `cx`, returning their terms.

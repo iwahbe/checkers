@@ -1444,6 +1444,9 @@ pub struct Elab {
     /// In the signature of an instance's function or dictionary: it (for
     /// messages: a missing clause goes in the instance's context).
     pub instance_sig: Option<DefId>,
+    /// In the signature of an instance's function: its implied clauses
+    /// are bound before its parameters (§9.8).
+    pub inst_fn_sig: bool,
     /// Each instance's dictionary's implied clauses (#385), the types of
     /// its implicit parameters after its context's: found as its context is.
     pub inst_implied: HashMap<DefId, Vec<Tm>>,
@@ -1729,6 +1732,7 @@ impl Elab {
             class_local_calls: Vec::new(),
             sig_inst: None,
             instance_sig: None,
+            inst_fn_sig: false,
             inst_implied: HashMap::new(),
             waiting: Vec::new(),
             waiting_late: Vec::new(),
