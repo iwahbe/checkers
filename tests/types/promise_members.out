@@ -3,6 +3,7 @@ error[E0450]: cannot prove lemma `differs_const`
    |
 40 |     ensures sign_of k != two
    |             ^^^^^^^^^^^^^^^^ `sign_of k != two`
+   = note: counterexample: k = \x -> 1
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: `auto` cannot prove `False`
