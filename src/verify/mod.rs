@@ -2587,7 +2587,7 @@ fn model_value(x: &Sx, s: Option<&Sort>, m: &Shown) -> Option<Tm> {
             let items = seq_items(x)?;
             return m.array(items.iter().map(|x| model_value(x, Some(e), m)).collect::<Option<_>>()?);
         }
-        Some(Sort::Bag(_)) => return None,
+        Some(Sort::Bag(e)) => return model_bag(x, e, m),
         _ => {}
     }
     // A byte sequence: a `String` (its UTF-8 bytes, §7.3) or `Bytes`.
@@ -2644,22 +2644,7 @@ fn model_fun(x: &Sx, s: &Sort, depth: usize, m: &Shown) -> Tm {
             Sort::Fun(..) => Some(model_fun(v, r, depth + 1, m)),
             _ => model_value(v, Some(r), m),
         };
-        // The arguments given their own values, the last stored first:
-        // it is the one that holds.
-        let mut stored: Vec<(&Sx, &Sx)> = Vec::new();
-        let mut t = x;
-        let default = loop {
-            match t {
-                Sx::List(l) if l.len() == 4 && matches!(&l[0], Sx::Atom(a) if a == "store") => {
-                    if !stored.iter().any(|(k, _)| *k == &l[2]) {
-                        stored.push((&l[2], &l[3]));
-                    }
-                    t = &l[1];
-                }
-                Sx::List(l) if l.len() == 2 && is_const(&l[0]) => break &l[1],
-                _ => return None,
-            }
-        };
+        let (default, stored) = array_table(x)?;
         let (yes, no) = (m.g.well_known.true_con?, m.g.well_known.false_con?);
         let mut body = value(default)?;
         for (k, v) in stored.into_iter().rev() {
@@ -2672,6 +2657,135 @@ fn model_fun(x: &Sx, s: &Sort, depth: usize, m: &Shown) -> Tm {
         Some(Tm::Lam(crate::core::Name::from(name), Mult::Many, Icit::Expl, Rc::new(body)))
     };
     table().unwrap_or(Tm::Shown(S::Function))
+}
+
+/// An array in a model as its table: the value at every index but those
+/// stored, and each stored index with its value, the last stored first
+/// (the one that holds), each index once.
+fn array_table(x: &Sx) -> Option<(&Sx, Vec<(&Sx, &Sx)>)> {
+    let mut stored: Vec<(&Sx, &Sx)> = Vec::new();
+    let mut t = x;
+    loop {
+        match t {
+            Sx::List(l) if l.len() == 4 && matches!(&l[0], Sx::Atom(a) if a == "store") => {
+                if !stored.iter().any(|(k, _)| *k == &l[2]) {
+                    stored.push((&l[2], &l[3]));
+                }
+                t = &l[1];
+            }
+            Sx::List(l) if l.len() == 2 && is_const(&l[0]) => return Some((&l[1], stored)),
+            _ => return None,
+        }
+    }
+}
+
+/// A bag in a model, of elements of sort `e` (its table counts each
+/// value, §7.3): its values in value order, each as many times as it is
+/// there (§11, `<Bag {1, 3, 3}>`). A table that counts infinitely many
+/// values, or one a negative number of times, is no value a program
+/// builds: `…`.
+fn model_bag(x: &Sx, e: &Sort, m: &Shown) -> Option<Tm> {
+    use crate::core::Shown as S;
+    let (default, stored) = array_table(x)?;
+    let count = |c: &Sx| match model_value(c, Some(&Sort::Int), m) {
+        Some(Tm::Lit(Lit::Num(n))) => Some(n),
+        _ => None,
+    };
+    if count(default)? != 0 {
+        return Some(Tm::Shown(S::Elided));
+    }
+    let mut entries: Vec<(Tm, usize)> = Vec::new();
+    for (k, c) in stored {
+        let Ok(c) = usize::try_from(count(c)?) else { return Some(Tm::Shown(S::Elided)) };
+        if c > 0 {
+            entries.push((model_value(k, Some(e), m)?, c));
+        }
+    }
+    entries.sort_by(|a, b| value_order(m.g, &a.0, &b.0));
+    Some(Tm::Shown(S::Bag(entries.into_iter().flat_map(|(v, c)| std::iter::repeat_n(v, c)).collect())))
+}
+
+/// The order a bag shows its values in (§13.2), of the values a model
+/// gives as terms: numbers by value, constructors in the order their type
+/// declares them and then by their fields, tuples by their components,
+/// arrays, strings and bytes element by element (one that begins the
+/// other first), bags value by value, each value then how many times it
+/// is there.
+fn value_order(g: &crate::core::Globals, a: &Tm, b: &Tm) -> std::cmp::Ordering {
+    use crate::core::Shown as S;
+    use std::cmp::Ordering;
+    fn by(g: &crate::core::Globals, xs: &[Tm], ys: &[Tm]) -> Ordering {
+        xs.iter().zip(ys).map(|(x, y)| value_order(g, x, y)).find(|o| o.is_ne()).unwrap_or(xs.len().cmp(&ys.len()))
+    }
+    // An array's elements, from `array.from_list [..]` (`Shown::array`).
+    let elems = |t: &Tm| -> Option<Vec<Tm>> {
+        let list = match t {
+            Tm::App(_, l, ..) => &**l,
+            Tm::PrimApp(_, l) if l.len() == 1 => &l[0],
+            _ => return None,
+        };
+        let (cons, nil) = (g.well_known.cons?, g.well_known.nil?);
+        let np = g.arity_ty(g.cons[cons.0 as usize].ty);
+        let mut out = Vec::new();
+        let mut t = list;
+        loop {
+            match t {
+                Tm::ConApp(c, args) if *c == cons && args.len() == np + 2 => {
+                    out.push(args[np].clone());
+                    t = &args[np + 1];
+                }
+                Tm::ConApp(c, _) if *c == nil => return Some(out),
+                _ => return None,
+            }
+        }
+    };
+    let bytes = |t: &Tm| match t {
+        Tm::Lit(Lit::Str(s)) => Some(s.as_bytes().to_vec()),
+        Tm::Lit(Lit::Bytes(b)) => Some(b.to_vec()),
+        _ => None,
+    };
+    let num = |t: &Tm| match t {
+        Tm::Lit(Lit::Num(n)) => Some(num_bigint::BigInt::from(*n)),
+        Tm::Lit(Lit::Big(n)) => Some((**n).clone()),
+        _ => None,
+    };
+    if let (Some(x), Some(y)) = (num(a), num(b)) {
+        return x.cmp(&y);
+    }
+    if let (Some(x), Some(y)) = (bytes(a), bytes(b)) {
+        return x.cmp(&y);
+    }
+    match (a, b) {
+        (Tm::ConApp(c, xs), Tm::ConApp(d, ys)) => {
+            let (ci, di) = (&g.cons[c.0 as usize], &g.cons[d.0 as usize]);
+            let (np, nq) = (g.arity_ty(ci.ty), g.arity_ty(di.ty));
+            ci.tag.cmp(&di.tag).then_with(|| by(g, &xs[np.min(xs.len())..], &ys[nq.min(ys.len())..]))
+        }
+        (Tm::Tuple(xs), Tm::Tuple(ys)) => by(g, xs, ys),
+        (Tm::Shown(S::Bag(xs)), Tm::Shown(S::Bag(ys))) => {
+            // Entry by entry: each its value, then how many times it is there.
+            fn entries<'t>(g: &crate::core::Globals, xs: &'t [Tm]) -> Vec<(&'t Tm, usize)> {
+                let mut out: Vec<(&Tm, usize)> = Vec::new();
+                for x in xs {
+                    match out.last_mut() {
+                        Some((v, n)) if value_order(g, v, x).is_eq() => *n += 1,
+                        _ => out.push((x, 1)),
+                    }
+                }
+                out
+            }
+            let (es, fs) = (entries(g, xs), entries(g, ys));
+            es.iter()
+                .zip(&fs)
+                .map(|((x, n), (y, k))| value_order(g, x, y).then(n.cmp(k)))
+                .find(|o| o.is_ne())
+                .unwrap_or(es.len().cmp(&fs.len()))
+        }
+        _ => match (elems(a), elems(b)) {
+            (Some(xs), Some(ys)) => by(g, &xs, &ys),
+            _ => Ordering::Equal,
+        },
+    }
 }
 
 /// An integer in a model.
