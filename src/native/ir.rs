@@ -765,8 +765,9 @@ impl<'g> Compiler<'g> {
             }
             Desc::Var(level) if *level < depth => self.var(depth - 1 - level),
             Desc::Dict(level, c, i) if *level < depth => self.dict_field(depth - 1 - level, *c, *i),
-            // A value: computed here, and marked as one.
-            Desc::Value(v) => {
+            // A value, or a header's dictionary: computed here, and marked
+            // as a value.
+            Desc::Value(v) | Desc::Clause(v) => {
                 let t = crate::core::quote(self.g, depth, v);
                 let tag = checkers_rt::desc::tag(Some(checkers_rt::desc::VALUE), 0);
                 Ir::Tuple(vec![Arc::new(self.go(&t)), Arc::new(Ir::Lit(Lit::Num(tag as i128)))])

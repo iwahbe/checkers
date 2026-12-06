@@ -70,12 +70,13 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
         d += &format!("def {n}\n");
     }
     // Each type with a hand-written `Debug`: which of the instances'
-    // functions shows it (#126), how many type parameters it takes, and
-    // whether it is the standard library's (`std`), which the derived form
-    // uses too: it is how `String` is shown.
+    // functions shows it (#126), how many of its type's arguments it takes
+    // (its parameters, then its header's dictionaries), whether it is the
+    // standard library's (`std`), which the derived form uses too: it is
+    // how `String` is shown, and how many dictionaries it takes.
     for (k, (t, f)) in g.well_known.debug_insts.iter().enumerate() {
         let from = if g.defs[f.0 as usize].module.starts_with("std.") { "std" } else { "-" };
-        d += &format!("debug {} {k} {} {from}\n", t.0, lower::type_params(g, *f));
+        d += &format!("debug {} {k} {} {from} {}\n", t.0, lower::type_params(g, *f), g.tys[t.0 as usize].dicts);
     }
     let wk = &g.well_known;
     let find = |module: &str, name: &str| {
@@ -147,6 +148,8 @@ fn field_template(g: &Globals, c: crate::core::ConId, k: usize, fns: &[(crate::c
         match d {
             Desc::Known(tag, args) => Template::Con(*tag, args.iter().map(|a| go(a, np)).collect()),
             Desc::Var(l) if *l < np => Template::Param(*l),
+            // One of the type's own header dictionaries (§9.8).
+            Desc::Clause(crate::core::Val::Neutral(crate::core::Head::Var(l), sp)) if sp.is_empty() && *l < np => Template::Param(*l),
             _ => Template::Unknown,
         }
     }

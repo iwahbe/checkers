@@ -31,9 +31,10 @@ pub struct TyInfo {
     pub kind: TyKind,
     /// Stored as its one kept field: the constructor and the field.
     pub unboxed: Option<(u32, usize)>,
-    /// Its hand-written `debug`: an index into `Prog::debug`, and how many
-    /// type parameters that function takes before the value.
-    pub debug: Option<(usize, usize)>,
+    /// Its hand-written `debug`: an index into `Prog::debug`, how many
+    /// arguments that function takes before the value (the type's), and how
+    /// many of them, the last, are its header's dictionaries (§9.8).
+    pub debug: Option<(usize, usize, usize)>,
     /// That `debug` is the standard library's, so the derived form (a
     /// failed `check`'s text) uses it too.
     pub std_debug: bool,
@@ -222,8 +223,9 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
                 let k: Option<usize> = it.next().and_then(|x| x.parse().ok());
                 let n: usize = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
                 let std = it.next() == Some("std");
+                let dicts: usize = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
                 let (Some(ty), Some(k)) = (ty, k) else { continue };
-                p.ty_mut(ty).debug = Some((k, n));
+                p.ty_mut(ty).debug = Some((k, n, dicts));
                 p.ty_mut(ty).std_debug = std;
                 for ci in p.cons.iter_mut().filter(|c| c.ty == Some(ty)) {
                     ci.debug = Some(k);
@@ -322,22 +324,27 @@ pub fn field_type(i: usize, targs: Vec<W>, fields: &[W]) -> W {
 
 /// The hand-written `debug` of constructor `c`'s type, if it has one, how
 /// many type parameters it takes before the value, and whether it is the
-/// standard library's.
+/// standard library's. Not one that takes its type's header's dictionaries
+/// (§9.8): a value shown without its type has none to give it.
 pub fn debug_fn(c: u32) -> Option<(W, usize, bool)> {
     let p = prog();
     let ci = p.cons.get(c as usize)?;
     let k = ci.debug?;
     let t = ci.ty.and_then(|t| p.tys.get(t as usize));
-    let n = t.and_then(|t| t.debug).map_or(0, |d| d.1);
+    let (n, dicts) = t.and_then(|t| t.debug).map_or((0, 0), |d| (d.1, d.2));
+    if dicts > 0 {
+        return None;
+    }
     Some((*p.debug.get()?.get(k)?, n, t.is_some_and(|t| t.std_debug)))
 }
 
-/// The hand-written `debug` of type `ty`, if it has one, and how many type
-/// parameters it takes before the value.
-pub fn debug_fn_of_type(ty: u32) -> Option<(W, usize)> {
+/// The hand-written `debug` of type `ty`, if it has one, how many arguments
+/// it takes before the value, and how many of them, the last, are its
+/// header's dictionaries.
+pub fn debug_fn_of_type(ty: u32) -> Option<(W, usize, usize)> {
     let p = prog();
-    let (k, n) = p.tys.get(ty as usize)?.debug?;
-    Some((*p.debug.get()?.get(k)?, n))
+    let (k, n, dicts) = p.tys.get(ty as usize)?.debug?;
+    Some((*p.debug.get()?.get(k)?, n, dicts))
 }
 
 // ── values the runtime builds ───────────────────────────────────────────────
