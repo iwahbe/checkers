@@ -1029,6 +1029,15 @@ impl Query {
         self.premised = None;
     }
 
+    /// Let go of what a counterexample is shown by once the query is
+    /// proved: no model of it will be shown.
+    pub fn forget_shown(&mut self) {
+        self.shown = Vec::new();
+        self.con_sorts = BTreeMap::new();
+        self.string_vars = Vec::new();
+        self.array_vars = Vec::new();
+    }
+
     /// Give back the room the texts were built with beyond their length.
     pub fn fit_texts(&mut self) {
         self.text.shrink_to_fit();

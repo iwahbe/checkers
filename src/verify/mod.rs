@@ -1180,6 +1180,9 @@ fn solve(
             if let Ok(q) = &mut queries.borrow_mut()[k] {
                 if matches!(a, Answer::Unsat) || matches!(a, Answer::Sat(_)) && !bodies.borrow()[k] {
                     q.forget_texts();
+                    if matches!(a, Answer::Unsat) {
+                        q.forget_shown();
+                    }
                 } else {
                     q.fit_texts();
                 }
