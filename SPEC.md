@@ -260,8 +260,8 @@ Rules:
    **What an interface names is as visible as it (#1133).** Every type, class, function, lemma, constructor or alias named in what importers see of a declaration must be at least as visible as the declaration: `export` > `internal` > private, and `internal` only within its package (rule 10; another package's declaration can be named only where it is exported, and `std`'s exports are exported to every package). Otherwise E0374, at the name, with a label at the declaration it names. This covers:
    - a function's (`export fn`, `internal fn`, `export transparent fn`) parameters' and result's types, the refinements inside them, its preconditions, postconditions and class clauses;
    - a lemma's statement: its parameters' types, its preconditions and its `ensures`;
-   - a type that isn't `abstract`: each constructor's fields' types and invariants, and the class clauses and conditions on its parameters. An `abstract` type's fields and invariants aren't shown, so they may name anything;
-   - a class's functions' signatures and its lemmas' statements;
+   - a type: the class clauses and conditions on its parameters, which importers meet to name it; and, unless it is `abstract`, each constructor's fields' types and invariants. An `abstract` type's fields and invariants aren't shown, so they may name anything;
+   - a class's functions' signatures, its lemmas' statements, and its types (§9.8): their class clauses, base types, conditions and defaults;
    - an alias's definition, and a constant's type (at the constant's name, since no source writes it).
 
    A body may name anything its module can see, a `transparent` body too (rule 4); a private declaration's interface may name anything; an instance's functions take the class's signature at the instance's type, so the rule applies to the class and the instance's type, not the instance.

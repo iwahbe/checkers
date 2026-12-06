@@ -1482,7 +1482,14 @@ impl Elab {
                     // aren't asked of the field too.
                     let sig = methods.contains(&n.name);
                     let saved = if sig { Some((self.ty_cond_defer.replace(Vec::new()), std::mem::replace(&mut self.sig_types, true))) } else { None };
-                    let ty = self.member_type(&mut cx, e);
+                    // A clause on one of the class's types (`$Item#0`): part
+                    // of the class's interface. Its functions are checked
+                    // as their reading functions' signatures.
+                    let iface = match n.name.strip_prefix('$').and_then(|f| f.split_once('#')) {
+                        Some((member, _)) if !sig => self.class_type_iface(tid, member, super::exposed::Part::Clause),
+                        _ => None,
+                    };
+                    let ty = self.in_iface(iface, |el| el.member_type(&mut cx, e));
                     if let Some((defer, sig_types)) = saved {
                         (self.ty_cond_defer, self.sig_types) = (defer, sig_types);
                     }

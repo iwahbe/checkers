@@ -2,9 +2,10 @@
 //! as the declaration: `export` > `internal` > private, `internal` only
 //! within its package (E0374). A body may name anything its module sees;
 //! only what importers see of a declaration is checked: a function's or
-//! lemma's signature, a type's fields, invariants and class clauses
-//! unless it is abstract, a class's functions' signatures and lemmas'
-//! statements, an alias's definition and a constant's type.
+//! lemma's signature, a type's parameters' clauses and conditions and,
+//! unless it is abstract, its fields and invariants, a class's functions'
+//! signatures, lemmas' statements and types (their clauses, base types,
+//! conditions and defaults), an alias's definition and a constant's type.
 
 use super::classes::Origin;
 use super::index::Target;
@@ -29,6 +30,12 @@ pub enum Part {
     Definition,
     /// A constant's type.
     Type,
+    /// A class's type's base type.
+    Base,
+    /// A class's type's condition on its values.
+    Condition,
+    /// A class's type's default.
+    Default,
 }
 
 impl Part {
@@ -43,6 +50,9 @@ impl Part {
             Part::Clause => "class clause",
             Part::Definition => "definition",
             Part::Type => "type",
+            Part::Base => "base type",
+            Part::Condition => "condition",
+            Part::Default => "default",
         }
     }
 }
@@ -80,8 +90,9 @@ impl Elab {
             }
             (Origin::Written, Sym::Def(did)) => (Target::Def(did), None),
             (Origin::Written, Sym::Ty(t)) => {
-                // An abstract type's fields and invariants aren't shown.
-                if d.export == Export::Abstract {
+                // An abstract type's fields and invariants aren't shown;
+                // the clauses and conditions on its parameters are.
+                if d.export == Export::Abstract && part != Part::Clause {
                     return None;
                 }
                 (Target::Ty(t), None)
@@ -89,6 +100,67 @@ impl Elab {
             _ => return None,
         };
         Some(Iface { who, member, vis, part })
+    }
+
+    /// The interface of class `tid`'s type `member`, if the class is
+    /// `export` or `internal`.
+    pub fn class_type_iface(&self, tid: TyId, member: &str, part: Part) -> Option<Iface> {
+        let (_, vis) = self.visibility(Target::Ty(tid))?;
+        (vis != Vis::Private).then(|| Iface { who: Target::Ty(tid), member: Some(member.to_string()), vis, part })
+    }
+
+    /// Elaborate `f` as part `iface` of an interface, if there is one.
+    pub fn in_iface<T>(&mut self, iface: Option<Iface>, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = std::mem::replace(&mut self.iface, iface);
+        let r = f(self);
+        self.iface = saved;
+        r
+    }
+
+    /// The declarations a type expression `e` names, checked as part of
+    /// the interface being elaborated, without elaborating it: a class's
+    /// type's default, elaborated only at the instances that take it.
+    pub fn check_exposed_expr(&mut self, e: &ast::Expr) {
+        use crate::syntax::ast::ExprKind;
+        let target = |s: Sym| match s {
+            Sym::Def(d) => Some(Target::Def(d)),
+            Sym::Ty(t) => Some(Target::Ty(t)),
+            Sym::Con(c) => Some(Target::Con(c)),
+            _ => None,
+        };
+        match &e.kind {
+            ExprKind::Con(n) | ExprKind::Var(n) => {
+                if let Some(t) = self.resolve(n, true).and_then(target) {
+                    self.check_exposed(e.span, t);
+                }
+            }
+            ExprKind::Field(x, name) => {
+                let qualified = match &x.kind {
+                    ExprKind::Var(q) => self.qualifier(q),
+                    _ => None,
+                };
+                match qualified {
+                    Some(m) => {
+                        if let Some(t) = self.resolve_qualified(&m, &name.name, true).and_then(target) {
+                            self.check_exposed(name.span, t);
+                        }
+                    }
+                    None => self.check_exposed_expr(x),
+                }
+            }
+            ExprKind::App(a, b) | ExprKind::Arrow(a, b) | ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+                self.check_exposed_expr(a);
+                self.check_exposed_expr(b);
+            }
+            ExprKind::Tuple(v) | ExprKind::List(v) => v.iter().for_each(|x| self.check_exposed_expr(x)),
+            ExprKind::Neg(x) | ExprKind::Own(x) => self.check_exposed_expr(x),
+            ExprKind::Refine(r) => {
+                for t in r.types() {
+                    self.check_exposed_expr(t);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Elaborate `f` as part `part` of the interface being elaborated, if
@@ -108,7 +180,7 @@ impl Elab {
 
     /// Who sees `t` outside its module, and its module; `None` for what no
     /// module declares by name (an instance's function, a compiler's).
-    fn visibility(&self, t: Target) -> Option<(Name, Vis)> {
+    pub fn visibility(&self, t: Target) -> Option<(Name, Vis)> {
         let (home, name, ty_ns, sym) = match t {
             Target::Def(d) => {
                 let info = &self.g.defs[d.0 as usize];

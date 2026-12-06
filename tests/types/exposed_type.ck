@@ -1,6 +1,6 @@
 # An exported type that isn't abstract shows its fields and invariants, so
 # what they name is exported too (E0374); an abstract one's may name
-# anything. So may the class clauses on its parameters.
+# anything. The class clauses on its parameters are shown either way.
 module exposed_type
 
 record Inner
@@ -28,6 +28,9 @@ export record ByClause a : Weigh a
 export abstract record Sealed
     inner~Inner
     k~Int, positive k
+
+export abstract record ByClauseAbstract a : Weigh a
+    item~a
 
 internal record ByFieldInternal
     inner~Inner
