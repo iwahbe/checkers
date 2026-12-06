@@ -978,6 +978,13 @@ pub struct Query {
     /// The same query without the quantified `Nat` axioms: Z3 is complete on
     /// it, so it can find a counterexample where the full query is `unknown`.
     pub without_axioms: Option<String>,
+    /// The query's lemmas (`lemmas`), each a line of its texts: facts that
+    /// follow from the definitions it gives, or from those the query for a
+    /// model gives in place of declarations (`model_defs`, each a line and
+    /// its replacement), so a model of that query is a model of this one
+    /// (`without_lemmas`).
+    pub lemmas: Vec<String>,
+    pub model_defs: Vec<(String, String)>,
     /// The same query without the postconditions of calls in reflected
     /// bodies (`body_axioms`), when it has some: weaker, so `unsat` still
     /// proves the goal, and most goals need none of them. A model of it may
@@ -1023,6 +1030,33 @@ pub struct Query {
 }
 
 impl Query {
+    /// Text `t` of this query for a model, where it has lemmas: without
+    /// them, and with the functions they describe defined. Its answer is
+    /// the same, `sat` too, since every model of the definitions is a model
+    /// of the lemmas. Z3 often finds a model only this way: to check a
+    /// candidate against a quantified fact about a function it has no
+    /// definition of, it enumerates the function's arguments, and against
+    /// one about a function it has the definition of, it would need
+    /// induction, which it doesn't do.
+    pub fn without_lemmas(&self, t: &str) -> Option<String> {
+        if self.lemmas.is_empty() {
+            return None;
+        }
+        let mut changed = false;
+        let mut out = String::with_capacity(t.len());
+        for l in t.split_inclusive('\n') {
+            if self.lemmas.iter().any(|m| m == l) {
+                changed = true;
+            } else if let Some((_, d)) = self.model_defs.iter().find(|(m, _)| m == l) {
+                changed = true;
+                out += d;
+            } else {
+                out += l;
+            }
+        }
+        changed.then_some(out)
+    }
+
     /// Let go of the texts once the query's answer is final: nothing asks
     /// Z3 about it again, and a diagnostic needs only the rest.
     pub fn forget_texts(&mut self) {
@@ -1080,6 +1114,8 @@ struct Delta {
     known: Vec<(String, Tm)>,
     dict_args: Vec<(String, Vec<Ent>)>,
     axioms: Vec<(String, String)>,
+    lemmas: Vec<String>,
+    model_defs: Vec<(String, String)>,
     body_axioms: Vec<(String, String)>,
     reached_defs: Vec<(String, (String, Vec<String>))>,
     asserts: Vec<String>,
@@ -1197,6 +1233,16 @@ pub struct Builder<'a> {
     table_facts: Vec<String>,
     /// `Nat` results of functions, as pattern-guarded axioms (emitted after the definitions).
     axioms: BTreeMap<String, String>,
+    /// The keys of the `axioms` that are lemmas: they follow from the
+    /// definitions the full query gives (a defined function's `Nat`
+    /// result, the length of a string's characters over `++`), so the
+    /// query's answer is the same without them (`Query::without_lemmas`).
+    /// They help proofs, which would otherwise need induction.
+    lemmas: BTreeSet<String>,
+    /// Functions declared in the query whose facts are lemmas, each with
+    /// a definition Z3 can evaluate, given in their place in the query for
+    /// a model (`Query::without_lemmas`).
+    model_defs: BTreeMap<String, String>,
     /// The postconditions of calls in reflected bodies, as pattern-guarded
     /// axioms (`body_post_axioms`): emitted after `axioms`, and only where
     /// the definitions are reflected.
@@ -1341,6 +1387,8 @@ impl<'a> Builder<'a> {
             consts: Vec::new(),
             asserts: Vec::new(),
             axioms: BTreeMap::new(),
+            lemmas: BTreeSet::new(),
+            model_defs: BTreeMap::new(),
             body_axioms: BTreeMap::new(),
             posts: Vec::new(),
             post_seen: HashSet::new(),
@@ -1471,6 +1519,8 @@ impl<'a> Builder<'a> {
                     std::mem::take(&mut self.dom_quiet),
                     std::mem::take(&mut self.lam_sorts),
                     std::mem::take(&mut self.fun_quiet),
+                    std::mem::take(&mut self.lemmas),
+                    std::mem::take(&mut self.model_defs),
                 );
                 let known_before: HashSet<String> = self.known.keys().cloned().collect();
                 let dict_before: HashSet<String> = self.dict_args.keys().cloned().collect();
@@ -1493,6 +1543,8 @@ impl<'a> Builder<'a> {
                     doms: std::mem::replace(&mut self.doms, saved.12).into_iter().collect(),
                     dom_guards: std::mem::replace(&mut self.dom_guards, saved.14).into_iter().collect(),
                     lam_sorts: std::mem::replace(&mut self.lam_sorts, saved.17).into_iter().collect(),
+                    lemmas: std::mem::replace(&mut self.lemmas, saved.19).into_iter().collect(),
+                    model_defs: std::mem::replace(&mut self.model_defs, saved.20).into_iter().collect(),
                 };
                 self.dom_memo = saved.13;
                 self.dom_probe = saved.15;
@@ -1529,6 +1581,10 @@ impl<'a> Builder<'a> {
         }
         for (k, v) in d.axioms {
             self.axioms.entry(k).or_insert(v);
+        }
+        self.lemmas.extend(d.lemmas);
+        for (k, v) in d.model_defs {
+            self.model_defs.entry(k).or_insert(v);
         }
         for (k, v) in d.body_axioms {
             self.body_axioms.entry(k).or_insert(v);
@@ -4140,7 +4196,9 @@ impl<'a> Builder<'a> {
 
     /// Every result of `f` is a `Nat`: `∀ args. f args >= 0`, instantiated by
     /// Z3 for each `f` term, including those it makes by unfolding definitions.
-    fn nat_axiom(&mut self, name: &str, args: &[String]) {
+    /// Of a function the full query defines (`defined`), a lemma: it
+    /// follows from the definition, by induction on its unfolding.
+    fn nat_axiom(&mut self, name: &str, args: &[String], defined: bool) {
         let ax = if args.is_empty() {
             format!("(>= {name} 0)")
         } else {
@@ -4150,6 +4208,9 @@ impl<'a> Builder<'a> {
             format!("(forall ({}) (! (>= {app} 0) :pattern ({app})))", binds.join(" "))
         };
         self.axioms.insert(name.to_string(), ax);
+        if defined {
+            self.lemmas.insert(name.to_string());
+        }
     }
 
     /// Is `d`'s result `>= 0` for every solver value of its arguments? For
@@ -5810,7 +5871,7 @@ impl<'a> Builder<'a> {
                 }
                 self.funs.insert(name.clone(), format!("(declare-fun {name} ({}) {})", arg_sorts.join(" "), rs.render(self.e)));
                 if self.is_nat_tm(&t) {
-                    self.nat_axiom(&name, &arg_sorts);
+                    self.nat_axiom(&name, &arg_sorts, false);
                 }
             }
         }
@@ -5982,7 +6043,7 @@ impl<'a> Builder<'a> {
                     let s = s.clone();
                     let f = self.list_fun("len", &s, 1, Sort::Int)?;
                     let ls = s.render(self.e);
-                    self.nat_axiom(&f, &[ls]);
+                    self.nat_axiom(&f, &[ls], true);
                     let t = format!("({f} {})", ts[0].0);
                     self.nat_fact(&t);
                     Ok((t, Sort::Int))
@@ -6066,21 +6127,31 @@ impl<'a> Builder<'a> {
     /// The number of characters in a string's bytes: those that don't
     /// continue a character (`0x80`–`0xBF`). Z3 is given what it is for no
     /// bytes, for one, and for bytes after bytes, which is enough for
-    /// literals and `++`, and doesn't unfold down a sequence.
+    /// literals and `++`, and doesn't unfold down a sequence. Those facts
+    /// are lemmas (`lemmas`): the query for a model defines it by
+    /// recursion on the bytes instead, which Z3 evaluates on a model's
+    /// string. With the facts, Z3 would check a candidate model against
+    /// them byte by byte, never done.
     fn chars_fun(&mut self) -> String {
         let f = sym("chars");
         if !self.funs.contains_key(&f) {
             self.funs.insert(f.clone(), format!("(declare-fun {f} ((Seq Int)) Int)"));
-            self.nat_axiom(&f, &["(Seq Int)".to_string()]);
-            self.axioms.insert(format!("{f}.empty"), format!("(= ({f} (as seq.empty (Seq Int))) 0)"));
-            self.axioms.insert(
-                format!("{f}.unit"),
-                format!("(forall ((b Int)) (! (= ({f} (seq.unit b)) (ite (and (<= 128 b) (< b 192)) 0 1)) :pattern (({f} (seq.unit b)))))"),
+            let cont = "(and (<= 128 (seq.nth s 0)) (< (seq.nth s 0) 192))";
+            self.model_defs.insert(
+                f.clone(),
+                format!("(define-fun-rec {f} ((s (Seq Int))) Int (ite (= (seq.len s) 0) 0 (+ (ite {cont} 0 1) ({f} (seq.extract s 1 (- (seq.len s) 1))))))"),
             );
-            self.axioms.insert(
-                format!("{f}.concat"),
-                format!("(forall ((x (Seq Int)) (y (Seq Int))) (! (= ({f} (seq.++ x y)) (+ ({f} x) ({f} y))) :pattern (({f} (seq.++ x y)))))"),
-            );
+            self.nat_axiom(&f, &["(Seq Int)".to_string()], true);
+            let facts = [
+                ("empty", format!("(= ({f} (as seq.empty (Seq Int))) 0)")),
+                ("unit", format!("(forall ((b Int)) (! (= ({f} (seq.unit b)) (ite (and (<= 128 b) (< b 192)) 0 1)) :pattern (({f} (seq.unit b)))))")),
+                ("concat", format!("(forall ((x (Seq Int)) (y (Seq Int))) (! (= ({f} (seq.++ x y)) (+ ({f} x) ({f} y))) :pattern (({f} (seq.++ x y)))))")),
+            ];
+            for (k, a) in facts {
+                let key = format!("{f}.{k}");
+                self.axioms.insert(key.clone(), a);
+                self.lemmas.insert(key);
+            }
         }
         f
     }
@@ -6096,7 +6167,7 @@ impl<'a> Builder<'a> {
         let f = sym(&format!("size<{}>", s.render(self.e)));
         let r = s.render(self.e);
         self.funs.entry(f.clone()).or_insert_with(|| format!("(declare-fun {f} ({r}) Int)"));
-        self.nat_axiom(&f, &[r]);
+        self.nat_axiom(&f, &[r], false);
         Some(f)
     }
 
@@ -6160,7 +6231,7 @@ impl<'a> Builder<'a> {
             for (c, b) in cases.into_iter().rev() {
                 body = format!("(ite ({} p0) {b} {body})", tester(self.e, c));
             }
-            self.nat_axiom(&fx, std::slice::from_ref(&r));
+            self.nat_axiom(&fx, std::slice::from_ref(&r), true);
             let head = format!("({fx} ((p0 {r})) Int)");
             let decl = format!("(declare-fun {fx} ({r}) Int)");
             self.size_defs.insert(fx, (head, body, decl));
@@ -6415,7 +6486,7 @@ impl<'a> Builder<'a> {
                 if let Ok((_, params, _)) = self.inst_sig(&inst) {
                     let name = self.inst_name(&inst);
                     let sorts: Vec<String> = params.iter().map(|(_, s)| s.render(self.e)).collect();
-                    self.nat_axiom(&name, &sorts);
+                    self.nat_axiom(&name, &sorts, r.is_ok());
                 }
             }
             self.insts.insert(inst, r.ok());
@@ -7690,8 +7761,13 @@ impl<'a> Builder<'a> {
         let lone = |t: String| unguarded_doms(&t, &doms).unwrap_or(t);
         let (text, no_tables, without_axioms, without_bodies) = (lone(text), no_tables.map(lone), without_axioms.map(lone), without_bodies.map(lone));
         let (facts_only, focused, premised) = (facts_only.map(lone), focused.map(lone), premised.map(lone));
+        let lemmas: Vec<String> = self.lemmas.iter().filter_map(|k| self.axioms.get(k)).map(|a| format!("(assert {a})\n")).collect();
+        let model_defs: Vec<(String, String)> =
+            self.model_defs.iter().filter_map(|(f, d)| Some((format!("{}\n", self.funs.get(f)?), format!("{d}\n")))).collect();
         Ok(Query {
             text,
+            lemmas,
+            model_defs,
             no_tables,
             without_axioms,
             without_bodies,
