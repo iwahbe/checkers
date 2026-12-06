@@ -33,3 +33,15 @@ lemma no_table f : f~(Int -> Int), f == (\x -> x + 1)
 # A function giving `Bool`s.
 lemma predicate p : p~(Int -> Bool), p 1
     ensures p 2
+
+# Two arguments giving `True`, every other `False`.
+lemma two_keys p : p~(Int -> Bool), p 1, p 2
+    ensures p 3 or p 4 or p 5
+
+# Two arguments sharing a value other than the rest's.
+lemma shared f : f~(Int -> Int), f 1 == 5, f 2 == 5, f 3 == 7, f 4 == 7
+    ensures f 0 == 5
+
+# A function of a `Bool`: its test is the argument itself.
+lemma by_bool f : f~(Bool -> Int), f True == 1
+    ensures f False == 1

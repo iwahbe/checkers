@@ -1040,7 +1040,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
                 // hold elements no program can build (#692): shown only once
                 // checked against them.
                 let (shown, broken) = if q.foralls || q.elements { check_model(e, user, o, q, weak[k], &defs, &model) } else { (Some(model.clone()), None) };
-                let shown = shown.map(|m| render_model(e, &m, &ShownVars { shown: &q.shown, strings: &q.string_vars, arrays: &q.array_vars, cons: &q.con_sorts }, &private_cons(e, user)));
+                let shown = shown.map(|m| render_model(e, &m, &ShownVars { query: &q.text, shown: &q.shown, strings: &q.string_vars, arrays: &q.array_vars, cons: &q.con_sorts }, &private_cons(e, user)));
                 let any = shown.is_some();
                 let mut d = failed(e, o, shown);
                 if let Some(n) = broken {
@@ -2531,6 +2531,8 @@ fn parse_one(c: &[char], i: &mut usize) -> Option<Sx> {
 /// which are `String`s and which arrays of anything but `U8` (#624), and
 /// each constructor with its fields' sorts (`Query::con_sorts`).
 struct ShownVars<'a> {
+    /// The query: its sorts' declarations.
+    query: &'a str,
     shown: &'a [(String, String, Sort)],
     strings: &'a [String],
     arrays: &'a [String],
@@ -2543,13 +2545,30 @@ struct ShownVars<'a> {
 /// and `std.array`'s `from_list` where it is loaded, which an array is
 /// shown built with.
 struct Shown<'a> {
+    e: &'a Elab,
     g: &'a crate::core::Globals,
     hide: &'a HashSet<String>,
     cons: &'a smt::ConSorts,
     from_list: Option<crate::core::DefId>,
+    /// `not`, which a negation Z3 writes is shown with.
+    not: Option<crate::core::DefId>,
+    /// The query's sorts' declarations, which a term of the model is
+    /// simplified under.
+    decls: String,
 }
 
 impl Shown<'_> {
+    /// `x`, a term over `ARG` of sort `p`, as Z3's simplifier writes it;
+    /// `None` where Z3 can't read it (a value of an abstract sort, say).
+    fn simplify(&self, x: &Sx, p: &Sort) -> Option<Sx> {
+        let script = format!("{}(declare-const {ARG} {})\n(simplify {})\n", self.decls, p.render(self.e), print_sx(x));
+        let out = run_z3(&script);
+        if rejection(&out).is_some() {
+            return None;
+        }
+        parse_sx(&out).into_iter().next()
+    }
+
     /// An array of `items`: `array.from_list [a, b]`, named as the
     /// module refers to it; where `std.array` isn't loaded, the builtin
     /// itself, `std.array.from_list [a, b]`.
@@ -2681,17 +2700,14 @@ fn is_const(h: &Sx) -> bool {
 
 /// A function of sort `s` in a model, under `depth` lambdas: the lambda
 /// its table is (§7.2), one value for every argument but those given their
-/// own (`(store (store ((as const (Array Int Int)) 7) 1 5) 2 6)` is
-/// `\x -> if x == 2 then 6 else if x == 1 then 5 else 7`), or
-/// `<function>` where the model gives no table.
+/// own, as Z3's simplifier writes it (`Shown::simplify`):
+/// `(store (store ((as const (Array Int Int)) 7) 1 5) 2 5)` is
+/// `\x -> if x == 1 or x == 2 then 5 else 7`; or `<function>` where the
+/// model gives no table.
 fn model_fun(x: &Sx, s: &Sort, depth: usize, m: &Shown) -> Tm {
-    use crate::core::{CaseTm, Icit, Mult, Prim, Shown as S};
+    use crate::core::{Icit, Mult, Shown as S};
     let table = || -> Option<Tm> {
         let Sort::Fun(p, r) = s else { return None };
-        let value = |v: &Sx| match &**r {
-            Sort::Fun(..) => Some(model_fun(v, r, depth + 1, m)),
-            _ => model_value(v, Some(r), m),
-        };
         // The arguments given their own values, the last stored first:
         // it is the one that holds.
         let mut stored: Vec<(&Sx, &Sx)> = Vec::new();
@@ -2708,18 +2724,136 @@ fn model_fun(x: &Sx, s: &Sort, depth: usize, m: &Shown) -> Tm {
                 _ => return None,
             }
         };
-        let (yes, no) = (m.g.well_known.true_con?, m.g.well_known.false_con?);
-        let mut body = value(default)?;
-        for (k, v) in stored.into_iter().rev() {
-            let test = Tm::PrimApp(Prim::Eq, vec![Tm::Var(0), model_value(k, Some(p), m)?]);
-            let arms = CaseTm { branches: vec![(no, 0, body), (yes, 0, value(v)?)], lits: Vec::new(), default: None, moot: Vec::new(), arms: Vec::new() };
-            body = Tm::Case(Rc::new(test), Rc::new(arms));
+        // Its keys differ, so their order is free: those of one value
+        // together, which Z3 joins into one test.
+        let mut grouped: Vec<(&Sx, &Sx)> = Vec::with_capacity(stored.len());
+        for &(_, v) in &stored {
+            if !grouped.iter().any(|(_, w)| *w == v) {
+                grouped.extend(stored.iter().filter(|(_, w)| *w == v));
+            }
         }
+        let stored = grouped;
+        // The table as one term over the argument: Z3 doesn't simplify a
+        // `select` from a `store`, but does an `ite`.
+        let atom = |a: &str| Sx::Atom(a.to_string());
+        let mut ite = default.clone();
+        for (k, v) in stored.into_iter().rev() {
+            let test = Sx::List(vec![atom("="), atom(ARG), k.clone()]);
+            ite = Sx::List(vec![atom("ite"), test, v.clone(), ite]);
+        }
+        let body = m.simplify(&ite, p).and_then(|t| model_body(&t, Some(r), p, depth, m)).or_else(|| model_body(&ite, Some(r), p, depth, m))?;
         // Its parameters named `x`, `y`, `z`, `w`, `x1`, … in order (§11).
         let name = ["x", "y", "z", "w"].get(depth).map_or_else(|| format!("x{}", depth - 3), |n| n.to_string());
         Some(Tm::Lam(crate::core::Name::from(name), Mult::Many, Icit::Expl, Rc::new(body)))
     };
     table().unwrap_or(Tm::Shown(S::Function))
+}
+
+/// The SMT name of a function table's argument, in `model_fun`'s term:
+/// no symbol of a query is written so (`smt::sym` quotes each).
+const ARG: &str = "arg!";
+
+/// A function table's body, of sort `r`, as `model_fun` makes it and Z3's
+/// simplifier writes it: Boolean and arithmetic operations over its
+/// argument `ARG` (of sort `p`, the lambda's variable) and the model's
+/// values, where a function's values are tables of their own, under one
+/// more lambda. `None` for a form not understood.
+fn model_body(x: &Sx, r: Option<&Sort>, p: &Sort, depth: usize, m: &Shown) -> Option<Tm> {
+    use crate::core::{CaseTm, Prim};
+    let (yes, no) = (m.g.well_known.true_con?, m.g.well_known.false_con?);
+    let bool_sort = Some(&Sort::Bool);
+    // `if c then a else b`, as `and` and `or` are too.
+    let ite = |c: Tm, a: Tm, b: Tm| {
+        let arms = CaseTm { branches: vec![(no, 0, b), (yes, 0, a)], lits: Vec::new(), default: None, moot: Vec::new(), arms: Vec::new() };
+        Tm::Case(Rc::new(c), Rc::new(arms))
+    };
+    let lit = |c| Tm::ConApp(c, vec![]);
+    // An operand of a comparison: of the argument's sort where the other
+    // side is the argument.
+    let operands = |xs: &[Sx]| -> Option<Vec<Tm>> {
+        let s = xs.iter().any(|x| matches!(x, Sx::Atom(a) if a == ARG)).then_some(p);
+        xs.iter().map(|x| model_body(x, s, p, depth, m)).collect()
+    };
+    match x {
+        Sx::Atom(a) if a == ARG => return Some(Tm::Var(0)),
+        Sx::List(l) => {
+            if let Some(Sx::Atom(h)) = l.first() {
+                let args = &l[1..];
+                let all = |s: Option<&Sort>| args.iter().map(|x| model_body(x, s, p, depth, m)).collect::<Option<Vec<_>>>();
+                let fold = |xs: Vec<Tm>, f: &dyn Fn(Tm, Tm) -> Tm| xs.into_iter().rev().reduce(|acc, x| f(x, acc));
+                match (h.as_str(), args.len()) {
+                    ("ite", 3) => {
+                        let c = model_body(&args[0], bool_sort, p, depth, m)?;
+                        return Some(ite(c, model_body(&args[1], r, p, depth, m)?, model_body(&args[2], r, p, depth, m)?));
+                    }
+                    ("not", 1) => {
+                        // `a != b` where Z3 says `(not (= a b))`.
+                        if let Sx::List(e) = &args[0] {
+                            if matches!(e.first(), Some(Sx::Atom(q)) if q == "=") && e.len() == 3 {
+                                return Some(Tm::PrimApp(Prim::Ne, operands(&e[1..])?));
+                            }
+                        }
+                        let a = model_body(&args[0], bool_sort, p, depth, m)?;
+                        return Some(match m.not {
+                            Some(not) => Tm::App(Rc::new(Tm::Def(not)), Rc::new(a), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE),
+                            None => ite(a, lit(no), lit(yes)),
+                        });
+                    }
+                    ("and", n) if n > 0 => return fold(all(bool_sort)?, &|a, b| ite(a, b, lit(no))),
+                    ("or", n) if n > 0 => return fold(all(bool_sort)?, &|a, b| ite(a, lit(yes), b)),
+                    ("=>", 2) => {
+                        let xs = all(bool_sort)?;
+                        let [a, b] = <[Tm; 2]>::try_from(xs).ok()?;
+                        return Some(ite(a, b, lit(yes)));
+                    }
+                    // Every pair of operands differs.
+                    ("distinct", n) if n > 1 => {
+                        let mut pairs = Vec::new();
+                        for i in 0..n {
+                            for j in i + 1..n {
+                                pairs.push(Tm::PrimApp(Prim::Ne, operands(&[args[i].clone(), args[j].clone()])?));
+                            }
+                        }
+                        return fold(pairs, &|a, b| ite(a, b, lit(no)));
+                    }
+                    ("=", n) if n > 1 => {
+                        let xs = operands(args)?;
+                        let eqs = xs.windows(2).map(|w| Tm::PrimApp(Prim::Eq, w.to_vec())).collect();
+                        return fold(eqs, &|a, b| ite(a, b, lit(no)));
+                    }
+                    ("<" | "<=" | ">" | ">=", 2) => {
+                        let op = match h.as_str() {
+                            "<" => Prim::Lt,
+                            "<=" => Prim::Le,
+                            ">" => Prim::Gt,
+                            _ => Prim::Ge,
+                        };
+                        return Some(Tm::PrimApp(op, operands(args)?));
+                    }
+                    // A negative literal is a value; anything else negated
+                    // is `-`.
+                    ("-", 1) if !matches!(&args[0], Sx::Atom(a) if a.starts_with(|c: char| c.is_ascii_digit())) => {
+                        return Some(Tm::PrimApp(Prim::Neg, vec![model_body(&args[0], Some(&Sort::Int), p, depth, m)?]));
+                    }
+                    ("+" | "-" | "*", n) if n > 1 => {
+                        let op = match h.as_str() {
+                            "+" => Prim::Add,
+                            "-" => Prim::Sub,
+                            _ => Prim::Mul,
+                        };
+                        return all(Some(&Sort::Int))?.into_iter().reduce(|a, b| Tm::PrimApp(op.clone(), vec![a, b]));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Sx::Atom(_) => {}
+    }
+    // A value of the model: a function's is a table of its own.
+    match r {
+        Some(f @ Sort::Fun(..)) => Some(model_fun(x, f, depth + 1, m)),
+        _ => model_value(x, r, m),
+    }
 }
 
 /// An integer in a model.
@@ -2875,7 +3009,9 @@ fn is_hidden(x: &Sx, hide: &HashSet<String>) -> bool {
 fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> String {
     let (shown, strings, arrays) = (q.shown, q.strings, q.arrays);
     let from_list = e.g.defs.iter().position(|d| &*d.module == "std.array" && &*d.name == "from_list").map(|i| crate::core::DefId(i as u32));
-    let m = Shown { g: &e.g, hide, cons: q.cons, from_list };
+    let not = e.g.defs.iter().position(|d| &*d.module == "std.prelude" && &*d.name == "not").map(|i| crate::core::DefId(i as u32));
+    let decls = q.query.lines().filter(|l| l.starts_with("(declare-sort ") || l.starts_with("(declare-datatypes ")).map(|l| format!("{l}\n")).collect();
+    let m = Shown { e, g: &e.g, hide, cons: q.cons, from_list, not, decls };
     let sx = parse_sx(text);
     let Some(Sx::List(pairs)) = sx.first() else { return String::new() };
     let mut found: Vec<(usize, String)> = Vec::new();
@@ -2967,7 +3103,7 @@ mod tests {
             let shown: Vec<_> = shown.into_iter().zip(sorts).map(|((k, n), s)| (k, n, s)).collect();
             let hide: HashSet<String> = ["std.time.Instant".to_string()].into();
             let cons = Default::default();
-            let vars = super::ShownVars { shown: &shown, strings: &[], arrays: &[], cons: &cons };
+            let vars = super::ShownVars { query: "", shown: &shown, strings: &[], arrays: &[], cons: &cons };
             let (_, e) = crate::elaborate("main.ck", "module main\n", &std::env::temp_dir());
             let (e, _) = e.unwrap();
             assert_eq!(super::render_model(&e, model, &vars, &hide), "xs = …, ys = …");
