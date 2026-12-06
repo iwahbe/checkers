@@ -757,11 +757,13 @@ impl Program {
     }
 }
 
-/// How many type parameters function `d` takes before its other arguments.
+/// How many implicit parameters function `d` takes before its other
+/// arguments: a type's own `debug` takes its type's parameters, the
+/// header's dictionaries last (§9.8), as its descriptor holds them.
 pub fn type_params(g: &Globals, d: DefId) -> usize {
     let mut n = 0;
     let mut ty = &g.defs[d.0 as usize].ty;
-    while let Tm::Pi(_, Mult::Zero, crate::core::Icit::Impl, _, b, _) = ty {
+    while let Tm::Pi(_, _, crate::core::Icit::Impl, _, b, _) = ty {
         n += 1;
         ty = b;
     }
