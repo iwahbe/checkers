@@ -187,7 +187,7 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                                                                                                 known~Steps, shapes~List Candidate,
                                                                                                 lengths~Walk, budget~Nat, budget <= lim.work,
                                                                                                 round~Nat, prev~List Nat, r~Outcome c goal lim
-    decreasing (budget, 1)
+    decreasing (budget, 3)
     let c = p.context
     let numbered = number_all c table fresh done budget
     if not numbered.done
@@ -247,46 +247,7 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                             let checked = equality c atoms based.base.graph numbers vals cands.list (if round == 1 then measuring lengths cands.measures else lengths) based.left
                             match checked.found
                                 Consistent      ->
-                                    let a = arithmetic prev checked.graph atoms sorts vals checked.left
-                                    match a.stop
-                                        Some why -> Outcome (Unknown why None) (lim.work - a.left) 0 round
-                                        None     ->
-                                            let f = fresh_of a.steps known [] a.left
-                                            if not f.done
-                                                Outcome (Unknown OutOfWork None) lim.work 0 round
-                                            else if a.conflict and f.steps == []
-                                                # Not expected, as for equality's
-                                                # conflicts (below). A bug if it
-                                                # happens; never an answer.
-                                                Outcome (Unknown (Unsupported "the arithmetic check found only clauses the search already had") None) (lim.work - f.left) 0 round
-                                            else
-                                                # Taken apart, so that the table
-                                                # reaches `fresh_of` unshared.
-                                                match f
-                                                    Fresh found table left _ ->
-                                                        let more = fresh_of checked.instances table [] left
-                                                        if not more.done
-                                                            Outcome (Unknown OutOfWork None) lim.work 0 round
-                                                        else if found != [] or more.steps != []
-                                                            again p goal lim inputs numbered.atoms based.base numbered.backwards more.known cands.list checked.lengths (found ++ more.steps) more.left budget round a.codes
-                                                        else if a.complete
-                                                            let x = in_classes checked.graph checked.lengths.measured [] [] more.left
-                                                            match ended x
-                                                                Some why -> Outcome (Unknown why None) (lim.work - x.left) 0 round
-                                                                None     ->
-                                                                    let d = term_steps c atoms x.left
-                                                                    if not d.done
-                                                                        Outcome (Unknown OutOfWork None) lim.work 0 round
-                                                                    else
-                                                                        let deep = fresh_of (x.steps ++ d.steps) more.known [] d.left
-                                                                        if not deep.done
-                                                                            Outcome (Unknown OutOfWork None) lim.work 0 round
-                                                                        else if deep.steps != []
-                                                                            again p goal lim inputs numbered.atoms based.base numbered.backwards deep.known cands.list checked.lengths deep.steps deep.left budget round a.codes
-                                                                        else
-                                                                            Outcome (Unknown Incomplete None) (lim.work - deep.left) 0 round
-                                                        else
-                                                            Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - more.left) 0 round
+                                    consistent p goal lim inputs numbered.atoms based.base numbered.backwards known cands.list checked atoms sorts vals budget round prev
                                 Short           ->
                                     Outcome (Unknown (Unsupported "an explanation of an equality ran out of fuel") None) (lim.work - checked.left) 0 round
                                 NoWork          -> Outcome (Unknown OutOfWork None) (lim.work - checked.left) 0 round
@@ -316,6 +277,89 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                                                     again p goal lim inputs numbered.atoms based.base numbered.backwards more.known cands.list checked.lengths (found ++ more.steps) more.left budget round prev
             Failed what                   -> Outcome (Unknown (Unsupported ("the search erred: " ++ what)) None) work 0 round
             Exhausted                     -> Outcome (Unknown OutOfWork None) work 0 round
+
+# `rounds` where equality found the assignment consistent: arithmetic, and
+# again with the steps it and equality's instances add that are new;
+# where none is and arithmetic is complete, the length and term steps
+# (`complete`). `table`, `base` and `done` are those `again` takes for the
+# next round. Its own function, as `complete` is, so that each
+# `left <= budget` a call needs follows from a few postconditions, not the
+# whole round's.
+fn consistent p goal lim inputs table base done known shapes checked atoms sorts vals budget round prev -> r : p~Prepared c, goal~Term,
+                                                                                                               lim~Limits, inputs~List Input,
+                                                                                                               table~Atoms, kept c table,
+                                                                                                               base~Base, extends table.terms base.terms,
+                                                                                                               shaped c base.terms base.sides,
+                                                                                                               done~List (List Nat),
+                                                                                                               list.length done
+                                                                                                               == list.length inputs,
+                                                                                                               known~Steps, shapes~List Candidate,
+                                                                                                               checked~Assessed, atoms~Array Term,
+                                                                                                               sorts~Array (Option term.Sort),
+                                                                                                               len sorts == len atoms,
+                                                                                                               vals~Array Bool, budget~Nat,
+                                                                                                               checked.left <= budget,
+                                                                                                               budget <= lim.work, round~Nat,
+                                                                                                               prev~List Nat, r~Outcome c goal lim
+    decreasing (budget, 2)
+    let a = arithmetic prev checked.graph atoms sorts vals checked.left
+    match a.stop
+        Some why -> Outcome (Unknown why None) (lim.work - a.left) 0 round
+        None     ->
+            let f = fresh_of a.steps known [] a.left
+            if not f.done
+                Outcome (Unknown OutOfWork None) lim.work 0 round
+            else if a.conflict and f.steps == []
+                # Not expected, as for equality's conflicts (`rounds`). A
+                # bug if it happens; never an answer.
+                Outcome (Unknown (Unsupported "the arithmetic check found only clauses the search already had") None) (lim.work - f.left) 0 round
+            else
+                # Taken apart, so that the table reaches `fresh_of`
+                # unshared.
+                match f
+                    Fresh found added left _ ->
+                        let more = fresh_of checked.instances added [] left
+                        if not more.done
+                            Outcome (Unknown OutOfWork None) lim.work 0 round
+                        else if found != [] or more.steps != []
+                            again p goal lim inputs table base done more.known shapes checked.lengths (found ++ more.steps) more.left budget round a.codes
+                        else if a.complete
+                            complete p goal lim inputs table base done more.known shapes checked atoms more.left budget round a.codes
+                        else
+                            Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - more.left) 0 round
+
+# `consistent` where nothing else is new: the length steps `in_classes`
+# makes and the term steps, and again with those that are new; else the
+# search is incomplete.
+fn complete p goal lim inputs table base done known shapes checked atoms left budget round prev -> r : p~Prepared c, goal~Term, lim~Limits,
+                                                                                                       inputs~List Input, table~Atoms,
+                                                                                                       kept c table, base~Base,
+                                                                                                       extends table.terms base.terms,
+                                                                                                       shaped c base.terms base.sides,
+                                                                                                       done~List (List Nat),
+                                                                                                       list.length done == list.length inputs,
+                                                                                                       known~Steps, shapes~List Candidate,
+                                                                                                       checked~Assessed, atoms~Array Term,
+                                                                                                       left~Nat, budget~Nat, left <= budget,
+                                                                                                       budget <= lim.work, round~Nat,
+                                                                                                       prev~List Nat, r~Outcome c goal lim
+    decreasing (budget, 1)
+    let c = p.context
+    let x = in_classes checked.graph checked.lengths.measured [] [] left
+    match ended x
+        Some why -> Outcome (Unknown why None) (lim.work - x.left) 0 round
+        None     ->
+            let d = term_steps c atoms x.left
+            if not d.done
+                Outcome (Unknown OutOfWork None) lim.work 0 round
+            else
+                let deep = fresh_of (x.steps ++ d.steps) known [] d.left
+                if not deep.done
+                    Outcome (Unknown OutOfWork None) lim.work 0 round
+                else if deep.steps != []
+                    again p goal lim inputs table base done deep.known shapes checked.lengths deep.steps deep.left budget round prev
+                else
+                    Outcome (Unknown Incomplete None) (lim.work - deep.left) 0 round
 
 # The steps added so far, in a table by `step_hash`, as `Atoms` keeps the
 # atoms: telling a step made again (the datatype pass makes its steps again
