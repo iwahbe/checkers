@@ -465,6 +465,23 @@ impl Known {
         })
     }
 
+    /// The elements of node `id` when it is a whole list, `Cons`es ending
+    /// in `Nil`.
+    fn list_items(&self, g: &Globals, mut id: u32) -> Option<Vec<u32>> {
+        let (cons, nil) = (g.well_known.cons?, g.well_known.nil?);
+        let mut items = Vec::new();
+        loop {
+            match self.node(id) {
+                Node::Con(c, xs) if *c == cons && xs.len() == 2 => {
+                    items.push(xs[0]);
+                    id = xs[1];
+                }
+                Node::Con(c, _) if *c == nil => return Some(items),
+                _ => return None,
+            }
+        }
+    }
+
     /// Node `id` shown as the type checker shows the term it is
     /// (`core::show`), at precedence `p`. Iterative: a value of any depth.
     pub fn show(&self, g: &Globals, id: u32, p: u8) -> String {
@@ -491,7 +508,7 @@ impl Known {
                 Node::Int(n) => out.push_str(&n.to_string()),
                 Node::Big(n) => out.push_str(&n.to_string()),
                 Node::Str(s) => out.push_str(&format!("{s:?}")),
-                Node::Bytes(b) => out.push_str(&format!("b{:?}", String::from_utf8_lossy(b))),
+                Node::Bytes(b) => out.push_str(&checkers_rt::ops::show_bytes(b)),
                 Node::Unit | Node::Erased => out.push_str("()"),
                 Node::Closure(Code::Def(d)) => out.push_str(&g.defs[d.0 as usize].name),
                 Node::Closure(Code::Con(c)) => out.push_str(&g.cons[c.0 as usize].name),
@@ -549,7 +566,17 @@ impl Known {
                 Node::Con(c, xs) => {
                     let ci = &g.cons[c.0 as usize];
                     let mut parts = Vec::new();
-                    if Some(*c) == g.well_known.cons && xs.len() == 2 {
+                    if let Some(items) = self.list_items(g, id) {
+                        // A whole list, as written: `[1, 2]` (§11).
+                        parts.push(Task::Text("["));
+                        for (k, x) in items.into_iter().enumerate() {
+                            if k > 0 {
+                                parts.push(Task::Text(", "));
+                            }
+                            parts.push(Task::Node(x, 0));
+                        }
+                        parts.push(Task::Text("]"));
+                    } else if Some(*c) == g.well_known.cons && xs.len() == 2 {
                         if p > 0 {
                             parts.push(Task::Text("("));
                         }

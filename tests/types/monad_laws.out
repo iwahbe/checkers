@@ -3,6 +3,7 @@ error[E0450]: cannot prove lemma `Monad Clumsy.left_id`
    |
 23 | instance Monad Clumsy
    | ^^^^^^^^^^^^^^^^^^^^^ `bind (pure x) k == k x`
+   = note: counterexample: k = <function>
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `Monad Clumsy.right_id`
@@ -17,6 +18,7 @@ error[E0450]: cannot prove lemma `no_law`
    |
 38 |     ensures bind (bind (pure x) k) h == bind (k x) h
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `bind (bind (pure x) k) h == bind (k x) h`
+   = note: counterexample: k = <function>, h = <function>
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 monad_laws.ck: 3 errors, 0 warnings
