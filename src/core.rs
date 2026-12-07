@@ -983,7 +983,7 @@ pub fn unfold(g: &Globals, v: &Val) -> Option<Val> {
     if let Val::Neutral(Head::Prim(p, args), sp) = v {
         // Evaluate a stuck primitive's arguments to weak-head form and retry it.
         let forced: Vec<Val> = args.iter().map(|a| force(g, a.clone())).collect();
-        let mut r = prim_value(g, p, &forced)?;
+        let mut r = prim_value(g, p, &forced, true)?;
         for e in sp.iter() {
             r = elim(g, r, e.clone());
         }
@@ -1317,13 +1317,21 @@ pub fn field_type(g: &Globals, c: ConId, k: usize) -> FieldType {
 /// compile time (§8.9; `Elab::known_value` runs the rest). `None` if it
 /// reaches no literal.
 pub fn known_lit(g: &Globals, v: Val) -> Option<Lit> {
-    let saved = g.fuel.replace(DEFAULT_FUEL);
-    let r = force(g, v);
-    g.fuel.set(saved);
-    match r {
+    match force_within(g, v) {
         Val::Lit(l) => Some(l),
         _ => None,
     }
+}
+
+/// `force` within `DEFAULT_FUEL` steps of its own, the fuel left
+/// restored after: a value asked for apart from any declaration's
+/// evaluation (a goal or fact the prover asks the value of), so how much
+/// was computed before never changes it.
+pub fn force_within(g: &Globals, v: Val) -> Val {
+    let saved = g.fuel.replace(DEFAULT_FUEL);
+    let r = force(g, v);
+    g.fuel.set(saved);
+    r
 }
 
 /// The value of constant `d` (a `let`) if it is known at compile time:
@@ -1383,6 +1391,24 @@ pub fn force(g: &Globals, v: Val) -> Val {
         return crate::known_cache::force_kept(g, v);
     }
     unfold_all(g, v)
+}
+
+/// `v` with each `match` at its head that waits for its scrutinee's value
+/// (`case` doesn't unfold it) taken: the scrutinee computed (`force`), and
+/// its branch taken, then the next. What is left at the head is no such
+/// `match`: a definition not unfolded (an alias, `Nat`, stays one), a
+/// value, or a `match` on an unknown.
+pub fn force_cases(g: &Globals, v: Val) -> Val {
+    let mut v = force_meta(g, v);
+    loop {
+        let Val::Neutral(h, sp) = &v else { return v };
+        let Some(k) = sp.iter().position(|e| matches!(e, Elim::Case(..))) else { return v };
+        let scrutinee = match force(g, Val::Neutral(h.clone(), Rc::new(sp[..k].to_vec()))) {
+            Val::Neutral(..) => return v,
+            s => s,
+        };
+        v = force_meta(g, sp[k..].iter().fold(scrutinee, |r, e| elim(g, r, e.clone())));
+    }
 }
 
 /// `force` of `v`, whose metas at the head are resolved: computed here,
@@ -1554,6 +1580,14 @@ pub fn pair_parts(x: Vec<Val>, y: Vec<Val>, ty: bool) -> Option<(Vec<Val>, Vec<V
 
 fn proj(g: &Globals, v: Val, i: usize, rest: bool) -> Val {
     match force_meta(g, v) {
+        // Only the last component may be a tuple whose components are this
+        // one's (#673): one before it, or the rest from it, is read without
+        // looking at it.
+        Val::Tuple(vs) if i + 1 < vs.len() => match rest {
+            true => Val::Tuple(vs[i..].into()),
+            false => vs[i].clone(),
+        },
+        Val::Tuple(vs) if rest && i + 1 == vs.len() => vs[i].clone(),
         Val::Tuple(vs) => {
             let vs = flat_parts(g, &vs, false);
             match vs.len() {
@@ -1590,8 +1624,14 @@ fn field(g: &Globals, v: Val, c: ConId, i: usize) -> Val {
     }
 }
 
+// A `match` doesn't unfold its scrutinee either: on a constructor or a
+// literal it takes its branch at once; on anything else it is stuck until
+// something needs its value (`force`, which unfolds the scrutinee's head
+// and takes the branch then). Binding `let b = if walk n == 0 then …`
+// must not run `walk` while checking unless a type needs `b`.
+
 fn case(g: &Globals, v: Val, c: Rc<CaseTm>, env: Env) -> Val {
-    match force(g, v.clone()) {
+    match force_meta(g, v) {
         Val::Con(id, args) => {
             for (cid, n, body) in &c.branches {
                 if *cid == id {
@@ -1625,10 +1665,7 @@ fn case(g: &Globals, v: Val, c: Rc<CaseTm>, env: Env) -> Val {
                 None => Val::Error,
             }
         }
-        f @ Val::Neutral(..) => match stuck_base(g, v, f) {
-            Val::Neutral(h, sp) => with_elim(h, sp, Elim::Case(c, env)),
-            _ => Val::Error,
-        },
+        Val::Neutral(h, sp) => with_elim(h, sp, Elim::Case(c, env)),
         _ => Val::Error,
     }
 }
@@ -1641,11 +1678,15 @@ fn num(v: &Val) -> Option<i128> {
 }
 
 /// Structural equality of closed values; None if it can't be decided yet.
-fn val_eq(g: &Globals, a: &Val, b: &Val) -> Option<bool> {
+/// `forcing`: unfold what is compared (`unfold`, where a value is asked
+/// for); else only what is already a value is compared (`eval`), so `==`
+/// on a call stays stuck until something needs its value.
+fn val_eq(g: &Globals, a: &Val, b: &Val, forcing: bool) -> Option<bool> {
     if let (Val::Known(x), Val::Known(y)) = (a, b) {
         return Some(x.same(y));
     }
-    match (force(g, a.clone()), force(g, b.clone())) {
+    let look = |v: &Val| if forcing { force(g, v.clone()) } else { force_meta(g, v.clone()) };
+    match (look(a), look(b)) {
         (Val::Lit(x), Val::Lit(y)) => Some(x == y),
         (Val::Con(c1, a1), Val::Con(c2, a2)) => {
             if c1 != c2 {
@@ -1653,7 +1694,7 @@ fn val_eq(g: &Globals, a: &Val, b: &Val) -> Option<bool> {
             }
             let np = g.arity_ty(g.cons[c1.0 as usize].ty);
             for (x, y) in a1[np..].iter().zip(&a2[np..]) {
-                match val_eq(g, x, y) {
+                match val_eq(g, x, y, forcing) {
                     Some(true) => {}
                     other => return other,
                 }
@@ -1661,12 +1702,18 @@ fn val_eq(g: &Globals, a: &Val, b: &Val) -> Option<bool> {
             Some(true)
         }
         (Val::Tuple(x), Val::Tuple(y)) => {
-            let (x, y) = (flat_parts(g, &x, false), flat_parts(g, &y, false));
+            let parts = |vs: &[Val]| {
+                flat_parts_by(vs, |v| match look(v) {
+                    Val::Tuple(ws) => Some(ws),
+                    _ => None,
+                })
+            };
+            let (x, y) = (parts(&x), parts(&y));
             if x.len() != y.len() {
                 return None;
             }
             for (a, b) in x.iter().zip(&y) {
-                match val_eq(g, a, b) {
+                match val_eq(g, a, b, forcing) {
                     Some(true) => {}
                     other => return other,
                 }
@@ -1682,7 +1729,7 @@ fn val_eq(g: &Globals, a: &Val, b: &Val) -> Option<bool> {
 /// it further only when conversion checking needs to.
 fn prim(g: &Globals, p: &Prim, orig: Vec<Val>) -> Val {
     let args: Vec<Val> = orig.into_iter().map(|a| force_meta(g, a)).collect();
-    match prim_value(g, p, &args) {
+    match prim_value(g, p, &args, false) {
         Some(v) => v,
         None => Val::Neutral(Head::Prim(p.clone(), args.into()), Rc::new(Vec::new())),
     }
@@ -1697,7 +1744,8 @@ fn big(v: &Val) -> Option<BigInt> {
     }
 }
 
-fn prim_value(g: &Globals, p: &Prim, args: &[Val]) -> Option<Val> {
+/// `forcing`: as `val_eq`'s.
+fn prim_value(g: &Globals, p: &Prim, args: &[Val], forcing: bool) -> Option<Val> {
     let n2 = || Some((num(&args[0])?, num(&args[1])?));
     let b2 = || Some((big(&args[0])?, big(&args[1])?));
     let lit = |n: BigInt| Val::Lit(Lit::int(n));
@@ -1735,8 +1783,8 @@ fn prim_value(g: &Globals, p: &Prim, args: &[Val]) -> Option<Val> {
         Prim::Le => cmp(|o| o.is_le()),
         Prim::Gt => cmp(|o| o.is_gt()),
         Prim::Ge => cmp(|o| o.is_ge()),
-        Prim::Eq => val_eq(g, &args[0], &args[1]).map(|b| g.bool_val(b)),
-        Prim::Ne => val_eq(g, &args[0], &args[1]).map(|b| g.bool_val(!b)),
+        Prim::Eq => val_eq(g, &args[0], &args[1], forcing).map(|b| g.bool_val(b)),
+        Prim::Ne => val_eq(g, &args[0], &args[1], forcing).map(|b| g.bool_val(!b)),
         Prim::Concat => match (&args[0], &args[1]) {
             (Val::Lit(Lit::Str(a)), Val::Lit(Lit::Str(b))) => Some(Val::Lit(Lit::Str(Rc::from(format!("{a}{b}"))))),
             (Val::Lit(Lit::Bytes(a)), Val::Lit(Lit::Bytes(b))) => {
@@ -2598,6 +2646,28 @@ struct NamesCell {
     name: Name,
     len: usize,
     outer: Names,
+    of: Option<Of>,
+}
+
+/// What a local says about one the source doesn't name (`Names::push_of`).
+#[derive(Clone)]
+pub enum Of {
+    /// It is the source's name for the local at this level, one the source
+    /// doesn't name: `t` in `AnyOf t v` for the field `$t` the pattern
+    /// takes apart.
+    Names(usize),
+    /// It is unnamed in the source (`$t`) and is this term, over the
+    /// locals before it: the field `t` of the value matched (`any.t`).
+    Is(Rc<Tm>),
+}
+
+/// How a message shows a local the source doesn't name (`Scope::unnamed`).
+#[derive(Clone)]
+pub enum Unnamed {
+    /// By the local at this level, the name the source gives it.
+    Local(usize),
+    /// As this term over the locals before it.
+    Is(Rc<Tm>),
 }
 
 impl Names {
@@ -2609,7 +2679,42 @@ impl Names {
     }
     pub fn push(&mut self, name: Name) {
         let outer = std::mem::take(self);
-        *self = Names(Some(Rc::new(NamesCell { name, len: outer.len() + 1, outer })));
+        *self = Names(Some(Rc::new(NamesCell { name, len: outer.len() + 1, outer, of: None })));
+    }
+    /// `push`, of a local that names another or is unnamed (`Of`).
+    pub fn push_of(&mut self, name: Name, of: Of) {
+        let outer = std::mem::take(self);
+        *self = Names(Some(Rc::new(NamesCell { name, len: outer.len() + 1, outer, of: Some(of) })));
+    }
+    fn cells(&self) -> impl Iterator<Item = &NamesCell> {
+        std::iter::successors(self.0.as_deref(), |c| c.outer.0.as_deref())
+    }
+    /// How the local at `level`, one the source doesn't name, is shown:
+    /// by the innermost local that names it, else as what it is.
+    pub fn unnamed(&self, level: usize) -> Option<Unnamed> {
+        for c in self.cells() {
+            match &c.of {
+                _ if c.len <= level => return None,
+                Some(Of::Names(l)) if *l == level => return Some(Unnamed::Local(c.len - 1)),
+                Some(Of::Is(t)) if c.len == level + 1 => return Some(Unnamed::Is(t.clone())),
+                _ => {}
+            }
+        }
+        None
+    }
+    /// The names with how each unnamed one is shown, for a message.
+    pub fn scope(&self) -> NameScope {
+        let names = self.to_vec();
+        let mut unnamed: Vec<Option<Unnamed>> = vec![None; names.len()];
+        // Innermost first: the innermost local naming one wins.
+        for c in self.cells() {
+            match &c.of {
+                Some(Of::Names(l)) if unnamed[*l].is_none() => unnamed[*l] = Some(Unnamed::Local(c.len - 1)),
+                Some(Of::Is(t)) if unnamed[c.len - 1].is_none() => unnamed[c.len - 1] = Some(Unnamed::Is(t.clone())),
+                _ => {}
+            }
+        }
+        NameScope { names, unnamed }
     }
     pub fn pop(&mut self) {
         if let Some(c) = &self.0 {
@@ -2689,6 +2794,11 @@ pub trait Scope {
     fn count(&self, x: &str) -> usize {
         (0..self.len()).filter(|l| &**self.name(*l) == x).count()
     }
+    /// How the local at `level`, one the source doesn't name (`$t`), is
+    /// shown, if known: by the name the source gives it, or as what it is.
+    fn unnamed(&self, _level: usize) -> Option<Unnamed> {
+        None
+    }
 }
 
 impl Scope for [Name] {
@@ -2718,6 +2828,25 @@ impl<const N: usize> Scope for [Name; N] {
     }
 }
 
+/// A context's names for a message (`Names::scope`): with how each local
+/// the source doesn't name is shown.
+pub struct NameScope {
+    pub names: Vec<Name>,
+    unnamed: Vec<Option<Unnamed>>,
+}
+
+impl Scope for NameScope {
+    fn len(&self) -> usize {
+        self.names.len()
+    }
+    fn name(&self, level: usize) -> &Name {
+        &self.names[level]
+    }
+    fn unnamed(&self, level: usize) -> Option<Unnamed> {
+        self.unnamed.get(level).cloned().flatten()
+    }
+}
+
 /// A scope with more names inside it.
 pub struct Under<'a, S: Scope + ?Sized>(pub &'a S, pub &'a [Name]);
 
@@ -2733,6 +2862,9 @@ impl<S: Scope + ?Sized> Scope for Under<'_, S> {
     }
     fn at(&self, level: usize) -> Option<u32> {
         if level < self.0.len() { self.0.at(level) } else { None }
+    }
+    fn unnamed(&self, level: usize) -> Option<Unnamed> {
+        if level < self.0.len() { self.0.unnamed(level) } else { None }
     }
     fn count(&self, x: &str) -> usize {
         self.0.count(x) + self.1.iter().filter(|n| &***n == x).count()
@@ -3039,6 +3171,18 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
     match t {
         Tm::Var(i) => {
             let level = ns.len().wrapping_sub(1 + i);
+            // A local of the context the source doesn't name: by the name
+            // it gives it, or as what it is (never `$t`).
+            if level < ns.outer.len() && ns.outer.name(level).starts_with('$') {
+                match ns.outer.unnamed(level) {
+                    Some(Unnamed::Local(k)) => return show_prec(g, ns, &Tm::Var(ns.len() - 1 - k), p),
+                    Some(Unnamed::Is(t)) => {
+                        let by = ns.len() - level;
+                        return show_prec(g, ns, &rename_free(&t, 0, &|j| j + by), p);
+                    }
+                    None => {}
+                }
+            }
             match ns.get(*i) {
                 // A local of the context (not one bound inside `t`).
                 Some(n) if ns.mark_locals && level < ns.outer.len() => local(ns.outer, level, n),

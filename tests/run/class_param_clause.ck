@@ -38,13 +38,13 @@ instance Chain List
 fn pairs mx my -> r : Chain m, mx~m a, my~m b, r~m (a, b)
     chain mx (\x -> chain my (\y -> point (x, y)))
 
-fn none_yet -> r : r~Option Int
-    None
+fn half n -> r : n~Int, r~Option Int
+    if n % 2 == 0 then Some (n / 2) else None
 
 export fn main args sys -> code
     do
         let System { term } = sys
-        terminal.print_line (debug (pairs (Some 1) (Some "a"))) term
-        terminal.print_line (debug (pairs none_yet (Some True))) term
+        terminal.print_line (debug (pairs (half 2) (Some "a"))) term
+        terminal.print_line (debug (pairs (half 3) (Some True))) term
         terminal.print_line (debug (pairs [1, 2] ["a", "b"])) term
         pure Success

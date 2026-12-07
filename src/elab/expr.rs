@@ -3725,8 +3725,9 @@ impl Elab {
                         }
                         None => format!("its members are `{}`", names.join("`, `")),
                     };
+                    let member = self.mark_written(&cur, &name.name, false, &[]);
                     self.err(
-                        Diagnostic::error("E0206", format!("class `{}` has no function or lemma `{}`", self.named_ty(tid), name.name), name.span)
+                        Diagnostic::error("E0206", format!("class `{}` has no function or lemma `{member}`", self.named_ty(tid)), name.span)
                             .with_help(help),
                     );
                     (Tm::Error, Val::Error)

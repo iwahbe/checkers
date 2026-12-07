@@ -226,7 +226,7 @@ impl Elab {
     /// What a type that can't be compared is, or contains: "it is a
     /// function type", "it contains a capability, `Term`", "it has a ghost
     /// field `tag` is ghost, …".
-    fn why_not(&self, names: &[Name], lvl: usize, ty: &Val, bad: &Val) -> String {
+    fn why_not<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, ty: &Val, bad: &Val) -> String {
         let shown = || crate::core::show_marked(&self.g, names, &quote(&self.g, lvl, bad));
         let same = tm_eq(&quote(&self.g, lvl, ty), &quote(&self.g, lvl, bad));
         let (what, ghost) = match self.force(bad) {
@@ -255,7 +255,7 @@ impl Elab {
     }
 
     /// Why a type holding `t` (`Bad::Unsure`) can't be compared.
-    fn unsure_why(&self, names: &[Name], lvl: usize, t: &Val) -> String {
+    fn unsure_why<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, t: &Val) -> String {
         let shown = crate::core::show_marked(&self.g, names, &quote(&self.g, lvl, t));
         format!("it holds `{shown}`, whose parts' types are computed from its arguments at every depth, so whether one is a function can't be known")
     }
@@ -263,7 +263,7 @@ impl Elab {
     /// Why a type holding `t` (`Bad::Unknown`), a type computed from a
     /// value, can't be compared: "its field `v` has type `ty b`, computed
     /// from its field `b`, …".
-    fn unknown_why(&self, names: &[Name], lvl: usize, ty: &Val, t: &Val, origin: &Option<Rc<reach::Origin>>) -> String {
+    fn unknown_why<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, ty: &Val, t: &Val, origin: &Option<Rc<reach::Origin>>) -> String {
         let same = |v: &Val| tm_eq(&quote(&self.g, lvl, &self.force(ty)), &quote(&self.g, lvl, &self.force(v)));
         let shown = |v: &Val| crate::core::show_marked(&self.g, names, &quote(&self.g, lvl, v));
         let Some(o) = origin else {
@@ -324,7 +324,7 @@ impl Elab {
 
     /// Why `ty`, holding the bad type `bad`, can't be compared: "it is a
     /// function type", "it contains `a`, which could be a function type".
-    fn bad_why(&self, names: &[Name], lvl: usize, ty: &Val, bad: &Bad) -> String {
+    fn bad_why<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, ty: &Val, bad: &Bad) -> String {
         match bad {
             Bad::NoEq(f) => self.why_not(names, lvl, ty, f),
             Bad::Unknown(t, o) => self.unknown_why(names, lvl, ty, t, o),
@@ -383,7 +383,7 @@ impl Elab {
 
     /// Why `Eq` wasn't found for `ty` (at level `lvl`), as an E0284 for it
     /// says after the type: ": it is a function type". Empty if not known.
-    pub(super) fn eq_missing_why(&mut self, names: &[Name], lvl: usize, ty: &Val) -> String {
+    pub(super) fn eq_missing_why<S: crate::core::Scope + ?Sized>(&mut self, names: &S, lvl: usize, ty: &Val) -> String {
         let Some((t, bad)) = self.eq_missing.take() else { return String::new() };
         if !tm_eq(&quote(&self.g, lvl, &self.force(&t)), &quote(&self.g, lvl, &self.force(ty))) {
             return String::new();
@@ -450,7 +450,7 @@ impl Elab {
         };
         // The names in scope, only for a message: copying them at every
         // comparison would take time growing with the square of the locals.
-        let names = d.names.to_vec();
+        let names = d.names.scope();
         let shown = crate::core::show_marked(&self.g, &names, &quote(&self.g, d.lvl, &d.ty));
         let why = self.bad_why(&names, d.lvl, &d.ty, &bad);
         let mut diag = Diagnostic::error("E0263", format!("{} can't compare `{shown}`: {why}", d.what), d.span).with_label(format!("has type `{shown}`"));
@@ -653,7 +653,7 @@ impl Elab {
 
     /// Why a type holding `t` (`Bad::Var`), headed by a variable, can't
     /// be compared.
-    fn var_why(&self, names: &[Name], lvl: usize, ty: &Val, t: &Val) -> String {
+    fn var_why<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, ty: &Val, t: &Val) -> String {
         if tm_eq(&quote(&self.g, lvl, &self.force(ty)), &quote(&self.g, lvl, &self.force(t))) {
             "it could be a function type".to_string()
         } else {

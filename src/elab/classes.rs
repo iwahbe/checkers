@@ -384,6 +384,11 @@ fn assoc_field_name(name: &str) -> String {
     format!("${name}")
 }
 
+/// A class of the module being checked, waiting for its record to be
+/// registered: its name, parameters, members, name's span, and the clauses
+/// on its parameters (#1272).
+pub type PendingClass = (String, Vec<String>, Vec<ClassMember>, Span, Vec<Expr>);
+
 /// The head of an instance's type.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum HeadKey {
@@ -3118,7 +3123,7 @@ impl Elab {
                 let shown: Vec<String> = path.iter().map(|t| format!("`{}`", self.named_ty(*t))).collect();
                 let at = supers.first().map(|e| e.span).unwrap_or(*span);
                 let me = self.mark_written(&cur, name, true, &[]);
-                let how = if path.len() == 2 { format!("{me} has a clause of itself") } else { format!("the clauses go round: {}", shown.join(" holds ")) };
+                let how = if path.len() == 2 { format!("`{me}` has a clause of itself") } else { format!("the clauses go round: {}", shown.join(" holds ")) };
                 self.err(
                     Diagnostic::error("E0375", format!("class `{me}` holds itself through the clauses on its parameters"), at)
                         .with_label(how)
@@ -4107,7 +4112,7 @@ impl Elab {
             .tys
             .iter()
             .map(|t| {
-                let s = crate::core::show_marked(&self.g, &r.names.to_vec(), &quote(&self.g, r.lvl, t));
+                let s = crate::core::show_marked(&self.g, &r.names.scope(), &quote(&self.g, r.lvl, t));
                 if s.contains(' ') {
                     format!("({s})")
                 } else {
@@ -4340,10 +4345,10 @@ impl Elab {
                         .map(|t| match self.force(t) {
                             // `\y -> List y` is `List`.
                             Val::Lam(_, _, _, c) => match self.force(&apply_closure(&self.g, &c, Val::var(r.lvl))) {
-                                Val::TyCon(t, args) if args.len() == 1 => self.g.tys[t.0 as usize].name.to_string(),
-                                _ => crate::core::show_marked(&self.g, &r.names.to_vec(), &quote(&self.g, r.lvl, t)),
+                                Val::TyCon(t, args) if args.len() == 1 => self.named_ty(t),
+                                _ => crate::core::show_marked(&self.g, &r.names.scope(), &quote(&self.g, r.lvl, t)),
                             },
-                            _ => crate::core::show_marked(&self.g, &r.names.to_vec(), &quote(&self.g, r.lvl, t)),
+                            _ => crate::core::show_marked(&self.g, &r.names.scope(), &quote(&self.g, r.lvl, t)),
                         })
                         .collect();
                     let args: Vec<String> = shown.iter().map(|s| if s.contains(' ') { format!("({s})") } else { s.clone() }).collect();
@@ -4368,7 +4373,7 @@ impl Elab {
                             },
                             _ => None,
                         };
-                        (self.eq_missing_why(&r.names.to_vec(), r.lvl, &tys[0]), help)
+                        (self.eq_missing_why(&r.names.scope(), r.lvl, &tys[0]), help)
                     } else {
                         (String::new(), None)
                     };
@@ -4518,10 +4523,7 @@ impl Elab {
                 // class's type with a base type and others (#360), now
                 // that its dictionary is known.
                 Ok(()) if directed.is_some() && (self.based_inside(&a, l) || self.based_inside(&b, l)) => {
-                    let mut cx = Cx::default();
-                    for n in names.to_vec() {
-                        cx.bind(&n, Val::Error, Mult::Zero);
-                    }
+                    let cx = Cx::of_names(&names);
                     match self.refined_mismatch(&cx, &a, &b, span) {
                         Some(g) => self.report_gained(&cx, &a, &b, &g, span, "this expression"),
                         None => self.check_based(&cx, &a, Some(&b), span),
@@ -4535,8 +4537,8 @@ impl Elab {
                     self.waiting_late.push((l, a, b, span, names, directed));
                 }
                 Err(_) => {
-                    let e = crate::core::show_marked(&self.g, &names.to_vec(), &self.reduce_assoc(l, &quote(&self.g, l, &a)));
-                    let f = crate::core::show_marked(&self.g, &names.to_vec(), &self.reduce_assoc(l, &quote(&self.g, l, &b)));
+                    let e = crate::core::show_marked(&self.g, &names.scope(), &self.reduce_assoc(l, &quote(&self.g, l, &a)));
+                    let f = crate::core::show_marked(&self.g, &names.scope(), &self.reduce_assoc(l, &quote(&self.g, l, &b)));
                     let mut d = Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{f}`"), span);
                     // Expected and found, at what was checked.
                     if let Some(what) = &directed {

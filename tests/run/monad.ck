@@ -13,9 +13,24 @@ enum Outcome e a : e~Type, a~Type
     Fine x : x~a
     Bad x  : x~e
 
-instance Monad (Outcome e)
+instance Functor (Outcome e)
+    fn fmap g mx
+        match mx
+            Fine x -> Fine (g x)
+            Bad e  -> Bad e
+
+instance Applicative (Outcome e)
     fn pure x
         Fine x
+    fn map2 g ma mb
+        match ma
+            Bad e  -> Bad e
+            Fine x ->
+                match mb
+                    Bad e  -> Bad e
+                    Fine y -> Fine (g x y)
+
+instance Monad (Outcome e)
     fn bind mx k
         match mx
             Fine x -> k x
@@ -25,9 +40,17 @@ instance Monad (Outcome e)
 record Box a
     value~a
 
-instance Monad Box
+instance Functor Box
+    fn fmap g mx
+        Box (g mx.value)
+
+instance Applicative Box
     fn pure x
         Box x
+    fn map2 g ma mb
+        Box (g ma.value mb.value)
+
+instance Monad Box
     fn bind mx k -> r : mx~Box a, k~own (a -> Box b), r~Box b
         k mx.value
 

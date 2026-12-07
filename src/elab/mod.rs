@@ -315,6 +315,9 @@ impl Scope for Cx {
     fn count(&self, x: &str) -> usize {
         self.named.get(x).map_or(0, |ls| ls.len())
     }
+    fn unnamed(&self, level: usize) -> Option<crate::core::Unnamed> {
+        if self.locals[level].name.starts_with('$') { self.names.unnamed(level) } else { None }
+    }
 }
 
 impl Cx {
@@ -363,8 +366,30 @@ impl Cx {
     /// `define`, by term `def` (over the locals before it) whose value is `val`.
     pub fn define_by(&mut self, name: &str, ty: Val, val: Val, mult: Mult, def: Tm) -> usize {
         let l = self.define(name, ty, val, mult);
-        self.locals[l].def = Some(Rc::new(def));
+        let def = Rc::new(def);
+        // One the source doesn't name is shown as its definition.
+        if name.starts_with('$') {
+            self.say_of(l, crate::core::Of::Is(def.clone()));
+        }
+        self.locals[l].def = Some(def);
         l
+    }
+    /// A context of locals only named, `names` (a context's, kept for a
+    /// later message), of no known type or value.
+    pub fn of_names(names: &Names) -> Cx {
+        let mut cx = Cx::default();
+        for n in names.to_vec() {
+            cx.bind(&n, Val::Error, Mult::Zero);
+        }
+        cx.names = names.clone();
+        cx
+    }
+    /// The innermost local, at `l`, names another or is unnamed
+    /// (`crate::core::Of`): how a message shows one the source doesn't name.
+    pub fn say_of(&mut self, l: usize, of: crate::core::Of) {
+        debug_assert_eq!(l + 1, self.lvl());
+        self.names.pop();
+        self.names.push_of(self.locals[l].name.clone(), of);
     }
     pub fn pop(&mut self) {
         let n = self.lvl().saturating_sub(1);
@@ -1458,7 +1483,7 @@ pub struct Elab {
     /// Those waiting for an instance's dictionary to be elaborated (#146).
     pub waiting_late: Vec<(usize, Val, Val, Span, Names, Option<String>)>,
     /// This module's classes, until their types are registered.
-    pub pending_classes: Vec<(String, Vec<String>, Vec<ast::ClassMember>, Span, Vec<ast::Expr>)>,
+    pub pending_classes: Vec<classes::PendingClass>,
     /// How many clauses on its parameters each class of this module has
     /// (#1272): its instances' dictionaries hold one field for each.
     pub local_class_supers: HashMap<String, usize>,
@@ -1897,7 +1922,7 @@ impl Elab {
             }
             match crate::core::unfold(&self.g, &v) {
                 Some(u) => {
-                    let u = crate::core::force_meta(&self.g, u);
+                    let u = crate::core::force_cases(&self.g, u);
                     // Stuck on an unknown: keep the application, as written.
                     if matches!(&u, Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, Elim::Case(..)))) {
                         break;
@@ -4554,7 +4579,7 @@ impl Elab {
                     _ if self.g.reads_type_field(&t) => declared,
                     _ => quote(&self.g, d.lvl, &t),
                 };
-                let shown = crate::core::show_marked(&self.g, &d.names.to_vec(), &shown_tm);
+                let shown = crate::core::show_marked(&self.g, &d.names.scope(), &shown_tm);
                 let s = |n: &str| self.std_named(n);
                 let need = match d.kind {
                     OpClass::Numeric => format!("numbers (`{}` or `{}`)", s("Nat"), s("Int")),
@@ -4565,7 +4590,7 @@ impl Elab {
                 // A number where a class's type with a base type is expected
                 // (#360): its values are numbers, but not every number.
                 if let (Some(base), true) = (crate::core::class_type_base(&self.g, &t), d.what == "a number literal") {
-                    let b = crate::core::show_marked(&self.g, &d.names.to_vec(), &quote(&self.g, d.lvl, &base));
+                    let b = crate::core::show_marked(&self.g, &d.names.scope(), &quote(&self.g, d.lvl, &base));
                     failed.push((
                         d.span,
                         shown.clone(),
