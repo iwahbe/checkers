@@ -37,8 +37,8 @@ instance Applicative Io
             have monad.walk_def g xs
     lemma traverse_cons g xs x rest
         proof
-            have monad.walk_def g xs
-            have monad.walk_def g rest
+            have traverse g rest == monad.walk g rest []
+            have monad.walk_cons g xs x rest
     lemma map2_pure_left g x act
         proof
             __builtin
@@ -132,8 +132,8 @@ instance Applicative (IoResult e)
             have monad.walk_def g xs
     lemma traverse_cons g xs x rest
         proof
-            have monad.walk_def g xs
-            have monad.walk_def g rest
+            have traverse g rest == monad.walk g rest []
+            have monad.walk_cons g xs x rest
     lemma map2_pure_left g x my
         proof
             have monad.map2_pure_left_bind g x my

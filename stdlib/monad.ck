@@ -167,8 +167,8 @@ instance Applicative Option
             have walk_def g xs
     lemma traverse_cons g xs x rest
         proof
-            have walk_def g xs
-            have walk_def g rest
+            have traverse g rest == walk g rest []
+            have walk_cons g xs x rest
 
 instance Monad Option
     transparent fn bind mx k
@@ -195,8 +195,8 @@ instance Applicative (Result e)
             have walk_def g xs
     lemma traverse_cons g xs x rest
         proof
-            have walk_def g xs
-            have walk_def g rest
+            have traverse g rest == walk g rest []
+            have walk_cons g xs x rest
 
 instance Monad (Result e)
     transparent fn bind mx k
@@ -228,11 +228,11 @@ instance Applicative List
         collect (\fy fys -> map2 (\y ys -> y :: ys) fy fys) g (elems xs []) [[]]
     lemma traverse_nil g xs
         proof
-            have default_def (\fy fys -> map2 (\y ys -> y :: ys) fy fys) g xs [[]]
+            have strict_def (\fy fys -> map2 (\y ys -> y :: ys) fy fys) g xs [[]]
     lemma traverse_cons g xs x rest
         proof
-            have default_def (\fy fys -> map2 (\y ys -> y :: ys) fy fys) g xs [[]]
-            have default_def (\fy fys -> map2 (\y ys -> y :: ys) fy fys) g rest [[]]
+            have traverse g rest == collect (\fy fys -> map2 (\y ys -> y :: ys) fy fys) g (elems rest []) [[]]
+            have strict_cons (\fy fys -> map2 (\y ys -> y :: ys) fy fys) g xs x rest [[]]
 
 # Every way of choosing: `bind xs k` is the lists `k` gives for each
 # element, in order, appended.
@@ -309,6 +309,16 @@ lemma flat_map_assoc xs k h : xs~List a, k~(a -> List b), h~(b -> List c)
 export fn sequence xs -> r : Applicative m, Seq s, xs~s, Seq.Elem s == m b, r~m (List b)
     traverse (\x -> x) xs
 
+# `traverse_nil` and `traverse_cons` as one statement.
+lemma traverse_def g xs : Applicative f, Seq s, g~(Seq.Elem s -> f b), xs~s
+    ensures traverse g xs == match xs
+        []        -> pure []
+        x :: rest -> map2 (\y ys -> y :: ys) (g x) (traverse g rest)
+    proof
+        match xs
+            []        -> have Applicative.traverse_nil g xs
+            x :: rest -> have Applicative.traverse_cons g xs x rest
+
 # At `Option`: `Some` of each element's value while every element gives
 # one, else `None`.
 export lemma traverse_option g xs : Seq s, g~(Seq.Elem s -> Option b), xs~s
@@ -322,10 +332,10 @@ export lemma traverse_option g xs : Seq s, g~(Seq.Elem s -> Option b), xs~s
                         Some ys -> Some (y :: ys)
                         None    -> None
     proof
+        have traverse_def g xs
         match xs
-            []        -> have Applicative.traverse_nil g xs
+            []        -> auto
             x :: rest ->
-                have Applicative.traverse_cons g xs x rest
                 match g x
                     None   -> auto
                     Some _ ->
@@ -346,10 +356,10 @@ export lemma traverse_result g xs : Seq s, g~(Seq.Elem s -> Result e b), xs~s
                         Ok ys -> Ok (y :: ys)
                         Err e -> Err e
     proof
+        have traverse_def g xs
         match xs
-            []        -> have Applicative.traverse_nil g xs
+            []        -> auto
             x :: rest ->
-                have Applicative.traverse_cons g xs x rest
                 match g x
                     Err _ -> auto
                     Ok _  ->
@@ -372,9 +382,15 @@ fn collect cons g ys acc -> r : cons~(f b -> f (List b) -> f (List b)), g~(a -> 
         []        -> acc
         y :: rest -> collect cons g rest (cons (g y) acc)
 
+# The strict loop at a sequence of a first element and a rest.
+lemma strict_cons cons g xs x rest a : Seq s, cons~(f b -> f (List b) -> f (List b)), g~(Seq.Elem s -> f b), xs~s, x~Seq.Elem s, rest~s, a~f (List b), Seq.uncons xs == Some (x, rest)
+    ensures collect cons g (elems xs []) a == cons (g x) (collect cons g (elems rest []) a)
+    proof
+        have strict_def cons g xs a
+
 # The strict loop is `traverse`'s value (`traverse_nil`, `traverse_cons`), with `map2` of `::` as
 # `cons` and `pure []` as `a`.
-lemma default_def cons g xs a : Seq s, cons~(f b -> f (List b) -> f (List b)), g~(Seq.Elem s -> f b), xs~s, a~f (List b)
+lemma strict_def cons g xs a : Seq s, cons~(f b -> f (List b) -> f (List b)), g~(Seq.Elem s -> f b), xs~s, a~f (List b)
     ensures collect cons g (elems xs []) a == match xs
         []        -> a
         x :: rest -> cons (g x) (collect cons g (elems rest []) a)
@@ -477,6 +493,12 @@ lemma walk_nil g xs : Monad m, Seq s, g~(Seq.Elem s -> m b), xs~s
         have onto_nil_all g xs
         have bind_ext (chain g xs) (\ys -> pure (onto [] ys)) (\ys -> pure ys)
         have Monad.right_id (chain g xs)
+
+# The loop at a sequence of a first element and a rest.
+internal lemma walk_cons g xs x rest : Monad m, Seq s, g~(Seq.Elem s -> m b), xs~s, x~Seq.Elem s, rest~s, Seq.uncons xs == Some (x, rest)
+    ensures walk g xs [] == map2 (\y ys -> y :: ys) (g x) (walk g rest [])
+    proof
+        have walk_def g xs
 
 # The loop from nothing is `traverse`'s value (`traverse_nil`,
 # `traverse_cons`): `traverse` at a monad.
