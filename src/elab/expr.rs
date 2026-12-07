@@ -1063,6 +1063,10 @@ impl Elab {
                 self.pending_inst = Some((d, span));
                 (Tm::Def(d), eval(&self.g, &empty, &ty))
             }
+            // Left unchecked by a cycle, which E0225 reports: what its
+            // values hold is unknown.
+            Sym::Ty(t) if self.cycle_tys.contains(&t) => (Tm::Error, Val::Error),
+            Sym::Con(c) if self.cycle_tys.contains(&self.g.cons[c.0 as usize].ty) => (Tm::Error, Val::Error),
             Sym::Ty(t) => {
                 let ti = &self.g.tys[t.0 as usize];
                 // Its header's dictionaries (#385) are implicit, found where
@@ -3751,10 +3755,11 @@ impl Elab {
                     let names: Vec<String> =
                         fields.iter().filter(|f| f.2 == Icit::Expl).map(|f| format!("`{}`", f.0)).collect();
                     let tname = self.named_ty(tid);
-                    self.err(
-                        Diagnostic::error("E0207", format!("record `{tname}` has no field `{}`", name.name), name.span)
-                            .with_help(format!("its fields are {}", names.join(", "))),
-                    );
+                    let mut d = Diagnostic::error("E0207", format!("record `{tname}` has no field `{}`", name.name), name.span);
+                    if !names.is_empty() {
+                        d = d.with_help(format!("its fields are {}", names.join(", ")));
+                    }
+                    self.err(d);
                     return (Tm::Error, Val::Error);
                 };
                 self.index_global(name.span, index::Target::Field(cid, idx));

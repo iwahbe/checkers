@@ -49,6 +49,8 @@ pub struct Plan {
     pub groups: Vec<Vec<Node>>,
     /// Each a chain of declaration indices, first = last.
     pub cycles: Vec<Vec<usize>>,
+    /// The declarations a cycle leaves unchecked: those of its groups.
+    pub unchecked: Vec<usize>,
 }
 
 /// `dicts`: the declarations building instances' dictionaries (#615), each
@@ -301,7 +303,7 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
         sccs.extend(tarjan(&ordered, &inner));
     }
     let is_alias = |n: &Node| matches!(n, Node::Head(k) if matches!(m.decls[*k].kind, DeclKind::Alias { .. }));
-    let mut plan = Plan { groups: Vec::new(), cycles: Vec::new() };
+    let mut plan = Plan { groups: Vec::new(), cycles: Vec::new(), unchecked: Vec::new() };
     for mut scc in sccs {
         // The dictionaries' node only stands for its edges.
         let with_dicts = scc.clone();
@@ -334,6 +336,8 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
         // quietly, rather than repeating the error.
         if all_types || !cyclic {
             plan.groups.push(scc);
+        } else {
+            plan.unchecked.extend(scc.iter().map(|n| n.decl()));
         }
     }
     plan

@@ -1539,6 +1539,10 @@ pub struct Elab {
     /// Instances' functions: the class's specification is theirs, so they
     /// go into their dictionary without it (#615).
     pub inst_fns: HashSet<DefId>,
+    /// Types a dependency cycle left unchecked (E0225): their constructors'
+    /// fields are unknown, so a use of one, or of a constructor of one, has
+    /// no type, quietly, rather than repeating the error.
+    pub cycle_tys: HashSet<TyId>,
     /// Each instance member's dictionary function.
     pub inst_member_of: HashMap<DefId, DefId>,
     /// Instances, by class and the head of their type.
@@ -1767,6 +1771,7 @@ impl Elab {
             decl_origin: Vec::new(),
             class_methods: HashSet::new(),
             inst_fns: HashSet::new(),
+            cycle_tys: HashSet::new(),
             class_lemmas: HashSet::new(),
             dict_defs: HashSet::new(),
             inst_member_of: HashMap::new(),
