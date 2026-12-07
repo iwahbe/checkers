@@ -70,7 +70,7 @@ impl Elab {
                 _ => {
                     if let Some((callee, span)) = inst {
                         if !args.is_empty() {
-                            self.insts.push(Inst { caller: self.cur_fn, callee, args, lvl: cx.lvl(), names: cx.names(), span });
+                            self.insts.push(Inst { caller: self.cur_fn, callee, args, lvl: cx.lvl(), names: cx.names(), described: cx.described.to_vec(), span });
                         }
                     }
                     return (t, ty);
@@ -183,7 +183,13 @@ impl Elab {
         // An implicit Π expected and a non-lambda given: insert an implicit lambda.
         if let Val::Pi(x, m, Icit::Impl, a, c, _) = &exp {
             let v = Val::var(cx.lvl());
+            // A type variable of the value's own: each call passes its
+            // descriptor (§9.11).
+            let described = crate::core::is_type_former(&quote(&self.g, cx.lvl(), a));
             cx.bind(x, (**a).clone(), *m);
+            if described {
+                cx.described.push(cx.lvl() - 1);
+            }
             let body_ty = apply_closure(&self.g, c, v);
             self.poly_use = matches!(e.kind, ExprKind::Var(_) | ExprKind::Con(_) | ExprKind::Field(..));
             let t = self.check(cx, e, &body_ty, tail);

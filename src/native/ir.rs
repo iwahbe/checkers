@@ -242,6 +242,12 @@ impl<'g> Compiler<'g> {
                 }
                 known.reverse();
                 let spine: Vec<(&Rc<Tm>, Mult)> = known.iter().map(|(a, m)| (a, *m)).collect();
+                // A dictionary's field called: its function's own type
+                // variables, as the class's function passes them (§9.8).
+                let field_params = match h {
+                    Tm::Field(_, c, i, _) => Some(self.field_type_params(*c, *i)),
+                    _ => None,
+                };
                 // A value stored as its one field, that field read: the value.
                 let h = stored(self.g, h);
                 let head = match h {
@@ -334,7 +340,7 @@ impl<'g> Compiler<'g> {
                 // type's descriptor (#170).
                 let described = match h {
                     Tm::Def(d) => self.g.well_known.desc_params.get(d),
-                    _ => None,
+                    _ => field_params.as_ref(),
                 };
                 let put = |k: usize| copy.as_ref().is_some_and(|c| c.put.get(k).copied().unwrap_or(false));
                 let gone = |k: usize| copy.as_ref().is_some_and(|c| c.gone.get(k).copied().unwrap_or(false));
@@ -647,6 +653,23 @@ impl<'g> Compiler<'g> {
 
     fn dict_type_field(&self, c: crate::core::ConId, k: usize) -> bool {
         self.g.is_dict_type_field(c, k)
+    }
+
+    /// The positions of the implicit type variables field `k` of
+    /// constructor `c` takes, a polymorphic function (a dictionary's field
+    /// for a class's function, §9.8): each is given its descriptor.
+    fn field_type_params(&self, c: crate::core::ConId, k: usize) -> std::collections::BTreeSet<usize> {
+        let mut out = std::collections::BTreeSet::new();
+        let mut t = &self.g.cons[c.0 as usize].fields[k].3;
+        let mut n = 0;
+        while let Tm::Pi(_, _, icit, dom, body, _) = t {
+            if *icit == Icit::Impl && crate::core::is_type_former(dom) {
+                out.insert(n);
+            }
+            t = body;
+            n += 1;
+        }
+        out
     }
 
     /// `f`, computing a type in this code as its module sees it: its own

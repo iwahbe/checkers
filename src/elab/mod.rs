@@ -295,6 +295,11 @@ pub struct Cx {
     /// variables (#635): the goal's fresh values, at which a `forall` in
     /// scope is given (#912).
     pub goal_vars: Vec<usize>,
+    /// The levels of the type variables of polymorphic values being built
+    /// (a dictionary's field for a class's function with type variables of
+    /// its own, §9.8), in order: each call passes their descriptors (§9.11),
+    /// as it does a function's type parameters.
+    pub described: PVec<usize>,
 }
 
 impl Scope for Cx {
@@ -405,6 +410,9 @@ impl Cx {
         self.locals.truncate(n);
         while self.bound.last().is_some_and(|l| *l >= n) {
             self.bound.pop();
+        }
+        while self.described.last().is_some_and(|l| *l >= n) {
+            self.described.pop();
         }
         // In order of the levels they were added at.
         while self.facts.last().is_some_and(|(l, _)| *l > n) {
@@ -530,6 +538,9 @@ pub struct Inst {
     pub args: Vec<Val>,
     pub lvl: usize,
     pub names: Names,
+    /// The levels of type variables, other than the caller's parameters,
+    /// whose descriptors the caller is given (`Cx::described`).
+    pub described: Vec<usize>,
     pub span: Span,
 }
 
@@ -1532,6 +1543,9 @@ pub struct Elab {
     pub decl_origin: Vec<classes::Origin>,
     /// Classes' functions: their postconditions are the instances' to prove.
     pub class_methods: HashSet<DefId>,
+    /// The class's functions whose own type variables are described (§9.11),
+    /// once their bodies are known (`resolve_descs`).
+    pub class_methods_described: HashSet<DefId>,
     /// Classes' lemmas: assumed, each instance proving them.
     pub class_lemmas: HashSet<DefId>,
     /// Functions building an instance's dictionary.
@@ -1770,6 +1784,7 @@ impl Elab {
             local_names: HashMap::new(),
             decl_origin: Vec::new(),
             class_methods: HashSet::new(),
+            class_methods_described: HashSet::new(),
             inst_fns: HashSet::new(),
             cycle_tys: HashSet::new(),
             class_lemmas: HashSet::new(),
