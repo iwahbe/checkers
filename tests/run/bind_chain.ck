@@ -14,7 +14,7 @@ import std.terminal (Term)
 import std.hint (blackbox)
 
 # An action: a function of `()`, stored as its one field. (`main` names
-# `Monad.pure`: this module's `pure` is `Act`'s.)
+# `Applicative.pure`: this module's `pure` is `Act`'s.)
 record Act a
     run~(Unit -> a)
 
@@ -52,4 +52,4 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         line (by_binds (blackbox 10)) sys.term
         line (direct (blackbox 1)) sys.term
         line (direct (blackbox 10)) sys.term
-        Monad.pure Success
+        Applicative.pure Success
