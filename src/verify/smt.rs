@@ -6735,9 +6735,11 @@ impl<'a> Builder<'a> {
                 // functions, `Seq s` of `Seq (Wrap s)`): the value it is,
                 // so the instance's functions are read from the instance,
                 // not from a dictionary built of them.
-                // Its key has a slot for it (`slots`).
+                // Its key has a slot for it (`slots`). One Z3 can't see
+                // into (a class over a type constructor, M25) too: a blanket
+                // instance's context (#1256).
                 if let Tm::Var(i) = self.zonk(env.len(), a) {
-                    if let Ok(Ent::Term(t, s @ Sort::Data(..))) = self.resolve(env, i) {
+                    if let Ok(Ent::Term(t, s @ (Sort::Data(..) | Sort::Unin(..)))) = self.resolve(env, i) {
                         parts.push(SLOT.to_string());
                         ents.push(Ent::Term(SLOT.to_string(), s.clone()));
                         values.push((t, s));
