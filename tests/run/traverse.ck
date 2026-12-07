@@ -1,5 +1,7 @@
 # `traverse` and `sequence` at each monad of the standard library, over a
-# list, a string and an array, and `map2` and `pure` at a type parameter.
+# list, a string and an array, `map2` and `pure` at a type parameter, and
+# `traverse`'s default at a program's own applicative, its laws proved with
+# nothing written.
 module traverse
 
 import std.system (System, ExitCode)
@@ -37,6 +39,20 @@ fn say_ok n term -> r : n~Int, term~Term, r~IoResult String Int
     else
         io.lift (say n term)
 
+# A value in a box: an applicative that takes `traverse`'s default.
+record Box a
+    value~a
+
+instance Functor Box
+    fn fmap g bx
+        Box (g bx.value)
+
+instance Applicative Box
+    fn pure x
+        Box x
+    fn map2 g ba bb
+        Box (g ba.value bb.value)
+
 # The sum of two computations, at any applicative.
 fn add x y -> r : Applicative m, x~m Int, y~m Int, r~m Int
     map2 (\a b -> a + b) x y
@@ -56,6 +72,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (debug (sequence [Ok 1, Err "x", Ok 3, Err "y"])) term
         terminal.print_line (debug (add (Some 1) (Some 2))) term
         terminal.print_line (debug (add [1, 2] (pure 10))) term
+        terminal.print_line (debug (traverse (\x -> Box (x * 3)) [1, 2, 3]).value) term
         doubled <- traverse (\n -> say n term) [1, 2, 3]
         terminal.print_line (debug doubled) term
         r <- (traverse (\n -> say_ok n term) [4, -5, 6]).run

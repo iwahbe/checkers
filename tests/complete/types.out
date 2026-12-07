@@ -95,6 +95,7 @@ replaces 16:33-16:33
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
   pure               function        fn pure x -> r : x~a, r~f a  (documented)
+  sequence           function        export fn sequence xs -> r : Applicative m, Seq s, xs~s, Seq.Elem s == m b, r~m (List b)  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
   split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
   split_at           function        fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),  (documented)
@@ -104,6 +105,7 @@ replaces 16:33-16:33
   take               function        export fn take n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~Seq.Piece s, Seq.len r == n  (documented)
   take_until         function        export fn take_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Seq.Piece s  (documented)
   take_while         function        export fn take_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Seq.Piece s  (documented)
+  traverse           function        transparent fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> f b), xs~s, r~f (List b)  (documented)
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   zero               function        fn zero -> r : r~a
 == line 20, column 10

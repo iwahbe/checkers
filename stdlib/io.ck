@@ -32,12 +32,13 @@ instance Applicative Io
     # A loop of `bind`s: in constant stack, as the default can't be here.
     fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> Io b), xs~s, r~Io (List b), r == monad.walk g xs []
         monad.walk g xs []
-    lemma traverse_def g xs
+    lemma traverse_nil g xs
         proof
             have monad.walk_def g xs
-            match xs
-                []        -> auto
-                _ :: rest -> have monad.walk_def g rest
+    lemma traverse_cons g xs x rest
+        proof
+            have monad.walk_def g xs
+            have monad.walk_def g rest
     lemma map2_pure_left g x act
         proof
             __builtin
@@ -126,12 +127,13 @@ instance Applicative (IoResult e)
     # A loop of `bind`s, stopping at the first error.
     fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> IoResult e b), xs~s, r~IoResult e (List b), r == monad.walk g xs []
         monad.walk g xs []
-    lemma traverse_def g xs
+    lemma traverse_nil g xs
         proof
             have monad.walk_def g xs
-            match xs
-                []        -> auto
-                _ :: rest -> have monad.walk_def g rest
+    lemma traverse_cons g xs x rest
+        proof
+            have monad.walk_def g xs
+            have monad.walk_def g rest
     lemma map2_pure_left g x my
         proof
             have monad.map2_pure_left_bind g x my

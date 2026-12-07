@@ -23,20 +23,21 @@ export class Applicative f : Functor f
     lemma map2_assoc g h fa fb fc : g~(a -> b -> d), h~(d -> c -> e), fa~f a, fb~f b, fc~f c
         ensures map2 h (map2 g fa fb) fc == map2 (\x (y, z) -> h (g x y) z) fa (map2 (\y z -> (y, z)) fb fc)
     # `g` of each element of `xs`, in order, the computations combined by
-    # `map2` (`traverse_def`): at `Result e` it stops at the first `Err`,
+    # `map2` (`traverse_nil`, `traverse_cons`): at `Result e` it stops at the first `Err`,
     # at `Option` at the first `None`, and at `Io` it runs each action in
-    # order. In constant stack, however long `xs` is: the default combines
-    # each element's computation with the rest's as it goes, last first,
-    # which is constant at an applicative whose `map2` runs at once
-    # (`List`); one whose `map2` builds a computation that runs later
-    # (`Io`) writes its own.
-    fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> f b), xs~s, r~f (List b)
-        collect (\fy fys -> map2 (\y ys -> y :: ys) fy fys) g (elems xs []) (pure [])
-    # `traverse` is `g` of the first element, then the rest, combined.
-    lemma traverse_def g xs : Seq s, g~(Seq.Elem s -> f b), xs~s
-        ensures traverse g xs == match xs
+    # order. The default is the two lemmas' recursion, whose stack grows
+    # with the sequence; each instance of the standard library writes one
+    # in constant stack.
+    transparent fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> f b), xs~s, r~f (List b)
+        match xs
             []        -> pure []
             x :: rest -> map2 (\y ys -> y :: ys) (g x) (traverse g rest)
+    # `traverse` of no elements gives no results.
+    lemma traverse_nil g xs : Seq s, g~(Seq.Elem s -> f b), xs~s, Seq.uncons xs == None
+        ensures traverse g xs == pure []
+    # `traverse` is `g` of the first element, then the rest, combined.
+    lemma traverse_cons g xs x rest : Seq s, g~(Seq.Elem s -> f b), xs~s, x~Seq.Elem s, rest~s, Seq.uncons xs == Some (x, rest)
+        ensures traverse g xs == map2 (\y ys -> y :: ys) (g x) (traverse g rest)
 
 # An applicative whose next computation may depend on what the last one
 # gave: `bind mx k` passes what `mx` gives to `k`. Each instance proves
@@ -161,12 +162,13 @@ instance Applicative Option
     # A loop of `bind`s, stopping at the first failure.
     fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> Option b), xs~s, r~Option (List b), r == walk g xs []
         walk g xs []
-    lemma traverse_def g xs
+    lemma traverse_nil g xs
         proof
             have walk_def g xs
-            match xs
-                []        -> auto
-                _ :: rest -> have walk_def g rest
+    lemma traverse_cons g xs x rest
+        proof
+            have walk_def g xs
+            have walk_def g rest
 
 instance Monad Option
     transparent fn bind mx k
@@ -188,12 +190,13 @@ instance Applicative (Result e)
     # A loop of `bind`s, stopping at the first failure.
     fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> Result e b), xs~s, r~Result e (List b), r == walk g xs []
         walk g xs []
-    lemma traverse_def g xs
+    lemma traverse_nil g xs
         proof
             have walk_def g xs
-            match xs
-                []        -> auto
-                _ :: rest -> have walk_def g rest
+    lemma traverse_cons g xs x rest
+        proof
+            have walk_def g xs
+            have walk_def g rest
 
 instance Monad (Result e)
     transparent fn bind mx k
@@ -219,9 +222,17 @@ instance Applicative List
     lemma map2_assoc g h xs ys zs
         proof
             have map2_assoc_bind g h xs ys zs
-    lemma traverse_def g xs
+    # Each element's lists combined as it goes, last first: in constant
+    # stack, as `map2` here runs at once.
+    fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> List b), xs~s, r~List (List b), r == collect (\fy fys -> map2 (\y ys -> y :: ys) fy fys) g (elems xs []) [[]]
+        collect (\fy fys -> map2 (\y ys -> y :: ys) fy fys) g (elems xs []) [[]]
+    lemma traverse_nil g xs
         proof
             have default_def (\fy fys -> map2 (\y ys -> y :: ys) fy fys) g xs [[]]
+    lemma traverse_cons g xs x rest
+        proof
+            have default_def (\fy fys -> map2 (\y ys -> y :: ys) fy fys) g xs [[]]
+            have default_def (\fy fys -> map2 (\y ys -> y :: ys) fy fys) g rest [[]]
 
 # Every way of choosing: `bind xs k` is the lists `k` gives for each
 # element, in order, appended.
@@ -311,10 +322,10 @@ export lemma traverse_option g xs : Seq s, g~(Seq.Elem s -> Option b), xs~s
                         Some ys -> Some (y :: ys)
                         None    -> None
     proof
-        have Applicative.traverse_def g xs
         match xs
-            []        -> auto
+            []        -> have Applicative.traverse_nil g xs
             x :: rest ->
+                have Applicative.traverse_cons g xs x rest
                 match g x
                     None   -> auto
                     Some _ ->
@@ -335,10 +346,10 @@ export lemma traverse_result g xs : Seq s, g~(Seq.Elem s -> Result e b), xs~s
                         Ok ys -> Ok (y :: ys)
                         Err e -> Err e
     proof
-        have Applicative.traverse_def g xs
         match xs
-            []        -> auto
+            []        -> have Applicative.traverse_nil g xs
             x :: rest ->
+                have Applicative.traverse_cons g xs x rest
                 match g x
                     Err _ -> auto
                     Ok _  ->
@@ -346,7 +357,7 @@ export lemma traverse_result g xs : Seq s, g~(Seq.Elem s -> Result e b), xs~s
                             Ok _  -> auto
                             Err _ -> auto
 
-# `traverse`'s default: the elements of `xs`, last first, in front of
+# `List`'s `traverse`: the elements of `xs`, last first, in front of
 # `acc`.
 fn elems xs acc -> r : Seq s, xs~s, acc~List (Seq.Elem s), r~List (Seq.Elem s)
     decreasing size xs
@@ -355,17 +366,14 @@ fn elems xs acc -> r : Seq s, xs~s, acc~List (Seq.Elem s), r~List (Seq.Elem s)
         x :: rest -> elems rest (x :: acc)
 
 # `g` of each of `ys`, first to last, each joined in front of `acc` by
-# `cons` (the default's `map2`, passed as a function, since a function with
-# the clause `Applicative f` called from the default would need the
-# dictionary being made).
+# `cons` (`map2` of `::`).
 fn collect cons g ys acc -> r : cons~(f b -> f (List b) -> f (List b)), g~(a -> f b), ys~List a, acc~f (List b), r~f (List b)
     match ys
         []        -> acc
         y :: rest -> collect cons g rest (cons (g y) acc)
 
-# The default is `traverse_def`'s value, with its `map2` as `cons` and
-# `pure []` as `a`: an instance that takes it proves `traverse_def` with
-# this.
+# The strict loop is `traverse`'s value (`traverse_nil`, `traverse_cons`), with `map2` of `::` as
+# `cons` and `pure []` as `a`.
 lemma default_def cons g xs a : Seq s, cons~(f b -> f (List b) -> f (List b)), g~(Seq.Elem s -> f b), xs~s, a~f (List b)
     ensures collect cons g (elems xs []) a == match xs
         []        -> a
@@ -470,7 +478,8 @@ lemma walk_nil g xs : Monad m, Seq s, g~(Seq.Elem s -> m b), xs~s
         have bind_ext (chain g xs) (\ys -> pure (onto [] ys)) (\ys -> pure ys)
         have Monad.right_id (chain g xs)
 
-# The loop from nothing is `traverse_def`'s value: `traverse` at a monad.
+# The loop from nothing is `traverse`'s value (`traverse_nil`,
+# `traverse_cons`): `traverse` at a monad.
 internal lemma walk_def g xs : Monad m, Seq s, g~(Seq.Elem s -> m b), xs~s
     ensures walk g xs [] == match xs
         []        -> pure []
