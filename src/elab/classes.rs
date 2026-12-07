@@ -384,6 +384,11 @@ fn assoc_field_name(name: &str) -> String {
     format!("${name}")
 }
 
+/// A class of the module being checked, waiting for its record to be
+/// registered: its name, parameters, members, name's span, and the clauses
+/// on its parameters (#1272).
+pub type PendingClass = (String, Vec<String>, Vec<ClassMember>, Span, Vec<Expr>);
+
 /// The head of an instance's type.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum HeadKey {
@@ -1597,7 +1602,11 @@ impl Elab {
             }
             let unit = Expr { kind: ExprKind::Unit, span: c.span };
             let ty = Expr { kind: ExprKind::Arrow(Box::new(unit), Box::new(c.clone())), span: c.span };
-            super_fields.push(ast::Field { name: ident(&format!("$super#{}", supers.len()), c.span), mult: ast::Mult::Many, ty, preds: Vec::new(), span: c.span });
+            // `Eq`'s dictionary holds nothing: erased, as its clauses are.
+            let is_eq = self.class_clause(c).is_some_and(|t| Some(t) == self.eq_tid)
+                || (self.cur == "std.prelude" && matches!(&f.kind, ExprKind::Con(n) if n == "Eq"));
+            let mult = if is_eq { ast::Mult::Ghost } else { ast::Mult::Many };
+            super_fields.push(ast::Field { name: ident(&format!("$super#{}", supers.len()), c.span), mult, ty, preds: Vec::new(), span: c.span });
             supers.push(c.clone());
         }
         for mem in members {
@@ -3114,7 +3123,7 @@ impl Elab {
                 let shown: Vec<String> = path.iter().map(|t| format!("`{}`", self.named_ty(*t))).collect();
                 let at = supers.first().map(|e| e.span).unwrap_or(*span);
                 let me = self.mark_written(&cur, name, true, &[]);
-                let how = if path.len() == 2 { format!("{me} has a clause of itself") } else { format!("the clauses go round: {}", shown.join(" holds ")) };
+                let how = if path.len() == 2 { format!("`{me}` has a clause of itself") } else { format!("the clauses go round: {}", shown.join(" holds ")) };
                 self.err(
                     Diagnostic::error("E0375", format!("class `{me}` holds itself through the clauses on its parameters"), at)
                         .with_label(how)
@@ -4336,7 +4345,7 @@ impl Elab {
                         .map(|t| match self.force(t) {
                             // `\y -> List y` is `List`.
                             Val::Lam(_, _, _, c) => match self.force(&apply_closure(&self.g, &c, Val::var(r.lvl))) {
-                                Val::TyCon(t, args) if args.len() == 1 => self.g.tys[t.0 as usize].name.to_string(),
+                                Val::TyCon(t, args) if args.len() == 1 => self.named_ty(t),
                                 _ => crate::core::show_marked(&self.g, &r.names.scope(), &quote(&self.g, r.lvl, t)),
                             },
                             _ => crate::core::show_marked(&self.g, &r.names.scope(), &quote(&self.g, r.lvl, t)),
@@ -4384,11 +4393,9 @@ impl Elab {
                         };
                         let help = match (own, r.owner.or(r.instance_sig).and_then(|o| self.instance_header(o))) {
                             (Some((c, f)), _) => format!("add `{clause}` to `{f}`'s signature in class `{}`", self.named_ty(c)),
-                            (None, h) => match h {
-                            Some(h) if h.contains(" : ") => format!("add `{clause}` to the instance's context: `{h}, {clause}`"),
-                            Some(h) => format!("add `{clause}` to the instance's context: `{h} : {clause}`"),
-                            None => format!("add `{clause}` to the function's signature"),
-                            },
+                            (None, Some(h)) if h.contains(" : ") => format!("add `{clause}` to the instance's context: `{h}, {clause}`"),
+                            (None, Some(h)) => format!("add `{clause}` to the instance's context: `{h} : {clause}`"),
+                            (None, None) => format!("add `{clause}` to the function's signature"),
                         };
                         Diagnostic::error("E0284", format!("no instance of `{cname}` for {}", joined(&shown, "and")), r.span)
                             .with_label(format!("`{p}` is a type parameter"))

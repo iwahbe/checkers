@@ -22,8 +22,7 @@ enum IoOnce a
 
 # `pure x` does nothing and gives `x`, which may be a resource; `map2 g
 # act1 act2` runs `act1`, then `act2`, and gives `g` of what they gave.
-# `map2_assoc` is proved from the monad laws; the laws with `pure` are
-# axioms, as the monad laws are.
+# Its laws are proved from the monad laws.
 instance Applicative Io
     fn pure x -> r : x~own a, r~Io a
         __builtin
@@ -31,10 +30,10 @@ instance Applicative Io
         bind act1 (\x -> bind act2 (\y -> pure (g x y)))
     lemma map2_pure_left g x act
         proof
-            __builtin
+            have Monad.left_id x (\z -> bind act (\y -> pure (g z y)))
     lemma map2_pure_right g act y
         proof
-            __builtin
+            have monad.map2_pure_right_bind g act y
     lemma map2_assoc g h act1 act2 act3
         proof
             have monad.map2_assoc_bind g h act1 act2 act3

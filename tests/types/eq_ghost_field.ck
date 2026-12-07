@@ -25,7 +25,7 @@ enum Shape
 fn in_list a b -> r : a~List (Int, Shape), b~List (Int, Shape), r~Bool
     a == b
 
-fn eq a b -> r : a~t, b~t, r~Bool
+fn eq a b -> r : Eq t, a~t, b~t, r~Bool
     a == b
 
 fn by_param a b -> r : a~Tagged, b~Tagged, r~Bool

@@ -1,6 +1,6 @@
-# The prelude's `Monad`: each instance proves its laws, a law that fails
-# is an error at the class's statement, and lemmas about any monad follow
-# from the laws.
+# The prelude's `Applicative` and `Monad`: each instance proves its laws,
+# a law that fails is an error at the class's statement, and lemmas about
+# any monad follow from the laws.
 module monad_laws
 
 # A value with a count of steps: `pure` takes none, `bind` adds them up.
@@ -8,21 +8,37 @@ record Counted a
     steps~Nat
     value~a
 
-instance Monad Counted
+instance Functor Counted
+    fn fmap g mx
+        Counted mx.steps (g mx.value)
+
+instance Applicative Counted
     fn pure x
         Counted 0 x
+    fn map2 g ma mb
+        Counted (ma.steps + mb.steps) (g ma.value mb.value)
+
+instance Monad Counted
     fn bind mx k
         let r = k mx.value
         Counted (mx.steps + r.steps) r.value
 
-# Not a monad: `pure` takes a step.
+# Not a monad, nor an applicative: `pure` takes a step.
 record Clumsy a
     steps~Nat
     value~a
 
-instance Monad Clumsy
+instance Functor Clumsy
+    fn fmap g mx
+        Clumsy mx.steps (g mx.value)
+
+instance Applicative Clumsy
     fn pure x
         Clumsy 1 x
+    fn map2 g ma mb
+        Clumsy (ma.steps + mb.steps) (g ma.value mb.value)
+
+instance Monad Clumsy
     fn bind mx k
         let r = k mx.value
         Clumsy (mx.steps + r.steps) r.value

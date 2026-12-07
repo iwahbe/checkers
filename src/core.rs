@@ -983,7 +983,7 @@ pub fn unfold(g: &Globals, v: &Val) -> Option<Val> {
     if let Val::Neutral(Head::Prim(p, args), sp) = v {
         // Evaluate a stuck primitive's arguments to weak-head form and retry it.
         let forced: Vec<Val> = args.iter().map(|a| force(g, a.clone())).collect();
-        let mut r = prim_value(g, p, &forced)?;
+        let mut r = prim_value(g, p, &forced, true)?;
         for e in sp.iter() {
             r = elim(g, r, e.clone());
         }
@@ -1317,13 +1317,21 @@ pub fn field_type(g: &Globals, c: ConId, k: usize) -> FieldType {
 /// compile time (§8.9; `Elab::known_value` runs the rest). `None` if it
 /// reaches no literal.
 pub fn known_lit(g: &Globals, v: Val) -> Option<Lit> {
-    let saved = g.fuel.replace(DEFAULT_FUEL);
-    let r = force(g, v);
-    g.fuel.set(saved);
-    match r {
+    match force_within(g, v) {
         Val::Lit(l) => Some(l),
         _ => None,
     }
+}
+
+/// `force` within `DEFAULT_FUEL` steps of its own, the fuel left
+/// restored after: a value asked for apart from any declaration's
+/// evaluation (a goal or fact the prover asks the value of), so how much
+/// was computed before never changes it.
+pub fn force_within(g: &Globals, v: Val) -> Val {
+    let saved = g.fuel.replace(DEFAULT_FUEL);
+    let r = force(g, v);
+    g.fuel.set(saved);
+    r
 }
 
 /// The value of constant `d` (a `let`) if it is known at compile time:
@@ -1383,6 +1391,24 @@ pub fn force(g: &Globals, v: Val) -> Val {
         return crate::known_cache::force_kept(g, v);
     }
     unfold_all(g, v)
+}
+
+/// `v` with each `match` at its head that waits for its scrutinee's value
+/// (`case` doesn't unfold it) taken: the scrutinee computed (`force`), and
+/// its branch taken, then the next. What is left at the head is no such
+/// `match`: a definition not unfolded (an alias, `Nat`, stays one), a
+/// value, or a `match` on an unknown.
+pub fn force_cases(g: &Globals, v: Val) -> Val {
+    let mut v = force_meta(g, v);
+    loop {
+        let Val::Neutral(h, sp) = &v else { return v };
+        let Some(k) = sp.iter().position(|e| matches!(e, Elim::Case(..))) else { return v };
+        let scrutinee = match force(g, Val::Neutral(h.clone(), Rc::new(sp[..k].to_vec()))) {
+            Val::Neutral(..) => return v,
+            s => s,
+        };
+        v = force_meta(g, sp[k..].iter().fold(scrutinee, |r, e| elim(g, r, e.clone())));
+    }
 }
 
 /// `force` of `v`, whose metas at the head are resolved: computed here,
@@ -1554,6 +1580,14 @@ pub fn pair_parts(x: Vec<Val>, y: Vec<Val>, ty: bool) -> Option<(Vec<Val>, Vec<V
 
 fn proj(g: &Globals, v: Val, i: usize, rest: bool) -> Val {
     match force_meta(g, v) {
+        // Only the last component may be a tuple whose components are this
+        // one's (#673): one before it, or the rest from it, is read without
+        // looking at it.
+        Val::Tuple(vs) if i + 1 < vs.len() => match rest {
+            true => Val::Tuple(vs[i..].into()),
+            false => vs[i].clone(),
+        },
+        Val::Tuple(vs) if rest && i + 1 == vs.len() => vs[i].clone(),
         Val::Tuple(vs) => {
             let vs = flat_parts(g, &vs, false);
             match vs.len() {
@@ -1590,8 +1624,14 @@ fn field(g: &Globals, v: Val, c: ConId, i: usize) -> Val {
     }
 }
 
+// A `match` doesn't unfold its scrutinee either: on a constructor or a
+// literal it takes its branch at once; on anything else it is stuck until
+// something needs its value (`force`, which unfolds the scrutinee's head
+// and takes the branch then). Binding `let b = if walk n == 0 then …`
+// must not run `walk` while checking unless a type needs `b`.
+
 fn case(g: &Globals, v: Val, c: Rc<CaseTm>, env: Env) -> Val {
-    match force(g, v.clone()) {
+    match force_meta(g, v) {
         Val::Con(id, args) => {
             for (cid, n, body) in &c.branches {
                 if *cid == id {
@@ -1625,10 +1665,7 @@ fn case(g: &Globals, v: Val, c: Rc<CaseTm>, env: Env) -> Val {
                 None => Val::Error,
             }
         }
-        f @ Val::Neutral(..) => match stuck_base(g, v, f) {
-            Val::Neutral(h, sp) => with_elim(h, sp, Elim::Case(c, env)),
-            _ => Val::Error,
-        },
+        Val::Neutral(h, sp) => with_elim(h, sp, Elim::Case(c, env)),
         _ => Val::Error,
     }
 }
@@ -1641,11 +1678,15 @@ fn num(v: &Val) -> Option<i128> {
 }
 
 /// Structural equality of closed values; None if it can't be decided yet.
-fn val_eq(g: &Globals, a: &Val, b: &Val) -> Option<bool> {
+/// `forcing`: unfold what is compared (`unfold`, where a value is asked
+/// for); else only what is already a value is compared (`eval`), so `==`
+/// on a call stays stuck until something needs its value.
+fn val_eq(g: &Globals, a: &Val, b: &Val, forcing: bool) -> Option<bool> {
     if let (Val::Known(x), Val::Known(y)) = (a, b) {
         return Some(x.same(y));
     }
-    match (force(g, a.clone()), force(g, b.clone())) {
+    let look = |v: &Val| if forcing { force(g, v.clone()) } else { force_meta(g, v.clone()) };
+    match (look(a), look(b)) {
         (Val::Lit(x), Val::Lit(y)) => Some(x == y),
         (Val::Con(c1, a1), Val::Con(c2, a2)) => {
             if c1 != c2 {
@@ -1653,7 +1694,7 @@ fn val_eq(g: &Globals, a: &Val, b: &Val) -> Option<bool> {
             }
             let np = g.arity_ty(g.cons[c1.0 as usize].ty);
             for (x, y) in a1[np..].iter().zip(&a2[np..]) {
-                match val_eq(g, x, y) {
+                match val_eq(g, x, y, forcing) {
                     Some(true) => {}
                     other => return other,
                 }
@@ -1661,12 +1702,18 @@ fn val_eq(g: &Globals, a: &Val, b: &Val) -> Option<bool> {
             Some(true)
         }
         (Val::Tuple(x), Val::Tuple(y)) => {
-            let (x, y) = (flat_parts(g, &x, false), flat_parts(g, &y, false));
+            let parts = |vs: &[Val]| {
+                flat_parts_by(vs, |v| match look(v) {
+                    Val::Tuple(ws) => Some(ws),
+                    _ => None,
+                })
+            };
+            let (x, y) = (parts(&x), parts(&y));
             if x.len() != y.len() {
                 return None;
             }
             for (a, b) in x.iter().zip(&y) {
-                match val_eq(g, a, b) {
+                match val_eq(g, a, b, forcing) {
                     Some(true) => {}
                     other => return other,
                 }
@@ -1682,7 +1729,7 @@ fn val_eq(g: &Globals, a: &Val, b: &Val) -> Option<bool> {
 /// it further only when conversion checking needs to.
 fn prim(g: &Globals, p: &Prim, orig: Vec<Val>) -> Val {
     let args: Vec<Val> = orig.into_iter().map(|a| force_meta(g, a)).collect();
-    match prim_value(g, p, &args) {
+    match prim_value(g, p, &args, false) {
         Some(v) => v,
         None => Val::Neutral(Head::Prim(p.clone(), args.into()), Rc::new(Vec::new())),
     }
@@ -1697,7 +1744,8 @@ fn big(v: &Val) -> Option<BigInt> {
     }
 }
 
-fn prim_value(g: &Globals, p: &Prim, args: &[Val]) -> Option<Val> {
+/// `forcing`: as `val_eq`'s.
+fn prim_value(g: &Globals, p: &Prim, args: &[Val], forcing: bool) -> Option<Val> {
     let n2 = || Some((num(&args[0])?, num(&args[1])?));
     let b2 = || Some((big(&args[0])?, big(&args[1])?));
     let lit = |n: BigInt| Val::Lit(Lit::int(n));
@@ -1735,8 +1783,8 @@ fn prim_value(g: &Globals, p: &Prim, args: &[Val]) -> Option<Val> {
         Prim::Le => cmp(|o| o.is_le()),
         Prim::Gt => cmp(|o| o.is_gt()),
         Prim::Ge => cmp(|o| o.is_ge()),
-        Prim::Eq => val_eq(g, &args[0], &args[1]).map(|b| g.bool_val(b)),
-        Prim::Ne => val_eq(g, &args[0], &args[1]).map(|b| g.bool_val(!b)),
+        Prim::Eq => val_eq(g, &args[0], &args[1], forcing).map(|b| g.bool_val(b)),
+        Prim::Ne => val_eq(g, &args[0], &args[1], forcing).map(|b| g.bool_val(!b)),
         Prim::Concat => match (&args[0], &args[1]) {
             (Val::Lit(Lit::Str(a)), Val::Lit(Lit::Str(b))) => Some(Val::Lit(Lit::Str(Rc::from(format!("{a}{b}"))))),
             (Val::Lit(Lit::Bytes(a)), Val::Lit(Lit::Bytes(b))) => {

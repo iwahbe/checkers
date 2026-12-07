@@ -5197,6 +5197,12 @@ impl<'a> Builder<'a> {
     }
 
     /// Is this binder's type a class's dictionary (#615)?
+    /// Whether a binder of type `t` is `Eq`'s dictionary, which holds
+    /// nothing (#1274).
+    fn is_eq_dict_ty(&self, t: &Tm) -> bool {
+        self.e.is_eq_dict_tm(t)
+    }
+
     fn is_dict_ty(&self, t: &Tm) -> bool {
         let h = t.head();
         match h {
@@ -5694,6 +5700,15 @@ impl<'a> Builder<'a> {
                 (*a).clone()
             };
             type_vals.push(Val::var(inner.len()));
+            // `Eq`'s dictionary holds nothing: not passed to the solver, so
+            // every one is the same (#1274).
+            if self.is_eq_dict_ty(&a) {
+                inner.push(Ent::Opaque("Eq".into()));
+                post_env.push(Ent::Opaque("Eq".into()));
+                t = (*b).clone();
+                k += 1;
+                continue;
+            }
             // An argument holding types: closed, it is a value the types after
             // it are computed from; it is not passed to the solver.
             if let Tm::TyCon(id) | Tm::TyConApp(id, _) = self.zonk(inner.len(), &a) {
@@ -5877,23 +5892,19 @@ impl<'a> Builder<'a> {
             Some(Exact::BagOf) => {
                 let elem = tys.first().cloned().unwrap_or(Sort::Int);
                 let f = self.ensure_bag_of(&elem)?;
-                // After `Eq`'s dictionary, which holds nothing.
-                let xs = vals.last().ok_or_else(|| Outside("`bag.of` without its list".into()))?;
-                return Ok((format!("({f} {xs})"), Sort::Bag(Box::new(elem))));
+                return Ok((format!("({f} {})", vals.join(" ")), Sort::Bag(Box::new(elem))));
             }
             Some(Exact::BagCount) => {
                 // A count is a `Nat`, as at a call of any function giving
                 // one: Z3's array could count a value negatively, a
                 // program's bag can't.
-                let [.., x, b] = vals.as_slice() else { return out("`bag.count` without its arguments") };
-                let app = format!("(select {b} {x})");
+                let app = format!("(select {} {})", vals[1], vals[0]);
                 self.nat_fact(&app);
                 return Ok((app, Sort::Int));
             }
             Some(Exact::BagSum) => {
                 let elem = tys.first().cloned().unwrap_or(Sort::Int);
-                let [.., a, b] = vals.as_slice() else { return out("`bag.sum` without its arguments") };
-                return Ok((format!("((_ map (+ (Int Int) Int)) {a} {b})"), Sort::Bag(Box::new(elem))));
+                return Ok((format!("((_ map (+ (Int Int) Int)) {} {})", vals[0], vals[1]), Sort::Bag(Box::new(elem))));
             }
             // How much a value holds, counted as its type says.
             Some(Exact::Size) => {
@@ -7168,6 +7179,13 @@ impl<'a> Builder<'a> {
         let mut dk = 0;
         let mut k = 0;
         while let Tm::Pi(_, _, _, a, b, _) = t.clone() {
+            // `Eq`'s dictionary: not passed (`def_app`).
+            if self.is_eq_dict_ty(&a) {
+                env.push(Ent::Opaque("Eq".into()));
+                t = (*b).clone();
+                k += 1;
+                continue;
+            }
             if self.is_kind(&a) {
                 let e = match inst.tys.get(tk) {
                     Some(Sort::Unin(key, _)) => self.ty_funs.get(key).cloned(),
