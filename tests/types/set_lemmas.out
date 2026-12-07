@@ -8,11 +8,11 @@ error[E0450]: `auto` cannot prove `Seq.len (insert x s) == Seq.len s + 1`
    = help: split into cases with `match`, or add facts with `have`
 
 error[E0450]: cannot prove `lo <= hi`, required to call `set.range`
-  --> set_lemmas.ck:99:5
-   |
-99 |     set.range lo hi s
-   |     ^^^^^^^^^^^^^^^^^ `set.range` requires `lo <= hi`
-   = note: counterexample: lo = 0, hi = -1
-   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+   --> set_lemmas.ck:106:5
+    |
+106 |     set.range lo hi s
+    |     ^^^^^^^^^^^^^^^^^ `set.range` requires `lo <= hi`
+    = note: counterexample: lo = 0, hi = -1
+    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
 set_lemmas.ck: 2 errors, 0 warnings

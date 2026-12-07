@@ -28,4 +28,22 @@ error[E0293]: `shown` shows values of type `a` (through `debug`), so `a` must be
 37 |     shown r                                     # error E0293
    |     ^^^^^ `a` is `ByParam b` here, which depends on `b`
 
-describe_runtime_type.ck: 5 errors, 0 warnings
+error[E0293]: `measure` may show or measure values of type `u` (through its instances), so `u` must be known when the program is compiled
+  --> describe_runtime_type.ck:53:5
+   |
+53 |     Measure.measure x 1                         # error E0293
+   |     ^^^^^^^^^^^^^^^ `u` is `if b then U8 else Int` here, which depends on `b`
+
+error[E0293]: `generic_measure` may show or measure values of type `a` (through the instances of `measure`), so `a` must be known when the program is compiled
+  --> describe_runtime_type.ck:56:5
+   |
+56 |     generic_measure x                           # error E0293
+   |     ^^^^^^^^^^^^^^^ `a` is `if b then U8 else Int` here, which depends on `b`
+
+error[E0293]: `debug` shows values of type `a`, so `a` must be known when the program is compiled
+  --> describe_runtime_type.ck:67:22
+   |
+67 |         AnyOf t v -> debug v                    # error E0293
+   |                      ^^^^^ `a` is `$t` here, a type known only when the program runs
+
+describe_runtime_type.ck: 8 errors, 0 warnings

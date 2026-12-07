@@ -94,6 +94,13 @@ lemma grows_unproved x s : x~a, s~Set a, not (member x s)
     proof
         auto
 
+# `range lo hi s` leaves out `hi`.
+lemma without_hi lo hi s : lo~a, hi~a, s~Set a, lo <= hi
+    ensures not (member hi (set.range lo hi s))
+    proof
+        have set.member_range hi lo hi s
+        have refl hi
+
 # `range` needs its bounds in order.
 fn between lo hi s -> r : lo~Int, hi~Int, s~Set Int, r~Set Int
     set.range lo hi s
