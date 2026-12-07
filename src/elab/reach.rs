@@ -77,7 +77,7 @@ pub(super) enum Found {
 /// A field whose type is computed from earlier fields: the type whose
 /// field it is (as the walk met it), its constructor and the field.
 #[derive(Clone)]
-pub(super) struct Origin {
+pub(crate) struct Origin {
     pub ty: Val,
     pub con: ConId,
     pub field: usize,

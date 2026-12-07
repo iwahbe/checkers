@@ -93,7 +93,7 @@ export class Eq a
 
 # A total order: `le x y` says `x` comes before `y`, or with it. Sorting
 # (`list.sort`, `array.sort`) uses one. Each instance proves the lemmas.
-export class Ord a
+export class Ord a : Eq a
     # Whether `x` comes before `y` or with it.
     fn le x y -> r : x~a, y~a, r~Bool
     # Coming before is transitive.

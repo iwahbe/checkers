@@ -20,7 +20,7 @@
 use super::*;
 
 /// Why a type can't be compared.
-pub(super) enum Bad {
+pub(crate) enum Bad {
     /// It is, or contains, this function type or built-in type without
     /// equality, or another module's abstract type whose module declares
     /// no `instance Eq`.

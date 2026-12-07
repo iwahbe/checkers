@@ -767,10 +767,18 @@ impl Parser {
         while matches!(self.tok().tok, Tok::LName(_)) {
             params.push(self.ident("a type parameter")?);
         }
+        // Clauses on its parameters (#1272), as an instance's context.
+        let mut context = Vec::new();
+        if self.eat(&Tok::Colon) {
+            context.push(self.expr()?);
+            while self.eat(&Tok::Comma) {
+                context.push(self.expr()?);
+            }
+        }
         // A class with no functions (`Eq`): no block.
         if !(self.at(&Tok::Newline) && *self.peek_at(1) == Tok::Indent) {
             self.end_line()?;
-            return Ok(DeclKind::Class { name, params, members: Vec::new() });
+            return Ok(DeclKind::Class { name, params, context, members: Vec::new() });
         }
         self.open_block("list of the class's functions and lemmas")?;
         // A member that fails to parse is reported and skipped; the class
@@ -784,13 +792,13 @@ impl Parser {
                     self.recover_stmt(level);
                     if self.indent < level {
                         self.last_dedent = true;
-                        return Ok(DeclKind::Class { name, params, members });
+                        return Ok(DeclKind::Class { name, params, context, members });
                     }
                 }
             }
         }
         self.bump(); // dedent
-        Ok(DeclKind::Class { name, params, members })
+        Ok(DeclKind::Class { name, params, context, members })
     }
 
     /// One member of a class: a type, a function (with its default, #338)
