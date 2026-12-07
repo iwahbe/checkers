@@ -308,6 +308,7 @@ fn unicode_escape xs -> r : xs~Bytes, r~Result LexError (Char, Bytes), consumed 
                 match after
                     '\\' :: 'u' :: more ->
                         have suffix_refl more
+                        have suffix_trans more after xs
                         match hex4 more
                             Err e         -> Err e
                             Ok (lo, rest) ->
@@ -610,10 +611,14 @@ fn fields_of fields at tail -> r : fields~List (String, Json), at~Nat, tail~Toke
         (k, x) :: rest ->
             let c = at + len (utf8.encode (quote k))
             let e = c + 1 + width x
-            let after = match rest
-                [] -> More (Located e EndObject) tail
-                _  -> More (Located e ValueSeparator) (fields_of rest (e + 1) tail)
-            More (Located at (StringToken k)) (More (Located c NameSeparator) (tokens_of x (c + 1) after))
+            More (Located at (StringToken k)) (More (Located c NameSeparator) (tokens_of x (c + 1) (fields_after rest e tail)))
+
+# The tokens after a member ending at `e`: `}` then `tail`, or `,` and the
+# members `rest`.
+fn fields_after rest e tail -> r : rest~List (String, Json), e~Nat, tail~Tokens, r~Tokens
+    match rest
+        [] -> More (Located e EndObject) tail
+        _  -> More (Located e ValueSeparator) (fields_of rest (e + 1) tail)
 
 # ── Bytes read as tokens ─────────────────────────────────────────────────────
 
@@ -760,42 +765,49 @@ lemma lex_fields fields post total d : fields~List (String, Json), post~Bytes, d
                 have list.max_of_cons (depth x) (map member_depth rest)
                 have member_text (k, x) == quote k ++ ":" ++ render x
                 have member_depth (k, x) == depth x
-                let tail = match rest
-                    [] -> "}"
-                    _  -> "," ++ join "," (map member_text rest) ++ "}"
-                have join "," (map member_text fields) ++ "}" == quote k ++ ":" ++ render x ++ tail
-                let after = utf8.encode tail ++ post
-                have ys == utf8.encode (quote k) ++ (b":" ++ (utf8.encode (render x) ++ after))
-                have lex_member k x after total d
-                let e = total - len after
-                match rest
-                    [] ->
-                        have after == b"}" ++ post
-                        have uncons_one b"}" post
-                        have lex_punct b"}" EndObject post total d
-                        have nested d EndObject == d - 1
-                        have lex after total d == More (Located e EndObject) (lex post total (d - 1))
-                    _  ->
-                        let zs = utf8.encode (join "," (map member_text rest) ++ "}") ++ post
-                        have after == b"," ++ zs
-                        have uncons_one b"," zs
-                        have lex_punct b"," ValueSeparator zs total d
-                        have nested d ValueSeparator == d
-                        have lex after total d == More (Located e ValueSeparator) (lex zs total d)
-                        have lex_fields rest post total d
-                        have total - len zs == e + 1
-                        let at = total - len ys
-                        let c = at + len (utf8.encode (quote k))
-                        let more = fields_of rest (e + 1) (lex post total (d - 1))
-                        have lex after total d == More (Located e ValueSeparator) more
-                        have lex ys total d == More (Located at (StringToken k)) (More (Located c NameSeparator) (tokens_of x (c + 1) (More (Located e ValueSeparator) more)))
+                have join "," (map member_text fields) ++ "}" == quote k ++ ":" ++ render x ++ fields_tail rest
+                let after = utf8.encode (fields_tail rest) ++ post
+                have lex_after rest post total d
+                have lex_member k x after ys total d
+
+# What follows a member: `}`, or `,` and more members and `}`.
+fn fields_tail rest -> s : rest~List (String, Json), s~String
+    match rest
+        [] -> "}"
+        _  -> "," ++ join "," (map member_text rest) ++ "}"
+
+# What follows a member, after it inside an object at `d`.
+lemma lex_after rest post total d : rest~List (String, Json), post~Bytes, delimits post, total~Nat, d~Nat, 0 < d,
+                                    d + max_of (map member_depth rest) <= MAX_DEPTH,
+                                    len (utf8.encode (fields_tail rest) ++ post) <= total
+    let after = utf8.encode (fields_tail rest) ++ post
+    ensures delimits after and lex after total d == fields_after rest (total - len after) (lex post total (d - 1))
+    proof
+        let e = total - len after
+        match rest
+            [] ->
+                have after == b"}" ++ post
+                have uncons_one b"}" post
+                have lex_punct b"}" EndObject post total d
+                have nested d EndObject == d - 1
+            _  ->
+                let zs = utf8.encode (join "," (map member_text rest) ++ "}") ++ post
+                have after == b"," ++ zs
+                have uncons_one b"," zs
+                have lex_punct b"," ValueSeparator zs total d
+                have nested d ValueSeparator == d
+                have lex_fields rest post total d
+                have total - len zs == e + 1
 
 # One member, `"k":x`, before what follows it.
-lemma lex_member k x after total d : k~String, x~Json, after~Bytes, delimits after, total~Nat, d~Nat,
-                                     d + depth x <= MAX_DEPTH,
-                                     len (utf8.encode (quote k) ++ (b":" ++ (utf8.encode (render x) ++ after))) <= total
+# `ys` is a parameter, not a `let`: at a use where the bytes are written
+# another way, their equation is this lemma's precondition, a goal, rather
+# than a fact, which Z3 would try to solve as an equation between
+# concatenations in every goal after it.
+lemma lex_member k x after ys total d : k~String, x~Json, after~Bytes, delimits after, ys~Bytes,
+                                        ys == utf8.encode (quote k) ++ (b":" ++ (utf8.encode (render x) ++ after)),
+                                        total~Nat, len ys <= total, d~Nat, d + depth x <= MAX_DEPTH
     let ws = utf8.encode (render x) ++ after
-    let ys = utf8.encode (quote k) ++ (b":" ++ ws)
     let at = total - len ys
     let c = at + len (utf8.encode (quote k))
     ensures lex ys total d == More (Located at (StringToken k)) (More (Located c NameSeparator) (tokens_of x (c + 1) (lex after total d)))
@@ -820,7 +832,11 @@ lemma hex_char_round d : d~Nat, d < 16
     let b = char.code (hex_char d)
     ensures b < 128 and hex_digit b and hex_value b == d
     proof
-        auto
+        # Digits, then letters.
+        if d < 10
+            auto
+        else
+            auto
 
 # The bytes `hex4_string` writes: one ASCII hex digit per four bits, high first.
 lemma hex4_bytes n : n~Nat, n < 0x10000
@@ -873,12 +889,27 @@ lemma char_step c post acc : c~Char, post~Bytes, acc~List Char
             c'\r' -> auto
             c'\t' -> auto
             _ if char.code c < 0x20 ->
+                let h = utf8.encode (hex4_string (char.code c)) ++ post
                 have hex4_round (char.code c) post
-                auto
+                have unicode_escape h == Ok (c, post)
+                have utf8.encode (escape_char c) ++ post == b"\\" ++ (b"u" ++ h)
+                have chars_unicode h c post acc
             _     ->
                 have string.from_char_bytes c
                 have utf8.decode_from_char c b"" post
                 have skip_append (utf8.encode (escape_char c)) post
+
+# A `\u` escape is read as its character, whatever follows.
+lemma chars_unicode h c after acc : h~Bytes, c~Char, after~Bytes, acc~List Char, unicode_escape h == Ok (c, after)
+    ensures chars (b"\\" ++ (b"u" ++ h)) acc == chars after (c :: acc)
+    proof
+        have uncons_one b"\\" (b"u" ++ h)
+        have uncons_one b"u" h
+        have escape (b"u" ++ h) == Ok (c, after)
+        # `chars` gives back what its recursive call gives: `Ok` or `Err`.
+        match chars after (c :: acc)
+            Ok _  -> auto
+            Err _ -> auto
 
 # Induction over the characters; the recursive `have` is the induction hypothesis.
 lemma chars_render cs acc post : cs~List Char, acc~List Char, post~Bytes
@@ -1083,6 +1114,10 @@ lemma members_next k inner acc top x e more at c
          == members (\ys -> fix (\zs self -> value self zs zs) ys) top more ((k, x) :: acc)
     proof
         have list.unique_cons k (keys acc)
+        # `members` gives back what its recursive call gives: `Ok` or `Err`.
+        match members (\ys -> fix (\zs self -> value self zs zs) ys) top more ((k, x) :: acc)
+            Ok _  -> auto
+            Err _ -> auto
 
 # `members` reading a new key, `:`, and a value followed by `}`.
 lemma members_last k inner acc top x e tail at c
