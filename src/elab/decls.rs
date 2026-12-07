@@ -168,7 +168,7 @@ impl Elab {
                         self.settle_type_fn(d);
                     }
                 }
-                super::order::Node::Dicts(_) => unreachable!("a plan's groups don't hold the dictionaries' node"),
+                super::order::Node::Dicts(_) | super::order::Node::TypeDicts(_) => unreachable!("a plan's groups don't hold the dictionaries' node"),
             }
         }
         self.elab_class_type_preds();
