@@ -434,6 +434,10 @@ impl Elab {
         if givens.is_empty() {
             return v.clone();
         }
+        // Over the equations' locals too: a representative may be written
+        // with a local after `v`'s (a dictionary bound after the type of a
+        // local before it).
+        let lvl = lvl.max(self.givens_lvl(givens));
         let t = quote(&self.g, lvl, v);
         let t = self.rep_tm(givens, lvl, &t);
         let env = (0..lvl).map(Val::var).collect::<crate::core::Env>();
@@ -442,6 +446,20 @@ impl Elab {
         } else {
             eval(&self.g, &env, &t)
         }
+    }
+
+    /// How many locals the equations `givens` are over: one more than the
+    /// last they mention.
+    fn givens_lvl(&self, givens: &[Given]) -> usize {
+        // Quoted at one level deeper than any here, as in `rep_tm`.
+        let at = 1 << 20;
+        let mut used = Vec::new();
+        for g in givens {
+            for side in [&g.a, &g.b] {
+                super::free_levels_pub(&quote(&self.g, at, side), at, 0, &mut used);
+            }
+        }
+        used.iter().max().map_or(0, |l| l + 1)
     }
 
     fn rep_tm(&self, givens: &[Given], lvl: usize, t: &Tm) -> Tm {
