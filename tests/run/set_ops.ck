@@ -52,7 +52,6 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         show (list.from lo2, found2, list.from hi2) t
         elements (set.range 3 12 evens) t
         elements (set.range 4 4 evens) t
-        elements (set.range 12 3 evens) t
         elements (set.from [5, 5, 1, 9, 1]) t
         elements (set.from [1, 1, 2, 3, 3, 3]) t
         show (Seq.len evens, Seq.len (set.union evens threes), Seq.len lo, Seq.len hi) t

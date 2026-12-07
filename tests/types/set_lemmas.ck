@@ -1,7 +1,8 @@
 # `std.set`'s lemmas, used from outside the module, where its functions
 # are sealed: membership after each function, counts through `Seq.len`, the
 # order of `list.from`, and `ext`, by which sets with the same members are
-# equal, whatever order their elements were put in.
+# equal, whatever order their elements were put in; and `range`, whose
+# bounds must be in order.
 module set_lemmas
 
 import std.list
@@ -92,3 +93,10 @@ lemma grows_unproved x s : x~a, s~Set a, not (member x s)
     ensures Seq.len (insert x s) == Seq.len s + 1
     proof
         auto
+
+# `range` needs its bounds in order.
+fn between lo hi s -> r : lo~Int, hi~Int, s~Set Int, r~Set Int
+    set.range lo hi s
+
+fn ordered lo hi s -> r : lo~Int, hi~Int, s~Set Int, r~Set Int
+    if lo <= hi then set.range lo hi s else set.empty
