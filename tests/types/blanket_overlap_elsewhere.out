@@ -1,0 +1,12 @@
+error[E0283]: `instance Applicative Pair` overlaps another instance
+  --> blanket_overlap_elsewhere.ck:12:1
+   |
+12 | instance Applicative Pair
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^ overlaps `Applicative m`
+  ::: tests/types/blanket_home/classes.ck:10:1
+   |
+10 | instance Applicative m : Monad m
+   | -------------------------------- `Applicative m` is declared here
+   = help: `Applicative m` is an instance at every type, so its class has no other
+
+blanket_overlap_elsewhere.ck: 1 error, 0 warnings

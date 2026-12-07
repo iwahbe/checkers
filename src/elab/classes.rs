@@ -2377,10 +2377,19 @@ impl Elab {
         };
         if let Some(prev) = self.pending_insts.iter().find(|p| overlaps(p)) {
             let (prev_span, prev_text) = (prev.span, prev.text.clone());
-            let help = if cparams.len() == 1 {
-                "a type has one instance of each class; give the other order through a wrapper type, or `sort_as`/`sort_by`"
+            // One for every type (#1256): its class has no other.
+            let every = |h: &[Option<String>]| h.iter().all(Option::is_none);
+            let blanket = if every(&head_names) {
+                Some(text.clone())
             } else {
-                "no two instances of a class may match the same types; make one of them for other types"
+                every(&prev.head_names).then(|| prev_text.clone())
+            };
+            let help = if let Some(b) = blanket {
+                format!("`{b}` is an instance at every type, so its class has no other")
+            } else if cparams.len() == 1 {
+                "a type has one instance of each class; give the other order through a wrapper type, or `sort_as`/`sort_by`".to_string()
+            } else {
+                "no two instances of a class may match the same types; make one of them for other types".to_string()
             };
             self.err(
                 Diagnostic::error("E0283", format!("`instance {text}` overlaps another instance"), d.span)
@@ -3506,7 +3515,7 @@ impl Elab {
                     self.err(
                         Diagnostic::error("E0282", format!("`instance {inst}` must be in the package of `{cname}`"), p.heads[0].span)
                             .with_label(format!("`{shown}` is any type: this instance is for every type"))
-                            .with_help(format!("an instance for every type goes with its class, so that it is the only one; write it for a type of this package instead, e.g. `instance {cname} (Box a)`")),
+                            .with_help("an instance for every type goes with its class, so that it is the only one; write it for a type of this package instead"),
                     );
                     return;
                 }
@@ -3583,10 +3592,15 @@ impl Elab {
         };
         if let Some(other) = others.into_iter().find(|o| o.pats.iter().zip(&pats).all(|(a, b)| same(a, b))) {
             let (om, os) = (other.module.clone(), other.span);
-            let help = if p.heads.len() == 1 {
-                "a type has one instance of each class; give the other order through a wrapper type, or `sort_as`/`sort_by`"
+            // One for every type (#1256): its class has no other.
+            let every = |ps: &[InstPat]| ps.iter().all(|q| matches!(q, InstPat::Var(_)));
+            let blanket = if every(&pats) { Some(p.text.clone()) } else { every(&other.pats).then(|| other.text.clone()) };
+            let help = if let Some(b) = blanket {
+                format!("`{b}` is an instance at every type, so its class has no other")
+            } else if p.heads.len() == 1 {
+                "a type has one instance of each class; give the other order through a wrapper type, or `sort_as`/`sort_by`".to_string()
             } else {
-                "no two instances of a class may match the same types; make one of them for other types"
+                "no two instances of a class may match the same types; make one of them for other types".to_string()
             };
             self.err(
                 Diagnostic::error("E0283", format!("`instance {}` overlaps another instance", p.text), p.span)
@@ -4168,7 +4182,7 @@ impl Elab {
                         .map(|t| match self.force(t) {
                             // `\y -> List y` is `List`.
                             Val::Lam(_, _, _, c) => match self.force(&apply_closure(&self.g, &c, Val::var(r.lvl))) {
-                                Val::TyCon(t, args) if args.len() == 1 => self.g.tys[t.0 as usize].name.to_string(),
+                                Val::TyCon(t, args) if args.len() == 1 => self.named_ty(t),
                                 _ => crate::core::show_marked(&self.g, &r.names.to_vec(), &quote(&self.g, r.lvl, t)),
                             },
                             _ => crate::core::show_marked(&self.g, &r.names.to_vec(), &quote(&self.g, r.lvl, t)),

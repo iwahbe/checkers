@@ -1,0 +1,8 @@
+error[E0282]: `instance Add a` must be in the package of `Add`
+ --> blanket_orphan.ck:9:14
+  |
+9 | instance Add a : Rank a
+  |              ^ `a` is any type: this instance is for every type
+  = help: an instance for every type goes with its class, so that it is the only one; write it for a type of this package instead
+
+blanket_orphan.ck: 1 error, 0 warnings

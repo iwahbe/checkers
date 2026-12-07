@@ -6,6 +6,6 @@ module blanket_orphan
 class Rank a
     fn rank x -> n : x~a, n~Int
 
-instance Ord a : Rank a
-    fn le x y
-        rank x <= rank y
+instance Add a : Rank a
+    fn add x y
+        x

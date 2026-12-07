@@ -1,0 +1,15 @@
+error[E0284]: no instance of `classes.Monad` for `Bag`
+  --> blanket_missing_context.ck:12:5
+   |
+12 |     Applicative.map2 (\a b -> a + b) x y
+   |     ^^^^^^^^^^^^^^^^ needs `classes.Monad Bag`, for `instance Applicative m`
+   = help: declare `instance classes.Monad …` for this type, beside the class or the type
+
+error[E0284]: no instance of `classes.Monad` for `f`
+  --> blanket_missing_context.ck:15:5
+   |
+15 |     Applicative.map2 (\a b -> a + b) x y
+   |     ^^^^^^^^^^^^^^^^ `f` is a type parameter
+   = help: add `classes.Monad f` to the function's signature
+
+blanket_missing_context.ck: 2 errors, 0 warnings

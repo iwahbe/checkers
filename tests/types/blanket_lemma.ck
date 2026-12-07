@@ -1,7 +1,8 @@
 module blanket_lemma
 
-# A class's lemmas are proved once at a blanket instance, from its
-# context's lemmas.
+# A class's lemma is proved once at a blanket instance, from its
+# context's lemma; used at a type parameter with the context's clause, and
+# at a known type.
 
 class Measure a
     fn measure x -> n : x~a, n~Int
@@ -16,6 +17,9 @@ class Weigh a
 instance Weigh a : Measure a
     fn weight x
         measure x + 1
+    lemma positive x
+        proof
+            have Measure.nonneg x
 
 record Rope
     len~Nat
@@ -25,6 +29,7 @@ instance Measure Rope
         r.len
 
 fn heavy x -> r : Measure a, x~a, r~Int, r > 0
+    have Weigh.positive x
     weight x
 
 check weight (Rope 4) == 5

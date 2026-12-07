@@ -1,0 +1,21 @@
+error[E0283]: `instance Show a` overlaps another instance
+  --> blanket_overlap.ck:19:1
+   |
+15 | instance Show Plain
+   | ------------------- `Show Plain` is declared here
+...
+19 | instance Show a : Named a
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^ overlaps `Show Plain`
+   = help: `Show a` is an instance at every type, so its class has no other
+
+error[E0283]: `instance Size Plain` overlaps another instance
+  --> blanket_overlap.ck:30:1
+   |
+26 | instance Size a
+   | --------------- `Size a` is declared here
+...
+30 | instance Size Plain
+   | ^^^^^^^^^^^^^^^^^^^ overlaps `Size a`
+   = help: `Size a` is an instance at every type, so its class has no other
+
+blanket_overlap.ck: 2 errors, 0 warnings

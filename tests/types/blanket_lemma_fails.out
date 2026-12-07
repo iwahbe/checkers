@@ -1,0 +1,9 @@
+error[E0450]: `auto` cannot prove `weight x > 0`
+  --> blanket_lemma_fails.ck:21:13
+   |
+21 |             have Measure.bounded x
+   |             ^^^^ the goal here
+   = note: facts in scope: `(measure x) >= -5`
+   = help: split into cases with `match`, or add facts with `have`
+
+blanket_lemma_fails.ck: 1 error, 0 warnings

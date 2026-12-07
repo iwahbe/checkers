@@ -1,0 +1,6 @@
+-- stdout
+Some 42
+None
+Some 3
+-- stderr
+-- exit 0

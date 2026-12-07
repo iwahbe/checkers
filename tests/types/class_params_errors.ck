@@ -31,7 +31,8 @@ instance Hole Format String
     fn hole f x
         x
 
-# The first type is a variable.
+# A variable first: at every type, so it overlaps `Hole Format a` (both
+# match `Format` and `Bool`).
 instance Hole a Bool
     fn hole t x
         "?"
