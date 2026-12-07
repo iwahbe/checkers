@@ -2598,6 +2598,28 @@ struct NamesCell {
     name: Name,
     len: usize,
     outer: Names,
+    of: Option<Of>,
+}
+
+/// What a local says about one the source doesn't name (`Names::push_of`).
+#[derive(Clone)]
+pub enum Of {
+    /// It is the source's name for the local at this level, one the source
+    /// doesn't name: `t` in `AnyOf t v` for the field `$t` the pattern
+    /// takes apart.
+    Names(usize),
+    /// It is unnamed in the source (`$t`) and is this term, over the
+    /// locals before it: the field `t` of the value matched (`any.t`).
+    Is(Rc<Tm>),
+}
+
+/// How a message shows a local the source doesn't name (`Scope::unnamed`).
+#[derive(Clone)]
+pub enum Unnamed {
+    /// By the local at this level, the name the source gives it.
+    Local(usize),
+    /// As this term over the locals before it.
+    Is(Rc<Tm>),
 }
 
 impl Names {
@@ -2609,7 +2631,42 @@ impl Names {
     }
     pub fn push(&mut self, name: Name) {
         let outer = std::mem::take(self);
-        *self = Names(Some(Rc::new(NamesCell { name, len: outer.len() + 1, outer })));
+        *self = Names(Some(Rc::new(NamesCell { name, len: outer.len() + 1, outer, of: None })));
+    }
+    /// `push`, of a local that names another or is unnamed (`Of`).
+    pub fn push_of(&mut self, name: Name, of: Of) {
+        let outer = std::mem::take(self);
+        *self = Names(Some(Rc::new(NamesCell { name, len: outer.len() + 1, outer, of: Some(of) })));
+    }
+    fn cells(&self) -> impl Iterator<Item = &NamesCell> {
+        std::iter::successors(self.0.as_deref(), |c| c.outer.0.as_deref())
+    }
+    /// How the local at `level`, one the source doesn't name, is shown:
+    /// by the innermost local that names it, else as what it is.
+    pub fn unnamed(&self, level: usize) -> Option<Unnamed> {
+        for c in self.cells() {
+            match &c.of {
+                _ if c.len <= level => return None,
+                Some(Of::Names(l)) if *l == level => return Some(Unnamed::Local(c.len - 1)),
+                Some(Of::Is(t)) if c.len == level + 1 => return Some(Unnamed::Is(t.clone())),
+                _ => {}
+            }
+        }
+        None
+    }
+    /// The names with how each unnamed one is shown, for a message.
+    pub fn scope(&self) -> NameScope {
+        let names = self.to_vec();
+        let mut unnamed: Vec<Option<Unnamed>> = vec![None; names.len()];
+        // Innermost first: the innermost local naming one wins.
+        for c in self.cells() {
+            match &c.of {
+                Some(Of::Names(l)) if unnamed[*l].is_none() => unnamed[*l] = Some(Unnamed::Local(c.len - 1)),
+                Some(Of::Is(t)) if unnamed[c.len - 1].is_none() => unnamed[c.len - 1] = Some(Unnamed::Is(t.clone())),
+                _ => {}
+            }
+        }
+        NameScope { names, unnamed }
     }
     pub fn pop(&mut self) {
         if let Some(c) = &self.0 {
@@ -2689,6 +2746,11 @@ pub trait Scope {
     fn count(&self, x: &str) -> usize {
         (0..self.len()).filter(|l| &**self.name(*l) == x).count()
     }
+    /// How the local at `level`, one the source doesn't name (`$t`), is
+    /// shown, if known: by the name the source gives it, or as what it is.
+    fn unnamed(&self, _level: usize) -> Option<Unnamed> {
+        None
+    }
 }
 
 impl Scope for [Name] {
@@ -2718,6 +2780,25 @@ impl<const N: usize> Scope for [Name; N] {
     }
 }
 
+/// A context's names for a message (`Names::scope`): with how each local
+/// the source doesn't name is shown.
+pub struct NameScope {
+    pub names: Vec<Name>,
+    unnamed: Vec<Option<Unnamed>>,
+}
+
+impl Scope for NameScope {
+    fn len(&self) -> usize {
+        self.names.len()
+    }
+    fn name(&self, level: usize) -> &Name {
+        &self.names[level]
+    }
+    fn unnamed(&self, level: usize) -> Option<Unnamed> {
+        self.unnamed.get(level).cloned().flatten()
+    }
+}
+
 /// A scope with more names inside it.
 pub struct Under<'a, S: Scope + ?Sized>(pub &'a S, pub &'a [Name]);
 
@@ -2733,6 +2814,9 @@ impl<S: Scope + ?Sized> Scope for Under<'_, S> {
     }
     fn at(&self, level: usize) -> Option<u32> {
         if level < self.0.len() { self.0.at(level) } else { None }
+    }
+    fn unnamed(&self, level: usize) -> Option<Unnamed> {
+        if level < self.0.len() { self.0.unnamed(level) } else { None }
     }
     fn count(&self, x: &str) -> usize {
         self.0.count(x) + self.1.iter().filter(|n| &***n == x).count()
@@ -3039,6 +3123,18 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
     match t {
         Tm::Var(i) => {
             let level = ns.len().wrapping_sub(1 + i);
+            // A local of the context the source doesn't name: by the name
+            // it gives it, or as what it is (never `$t`).
+            if level < ns.outer.len() && ns.outer.name(level).starts_with('$') {
+                match ns.outer.unnamed(level) {
+                    Some(Unnamed::Local(k)) => return show_prec(g, ns, &Tm::Var(ns.len() - 1 - k), p),
+                    Some(Unnamed::Is(t)) => {
+                        let by = ns.len() - level;
+                        return show_prec(g, ns, &rename_free(&t, 0, &|j| j + by), p);
+                    }
+                    None => {}
+                }
+            }
             match ns.get(*i) {
                 // A local of the context (not one bound inside `t`).
                 Some(n) if ns.mark_locals && level < ns.outer.len() => local(ns.outer, level, n),
