@@ -181,6 +181,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `W022` | an arm or branch no value reaches: the facts there contradict each other |
 | `W023` | a constructor nothing reachable builds |
 | `W024` | a field nothing reachable reads |
+| `W025` | an `instance Eq` for a type that isn't abstract: its fields already give it `Eq` |
 | `W030` | a documentation link that names nothing |
 | `W031` | a documentation link to something that isn't exported |
 | `W032` | a diagnostic in a documentation code block |
