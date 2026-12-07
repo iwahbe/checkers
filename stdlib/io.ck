@@ -21,13 +21,23 @@ export abstract enum Io +a
 enum IoOnce a
 
 # `pure x` does nothing and gives `x`, which may be a resource; `map2 g
-# act1 act2` runs `act1`, then `act2`, and gives `g` of what they gave. Its
-# laws follow from `Io`'s monad laws.
+# act1 act2` runs `act1`, then `act2`, and gives `g` of what they gave.
+# `map2_assoc` is proved from the monad laws; the laws with `pure` are
+# axioms, as the monad laws are.
 instance Applicative Io
     fn pure x -> r : x~own a, r~Io a
         __builtin
     fn map2 g act1 act2
         bind act1 (\x -> bind act2 (\y -> pure (g x y)))
+    lemma map2_pure_left g x act
+        proof
+            __builtin
+    lemma map2_pure_right g act y
+        proof
+            __builtin
+    lemma map2_assoc g h act1 act2 act3
+        proof
+            have monad.map2_assoc_bind g h act1 act2 act3
 
 # `bind act k` runs `act`, then the action `k` makes of what it gave. `k`
 # is called exactly once, so it may hold a resource. The laws are axioms:
@@ -104,6 +114,19 @@ instance Applicative (IoResult e)
         IoResult (monad.pure (Ok x))
     fn map2 g mx my
         bind mx (\x -> bind my (\y -> pure (g x y)))
+    lemma map2_pure_left g x my
+        proof
+            have monad.map2_pure_left_bind g x my
+            have on_ok_pure (\y -> g x y) my
+            have bind_ext my.run (on_ok (\y -> pure (g x y))) (pure_ok (\y -> g x y))
+    lemma map2_pure_right g mx y
+        proof
+            have monad.map2_pure_right_bind g mx y
+            have on_ok_pure (\x -> g x y) mx
+            have bind_ext mx.run (on_ok (\x -> pure (g x y))) (pure_ok (\x -> g x y))
+    lemma map2_assoc g h mx my mz
+        proof
+            have monad.map2_assoc_bind g h mx my mz
 
 # `bind mx k` runs `mx`, then, if it gave `Ok x`, `k x`, and if it gave an
 # error, stops with it.
@@ -121,6 +144,15 @@ instance Monad (IoResult e)
             have monad.Monad.assoc mx.run (on_ok k) (on_ok h)
             have on_ok_assoc k h
             have bind_ext mx.run (\r -> monad.bind (on_ok k r) (on_ok h)) (on_ok (\x -> IoResult (monad.bind (k x).run (on_ok h))))
+
+# `on_ok` of `pure` after `g` is `pure_ok g`, at every result (`mx`'s type
+# tells the types).
+lemma on_ok_pure g mx : g~(a -> b), mx~IoResult e a
+    ensures forall r : r~Result e a, on_ok (\x -> monad.pure (g x)) r == pure_ok g r
+    proof
+        match r
+            Ok _  -> auto
+            Err _ -> auto
 
 # `g` applied to a result that isn't an error.
 fn map_ok g r -> s : g~(a -> b), r~Result e a, s~Result e b

@@ -7044,14 +7044,20 @@ impl<'a> Builder<'a> {
             Tm::Lam(_, _, _, body) => Some(crate::core::rename_free(&body, 0, &|x| x - 1)),
             _ => None,
         };
-        // A known instance's dictionary written where it is read (a class's
-        // lemma at a known type, its clause's dictionary read from it).
-        if !matches!(**x, Tm::Var(_)) && closed(x, 0) {
-            let d = made(x)?;
-            return if closed(&d, 0) { self.known_fun(&[], &d) } else { None };
-        }
-        let Tm::Var(v) = **x else { return None };
-        let Ok(Ent::Known(k)) = self.resolve(env, v) else { return None };
+        // The dictionary: one in scope, or an instance's written where it
+        // is read (a class's lemma at a known type, its clause's dictionary
+        // read from it, #1272).
+        let k = match **x {
+            Tm::Var(v) => match self.resolve(env, v) {
+                Ok(Ent::Known(k)) => k,
+                _ => return None,
+            },
+            _ if closed(x, 0) => {
+                let d = made(x)?;
+                return if closed(&d, 0) { self.known_fun(&[], &d) } else { None };
+            }
+            _ => self.known_dict(env, x).ok().flatten()?,
+        };
         let tm = self.known.get(&k)?.clone();
         if closed(&tm, 0) {
             let d = made(&tm)?;
