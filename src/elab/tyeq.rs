@@ -945,7 +945,7 @@ impl Elab {
 
     fn show_at(&self, w: &Wanted, v: &Val) -> String {
         let t = crate::core::zonk_metas(&self.g, w.lvl, &quote(&self.g, w.lvl, v));
-        crate::core::show_marked(&self.g, &w.names.to_vec(), &t)
+        crate::core::show_marked(&self.g, &w.names.scope(), &t)
     }
 
     /// The error for wanted equation `w` that doesn't hold (E0294).

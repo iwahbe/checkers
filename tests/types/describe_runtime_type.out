@@ -44,6 +44,6 @@ error[E0293]: `debug` shows values of type `a`, so `a` must be known when the pr
   --> describe_runtime_type.ck:67:22
    |
 67 |         AnyOf t v -> debug v                    # error E0293
-   |                      ^^^^^ `a` is `$t` here, a type known only when the program runs
+   |                      ^^^^^ `a` is `t` here, a type known only when the program runs
 
 describe_runtime_type.ck: 8 errors, 0 warnings
