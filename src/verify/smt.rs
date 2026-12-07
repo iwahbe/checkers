@@ -2295,6 +2295,12 @@ impl<'a> Builder<'a> {
                 sargs.push(self.sort_of(env, a)?);
             }
         }
+        self.sort_at(id, sargs)
+    }
+
+    /// Type `id`'s sort, given its type parameters' sorts (those of kind
+    /// `Type`, in order).
+    fn sort_at(&mut self, id: TyId, sargs: Vec<Sort>) -> Tx<Sort> {
         let ti = &self.e.g.tys[id.0 as usize];
         // A type without constructors, or one with a field whose type is
         // computed from its parameters (`Spawned ss`, #611), is opaque to Z3:
@@ -2486,7 +2492,27 @@ impl<'a> Builder<'a> {
     /// of the dictionary, uninterpreted.
     fn made_clause(&self, c: ConId, k: usize) -> bool {
         let ty = self.e.g.cons[c.0 as usize].ty;
-        self.e.class_defs.get(&ty).is_some_and(|cd| cd.clauses.iter().any(|(_, _, f)| *f == k))
+        self.e.class_defs.get(&ty).is_some_and(|cd| cd.clauses.iter().any(|(_, _, f)| *f == k) || cd.supers.iter().any(|(_, _, f)| *f == k))
+    }
+
+    /// The sort of the dictionary a clause on class `class`'s parameters
+    /// (#1272) holds, in field `k`, given the holder's sort's arguments
+    /// (its parameters of kind `Type`): the clause's class at those of its
+    /// parameters.
+    fn super_sort(&mut self, class: TyId, k: usize, sargs: &[Sort]) -> Tx<Option<Sort>> {
+        let Some((d, ps, _)) = self.e.class_defs.get(&class).and_then(|cd| cd.supers.iter().find(|(_, _, f)| *f == k)).cloned() else { return Ok(None) };
+        let cparams = self.e.g.tys[class.0 as usize].params.clone();
+        let typed: Vec<usize> = (0..cparams.len()).filter(|j| self.is_type(&cparams[*j].1)).collect();
+        let dparams = self.e.g.tys[d.0 as usize].params.clone();
+        let mut dargs = Vec::new();
+        for (j, (_, pty)) in dparams.iter().enumerate() {
+            if self.is_type(pty) {
+                let Some(at) = ps.get(j).and_then(|p| typed.iter().position(|t| t == p)) else { return Ok(None) };
+                let Some(s) = sargs.get(at) else { return Ok(None) };
+                dargs.push(s.clone());
+            }
+        }
+        Ok(Some(self.sort_at(d, dargs)?))
     }
 
     fn datatype_decl(&mut self, id: TyId) -> Tx<()> {
@@ -4517,6 +4543,19 @@ impl<'a> Builder<'a> {
                 // A string is its bytes (#546, #170).
                 if xs == Sort::Str {
                     return Ok((xt, Sort::Seq(Box::new(Sort::Int))));
+                }
+                // A clause on the class's parameters (#1272) of a dictionary
+                // Z3 can't see into: a function of it, the same for every
+                // call, giving the clause's dictionary.
+                if let (Sort::Unin(_, sargs), true) = (&xs, self.made_clause(*c, *i)) {
+                    let class = self.e.g.cons[c.0 as usize].ty;
+                    if let Some(r) = self.super_sort(class, *i, sargs)? {
+                        let s = Sort::Fun(Box::new(Sort::Tuple(Vec::new())), Box::new(r.clone()));
+                        self.tuples.insert(0);
+                        let name = sym(&format!("{}@{}", sel_sym(self.e, *c, *i).trim_matches('|'), xs.render(self.e)));
+                        self.funs.insert(name.clone(), format!("(declare-fun {name} ({}) {})", xs.render(self.e), r.render(self.e)));
+                        return Ok((format!("((as const {}) ({name} {xt}))", s.render(self.e)), s));
+                    }
                 }
                 let Sort::Data(id, sargs) = &xs else { return out("a field of a non-record") };
                 if *id != self.e.g.cons[c.0 as usize].ty {
