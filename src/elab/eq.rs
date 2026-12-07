@@ -704,6 +704,20 @@ impl Elab {
             let lvl = base + implied.len();
             let ty = Val::TyCon(id, args.into());
             let ty_shown = crate::core::show_marked(&self.g, &names, &quote(&self.g, lvl, &ty));
+            // A type whose fields every module that sees it sees: `Eq` is
+            // found from them, so the instance says nothing.
+            if !self.g.tys[id.0 as usize].is_abstract {
+                let eq_name = self.named_ty(eq);
+                self.err(
+                    Diagnostic::warning(
+                        "W025",
+                        format!("`instance {eq_name}` for `{ty_shown}` is redundant: `{ty_shown}`'s fields are visible wherever it is, so `{eq_name}` is found from them"),
+                        inst.span,
+                    )
+                    .with_label("this instance can go")
+                    .with_help("remove the instance"),
+                );
+            }
             for (ft, (c, i)) in self.field_types_of(&ty, id) {
                 let bad = match self.eq_leaves(&ft, lvl) {
                     Err(bad) => Some(bad),
