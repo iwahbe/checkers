@@ -1,0 +1,33 @@
+error[E0374]: `by_private` is `internal`, but its signature names `Hidden`, which is private to `exposed_internal.shapes`
+  --> tests/types/exposed_internal/shapes.ck:12:35
+   |
+ 9 | record Hidden
+   |        ------ declared here, without `internal`
+...
+12 | internal fn by_private h -> r : h~Hidden, r~Int
+   |                                   ^^^^^^ private
+   = help: mark `Hidden` `internal` (`internal abstract record Hidden` keeps its fields private), or make `by_private` private
+
+error[E0374]: `by_type` is exported, but its signature names `Size`, which is `internal` to the package
+ --> exposed_internal.ck:9:30
+  |
+9 | export fn by_type s -> r : s~Size, r~Int
+  |                              ^^^^ `internal`
+ ::: tests/types/exposed_internal/shapes.ck:3:17
+  |
+3 | internal record Size
+  |                 ---- declared `internal` here
+  = help: export `Size` instead of `internal` (`export abstract record Size` keeps its fields private), or make `by_type` `internal`
+
+error[E0374]: `by_pre` is exported, but its precondition names `measure`, which is `internal` to the package
+  --> exposed_internal.ck:12:34
+   |
+12 | export fn by_pre x -> r : x~Int, measure x > 0, r~Int
+   |                                  ^^^^^^^ `internal`
+  ::: tests/types/exposed_internal/shapes.ck:6:13
+   |
+ 6 | internal fn measure x -> r : x~Int, r~Int
+   |             ------- declared `internal` here
+   = help: export `measure` instead of `internal`, so callers can state it and prove it; its body stays sealed
+
+exposed_internal.ck: 3 errors, 0 warnings

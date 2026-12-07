@@ -64,7 +64,7 @@ fn a_chain_of_concatenations_checks_in_linear_time() {
 
 /// A recursive function building a list of `n` in an accumulator: running
 /// it takes n steps, each with the list so far.
-const BUILD: &str = "fn build n acc -> r : n~Nat, acc~List Nat, r~List Nat
+const BUILD: &str = "export fn build n acc -> r : n~Nat, acc~List Nat, r~List Nat
     decreasing n
     if n == 0 then acc else build (n - 1) (0 :: acc)
 
@@ -91,7 +91,7 @@ fn assert_literal_costs(name: &str, small: usize, large: usize, factor: f64, sou
 fn running_a_call_while_checking_takes_linear_time() {
     assert_literal_costs("by_type", 2000, 8000, 8.0, |name, n| {
         format!(
-            "module {name}\n\n{BUILD}fn pick xs -> t : xs~List Nat, t~Type\n    match xs\n        []     -> Bool\n        _ :: _ -> Nat\n\n\
+            "module {name}\n\n{BUILD}export fn pick xs -> t : xs~List Nat, t~Type\n    match xs\n        []     -> Bool\n        _ :: _ -> Nat\n\n\
              export fn by_type -> v : v~pick (build {n} [])\n    0\n"
         )
     });

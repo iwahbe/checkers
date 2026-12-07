@@ -14,6 +14,7 @@ mod decls;
 mod expr;
 mod descr;
 mod eq;
+pub mod exposed;
 mod interval;
 mod join;
 pub use join::shown_fact;
@@ -1110,6 +1111,9 @@ pub struct Elab {
     /// The declaration the next `signature` is for, to ask whether its
     /// preconditions can hold (E0457).
     pub sig_vacuity: Option<(VacuityKind, String, Span)>,
+    /// The interface being elaborated, whose names are checked to be at
+    /// least as visible as its declaration (E0374).
+    pub iface: Option<exposed::Iface>,
     /// The module checked, whose exported `main` is the program's (#517).
     pub root: Option<String>,
     /// References between declarations, for unused code (#633).
@@ -1603,6 +1607,7 @@ impl Elab {
             probes: Vec::new(),
             vacuities: Vec::new(),
             sig_vacuity: None,
+            iface: None,
             root: None,
             refs: Vec::new(),
             observed: Vec::new(),

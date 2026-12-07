@@ -3,7 +3,7 @@ module formatters.page
 import std.list
 import std.string (Template, Hole)
 
-record Page
+export abstract record Page
     parts~List String          # the last first
 
 export fn page n k -> p : n~Nat, k~Nat, p~Page
