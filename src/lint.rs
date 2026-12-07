@@ -224,7 +224,7 @@ impl Linter {
                 self.expr(value);
             }
             DeclKind::Check { expr } => self.expr(expr),
-            DeclKind::Class { name, params, members } => {
+            DeclKind::Class { name, params, members, .. } => {
                 self.camel(name, "class name");
                 params.iter().for_each(|p| self.snake(p, "type parameter"));
                 for m in members {

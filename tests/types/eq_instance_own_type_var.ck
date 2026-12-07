@@ -2,10 +2,11 @@ module eq_instance_own_type_var
 
 # A class's function's own type variable (`u`, neither the class's type nor
 # an instance's) can be any type, a function type included: an instance's
-# function can't compare values of it, nor can a default. Each error is
-# where the function compares them.
+# function can't compare values of it, nor can a default, unless the
+# class's signature of the function says `Eq u`. Each error is where the
+# function compares them.
 
-fn alike x y -> r : x~a, y~a, r~Bool
+fn alike x y -> r : Eq a, x~a, y~a, r~Bool
     x == y
 
 class Same t
@@ -23,8 +24,8 @@ instance Same Int
     fn by_call x y z
         alike x y
 
-# Allowed: the instance's own type variables.
-instance Same (List e)
+# Allowed: the instance's own type variables, with `Eq` in its context.
+instance Same (List e) : Eq e
     fn same x y z
         z == z
     fn in_list xs z

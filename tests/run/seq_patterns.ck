@@ -29,11 +29,11 @@ export fn main args sys -> code
     do
         let System { term } = sys
         terminal.print_line (debug (count [1, 2, 3])) term
-        terminal.print_line (debug (count (array.from_list [10, 20]))) term
+        terminal.print_line (debug (count (array.from [10, 20]))) term
         terminal.print_line (debug (count "h€llo")) term
         terminal.print_line (debug (last "h€llo!")) term
         terminal.print_line (debug (last b"xyz")) term
-        terminal.print_line (debug (last (array.from_list [True, False]))) term
+        terminal.print_line (debug (last (array.from [True, False]))) term
         terminal.print_line (debug (count (array.repeat 1000000 7))) term
         terminal.print_line (debug (sum (array.repeat 1000000 2) 0)) term
         pure Success

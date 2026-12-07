@@ -1021,7 +1021,8 @@ pub struct Query {
     /// solver (`with_elements`): a model's elements may not be values of
     /// their type.
     pub elements: bool,
-    /// (SMT name, display name, sort) of the locals, for a counterexample.
+    /// (SMT name, display name, sort) of the locals, for a counterexample;
+    /// a local's display name is marked (`core::show_marked`).
     pub shown: Vec<(String, String, Sort)>,
     /// Each datatype constructor by its SMT name (without the quotes):
     /// which constructor, and its fields the solver has (their indices
@@ -2294,6 +2295,12 @@ impl<'a> Builder<'a> {
                 sargs.push(self.sort_of(env, a)?);
             }
         }
+        self.sort_at(id, sargs)
+    }
+
+    /// Type `id`'s sort, given its type parameters' sorts (those of kind
+    /// `Type`, in order).
+    fn sort_at(&mut self, id: TyId, sargs: Vec<Sort>) -> Tx<Sort> {
         let ti = &self.e.g.tys[id.0 as usize];
         // A type without constructors, or one with a field whose type is
         // computed from its parameters (`Spawned ss`, #611), is opaque to Z3:
@@ -2485,7 +2492,27 @@ impl<'a> Builder<'a> {
     /// of the dictionary, uninterpreted.
     fn made_clause(&self, c: ConId, k: usize) -> bool {
         let ty = self.e.g.cons[c.0 as usize].ty;
-        self.e.class_defs.get(&ty).is_some_and(|cd| cd.clauses.iter().any(|(_, _, f)| *f == k))
+        self.e.class_defs.get(&ty).is_some_and(|cd| cd.clauses.iter().any(|(_, _, f)| *f == k) || cd.supers.iter().any(|(_, _, f)| *f == k))
+    }
+
+    /// The sort of the dictionary a clause on class `class`'s parameters
+    /// (#1272) holds, in field `k`, given the holder's sort's arguments
+    /// (its parameters of kind `Type`): the clause's class at those of its
+    /// parameters.
+    fn super_sort(&mut self, class: TyId, k: usize, sargs: &[Sort]) -> Tx<Option<Sort>> {
+        let Some((d, ps, _)) = self.e.class_defs.get(&class).and_then(|cd| cd.supers.iter().find(|(_, _, f)| *f == k)).cloned() else { return Ok(None) };
+        let cparams = self.e.g.tys[class.0 as usize].params.clone();
+        let typed: Vec<usize> = (0..cparams.len()).filter(|j| self.is_type(&cparams[*j].1)).collect();
+        let dparams = self.e.g.tys[d.0 as usize].params.clone();
+        let mut dargs = Vec::new();
+        for (j, (_, pty)) in dparams.iter().enumerate() {
+            if self.is_type(pty) {
+                let Some(at) = ps.get(j).and_then(|p| typed.iter().position(|t| t == p)) else { return Ok(None) };
+                let Some(s) = sargs.get(at) else { return Ok(None) };
+                dargs.push(s.clone());
+            }
+        }
+        Ok(Some(self.sort_at(d, dargs)?))
     }
 
     fn datatype_decl(&mut self, id: TyId) -> Tx<()> {
@@ -2696,6 +2723,14 @@ impl<'a> Builder<'a> {
         r
     }
 
+    /// The local `lvl` as a counterexample names it: as the rest of the
+    /// diagnostic does (the facts in scope), so two locals of one name are
+    /// told apart when it is filed (§6 rule 8).
+    fn shown_name(&self, lvl: usize) -> String {
+        let names: Vec<crate::core::Name> = self.ctx_src.iter().map(|l| l.name.clone()).collect();
+        crate::core::show_marked(&self.e.g, &names, &Tm::Var(names.len() - 1 - lvl))
+    }
+
     /// `local`'s work: declare the local `lvl`, with its facts.
     fn declare_local(&mut self, lvl: usize) -> Tx<Ent> {
         if self.lets.holds(lvl) {
@@ -2735,7 +2770,7 @@ impl<'a> Builder<'a> {
                 self.fun_tys.insert(name.clone(), (at, spec));
                 self.fun_axiom(&name, at);
                 if !l.name.starts_with('$') && !l.name.starts_with('_') {
-                    self.shown.push((name.clone(), l.name.to_string(), s.clone()));
+                    self.shown.push((name.clone(), self.shown_name(lvl), s.clone()));
                 }
                 Ent::Term(name.clone(), s)
             }
@@ -2759,7 +2794,7 @@ impl<'a> Builder<'a> {
                     self.real_values.push((name.clone(), *id));
                 }
                 if !l.name.starts_with('$') && !l.name.starts_with('_') {
-                    self.shown.push((name.clone(), l.name.to_string(), s.clone()));
+                    self.shown.push((name.clone(), self.shown_name(lvl), s.clone()));
                     if s == Sort::Str {
                         self.string_vars.push(name.clone());
                     }
@@ -4509,6 +4544,19 @@ impl<'a> Builder<'a> {
                 if xs == Sort::Str {
                     return Ok((xt, Sort::Seq(Box::new(Sort::Int))));
                 }
+                // A clause on the class's parameters (#1272) of a dictionary
+                // Z3 can't see into: a function of it, the same for every
+                // call, giving the clause's dictionary.
+                if let (Sort::Unin(_, sargs), true) = (&xs, self.made_clause(*c, *i)) {
+                    let class = self.e.g.cons[c.0 as usize].ty;
+                    if let Some(r) = self.super_sort(class, *i, sargs)? {
+                        let s = Sort::Fun(Box::new(Sort::Tuple(Vec::new())), Box::new(r.clone()));
+                        self.tuples.insert(0);
+                        let name = sym(&format!("{}@{}", sel_sym(self.e, *c, *i).trim_matches('|'), xs.render(self.e)));
+                        self.funs.insert(name.clone(), format!("(declare-fun {name} ({}) {})", xs.render(self.e), r.render(self.e)));
+                        return Ok((format!("((as const {}) ({name} {xt}))", s.render(self.e)), s));
+                    }
+                }
                 let Sort::Data(id, sargs) = &xs else { return out("a field of a non-record") };
                 if *id != self.e.g.cons[c.0 as usize].ty {
                     return Err(self.ill_sorted());
@@ -5454,7 +5502,7 @@ impl<'a> Builder<'a> {
         visible(self.e, &self.user, d) && !self.large_constant(d)
     }
 
-    /// A constant whose value is `array.from_list` of a list literal, its
+    /// A constant whose value is `array.from` of a list literal, its
     /// elements closed terms the solver can see: declared, with its length
     /// and each element asserted (#638). Equations on `seq.nth` are cheap for
     /// Z3 where the value as a term (`seq.++` of 2,000 units) is not.
@@ -5829,19 +5877,23 @@ impl<'a> Builder<'a> {
             Some(Exact::BagOf) => {
                 let elem = tys.first().cloned().unwrap_or(Sort::Int);
                 let f = self.ensure_bag_of(&elem)?;
-                return Ok((format!("({f} {})", vals.join(" ")), Sort::Bag(Box::new(elem))));
+                // After `Eq`'s dictionary, which holds nothing.
+                let xs = vals.last().ok_or_else(|| Outside("`bag.of` without its list".into()))?;
+                return Ok((format!("({f} {xs})"), Sort::Bag(Box::new(elem))));
             }
             Some(Exact::BagCount) => {
                 // A count is a `Nat`, as at a call of any function giving
                 // one: Z3's array could count a value negatively, a
                 // program's bag can't.
-                let app = format!("(select {} {})", vals[1], vals[0]);
+                let [.., x, b] = vals.as_slice() else { return out("`bag.count` without its arguments") };
+                let app = format!("(select {b} {x})");
                 self.nat_fact(&app);
                 return Ok((app, Sort::Int));
             }
             Some(Exact::BagSum) => {
                 let elem = tys.first().cloned().unwrap_or(Sort::Int);
-                return Ok((format!("((_ map (+ (Int Int) Int)) {} {})", vals[0], vals[1]), Sort::Bag(Box::new(elem))));
+                let [.., a, b] = vals.as_slice() else { return out("`bag.sum` without its arguments") };
+                return Ok((format!("((_ map (+ (Int Int) Int)) {a} {b})"), Sort::Bag(Box::new(elem))));
             }
             // How much a value holds, counted as its type says.
             Some(Exact::Size) => {
@@ -6992,13 +7044,25 @@ impl<'a> Builder<'a> {
         if !self.made_clause(*c, *i) {
             return None;
         }
-        let Tm::Var(v) = **x else { return None };
-        let Ok(Ent::Known(k)) = self.resolve(env, v) else { return None };
-        let tm = self.known.get(&k)?.clone();
         let made = |d: &Tm| match crate::native::ir::known_dict_field(&self.e.g, d, *c, *i)? {
             Tm::Lam(_, _, _, body) => Some(crate::core::rename_free(&body, 0, &|x| x - 1)),
             _ => None,
         };
+        // The dictionary: one in scope, or an instance's written where it
+        // is read (a class's lemma at a known type, its clause's dictionary
+        // read from it, #1272).
+        let k = match **x {
+            Tm::Var(v) => match self.resolve(env, v) {
+                Ok(Ent::Known(k)) => k,
+                _ => return None,
+            },
+            _ if closed(x, 0) => {
+                let d = made(x)?;
+                return if closed(&d, 0) { self.known_fun(&[], &d) } else { None };
+            }
+            _ => self.known_dict(env, x).ok().flatten()?,
+        };
+        let tm = self.known.get(&k)?.clone();
         if closed(&tm, 0) {
             let d = made(&tm)?;
             return if closed(&d, 0) { self.known_fun(&[], &d) } else { None };
@@ -8394,12 +8458,12 @@ fn has_forall(t: &Tm) -> bool {
     matches!(t, Tm::PrimApp(Prim::Forall, _)) || t.any_sub(|x, _| has_forall(x))
 }
 
-/// The elements of `array.from_list [x, y, …]`, if `t` is that.
+/// The elements of `array.from [x, y, …]`, if `t` is that.
 fn array_literal(e: &Elab, t: &Tm) -> Option<Vec<Tm>> {
     let (head, args) = t.spine();
     let Tm::Def(d) = head else { return None };
     let info = &e.g.defs[d.0 as usize];
-    if &*info.module != "std.array" || &*info.name != "from_list" {
+    if &*info.module != "std.array" || &*info.name != "from" {
         return None;
     }
     let mut list: &Tm = args.last()?;

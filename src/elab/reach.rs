@@ -30,6 +30,10 @@ pub(super) enum Look {
     /// A type headed by the variable at this level (`a`, `f a`): the walk
     /// records it, with the type.
     Var(usize),
+    /// A type the walk doesn't look inside, for the caller to decide (an
+    /// abstract type of another module, whose fields aren't seen): the walk
+    /// records it, as `Var` at level `NEED`.
+    Need,
     /// Look at these types.
     Parts(Vec<Val>),
     /// Look at the fields of this type constructor at these arguments.
@@ -52,6 +56,9 @@ pub(super) trait Holds {
     fn by_head(&self) -> bool;
 }
 
+/// The level `walk_holds` records a `Look::Need` type at.
+pub(super) const NEED: usize = usize::MAX;
+
 /// What a walk found.
 pub(super) enum Found {
     /// Nothing it looks for.
@@ -70,7 +77,7 @@ pub(super) enum Found {
 /// A field whose type is computed from earlier fields: the type whose
 /// field it is (as the walk met it), its constructor and the field.
 #[derive(Clone)]
-pub(super) struct Origin {
+pub(crate) struct Origin {
     pub ty: Val,
     pub con: ConId,
     pub field: usize,
@@ -181,6 +188,13 @@ impl Elab {
                 Look::Var(l) => {
                     out.vars.push((l, written));
                 }
+                // Finding a summary: what it would hold at other arguments
+                // isn't known.
+                Look::Need if generic.is_some() => {
+                    out.found = Found::Unsure(t);
+                    return out;
+                }
+                Look::Need => out.vars.push((NEED, written)),
                 Look::Parts(ps) => work.extend(ps.into_iter().rev().map(|p| (p, path.clone(), origin.clone()))),
                 Look::Fields(id, args) => {
                     let key: Vec<Tm> = args.iter().map(|a| quote(&self.g, lvl, a)).collect();
@@ -288,7 +302,7 @@ impl Elab {
             match w.look(self, &t) {
                 Look::Hit => return Some(Found::Hit(t)),
                 Look::Unknown => return Some(Found::Unknown(written, origin.clone())),
-                Look::Leaf | Look::Var(_) => {}
+                Look::Leaf | Look::Var(_) | Look::Need => {}
                 Look::Parts(ps) => work.extend(ps.into_iter().map(|p| (p, origin.clone()))),
                 Look::Fields(id, args) => {
                     let key: Vec<Tm> = args.iter().map(|a| quote(&self.g, lvl, a)).collect();

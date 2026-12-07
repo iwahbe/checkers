@@ -21,6 +21,9 @@ import std.string as string
 export abstract enum Set a : Ord a, Hash a
     Set n z : n~Nat, z~Node a, canonical n z
 
+# Two sets compare with `==` element by element.
+instance Eq (Set a) : Eq a
+
 # Taken apart from the smallest element: the step at the bottom of the
 # path, whose right subtree's left spine becomes the bottom of the rest.
 instance Seq (Set a)
@@ -492,7 +495,7 @@ fn ok t lo hi top -> r : Ord a, Hash a, t~Node a, lo~Option a, hi~Option a, top~
         Step _ _ _ _      -> False
 
 # Whether `w` is an element of a tree, or of a path and its subtrees.
-fn has w t -> r : w~a, t~Node a, r~Bool
+fn has w t -> r : Eq a, w~a, t~Node a, r~Bool
     match t
         Leaf              -> False
         Branch l x r _ hx -> w == x or has w l or has w r

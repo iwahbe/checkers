@@ -34,16 +34,17 @@ fn merged(mut es: Vec<crate::obj::BagEntry>) -> W {
     new_obj(Obj::Bag(out))
 }
 
+// Each takes `Eq`'s dictionary first, which holds nothing.
 builtin!(ckb_bag_of, |a| {
-    merged(list_items(a[0]).into_iter().map(|v| crate::obj::BagEntry { value: dup(v), count: 1 }).collect())
+    merged(list_items(a[1]).into_iter().map(|v| crate::obj::BagEntry { value: dup(v), count: 1 }).collect())
 });
 
-builtin!(ckb_bag_count, |a| match obj(a[1]) {
-    Some(Obj::Bag(bag)) => nat(bag.binary_search_by(|e| order(e.value, a[0])).map_or(0, |i| bag[i].count)),
+builtin!(ckb_bag_count, |a| match obj(a[2]) {
+    Some(Obj::Bag(bag)) => nat(bag.binary_search_by(|e| order(e.value, a[1])).map_or(0, |i| bag[i].count)),
     _ => bug("`bag.count` needs a bag"),
 });
 
-builtin!(ckb_bag_sum, |a| match (obj(a[0]), obj(a[1])) {
+builtin!(ckb_bag_sum, |a| match (obj(a[1]), obj(a[2])) {
     (Some(Obj::Bag(x)), Some(Obj::Bag(y))) => merged(x.iter().chain(y.iter()).cloned().collect()),
     _ => bug("`bag.sum` needs bags"),
 });

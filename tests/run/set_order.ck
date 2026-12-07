@@ -71,6 +71,6 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         show (front 4 a) t
         show (if at_least 7 a then drop 7 a else a) t
         show (Seq.len (front 4 a), front 4 a == set.from [4, 3, 2, 1]) t
-        show (set.from "hello", set.from (array.from_list [3, 1, 3])) t
+        show (set.from "hello", set.from (array.from [3, 1, 3])) t
         show (Some (set.from [2, 1]), [set.singleton (Some True)]) t
         pure Success

@@ -505,6 +505,9 @@ pub struct Deferred {
     pub owner: Option<DefId>,
     /// The type equations that hold there (#209).
     pub givens: Vec<tyeq::Given>,
+    /// The context there, for `==`'s `Eq` (#1274): the dictionaries in
+    /// scope.
+    pub scope: Option<Cx>,
     /// A number literal's context and value: a type it is given later (by a
     /// use of a value holding it, `let xs = [0]` then `xs` as a `List Pos`)
     /// that is a refinement alias is one it must satisfy (§7.1).
@@ -554,7 +557,7 @@ pub enum OpClass {
 }
 
 /// A use of a generic function in compiled code: its type parameters'
-/// arguments, for #614 (b).
+/// arguments, for the descriptors it needs (#170).
 #[derive(Clone)]
 pub struct Inst {
     pub caller: Option<DefId>,
@@ -567,36 +570,6 @@ pub struct Inst {
     /// whose descriptors the caller is given (`Cx::described`).
     pub described: Vec<usize>,
     pub span: Span,
-}
-
-/// A type a function compares values of with `==` that its callers
-/// decide (#614 b): a type parameter `a`, a type constructor parameter
-/// applied (`f Int`), a class's type at one (`C.Name a`). Each use must
-/// give it a type that compares.
-#[derive(Clone)]
-pub struct CmpReq {
-    /// The type, in the context of the function's first `n` binders.
-    pub ty: Tm,
-    pub n: usize,
-    /// The function that compares it, and the type as written there.
-    pub root: DefId,
-    pub shown: String,
-    /// Where in the function the requirement comes from.
-    pub from: CmpFrom,
-}
-
-/// Where in a function a `CmpReq` comes from: a comparison in its body, or
-/// a use of another function that requires the type it gives comparable.
-#[derive(Clone)]
-pub enum CmpFrom {
-    /// A `==` or `!=` (`what`) at `span`, of values of type `ty` (at level
-    /// `lvl`, with the locals `names`).
-    Cmp { span: Span, what: String, ty: Val, lvl: usize, names: Names },
-    /// A use of `callee` at `span`, whose requirement `req` the type it
-    /// gives there (`ty`, as for `Cmp`) inherits.
-    Use { span: Span, callee: DefId, req: Rc<CmpReq>, ty: Val, lvl: usize, names: Names },
-    /// A builtin's (`std.bag`'s).
-    Builtin,
 }
 
 /// Why a function's type parameter must be described (#170): the function
@@ -1178,6 +1151,11 @@ pub struct Elab {
     /// The context an instance needed and didn't find, while a dictionary
     /// was looked for: the class, the types, and the instance as written.
     pub ctx_missing: Option<(TyId, Vec<Val>, String)>,
+    /// The type `Eq` was looked for and not found, innermost first, and
+    /// why (#1274).
+    pub(super) eq_missing: Option<(Val, eq::Bad)>,
+    /// The prelude's `Eq` (#1274), once declared.
+    pub eq_tid: Option<TyId>,
     /// Calls of a template's tag outside a template (#126), by module and
     /// span: the help a type error there gets.
     pub tag_calls: HashMap<(String, u32, u32), String>,
@@ -1271,9 +1249,6 @@ pub struct Elab {
     /// specification, a proof or an erased argument, in order: the use a
     /// usage error (E0403) points at.
     pub ghost_uses: HashMap<(DefId, String), Vec<Span>>,
-    /// Types its callers decide that each function compares with `==` in
-    /// compiled code (#614 b).
-    pub eq_reqs: HashMap<DefId, Vec<CmpReq>>,
     /// The type parameters each function needs described (#170): the
     /// function its requirement comes from, and the parameter's name there.
     pub desc_reqs: HashMap<DefId, BTreeMap<usize, EqReq>>,
@@ -1508,7 +1483,10 @@ pub struct Elab {
     /// Those waiting for an instance's dictionary to be elaborated (#146).
     pub waiting_late: Vec<(usize, Val, Val, Span, Names, Option<String>)>,
     /// This module's classes, until their types are registered.
-    pub pending_classes: Vec<(String, Vec<String>, Vec<ast::ClassMember>, Span)>,
+    pub pending_classes: Vec<(String, Vec<String>, Vec<ast::ClassMember>, Span, Vec<ast::Expr>)>,
+    /// How many clauses on its parameters each class of this module has
+    /// (#1272): its instances' dictionaries hold one field for each.
+    pub local_class_supers: HashMap<String, usize>,
     /// A class function's parameters' multiplicities, by `module.Class.function`,
     /// when one is written `own` or `ghost`: its dictionary field takes an `own`
     /// one exactly once, so generic code can pass it a resource (#643 i), and a
@@ -1672,6 +1650,8 @@ impl Elab {
             observed: Vec::new(),
             in_tag: false,
             ctx_missing: None,
+            eq_missing: None,
+            eq_tid: None,
             tag_calls: HashMap::new(),
             decl_table: HashMap::new(),
             dead: Vec::new(),
@@ -1722,7 +1702,6 @@ impl Elab {
             in_erased: 0,
             in_have: 0,
             ghost_uses: HashMap::new(),
-            eq_reqs: HashMap::new(),
             desc_reqs: HashMap::new(),
             dicts_to_describe: Vec::new(),
             insts: Vec::new(),
@@ -1796,6 +1775,7 @@ impl Elab {
             waiting: Vec::new(),
             waiting_late: Vec::new(),
             pending_classes: Vec::new(),
+            local_class_supers: HashMap::new(),
             class_type_preds: HashMap::new(),
             class_type_checks: HashMap::new(),
             lemma_stmts: HashMap::new(),

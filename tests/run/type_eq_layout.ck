@@ -9,8 +9,8 @@ import std.string (debug)
 
 fn first_two xs -> r : Seq s, Seq.Elem s == U8, xs~s, r~Array (Seq.Elem s)
     match xs
-        x :: y :: _ -> array.from_list [x, y]
-        _           -> array.from_list []
+        x :: y :: _ -> array.from [x, y]
+        _           -> array.from []
 
 export fn main args sys -> code
     do

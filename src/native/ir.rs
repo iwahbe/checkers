@@ -1215,7 +1215,7 @@ fn stored_as_action(g: &Globals, mut t: crate::core::Val, n: usize) -> bool {
 /// The builtins compiled from code the compiler writes, not called in the
 /// runtime: `Io`'s `pure` and `bind` (§8). An action is a function of the
 /// world, so that a chain of `bind`s is code run in order once inlined.
-pub const COMPILED: [&str; 2] = ["std.io.Monad Io.pure", "std.io.Monad Io.bind"];
+pub const COMPILED: [&str; 2] = ["std.io.Applicative Io.pure", "std.io.Monad Io.bind"];
 
 /// The code of one of `COMPILED`: `pure x` is `\w -> x`, and `bind act k`
 /// is `\w -> k (act w) w`, after the parameters its type gives it.
@@ -1225,7 +1225,7 @@ fn action_body(g: &Globals, d: DefId) -> Option<Tm> {
         return None;
     }
     let bind = match &*info.name {
-        "Monad Io.pure" => false,
+        "Applicative Io.pure" => false,
         "Monad Io.bind" => true,
         _ => return None,
     };
