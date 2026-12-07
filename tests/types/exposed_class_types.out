@@ -1,0 +1,41 @@
+error[E0374]: `Store` is exported, but the class clause of its `Key` names `Weigh`, which is private to `exposed_class_types`
+  --> exposed_class_types.ck:16:16
+   |
+ 6 | class Weigh a
+   |       ----- declared here, without `export`
+...
+16 |     type Key : Weigh Key
+   |                ^^^^^ private
+   = help: export `Weigh`, or make `Store` private
+
+error[E0374]: `Store` is exported, but the base type of its `Unit` names `Wide`, which is private to `exposed_class_types`
+  --> exposed_class_types.ck:17:19
+   |
+ 9 | record Wide
+   |        ---- declared here, without `export`
+...
+17 |     type Unit : u~Wide
+   |                   ^^^^ private
+   = help: export `Wide` (`export abstract record Wide` keeps its fields private), or make `Store` private
+
+error[E0374]: `Store` is exported, but the condition of its `Code` names `small`, which is private to `exposed_class_types`
+  --> exposed_class_types.ck:18:24
+   |
+12 | fn small x -> r : x~Int, r~Bool
+   |    ----- declared here, without `export`
+...
+18 |     type Code : c~Int, small c
+   |                        ^^^^^ private
+   = help: export `small` (its body stays sealed), or make `Store` private
+
+error[E0374]: `Store` is exported, but the default of its `Item` names `Wide`, which is private to `exposed_class_types`
+  --> exposed_class_types.ck:19:17
+   |
+ 9 | record Wide
+   |        ---- declared here, without `export`
+...
+19 |     type Item = Wide
+   |                 ^^^^ private
+   = help: export `Wide` (`export abstract record Wide` keeps its fields private), or make `Store` private
+
+exposed_class_types.ck: 4 errors, 0 warnings

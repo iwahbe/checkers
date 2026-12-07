@@ -49,6 +49,7 @@ impl Elab {
             Target::Field(..) => super::unused::RefKind::Read,
             _ => super::unused::RefKind::Use,
         };
+        self.check_exposed(span, t);
         self.reference(span, t, kind);
         self.index_name(span, t);
     }

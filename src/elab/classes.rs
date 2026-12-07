@@ -3158,7 +3158,12 @@ impl Elab {
             let nq = |_: &str, _: &str, _: Span| None;
             let arw = Rewrite { var: &none, con: &to_assoc, qualified: &nq };
             for (k, m) in c.members.iter().filter(|m| matches!(m, ClassMember::Type { .. })).enumerate() {
-                let ClassMember::Type { name: member, constraints, .. } = m else { continue };
+                let ClassMember::Type { name: member, constraints, default, .. } = m else { continue };
+                // Its default, which an instance leaving it out takes.
+                if let Some(dflt) = default {
+                    let iface = self.class_type_iface(c.tid, &member.name, super::exposed::Part::Default);
+                    self.in_iface(iface, |el| el.check_exposed_expr(dflt));
+                }
                 let (Some(binder), preds) = type_preds(constraints) else { continue };
                 if preds.is_empty() {
                     continue;
@@ -3199,7 +3204,8 @@ impl Elab {
                         u = binder.name,
                     ));
                     let e = arw.expr(p, std::slice::from_ref(&binder.name));
-                    out.push(self.elab_pred(&mut cx, &e, false));
+                    let iface = self.class_type_iface(c.tid, &member.name, super::exposed::Part::Condition);
+                    out.push(self.in_iface(iface, |el| el.elab_pred(&mut cx, &e, false)));
                     self.solve_deferred();
                 }
                 self.in_class_type_pred = None;
@@ -3279,7 +3285,8 @@ impl Elab {
             let mut first: Option<(Val, &Expr)> = None;
             let mut tms = Vec::new();
             for b in bs {
-                let t = self.elab_type(&mut cx, &rw.expr(b, &[]));
+                let iface = self.class_type_iface(c.tid, &name.name, super::exposed::Part::Base);
+                let t = self.in_iface(iface, |el| el.elab_type(&mut cx, &rw.expr(b, &[])));
                 if matches!(t, Tm::Error) {
                     continue;
                 }
