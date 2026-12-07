@@ -4385,10 +4385,17 @@ impl Elab {
                     } else if let Some((_, p)) = param {
                         // In an instance, its members have the class's
                         // signatures: the clause goes in its context.
-                        let help = match r.owner.or(r.instance_sig).and_then(|o| self.instance_header(o)) {
-                            Some(h) if h.contains(" : ") => format!("add `{clause}` to the instance's context: `{h}, {clause}`"),
-                            Some(h) => format!("add `{clause}` to the instance's context: `{h} : {clause}`"),
-                            None => format!("add `{clause}` to the function's signature"),
+                        // A class's function's own type variable: the clause
+                        // goes in the class's signature of it.
+                        let own = match (r.owner, self.force(param.map(|(t, _)| t).unwrap_or(&Val::Error))) {
+                            (Some(o), Val::Neutral(Head::Var(l), sp)) if sp.is_empty() => self.class_own_var(o, l),
+                            _ => None,
+                        };
+                        let help = match (own, r.owner.or(r.instance_sig).and_then(|o| self.instance_header(o))) {
+                            (Some((c, f)), _) => format!("add `{clause}` to `{f}`'s signature in class `{}`", self.named_ty(c)),
+                            (None, Some(h)) if h.contains(" : ") => format!("add `{clause}` to the instance's context: `{h}, {clause}`"),
+                            (None, Some(h)) => format!("add `{clause}` to the instance's context: `{h} : {clause}`"),
+                            (None, None) => format!("add `{clause}` to the function's signature"),
                         };
                         Diagnostic::error("E0284", format!("no instance of `{cname}` for {}", joined(&shown, "and")), r.span)
                             .with_label(format!("`{p}` is a type parameter"))

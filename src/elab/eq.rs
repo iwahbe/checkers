@@ -405,30 +405,23 @@ impl Elab {
     /// `l`, goes for code in `owner` to compare values of it: a `help:`.
     fn eq_help(&self, owner: Option<DefId>, l: usize, clause: &str) -> Option<String> {
         let owner = owner?;
+        // A type variable of the class's function's own: the clause goes
+        // in the class's signature of it.
+        if let Some((class, f)) = self.class_own_var(owner, l) {
+            return Some(format!("add `{clause}` to `{f}`'s signature in class `{}`", self.named_ty(class)));
+        }
         // An instance's function, or its dictionary: its variables are
         // the instance's, whose context gives clauses.
-        if let Some(inst) = self.instances.values().flatten().find(|i| i.module == self.cur && (i.def == owner || i.members.values().any(|m| *m == owner))) {
-            if l < inst.n_vars {
-                let h = self.instance_header(owner)?;
-                return Some(if h.contains(" : ") {
-                    format!("add `{clause}` to the instance's context: `{h}, {clause}`")
-                } else {
-                    format!("add `{clause}` to the instance's context: `{h} : {clause}`")
-                });
-            }
-            // A type variable of the class's function's own: the clause
-            // goes in the class's signature of it.
-            let member = inst.members.iter().find(|(_, d)| **d == owner).map(|(n, _)| n.clone())?;
-            let name = self.binder_names(owner).get(l)?.clone();
-            if name.starts_with('$') {
+        if let Some(inst) = self.inst_of(owner) {
+            if !self.is_inst_var(inst, owner, l) {
                 return None;
             }
-            let cd = self.class_defs.get(&inst.class)?;
-            let f = match self.class_fn_sym(&cd.module, &member) {
-                Some(Sym::Def(d)) => self.named_def(d),
-                _ => member,
-            };
-            return Some(format!("add `{clause}` to `{f}`'s signature in class `{}`", self.named_ty(inst.class)));
+            let h = self.instance_header(owner)?;
+            return Some(if h.contains(" : ") {
+                format!("add `{clause}` to the instance's context: `{h}, {clause}`")
+            } else {
+                format!("add `{clause}` to the instance's context: `{h} : {clause}`")
+            });
         }
         // A class's default is checked in the class, with the clause on
         // the class's parameters: none of its own to add.
@@ -436,6 +429,89 @@ impl Elab {
             return None;
         }
         (l < self.binder_names(owner).len()).then(|| format!("add `{clause}` to `{}`'s signature", self.named_def(owner)))
+    }
+
+    /// The instance of this module whose dictionary or function `owner` is.
+    fn inst_of(&self, owner: DefId) -> Option<&super::classes::InstInfo> {
+        self.instances.values().flatten().find(|i| i.module == self.cur && (i.def == owner || i.members.values().any(|m| *m == owner)))
+    }
+
+    /// Whether binder `l` of `owner`, `inst`'s dictionary or one of its
+    /// functions, is one of the instance's type variables. A function's
+    /// signature binds them by name, in the order they occur in it, which
+    /// puts the class's function's own type variables among them (`u` in
+    /// `fn same x y z : x~u, y~u, z~t` comes first).
+    fn is_inst_var(&self, inst: &super::classes::InstInfo, owner: DefId, l: usize) -> bool {
+        if owner == inst.def {
+            return l < inst.n_vars;
+        }
+        let vars = self.binder_names(inst.def);
+        let vars = &vars[..inst.n_vars.min(vars.len())];
+        self.binder_names(owner).get(l).is_some_and(|x| vars.contains(x))
+    }
+
+    /// The class and its function (named in the class) whose own type
+    /// variable (`u` in `fn same x y : x~u, y~u` of `class Same t`, not
+    /// `t`) binder `l` of `owner` is, where `owner` is an instance's
+    /// function or a class's default.
+    pub(super) fn class_own_var(&self, owner: DefId, l: usize) -> Option<(TyId, String)> {
+        let (class, member) = if let Some(inst) = self.inst_of(owner) {
+            if owner == inst.def || self.is_inst_var(inst, owner, l) {
+                return None;
+            }
+            let member = inst.members.iter().find(|(_, d)| **d == owner)?.0.clone();
+            (inst.class, member)
+        } else {
+            // `default_key`: the class's module, its name, the function's.
+            let key = self.default_defs.get(&owner)?;
+            let mut parts = key.rsplitn(3, '.');
+            let (member, class, module) = (parts.next()?, parts.next()?, parts.next()?);
+            let cd = self.class_defs.values().find(|c| c.module == module && c.name == class)?;
+            if !self.own_type_vars(owner, cd.tid).contains(&l) {
+                return None;
+            }
+            (cd.tid, member.to_string())
+        };
+        if self.binder_names(owner).get(l)?.starts_with('$') {
+            return None;
+        }
+        let cd = self.class_defs.get(&class)?;
+        // Named in the class: inside an instance, its own name is the
+        // instance's function.
+        let f = match self.class_fn_sym(&cd.module, &member) {
+            Some(Sym::Def(d)) => crate::core::mark(crate::core::Marked::Def(d), &member),
+            _ => member,
+        };
+        Some((class, f))
+    }
+
+    /// The binders of `d`, a default of class `class`'s, that are types its
+    /// function's signature binds of its own: neither the class's types nor
+    /// its dictionary, nor its other parameters.
+    fn own_type_vars(&self, d: DefId, class: TyId) -> Vec<usize> {
+        let mut v = eval(&self.g, &crate::core::Env::new(), &self.g.defs[d.0 as usize].ty);
+        let (mut types, mut class_types) = (Vec::new(), Vec::new());
+        let mut k = 0;
+        while let Val::Pi(_, _, _, dom, c, _) = self.force(&v) {
+            match self.force(&dom) {
+                // Its dictionary, of the class at its types.
+                Val::TyCon(t, tys) if t == class && class_types.is_empty() => {
+                    for ty in tys.iter() {
+                        if let Val::Neutral(Head::Var(l), sp) = self.force(ty) {
+                            if sp.is_empty() {
+                                class_types.push(l);
+                            }
+                        }
+                    }
+                }
+                _ if crate::core::is_type_former(&quote(&self.g, k, &dom)) => types.push(k),
+                _ => {}
+            }
+            v = apply_closure(&self.g, &c, Val::var(k));
+            k += 1;
+        }
+        types.retain(|k| !class_types.contains(k));
+        types
     }
 
     /// `==` or `!=` in compiled code: its operands' type must compare.
