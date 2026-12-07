@@ -42,14 +42,14 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         let bs = args
         pairs bs t
         show (list.sort bs) t
-        show (array.sort (array.from_list bs)) t
+        show (array.sort (array.from bs)) t
         let long = sevens (100 + list.length args)
         let wide = last_is long 70000
         terminal.print_line (compare long wide) t
         terminal.print_line (compare wide long) t
         terminal.print_line (compare long (last_is wide 7)) t
         terminal.print_line (compare (last_is long 6) (last_is wide 7)) t
-        let ns = [array.from_list [3, 1], array.from_list [-2, 5, 0], array.from_list [3], array.from_list []]
+        let ns = [array.from [3, 1], array.from [-2, 5, 0], array.from [3], array.from []]
         show (list.sort ns) t
-        terminal.print_line (compare (array.from_list ns) (array.from_list (list.sort ns))) t
+        terminal.print_line (compare (array.from ns) (array.from (list.sort ns))) t
         pure Success

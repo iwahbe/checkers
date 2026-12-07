@@ -22,7 +22,7 @@ check list.foldl digit 0 "4096" == 4096
 check list.foldl (\acc c -> c :: acc) [] "abc" == [c'c', c'b', c'a']
 
 # Arrays and bytes.
-check list.foldl (\acc x -> acc * x) 1 (array.from_list [2, 3, 7]) == 42
+check list.foldl (\acc x -> acc * x) 1 (array.from [2, 3, 7]) == 42
 check list.foldl (\acc b -> acc + b) 0 b"\x01\x02\x03" == 6
 
 # A program's own sequence: the numbers from `from` down to 1.

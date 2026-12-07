@@ -37,7 +37,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         let t = sys.term
         terminal.print_line (debug (doubled [1, 2, 3])) t
         terminal.print_line (debug (doubled (Some 5))) t
-        terminal.print_line (debug (doubled (array.from_list [7, 8]))) t
+        terminal.print_line (debug (doubled (array.from [7, 8]))) t
         let p = doubled (Two 10 20)
         terminal.print_line (debug [p.first, p.second]) t
         terminal.print_line (debug (fmap (\s -> s ++ "!") ["a", "b"])) t

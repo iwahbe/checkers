@@ -17,34 +17,34 @@ fn show xs term -> r : xs~Array a, term~Term, r~Io Unit
 # Generic: the element type is a parameter, so its layout comes from the
 # caller (#624).
 fn twice xs -> r : xs~Array a, r~Array a
-    xs ++ array.from_list (list.from xs)
+    xs ++ array.from (list.from xs)
 
 fn widen xs -> r : xs~Array U8, r~Array U32
     xs
 
 fn of_u8 xs -> r : xs~List U8, r~Array U8
-    array.from_list xs
+    array.from xs
 
 fn of_i8 xs -> r : xs~List I8, r~Array I8
-    array.from_list xs
+    array.from xs
 
 fn of_u16 xs -> r : xs~List U16, r~Array U16
-    array.from_list xs
+    array.from xs
 
 fn of_u32 xs -> r : xs~List U32, r~Array U32
-    array.from_list xs
+    array.from xs
 
 fn of_i32 xs -> r : xs~List I32, r~Array I32
-    array.from_list xs
+    array.from xs
 
 fn of_u64 xs -> r : xs~List U64, r~Array U64
-    array.from_list xs
+    array.from xs
 
 fn of_i64 xs -> r : xs~List I64, r~Array I64
-    array.from_list xs
+    array.from xs
 
 fn of_int xs -> r : xs~List Int, r~Array Int
-    array.from_list xs
+    array.from xs
 
 # `init` lays its result out for `U8`, written as each element comes.
 fn bytes_upto n -> r : n~Nat, r~Bytes
@@ -68,8 +68,8 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         let i32 = of_i32 [-2147483648, 2147483647]
         let u64 = of_u64 [0, 18446744073709551615]
         let i64 = of_i64 [-9223372036854775808, 9223372036854775807]
-        let bools = array.from_list [True, False]
-        let chars = array.from_list [c'a', c'€']
+        let bools = array.from [True, False]
+        let chars = array.from [c'a', c'€']
         let words = of_int [-1, 100000000000000000000]
         show u8 t
         show i8 t
@@ -88,14 +88,14 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         # A range's layout (#616 d): `x % 16` is in `0 … 15`, so bytes.
         show (array.map (\x -> x % 16) u32) t
         show (negated u16) t
-        let shared = array.from_list [1, 2, 3]
+        let shared = array.from [1, 2, 3]
         let changed = array.set shared 0 9
         show shared t
         show changed t
-        show (array.set (array.from_list [1, 2, 3]) 2 7) t
+        show (array.set (array.from [1, 2, 3]) 2 7) t
         let wide = widen b"ab"
         show (array.set wide 0 300) t
-        terminal.print_line (debug (wide == array.from_list [97, 98])) t
+        terminal.print_line (debug (wide == array.from [97, 98])) t
         terminal.print_line (debug (array.reverse b"abc" == b"cba")) t
         terminal.print_line (debug (len (array.concat [u8, u8])) ++ " " ++ (if 2 < len u8 then debug u8[2] else "?")) t
         pure Success

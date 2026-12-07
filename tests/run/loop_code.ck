@@ -30,6 +30,6 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug (walk (blackbox b"abc") (blackbox b"abd") (blackbox 0))) sys.term
         terminal.print_line (debug (same (blackbox b"abc") (blackbox b"abd") (blackbox 0))) sys.term
-        let xs = blackbox (array.from_list [1, 2, 3])
+        let xs = blackbox (array.from [1, 2, 3])
         terminal.print_line (debug (sum xs (blackbox 0) (blackbox 0))) sys.term
         pure Success

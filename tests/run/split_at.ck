@@ -58,7 +58,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         let n = len args
         terminal.print_line (debug (first_three "a€bc")) term
         terminal.print_line (debug (first_three [n, 1])) term
-        terminal.print_line (debug (first_three (array.from_list [4, 5, 6, n]))) term
+        terminal.print_line (debug (first_three (array.from [4, 5, 6, n]))) term
         terminal.print_line (debug (first_three (Ints [7, 8, 9, n]))) term
         terminal.print_line (debug (split_while (\x -> x < 2) (View [n, 1, 2, 3] 3))) term
         pure Success

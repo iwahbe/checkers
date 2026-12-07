@@ -60,8 +60,8 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         show (names (sort_as (\p -> p.name) people)) t
         show (names (sort_as (\p -> p.age) people)) t
         show (sort_by (\x y -> x >= y) [5, 3, 9, 1, 3]) t
-        show (list.from (array.sort (array.from_list [3, 1, 2]))) t
-        terminal.print_line (debug (array.sort (array.from_list [200, 7, 64]))) t
+        show (list.from (array.sort (array.from [3, 1, 2]))) t
+        terminal.print_line (debug (array.sort (array.from [200, 7, 64]))) t
         terminal.print_line (smallest people (Person "none" 0)).name t
         terminal.print_line (smallest ["b", "a"] "") t
         pure Success
