@@ -25,6 +25,7 @@ export abstract enum Set a : Ord a, Hash a
 # path, whose right subtree's left spine becomes the bottom of the rest.
 instance Seq (Set a)
     type Elem = a
+    type Piece = Set a
     fn uncons s
         match s
             Set n z ->
@@ -42,17 +43,40 @@ instance Seq (Set a)
     fn at_least n s
         match s
             Set m _ -> m >= n
+    # The first `n` elements and the others, both sets: the tree cut by
+    # rank, from the sizes its nodes record, in expected O(log n).
+    fn split_at n s
+        match s
+            Set m z ->
+                have root_ok s
+                let t = tree z
+                have ok_bare t None None None
+                have weight_count t
+                let c = rank n t
+                have rank_ok n t None None None
+                have ok_bare c.lo None None None
+                have ok_bare c.hi None None None
+                have weight_count c.lo
+                have weight_count c.hi
+                have rank_size n t
+                have close_spine t Leaf
+                match z
+                    Step x _ _ _ ->
+                        have spine_le x c.hi Leaf t Leaf
+                        have make_size c.hi s
+                        (make c.lo, make c.hi)
+                    _            -> (make c.lo, make c.hi)
 
 # Shown as `{1, 2, 3}`, in increasing order.
 instance Debug (Set a)
     fn debug s
-        match to_list s
+        match s
             x :: rest -> string.concat ("{" :: Debug.debug x :: shown rest) ++ "}"
             []        -> "{}"
 
-# Each of `xs` after a comma, as `debug` shows it.
-fn shown xs -> r : xs~List a, r~List String
-    match xs
+# Each element of `s` after a comma, as `debug` shows it.
+fn shown s -> r : s~Set a, r~List String
+    match s
         x :: rest -> ", " :: debug x :: shown rest
         []        -> []
 
@@ -105,21 +129,16 @@ export fn max s -> r : s~Set a, r~Option a
     match s
         Set _ z -> peak z
 
-# The set of `xs`'s elements. A list in increasing order (repeats
-# allowed) takes time linear in its length; any other, O(n log n).
-export fn from_list xs -> s : Ord a, Hash a, xs~List a, s~Set a
-    let ys = dedupe xs
+# The set of the elements of any sequence. One in increasing order
+# (repeats allowed) takes time linear in its length; any other,
+# O(n log n).
+export fn from xs -> s : Seq t, xs~t, s~Set (Seq.Elem t)
+    let ys = dedupe (list.from xs)
     if chain None ys
         have build_all ys
         make (build (list.length ys) ys).tree
     else
-        insert_all xs empty
-
-# The elements of `s`, in increasing order.
-export fn to_list s -> xs : s~Set a, xs~List a
-    match s
-        x :: rest -> x :: to_list rest
-        []        -> []
+        insert_all ys empty
 
 # The elements of `s` or `t`.
 export fn union s t -> r : Ord a, Hash a, s~Set a, t~Set a, r~Set a
@@ -319,20 +338,21 @@ export lemma member_range x lo hi s : Ord a, Hash a, x~a, lo~a, hi~a, s~Set a
             have le_trans_if lo x hi
             have member_has x empty
 
-# `from_list xs` has the elements of `xs`.
-export lemma member_from_list x xs : Ord a, Hash a, x~a, xs~List a
-    ensures member x (from_list xs) == list.contains xs x
+# `from xs` has the elements of `xs`.
+export lemma member_from x xs : Seq t, Ord (Seq.Elem t), Hash (Seq.Elem t), x~Seq.Elem t, xs~t
+    ensures member x (from xs) == list.contains (list.from xs) x
     proof
-        let ys = dedupe xs
-        have dedupe_has x xs
+        let ys = dedupe (list.from xs)
+        have dedupe_has x (list.from xs)
         if chain None ys
             let b = build (list.length ys) ys
             have build_all ys
             have build_has x (list.length ys) ys None
-            have from_list xs == make b.tree
+            have from xs == make b.tree
             have member_has x (make b.tree)
         else
-            have insert_all_member x xs empty
+            have insert_all_member x ys empty
+            have from xs == insert_all ys empty
 
 # `min s` is an element of `s` before or with every other; it is `None`
 # only for the empty set.
@@ -369,27 +389,30 @@ export lemma max_member x s : x~a, s~Set a
                         have has_close m z Leaf
                     None   -> auto
 
-# `to_list s` has the elements of `s`.
-export lemma to_list_member x s : Ord a, Hash a, x~a, s~Set a
-    ensures list.contains (to_list s) x == member x s
+# The list of a set's elements has the set's elements.
+export lemma list_from_member x s : x~a, s~Set a
+    ensures list.contains (list.from s) x == member x s
     proof
         decreasing size s
         have uncons_member x s
         match Seq.uncons s
-            Some (y, rest) -> have to_list_member x rest
-            None           -> auto
+            Some (y, rest) ->
+                have list.from s == y :: list.from rest
+                have list_from_member x rest
+            None           -> have list.from s == []
 
-# `to_list s` is in order.
-export lemma to_list_sorted s : Ord a, Hash a, s~Set a
-    ensures list.sorted (to_list s)
+# The list of a set's elements is in increasing order.
+export lemma list_from_sorted s : s~Set a
+    ensures list.sorted (list.from s)
     proof
         decreasing size s
         match Seq.uncons s
             Some (x, rest) ->
-                have to_list_sorted rest
-                match to_list rest
+                have list.from s == x :: list.from rest
+                have list_from_sorted rest
+                match list.from rest
                     y :: _ ->
-                        have to_list_member y rest
+                        have list_from_member y rest
                         have uncons_member y s
                         have total x y
                     []     -> auto
@@ -1228,6 +1251,69 @@ lemma del_absent x t lo hi top : Ord a, Hash a, x~a, t~Node a, lo~Option a, hi~O
                     have del_absent x r (Some y) hi (Some y)
             _                 -> auto
 
+# `t` cut after its first `n` elements, by the sizes its nodes record.
+fn rank n t -> c : n~Nat, t~Node a, c~Cut a
+    match t
+        Branch l x r _ hx ->
+            if n <= weight l
+                let c = rank n l
+                Cut c.lo False (node c.hi x r hx)
+            else
+                let c = rank (n - weight l - 1) r
+                Cut (node l x c.lo hx) False c.hi
+        _                 -> Cut Leaf False Leaf
+
+# Cut by rank, a treap gives two treaps within its bounds, of the first `n`
+# elements and the others.
+lemma rank_ok n t lo hi top : Ord a, Hash a, n~Nat, t~Node a, lo~Option a, hi~Option a, top~Option a,
+                              ok t lo hi top, n <= weight t
+    ensures ok (rank n t).lo lo hi top and ok (rank n t).hi lo hi top and weight (rank n t).lo == n and
+            weight (rank n t).lo + weight (rank n t).hi == weight t
+    proof
+        match t
+            Branch l x r _ hx ->
+                have ok_bare t lo hi top
+                if n <= weight l
+                    let c = rank n l
+                    have rank n t == Cut c.lo False (node c.hi x r hx)
+                    have rank_ok n l lo (Some x) (Some x)
+                    have widen_hi c.lo x lo hi (Some x)
+                    have raise c.lo lo hi x top
+                else
+                    let c = rank (n - weight l - 1) r
+                    have rank n t == Cut (node l x c.lo hx) False c.hi
+                    have rank_ok (n - weight l - 1) r (Some x) hi (Some x)
+                    have widen_lo c.hi x lo hi (Some x)
+                    have raise c.hi lo hi x top
+            _                 -> auto
+
+# Cut by rank, neither piece is larger than the tree.
+lemma rank_size n t : n~Nat, t~Node a
+    ensures size (rank n t).lo <= size t and size (rank n t).hi <= size t
+    proof
+        match t
+            Branch l x r _ hx ->
+                if n <= weight l
+                    have rank_size n l
+                else
+                    have rank_size (n - weight l - 1) r
+            _                 -> auto
+
+# A spine put onto a path is no larger than another, when the tree and
+# the path together are no larger: `size` counts their nodes, which the
+# spine keeps but for the leaf at its bottom.
+lemma spine_le w t z u y : w~a, t~Node a, z~Node a, u~Node a, y~Node a, bare t, bare u,
+                           size (Step w t z 0) <= size (Step w u y 0)
+    ensures size (spine t z) <= size (spine u y)
+    proof
+        decreasing (size t, size u)
+        match t
+            Branch l x r _ hx -> have spine_le w l (Step x r z hx) u y
+            _                 ->
+                match u
+                    Branch l x r _ hx -> have spine_le w t z l (Step x r y hx)
+                    _                 -> auto
+
 # ── Unique representation ─────────────────────────────────────────────────────
 
 # Trees with the same root and the same elements have subtrees with the
@@ -1311,6 +1397,16 @@ lemma member_has x s : Ord a, Hash a, x~a, s~Set a
             Set _ z ->
                 have seek_has x z Leaf
                 have has_close x z Leaf
+
+# The set of a treap no larger than a set's tree is no larger than the set.
+lemma make_size t s : Ord a, Hash a, t~Node a, s~Set a, ok t None None None, count t <= Seq.len s,
+                      size (spine t Leaf) <= size (spine (root s) Leaf)
+    ensures size (make t) <= size s
+    proof
+        have ok_bare t None None None
+        have weight_count t
+        match s
+            Set n z -> auto
 
 # Inserting into a set puts the element into its tree.
 lemma insert_root y s : Ord a, Hash a, y~a, s~Set a

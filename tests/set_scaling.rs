@@ -60,7 +60,7 @@ fn run mode s -> r : mode~Bytes, s~Set Int, r~Nat
 fn count args -> r : args~List Bytes, r~Nat
     match args
         mode :: rest ->
-            let s = set.from_list (evens 0 (1000 * list.length rest))
+            let s = set.from (evens 0 (1000 * list.length rest))
             Seq.len s + run mode s
         []           -> 0
 

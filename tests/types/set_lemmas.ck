@@ -1,11 +1,11 @@
 # `std.set`'s lemmas, used from outside the module, where its functions
 # are sealed: membership after each function, counts through `Seq.len`, the
-# order of `to_list`, and `ext`, by which sets with the same members are
+# order of `list.from`, and `ext`, by which sets with the same members are
 # equal, whatever order their elements were put in.
 module set_lemmas
 
 import std.list
-import std.set (Set, insert, remove, member, union, intersection, difference, to_list)
+import std.set (Set, insert, remove, member, union, intersection, difference)
 import std.set
 
 lemma has_inserted x s : x~a, s~Set a
@@ -29,14 +29,14 @@ lemma shrinks x s : x~a, s~Set a, member x s
         have set.len_remove x s
 
 lemma in_order s : s~Set a
-    ensures list.sorted (to_list s)
+    ensures list.sorted (list.from s)
     proof
-        have set.to_list_sorted s
+        have set.list_from_sorted s
 
 lemma listed x s : x~a, s~Set a
-    ensures list.contains (to_list s) x == member x s
+    ensures list.contains (list.from s) x == member x s
     proof
-        have set.to_list_member x s
+        have set.list_from_member x s
 
 lemma both x s t : x~a, s~Set a, t~Set a, member x (intersection s t)
     ensures member x (union s t) and not (member x (difference s t))

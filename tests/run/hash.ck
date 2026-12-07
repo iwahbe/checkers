@@ -41,6 +41,6 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         show (same (ok n) (Ok 0), same (ok n) (Err 0), same (err n) (Err 0)) t
         show (same (n, "a", True) (0, "a", True), same (n, 1) (1, n)) t
         show (hash (n + 1000000) < 2305843009213693951) t
-        show (Seq.len (set.from_list (list.map (\k -> hash k) (down (n + 10000))))) t
-        show (Seq.len (set.from_list (list.map (\k -> hash (debug k)) (down (n + 10000))))) t
+        show (Seq.len (set.from (list.map (\k -> hash k) (down (n + 10000))))) t
+        show (Seq.len (set.from (list.map (\k -> hash (debug k)) (down (n + 10000))))) t
         pure Success

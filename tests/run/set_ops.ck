@@ -15,7 +15,7 @@ fn show x term -> r : x~a, term~Term, r~Io Unit
     terminal.print_line (debug x) term
 
 fn elements s term -> r : s~Set Int, term~Term, r~Io Unit
-    show (set.to_list s) term
+    show (list.from s) term
 
 # `k` numbers from `from`, `step` apart.
 fn steps from step k -> r : from~Int, step~Int, k~Nat, r~List Int
@@ -25,8 +25,8 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
         let n = list.length args
-        let evens = set.from_list (steps n 2 10)
-        let threes = set.from_list (list.reverse (steps n 3 7))
+        let evens = set.from (steps n 2 10)
+        let threes = set.from (list.reverse (steps n 3 7))
         elements set.empty t
         elements (set.singleton (n + 4)) t
         elements evens t
@@ -49,13 +49,13 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         show found t
         elements hi t
         let (lo2, found2, hi2) = set.split 7 evens
-        show (set.to_list lo2, found2, set.to_list hi2) t
+        show (list.from lo2, found2, list.from hi2) t
         elements (set.range 3 12 evens) t
         elements (set.range 4 4 evens) t
         elements (set.range 12 3 evens) t
-        elements (set.from_list [5, 5, 1, 9, 1]) t
-        elements (set.from_list [1, 1, 2, 3, 3, 3]) t
+        elements (set.from [5, 5, 1, 9, 1]) t
+        elements (set.from [1, 1, 2, 3, 3, 3]) t
         show (Seq.len evens, Seq.len (set.union evens threes), Seq.len lo, Seq.len hi) t
-        show (Seq.len (set.range 3 12 evens), Seq.len (set.from_list [1, 1, 2])) t
+        show (Seq.len (set.range 3 12 evens), Seq.len (set.from [1, 1, 2])) t
         show (at_least 10 evens, at_least 11 evens) t
         pure Success
