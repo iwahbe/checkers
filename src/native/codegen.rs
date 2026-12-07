@@ -943,6 +943,165 @@ impl<'p, M: Module> Gen<'p, M> {
         }
     }
 
+    /// `array.set xs i x` (`ckb_array_set`'s wrapper `f`, called with `vs`:
+    /// the environment, then its parameters, all owned), inline where it
+    /// updates in place: `xs` not shared and not a slice, `i` in bounds
+    /// (proved, §13.3) and `x` held by `xs`'s layout, read from its header
+    /// (as the runtime's `array::set`). `x` is stored in the element's
+    /// layout: a word, which the array then owns, the one it replaces
+    /// dropped, or a number packed in 1, 2, 4 or 8 bytes. Anything else
+    /// calls the wrapper, which copies.
+    fn array_set(&mut self, b: &mut FunctionBuilder, st: &mut St, f: u32, vs: &[Value], keep: &[bool]) -> Value {
+        use checkers_rt::array::{Layout, K_ARRAY};
+        let kept: Vec<Value> = vs[1..].iter().zip(keep).filter(|(_, k)| **k).map(|(v, _)| *v).collect();
+        let [ty, a, i, x] = kept[..] else { unreachable!("`array.set`'s layout, array, index and element") };
+        let slow = b.create_block();
+        b.set_cold_block(slow);
+        let done = b.create_block();
+        let r = b.append_block_param(done, I64);
+        // Unshared, and not a slice: its elements are its own.
+        let mine = b.create_block();
+        Self::if_small(b, st, &[i], mine, slow);
+        b.switch_to_block(mine);
+        let rc = b.ins().atomic_load(I64, flags(), a);
+        let one = b.ins().icmp_imm_s(IntCC::Equal, rc, 1);
+        let sliced = b.ins().load(I64, flags(), a, (w::HDR + 8) as i32);
+        let whole = b.ins().icmp_imm_s(IntCC::Equal, sliced, 0);
+        let own = b.ins().band(one, whole);
+        let inb = b.create_block();
+        b.ins().brif(own, inb, &[], slow, &[]);
+        b.switch_to_block(inb);
+        let n = b.ins().sshr_imm_s(i, 1);
+        let kinds = b.create_block();
+        if self.g.proved {
+            b.ins().jump(kinds, &[]);
+        } else {
+            let len = b.ins().load(I64, flags(), a, w::HDR as i32);
+            let ok = b.ins().icmp(IntCC::UnsignedLessThan, n, len);
+            b.ins().brif(ok, kinds, &[], slow, &[]);
+        }
+        // The layout: bytes are `U8`'s; an array's is its header's tag.
+        // First the one the element type's word names, if it is known
+        // (a layout's number, or `0`, words), as one comparison.
+        b.switch_to_block(kinds);
+        let info = b.ins().load(I64, flags(), a, 8);
+        let layouts = [Layout::Words, Layout::U8, Layout::I8, Layout::Bool, Layout::U16, Layout::U32, Layout::I32, Layout::U64, Layout::I64];
+        let blocks: Vec<ir::Block> = layouts.iter().map(|_| b.create_block()).collect();
+        let expected = match Self::const_word(b, ty) {
+            Some(0) => Some(Layout::Words),
+            Some(c) if c & 1 == 1 => Some(Layout::of_code((c >> 1) as u64)),
+            _ => None,
+        };
+        if let Some(l) = expected {
+            let (mask, key) = if l == Layout::U8 { (0xff, w::K_BYTES) } else { (0xffff_ffff_0000_00ffu64, K_ARRAY | (l as u64) << 32) };
+            let m = b.ins().iconst(I64, mask as i64);
+            let kt = b.ins().band(info, m);
+            let is = b.ins().icmp_imm_s(IntCC::Equal, kt, key as i64);
+            let other = b.create_block();
+            b.ins().brif(is, blocks[l as usize], &[], other, &[]);
+            b.switch_to_block(other);
+        }
+        let kind = b.ins().band_imm_s(info, 0xff);
+        let is_bytes = b.ins().icmp_imm_s(IntCC::Equal, kind, w::K_BYTES as i64);
+        let is_array = b.ins().icmp_imm_s(IntCC::Equal, kind, K_ARRAY as i64);
+        let tag = b.ins().ushr_imm_s(info, 32);
+        let tag = b.ins().band_imm_s(tag, 0xff);
+        // Past the layouts, for anything else.
+        let none = b.ins().iconst(I64, 0xff);
+        let code = b.ins().select(is_array, tag, none);
+        let u8_code = b.ins().iconst(I64, Layout::U8 as i64);
+        let code = b.ins().select(is_bytes, u8_code, code);
+        let code = b.ins().ireduce(I32, code);
+        for (k, l) in layouts.iter().enumerate() {
+            debug_assert_eq!(*l as usize, k, "layouts by their numbers");
+        }
+        let calls: Vec<_> = blocks.iter().map(|blk| b.func.dfg.block_call(*blk, &[])).collect();
+        let def = b.func.dfg.block_call(slow, &[]);
+        let jt = b.create_jump_table(ir::JumpTableData::new(def, &calls));
+        b.ins().br_table(code, jt);
+        // Not a slice: the elements follow the header and length.
+        let stored = b.create_block();
+        for (l, blk) in layouts.iter().zip(&blocks) {
+            b.switch_to_block(*blk);
+            let data = b.ins().iadd_imm_s(a, (w::HDR + 16) as i64);
+            let off = if l.width() == 1 { n } else { b.ins().ishl_imm_s(n, l.width().trailing_zeros() as i64) };
+            let at = b.ins().iadd(data, off);
+            if *l == Layout::Words {
+                let old = b.ins().load(I64, flags(), at, 0);
+                b.ins().store(flags(), x, at, 0);
+                self.drop_v(b, st, old);
+                b.ins().jump(stored, &[]);
+                continue;
+            }
+            // Held by the layout: a truth, or a number in its range.
+            let put = b.create_block();
+            let v = if *l == Layout::Bool {
+                let t = b.ins().icmp_imm_s(IntCC::Equal, x, self.true_w);
+                let f = b.ins().icmp_imm_s(IntCC::Equal, x, self.false_w);
+                let ok = b.ins().bor(t, f);
+                b.ins().brif(ok, put, &[], slow, &[]);
+                b.switch_to_block(put);
+                b.ins().uextend(I64, t)
+            } else {
+                let (lo, hi): (i128, i128) = match l {
+                    Layout::U8 => (0, 255),
+                    Layout::I8 => (-128, 127),
+                    Layout::U16 => (0, 65535),
+                    Layout::U32 => (0, u32::MAX.into()),
+                    Layout::I32 => (i32::MIN.into(), i32::MAX.into()),
+                    // A small integer: its number fits 63 bits.
+                    Layout::U64 => (0, i64::MAX.into()),
+                    _ => (i64::MIN.into(), i64::MAX.into()),
+                };
+                let known = Self::range(b, st, x);
+                let small = Self::small(b, st, x);
+                let within = known.lo.is_some_and(|k| k >= lo) && known.hi.is_some_and(|k| k <= hi);
+                let num = b.ins().sshr_imm_s(x, 1);
+                let check = b.create_block();
+                Self::if_small(b, st, &[x], check, slow);
+                b.switch_to_block(check);
+                if small && within || (lo, hi) == (i64::MIN.into(), i64::MAX.into()) {
+                    b.ins().jump(put, &[]);
+                } else if lo == 0 && hi == i64::MAX.into() {
+                    let ok = b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, num, 0);
+                    b.ins().brif(ok, put, &[], slow, &[]);
+                } else {
+                    // `lo <= num <= hi` as one unsigned comparison.
+                    let d = b.ins().iadd_imm_s(num, (-lo) as i64);
+                    let ok = b.ins().icmp_imm_s(IntCC::UnsignedLessThanOrEqual, d, (hi - lo) as i64);
+                    b.ins().brif(ok, put, &[], slow, &[]);
+                }
+                b.switch_to_block(put);
+                num
+            };
+            match l.width() {
+                1 => b.ins().istore8(flags(), v, at, 0),
+                2 => b.ins().istore16(flags(), v, at, 0),
+                4 => b.ins().istore32(flags(), v, at, 0),
+                _ => b.ins().store(flags(), v, at, 0),
+            };
+            b.ins().jump(stored, &[]);
+        }
+        // The array owns `x` (or its number): the other arguments are
+        // dropped, the index being a small integer.
+        b.switch_to_block(stored);
+        let mut nth = 0;
+        for (v, k) in vs[1..].iter().zip(keep) {
+            if !*k || nth == 0 {
+                self.drop_v(b, st, *v);
+            }
+            nth += usize::from(*k);
+        }
+        b.ins().jump(done, &[BlockArg::Value(a)]);
+        b.switch_to_block(slow);
+        let fr = self.fref(b, st, self.funcs[f as usize]);
+        let inst = b.ins().call(fr, vs);
+        let s = b.inst_results(inst)[0];
+        b.ins().jump(done, &[BlockArg::Value(s)]);
+        b.switch_to_block(done);
+        r
+    }
+
     /// What `x`'s header says, if it is bytes or an array (`ArrayFacts`).
     fn array_facts(&mut self, b: &mut FunctionBuilder, x: Value) -> ArrayFacts {
         let obj = b.create_block();
@@ -1475,6 +1634,11 @@ impl<'p, M: Module> Gen<'p, M> {
                 let mut vs = vec![b.ins().iconst(I64, 0)];
                 for a in args {
                     vs.push(self.val(b, st, a));
+                }
+                if let FnKind::BuiltinWrap { sym: "ckb_array_set", keep } = &self.p.funcs[*f as usize].kind {
+                    let keep = keep.clone();
+                    let x = self.array_set(b, st, *f, &vs, &keep);
+                    return self.finish(b, st, &mode, x);
                 }
                 let r = self.fref(b, st, self.funcs[*f as usize]);
                 match mode {
