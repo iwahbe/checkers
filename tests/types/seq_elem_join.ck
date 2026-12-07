@@ -34,3 +34,20 @@ instance Box (One a)
 
 check list.contains (items (One 1)) 1
 check list.contains (items (One 1)) 2 == False
+
+# Checked against a type: the literal's element type is the one expected.
+record Holder
+    xs~List Nat
+
+fn empty -> h : h~Holder
+    Holder (to_list [])
+
+fn expected -> r : r~List Nat
+    to_list [1]
+
+# Through a `let`.
+fn by_let -> r : r~Bool
+    let shared = to_list [1, 2, 3]
+    list.contains shared 9
+
+check by_let == False
