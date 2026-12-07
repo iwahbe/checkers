@@ -51,7 +51,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (debug (traverse around [10, 20])) term
         terminal.print_line (debug (traverse digit "2026")) term
         terminal.print_line (debug (traverse digit "20x6")) term
-        terminal.print_line (debug (traverse half (array.from_list [8, 12]))) term
+        terminal.print_line (debug (traverse half (array.from [8, 12]))) term
         terminal.print_line (debug (sequence [Some 1, Some 2])) term
         terminal.print_line (debug (sequence [Ok 1, Err "x", Ok 3, Err "y"])) term
         terminal.print_line (debug (add (Some 1) (Some 2))) term

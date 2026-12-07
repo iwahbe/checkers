@@ -30,7 +30,8 @@ lemma one_none xs ys : xs~List Int, ys~List Int
 lemma pure_first fb : Applicative m, fb~m Int
     ensures map2 (\_ y -> y) (pure 0) fb == fb
     proof
-        have Applicative.identity 0 fb
+        have Applicative.map2_pure_left (\_ y -> y) 0 fb
+        have Functor.fmap_id fb
 
 # Not so: a `None` stops it.
 lemma wrong xs : xs~List Int

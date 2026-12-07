@@ -1,7 +1,7 @@
 # monad.ck — computations that pass their results on: the classes
-# `Applicative` and `Monad`. Their exports are in the prelude, so every
-# module has `Applicative`, `Monad`, `pure`, `map2` and `bind` without an
-# import.
+# `Applicative` and `Monad`, and `traverse` and `sequence`. Their exports
+# are in the prelude, so every module has `Applicative`, `Monad`, `pure`,
+# `map2`, `traverse`, `sequence` and `bind` without an import.
 module std.monad
 
 # A type constructor whose values are computations giving a value, run one
@@ -22,6 +22,21 @@ export class Applicative f : Functor f
     # Three computations, combined either way, run in the same order.
     lemma map2_assoc g h fa fb fc : g~(a -> b -> d), h~(d -> c -> e), fa~f a, fb~f b, fc~f c
         ensures map2 h (map2 g fa fb) fc == map2 (\x (y, z) -> h (g x y) z) fa (map2 (\y z -> (y, z)) fb fc)
+    # `g` of each element of `xs`, in order, the computations combined by
+    # `map2` (`traverse_def`): at `Result e` it stops at the first `Err`,
+    # at `Option` at the first `None`, and at `Io` it runs each action in
+    # order. In constant stack, however long `xs` is: the default combines
+    # each element's computation with the rest's as it goes, last first,
+    # which is constant at an applicative whose `map2` runs at once
+    # (`List`); one whose `map2` builds a computation that runs later
+    # (`Io`) writes its own.
+    fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> f b), xs~s, r~f (List b)
+        collect (\fy fys -> map2 (\y ys -> y :: ys) fy fys) g (elems xs []) (pure [])
+    # `traverse` is `g` of the first element, then the rest, combined.
+    lemma traverse_def g xs : Seq s, g~(Seq.Elem s -> f b), xs~s
+        ensures traverse g xs == match xs
+            []        -> pure []
+            x :: rest -> map2 (\y ys -> y :: ys) (g x) (traverse g rest)
 
 # An applicative whose next computation may depend on what the last one
 # gave: `bind mx k` passes what `mx` gives to `k`. Each instance proves
@@ -143,6 +158,12 @@ instance Applicative Option
                 match fb
                     None   -> None
                     Some y -> Some (g x y)
+    # A loop of `bind`s, stopping at the first failure.
+    fn traverse g xs
+        walk g xs []
+    lemma traverse_def g xs
+        proof
+            have walk_def g xs
 
 instance Monad Option
     transparent fn bind mx k
@@ -161,6 +182,12 @@ instance Applicative (Result e)
                 match fb
                     Err e -> Err e
                     Ok y  -> Ok (g x y)
+    # A loop of `bind`s, stopping at the first failure.
+    fn traverse g xs
+        walk g xs []
+    lemma traverse_def g xs
+        proof
+            have walk_def g xs
 
 instance Monad (Result e)
     transparent fn bind mx k
@@ -186,6 +213,9 @@ instance Applicative List
     lemma map2_assoc g h xs ys zs
         proof
             have map2_assoc_bind g h xs ys zs
+    lemma traverse_def g xs
+        proof
+            have default_def (\fy fys -> map2 (\y ys -> y :: ys) fy fys) g xs [[]]
 
 # Every way of choosing: `bind xs k` is the lists `k` gives for each
 # element, in order, appended.
@@ -255,3 +285,197 @@ lemma flat_map_assoc xs k h : xs~List a, k~(a -> List b), h~(b -> List c)
             x :: rest ->
                 have flat_map_assoc rest k h
                 have flat_map_append (k x) (flat_map k rest) h
+
+# Each element's computation, in order: `traverse` of the elements
+# themselves. `sequence [Some 1, Some 2]` is `Some [1, 2]`, and
+# `sequence [Ok 1, Err "x", Ok 3]` is `Err "x"`.
+export fn sequence xs -> r : Applicative m, Seq s, xs~s, Seq.Elem s == m b, r~m (List b)
+    traverse (\x -> x) xs
+
+check sequence [Some 1, Some 2] == Some [1, 2]
+check sequence [Some 1, None, Some 3] == None
+check sequence [Ok 1, Err "x", Ok 3, Err "y"] == Err "x"
+check sequence [[1, 2], [3]] == [[1, 3], [2, 3]]
+
+# At `Option`: `Some` of each element's value while every element gives
+# one, else `None`.
+export lemma traverse_option g xs : Seq s, g~(Seq.Elem s -> Option b), xs~s
+    ensures traverse g xs == match xs
+        []        -> Some []
+        x :: rest ->
+            match g x
+                None   -> None
+                Some y ->
+                    match traverse g rest
+                        Some ys -> Some (y :: ys)
+                        None    -> None
+    proof
+        have Applicative.traverse_def g xs
+        match xs
+            []        -> auto
+            x :: rest ->
+                match g x
+                    None   -> auto
+                    Some _ ->
+                        match traverse g rest
+                            Some _ -> auto
+                            None   -> auto
+
+# At `Result e`: `Ok` of each element's value while every element gives
+# one, else the first `Err`.
+export lemma traverse_result g xs : Seq s, g~(Seq.Elem s -> Result e b), xs~s
+    ensures traverse g xs == match xs
+        []        -> Ok []
+        x :: rest ->
+            match g x
+                Err e -> Err e
+                Ok y  ->
+                    match traverse g rest
+                        Ok ys -> Ok (y :: ys)
+                        Err e -> Err e
+    proof
+        have Applicative.traverse_def g xs
+        match xs
+            []        -> auto
+            x :: rest ->
+                match g x
+                    Err _ -> auto
+                    Ok _  ->
+                        match traverse g rest
+                            Ok _  -> auto
+                            Err _ -> auto
+
+# `traverse`'s default: the elements of `xs`, last first, in front of
+# `acc`.
+fn elems xs acc -> r : Seq s, xs~s, acc~List (Seq.Elem s), r~List (Seq.Elem s)
+    match xs
+        []        -> acc
+        x :: rest -> elems rest (x :: acc)
+
+# `g` of each of `ys`, first to last, each joined in front of `acc` by
+# `cons` (the default's `map2`, passed as a function, since a function with
+# the clause `Applicative f` called from the default would need the
+# dictionary being made).
+fn collect cons g ys acc -> r : cons~(f b -> f (List b) -> f (List b)), g~(a -> f b), ys~List a, acc~f (List b), r~f (List b)
+    match ys
+        []        -> acc
+        y :: rest -> collect cons g rest (cons (g y) acc)
+
+# The default is `traverse_def`'s value, with its `map2` as `cons` and
+# `pure []` as `a`: an instance that takes it proves `traverse_def` with
+# this.
+lemma default_def cons g xs a : Seq s, cons~(f b -> f (List b) -> f (List b)), g~(Seq.Elem s -> f b), xs~s, a~f (List b)
+    ensures collect cons g (elems xs []) a == match xs
+        []        -> a
+        x :: rest -> cons (g x) (collect cons g (elems rest []) a)
+    proof
+        have collect_elems cons g xs [] a
+        match xs
+            []        -> auto
+            _ :: rest -> have collect_elems cons g rest [] a
+
+# `g` of each element of `xs`, first to last, joined in front of `a`.
+fn joined cons g xs a -> r : Seq s, cons~(f b -> f (List b) -> f (List b)), g~(Seq.Elem s -> f b), xs~s, a~f (List b), r~f (List b)
+    match xs
+        []        -> a
+        x :: rest -> cons (g x) (joined cons g rest a)
+
+# Collecting the elements reversed in front of `zs` is joining them in
+# front of `a` first.
+lemma collect_elems cons g xs zs a : Seq s, cons~(f b -> f (List b) -> f (List b)), g~(Seq.Elem s -> f b), xs~s, zs~List (Seq.Elem s), a~f (List b)
+    ensures collect cons g (elems xs zs) a == collect cons g zs (joined cons g xs a)
+    proof
+        match xs
+            []        -> auto
+            x :: rest -> have collect_elems cons g rest (x :: zs) a
+
+# `v`, a computation of `fa`'s monad: so a statement's monad is `fa`'s.
+fn like fa v -> r : Monad m, fa~m a, v~m b, r~m b
+    v
+
+# `pure` then `k`, at each value: `k` of it.
+lemma pure_then_all g k fa : Monad m, g~(a -> b), k~(b -> m c), fa~m a
+    ensures forall x : x~a, bind (pure (g x)) k == k (g x)
+    proof
+        have Monad.left_id (g x) k
+
+# The elements of `acc`, last first, then `ys`.
+fn onto acc ys -> r : acc~List a, ys~List a, r~List a
+    match acc
+        []        -> ys
+        y :: rest -> onto rest (y :: ys)
+
+# `g` of each element, in order, the results put in front of `acc`'s, reversed.
+internal fn walk g xs acc -> r : Monad m, Seq s, g~(Seq.Elem s -> m b), xs~s, acc~List b, r~m (List b)
+    decreasing size xs
+    match xs
+        []        -> pure (onto acc [])
+        x :: rest -> bind (g x) (\y -> walk g rest (y :: acc))
+
+# What `traverse` is: `g` of the first, then the rest, joined by `bind`.
+fn chain g xs -> r : Monad m, Seq s, g~(Seq.Elem s -> m b), xs~s, r~m (List b)
+    match xs
+        []        -> pure []
+        x :: rest -> bind (g x) (\y -> bind (chain g rest) (\ys -> pure (y :: ys)))
+
+# `chain`'s step, then the reversed results put in front, at each value.
+lemma cons_then_all g rest acc : Monad m, Seq s, g~(Seq.Elem s -> m b), rest~s, acc~List b
+    ensures forall y : y~b, bind (bind (chain g rest) (\ys -> pure (y :: ys))) (\zs -> pure (onto acc zs)) == bind (chain g rest) (\ys -> pure (onto (y :: acc) ys))
+    proof
+        have Monad.assoc (chain g rest) (\ys -> pure (y :: ys)) (\zs -> pure (onto acc zs))
+        have pure_then_all (\ys -> y :: ys) (\zs -> pure (onto acc zs)) (chain g rest)
+        have bind_ext (chain g rest) (\ys -> bind (pure (y :: ys)) (\zs -> pure (onto acc zs))) (\ys -> pure (onto (y :: acc) ys))
+
+# `walk_chain` for the rest, at each value of the first.
+lemma walk_chain_cons g rest acc : Monad m, Seq s, g~(Seq.Elem s -> m b), rest~s, acc~List b
+    ensures forall y : y~b, walk g rest (y :: acc) == bind (chain g rest) (\ys -> pure (onto (y :: acc) ys))
+    proof
+        decreasing 2 * Seq.len rest + 1
+        have walk_chain g rest (y :: acc)
+
+# `chain` at a sequence of a first element and a rest.
+lemma chain_cons g xs x rest : Monad m, Seq s, g~(Seq.Elem s -> m b), xs~s, x~Seq.Elem s, rest~s, Seq.uncons xs == Some (x, rest)
+    ensures chain g xs == bind (g x) (\y -> bind (chain g rest) (\ys -> pure (y :: ys)))
+
+# The loop gives what `chain` does, `acc`'s elements reversed in front.
+lemma walk_chain g xs acc : Monad m, Seq s, g~(Seq.Elem s -> m b), xs~s, acc~List b
+    ensures walk g xs acc == bind (chain g xs) (\ys -> pure (onto acc ys))
+    proof
+        decreasing 2 * Seq.len xs
+        have Seq.len_uncons xs
+        match xs
+            []        -> have Monad.left_id [] (\ys -> like (walk g xs acc) (pure (onto acc ys)))
+            x :: rest ->
+                have walk g xs acc == bind (g x) (\y -> walk g rest (y :: acc))
+                have chain_cons g xs x rest
+                have walk_chain_cons g rest acc
+                have bind_ext (g x) (\y -> walk g rest (y :: acc)) (\y -> bind (chain g rest) (\ys -> pure (onto (y :: acc) ys)))
+                have Monad.assoc (g x) (\y -> bind (chain g rest) (\ys -> pure (y :: ys))) (\zs -> pure (onto acc zs))
+                have cons_then_all g rest acc
+                have bind_ext (g x) (\y -> bind (bind (chain g rest) (\ys -> pure (y :: ys))) (\zs -> pure (onto acc zs))) (\y -> bind (chain g rest) (\ys -> pure (onto (y :: acc) ys)))
+
+# Nothing put in front of `ys` is `ys`.
+lemma onto_nil_all g xs : Monad m, Seq s, g~(Seq.Elem s -> m b), xs~s
+    ensures forall ys : ys~List b, like (chain g xs) (pure (onto [] ys)) == like (chain g xs) (pure ys)
+
+# The loop from nothing gives what `chain` does.
+lemma walk_nil g xs : Monad m, Seq s, g~(Seq.Elem s -> m b), xs~s
+    ensures walk g xs [] == chain g xs
+    proof
+        have walk_chain g xs []
+        have onto_nil_all g xs
+        have bind_ext (chain g xs) (\ys -> pure (onto [] ys)) (\ys -> pure ys)
+        have Monad.right_id (chain g xs)
+
+# The loop from nothing is `traverse_def`'s value: `traverse` at a monad.
+internal lemma walk_def g xs : Monad m, Seq s, g~(Seq.Elem s -> m b), xs~s
+    ensures walk g xs [] == match xs
+        []        -> pure []
+        x :: rest -> map2 (\y ys -> y :: ys) (g x) (walk g rest [])
+    proof
+        have walk_nil g xs
+        match xs
+            []        -> auto
+            x :: rest ->
+                have walk_nil g rest
+                have Monad.map2_bind (\y ys -> y :: ys) (g x) (walk g rest [])
