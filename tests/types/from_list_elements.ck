@@ -1,7 +1,7 @@
 # Which elements `array.from_list` gives is known to proofs: the first
 # is the list's head, the rest are the array of the list's tail. From
 # that, by induction, element `n` of any list's array, and through
-# `to_list` an array's list.
+# `list.from` an array's list.
 module from_list_elements
 
 import std.array
@@ -38,9 +38,9 @@ lemma after pre xs n : pre~Array Nat, xs~List Nat, n~Nat, len pre <= n, n < len 
         have at_from_list xs (n - len pre)
 
 # The other way: an array's list starts with its first element.
-lemma to_list_head xs : xs~Array Nat, len xs > 0
-    ensures list.head (array.to_list xs) == Some xs[0]
+lemma from_head xs : xs~Array Nat, len xs > 0
+    ensures list.head (list.from xs) == Some xs[0]
     proof
-        have array.from_list_to_list xs
-        match array.to_list xs
+        have array.from_from xs
+        match list.from xs
             y :: ys -> have array.from_list_cons y ys 0

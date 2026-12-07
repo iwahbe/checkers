@@ -8,6 +8,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 import std.array
+import std.list
 import std.string (debug)
 
 record Format
@@ -48,6 +49,6 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         let t = sys.term
         terminal.print_line (fill_all (Format "#") [1, 2, 3]) t
         terminal.print_line (fill_all (Plain ";") ["a", "b"]) t
-        terminal.print_line (debug (array.to_list (cells (Format "") 1 3))) t
-        terminal.print_line (debug (array.to_list (cells (Plain "") "x" 2))) t
+        terminal.print_line (debug (list.from (cells (Format "") 1 3))) t
+        terminal.print_line (debug (list.from (cells (Plain "") "x" 2))) t
         pure Success

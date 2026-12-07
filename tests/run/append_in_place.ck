@@ -8,6 +8,7 @@ import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.array
+import std.list
 import std.string (debug)
 
 fn line s term : s~String, term~Term
@@ -44,8 +45,8 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         line (other ++ " " ++ v) term
         line (twice (grow 4)) term
         let a = grow_array 12
-        line (debug (array.to_list a)) term
+        line (debug (list.from a)) term
         let b = grow_bytes 9
         let c = array.drop 7 b ++ array.from_list [300]
-        line (debug (array.to_list b) ++ " " ++ debug (array.to_list c)) term
+        line (debug (list.from b) ++ " " ++ debug (list.from c)) term
         pure Success

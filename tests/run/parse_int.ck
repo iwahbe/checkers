@@ -7,7 +7,7 @@ module parse_int
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
-import std.array
+import std.list
 import std.parse (Parsable)
 import std.string (NumberError, debug, display)
 
@@ -19,7 +19,7 @@ fn shown r -> t : Seq s, r~Result NumberError (Int, s), t~String
 fn both b term -> r : b~Bytes, term~Term, r~Io Unit
     do
         terminal.print_line (shown (Parsable.parse b Int Int)) term
-        terminal.print_line (shown (Parsable.parse (array.to_list b) Int Int)) term
+        terminal.print_line (shown (Parsable.parse (list.from b) Int Int)) term
 
 fn back n term -> r : n~Int, term~Term, r~Io Unit
     terminal.print_line (shown (Parsable.parse (display n [] ++ ")") Int Int)) term

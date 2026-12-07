@@ -157,11 +157,22 @@ instance Ord SocketAddr
 # Addresses are written and read as lists of ASCII bytes, which the proofs
 # take apart by their constructors.
 
+# An address's bytes as a list, taken as `Bytes`: at the fields' types,
+# `Bytes` of one length, `Seq` would cut pieces of other lengths.
+fn octets b -> r : b~Bytes, r~List U8, list.length r == len b
+    list.from b
+
+# An address's bytes as a list, made into an array, are its bytes.
+lemma octets_back b : b~Bytes
+    ensures array.from_list (octets b) == b
+    proof
+        have array.from_from b
+
 # The address's text, before `rest`.
 fn ip_onto ip rest -> t : ip~Ip, rest~List U8, t~List U8
     match ip
-        V4 b      -> dotted_onto (array.to_list b) rest
-        V6 b zone -> v6_onto (array.to_list b) (zone_onto zone rest)
+        V4 b      -> dotted_onto (octets b) rest
+        V6 b zone -> v6_onto (octets b) (zone_onto zone rest)
 
 fn socket_addr_text a -> t : a~SocketAddr, t~List U8
     match a.ip
@@ -491,24 +502,24 @@ export lemma parse_ip_display ip : ip~Ip
         have parse_ip (display ip []).bytes == ip_of t
         match ip
             V4 b      ->
-                let q = array.to_list b
+                let q = octets b
                 have t == dotted_onto q []
                 have element_dotted q []
                 have ip_of t == Some (V4 (array.from_list q))
-                have array.from_list_to_list b
+                have octets_back b
             V6 b zone ->
-                have v6_back (array.to_list b) zone
-                have array.from_list_to_list b
+                have v6_back (octets b) zone
+                have octets_back b
 
 # The text of an address is ASCII.
 lemma ip_ascii ip : ip~Ip
     ensures ascii (ip_onto ip [])
     proof
         match ip
-            V4 b      -> have dotted_ascii (array.to_list b) []
+            V4 b      -> have dotted_ascii (octets b) []
             V6 b zone ->
                 have zone_ascii zone []
-                have v6_ascii (array.to_list b) (zone_onto zone [])
+                have v6_ascii (octets b) (zone_onto zone [])
 
 lemma hex_ascii g rest : g~Nat, g < 65536, rest~List U8, ascii rest
     ensures ascii (hex_onto g rest)

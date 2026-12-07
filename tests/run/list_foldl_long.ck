@@ -20,6 +20,6 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         let n = blackbox 1000000
         let xs = array.repeat n 1
         line (list.foldl (\acc x -> acc + x) 0 xs) term
-        line (list.foldl (\acc x -> acc + x) 0 (array.to_list xs)) term
-        line (list.foldl (\acc c -> acc + 1) 0 (string.from_chars (array.to_list (array.repeat n c'a')))) term
+        line (list.foldl (\acc x -> acc + x) 0 (list.from xs)) term
+        line (list.foldl (\acc c -> acc + 1) 0 (string.from_chars (list.from (array.repeat n c'a')))) term
         pure Success

@@ -6,7 +6,7 @@ module parse_decimal
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
-import std.array
+import std.list
 import std.decimal (Decimal, DecimalError)
 import std.parse (Parsable)
 import std.string (debug)
@@ -19,7 +19,7 @@ fn shown r -> t : Seq s, r~Result DecimalError (Decimal, s), t~String
 fn both b term -> r : b~Bytes, term~Term, r~Io Unit
     do
         terminal.print_line (shown (Parsable.parse b Decimal Int)) term
-        terminal.print_line (shown (Parsable.parse (array.to_list b) Decimal Int)) term
+        terminal.print_line (shown (Parsable.parse (list.from b) Decimal Int)) term
 
 export fn main args sys -> code
     do
