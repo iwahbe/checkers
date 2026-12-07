@@ -229,6 +229,15 @@ impl Elab {
         true
     }
 
+    /// How many locals `v` is over: one more than the last it mentions.
+    fn locals_end(&self, v: &Val) -> usize {
+        // Quoted at one level deeper than any here, as in `rep_tm`.
+        let at = 1 << 20;
+        let mut used = Vec::new();
+        super::free_levels_pub(&quote(&self.g, at, v), at, 0, &mut used);
+        used.iter().max().map_or(0, |l| l + 1)
+    }
+
     /// The classes the equations `givens` make.
     fn eq_classes(&self, givens: &[Given]) -> Classes {
         let mut members: Vec<Vec<(Val, String)>> = Vec::new();
@@ -247,7 +256,14 @@ impl Elab {
                 (None, None) => members.push(vec![(g.a.clone(), g.text.clone()), (g.b.clone(), g.text.clone())]),
             }
         }
-        let rep = members.iter().map(|c| c.iter().position(|(m, _)| self.ground(m)).unwrap_or(0)).collect();
+        // Without one, the member over the fewest locals (the first written
+        // of those): every local it mentions is bound before any other
+        // member's last, so it is in scope wherever a member is (a local's
+        // type is over the locals before it).
+        let rep = members
+            .iter()
+            .map(|c| c.iter().position(|(m, _)| self.ground(m)).unwrap_or_else(|| (0..c.len()).min_by_key(|&k| self.locals_end(&c[k].0)).unwrap_or(0)))
+            .collect();
         Classes { members, rep }
     }
 
@@ -459,7 +475,10 @@ impl Elab {
                 // is written over the same variables.
                 let at = 1 << 20;
                 let shown = format!("{:?}", quote(&self.g, at, &v));
-                if let Some(g) = givens.iter().find(|g| g.dict && format!("{:?}", quote(&self.g, at, &g.b)) == shown) {
+                // Only an instance in scope here: the read is the same
+                // dictionary, and a local's type is over the locals before
+                // it.
+                if let Some(g) = givens.iter().find(|g| g.dict && format!("{:?}", quote(&self.g, at, &g.b)) == shown && self.locals_end(&g.a) <= lvl) {
                     return quote(&self.g, lvl, &g.a);
                 }
             }
