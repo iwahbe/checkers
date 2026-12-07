@@ -38,10 +38,11 @@ replaces 19:5-19:5
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
   len                function        
+  map2               function        fn map2 g fa fb -> r : g~(a -> b -> c), fa~f a, fb~f b, r~f c  (documented)
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
-  pure               function        fn pure x -> r : x~a, r~m a  (documented)
+  pure               function        fn pure x -> r : x~a, r~f a  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
   split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
   split_at           function        fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),  (documented)
@@ -94,10 +95,11 @@ replaces 24:5-24:7
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
   len                function        
+  map2               function        fn map2 g fa fb -> r : g~(a -> b -> c), fa~f a, fb~f b, r~f c  (documented)
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
-  pure               function        fn pure x -> r : x~a, r~m a  (documented)
+  pure               function        fn pure x -> r : x~a, r~f a  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
   split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
   split_at           function        fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),  (documented)
@@ -146,10 +148,11 @@ replaces 28:10-28:10
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
   len                function        
+  map2               function        fn map2 g fa fb -> r : g~(a -> b -> c), fa~f a, fb~f b, r~f c  (documented)
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
-  pure               function        fn pure x -> r : x~a, r~m a  (documented)
+  pure               function        fn pure x -> r : x~a, r~f a  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
   split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
   split_at           function        fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),  (documented)
@@ -215,10 +218,11 @@ replaces 46:11-46:11
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
   len                function        
+  map2               function        fn map2 g fa fb -> r : g~(a -> b -> c), fa~f a, fb~f b, r~f c  (documented)
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
-  pure               function        fn pure x -> r : x~a, r~m a  (documented)
+  pure               function        fn pure x -> r : x~a, r~f a  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
   split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
   split_at           function        fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),  (documented)

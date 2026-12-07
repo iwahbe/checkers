@@ -1492,7 +1492,7 @@ pub struct Elab {
     /// Those waiting for an instance's dictionary to be elaborated (#146).
     pub waiting_late: Vec<(usize, Val, Val, Span, Names, Option<String>)>,
     /// This module's classes, until their types are registered.
-    pub pending_classes: Vec<(String, Vec<String>, Vec<ast::ClassMember>, Span, Vec<ast::Expr>)>,
+    pub pending_classes: Vec<classes::PendingClass>,
     /// How many clauses on its parameters each class of this module has
     /// (#1272): its instances' dictionaries hold one field for each.
     pub local_class_supers: HashMap<String, usize>,

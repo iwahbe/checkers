@@ -1,6 +1,7 @@
 == line 1, column 70
 replaces 1:68-1:70
   Add                type            
+  Applicative        type            
   Array              type            
   Bool               type            
   Bytes              function        
@@ -56,6 +57,11 @@ replaces 1:68-1:70
   left_id            function        
   len                function        
   len_uncons         function        
+  map2               function        
+  map2_assoc         function        
+  map2_bind          function        
+  map2_pure_left     function        
+  map2_pure_right    function        
   mul                function        
   neg                function        
   not                function        

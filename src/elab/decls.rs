@@ -646,7 +646,9 @@ impl Elab {
             DeclKind::Fn { body, decreasing, .. } => Some(decreasing.as_ref().map(|e| e.span.start).unwrap_or(body.span.start)),
             DeclKind::Lemma { lets, ensures, .. } => Some(lets.first().map(|l| l.0.span.start).unwrap_or(ensures.span.start)),
             DeclKind::Enum { ctors, .. } => ctors.first().map(|c| c.span.start),
-            DeclKind::Record { fields, .. } => fields.first().map(|f| f.span.start),
+            // A class's clauses on its parameters are fields written in its
+            // header (#1272).
+            DeclKind::Record { fields, .. } => fields.iter().find(|f| !f.name.name.starts_with("$super#")).map(|f| f.span.start),
             _ => None,
         };
         // A body where the declaration ends isn't written: a header being
