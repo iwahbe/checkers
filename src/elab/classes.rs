@@ -373,6 +373,8 @@ pub enum HeadKey {
     Unit,
     /// The pair: every tuple type is pairs, `(a, b, c)` being `(a, (b, c))`.
     Pair,
+    /// A bare type variable: a blanket instance, at every type (#1256).
+    Any,
 }
 
 /// An instance's function with a signature of its own (#225): the class's
@@ -2035,9 +2037,9 @@ impl Elab {
     }
 
     /// One of an instance's types, checked: a type constructor applied to
-    /// distinct type variables (pushed onto `vars`), or, except for the
-    /// first type of a class of several parameters, a bare type variable
-    /// (#145). The type (`()` for the prelude's `Unit`) and its type
+    /// distinct type variables (pushed onto `vars`), or a bare type variable
+    /// (#145; first, a blanket instance, #1256, whose package the orphan
+    /// rule checks). The type (`()` for the prelude's `Unit`) and its type
     /// constructor's name (`None` for a variable), or `None` if reported.
     #[allow(clippy::too_many_arguments)]
     fn instance_arg(
@@ -2050,32 +2052,20 @@ impl Elab {
         vars: &mut Vec<String>,
         local: &HashMap<String, (Vec<String>, Vec<ClassMember>, Span)>,
     ) -> Option<(Expr, Option<String>)> {
-        let (index, pname, nparams) = param;
-        // A bare variable (#145): any type at this parameter.
+        let (_, pname, nparams) = param;
+        // A bare variable (#145): any type at this parameter, of the class's
+        // kind; the first, a blanket instance (#1256).
         if let ExprKind::Var(v) = &ty.kind {
-            if nparams > 1 && index == 0 {
+            if vars.contains(v) {
                 self.err(
-                    Diagnostic::error("E0281", format!("the first type of `instance {text}` can't be a type variable"), ty.span)
-                        .with_label("a type variable")
-                        .with_help(format!(
-                            "an instance is found by its first type: write it for a type constructor, e.g. `instance {} (List a) …`",
-                            class.name
-                        )),
+                    Diagnostic::error("E0281", format!("`instance {text}` uses the type variable `{v}` twice"), ty.span)
+                        .with_label(format!("`{v}` again"))
+                        .with_help("an instance's types have distinct type variables; give this one its own name"),
                 );
                 return None;
             }
-            if nparams > 1 {
-                if vars.contains(v) {
-                    self.err(
-                        Diagnostic::error("E0281", format!("`instance {text}` uses the type variable `{v}` twice"), ty.span)
-                            .with_label(format!("`{v}` again"))
-                            .with_help("an instance's types have distinct type variables; give this one its own name"),
-                    );
-                    return None;
-                }
-                vars.push(v.clone());
-                return Some((ty.clone(), None));
-            }
+            vars.push(v.clone());
+            return Some((ty.clone(), None));
         }
         // `()`, written so or as the prelude's `Unit`: the tuple type of no
         // elements, a type constructor with no parameters.
@@ -3474,15 +3464,22 @@ impl Elab {
             let Some(vs) = vs else { return };
             pats.push(InstPat::Head(key, vs));
         }
-        let Some(InstPat::Head(key, _)) = pats.first().cloned() else { return };
+        // Its first type's head: an instance is found by it; a bare variable
+        // is a blanket instance, at every type (#1256).
+        let key = match pats.first() {
+            Some(InstPat::Head(k, _)) => *k,
+            Some(InstPat::Var(_)) => HeadKey::Any,
+            None => return,
+        };
         // Rust's orphan rule (#615 b, RFC 2451), by package: the class is
         // this package's, or one of the types is, with no bare variable
-        // before it (#145).
+        // before it (#145); a blanket instance only the class's (#1256).
         let pkg = self.package_of(&self.cur);
         let class_pkg = self.package_of(&self.class_defs[&class].module);
         let pkg_of = |e: &Self, k: &HeadKey| match k {
             HeadKey::Ty(t) => e.package_of(&e.g.tys[t.0 as usize].module),
             HeadKey::Unit | HeadKey::Pair => "std".to_string(),
+            HeadKey::Any => String::new(),
         };
         if pkg != class_pkg {
             let cname = self.named_ty(class);
@@ -3499,6 +3496,17 @@ impl Elab {
                         Diagnostic::error("E0282", format!("`instance {inst}` must be in the package of `{cname}` or of one of its types"), p.heads[v].span)
                             .with_label(format!("`{vt}` comes before `{lt}`, this package's type"))
                             .with_help("an instance whose types begin with a type variable could overlap another package's; put this package's type before any variable"),
+                    );
+                    return;
+                }
+                // A blanket instance, with no type of this package: only
+                // the class's package may declare it (#1256).
+                (None, _) if matches!(pats.first(), Some(InstPat::Var(_))) => {
+                    let shown = self.mark_written(&cur, self.src_text(p.heads[0].span).trim(), true, &[]);
+                    self.err(
+                        Diagnostic::error("E0282", format!("`instance {inst}` must be in the package of `{cname}`"), p.heads[0].span)
+                            .with_label(format!("`{shown}` is any type: this instance is for every type"))
+                            .with_help(format!("an instance for every type goes with its class, so that it is the only one; write it for a type of this package instead, e.g. `instance {cname} (Box a)`")),
                     );
                     return;
                 }
@@ -3530,6 +3538,16 @@ impl Elab {
             let ty_module = match key {
                 HeadKey::Ty(t) => self.g.tys[t.0 as usize].module.to_string(),
                 HeadKey::Unit | HeadKey::Pair => "std.prelude".to_string(),
+                // Every type's derived instance (#1256).
+                HeadKey::Any => {
+                    let inst = self.mark_written(&self.cur.clone(), &p.text, true, &[]);
+                    let debug = self.named_ty(class);
+                    self.err(
+                        Diagnostic::error("E0283", format!("`instance {inst}` overlaps every type's derived instance"), p.span)
+                            .with_help(format!("every type has a derived `{debug}`; a type's own module may replace its one")),
+                    );
+                    return;
+                }
             };
             let cur = self.cur.clone();
             let shown = self.mark_written(&cur, self.src_text(p.heads[0].span).trim(), true, &[]);
@@ -3557,7 +3575,13 @@ impl Elab {
             (InstPat::Head(x, _), InstPat::Head(y, _)) => x == y,
             _ => true,
         };
-        if let Some(other) = self.instances.get(&(class, key)).and_then(|v| v.iter().find(|o| o.pats.iter().zip(&pats).all(|(a, b)| same(a, b)))) {
+        // A blanket instance overlaps any instance of its class (#1256).
+        let others: Vec<&InstInfo> = if key == HeadKey::Any {
+            self.instances.iter().filter(|((c, _), _)| *c == class).flat_map(|(_, v)| v).collect()
+        } else {
+            self.instances_at(class, key).collect()
+        };
+        if let Some(other) = others.into_iter().find(|o| o.pats.iter().zip(&pats).all(|(a, b)| same(a, b))) {
             let (om, os) = (other.module.clone(), other.span);
             let help = if p.heads.len() == 1 {
                 "a type has one instance of each class; give the other order through a wrapper type, or `sort_as`/`sort_by`"
@@ -3708,15 +3732,18 @@ impl Elab {
                 return Err("unknown".into());
             }
         }
-        let key = match shapes.first() {
-            Some(Shape::Known(k, _)) => *k,
-            Some(Shape::Unknown) => return Err("unknown".into()),
-            _ => return Err("none".into()),
-        };
         // An instance is chosen once the use's types are known wherever it
         // names a type constructor; never because the others are ruled out,
         // as which instances are visible depends on the modules loaded (#145).
-        let cands = self.instances.get(&(class, key)).cloned().unwrap_or_default();
+        // A blanket instance is at every type, known or not (#1256).
+        let key = match shapes.first() {
+            Some(Shape::Known(k, _)) => *k,
+            _ => HeadKey::Any,
+        };
+        let cands: Vec<InstInfo> = self.instances_at(class, key).cloned().collect();
+        if cands.is_empty() && matches!(shapes.first(), Some(Shape::Unknown)) {
+            return Err("unknown".into());
+        }
         let mut undecided = false;
         let mut chosen = None;
         for inst in cands {
@@ -3852,7 +3879,10 @@ impl Elab {
     /// (`Hole Plain Int`): those whose types it may match once known.
     fn undecided(&self, r: &InstReq) -> Vec<String> {
         let shapes: Vec<Shape> = r.tys.iter().map(|t| self.shape(r.lvl, t)).collect();
-        let Some(Shape::Known(key, _)) = shapes.first() else { return Vec::new() };
+        let key = match shapes.first() {
+            Some(Shape::Known(k, _)) => *k,
+            _ => HeadKey::Any,
+        };
         let fits = |inst: &InstInfo| {
             inst.pats.iter().zip(&shapes).all(|(p, s)| match (p, s) {
                 (InstPat::Var(_), _) | (InstPat::Head(..), Shape::Unknown) => true,
@@ -3860,7 +3890,20 @@ impl Elab {
                 _ => false,
             })
         };
-        self.instances.get(&(r.class, *key)).map(|v| v.iter().filter(|i| fits(i)).map(|i| i.text.clone()).collect()).unwrap_or_default()
+        self.instances_at(r.class, key).filter(|i| fits(i)).map(|i| i.text.clone()).collect()
+    }
+
+    /// The instances of `class` whose first type may have the head `key`:
+    /// those for it, and a blanket instance (#1256). `HeadKey::Any`, a type
+    /// whose head isn't known, has only the blanket instance.
+    pub(super) fn instances_at(&self, class: TyId, key: HeadKey) -> impl Iterator<Item = &InstInfo> {
+        let own = if key == HeadKey::Any { None } else { self.instances.get(&(class, key)) };
+        own.into_iter().chain(self.instances.get(&(class, HeadKey::Any))).flatten()
+    }
+
+    /// Whether `class` may have an instance at a type whose head is `key`.
+    pub(super) fn has_instance_at(&self, class: TyId, key: HeadKey) -> bool {
+        self.instances_at(class, key).next().is_some()
     }
 
     /// An instance's type defined through its own (#133): a dictionary

@@ -1245,7 +1245,7 @@ impl Elab {
             at += 1;
         }
         let Val::TyCon(head, _) = self.force(&v) else { return None };
-        let inst = self.instances.get(&(layout.class, super::classes::HeadKey::Ty(head)))?.first()?;
+        let inst = self.instances_at(layout.class, super::classes::HeadKey::Ty(head)).next()?;
         let mine = *inst.members.get(&*self.g.defs[f.0 as usize].name)?;
         // The instance's `k`th explicit parameter.
         let mut ity = eval(&self.g, &crate::core::Env::new(), &self.g.defs[mine.0 as usize].ty);
@@ -3433,9 +3433,9 @@ impl Elab {
         let found = match &t {
             // A number's or a size's comparisons are built in (§5.3).
             Val::TyCon(id, _) if Some(*id) == self.g.well_known.int || Some(*id) == self.g.well_known.size => false,
-            Val::TyCon(id, _) => self.instances.contains_key(&(ctid, super::classes::HeadKey::Ty(*id))),
-            Val::TupleTy(xs) if xs.is_empty() => self.instances.contains_key(&(ctid, super::classes::HeadKey::Unit)),
-            Val::TupleTy(xs) if xs.len() >= 2 => self.instances.contains_key(&(ctid, super::classes::HeadKey::Pair)),
+            Val::TyCon(id, _) => self.has_instance_at(ctid, super::classes::HeadKey::Ty(*id)),
+            Val::TupleTy(xs) if xs.is_empty() => self.has_instance_at(ctid, super::classes::HeadKey::Unit),
+            Val::TupleTy(xs) if xs.len() >= 2 => self.has_instance_at(ctid, super::classes::HeadKey::Pair),
             Val::Neutral(Head::Meta(_), _) | Val::Error => false,
             // A class's type with the clause declared on it (#176).
             Val::Neutral(_, sp)
