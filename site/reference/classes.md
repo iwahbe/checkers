@@ -417,10 +417,42 @@ At a use, an instance is chosen once the use's types are known wherever the inst
 
 A class's type takes a type for each parameter outside the class: `Hole.Options s h` for a `type Options` declared in `Hole`.
 
+## Equality
+
+`Eq a` says that values of `a` compare with `==` and `!=`. It is a class with no functions: `==` always compares values part by part. Generic code that compares values of a type it doesn't know needs the clause, as code that orders them needs `Ord`:
+
+```checkers
+module equality
+
+fn contains xs x -> r : Eq a, xs~List a, x~a, r~Bool
+    match xs
+        []        -> False
+        y :: rest -> y == x or contains rest x
+```
+
+Without `Eq a`, `y == x` is E0263, with a `help:` to add the clause. `Ord a` gives `Eq a` too.
+
+No instance is written for a type whose values compare: `Eq` is found from the type's parts. The built-in types that compare have it, and so does a tuple, record or enum whose fields' types all have it (`List a` where `a` has it). Functions, actions, capabilities, cowns, futures, files and process handles don't, nor does a value holding one, so `contains [f] f` for a function `f` is E0284.
+
+An abstract type's fields are private to its module, so outside it the type has `Eq` only where its module says so, with an instance that writes nothing:
+
+```checkers
+module tagged
+
+export abstract record Tagged a
+    tag~Int
+    item~a
+
+instance Eq (Tagged a) : Eq a
+```
+
+The module checks the instance against the fields: a field whose type doesn't compare, with the instance's context, is an error at the instance. In specifications and proofs `==` compares any values, so `Eq` holds of every type there.
+
 ## The prelude's classes
 
 | Class | Members | Instances in the prelude |
 |---|---|---|
+| `Eq a` | none: `==` and `!=` compare part by part ([Equality](#equality)) | none: found from each type's parts |
 | `Ord a` | `le`; lemmas `trans`, `total`, `antisym` | `Int` (and so `Nat`, `Char` and the fixed-width numbers), `Bool` (`False` first), `String` (by scalar values), `List a` (lexicographic), `Option a` (`None` first), `Size a` (by size) |
 | `Add a`, `Sub a`, `Mul a`, `Neg a` | `add`, `sub`, `mul`, `neg` | `Int` |
 | `Monoid a` | `zero`; lemmas `assoc`, `zero_add`, `add_zero` | `Int` |

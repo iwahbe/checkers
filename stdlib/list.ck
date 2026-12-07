@@ -114,19 +114,19 @@ export transparent fn keys pairs -> ks : pairs~List (k, v), ks~List k
         (key, _) :: rest -> key :: keys rest
 
 # Whether `x` is an element of `xs`.
-export transparent fn contains xs x -> r : xs~List a, x~a, r~Bool
+export transparent fn contains xs x -> r : Eq a, xs~List a, x~a, r~Bool
     match xs
         []        -> False
         y :: rest -> y == x or contains rest x
 
 # Whether no element occurs twice.
-export transparent fn unique xs -> r : xs~List a, r~Bool
+export transparent fn unique xs -> r : Eq a, xs~List a, r~Bool
     match xs
         []        -> True
         x :: rest -> not (contains rest x) and unique rest
 
 # How many times `x` occurs in `xs`.
-export transparent fn count x xs -> n : x~a, xs~List a, n~Nat
+export transparent fn count x xs -> n : Eq a, x~a, xs~List a, n~Nat
     match xs
         []        -> 0
         y :: rest -> (if y == x then 1 else 0) + count x rest
@@ -221,7 +221,7 @@ export transparent fn sorted_as key xs -> r : Ord k, key~(a -> k), xs~List a, r~
         _              -> True
 
 # `ys` is a rearrangement of `xs`: the same elements, as often.
-export transparent fn perm xs ys -> r : xs~List a, ys~List a, r~Bool
+export transparent fn perm xs ys -> r : Eq a, xs~List a, ys~List a, r~Bool
     bag.of xs == bag.of ys
 
 # ── Sorting ──────────────────────────────────────────────────────────────────
@@ -471,7 +471,7 @@ lemma contains_rev_onto xs acc y : xs~List a, acc~List a, y~a
             x :: rest -> have contains_rev_onto rest (x :: acc) y
 
 # No element of `xs` is in `ys`.
-fn disjoint xs ys -> r : xs~List a, ys~List a, r~Bool
+fn disjoint xs ys -> r : Eq a, xs~List a, ys~List a, r~Bool
     match xs
         []        -> True
         x :: rest -> not (contains ys x) and disjoint rest ys

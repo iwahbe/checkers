@@ -67,18 +67,18 @@ fn all_from p xs i -> r : p~(a -> Bool), xs~Array a, i~Nat, i <= len xs, r~Bool
     if i < len xs then p xs[i] and all_from p xs (i + 1) else True
 
 # Whether `x` is an element of `xs`.
-export fn contains xs x -> r : xs~Array a, x~a, r~Bool
+export fn contains xs x -> r : Eq a, xs~Array a, x~a, r~Bool
     contains_from xs x 0
 
-fn contains_from xs x i -> r : xs~Array a, x~a, i~Nat, i <= len xs, r~Bool
+fn contains_from xs x i -> r : Eq a, xs~Array a, x~a, i~Nat, i <= len xs, r~Bool
     decreasing len xs - i
     if i < len xs then xs[i] == x or contains_from xs x (i + 1) else False
 
 # How many times `x` occurs in `xs`.
-export fn count x xs -> n : x~a, xs~Array a, n~Nat
+export fn count x xs -> n : Eq a, x~a, xs~Array a, n~Nat
     count_from x xs 0
 
-fn count_from x xs i -> n : x~a, xs~Array a, i~Nat, i <= len xs, n~Nat
+fn count_from x xs i -> n : Eq a, x~a, xs~Array a, i~Nat, i <= len xs, n~Nat
     decreasing len xs - i
     if i < len xs then (if xs[i] == x then 1 else 0) + count_from x xs (i + 1) else 0
 

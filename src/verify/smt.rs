@@ -5838,19 +5838,23 @@ impl<'a> Builder<'a> {
             Some(Exact::BagOf) => {
                 let elem = tys.first().cloned().unwrap_or(Sort::Int);
                 let f = self.ensure_bag_of(&elem)?;
-                return Ok((format!("({f} {})", vals.join(" ")), Sort::Bag(Box::new(elem))));
+                // After `Eq`'s dictionary, which holds nothing.
+                let xs = vals.last().ok_or_else(|| Outside("`bag.of` without its list".into()))?;
+                return Ok((format!("({f} {xs})"), Sort::Bag(Box::new(elem))));
             }
             Some(Exact::BagCount) => {
                 // A count is a `Nat`, as at a call of any function giving
                 // one: Z3's array could count a value negatively, a
                 // program's bag can't.
-                let app = format!("(select {} {})", vals[1], vals[0]);
+                let [.., x, b] = vals.as_slice() else { return out("`bag.count` without its arguments") };
+                let app = format!("(select {b} {x})");
                 self.nat_fact(&app);
                 return Ok((app, Sort::Int));
             }
             Some(Exact::BagSum) => {
                 let elem = tys.first().cloned().unwrap_or(Sort::Int);
-                return Ok((format!("((_ map (+ (Int Int) Int)) {} {})", vals[0], vals[1]), Sort::Bag(Box::new(elem))));
+                let [.., a, b] = vals.as_slice() else { return out("`bag.sum` without its arguments") };
+                return Ok((format!("((_ map (+ (Int Int) Int)) {a} {b})"), Sort::Bag(Box::new(elem))));
             }
             // How much a value holds, counted as its type says.
             Some(Exact::Size) => {

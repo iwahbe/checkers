@@ -77,6 +77,18 @@ export type Char = n~Nat, n < 0x110000, (n < 0xD800 or 0xE000 <= n)
 export transparent fn not b -> r : b~Bool, r~Bool
     if b then False else True
 
+# ── Equality ─────────────────────────────────────────────────────────────────
+
+# Values that compare with `==` and `!=`. Generic code that compares values
+# of a type it doesn't know needs this clause on that type. A type has it
+# when its values compare: the built-in types that compare, and a tuple,
+# record or enum whose fields' types all have it. Functions, actions,
+# capabilities, cowns, futures, files and process handles don't. Outside its
+# module, an abstract type has it only where its module declares
+# `instance Eq T`. `==` compares values part by part: an instance writes
+# nothing.
+export class Eq a
+
 # ── Order ────────────────────────────────────────────────────────────────────
 
 # A total order: `le x y` says `x` comes before `y`, or with it. Sorting
@@ -246,12 +258,12 @@ fn array_le_from xs ys i -> r : Ord a, xs~Array a, ys~Array a, i~Nat, i <= len x
         Ord.le xs[i] ys[i] and (not (Ord.le ys[i] xs[i]) or array_le_from xs ys (i + 1))
 
 # The first index where two arrays differ, or the shorter one's length.
-fn array_mismatch xs ys -> i : xs~Array a, ys~Array a, i~Nat, i <= len xs, i <= len ys,
+fn array_mismatch xs ys -> i : Eq a, xs~Array a, ys~Array a, i~Nat, i <= len xs, i <= len ys,
                                (i < len xs and i < len ys) implies not (xs[i] == ys[i])
     array_mismatch_from xs ys 0
 
 # `array_mismatch`, looking from index `i` on.
-fn array_mismatch_from xs ys i -> r : xs~Array a, ys~Array a, i~Nat, i <= len xs, i <= len ys,
+fn array_mismatch_from xs ys i -> r : Eq a, xs~Array a, ys~Array a, i~Nat, i <= len xs, i <= len ys,
                                       r~Nat, i <= r, r <= len xs, r <= len ys,
                                       (r < len xs and r < len ys) implies not (xs[r] == ys[r])
     decreasing len xs - i

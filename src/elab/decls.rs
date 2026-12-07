@@ -3432,6 +3432,7 @@ impl Elab {
             for (cx, t, span) in std::mem::take(&mut self.pending_par) {
                 self.check_par_component(&cx, &t, span);
             }
+            self.check_eq_instances();
         }
         self.resolve_insts();
     }
