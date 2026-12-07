@@ -1857,7 +1857,14 @@ impl Elab {
                 if target.is_none() {
                     target = Some(self.eval(cx, &app));
                 }
+                // A class's type read from a dictionary not found yet
+                // (`Seq.Elem s` of a call on a literal): the dictionary the
+                // types known so far choose, and the instance's type, which
+                // is what the value gives the parameter (the literal's
+                // elements' unknown type, joined with the others').
+                self.find_type_dicts(&v);
                 let v = force_meta(&self.g, v);
+                let v = crate::core::class_type_at(&self.g, &v).unwrap_or(v);
                 if exact {
                     continue;
                 }

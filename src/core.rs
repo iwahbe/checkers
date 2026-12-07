@@ -2365,6 +2365,15 @@ pub fn unify(g: &Globals, l: usize, a: &Val, b: &Val) -> Result<(), UnifyError> 
     // refinement; which way a value may go is the refinements' check. Its
     // base is found before it is unfolded (`Encoding.Unit s` names `s`).
     let (abase, bbase) = (class_type_base(g, &a), class_type_base(g, &b));
+    // A class's type at a known instance is the instance's type, taken
+    // before the other side is unfolded: an unknown in it (`Seq.Elem (List
+    // ?e)`) is then the type compared with (`Nat`), not its unfolding.
+    if let Some(a2) = class_type_at(g, &a) {
+        return unify(g, l, &a2, &b);
+    }
+    if let Some(b2) = class_type_at(g, &b) {
+        return unify(g, l, &a, &b2);
+    }
     // Retry after unfolding a definition at either head.
     if let Some(a2) = unfold(g, &a) {
         let r2 = unify(g, l, &a2, &b);
