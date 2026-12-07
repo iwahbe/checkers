@@ -10,6 +10,8 @@
 //!   insertion well under twice the memory, where work in proportion to the
 //!   set would cost sixteen times.
 //! - `member` searches without building anything.
+//! - `take` and `drop` cut a set by rank (`Seq.Piece` is `Set a`), copying
+//!   paths as `insert` does.
 
 use std::path::Path;
 use std::process::Command;
@@ -18,7 +20,8 @@ use std::process::Command;
 /// numbers below `2 * n`, `n` being 1000 times the number of arguments after
 /// it, so nothing is known when compiling. `b` builds it only, `w` walks it,
 /// `i` puts in each of 1000 odd numbers, one at a time into the same set,
-/// and `m` looks for 1000 even numbers.
+/// `m` looks for 1000 even numbers, and `t` cuts the set in the middle
+/// 1000 times, with `take` and `drop`.
 const PROGRAM: &str = "module scale
 
 import std.system (System, ExitCode)
@@ -48,11 +51,17 @@ fn inserts s k -> r : s~Set Int, k~Nat, r~Nat
 fn members s k -> r : s~Set Int, k~Nat, r~Nat
     if k == 0 then 0 else (if set.member (2 * k) s then 1 else 0) + members s (k - 1)
 
+# The sizes of `k` halves of `s`, cut with `take` and `drop`.
+fn halves s k -> r : s~Set Int, k~Nat, r~Nat
+    let m = Seq.len s / 2
+    if k == 0 or not (at_least m s) then 0 else Seq.len (take m s) + Seq.len (drop m s) + halves s (k - 1)
+
 fn run mode s -> r : mode~Bytes, s~Set Int, r~Nat
     match mode
         b\"w\" -> walk s
         b\"i\" -> inserts s 1000
         b\"m\" -> members s 1000
+        b\"t\" -> halves s 1000
         _    -> 0
 
 # The size of the set for the arguments after the first, and what the
@@ -125,6 +134,14 @@ fn set_costs() {
     assert_eq!(shown, (16000 + 1000 * 16001).to_string());
     let (insert_small, insert_large) = (i_small - b_small, i_large - b_large);
     assert!(insert_small > 0 && insert_large < 2 * insert_small, "inserting: {insert_small} bytes in a set of 1000, {insert_large} in one of 16000");
+    // Cutting: each cut in a set sixteen times larger costs under twice
+    // as much.
+    let (t_small, shown) = allocated(&program, "t", small);
+    assert_eq!(shown, (1000 + 1000 * 1000).to_string());
+    let (t_large, shown) = allocated(&program, "t", large);
+    assert_eq!(shown, (16000 + 1000 * 16000).to_string());
+    let (cut_small, cut_large) = (t_small - b_small, t_large - b_large);
+    assert!(cut_small > 0 && cut_large < 2 * cut_small, "cutting: {cut_small} bytes in a set of 1000, {cut_large} in one of 16000");
     // Looking up: nothing.
     let (m_small, shown) = allocated(&program, "m", small);
     assert_eq!(shown, "1999");
