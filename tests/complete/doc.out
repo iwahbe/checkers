@@ -1,6 +1,7 @@
 == line 1, column 70
 replaces 1:68-1:70
   Add                type            
+  Applicative        type            
   Array              type            
   Bool               type            
   Bytes              function        
@@ -45,6 +46,7 @@ replaces 1:68-1:70
   at_least           function        
   bind               function        
   bind_ext           function        
+  composition        function        
   drop               function        
   drop_until         function        
   drop_while         function        
@@ -52,16 +54,21 @@ replaces 1:68-1:70
   fmap_comp          function        
   fmap_id            function        
   funext             function        
+  homomorphism       function        
+  identity           function        
+  interchange        function        
   le                 function        
   left_id            function        
   len                function        
   len_uncons         function        
+  map2               function        
   mul                function        
   neg                function        
   not                function        
   pure               function        
   refl               function        
   right_id           function        
+  sequence           function        
   size               function        
   split              function        
   split_at           function        
@@ -73,8 +80,13 @@ replaces 1:68-1:70
   take_while         function        
   total              function        
   trans              function        
+  traverse           function        
+  traverse_def       function        
+  traverse_option    function        
+  traverse_result    function        
   twice              function        
   uncons             function        
+  unit               function        
   valid_utf8         function        
   zero               function        
   zero_add           function        
