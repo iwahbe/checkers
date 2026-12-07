@@ -52,6 +52,10 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         show (list.from lo2, found2, list.from hi2) t
         elements (set.range 3 12 evens) t
         elements (set.range 4 4 evens) t
+        let odds = set.from [1, 3, 5, 7, 9]
+        elements (set.range 3 7 odds) t
+        elements (set.range 5 5 odds) t
+        elements (set.union (set.range 1 5 odds) (set.range 5 9 odds)) t
         elements (set.from [5, 5, 1, 9, 1]) t
         elements (set.from [1, 1, 2, 3, 3, 3]) t
         show (Seq.len evens, Seq.len (set.union evens threes), Seq.len lo, Seq.len hi) t

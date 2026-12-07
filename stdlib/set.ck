@@ -173,8 +173,9 @@ export fn split x s -> r : Ord a, Hash a, x~a, s~Set a, r~(Set a, Bool, Set a)
     have widen_lo c.hi x None None None
     (make c.lo, c.found, make c.hi)
 
-# The elements of `s` from `lo` to `hi`, both included, for `lo` before
-# `hi` or equal to it.
+# The elements of `s` from `lo` up to `hi`, `lo` included and `hi` not,
+# for `lo` before `hi` or equal to it: `range a b` and `range b c` share no
+# element, and together are `range a c`.
 export fn range lo hi s -> r : Ord a, Hash a, lo~a, hi~a, s~Set a, lo <= hi, r~Set a
     have root_ok s
     let a = cut lo (root s)
@@ -183,10 +184,8 @@ export fn range lo hi s -> r : Ord a, Hash a, lo~a, hi~a, s~Set a, lo <= hi, r~S
     let b = cut hi a.hi
     have split_ok hi a.hi None None None
     have widen_hi b.lo hi None None None
-    let t = if b.found then ins hi (hash hi) b.lo else b.lo
-    have ins_ok hi b.lo None None None
-    have ins_ok lo t None None None
-    make (if a.found then ins lo (hash lo) t else t)
+    have ins_ok lo b.lo None None None
+    make (if a.found and lo < hi then ins lo (hash lo) b.lo else b.lo)
 
 # ── What the functions do ─────────────────────────────────────────────────────
 
@@ -305,9 +304,10 @@ export lemma member_split x v s : Ord a, Hash a, x~a, v~a, s~Set a
         have member_has x (make c.hi)
         have find_has v (root s) None None None
 
-# `range lo hi s` has the elements of `s` from `lo` to `hi`.
+# `range lo hi s` has the elements of `s` from `lo` up to `hi`, not
+# including `hi`.
 export lemma member_range x lo hi s : Ord a, Hash a, x~a, lo~a, hi~a, s~Set a, lo <= hi
-    ensures member x (range lo hi s) == (lo <= x and x <= hi and member x s)
+    ensures member x (range lo hi s) == (lo <= x and x < hi and member x s)
     proof
         have member_has x s
         have cmp x lo
@@ -321,14 +321,11 @@ export lemma member_range x lo hi s : Ord a, Hash a, x~a, lo~a, hi~a, s~Set a, l
         have split_ok hi a.hi None None None
         have split_has x hi a.hi None None None
         have widen_hi b.lo hi None None None
-        let t = if b.found then ins hi (hash hi) b.lo else b.lo
-        have ins_ok hi b.lo None None None
-        have ins_has x hi b.lo None None None
-        have ins_ok lo t None None None
-        have ins_has x lo t None None None
+        have ins_ok lo b.lo None None None
+        have ins_has x lo b.lo None None None
         have find_has lo (root s) None None None
-        have find_has hi a.hi None None None
-        let u = if a.found then ins lo (hash lo) t else t
+        have cmp lo hi
+        let u = if a.found and lo < hi then ins lo (hash lo) b.lo else b.lo
         have range lo hi s == make u
         have member_has x (make u)
 
