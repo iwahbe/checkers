@@ -283,6 +283,11 @@ fn tuple_sel(n: usize, k: usize) -> String {
 /// slow for Z3.
 const DATA_DEPTH: usize = 2;
 
+/// A slot of a known dictionary's key (`dict_args`): a dictionary in scope
+/// it is built from, a value of the obligation or of a definition's
+/// parameters, given to each function specialized at it (`slots`).
+const SLOT: &str = "@slot";
+
 
 /// What a de Bruijn variable stands for during translation.
 #[derive(Clone)]
@@ -1100,6 +1105,9 @@ enum DomOf<'t> {
 /// `define-funs-rec`, and its declaration where definitions are left out.
 type SizeDef = (String, String, String);
 
+/// A known dictionary's key over slots (`SLOT`) and the values in them.
+type Slots = (String, Vec<(String, Sort)>);
+
 /// What defining an instance added to a builder, so another builder for the
 /// same module can reuse the translation (M12: the definitions are the same
 /// for every obligation; translating them was most of a cached check).
@@ -1114,6 +1122,7 @@ struct Delta {
     insts: Vec<Inst>,
     known: Vec<(String, Tm)>,
     dict_args: Vec<(String, Vec<Ent>)>,
+    slots: Vec<(String, Slots)>,
     axioms: Vec<(String, String)>,
     lemmas: Vec<String>,
     model_defs: Vec<(String, String)>,
@@ -1227,6 +1236,12 @@ pub struct Builder<'a> {
     /// A known dictionary over types of the obligation (`Functor (Pair k)`,
     /// M25): its instance's arguments, by its key.
     dict_args: BTreeMap<String, Vec<Ent>>,
+    /// A known dictionary built from dictionaries in scope (an implied
+    /// clause's, §9.8): its key over slots for them (`SLOT`), and the
+    /// values in the slots, by its key. A function specialized at it is
+    /// specialized at the key over slots and given the values, so its
+    /// definition names no value outside it.
+    slots: BTreeMap<String, Slots>,
     inst_queue: Vec<Inst>,
     consts: Vec<String>,
     asserts: Vec<String>,
@@ -1383,6 +1398,7 @@ impl<'a> Builder<'a> {
             known: BTreeMap::new(),
             ty_funs: BTreeMap::new(),
             dict_args: BTreeMap::new(),
+            slots: BTreeMap::new(),
             inst_queue: Vec::new(),
             table_facts: Vec::new(),
             consts: Vec::new(),
@@ -1525,6 +1541,7 @@ impl<'a> Builder<'a> {
                 );
                 let known_before: HashSet<String> = self.known.keys().cloned().collect();
                 let dict_before: HashSet<String> = self.dict_args.keys().cloned().collect();
+                let slots_before: HashSet<String> = self.slots.keys().cloned().collect();
                 let r = self.define(inst);
                 let d = Delta {
                     datatypes: std::mem::replace(&mut self.datatypes, saved.0).into_iter().collect(),
@@ -1535,6 +1552,7 @@ impl<'a> Builder<'a> {
                     insts: std::mem::replace(&mut self.insts, saved.4).into_keys().collect(),
                     known: self.known.iter().filter(|(k, _)| !known_before.contains(*k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
                     dict_args: self.dict_args.iter().filter(|(k, _)| !dict_before.contains(*k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
+                    slots: self.slots.iter().filter(|(k, _)| !slots_before.contains(*k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
                     axioms: std::mem::replace(&mut self.axioms, saved.6).into_iter().collect(),
                     asserts: std::mem::replace(&mut self.asserts, saved.7),
                     consts: std::mem::replace(&mut self.consts, saved.8),
@@ -1579,6 +1597,9 @@ impl<'a> Builder<'a> {
         }
         for (k, v) in d.dict_args {
             self.dict_args.entry(k).or_insert(v);
+        }
+        for (k, v) in d.slots {
+            self.slots.entry(k).or_insert(v);
         }
         for (k, v) in d.axioms {
             self.axioms.entry(k).or_insert(v);
@@ -5757,7 +5778,16 @@ impl<'a> Builder<'a> {
                         k += 1;
                         continue;
                     };
-                    funs.push(key.clone());
+                    // A dictionary built from dictionaries in scope: the
+                    // instance is specialized at its key over slots, and
+                    // given what is in them.
+                    match self.slots.get(&key).cloned() {
+                        Some((over, values)) => {
+                            funs.push(over);
+                            vals.extend(values.into_iter().map(|v| v.0));
+                        }
+                        None => funs.push(key.clone()),
+                    }
                     inner.push(Ent::Known(key.clone()));
                     post_env.push(Ent::Known(key));
                     t = (*b).clone();
@@ -6665,6 +6695,7 @@ impl<'a> Builder<'a> {
         let mut dty = self.e.g.defs[dd.0 as usize].ty.clone();
         let mut ents = Vec::new();
         let mut parts = Vec::new();
+        let mut values: Vec<(String, Sort)> = Vec::new();
         for a in &dargs {
             let Tm::Pi(_, _, _, dom, cod, _) = dty else { return Ok(None) };
             if self.is_kind(&dom) {
@@ -6704,10 +6735,12 @@ impl<'a> Builder<'a> {
                 // functions, `Seq s` of `Seq (Wrap s)`): the value it is,
                 // so the instance's functions are read from the instance,
                 // not from a dictionary built of them.
+                // Its key has a slot for it (`slots`).
                 if let Tm::Var(i) = self.zonk(env.len(), a) {
                     if let Ok(Ent::Term(t, s @ Sort::Data(..))) = self.resolve(env, i) {
-                        parts.push(t.clone());
-                        ents.push(Ent::Term(t, s));
+                        parts.push(SLOT.to_string());
+                        ents.push(Ent::Term(SLOT.to_string(), s.clone()));
+                        values.push((t, s));
                         dty = (*cod).clone();
                         continue;
                     }
@@ -6718,6 +6751,15 @@ impl<'a> Builder<'a> {
                         Some(k) => k,
                         None => return Ok(None),
                     },
+                };
+                // One built from dictionaries in scope: its key over slots,
+                // whose values are this one's too.
+                let k = match self.slots.get(&k).cloned() {
+                    Some((over, vs)) => {
+                        values.extend(vs);
+                        over
+                    }
+                    None => k,
                 };
                 parts.push(k.clone());
                 ents.push(Ent::Known(k));
@@ -6730,7 +6772,55 @@ impl<'a> Builder<'a> {
         let key = format!("dict#{}.{}[{}]", info.module, info.name, parts.join(";"));
         self.known.insert(key.clone(), arg);
         self.dict_args.insert(key.clone(), ents);
-        Ok(Some(key))
+        Ok(Some(self.fill_slots(&key, &values)))
+    }
+
+    /// How many slots the key of a known dictionary has (`SLOT`), its
+    /// arguments' too: their sorts, in order.
+    fn slot_sorts(&self, key: &str) -> Vec<Sort> {
+        let mut out = Vec::new();
+        for e in self.dict_args.get(key).into_iter().flatten() {
+            match e {
+                Ent::Term(t, s) if t == SLOT => out.push(s.clone()),
+                Ent::Known(k) => out.extend(self.slot_sorts(k)),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The known dictionary `key`, a key over slots, with `values` in its
+    /// slots, in order: its key (`key` itself without slots).
+    fn fill_slots(&mut self, key: &str, values: &[(String, Sort)]) -> String {
+        if values.is_empty() {
+            return key.to_string();
+        }
+        let filled = format!("{key}@({})", values.iter().map(|v| v.0.as_str()).collect::<Vec<_>>().join(";"));
+        if self.slots.contains_key(&filled) {
+            return filled;
+        }
+        let Some(tm) = self.known.get(key).cloned() else { return key.to_string() };
+        let mut rest = values;
+        let mut ents = Vec::new();
+        for e in self.dict_args.get(key).cloned().unwrap_or_default() {
+            ents.push(match e {
+                Ent::Term(t, _) if t == SLOT => {
+                    let (v, rest2) = rest.split_first().expect("a value for each slot");
+                    rest = rest2;
+                    Ent::Term(v.0.clone(), v.1.clone())
+                }
+                Ent::Known(k) => {
+                    let (vs, rest2) = rest.split_at(self.slot_sorts(&k).len());
+                    rest = rest2;
+                    Ent::Known(self.fill_slots(&k, vs))
+                }
+                e => e,
+            });
+        }
+        self.known.insert(filled.clone(), tm);
+        self.dict_args.insert(filled.clone(), ents);
+        self.slots.insert(filled.clone(), (key.to_string(), values.to_vec()));
+        filled
     }
 
     /// If `arg` (under `env`) is a value known at compile time (a closed
@@ -6896,16 +6986,18 @@ impl<'a> Builder<'a> {
         // Over `d`'s arguments: the made dictionary must be an instance's
         // function applied to them, in their order.
         let (f, m) = dict_over_vars(&tm)?;
-        let ents = self.dict_args.get(&k)?.clone();
         let d = made(&f)?;
         let (dh, dargs) = d.spine();
         if !matches!(dh, Tm::Def(_)) || dargs.len() != m || dargs.iter().enumerate().any(|(j, a)| !matches!(***a, Tm::Var(x) if x == m - 1 - j)) {
             return None;
         }
-        let key = format!("{k}#{}", i);
+        // Over `d`'s slots, if it has any, filled as `d`'s are.
+        let (over, values) = self.slots.get(&k).cloned().unwrap_or_else(|| (k.clone(), Vec::new()));
+        let ents = self.dict_args.get(&over)?.clone();
+        let key = format!("{over}#{}", i);
         self.known.insert(key.clone(), d);
         self.dict_args.insert(key.clone(), ents);
-        Some(key)
+        Some(self.fill_slots(&key, &values))
     }
 
     /// Apply a function term over `scope` (empty for a closed one) to
@@ -7027,7 +7119,12 @@ impl<'a> Builder<'a> {
                     params.push((n.clone(), s.clone()));
                     env.push(Ent::Term(n, s));
                 } else {
-                    env.push(Ent::Known(key));
+                    // A known dictionary's slots: parameters.
+                    let values: Vec<(String, Sort)> =
+                        self.slot_sorts(&key).into_iter().enumerate().map(|(j, s)| (format!("p{k}s{j}"), s)).collect();
+                    params.extend(values.iter().cloned());
+                    let filled = self.fill_slots(&key, &values);
+                    env.push(Ent::Known(filled));
                 }
             } else if occurs(&b, 0) && self.sorts_need_values(inst.def) {
                 // A value picking the instance (`def_app`).
