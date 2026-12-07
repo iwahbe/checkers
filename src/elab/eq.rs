@@ -16,7 +16,11 @@
 //! whose functions are generic in the instance's type variables. After a
 //! module's bodies, the requirements are closed over those uses (a caller
 //! passing its own parameter on inherits the requirement) and every use is
-//! checked: E0264.
+//! checked: E0264. A class's function's own type variables (`u` in `fn
+//! same x y : x~u, y~u` of `class Same t`) are given by the lambda an
+//! instance's dictionary wraps its function in, which its uses don't decide:
+//! a requirement on one, of an instance's function or a class's default, is
+//! reported where that function compares them (E0263, or E0264 at a use).
 
 use super::*;
 
@@ -247,8 +251,8 @@ impl Elab {
 
     /// Record that `owner` requires each of `reqs` comparable, because of
     /// `root`'s comparison (shown there as `shown`, or as the type itself
-    /// when `None`). Whether any was new.
-    fn require(&mut self, owner: DefId, reqs: Vec<(Tm, usize)>, root: Option<(DefId, String)>) -> bool {
+    /// when `None`), through `from` in `owner`. Whether any was new.
+    fn require(&mut self, owner: DefId, reqs: Vec<(Tm, usize)>, root: Option<(DefId, String)>, from: CmpFrom) -> bool {
         let names = self.binder_names(owner);
         let mine = self.eq_reqs.entry(owner).or_default();
         let mut changed = false;
@@ -257,7 +261,7 @@ impl Elab {
                 continue;
             }
             let (root, shown) = root.clone().unwrap_or_else(|| (owner, crate::core::show_marked(&self.g, &names[..n], &ty)));
-            mine.push(CmpReq { ty, n, root, shown });
+            mine.push(CmpReq { ty, n, root, shown, from: from.clone() });
             changed = true;
         }
         changed
@@ -268,7 +272,7 @@ impl Elab {
         let bad = match self.check_comparable(&d.ty, d.lvl, d.owner) {
             Ok(reqs) => {
                 if let Some(owner) = d.owner {
-                    self.require(owner, reqs, None);
+                    self.require(owner, reqs, None, CmpFrom::Cmp { span: d.span, what: d.what.clone(), ty: d.ty.clone(), lvl: d.lvl, names: d.names.clone() });
                 }
                 return;
             }
@@ -345,7 +349,7 @@ impl Elab {
             }
             // A signature not elaborated yet: at a later call.
             if !reqs.is_empty() {
-                self.require(d, reqs, None);
+                self.require(d, reqs, None, CmpFrom::Builtin);
             }
         }
     }
@@ -364,7 +368,8 @@ impl Elab {
                 for r in self.eq_reqs.get(&i.callee).cloned().unwrap_or_default() {
                     let Some(at) = self.req_at(&r, i) else { continue };
                     if let Ok(reqs) = self.check_comparable(&at, i.lvl, Some(caller)) {
-                        changed |= self.require(caller, reqs, Some((r.root, r.shown.clone())));
+                        let from = CmpFrom::Use { span: i.span, callee: i.callee, req: Rc::new(r.clone()), ty: at, lvl: i.lvl, names: i.names.clone() };
+                        changed |= self.require(caller, reqs, Some((r.root, r.shown.clone())), from);
                     }
                 }
             }
@@ -373,10 +378,29 @@ impl Elab {
             }
         }
         let mut reported = std::collections::HashSet::new();
+        // Requirements on a class's function's own type variables, of the
+        // class's defaults and of instances' functions: each reported where
+        // the function compares them.
+        let mut own_errors = self.default_own_vars();
         for i in &uses {
             for r in self.eq_reqs.get(&i.callee).cloned().unwrap_or_default() {
                 let Some(at) = self.req_at(&r, i) else { continue };
                 let Err(bad) = self.check_comparable(&at, i.lvl, i.caller) else { continue };
+                // An instance's dictionary giving its function a type
+                // variable of the class's function's own: reported where
+                // the instance's function compares it.
+                // A default it takes is reported in the class.
+                if let (Bad::Var(t), Some(caller)) = (&bad, i.caller) {
+                    if self.inst_member_of.get(&i.callee) == Some(&caller) {
+                        let own = self.inst_fn_own_var(i, &r, t);
+                        if let Some((k, (class, member))) = own.zip(self.inst_fn_class_fn(i.callee)) {
+                            if !self.copy_defs.contains_key(&i.callee) {
+                                own_errors.push((i.callee, r.clone(), k, class, member));
+                            }
+                            continue;
+                        }
+                    }
+                }
                 let names = i.names.to_vec();
                 let bad = match bad {
                     Bad::NoEq(f) => self.why_not(&names, i.lvl, &at, &f),
@@ -384,40 +408,170 @@ impl Elab {
                     Bad::Unsure(t) => self.unsure_why(&names, i.lvl, &t),
                     Bad::Unknown(t, o) => self.unknown_why(&names, i.lvl, &at, &t, &o),
                 };
-                let param = crate::core::show_marked(&self.g, &self.binder_names(i.callee)[..r.n], &r.ty);
-                if !reported.insert((i.span.start, i.span.end, param.clone())) {
-                    continue;
-                }
-                let callee = self.named_def(i.callee);
-                // A dictionary: its instance's functions compare them.
-                let callee = if self.instances.values().flatten().any(|x| x.def == i.callee) {
-                    format!("the instance `{callee}`")
-                } else {
-                    format!("`{callee}`")
-                };
-                let root = self.named_def(r.root);
-                let root_home = &self.g.defs[r.root.0 as usize].module;
-                let through = if r.root == i.callee {
-                    String::new()
-                } else if self.hidden_from(&self.cur, crate::core::Marked::Def(r.root)) {
-                    // Another package's private function isn't named (§6 rule 9).
-                    format!(" (through a private function of `{root_home}`)")
-                } else if r.shown == param {
-                    format!(" (through `{root}`)")
-                } else {
-                    format!(" (through `{root}`, as `{}`)", r.shown)
-                };
                 // A class's type at a known instance is the instance's.
                 let shown = crate::core::show_marked(&self.g, &names, &self.reduce_assoc(i.lvl, &quote(&self.g, i.lvl, &at)));
-                self.err(
-                    Diagnostic::error(
-                        "E0264",
-                        format!("{callee} compares values of type `{param}` with `==`{through}, so `{param}` can't be `{shown}`: {bad}"),
-                        i.span,
-                    )
-                    .with_label(format!("`{param}` is `{shown}` here")),
-                );
+                let param = crate::core::show_marked(&self.g, &self.binder_names(i.callee)[..r.n], &r.ty);
+                if reported.insert((i.span.start, i.span.end, param)) {
+                    self.err(self.use_error(i.callee, &r, &shown, &bad, i.span));
+                }
             }
         }
+        let mut seen = std::collections::HashSet::new();
+        for (f, r, k, class, member) in own_errors {
+            if let Some(diag) = self.own_var_error(f, &r, k, class, &member) {
+                if seen.insert((diag.span.start, diag.span.end, diag.message.clone())) {
+                    self.err(diag);
+                }
+            }
+        }
+    }
+
+    /// The binder of the instance's function `i.callee` (used by its
+    /// dictionary, `i`) that its requirement `r` needs, given there as `t`:
+    /// a variable of the lambda the dictionary wraps the function in, one
+    /// of the class's function's own type variables.
+    fn inst_fn_own_var(&self, i: &Inst, r: &CmpReq, t: &Val) -> Option<usize> {
+        let Val::Neutral(Head::Var(l), _) = self.force(t) else { return None };
+        let k = i.args.iter().position(|a| matches!(self.force(a), Val::Neutral(Head::Var(m), sp) if m == l && sp.is_empty()))?;
+        (k < r.n).then_some(k)
+    }
+
+    /// The class and the name of the class's function that `f`, an
+    /// instance's function, is.
+    fn inst_fn_class_fn(&self, f: DefId) -> Option<(TyId, String)> {
+        let dict = self.inst_member_of.get(&f)?;
+        let inst = self.instances.values().flatten().find(|x| x.def == *dict)?;
+        let member = inst.members.iter().find(|(_, d)| **d == f)?.0.clone();
+        Some((inst.class, member))
+    }
+
+    /// The requirements of this module's classes' defaults on their own type
+    /// variables (`u` in `fn same a b -> r : a~u, b~u, r~Bool` of `class
+    /// Same t`, not `t`): the function, the requirement, the variable's
+    /// binder, the class and the function's name.
+    fn default_own_vars(&self) -> Vec<(DefId, CmpReq, usize, TyId, String)> {
+        let mut defaults: Vec<(DefId, &String)> = self
+            .default_defs
+            .iter()
+            .filter(|(d, _)| *self.g.defs[d.0 as usize].module == *self.cur && self.eq_reqs.contains_key(d))
+            .map(|(d, k)| (*d, k))
+            .collect();
+        defaults.sort_unstable_by_key(|(d, _)| *d);
+        let mut out = Vec::new();
+        for (d, key) in defaults {
+            // `default_key`: the class's module, its name, the function's.
+            let mut parts = key.rsplitn(3, '.');
+            let (Some(member), Some(class), Some(module)) = (parts.next(), parts.next(), parts.next()) else { continue };
+            let Some(cd) = self.class_defs.values().find(|c| c.module == module && c.name == class) else { continue };
+            let own = self.own_type_vars(d, cd.tid);
+            for r in &self.eq_reqs[&d] {
+                let mut free = std::collections::BTreeSet::new();
+                crate::core::free_vars(&r.ty, 0, &mut free);
+                // The binders it mentions, by level.
+                if let Some(k) = free.iter().map(|i| r.n - 1 - i).find(|k| own.contains(k)) {
+                    out.push((d, r.clone(), k, cd.tid, member.to_string()));
+                }
+            }
+        }
+        out
+    }
+
+    /// The binders of `d`, a default of class `class`'s, that are types its
+    /// function's signature binds of its own: neither the class's types nor
+    /// its dictionary, nor its other parameters.
+    fn own_type_vars(&self, d: DefId, class: TyId) -> Vec<usize> {
+        let mut v = eval(&self.g, &crate::core::Env::new(), &self.g.defs[d.0 as usize].ty);
+        let (mut types, mut class_types) = (Vec::new(), Vec::new());
+        let mut k = 0;
+        while let Val::Pi(_, _, _, dom, c, _) = self.force(&v) {
+            match self.force(&dom) {
+                // Its dictionary, of the class at its types.
+                Val::TyCon(t, tys) if t == class && class_types.is_empty() => {
+                    for ty in tys.iter() {
+                        if let Val::Neutral(Head::Var(l), sp) = self.force(ty) {
+                            if sp.is_empty() {
+                                class_types.push(l);
+                            }
+                        }
+                    }
+                }
+                _ if crate::core::is_type_former(&quote(&self.g, k, &dom)) => types.push(k),
+                _ => {}
+            }
+            v = apply_closure(&self.g, &c, Val::var(k));
+            k += 1;
+        }
+        types.retain(|k| !class_types.contains(k));
+        types
+    }
+
+    /// E0264 at a use (at `span`) of `callee`, whose requirement `r` it
+    /// gives the type `shown`, which can't compare: `why`.
+    fn use_error(&self, callee: DefId, r: &CmpReq, shown: &str, why: &str, span: Span) -> Diagnostic {
+        let param = crate::core::show_marked(&self.g, &self.binder_names(callee)[..r.n], &r.ty);
+        let name = self.named_def(callee);
+        // A dictionary: its instance's functions compare them.
+        let name = if self.instances.values().flatten().any(|x| x.def == callee) {
+            format!("the instance `{name}`")
+        } else {
+            format!("`{name}`")
+        };
+        let root = self.named_def(r.root);
+        let root_home = &self.g.defs[r.root.0 as usize].module;
+        let through = if r.root == callee {
+            String::new()
+        } else if self.hidden_from(&self.cur, crate::core::Marked::Def(r.root)) {
+            // Another package's private function isn't named (§6 rule 9).
+            format!(" (through a private function of `{root_home}`)")
+        } else if r.shown == param {
+            format!(" (through `{root}`)")
+        } else {
+            format!(" (through `{root}`, as `{}`)", r.shown)
+        };
+        Diagnostic::error("E0264", format!("{name} compares values of type `{param}` with `==`{through}, so `{param}` can't be `{shown}`: {why}"), span)
+            .with_label(format!("`{param}` is `{shown}` here"))
+    }
+
+    /// `f`, a class's default or an instance's function, requires `r`,
+    /// which holds its binder `k`: one of the class's function's own type
+    /// variables (`u` in `fn same a b : a~u, b~u` of `class Same t`). The
+    /// class's signature lets it be any type, a function type included, so
+    /// no instance can compare values of it: the error is where `f` does,
+    /// a comparison or a use of a function that compares them.
+    fn own_var_error(&self, f: DefId, r: &CmpReq, k: usize, class: TyId, member: &str) -> Option<Diagnostic> {
+        let names = self.binder_names(f);
+        let var = crate::core::show_marked(&self.g, &names[..r.n], &quote(&self.g, r.n, &Val::var(k)));
+        let cd = self.class_defs.get(&class)?;
+        // Named in the class: inside an instance, its own name is the
+        // instance's function.
+        let class_fn = match self.class_fn_sym(&cd.module, member) {
+            Some(Sym::Def(d)) => crate::core::mark(crate::core::Marked::Def(d), member),
+            _ => return None,
+        };
+        let class_name = self.named_ty(class);
+        let any = format!("class `{class_name}`'s `{class_fn}` lets `{var}` be any type, a function type included, so its instances can't compare values of it");
+        let show = |ty: &Val, lvl: usize, names: &Names| {
+            let names = names.to_vec();
+            let same = tm_eq(&quote(&self.g, lvl, &self.force(ty)), &quote(&self.g, lvl, &Val::var(k)));
+            (crate::core::show_marked(&self.g, &names, &quote(&self.g, lvl, ty)), same)
+        };
+        let why = |same: bool| if same { any.clone() } else { format!("it contains `{var}`, and {any}") };
+        let diag = match &r.from {
+            CmpFrom::Cmp { span, what, ty, lvl, names } => {
+                let (shown, same) = show(ty, *lvl, names);
+                Diagnostic::error("E0263", format!("{what} can't compare `{shown}`: {}", why(same)), *span).with_label(format!("has type `{shown}`"))
+            }
+            CmpFrom::Use { span, callee, req, ty, lvl, names } => {
+                let (shown, same) = show(ty, *lvl, names);
+                self.use_error(*callee, req, &shown, &why(same), *span)
+            }
+            CmpFrom::Builtin => return None,
+        };
+        // Where the class declares it.
+        let declared = cd.members.iter().find(|m| matches!(m, crate::syntax::ast::ClassMember::Fn { name, .. } if name.name == member)).map(|m| m.name().span);
+        Some(match declared {
+            Some(sp) => diag.with_secondary_in(cd.module.clone(), sp, format!("declared in class `{class_name}`")),
+            None => diag,
+        })
     }
 }

@@ -556,6 +556,22 @@ pub struct CmpReq {
     /// The function that compares it, and the type as written there.
     pub root: DefId,
     pub shown: String,
+    /// Where in the function the requirement comes from.
+    pub from: CmpFrom,
+}
+
+/// Where in a function a `CmpReq` comes from: a comparison in its body, or
+/// a use of another function that requires the type it gives comparable.
+#[derive(Clone)]
+pub enum CmpFrom {
+    /// A `==` or `!=` (`what`) at `span`, of values of type `ty` (at level
+    /// `lvl`, with the locals `names`).
+    Cmp { span: Span, what: String, ty: Val, lvl: usize, names: Names },
+    /// A use of `callee` at `span`, whose requirement `req` the type it
+    /// gives there (`ty`, as for `Cmp`) inherits.
+    Use { span: Span, callee: DefId, req: Rc<CmpReq>, ty: Val, lvl: usize, names: Names },
+    /// A builtin's (`std.bag`'s).
+    Builtin,
 }
 
 /// Why a function's type parameter must be described (#170): the function
