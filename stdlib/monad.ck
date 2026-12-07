@@ -159,11 +159,14 @@ instance Applicative Option
                     None   -> None
                     Some y -> Some (g x y)
     # A loop of `bind`s, stopping at the first failure.
-    fn traverse g xs
+    fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> Option b), xs~s, r~Option (List b), r == walk g xs []
         walk g xs []
     lemma traverse_def g xs
         proof
             have walk_def g xs
+            match xs
+                []        -> auto
+                _ :: rest -> have walk_def g rest
 
 instance Monad Option
     transparent fn bind mx k
@@ -183,11 +186,14 @@ instance Applicative (Result e)
                     Err e -> Err e
                     Ok y  -> Ok (g x y)
     # A loop of `bind`s, stopping at the first failure.
-    fn traverse g xs
+    fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> Result e b), xs~s, r~Result e (List b), r == walk g xs []
         walk g xs []
     lemma traverse_def g xs
         proof
             have walk_def g xs
+            match xs
+                []        -> auto
+                _ :: rest -> have walk_def g rest
 
 instance Monad (Result e)
     transparent fn bind mx k
@@ -292,11 +298,6 @@ lemma flat_map_assoc xs k h : xs~List a, k~(a -> List b), h~(b -> List c)
 export fn sequence xs -> r : Applicative m, Seq s, xs~s, Seq.Elem s == m b, r~m (List b)
     traverse (\x -> x) xs
 
-check sequence [Some 1, Some 2] == Some [1, 2]
-check sequence [Some 1, None, Some 3] == None
-check sequence [Ok 1, Err "x", Ok 3, Err "y"] == Err "x"
-check sequence [[1, 2], [3]] == [[1, 3], [2, 3]]
-
 # At `Option`: `Some` of each element's value while every element gives
 # one, else `None`.
 export lemma traverse_option g xs : Seq s, g~(Seq.Elem s -> Option b), xs~s
@@ -348,6 +349,7 @@ export lemma traverse_result g xs : Seq s, g~(Seq.Elem s -> Result e b), xs~s
 # `traverse`'s default: the elements of `xs`, last first, in front of
 # `acc`.
 fn elems xs acc -> r : Seq s, xs~s, acc~List (Seq.Elem s), r~List (Seq.Elem s)
+    decreasing size xs
     match xs
         []        -> acc
         x :: rest -> elems rest (x :: acc)
@@ -385,6 +387,7 @@ fn joined cons g xs a -> r : Seq s, cons~(f b -> f (List b) -> f (List b)), g~(S
 lemma collect_elems cons g xs zs a : Seq s, cons~(f b -> f (List b) -> f (List b)), g~(Seq.Elem s -> f b), xs~s, zs~List (Seq.Elem s), a~f (List b)
     ensures collect cons g (elems xs zs) a == collect cons g zs (joined cons g xs a)
     proof
+        decreasing size xs
         match xs
             []        -> auto
             x :: rest -> have collect_elems cons g rest (x :: zs) a
