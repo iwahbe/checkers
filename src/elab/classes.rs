@@ -453,6 +453,8 @@ pub struct InstReq {
     pub tys: Vec<Val>,
     pub lvl: usize,
     pub names: Names,
+    /// As for `Inst`.
+    pub described: Vec<usize>,
     pub span: Span,
     pub owner: Option<DefId>,
     pub in_spec: bool,
@@ -3792,7 +3794,7 @@ impl Elab {
         // Its class's types are kept in the dictionary as descriptors, built
         // from the instance's types (#170): a use of the function building it.
         if !req.in_spec && !args.is_empty() {
-            self.dict_insts.push(Inst { caller: req.owner, callee: inst.def, args: args.clone(), lvl: req.lvl, names: req.names.clone(), span: req.span });
+            self.dict_insts.push(Inst { caller: req.owner, callee: inst.def, args: args.clone(), lvl: req.lvl, names: req.names.clone(), described: req.described.clone(), span: req.span });
         }
         // Through a refinement alias, where the instance names the type
         // constructor (`Make Nat` is `Make Int`'s): checked once the
@@ -4368,6 +4370,7 @@ impl Elab {
             tys: tys.to_vec(),
             lvl: cx.lvl(),
             names: cx.names(),
+            described: cx.described.to_vec(),
             span,
             owner: self.cur_fn,
             in_spec: self.in_spec > 0,
@@ -4426,6 +4429,7 @@ impl Elab {
                         tys: vec![known.clone()],
                         lvl,
                         names: cx.names(),
+                        described: cx.described.to_vec(),
                         span: Span::default(),
                         owner: self.cur_fn,
                         in_spec: true,
@@ -4950,6 +4954,11 @@ impl MethodLayout {
     /// The binder that is the class's `k`th type.
     pub fn pos_of(&self, k: usize) -> Option<usize> {
         self.pos.iter().position(|p| *p == Some(k))
+    }
+
+    /// Which of the class's types binder `b` is, if one.
+    pub fn class_type(&self, b: usize) -> Option<usize> {
+        self.pos.get(b).copied().flatten()
     }
 }
 
