@@ -1404,17 +1404,26 @@ pub fn class_type_at(g: &Globals, v: &Val) -> Option<Val> {
     if !is_class_type(&v) {
         return None;
     }
-    // Unfold the class's type, then its dictionary, until the field is read
-    // (a dictionary is a function's value: unfolding it takes fuel).
-    loop {
+    // Unfold the class's type, then its dictionary, until the field is read.
+    // A dictionary is a function's value: unfolding it takes fuel, steps of
+    // the read's own, as `known_lit` takes, so whether the instance's type
+    // is read never depends on how much of the declaration's fuel the
+    // evaluation before it spent (a `let`'s value computed at compile time).
+    let saved = g.fuel.replace(DEFAULT_FUEL);
+    let r = loop {
         let reading = is_class_type(&v) || matches!(&v, Val::Neutral(Head::Def(_), sp) if sp.iter().any(|e| matches!(e, Elim::Field(..))));
         if !reading {
             // Stuck on a dictionary that is a variable: not known.
             let stuck = matches!(&v, Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, Elim::Field(..))));
-            return (!stuck).then_some(v);
+            break (!stuck).then_some(v);
         }
-        v = force_meta(g, unfold(g, &v)?);
-    }
+        match unfold(g, &v) {
+            Some(u) => v = force_meta(g, u),
+            None => break None,
+        }
+    };
+    g.fuel.set(saved);
+    r
 }
 
 /// A neutral value with one more eliminator: the spine is copied only if
