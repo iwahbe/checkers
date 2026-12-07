@@ -7,12 +7,15 @@ module std.monad
 # A type constructor whose values are computations giving a value, run one
 # after another: `pure x` gives `x` and does nothing else, and `map2 g fa
 # fb` runs `fa`, then `fb`, and gives `g` of what they gave. Each instance
-# proves the three laws.
+# proves the four laws.
 export class Applicative f : Functor f
     # The computation that gives `x`.
     fn pure x -> r : x~a, r~f a
     # `fa`, then `fb`, giving `g` of what they gave.
     fn map2 g fa fb -> r : g~(a -> b -> c), fa~f a, fb~f b, r~f c
+    # Two that do nothing do nothing. (`px` and `py` tell the instance.)
+    lemma map2_pure g x y px py : g~(a -> b -> c), x~a, y~b, px~f a, py~f b, px == pure x, py == pure y
+        ensures map2 g px py == pure (g x y)
     # One that does nothing first is `fmap` of the other.
     lemma map2_pure_left g x fb : g~(a -> b -> c), x~a, fb~f b
         ensures map2 g (pure x) fb == fmap (\y -> g x y) fb
@@ -69,6 +72,20 @@ internal lemma left_id_all y k ma : Monad m, y~b, k~(a -> b -> m c), ma~m a
     ensures forall x : x~a, bind (pure y) (k x) == k x y
     proof
         have Monad.left_id y (k x)
+
+# `left_id`, where `ma`'s type tells the monad.
+internal lemma left_id_with y k ma : Monad m, y~b, k~(b -> m c), ma~m a
+    ensures bind (pure y) k == k y
+    proof
+        have Monad.left_id y k
+
+# `map2` of two `pure`s is `pure`.
+internal lemma map2_pure_bind g x y px py : Monad m, g~(a -> b -> c), x~a, y~b, px~m a, py~m b, px == pure x, py == pure y
+    ensures map2 g px py == pure (g x y)
+    proof
+        have Monad.map2_bind g px py
+        have Monad.left_id x (\z -> bind py (\w -> pure (g z w)))
+        have left_id_with y (\w -> pure (g x w)) px
 
 # `map2` with `pure x` first is `bind` of the second.
 internal lemma map2_pure_left_bind g x mb : Monad m, g~(a -> b -> c), x~a, mb~m b
