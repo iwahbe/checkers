@@ -7040,13 +7040,19 @@ impl<'a> Builder<'a> {
         if !self.made_clause(*c, *i) {
             return None;
         }
-        let Tm::Var(v) = **x else { return None };
-        let Ok(Ent::Known(k)) = self.resolve(env, v) else { return None };
-        let tm = self.known.get(&k)?.clone();
         let made = |d: &Tm| match crate::native::ir::known_dict_field(&self.e.g, d, *c, *i)? {
             Tm::Lam(_, _, _, body) => Some(crate::core::rename_free(&body, 0, &|x| x - 1)),
             _ => None,
         };
+        // A known instance's dictionary written where it is read (a class's
+        // lemma at a known type, its clause's dictionary read from it).
+        if !matches!(**x, Tm::Var(_)) && closed(x, 0) {
+            let d = made(x)?;
+            return if closed(&d, 0) { self.known_fun(&[], &d) } else { None };
+        }
+        let Tm::Var(v) = **x else { return None };
+        let Ok(Ent::Known(k)) = self.resolve(env, v) else { return None };
+        let tm = self.known.get(&k)?.clone();
         if closed(&tm, 0) {
             let d = made(&tm)?;
             return if closed(&d, 0) { self.known_fun(&[], &d) } else { None };

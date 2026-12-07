@@ -20,13 +20,20 @@ export abstract enum Io +a
 # in every other way.
 enum IoOnce a
 
-# `pure x` does nothing and gives `x`, which may be a resource; `bind act
-# k` runs `act`, then the action `k` makes of what it gave. `k` is called
-# exactly once, so it may hold a resource. The laws are axioms: actions are equal when they do the
-# same, and the prover sees nothing of what an action does.
-instance Monad Io
+# `pure x` does nothing and gives `x`, which may be a resource; `map2 g
+# act1 act2` runs `act1`, then `act2`, and gives `g` of what they gave. Its
+# laws follow from `Io`'s monad laws.
+instance Applicative Io
     fn pure x -> r : x~own a, r~Io a
         __builtin
+    fn map2 g act1 act2
+        bind act1 (\x -> bind act2 (\y -> pure (g x y)))
+
+# `bind act k` runs `act`, then the action `k` makes of what it gave. `k`
+# is called exactly once, so it may hold a resource. The laws are axioms:
+# actions are equal when they do the same, and the prover sees nothing of
+# what an action does; `map2_bind` is `map2`'s definition.
+instance Monad Io
     fn bind act k -> r : act~own (Io a), k~own (a -> Io b), r~Io b
         __builtin
     lemma left_id x k
@@ -89,11 +96,18 @@ lemma on_ok_assoc k h : k~(a -> IoResult e b), h~(b -> IoResult e c)
             Ok _  -> auto
             Err e -> have monad.Monad.left_id (Err e) (on_ok h)
 
-# `pure x` gives `Ok x`; `bind mx k` runs `mx`, then, if it gave `Ok x`,
-# `k x`, and if it gave an error, stops with it.
-instance Monad (IoResult e)
+# `pure x` gives `Ok x`; `map2 g mx my` runs `mx`, then, if it gave
+# `Ok x`, `my`, and if that gave `Ok y`, gives `Ok (g x y)`; the first
+# error stops it.
+instance Applicative (IoResult e)
     fn pure x
         IoResult (monad.pure (Ok x))
+    fn map2 g mx my
+        bind mx (\x -> bind my (\y -> pure (g x y)))
+
+# `bind mx k` runs `mx`, then, if it gave `Ok x`, `k x`, and if it gave an
+# error, stops with it.
+instance Monad (IoResult e)
     fn bind mx k
         IoResult (monad.bind mx.run (on_ok k))
     lemma left_id x k
