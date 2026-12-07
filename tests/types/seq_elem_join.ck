@@ -15,7 +15,7 @@ fn to_list xs -> r : Seq s, xs~s, r~List (Seq.Elem s)
 
 check list.contains (to_list [1, 2, 3]) 2
 check list.contains (to_list [1, 2, 3]) 5 == False
-check array.contains (array.from_list (to_list [1, 2, 3])) 2
+check array.contains (array.from (to_list [1, 2, 3])) 2
 check list.contains (to_list "ab") 'b'
 
 # A class of its own, with a type of its own.

@@ -10,7 +10,7 @@ import std.terminal
 import std.string (debug)
 
 fn single x -> xs : x~a, xs~Array a
-    array.from [x]
+    array.repeat 1 x
 
 fn boxed b x -> xs : b~Bool, x~(if b then U8 else Int), xs~Array (List (if b then U8 else Int))
     single [x]

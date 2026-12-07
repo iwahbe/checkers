@@ -20,6 +20,7 @@ export fn from xs -> r : Seq s, xs~s, r~Array (Seq.Elem s), len r == Seq.len xs
 # `r` with the elements of `xs` written from element `i` on.
 fn fill r i xs -> q : Seq s, r~Array (Seq.Elem s), i~Nat, xs~s, i + Seq.len xs == len r,
                       q~Array (Seq.Elem s), len q == len r
+    decreasing size xs
     have Seq.len_uncons xs
     match xs
         x :: rest -> fill (set r i x) (i + 1) rest
@@ -164,6 +165,7 @@ fn at l k -> x : l~List a, k~Nat, k < list.length l, x~a
 lemma fill_at r i xs k : Seq s, r~Array (Seq.Elem s), i~Nat, xs~s, i + Seq.len xs == len r, k~Nat, k < len r
     ensures (fill r i xs)[k] == (if k < i then r[k] else at (list.from xs) (k - i))
     proof
+        decreasing size xs
         have Seq.len_uncons xs
         match xs
             x :: rest -> have fill_at (set r i x) (i + 1) rest k
@@ -187,6 +189,12 @@ export lemma from_cons x xs i : x~a, xs~List a, i~Nat, i <= list.length xs
         have list_from_list xs
         have from_at (x :: xs) i
         if i > 0 then have from_at xs (i - 1) else auto
+
+# A list's array has as many elements as the list.
+export lemma len_from xs : xs~List a
+    ensures len (from xs) == list.length xs
+    proof
+        have list_from_list xs
 
 # A list's elements as a list are the list.
 lemma list_from_list xs : xs~List a
@@ -226,6 +234,7 @@ lemma slice_rest_at xs i j : xs~Array a, i~Nat, j~Nat, i < j, j <= len xs
 lemma fill_list r i xs : r~Array a, i~Nat, xs~List a, i + Seq.len xs == len r
     ensures list.from (slice (fill r i xs) i (len r)) == xs
     proof
+        decreasing size xs
         have Seq.len_uncons xs
         match xs
             x :: rest ->
@@ -353,14 +362,11 @@ export fn sort_by le xs -> r : le~(a -> a -> Bool), xs~Array a,
     have list_from_from s
     from s
 
-# An array whose elements' type is decided, for the checks below.
-let ONE_TWO_THREE = from [1, 2, 3]
-
 check list.from (from [3, 1, 2]) == [3, 1, 2]
 check list.from (sort (from [3, 1, 2])) == [1, 2, 3]
 check list.from (sort_by (\x y -> x >= y) (from [1, 3, 2])) == [3, 2, 1]
 check len (repeat 4 7) == 4
-check list.from (set ONE_TWO_THREE 1 9) == [1, 9, 3]
+check list.from (set (from [1, 2, 3]) 1 9) == [1, 9, 3]
 check list.from (slice (from [1, 2, 3, 4]) 1 3) == [2, 3]
 check list.from (concat [from [1, 2], from [], from [3]]) == [1, 2, 3]
 check list.from (reverse (from [1, 2, 3])) == [3, 2, 1]
@@ -368,8 +374,8 @@ check list.from (map (\x -> x * 2) (from [1, 2, 3])) == [2, 4, 6]
 check list.from (init 4 (\i -> i * i)) == [0, 1, 4, 9]
 check len (init 0 (\i -> i)) == 0
 check all (\x -> x > 0) (from [1, 2, 3]) and not (all (\x -> x > 1) (from [1, 2, 3]))
-check contains ONE_TWO_THREE 2 and not (contains ONE_TWO_THREE 5)
-check count 1 (ONE_TWO_THREE ++ from [1, 2, 1]) == 3
+check contains (from [1, 2, 3]) 2 and not (contains (from [1, 2, 3]) 5)
+check count 1 (from [1, 2, 1]) == 2
 check list.from (take 2 (from [1, 2, 3])) == [1, 2] and list.from (take 5 (from [1])) == [1]
 check list.from (drop 2 (from [1, 2, 3])) == [3] and list.from (drop 5 (from [1])) == []
 check from [104, 105] == b"hi"

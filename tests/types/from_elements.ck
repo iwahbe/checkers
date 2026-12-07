@@ -35,6 +35,7 @@ lemma at_from xs n : xs~List Nat, n~Nat, n < list.length xs
 lemma after pre xs n : pre~Array Nat, xs~List Nat, n~Nat, len pre <= n, n < len pre + list.length xs
     ensures (pre ++ array.from xs)[n] == at xs (n - len pre)
     proof
+        have array.len_from xs
         have at_from xs (n - len pre)
 
 # The other way: an array's list starts with its first element.

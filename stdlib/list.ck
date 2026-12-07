@@ -4,7 +4,7 @@ module std.list
 import std.bag
 
 # The number of elements.
-export transparent fn length xs -> n : xs~List a, n~Nat, n == Seq.len xs
+export transparent fn length xs -> n : xs~List a, n~Nat
     match xs
         []        -> 0
         _ :: rest -> 1 + length rest

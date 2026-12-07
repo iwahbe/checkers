@@ -4,7 +4,7 @@ error[E0450]: cannot prove lemma `any`
 30 |     ensures (array.set xs i x)[j] == xs[j]
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(array.set xs i x)[j] == xs[j]`
    = note: facts in scope: `i < (len xs)`, `j < (len xs)`
-   = note: counterexample: xs = array.from_list [13], i = 0, x = 8, j = 0
+   = note: counterexample: xs = array.from [13], i = 0, x = 8, j = 0
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 array_set_frame.ck: 1 error, 0 warnings
