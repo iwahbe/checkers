@@ -5,11 +5,11 @@ error[E0263]: `==` can't compare `Io (Result std.files.IoError (Option Bytes))`:
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ has type `Io (Result std.files.IoError (Option Bytes))`
    = help: compare what the actions give instead: bind each with `<-` in a `do` block
 
-error[E0264]: `eq` compares values of type `a` with `==`, so `a` can't be `Io (Result std.files.IoError (Option Bytes))`: it is an action
+error[E0284]: no instance of `Eq` for `Io (Result std.files.IoError (Option Bytes))`: it is an action
   --> action_equality.ck:17:5
    |
 17 |     eq (terminal.read_line term) (terminal.read_line term)
-   |     ^^ `a` is `Io (Result std.files.IoError (Option Bytes))` here
+   |     ^^ needs `Eq (Io (Result std.files.IoError (Option Bytes)))`
 
 error[E0263]: `==` can't compare `(Bool, Io Unit)`: it contains an action, `Io Unit`
   --> action_equality.ck:23:5

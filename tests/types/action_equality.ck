@@ -10,7 +10,7 @@ import std.terminal (Term)
 fn same term -> r : term~Term, r~Bool
     terminal.read_line term == terminal.read_line term
 
-fn eq x y -> r : x~a, y~a, r~Bool
+fn eq x y -> r : Eq a, x~a, y~a, r~Bool
     x == y
 
 fn through term -> r : term~Term, r~Bool

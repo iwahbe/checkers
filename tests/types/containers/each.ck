@@ -28,7 +28,7 @@ export enum Bin a
     Fork l v r : l~Bin a, v~a, r~Bin a
 
 # Whether `x` is in `t`: true only where `x` equals a part of `t`.
-export transparent fn holds t x -> r : t~Bin a, x~a, r~Bool
+export transparent fn holds t x -> r : Eq a, t~Bin a, x~a, r~Bool
     match t
         Tip        -> False
         Fork l v r -> v == x or holds l x or holds r x
@@ -51,7 +51,7 @@ export fn each_filled t p -> r : t~Bin a, p~(x~a -> Bool, filled t x), r~Bool
         Fork l v r -> p v and each_filled l p and each_filled r p
 
 # A membership whose body is sealed, so importers can't see that it is one.
-export fn sealed_holds t x -> r : t~Bin a, x~a, r~Bool
+export fn sealed_holds t x -> r : Eq a, t~Bin a, x~a, r~Bool
     match t
         Tip        -> False
         Fork l v r -> v == x or sealed_holds l x or sealed_holds r x

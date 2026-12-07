@@ -41,13 +41,13 @@ fn same_fn f g : f~(Nat -> Nat), g~(Nat -> Nat), f == g
     True
 
 # (b) Through type parameters, directly or through the functions called.
-fn same x y : x~a, y~a
+fn same x y : Eq a, x~a, y~a
     x == y
 
-fn same_twice x y : x~a, y~a
+fn same_twice x y : Eq a, x~a, y~a
     same x y and same y x
 
-fn same_options x y : x~Option a, y~Option a
+fn same_options x y : Eq a, x~Option a, y~Option a
     x == y
 
 fn fine n : n~Nat

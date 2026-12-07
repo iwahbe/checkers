@@ -33,29 +33,29 @@ error[E0263]: `==` can't compare `Nat -> Nat`: it is a function type
    |       ^^^^^^^^^^ has type `Nat -> Nat`
    = help: compare what the functions return instead, such as `f x == g x`
 
-error[E0264]: `same` compares values of type `a` with `==`, so `a` can't be `Nat -> Nat`: it is a function type
+error[E0284]: no instance of `Eq` for `Nat -> Nat`: it is a function type
   --> eq_functions.ck:57:5
    |
 57 |     same f inc
-   |     ^^^^ `a` is `Nat -> Nat` here
+   |     ^^^^ needs `Eq (Nat -> Nat)`
 
-error[E0264]: `same_twice` compares values of type `a` with `==` (through `same`), so `a` can't be `Nat -> Nat`: it is a function type
+error[E0284]: no instance of `Eq` for `Nat -> Nat`: it is a function type
   --> eq_functions.ck:60:5
    |
 60 |     same_twice f inc
-   |     ^^^^^^^^^^ `a` is `Nat -> Nat` here
+   |     ^^^^^^^^^^ needs `Eq (Nat -> Nat)`
 
-error[E0264]: `same_options` compares values of type `a` with `==`, so `a` can't be `Nat -> Nat`: it is a function type
+error[E0284]: no instance of `Eq` for `Nat -> Nat`: it is a function type
   --> eq_functions.ck:63:5
    |
 63 |     same_options (Some f) None
-   |     ^^^^^^^^^^^^ `a` is `Nat -> Nat` here
+   |     ^^^^^^^^^^^^ needs `Eq (Nat -> Nat)`
 
-error[E0264]: `list.contains` compares values of type `a` with `==`, so `a` can't be `Nat -> Nat`: it is a function type
+error[E0284]: no instance of `Eq` for `Nat -> Nat`: it is a function type
   --> eq_functions.ck:66:5
    |
 66 |     list.contains [inc] f
-   |     ^^^^^^^^^^^^^ `a` is `Nat -> Nat` here
+   |     ^^^^^^^^^^^^^ needs `Eq (Nat -> Nat)`
 
 error[E0263]: `==` can't compare `(x~Nat) -> Nat`: it is a function type
   --> eq_functions.ck:70:18
@@ -82,10 +82,10 @@ error[E0263]: `==` can't compare `System`: it contains a capability, `Term`
 81 |     s == s
    |     ^^^^^^ has type `System`
 
-error[E0264]: `same` compares values of type `a` with `==`, so `a` can't be `Term`: it is a capability
+error[E0284]: no instance of `Eq` for `Term`: it is a capability
   --> eq_functions.ck:84:5
    |
 84 |     same t t
-   |     ^^^^ `a` is `Term` here
+   |     ^^^^ needs `Eq Term`
 
 eq_functions.ck: 14 errors, 0 warnings

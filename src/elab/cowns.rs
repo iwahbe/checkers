@@ -372,7 +372,10 @@ impl Elab {
                         let Some(c) = contains else { continue };
                         let cown = self.ty_val(self.g.well_known.cown, vec![w.clone()]);
                         let f = eval(&self.g, &crate::core::Env::new(), &Tm::Def(c));
+                        // `Eq`'s dictionary at it, which holds nothing.
+                        let dict = eval(&self.g, &self.g.id_env(lvl), &self.eq_dict(lvl, &cown));
                         let f = crate::core::app(&self.g, f, cown, Icit::Impl);
+                        let f = crate::core::app(&self.g, f, dict, Icit::Impl);
                         let f = crate::core::app(&self.g, f, ks.clone(), Icit::Expl);
                         let f = crate::core::app(&self.g, f, x.clone(), Icit::Expl);
                         self.is_bool(f, false)
