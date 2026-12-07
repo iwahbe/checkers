@@ -184,7 +184,12 @@ fn v6_onto bs rest -> t : bs~List U8, rest~List U8, t~List U8
     else
         match gap bs 0 None
             None        -> groups_onto bs rest
-            Some (s, l) -> groups_onto (list.take (2 * s) bs) (':' :: ':' :: groups_onto (list.drop (2 * (s + l)) bs) rest)
+            Some (s, l) -> gapped_onto bs s l rest
+
+# The groups of `bs` before group `s` and from group `s + l` on, with `::`
+# between them, before `rest`.
+fn gapped_onto bs s l rest -> t : bs~List U8, s~Nat, l~Nat, rest~List U8, t~List U8
+    groups_onto (list.take (2 * s) bs) (':' :: ':' :: groups_onto (list.drop (2 * (s + l)) bs) rest)
 
 # Groups of two bytes each in hexadecimal, separated by `:`, before `rest`.
 fn groups_onto bs rest -> t : bs~List U8, rest~List U8, t~List U8
@@ -561,6 +566,8 @@ lemma v6_ascii bs rest : bs~List U8, rest~List U8, ascii rest
                     let t = groups_onto (list.drop (2 * (s + l)) bs) rest
                     have groups_ascii (list.drop (2 * (s + l)) bs) rest
                     have groups_ascii (list.take (2 * s) bs) (':' :: ':' :: t)
+                    have v6_onto bs rest == gapped_onto bs s l rest
+                    have gapped_onto bs s l rest == groups_onto (list.take (2 * s) bs) (':' :: ':' :: t)
 
 # Whether every byte of `t` is ASCII.
 fn ascii t -> r : t~List U8, r~Bool
@@ -574,6 +581,8 @@ lemma listed_shift x y j : x~Bytes, y~Bytes, j~Nat, j <= len y
     proof
         decreasing len y - j
         if j < len y
+            have len (x ++ y) == len x + len y
+            have (x ++ y)[len x + j] == y[j]
             have listed_shift x y (j + 1)
         else
             auto
@@ -610,6 +619,19 @@ lemma octet_onto n rest : n~Nat, n < 256, rest~List U8, stops False rest
     ensures octet (dec_onto n rest) == Some (n, rest)
     proof
         have run_stops False rest
+
+# A run of hexadecimal digits takes an octet's decimal digits.
+lemma run_dec n rest : n~Nat, n < 256, rest~List U8, stops True rest
+    ensures match run True (dec_onto n rest)
+        (_, after) -> after == rest
+    proof
+        have run_stops True rest
+        if n < 10
+            auto
+        else if n < 100
+            have n / 10 < 10
+        else
+            have n / 100 < 10 and n / 10 % 10 < 10
 
 # `quad` reads back the four octets `dotted_onto` writes.
 lemma quad_onto q rest : q~List U8, list.length q == 4, rest~List U8, stops False rest
@@ -680,7 +702,7 @@ lemma element_dotted q rest : q~List U8, list.length q == 4, rest~List U8, after
         have quad_onto q rest
         match q
             [a, b, c, d] ->
-                have run_stops True ('.' :: dec_onto b ('.' :: dec_onto c ('.' :: dec_onto d rest)))
+                have run_dec a ('.' :: dec_onto b ('.' :: dec_onto c ('.' :: dec_onto d rest)))
             _            -> auto
 
 # Whether `rest` may end an address: nothing, or a zone after `%`.
@@ -695,10 +717,10 @@ fn zone_of rest -> r : rest~List U8, r~Option (List U8)
         '%' :: z -> Some z
         _        -> None
 
-# A group's text starts with a digit, not `:`.
+# A group's text starts with a digit, not `:` or `%`.
 lemma hex_head g rest : g~Nat, g < 65536, rest~List U8
     ensures match hex_onto g rest
-        x :: _ -> x != ':'
+        x :: _ -> x != ':' and x != '%'
         []     -> False
     proof
         if g < 16
@@ -713,7 +735,7 @@ lemma hex_head g rest : g~Nat, g < 65536, rest~List U8
 # So does the text of groups.
 lemma groups_head bs rest : bs~List U8, list.length bs >= 2, rest~List U8
     ensures match groups_onto bs rest
-        x :: _ -> x != ':'
+        x :: _ -> x != ':' and x != '%'
         []     -> False
     proof
         match bs
@@ -721,6 +743,18 @@ lemma groups_head bs rest : bs~List U8, list.length bs >= 2, rest~List U8
                 have hex_head (a * 256 + b) rest
                 have hex_head (a * 256 + b) (':' :: groups_onto more rest)
             _              -> auto
+
+# `pieces` reads a group and a `:` before more groups.
+lemma pieces_group xs bs rest : xs~List U8, bs~List U8, rest~List U8, element xs == Some (bs, ':' :: rest), list.length bs == 2,
+                                rest != [], list.head rest != Some ':'
+    ensures pieces xs == match pieces rest
+        Some (End cs z)      -> Some (End (bs ++ cs) z)
+        Some (Gap cs after2) -> Some (Gap (bs ++ cs) after2)
+        None                 -> None
+    proof
+        match rest
+            x :: more -> auto
+            []        -> auto
 
 # `pieces` reads back the groups `groups_onto` writes at the end of an address.
 lemma pieces_end bs rest : bs~List U8, list.length bs >= 2, list.length bs % 2 == 0, rest~List U8, ends rest
@@ -751,8 +785,10 @@ lemma pieces_gap bs after : bs~List U8, list.length bs >= 2, list.length bs % 2 
                     have element_hex g (':' :: ':' :: after)
                     have bs == [a, b]
                 else
-                    have element_hex g (':' :: groups_onto more (':' :: ':' :: after))
                     have groups_head more (':' :: ':' :: after)
+                    let tail = groups_onto more (':' :: ':' :: after)
+                    have element_hex g (':' :: tail)
+                    have pieces_group (hex_onto g (':' :: tail)) [a, b] tail
                     have pieces_gap more after
             _              -> auto
 
@@ -904,14 +940,25 @@ lemma mapped_back bs zone : bs~List U8, list.length bs == 16, list.take 12 bs ==
         have element_hex 65535 (':' :: d)
         have dotted_head q z
         have pieces_dotted q z
+        have pieces_group text [255, 255] d
         have pieces text == Some (End ([255, 255] ++ q) (zone_of z))
         have v6_onto bs z == ':' :: ':' :: text
         have after_gap [] text == filled [] ([255, 255] ++ q) (zone_of z)
         have v6_of (':' :: ':' :: text) == after_gap [] text
         have list.take_drop 12 bs
-        have zeros 10 ++ ([255, 255] ++ q) == MAPPED ++ q
+        have zeros 10 ++ [255, 255] == MAPPED
+        have list.append_assoc (zeros 10) [255, 255] q
+        have filled_gap [] ([255, 255] ++ q) (zone_of z) bs 5
         have zone_back bs zone
         have run_stops True (':' :: ':' :: text)
+        have element (':' :: ':' :: text) == None
+
+# `filled` puts back the zeros between the groups before and after `::`.
+lemma filled_gap h tl z bs l : h~List U8, tl~List U8, z~Option (List U8), bs~List U8, l~Nat, l >= 1,
+                               list.length h + list.length tl + 2 * l == 16, h ++ (zeros (2 * l) ++ tl) == bs
+    ensures filled h tl z == with_zone bs z
+    proof
+        auto
 
 # An IPv6 address's text reads back.
 lemma v6_back bs zone : bs~List U8, list.length bs == 16, zone~U32
@@ -940,10 +987,11 @@ lemma v6_back bs zone : bs~List U8, list.length bs == 16, zone~U32
                     let t = groups_onto tl z
                     have zero_run bs (Some (s, l))
                     have list.length tl + 2 * (s + l) == 16 and list.length h == 2 * s
-                    have v6_onto bs z == groups_onto h (':' :: ':' :: t)
+                    have v6_onto bs z == gapped_onto bs s l z
+                    have gapped_onto bs s l z == groups_onto h (':' :: ':' :: t)
                     have gap_back bs s l
                     have after_gap_back h tl z
-                    have filled h tl (zone_of z) == with_zone bs (zone_of z)
+                    have filled_gap h tl (zone_of z) bs l
                     if s == 0
                         have h == []
                         have run_stops True (':' :: ':' :: t)
