@@ -70,7 +70,7 @@ impl Elab {
                 _ => {
                     if let Some((callee, span)) = inst {
                         if !args.is_empty() {
-                            self.insts.push(Inst { caller: self.cur_fn, callee, args, lvl: cx.lvl(), names: cx.names(), span });
+                            self.insts.push(Inst { caller: self.cur_fn, callee, args, lvl: cx.lvl(), names: cx.names(), described: cx.described.to_vec(), span });
                         }
                     }
                     return (t, ty);
@@ -183,7 +183,13 @@ impl Elab {
         // An implicit Π expected and a non-lambda given: insert an implicit lambda.
         if let Val::Pi(x, m, Icit::Impl, a, c, _) = &exp {
             let v = Val::var(cx.lvl());
+            // A type variable of the value's own: each call passes its
+            // descriptor (§9.11).
+            let described = crate::core::is_type_former(&quote(&self.g, cx.lvl(), a));
             cx.bind(x, (**a).clone(), *m);
+            if described {
+                cx.described.push(cx.lvl() - 1);
+            }
             let body_ty = apply_closure(&self.g, c, v);
             self.poly_use = matches!(e.kind, ExprKind::Var(_) | ExprKind::Con(_) | ExprKind::Field(..));
             let t = self.check(cx, e, &body_ty, tail);
@@ -1063,6 +1069,10 @@ impl Elab {
                 self.pending_inst = Some((d, span));
                 (Tm::Def(d), eval(&self.g, &empty, &ty))
             }
+            // Left unchecked by a cycle, which E0225 reports: what its
+            // values hold is unknown.
+            Sym::Ty(t) if self.cycle_tys.contains(&t) => (Tm::Error, Val::Error),
+            Sym::Con(c) if self.cycle_tys.contains(&self.g.cons[c.0 as usize].ty) => (Tm::Error, Val::Error),
             Sym::Ty(t) => {
                 let ti = &self.g.tys[t.0 as usize];
                 // Its header's dictionaries (#385) are implicit, found where
@@ -3758,10 +3768,11 @@ impl Elab {
                     let names: Vec<String> =
                         fields.iter().filter(|f| f.2 == Icit::Expl).map(|f| format!("`{}`", f.0)).collect();
                     let tname = self.named_ty(tid);
-                    self.err(
-                        Diagnostic::error("E0207", format!("record `{tname}` has no field `{}`", name.name), name.span)
-                            .with_help(format!("its fields are {}", names.join(", "))),
-                    );
+                    let mut d = Diagnostic::error("E0207", format!("record `{tname}` has no field `{}`", name.name), name.span);
+                    if !names.is_empty() {
+                        d = d.with_help(format!("its fields are {}", names.join(", ")));
+                    }
+                    self.err(d);
                     return (Tm::Error, Val::Error);
                 };
                 self.index_global(name.span, index::Target::Field(cid, idx));
