@@ -3893,7 +3893,7 @@ impl Elab {
             .tys
             .iter()
             .map(|t| {
-                let s = crate::core::show_marked(&self.g, &r.names.to_vec(), &quote(&self.g, r.lvl, t));
+                let s = crate::core::show_marked(&self.g, &r.names.scope(), &quote(&self.g, r.lvl, t));
                 if s.contains(' ') {
                     format!("({s})")
                 } else {
@@ -4126,9 +4126,9 @@ impl Elab {
                             // `\y -> List y` is `List`.
                             Val::Lam(_, _, _, c) => match self.force(&apply_closure(&self.g, &c, Val::var(r.lvl))) {
                                 Val::TyCon(t, args) if args.len() == 1 => self.g.tys[t.0 as usize].name.to_string(),
-                                _ => crate::core::show_marked(&self.g, &r.names.to_vec(), &quote(&self.g, r.lvl, t)),
+                                _ => crate::core::show_marked(&self.g, &r.names.scope(), &quote(&self.g, r.lvl, t)),
                             },
-                            _ => crate::core::show_marked(&self.g, &r.names.to_vec(), &quote(&self.g, r.lvl, t)),
+                            _ => crate::core::show_marked(&self.g, &r.names.scope(), &quote(&self.g, r.lvl, t)),
                         })
                         .collect();
                     let args: Vec<String> = shown.iter().map(|s| if s.contains(' ') { format!("({s})") } else { s.clone() }).collect();
@@ -4284,10 +4284,7 @@ impl Elab {
                 // class's type with a base type and others (#360), now
                 // that its dictionary is known.
                 Ok(()) if directed.is_some() && (self.based_inside(&a, l) || self.based_inside(&b, l)) => {
-                    let mut cx = Cx::default();
-                    for n in names.to_vec() {
-                        cx.bind(&n, Val::Error, Mult::Zero);
-                    }
+                    let cx = Cx::of_names(&names);
                     match self.refined_mismatch(&cx, &a, &b, span) {
                         Some(g) => self.report_gained(&cx, &a, &b, &g, span, "this expression"),
                         None => self.check_based(&cx, &a, Some(&b), span),
@@ -4301,8 +4298,8 @@ impl Elab {
                     self.waiting_late.push((l, a, b, span, names, directed));
                 }
                 Err(_) => {
-                    let e = crate::core::show_marked(&self.g, &names.to_vec(), &self.reduce_assoc(l, &quote(&self.g, l, &a)));
-                    let f = crate::core::show_marked(&self.g, &names.to_vec(), &self.reduce_assoc(l, &quote(&self.g, l, &b)));
+                    let e = crate::core::show_marked(&self.g, &names.scope(), &self.reduce_assoc(l, &quote(&self.g, l, &a)));
+                    let f = crate::core::show_marked(&self.g, &names.scope(), &self.reduce_assoc(l, &quote(&self.g, l, &b)));
                     let mut d = Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{f}`"), span);
                     // Expected and found, at what was checked.
                     if let Some(what) = &directed {
