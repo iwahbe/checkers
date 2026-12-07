@@ -1021,7 +1021,8 @@ pub struct Query {
     /// solver (`with_elements`): a model's elements may not be values of
     /// their type.
     pub elements: bool,
-    /// (SMT name, display name, sort) of the locals, for a counterexample.
+    /// (SMT name, display name, sort) of the locals, for a counterexample;
+    /// a local's display name is marked (`core::show_marked`).
     pub shown: Vec<(String, String, Sort)>,
     /// Each datatype constructor by its SMT name (without the quotes):
     /// which constructor, and its fields the solver has (their indices
@@ -2696,6 +2697,14 @@ impl<'a> Builder<'a> {
         r
     }
 
+    /// The local `lvl` as a counterexample names it: as the rest of the
+    /// diagnostic does (the facts in scope), so two locals of one name are
+    /// told apart when it is filed (§6 rule 8).
+    fn shown_name(&self, lvl: usize) -> String {
+        let names: Vec<crate::core::Name> = self.ctx_src.iter().map(|l| l.name.clone()).collect();
+        crate::core::show_marked(&self.e.g, &names, &Tm::Var(names.len() - 1 - lvl))
+    }
+
     /// `local`'s work: declare the local `lvl`, with its facts.
     fn declare_local(&mut self, lvl: usize) -> Tx<Ent> {
         if self.lets.holds(lvl) {
@@ -2735,7 +2744,7 @@ impl<'a> Builder<'a> {
                 self.fun_tys.insert(name.clone(), (at, spec));
                 self.fun_axiom(&name, at);
                 if !l.name.starts_with('$') && !l.name.starts_with('_') {
-                    self.shown.push((name.clone(), l.name.to_string(), s.clone()));
+                    self.shown.push((name.clone(), self.shown_name(lvl), s.clone()));
                 }
                 Ent::Term(name.clone(), s)
             }
@@ -2759,7 +2768,7 @@ impl<'a> Builder<'a> {
                     self.real_values.push((name.clone(), *id));
                 }
                 if !l.name.starts_with('$') && !l.name.starts_with('_') {
-                    self.shown.push((name.clone(), l.name.to_string(), s.clone()));
+                    self.shown.push((name.clone(), self.shown_name(lvl), s.clone()));
                     if s == Sort::Str {
                         self.string_vars.push(name.clone());
                     }
@@ -5454,7 +5463,7 @@ impl<'a> Builder<'a> {
         visible(self.e, &self.user, d) && !self.large_constant(d)
     }
 
-    /// A constant whose value is `array.from_list` of a list literal, its
+    /// A constant whose value is `array.from` of a list literal, its
     /// elements closed terms the solver can see: declared, with its length
     /// and each element asserted (#638). Equations on `seq.nth` are cheap for
     /// Z3 where the value as a term (`seq.++` of 2,000 units) is not.
@@ -8394,12 +8403,12 @@ fn has_forall(t: &Tm) -> bool {
     matches!(t, Tm::PrimApp(Prim::Forall, _)) || t.any_sub(|x, _| has_forall(x))
 }
 
-/// The elements of `array.from_list [x, y, …]`, if `t` is that.
+/// The elements of `array.from [x, y, …]`, if `t` is that.
 fn array_literal(e: &Elab, t: &Tm) -> Option<Vec<Tm>> {
     let (head, args) = t.spine();
     let Tm::Def(d) = head else { return None };
     let info = &e.g.defs[d.0 as usize];
-    if &*info.module != "std.array" || &*info.name != "from_list" {
+    if &*info.module != "std.array" || &*info.name != "from" {
         return None;
     }
     let mut list: &Tm = args.last()?;

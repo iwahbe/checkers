@@ -5,9 +5,26 @@ module std.array
 
 import std.list
 
-# The list's elements, in order.
-export fn from_list xs -> r : xs~List a, r~Array a, len r == list.length xs
-    __builtin
+# The elements of any sequence (a list, an array, a string, a set), in
+# order, as an array: `from [1, 2]`, `from "ab"`. Each is written in place
+# into an array of the right length.
+export fn from xs -> r : Seq s, xs~s, r~Array (Seq.Elem s), len r == Seq.len xs
+    have Seq.len_uncons xs
+    match xs
+        x :: _ -> fill (repeat (Seq.len xs) x) 0 xs
+        []     ->
+            let e = concat []
+            have concat_nil e
+            e
+
+# `r` with the elements of `xs` written from element `i` on.
+fn fill r i xs -> q : Seq s, r~Array (Seq.Elem s), i~Nat, xs~s, i + Seq.len xs == len r,
+                      q~Array (Seq.Elem s), len q == len r
+    decreasing size xs
+    have Seq.len_uncons xs
+    match xs
+        x :: rest -> fill (set r i x) (i + 1) rest
+        []        -> r
 
 # `n` copies of `x`.
 export fn repeat n x -> r : n~Nat, x~a, r~Array a, len r == n
@@ -75,14 +92,6 @@ export fn drop n xs -> r : n~Nat, xs~Array a, r~Array a, len r <= len xs,
     let k = if n <= len xs then n else len xs
     slice xs k (len xs)
 
-# Element `i` of an array made from `x :: xs`: first `x`, then the elements
-# of the array made from `xs`. Element `n` of any list's array follows by
-# induction on the list.
-export lemma from_list_cons x xs i : x~a, xs~List a, i~Nat, i <= list.length xs
-    ensures (from_list (x :: xs))[i] == (if i == 0 then x else (from_list xs)[i - 1])
-    proof
-        __builtin
-
 # The signatures above give only lengths; these axioms say which elements
 # `slice`, `concat` and `map` give.
 
@@ -147,59 +156,139 @@ export lemma slice_join xs i j k : xs~Array a, i~Nat, j~Nat, k~Nat, i <= j, j <=
     proof
         have join_at xs i j k
 
-# All but the first element of a list's array is the array of its tail.
-lemma from_list_rest x xs : x~a, xs~List a
-    ensures slice (from_list (x :: xs)) 1 (list.length xs + 1) == from_list xs
-    proof
-        have from_list_rest_at x xs
+# Element `k` of a list, for the proofs below.
+fn at l k -> x : l~List a, k~Nat, k < list.length l, x~a
+    match l
+        y :: rest -> if k == 0 then y else at rest (k - 1)
 
-# Element by element, which proves the arrays equal.
-lemma from_list_rest_at x xs : x~a, xs~List a
-    ensures forall k : k~Nat, k < list.length xs, (slice (from_list (x :: xs)) 1 (list.length xs + 1))[k] == (from_list xs)[k]
+# Element `k` of `fill r i xs`: `r`'s before `i`, then `xs`'s.
+lemma fill_at r i xs k : Seq s, r~Array (Seq.Elem s), i~Nat, xs~s, i + Seq.len xs == len r, k~Nat, k < len r
+    ensures (fill r i xs)[k] == (if k < i then r[k] else at (list.from xs) (k - i))
     proof
-        have slice_at (from_list (x :: xs)) 1 (list.length xs + 1) k
-        have from_list_cons x xs (k + 1)
+        decreasing size xs
+        have Seq.len_uncons xs
+        match xs
+            x :: rest -> have fill_at (set r i x) (i + 1) rest k
+            []        -> auto
 
-# A list made into an array and back is the same list.
-export lemma from_list_from xs : xs~List a
-    ensures list.from (from_list xs) == xs
+# Element `k` of a sequence's array is element `k` of its list.
+lemma from_at xs k : Seq s, xs~s, k~Nat, k < Seq.len xs
+    ensures (from xs)[k] == at (list.from xs) k
+    proof
+        have Seq.len_uncons xs
+        match xs
+            x :: _ -> have fill_at (repeat (Seq.len xs) x) 0 xs k
+            []     -> auto
+
+# Element `i` of an array made from `x :: xs`: first `x`, then the elements
+# of the array made from `xs`.
+export lemma from_cons x xs i : x~a, xs~List a, i~Nat, i <= list.length xs
+    ensures (from (x :: xs))[i] == (if i == 0 then x else (from xs)[i - 1])
+    proof
+        have list_from_list (x :: xs)
+        have list_from_list xs
+        have from_at (x :: xs) i
+        if i > 0 then have from_at xs (i - 1) else auto
+
+# A list's array has as many elements as the list.
+export lemma len_from xs : xs~List a
+    ensures len (from xs) == list.length xs
+    proof
+        have list_from_list xs
+
+# A list's elements as a list are the list.
+lemma list_from_list xs : xs~List a
+    ensures list.from xs == xs
     proof
         match xs
+            _ :: rest -> have list_from_list rest
             []        -> auto
-            x :: rest ->
-                have from_list_rest x rest
-                have uncons_slice (from_list xs)
-                have from_list_cons x rest 0
-                have from_list_from rest
 
-# An array made into a list and back is the same array.
-export lemma from_from xs : xs~Array a
-    ensures from_list (list.from xs) == xs
+# The whole of an array, sliced, is the array.
+lemma slice_all xs : xs~Array a
+    ensures slice xs 0 (len xs) == xs
     proof
-        have from_from_all xs
+        have slice_all_at xs
 
 # Element by element, which proves the arrays equal.
-lemma from_from_all xs : xs~Array a
-    ensures forall k : k~Nat, k < len xs, (from_list (list.from xs))[k] == xs[k]
+lemma slice_all_at xs : xs~Array a
+    ensures forall k : k~Nat, k < len xs, (slice xs 0 (len xs))[k] == xs[k]
     proof
-        have from_from_at xs k
+        have slice_at xs 0 (len xs) k
 
-# Element `k`, by induction on the array: element `k - 1` of the rest.
-lemma from_from_at xs k : xs~Array a, k~Nat, k < len xs
-    ensures (from_list (list.from xs))[k] == xs[k]
+# All but the first element of a slice is a slice.
+lemma slice_rest xs i j : xs~Array a, i~Nat, j~Nat, i < j, j <= len xs
+    ensures slice (slice xs i j) 1 (j - i) == slice xs (i + 1) j
+    proof
+        have slice_rest_at xs i j
+
+# Element by element, which proves the arrays equal.
+lemma slice_rest_at xs i j : xs~Array a, i~Nat, j~Nat, i < j, j <= len xs
+    ensures forall k : k~Nat, k < j - i - 1, (slice (slice xs i j) 1 (j - i))[k] == (slice xs (i + 1) j)[k]
+    proof
+        have slice_at (slice xs i j) 1 (j - i) k
+        have slice_at xs i j (k + 1)
+        have slice_at xs (i + 1) j k
+
+# What `fill r i xs` wrote, from `i` on, are the elements of `xs`.
+lemma fill_list r i xs : r~Array a, i~Nat, xs~List a, i + Seq.len xs == len r
+    ensures list.from (slice (fill r i xs) i (len r)) == xs
+    proof
+        decreasing size xs
+        have Seq.len_uncons xs
+        match xs
+            x :: rest ->
+                let q = fill r i xs
+                have fill (set r i x) (i + 1) rest == q
+                have fill_at (set r i x) (i + 1) rest i
+                have uncons_slice (slice q i (len r))
+                have slice_at q i (len r) 0
+                have slice_rest q i (len r)
+                have fill_list (set r i x) (i + 1) rest
+            []        -> auto
+
+# A list made into an array and back is the same list.
+export lemma list_from_from xs : xs~List a
+    ensures list.from (from xs) == xs
+    proof
+        have Seq.len_uncons xs
+        match xs
+            x :: _ ->
+                let r = repeat (Seq.len xs) x
+                have fill_list r 0 xs
+                have slice_all (fill r 0 xs)
+            []     -> auto
+
+# Element `k` of an array's list is element `k` of the array.
+lemma at_list_from xs k : xs~Array a, k~Nat, k < len xs
+    ensures at (list.from xs) k == xs[k]
     proof
         decreasing len xs
         let rest = slice xs 1 (len xs)
         have uncons_slice xs
-        have from_list_cons xs[0] (list.from rest) k
         if k > 0
-            have from_from_at rest (k - 1)
+            have at_list_from rest (k - 1)
             have slice_at xs 1 (len xs) (k - 1)
         else
             auto
 
+# An array made into a list and back is the same array.
+export lemma from_list_from xs : xs~Array a
+    ensures from (list.from xs) == xs
+    proof
+        have list_from_list (list.from xs)
+        have from_list_from_at xs
+
+# Element by element, which proves the arrays equal.
+lemma from_list_from_at xs : xs~Array a
+    ensures forall k : k~Nat, k < len xs, (from (list.from xs))[k] == xs[k]
+    proof
+        have list_from_list (list.from xs)
+        have from_at (list.from xs) k
+        have at_list_from xs k
+
 # `map` is `list.map` on the elements.
-export lemma from_map f xs : f~(a -> b), xs~Array a
+export lemma list_from_map f xs : f~(a -> b), xs~Array a
     ensures list.from (map f xs) == list.map f (list.from xs)
     proof
         decreasing len xs
@@ -209,7 +298,7 @@ export lemma from_map f xs : f~(a -> b), xs~Array a
             have uncons_slice (map f xs)
             have map_at f xs 0
             have map_rest f xs
-            have from_map f rest
+            have list_from_map f rest
             have list.from (map f xs) == f xs[0] :: list.from (map f rest)
         else
             auto
@@ -234,17 +323,17 @@ instance Functor Array
         map g xs
     lemma fmap_id xs
         proof
-            have from_from (map (\x -> x) xs)
-            have from_map (\x -> x) xs
+            have from_list_from (map (\x -> x) xs)
+            have list_from_map (\x -> x) xs
             have list.map_id (list.from xs)
-            have from_from xs
+            have from_list_from xs
     lemma fmap_comp g h xs
         proof
-            have from_from (map (\x -> g (h x)) xs)
-            have from_from (map g (map h xs))
-            have from_map (\x -> g (h x)) xs
-            have from_map g (map h xs)
-            have from_map h xs
+            have from_list_from (map (\x -> g (h x)) xs)
+            have from_list_from (map g (map h xs))
+            have list_from_map (\x -> g (h x)) xs
+            have list_from_map g (map h xs)
+            have list_from_map h xs
             have list.map_comp g h (list.from xs)
 
 # ── Sorting ──────────────────────────────────────────────────────────────────
@@ -254,15 +343,15 @@ instance Functor Array
 export fn sort xs -> r : Ord a, xs~Array a, r~Array a, len r == len xs,
                          list.sorted (list.from r), list.perm (list.from xs) (list.from r)
     let s = list.sort (list.from xs)
-    have from_list_from s
-    from_list s
+    have list_from_from s
+    from s
 
 # `xs` in the order of `key` of each element (`Ord`).
 export fn sort_as key xs -> r : Ord k, key~(a -> k), xs~Array a, r~Array a, len r == len xs,
                                 list.sorted_as key (list.from r), list.perm (list.from xs) (list.from r)
     let s = list.sort_as key (list.from xs)
-    have from_list_from s
-    from_list s
+    have list_from_from s
+    from s
 
 # `xs` in the order `le` gives, which must put any two elements in order
 # one way or the other (`total`).
@@ -270,30 +359,30 @@ export fn sort_by le xs -> r : le~(a -> a -> Bool), xs~Array a,
                                total: forall x y : x~a, y~a, le x y or le y x,
                                r~Array a, len r == len xs, list.sorted_by le (list.from r), list.perm (list.from xs) (list.from r)
     let s = list.sort_by le (list.from xs)
-    have from_list_from s
-    from_list s
+    have list_from_from s
+    from s
 
-check list.from (from_list [3, 1, 2]) == [3, 1, 2]
-check list.from (sort (from_list [3, 1, 2])) == [1, 2, 3]
-check list.from (sort_by (\x y -> x >= y) (from_list [1, 3, 2])) == [3, 2, 1]
+check list.from (from [3, 1, 2]) == [3, 1, 2]
+check list.from (sort (from [3, 1, 2])) == [1, 2, 3]
+check list.from (sort_by (\x y -> x >= y) (from [1, 3, 2])) == [3, 2, 1]
 check len (repeat 4 7) == 4
-check list.from (set (from_list [1, 2, 3]) 1 9) == [1, 9, 3]
-check list.from (slice (from_list [1, 2, 3, 4]) 1 3) == [2, 3]
-check list.from (concat [from_list [1, 2], from_list [], from_list [3]]) == [1, 2, 3]
-check list.from (reverse (from_list [1, 2, 3])) == [3, 2, 1]
-check list.from (map (\x -> x * 2) (from_list [1, 2, 3])) == [2, 4, 6]
+check list.from (set (from [1, 2, 3]) 1 9) == [1, 9, 3]
+check list.from (slice (from [1, 2, 3, 4]) 1 3) == [2, 3]
+check list.from (concat [from [1, 2], from [], from [3]]) == [1, 2, 3]
+check list.from (reverse (from [1, 2, 3])) == [3, 2, 1]
+check list.from (map (\x -> x * 2) (from [1, 2, 3])) == [2, 4, 6]
 check list.from (init 4 (\i -> i * i)) == [0, 1, 4, 9]
 check len (init 0 (\i -> i)) == 0
-check all (\x -> x > 0) (from_list [1, 2, 3]) and not (all (\x -> x > 1) (from_list [1, 2, 3]))
-check contains (from_list [1, 2, 3]) 2 and not (contains (from_list [1, 2, 3]) 5)
-check count 1 (from_list [1, 2, 1]) == 2
-check list.from (take 2 (from_list [1, 2, 3])) == [1, 2] and list.from (take 5 (from_list [1])) == [1]
-check list.from (drop 2 (from_list [1, 2, 3])) == [3] and list.from (drop 5 (from_list [1])) == []
-check from_list [104, 105] == b"hi"
-check list.from (slice (from_list [1, 2, 3] ++ from_list [4, 5] ++ from_list [6]) 3 5) == [4, 5]
-check (slice (from_list [1, 2, 3, 4]) 1 3)[1] == (from_list [1, 2, 3, 4])[2]
-check list.from (concat [from_list [1, 2], from_list [3]]) == list.from (from_list [1, 2] ++ concat [from_list [3]])
-check list.from (from_list [1, 2] ++ concat []) == [1, 2]
-check (from_list [7, 8, 9])[0] == 7 and (from_list [7, 8, 9])[2] == (from_list [8, 9])[1]
-check (from_list [300, 70000])[1] == (from_list [70000])[0] and (from_list [-1, 2])[0] == -1
-check (from_list ["a", "b", "c"])[0] == "a" and (from_list ["a", "b", "c"])[1] == (from_list ["b", "c"])[0]
+check all (\x -> x > 0) (from [1, 2, 3]) and not (all (\x -> x > 1) (from [1, 2, 3]))
+check contains (from [1, 2, 3]) 2 and not (contains (from [1, 2, 3]) 5)
+check count 1 (from [1, 2, 1]) == 2
+check list.from (take 2 (from [1, 2, 3])) == [1, 2] and list.from (take 5 (from [1])) == [1]
+check list.from (drop 2 (from [1, 2, 3])) == [3] and list.from (drop 5 (from [1])) == []
+check from [104, 105] == b"hi"
+check list.from (slice (from [1, 2, 3] ++ from [4, 5] ++ from [6]) 3 5) == [4, 5]
+check (slice (from [1, 2, 3, 4]) 1 3)[1] == (from [1, 2, 3, 4])[2]
+check list.from (concat [from [1, 2], from [3]]) == list.from (from [1, 2] ++ concat [from [3]])
+check list.from (from [1, 2] ++ concat []) == [1, 2]
+check (from [7, 8, 9])[0] == 7 and (from [7, 8, 9])[2] == (from [8, 9])[1]
+check (from [300, 70000])[1] == (from [70000])[0] and (from [-1, 2])[0] == -1
+check (from ["a", "b", "c"])[0] == "a" and (from ["a", "b", "c"])[1] == (from ["b", "c"])[0]

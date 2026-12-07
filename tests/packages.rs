@@ -462,7 +462,7 @@ fn a_runtime_error_names_the_function_the_program_called() {
         format!(
             "module p\n\nimport std.system (System, ExitCode)\nimport std.io (Io)\nimport std.terminal\nimport std.string (debug)\nimport std.array\nimport lib.pick\n\n\
              lemma assumed xs : xs~Array Int\n    ensures len xs > 5\n    proof\n        admit\n\n\
-             export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode\n    let xs = array.from_list {elems}\n    have assumed xs\n    do\n        terminal.print_line (debug ({call})) sys.term\n        pure Success\n"
+             export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode\n    let xs = array.from {elems}\n    have assumed xs\n    do\n        terminal.print_line (debug ({call})) sys.term\n        pure Success\n"
         )
     };
     for (elems, call, error) in [

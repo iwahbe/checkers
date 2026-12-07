@@ -9,13 +9,13 @@ import std.array
 import std.hint (blackbox)
 
 # A bag counts its elements by `==`: equal arrays stored differently (an
-# `Array U8` used as an `Array Nat` is bytes, `from_list` at `Nat` words)
+# `Array U8` used as an `Array Nat` is bytes, `array.from` at `Nat` words)
 # are one element.
 fn present xs ys -> n : xs~Array Nat, ys~Array Nat, xs == ys, n~Nat, n == 1
     bag.count xs (bag.of [ys])
 
 fn words n -> r : n~Nat, r~Array Nat
-    array.from_list [n, 2]
+    array.from [n, 2]
 
 fn shown xs ys term -> r : xs~Array Nat, ys~Array Nat, xs == ys, term~Term, r~Io Unit
     do

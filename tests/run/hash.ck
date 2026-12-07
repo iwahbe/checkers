@@ -36,7 +36,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         show (same (n == 0) True, same (n == 0) False) t
         show (same (debug (n + 12)) "12", same "ab" "ba", same "" "a") t
         show (same (down (n + 3)) [3, 2, 1], same [n] [n, n], same [] [n]) t
-        show (same (array.from_list (down (n + 2))) (array.from_list [2, 1]), same (array.from_list [n]) (array.from_list [1])) t
+        show (same (array.from (down (n + 2))) (array.from [2, 1]), same (array.from [n]) (array.from [1])) t
         show (same (Some n) (Some 0), same (Some n) None, same (Some n) (Some 1)) t
         show (same (ok n) (Ok 0), same (ok n) (Err 0), same (err n) (Err 0)) t
         show (same (n, "a", True) (0, "a", True), same (n, 1) (1, n)) t

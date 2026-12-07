@@ -124,7 +124,7 @@ fn checked b -> r : b~Bytes, r~Option String
 
 ### Arrays
 
-`Array a` is an immutable sequence with constant-time length and indexing. `len a` is its length; `a[i]` is its element `i` and needs `i < len a` proven (indices are `Nat`s, so `i >= 0` is given). `a ++ b` joins two arrays. `std.array` builds and transforms them (`from_list`, `init`, `map`, `set`, `slice`, …).
+`Array a` is an immutable sequence with constant-time length and indexing. `len a` is its length; `a[i]` is its element `i` and needs `i < len a` proven (indices are `Nat`s, so `i >= 0` is given). `a ++ b` joins two arrays. `std.array` builds and transforms them (`from`, `init`, `map`, `set`, `slice`, …).
 
 `Bytes` is `Array U8`, written `b"…"`. Arrays of fixed-width numbers (`U8`, `I32`, `U64`, …), of `Char`s and of `Bool`s are stored packed, one to eight bytes per element; any other element takes a machine word.
 
@@ -134,7 +134,7 @@ import std.array
 fn last xs -> x : xs~Array Int, len xs > 0, x~Int
     xs[len xs - 1]
 
-check last (array.from_list [1, 2, 3]) == 3
+check last (array.from [1, 2, 3]) == 3
 check b"hi"[0] == 'h'
 ```
 

@@ -66,9 +66,9 @@ fn by_pick b x -> s : b~Bool, x~Option Int, s~String
 export fn main args sys -> code
     do
         let System { term } = sys
-        let xs = array.from_list [1, 2, 3, 4]
+        let xs = array.from [1, 2, 3, 4]
         terminal.print_line (debug (walk xs 0)) term
-        terminal.print_line (debug (walk (array.from_list []) 0)) term
+        terminal.print_line (debug (walk (array.from []) 0)) term
         terminal.print_line (debug (last xs)) term
         terminal.print_line (by_option 5) term
         terminal.print_line (by_option -5) term

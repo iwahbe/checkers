@@ -48,5 +48,5 @@ fn count xs -> n : Seq s, xs~s, n~Nat
         Some (_, rest) -> 1 + count rest
 
 check count [1, 2, 3] == 3
-check count (array.from_list [1, 2]) == 2
+check count (array.from [1, 2]) == 2
 check count (Countdown 4) == 4

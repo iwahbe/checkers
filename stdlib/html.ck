@@ -57,7 +57,7 @@ fn found e -> r : e~(String, String), r~Bool
 
 # HTML5's named character references, by name (without its `;`), in
 # order, and the characters each stands for.
-let ENTITIES = array.from_list [
+let ENTITIES = array.from [
     ("AElig", "\u{c6}"), ("AMP", "&"), ("Aacute", "\u{c1}"),
     ("Abreve", "\u{102}"), ("Acirc", "\u{c2}"), ("Acy", "\u{410}"),
     ("Afr", "\u{1d504}"), ("Agrave", "\u{c0}"), ("Alpha", "\u{391}"),
