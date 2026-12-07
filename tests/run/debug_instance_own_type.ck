@@ -23,7 +23,7 @@ instance Show Int
 instance Show (List t) : Show t
     fn show_with a x
         match x
-            [] -> debug a
+            []     -> debug a
             y :: _ -> Show.show_with [a] y
 
 fn nest n a x -> s : Show t, n~Nat, a~u, x~t, s~String
