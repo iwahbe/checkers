@@ -65,6 +65,17 @@ export transparent fn foldl f init xs -> r : Seq s, f~(b -> Seq.Elem s -> b), in
         []        -> init
         x :: rest -> foldl f (f init x) rest
 
+# The elements of any sequence (a list, an array, a string, a set), in
+# order, as a list: `from "ab"` is `[c'a', c'b']`.
+export transparent fn from xs -> r : Seq s, xs~s, r~List (Seq.Elem s), length r == Seq.len xs
+    have Seq.len_uncons xs
+    match xs
+        x :: rest -> x :: from rest
+        []        -> []
+
+check from "ab" == [c'a', c'b']
+check from [3, 1] == [3, 1]
+
 # The elements of any sequence (a list, an array, a string) combined from
 # the last: `f` applied to the first element and what combining the rest
 # gives, and to the last element and `init`; `init` when there are none.
