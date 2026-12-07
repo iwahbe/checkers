@@ -10,6 +10,7 @@ import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.array
+import std.list
 import std.string (debug)
 import std.hint (blackbox)
 
@@ -59,8 +60,8 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         line (by_atom k) term
         line (by_parity (k + 3) "ab") term
         line (debug (by_bytes (k - 2) (string.bytes "ab"))) term
-        line (debug (array.to_list (by_array (k - 2) (array.from_list [300, 7]) (array.from_list [-1])))) term
-        line (debug (array.to_list (by_strings (k - 3) (array.from_list ["p", "q"])))) term
+        line (debug (list.from (by_array (k - 2) (array.from_list [300, 7]) (array.from_list [-1])))) term
+        line (debug (list.from (by_strings (k - 3) (array.from_list ["p", "q"])))) term
         line (debug (by_list (k - 2) [1, 2])) term
         line (debug (by_lists k)) term
         let n = blackbox 100000

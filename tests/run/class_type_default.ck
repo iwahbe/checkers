@@ -7,6 +7,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 import std.array
+import std.list
 import std.string (debug)
 
 class Cell a
@@ -37,7 +38,7 @@ fn row x n -> r : Cell a, x~a, n~Nat, r~Array (Cell.Item a), len r == n
     array.repeat n (Cell.item x)
 
 fn shown x -> s : Cell a, x~a, s~String
-    debug (array.to_list (row x 2))
+    debug (list.from (row x 2))
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do

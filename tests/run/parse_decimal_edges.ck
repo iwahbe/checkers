@@ -6,7 +6,7 @@ module parse_decimal_edges
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
-import std.array
+import std.list
 import std.decimal (Decimal, DecimalError)
 import std.parse (Parsable)
 import std.string (debug)
@@ -22,7 +22,7 @@ fn each xs term -> r : xs~List Bytes, term~Term, r~Io Unit
         b :: rest ->
             do
                 terminal.print_line (shown (Parsable.parse b Decimal Int)) term
-                terminal.print_line (shown (Parsable.parse (array.to_list b) Decimal Int)) term
+                terminal.print_line (shown (Parsable.parse (list.from b) Decimal Int)) term
                 each rest term
 
 export fn main args sys -> code

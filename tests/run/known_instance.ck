@@ -10,6 +10,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 import std.array
+import std.list
 import std.string (debug)
 
 class Size a
@@ -70,5 +71,5 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (boxed (Some "x")) t
         let row = array.repeat 3 (Packed.elem [True])
         terminal.print_line (debug row) t
-        terminal.print_line (debug (array.to_list row)) t
+        terminal.print_line (debug (list.from row)) t
         pure Success

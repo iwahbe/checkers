@@ -8,15 +8,16 @@ import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.array
+import std.list
 import std.string (debug)
 
 fn show xs term -> r : xs~Array a, term~Term, r~Io Unit
-    terminal.print_line (debug (array.to_list xs) ++ " as " ++ debug xs) term
+    terminal.print_line (debug (list.from xs) ++ " as " ++ debug xs) term
 
 # Generic: the element type is a parameter, so its layout comes from the
 # caller (#624).
 fn twice xs -> r : xs~Array a, r~Array a
-    xs ++ array.from_list (array.to_list xs)
+    xs ++ array.from_list (list.from xs)
 
 fn widen xs -> r : xs~Array U8, r~Array U32
     xs

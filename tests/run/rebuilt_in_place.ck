@@ -9,6 +9,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 import std.array
+import std.list
 import std.string (debug)
 import std.hint (blackbox)
 
@@ -45,7 +46,7 @@ fn walk t i -> r : t~Table, i~Nat, r~Table
         walk b (i - 1)
 
 fn show t -> s : t~Table, s~String
-    debug (array.to_list t.slots) ++ " " ++ debug t.seen ++ " " ++ debug t.count
+    debug (list.from t.slots) ++ " " ++ debug t.seen ++ " " ++ debug t.count
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do

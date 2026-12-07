@@ -9,6 +9,7 @@ import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.array
+import std.list
 import std.string (debug)
 
 fn line s term : s~String, term~Term
@@ -48,8 +49,8 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         line (by_atom 5) term
         line (by_parity 8 "ab") term
         line (debug (by_bytes 3 (string.bytes "ab"))) term
-        line (debug (array.to_list (by_array 3 (array.from_list [-1]) (array.from_list [300, 7])))) term
-        line (debug (array.to_list (by_strings 2 (array.from_list ["p", "q"])))) term
+        line (debug (list.from (by_array 3 (array.from_list [-1]) (array.from_list [300, 7])))) term
+        line (debug (list.from (by_strings 2 (array.from_list ["p", "q"])))) term
         line (debug (by_list 3 [1, 2])) term
         let n = 100000
         line (debug (len (by_atom n).bytes)) term
