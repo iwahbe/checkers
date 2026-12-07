@@ -835,8 +835,12 @@ impl<'a> Shower<'a> {
         let other = crate::prog::TyInfo::default();
         let info = pg.tys.get(id as usize).unwrap_or(&other);
         if (self.hand || info.std_debug) && info.debug.is_some() {
-            if let Some((f, n)) = crate::prog::debug_fn_of_type(id) {
-                let targs = ty.with(|t| (0..n).map(|i| t.arg(i).to_word()).collect());
+            // Its type's arguments: types as their words, its header's
+            // dictionaries as themselves, which a descriptor built where the
+            // type was written holds (§9.8); without them, the derived form.
+            let given = |n: usize, dicts: usize| ty.with(|t| (n.saturating_sub(dicts)..n).all(|i| matches!(t.arg(i), Ty::Value(_))));
+            if let Some((f, n, _)) = crate::prog::debug_fn_of_type(id).filter(|(_, n, d)| given(*n, *d)) {
+                let targs = ty.with(|t| (0..n).map(|i| t.arg(i).to_arg()).collect());
                 let s = custom(f, targs, w, p);
                 self.out.push_str(&s);
                 return true;
@@ -1020,7 +1024,7 @@ fn is_list(w: W) -> bool {
 
 /// What a hand-written `debug` gives, in argument position in parentheses
 /// if it has a space outside brackets and quotes. `targs` (owned) are its
-/// type parameters' words.
+/// type's arguments: its parameters' words, then its header's dictionaries.
 fn custom(f: W, targs: Vec<W>, w: W, p: u8) -> String {
     let mut args = targs;
     args.push(dup(w));

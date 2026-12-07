@@ -1107,6 +1107,10 @@ pub enum Desc {
     /// A value argument of a type, which its fields' types are computed
     /// from (`ByParam True`): the value, in the descriptor.
     Value(Val),
+    /// The dictionary of a class clause in a type's header (§9.8): an
+    /// implicit argument of the type, in the descriptor as a value is, so
+    /// the type's own `Debug` is given it (§9.11).
+    Clause(Val),
 }
 
 impl Desc {
@@ -1132,11 +1136,14 @@ fn desc_at(g: &Globals, v: &Val) -> Desc {
         Val::TyCon(id, args) => {
             let needed = value_params_needed(g, id);
             let ti = &g.tys[id.0 as usize];
+            let first_dict = ti.params.len() - ti.dicts;
             let args = args
                 .iter()
                 .enumerate()
                 .map(|(k, a)| match ti.params.get(k) {
                     Some((_, t)) if is_type_former(t) => desc_at(g, a),
+                    // Its header's dictionaries, its last parameters.
+                    Some(_) if k >= first_dict => Desc::Clause(a.clone()),
                     // A value parameter that a field's type is computed from.
                     _ if needed.contains(&k) => Desc::Value(a.clone()),
                     // Any other value parameter (`Vec a n`'s `n`) says
@@ -1254,11 +1261,14 @@ fn fixed_type(v: &Val) -> bool {
     }
 }
 
-/// Whether a descriptor holds a value (`Desc::Value`).
-fn has_value(d: &Desc) -> bool {
+/// Whether a descriptor holds a value (`Desc::Value`), or a dictionary
+/// (`Desc::Clause`) other than one of the `np` parameters of the type
+/// whose field it describes: a descriptor template names only those.
+fn has_value(d: &Desc, np: usize) -> bool {
     match d {
         Desc::Value(_) => true,
-        Desc::Known(_, xs) | Desc::Apply(_, xs) => xs.iter().any(has_value),
+        Desc::Clause(v) => !matches!(v, Val::Neutral(Head::Var(l), sp) if sp.is_empty() && *l < np),
+        Desc::Known(_, xs) | Desc::Apply(_, xs) => xs.iter().any(|x| has_value(x, np)),
         _ => false,
     }
 }
@@ -1288,7 +1298,7 @@ pub fn field_type(g: &Globals, c: ConId, k: usize) -> FieldType {
     if fixed_type(&v) {
         // A type holding a value its own fields need (`ByParam b`), from
         // this type's: computed when shown, as the value is known then.
-        return if has_value(&desc_of(g, &v)) { FieldType::FromFields(t) } else { FieldType::Fixed };
+        return if has_value(&desc_of(g, &v), np) { FieldType::FromFields(t) } else { FieldType::Fixed };
     }
     let mut free = std::collections::BTreeSet::new();
     free_vars(&t, 0, &mut free);

@@ -1713,12 +1713,15 @@ impl<'a> Builder<'a> {
                     head
                 } else {
                     let mut parts = Vec::with_capacity(args.len());
-                    for a in args {
+                    // A header's dictionary is fixed by the other
+                    // arguments (coherence, §9.8).
+                    for a in args.iter().filter(|a| !matches!(a, Desc::Clause(_))) {
                         parts.push(self.desc_key_of(env, a)?);
                     }
                     format!("{head}({})", parts.join(" "))
                 }
             }
+            Desc::Clause(_) => return None,
             Desc::Var(l) => match self.peek(env, at(*l)?)? {
                 Ent::Ty(_, key) => key?,
                 _ => return None,
