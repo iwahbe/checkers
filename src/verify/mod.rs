@@ -975,17 +975,16 @@ fn verify(e: &Elab, user: &str) -> Verified {
     if obs.is_empty() {
         return v;
     }
-    // A goal that evaluated to `True` while elaborating is proven by computation.
-    let (trivial, obs): (Vec<&Obligation>, Vec<&Obligation>) = obs.into_iter().partition(|o| {
-        matches!(crate::core::force(&e.g, o.goal.clone()), crate::core::Val::Con(c, _) if Some(c) == e.g.well_known.true_con)
-    });
-    v.proved += trivial.len();
-    if obs.is_empty() {
+    // A goal the type checker's evaluation computes to `True` is proven by
+    // computation.
+    let (trivial, with_values, fails) = computed(e, obs);
+    v.proved += trivial;
+    if with_values.is_empty() {
         return v;
     }
-    let with_values = with_known_values(e, &obs);
     let obs: Vec<&Obligation> = with_values.iter().collect();
     let (defs, queries, answers, weak) = solve(e, user, &obs);
+    let fails = refuted(e, user, &obs, &answers, fails);
     // Cases one `match` leaves out that may occur: one error (E0240).
     let mut uncovered: Vec<(Span, Vec<String>, usize)> = Vec::new();
     // A call whose result isn't shown to be of its type (E0456, or at a
@@ -1004,6 +1003,9 @@ fn verify(e: &Elab, user: &str) -> Verified {
         if matches!(q, Err(why) if why.is_type_error()) && type_errors {
             continue;
         }
+        // A goal that computes to `False` fails, whatever facts the prover
+        // has: without a counterexample if it finds none.
+        let proved = matches!((q, &a), (Ok(_), Some(Answer::Unsat))) && !fails[k];
         if let (Err(why), ObKind::Post { .. }) = (q, &o.kind) {
             let same = |j: usize| {
                 let p = obs[j];
@@ -1015,14 +1017,14 @@ fn verify(e: &Elab, user: &str) -> Verified {
             }
             outside_posts.push((v.diags.len(), vec![k]));
         }
-        if !matches!((q, &a), (Ok(_), Some(Answer::Unsat)) | (Ok(_), None)) {
+        if !proved && !matches!((q, &a), (Ok(_), None)) {
             match &o.kind {
                 ObKind::AtAlias { call: Some(_), .. } | ObKind::KnownResult { .. } => bad_calls.push(o.span),
                 ObKind::Post { at, .. } => post_fails.push((v.diags.len(), *at)),
                 _ => {}
             }
         }
-        if let (ObKind::Uncovered { case, .. }, false) = (&o.kind, matches!((q, &a), (Ok(_), Some(Answer::Unsat)))) {
+        if let (ObKind::Uncovered { case, .. }, false) = (&o.kind, proved) {
             if let Some(u) = uncovered.iter_mut().find(|u| u.0 == o.span) {
                 if !u.1.contains(case) {
                     u.1.push(case.clone());
@@ -1033,6 +1035,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
         }
         match (q, a) {
             (Err(why), _) => v.diags.push(outside(e, &[o], &why.0)),
+            (Ok(_), Some(Answer::Unsat)) if !proved => v.diags.push(failed(e, o, None)),
             (Ok(_), Some(Answer::Unsat)) => v.proved += 1,
             (Ok(q), Some(Answer::Sat(model))) => {
                 // A model of a query without the `forall` facts may break
@@ -1101,20 +1104,59 @@ fn settle_known(e: &Elab, user: &str) {
     }
 }
 
-/// `obs` with, as facts, the values of the calls in each that are known at
-/// compile time (§7.1, §8.9): the calls' values, never their functions'
-/// bodies. First, which functions recursing by `decreasing` end whatever
-/// their preconditions say: their definitions need no precondition guard
-/// (M17).
-fn with_known_values(e: &Elab, obs: &[&Obligation]) -> Vec<Obligation> {
-    ends_everywhere(e, obs);
-    obs.iter()
-        .map(|o| {
-            let mut o = (*o).clone();
-            o.facts.extend(known_calls(e, &o));
-            o
-        })
-        .collect()
+/// Which of `obs` fail though the prover proves them (`answers`): a goal
+/// that computes to `False` (`fails`), where the facts don't contradict
+/// each other (asked again, of `False`). Proved from the facts alone, a
+/// goal of `False` holds too: the code is unreachable.
+fn refuted(e: &Elab, user: &str, obs: &[&Obligation], answers: &[Option<Answer>], mut fails: Vec<bool>) -> Vec<bool> {
+    let asked: Vec<usize> = (0..obs.len()).filter(|&k| fails[k] && matches!(answers[k], Some(Answer::Unsat))).collect();
+    if asked.is_empty() {
+        return fails;
+    }
+    let falsity = e.g.bool_val(false);
+    let again: Vec<Obligation> = asked.iter().map(|&k| Obligation { goal: falsity.clone(), ..obs[k].clone() }).collect();
+    let (_, _, vacuous, _) = solve(e, user, &again.iter().collect::<Vec<_>>());
+    for (k, a) in asked.into_iter().zip(vacuous) {
+        fails[k] = !matches!(a, Some(Answer::Unsat));
+    }
+    fails
+}
+
+/// `obs`' goals as the type checker's evaluation computes them, with
+/// steps of its own and each one's module open (its functions' bodies are
+/// visible in its obligations): how many compute to `True`, proven by
+/// computation; the others, each with, as facts, the values of the calls
+/// in it that are known at compile time (§7.1, §8.9: the calls' values,
+/// never their functions' bodies); and whether each computes to `False`
+/// (`refuted`). The prover is asked the goal as stated, for a
+/// counterexample. First, which functions recursing by `decreasing` end
+/// whatever their preconditions say: their definitions need no
+/// precondition guard (M17).
+fn computed(e: &Elab, obs: Vec<&Obligation>) -> (usize, Vec<Obligation>, Vec<bool>) {
+    let wk = &e.g.well_known;
+    let mut trivial = 0;
+    let mut rest = Vec::new();
+    let mut fails = Vec::new();
+    for o in obs {
+        let goal = crate::core::with_module_open(&e.g, &o.module, || crate::core::force_within(&e.g, o.goal.clone()));
+        match goal {
+            crate::core::Val::Con(c, _) if Some(c) == wk.true_con => trivial += 1,
+            crate::core::Val::Con(c, _) => {
+                rest.push(o.clone());
+                fails.push(Some(c) == wk.false_con);
+            }
+            _ => {
+                rest.push(o.clone());
+                fails.push(false);
+            }
+        }
+    }
+    ends_everywhere(e, &rest.iter().collect::<Vec<_>>());
+    for o in &mut rest {
+        let known = known_calls(e, o);
+        o.facts.extend(known);
+    }
+    (trivial, rest, fails)
 }
 
 /// Prove `obs` and the measures of `guesses`, of module `user`, now,
@@ -1130,16 +1172,16 @@ pub fn prove_now(e: &Elab, user: &str, obs: &[&Obligation], guesses: &[&crate::e
         }
     }
     let obs: Vec<&Obligation> = obs.iter().copied().filter(|o| o.only_if_nat.as_ref().is_none_or(|t| smt::is_nat(e, t))).collect();
-    let (trivial, obs): (Vec<&Obligation>, Vec<&Obligation>) = obs.into_iter().partition(|o| {
-        matches!(crate::core::force(&e.g, o.goal.clone()), crate::core::Val::Con(c, _) if Some(c) == e.g.well_known.true_con)
-    });
-    v.proved += trivial.len();
-    if obs.is_empty() {
+    let (trivial, with_values, fails) = computed(e, obs);
+    v.proved += trivial;
+    if with_values.is_empty() {
         return Some(v.proved);
     }
-    let with_values = with_known_values(e, &obs);
     let obs: Vec<&Obligation> = with_values.iter().collect();
     let (_, queries, answers, _) = solve(e, user, &obs);
+    if refuted(e, user, &obs, &answers, fails).contains(&true) {
+        return None;
+    }
     for (q, a) in queries.iter().zip(answers) {
         let (Ok(_), Some(Answer::Unsat)) = (q, a) else { return None };
         v.proved += 1;
@@ -1840,7 +1882,10 @@ fn known_calls(e: &Elab, o: &Obligation) -> Vec<crate::core::Val> {
         let mut found = Vec::new();
         collect(e, &t, 0, &mut found);
         let env = (0..at).map(Val::var).collect::<crate::core::Env>();
-        out.extend(found.into_iter().map(|(t, n)| crate::core::eval(&e.g, &env, &Tm::PrimApp(Prim::Eq, vec![t, Tm::Lit(Lit::Num(n))]))));
+        // Each fact's value, as the prover asks for it: `true` where the
+        // type checker's evaluation computes the call.
+        let fact = |t: Tm, n: i128| crate::core::force_within(&e.g, crate::core::eval(&e.g, &env, &Tm::PrimApp(Prim::Eq, vec![t, Tm::Lit(Lit::Num(n))])));
+        out.extend(found.into_iter().map(|(t, n)| fact(t, n)));
     }
     out
 }
