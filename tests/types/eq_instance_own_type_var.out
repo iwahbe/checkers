@@ -1,36 +1,29 @@
 error[E0263]: `!=` can't compare `u`: class `Same`'s `by_default` lets `u` be any type, a function type included, so its instances can't compare values of it
-  --> eq_instance_own_type_var.ck:16:9
+  --> eq_instance_own_type_var.ck:17:9
    |
-15 |     fn by_default x y z -> r : x~u, y~u, z~t, r~Bool
-   |        ---------- declared in class `Same`
-16 |         x != y
+17 |         x != y
    |         ^^^^^^ has type `u`
+   = help: add `Eq u` to `by_default`'s signature in class `Same`
 
 error[E0263]: `==` can't compare `u`: class `Same`'s `same` lets `u` be any type, a function type included, so its instances can't compare values of it
-  --> eq_instance_own_type_var.ck:20:9
+  --> eq_instance_own_type_var.ck:21:9
    |
-12 |     fn same x y z -> r : x~u, y~u, z~t, r~Bool
-   |        ---- declared in class `Same`
-...
-20 |         x == y
+21 |         x == y
    |         ^^^^^^ has type `u`
+   = help: add `Eq u` to `same`'s signature in class `Same`
 
 error[E0263]: `==` can't compare `List u`: it contains `u`, and class `Same`'s `in_list` lets `u` be any type, a function type included, so its instances can't compare values of it
-  --> eq_instance_own_type_var.ck:22:9
+  --> eq_instance_own_type_var.ck:23:9
    |
-13 |     fn in_list xs z -> r : xs~List u, z~t, r~Bool
-   |        ------- declared in class `Same`
-...
-22 |         xs == xs
+23 |         xs == xs
    |         ^^^^^^^^ has type `List u`
+   = help: add `Eq u` to `in_list`'s signature in class `Same`
 
-error[E0264]: `alike` compares values of type `a` with `==`, so `a` can't be `u`: class `Same`'s `by_call` lets `u` be any type, a function type included, so its instances can't compare values of it
-  --> eq_instance_own_type_var.ck:24:9
+error[E0284]: no instance of `Eq` for `u`
+  --> eq_instance_own_type_var.ck:25:9
    |
-14 |     fn by_call x y z -> r : x~u, y~u, z~t, r~Bool
-   |        ------- declared in class `Same`
-...
-24 |         alike x y
-   |         ^^^^^ `a` is `u` here
+25 |         alike x y
+   |         ^^^^^ `u` is a type parameter
+   = help: add `Eq u` to `by_call`'s signature in class `Same`
 
 eq_instance_own_type_var.ck: 4 errors, 0 warnings
