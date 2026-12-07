@@ -2978,6 +2978,9 @@ impl Elab {
             };
             // Its types' clauses' dictionaries: fields after its types (#176).
             // Registered first, so a clause of the class itself is found.
+            if self.cur == "std.prelude" && name == "Eq" {
+                self.eq_tid = Some(tid);
+            }
             let def = ClassDef { module: self.cur.clone(), name, params, members: members.clone(), tid, span, clauses: Vec::new() };
             self.class_defs.insert(tid, def);
             let tnames = type_names(&members);

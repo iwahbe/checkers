@@ -90,11 +90,7 @@ impl reach::Holds for Comparable {
 impl Elab {
     /// The prelude's `Eq`.
     pub(super) fn eq_class(&self) -> Option<TyId> {
-        let prelude = self.modules.get("std.prelude")?;
-        match prelude.types.get("Eq") {
-            Some(Sym::Ty(t)) if self.class_defs.contains_key(t) => Some(*t),
-            _ => None,
-        }
+        self.eq_tid
     }
 
     /// `std.bag`'s `Bag`.
@@ -400,7 +396,19 @@ impl Elab {
                     format!("add `{clause}` to the instance's context: `{h} : {clause}`")
                 });
             }
-            return None;
+            // A type variable of the class's function's own: the clause
+            // goes in the class's signature of it.
+            let member = inst.members.iter().find(|(_, d)| **d == owner).map(|(n, _)| n.clone())?;
+            let name = self.binder_names(owner).get(l)?.clone();
+            if name.starts_with('$') {
+                return None;
+            }
+            let cd = self.class_defs.get(&inst.class)?;
+            let f = match self.class_fn_sym(&cd.module, &member) {
+                Some(Sym::Def(d)) => self.named_def(d),
+                _ => member,
+            };
+            return Some(format!("add `{clause}` to `{f}`'s signature in class `{}`", self.named_ty(inst.class)));
         }
         // A class's default is checked in the class, with the clause on
         // the class's parameters: none of its own to add.

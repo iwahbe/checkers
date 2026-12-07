@@ -532,7 +532,7 @@ pub enum OpClass {
 }
 
 /// A use of a generic function in compiled code: its type parameters'
-/// arguments, for #614 (b).
+/// arguments, for the descriptors it needs (#170).
 #[derive(Clone)]
 pub struct Inst {
     pub caller: Option<DefId>,
@@ -1129,6 +1129,8 @@ pub struct Elab {
     /// The type `Eq` was looked for and not found, innermost first, and
     /// why (#1274).
     pub(super) eq_missing: Option<(Val, eq::Bad)>,
+    /// The prelude's `Eq` (#1274), once declared.
+    pub eq_tid: Option<TyId>,
     /// Calls of a template's tag outside a template (#126), by module and
     /// span: the help a type error there gets.
     pub tag_calls: HashMap<(String, u32, u32), String>,
@@ -1621,6 +1623,7 @@ impl Elab {
             in_tag: false,
             ctx_missing: None,
             eq_missing: None,
+            eq_tid: None,
             tag_calls: HashMap::new(),
             decl_table: HashMap::new(),
             dead: Vec::new(),
