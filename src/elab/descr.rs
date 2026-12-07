@@ -328,7 +328,8 @@ impl Elab {
                     format!(" (through `{root}`, as `{}`)", why.param)
                 };
                 let arg_tm = quote(&self.g, i.lvl, arg);
-                let shown = crate::core::show_marked(&self.g, &i.names.to_vec(), &arg_tm);
+                let names = i.names.scope();
+                let shown = crate::core::show_marked(&self.g, &names, &arg_tm);
                 let verb = if by_class {
                     "may show or measure"
                 } else if self.is_size_fn(why.root) {
@@ -343,7 +344,7 @@ impl Elab {
                         format!("`{param}` is `{shown}` here, a type known only when the program runs")
                     }
                     Why::Var(l) => {
-                        let var = i.names.get(l).map(|n| n.to_string()).unwrap_or_else(|| "_".into());
+                        let var = i.lvl.checked_sub(1 + l).map_or_else(|| "_".into(), |v| crate::core::show_marked(&self.g, &names, &Tm::Var(v)));
                         format!("`{param}` is `{shown}` here, which depends on `{var}`")
                     }
                     Why::NotKept(t, c, k, l) => {

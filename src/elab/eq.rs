@@ -152,7 +152,7 @@ impl Elab {
     /// What a type that can't be compared is, or contains: "it is a
     /// function type", "it contains a capability, `Term`", "it has a ghost
     /// field `tag` is ghost, …".
-    fn why_not(&self, names: &[Name], lvl: usize, ty: &Val, bad: &Val) -> String {
+    fn why_not(&self, names: &crate::core::NameScope, lvl: usize, ty: &Val, bad: &Val) -> String {
         let (what, ghost) = match self.force(bad) {
             Val::TyCon(id, _) => match self.no_equality(id) {
                 Some(w) => (w, None),
@@ -172,7 +172,7 @@ impl Elab {
     }
 
     /// Why a type holding `t` (`Bad::Unsure`) can't be compared.
-    fn unsure_why(&self, names: &[Name], lvl: usize, t: &Val) -> String {
+    fn unsure_why(&self, names: &crate::core::NameScope, lvl: usize, t: &Val) -> String {
         let shown = crate::core::show_marked(&self.g, names, &quote(&self.g, lvl, t));
         format!("it holds `{shown}`, whose parts' types are computed from its arguments at every depth, so whether one is a function can't be known")
     }
@@ -180,7 +180,7 @@ impl Elab {
     /// Why a type holding `t` (`Bad::Unknown`), a type computed from a
     /// value, can't be compared: "its field `v` has type `ty b`, computed
     /// from its field `b`, …".
-    fn unknown_why(&self, names: &[Name], lvl: usize, ty: &Val, t: &Val, origin: &Option<Rc<reach::Origin>>) -> String {
+    fn unknown_why(&self, names: &crate::core::NameScope, lvl: usize, ty: &Val, t: &Val, origin: &Option<Rc<reach::Origin>>) -> String {
         let same = |v: &Val| tm_eq(&quote(&self.g, lvl, &self.force(ty)), &quote(&self.g, lvl, &self.force(v)));
         let shown = |v: &Val| crate::core::show_marked(&self.g, names, &quote(&self.g, lvl, v));
         let Some(o) = origin else {
@@ -280,7 +280,7 @@ impl Elab {
         };
         // The names in scope, only for a message: copying them at every
         // comparison would take time growing with the square of the locals.
-        let names = d.names.to_vec();
+        let names = d.names.scope();
         let shown = crate::core::show_marked(&self.g, &names, &quote(&self.g, d.lvl, &d.ty));
         let why = match bad {
             Bad::NoEq(f) => {
@@ -309,7 +309,7 @@ impl Elab {
 
     /// Why a type holding `t` (`Bad::Var`), headed by a variable the
     /// function's callers don't decide, can't be compared.
-    fn var_why(&self, names: &[Name], lvl: usize, ty: &Val, t: &Val) -> String {
+    fn var_why(&self, names: &crate::core::NameScope, lvl: usize, ty: &Val, t: &Val) -> String {
         if tm_eq(&quote(&self.g, lvl, &self.force(ty)), &quote(&self.g, lvl, &self.force(t))) {
             "it could be a function type".to_string()
         } else {
@@ -401,7 +401,7 @@ impl Elab {
                         }
                     }
                 }
-                let names = i.names.to_vec();
+                let names = i.names.scope();
                 let bad = match bad {
                     Bad::NoEq(f) => self.why_not(&names, i.lvl, &at, &f),
                     Bad::Var(t) => self.var_why(&names, i.lvl, &at, &t),
@@ -551,7 +551,7 @@ impl Elab {
         let class_name = self.named_ty(class);
         let any = format!("class `{class_name}`'s `{class_fn}` lets `{var}` be any type, a function type included, so its instances can't compare values of it");
         let show = |ty: &Val, lvl: usize, names: &Names| {
-            let names = names.to_vec();
+            let names = names.scope();
             let same = tm_eq(&quote(&self.g, lvl, &self.force(ty)), &quote(&self.g, lvl, &Val::var(k)));
             (crate::core::show_marked(&self.g, &names, &quote(&self.g, lvl, ty)), same)
         };
