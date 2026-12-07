@@ -1597,7 +1597,11 @@ impl Elab {
             }
             let unit = Expr { kind: ExprKind::Unit, span: c.span };
             let ty = Expr { kind: ExprKind::Arrow(Box::new(unit), Box::new(c.clone())), span: c.span };
-            super_fields.push(ast::Field { name: ident(&format!("$super#{}", supers.len()), c.span), mult: ast::Mult::Many, ty, preds: Vec::new(), span: c.span });
+            // `Eq`'s dictionary holds nothing: erased, as its clauses are.
+            let is_eq = self.class_clause(c).is_some_and(|t| Some(t) == self.eq_tid)
+                || (self.cur == "std.prelude" && matches!(&f.kind, ExprKind::Con(n) if n == "Eq"));
+            let mult = if is_eq { ast::Mult::Ghost } else { ast::Mult::Many };
+            super_fields.push(ast::Field { name: ident(&format!("$super#{}", supers.len()), c.span), mult, ty, preds: Vec::new(), span: c.span });
             supers.push(c.clone());
         }
         for mem in members {

@@ -2579,10 +2579,7 @@ impl<'a> Shown<'a> {
             match t {
                 Tm::Shown(S::Bag(xs)) => {
                     let list = m.list(xs.iter().map(|x| made(x, bag_of, m)).collect::<Option<_>>()?)?;
-                    // After `Eq`'s dictionary, which holds nothing: any type's.
-                    let dict = m.e.eq_dict(0, &crate::core::Val::TupleTy(Vec::new().into()));
-                    let f = Tm::App(Rc::new(Tm::Def(bag_of?)), Rc::new(dict), crate::core::Icit::Impl, crate::core::Mult::Many, crate::core::Pos::NONE);
-                    Some(Tm::App(Rc::new(f), Rc::new(list), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE))
+                    Some(Tm::App(Rc::new(Tm::Def(bag_of?)), Rc::new(list), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE))
                 }
                 Tm::Shown(_) | Tm::PrimApp(crate::core::Prim::Builtin(_), _) => None,
                 _ => {

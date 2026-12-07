@@ -93,6 +93,26 @@ impl Elab {
         self.eq_tid
     }
 
+    /// The multiplicity of a dictionary parameter of type `ty`: `Eq`'s
+    /// holds nothing, so it is erased (ghost), to the prover too, where
+    /// every `Eq` dictionary is then the same.
+    pub(super) fn dict_mult(&self, ty: &Tm) -> Mult {
+        match ty.head() {
+            Tm::TyCon(id) | Tm::TyConApp(id, _) if Some(*id) == self.eq_tid => Mult::Zero,
+            _ => Mult::Many,
+        }
+    }
+
+    /// Whether `t` is `Eq`'s dictionary type (`Eq a`), unknowns put in.
+    pub fn is_eq_dict_tm(&self, t: &Tm) -> bool {
+        let Some(eq) = self.eq_tid else { return false };
+        match t.head() {
+            Tm::TyCon(id) | Tm::TyConApp(id, _) => *id == eq,
+            Tm::Meta(m) => matches!(self.g.meta(*m).map(|v| crate::core::force(&self.g, v)), Some(Val::TyCon(id, _)) if id == eq),
+            _ => false,
+        }
+    }
+
     /// `std.bag`'s `Bag`.
     fn is_bag(&self, id: TyId) -> bool {
         let ti = &self.g.tys[id.0 as usize];
@@ -348,7 +368,7 @@ impl Elab {
 
     /// `Eq`'s dictionary at `ty`, as a term at level `lvl`: it holds no
     /// functions, so every one at a type is the same.
-    pub fn eq_dict(&self, lvl: usize, ty: &Val) -> Tm {
+    pub(super) fn eq_dict(&self, lvl: usize, ty: &Val) -> Tm {
         let eq = self.eq_class().expect("the prelude's `Eq`");
         let c = self.g.tys[eq.0 as usize].ctors[0];
         Tm::ConApp(c, vec![quote(&self.g, lvl, ty)])

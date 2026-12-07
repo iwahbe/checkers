@@ -2535,8 +2535,9 @@ impl Elab {
         let ty = self.elab_type(cx, e);
         let v = self.eval(cx, &ty);
         let name = format!("$d{k}");
-        cx.bind(&name, v, Mult::Many);
-        binders.push((Rc::from(name.as_str()), Mult::Many, Icit::Impl, ty));
+        let m = self.dict_mult(&ty);
+        cx.bind(&name, v, m);
+        binders.push((Rc::from(name.as_str()), m, Icit::Impl, ty));
     }
 
     /// The class clauses of the types `e` writes (#385), a parameter's or
@@ -2548,7 +2549,7 @@ impl Elab {
     fn bind_implied(&mut self, cx: &mut Cx, binders: &mut Vec<(Name, Mult, Icit, Tm)>, inner: &mut Vec<usize>, e: &Expr) {
         for (name, ty) in self.implied_into(cx, e) {
             inner.push(binders.len());
-            binders.push((name, Mult::Many, Icit::Impl, ty));
+            binders.push((name, self.dict_mult(&ty), Icit::Impl, ty));
         }
     }
 
@@ -2562,7 +2563,7 @@ impl Elab {
                 if p.name.starts_with('\'') {
                     let a = self.elab_type(cx, &r.dom);
                     let av = self.eval(cx, &a);
-                    let m = if self.class_clause(&r.dom).is_some() { Mult::Many } else { Mult::Zero };
+                    let m = if self.class_clause(&r.dom).is_some() { self.dict_mult(&a) } else { Mult::Zero };
                     cx.bind(&p.name, av, m);
                     let b = self.member_type(cx, rest);
                     cx.pop();
@@ -2574,7 +2575,8 @@ impl Elab {
         let mut t = self.elab_type(cx, e);
         for (name, ty) in implied.into_iter().rev() {
             cx.pop();
-            t = Tm::Pi(name, Mult::Many, Icit::Impl, Rc::new(ty), Rc::new(t), false);
+            let m = self.dict_mult(&ty);
+            t = Tm::Pi(name, m, Icit::Impl, Rc::new(ty), Rc::new(t), false);
         }
         t
     }
@@ -2629,7 +2631,7 @@ impl Elab {
             }
             let v = self.eval(cx, &ty);
             let name: Name = Rc::from(format!("$i{}", cx.lvl()).as_str());
-            cx.bind(&name, v.clone(), Mult::Many);
+            cx.bind(&name, v.clone(), self.dict_mult(&ty));
             bound.push(v);
             out.push((name, ty));
         }
@@ -2720,7 +2722,7 @@ impl Elab {
         if self.inst_fn_sig {
             for e in params.iter().chain(result).filter_map(|p| Self::typed_constraint(cs, &p.name)).map(|(e, _)| e) {
                 for (name, ty) in self.implied_into(&mut cx, e) {
-                    binders.push((name, Mult::Many, Icit::Impl, ty));
+                    binders.push((name, self.dict_mult(&ty), Icit::Impl, ty));
                 }
             }
         }
