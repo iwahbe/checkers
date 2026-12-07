@@ -6828,6 +6828,8 @@ impl<'a> Builder<'a> {
         // carries the type it compares at, in a body it doesn't, and they
         // mean the same where that type holds no functions (`eq_at`).
         let arg = self.plain_eqs(&arg);
+        // And each class's type at a known instance as the type it is.
+        let arg = self.class_types_at(&arg, 0);
         let h = arg.head();
         let key = match h {
             Tm::Def(d) if matches!(arg, Tm::Def(_)) => {
@@ -6848,6 +6850,24 @@ impl<'a> Builder<'a> {
         };
         self.known.insert(key.clone(), arg);
         Some(key)
+    }
+
+    /// `t`, under `depth` binders, with each class's type at a known
+    /// instance written as the type the instance gives (`class_type_at`):
+    /// `Seq.Elem (Array U8)` is `U8`, so a dictionary built at one (a
+    /// lemma's, at its type parameter) is the dictionary built at the other
+    /// (the goal's), one function to the prover.
+    fn class_types_at(&self, t: &Tm, depth: usize) -> Tm {
+        let g = &self.e.g;
+        if let (Tm::Def(d), args) = t.spine() {
+            if g.assoc_def(*d).is_some_and(|(_, _, n)| args.len() == n + 1) {
+                let vars = (0..depth).map(Val::var).collect::<crate::core::Env>();
+                if let Some(v) = crate::core::class_type_at(g, &eval(g, &vars, t)) {
+                    return self.class_types_at(&quote(g, depth, &v), depth);
+                }
+            }
+        }
+        t.map_sub(|x, k| self.class_types_at(x, depth + k))
     }
 
     /// `t` with each `==` and `!=` that carries the type it compares at
