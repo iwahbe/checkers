@@ -5454,7 +5454,7 @@ impl<'a> Builder<'a> {
         visible(self.e, &self.user, d) && !self.large_constant(d)
     }
 
-    /// A constant whose value is `array.from_list` of a list literal, its
+    /// A constant whose value is `array.from` of a list literal, its
     /// elements closed terms the solver can see: declared, with its length
     /// and each element asserted (#638). Equations on `seq.nth` are cheap for
     /// Z3 where the value as a term (`seq.++` of 2,000 units) is not.
@@ -8394,12 +8394,12 @@ fn has_forall(t: &Tm) -> bool {
     matches!(t, Tm::PrimApp(Prim::Forall, _)) || t.any_sub(|x, _| has_forall(x))
 }
 
-/// The elements of `array.from_list [x, y, …]`, if `t` is that.
+/// The elements of `array.from [x, y, …]`, if `t` is that.
 fn array_literal(e: &Elab, t: &Tm) -> Option<Vec<Tm>> {
     let (head, args) = t.spine();
     let Tm::Def(d) = head else { return None };
     let info = &e.g.defs[d.0 as usize];
-    if &*info.module != "std.array" || &*info.name != "from_list" {
+    if &*info.module != "std.array" || &*info.name != "from" {
         return None;
     }
     let mut list: &Tm = args.last()?;

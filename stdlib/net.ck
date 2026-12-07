@@ -27,12 +27,12 @@ export record SocketAddr
 
 # The IPv4 address of four octets: `v4 [127, 0, 0, 1]`.
 export fn v4 octets -> r : octets~(o~List U8, list.length o == 4), r~Ip
-    V4 (array.from_list octets)
+    V4 (from_octets octets)
 
 # The IPv6 address of eight 16-bit groups, with zone 0:
 # `v6 [0, 0, 0, 0, 0, 0, 0, 1]`.
 export fn v6 groups -> r : groups~(g~List U16, list.length g == 8), r~Ip
-    V6 (array.from_list (group_bytes groups)) 0
+    V6 (from_octets (group_bytes groups)) 0
 
 # Each group's two bytes, the high one first.
 fn group_bytes gs -> bs : gs~List U16, bs~List U8, list.length bs == 2 * list.length gs
@@ -162,11 +162,18 @@ instance Ord SocketAddr
 fn octets b -> r : b~Bytes, r~List U8, list.length r == len b
     list.from b
 
+# Octets as `Bytes`, as many as there are in the list. (Taken as a
+# `List U8`: at a refinement of it, a list of one length, `Seq` would cut
+# pieces of other lengths.)
+fn from_octets l -> r : l~List U8, r~Bytes, len r == list.length l
+    have array.len_from l
+    array.from l
+
 # An address's bytes as a list, made into an array, are its bytes.
 lemma octets_back b : b~Bytes
-    ensures array.from_list (octets b) == b
+    ensures from_octets (octets b) == b
     proof
-        have array.from_from b
+        have array.from_list_from b
 
 # The address's text, before `rest`.
 fn ip_onto ip rest -> t : ip~Ip, rest~List U8, t~List U8
@@ -291,10 +298,10 @@ fn listed s i -> r : s~Bytes, i~Nat, i <= len s, r~List U8
 
 fn ip_of xs -> r : xs~List U8, r~Option Ip
     match element xs
-        Some (q, []) if list.length q == 4 -> Some (V4 (array.from_list q))
+        Some (q, []) if list.length q == 4 -> Some (V4 (from_octets q))
         _ ->
             match v6_of xs
-                Some (bs, zone) -> if list.length bs == 16 then Some (V6 (array.from_list bs) zone) else None
+                Some (bs, zone) -> if list.length bs == 16 then Some (V6 (from_octets bs) zone) else None
                 None            -> None
 
 fn socket_addr_of xs -> r : xs~List U8, r~Option SocketAddr
@@ -306,7 +313,7 @@ fn socket_addr_of xs -> r : xs~List U8, r~Option SocketAddr
                     match v6_of inside
                         Some (bs, zone) ->
                             match port_of p
-                                Some n -> if list.length bs == 16 then Some (SocketAddr (V6 (array.from_list bs) zone) n) else None
+                                Some n -> if list.length bs == 16 then Some (SocketAddr (V6 (from_octets bs) zone) n) else None
                                 None   -> None
                         None            -> None
                 _               -> None
@@ -314,7 +321,7 @@ fn socket_addr_of xs -> r : xs~List U8, r~Option SocketAddr
             match quad xs
                 Some (q, ':' :: p) ->
                     match port_of p
-                        Some n -> Some (SocketAddr (V4 (array.from_list q)) n)
+                        Some n -> Some (SocketAddr (V4 (from_octets q)) n)
                         None   -> None
                 _                  -> None
 
@@ -505,7 +512,7 @@ export lemma parse_ip_display ip : ip~Ip
                 let q = octets b
                 have t == dotted_onto q []
                 have element_dotted q []
-                have ip_of t == Some (V4 (array.from_list q))
+                have ip_of t == Some (V4 (from_octets q))
                 have octets_back b
             V6 b zone ->
                 have v6_back (octets b) zone

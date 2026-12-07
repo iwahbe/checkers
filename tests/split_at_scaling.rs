@@ -81,7 +81,7 @@ fn a_piece_costs_its_own_length() {
     std::fs::create_dir_all(&dir).unwrap();
     let kinds = [
         ("a list", "ones n"),
-        ("an array", "array.from_list (ones n)"),
+        ("an array", "array.from (ones n)"),
         ("a string", "text n"),
         ("a view", "View (ones n) n"),
         ("a sequence taking the default", "Ints (ones n)"),

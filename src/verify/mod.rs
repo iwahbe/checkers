@@ -2542,14 +2542,14 @@ struct ShownVars<'a> {
 /// What a counterexample's values are made into terms by: the program's
 /// declarations, the constructors in `hide` (another package's private
 /// ones, §6 rule 9), each constructor's fields' sorts (`ShownVars::cons`),
-/// and `std.array`'s `from_list` where it is loaded, which an array is
-/// shown built with.
+/// and `std.array`'s `from` where it is loaded, which an array is shown
+/// built with, from a list.
 struct Shown<'a> {
     e: &'a Elab,
     g: &'a crate::core::Globals,
     hide: &'a HashSet<String>,
     cons: &'a smt::ConSorts,
-    from_list: Option<crate::core::DefId>,
+    from: Option<crate::core::DefId>,
     /// `not`, which a negation Z3 writes is shown with.
     not: Option<crate::core::DefId>,
     /// The query's sorts' declarations, which a term of the model is
@@ -2635,14 +2635,14 @@ impl<'a> Shown<'a> {
         parse_sx(&out).into_iter().next()
     }
 
-    /// An array of `items`: `array.from_list [a, b]`, named as the
-    /// module refers to it; where `std.array` isn't loaded, the builtin
-    /// itself, `std.array.from_list [a, b]`.
+    /// An array of `items`: `array.from [a, b]`, named as the module
+    /// refers to it; where `std.array` isn't loaded, by its full name,
+    /// `std.array.from [a, b]`.
     fn array(&self, items: Vec<Tm>) -> Option<Tm> {
         let list = self.list(items)?;
-        Some(match self.from_list {
+        Some(match self.from {
             Some(f) => Tm::App(Rc::new(Tm::Def(f)), Rc::new(list), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE),
-            None => Tm::PrimApp(crate::core::Prim::Builtin(Rc::from("std.array.from_list")), vec![list]),
+            None => Tm::PrimApp(crate::core::Prim::Builtin(Rc::from("std.array.from")), vec![list]),
         })
     }
 
@@ -3105,11 +3105,11 @@ fn is_hidden(x: &Sx, hide: &HashSet<String>) -> bool {
 /// is one isn't listed: it would say nothing.
 fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> String {
     let (shown, strings, arrays) = (q.shown, q.strings, q.arrays);
-    let from_list = e.g.defs.iter().position(|d| &*d.module == "std.array" && &*d.name == "from_list").map(|i| crate::core::DefId(i as u32));
+    let from = e.g.defs.iter().position(|d| &*d.module == "std.array" && &*d.name == "from").map(|i| crate::core::DefId(i as u32));
     let not = e.g.defs.iter().position(|d| &*d.module == "std.prelude" && &*d.name == "not").map(|i| crate::core::DefId(i as u32));
     let decls = q.query.lines().filter(|l| l.starts_with("(declare-sort ") || l.starts_with("(declare-datatypes ")).map(|l| format!("{l}\n")).collect();
     let bag_of = e.g.defs.iter().position(|d| &*d.module == "std.bag" && &*d.name == "of").map(|i| crate::core::DefId(i as u32));
-    let m = Shown { e, g: &e.g, hide, cons: q.cons, from_list, not, decls, bag_of, ev: Default::default() };
+    let m = Shown { e, g: &e.g, hide, cons: q.cons, from, not, decls, bag_of, ev: Default::default() };
     let sx = parse_sx(text);
     let Some(Sx::List(pairs)) = sx.first() else { return String::new() };
     let mut found: Vec<(usize, String)> = Vec::new();
