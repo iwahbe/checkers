@@ -1,10 +1,18 @@
 error[E0450]: `auto` cannot prove `Seq.len (insert x s) == Seq.len s + 1`
-  --> set_lemmas.ck:94:9
+  --> set_lemmas.ck:95:9
    |
-94 |         auto
+95 |         auto
    |         ^^^^ the goal here
    = note: facts in scope: `not (member x s)`
    = note: `Seq (Set a).len` is sealed in `std.set`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: split into cases with `match`, or add facts with `have`
 
-set_lemmas.ck: 1 error, 0 warnings
+error[E0450]: cannot prove `lo <= hi`, required to call `set.range`
+  --> set_lemmas.ck:99:5
+   |
+99 |     set.range lo hi s
+   |     ^^^^^^^^^^^^^^^^^ `set.range` requires `lo <= hi`
+   = note: counterexample: lo = 0, hi = -1
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+set_lemmas.ck: 2 errors, 0 warnings

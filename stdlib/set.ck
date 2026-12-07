@@ -173,22 +173,20 @@ export fn split x s -> r : Ord a, Hash a, x~a, s~Set a, r~(Set a, Bool, Set a)
     have widen_lo c.hi x None None None
     (make c.lo, c.found, make c.hi)
 
-# The elements of `s` from `lo` to `hi`, both included.
-export fn range lo hi s -> r : Ord a, Hash a, lo~a, hi~a, s~Set a, r~Set a
-    if le lo hi
-        have root_ok s
-        let a = cut lo (root s)
-        have split_ok lo (root s) None None None
-        have widen_lo a.hi lo None None None
-        let b = cut hi a.hi
-        have split_ok hi a.hi None None None
-        have widen_hi b.lo hi None None None
-        let t = if b.found then ins hi (hash hi) b.lo else b.lo
-        have ins_ok hi b.lo None None None
-        have ins_ok lo t None None None
-        make (if a.found then ins lo (hash lo) t else t)
-    else
-        empty
+# The elements of `s` from `lo` to `hi`, both included, for `lo` before
+# `hi` or equal to it.
+export fn range lo hi s -> r : Ord a, Hash a, lo~a, hi~a, s~Set a, lo <= hi, r~Set a
+    have root_ok s
+    let a = cut lo (root s)
+    have split_ok lo (root s) None None None
+    have widen_lo a.hi lo None None None
+    let b = cut hi a.hi
+    have split_ok hi a.hi None None None
+    have widen_hi b.lo hi None None None
+    let t = if b.found then ins hi (hash hi) b.lo else b.lo
+    have ins_ok hi b.lo None None None
+    have ins_ok lo t None None None
+    make (if a.found then ins lo (hash lo) t else t)
 
 # ── What the functions do ─────────────────────────────────────────────────────
 
@@ -308,35 +306,31 @@ export lemma member_split x v s : Ord a, Hash a, x~a, v~a, s~Set a
         have find_has v (root s) None None None
 
 # `range lo hi s` has the elements of `s` from `lo` to `hi`.
-export lemma member_range x lo hi s : Ord a, Hash a, x~a, lo~a, hi~a, s~Set a
+export lemma member_range x lo hi s : Ord a, Hash a, x~a, lo~a, hi~a, s~Set a, lo <= hi
     ensures member x (range lo hi s) == (lo <= x and x <= hi and member x s)
     proof
         have member_has x s
         have cmp x lo
         have cmp x hi
-        if le lo hi
-            have root_ok s
-            let a = cut lo (root s)
-            have split_ok lo (root s) None None None
-            have split_has x lo (root s) None None None
-            have widen_lo a.hi lo None None None
-            let b = cut hi a.hi
-            have split_ok hi a.hi None None None
-            have split_has x hi a.hi None None None
-            have widen_hi b.lo hi None None None
-            let t = if b.found then ins hi (hash hi) b.lo else b.lo
-            have ins_ok hi b.lo None None None
-            have ins_has x hi b.lo None None None
-            have ins_ok lo t None None None
-            have ins_has x lo t None None None
-            have find_has lo (root s) None None None
-            have find_has hi a.hi None None None
-            let u = if a.found then ins lo (hash lo) t else t
-            have range lo hi s == make u
-            have member_has x (make u)
-        else
-            have le_trans_if lo x hi
-            have member_has x empty
+        have root_ok s
+        let a = cut lo (root s)
+        have split_ok lo (root s) None None None
+        have split_has x lo (root s) None None None
+        have widen_lo a.hi lo None None None
+        let b = cut hi a.hi
+        have split_ok hi a.hi None None None
+        have split_has x hi a.hi None None None
+        have widen_hi b.lo hi None None None
+        let t = if b.found then ins hi (hash hi) b.lo else b.lo
+        have ins_ok hi b.lo None None None
+        have ins_has x hi b.lo None None None
+        have ins_ok lo t None None None
+        have ins_has x lo t None None None
+        have find_has lo (root s) None None None
+        have find_has hi a.hi None None None
+        let u = if a.found then ins lo (hash lo) t else t
+        have range lo hi s == make u
+        have member_has x (make u)
 
 # `from xs` has the elements of `xs`.
 export lemma member_from x xs : Seq t, Ord (Seq.Elem t), Hash (Seq.Elem t), x~Seq.Elem t, xs~t
