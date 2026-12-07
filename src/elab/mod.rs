@@ -1901,7 +1901,7 @@ impl Elab {
             }
             match crate::core::unfold(&self.g, &v) {
                 Some(u) => {
-                    let u = crate::core::force_meta(&self.g, u);
+                    let u = crate::core::force_cases(&self.g, u);
                     // Stuck on an unknown: keep the application, as written.
                     if matches!(&u, Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, Elim::Case(..)))) {
                         break;
