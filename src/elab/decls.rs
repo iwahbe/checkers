@@ -135,6 +135,11 @@ impl Elab {
             };
             self.err(Diagnostic::error("E0225", msg, span).with_help(help));
         }
+        for k in &plan.unchecked {
+            if let Some(Sym::Ty(t)) = ids[*k] {
+                self.cycle_tys.insert(t);
+            }
+        }
         let mut sigs: HashMap<usize, Sig> = HashMap::new();
         for group in &plan.groups {
             // The group's declarations alone, in the module's order: each
