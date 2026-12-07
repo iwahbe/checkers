@@ -24,9 +24,24 @@ enum Opt a
     Non
     Som x u : x~a, u~Unit
 
-instance Monad Opt
+instance Functor Opt
+    fn fmap g mx
+        match mx
+            Non     -> Non
+            Som x u -> Som (g x) u
+
+instance Applicative Opt
     fn pure x
         Som x ()
+    fn map2 g ma mb
+        match ma
+            Non     -> Non
+            Som x _ ->
+                match mb
+                    Non     -> Non
+                    Som y _ -> Som (g x y) ()
+
+instance Monad Opt
     fn bind mx k
         match mx
             Non     -> Non

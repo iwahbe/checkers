@@ -223,6 +223,43 @@ check doubled (Some 5) == Some 10
 
 `f a` is matched against a type such as `List Int` with `f` as `List` and `a` as `Int`. A recursive type can't be passed as the argument of a type constructor parameter (E0354): nothing says how `f` uses its argument, so it could use it negatively.
 
+## Clauses on a class's parameters
+
+A class's header may require other classes of its parameters, after a colon, as an instance's context does. Every type with an instance of the class then has those too, and wherever the class is a clause, so are they:
+
+```checkers
+class Point f
+    fn point x -> r : x~a, r~f a
+
+class Chain m : Point m
+    fn chain mx k -> r : mx~m a, k~(a -> m b), r~m b
+    lemma left_id x k : x~a, k~(a -> m b)
+        ensures chain (point x) k == k x
+
+instance Point Option
+    fn point x
+        Some x
+
+instance Chain Option
+    fn chain mx k
+        match mx
+            None   -> None
+            Some x -> k x
+
+fn pairs mx my -> r : Chain m, mx~m a, my~m b, r~m (a, b)
+    chain mx (\x -> chain my (\y -> point (x, y)))
+
+check pairs (Some 1) (Some 2) == Some (1, 2)
+```
+
+- `pairs` has only `Chain m`, yet uses `point`: `Chain m`'s dictionary holds `Point m`'s. Writing `Point m` as well is the same clause. The classes a clause names may have clauses of their own, at any depth.
+- Each instance of `Chain` needs its type's instance of `Point`, found at the instance's header (E0284 there without it), with the instance's context in scope.
+- The class's functions, defaults and lemmas may use the other classes' functions: `left_id` relates `chain` to `point`.
+- The other classes' functions keep their names: `point` and `Point.point`, not `Chain.point` (E0206, whose `help:` names `Point.point`).
+- A class can't require itself, directly or through others (E0375).
+
+The prelude's `Applicative` and `Monad` are declared so (`class Applicative f : Functor f`, `class Monad m : Applicative m`), so every monad is an applicative and a functor.
+
 ## A class's types
 
 A class may let each instance choose a type. `type Name` declares one; inside the class, its members use it by its bare name, anywhere a type may appear, a precondition included. `type Name = T` gives it a default, used by every instance that doesn't give its own. A default may use the class's parameter, which is then each instance's type: with `type Items = List a`, an instance for `Int` that doesn't give `Items` has `List Int`. Generic code doesn't see a default, since an instance may give another type. A class's type takes no parameters of its own (E0124).
@@ -424,8 +461,9 @@ A class's type takes a type for each parameter outside the class: `Hole.Options 
 | `Ord a` | `le`; lemmas `trans`, `total`, `antisym` | `Int` (and so `Nat`, `Char` and the fixed-width numbers), `Bool` (`False` first), `String` (by scalar values), `List a` (lexicographic), `Option a` (`None` first), `Size a` (by size) |
 | `Add a`, `Sub a`, `Mul a`, `Neg a` | `add`, `sub`, `mul`, `neg` | `Int` |
 | `Monoid a` | `zero`; lemmas `assoc`, `zero_add`, `add_zero` | `Int` |
-| `Functor f` | `fmap`; lemmas `fmap_id`, `fmap_comp` | `List`, `Option`, `Result e`; `Array` in `std.array` |
-| `Monad m` | `pure`, `bind`; lemmas `left_id`, `right_id`, `assoc` (as `Monad.assoc`); what a [`do` block](expressions.md#do-blocks) joins | `Io`, `Option`, `Result e`, `List` |
+| `Functor f` | `fmap`; lemmas `fmap_id`, `fmap_comp` | `List`, `Option`, `Result e`; `Array` in `std.array`; `Io` and `IoResult e` in `std.io` |
+| `Applicative f : Functor f` | `pure`, `map2`; lemmas `map2_pure_left`, `map2_pure_right`, `map2_assoc` | `Io`, `IoResult e`, `Option`, `Result e`, `List` |
+| `Monad m : Applicative m` | `bind`; lemmas `left_id`, `right_id`, `assoc` (as `Monad.assoc`), `map2_bind`; what a [`do` block](expressions.md#do-blocks) joins | `Io`, `IoResult e`, `Option`, `Result e`, `List` |
 | `Seq s` | the type `Elem`; `uncons`, `len`; lemma `len_uncons` | `List a`, `Array a` (and so `Bytes`), `String` (its characters); [sequence patterns](patterns.md#sequence-patterns) use it |
 
 The prelude also has the lemma `refl` (`le x x`), which follows from `total`.

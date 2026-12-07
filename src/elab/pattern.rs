@@ -625,6 +625,9 @@ impl Elab {
             let declared = if cx.locals[*occ].mult == Mult::Zero { Mult::Zero } else { Mult::Many };
             let mult = self.named_mult_from(cx, name, &ty, *at, declared, &t);
             let l = cx.define_by(name, ty, v, mult, t.clone());
+            if cx.locals[*occ].name.starts_with('$') {
+                cx.say_of(l, crate::core::Of::Names(*occ));
+            }
             cx.locals[l].sub = cx.locals[*occ].sub;
             cx.locals[l].sub_cond = cx.locals[*occ].sub_cond;
             cx.locals[l].param = cx.locals[*occ].param;
@@ -1144,12 +1147,14 @@ impl Elab {
             let mut lvls = Vec::new();
             let sub = cx.locals[occ].sub.or(cx.locals[occ].param);
             let sub_cond = if cx.locals[occ].sub.is_some() { cx.locals[occ].sub_cond } else { None };
-            for (n, m, _, fty) in &fields {
+            for (k, (n, m, _, fty)) in fields.iter().enumerate() {
                 let ty = eval(&self.g, &crate::core::Env::from(env.clone()), fty);
                 let mult = if *m == Mult::Zero { Mult::Zero } else { Mult::Many };
-                let whole = cx.var(occ);
+                let whole = Rc::new(cx.var(occ));
                 let l = cx.bind(&format!("${n}"), ty, mult);
-                cx.locals[l].part_of = Some(Rc::new(whole));
+                // Unless a pattern names it, the field of the value matched.
+                cx.say_of(l, crate::core::Of::Is(Rc::new(Tm::Field(whole.clone(), c, k, crate::core::Pos::NONE))));
+                cx.locals[l].part_of = Some(whole);
                 cx.locals[l].sub = sub;
                 cx.locals[l].sub_cond = sub_cond;
                 cx.locals[l].comptime = occ_static;

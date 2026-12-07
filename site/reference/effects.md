@@ -115,7 +115,7 @@ fn word_length term -> r : term~Term, r~Io Nat
     io.catch (fmap (\w -> len w) (read_word term)) (\_ -> pure 0)
 ```
 
-Lifts are written: a line of another monad is an error (E0235) whose `help:` names the function that converts it, `io.lift` for an `Io` line and `io.from` for a `Result` line. `IoResult`'s `Monad` and `Functor` laws are proved, and at run time an `IoResult` is the action it holds: its `do` blocks compile to the same code as `Io`'s.
+Lifts are written: a line of another monad is an error (E0235) whose `help:` names the function that converts it, `io.lift` for an `Io` line and `io.from` for a `Result` line. `IoResult`'s `Functor`, `Applicative` and `Monad` laws are proved, and at run time an `IoResult` is the action it holds: its `do` blocks compile to the same code as `Io`'s.
 
 ## Authority capabilities
 
