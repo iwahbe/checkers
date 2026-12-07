@@ -17,6 +17,10 @@ fn unnamed any -> s : any~Any, s~String
     match any
         AnyOf _ v -> debug v                    # error E0293
 
+fn in_list any -> s : any~Any, s~String
+    match any
+        AnyOf t v -> debug [v]                  # error E0293
+
 fn mismatch_named any -> n : any~Any, n~Int
     match any
         AnyOf t v -> v                          # error E0201
@@ -30,6 +34,18 @@ fn two x any -> n : x~t, any~Any, n~t
     match any
         AnyOf t v -> v                          # error E0201
 
-fn of_call x -> n : x~Int, n~Int
-    match AnyOf Int x
+# A value matched that the program doesn't name: as it is written.
+fn of_call x -> n : x~Any, n~Int
+    match id x
         AnyOf _ v -> v                          # error E0201
+
+fn id x -> y : x~Any, y~Any
+    x
+
+# A field of a field.
+enum Boxed
+    Box inner : inner~Any
+
+fn nested b -> n : b~Boxed, n~Int
+    match b
+        Box (AnyOf _ v) -> v                    # error E0201
