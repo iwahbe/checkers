@@ -151,17 +151,11 @@ partial fn language_server c sched -> code : c~Caps, sched~Sched, code~Io ExitCo
         ckc <- ckc_path c.env
         lsp.run ckc flags c.term c.fs c.proc sched
 
-# Each argument as text, or `Err b` with the first, `b`, that isn't UTF-8.
-fn texts args -> r : args~List Bytes, r~Result Bytes (List String)
-    match args
-        []        -> Ok []
-        b :: rest ->
-            match string.from_utf8 b
-                None   -> Err b
-                Some s ->
-                    match texts rest
-                        Ok ss -> Ok (s :: ss)
-                        Err e -> Err e
+# An argument as text, or `Err b` if it, `b`, isn't UTF-8.
+fn text b -> r : b~Bytes, r~Result Bytes String
+    match string.from_utf8 b
+        Some s -> Ok s
+        None   -> Err b
 
 export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, fs, env = e, proc = p, sched } = sys
@@ -176,14 +170,14 @@ partial fn command args term fs e p -> code : args~List Bytes, term~Term, fs~Fs,
     match args
         b"fmt" :: rest  -> fmt.run rest term fs
         b"doc" :: rest  ->
-            match texts rest
+            match traverse text rest
                 Ok text ->
                     do
                         ckc <- ckc_path e
                         doc.run text ckc term fs e p
                 Err b   -> not_text b term
         b"site" :: rest ->
-            match texts rest
+            match traverse text rest
                 Ok text ->
                     do
                         ckc <- ckc_path e
