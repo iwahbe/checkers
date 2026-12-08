@@ -280,6 +280,130 @@ fn vars_in(e: &Expr) -> Vec<String> {
     out.into_inner()
 }
 
+/// The calls in `e` of the functions named `fns` (`point x`, or
+/// `Pointed.point x` through the class `class`), each after the calls in
+/// its arguments: the function's name, the arguments and the call's span.
+/// Names bound inside `e` aren't the class's functions.
+fn calls_of<'e>(e: &'e Expr, fns: &[String], class: &str, bound: &mut Vec<String>, out: &mut Vec<(String, Vec<&'e Expr>, Span)>) {
+    if let ExprKind::App(..) = &e.kind {
+        let mut args = Vec::new();
+        let mut h = e;
+        while let ExprKind::App(f, a) = &h.kind {
+            args.push(&**a);
+            h = f;
+        }
+        args.reverse();
+        let named = match &h.kind {
+            ExprKind::Var(n) if !bound.contains(n) => Some(n),
+            ExprKind::Field(q, f) if matches!(&q.kind, ExprKind::Con(c) if c == class) => Some(&f.name),
+            _ => None,
+        };
+        let named = named.filter(|n| fns.contains(n));
+        if named.is_none() {
+            calls_of(h, fns, class, bound, out);
+        }
+        for a in &args {
+            calls_of(a, fns, class, bound, out);
+        }
+        // After the calls in its arguments: the innermost first.
+        if let Some(n) = named {
+            out.push((n.clone(), args, e.span));
+        }
+        return;
+    }
+    let n = bound.len();
+    match &e.kind {
+        ExprKind::Tuple(xs) | ExprKind::List(xs) | ExprKind::Par(xs) => xs.iter().for_each(|x| calls_of(x, fns, class, bound, out)),
+        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+            calls_of(a, fns, class, bound, out);
+            calls_of(b, fns, class, bound, out);
+        }
+        ExprKind::Neg(a) | ExprKind::Field(a, _) | ExprKind::SectionL(_, a) | ExprKind::SectionR(_, a) => calls_of(a, fns, class, bound, out),
+        ExprKind::If(a, b, c) => [a, b, c].iter().for_each(|x| calls_of(x, fns, class, bound, out)),
+        ExprKind::Match(x, arms) => {
+            calls_of(x, fns, class, bound, out);
+            for arm in arms {
+                pat_binds(&arm.pat, bound);
+                arm.guard.iter().for_each(|g| calls_of(g, fns, class, bound, out));
+                calls_of(&arm.body, fns, class, bound, out);
+                bound.truncate(n);
+            }
+        }
+        ExprKind::Lambda(ps, body) => {
+            ps.iter().for_each(|p| pat_binds(p, bound));
+            calls_of(body, fns, class, bound, out);
+        }
+        ExprKind::Block(blk) | ExprKind::Do(blk) => {
+            for st in &blk.stmts {
+                match st {
+                    Stmt::Let(p, x) | Stmt::Bind(p, x) => {
+                        calls_of(x, fns, class, bound, out);
+                        pat_binds(p, bound);
+                    }
+                    Stmt::Have(x) | Stmt::Expr(x) | Stmt::Then(x) => calls_of(x, fns, class, bound, out),
+                    _ => {}
+                }
+            }
+            calls_of(&blk.result, fns, class, bound, out);
+        }
+        _ => {}
+    }
+    bound.truncate(n);
+}
+
+/// `text` without parentheses around all of it: `point x` for `(point x)`.
+fn unparen(text: &str) -> String {
+    let t = text.trim();
+    if let Some(inner) = t.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
+        // `(a) (b)` isn't in one pair.
+        let mut depth = 0i32;
+        if inner.chars().all(|c| {
+            depth += match c {
+                '(' => 1,
+                ')' => -1,
+                _ => 0,
+            };
+            depth >= 0
+        }) {
+            return unparen(inner);
+        }
+    }
+    t.to_string()
+}
+
+/// Matches a class function's parameter's type `pat` against the type `ty`
+/// of what is passed to it, binding `pat`'s type variables (not in
+/// `fixed`) to the text of what they match: `a` in `x~a` to `b` for a
+/// `y~b`. False where they don't match.
+fn match_ty(pat: &Expr, ty: &Expr, fixed: &[String], text: &dyn Fn(&Expr) -> String, sub: &mut HashMap<String, String>) -> bool {
+    match (&pat.kind, &ty.kind) {
+        (ExprKind::Var(v), _) if !fixed.contains(v) => {
+            let t = text(ty);
+            let t = if t.contains(' ') && !t.starts_with('(') { format!("({t})") } else { t };
+            sub.entry(v.clone()).or_insert_with(|| t.clone()) == &t
+        }
+        (ExprKind::Var(a), ExprKind::Var(b)) | (ExprKind::Con(a), ExprKind::Con(b)) => a == b,
+        (ExprKind::App(f, a), ExprKind::App(g, b)) | (ExprKind::Arrow(f, a), ExprKind::Arrow(g, b)) => {
+            match_ty(f, g, fixed, text, sub) && match_ty(a, b, fixed, text, sub)
+        }
+        (ExprKind::Tuple(xs), ExprKind::Tuple(ys)) => xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| match_ty(x, y, fixed, text, sub)),
+        _ => false,
+    }
+}
+
+/// The capitalized names `e` mentions: types, constructors.
+fn cons_in(e: &Expr) -> Vec<String> {
+    let out = std::cell::RefCell::new(Vec::new());
+    let see = |n: &str, _: Span| {
+        out.borrow_mut().push(n.to_string());
+        None
+    };
+    let none = |_: &str, _: Span| None;
+    let nq = |_: &str, _: &str, _: Span| None;
+    Rewrite { var: &none, con: &see, qualified: &nq }.expr(e, &[]);
+    out.into_inner()
+}
+
 /// A class's type whose base types reach it again, through the class's
 /// other types' base types (E0370): the type, and the path.
 fn base_cycle(members: &[ClassMember], cparams: &[String]) -> Option<(String, Vec<String>, Span)> {
@@ -1463,6 +1587,7 @@ impl Elab {
     pub fn desugar_classes(&mut self, m: &ast::Module) -> (ast::Module, Vec<Origin>) {
         // What another module's instances left is about its declarations.
         self.member_heads.clear();
+        self.unmentioned.clear();
         self.inst_refines.clear();
         self.transparent_members.clear();
         self.default_decls.clear();
@@ -1886,23 +2011,27 @@ impl Elab {
                 }
             }
         }
-        // With several parameters (#145), each function and lemma mentions
-        // each of them in its parameters' types: otherwise a use couldn't
-        // tell which instance it means.
-        if params.len() > 1 {
+        // Each function and lemma mentions each of the class's parameters
+        // in its parameters' types (one or several, #145): otherwise a use
+        // couldn't tell which instance it means.
+        {
+            let tnames = type_names(members);
             for mem in members {
-                let (mname, mparams, cs, what) = match mem {
-                    ClassMember::Fn { name, params, constraints, .. } => (name, params, constraints, "function"),
-                    ClassMember::Lemma { name, params, constraints, .. } => (name, params, constraints, "lemma"),
+                let (mname, mparams, result, cs, what) = match mem {
+                    ClassMember::Fn { name, params, result, constraints, .. } => (name, params, result.as_ref(), constraints, "function"),
+                    ClassMember::Lemma { name, params, constraints, .. } => (name, params, None, constraints, "lemma"),
                     ClassMember::Type { .. } => continue,
                 };
                 if shadowed_param(mem, &pnames).is_some() {
                     continue;
                 }
+                // With one parameter, a function's result's type tells it
+                // too, from the type a use expects (`Monoid`'s `zero`).
+                let told = |n: &str| mparams.iter().any(|p| p.name == n) || (params.len() == 1 && result.is_some_and(|r| r.name == n));
                 let tys: Vec<&Expr> = cs
                     .iter()
                     .filter_map(|c| match c {
-                        Constraint::Typed { name, ty, .. } if mparams.iter().any(|p| p.name == name.name) => Some(ty),
+                        Constraint::Typed { name, ty, .. } if told(&name.name) => Some(ty),
                         _ => None,
                     })
                     .collect();
@@ -1910,6 +2039,11 @@ impl Elab {
                 // A parameter a type equation fixes from the others counts
                 // as mentioned (#209): `Seq.Elem s == t` finds `t` from `s`.
                 let mut known: Vec<String> = tys.iter().flat_map(|t| vars_in(t)).chain(pinned.iter().cloned()).collect();
+                // A class's type is at the class's parameters, which a use
+                // compared with it at known types takes (`os~List Options`).
+                if tys.iter().any(|t| cons_in(t).iter().any(|c| tnames.contains(c))) {
+                    known.extend(pnames.iter().cloned());
+                }
                 let teqs: Vec<(&Expr, &Expr)> = cs.iter().filter_map(|c| match c {
                     Constraint::Pred(e) => self.teq_sides(cs, e),
                     _ => None,
@@ -1928,19 +2062,25 @@ impl Elab {
                         let ps: Vec<&str> = params.iter().map(|q| q.name.as_str()).collect();
                         let cur = self.cur.clone();
                         let (member, class) = (self.mark_written(&cur, &mname.name, false, &[]), self.mark_written(&cur, &name.name, true, &[]));
+                        let with_result = params.len() == 1 && result.is_some();
+                        let fix = self.mention_help(mem, members, &name.name, &pnames, &p.name, with_result);
+                        let label = if with_result {
+                            format!("neither its parameters' types nor its result's mention `{}`", p.name)
+                        } else {
+                            format!("no parameter's type mentions `{}`", p.name)
+                        };
                         self.err(
                             Diagnostic::error("E0368", format!("{what} `{member}` doesn't mention the class's parameter `{}`", p.name), mname.span)
-                                .with_label(format!("no parameter's type mentions `{}`", p.name))
-                                .with_help(format!(
-                                    "a use of `{}` must tell which instance of `{} {}` it means: give one of its parameters a type that mentions `{}`, or take `{}` itself as a parameter `{}~ghost Type`",
-                                    member,
-                                    class,
-                                    ps.join(" "),
-                                    p.name,
-                                    p.name,
-                                    p.name
-                                )),
+                                .with_label(label)
+                                .with_help(format!("a use of `{member}` must tell which instance of `{class} {}` it means: {fix}", ps.join(" "))),
                         );
+                        // Its uses of the class can't tell the instance
+                        // either: that follows from this error.
+                        let body = match mem {
+                            ClassMember::Fn { default: Some(d), .. } => d.body.span,
+                            _ => mem.span(),
+                        };
+                        self.unmentioned.push(mem.span().to(body));
                         break;
                     }
                 }
@@ -2059,6 +2199,148 @@ impl Elab {
 
     /// Is `e` a class clause (`Seq s`), of a class declared elsewhere or in
     /// this module (`local`, not registered yet)?
+    /// E0368's fix: how the class's function or lemma `mem` can mention
+    /// the class's parameter `p`. A type: a parameter's type, or `p` taken
+    /// itself. A type constructor (`f` in `f a`) can't be taken as
+    /// `f~ghost Type`: a value of a type it makes takes the place of a call
+    /// of the class's functions in the member (`px~f a, px == point x` for
+    /// `point x`), shown from the member's own first such call when its
+    /// type can be told from the member's parameters' types.
+    fn mention_help(&self, mem: &ClassMember, members: &[ClassMember], class: &str, cparams: &[String], p: &str, with_result: bool) -> String {
+        let whose = if with_result { "one of its parameters, or its result," } else { "one of its parameters" };
+        let typed = |cs: &[Constraint], n: &str| {
+            cs.iter().find_map(|c| match c {
+                Constraint::Typed { name, ty, .. } if name.name == n => Some(ty.clone()),
+                _ => None,
+            })
+        };
+        let arity = members
+            .iter()
+            .flat_map(|m| match m {
+                ClassMember::Fn { constraints, .. } | ClassMember::Lemma { constraints, .. } => constraints.as_slice(),
+                ClassMember::Type { .. } => &[],
+            })
+            .map(|c| match c {
+                Constraint::Typed { ty, .. } => applied_arity(ty, p),
+                _ => 0,
+            })
+            .max()
+            .unwrap_or(0);
+        if arity == 0 {
+            return format!("give {whose} a type that mentions `{p}`, or take `{p}` itself as a parameter `{p}~ghost Type`");
+        }
+        let (mparams, cs): (&[Ident], &[Constraint]) = match mem {
+            ClassMember::Fn { params, constraints, .. } | ClassMember::Lemma { params, constraints, .. } => (params, constraints),
+            ClassMember::Type { .. } => (&[], &[]),
+        };
+        let mut exprs: Vec<&Expr> = cs
+            .iter()
+            .filter_map(|c| match c {
+                Constraint::Pred(e) => Some(e),
+                _ => None,
+            })
+            .collect();
+        match mem {
+            ClassMember::Fn { default: Some(d), .. } => exprs.extend(d.body.stmts.iter().filter_map(|st| match st {
+                Stmt::Let(_, e) | Stmt::Have(e) | Stmt::Expr(e) => Some(e),
+                _ => None,
+            }).chain(std::iter::once(&*d.body.result))),
+            ClassMember::Lemma { lets, ensures, .. } => exprs.extend(lets.iter().map(|(_, e)| e).chain(std::iter::once(ensures))),
+            _ => {}
+        }
+        // The class's functions giving a value of a type `p` makes.
+        let fns: Vec<(String, &[Ident], &[Constraint], Expr)> = members
+            .iter()
+            .filter_map(|m| match m {
+                ClassMember::Fn { name, params, result: Some(r), constraints, .. } => {
+                    let rty = typed(constraints, &r.name)?;
+                    (applied_arity(&rty, p) > 0).then(|| (name.name.clone(), params.as_slice(), constraints.as_slice(), rty))
+                }
+                _ => None,
+            })
+            .collect();
+        let names: Vec<String> = fns.iter().map(|f| f.0.clone()).collect();
+        let mut calls = Vec::new();
+        for e in exprs {
+            calls_of(e, &names, class, &mut mparams.iter().map(|q| q.name.clone()).collect(), &mut calls);
+        }
+        let text = |e: &Expr| self.src_text(e.span);
+        // Each call's value as a parameter: its type, from the types of
+        // the member's parameters passed to it, and its name.
+        let mut taken: Vec<String> = mparams.iter().map(|q| q.name.clone()).chain(cparams.iter().cloned()).chain(names.iter().cloned()).collect();
+        let mut shown: Vec<(String, String, String, Span)> = Vec::new();
+        for (f, args, span) in &calls {
+            let Some((_, fparams, fcs, rty)) = fns.iter().find(|x| &x.0 == f) else { continue };
+            if args.len() != fparams.len() {
+                continue;
+            }
+            // The function's type variables, from what is passed to it.
+            let mut sub = HashMap::new();
+            let mut ok = true;
+            for (a, fp) in args.iter().zip(fparams.iter()) {
+                let (Some(pt), ExprKind::Var(v)) = (typed(fcs, &fp.name), &a.kind) else { continue };
+                if let Some(t) = mparams.iter().any(|q| &q.name == v).then(|| typed(cs, v)).flatten() {
+                    ok &= match_ty(&pt, &t, cparams, &text, &mut sub);
+                }
+            }
+            if !ok {
+                continue;
+            }
+            // The result's type with them put in, as written.
+            let src = self.src_text(rty.span);
+            let mut spans = Vec::new();
+            let see = std::cell::RefCell::new(&mut spans);
+            let at = |n: &str, s: Span| {
+                see.borrow_mut().push((n.to_string(), s));
+                None
+            };
+            let none = |_: &str, _: Span| None;
+            let nq = |_: &str, _: &str, _: Span| None;
+            Rewrite { var: &at, con: &none, qualified: &nq }.expr(rty, &[]);
+            if spans.iter().any(|(n, _)| !cparams.contains(n) && !sub.contains_key(n)) {
+                continue;
+            }
+            let mut ty = String::new();
+            let mut from = rty.span.start as usize;
+            for (n, s) in spans.iter().filter(|(n, _)| !cparams.contains(n)) {
+                ty.push_str(&src[from - rty.span.start as usize..s.start as usize - rty.span.start as usize]);
+                ty.push_str(&sub[n]);
+                from = s.end as usize;
+            }
+            ty.push_str(&src[from - rty.span.start as usize..]);
+            // Named after the call: `px` for `pure x`.
+            let initial: String = f.chars().take(1).collect();
+            let argn: Option<String> = args.iter().map(|a| if let ExprKind::Var(v) = &a.kind { Some(v.clone()) } else { None }).collect();
+            let base = argn.map(|a| format!("{initial}{a}")).unwrap_or_else(|| initial.clone());
+            let name = std::iter::once(base.clone()).chain((1..).map(|k| format!("{base}{k}"))).find(|n| !taken.contains(n)).unwrap_or(base);
+            taken.push(name.clone());
+            shown.push((name, ty, unparen(&self.src_text(*span)), *span));
+        }
+        // The values passed to the class's functions (`pure x` and `pure y`
+        // in `map2 g (pure x) (pure y)`): taken as parameters, they tell
+        // the instance to the calls they are passed to. Else the first.
+        let passed: Vec<&(String, String, String, Span)> =
+            shown.iter().filter(|(_, _, _, s)| calls.iter().any(|(_, args, _)| args.iter().any(|a| a.span == *s))).collect();
+        let chosen: Vec<&(String, String, String, Span)> = if passed.is_empty() { shown.iter().take(1).collect() } else { passed };
+        if !chosen.is_empty() {
+            let typings: Vec<String> = chosen.iter().map(|(n, t, _, _)| format!("{n}~{t}")).collect();
+            let eqs: Vec<String> = chosen.iter().map(|(n, _, c, _)| format!("{n} == {c}")).collect();
+            let calls: Vec<String> = chosen.iter().map(|(_, _, c, _)| c.clone()).collect();
+            let (take, them) = if chosen.len() == 1 { ("takes the value of", "a parameter") } else { ("take the values of", "parameters") };
+            return format!(
+                "give {whose} a type that mentions `{p}`: `{}, {}` {take} {} as {them} (`{p}` takes a type, so it can't be taken itself as `{p}~ghost Type`)",
+                typings.join(", "),
+                eqs.join(", "),
+                joined(&calls, "and")
+            );
+        }
+        let vars: Vec<&str> = ["a", "b", "c", "d", "e"].iter().copied().cycle().take(arity).collect();
+        format!(
+            "give {whose} a type that mentions `{p}`, e.g. `v~{p} {}` (`{p}` takes a type, so it can't be taken itself as `{p}~ghost Type`)",
+            vars.join(" ")
+        )
+    }
+
     fn is_class_clause(&self, e: &Expr, local: &HashMap<String, (Vec<String>, Vec<ClassMember>, Span)>) -> bool {
         let mut f = e;
         let mut args = 0;
@@ -4301,7 +4583,10 @@ impl Elab {
                         self.unknowns(r.lvl, t).iter().any(|m| self.follows_error(m))
                             || (self.reported_error() && has_error(&zonk_metas(&self.g, r.lvl, &quote(&self.g, r.lvl, t))))
                     });
-                    if follows {
+                    // Inside a class's member that doesn't mention the
+                    // class's parameter: that error's (E0368).
+                    let unmentioned = why == "unknown" && self.unmentioned.iter().any(|s| s.start <= r.span.start && r.span.end <= s.end);
+                    if follows || unmentioned {
                         if let Val::Neutral(Head::Meta(m), _) = force_meta(&self.g, r.meta.clone()) {
                             self.blamed.insert(m);
                         }
