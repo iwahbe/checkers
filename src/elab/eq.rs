@@ -514,6 +514,20 @@ impl Elab {
         types
     }
 
+    /// Why `ty`, holding `v`, can't be compared in `owner`, where `v` is a
+    /// class's function's own type variable: the class's signature lets it
+    /// be any type, a function type included.
+    fn own_var_why<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, ty: &Val, v: &Val, owner: Option<DefId>) -> Option<String> {
+        let Val::Neutral(Head::Var(l), sp) = self.force(v) else { return None };
+        if !sp.is_empty() {
+            return None;
+        }
+        let (class, f) = self.class_own_var(owner?, l)?;
+        let var = crate::core::show_marked(&self.g, names, &quote(&self.g, lvl, v));
+        let any = format!("class `{}`'s `{f}` lets `{var}` be any type, a function type included, so its instances can't compare values of it", self.named_ty(class));
+        Some(if tm_eq(&quote(&self.g, lvl, &self.force(ty)), &quote(&self.g, lvl, v)) { any } else { format!("it contains `{var}`, and {any}") })
+    }
+
     /// `==` or `!=` in compiled code: its operands' type must compare.
     pub(super) fn solve_comparable(&mut self, d: &Deferred) {
         let bad = match self.eq_leaves(&d.ty, d.lvl) {
@@ -528,7 +542,11 @@ impl Elab {
         // comparison would take time growing with the square of the locals.
         let names = d.names.scope();
         let shown = crate::core::show_marked(&self.g, &names, &quote(&self.g, d.lvl, &d.ty));
-        let why = self.bad_why(&names, d.lvl, &d.ty, &bad);
+        let why = match &bad {
+            Bad::Var(v) => self.own_var_why(&names, d.lvl, &d.ty, v, d.owner),
+            _ => None,
+        };
+        let why = why.unwrap_or_else(|| self.bad_why(&names, d.lvl, &d.ty, &bad));
         let mut diag = Diagnostic::error("E0263", format!("{} can't compare `{shown}`: {why}", d.what), d.span).with_label(format!("has type `{shown}`"));
         match &bad {
             Bad::NoEq(f) => match self.force(f) {
