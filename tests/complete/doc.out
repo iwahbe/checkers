@@ -61,6 +61,7 @@ replaces 1:68-1:70
   map2               function        
   map2_assoc         function        
   map2_bind          function        
+  map2_pure          function        
   map2_pure_left     function        
   map2_pure_right    function        
   mul                function        

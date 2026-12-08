@@ -1,3 +1,12 @@
+error[E0450]: cannot prove lemma `Applicative Clumsy.map2_pure`
+  --> monad_laws.ck:35:1
+   |
+35 | instance Applicative Clumsy
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `map2 g px py == pure (g x y)`
+   = note: facts in scope: `px == (pure x)`, `py == (pure y)`
+   = note: counterexample: g = \x -> <function>
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
 error[E0450]: cannot prove lemma `Applicative Clumsy.map2_pure_left`
   --> monad_laws.ck:35:1
    |
@@ -45,4 +54,4 @@ error[E0450]: cannot prove lemma `no_law`
    = note: counterexample: k = <function>, h = <function>
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
-monad_laws.ck: 6 errors, 0 warnings
+monad_laws.ck: 7 errors, 0 warnings
