@@ -24,7 +24,7 @@ fn total xs i acc -> r : xs~Array Int, i~Nat, i <= len xs, acc~Int, r~Int
     if i < len xs then total xs (i + 1) (acc + xs[i]) else acc
 
 # The first index from `i` holding `x`, or `len xs`: at a type parameter.
-fn find_from xs x i -> r : xs~Array a, x~a, i~Nat, i <= len xs, r~Nat
+fn find_from xs x i -> r : Eq a, xs~Array a, x~a, i~Nat, i <= len xs, r~Nat
     decreasing len xs - i
     if i < len xs and not (xs[i] == x) then find_from xs x (i + 1) else i
 
