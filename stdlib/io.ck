@@ -38,6 +38,9 @@ instance Applicative Io
         proof
             have traverse g rest == monad.walk g rest []
             have monad.walk_cons g xs x rest
+    lemma map2_pure g x y act1 act2
+        proof
+            have monad.map2_pure_bind g x y act1 act2
     lemma map2_pure_left g x act
         proof
             have Monad.left_id x (\z -> bind act (\y -> pure (g z y)))
@@ -133,6 +136,9 @@ instance Applicative (IoResult e)
         proof
             have traverse g rest == monad.walk g rest []
             have monad.walk_cons g xs x rest
+    lemma map2_pure g x y mx my
+        proof
+            have monad.map2_pure_bind g x y mx my
     lemma map2_pure_left g x my
         proof
             have monad.map2_pure_left_bind g x my

@@ -41,6 +41,7 @@ replaces 11:26-11:26
   map2               function        fn map2 g fa fb -> r : g~(a -> b -> c), fa~f a, fb~f b, r~f c  (documented)
   map2_assoc         lemma           lemma map2_assoc g h fa fb fc : g~(a -> b -> d), h~(d -> c -> e), fa~f a, fb~f b, fc~f c  (documented)
   map2_bind          lemma           lemma map2_bind g ma mb : g~(a -> b -> c), ma~m a, mb~m b  (documented)
+  map2_pure          lemma           lemma map2_pure g x y px py : g~(a -> b -> c), x~a, y~b, px~f a, py~f b, px == pure x, py == pure y  (documented)
   map2_pure_left     lemma           lemma map2_pure_left g x fb : g~(a -> b -> c), x~a, fb~f b  (documented)
   map2_pure_right    lemma           lemma map2_pure_right g fa y : g~(a -> b -> c), fa~f a, y~b  (documented)
   mul                function        fn mul x y -> r : x~a, y~a, r~a
@@ -97,6 +98,7 @@ replaces 17:14-17:14
   list               module          module std.list
   map2_assoc         lemma           lemma map2_assoc g h fa fb fc : g~(a -> b -> d), h~(d -> c -> e), fa~f a, fb~f b, fc~f c  (documented)
   map2_bind          lemma           lemma map2_bind g ma mb : g~(a -> b -> c), ma~m a, mb~m b  (documented)
+  map2_pure          lemma           lemma map2_pure g x y px py : g~(a -> b -> c), x~a, y~b, px~f a, py~f b, px == pure x, py == pure y  (documented)
   map2_pure_left     lemma           lemma map2_pure_left g x fb : g~(a -> b -> c), x~a, fb~f b  (documented)
   map2_pure_right    lemma           lemma map2_pure_right g fa y : g~(a -> b -> c), fa~f a, y~b  (documented)
   refl               lemma           export lemma refl x : Ord a, x~a  (documented)
@@ -153,6 +155,7 @@ replaces 23:9-23:9
   map2               function        fn map2 g fa fb -> r : g~(a -> b -> c), fa~f a, fb~f b, r~f c  (documented)
   map2_assoc         lemma           lemma map2_assoc g h fa fb fc : g~(a -> b -> d), h~(d -> c -> e), fa~f a, fb~f b, fc~f c  (documented)
   map2_bind          lemma           lemma map2_bind g ma mb : g~(a -> b -> c), ma~m a, mb~m b  (documented)
+  map2_pure          lemma           lemma map2_pure g x y px py : g~(a -> b -> c), x~a, y~b, px~f a, py~f b, px == pure x, py == pure y  (documented)
   map2_pure_left     lemma           lemma map2_pure_left g x fb : g~(a -> b -> c), x~a, fb~f b  (documented)
   map2_pure_right    lemma           lemma map2_pure_right g fa y : g~(a -> b -> c), fa~f a, y~b  (documented)
   mul                function        fn mul x y -> r : x~a, y~a, r~a
