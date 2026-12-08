@@ -3696,9 +3696,34 @@ impl Elab {
                         .iter()
                         .map(|m| self.mark_written(&cur, &m.name().name, matches!(m, crate::syntax::ast::ClassMember::Type { .. }), &[]))
                         .collect();
+                    // A member of a class a clause on its parameters names
+                    // (#1272): that class's, named through it.
+                    let mut todo: Vec<TyId> = cd.supers.iter().map(|(s, _, _)| *s).collect();
+                    let mut seen = std::collections::HashSet::new();
+                    let mut owner = None;
+                    while let Some(s) = todo.pop() {
+                        if !seen.insert(s) {
+                            continue;
+                        }
+                        let Some(sd) = self.class_defs.get(&s) else { continue };
+                        if sd.members.iter().any(|m| m.name().name == name.name && !matches!(m, crate::syntax::ast::ClassMember::Type { .. })) {
+                            owner = Some(s);
+                            break;
+                        }
+                        todo.extend(sd.supers.iter().map(|(s, _, _)| *s));
+                    }
+                    let help = match owner {
+                        Some(s) => {
+                            let (holder, sname) = (self.named_ty(tid), self.named_ty(s));
+                            let member = self.mark_written(&cur, &name.name, false, &[]);
+                            format!("`{member}` is `{sname}`'s, which `{holder}` holds: write `{sname}.{member}`")
+                        }
+                        None => format!("its members are `{}`", names.join("`, `")),
+                    };
+                    let member = self.mark_written(&cur, &name.name, false, &[]);
                     self.err(
-                        Diagnostic::error("E0206", format!("class `{}` has no function or lemma `{}`", self.named_ty(tid), name.name), name.span)
-                            .with_help(format!("its members are `{}`", names.join("`, `"))),
+                        Diagnostic::error("E0206", format!("class `{}` has no function or lemma `{member}`", self.named_ty(tid)), name.span)
+                            .with_help(help),
                     );
                     (Tm::Error, Val::Error)
                 }

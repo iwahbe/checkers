@@ -191,6 +191,9 @@ pub enum DeclKind {
     Class {
         name: Ident,
         params: Vec<Ident>,
+        /// Clauses on its parameters (`class Monad m : Applicative m`,
+        /// #1272), written as an instance's context is.
+        context: Vec<Expr>,
         members: Vec<ClassMember>,
     },
     /// `instance Ord (List a) : Ord a` (#615); a type for each of the

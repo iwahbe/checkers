@@ -1,0 +1,15 @@
+error[E0375]: class `Left` holds itself through the clauses on its parameters
+ --> class_param_clause_cycle.ck:6:16
+  |
+6 | class Left a : Right a
+  |                ^^^^^^^ the clauses go round: `Left` holds `Right` holds `Left`
+  = help: a class's dictionary holds its clauses' dictionaries, so they can't lead back to it; remove one of the clauses
+
+error[E0375]: class `Selfish` holds itself through the clauses on its parameters
+  --> class_param_clause_cycle.ck:12:19
+   |
+12 | class Selfish a : Selfish a
+   |                   ^^^^^^^^^ `Selfish` has a clause of itself
+   = help: a class's dictionary holds its clauses' dictionaries, so they can't lead back to it; remove one of the clauses
+
+class_param_clause_cycle.ck: 2 errors, 0 warnings
