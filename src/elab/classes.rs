@@ -113,11 +113,12 @@ pub struct ClassDef {
 }
 
 /// A class's function gives a type for each parameter and its result
-/// (else E0362), and no parameter of a function or lemma has the name of
-/// one of the class's (else E0369); instances leave out a member that
-/// doesn't.
-fn member_ok(m: &ClassMember, cparams: &[String]) -> bool {
-    if shadowed_param(m, cparams).is_some() {
+/// (else E0362), no parameter of a function or lemma has the name of one
+/// of the class's (else E0369), and none takes a type constructor among
+/// the class's parameters as `ghost Type` (else E0376); instances leave out
+/// a member that doesn't.
+fn member_ok(m: &ClassMember, cparams: &[String], ctors: &[(String, &Expr)]) -> bool {
+    if shadowed_param(m, cparams).is_some() || misheld_param(m, cparams, ctors).is_some() {
         return false;
     }
     match m {
@@ -140,6 +141,69 @@ fn shadowed_param<'m>(m: &'m ClassMember, cparams: &[String]) -> Option<&'m Iden
         ClassMember::Type { .. } => return None,
     };
     names.into_iter().find(|p| cparams.contains(&p.name))
+}
+
+/// The class's parameters its members apply to types (type constructors,
+/// `f` in `f a`, M25), each with its widest application.
+fn constructor_params<'m>(members: &'m [ClassMember], cparams: &[String]) -> Vec<(String, &'m Expr)> {
+    let mut out = Vec::new();
+    for param in cparams {
+        let mut best: Option<(usize, &Expr)> = None;
+        for mem in members {
+            let cs = match mem {
+                ClassMember::Fn { constraints, .. } | ClassMember::Lemma { constraints, .. } => constraints,
+                ClassMember::Type { .. } => continue,
+            };
+            for c in cs {
+                let Constraint::Typed { ty, .. } = c else { continue };
+                if let Some((n, e)) = widest_application(ty, param) {
+                    if best.is_none_or(|(m, _)| n > m) {
+                        best = Some((n, e));
+                    }
+                }
+            }
+        }
+        if let Some((_, e)) = best {
+            out.push((param.clone(), e));
+        }
+    }
+    out
+}
+
+/// A class's parameter that is a type constructor (`ctors`), taken by a
+/// function or lemma as `f~ghost Type` (E0376): it isn't a `Type`. The
+/// parameter and its type.
+fn misheld_param<'m>(m: &'m ClassMember, cparams: &[String], ctors: &[(String, &Expr)]) -> Option<(&'m Ident, &'m Expr)> {
+    let cs = match m {
+        ClassMember::Fn { constraints, .. } | ClassMember::Lemma { constraints, .. } => constraints,
+        ClassMember::Type { .. } => return None,
+    };
+    let pinned = pinned_params(m, cparams);
+    cs.iter().find_map(|c| match c {
+        Constraint::Typed { name, mult: ast::Mult::Ghost, ty }
+            if pinned.contains(&name.name) && ctors.iter().any(|(p, _)| *p == name.name) && super::decls::is_ghost_type(std::slice::from_ref(c), &name.name) =>
+        {
+            Some((name, ty))
+        }
+        _ => None,
+    })
+}
+
+/// The names a function or lemma uses in its signature: its parameters,
+/// its result, and the variables of their types.
+fn member_names(m: &ClassMember) -> Vec<String> {
+    let (params, result, cs) = match m {
+        ClassMember::Fn { params, result, constraints, .. } => (params, result.as_ref(), constraints),
+        ClassMember::Lemma { params, constraints, .. } => (params, None, constraints),
+        ClassMember::Type { .. } => return Vec::new(),
+    };
+    let mut out: Vec<String> = params.iter().chain(result).map(|p| p.name.clone()).collect();
+    for c in cs {
+        if let Constraint::Typed { ty, .. } = c {
+            out.extend(vars_in(ty));
+        }
+    }
+    out
 }
 
 /// The class's parameters a function or lemma takes explicitly: a
@@ -726,8 +790,14 @@ pub(super) fn count(n: usize, what: &str) -> String {
 
 /// The most arguments `param` is applied to in `e` (its kind's arity, M25).
 pub(crate) fn applied_arity(e: &Expr, param: &str) -> usize {
-    let mut best = 0;
-    fn go(e: &Expr, param: &str, best: &mut usize) {
+    widest_application(e, param).map_or(0, |(n, _)| n)
+}
+
+/// The application of `param` in `e` to the most arguments, the first of
+/// those, and how many it is applied to.
+fn widest_application<'e>(e: &'e Expr, param: &str) -> Option<(usize, &'e Expr)> {
+    let mut best = None;
+    fn go<'e>(e: &'e Expr, param: &str, best: &mut Option<(usize, &'e Expr)>) {
         if let ExprKind::App(..) = &e.kind {
             let mut n = 0;
             let mut h = e;
@@ -736,8 +806,8 @@ pub(crate) fn applied_arity(e: &Expr, param: &str) -> usize {
                 n += 1;
                 h = f;
             }
-            if matches!(&h.kind, ExprKind::Var(v) if v == param) {
-                *best = (*best).max(n);
+            if matches!(&h.kind, ExprKind::Var(v) if v == param) && best.is_none_or(|(m, _)| n > m) {
+                *best = Some((n, e));
             }
             return;
         }
@@ -1552,6 +1622,7 @@ impl Elab {
     ) {
         let sp = name.span;
         let pnames: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+        let ctors = constructor_params(members, &pnames);
         let mut clause = con(&name.name, sp);
         for p in params {
             clause = app(clause, var(&p.name, sp));
@@ -1621,6 +1692,47 @@ impl Elab {
                         .with_label(format!("the class's parameter is `{}`", p.name))
                         .with_help("give the parameter another name"),
                 );
+                continue;
+            }
+            if let Some((p, ty)) = misheld_param(mem, &pnames, &ctors) {
+                let cur = self.cur.clone();
+                let member = self.mark_written(&cur, &mname.name, false, &[]);
+                let what = if matches!(mem, ClassMember::Fn { .. }) { "function" } else { "lemma" };
+                // An application in the member's own types, else the class's.
+                let (mparams, mcs) = match mem {
+                    ClassMember::Fn { params, constraints, .. } | ClassMember::Lemma { params, constraints, .. } => (params, constraints),
+                    ClassMember::Type { .. } => unreachable!(),
+                };
+                let own = constructor_params(std::slice::from_ref(mem), std::slice::from_ref(&p.name));
+                let applied = own.first().or_else(|| ctors.iter().find(|(c, _)| *c == p.name)).map(|(_, e)| *e);
+                let mut diag = Diagnostic::error(
+                    "E0376",
+                    format!("{what} `{member}` can't take the class's parameter `{}` as a `ghost Type`: `{}` takes a type", p.name, p.name),
+                    p.span.to(ty.span),
+                )
+                .with_label(format!("`{}` isn't a `Type`", p.name));
+                if let Some(e) = applied {
+                    diag = diag.with_secondary(e.span, format!("`{}` is applied to a type here", p.name));
+                }
+                // A parameter whose type mentions it already tells a use the
+                // instance: the explicit one isn't needed.
+                let mentioning = mparams.iter().find(|q| {
+                    q.name != p.name
+                        && mcs.iter().any(|c| matches!(c, Constraint::Typed { name, ty, .. } if name.name == q.name && super::decls::mentions_free(ty, &p.name)))
+                });
+                if let Some(q) = mentioning {
+                    diag = diag.with_help(format!("`{}`'s type mentions `{}`, which tells a use the instance: leave out the parameter `{}`", q.name, p.name, p.name));
+                } else if let Some(e) = applied {
+                    let shown = self.src_text(e.span).trim().to_string();
+                    let mut v = "v".to_string();
+                    let mut k = 1;
+                    while member_names(mem).contains(&v) || pnames.contains(&v) {
+                        v = format!("v{k}");
+                        k += 1;
+                    }
+                    diag = diag.with_help(format!("give one of `{member}`'s parameters a type that mentions `{}` instead, e.g. `{v}~{shown}`", p.name));
+                }
+                self.err(diag);
                 continue;
             }
             match mem {
@@ -1903,7 +2015,7 @@ impl Elab {
                     ClassMember::Lemma { name, params, constraints, .. } => (name, params, constraints, "lemma"),
                     ClassMember::Type { .. } => continue,
                 };
-                if shadowed_param(mem, &pnames).is_some() {
+                if shadowed_param(mem, &pnames).is_some() || misheld_param(mem, &pnames, &ctors).is_some() {
                     continue;
                 }
                 let tys: Vec<&Expr> = cs
@@ -2452,7 +2564,8 @@ impl Elab {
         // A class from another module: its code is shown at the instance.
         let foreign: Option<String> = class_tid.map(|t| self.class_defs[&t].module.clone()).filter(|m| *m != self.cur);
         let all_members = cmembers.clone();
-        let cmembers: Vec<ClassMember> = cmembers.into_iter().filter(|m| member_ok(m, &cparams)).collect();
+        let ctors = constructor_params(&all_members, &cparams);
+        let cmembers: Vec<ClassMember> = cmembers.into_iter().filter(|m| member_ok(m, &cparams, &ctors)).collect();
         // Two instances here for the same class whose types can be the same
         // (one elsewhere is found when it is registered): at each position,
         // the same type constructor, or a variable in either (#145).

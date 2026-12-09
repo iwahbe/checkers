@@ -428,7 +428,7 @@ check hole (Page "p: ") "x" == "p: x"
 check fill (Plain ";") 4 == "4;"
 ```
 
-Each function and lemma of the class mentions every one of its parameters in its parameters' types (E0368): a use finds the instance from the types of its arguments. A parameter that no argument's type can mention, such as the type a conversion gives, is taken explicitly instead: a parameter of type `ghost Type` named like the class's parameter is that parameter, and a use passes the type.
+Each function and lemma of the class mentions every one of its parameters in its parameters' types (E0368): a use finds the instance from the types of its arguments. A parameter that no argument's type can mention, such as the type a conversion gives, is taken explicitly instead: a parameter of type `ghost Type` named like the class's parameter is that parameter, and a use passes the type. Only a parameter that is a `Type` can be taken so: one the class applies to types (`f` in `f a`) is not, and taking it as `f~ghost Type` is E0376; give one of the member's parameters a type that mentions it (`v~f a`) instead.
 
 ```checkers
 class TryFrom s t
