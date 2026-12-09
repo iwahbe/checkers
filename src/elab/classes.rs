@@ -676,6 +676,11 @@ pub struct InstReq {
     /// An instance's dictionary's clause on its class's type (#176), made
     /// when asked for: it may be the instance's own, which is no call.
     pub delayed: bool,
+    /// In a proof or a type, or another use never compiled: the definition
+    /// whose use asks for it (`f` in `f x`), if any. Such a use builds no
+    /// dictionary; it relies on the instance's lemmas only where that
+    /// definition does (§9.8).
+    pub ghost_of: Option<DefId>,
 }
 
 /// A dictionary found through a refinement alias (#226): the instance of
@@ -4411,6 +4416,9 @@ impl Elab {
         // Using an instance of this module: a call, for termination (#615).
         if inst.module == self.cur && !req.in_spec && !req.delayed {
             if let Some(caller) = req.owner {
+                if let Some(d) = req.ghost_of {
+                    self.ghost_dict_uses.insert((caller, req.span), d);
+                }
                 self.calls.push(CallRec { caller, callee: inst.def, args: Vec::new(), same: Vec::new(), span: req.span, conds: Vec::new(), through: None });
             }
         }
@@ -5027,6 +5035,7 @@ impl Elab {
             of_type: None,
             instance_sig: self.instance_sig,
             delayed: false,
+            ghost_of: None,
         });
     }
 }
@@ -5080,6 +5089,7 @@ impl Elab {
                         of_type: None,
                         instance_sig: self.instance_sig,
                         delayed: true,
+                        ghost_of: None,
                     };
                     if let Ok(dict) = self.find_dict(&req, class, std::slice::from_ref(known), &mut Vec::new()) {
                         out.push((eval(&self.g, &env, &dict), eval(&self.g, &env, &read), text.clone()));
