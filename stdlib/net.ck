@@ -922,7 +922,8 @@ lemma after_gap_back h tl z : h~List U8, tl~List U8, list.length tl % 2 == 0, z~
             have pieces_end tl z
             have groups_head tl z
         else
-            match tl
+            have tl == []
+            match z
                 []     -> auto
                 _ :: _ -> auto
 
