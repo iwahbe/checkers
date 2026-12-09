@@ -29,7 +29,7 @@ instance Applicative Io
     fn map2 g act1 act2
         bind act1 (\x -> bind act2 (\y -> pure (g x y)))
     # A loop of `bind`s: in constant stack, as the default can't be here.
-    fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> Io b), xs~s, r~Io (List b), r == monad.walk g xs []
+    fn traverse g xs
         monad.walk g xs []
     lemma traverse_def g xs
         proof
@@ -123,7 +123,7 @@ instance Applicative (IoResult e)
     fn map2 g mx my
         bind mx (\x -> bind my (\y -> pure (g x y)))
     # A loop of `bind`s, stopping at the first error.
-    fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> IoResult e b), xs~s, r~IoResult e (List b), r == monad.walk g xs []
+    fn traverse g xs
         monad.walk g xs []
     lemma traverse_def g xs
         proof

@@ -233,7 +233,7 @@ instance Applicative List
             have map2_assoc_bind g h xs ys zs
     # Each element's lists combined as it goes, last first: in constant
     # stack, as `map2` here runs at once.
-    fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> List b), xs~s, r~List (List b), r == collect (\fy fys -> map2 (\y ys -> y :: ys) fy fys) g (elems xs []) [[]]
+    fn traverse g xs
         collect (\fy fys -> map2 (\y ys -> y :: ys) fy fys) g (elems xs []) [[]]
     lemma traverse_def g xs
         proof
