@@ -3474,6 +3474,11 @@ impl Elab {
             self.instance_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_) | super::classes::Origin::InstDict(_))).then_some(*did);
             self.inst_fn_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_)));
             let mut cx = sig.cx.clone();
+            // Its type equations hold in its statement, as in its proof (#209).
+            let saved_givens = std::mem::take(&mut self.givens);
+            let mut env = cx.env.to_vec();
+            env.push(Val::var(cx.lvl()));
+            self.assume_sig_teqs(sig, &crate::core::Env::from(env));
             // The hypotheses are known while the conclusion is elaborated (M17).
             // They were elaborated with a (lemma-less) result in scope.
             let mut with_result = cx.clone();
@@ -3510,6 +3515,7 @@ impl Elab {
             self.iface = None;
             self.forall_ok -= 1;
             self.solve_deferred();
+            self.givens = saved_givens;
             self.lemma_stmts.insert(*did, (cx, ens.clone()));
             let spec = Spec {
                 preds: sig.preds.clone(),
@@ -3561,16 +3567,7 @@ impl Elab {
         self.cur_hyps.clear();
         // Its type equations hold in the body (#209).
         self.givens.clear();
-        let mut eqs: Vec<(Val, Val, String)> = sig.teqs.iter().map(|q| (eval(&self.g, &env, &q.lhs), eval(&self.g, &env, &q.rhs), q.text.clone())).collect();
-        let written = eqs.clone();
-        for t in &sig.ty_teqs {
-            let at = crate::core::Env::from(t.args.iter().map(|a| eval(&self.g, &env, a)).collect::<Vec<_>>());
-            eqs.push((eval(&self.g, &at, &t.q.lhs), eval(&self.g, &at, &t.q.rhs), t.q.text.clone()));
-        }
-        self.assume_teqs(eqs);
-        // The dictionaries its own equations make the same.
-        let dicts = self.clause_dict_teqs(&sig.cx, &written);
-        self.assume_dict_teqs(dicts);
+        self.assume_sig_teqs(sig, &env);
         for (k, p) in sig.preds.iter().enumerate().filter(|(_, p)| !p.is_post) {
             let v = self.stated(|| eval(&self.g, &env, &p.tm));
             if let Some((n, _)) = sig.hyps.iter().find(|(_, i)| *i == k) {
@@ -3578,6 +3575,20 @@ impl Elab {
             }
             sig.cx.assume(v);
         }
+    }
+
+    /// A signature's type equations, its own and its types' headers', as
+    /// givens, with the dictionaries its own equations make the same (#209).
+    fn assume_sig_teqs(&mut self, sig: &Sig, env: &crate::core::Env) {
+        let mut eqs: Vec<(Val, Val, String)> = sig.teqs.iter().map(|q| (eval(&self.g, env, &q.lhs), eval(&self.g, env, &q.rhs), q.text.clone())).collect();
+        let written = eqs.clone();
+        for t in &sig.ty_teqs {
+            let at = crate::core::Env::from(t.args.iter().map(|a| eval(&self.g, env, a)).collect::<Vec<_>>());
+            eqs.push((eval(&self.g, &at, &t.q.lhs), eval(&self.g, &at, &t.q.rhs), t.q.text.clone()));
+        }
+        self.assume_teqs(eqs);
+        let dicts = self.clause_dict_teqs(&sig.cx, &written);
+        self.assume_dict_teqs(dicts);
     }
 
     /// Every function's `decreasing` measure, before any body, so calls to
