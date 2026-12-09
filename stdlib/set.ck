@@ -1121,31 +1121,57 @@ fn ins x hx t -> u : Ord a, Hash a, x~a, hx~Nat, t~Node a, u~Node a
                 node l y (ins x hx r) hy
         _                 -> node Leaf x Leaf hx
 
+# A node counts its subtrees' elements and its own.
+lemma count_node l x r h : l~Node a, x~a, r~Node a, h~Nat
+    ensures count (node l x r h) == count l + count r + 1
+
+# `ins` at a branch whose priority is below `x`'s: the branch cut at `x`,
+# under `x`.
+lemma ins_cut x hx l y r n hy : Ord a, Hash a, x~a, hx~Nat, l~Node a, y~a, r~Node a, n~Nat, hy~Nat
+    ensures if prio_lt hy y hx x
+        ins x hx (Branch l y r n hy) == node (cut x (Branch l y r n hy)).lo x (cut x (Branch l y r n hy)).hi hx
+    else
+        True
+
+# `ins` at a branch, of an element before the branch's: into the left.
+lemma ins_left x hx l y r n hy : Ord a, Hash a, x~a, hx~Nat, l~Node a, y~a, r~Node a, n~Nat, hy~Nat
+    ensures if not (prio_lt hy y hx x) and le x y and not (le y x)
+        ins x hx (Branch l y r n hy) == node (ins x hx l) y r hy
+    else
+        True
+
+# `ins` at a branch, of an element after the branch's: into the right.
+lemma ins_right x hx l y r n hy : Ord a, Hash a, x~a, hx~Nat, l~Node a, y~a, r~Node a, n~Nat, hy~Nat
+    ensures if not (prio_lt hy y hx x) and not (le x y)
+        ins x hx (Branch l y r n hy) == node l y (ins x hx r) hy
+    else
+        True
+
 # Putting an element in gives a treap that has it.
 lemma ins_ok x t lo hi top : Ord a, Hash a, x~a, t~Node a, lo~Option a, hi~Option a, top~Option a,
                              ok t lo hi top, after lo x, before x hi, under x top
     ensures ok (ins x (hash x) t) lo hi top and has x (ins x (hash x) t)
     proof
         match t
-            Branch l y r _ hy ->
+            Branch l y r n hy ->
                 have refl y
                 have total x y
                 if below y x
                     have retop t lo hi top (Some x)
                     have split_ok x t lo hi (Some x)
-                    have ins x (hash x) t == node (cut x t).lo x (cut x t).hi (hash x)
+                    have ins_cut x (hash x) l y r n hy
                     have node_ok (cut x t).lo x (cut x t).hi lo hi top
                 else if le x y and le y x
                     have antisym x y
                 else if le x y
                     have below_total x y
                     have ins_ok x l lo (Some y) (Some y)
-                    have ins x (hash x) t == node (ins x (hash x) l) y r hy
+                    have ins_left x (hash x) l y r n hy
                     have node_ok (ins x (hash x) l) y r lo hi top
                 else
                     have below_total x y
                     have ins_ok x r (Some y) hi (Some y)
-                    have ins x (hash x) t == node l y (ins x (hash x) r) hy
+                    have ins_right x (hash x) l y r n hy
                     have node_ok l y (ins x (hash x) r) lo hi top
             _                 -> auto
 
@@ -1154,7 +1180,7 @@ lemma ins_same x t lo hi top : Ord a, Hash a, x~a, t~Node a, lo~Option a, hi~Opt
     ensures ins x (hash x) t == t
     proof
         match t
-            Branch l y r _ hy ->
+            Branch l y r n hy ->
                 have refl y
                 have total x y
                 have lt_asym x y
@@ -1165,11 +1191,11 @@ lemma ins_same x t lo hi top : Ord a, Hash a, x~a, t~Node a, lo~Option a, hi~Opt
                     auto
                 else if le x y
                     have ins_same x l lo (Some y) (Some y)
-                    have ins x (hash x) t == node (ins x (hash x) l) y r hy
+                    have ins_left x (hash x) l y r n hy
                     have node_same t lo hi top
                 else
                     have ins_same x r (Some y) hi (Some y)
-                    have ins x (hash x) t == node l y (ins x (hash x) r) hy
+                    have ins_right x (hash x) l y r n hy
                     have node_same t lo hi top
             _                 -> auto
 
@@ -1191,6 +1217,7 @@ lemma ins_has w x t lo hi top : Ord a, Hash a, w~a, x~a, t~Node a, lo~Option a, 
                         auto
                 else if le x y and le y x
                     have antisym x y
+                    have ins_same x t lo hi top
                 else if le x y
                     have ins_has w x l lo (Some y) (Some y)
                 else
@@ -1203,13 +1230,15 @@ lemma ins_count x t lo hi top : Ord a, Hash a, x~a, t~Node a, lo~Option a, hi~Op
     ensures count (ins x (hash x) t) == count t + 1
     proof
         match t
-            Branch l y r _ hy ->
+            Branch l y r n hy ->
                 have ok_bare t lo hi top
                 if below y x
                     have retop t lo hi top (Some x)
                     have split_ok x t lo hi (Some x)
                     have split_count x t
-                    have ins x (hash x) t == node (cut x t).lo x (cut x t).hi (hash x)
+                    have not (cut x t).found
+                    have ins_cut x (hash x) l y r n hy
+                    have count_node (cut x t).lo x (cut x t).hi (hash x)
                 else if le x y and le y x
                     have antisym x y
                 else if le x y
