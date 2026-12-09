@@ -2,7 +2,7 @@
 
 pub mod smt;
 
-use crate::core::{Lit, Tm};
+use crate::core::{Lit, Scope, Tm};
 use std::rc::Rc;
 use crate::diag::Diagnostic;
 use crate::elab::{Elab, ObKind, Obligation, Probe, ProbeKind, Vacuity, VacuityKind, WeakenRole};
@@ -1916,7 +1916,7 @@ fn known_calls(e: &Elab, o: &Obligation) -> Vec<crate::core::Val> {
 /// that a local is one of the arm's fields, every other arm `False`), as
 /// the equations it says, joined by `or`: `(som x) == (Som y _)`, each
 /// field the local is or `_`. `None` for any other fact.
-fn pattern_test(e: &Elab, names: &[crate::core::Name], t: &Tm) -> Option<String> {
+fn pattern_test<S: Scope + ?Sized>(e: &Elab, names: &S, t: &Tm) -> Option<String> {
     use crate::core::{CaseTm, Prim};
     let wk = &e.g.well_known;
     let is_con = |t: &Tm, c: Option<crate::core::ConId>| matches!(t, Tm::ConApp(k, v) if Some(*k) == c && v.is_empty());
@@ -1927,9 +1927,9 @@ fn pattern_test(e: &Elab, names: &[crate::core::Name], t: &Tm) -> Option<String>
         return None;
     }
     // `_` for a field no local is: a name past the context's.
-    let mut names = names.to_vec();
-    names.push(crate::core::Name::from("_"));
-    let lvl = names.len();
+    let blank = [crate::core::Name::from("_")];
+    let names = crate::core::Under(names, &blank);
+    let lvl = Scope::len(&names);
     let mut arms = Vec::new();
     for (c, n, b) in &ct.branches {
         if is_con(b, wk.false_con) {
@@ -1958,11 +1958,15 @@ fn pattern_test(e: &Elab, names: &[crate::core::Name], t: &Tm) -> Option<String>
 
 /// The facts in scope, as Checkers source, most recent last.
 fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
-    let names: Vec<crate::core::Name> = o.ctx.iter().map(|l| l.name.clone()).collect();
-    let lvl = o.ctx.len();
+    // Named as the counterexample names them: past the context, the
+    // goal's `forall` variables, which hide locals of their names.
+    let names = o.scope(&e.g);
+    let lvl = names.names.len();
     // `x >= 0` for a `Nat` local restates its type (#609): not shown.
-    let implied: Vec<String> =
-        o.ctx.iter().filter(|l| crate::core::is_nat(&e.g, &l.ty)).map(|l| format!("{} >= 0", l.name)).collect();
+    let implied: Vec<String> = (0..o.ctx.len())
+        .filter(|l| crate::core::is_nat(&e.g, &o.ctx[*l].ty))
+        .map(|l| format!("{} >= 0", crate::core::show_marked(&e.g, &names, &Tm::Var(lvl - 1 - l))))
+        .collect();
     let mut shown: Vec<String> = implied.clone();
     // A value a `let` holds is shown as its name: one the program names.
     let holds = o.let_holds_where(&e.g, |l| !l.name.starts_with('$'));

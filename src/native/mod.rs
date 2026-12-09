@@ -196,22 +196,15 @@ pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
     for f in &mut p.funcs[from..] {
         f.body = rc::forward_aliases(std::mem::replace(&mut f.body, lower::E::Erased));
     }
-    rc::infer_borrowed(&p.funcs, from, &mut p.borrowed, &fields_of);
-    let rets: Vec<usize> = p.funcs.iter().map(|f| f.rets).collect();
-    let rets = |f: u32| rets[f as usize];
-    let to = p.funcs.len();
-    for (i, f) in p.funcs[from..].iter_mut().enumerate() {
-        rc::function((from + i) as u32, f, &fields_of, &p.borrowed, &rets);
-    }
-    // A closure's code takes its arguments owned: a function with borrowed
-    // parameters made a closure (as a value, or as `main`) is entered
-    // through one that drops them after the call.
+    // The functions made closures (as values, or as `main`): a closure's
+    // code takes its arguments owned, and a call of it in tail position
+    // stays one (§14), so each of these owns its parameters.
     let mut closures = Vec::new();
     if let Some(lower::DefShape::Fn { func, .. }) = p.defs.get(&p.main) {
         closures.push(*func);
     }
     let mut values = Vec::new();
-    for f in &p.funcs[from..to] {
+    for f in &p.funcs[from..] {
         rc::closures_in(&f.body, &mut values, &mut closures);
     }
     for d in values {
@@ -219,6 +212,14 @@ pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
             closures.push(*func);
         }
     }
+    rc::infer_borrowed(&p.funcs, from, &mut p.borrowed, &fields_of, &closures);
+    let rets: Vec<usize> = p.funcs.iter().map(|f| f.rets).collect();
+    let rets = |f: u32| rets[f as usize];
+    for (i, f) in p.funcs[from..].iter_mut().enumerate() {
+        rc::function((from + i) as u32, f, &fields_of, &p.borrowed, &rets);
+    }
+    // One compiled before, with borrowed parameters, made a closure only
+    // now, is entered through code that drops them after the call.
     for i in closures {
         if let (Some(b), false) = (p.borrowed.get(&i), p.entries.contains_key(&i)) {
             let e = rc::owned_entry(i, &p.funcs[i as usize], b);
