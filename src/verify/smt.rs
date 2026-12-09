@@ -450,6 +450,24 @@ impl Focus {
 /// arguments give equal applications at once. A condition applying a
 /// recursive function is left as it is: Z3 can't split there.
 ///
+/// Z3 asserts a case's body as soon as its conditions hold only where the
+/// body applies no function of a `define-funs-rec` (the case is immediate,
+/// `immediate`); it holds back every other case, assuming it doesn't hold,
+/// until an unsat core names that assumption, and then lets one held-back
+/// case go at a time. Where no case of a recursive definition is immediate
+/// (`walk g xs`, whose empty case is an instance's `start []`), "one of its
+/// cases holds" contradicts those assumptions at every application, so each
+/// unsat core names the cases of some application and Z3 lets them go, one
+/// at a time, at the applications each unfolding makes, without end: a goal
+/// one unfolding away was `unknown` at every work limit. Which group a
+/// function is in doesn't matter: Z3 looks for every `define-funs-rec`'s
+/// functions. So in a definition with no immediate case, the applications
+/// of functions Z3 expands at once and completely anyway (`eager`: one case,
+/// no recursion, and applying only such functions) apply their copies
+/// instead, where that makes a case immediate. Elsewhere they are kept:
+/// holding back a case that applies one, Z3 unfolds less, and std's proofs
+/// took more work where every such case was immediate.
+///
 /// A recursive call under a condition Z3 can't split (one applying a
 /// recursive function, through any number of calls) is in the case of the
 /// conditions above it, and Z3 unfolds the call whenever that case's guard
@@ -500,11 +518,28 @@ fn definitions(group: &[(&str, &str, &str)], cache: Option<&RefCell<Rewritten>>,
     let mut recursive = vec![false; group.len()];
     // Applies no recursive function, through any number of calls.
     let mut clean = vec![false; group.len()];
+    // Z3 makes it one case, which it expands wherever it is applied, and
+    // applies only such functions: it expands its applications at once and
+    // completely.
+    let mut eager = vec![false; group.len()];
     // Dependencies first.
     for scc in &sccs {
         for &k in scc {
             recursive[k] = scc.len() > 1 || calls[k].contains(&k);
             clean[k] = !recursive[k] && calls[k].iter().all(|&j| clean[j]);
+            eager[k] = clean[k] && calls[k].iter().all(|&j| eager[j]) && {
+                let (name, _, body) = group[k];
+                match cache.and_then(|c| c.borrow().one_case.get(name).copied()) {
+                    Some(one) => one,
+                    None => {
+                        let one = super::parse_sx(body).pop().is_some_and(|x| !splits(&x, &index));
+                        if let Some(c) = cache {
+                            c.borrow_mut().one_case.insert(name.to_string(), one);
+                        }
+                        one
+                    }
+                }
+            };
         }
     }
     let mut used = vec![false; group.len()];
@@ -524,10 +559,18 @@ fn definitions(group: &[(&str, &str, &str)], cache: Option<&RefCell<Rewritten>>,
                 return (b.0, b.1);
             }
             let Some(mut x) = super::parse_sx(body).pop() else { return (head.to_string(), body.to_string()) };
-            // Only a definition Z3 would make one case.
             let mut names = BTreeSet::new();
+            // Only a definition Z3 would make one case.
             if calls[k].iter().any(|&j| clean[j]) && !splits(&x, &index) {
                 x = cond_copies(&x, &index, &clean, &mut names);
+            }
+            if calls[k].iter().any(|&j| eager[j]) && !immediate(&x, &index) {
+                let mut more = BTreeSet::new();
+                let y = eager_copies(&x, &index, &eager, &mut more);
+                if immediate(&y, &index) {
+                    x = y;
+                    names.extend(more);
+                }
             }
             let own: HashSet<usize> = (0..group.len()).filter(|&j| component[j] == component[k]).collect();
             let mut extra = Vec::new();
@@ -638,6 +681,9 @@ pub struct Rewritten {
     bodies: HashMap<String, (String, String, Vec<String>)>,
     /// A function's copy, by its name.
     copies: HashMap<String, String>,
+    /// Whether Z3 makes a function that doesn't recurse one case, by its
+    /// name (`eager`).
+    one_case: HashMap<String, bool>,
     /// The symbols a body names, by its function's name.
     symbols: HashMap<String, Rc<Vec<String>>>,
 }
@@ -670,6 +716,47 @@ fn cond_copies(x: &Sx, index: &HashMap<&str, usize>, clean: &[bool], names: &mut
         }
         Sx::List(items) => Sx::List(items.iter().map(|y| cond_copies(y, index, clean, names)).collect()),
         Sx::Atom(_) => x.clone(),
+    }
+}
+
+/// Does Z3 make some case of the definition `x` immediate: one whose body,
+/// with the `ite`s it splits on decided (`splits`), applies no function of
+/// the group? It asserts such a case's body as soon as its conditions hold,
+/// and holds back each other case until an unsat core names it.
+fn immediate(x: &Sx, index: &HashMap<&str, usize>) -> bool {
+    match x {
+        Sx::Atom(a) => !index.contains_key(a.trim_matches('|')),
+        Sx::List(items) if is_binder(items) => !names_any(x, index),
+        Sx::List(items) if items.len() == 4 && matches!(&items[0], Sx::Atom(a) if a == "ite") => {
+            if names_any(&items[1], index) || !(names_any(&items[2], index) || names_any(&items[3], index)) {
+                !names_any(x, index)
+            } else {
+                immediate(&items[2], index) || immediate(&items[3], index)
+            }
+        }
+        Sx::List(items) => items.iter().all(|y| immediate(y, index)),
+    }
+}
+
+/// Does `x` name a function of the group, binders' insides too?
+fn names_any(x: &Sx, index: &HashMap<&str, usize>) -> bool {
+    match x {
+        Sx::Atom(a) => index.contains_key(a.trim_matches('|')),
+        Sx::List(items) => items.iter().any(|y| names_any(y, index)),
+    }
+}
+
+/// `x` with each application of an `eager` function of the group, outside
+/// `lambda`s and quantifiers, applying its copy instead. `names` gathers
+/// those functions.
+fn eager_copies(x: &Sx, index: &HashMap<&str, usize>, eager: &[bool], names: &mut BTreeSet<String>) -> Sx {
+    match x {
+        Sx::Atom(a) => match index.get(a.trim_matches('|')) {
+            Some(&k) if eager[k] => renamed(x, index, names),
+            _ => x.clone(),
+        },
+        Sx::List(items) if is_binder(items) => x.clone(),
+        Sx::List(items) => Sx::List(items.iter().map(|y| eager_copies(y, index, eager, names)).collect()),
     }
 }
 
