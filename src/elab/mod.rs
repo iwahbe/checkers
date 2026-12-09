@@ -1127,6 +1127,14 @@ pub struct Elab {
     /// Elaborating a `check` (§5.3: it may not call `partial` code).
     pub in_check: bool,
     pub calls: Vec<CallRec>,
+    /// A use of an instance's dictionary of this module in a proof or a
+    /// type, by where it is (its caller and span): the definition used
+    /// with it (§9.8).
+    pub ghost_dict_uses: HashMap<(DefId, Span), DefId>,
+    /// Every definition's references, of every module checked so far, each
+    /// with where it is: whether a definition relies on a class's lemmas
+    /// (`relies_on_lemmas`).
+    pub def_refs: HashMap<DefId, Vec<(DefId, Span)>>,
     /// Definitions whose bodies are being elaborated in this module (termination groups).
     pub module_fns: Vec<DefId>,
     pub obligations: Vec<Obligation>,
@@ -1639,6 +1647,8 @@ impl Elab {
             cur_fn: None,
             in_check: false,
             calls: Vec::new(),
+            ghost_dict_uses: HashMap::new(),
+            def_refs: HashMap::new(),
             module_fns: Vec::new(),
             obligations: Vec::new(),
             probes: Vec::new(),
