@@ -155,7 +155,41 @@ pub enum Prim {
     /// `forall x y : …, p` (#632): its one argument is a Π over the
     /// variables whose body is the `Bool` (premises implying the
     /// conclusion). Only in specifications; never evaluated or compiled.
-    Forall,
+    Forall(Bound),
+}
+
+/// Where a `forall`'s variables are bound in the source: the module, and
+/// where each name starts, for naming them in diagnostics (§6 rule 8). Like
+/// `Pos`, it never takes part in comparing, hashing, showing or caching
+/// terms.
+#[derive(Clone, Default)]
+pub struct Bound(Option<Rc<(Rc<str>, Vec<u32>)>>);
+
+impl Bound {
+    pub fn new(module: &str, at: Vec<u32>) -> Bound {
+        Bound(Some(Rc::new((module.into(), at))))
+    }
+
+    /// Where its `k`th variable is bound, if in `module`'s source.
+    pub fn at(&self, module: &str, k: usize) -> Option<u32> {
+        self.0.as_ref().filter(|b| &*b.0 == module).and_then(|b| b.1.get(k).copied())
+    }
+}
+
+impl PartialEq for Bound {
+    fn eq(&self, _: &Bound) -> bool {
+        true
+    }
+}
+
+impl std::hash::Hash for Bound {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
+impl std::fmt::Debug for Bound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("_")
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -3368,6 +3402,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
                         Prim::Len => "len".into(),
                         Prim::Index => "index".into(),
                         Prim::Neg => "negate".into(),
+                        Prim::Forall(_) => "forall".into(),
                         other => format!("{other:?}").to_lowercase(),
                     };
                     let s = format!(
