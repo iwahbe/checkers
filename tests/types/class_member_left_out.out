@@ -18,6 +18,6 @@ error[E0376]: function `pinned` can't take the class's parameter `f` as a `ghost
 10 |     fn pinned v f -> r : v~f Int, f~ghost Type, r~Int
    |                            ----- `f` is applied to a type here
    |                                   ^^^^^^^^^^^^ `f` isn't a `Type`
-   = help: `v`'s type mentions `f`, which tells a use the instance: leave out the parameter `f`
+   = help: take `f` at its kind, `f~ghost (Type -> Type)`, or leave it out: `v`'s type mentions `f`, which tells a use the instance
 
 class_member_left_out.ck: 3 errors, 0 warnings
