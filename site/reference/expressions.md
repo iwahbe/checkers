@@ -69,7 +69,7 @@ From highest precedence to lowest:
 
 **Comparisons** can't be chained: `a < b < c` is E0109; write `a < b and b < c`. `<`, `<=`, `>`, `>=` compare numbers, and any type with an `Ord` instance.
 
-**Equality.** `==` and `!=` compare two values of the same type structurally: numbers, strings, bytes, arrays, and enums, records, lists and tuples whose parts compare. In code that runs, a function, an action, a capability, a cown, a future, a file or a process handle can't be compared, nor can a value that contains one (E0263); a generic function that compares values of its type parameter can't be given such a type (E0264). In specifications (predicates, invariants, lemmas) `==` is logical equality and works on every type.
+**Equality.** `==` and `!=` compare two values of the same type structurally: numbers, strings, bytes, arrays, and enums, records, lists and tuples whose parts compare. In code that runs, a function, an action, a capability, a cown, a future, a file or a process handle can't be compared, nor can a value that contains one (E0263). Generic code compares values of a type it doesn't know only with the clause `Eq` on that type (`fn contains xs x -> r : Eq a, xs~List a, x~a, r~Bool`); `Ord a` gives it too. A type has `Eq` when its values compare, without an instance: it is found from its parts. Another module's abstract type has it only where its module declares `instance Eq T` ([Classes](classes.md)). In specifications (predicates, invariants, lemmas) `==` is logical equality and works on every type, and `Eq` holds of every type there.
 
 ```checkers,compile_fail,E0263
 fn same f g -> b : f~(Int -> Int), g~(Int -> Int), b~Bool

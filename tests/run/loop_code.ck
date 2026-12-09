@@ -18,7 +18,7 @@ fn walk xs ys i -> r : xs~Bytes, ys~Bytes, i~Nat, i <= len xs, r~Nat
     decreasing len xs - i
     if i < len xs and i < len ys and xs[i] == ys[i] then walk xs ys (i + 1) else i
 
-fn same xs ys i -> r : xs~Array a, ys~Array a, i~Nat, i <= len xs, r~Nat
+fn same xs ys i -> r : Eq a, xs~Array a, ys~Array a, i~Nat, i <= len xs, r~Nat
     decreasing len xs - i
     if i < len xs and i < len ys and xs[i] == ys[i] then same xs ys (i + 1) else i
 

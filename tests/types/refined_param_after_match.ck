@@ -13,7 +13,7 @@ fn each xs p -> r : xs~List Int, p~(y~Int -> Bool, mem xs y), r~Bool
         []        -> True
         x :: rest -> p x and each rest p
 
-fn mem_of xs y -> r : xs~List a, y~a, r~Bool
+fn mem_of xs y -> r : Eq a, xs~List a, y~a, r~Bool
     match xs
         []        -> False
         x :: rest -> x == y or mem_of rest y

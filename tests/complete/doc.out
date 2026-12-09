@@ -7,6 +7,7 @@ replaces 1:68-1:70
   Bytes              function        
   Char               function        
   Cons               constructor     
+  Eq                 type            
   Err                constructor     
   False              constructor     
   Functor            type            
@@ -100,10 +101,10 @@ replaces 5:14-5:14
   append_assoc       lemma           export lemma append_assoc xs ys zs : xs~List a, ys~List a, zs~List a  (documented)
   append_nil         lemma           export lemma append_nil xs : xs~List a  (documented)
   bag_append         lemma           export lemma bag_append xs ys : xs~List a, ys~List a  (documented)
-  contains           function        export transparent fn contains xs x -> r : xs~List a, x~a, r~Bool  (documented)
+  contains           function        export transparent fn contains xs x -> r : Eq a, xs~List a, x~a, r~Bool  (documented)
   contains_append    lemma           export lemma contains_append xs ys y : xs~List a, ys~List a, y~a  (documented)
   contains_reverse   lemma           export lemma contains_reverse xs y : xs~List a, y~a  (documented)
-  count              function        export transparent fn count x xs -> n : x~a, xs~List a, n~Nat  (documented)
+  count              function        export transparent fn count x xs -> n : Eq a, x~a, xs~List a, n~Nat  (documented)
   drop               function        export transparent fn drop n xs -> ys : n~Nat, xs~List a, ys~List a,  (documented)
   drop_append        lemma           export lemma drop_append xs ys : xs~List a, ys~List a  (documented)
   drop_append_past   lemma           export lemma drop_append_past n xs ys : n~Nat, xs~List a, ys~List a, n >= length xs  (documented)
@@ -129,7 +130,7 @@ replaces 5:14-5:14
   map_id             lemma           export lemma map_id xs : xs~List a  (documented)
   max_of             function        export transparent fn max_of xs -> m : xs~List Nat, m~Nat  (documented)
   max_of_cons        lemma           export lemma max_of_cons x xs : x~Nat, xs~List Nat  (documented)
-  perm               function        export transparent fn perm xs ys -> r : xs~List a, ys~List a, r~Bool  (documented)
+  perm               function        export transparent fn perm xs ys -> r : Eq a, xs~List a, ys~List a, r~Bool  (documented)
   perm_middle        lemma           export lemma perm_middle xs y ys : xs~List a, y~a, ys~List a  (documented)
   reverse            function        export transparent fn reverse xs -> ys : xs~List a, ys~List a  (documented)
   reverse_cons_append lemma           export lemma reverse_cons_append acc x rest : acc~List a, x~a, rest~List a  (documented)
@@ -141,7 +142,7 @@ replaces 5:14-5:14
   sorted_by          function        export transparent fn sorted_by le xs -> r : le~(a -> a -> Bool), xs~List a, r~Bool  (documented)
   take               function        export transparent fn take n xs -> ys : n~Nat, xs~List a, ys~List a,  (documented)
   take_drop          lemma           export lemma take_drop n xs : n~Nat, xs~List a  (documented)
-  unique             function        export transparent fn unique xs -> r : xs~List a, r~Bool  (documented)
+  unique             function        export transparent fn unique xs -> r : Eq a, xs~List a, r~Bool  (documented)
   unique_cons        lemma           export lemma unique_cons x xs : x~a, xs~List a, not (contains xs x), unique xs  (documented)
   unique_reverse     lemma           export lemma unique_reverse xs : xs~List a, unique xs  (documented)
   unique_split       lemma           export lemma unique_split xs y ys : xs~List a, y~a, ys~List a, unique (xs ++ (y :: ys))  (documented)

@@ -505,6 +505,9 @@ pub struct Deferred {
     pub owner: Option<DefId>,
     /// The type equations that hold there (#209).
     pub givens: Vec<tyeq::Given>,
+    /// The context there, for `==`'s `Eq` (#1274): the dictionaries in
+    /// scope.
+    pub scope: Option<Cx>,
     /// A number literal's context and value: a type it is given later (by a
     /// use of a value holding it, `let xs = [0]` then `xs` as a `List Pos`)
     /// that is a refinement alias is one it must satisfy (§7.1).
@@ -554,7 +557,7 @@ pub enum OpClass {
 }
 
 /// A use of a generic function in compiled code: its type parameters'
-/// arguments, for #614 (b).
+/// arguments, for the descriptors it needs (#170).
 #[derive(Clone)]
 pub struct Inst {
     pub caller: Option<DefId>,
@@ -567,20 +570,6 @@ pub struct Inst {
     /// whose descriptors the caller is given (`Cx::described`).
     pub described: Vec<usize>,
     pub span: Span,
-}
-
-/// A type a function compares values of with `==` that its callers
-/// decide (#614 b): a type parameter `a`, a type constructor parameter
-/// applied (`f Int`), a class's type at one (`C.Name a`). Each use must
-/// give it a type that compares.
-#[derive(Clone)]
-pub struct CmpReq {
-    /// The type, in the context of the function's first `n` binders.
-    pub ty: Tm,
-    pub n: usize,
-    /// The function that compares it, and the type as written there.
-    pub root: DefId,
-    pub shown: String,
 }
 
 /// Why a function's type parameter must be described (#170): the function
@@ -1162,6 +1151,11 @@ pub struct Elab {
     /// The context an instance needed and didn't find, while a dictionary
     /// was looked for: the class, the types, and the instance as written.
     pub ctx_missing: Option<(TyId, Vec<Val>, String)>,
+    /// The type `Eq` was looked for and not found, innermost first, and
+    /// why (#1274).
+    pub(super) eq_missing: Option<(Val, eq::Bad)>,
+    /// The prelude's `Eq` (#1274), once declared.
+    pub eq_tid: Option<TyId>,
     /// Calls of a template's tag outside a template (#126), by module and
     /// span: the help a type error there gets.
     pub tag_calls: HashMap<(String, u32, u32), String>,
@@ -1255,9 +1249,6 @@ pub struct Elab {
     /// specification, a proof or an erased argument, in order: the use a
     /// usage error (E0403) points at.
     pub ghost_uses: HashMap<(DefId, String), Vec<Span>>,
-    /// Types its callers decide that each function compares with `==` in
-    /// compiled code (#614 b).
-    pub eq_reqs: HashMap<DefId, Vec<CmpReq>>,
     /// The type parameters each function needs described (#170): the
     /// function its requirement comes from, and the parameter's name there.
     pub desc_reqs: HashMap<DefId, BTreeMap<usize, EqReq>>,
@@ -1659,6 +1650,8 @@ impl Elab {
             observed: Vec::new(),
             in_tag: false,
             ctx_missing: None,
+            eq_missing: None,
+            eq_tid: None,
             tag_calls: HashMap::new(),
             decl_table: HashMap::new(),
             dead: Vec::new(),
@@ -1709,7 +1702,6 @@ impl Elab {
             in_erased: 0,
             in_have: 0,
             ghost_uses: HashMap::new(),
-            eq_reqs: HashMap::new(),
             desc_reqs: HashMap::new(),
             dicts_to_describe: Vec::new(),
             insts: Vec::new(),

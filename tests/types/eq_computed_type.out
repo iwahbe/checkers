@@ -28,10 +28,10 @@ error[E0263]: `==` can't compare `AnyValue`: its field `v` has type `t`, compute
 32 |     x == y
    |     ^^^^^^ has type `AnyValue`
 
-error[E0264]: `same` compares values of type `a` with `==`, so `a` can't be `ByField`: its field `v` has type `pick b`, computed from its field `b`, so whether that is a function can't be known
+error[E0284]: no instance of `Eq` for `ByField`: its field `v` has type `pick b`, computed from its field `b`, so whether that is a function can't be known
   --> eq_computed_type.ck:39:5
    |
 39 |     same x y
-   |     ^^^^ `a` is `ByField` here
+   |     ^^^^ needs `Eq ByField`
 
 eq_computed_type.ck: 6 errors, 0 warnings

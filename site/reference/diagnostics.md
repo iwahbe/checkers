@@ -81,8 +81,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0260` | a `check` is false |
 | `E0261` | a `check` stopped with a run-time error |
 | `E0262` | a refinement gained through a type argument of an existing value (`List Int` as `List Nat`) |
-| `E0263` | `==` or `!=` on functions, or on values that may contain them |
-| `E0264` | a generic function that compares its type parameter's values given a function type |
+| `E0263` | `==` or `!=` on values that may not compare: functions, values that may contain them, a type without `Eq` |
 | `E0270` | a `comptime` argument that depends on a run-time value |
 | `E0271` | a function with `comptime` parameters not called with all its arguments |
 | `E0272` | `comptime` on a `partial` function or a lemma |
@@ -182,6 +181,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `W022` | an arm or branch no value reaches: the facts there contradict each other |
 | `W023` | a constructor nothing reachable builds |
 | `W024` | a field nothing reachable reads |
+| `W025` | an `instance Eq` for a type that isn't abstract: its fields already give it `Eq` |
 | `W030` | a documentation link that names nothing |
 | `W031` | a documentation link to something that isn't exported |
 | `W032` | a diagnostic in a documentation code block |

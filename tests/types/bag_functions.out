@@ -1,25 +1,25 @@
-error[E0264]: `bag.of` compares values of type `a` with `==`, so `a` can't be `Int -> Int`: it is a function type
+error[E0284]: no instance of `Eq` for `Int -> Int`: it is a function type
  --> bag_functions.ck:9:5
   |
 9 |     bag.of [f]
-  |     ^^^^^^ `a` is `Int -> Int` here
+  |     ^^^^^^ needs `Eq (Int -> Int)`
 
-error[E0264]: `bag.count` compares values of type `a` with `==`, so `a` can't be `Int -> Int`: it is a function type
+error[E0284]: no instance of `Eq` for `Int -> Int`: it is a function type
   --> bag_functions.ck:12:5
    |
 12 |     bag.count f b
-   |     ^^^^^^^^^ `a` is `Int -> Int` here
+   |     ^^^^^^^^^ needs `Eq (Int -> Int)`
 
-error[E0264]: `bag.sum` compares values of type `t` with `==`, so `t` can't be `Int -> Int`: it is a function type
+error[E0284]: no instance of `Eq` for `Int -> Int`: it is a function type
   --> bag_functions.ck:15:5
    |
 15 |     bag.sum a b
-   |     ^^^^^^^ `t` is `Int -> Int` here
+   |     ^^^^^^^ needs `Eq (Int -> Int)`
 
-error[E0264]: `twice` compares values of type `a` with `==` (through `bag.of`), so `a` can't be `Int -> Int`: it is a function type
+error[E0284]: no instance of `Eq` for `Int -> Int`: it is a function type
   --> bag_functions.ck:22:5
    |
 22 |     twice f
-   |     ^^^^^ `a` is `Int -> Int` here
+   |     ^^^^^ needs `Eq (Int -> Int)`
 
 bag_functions.ck: 4 errors, 0 warnings
