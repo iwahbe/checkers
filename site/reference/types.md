@@ -300,6 +300,7 @@ A `comptime` parameter must be known when the program is compiled; calls with it
 The prelude is in scope in every module. Besides the types above, it has:
 
 - the function `not` on `Bool`;
+- the function `the t x`, which is `x` as a value of type `t`: it gives a value whose type nothing else tells its type, as `the (Option Int) None` does ([Classes](classes.md#classes-of-several-types));
 - `len e`, the length of a `String` (in characters), an `Array` or a `List`: a built-in operator written like a function, which must be applied (E0214) and can't be passed as a value (write `\x -> len x`);
 - the classes `Ord`, `Add`, `Sub`, `Mul`, `Neg`, `Monoid` and `Functor`, with their instances for its types ([Classes](classes.md#the-prelude-s-classes));
 - the operators, whose meanings are in [Expressions](expressions.md#operators).

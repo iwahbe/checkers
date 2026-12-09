@@ -3,28 +3,28 @@ error[E0368]: lemma `by_calls` doesn't mention the class's parameter `f`
    |
 10 |     lemma by_calls g x y : g~(a -> b -> c), x~a, y~b
    |           ^^^^^^^^ no parameter's type mentions `f`
-   = help: a use of `by_calls` must tell which instance of `Zips f` it means: give one of its parameters a type that mentions `f`: `px~f a, py~f b, px == pure x, py == pure y` take the values of `pure x` and `pure y` as parameters (`f` takes a type, so it can't be taken itself as `f~ghost Type`)
+   = help: a use of `by_calls` must tell which instance of `Zips f` it means: take `f` itself as a parameter `f~ghost (Type -> Type)`, and give the values of `pure x` and `pure y` their types with `the`: `the (f a) (pure x)` and `the (f b) (pure y)`
 
 error[E0368]: function `by_default` doesn't mention the class's parameter `f`
   --> class_unmentioned_param.ck:12:8
    |
 12 |     fn by_default x y -> r : x~a, y~b, r~Bool
    |        ^^^^^^^^^^ neither its parameters' types nor its result's mention `f`
-   = help: a use of `by_default` must tell which instance of `Zips f` it means: give one of its parameters, or its result, a type that mentions `f`: `px~f a, py~f b, px == pure x, py == pure y` take the values of `pure x` and `pure y` as parameters (`f` takes a type, so it can't be taken itself as `f~ghost Type`)
+   = help: a use of `by_default` must tell which instance of `Zips f` it means: take `f` itself as a parameter `f~ghost (Type -> Type)`, and give the values of `pure x` and `pure y` their types with `the`: `the (f a) (pure x)` and `the (f b) (pure y)`
 
 error[E0368]: lemma `by_one` doesn't mention the class's parameter `f`
   --> class_unmentioned_param.ck:14:11
    |
 14 |     lemma by_one x : x~a
    |           ^^^^^^ no parameter's type mentions `f`
-   = help: a use of `by_one` must tell which instance of `Zips f` it means: give one of its parameters a type that mentions `f`: `px~f a, px == pure x` takes the value of `pure x` as a parameter (`f` takes a type, so it can't be taken itself as `f~ghost Type`)
+   = help: a use of `by_one` must tell which instance of `Zips f` it means: take `f` itself as a parameter `f~ghost (Type -> Type)`, and give the value of `pure x` its type with `the`: `the (f a) (pure x)`
 
 error[E0368]: function `arity` doesn't mention the class's parameter `f`
   --> class_unmentioned_param.ck:16:8
    |
 16 |     fn arity -> n : n~Int
    |        ^^^^^ neither its parameters' types nor its result's mention `f`
-   = help: a use of `arity` must tell which instance of `Zips f` it means: give one of its parameters, or its result, a type that mentions `f`, e.g. `v~f a` (`f` takes a type, so it can't be taken itself as `f~ghost Type`)
+   = help: a use of `arity` must tell which instance of `Zips f` it means: give one of its parameters, or its result, a type that mentions `f`, e.g. `v~f a`, or take `f` itself as a parameter `f~ghost (Type -> Type)`
 
 error[E0368]: function `zero` doesn't mention the class's parameter `t`
   --> class_unmentioned_param.ck:20:8

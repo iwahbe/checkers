@@ -135,7 +135,7 @@ impl Elab {
     /// equation binds, and those it fixes), `e`'s sides if it may be a type
     /// equation: a side that is a type by how it is written (a type's name,
     /// a class's type `C.Name`, a name the constraints `cs` give the type
-    /// `Type`, a function type, a tuple of types). `teq_sides_at` decides.
+    /// `Type` or another kind, a function type, a tuple of types). `teq_sides_at` decides.
     pub fn teq_sides<'a>(&self, cs: &[Constraint], e: &'a Expr) -> Option<(&'a Expr, &'a Expr)> {
         let ExprKind::Binary(Op::EqEq, a, b) = &e.kind else { return None };
         (self.type_like(cs, a) || self.type_like(cs, b)).then_some((&**a, &**b))
@@ -155,7 +155,7 @@ impl Elab {
             // `C.Name`: a class's type.
             ExprKind::Field(q, name) => self.class_named(q, None).is_some_and(|t| self.class_defs[&t].types().contains(&name.name)),
             ExprKind::Var(n) => cs.iter().any(|c| match c {
-                Constraint::Typed { name, ty, .. } => name.name == *n && matches!(&ty.kind, ExprKind::Con(t) if t == "Type"),
+                Constraint::Typed { name, ty, .. } => name.name == *n && super::decls::is_kind(ty),
                 _ => false,
             }),
             ExprKind::Arrow(..) => true,
@@ -164,11 +164,15 @@ impl Elab {
         }
     }
 
-    /// Elaborate a type equation's sides in `cx`, as types: `None` (with
-    /// E0295) if one side is a type parameter the other contains.
+    /// Elaborate a type equation's sides in `cx`, as types, or as type
+    /// constructors of one kind (`f == Option`): `None` (with E0295) if one
+    /// side is a type parameter the other contains.
     pub fn elab_teq(&mut self, cx: &mut Cx, e: &Expr, a: &Expr, b: &Expr) -> Option<(Tm, Tm)> {
-        let l = self.elab_type(cx, a);
-        let r = self.elab_type(cx, b);
+        let (l, lk) = self.elab_type_former(cx, a, true);
+        let (r, rk) = self.elab_type_former(cx, b, true);
+        if !matches!(lk, Val::Error) && !matches!(rk, Val::Error) {
+            self.unify_at(cx, &lk, &rk, b.span, "this");
+        }
         let (lv, rv) = (self.eval(cx, &l), self.eval(cx, &r));
         for (x, y, xs) in [(&lv, &rv, a), (&rv, &lv, b)] {
             if let Val::Neutral(Head::Var(v), sp) = force_meta(&self.g, x.clone()) {
