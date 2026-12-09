@@ -54,6 +54,11 @@ impl Elab {
                         Tm::Con(c) => Some(self.g.cons[c.0 as usize].ty),
                         _ => None,
                     };
+                    // Never compiled: what it is asked for (§9.8).
+                    let logic = self.in_spec > 0 || self.in_proof > 0 || self.in_erased > 0 || self.in_have > 0;
+                    if let (true, true, Tm::Def(d)) = (logic, self.inst_reqs.len() > asked, t.head()) {
+                        self.inst_reqs[asked].ghost_of = Some(*d);
+                    }
                     if let (true, Some(tid)) = (self.inst_reqs.len() > asked, of_type) {
                         if self.g.tys[tid.0 as usize].dicts > 0 {
                             self.inst_reqs[asked].of_type = Some(tid);
