@@ -894,7 +894,22 @@ fn ends_everywhere(e: &Elab, obs: &[&Obligation]) {
     let all: Vec<&Obligation> = cands.iter().flat_map(|(_, v)| v.iter()).collect();
     let user = &all[0].module;
     let defs = smt::Defs::default();
-    let answers = ask_produced(all.len(), |k| smt::Builder::new(e, user).sharing(&defs).query(all[k]).ok().map(|q| q.text), |_, _| {});
+    // Each query without what is given last (`solve`) first, then, where
+    // that proves nothing and it leaves something out, the full query.
+    let queries: Vec<Option<smt::Query>> = all.iter().map(|o| smt::Builder::new(e, user).sharing(&defs).query(o).ok()).collect();
+    let mut answers = ask_all(&queries.iter().map(|q| q.as_ref().map(|q| q.lean_text())).collect::<Vec<_>>());
+    let full: Vec<Option<&str>> = queries
+        .iter()
+        .zip(&answers)
+        .map(|(q, a)| q.as_ref().filter(|q| q.leaves_out() && !matches!(a, Some(Answer::Unsat))).map(|q| q.text.as_str()))
+        .collect();
+    if full.iter().any(Option::is_some) {
+        for (k, a) in ask_all(&full).into_iter().enumerate() {
+            if full[k].is_some() {
+                answers[k] = a;
+            }
+        }
+    }
     let mut k = 0;
     let mut set = e.ends_everywhere.lock().unwrap_or_else(|e| e.into_inner());
     for (d, v) in &cands {
@@ -1204,19 +1219,23 @@ fn solve(
     // parallel: each query's first ask (step 1) as soon as it is made.
     let defs = smt::Defs::default();
     let queries: RefCell<Vec<Result<smt::Query, smt::Outside>>> = RefCell::new(Vec::with_capacity(obs.len()));
-    // The postconditions of calls in reflected bodies (#343) are given last:
-    // most goals need none of them, and their axioms make Z3 search more in
-    // every query. Steps 1 to 6 ask the query without them (the full query
-    // where there are none): `unsat` is a proof, as from any weaker query;
-    // where there are some, a model may break them, so `sat` is no
+    // The postconditions of calls in reflected bodies (#343) and tables'
+    // elements (#638) are given last: most goals need none of them, their
+    // axioms make Z3 search more in every query, and a table's elements cost
+    // Z3 work to take in, a large table's more than the first query's
+    // limit. Steps 1 to 6 ask the query without them (the full query where
+    // there are none): `unsat` is a proof, as from any weaker query; where
+    // there are some, a model may break them, so `sat` is no
     // counterexample, and the full query decides (6b).
     fn lean_of(q: &smt::Query) -> &str {
-        q.without_bodies.as_deref().unwrap_or(&q.text)
+        q.lean_text()
     }
-    // 1. Everything, with a small work limit (#639): most goals need little
-    //    work, and this query's answer is final either way: `unsat` is a
-    //    proof, `sat` a real counterexample.
-    // Whether each query has postconditions of calls in reflected bodies.
+    // 1. Everything but what is given last, with a small work limit (#639):
+    //    most goals need little work, and this query's answer is final
+    //    either way where it leaves nothing out: `unsat` is a proof, `sat` a
+    //    real counterexample.
+    // Whether each query has postconditions of calls in reflected bodies,
+    // or tables' elements.
     let bodies: RefCell<Vec<bool>> = RefCell::new(Vec::with_capacity(obs.len()));
     let dump = std::env::var_os("CHECKERS_SMT_DUMP").is_some();
     let firsts = ask_produced(
@@ -1228,7 +1247,7 @@ fn solve(
                 eprintln!(";; ── {:?} at {:?}\n{}", o.kind, o.span, q.as_ref().map_or(";; outside the fragment", |q| q.text.as_str()));
             }
             let first = q.as_ref().ok().map(|q| with_limit(lean_of(q), FIRST_RLIMIT));
-            bodies.borrow_mut().push(q.as_ref().is_ok_and(|q| q.without_bodies.is_some()));
+            bodies.borrow_mut().push(q.as_ref().is_ok_and(smt::Query::leaves_out));
             queries.borrow_mut().push(q);
             first
         },
@@ -1373,9 +1392,9 @@ fn solve(
             answers[k] = a;
         }
     }
-    // 6b. With the postconditions of calls in reflected bodies, where the
-    //     query has some and they could matter: with the small work limit,
-    //     then the full one.
+    // 6b. With the postconditions of calls in reflected bodies and tables'
+    //     elements, where the query has some and they could matter: with
+    //     the small work limit, then the full one.
     for limit in [FIRST_RLIMIT, RLIMIT] {
         let full: Vec<Option<String>> = texts
             .iter()
@@ -1693,7 +1712,7 @@ fn vacuous(e: &Elab, user: &str) -> Vec<Diagnostic> {
             let q = smt::Builder::new(e, user).sharing(&defs).named_facts().query(&c.ob);
             let ill_typed = q.as_ref().map_or(&[][..], |q| &q.ill_typed[..]);
             conds.push((0..c.conds.len()).filter(|k| c.conds[*k].is_some() && !ill_typed.contains(k)).collect());
-            let t = q.ok().filter(|_| !conds.last().is_some_and(|ks| ks.is_empty())).map(|q| with_limit(&q.facts_only.unwrap_or(q.text), VACUITY_RLIMIT));
+            let t = q.ok().filter(|_| !conds.last().is_some_and(|ks| ks.is_empty())).map(|q| with_limit(q.facts_only.as_deref().unwrap_or(q.lean_text()), VACUITY_RLIMIT));
             if dump {
                 eprintln!(";; ── can `{}`'s conditions hold, at {:?}\n{}", c.name, c.at, t.as_deref().unwrap_or(";; outside the fragment"));
             }
@@ -1792,8 +1811,8 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
         probes.len(),
         |k| {
             // Marked, so a cached answer is never taken for an obligation's.
-            let q = smt::Builder::new(e, user).sharing(&defs).query(&probes[k].ob).ok().map(|q| q.facts_only.unwrap_or(q.text));
-            q.map(|t| with_limit(&t, PROBE_RLIMIT) + ";; reachable?\n")
+            let q = smt::Builder::new(e, user).sharing(&defs).query(&probes[k].ob).ok();
+            q.map(|q| with_limit(q.facts_only.as_deref().unwrap_or(q.lean_text()), PROBE_RLIMIT) + ";; reachable?\n")
         },
         |_, _| {},
     );

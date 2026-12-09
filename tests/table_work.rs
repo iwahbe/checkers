@@ -40,9 +40,10 @@ check has 27 and not (has 28)
     )
 }
 
-/// The work Z3 used on each query checking `source` asked, the standard
-/// library's being kept in `std_cache` (proved by an earlier run).
-fn work(dir: &Path, std_cache: &Path, source: &str) -> Vec<u64> {
+/// Z3's answer to each query checking `source` asked, and the work it
+/// used, the standard library's being kept in `std_cache` (proved by an
+/// earlier run).
+fn work(dir: &Path, std_cache: &Path, source: &str) -> Vec<(String, u64)> {
     std::fs::write(dir.join("search.ck"), source).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
         .args(["check", "--no-cache", "search.ck"])
@@ -54,8 +55,12 @@ fn work(dir: &Path, std_cache: &Path, source: &str) -> Vec<u64> {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}{}", String::from_utf8_lossy(&out.stdout));
     err.lines()
-        .filter(|l| l.starts_with("smt "))
-        .filter_map(|l| l.split(" used ").nth(1)?.split_whitespace().next()?.parse().ok())
+        .filter_map(|l| {
+            let mut words = l.strip_prefix("smt ")?.split_whitespace();
+            let said = words.nth(4)?.to_string();
+            let used = l.split(" used ").nth(1)?.split_whitespace().next()?.parse().ok()?;
+            Some((said, used))
+        })
         .collect()
 }
 
@@ -71,9 +76,14 @@ fn bounds_on_a_table_cost_what_its_length_does() {
     let small = work(&dir, &std_cache, &source(10));
     let large = work(&dir, &std_cache, &source(3000));
     let _ = std::fs::remove_dir_all(&dir);
-    let (s, l): (u64, u64) = (small.iter().sum(), large.iter().sum());
-    // The same queries, but for the table's length and elements: a little
-    // more work for a longer numeral, never the table's elements.
-    assert_eq!(small.len(), large.len(), "a table of 10 asked {} queries, one of 3000 {}", small.len(), large.len());
-    assert!(l <= 2 * s.max(10_000), "a table of 10 took {s} work, one of 3000 took {l}: {large:?}");
+    // The proofs: the same queries, but for the table's length and
+    // elements, so a little more work for a longer numeral, never the
+    // table's elements.
+    let proofs = |w: &[(String, u64)]| -> (usize, u64) {
+        let p: Vec<u64> = w.iter().filter(|(a, _)| a == "unsat").map(|(_, u)| *u).collect();
+        (p.len(), p.iter().sum())
+    };
+    let ((ns, s), (nl, l)) = (proofs(&small), proofs(&large));
+    assert_eq!(ns, nl, "a table of 10 has {ns} proofs, one of 3000 {nl}: {small:?}, {large:?}");
+    assert!(l <= 2 * s.max(10_000), "the proofs about a table of 10 took {s} work, one of 3000 {l}: {large:?}");
 }

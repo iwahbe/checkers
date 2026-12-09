@@ -980,6 +980,12 @@ pub struct Query {
     pub text: String,
     /// The full query without tables' elements (#638), when it has some.
     pub no_tables: Option<String>,
+    /// Without tables' elements and without the postconditions of calls in
+    /// reflected bodies (`without_bodies`), when it has tables: the query
+    /// asked first. Weaker, so `unsat` proves the goal, and most goals need
+    /// neither; a model of it may break them, so `sat` is no
+    /// counterexample.
+    pub lean: Option<String>,
     /// The same query without the quantified `Nat` axioms: Z3 is complete on
     /// it, so it can find a counterexample where the full query is `unknown`.
     pub without_axioms: Option<String>,
@@ -1036,6 +1042,19 @@ pub struct Query {
 }
 
 impl Query {
+    /// The text asked first: without tables' elements and without the
+    /// postconditions of calls in reflected bodies (the full text where it
+    /// has neither). `unsat` proves the goal; where it leaves something out
+    /// (`leaves_out`), `sat` is no counterexample.
+    pub fn lean_text(&self) -> &str {
+        self.lean.as_deref().or(self.without_bodies.as_deref()).unwrap_or(&self.text)
+    }
+
+    /// Whether `lean_text` leaves out facts the full query has.
+    pub fn leaves_out(&self) -> bool {
+        self.lean.is_some() || self.without_bodies.is_some()
+    }
+
     /// Text `t` of this query for a model, where it has lemmas: without
     /// them, and with the functions they describe defined. Its answer is
     /// the same, `sat` too, since every model of the definitions is a model
@@ -1068,6 +1087,7 @@ impl Query {
     pub fn forget_texts(&mut self) {
         self.text = String::new();
         self.no_tables = None;
+        self.lean = None;
         self.without_axioms = None;
         self.without_bodies = None;
         self.facts_only = None;
@@ -1087,7 +1107,7 @@ impl Query {
     /// Give back the room the texts were built with beyond their length.
     pub fn fit_texts(&mut self) {
         self.text.shrink_to_fit();
-        for t in [&mut self.no_tables, &mut self.without_axioms, &mut self.without_bodies, &mut self.facts_only, &mut self.focused, &mut self.premised].into_iter().flatten() {
+        for t in [&mut self.no_tables, &mut self.lean, &mut self.without_axioms, &mut self.without_bodies, &mut self.facts_only, &mut self.focused, &mut self.premised].into_iter().flatten() {
             t.shrink_to_fit();
         }
     }
@@ -7999,24 +8019,25 @@ impl<'a> Builder<'a> {
         let premised = focus.mentioned_in(&self.with_let_values(&facts.join("\n")), true).map(with_defs);
         // Tables' elements go only in the full query: the weaker ones first
         // try without them, and most proofs about a table need only its
-        // length (#638).
-        let (text, no_tables, without_axioms, without_bodies) = match text.rfind("(assert (not ") {
+        // length (#638), the first one too (`lean`).
+        let (text, no_tables, lean, without_axioms, without_bodies) = match text.rfind("(assert (not ") {
             Some(k) if !self.table_facts.is_empty() => {
                 let full = format!("{}{}{}", &text[..k], self.table_facts.concat(), &text[k..]);
-                let lean = without_axioms.or_else(|| Some(text.clone()));
+                let lean = without_bodies.clone().or_else(|| Some(text.clone()));
+                let without_axioms = without_axioms.or_else(|| Some(text.clone()));
                 let without_bodies = without_bodies.map(|t| match t.rfind("(assert (not ") {
                     Some(k) => format!("{}{}{}", &t[..k], self.table_facts.concat(), &t[k..]),
                     None => t,
                 });
-                (full, Some(text), lean, without_bodies)
+                (full, Some(text), lean, without_axioms, without_bodies)
             }
-            _ => (text, None, without_axioms, without_bodies),
+            _ => (text, None, None, without_axioms, without_bodies),
         };
         // Each variant without the quantified facts a predicate guards
         // leaves out that predicate too, as the full query does.
         let doms: Vec<&str> = self.doms.keys().map(String::as_str).collect();
         let lone = |t: String| unguarded_doms(&t, &doms).unwrap_or(t);
-        let (text, no_tables, without_axioms, without_bodies) = (lone(text), no_tables.map(lone), without_axioms.map(lone), without_bodies.map(lone));
+        let (text, no_tables, lean, without_axioms, without_bodies) = (lone(text), no_tables.map(lone), lean.map(lone), without_axioms.map(lone), without_bodies.map(lone));
         let (facts_only, focused, premised) = (facts_only.map(lone), focused.map(lone), premised.map(lone));
         let lemmas: Vec<String> = self.lemmas.iter().filter_map(|k| self.axioms.get(k)).map(|a| format!("(assert {a})\n")).collect();
         let model_defs: Vec<(String, String)> =
@@ -8026,6 +8047,7 @@ impl<'a> Builder<'a> {
             lemmas,
             model_defs,
             no_tables,
+            lean,
             without_axioms,
             without_bodies,
             facts_only,
