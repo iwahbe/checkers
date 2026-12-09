@@ -80,6 +80,7 @@ replaces 1:68-1:70
   take               function        
   take_until         function        
   take_while         function        
+  the                function        
   total              function        
   trans              function        
   traverse           function        
