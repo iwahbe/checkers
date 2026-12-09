@@ -19,12 +19,15 @@
 //! infers them): it neither duplicates nor drops them, and its callers keep
 //! the arguments alive over the call, dropping them after it if the call
 //! was their last use. A loop passing a value on unchanged then counts it
-//! once, not at each step. A closure's code takes every argument owned, so
-//! a function that borrows is made a closure of through code that calls it
-//! and then drops those arguments (`owned_entry`).
+//! once, not at each step. A closure's code takes every argument owned, and
+//! a closure's call in tail position is a tail call of its code (§14), so a
+//! function made a closure of borrows nothing. One compiled before code
+//! that makes a closure of it (compile-time evaluation adds code as it
+//! goes) is entered through code that calls it and then drops those
+//! arguments (`owned_entry`).
 
 use super::lower::*;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub struct Rc<'p> {
     pub next: u32,
@@ -476,10 +479,16 @@ pub fn function(i: u32, f: &mut Func, fields_of: &dyn Fn(u32) -> usize, borrowed
 /// call to a function of the same recursive group passing it a value the
 /// caller owns makes that parameter owned too, so that the call stays a
 /// tail call (a loop): the caller would have to drop the value after it.
-/// Lambdas, wrappers and constants own their parameters. `known` holds what
-/// was inferred for earlier functions; the new ones are added to it.
-pub fn infer_borrowed(funcs: &[Func], from: usize, known: &mut HashMap<u32, Vec<bool>>, fields_of: &dyn Fn(u32) -> usize) {
-    let new: Vec<usize> = (from..funcs.len()).filter(|i| matches!(funcs[*i].kind, FnKind::Global) && !funcs[*i].params.is_empty()).collect();
+/// Lambdas, wrappers, constants and the functions `closures` names (made
+/// closures of, whose code takes every argument owned: borrowing, a closure
+/// would call it and then drop, so not in tail position) own their
+/// parameters. `known` holds what was inferred for earlier functions; the
+/// new ones are added to it.
+pub fn infer_borrowed(funcs: &[Func], from: usize, known: &mut HashMap<u32, Vec<bool>>, fields_of: &dyn Fn(u32) -> usize, closures: &[u32]) {
+    let closures: HashSet<u32> = closures.iter().copied().collect();
+    let new: Vec<usize> = (from..funcs.len())
+        .filter(|i| matches!(funcs[*i].kind, FnKind::Global) && !funcs[*i].params.is_empty() && !closures.contains(&(*i as u32)))
+        .collect();
     for i in &new {
         known.insert(*i as u32, vec![true; funcs[*i].params.len()]);
     }
