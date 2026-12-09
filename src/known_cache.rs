@@ -1407,7 +1407,7 @@ fn read_ir<'t>(g: &Globals, names: &ByName, toks: &mut dyn Iterator<Item = &'t s
                 "!" => Ir::Fail(crate::native::ir::FAILS.get(count(rest)?)?),
                 "K" => {
                     let (s, root) = read_static(g, names, &unhex(rest)?, items)?;
-                    Ir::Static(Arc::new(s), root)
+                    Static::ir(&Arc::new(s), root)
                 }
                 _ => return None,
             }
