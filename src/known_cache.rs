@@ -1074,6 +1074,8 @@ impl KnownCache {
             Tm::PrimApp(op, ts) => {
                 let name = match op {
                     Prim::Builtin(n) => format!("B{}", escape(n)),
+                    // Where its variables are bound isn't part of the term.
+                    Prim::Forall(_) => "Forall".to_string(),
                     op => format!("{op:?}"),
                 };
                 tok(out, &format!("R{}", ts.len()));
@@ -1407,7 +1409,7 @@ fn read_ir<'t>(g: &Globals, names: &ByName, toks: &mut dyn Iterator<Item = &'t s
                 "!" => Ir::Fail(crate::native::ir::FAILS.get(count(rest)?)?),
                 "K" => {
                     let (s, root) = read_static(g, names, &unhex(rest)?, items)?;
-                    Ir::Static(Arc::new(s), root)
+                    Static::ir(&Arc::new(s), root)
                 }
                 _ => return None,
             }
@@ -1466,10 +1468,13 @@ fn read_lit(t: &str) -> Option<Lit> {
 }
 
 /// The primitive written as its name (`Debug`), other than those that carry
-/// a value.
+/// a value; a `forall` without where its variables are bound.
 fn prim_named(s: &str) -> Option<Prim> {
     use Prim::*;
-    [Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When, Forall].into_iter().find(|p| format!("{p:?}") == s)
+    if s == "Forall" {
+        return Some(Forall(crate::core::Bound::default()));
+    }
+    [Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When].into_iter().find(|p| format!("{p:?}") == s)
 }
 
 /// How many unfoldings a value of the type checker's own evaluation takes

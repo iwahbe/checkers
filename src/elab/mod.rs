@@ -751,6 +751,8 @@ pub struct ObLocal {
     pub def: Option<Val>,
     /// Its type with refinements that mention later locals (#102).
     pub refined: Option<Val>,
+    /// Where its name is bound, if known.
+    pub at: Option<u32>,
 }
 
 /// `Γ ⊢ goal` (§7.1). Values are level-based over `ctx`.
@@ -779,7 +781,41 @@ pub struct Obligation {
     pub fresh: Vec<usize>,
 }
 
+/// The names an obligation's diagnostic shows its locals by (§6 rule 8):
+/// its context's, then the variables of the goal's `forall`s it is proved
+/// at fresh values of (`smt::goal_vars`), each hiding a local of its name.
+pub struct ObScope {
+    pub names: Vec<Name>,
+    at: Vec<Option<u32>>,
+}
+
+impl Scope for ObScope {
+    fn len(&self) -> usize {
+        self.names.len()
+    }
+    fn name(&self, level: usize) -> &Name {
+        &self.names[level]
+    }
+    fn at(&self, level: usize) -> Option<u32> {
+        self.at[level]
+    }
+}
+
 impl Obligation {
+    /// The names its diagnostic shows its locals by.
+    pub fn scope(&self, g: &Globals) -> ObScope {
+        let mut names: Vec<Name> = self.ctx.iter().map(|l| l.name.clone()).collect();
+        let mut at: Vec<Option<u32>> = self.ctx.iter().map(|l| l.at).collect();
+        let goal = quote_by(g, self.ctx.len(), &self.goal, &self.let_holds(g));
+        let mut vars = Vec::new();
+        crate::verify::smt::goal_vars(&g.well_known, &self.module, &goal, &mut vars);
+        for (n, a) in vars {
+            names.push(n);
+            at.push(a);
+        }
+        ObScope { names, at }
+    }
+
     /// The values this obligation's `let`s hold, for `quote_by`: each as
     /// its local, so that a chain of `let`s, each made of the ones before,
     /// is as big quoted as it is written (§7.3). Only a `let` of a value,
@@ -1127,6 +1163,14 @@ pub struct Elab {
     /// Elaborating a `check` (§5.3: it may not call `partial` code).
     pub in_check: bool,
     pub calls: Vec<CallRec>,
+    /// A use of an instance's dictionary of this module in a proof or a
+    /// type, by where it is (its caller and span): the definition used
+    /// with it (§9.8).
+    pub ghost_dict_uses: HashMap<(DefId, Span), DefId>,
+    /// Every definition's references, of every module checked so far, each
+    /// with where it is: whether a definition relies on a class's lemmas
+    /// (`relies_on_lemmas`).
+    pub def_refs: HashMap<DefId, Vec<(DefId, Span)>>,
     /// Definitions whose bodies are being elaborated in this module (termination groups).
     pub module_fns: Vec<DefId>,
     pub obligations: Vec<Obligation>,
@@ -1257,6 +1301,11 @@ pub struct Elab {
     pub dicts_to_describe: Vec<DefId>,
     /// This module's uses of generic functions, resolved after its bodies.
     pub insts: Vec<Inst>,
+    /// This module's resolved uses, by the function each calls: looked at
+    /// again when that function's requirement grows (`resolve_descs`).
+    pub desc_uses: HashMap<DefId, Vec<Inst>>,
+    /// The uses (span, parameter) already reported as E0293.
+    pub desc_reported: HashSet<(u32, u32, usize)>,
     /// Each dictionary built from an instance in compiled code, as a use of
     /// the function building it with the instance's types (#170).
     pub dict_insts: Vec<Inst>,
@@ -1644,6 +1693,8 @@ impl Elab {
             cur_fn: None,
             in_check: false,
             calls: Vec::new(),
+            ghost_dict_uses: HashMap::new(),
+            def_refs: HashMap::new(),
             module_fns: Vec::new(),
             obligations: Vec::new(),
             probes: Vec::new(),
@@ -1710,6 +1761,8 @@ impl Elab {
             desc_reqs: HashMap::new(),
             dicts_to_describe: Vec::new(),
             insts: Vec::new(),
+            desc_uses: HashMap::new(),
+            desc_reported: HashSet::new(),
             dict_insts: Vec::new(),
             pending_inst: None,
             in_app_head: false,
@@ -3762,6 +3815,7 @@ impl Elab {
                 ty: rep(l, &cx.locals[l].ty),
                 refined: cx.locals[l].refined.as_ref().map(|r| rep(cx.lvl(), r)),
                 def: if cx.locals[l].bound { None } else { Some(rep(l, &cx.env[l])) },
+                at: cx.at(l),
             })
             .collect();
         let facts = cx.facts.iter().map(|(_, v)| self.rep_deep_in_as(givens, cx.lvl(), v, true)).collect();

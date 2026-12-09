@@ -2,7 +2,7 @@
 
 pub mod smt;
 
-use crate::core::{Lit, Tm};
+use crate::core::{Lit, Scope, Tm};
 use std::rc::Rc;
 use crate::diag::Diagnostic;
 use crate::elab::{Elab, ObKind, Obligation, Probe, ProbeKind, Vacuity, VacuityKind, WeakenRole};
@@ -894,7 +894,22 @@ fn ends_everywhere(e: &Elab, obs: &[&Obligation]) {
     let all: Vec<&Obligation> = cands.iter().flat_map(|(_, v)| v.iter()).collect();
     let user = &all[0].module;
     let defs = smt::Defs::default();
-    let answers = ask_produced(all.len(), |k| smt::Builder::new(e, user).sharing(&defs).query(all[k]).ok().map(|q| q.text), |_, _| {});
+    // Each query without what is given last (`solve`) first, then, where
+    // that proves nothing and it leaves something out, the full query.
+    let queries: Vec<Option<smt::Query>> = all.iter().map(|o| smt::Builder::new(e, user).sharing(&defs).query(o).ok()).collect();
+    let mut answers = ask_all(&queries.iter().map(|q| q.as_ref().map(|q| q.lean_text())).collect::<Vec<_>>());
+    let full: Vec<Option<&str>> = queries
+        .iter()
+        .zip(&answers)
+        .map(|(q, a)| q.as_ref().filter(|q| q.leaves_out() && !matches!(a, Some(Answer::Unsat))).map(|q| q.text.as_str()))
+        .collect();
+    if full.iter().any(Option::is_some) {
+        for (k, a) in ask_all(&full).into_iter().enumerate() {
+            if full[k].is_some() {
+                answers[k] = a;
+            }
+        }
+    }
     let mut k = 0;
     let mut set = e.ends_everywhere.lock().unwrap_or_else(|e| e.into_inner());
     for (d, v) in &cands {
@@ -1204,19 +1219,23 @@ fn solve(
     // parallel: each query's first ask (step 1) as soon as it is made.
     let defs = smt::Defs::default();
     let queries: RefCell<Vec<Result<smt::Query, smt::Outside>>> = RefCell::new(Vec::with_capacity(obs.len()));
-    // The postconditions of calls in reflected bodies (#343) are given last:
-    // most goals need none of them, and their axioms make Z3 search more in
-    // every query. Steps 1 to 6 ask the query without them (the full query
-    // where there are none): `unsat` is a proof, as from any weaker query;
-    // where there are some, a model may break them, so `sat` is no
+    // The postconditions of calls in reflected bodies (#343) and tables'
+    // elements (#638) are given last: most goals need none of them, their
+    // axioms make Z3 search more in every query, and a table's elements cost
+    // Z3 work to take in, a large table's more than the first query's
+    // limit. Steps 1 to 6 ask the query without them (the full query where
+    // there are none): `unsat` is a proof, as from any weaker query; where
+    // there are some, a model may break them, so `sat` is no
     // counterexample, and the full query decides (6b).
     fn lean_of(q: &smt::Query) -> &str {
-        q.without_bodies.as_deref().unwrap_or(&q.text)
+        q.lean_text()
     }
-    // 1. Everything, with a small work limit (#639): most goals need little
-    //    work, and this query's answer is final either way: `unsat` is a
-    //    proof, `sat` a real counterexample.
-    // Whether each query has postconditions of calls in reflected bodies.
+    // 1. Everything but what is given last, with a small work limit (#639):
+    //    most goals need little work, and this query's answer is final
+    //    either way where it leaves nothing out: `unsat` is a proof, `sat` a
+    //    real counterexample.
+    // Whether each query has postconditions of calls in reflected bodies,
+    // or tables' elements.
     let bodies: RefCell<Vec<bool>> = RefCell::new(Vec::with_capacity(obs.len()));
     let dump = std::env::var_os("CHECKERS_SMT_DUMP").is_some();
     let firsts = ask_produced(
@@ -1228,7 +1247,7 @@ fn solve(
                 eprintln!(";; ── {:?} at {:?}\n{}", o.kind, o.span, q.as_ref().map_or(";; outside the fragment", |q| q.text.as_str()));
             }
             let first = q.as_ref().ok().map(|q| with_limit(lean_of(q), FIRST_RLIMIT));
-            bodies.borrow_mut().push(q.as_ref().is_ok_and(|q| q.without_bodies.is_some()));
+            bodies.borrow_mut().push(q.as_ref().is_ok_and(smt::Query::leaves_out));
             queries.borrow_mut().push(q);
             first
         },
@@ -1373,9 +1392,9 @@ fn solve(
             answers[k] = a;
         }
     }
-    // 6b. With the postconditions of calls in reflected bodies, where the
-    //     query has some and they could matter: with the small work limit,
-    //     then the full one.
+    // 6b. With the postconditions of calls in reflected bodies and tables'
+    //     elements, where the query has some and they could matter: with
+    //     the small work limit, then the full one.
     for limit in [FIRST_RLIMIT, RLIMIT] {
         let full: Vec<Option<String>> = texts
             .iter()
@@ -1693,7 +1712,7 @@ fn vacuous(e: &Elab, user: &str) -> Vec<Diagnostic> {
             let q = smt::Builder::new(e, user).sharing(&defs).named_facts().query(&c.ob);
             let ill_typed = q.as_ref().map_or(&[][..], |q| &q.ill_typed[..]);
             conds.push((0..c.conds.len()).filter(|k| c.conds[*k].is_some() && !ill_typed.contains(k)).collect());
-            let t = q.ok().filter(|_| !conds.last().is_some_and(|ks| ks.is_empty())).map(|q| with_limit(&q.facts_only.unwrap_or(q.text), VACUITY_RLIMIT));
+            let t = q.ok().filter(|_| !conds.last().is_some_and(|ks| ks.is_empty())).map(|q| with_limit(q.facts_only.as_deref().unwrap_or(q.lean_text()), VACUITY_RLIMIT));
             if dump {
                 eprintln!(";; ── can `{}`'s conditions hold, at {:?}\n{}", c.name, c.at, t.as_deref().unwrap_or(";; outside the fragment"));
             }
@@ -1792,8 +1811,8 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
         probes.len(),
         |k| {
             // Marked, so a cached answer is never taken for an obligation's.
-            let q = smt::Builder::new(e, user).sharing(&defs).query(&probes[k].ob).ok().map(|q| q.facts_only.unwrap_or(q.text));
-            q.map(|t| with_limit(&t, PROBE_RLIMIT) + ";; reachable?\n")
+            let q = smt::Builder::new(e, user).sharing(&defs).query(&probes[k].ob).ok();
+            q.map(|q| with_limit(q.facts_only.as_deref().unwrap_or(q.lean_text()), PROBE_RLIMIT) + ";; reachable?\n")
         },
         |_, _| {},
     );
@@ -1882,9 +1901,11 @@ fn known_calls(e: &Elab, o: &Obligation) -> Vec<crate::core::Val> {
         let mut found = Vec::new();
         collect(e, &t, 0, &mut found);
         let env = (0..at).map(Val::var).collect::<crate::core::Env>();
-        // Each fact's value, as the prover asks for it: `true` where the
-        // type checker's evaluation computes the call.
-        let fact = |t: Tm, n: i128| crate::core::force_within(&e.g, crate::core::eval(&e.g, &env, &Tm::PrimApp(Prim::Eq, vec![t, Tm::Lit(Lit::Num(n))])));
+        // Each fact as stated (`Elab::stated`), its call left a call:
+        // computed, it would be `True` wherever the type checker's
+        // evaluation computes the call (another module's constant), and
+        // tell the prover nothing of a call it can't see into (§7.1).
+        let fact = |t: Tm, n: i128| e.stated(|| crate::core::eval(&e.g, &env, &Tm::PrimApp(Prim::Eq, vec![t, Tm::Lit(Lit::Num(n))])));
         out.extend(found.into_iter().map(|(t, n)| fact(t, n)));
     }
     out
@@ -1895,7 +1916,7 @@ fn known_calls(e: &Elab, o: &Obligation) -> Vec<crate::core::Val> {
 /// that a local is one of the arm's fields, every other arm `False`), as
 /// the equations it says, joined by `or`: `(som x) == (Som y _)`, each
 /// field the local is or `_`. `None` for any other fact.
-fn pattern_test(e: &Elab, names: &[crate::core::Name], t: &Tm) -> Option<String> {
+fn pattern_test<S: Scope + ?Sized>(e: &Elab, names: &S, t: &Tm) -> Option<String> {
     use crate::core::{CaseTm, Prim};
     let wk = &e.g.well_known;
     let is_con = |t: &Tm, c: Option<crate::core::ConId>| matches!(t, Tm::ConApp(k, v) if Some(*k) == c && v.is_empty());
@@ -1906,9 +1927,9 @@ fn pattern_test(e: &Elab, names: &[crate::core::Name], t: &Tm) -> Option<String>
         return None;
     }
     // `_` for a field no local is: a name past the context's.
-    let mut names = names.to_vec();
-    names.push(crate::core::Name::from("_"));
-    let lvl = names.len();
+    let blank = [crate::core::Name::from("_")];
+    let names = crate::core::Under(names, &blank);
+    let lvl = Scope::len(&names);
     let mut arms = Vec::new();
     for (c, n, b) in &ct.branches {
         if is_con(b, wk.false_con) {
@@ -1937,11 +1958,15 @@ fn pattern_test(e: &Elab, names: &[crate::core::Name], t: &Tm) -> Option<String>
 
 /// The facts in scope, as Checkers source, most recent last.
 fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
-    let names: Vec<crate::core::Name> = o.ctx.iter().map(|l| l.name.clone()).collect();
-    let lvl = o.ctx.len();
+    // Named as the counterexample names them: past the context, the
+    // goal's `forall` variables, which hide locals of their names.
+    let names = o.scope(&e.g);
+    let lvl = names.names.len();
     // `x >= 0` for a `Nat` local restates its type (#609): not shown.
-    let implied: Vec<String> =
-        o.ctx.iter().filter(|l| crate::core::is_nat(&e.g, &l.ty)).map(|l| format!("{} >= 0", l.name)).collect();
+    let implied: Vec<String> = (0..o.ctx.len())
+        .filter(|l| crate::core::is_nat(&e.g, &o.ctx[*l].ty))
+        .map(|l| format!("{} >= 0", crate::core::show_marked(&e.g, &names, &Tm::Var(lvl - 1 - l))))
+        .collect();
     let mut shown: Vec<String> = implied.clone();
     // A value a `let` holds is shown as its name: one the program names.
     let holds = o.let_holds_where(&e.g, |l| !l.name.starts_with('$'));

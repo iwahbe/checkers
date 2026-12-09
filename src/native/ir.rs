@@ -116,7 +116,7 @@ impl Op {
             Prim::Index => Op::Index,
             Prim::Par => Op::Par,
             Prim::When => Op::When,
-            Prim::Builtin(_) | Prim::Forall => return None,
+            Prim::Builtin(_) | Prim::Forall(_) => return None,
         })
     }
 }
@@ -648,7 +648,9 @@ impl<'g> Compiler<'g> {
             };
             at.insert(x, id);
         }
-        Ir::Static(Arc::new(out), at[&k.id])
+        // A word (a constructor without fields, `()`) is code of its own,
+        // as static data read back is: what `match` and the inliner resolve.
+        Static::ir(&Arc::new(out), at[&k.id])
     }
 
     fn dict_type_field(&self, c: crate::core::ConId, k: usize) -> bool {

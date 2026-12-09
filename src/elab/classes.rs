@@ -33,6 +33,9 @@ pub enum Origin {
     InstDict(usize),
     /// A function or lemma of instance `inst`.
     InstMember(usize),
+    /// A function or lemma the class leaves out (E0362, E0369, E0376): a
+    /// value with an error's type, so its uses report nothing more.
+    ClassLeftOut,
 }
 
 /// A copied default's reference to a class's function (#338): the index
@@ -675,6 +678,11 @@ pub struct InstReq {
     /// An instance's dictionary's clause on its class's type (#176), made
     /// when asked for: it may be the instance's own, which is no call.
     pub delayed: bool,
+    /// In a proof or a type, or another use never compiled: the definition
+    /// whose use asks for it (`f` in `f x`), if any. Such a use builds no
+    /// dictionary; it relies on the instance's lemmas only where that
+    /// definition does (§9.8).
+    pub ghost_of: Option<DefId>,
 }
 
 /// A dictionary found through a refinement alias (#226): the instance of
@@ -1807,9 +1815,22 @@ impl Elab {
                 self.err(Diagnostic::error("E0350", format!("`{}` is defined twice in class `{}`", mname.name, name.name), mname.span));
                 continue;
             }
+            // A member left out of the class (its error is reported below)
+            // is still declared, as a value with an error's type: its uses
+            // follow from that error, and report nothing more.
+            if !member_ok(mem, &pnames, &ctors) {
+                decls.push(Decl {
+                    export: if d.export == Export::No { Export::No } else { Export::Yes },
+                    internal: d.internal,
+                    kind: DeclKind::Const { name: mname.clone(), value: Expr { kind: ExprKind::Error, span: mname.span } },
+                    span: mspan,
+                });
+                origins.push(Origin::ClassLeftOut);
+            }
             if let Some(p) = shadowed_param(mem, &pnames) {
+                let member = self.mark_written(&self.cur.clone(), &mname.name, false, &[]);
                 self.err(
-                    Diagnostic::error("E0369", format!("parameter `{}` of `{}` has the name of the class's parameter `{}`", p.name, mname.name, p.name), p.span)
+                    Diagnostic::error("E0369", format!("parameter `{}` of `{member}` has the name of the class's parameter `{}`", p.name, p.name), p.span)
                         .with_label(format!("the class's parameter is `{}`", p.name))
                         .with_help("give the parameter another name"),
                 );
@@ -1904,8 +1925,9 @@ impl Elab {
                         }
                     };
                     if !missing.is_empty() || rty.is_none() {
+                        let member = self.mark_written(&self.cur.clone(), &f.name, false, &[]);
                         self.err(
-                            Diagnostic::error("E0362", format!("class function `{}` must give the type of each parameter and of its result", f.name), f.span)
+                            Diagnostic::error("E0362", format!("class function `{member}` must give the type of each parameter and of its result"), f.span)
                                 .with_label(format!("no type for `{}`", missing.join("`, `")))
                                 .with_help("write `-> r` and a type for each name, e.g. `fn le x y -> r : x~a, y~a, r~Bool`"),
                         );
@@ -4408,6 +4430,9 @@ impl Elab {
         // Using an instance of this module: a call, for termination (#615).
         if inst.module == self.cur && !req.in_spec && !req.delayed {
             if let Some(caller) = req.owner {
+                if let Some(d) = req.ghost_of {
+                    self.ghost_dict_uses.insert((caller, req.span), d);
+                }
                 self.calls.push(CallRec { caller, callee: inst.def, args: Vec::new(), same: Vec::new(), span: req.span, conds: Vec::new(), through: None });
             }
         }
@@ -5024,6 +5049,7 @@ impl Elab {
             of_type: None,
             instance_sig: self.instance_sig,
             delayed: false,
+            ghost_of: None,
         });
     }
 }
@@ -5077,6 +5103,7 @@ impl Elab {
                         of_type: None,
                         instance_sig: self.instance_sig,
                         delayed: true,
+                        ghost_of: None,
                     };
                     if let Ok(dict) = self.find_dict(&req, class, std::slice::from_ref(known), &mut Vec::new()) {
                         out.push((eval(&self.g, &env, &dict), eval(&self.g, &env, &read), text.clone()));

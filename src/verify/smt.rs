@@ -980,6 +980,12 @@ pub struct Query {
     pub text: String,
     /// The full query without tables' elements (#638), when it has some.
     pub no_tables: Option<String>,
+    /// Without tables' elements and without the postconditions of calls in
+    /// reflected bodies (`without_bodies`), when it has tables: the query
+    /// asked first. Weaker, so `unsat` proves the goal, and most goals need
+    /// neither; a model of it may break them, so `sat` is no
+    /// counterexample.
+    pub lean: Option<String>,
     /// The same query without the quantified `Nat` axioms: Z3 is complete on
     /// it, so it can find a counterexample where the full query is `unknown`.
     pub without_axioms: Option<String>,
@@ -1036,6 +1042,19 @@ pub struct Query {
 }
 
 impl Query {
+    /// The text asked first: without tables' elements and without the
+    /// postconditions of calls in reflected bodies (the full text where it
+    /// has neither). `unsat` proves the goal; where it leaves something out
+    /// (`leaves_out`), `sat` is no counterexample.
+    pub fn lean_text(&self) -> &str {
+        self.lean.as_deref().or(self.without_bodies.as_deref()).unwrap_or(&self.text)
+    }
+
+    /// Whether `lean_text` leaves out facts the full query has.
+    pub fn leaves_out(&self) -> bool {
+        self.lean.is_some() || self.without_bodies.is_some()
+    }
+
     /// Text `t` of this query for a model, where it has lemmas: without
     /// them, and with the functions they describe defined. Its answer is
     /// the same, `sat` too, since every model of the definitions is a model
@@ -1068,6 +1087,7 @@ impl Query {
     pub fn forget_texts(&mut self) {
         self.text = String::new();
         self.no_tables = None;
+        self.lean = None;
         self.without_axioms = None;
         self.without_bodies = None;
         self.facts_only = None;
@@ -1087,7 +1107,7 @@ impl Query {
     /// Give back the room the texts were built with beyond their length.
     pub fn fit_texts(&mut self) {
         self.text.shrink_to_fit();
-        for t in [&mut self.no_tables, &mut self.without_axioms, &mut self.without_bodies, &mut self.facts_only, &mut self.focused, &mut self.premised].into_iter().flatten() {
+        for t in [&mut self.no_tables, &mut self.lean, &mut self.without_axioms, &mut self.without_bodies, &mut self.facts_only, &mut self.focused, &mut self.premised].into_iter().flatten() {
             t.shrink_to_fit();
         }
     }
@@ -1308,6 +1328,11 @@ pub struct Builder<'a> {
     fun_args: usize,
     ctx: Vec<Option<Ent>>,
     ctx_src: Vec<ObLocal>,
+    /// The names a counterexample shows the obligation's locals and its
+    /// goal's `forall` variables by (`Obligation::scope`).
+    names: Option<crate::elab::ObScope>,
+    /// How many of the goal's `forall` variables `goal_at_fresh` has made.
+    goal_vars: usize,
     /// The values the obligation's `let`s hold (`quote_ctx`).
     lets: crate::core::LetHolds,
     /// The `let`s held whose values are outside the fragment, each with why.
@@ -1426,6 +1451,8 @@ impl<'a> Builder<'a> {
             binder_marks: 0,
             ctx: Vec::new(),
             ctx_src: Vec::new(),
+            names: None,
+            goal_vars: 0,
             lets: Default::default(),
             lets_outside: HashMap::new(),
             let_values: HashMap::new(),
@@ -2723,12 +2750,15 @@ impl<'a> Builder<'a> {
         r
     }
 
-    /// The local `lvl` as a counterexample names it: as the rest of the
+    /// The local `lvl` (or past the context, the goal's `forall`
+    /// variable) as a counterexample names it: as the rest of the
     /// diagnostic does (the facts in scope), so two locals of one name are
     /// told apart when it is filed (§6 rule 8).
     fn shown_name(&self, lvl: usize) -> String {
-        let names: Vec<crate::core::Name> = self.ctx_src.iter().map(|l| l.name.clone()).collect();
-        crate::core::show_marked(&self.e.g, &names, &Tm::Var(names.len() - 1 - lvl))
+        match &self.names {
+            Some(names) if lvl < names.names.len() => crate::core::show_marked(&self.e.g, names, &Tm::Var(names.names.len() - 1 - lvl)),
+            _ => self.ctx_src.get(lvl).map_or_else(String::new, |l| l.name.to_string()),
+        }
     }
 
     /// `local`'s work: declare the local `lvl`, with its facts.
@@ -4638,7 +4668,7 @@ impl<'a> Builder<'a> {
                 let args: Vec<Tm> = args.clone();
                 self.con_app(env, *c, &args)
             }
-            Tm::PrimApp(Prim::Forall, args) if args.len() == 1 => self.forall(env, &args[0]),
+            Tm::PrimApp(Prim::Forall(_), args) if args.len() == 1 => self.forall(env, &args[0]),
             Tm::PrimApp(p, args) => self.prim(env, p, args),
             Tm::Case(s, c) => self.case(env, s, c),
             Tm::Lam(..) => out("a lambda"),
@@ -4866,26 +4896,9 @@ impl<'a> Builder<'a> {
         Ok((bs == Sort::Bool).then_some((bt, guards)))
     }
 
-    /// `a and b`, `a or b` and `a implies b` (a `Case` on a `Bool` with a
-    /// literal branch): which, and `a` and `b`.
+    /// `a and b`, `a or b` and `a implies b`: which, and `a` and `b`.
     fn connective<'t>(&self, t: &'t Tm) -> Option<(Conn, &'t Tm, &'t Tm)> {
-        let Tm::Case(s, c) = t else { return None };
-        if c.branches.len() != 2 || !c.lits.is_empty() || c.default.is_some() {
-            return None;
-        }
-        let wk = self.wk();
-        let br = |k: Option<ConId>| c.branches.iter().find(|b| Some(b.0) == k).map(|b| &b.2);
-        let (tb, fb) = (br(wk.true_con)?, br(wk.false_con)?);
-        let lit = |x: &Tm| match x {
-            Tm::ConApp(k, a) if a.is_empty() => Some(Some(*k) == wk.true_con),
-            _ => None,
-        };
-        match (lit(tb), lit(fb)) {
-            (_, Some(false)) => Some((Conn::And, s, tb)),
-            (_, Some(true)) => Some((Conn::Implies, s, tb)),
-            (Some(true), _) => Some((Conn::Or, s, fb)),
-            _ => None,
-        }
+        connective(self.wk(), t)
     }
 
     /// The goal `t` with each `forall` in a positive place (the goal, under
@@ -4895,24 +4908,18 @@ impl<'a> Builder<'a> {
     /// `forall` inside, true of every value outside them, holds where they
     /// are.
     fn goal_at_fresh(&mut self, lvl: usize, t: &Tm, whole: bool, sets: &mut Vec<(Vec<String>, Vec<Sort>)>, facts: &mut Vec<String>) -> Tx<String> {
-        if let Tm::PrimApp(Prim::Forall, a) = t {
+        if let Tm::PrimApp(Prim::Forall(_), a) = t {
             if let [pi] = a.as_slice() {
                 let sorts = self.forall_sorts(lvl, pi)?;
                 let first = sets.iter().map(|s| s.0.len()).sum::<usize>();
                 let names: Vec<String> = (0..sorts.len()).map(|k| format!("|forall.{}|", first + k)).collect();
-                let mut shown_names = Vec::new();
-                let mut pt = pi;
-                while let Tm::Pi(x, _, _, _, b, _) = pt {
-                    shown_names.push(x.to_string());
-                    pt = b;
-                }
-                for (k, (n, s)) in names.iter().zip(&sorts).enumerate() {
+                for (n, s) in names.iter().zip(&sorts) {
                     self.consts.push(format!("(declare-const {n} {})", s.render(self.e)));
-                    if let Some(x) = shown_names.get(k) {
-                        self.shown.push((n.clone(), x.clone(), s.clone()));
-                        if *s == Sort::Str {
-                            self.string_vars.push(n.clone());
-                        }
+                    // Named past the context, in `goal_vars`' order.
+                    self.shown.push((n.clone(), self.shown_name(self.ctx_src.len() + self.goal_vars), s.clone()));
+                    self.goal_vars += 1;
+                    if *s == Sort::Str {
+                        self.string_vars.push(n.clone());
                     }
                 }
                 let (g, domain) = self.forall_body_at(lvl, pi, &names, &sorts)?.ok_or_else(|| Outside("a `forall`".into()))?;
@@ -4951,7 +4958,7 @@ impl<'a> Builder<'a> {
     /// quantified formula (#632, #912); one given at none is `true`. `None`
     /// for a `forall` in any other place.
     fn fact_at_fresh(&mut self, lvl: usize, t: &Tm, sets: &[(Vec<String>, Vec<Sort>)]) -> Option<String> {
-        if let Tm::PrimApp(Prim::Forall, a) = t {
+        if let Tm::PrimApp(Prim::Forall(_), a) = t {
             let [pi] = a.as_slice() else { return None };
             let at: Vec<String> = sets.iter().filter_map(|(n, s)| self.premise_at(lvl, pi, n, s)).collect();
             return Some(match at.len() {
@@ -5004,7 +5011,7 @@ impl<'a> Builder<'a> {
         let (nat, int) = (self.wk().nat, self.wk().int);
         let mut at = Vec::new();
         for f in facts {
-            let Tm::PrimApp(Prim::Forall, fa) = self.quote_ctx(lvl, f) else { continue };
+            let Tm::PrimApp(Prim::Forall(_), fa) = self.quote_ctx(lvl, f) else { continue };
             let [pi] = fa.as_slice() else { continue };
             let Tm::Pi(_, _, _, dom, body, _) = pi else { continue };
             // One variable, whose every value in range is an index: a
@@ -6229,7 +6236,7 @@ impl<'a> Builder<'a> {
                 Some(home) => format!("a private function built into `{home}`"),
                 None => format!("the builtin `{n}`"),
             }),
-            Prim::Forall => out("a `forall`"),
+            Prim::Forall(_) => out("a `forall`"),
         }
     }
 
@@ -7744,6 +7751,8 @@ impl<'a> Builder<'a> {
     pub fn query(mut self, ob: &Obligation) -> Tx<Query> {
         self.ctx = vec![None; ob.ctx.len()];
         self.ctx_src = ob.ctx.clone();
+        self.names = Some(ob.scope(&self.e.g));
+        self.goal_vars = 0;
         // A value a `let` holds, wherever it is part of another, is the
         // local, named once (`define_let`): the query has it once however
         // often it is used.
@@ -7999,24 +8008,25 @@ impl<'a> Builder<'a> {
         let premised = focus.mentioned_in(&self.with_let_values(&facts.join("\n")), true).map(with_defs);
         // Tables' elements go only in the full query: the weaker ones first
         // try without them, and most proofs about a table need only its
-        // length (#638).
-        let (text, no_tables, without_axioms, without_bodies) = match text.rfind("(assert (not ") {
+        // length (#638), the first one too (`lean`).
+        let (text, no_tables, lean, without_axioms, without_bodies) = match text.rfind("(assert (not ") {
             Some(k) if !self.table_facts.is_empty() => {
                 let full = format!("{}{}{}", &text[..k], self.table_facts.concat(), &text[k..]);
-                let lean = without_axioms.or_else(|| Some(text.clone()));
+                let lean = without_bodies.clone().or_else(|| Some(text.clone()));
+                let without_axioms = without_axioms.or_else(|| Some(text.clone()));
                 let without_bodies = without_bodies.map(|t| match t.rfind("(assert (not ") {
                     Some(k) => format!("{}{}{}", &t[..k], self.table_facts.concat(), &t[k..]),
                     None => t,
                 });
-                (full, Some(text), lean, without_bodies)
+                (full, Some(text), lean, without_axioms, without_bodies)
             }
-            _ => (text, None, without_axioms, without_bodies),
+            _ => (text, None, None, without_axioms, without_bodies),
         };
         // Each variant without the quantified facts a predicate guards
         // leaves out that predicate too, as the full query does.
         let doms: Vec<&str> = self.doms.keys().map(String::as_str).collect();
         let lone = |t: String| unguarded_doms(&t, &doms).unwrap_or(t);
-        let (text, no_tables, without_axioms, without_bodies) = (lone(text), no_tables.map(lone), without_axioms.map(lone), without_bodies.map(lone));
+        let (text, no_tables, lean, without_axioms, without_bodies) = (lone(text), no_tables.map(lone), lean.map(lone), without_axioms.map(lone), without_bodies.map(lone));
         let (facts_only, focused, premised) = (facts_only.map(lone), focused.map(lone), premised.map(lone));
         let lemmas: Vec<String> = self.lemmas.iter().filter_map(|k| self.axioms.get(k)).map(|a| format!("(assert {a})\n")).collect();
         let model_defs: Vec<(String, String)> =
@@ -8026,6 +8036,7 @@ impl<'a> Builder<'a> {
             lemmas,
             model_defs,
             no_tables,
+            lean,
             without_axioms,
             without_bodies,
             facts_only,
@@ -8473,7 +8484,55 @@ enum Conn {
 }
 
 fn has_forall(t: &Tm) -> bool {
-    matches!(t, Tm::PrimApp(Prim::Forall, _)) || t.any_sub(|x, _| has_forall(x))
+    matches!(t, Tm::PrimApp(Prim::Forall(_), _)) || t.any_sub(|x, _| has_forall(x))
+}
+
+/// `a and b`, `a or b` and `a implies b` (a `Case` on a `Bool` with a
+/// literal branch): which, and `a` and `b`.
+fn connective<'t>(wk: &crate::core::WellKnown, t: &'t Tm) -> Option<(Conn, &'t Tm, &'t Tm)> {
+    let Tm::Case(s, c) = t else { return None };
+    if c.branches.len() != 2 || !c.lits.is_empty() || c.default.is_some() {
+        return None;
+    }
+    let br = |k: Option<ConId>| c.branches.iter().find(|b| Some(b.0) == k).map(|b| &b.2);
+    let (tb, fb) = (br(wk.true_con)?, br(wk.false_con)?);
+    let lit = |x: &Tm| match x {
+        Tm::ConApp(k, a) if a.is_empty() => Some(Some(*k) == wk.true_con),
+        _ => None,
+    };
+    match (lit(tb), lit(fb)) {
+        (_, Some(false)) => Some((Conn::And, s, tb)),
+        (_, Some(true)) => Some((Conn::Implies, s, tb)),
+        (Some(true), _) => Some((Conn::Or, s, fb)),
+        _ => None,
+    }
+}
+
+/// The variables of each `forall` in a positive place of the goal `t`
+/// (the goal, under `and` or `or`, after `implies`), which it is proved at
+/// fresh values of (`goal_at_fresh`, in its order): each name, and where it
+/// is bound if in `module`'s source.
+pub fn goal_vars(wk: &crate::core::WellKnown, module: &str, t: &Tm, out: &mut Vec<(crate::core::Name, Option<u32>)>) {
+    if let Tm::PrimApp(Prim::Forall(bound), a) = t {
+        if let [pi] = a.as_slice() {
+            let mut pt = pi;
+            let mut k = 0;
+            while let Tm::Pi(x, _, _, _, b, _) = pt {
+                out.push((x.clone(), bound.at(module, k)));
+                k += 1;
+                pt = b;
+            }
+            return;
+        }
+    }
+    if has_forall(t) {
+        if let Some((conn, a, b)) = connective(wk, t) {
+            goal_vars(wk, module, b, out);
+            if !matches!(conn, Conn::Implies) {
+                goal_vars(wk, module, a, out);
+            }
+        }
+    }
 }
 
 /// The elements of `array.from [x, y, …]`, if `t` is that.

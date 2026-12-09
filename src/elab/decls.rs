@@ -68,6 +68,8 @@ impl Elab {
         self.stdlib_mode = is_stdlib;
         // Classes and instances become records, functions and lemmas (#615).
         self.pending_insts.clear();
+        self.desc_uses.clear();
+        self.desc_reported.clear();
         let (desugared, origins) = self.desugar_classes(m);
         self.decl_origin = origins;
         let m = &desugared;

@@ -54,6 +54,11 @@ impl Elab {
                         Tm::Con(c) => Some(self.g.cons[c.0 as usize].ty),
                         _ => None,
                     };
+                    // Never compiled: what it is asked for (§9.8).
+                    let logic = self.in_spec > 0 || self.in_proof > 0 || self.in_erased > 0 || self.in_have > 0;
+                    if let (true, true, Tm::Def(d)) = (logic, self.inst_reqs.len() > asked, t.head()) {
+                        self.inst_reqs[asked].ghost_of = Some(*d);
+                    }
                     if let (true, Some(tid)) = (self.inst_reqs.len() > asked, of_type) {
                         if self.g.tys[tid.0 as usize].dicts > 0 {
                             self.inst_reqs[asked].of_type = Some(tid);
@@ -2561,7 +2566,8 @@ impl Elab {
         for (n, ty) in tys.into_iter().rev() {
             body = Tm::Pi(n, Mult::Many, Icit::Expl, Rc::new(ty), Rc::new(body), false);
         }
-        (Tm::PrimApp(Prim::Forall, vec![body]), b)
+        let bound = crate::core::Bound::new(&self.cur, vs.iter().map(|v| v.span.start).collect());
+        (Tm::PrimApp(Prim::Forall(bound), vec![body]), b)
     }
 
     /// `have h a b …` for a named precondition `h` (#632), or a lemma `h`
@@ -2612,7 +2618,7 @@ impl Elab {
 
     fn fill_forall(&mut self, cx: &mut Cx, t: &Tm, args: &mut Vec<&Expr>, unfilled: &mut bool) -> Tm {
         match t {
-            Tm::PrimApp(Prim::Forall, xs) if xs.len() == 1 => {
+            Tm::PrimApp(Prim::Forall(_), xs) if xs.len() == 1 => {
                 let mut v = self.eval(cx, &xs[0]);
                 loop {
                     match self.force(&v) {
@@ -2660,7 +2666,7 @@ impl Elab {
     /// variables bound in `cx` and its premises assumed: what remains to
     /// prove (#635).
     pub fn intro_forall(&mut self, cx: &mut Cx, t: &Tm, v: Val) -> Val {
-        let Tm::PrimApp(Prim::Forall, xs) = t else { return v };
+        let Tm::PrimApp(Prim::Forall(_), xs) = t else { return v };
         let [pi] = xs.as_slice() else { return v };
         let mut body = pi.clone();
         while let Tm::Pi(name, _, _, dom, b, _) = &body {
@@ -2817,7 +2823,7 @@ impl Elab {
         // A `forall` anywhere in the conclusion (#912): `fill_forall` finds
         // those in its positive places.
         fn has_forall(t: &Tm) -> bool {
-            matches!(t, Tm::PrimApp(Prim::Forall, _)) || t.any_sub(|x, _| has_forall(x))
+            matches!(t, Tm::PrimApp(Prim::Forall(_), _)) || t.any_sub(|x, _| has_forall(x))
         }
         let n = spec.n_binders - spec.n_implicit - spec.inner.len();
         if spec.ensures.is_none() || spine.len() <= n {

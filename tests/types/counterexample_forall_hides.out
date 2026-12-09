@@ -1,0 +1,25 @@
+error[E0450]: cannot prove lemma `whole`
+ --> counterexample_forall_hides.ck:6:13
+  |
+5 | lemma whole x : x~Int, x > 0
+  |             - `x1` is this `x`
+6 |     ensures forall x : x~Int, x > 1
+  |             ^^^^^^^^^^^^^^^^^^^^^^^ `forall x : x~Int, x > 1`
+  |                    - this `x` hides `x1`
+  = note: facts in scope: `x1 > 0`
+  = note: counterexample: x1 = 1, x = 1
+  = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `under_and`
+  --> counterexample_forall_hides.ck:10:13
+   |
+ 9 | lemma under_and x : x~Int, x > 0
+   |                 - `x1` is this `x`
+10 |     ensures x > 0 and forall x : x~Int, x > 1
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `x > 0 and forall x : x~Int, x > 1`
+   |                              - this `x` hides `x1`
+   = note: facts in scope: `x1 > 0`
+   = note: counterexample: x1 = 1, x = 1
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+counterexample_forall_hides.ck: 2 errors, 0 warnings
