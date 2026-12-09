@@ -2,8 +2,7 @@ error[E0450]: cannot prove lemma `Applicative Clumsy.map2_pure`
   --> monad_laws.ck:35:1
    |
 35 | instance Applicative Clumsy
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `map2 g px py == pure (g x y)`
-   = note: facts in scope: `px == (pure x)`, `py == (pure y)`
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `map2 g (the (f a) (pure x)) (the (f b) (pure y)) == pure (g x y)`
    = note: counterexample: g = \x -> <function>
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 

@@ -40,6 +40,7 @@ replaces 7:15-7:15
   take               function        export fn take n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~Seq.Piece s, Seq.len r == n  (documented)
   take_until         function        export fn take_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Seq.Piece s  (documented)
   take_while         function        export fn take_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Seq.Piece s  (documented)
+  the                function        export transparent fn the t x -> r : t~ghost Type, x~t, r~t, r == x  (documented)
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   valid_utf8         function        export fn valid_utf8 b -> r : b~Bytes, r~Bool  (documented)
   zero               function        fn zero -> r : r~a

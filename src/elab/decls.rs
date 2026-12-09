@@ -1099,9 +1099,16 @@ impl Elab {
 
     /// Elaborate an expression that must be a type.
     pub fn elab_type(&mut self, cx: &mut Cx, e: &Expr) -> Tm {
+        self.elab_type_former(cx, e, false).0
+    }
+
+    /// Elaborate an expression that must be a type, or with `former` a
+    /// type constructor too (`Option`, a parameter `f~ghost (Type ->
+    /// Type)`): a side of a type equation (#209). With its kind.
+    pub fn elab_type_former(&mut self, cx: &mut Cx, e: &Expr, former: bool) -> (Tm, Val) {
         // A tuple after `~` is a tuple type: each component is a type.
         if let ExprKind::Tuple(items) = &e.kind {
-            return Tm::TupleTy(items.iter().map(|it| self.elab_type(cx, it)).collect());
+            return (Tm::TupleTy(items.iter().map(|it| self.elab_type(cx, it)).collect()), Val::Univ(0));
         }
         let saved = cx.type_pos;
         cx.type_pos = true;
@@ -1109,11 +1116,15 @@ impl Elab {
         let (t, ty) = self.infer(cx, e);
         self.in_spec -= 1;
         cx.type_pos = saved;
-        match self.force(&ty) {
-            Val::Univ(_) | Val::Error => t,
+        let forced = self.force(&ty);
+        if former && matches!(forced, Val::Pi(..)) && is_type_former(&quote(&self.g, cx.lvl(), &forced)) {
+            return (t, forced);
+        }
+        match forced {
+            Val::Univ(_) | Val::Error => (t, ty),
             Val::Neutral(Head::Meta(_), _) => {
                 self.unify_at(cx, &Val::Univ(0), &ty, e.span, "this");
-                t
+                (t, ty)
             }
             _ => {
                 let shown = self.show_written(cx, &ty);
@@ -1121,7 +1132,7 @@ impl Elab {
                     Diagnostic::error("E0202", format!("expected a type, found a value of type `{shown}`"), e.span)
                         .with_help(format!("after `~` write a type, such as `{}` or `{} {}`", self.std_named("Nat"), self.std_named("List"), self.std_named("String"))),
                 );
-                Tm::Error
+                (Tm::Error, Val::Error)
             }
         }
     }
@@ -3863,13 +3874,41 @@ fn pred_subject(p: &Tm) -> Vec<(DefId, usize, usize, usize)> {
     out
 }
 
-/// Is `name` given the type `ghost Type` among `cs` (#161)? A class's
-/// members seen from another module have their names resolved where the
-/// class is (`members_for_instance`), so there `Type` is the universe's
-/// symbol (#198).
-pub(crate) fn is_ghost_type(cs: &[Constraint], name: &str) -> bool {
-    cs.iter().any(|c| {
-        matches!(c, Constraint::Typed { name: n, mult: ast::Mult::Ghost, ty } if n.name == name && matches!(&ty.kind, ExprKind::Con(t) if t == "Type" || *t == Elab::sym_name(Sym::Univ)))
+/// Is `e` `Type`? A class's members seen from another module have their
+/// names resolved where the class is (`members_for_instance`), so there
+/// `Type` is the universe's symbol (#198).
+fn is_type_con(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Con(t) if t == "Type" || *t == Elab::sym_name(Sym::Univ))
+}
+
+/// The kind `name` is given among `cs` as a `ghost` parameter, if it is
+/// one (#161): `Type`, `Type -> Type`, and so on.
+pub(crate) fn ghost_kind<'c>(cs: &'c [Constraint], name: &str) -> Option<&'c Expr> {
+    cs.iter().find_map(|c| match c {
+        Constraint::Typed { name: n, mult: ast::Mult::Ghost, ty } if n.name == name && is_kind(ty) => Some(ty),
+        _ => None,
     })
+}
+
+/// Is `e` a kind: `Type`, `Type -> Type`, and so on?
+pub(crate) fn is_kind(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Arrow(a, b) => is_kind(a) && is_kind(b),
+        _ => is_type_con(e),
+    }
+}
+
+/// How many types a kind takes, if each is a `Type` (`Type -> Type` takes
+/// one); `None` for a kind taking a type constructor.
+pub(crate) fn kind_arity(e: &Expr) -> Option<usize> {
+    match &e.kind {
+        ExprKind::Arrow(a, b) if is_type_con(a) => kind_arity(b).map(|n| n + 1),
+        _ => is_type_con(e).then_some(0),
+    }
+}
+
+/// The kind of a type taking `n` types, as written: `Type -> Type` for one.
+pub(crate) fn kind_text(n: usize) -> String {
+    std::iter::repeat_n("Type", n + 1).collect::<Vec<_>>().join(" -> ")
 }
 

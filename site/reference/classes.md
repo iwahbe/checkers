@@ -20,7 +20,7 @@ class Size a
         ensures size x >= 0
 ```
 
-A member is named `C.f` (`Size.size`), or `f` alone where the class is in scope or imported unqualified. A member's parameter written `own` (`x~own a`) may receive a resource ([Capabilities](effects.md#resources)). A member's parameter of type `ghost Type` named like the class's parameter is that parameter, passed explicitly (see [Classes of several types](#classes-of-several-types)). Any other parameter, and the result, can't have the name of the class's parameter, which its signature already uses (E0369).
+A member is named `C.f` (`Size.size`), or `f` alone where the class is in scope or imported unqualified. A member's parameter written `own` (`x~own a`) may receive a resource ([Capabilities](effects.md#resources)). A member's parameter of type `ghost Type` named like the class's parameter is that parameter, passed explicitly (see [Classes of several types](#classes-of-several-types)); a type constructor is taken so at its kind, `f~ghost (Type -> Type)`. Any other parameter, and the result, can't have the name of the class's parameter, which its signature already uses (E0369).
 
 ## Instances
 
@@ -125,7 +125,7 @@ fn known xs -> n : xs~List Int, n~Nat
     Count.count xs
 ```
 
-Its parameters are the class's, in order, each `own` or `ghost` as in the class, with the class's types at the instance's type, up to refinement: `n~Nat` for the class's `n~Int` is allowed, `n~Bool` is E0365. A parameter that is the class's parameter passed explicitly is written `t~ghost Type`. The instance's context isn't repeated.
+Its parameters are the class's, in order, each `own` or `ghost` as in the class, with the class's types at the instance's type, up to refinement: `n~Nat` for the class's `n~Int` is allowed, `n~Bool` is E0365. A parameter that is the class's parameter passed explicitly is written `t~ghost Type`, or at the class's kind for a type constructor (`f~ghost (Type -> Type)`). The instance's context isn't repeated.
 
 It must refine the class's signature, which the prover checks (E0371 otherwise, with the class's signature as a note):
 
@@ -428,7 +428,7 @@ check hole (Page "p: ") "x" == "p: x"
 check fill (Plain ";") 4 == "4;"
 ```
 
-Each function and lemma of the class mentions every one of its parameters in its parameters' types (E0368): a use finds the instance from the types of its arguments. A parameter that no argument's type can mention, such as the type a conversion gives, is taken explicitly instead: a parameter of type `ghost Type` named like the class's parameter is that parameter, and a use passes the type. Only a parameter that is a `Type` can be taken so: one the class applies to types (`f` in `f a`) is not, and taking it as `f~ghost Type` is E0376; give one of the member's parameters a type that mentions it instead, such as the value of a call of the class's functions it makes (`px~f a, px == pure x` for `pure x`).
+Each function and lemma of the class mentions every one of its parameters in its parameters' types (E0368): a use finds the instance from the types of its arguments. A parameter that no argument's type can mention, such as the type a conversion gives, is taken explicitly instead: a parameter of type `ghost Type` named like the class's parameter is that parameter, and a use passes the type. A parameter the class applies to types (`f` in `f a`) is a type constructor, taken at its kind: `f~ghost (Type -> Type)` (taking it as `f~ghost Type` is E0376), and a use passes the type constructor, `Option`. The member's own calls of the class's functions still need their types, which the prelude's `the` gives: `the (f a) (point x)` is `point x` as an `f a`.
 
 ```checkers
 class TryFrom s t
@@ -447,6 +447,35 @@ check convert "no" Bool == Some False
 ```
 
 The type passed is erased, and it isn't part of the instance's record of functions. As with any function taking a type, a partial application can leave it for later: `let f = try_from "yes"` has type `(t~ghost Type) -> {TryFrom String t} -> Option t`, and `f Bool` finds the instance. An instance writes the parameter like any other, and there it is the instance's type (`Bool` above). A clause can name a type passed explicitly, in any signature, so a function can pass the type on, as `convert` does above.
+
+A type constructor passed explicitly lets a law built only from the class's functions say which instance it is about:
+
+```checkers
+class Pointed f
+    fn point x -> r : x~a, r~f a
+    fn zip2 g fa fb -> r : g~(a -> b -> c), fa~f a, fb~f b, r~f c
+    lemma zip2_point f g x y : f~ghost (Type -> Type), g~(a -> b -> c), x~a, y~b
+        ensures zip2 g (the (f a) (point x)) (the (f b) (point y)) == point (g x y)
+
+instance Pointed Option
+    fn point x
+        Some x
+    fn zip2 g fa fb
+        match (fa, fb)
+            (Some a, Some b) -> Some (g a b)
+            _                -> None
+
+fn both g x y -> r : Pointed f, g~(a -> b -> c), x~a, y~b, r~f c, r == point (g x y)
+    let r = zip2 g (point x) (point y)
+    have zip2_point f g x y
+    r
+
+fn at_option x y -> r : x~Int, y~Int, r~Option Int, r == Some (x + y)
+    have zip2_point Option (\a b -> a + b) x y
+    zip2 (\a b -> a + b) (Some x) (Some y)
+```
+
+The prelude's `Applicative` states its law `map2_pure` so, and `have map2_pure Option g x y` uses it at `Option`.
 
 An instance gives a type for each parameter (E0292). Each is a type constructor applied to distinct type variables, as for one parameter, or a bare type variable, except the first (E0281). An instance may be declared in the package of the class, or in the package of one of its types, provided no type before it is a bare variable (E0282), as Rust's orphan rule asks: `instance Hole Format Mine` may be in `Mine`'s package even though `Hole` and `Format` are another package's, but `instance Rel Format a Mine` may not, since `a` comes first. Two instances of a class whose types could match the same types overlap (E0283): `Hole Format a` and `Hole Format String` would, `Hole Format a` and `Hole Page String` don't.
 

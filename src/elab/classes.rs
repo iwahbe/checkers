@@ -114,9 +114,9 @@ pub struct ClassDef {
 
 /// A class's function gives a type for each parameter and its result
 /// (else E0362), no parameter of a function or lemma has the name of one
-/// of the class's (else E0369), and none takes a type constructor among
-/// the class's parameters as `ghost Type` (else E0376); instances leave out
-/// a member that doesn't.
+/// of the class's (else E0369), and none takes one of the class's
+/// parameters at another kind than its own (else E0376, a type
+/// constructor as `ghost Type`); instances leave out a member that doesn't.
 fn member_ok(m: &ClassMember, cparams: &[String], ctors: &[(String, &Expr)]) -> bool {
     if shadowed_param(m, cparams).is_some() || misheld_param(m, cparams, ctors).is_some() {
         return false;
@@ -170,35 +170,37 @@ fn constructor_params<'m>(members: &'m [ClassMember], cparams: &[String]) -> Vec
     out
 }
 
-/// A class's parameter that is a type constructor (`ctors`), taken by a
-/// function or lemma as `f~ghost Type` (E0376): it isn't a `Type`. The
-/// parameter and its type.
-fn misheld_param<'m>(m: &'m ClassMember, cparams: &[String], ctors: &[(String, &Expr)]) -> Option<(&'m Ident, &'m Expr)> {
+/// A class's parameter a function or lemma takes explicitly at a kind
+/// other than its own (E0376): a type constructor (`ctors`, with its
+/// widest application) as `f~ghost Type`, or a `Type` as `t~ghost (Type
+/// -> Type)`. The parameter, the kind written, and how many types the
+/// class's parameter takes.
+fn misheld_param<'m>(m: &'m ClassMember, cparams: &[String], ctors: &[(String, &Expr)]) -> Option<(&'m Ident, &'m Expr, usize)> {
     let cs = match m {
         ClassMember::Fn { constraints, .. } | ClassMember::Lemma { constraints, .. } => constraints,
         ClassMember::Type { .. } => return None,
     };
     let pinned = pinned_params(m, cparams);
     cs.iter().find_map(|c| match c {
-        Constraint::Typed { name, mult: ast::Mult::Ghost, ty }
-            if pinned.contains(&name.name) && ctors.iter().any(|(p, _)| *p == name.name) && super::decls::is_ghost_type(std::slice::from_ref(c), &name.name) =>
-        {
-            Some((name, ty))
+        Constraint::Typed { name, mult: ast::Mult::Ghost, ty } if pinned.contains(&name.name) => {
+            let arity = ctors.iter().find(|(p, _)| *p == name.name).map_or(0, |(p, e)| applied_arity(e, p));
+            (super::decls::kind_arity(ty) != Some(arity)).then_some((name, ty, arity))
         }
         _ => None,
     })
 }
 
 /// The class's parameters a function or lemma takes explicitly: a
-/// parameter with the name of one, of type `ghost Type`, is that type
-/// (#161). The dictionary doesn't hold it: its field, and an instance's
-/// member, take it as a `ghost` parameter, the instance's type there.
+/// parameter with the name of one, `ghost` at a kind (`ghost Type`, `ghost
+/// (Type -> Type)`), is that type or type constructor (#161). The
+/// dictionary doesn't hold it: its field, and an instance's member, take
+/// it as a `ghost` parameter, the instance's type there.
 fn pinned_params(m: &ClassMember, cparams: &[String]) -> Vec<String> {
     let (params, cs) = match m {
         ClassMember::Fn { params, constraints, .. } | ClassMember::Lemma { params, constraints, .. } => (params, constraints),
         ClassMember::Type { .. } => return Vec::new(),
     };
-    params.iter().filter(|p| cparams.contains(&p.name) && super::decls::is_ghost_type(cs, &p.name)).map(|p| p.name.clone()).collect()
+    params.iter().filter(|p| cparams.contains(&p.name) && super::decls::ghost_kind(cs, &p.name).is_some()).map(|p| p.name.clone()).collect()
 }
 
 impl ClassDef {
@@ -1046,14 +1048,15 @@ impl Elab {
     }
 
     /// An instance's member's parameters that are the class's (#161):
-    /// each `name~ghost Type` and `name == T`, `T` the instance's type for
-    /// it. A use passes the instance's type there, as its own body does.
-    fn pinned_constraints(&mut self, pinned: &[(Ident, Expr)]) -> Vec<Constraint> {
+    /// each `name~ghost K` and `name == T`, `K` its kind in the class
+    /// (`kinds`) and `T` the instance's type for it. A use passes the
+    /// instance's type there, as its own body does.
+    fn pinned_constraints(&mut self, pinned: &[(Ident, Expr)], kinds: &[Expr]) -> Vec<Constraint> {
         let mut out = Vec::new();
-        for (p, ty) in pinned {
+        for ((p, ty), kind) in pinned.iter().zip(kinds) {
             let n = &p.name;
             let s = self.synthetic_span(p.span);
-            out.push(Constraint::Typed { name: ident(n, s), mult: ast::Mult::Ghost, ty: con("Type", s) });
+            out.push(Constraint::Typed { name: ident(n, s), mult: ast::Mult::Ghost, ty: respan(kind, s) });
             let text = format!("{n} == {}", self.src_text(ty.span));
             self.text_override.insert((self.cur.clone(), s.start, s.end), text);
             let eq = Expr { kind: ExprKind::Binary(Op::EqEq, Box::new(var(n, s)), Box::new(respan(ty, s))), span: s };
@@ -1063,15 +1066,25 @@ impl Elab {
     }
 }
 
+/// The kinds the class's member takes its class's parameters at (#161),
+/// those at `skip` among its `params`.
+fn pinned_kinds(cs: &[Constraint], params: &[Ident], skip: &[usize]) -> Vec<Expr> {
+    skip.iter().map(|k| super::decls::ghost_kind(cs, &params[*k].name).cloned().unwrap_or_else(|| con("Type", params[*k].span))).collect()
+}
+
 /// `blk` with `let name = ty` first, for each of a class's parameters an
-/// instance's member names (#161): there, it is the instance's type.
-fn with_types(blk: &Block, types: &[(String, Expr)]) -> Block {
+/// instance's member names (#161) that is a `Type` (`kinds`): there, it is
+/// the instance's type.
+fn with_types(blk: &Block, types: &[(String, Expr)], kinds: &[Expr]) -> Block {
     let mut stmts: Vec<Stmt> = types
         .iter()
-        .filter(|(n, _)| n != "_")
+        .zip(kinds)
+        // A type constructor (`f~ghost (Type -> Type)`) is the parameter
+        // itself, which its equation `f == Option` makes the instance's.
+        .filter(|((n, _), kind)| n != "_" && super::decls::kind_arity(kind) == Some(0))
         // Elaborated as a type: `Ascii` is the type, not its record's constructor.
         // `ghost`, as the class's parameter is.
-        .map(|(n, ty)| {
+        .map(|((n, ty), _)| {
             let as_type = ast::RefineTy { param: None, own: false, dom: ty.clone(), arrow: None, preds: Vec::new() };
             Stmt::GhostLet(ident(n, ty.span), Expr { kind: ExprKind::Refine(Box::new(as_type)), span: ty.span })
         })
@@ -1802,25 +1815,37 @@ impl Elab {
                 );
                 continue;
             }
-            if let Some((p, ty)) = misheld_param(mem, &pnames, &ctors) {
+            if let Some((p, ty, arity)) = misheld_param(mem, &pnames, &ctors) {
                 let cur = self.cur.clone();
                 let member = self.mark_written(&cur, &mname.name, false, &[]);
                 let what = if matches!(mem, ClassMember::Fn { .. }) { "function" } else { "lemma" };
-                // An application in the member's own types, else the class's.
                 let (mparams, mcs) = match mem {
                     ClassMember::Fn { params, constraints, .. } | ClassMember::Lemma { params, constraints, .. } => (params, constraints),
                     ClassMember::Type { .. } => unreachable!(),
                 };
-                let own = constructor_params(std::slice::from_ref(mem), std::slice::from_ref(&p.name));
-                let applied = own.first().or_else(|| ctors.iter().find(|(c, _)| *c == p.name)).map(|(_, e)| *e);
+                // The kind as written, without its parentheses in the label.
+                let text = self.src_text(ty.span);
+                let written = text.strip_prefix('(').and_then(|t| t.strip_suffix(')')).unwrap_or(&text).to_string();
+                let shown = if matches!(ty.kind, ExprKind::Arrow(..)) { format!("({written})") } else { written.clone() };
+                let is = match arity {
+                    0 => "is a `Type`".to_string(),
+                    1 => "takes a type".to_string(),
+                    n => format!("takes {n} types"),
+                };
+                let kind = super::decls::kind_text(arity);
+                let kind = if arity == 0 { kind } else { format!("({kind})") };
                 let mut diag = Diagnostic::error(
                     "E0376",
-                    format!("{what} `{member}` can't take the class's parameter `{}` as a `ghost Type`: `{}` takes a type", p.name, p.name),
+                    format!("{what} `{member}` can't take the class's parameter `{}` as a `ghost {shown}`: `{}` {is}", p.name, p.name),
                     p.span.to(ty.span),
                 )
-                .with_label(format!("`{}` isn't a `Type`", p.name));
+                .with_label(format!("`{}` isn't a `{written}`", p.name));
+                // An application in the member's own types, else the class's.
+                let own = constructor_params(std::slice::from_ref(mem), std::slice::from_ref(&p.name));
+                let applied = own.first().or_else(|| ctors.iter().find(|(c, _)| *c == p.name)).map(|(_, e)| *e);
                 if let Some(e) = applied {
-                    diag = diag.with_secondary(e.span, format!("`{}` is applied to a type here", p.name));
+                    let types = if arity == 1 { "a type" } else { "types" };
+                    diag = diag.with_secondary(e.span, format!("`{}` is applied to {types} here", p.name));
                 }
                 // A parameter whose type mentions it already tells a use the
                 // instance: the explicit one isn't needed.
@@ -1828,12 +1853,11 @@ impl Elab {
                     q.name != p.name
                         && mcs.iter().any(|c| matches!(c, Constraint::Typed { name, ty, .. } if name.name == q.name && super::decls::mentions_free(ty, &p.name)))
                 });
-                if let Some(q) = mentioning {
-                    diag = diag.with_help(format!("`{}`'s type mentions `{}`, which tells a use the instance: leave out the parameter `{}`", q.name, p.name, p.name));
-                } else {
-                    let fix = self.mention_help(mem, members, &name.name, &pnames, &p.name, false, false);
-                    diag = diag.with_help(format!("a use of `{member}` must tell which instance it means: {fix}"));
-                }
+                let fix = format!("take `{}` at its kind, `{}~ghost {kind}`", p.name, p.name);
+                diag = match mentioning {
+                    Some(q) => diag.with_help(format!("{fix}, or leave it out: `{}`'s type mentions `{}`, which tells a use the instance", q.name, p.name)),
+                    None => diag.with_help(fix),
+                };
                 self.err(diag);
                 continue;
             }
@@ -1945,7 +1969,8 @@ impl Elab {
                                     kind: ExprKind::Refine(Box::new(ast::RefineTy {
                                         param: Some(ident(&format!("${}", p.name), span)),
                                         own: false,
-                                        dom: con("Type", span),
+                                        // Its kind: `Type`, or `Type -> Type` for a type constructor.
+                                        dom: super::decls::ghost_kind(constraints, &p.name).cloned().unwrap_or_else(|| con("Type", span)),
                                         arrow: Some((None, fty)),
                                         preds: Vec::new(),
                                     })),
@@ -2159,7 +2184,7 @@ impl Elab {
                         let cur = self.cur.clone();
                         let (member, class) = (self.mark_written(&cur, &mname.name, false, &[]), self.mark_written(&cur, &name.name, true, &[]));
                         let with_result = result.is_some();
-                        let fix = self.mention_help(mem, members, &name.name, &pnames, &p.name, with_result, true);
+                        let fix = self.mention_help(mem, members, &name.name, &pnames, &p.name, with_result);
                         let label = if with_result {
                             format!("neither its parameters' types nor its result's mention `{}`", p.name)
                         } else {
@@ -2296,18 +2321,16 @@ impl Elab {
     /// Is `e` a class clause (`Seq s`), of a class declared elsewhere or in
     /// this module (`local`, not registered yet)?
     /// E0368's fix: how the class's function or lemma `mem` can mention
-    /// the class's parameter `p`. A type: a parameter's type, or `p` taken
-    /// itself. A type constructor (`f` in `f a`) can't be taken as
-    /// `f~ghost Type`: a value of a type it makes takes the place of a call
-    /// of the class's functions in the member (`px~f a, px == point x` for
-    /// `point x`), shown from the member's own first such call when its
-    /// type can be told from the member's parameters' types.
-    /// With `why`, a type constructor's fix says why it isn't taken itself
-    /// (E0376 has said so already).
-    #[allow(clippy::too_many_arguments)]
-    fn mention_help(&self, mem: &ClassMember, members: &[ClassMember], class: &str, cparams: &[String], p: &str, with_result: bool, why: bool) -> String {
+    /// the class's parameter `p`: a parameter's type that mentions it, or
+    /// `p` taken itself at its kind (`p~ghost Type`, `p~ghost (Type ->
+    /// Type)` for a type constructor, `f` in `f a`). Taken itself, a type
+    /// constructor still doesn't give the member's own calls of the class's
+    /// functions their types (`pure x` is at any `f`): each value of a type
+    /// it makes passed to them is given its type with `the` (`the (f a)
+    /// (pure x)`), shown from the member's own such calls when their types
+    /// can be told from the member's parameters' types.
+    fn mention_help(&self, mem: &ClassMember, members: &[ClassMember], class: &str, cparams: &[String], p: &str, with_result: bool) -> String {
         let whose = if with_result { "one of its parameters, or its result," } else { "one of its parameters" };
-        let why = if why { format!(" (`{p}` takes a type, so it can't be taken itself as `{p}~ghost Type`)") } else { String::new() };
         let typed = |cs: &[Constraint], n: &str| {
             cs.iter().find_map(|c| match c {
                 Constraint::Typed { name, ty, .. } if name.name == n => Some(ty.clone()),
@@ -2329,6 +2352,7 @@ impl Elab {
         if arity == 0 {
             return format!("give {whose} a type that mentions `{p}`, or take `{p}` itself as a parameter `{p}~ghost Type`");
         }
+        let take = format!("take `{p}` itself as a parameter `{p}~ghost ({})`", super::decls::kind_text(arity));
         let (mparams, cs): (&[Ident], &[Constraint]) = match mem {
             ClassMember::Fn { params, constraints, .. } | ClassMember::Lemma { params, constraints, .. } => (params, constraints),
             ClassMember::Type { .. } => (&[], &[]),
@@ -2365,10 +2389,9 @@ impl Elab {
             calls_of(e, &names, class, &mut mparams.iter().map(|q| q.name.clone()).collect(), &mut calls);
         }
         let text = |e: &Expr| self.src_text(e.span);
-        // Each call's value as a parameter: its type, from the types of
-        // the member's parameters passed to it, and its name.
-        let mut taken: Vec<String> = mparams.iter().map(|q| q.name.clone()).chain(cparams.iter().cloned()).chain(names.iter().cloned()).collect();
-        let mut shown: Vec<(String, String, String, Span)> = Vec::new();
+        // Each call's value's type, from the types of the member's
+        // parameters passed to it.
+        let mut shown: Vec<(String, String, Span)> = Vec::new();
         for (f, args, span) in &calls {
             let Some((_, fparams, fcs, rty)) = fns.iter().find(|x| &x.0 == f) else { continue };
             if args.len() != fparams.len() {
@@ -2408,37 +2431,22 @@ impl Elab {
                 from = s.end as usize;
             }
             ty.push_str(&src[from - rty.span.start as usize..]);
-            // Named after the call: `px` for `pure x`.
-            let initial: String = f.chars().take(1).collect();
-            let argn: Option<String> = args.iter().map(|a| if let ExprKind::Var(v) = &a.kind { Some(v.clone()) } else { None }).collect();
-            let base = argn.map(|a| format!("{initial}{a}")).unwrap_or_else(|| initial.clone());
-            let name = std::iter::once(base.clone()).chain((1..).map(|k| format!("{base}{k}"))).find(|n| !taken.contains(n)).unwrap_or(base);
-            taken.push(name.clone());
-            shown.push((name, ty, unparen(&self.src_text(*span)), *span));
+            shown.push((ty, unparen(&self.src_text(*span)), *span));
         }
         // The values passed to the class's functions (`pure x` and `pure y`
-        // in `map2 g (pure x) (pure y)`): taken as parameters, they tell
-        // the instance to the calls they are passed to. Else the first.
-        let passed: Vec<&(String, String, String, Span)> =
-            shown.iter().filter(|(_, _, _, s)| calls.iter().any(|(_, args, _)| args.iter().any(|a| a.span == *s))).collect();
-        let chosen: Vec<&(String, String, String, Span)> = if passed.is_empty() { shown.iter().take(1).collect() } else { passed };
+        // in `map2 g (pure x) (pure y)`): with their types, they tell the
+        // instance to the calls they are passed to. Else the first.
+        let passed: Vec<&(String, String, Span)> = shown.iter().filter(|(_, _, s)| calls.iter().any(|(_, args, _)| args.iter().any(|a| a.span == *s))).collect();
+        let chosen: Vec<&(String, String, Span)> = if passed.is_empty() { shown.iter().take(1).collect() } else { passed };
         if !chosen.is_empty() {
-            let typings: Vec<String> = chosen.iter().map(|(n, t, _, _)| format!("{n}~{t}")).collect();
-            let eqs: Vec<String> = chosen.iter().map(|(n, _, c, _)| format!("{n} == {c}")).collect();
-            let calls: Vec<String> = chosen.iter().map(|(_, _, c, _)| c.clone()).collect();
-            let (take, them) = if chosen.len() == 1 { ("takes the value of", "a parameter") } else { ("take the values of", "parameters") };
-            return format!(
-                "give {whose} a type that mentions `{p}`: `{}, {}` {take} {} as {them}{why}",
-                typings.join(", "),
-                eqs.join(", "),
-                joined(&calls, "and")
-            );
+            let the = self.std_named("the");
+            let calls: Vec<String> = chosen.iter().map(|(_, c, _)| c.clone()).collect();
+            let typed: Vec<String> = chosen.iter().map(|(t, c, _)| format!("{the} ({t}) ({c})")).collect();
+            let (values, types) = if chosen.len() == 1 { ("the value of", "its type") } else { ("the values of", "their types") };
+            return format!("{take}, and give {values} {} {types} with `{the}`: {}", joined(&calls, "and"), joined(&typed, "and"));
         }
         let vars: Vec<&str> = ["a", "b", "c", "d", "e"].iter().copied().cycle().take(arity).collect();
-        format!(
-            "give {whose} a type that mentions `{p}`, e.g. `v~{p} {}`{why}",
-            vars.join(" ")
-        )
+        format!("give {whose} a type that mentions `{p}`, e.g. `v~{p} {}`, or {take}", vars.join(" "))
     }
 
     fn is_class_clause(&self, e: &Expr, local: &HashMap<String, (Vec<String>, Vec<ClassMember>, Span)>) -> bool {
@@ -3085,9 +3093,10 @@ impl Elab {
                     let pinned = pinned_params(cm, &cparams);
                     let skip: Vec<usize> = (0..params.len()).filter(|k| pinned.contains(&params[*k].name)).collect();
                     let pinned_types: Vec<(String, Expr)> = skip.iter().map(|k| (iparams[*k].name.clone(), subst_ty(&params[*k].name))).collect();
+                    let kinds = pinned_kinds(constraints, params, &skip);
                     let (all_iparams, named) = pinned_named(&iparams, params, &skip, &subst_ty);
                     let all_iparams = &all_iparams;
-                    let pinned_cs = self.pinned_constraints(&named);
+                    let pinned_cs = self.pinned_constraints(&named, &kinds);
                     let (params, iparams) = (&without(params, &skip), &without(&iparams, &skip));
                     let constraints = &untyped(constraints, &pinned);
                     let mut map: HashMap<String, String> = params.iter().zip(iparams.iter()).map(|(a, b)| (a.name.clone(), b.name.clone())).collect();
@@ -3132,11 +3141,15 @@ impl Elab {
                             let pinned_names: Vec<String> = pinned_types.iter().map(|(n, _)| n.clone()).collect();
                             for c in icons {
                                 if let Constraint::Typed { name: pn, mult, ty } = c {
-                                    let is_type = matches!(&ty.kind, ExprKind::Con(t) if t == "Type") && *mult == ast::Mult::Ghost;
-                                    if pinned_names.contains(&pn.name) && !is_type {
+                                    let Some(k) = pinned_names.iter().position(|n| *n == pn.name) else { continue };
+                                    // The class's kind for it: `Type`, `Type -> Type`, ….
+                                    let want = super::decls::kind_arity(&kinds[k]).unwrap_or(0);
+                                    if *mult != ast::Mult::Ghost || super::decls::kind_arity(ty) != Some(want) {
+                                        let kind = super::decls::kind_text(want);
+                                        let kind = if want == 0 { kind } else { format!("({kind})") };
                                         self.err(
-                                            Diagnostic::error("E0365", format!("`{}` takes the class's parameter: its type is `ghost Type`", pn.name), ty.span)
-                                                .with_help(format!("write `{}~ghost Type`", pn.name)),
+                                            Diagnostic::error("E0365", format!("`{}` takes the class's parameter: its type is `ghost {kind}`", pn.name), ty.span)
+                                                .with_help(format!("write `{}~ghost {kind}`", pn.name)),
                                         );
                                         bad = true;
                                     }
@@ -3202,7 +3215,7 @@ impl Elab {
                             result,
                             constraints: cs,
                             decreasing: decreasing.as_ref().map(|e| rw.expr(e, &bound)),
-                            body: with_types(&rw.block(&body, &bound), &pinned_types),
+                            body: with_types(&rw.block(&body, &bound), &pinned_types, &kinds),
                         },
                         span,
                     });
@@ -3243,8 +3256,9 @@ impl Elab {
                     let pinned = pinned_params(cm, &cparams);
                     let skip: Vec<usize> = (0..params.len()).filter(|k| pinned.contains(&params[*k].name)).collect();
                     let pinned_types: Vec<(String, Expr)> = skip.iter().map(|k| (iparams[*k].name.clone(), subst_ty(&params[*k].name))).collect();
+                    let kinds = pinned_kinds(constraints, params, &skip);
                     let (all_iparams, named) = pinned_named(&iparams, params, &skip, &subst_ty);
-                    let pinned_cs = self.pinned_constraints(&named);
+                    let pinned_cs = self.pinned_constraints(&named, &kinds);
                     let (params, iparams) = (&without(params, &skip), without(&iparams, &skip));
                     let constraints = &untyped(constraints, &pinned);
                     let mut taken: Vec<String> = all_iparams.iter().map(|p| p.name.clone()).collect();
@@ -3288,7 +3302,7 @@ impl Elab {
                             decreasing: decreasing.as_ref().map(|e| rw.expr(e, &bound)),
                             lets: ls,
                             ensures: ens,
-                            proof: proof.as_ref().map(|b| with_types(&rw.block(b, &bound), &pinned_types)),
+                            proof: proof.as_ref().map(|b| with_types(&rw.block(b, &bound), &pinned_types, &kinds)),
                         },
                         span,
                     });

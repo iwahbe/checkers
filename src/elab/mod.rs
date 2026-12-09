@@ -2302,6 +2302,13 @@ impl Elab {
                     }
                 }
                 self.blamed.extend(unknowns.iter().copied());
+                // A value where a type or a type constructor is expected (a
+                // parameter `f~ghost (Type -> Type)` left out at a call):
+                // say what to pass.
+                if let Some(d) = self.value_for_kind(cx, expected, actual, &e, &a, span) {
+                    self.err(d);
+                    return false;
+                }
                 let mut d = Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{a}`"), span)
                     .with_label(format!("{what} has type `{a}`"));
                 if let Some((n, uses)) = self.unknowns_note(&unknowns, why, &e, &a) {
@@ -2336,6 +2343,47 @@ impl Elab {
 }
 
 impl Elab {
+    /// E0201 for a value of type `a` given where a type or a type
+    /// constructor of kind `e` is expected: at a call, naming the
+    /// parameter, with an example of what to pass.
+    fn value_for_kind(&self, cx: &Cx, expected: &Val, actual: &Val, e: &str, a: &str, span: Span) -> Option<Diagnostic> {
+        let kind = |v: &Val| match force(&self.g, v.clone()) {
+            Val::Univ(_) => Some(0),
+            v @ Val::Pi(..) => {
+                let t = quote(&self.g, cx.lvl(), &v);
+                let mut n = 0;
+                let mut b = &t;
+                while let Tm::Pi(_, _, _, _, c, _) = b {
+                    n += 1;
+                    b = c;
+                }
+                is_type_former(&t).then_some(n)
+            }
+            _ => None,
+        };
+        let n = kind(expected)?;
+        if kind(actual).is_some() || matches!(force(&self.g, actual.clone()), Val::Error | Val::Neutral(Head::Meta(_), _)) {
+            return None;
+        }
+        let what = if n == 0 { "a type".to_string() } else { format!("a type constructor (`{e}`)") };
+        let mut d = Diagnostic::error("E0201", format!("type mismatch: expected {what}, found a value of type `{a}`"), span)
+            .with_label(format!("this is a value of type `{a}`"));
+        let example = match n {
+            0 => Some(self.std_named("Int")),
+            1 => Some(self.std_named("Option")),
+            2 => Some(self.std_named("Result")),
+            _ => None,
+        };
+        let such = example.map(|x| format!(", such as `{x}`")).unwrap_or_default();
+        let one = if n == 0 { "a type" } else { "a type constructor" };
+        if let Some(ArgDest { callee, param: Some(p), .. }) = self.arg_dest.clone().filter(|d| d.span == span) {
+            d = d.with_help(format!("`{callee}`'s parameter `{p}` takes {one}{such}: pass one here"));
+        } else {
+            d = d.with_help(format!("pass {one} here{such}"));
+        }
+        Some(d)
+    }
+
     /// The unknowns in `v` the checker hasn't worked out, in order.
     /// An unknown that is unknown because of an error already reported: one
     /// in a reported mismatch, a dictionary not found (#627 c), or one

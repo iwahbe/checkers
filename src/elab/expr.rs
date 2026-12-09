@@ -166,14 +166,18 @@ impl Elab {
         }
         // A name where a type is expected is the type, not a record's
         // constructor of the same name (`String`, #170), applied too
-        // (`Box b`): no constructor builds a type.
-        if matches!(exp, Val::Univ(_)) && !cx.type_pos && {
-            let mut h = e;
-            while let ExprKind::App(f, _) = &h.kind {
-                h = f;
+        // (`Box b`): no constructor builds a type. So is one where a type
+        // constructor is (`Box` for `f~ghost (Type -> Type)`).
+        if !cx.type_pos
+            && {
+                let mut h = e;
+                while let ExprKind::App(f, _) = &h.kind {
+                    h = f;
+                }
+                matches!(h.kind, ExprKind::Con(_))
             }
-            matches!(h.kind, ExprKind::Con(_))
-        } {
+            && (matches!(exp, Val::Univ(_)) || matches!(exp, Val::Pi(..)) && crate::core::is_type_former(&quote(&self.g, cx.lvl(), &exp)))
+        {
             cx.type_pos = true;
             self.check_covered = covered;
             let t = self.check_inner(cx, e, expected, tail);
@@ -2714,13 +2718,20 @@ impl Elab {
         // its conclusion's `forall`.
         let (inner, extra) = self.forall_lemma_args(cx, e);
         let e = inner;
+        let before = self.diags.len();
         let (t, ty) = self.infer(cx, e);
+        // An argument reported already (a value for a type constructor)
+        // explains an argument missing after it.
+        let argued = self.diags.len() > before;
         let h = t.head();
         if let Tm::Def(d) = h {
             if let Some(spec) = self.specs.get(d).cloned() {
                 if let Some(ens) = &spec.ensures {
                     let args = t.spine().1;
                     if args.len() < spec.n_binders {
+                        if argued {
+                            return;
+                        }
                         let name = self.g.defs[d.0 as usize].name.to_string();
                         self.err(
                             Diagnostic::error("E0454", format!("`have {name}` needs all of the lemma's arguments"), e.span)
