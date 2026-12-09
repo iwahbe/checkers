@@ -2032,9 +2032,9 @@ impl Elab {
                 if shadowed_param(mem, &pnames).is_some() {
                     continue;
                 }
-                // With one parameter, a function's result's type tells it
-                // too, from the type a use expects (`Monoid`'s `zero`).
-                let told = |n: &str| mparams.iter().any(|p| p.name == n) || (params.len() == 1 && result.is_some_and(|r| r.name == n));
+                // A function's result's type tells them too, from the type
+                // a use expects (`Monoid`'s `zero`).
+                let told = |n: &str| mparams.iter().any(|p| p.name == n) || result.is_some_and(|r| r.name == n);
                 let tys: Vec<&Expr> = cs
                     .iter()
                     .filter_map(|c| match c {
@@ -2069,7 +2069,7 @@ impl Elab {
                         let ps: Vec<&str> = params.iter().map(|q| q.name.as_str()).collect();
                         let cur = self.cur.clone();
                         let (member, class) = (self.mark_written(&cur, &mname.name, false, &[]), self.mark_written(&cur, &name.name, true, &[]));
-                        let with_result = params.len() == 1 && result.is_some();
+                        let with_result = result.is_some();
                         let fix = self.mention_help(mem, members, &name.name, &pnames, &p.name, with_result);
                         let label = if with_result {
                             format!("neither its parameters' types nor its result's mention `{}`", p.name)
