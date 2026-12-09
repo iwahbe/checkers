@@ -1,0 +1,22 @@
+error[E0301]: `Size Bool.small` relies on itself: `twice` relies on the lemmas of `instance Size Bool`
+  --> lemma_proof_relies_on_itself.ck:30:18
+   |
+13 |     have small x
+   |          ----- `twice` uses the class's lemma `small` here
+...
+30 |             have twice b <= 2
+   |                  ^^^^^ `twice` at this instance's own type
+
+error[E0301]: `Size Unit.small` relies on itself: `twice_by` relies on the lemmas of `instance Size Unit`
+  --> lemma_proof_relies_on_itself.ck:37:18
+   |
+19 |         have small x
+   |              ----- `bounded` uses the class's lemma `small` here
+...
+22 |     have bounded x
+   |          ------- `twice_by` uses `bounded` here
+...
+37 |             have twice_by u <= 2
+   |                  ^^^^^^^^ `twice_by` at this instance's own type
+
+lemma_proof_relies_on_itself.ck: 2 errors, 0 warnings
