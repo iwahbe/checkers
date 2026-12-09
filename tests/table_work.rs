@@ -45,7 +45,7 @@ check has 27 and not (has 28)
 /// Z3's answer to each query checking `source` asked, and the work it
 /// used, the standard library's being kept in `std_cache` (proved by an
 /// earlier run).
-fn work(dir: &Path, std_cache: &Path, source: &str) -> Vec<(String, u64)> {
+fn work(dir: &Path, std_cache: &Path, source: &str) -> Work {
     std::fs::write(dir.join("search.ck"), source).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
         .args(["check", "--no-cache", "search.ck"])
@@ -66,9 +66,12 @@ fn work(dir: &Path, std_cache: &Path, source: &str) -> Vec<(String, u64)> {
         .collect()
 }
 
+/// Z3's answers to a check's queries, each with the work it used.
+type Work = Vec<(String, u64)>;
+
 /// What Z3 answered checking `source` at a table of 10 and one of 3000,
 /// in directory `name` of its own.
-fn small_and_large(name: &str) -> (Vec<(String, u64)>, Vec<(String, u64)>) {
+fn small_and_large(name: &str) -> (Work, Work) {
     let dir = std::env::temp_dir().join(format!("checkers-{name}-{}", std::process::id()));
     let std_cache = dir.join("std-cache");
     let _ = std::fs::remove_dir_all(&dir);
