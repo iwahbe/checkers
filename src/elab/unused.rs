@@ -150,7 +150,7 @@ impl Elab {
                 .collect();
             classes.sort_by_key(|c| c.0.start);
             for e in entries {
-                if let (Origin::ClassMethod | Origin::ClassLemma | Origin::ClassDefault, Some(Sym::Def(d))) = (&e.origin, e.sym) {
+                if let (Origin::ClassMethod | Origin::ClassLemma | Origin::ClassDefault | Origin::ClassLeftOut, Some(Sym::Def(d))) = (&e.origin, e.sym) {
                     let before = classes.partition_point(|c| c.0.start <= e.span.start);
                     let class = classes[..before].iter().rev().find(|c| e.span.end <= c.0.end).map(|c| c.1);
                     if let Some(t) = class {
@@ -162,7 +162,7 @@ impl Elab {
         let node_of = |e: &Entry| -> Owner {
             match (&e.origin, e.sym) {
                 (Origin::InstDict(_) | Origin::InstMember(_), _) => Owner::Root,
-                (Origin::ClassMethod | Origin::ClassLemma | Origin::ClassDefault, Some(Sym::Def(d))) => match member_of.get(&d) {
+                (Origin::ClassMethod | Origin::ClassLemma | Origin::ClassDefault | Origin::ClassLeftOut, Some(Sym::Def(d))) => match member_of.get(&d) {
                     Some(t) => Owner::Node(Target::Ty(*t)),
                     None => Owner::Root,
                 },
