@@ -1301,6 +1301,10 @@ fn solve(
     // Z3 gave up: weaker queries, weakest first. `unsat` from a weaker query
     // is still a proof (§7.2).
     // 2. Definitions uninterpreted: fast when the facts in scope suffice.
+    //    Without the quantified axioms, as 3 to 5: with every definition
+    //    uninterpreted and those axioms in, Z3 can't build a model through
+    //    them, and searches until its limit wherever the goal needs a
+    //    definition's body; without them it mostly answers either way.
     // 3. Only the definitions the goal mentions: Z3 doesn't unfold the
     //    functions whose results the facts in scope give.
     // 4. Only the definitions the facts in scope mention: the premises
@@ -1316,7 +1320,7 @@ fn solve(
         .zip(&answers)
         .zip(&with_bodies)
         .map(|((q, a), w)| match (q, a) {
-            (Ok(q), None) if !w => [q.facts_only.as_ref(), q.focused.as_ref(), q.premised.as_ref(), q.without_axioms.as_ref()],
+            (Ok(q), None) if !w => [q.facts_lean.as_ref(), q.focused.as_ref(), q.premised.as_ref(), q.without_axioms.as_ref()],
             _ => [None; TIERS],
         })
         .collect();

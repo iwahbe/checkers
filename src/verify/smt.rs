@@ -1001,10 +1001,18 @@ pub struct Query {
     /// proves the goal, and most goals need none of them. A model of it may
     /// break them, so `sat` is no counterexample.
     pub without_bodies: Option<String>,
-    /// The same query with every reflected definition uninterpreted: weaker,
-    /// so `unsat` still proves the goal, and often far faster when the facts
-    /// in scope (`have`) already suffice. Tried first.
+    /// The same query with every reflected definition uninterpreted: what
+    /// the conditions and types say, without what the bodies do. Whether a
+    /// declaration's conditions can hold, and whether a branch is reached.
     pub facts_only: Option<String>,
+    /// `facts_only` without the quantified axioms and the memberships of
+    /// functions, as `focused` and `premised`: weaker, so `unsat` still
+    /// proves the goal, and often far faster when the facts in scope
+    /// (`have`) already suffice. The first of the weaker queries. With
+    /// those axioms in, Z3 can't build a model of it where the goal needs
+    /// a definition's body, and searches until its limit; without them it
+    /// mostly answers either way.
+    pub facts_lean: Option<String>,
     /// Only the definitions the goal mentions reflected, without the
     /// quantified axioms: weaker again, and Z3 doesn't unfold functions
     /// whose results the facts in scope already give (M12).
@@ -1091,6 +1099,7 @@ impl Query {
         self.without_axioms = None;
         self.without_bodies = None;
         self.facts_only = None;
+        self.facts_lean = None;
         self.focused = None;
         self.premised = None;
     }
@@ -1107,7 +1116,7 @@ impl Query {
     /// Give back the room the texts were built with beyond their length.
     pub fn fit_texts(&mut self) {
         self.text.shrink_to_fit();
-        for t in [&mut self.no_tables, &mut self.lean, &mut self.without_axioms, &mut self.without_bodies, &mut self.facts_only, &mut self.focused, &mut self.premised].into_iter().flatten() {
+        for t in [&mut self.no_tables, &mut self.lean, &mut self.without_axioms, &mut self.without_bodies, &mut self.facts_only, &mut self.facts_lean, &mut self.focused, &mut self.premised].into_iter().flatten() {
             t.shrink_to_fit();
         }
     }
@@ -7998,10 +8007,9 @@ impl<'a> Builder<'a> {
         let without_axioms = (!axioms.is_empty() || members).then(|| format!("{}{lean_tail}", &text[..split]));
         let body_at = split + axioms.len() - body_axioms.len();
         let without_bodies = (!body_axioms.is_empty()).then(|| format!("{}{}", &text[..body_at], &text[split + axioms.len()..]));
-        let facts_only = reflected.then(|| {
-            let decls: String = opaque_defs.iter().map(|d| format!("{d}\n")).collect();
-            format!("{}{decls}{}{}", &text[..defs_at], &text[defs_end..body_at], &text[split + axioms.len()..])
-        });
+        let decls: String = opaque_defs.iter().map(|d| format!("{d}\n")).collect();
+        let facts_only = reflected.then(|| format!("{}{decls}{}{}", &text[..defs_at], &text[defs_end..body_at], &text[split + axioms.len()..]));
+        let facts_lean = reflected.then(|| format!("{}{decls}{}{lean_tail}", &text[..defs_at], &text[defs_end..split]));
         let with_defs = |d: String| format!("{}{d}{}{lean_tail}", &text[..defs_at], &text[defs_end..split]);
         // A `let`'s name mentions what its value does.
         let focused = focus.mentioned_in(&self.with_let_values(&goal), false).map(with_defs);
@@ -8027,7 +8035,7 @@ impl<'a> Builder<'a> {
         let doms: Vec<&str> = self.doms.keys().map(String::as_str).collect();
         let lone = |t: String| unguarded_doms(&t, &doms).unwrap_or(t);
         let (text, no_tables, lean, without_axioms, without_bodies) = (lone(text), no_tables.map(lone), lean.map(lone), without_axioms.map(lone), without_bodies.map(lone));
-        let (facts_only, focused, premised) = (facts_only.map(lone), focused.map(lone), premised.map(lone));
+        let (facts_only, facts_lean, focused, premised) = (facts_only.map(lone), facts_lean.map(lone), focused.map(lone), premised.map(lone));
         let lemmas: Vec<String> = self.lemmas.iter().filter_map(|k| self.axioms.get(k)).map(|a| format!("(assert {a})\n")).collect();
         let model_defs: Vec<(String, String)> =
             self.model_defs.iter().filter_map(|(f, d)| Some((format!("{}\n", self.funs.get(f)?), format!("{d}\n")))).collect();
@@ -8040,6 +8048,7 @@ impl<'a> Builder<'a> {
             without_axioms,
             without_bodies,
             facts_only,
+            facts_lean,
             focused,
             premised,
             dropped,
