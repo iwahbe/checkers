@@ -10,5 +10,5 @@ fn trivial x -> r : x~Int, r~Bool
 
 export class Make a
     fn make u -> r : u~Unit, r~a
-    lemma made x : x~Int
+    lemma made x y : x~Int, y~a
         ensures trivial x
