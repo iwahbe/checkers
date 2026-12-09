@@ -133,6 +133,10 @@ export fn split x s -> r : Ord a, Hash a, x~a, s~Set a, r~(Set a, Bool, Set a)
 export fn range lo hi s -> r : Ord a, Hash a, lo~a, hi~a, s~Set a, lo <= hi, r~Set a
     Set (treap.range lo hi (tree s))
 
+# The set of the keys of a tree.
+internal fn of_tree t -> s : Ord a, Hash a, t~Tree a Unit, s~Set a
+    Set t
+
 # A set's value at an element where two sets both have it.
 fn keep x d e -> r : x~a, d~Unit, e~Unit, r~Unit
     ()
@@ -175,6 +179,12 @@ export lemma member_remove x y s : Ord a, Hash a, x~a, y~a, s~Set a
         have treap.has_get x (tree s)
         have treap.has_get x (treap.remove y (tree s))
         have treap.get_remove x y (tree s)
+
+# The elements of `of_tree t` are the keys of `t`.
+internal lemma member_of_tree x t : Ord a, Hash a, x~a, t~Tree a Unit
+    ensures member x (of_tree t) == treap.has x t
+    proof
+        auto
 
 # Inserting an element that isn't there adds one to the count.
 export lemma len_insert x s : Ord a, Hash a, x~a, s~Set a

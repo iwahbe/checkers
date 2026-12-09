@@ -16,6 +16,7 @@ replaces 4:12-4:12
   io                 module          
   json               module          
   list               module          
+  map                module          
   markdown           module          
   math               module          
   monad              module          
@@ -28,6 +29,7 @@ replaces 4:12-4:12
   system             module          
   terminal           module          
   time               module          
+  treap              module          
   utf8               module          
 == line 14, column 9
 replaces 14:9-14:9
