@@ -738,3 +738,8 @@ check string_prefix "€x" 3 == "€"
 # Whether `x` comes before `y` by their bytes (`Ord String`).
 fn string_le x y -> r : x~String, y~String, r~Bool
     __builtin
+
+# `x`, as a value of type `t`: `the (Option Int) None` is `None` at
+# `Option Int`. It says the type of a value whose type nothing else tells.
+export transparent fn the t x -> r : t~ghost Type, x~t, r~t, r == x
+    x
