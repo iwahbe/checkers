@@ -32,9 +32,9 @@ error[E0281]: `instance Hole (List a) a` uses the type variable `a` twice
 error[E0368]: function `pick` doesn't mention the class's parameter `h`
   --> class_params_errors.ck:51:8
    |
-51 |     fn pick tag -> r : tag~s, r~h
-   |        ^^^^ no parameter's type mentions `h`
-   = help: a use of `pick` must tell which instance of `Pick s h` it means: give one of its parameters a type that mentions `h`, or take `h` itself as a parameter `h~ghost Type`
+51 |     fn pick tag -> r : tag~s, r~Int
+   |        ^^^^ neither its parameters' types nor its result's mention `h`
+   = help: a use of `pick` must tell which instance of `Pick s h` it means: give one of its parameters, or its result, a type that mentions `h`, or take `h` itself as a parameter `h~ghost Type`
 
 error[E0284]: no instance of `Hole` for `Plain` and `Bool`
   --> class_params_errors.ck:55:5

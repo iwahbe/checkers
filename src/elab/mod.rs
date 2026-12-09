@@ -1127,6 +1127,14 @@ pub struct Elab {
     /// Elaborating a `check` (§5.3: it may not call `partial` code).
     pub in_check: bool,
     pub calls: Vec<CallRec>,
+    /// A use of an instance's dictionary of this module in a proof or a
+    /// type, by where it is (its caller and span): the definition used
+    /// with it (§9.8).
+    pub ghost_dict_uses: HashMap<(DefId, Span), DefId>,
+    /// Every definition's references, of every module checked so far, each
+    /// with where it is: whether a definition relies on a class's lemmas
+    /// (`relies_on_lemmas`).
+    pub def_refs: HashMap<DefId, Vec<(DefId, Span)>>,
     /// Definitions whose bodies are being elaborated in this module (termination groups).
     pub module_fns: Vec<DefId>,
     pub obligations: Vec<Obligation>,
@@ -1405,6 +1413,11 @@ pub struct Elab {
     /// Each instance member of the module being desugared, by its index:
     /// its class's name and its instance's types (#146, #145).
     pub member_heads: HashMap<usize, (String, Vec<ast::Expr>)>,
+    /// The module's class members that don't mention a parameter of their
+    /// class (E0368), by their spans (a default's body too): a use of the
+    /// class inside one can't tell its instance, and that follows from the
+    /// E0368, not reported again (E0285).
+    pub unmentioned: Vec<Span>,
     /// Instances' functions with signatures of their own, by declaration
     /// (as `member_heads`), with the class's signature to refine (#225).
     pub inst_refines: HashMap<usize, classes::InstRefine>,
@@ -1644,6 +1657,8 @@ impl Elab {
             cur_fn: None,
             in_check: false,
             calls: Vec::new(),
+            ghost_dict_uses: HashMap::new(),
+            def_refs: HashMap::new(),
             module_fns: Vec::new(),
             obligations: Vec::new(),
             probes: Vec::new(),
@@ -1753,6 +1768,7 @@ impl Elab {
             assoc_defs: HashMap::new(),
             assoc_edges: Vec::new(),
             member_heads: HashMap::new(),
+            unmentioned: Vec::new(),
             inst_refines: HashMap::new(),
             transparent_members: HashSet::new(),
             default_decls: HashMap::new(),
