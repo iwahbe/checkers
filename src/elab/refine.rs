@@ -691,7 +691,7 @@ impl Elab {
     /// For any value of `sub`, the predicates of `sup` (#575, #579).
     fn weaken_obligation(&mut self, cx: &mut Cx, sub: &Val, sup: &Val, role: WeakenRole, w: &Walk, exact: Option<Box<Exact>>) {
         let Some((alias, args)) = self.refined_alias(sup) else { return };
-        let name = self.alias_subject.get(&alias).cloned().unwrap_or_else(|| Rc::from("x"));
+        let name = self.g.alias_subject.get(&alias).cloned().unwrap_or_else(|| Rc::from("x"));
         let (sub_s, sup_s) = (self.show_refined(cx, sub), self.show_refined(cx, sup));
         let l = cx.lvl();
         cx.bind(&name, sub.clone(), Mult::Zero);
@@ -996,7 +996,7 @@ impl Elab {
             let teqs = teqs.into_iter().map(|q| super::tyeq::AliasTeq { lhs: r(&q.lhs), rhs: r(&q.rhs), params: q.params.iter().map(|(n, t)| (n.clone(), r(t))).collect(), ..q }).collect();
             self.alias_teqs.insert(did, teqs);
         }
-        self.alias_subject.insert(did, Rc::from(subject));
+        self.g.alias_subject.insert(did, Rc::from(subject));
         let mut t = Tm::Def(did);
         for lv in &levels {
             t = Tm::App(Rc::new(t), Rc::new(Tm::Var(l - 1 - lv)), Icit::Expl, Mult::Zero, crate::core::Pos::NONE);

@@ -2450,7 +2450,7 @@ impl Elab {
             let text = if inside {
                 text
             } else {
-                let subject = self.alias_subject.get(&alias).map(|s| s.to_string()).unwrap_or_default();
+                let subject = self.g.alias_subject.get(&alias).map(|s| s.to_string()).unwrap_or_default();
                 rename_words(&text, &[(subject, if call_text.contains(' ') { format!("({call_text})") } else { call_text.clone() })])
             };
             let goal = self.if_tm(held.clone(), self.bool_lit(true), g);

@@ -1323,7 +1323,7 @@ impl Elab {
             let tv = self.eval(&cx, &t);
             let l = cx.bind(&name.name, tv, Mult::Zero);
             self.bound_at(&mut cx, l, name.span);
-            self.alias_subject.insert(*did, Rc::from(name.name.as_str()));
+            self.g.alias_subject.insert(*did, Rc::from(name.name.as_str()));
             for c in &constraints[1..] {
                 match c {
                     Constraint::Pred(e) | Constraint::Named(_, e) => {
