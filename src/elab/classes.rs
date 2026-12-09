@@ -1810,8 +1810,9 @@ impl Elab {
                 origins.push(Origin::ClassLeftOut);
             }
             if let Some(p) = shadowed_param(mem, &pnames) {
+                let member = self.mark_written(&self.cur.clone(), &mname.name, false, &[]);
                 self.err(
-                    Diagnostic::error("E0369", format!("parameter `{}` of `{}` has the name of the class's parameter `{}`", p.name, mname.name, p.name), p.span)
+                    Diagnostic::error("E0369", format!("parameter `{}` of `{member}` has the name of the class's parameter `{}`", p.name, p.name), p.span)
                         .with_label(format!("the class's parameter is `{}`", p.name))
                         .with_help("give the parameter another name"),
                 );
@@ -1895,8 +1896,9 @@ impl Elab {
                         }
                     };
                     if !missing.is_empty() || rty.is_none() {
+                        let member = self.mark_written(&self.cur.clone(), &f.name, false, &[]);
                         self.err(
-                            Diagnostic::error("E0362", format!("class function `{}` must give the type of each parameter and of its result", f.name), f.span)
+                            Diagnostic::error("E0362", format!("class function `{member}` must give the type of each parameter and of its result"), f.span)
                                 .with_label(format!("no type for `{}`", missing.join("`, `")))
                                 .with_help("write `-> r` and a type for each name, e.g. `fn le x y -> r : x~a, y~a, r~Bool`"),
                         );

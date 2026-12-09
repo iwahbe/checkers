@@ -5,7 +5,7 @@ module class_member_left_out
 
 class Pointed f
     fn point x -> r : x~a, r~f a
-    fn untyped x -> r : x~a
+    fn untyped x -> r : x~f a
     fn shadowed x f -> r : x~f Int, f~Int, r~Int
     fn pinned v f -> r : v~f Int, f~ghost Type, r~Int
 
@@ -16,8 +16,8 @@ instance Pointed Box
     fn point x
         Box x
 
-fn use_untyped x -> r : x~Int, r~Int
-    untyped x
+fn use_untyped b -> r : b~Box Int, r~Int
+    untyped b
 
 fn use_shadowed b -> r : b~Box Int, r~Int
     shadowed b 1
