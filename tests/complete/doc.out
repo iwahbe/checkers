@@ -70,6 +70,7 @@ replaces 1:68-1:70
   pure               function        
   refl               function        
   right_id           function        
+  sequence           function        
   size               function        
   split              function        
   split_at           function        
@@ -82,6 +83,10 @@ replaces 1:68-1:70
   the                function        
   total              function        
   trans              function        
+  traverse           function        
+  traverse_def       function        
+  traverse_option    function        
+  traverse_result    function        
   twice              function        
   uncons             function        
   valid_utf8         function        

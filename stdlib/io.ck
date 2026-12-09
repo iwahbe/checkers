@@ -28,6 +28,12 @@ instance Applicative Io
         __builtin
     fn map2 g act1 act2
         bind act1 (\x -> bind act2 (\y -> pure (g x y)))
+    # A loop of `bind`s: in constant stack, as the default can't be here.
+    fn traverse g xs
+        monad.walk g xs []
+    lemma traverse_def g xs
+        proof
+            have monad.walk_def g xs
     lemma map2_pure f g x y
         proof
             have monad.map2_pure_bind f g x y
@@ -116,6 +122,12 @@ instance Applicative (IoResult e)
         IoResult (monad.pure (Ok x))
     fn map2 g mx my
         bind mx (\x -> bind my (\y -> pure (g x y)))
+    # A loop of `bind`s, stopping at the first error.
+    fn traverse g xs
+        monad.walk g xs []
+    lemma traverse_def g xs
+        proof
+            have monad.walk_def g xs
     lemma map2_pure f g x y
         proof
             have monad.map2_pure_bind f g x y

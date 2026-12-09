@@ -50,6 +50,7 @@ replaces 11:26-11:26
   pure               function        fn pure x -> r : x~a, r~f a  (documented)
   refl               lemma           export lemma refl x : Ord a, x~a  (documented)
   right_id           lemma           lemma right_id mx : mx~m a  (documented)
+  sequence           function        export fn sequence xs -> r : Applicative m, Seq s, xs~s, Seq.Elem s == m b, r~m (List b)  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
   split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
   split_at           function        fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),  (documented)
@@ -62,6 +63,10 @@ replaces 11:26-11:26
   the                function        export transparent fn the t x -> r : t~ghost Type, x~t, r~t, r == x  (documented)
   total              lemma           lemma total x y : x~a, y~a  (documented)
   trans              lemma           lemma trans x y z : x~a, y~a, z~a, le x y, le y z  (documented)
+  traverse           function        transparent fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> f b), xs~s, r~f (List b)  (documented)
+  traverse_def       lemma           lemma traverse_def g xs : Seq s, g~(Seq.Elem s -> f b), xs~s  (documented)
+  traverse_option    lemma           export lemma traverse_option g xs : Seq s, g~(Seq.Elem s -> Option b), xs~s  (documented)
+  traverse_result    lemma           export lemma traverse_result g xs : Seq s, g~(Seq.Elem s -> Result e b), xs~s  (documented)
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   valid_utf8         function        export fn valid_utf8 b -> r : b~Bytes, r~Bool  (documented)
   zero               function        fn zero -> r : r~a
@@ -101,6 +106,9 @@ replaces 17:14-17:14
   right_id           lemma           lemma right_id mx : mx~m a  (documented)
   total              lemma           lemma total x y : x~a, y~a  (documented)
   trans              lemma           lemma trans x y z : x~a, y~a, z~a, le x y, le y z  (documented)
+  traverse_def       lemma           lemma traverse_def g xs : Seq s, g~(Seq.Elem s -> f b), xs~s  (documented)
+  traverse_option    lemma           export lemma traverse_option g xs : Seq s, g~(Seq.Elem s -> Option b), xs~s  (documented)
+  traverse_result    lemma           export lemma traverse_result g xs : Seq s, g~(Seq.Elem s -> Result e b), xs~s  (documented)
   zero_add           lemma           lemma zero_add x : Add a, x~a  (documented)
 == line 23, column 9
 replaces 23:9-23:9
@@ -156,6 +164,7 @@ replaces 23:9-23:9
   pure               function        fn pure x -> r : x~a, r~f a  (documented)
   refl               lemma           export lemma refl x : Ord a, x~a  (documented)
   right_id           lemma           lemma right_id mx : mx~m a  (documented)
+  sequence           function        export fn sequence xs -> r : Applicative m, Seq s, xs~s, Seq.Elem s == m b, r~m (List b)  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
   split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
   split_at           function        fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),  (documented)
@@ -168,6 +177,10 @@ replaces 23:9-23:9
   the                function        export transparent fn the t x -> r : t~ghost Type, x~t, r~t, r == x  (documented)
   total              lemma           lemma total x y : x~a, y~a  (documented)
   trans              lemma           lemma trans x y z : x~a, y~a, z~a, le x y, le y z  (documented)
+  traverse           function        transparent fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> f b), xs~s, r~f (List b)  (documented)
+  traverse_def       lemma           lemma traverse_def g xs : Seq s, g~(Seq.Elem s -> f b), xs~s  (documented)
+  traverse_option    lemma           export lemma traverse_option g xs : Seq s, g~(Seq.Elem s -> Option b), xs~s  (documented)
+  traverse_result    lemma           export lemma traverse_result g xs : Seq s, g~(Seq.Elem s -> Result e b), xs~s  (documented)
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   valid_utf8         function        export fn valid_utf8 b -> r : b~Bytes, r~Bool  (documented)
   zero               function        fn zero -> r : r~a
