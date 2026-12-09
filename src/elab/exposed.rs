@@ -316,7 +316,7 @@ impl Elab {
             }
             Target::Def(f) => {
                 let named = self.named_def(f);
-                if self.alias_subject.contains_key(&f) {
+                if self.g.alias_subject.contains_key(&f) {
                     format!("{}, or {hide}", mark_it(&named))
                 } else if iface.part == Part::Pre {
                     format!("{}, so callers can state it and prove it; its body stays sealed", mark_it(&named))
