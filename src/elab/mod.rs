@@ -1257,6 +1257,11 @@ pub struct Elab {
     pub dicts_to_describe: Vec<DefId>,
     /// This module's uses of generic functions, resolved after its bodies.
     pub insts: Vec<Inst>,
+    /// This module's resolved uses, by the function each calls: looked at
+    /// again when that function's requirement grows (`resolve_descs`).
+    pub desc_uses: HashMap<DefId, Vec<Inst>>,
+    /// The uses (span, parameter) already reported as E0293.
+    pub desc_reported: HashSet<(u32, u32, usize)>,
     /// Each dictionary built from an instance in compiled code, as a use of
     /// the function building it with the instance's types (#170).
     pub dict_insts: Vec<Inst>,
@@ -1705,6 +1710,8 @@ impl Elab {
             desc_reqs: HashMap::new(),
             dicts_to_describe: Vec::new(),
             insts: Vec::new(),
+            desc_uses: HashMap::new(),
+            desc_reported: HashSet::new(),
             dict_insts: Vec::new(),
             pending_inst: None,
             in_app_head: false,
