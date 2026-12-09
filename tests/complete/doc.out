@@ -83,8 +83,7 @@ replaces 1:68-1:70
   total              function        
   trans              function        
   traverse           function        
-  traverse_cons      function        
-  traverse_nil       function        
+  traverse_def       function        
   traverse_option    function        
   traverse_result    function        
   twice              function        
