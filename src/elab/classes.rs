@@ -4636,7 +4636,7 @@ impl Elab {
     fn sym_has_clauses(&self, s: Sym, seen: &mut HashSet<DefId>) -> bool {
         match s {
             Sym::Ty(t) => self.g.tys[t.0 as usize].dicts > 0,
-            Sym::Def(d) if self.alias_subject.contains_key(&d) && seen.insert(d) => {
+            Sym::Def(d) if self.g.alias_subject.contains_key(&d) && seen.insert(d) => {
                 self.g.defs[d.0 as usize].body.as_ref().is_some_and(|b| self.tm_has_clauses(b, seen))
             }
             _ => false,
@@ -5759,7 +5759,7 @@ impl Elab {
                 // closed values: `n < 7` for `Below 7`, not `n < k`; a base
                 // alias's about this alias's subject.
                 let closed = args.iter().all(|a| !mentions_from(&quote(&self.g, lvl, a), lvl));
-                let subject = self.alias_subject.get(&d).map_or_else(|| "x".to_string(), |x| x.to_string());
+                let subject = self.g.alias_subject.get(&d).map_or_else(|| "x".to_string(), |x| x.to_string());
                 let shown = Cx::default();
                 return Ok(self
                     .alias_chain(closed.then_some(&shown), d, args)
@@ -5928,7 +5928,7 @@ impl Elab {
         for g in self.alias_goals(&inner, outer, &Tm::Var(0), &a1[0], &a2[0], None, seen).ok()? {
             let (gs, text) = match g {
                 AliasGoal::Value(g, text, d, _) => {
-                    let s = self.alias_subject.get(&d).cloned();
+                    let s = self.g.alias_subject.get(&d).cloned();
                     direct &= !matches!(g, Tm::Case(..) | Tm::Proj(..)) && s.is_some() && (subject.is_none() || subject == s);
                     subject = subject.or(s);
                     (vec![g], text)
@@ -6097,7 +6097,7 @@ impl Elab {
                     let inside = !top;
                     let text = match (&call_text, inside) {
                         (Some(c), false) => {
-                            let subject = self.alias_subject.get(&d).map(|s| s.to_string()).unwrap_or_default();
+                            let subject = self.g.alias_subject.get(&d).map(|s| s.to_string()).unwrap_or_default();
                             rename_words(&text, &[(subject, if c.contains(' ') { format!("({c})") } else { c.clone() })])
                         }
                         _ => text,

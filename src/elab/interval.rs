@@ -559,7 +559,7 @@ impl Elab {
         info.ty = Tm::Univ(0);
         info.free = true;
         self.alias_preds.insert(did, preds);
-        self.alias_subject.insert(did, Rc::from("n"));
+        self.g.alias_subject.insert(did, Rc::from("n"));
         self.g.well_known.layouts.push((did, layout_for(r)));
         self.ranges.insert((r.lo, r.hi), did);
         eval(&self.g, &crate::core::Env::new(), &Tm::Def(did))

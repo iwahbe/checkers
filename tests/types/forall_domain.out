@@ -12,7 +12,7 @@ error[E0450]: cannot prove lemma `from_range`
    |
 13 |     ensures forall k : k~Int, f k
    |             ^^^^^^^^^^^^^^^^^^^^^ `forall k : k~Int, f k`
-   = note: facts in scope: `forall ((k~Int, k < 0) -> f k1)`
+   = note: facts in scope: `forall ((k1~Int, k1 < 0) -> f k1)`
    = note: counterexample: f = <function>, k = 0
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
@@ -21,7 +21,7 @@ error[E0450]: cannot prove `forall k : k~Nat, f k`, required to call `needs_nat`
    |
 28 |     needs_nat f
    |     ^^^^^^^^^^^ `needs_nat` requires `forall k : k~Nat, f k`
-   = note: facts in scope: `forall ((k~Int, k >= 1) -> f k1)`
+   = note: facts in scope: `forall ((k1~Int, k1 >= 1) -> f k1)`
    = note: counterexample: f = <function>, k = 0
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
