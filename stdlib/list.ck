@@ -113,6 +113,12 @@ export transparent fn keys pairs -> ks : pairs~List (k, v), ks~List k
         []               -> []
         (key, _) :: rest -> key :: keys rest
 
+# The value of the first pair whose key is `key`, if there is one.
+export transparent fn lookup key pairs -> r : Eq k, key~k, pairs~List (k, v), r~Option v
+    match pairs
+        []             -> None
+        (y, d) :: rest -> if y == key then Some d else lookup key rest
+
 # Whether `x` is an element of `xs`.
 export transparent fn contains xs x -> r : Eq a, xs~List a, x~a, r~Bool
     match xs
@@ -544,3 +550,23 @@ export lemma unique_split xs y ys : xs~List a, y~a, ys~List a, unique (xs ++ (y 
             x :: rest ->
                 have contains_append rest (y :: ys) x
                 have unique_split rest y ys
+
+# Looking up in `xs ++ ys` looks in `xs`, then in `ys`.
+lemma lookup_append key xs ys : Eq k, key~k, xs~List (k, v), ys~List (k, v)
+    ensures lookup key (xs ++ ys) == match lookup key xs
+        Some d -> Some d
+        None   -> lookup key ys
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have lookup_append key rest ys
+
+# Looking up in a reversed list finds the last pair with the key: in the
+# reversed rest, else in the first pair.
+internal lemma lookup_reverse_cons key p rest : Eq k, key~k, p~(k, v), rest~List (k, v)
+    ensures lookup key (reverse (p :: rest)) == match lookup key (reverse rest)
+        Some d -> Some d
+        None   -> lookup key [p]
+    proof
+        have rev_onto_app rest [p]
+        have lookup_append key (reverse_onto rest []) [p]
