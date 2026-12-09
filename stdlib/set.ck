@@ -287,18 +287,9 @@ export lemma member_split x v s : Ord a, Hash a, x~a, v~a, s~Set a
         (lo, found, hi) -> member x lo == (member x s and x < v) and found == member v s and
                            member x hi == (member x s and v < x)
     proof
-        have root_ok s
-        let c = cut v (root s)
-        have split_ok v (root s) None None None
-        have split_has x v (root s) None None None
-        have widen_hi c.lo v None None None
-        have widen_lo c.hi v None None None
-        have split v s == (make c.lo, c.found, make c.hi)
-        have member_has x s
-        have member_has v s
-        have member_has x (make c.lo)
-        have member_has x (make c.hi)
-        have find_has v (root s) None None None
+        have split_member x v s
+        have cut_has x v s
+        have split_found v s
 
 # `range lo hi s` has the elements of `s` from `lo` up to `hi`, not
 # including `hi`.
@@ -1525,6 +1516,49 @@ lemma member_has x s : Ord a, Hash a, x~a, s~Set a
             Set _ z ->
                 have seek_has x z Leaf
                 have has_close x z Leaf
+
+# The parts of a set's tree cut at `v` are treaps, and `split v s` is made
+# of them.
+lemma split_cut v s : Ord a, Hash a, v~a, s~Set a
+    ensures ok (cut v (root s)).lo None None None and ok (cut v (root s)).hi None None None and
+            split v s == (make (cut v (root s)).lo, (cut v (root s)).found, make (cut v (root s)).hi)
+    proof
+        have root_ok s
+        let c = cut v (root s)
+        have split_ok v (root s) None None None
+        have widen_hi c.lo v None None None
+        have widen_lo c.hi v None None None
+
+# The sets `split v s` gives have the elements of the parts of `s`'s tree
+# cut at `v`. Stated apart from what those parts hold, so that the proof of
+# `member_split` has no `make` in it: each `make` brings its postconditions
+# and its result's invariants into a proof, and with them Z3 searches much
+# longer, even for a goal the other facts give at once.
+lemma split_member x v s : Ord a, Hash a, x~a, v~a, s~Set a
+    ensures match split v s
+        (lo, _, hi) -> member x lo == has x (cut v (root s)).lo and member x hi == has x (cut v (root s)).hi
+    proof
+        have split_cut v s
+        have member_has x (make (cut v (root s)).lo)
+        have member_has x (make (cut v (root s)).hi)
+
+# The parts of a set's tree cut at `v` have the elements of the set before
+# `v`, and those after it.
+lemma cut_has x v s : Ord a, Hash a, x~a, v~a, s~Set a
+    ensures has x (cut v (root s)).lo == (member x s and lt x v) and has x (cut v (root s)).hi == (member x s and lt v x)
+    proof
+        have root_ok s
+        have split_has x v (root s) None None None
+        have member_has x s
+
+# `split v s` finds `v` exactly where it is an element of `s`.
+lemma split_found v s : Ord a, Hash a, v~a, s~Set a
+    ensures match split v s
+        (_, found, _) -> found == member v s
+    proof
+        have root_ok s
+        have split_ok v (root s) None None None
+        have member_has v s
 
 # The set of a treap no larger than a set's tree is no larger than the set.
 lemma make_size t s : Ord a, Hash a, t~Node a, s~Set a, ok t None None None, count t <= Seq.len s,
