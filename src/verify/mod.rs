@@ -1882,9 +1882,11 @@ fn known_calls(e: &Elab, o: &Obligation) -> Vec<crate::core::Val> {
         let mut found = Vec::new();
         collect(e, &t, 0, &mut found);
         let env = (0..at).map(Val::var).collect::<crate::core::Env>();
-        // Each fact's value, as the prover asks for it: `true` where the
-        // type checker's evaluation computes the call.
-        let fact = |t: Tm, n: i128| crate::core::force_within(&e.g, crate::core::eval(&e.g, &env, &Tm::PrimApp(Prim::Eq, vec![t, Tm::Lit(Lit::Num(n))])));
+        // Each fact as stated (`Elab::stated`), its call left a call:
+        // computed, it would be `True` wherever the type checker's
+        // evaluation computes the call (another module's constant), and
+        // tell the prover nothing of a call it can't see into (§7.1).
+        let fact = |t: Tm, n: i128| e.stated(|| crate::core::eval(&e.g, &env, &Tm::PrimApp(Prim::Eq, vec![t, Tm::Lit(Lit::Num(n))])));
         out.extend(found.into_iter().map(|(t, n)| fact(t, n)));
     }
     out
