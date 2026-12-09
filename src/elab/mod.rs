@@ -751,6 +751,8 @@ pub struct ObLocal {
     pub def: Option<Val>,
     /// Its type with refinements that mention later locals (#102).
     pub refined: Option<Val>,
+    /// Where its name is bound, if known.
+    pub at: Option<u32>,
 }
 
 /// `Γ ⊢ goal` (§7.1). Values are level-based over `ctx`.
@@ -779,7 +781,41 @@ pub struct Obligation {
     pub fresh: Vec<usize>,
 }
 
+/// The names an obligation's diagnostic shows its locals by (§6 rule 8):
+/// its context's, then the variables of the goal's `forall`s it is proved
+/// at fresh values of (`smt::goal_vars`), each hiding a local of its name.
+pub struct ObScope {
+    pub names: Vec<Name>,
+    at: Vec<Option<u32>>,
+}
+
+impl Scope for ObScope {
+    fn len(&self) -> usize {
+        self.names.len()
+    }
+    fn name(&self, level: usize) -> &Name {
+        &self.names[level]
+    }
+    fn at(&self, level: usize) -> Option<u32> {
+        self.at[level]
+    }
+}
+
 impl Obligation {
+    /// The names its diagnostic shows its locals by.
+    pub fn scope(&self, g: &Globals) -> ObScope {
+        let mut names: Vec<Name> = self.ctx.iter().map(|l| l.name.clone()).collect();
+        let mut at: Vec<Option<u32>> = self.ctx.iter().map(|l| l.at).collect();
+        let goal = quote_by(g, self.ctx.len(), &self.goal, &self.let_holds(g));
+        let mut vars = Vec::new();
+        crate::verify::smt::goal_vars(&g.well_known, &self.module, &goal, &mut vars);
+        for (n, a) in vars {
+            names.push(n);
+            at.push(a);
+        }
+        ObScope { names, at }
+    }
+
     /// The values this obligation's `let`s hold, for `quote_by`: each as
     /// its local, so that a chain of `let`s, each made of the ones before,
     /// is as big quoted as it is written (§7.3). Only a `let` of a value,
@@ -3724,6 +3760,7 @@ impl Elab {
                 ty: rep(l, &cx.locals[l].ty),
                 refined: cx.locals[l].refined.as_ref().map(|r| rep(cx.lvl(), r)),
                 def: if cx.locals[l].bound { None } else { Some(rep(l, &cx.env[l])) },
+                at: cx.at(l),
             })
             .collect();
         let facts = cx.facts.iter().map(|(_, v)| self.rep_deep_in_as(givens, cx.lvl(), v, true)).collect();

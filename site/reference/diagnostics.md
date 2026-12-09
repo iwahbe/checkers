@@ -142,6 +142,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0373` | a class clause in a type's header whose types mention none of the type's parameters (`record Box a : Ord Int`) |
 | `E0374` | a declaration's interface names a declaration less visible than it: an `export fn` whose signature names a private type, a precondition calling a private function, an exported record's field of an `internal` type |
 | `E0375` | a class that holds itself through the clauses on its parameters (`class Left a : Right a` with `class Right a : Left a`, or `class Selfish a : Selfish a`) |
+| `E0376` | a class's function or lemma taking the class's parameter as a `ghost Type` when the class applies it to types (`f` in `f a`), so it isn't a `Type` |
 
 ## Usage: resources and `ghost`
 
