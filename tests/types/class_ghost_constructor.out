@@ -1,0 +1,18 @@
+error[E0376]: lemma `by_pin` can't take the class's parameter `f` as a `ghost Type`: `f` takes a type
+ --> class_ghost_constructor.ck:9:29
+  |
+8 |     fn point x -> r : x~a, r~f a
+  |                              --- `f` is applied to a type here
+9 |     lemma by_pin x f : x~a, f~ghost Type
+  |                             ^^^^^^^^^^^^ `f` isn't a `Type`
+  = help: a use of `by_pin` must tell which instance it means: give one of its parameters a type that mentions `f`: `px~f a, px == point x` takes the value of `point x` as a parameter
+
+error[E0376]: function `pinned` can't take the class's parameter `f` as a `ghost Type`: `f` takes a type
+  --> class_ghost_constructor.ck:11:35
+   |
+11 |     fn pinned v f -> r : v~f Int, f~ghost Type, r~Int
+   |                            ----- `f` is applied to a type here
+   |                                   ^^^^^^^^^^^^ `f` isn't a `Type`
+   = help: `v`'s type mentions `f`, which tells a use the instance: leave out the parameter `f`
+
+class_ghost_constructor.ck: 2 errors, 0 warnings
