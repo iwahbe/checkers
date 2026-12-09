@@ -775,6 +775,11 @@ impl Parser {
                 context.push(self.expr()?);
             }
         }
+        // A class with no functions (`Eq`): no block.
+        if !(self.at(&Tok::Newline) && *self.peek_at(1) == Tok::Indent) {
+            self.end_line()?;
+            return Ok(DeclKind::Class { name, params, context, members: Vec::new() });
+        }
         self.open_block("list of the class's functions and lemmas")?;
         // A member that fails to parse is reported and skipped; the class
         // keeps its other members, so its instances are still checked.

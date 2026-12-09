@@ -5197,6 +5197,12 @@ impl<'a> Builder<'a> {
     }
 
     /// Is this binder's type a class's dictionary (#615)?
+    /// Whether a binder of type `t` is `Eq`'s dictionary, which holds
+    /// nothing (#1274).
+    fn is_eq_dict_ty(&self, t: &Tm) -> bool {
+        self.e.is_eq_dict_tm(t)
+    }
+
     fn is_dict_ty(&self, t: &Tm) -> bool {
         let h = t.head();
         match h {
@@ -5694,6 +5700,15 @@ impl<'a> Builder<'a> {
                 (*a).clone()
             };
             type_vals.push(Val::var(inner.len()));
+            // `Eq`'s dictionary holds nothing: not passed to the solver, so
+            // every one is the same (#1274).
+            if self.is_eq_dict_ty(&a) {
+                inner.push(Ent::Opaque("Eq".into()));
+                post_env.push(Ent::Opaque("Eq".into()));
+                t = (*b).clone();
+                k += 1;
+                continue;
+            }
             // An argument holding types: closed, it is a value the types after
             // it are computed from; it is not passed to the solver.
             if let Tm::TyCon(id) | Tm::TyConApp(id, _) = self.zonk(inner.len(), &a) {
@@ -7164,6 +7179,13 @@ impl<'a> Builder<'a> {
         let mut dk = 0;
         let mut k = 0;
         while let Tm::Pi(_, _, _, a, b, _) = t.clone() {
+            // `Eq`'s dictionary: not passed (`def_app`).
+            if self.is_eq_dict_ty(&a) {
+                env.push(Ent::Opaque("Eq".into()));
+                t = (*b).clone();
+                k += 1;
+                continue;
+            }
             if self.is_kind(&a) {
                 let e = match inst.tys.get(tk) {
                     Some(Sort::Unin(key, _)) => self.ty_funs.get(key).cloned(),

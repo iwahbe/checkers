@@ -60,6 +60,9 @@ fn monotonic c -> n : c~Clock, n~Io Nat
 fn sleep_ns c n -> r : c~Clock, n~Nat, r~Io ()
     __builtin
 
+# Two readings compare with `==`.
+instance Eq Instant
+
 # Earlier readings first.
 instance Ord Instant
     transparent fn le x y

@@ -720,6 +720,7 @@ impl Elab {
                     let site = OpSite { op: SiteOp::Neg, meta, head: head.clone(), cx: cx.clone(), span: e.span, result: Some(result.clone()) };
                     self.deferred.push(Deferred {
                         givens: self.givens.clone(),
+                        scope: None,
                         ty: xty,
                         kind: OpClass::Numeric,
                         span: e.span,
@@ -1126,6 +1127,7 @@ impl Elab {
                 let t = Tm::Lit(Lit::int(n));
                 self.deferred.push(Deferred {
                     givens: self.givens.clone(),
+                    scope: None,
                     ty: mv.clone(),
                     kind: OpClass::Numeric,
                     span,
@@ -1366,6 +1368,7 @@ impl Elab {
                     let ty_tm = quote(&self.g, cx.lvl(), &aty);
                     self.deferred.push(Deferred {
                         givens: self.givens.clone(),
+                        scope: None,
                         ty: aty,
                         kind: OpClass::HasLen,
                         span: args[0].span,
@@ -3548,6 +3551,7 @@ impl Elab {
                 if let Some(kind) = class {
                     self.deferred.push(Deferred {
                         givens: self.givens.clone(),
+                        scope: None,
                         ty: lty.clone(),
                         kind,
                         span: operands,
@@ -3569,6 +3573,7 @@ impl Elab {
                 if matches!(op, Op::EqEq | Op::Ne) && self.in_spec == 0 && self.in_proof == 0 {
                     self.deferred.push(Deferred {
                         givens: self.givens.clone(),
+                        scope: Some(cx.clone()),
                         ty: lty.clone(),
                         kind: OpClass::Comparable,
                         span: operands,

@@ -2,7 +2,7 @@ module eq_caller_decides
 
 # `==` on a type the caller decides, other than a type parameter: a type
 # constructor parameter applied, and a class's type at a type parameter.
-# Each use must give one that compares.
+# Each needs `Eq`, so each use must give a type that compares.
 
 record Endo a : a~Type
     run~a -> a
@@ -10,7 +10,7 @@ record Endo a : a~Type
 record Box a : a~Type
     item~a
 
-fn applied x y -> r : x~f Int, y~f Int, r~Bool
+fn applied x y -> r : Eq (f Int), x~f Int, y~f Int, r~Bool
     x == y
 
 fn endo n -> e : n~Int, e~Endo Int
@@ -39,7 +39,7 @@ instance Holder Int
     fn item x
         "number"
 
-fn items x y -> r : Holder a, x~a, y~a, r~Bool
+fn items x y -> r : Holder a, Eq (Holder.Item a), x~a, y~a, r~Bool
     Holder.item x == Holder.item y
 
 fn items_fn x -> r : x~Fn, r~Bool
