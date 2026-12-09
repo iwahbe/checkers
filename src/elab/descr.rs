@@ -201,6 +201,38 @@ impl Elab {
         t.each_sub(|x, n| self.dict_type_vars(x, depth + n, out));
     }
 
+    /// The type parameters of `i`'s caller that its callee's requirement
+    /// needs described, with why.
+    fn desc_found(&self, i: &Inst, found: &mut Vec<(DefId, Vec<usize>, EqReq)>) {
+        let (Some(caller), Some(reqs)) = (i.caller, self.desc_reqs.get(&i.callee)) else { return };
+        for (k, why) in reqs {
+            let Some(arg) = i.args.get(*k) else { continue };
+            if let Ok(params) = self.check_described(arg, i.lvl, Some(caller), &i.described) {
+                found.push((caller, params, why.clone()));
+            }
+        }
+    }
+
+    /// Add what `desc_found` found to the callers' requirements: the
+    /// callers whose requirement grew.
+    fn desc_grow(&mut self, found: Vec<(DefId, Vec<usize>, EqReq)>) -> Vec<DefId> {
+        let mut grew = Vec::new();
+        for (caller, params, why) in found {
+            let names = self.type_formers(caller);
+            let mine = self.desc_reqs.entry(caller).or_default();
+            for p in params {
+                if let std::collections::btree_map::Entry::Vacant(e) = mine.entry(p) {
+                    let name = names.iter().find(|(q, _)| *q == p).map(|(_, n)| n.clone()).unwrap_or_else(|| why.param.clone());
+                    e.insert(EqReq { root: why.root, param: name });
+                    grew.push(caller);
+                }
+            }
+        }
+        grew.sort_unstable();
+        grew.dedup();
+        grew
+    }
+
     /// Close the requirement over this module's uses of generic functions,
     /// record it for code generation, then check every use.
     pub(super) fn resolve_descs(&mut self, insts: &[Inst]) {
@@ -261,41 +293,45 @@ impl Elab {
             }
         }
         self.dicts_to_describe = waiting;
-        loop {
-            let mut changed = false;
-            for i in insts {
-                let Some(caller) = i.caller else { continue };
-                let reqs: Vec<(usize, EqReq)> = match self.desc_reqs.get(&i.callee) {
-                    Some(r) => r.iter().map(|(k, v)| (*k, v.clone())).collect(),
-                    None => continue,
-                };
-                for (k, why) in reqs {
-                    let Some(arg) = i.args.get(k) else { continue };
-                    if let Ok(params) = self.check_described(arg, i.lvl, Some(caller), &i.described) {
-                        let names = self.type_formers(caller);
-                        let mine = self.desc_reqs.entry(caller).or_default();
-                        for p in params {
-                            if let std::collections::btree_map::Entry::Vacant(e) = mine.entry(p) {
-                                let name = names.iter().find(|(q, _)| *q == p).map(|(_, n)| n.clone()).unwrap_or_else(|| why.param.clone());
-                                e.insert(EqReq { root: why.root, param: name });
-                                changed = true;
-                                changed_reqs.push(caller);
-                            }
-                        }
-                    }
+        // The module's uses, by the function each calls, kept until its
+        // end: a requirement found later (a dictionary's, once its
+        // instance's functions are checked) reaches the callers checked
+        // before it. Each use is looked at again only when its callee's
+        // requirement grows.
+        for i in insts {
+            self.desc_uses.entry(i.callee).or_default().push(i.clone());
+        }
+        // This call's uses first; then, whenever a function's requirement
+        // grows, every use of it the module has.
+        let mut found = Vec::new();
+        for i in insts {
+            self.desc_found(i, &mut found);
+        }
+        let mut work = changed_reqs.clone();
+        work.extend(self.desc_grow(found));
+        while let Some(callee) = work.pop() {
+            changed_reqs.push(callee);
+            let mut found = Vec::new();
+            if let Some(uses) = self.desc_uses.get(&callee) {
+                for i in uses {
+                    self.desc_found(i, &mut found);
                 }
             }
-            if !changed {
-                break;
-            }
+            work.extend(self.desc_grow(found));
         }
         changed_reqs.sort_unstable();
         changed_reqs.dedup();
-        for d in changed_reqs {
-            self.g.well_known.desc_params.insert(d, self.desc_reqs[&d].keys().copied().collect());
+        for d in &changed_reqs {
+            self.g.well_known.desc_params.insert(*d, self.desc_reqs[d].keys().copied().collect());
         }
-        let mut reported = BTreeSet::new();
-        for i in insts {
+        // Every use whose callee's requirement is new or grew: those of
+        // this call, and the module's earlier ones of a function whose
+        // requirement grew.
+        let mut to_check: Vec<Inst> = insts.to_vec();
+        for d in &changed_reqs {
+            to_check.extend(self.desc_uses.get(d).into_iter().flatten().cloned());
+        }
+        for i in &to_check {
             let reqs: Vec<(usize, EqReq)> = match self.desc_reqs.get(&i.callee) {
                 Some(r) => r.iter().map(|(k, v)| (*k, v.clone())).collect(),
                 None => continue,
@@ -303,7 +339,7 @@ impl Elab {
             for (k, why) in reqs {
                 let Some(arg) = i.args.get(k) else { continue };
                 let Err(why_not) = self.check_described(arg, i.lvl, i.caller, &i.described) else { continue };
-                if !reported.insert((i.span.start, i.span.end, k)) {
+                if !self.desc_reported.insert((i.span.start, i.span.end, k)) {
                     continue;
                 }
                 let callee = self.named_def(i.callee);
