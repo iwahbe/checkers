@@ -546,6 +546,9 @@ pub struct Globals {
     /// The base types of classes' types that have one (#360), by their
     /// field of the dictionary: closed types.
     pub type_bases: HashMap<(ConId, usize), Vec<Tm>>,
+    /// The name a refinement alias binds (`n` in `type Big = n~Int, …`):
+    /// an anonymous one's (`(n~Int, n > 0)`) is shown as its binder's.
+    pub alias_subject: HashMap<DefId, Name>,
     /// Type equations between a class's types (§9.8), as rewrites of a
     /// type read from a dictionary not known: keyed by the type's field,
     /// the rest of the longer side's path to it, and the shorter side's
@@ -736,6 +739,7 @@ impl Globals {
             proved: false,
             fold_work: std::cell::Cell::new(None),
             type_bases: HashMap::new(),
+            alias_subject: HashMap::new(),
             class_type_eqs: HashMap::new(),
             known_disk: RefCell::new(Default::default()),
             keeping: Cell::new(crate::verify::cache_dir().is_some()),
@@ -3128,6 +3132,44 @@ pub fn unmark(s: &str, name: &mut dyn FnMut(Marked, &str) -> String) -> String {
     out
 }
 
+/// `text` with each word (a name, `a.b` as one) that `names` gives
+/// another name renamed, the last entry for a name winning; strings left
+/// as they are.
+pub fn rename_words(text: &str, names: &[(String, String)]) -> String {
+    let mut out = String::new();
+    let mut word = String::new();
+    let mut in_str = false;
+    let flush = |word: &mut String, out: &mut String| {
+        if !word.is_empty() {
+            match names.iter().rev().find(|(n, _)| n == word) {
+                Some((_, r)) => out.push_str(r),
+                None => out.push_str(word),
+            }
+            word.clear();
+        }
+    };
+    let mut prev = ' ';
+    for c in text.chars() {
+        if in_str {
+            out.push(c);
+            if c == '"' && prev != '\\' {
+                in_str = false;
+            }
+        } else if c.is_alphanumeric() || c == '_' || (c == '.' && !word.is_empty()) {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut out);
+            if c == '"' {
+                in_str = true;
+            }
+            out.push(c);
+        }
+        prev = c;
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
 fn fresh<S: Scope + ?Sized>(ns: &Ns<S>, x: &Name) -> Name {
     if x.as_ref() == "_" {
         return x.clone();
@@ -3166,8 +3208,14 @@ fn bool_op<'a>(g: &Globals, t: &'a Tm) -> Option<(u8, &'a Tm, &'a Tm)> {
 /// the same `own (a -> b -> c)`; one that isn't is in parentheses.
 fn show_arrow<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm) -> String {
     let Tm::Pi(x, m, i, a, b, once) = t else { return show_prec(g, ns, t, 0) };
-    let dom = show_prec(g, ns, a, 1);
     let x2 = fresh(ns, x);
+    let anon = head_def(a).filter(|d| is_anon_alias(g, *d));
+    let dom = match anon.and_then(|d| Some((d, g.alias_subject.get(&d)?))) {
+        // An inline refinement (`(k~Int, k < 0)`) binds its own variable,
+        // which stands for the binder's: named as the binder is shown.
+        Some((d, subject)) if x2.as_ref() != "_" && !x2.starts_with('$') && *subject != x2 => rename_words(&g.defs[d.0 as usize].name, &[(subject.to_string(), x2.to_string())]),
+        _ => show_prec(g, ns, a, 1),
+    };
     ns.push(x2.clone());
     let cod = match &**b {
         Tm::Pi(.., true) if *once => show_arrow(g, ns, b),
@@ -3182,9 +3230,8 @@ fn show_arrow<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm) -> String 
         Mult::One => "own ",
         Mult::Many => "",
     };
-    let anon_dom = matches!(head_def(a), Some(d) if is_anon_alias(g, d));
     match i {
-        Icit::Expl if anon_dom => format!("{mul}{dom} -> {cod}"),
+        Icit::Expl if anon.is_some() => format!("{mul}{dom} -> {cod}"),
         // A dictionary (`$d0`, #615): its class clause alone.
         Icit::Impl if x.starts_with("$d") => format!("{{{dom}}} -> {cod}"),
         Icit::Impl => format!("{{{x2}~{mul}{dom}}} -> {cod}"),

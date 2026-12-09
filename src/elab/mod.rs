@@ -1266,8 +1266,6 @@ pub struct Elab {
     /// don't fit their places (§7.3): each is a type error reported, so a
     /// program without one has none.
     pub ill_sorted: std::cell::Cell<usize>,
-    /// The name a refinement alias binds (`n` in `type Big = n~Int, …`).
-    pub alias_subject: HashMap<DefId, Name>,
     /// Type equations an inline refinement's alias carries (a function
     /// type's parameter's, SPEC §9.3): wanted of each value checked against
     /// it, never the prover's.
@@ -1748,7 +1746,6 @@ impl Elab {
             module_keys: std::cell::RefCell::new(None),
             ill_sorted: std::cell::Cell::new(0),
             proving: std::cell::RefCell::new(HashSet::new()),
-            alias_subject: HashMap::new(),
             alias_teqs: HashMap::new(),
             result_metas: HashMap::new(),
             arg_of: None,
@@ -1960,7 +1957,7 @@ impl Elab {
 
     /// A type headed by an alias (`type T = …`, a refinement or not).
     pub fn is_alias(&self, v: &Val) -> bool {
-        matches!(v, Val::Neutral(Head::Def(d), _) if self.alias_subject.contains_key(d))
+        matches!(v, Val::Neutral(Head::Def(d), _) if self.g.alias_subject.contains_key(d))
     }
 
     /// A type with type functions at its head computed (`values (Last ?a)`
@@ -1976,7 +1973,7 @@ impl Elab {
         let mut v = crate::core::force_meta(&self.g, v.clone());
         // However many: unfolding ends (see `core::unfold`).
         while let Val::Neutral(Head::Def(d), _) = &v {
-            if self.alias_preds.contains_key(d) || (every_alias && self.alias_subject.contains_key(d)) {
+            if self.alias_preds.contains_key(d) || (every_alias && self.g.alias_subject.contains_key(d)) {
                 break;
             }
             match crate::core::unfold(&self.g, &v) {
@@ -4113,7 +4110,7 @@ impl Elab {
     /// `alias_param_names`, with the alias's subject shown as `subject`.
     pub fn alias_names(&self, cx: &Cx, d: DefId, args: &[Val], subject: &str) -> Vec<(String, String)> {
         let mut names = self.alias_param_names(cx, d, args);
-        if let Some(x) = self.alias_subject.get(&d) {
+        if let Some(x) = self.g.alias_subject.get(&d) {
             names.push((x.to_string(), subject.to_string()));
         }
         names
@@ -4682,7 +4679,7 @@ impl Elab {
                 // An alias by its name (`Small`, not `Nat`), as in E0201.
                 let declared = quote(&self.g, d.lvl, &d.ty);
                 let shown_tm = match crate::core::head_def(&declared) {
-                    Some(a) if self.alias_subject.contains_key(&a) => declared,
+                    Some(a) if self.g.alias_subject.contains_key(&a) => declared,
                     // A class's type as written (`Seq.Elem s`), not its dictionary's field.
                     _ if self.g.reads_type_field(&t) => declared,
                     _ => quote(&self.g, d.lvl, &t),
@@ -5048,41 +5045,6 @@ pub fn first_line(text: &str) -> String {
         Some((first, _)) => format!("{first} …"),
         None => text.to_string(),
     }
-}
-
-pub fn rename_words(text: &str, names: &[(String, String)]) -> String {
-    let mut out = String::new();
-    let mut word = String::new();
-    let mut in_str = false;
-    let flush = |word: &mut String, out: &mut String| {
-        if !word.is_empty() {
-            match names.iter().rev().find(|(n, _)| n == word) {
-                Some((_, r)) => out.push_str(r),
-                None => out.push_str(word),
-            }
-            word.clear();
-        }
-    };
-    let mut prev = ' ';
-    for c in text.chars() {
-        if in_str {
-            out.push(c);
-            if c == '"' && prev != '\\' {
-                in_str = false;
-            }
-        } else if c.is_alphanumeric() || c == '_' || (c == '.' && !word.is_empty()) {
-            word.push(c);
-        } else {
-            flush(&mut word, &mut out);
-            if c == '"' {
-                in_str = true;
-            }
-            out.push(c);
-        }
-        prev = c;
-    }
-    flush(&mut word, &mut out);
-    out
 }
 
 /// Does a term mention a metavariable?
