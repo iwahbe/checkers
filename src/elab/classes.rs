@@ -33,6 +33,9 @@ pub enum Origin {
     InstDict(usize),
     /// A function or lemma of instance `inst`.
     InstMember(usize),
+    /// A function or lemma the class leaves out (E0362, E0369, E0376): a
+    /// value with an error's type, so its uses report nothing more.
+    ClassLeftOut,
 }
 
 /// A copied default's reference to a class's function (#338): the index
@@ -1793,6 +1796,18 @@ impl Elab {
             if !seen.insert(mname.name.clone()) {
                 self.err(Diagnostic::error("E0350", format!("`{}` is defined twice in class `{}`", mname.name, name.name), mname.span));
                 continue;
+            }
+            // A member left out of the class (its error is reported below)
+            // is still declared, as a value with an error's type: its uses
+            // follow from that error, and report nothing more.
+            if !member_ok(mem, &pnames, &ctors) {
+                decls.push(Decl {
+                    export: if d.export == Export::No { Export::No } else { Export::Yes },
+                    internal: d.internal,
+                    kind: DeclKind::Const { name: mname.clone(), value: Expr { kind: ExprKind::Error, span: mname.span } },
+                    span: mspan,
+                });
+                origins.push(Origin::ClassLeftOut);
             }
             if let Some(p) = shadowed_param(mem, &pnames) {
                 self.err(
