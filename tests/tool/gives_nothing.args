@@ -1,0 +1,1 @@
+ckc check --package lib=tests/tool/gives_nothing/lib --uses .=lib tests/tool/gives_nothing/main.ck

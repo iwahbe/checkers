@@ -57,7 +57,8 @@ impl Elab {
         self.deps_changes += 1;
         self.cur = name.to_string();
         self.stdlib_mode = is_stdlib;
-        self.modules.insert(name.to_string(), ModuleInfo { name: name.to_string(), ..Default::default() });
+        let has_instances = m.decls.iter().any(|d| matches!(d.kind, ast::DeclKind::Instance { .. }));
+        self.modules.insert(name.to_string(), ModuleInfo { name: name.to_string(), has_instances, ..Default::default() });
 
         self.imports(m, name);
         self.g.meta_scope(name.into());
@@ -319,7 +320,7 @@ impl Elab {
             }
             if !found {
                 let d = if from_std {
-                    let all: Vec<String> = super::stdlib::modules();
+                    let all: Vec<String> = super::stdlib::modules_for(&here);
                     Diagnostic::error("E0220", format!("unknown module `{path}`"), imp.path.span)
                         .with_label("no such standard library module")
                         .with_help(format!("the standard library modules are: {}", all.join(", ")))
@@ -348,6 +349,23 @@ impl Elab {
             }
             if self.loading.contains(&path) && path != name {
                 self.err(Diagnostic::error("E0222", format!("module `{path}` imports itself (import cycle)"), imp.path.span));
+                continue;
+            }
+            // A module that gives this one nothing (§6 rule 11).
+            let theirs = self.package_of(&path);
+            let same_package = theirs == here;
+            let mi = &self.modules[&path];
+            if path != name && !mi.gives(same_package) {
+                let has_internal = !(mi.internal_types.is_empty() && mi.internal_values.is_empty());
+                let mut d = Diagnostic::error("E0297", format!("module `{path}` exports nothing"), imp.path.span)
+                    .with_label("nothing here this module can use");
+                if same_package {
+                    d = d.with_help(format!("mark what this module uses from `{path}` `internal` there"));
+                } else if has_internal {
+                    d = d.with_note(format!("`{path}` is internal to `{theirs}`"));
+                }
+                self.err(d);
+                self.import_failed(name, imp);
                 continue;
             }
             // Referred to by its last component, unless renamed (#613).

@@ -102,6 +102,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0294` | a type equation a use doesn't meet (`first_byte` needs `Seq.Elem s == U8`, but `s` is `String`), a constructor that builds another type than expected, or a type written with arguments its header's equation doesn't hold of |
 | `E0295` | a type equation that makes a type contain itself (`t == List t`) |
 | `E0296` | a type equation that mentions the result: it can only be assumed, not promised |
+| `E0297` | an import of a module that gives the importing module nothing: no declaration it can see, and no instance |
 
 ## Termination
 

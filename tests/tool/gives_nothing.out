@@ -1,0 +1,18 @@
+$ ckc check --package lib=tests/tool/gives_nothing/lib --uses .=lib tests/tool/gives_nothing/main.ck
+-- stdout
+-- stderr
+error[E0297]: module `lib.internal_only` exports nothing
+ --> tests/tool/gives_nothing/main.ck:3:8
+  |
+3 | import lib.internal_only
+  |        ^^^^^^^^^^^^^^^^^ nothing here this module can use
+  = note: `lib.internal_only` is internal to `lib`
+
+error[E0297]: module `lib.private_only` exports nothing
+ --> tests/tool/gives_nothing/main.ck:4:8
+  |
+4 | import lib.private_only (hidden)
+  |        ^^^^^^^^^^^^^^^^ nothing here this module can use
+
+tests/tool/gives_nothing/main.ck: 2 errors, 0 warnings
+-- exit 1

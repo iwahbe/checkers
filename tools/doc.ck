@@ -11,7 +11,7 @@ import std.terminal
 import std.files (Fs, Entry)
 import std.files
 import std.proc
-import std.json (Json, Null, Str, Arr)
+import std.json (Json, Null, Bool, Str, Arr)
 import std.string (debug)
 import std.string
 import std.bytes
@@ -241,6 +241,7 @@ record Module
     decls~List Item
     file~String             # where it is
     privates~List String    # the names it doesn't export
+    public~Bool             # whether it gives another package something
 
 partial fn str key j -> s : key~String, j~Json, s~String
     match rpc.str_at [key] j
@@ -268,10 +269,23 @@ partial fn import_of j -> i : j~Json, i~Import
         _             -> []
     Import (str "module" j) (str "as" j) names
 
+# Whether a module gives another package something (`ckc doc`'s `public`):
+# only such modules are documented.
+partial fn public_of j -> r : j~Json, r~Bool
+    match rpc.get "public" j
+        Some (Bool b) -> b
+        _             -> True
+
+# The modules of `ms` that give another package something.
+fn publics ms -> r : ms~List Module, r~List Module
+    match ms
+        []        -> []
+        m :: rest -> if m.public then m :: publics rest else publics rest
+
 # The modules `ckc doc` describes in `lines` (one, or with `--std` all of
 # the standard library's), last first onto `done`.
 partial fn modules_of lines m done -> r : lines~List Bytes, m~Module, done~List Module, r~List Module
-    let finished = Module m.name m.doc (list.reverse m.imports) (list.reverse m.decls) m.file m.privates
+    let finished = Module m.name m.doc (list.reverse m.imports) (list.reverse m.decls) m.file m.privates m.public
     match lines
         []        -> if m.name == "" then done else finished :: done
         l :: rest ->
@@ -280,22 +294,23 @@ partial fn modules_of lines m done -> r : lines~List Bytes, m~Module, done~List 
                     let kind = str "kind" j
                     if kind == "module"
                         let others = if m.name == "" then done else finished :: done
-                        modules_of rest (Module (str "name" j) (str "doc" j) [] [] m.file []) others
+                        let public = public_of j
+                        modules_of rest (Module (str "name" j) (str "doc" j) [] [] m.file [] public) others
                     else if kind == "import"
-                        modules_of rest (Module m.name m.doc (import_of j :: m.imports) m.decls m.file m.privates) done
+                        modules_of rest (Module m.name m.doc (import_of j :: m.imports) m.decls m.file m.privates m.public) done
                     else if kind == "decl"
-                        modules_of rest (Module m.name m.doc m.imports (item_of j :: m.decls) m.file m.privates) done
+                        modules_of rest (Module m.name m.doc m.imports (item_of j :: m.decls) m.file m.privates m.public) done
                     else if kind == "private"
-                        let hidden = Module m.name m.doc m.imports m.decls m.file (str "name" j :: m.privates)
+                        let hidden = Module m.name m.doc m.imports m.decls m.file (str "name" j :: m.privates) m.public
                         modules_of rest hidden done
                     else
                         modules_of rest m done
                 Err _ -> modules_of rest m done
 
 partial fn module_of lines file -> r : lines~List Bytes, file~String, r~Module
-    match modules_of lines (Module "" "" [] [] file []) []
+    match modules_of lines (Module "" "" [] [] file [] True) []
         m :: _ -> m
-        []     -> Module "" "" [] [] file []
+        []     -> Module "" "" [] [] file [] True
 
 # The module in `file`, as `ckc doc` reads it.
 partial fn read_module ckc file p -> r : ckc~Bytes, file~String, p~Proc, r~Io (Result String Module)
@@ -595,7 +610,7 @@ partial fn std_modules ckc p -> r : ckc~Bytes, p~Proc, r~Io (List Module)
     do
         ran <- proc.run ckc [b"doc", b"--std"] b"" p
         match ran
-            Ok out -> pure (list.reverse (modules_of (lit.lines_of out.stdout) (Module "" "" [] [] "" []) []))
+            Ok out -> pure (publics (list.reverse (modules_of (lit.lines_of out.stdout) (Module "" "" [] [] "" [] True) [])))
             Err _  -> pure []
 
 # A warning, as the compiler shows one, at `file:line:col`.
@@ -786,7 +801,9 @@ partial fn document a package flags ckc term fs p -> code : a~DocArgs, package~P
             Err e   -> pure (Err e)
         match read
             Err e -> fail e term
-            Ok ms ->
+            Ok all ->
+                # Only the modules that give another package something.
+                let ms = publics all
                 do
                     made <- files.create_dirs (string.bytes out) fs
                     match made
