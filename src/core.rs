@@ -1266,13 +1266,20 @@ fn desc_at(g: &Globals, v: &Val) -> Desc {
         },
         // A type constructor written as a function (`\a -> Option a`, M25):
         // the type it applies to its argument, short of that argument.
+        // Where the type takes it last but keeps it before its header's
+        // dictionaries (§9.8), the runtime puts it there when applying.
         Val::Lam(_, _, _, c) => {
             const PROBE: usize = usize::MAX / 2;
+            let is_probe = |a: &Val| matches!(a, Val::Neutral(Head::Var(PROBE), sp) if sp.is_empty());
             match force(g, apply_closure(g, &c, Val::var(PROBE))) {
-                Val::TyCon(id, args) if matches!(args.last(), Some(Val::Neutral(Head::Var(PROBE), sp)) if sp.is_empty()) => {
-                    match desc_at(g, &Val::TyCon(id, args[..args.len() - 1].into())) {
-                        Desc::Known(tag, ds) => Desc::Known(tag, ds),
-                        d => d,
+                Val::TyCon(id, args) if g.ty_order(id).last().is_some_and(|s| args.get(*s).is_some_and(is_probe)) => {
+                    let s = *g.ty_order(id).last().unwrap();
+                    match desc_at(g, &Val::TyCon(id, args)) {
+                        Desc::Known(tag, mut ds) if s < ds.len() => {
+                            ds.remove(s);
+                            Desc::Known(tag, ds)
+                        }
+                        _ => Desc::unknown(layout),
                     }
                 }
                 _ => Desc::unknown(layout),
