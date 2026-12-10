@@ -1270,8 +1270,44 @@ pub struct Names {
     uninterp: HashMap<Inst, Option<String>>,
 }
 
-/// A table's translation: what it adds to a builder, and its elements' facts.
-type Table = (Delta, Vec<String>);
+/// A table's translation: what it adds to a builder, its elements' facts,
+/// and, for an array of literals, how a query indexes it without the
+/// sequence (`Indexed`).
+type Table = (Delta, Vec<String>, Option<Indexed>);
+
+/// An array of literals, as a query that uses it only through its length
+/// and its elements is given it: the length a numeral, the elements a
+/// function of the index. Z3 builds a model of a sequence of fixed length
+/// element by element, so a model of a query that has a table of 3,000 as
+/// a sequence takes 3,000 steps, even where the query asks about none of
+/// its elements; one of a function takes none.
+#[derive(Clone)]
+struct Indexed {
+    /// The table's name.
+    name: String,
+    /// Its declaration as a sequence.
+    decl: String,
+    /// Its length.
+    len: usize,
+    /// The function of the index that gives its elements, and its declaration.
+    at: String,
+    at_decl: String,
+}
+
+impl Indexed {
+    /// Text `t` with the table indexed: its length the numeral, its
+    /// elements `at`, its declaration `at`'s. `None` where `t` has it as a
+    /// sequence otherwise (an argument, a value compared, a slice).
+    fn rewrite(&self, t: &str) -> Option<String> {
+        let (name, n) = (&self.name, self.len);
+        let r = t
+            .replace(&self.decl, &self.at_decl)
+            .replace(&format!("(= (seq.len {name}) {n})"), "true")
+            .replace(&format!("(seq.len {name})"), &n.to_string())
+            .replace(&format!("(seq.nth {name} "), &format!("({} ", self.at));
+        (!r.contains(name.as_str())).then_some(r)
+    }
+}
 
 thread_local! {
     /// Tables' translations (#638), for the elaborator they were made with:
@@ -5631,7 +5667,7 @@ impl<'a> Builder<'a> {
             }
             t.1.get(&name).cloned()
         });
-        let (delta, facts) = match found {
+        let (delta, facts, _) = match found {
             Some(x) => x,
             None => {
                 // Translated once, in an empty builder, and replayed in each
@@ -5668,12 +5704,10 @@ impl<'a> Builder<'a> {
                 self.dom_probe = saved.10;
                 self.dom_quiet = saved.11;
                 let facts = std::mem::replace(&mut self.table_facts, saved.5);
-                match r? {
-                    Some(_) => {}
-                    None => return Ok(None),
-                }
-                TABLES.with(|t| t.borrow_mut().1.insert(name.clone(), (delta.clone(), facts.clone())));
-                (delta, facts)
+                let Some(indexed) = r? else { return Ok(None) };
+                let table = (delta, facts, indexed);
+                TABLES.with(|t| t.borrow_mut().1.insert(name.clone(), table.clone()));
+                table
             }
         };
         self.datatypes.extend(delta.datatypes);
@@ -5693,7 +5727,9 @@ impl<'a> Builder<'a> {
         Ok(Some((name, rs.clone())))
     }
 
-    fn table_fresh(&mut self, d: DefId, rs: &Sort) -> Tx<Option<(String, Sort)>> {
+    /// Translates table `d` into this (empty) builder: `None` where it
+    /// isn't one, else how it is indexed where it is an array of literals.
+    fn table_fresh(&mut self, d: DefId, rs: &Sort) -> Tx<Option<Option<Indexed>>> {
         let info = &self.e.g.defs[d.0 as usize];
         if matches!(info.ty, Tm::Pi(..)) || !visible(self.e, &self.user, d) {
             return Ok(None);
@@ -5720,17 +5756,20 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
-            return Ok(Some((name, rs.clone())));
+            return Ok(Some(None));
         };
+        let elem = match rs {
+            Sort::Seq(e) => (**e).clone(),
+            _ => Sort::Int,
+        };
+        let decl = format!("(declare-fun {name} () {})", rs.render(self.e));
+        let at = sym(&format!("{}.{}#at", info.module, info.name));
+        let indexed = Indexed { decl: decl.clone(), len: elems.len(), at_decl: format!("(declare-fun {at} (Int) {})", elem.render(self.e)), at, name: name.clone() };
         if !self.funs.contains_key(&name) {
-            self.funs.insert(name.clone(), format!("(declare-fun {name} () {})", rs.render(self.e)));
+            self.funs.insert(name.clone(), decl);
             self.asserts.push(format!("(= (seq.len {name}) {})", elems.len()));
             let saved = self.in_def;
             self.in_def = true;
-            let elem = match rs {
-                Sort::Seq(e) => (**e).clone(),
-                _ => Sort::Int,
-            };
             for (i, x) in elems.iter().enumerate() {
                 match self.term(&[], x) {
                     Ok((t, s)) if self.expect(&s, &elem).is_ok() => {
@@ -5741,7 +5780,7 @@ impl<'a> Builder<'a> {
             }
             self.in_def = saved;
         }
-        Ok(Some((name, rs.clone())))
+        Ok(Some(Some(indexed)))
     }
 
     /// A constant whose value is large: not reflected as a definition (a
@@ -8124,8 +8163,30 @@ impl<'a> Builder<'a> {
         let (text, no_tables, lean, without_axioms, without_bodies) = (lone(text), no_tables.map(lone), lean.map(lone), without_axioms.map(lone), without_bodies.map(lone));
         let (facts_only, facts_lean, focused, premised) = (facts_only.map(lone), facts_lean.map(lone), focused.map(lone), premised.map(lone));
         let lemmas: Vec<String> = self.lemmas.iter().filter_map(|k| self.axioms.get(k)).map(|a| format!("(assert {a})\n")).collect();
-        let model_defs: Vec<(String, String)> =
+        let mut model_defs: Vec<(String, String)> =
             self.model_defs.iter().filter_map(|(f, d)| Some((format!("{}\n", self.funs.get(f)?), format!("{d}\n")))).collect();
+        let (mut text, mut no_tables, mut lean, mut without_axioms, mut without_bodies) = (text, no_tables, lean, without_axioms, without_bodies);
+        let (mut facts_only, mut facts_lean, mut focused, mut premised, mut lemmas) = (facts_only, facts_lean, focused, premised, lemmas);
+        // A table every text uses only through its length and elements is
+        // given as those (`Indexed`): the same facts, without a sequence for
+        // Z3 to build a model of.
+        let indexed: Vec<Indexed> = TABLES.with(|t| {
+            let t = t.borrow();
+            if t.0 != self.e.uid {
+                return Vec::new();
+            }
+            t.1.iter().filter(|(k, _)| self.funs.contains_key(*k)).filter_map(|(_, (_, _, i))| i.clone()).collect()
+        });
+        for ix in &indexed {
+            let mut texts: Vec<&mut String> = vec![&mut text];
+            texts.extend([&mut no_tables, &mut lean, &mut without_axioms, &mut without_bodies, &mut facts_only, &mut facts_lean, &mut focused, &mut premised].into_iter().flatten());
+            texts.extend(lemmas.iter_mut());
+            texts.extend(model_defs.iter_mut().flat_map(|(l, d)| [l, d]));
+            let Some(rewritten) = texts.iter().map(|t| ix.rewrite(t)).collect::<Option<Vec<String>>>() else { continue };
+            for (t, r) in texts.into_iter().zip(rewritten) {
+                *t = r;
+            }
+        }
         Ok(Query {
             text,
             lemmas,
