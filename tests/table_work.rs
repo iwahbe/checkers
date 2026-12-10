@@ -2,7 +2,9 @@
 //! literal) needs only the table's length, which every query has: the
 //! work Z3 does to prove it doesn't grow with the table. The table's
 //! elements are given only where a query without them can't decide its
-//! goal (SPEC §7.2).
+//! goal (SPEC §7.2). A query for a model doesn't grow with it either: the
+//! table is its length and a function of the index, not a sequence Z3
+//! would build element by element.
 
 use std::path::Path;
 use std::process::Command;
@@ -43,7 +45,7 @@ check has 27 and not (has 28)
 /// Z3's answer to each query checking `source` asked, and the work it
 /// used, the standard library's being kept in `std_cache` (proved by an
 /// earlier run).
-fn work(dir: &Path, std_cache: &Path, source: &str) -> Vec<(String, u64)> {
+fn work(dir: &Path, std_cache: &Path, source: &str) -> Work {
     std::fs::write(dir.join("search.ck"), source).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
         .args(["check", "--no-cache", "search.ck"])
@@ -64,9 +66,13 @@ fn work(dir: &Path, std_cache: &Path, source: &str) -> Vec<(String, u64)> {
         .collect()
 }
 
-#[test]
-fn bounds_on_a_table_cost_what_its_length_does() {
-    let dir = std::env::temp_dir().join(format!("checkers-table-work-{}", std::process::id()));
+/// Z3's answers to a check's queries, each with the work it used.
+type Work = Vec<(String, u64)>;
+
+/// What Z3 answered checking `source` at a table of 10 and one of 3000,
+/// in directory `name` of its own.
+fn small_and_large(name: &str) -> (Work, Work) {
+    let dir = std::env::temp_dir().join(format!("checkers-{name}-{}", std::process::id()));
     let std_cache = dir.join("std-cache");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&std_cache).unwrap();
@@ -76,6 +82,12 @@ fn bounds_on_a_table_cost_what_its_length_does() {
     let small = work(&dir, &std_cache, &source(10));
     let large = work(&dir, &std_cache, &source(3000));
     let _ = std::fs::remove_dir_all(&dir);
+    (small, large)
+}
+
+#[test]
+fn bounds_on_a_table_cost_what_its_length_does() {
+    let (small, large) = small_and_large("table-work");
     // The proofs: the same queries, but for the table's length and
     // elements, so a little more work for a longer numeral, never the
     // table's elements.
@@ -86,4 +98,21 @@ fn bounds_on_a_table_cost_what_its_length_does() {
     let ((ns, s), (nl, l)) = (proofs(&small), proofs(&large));
     assert_eq!(ns, nl, "a table of 10 has {ns} proofs, one of 3000 {nl}: {small:?}, {large:?}");
     assert!(l <= 2 * s.max(10_000), "the proofs about a table of 10 took {s} work, one of 3000 {l}: {large:?}");
+}
+
+/// A query for a model (whether a branch is reached, whether a
+/// function's conditions can hold, a guessed measure that's wrong) has
+/// the table's length and elements as numbers, not a sequence of that
+/// length for Z3 to build: its work doesn't grow with the table either.
+#[test]
+fn models_with_a_table_cost_what_its_length_does() {
+    let (small, large) = small_and_large("table-models");
+    let models = |w: &[(String, u64)]| -> (usize, u64) {
+        let m: Vec<u64> = w.iter().filter(|(a, _)| a != "unsat").map(|(_, u)| *u).collect();
+        (m.len(), m.iter().sum())
+    };
+    let ((ns, s), (nl, l)) = (models(&small), models(&large));
+    assert_eq!(ns, nl, "a table of 10 has {ns} queries for a model, one of 3000 {nl}: {small:?}, {large:?}");
+    assert!(large.iter().all(|(a, _)| a != "unknown"), "Z3 found no answer with a table of 3000: {large:?}");
+    assert!(l <= 2 * s.max(10_000), "the queries for a model with a table of 10 took {s} work, with one of 3000 {l}: {large:?}");
 }
