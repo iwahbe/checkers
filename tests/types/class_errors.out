@@ -63,7 +63,7 @@ error[E0301]: `Show Nest.show` uses `instance Show Nest` itself, so it can't be 
    |                     ^^^^^^^^^ the class's function at this instance's own type
    = help: inside the instance, call its own `show` (on a smaller part of a parameter), which is checked like any recursion
 
-error[E0287]: a dictionary of class `Ord` is built only by an instance
+error[E0287]: class `Ord` isn't a value: only an instance gives its functions
   --> class_errors.ck:68:5
    |
 68 |     Ord (\x y -> True)
