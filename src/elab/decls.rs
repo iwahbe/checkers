@@ -1838,7 +1838,9 @@ impl Elab {
                 continue;
             }
             if has_ctors {
-                let np = params.len();
+                // The fields are over the parameters, then the dictionaries of
+                // the header's class clauses (#385), then the fields.
+                let np = self.g.arity_ty(*tid);
                 for (j, p) in params.iter().enumerate() {
                     let Some(pol) = p.polarity else { continue };
                     if let Some((c, q)) = self.param_equation(*tid, j) {
