@@ -1,15 +1,15 @@
 error[E0450]: `auto` cannot prove `lookup key (insert key d m) == Some d`
-  --> map_lemmas.ck:76:9
+  --> map_lemmas.ck:83:9
    |
-76 |         auto
+83 |         auto
    |         ^^^^ the goal here
    = note: `lookup` is sealed in `std.map`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: split into cases with `match`, or add facts with `have`
 
 error[E0450]: cannot prove `lo <= hi`, required to call `map.range`
-  --> map_lemmas.ck:80:5
+  --> map_lemmas.ck:87:5
    |
-80 |     map.range lo hi m
+87 |     map.range lo hi m
    |     ^^^^^^^^^^^^^^^^^ `map.range` requires `lo <= hi`
    = note: counterexample: lo = 0, hi = -1
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition

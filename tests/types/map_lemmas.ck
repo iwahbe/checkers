@@ -53,6 +53,13 @@ lemma left_wins j m n : j~k, m~Map k v, n~Map k v, has j m
         have map.lookup_union j m n
         have map.has_lookup j m
 
+# `fmap` maps the value at each key.
+lemma mapped j g m : j~k, g~(v -> w), m~Map k v, has j m
+    ensures lookup j (fmap g m) != None
+    proof
+        have map.lookup_fmap j g m
+        have map.has_lookup j m
+
 # Two orders of insertion, at different keys, have the same values.
 lemma same_values x a y b m : x~k, a~v, y~k, b~v, m~Map k v, x != y
     ensures forall j : j~k, lookup j (insert x a (insert y b m)) == lookup j (insert y b (insert x a m))
