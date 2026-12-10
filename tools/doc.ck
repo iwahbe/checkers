@@ -800,7 +800,7 @@ partial fn document a package flags ckc term fs p -> code : a~DocArgs, package~P
             Ok rels -> read_all ckc a.dir rels p []
             Err e   -> pure (Err e)
         match read
-            Err e -> fail e term
+            Err e  -> fail e term
             Ok all ->
                 # Only the modules that give another package something.
                 let ms = publics all
