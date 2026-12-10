@@ -75,6 +75,19 @@ fn shown m -> r : m~Map k v, r~List String
         (x, d) :: rest -> ", " :: debug x :: ": " :: debug d :: shown rest
         []             -> []
 
+# `g` applied to each value, in the same shape: O(n).
+instance Functor (Map k)
+    fn fmap g m
+        map_with_key (\_ d -> g d) m
+    lemma fmap_id m
+        proof
+            have fmap_same m
+            have ext (fmap (\x -> x) m) m
+    lemma fmap_comp g h m
+        proof
+            have fmap_twice g h m
+            have ext (fmap (\x -> g (h x)) m) (fmap g (fmap h m))
+
 # The values of a map, by increasing key: a sequence walked as the map
 # is, made in constant time.
 export abstract enum Values k +v : Ord k, Hash k
@@ -337,6 +350,14 @@ export lemma lookup_range j lo hi m : Ord k, Hash k, j~k, lo~k, hi~k, m~Map k v,
     proof
         have treap.get_range j lo hi (tree m)
 
+# `fmap g m` has `g a` where `m` has `a`.
+export lemma lookup_fmap j g m : Ord k, Hash k, j~k, g~(v -> w), m~Map k v
+    ensures lookup j (fmap g m) == match lookup j m
+        Some a -> Some (g a)
+        None   -> None
+    proof
+        have treap.get_map j (\_ d -> g d) (tree m)
+
 # `map_with_key f m` has `f x a` where `m` has `a` at `x`.
 export lemma lookup_map_with_key j f m : Ord k, Hash k, j~k, f~(k -> v -> w), m~Map k v
     ensures lookup j (map_with_key f m) == match lookup j m
@@ -460,3 +481,17 @@ lemma same_get m n : Ord k, Hash k, m~Map k v, n~Map k v, same: forall j : j~k, 
     ensures forall j : j~k, treap.get j (tree m) == treap.get j (tree n)
     proof
         have same j
+
+# Mapping the identity over a map's values changes none.
+lemma fmap_same m : Ord k, Hash k, m~Map k v
+    ensures forall j : j~k, lookup j (fmap (\x -> x) m) == lookup j m
+    proof
+        have lookup_fmap j (\x -> x) m
+
+# Mapping `h` then `g` over a map's values is mapping both at once.
+lemma fmap_twice g h m : Ord k, Hash k, g~(b -> c), h~(a -> b), m~Map k a
+    ensures forall j : j~k, lookup j (fmap (\x -> g (h x)) m) == lookup j (fmap g (fmap h m))
+    proof
+        have lookup_fmap j (\x -> g (h x)) m
+        have lookup_fmap j g (fmap h m)
+        have lookup_fmap j h m

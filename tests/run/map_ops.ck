@@ -41,6 +41,9 @@ fn big key d -> r : key~Int, d~Int, r~Bool
 fn plus key d -> r : key~Int, d~Int, r~Int
     key + d
 
+fn negate d -> r : d~Int, r~Int
+    0 - d
+
 # The keys, from the smallest, by `(key, _) :: rest`.
 fn walk m -> r : m~Map Int Int, r~List Int
     match m
@@ -84,6 +87,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         show (map.values evens, list.from (map.values evens)) t
         show (map.filter big evens) t
         show (map.map_with_key plus evens) t
+        show (fmap negate evens) t
         show (map.union evens threes) t
         show (map.union_with add evens threes) t
         show (map.intersection_with both evens names) t
