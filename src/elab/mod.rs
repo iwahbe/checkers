@@ -1606,6 +1606,9 @@ pub struct Elab {
     pub pending_insts: Vec<classes::PendingInst>,
     /// This module's types and their numbers of parameters, for instances' kinds (M25).
     pub local_ty_params: HashMap<String, usize>,
+    /// This module's types' parameters and header constraints, for an
+    /// instance's head that leaves open a parameter a clause mentions (§9.8).
+    pub local_ty_headers: HashMap<String, (Vec<String>, Vec<ast::Expr>)>,
     /// This module's other names, and whether each is a type alias, for
     /// instances' heads: they are read before the module's declarations are
     /// registered.
@@ -1858,6 +1861,7 @@ impl Elab {
             own_generic: HashSet::new(),
             pending_insts: Vec::new(),
             local_ty_params: HashMap::new(),
+            local_ty_headers: HashMap::new(),
             local_names: HashMap::new(),
             decl_origin: Vec::new(),
             class_methods: HashSet::new(),

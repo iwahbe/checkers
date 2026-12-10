@@ -1,0 +1,5 @@
+-- stdout
+Box "k" 42
+Box 1 "2"
+-- stderr
+-- exit 0

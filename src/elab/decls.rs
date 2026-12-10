@@ -704,6 +704,7 @@ impl Elab {
             positive: params.iter().map(|p| p.polarity == Some(ast::Polarity::Pos)).collect(),
             negative: params.iter().map(|p| p.polarity == Some(ast::Polarity::Neg)).collect(),
             dicts: 0,
+            order: Vec::new(),
         });
         TyId(self.g.tys.len() as u32 - 1)
     }
@@ -1241,9 +1242,34 @@ impl Elab {
                 dicts.push((Rc::from(name.as_str()), ty));
             }
             if !dicts.is_empty() {
+                // The type takes each dictionary right after the last
+                // parameter its clause mentions, through the dictionaries
+                // it mentions (`Ord (Seq.Elem s)`), so that the parameters
+                // after it may be left open (`Box a` for `Functor`, §9.8).
+                let np = ptys.len();
+                let mut anchor: Vec<usize> = Vec::new();
+                for (j, (_, ty)) in dicts.iter().enumerate() {
+                    let mut free = BTreeSet::new();
+                    free_vars(ty, 0, &mut free);
+                    let at = free
+                        .iter()
+                        .map(|i| np + j - 1 - i)
+                        .map(|l| if l < np { l } else { anchor[l - np] })
+                        .max()
+                        .unwrap_or(0);
+                    anchor.push(at);
+                }
+                let mut order = Vec::new();
+                for p in 0..np {
+                    order.push(p);
+                    order.extend((0..dicts.len()).filter(|j| anchor[*j] == p).map(|j| np + j));
+                }
                 let ti = &mut self.g.tys[tid.0 as usize];
                 ti.dicts = dicts.len();
                 ti.params.extend(dicts);
+                if order.iter().enumerate().any(|(j, k)| j != *k) {
+                    ti.order = order;
+                }
             }
             let mut typings: Vec<(usize, Tm, usize, Span)> = Vec::new();
             for (k, (p, (_, t))) in params.iter().zip(&ptys).enumerate() {

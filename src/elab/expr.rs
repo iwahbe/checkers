@@ -1084,19 +1084,11 @@ impl Elab {
             Sym::Ty(t) if self.cycle_tys.contains(&t) => (Tm::Error, Val::Error),
             Sym::Con(c) if self.cycle_tys.contains(&self.g.cons[c.0 as usize].ty) => (Tm::Error, Val::Error),
             Sym::Ty(t) => {
-                let ti = &self.g.tys[t.0 as usize];
                 // Its header's dictionaries (#385) are implicit, found where
-                // it is written.
-                let first_dict = ti.params.len() - ti.dicts;
-                let params = ti.params.clone();
-                let ty = Elab::pi_of(
-                    &params
-                        .iter()
-                        .enumerate()
-                        .map(|(k, (n, ty))| (n.clone(), Mult::Many, if k < first_dict { Icit::Expl } else { Icit::Impl }, ty.clone()))
-                        .collect::<Vec<_>>(),
-                    Tm::Univ(0),
-                );
+                // it is written, each once the parameters its clause
+                // mentions are given.
+                let binders: Vec<_> = self.g.ty_binders(t).into_iter().map(|(n, i, ty)| (n, Mult::Many, i, ty)).collect();
+                let ty = Elab::pi_of(&binders, Tm::Univ(0));
                 (Tm::TyCon(t), eval(&self.g, &empty, &ty))
             }
             Sym::Con(c) => {
