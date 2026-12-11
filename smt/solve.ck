@@ -4169,10 +4169,10 @@ let MUL_2X = App (Prim term.Mul) [App (Num 2) [], X0]
 check (term_steps X_Y (array.from [cert.eq MUL_2X (App (Num 3) [])]) 1000).steps == []
 check (term_steps X_Y (array.from [cert.eq MUL_2X (App (Num 3) [])]) 1000).left == 1000 - 9
 check (term_steps X_Y (array.from [cert.eq (App (Prim term.Mul) [App (Prim term.Add) [App (Num 1) [], App (Num 1) []], Y1])
-                                        (App (Num 3) [])]) 1000).steps
+                                   (App (Num 3) [])]) 1000).steps
       == []
 check (term_steps X_Y (array.from [cert.eq (App (Prim term.Mul) [X0, App (Prim term.Mul) [App (Num 2) [], App (Num 3) []]])
-                                        (App (Num 3) [])]) 1000).steps
+                                   (App (Num 3) [])]) 1000).steps
       == []
 
 # An out-of-range code in `prev` is charged and marks nothing; running out

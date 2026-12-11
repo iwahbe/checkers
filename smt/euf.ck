@@ -362,9 +362,9 @@ fn join g a b ra rb ma mb why -> r : g~Egraph, a~Nat, b~Nat, ra~Nat, rb~Nat, ma~
                                      r~(Egraph, List (Nat, Nat, Why)),
                                      match r
                                          (h, _) -> h.count == g.count
-                                         # If rerooting runs out of fuel (only if the forest has a cycle), the
-                                         # old edge from `a` is lost: explanations through it come out short, so
-                                         # the e-graph says it is incomplete.
+    # If rerooting runs out of fuel (only if the forest has a cycle), the
+    # old edge from `a` is lost: explanations through it come out short, so
+    # the e-graph says it is incomplete.
     let (turned_around, rerooted) = match reroot g.forest a (g.count + 1)
         Some f -> (f, True)
         None   -> (g.forest, False)
