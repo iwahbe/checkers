@@ -228,6 +228,7 @@ record Item
     items~List Item
     line~Nat
     home~String     # the module declaring it, if it is re-exported (else "")
+    owner~String    # its class, for a class's member re-exported by its name
 
 # An import: the module, the name it is used by, the names it brings in.
 record Import
@@ -263,7 +264,7 @@ partial fn item_of j -> i : j~Json, i~Item
     let line = match rpc.nat_at ["line"] j
         Some n -> n
         None   -> 1
-    Item (str "what" j) (str "name" j) (str "signature" j) (str "doc" j) items line (str "from" j)
+    Item (str "what" j) (str "name" j) (str "signature" j) (str "doc" j) items line (str "from" j) (str "class" j)
 
 partial fn strings js -> r : js~List Json, r~List String
     match js
@@ -397,9 +398,15 @@ partial fn comment_line l -> r : l~Bytes, r~String
     if lit.blank l then "\n    #" else "\n    # " ++ as_string l
 
 partial fn decl_md d -> r : d~Item, r~String
-    let doc = if d.doc == "" then "" else d.doc ++ "\n\n"
+    let doc = of_class d ++ (if d.doc == "" then "" else d.doc ++ "\n\n")
     let code = shown d.signature ++ string.concat (list.map item_code d.items)
     string.concat ["## ", d.what, " `", d.name, "`\n\n```checkers,ignore\n", code, "\n```\n\n", doc]
+
+# For a class's member re-exported by its name: the class it is of, a
+# link to its documentation.
+partial fn of_class d -> r : d~Item, r~String
+    let kind = if d.what == "lemma" then "lemma" else if d.what == "type" then "type" else "function"
+    if d.owner == "" then "" else "A " ++ kind ++ " of the class [`" ++ d.owner ++ "`].\n\n"
 
 # A module's page, and where each part of its own comes from: its start on
 # the page and the line of the module's file it describes. Its own

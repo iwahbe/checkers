@@ -18,3 +18,8 @@ internal fn hidden n -> m : n~Nat, m~Nat
 # Half of `n`, rounded down.
 export fn half n -> m : n~Nat, m~Nat
     n / 2
+
+# What has a size.
+export class Sized a
+    # The size of `x`.
+    fn size_of x -> n : x~a, n~Nat
