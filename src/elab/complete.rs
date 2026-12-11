@@ -345,14 +345,16 @@ impl Elab {
         }
     }
 
-    /// What module `from` sees of `module`: its exports, and its `internal`
-    /// declarations in its package (§6 rule 10); its values, then the
-    /// types no value shares a name with.
+    /// What module `from` sees of `module`: its exports, its re-exports (§6
+    /// rule 12), and its `internal` ones in its package (§6 rule 10); its
+    /// values, then the types no value shares a name with.
     fn exports(&self, from: &str, module: &str, info: &CompInfo, out: &mut Vec<Candidate>) {
         let Some(mi) = self.modules.get(module) else { return };
-        let mut values: Vec<(&String, Sym)> = mi.values.iter().filter(|(n, _)| self.sees(from, module, n, false)).map(|(n, s)| (n, *s)).collect();
+        let all_values = mi.values.iter().chain(&mi.reexported_values);
+        let mut values: Vec<(&String, Sym)> = all_values.filter(|(n, _)| self.sees(from, module, n, false)).map(|(n, s)| (n, *s)).collect();
+        let all_types = mi.types.iter().chain(&mi.reexported_types);
         let mut types: Vec<(&String, Sym)> =
-            mi.types.iter().filter(|(n, _)| self.sees(from, module, n, true) && !self.sees(from, module, n, false)).map(|(n, s)| (n, *s)).collect();
+            all_types.filter(|(n, _)| self.sees(from, module, n, true) && !self.sees(from, module, n, false)).map(|(n, s)| (n, *s)).collect();
         values.sort_by_key(|v| v.0);
         types.sort_by_key(|v| v.0);
         for (n, s) in values.into_iter().chain(types) {

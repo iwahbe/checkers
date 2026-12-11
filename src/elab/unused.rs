@@ -133,7 +133,14 @@ impl Elab {
         let main = main.map(|s| self.named_sym(s)).unwrap_or_default();
         // Neither `main` nor any export: nothing says what the module is
         // for, so each declaration is a root (#633 h).
-        let scratch = !program && self.decl_table.get(root).is_none_or(|v| v.iter().all(|e| !e.export));
+        // Re-exported to every importer (§6 rule 12): roots, as exports are.
+        let reexported = |m: &str| -> Vec<Sym> {
+            let Some(mi) = self.modules.get(m) else { return Vec::new() };
+            let types = mi.reexported_types.iter().filter(|(n, _)| mi.exported_types.contains(*n));
+            let values = mi.reexported_values.iter().filter(|(n, _)| mi.exported_values.contains(*n));
+            types.chain(values).map(|(_, s)| *s).collect()
+        };
+        let scratch = !program && self.decl_table.get(root).is_none_or(|v| v.iter().all(|e| !e.export)) && reexported(root).is_empty();
         // Each class function or lemma stands for its class.
         let mut member_of: HashMap<DefId, TyId> = HashMap::new();
         for m in own {
@@ -233,6 +240,31 @@ impl Elab {
                             }
                         }
                     }
+                }
+            }
+        }
+        for m in own {
+            for sym in reexported(m) {
+                let t = match sym {
+                    Sym::Def(d) => member_of.get(&d).map_or(Target::Def(d), |t| Target::Ty(*t)),
+                    Sym::Ty(t) => Target::Ty(t),
+                    Sym::Con(c) => Target::Con(c),
+                    _ => continue,
+                };
+                mark(t, &mut live, &mut work);
+                match t {
+                    Target::Ty(tid) if !self.g.tys[tid.0 as usize].is_abstract => {
+                        for c in &self.g.tys[tid.0 as usize].ctors {
+                            built.insert(*c);
+                            for f in &self.g.cons[c.0 as usize].fields {
+                                read.insert((*c, f.0.clone()));
+                            }
+                        }
+                    }
+                    Target::Con(c) => {
+                        built.insert(c);
+                    }
+                    _ => {}
                 }
             }
         }

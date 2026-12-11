@@ -320,6 +320,23 @@ Rules:
       = note: `std.treap` is internal to `std`
     ```
 
+12. **Re-exports: `export import` (#1342).** `export import m (x, y)` does what `import m (x, y)` does in the module, and exports `x` and `y` from it: a module importing it gets them as it gets the module's own exports, by `import r (x)` and as `r.x`. `internal import m (x)` re-exports to the package's other modules only, as `internal` exports a declaration (rule 10). A module re-exports from several modules with an `export import` line for each.
+    ```checkers
+    module shapes
+    export import shapes.circle (Circle, area)
+    export import shapes.square (Square)
+    ```
+    `import shapes (Circle, area, Square)` or `shapes.area` in another module.
+    - **The same declaration.** A re-export is the declaration itself, not a copy: it is sealed or `transparent` as declared (rules 1, 4), and its module's instances are its instances, wherever it is imported from. Importing it from two modules (`import shapes.circle (area)` and `import shapes (area)`) imports one declaration, so its two names don't clash.
+    - **What it brings.** Each name listed is re-exported as importing it imports it: a type with its constructors (unless it is `abstract`), so `import shapes (Circle)` brings `Circle`'s constructors in too, and they are `shapes.Make` as well as `shapes.circle.Make`; a class alone, its functions through it (`Shape.area`, §9.8), or listed by name. A re-export is re-exported in turn by another `export import` of it.
+    - **Only what the module sees.** A module re-exports a name only where its `import` could import it: another module's export, or another module of its package's `internal` declaration. Anything else is E0221 at the name, as for `import`, with rule 7's `help:` or `note:`.
+    - **An `internal` declaration re-exported** with `export import` is exported from the module re-exporting it, and only from it: outside the package it is reachable only through that module (`shapes.area`), and its own module keeps it `internal` (`shapes.circle.area` is still E0206 there, with rule 7's note). So it is no other package's private declaration in a diagnostic (rule 9) in a module that can reach it through a re-export, and it is shown as rule 8 says.
+    - **What its interface names (rule 2).** Re-exporting an `internal` declaration with `export import` shows its interface to every importer, as `export` would: so every declaration its interface names (rule 2's list) must be exported, by its own module or by an `export import` of the same module. Otherwise E0374, at the name in the `export import`, labelled "re-exported to every importer", with a label at the declaration its interface names, "declared `internal` here": "`area` is re-exported, but its signature names `Radius`, which is `internal` to the package", `` help: re-export `Radius` too (`export import shapes.circle (Radius)`), or export it ``. One such error is reported for each name re-exported, at the first declaration its interface names that way. A re-export of an export shows nothing more than its module does already; `internal import` shows nothing beyond the package.
+    - **A list is needed.** `import m` with no list imports no name, only the qualifier, so `export import m` would re-export nothing: it is E0298, "`export import` without a list re-exports nothing" (`internal import` likewise), at the module's name, with a `help:` to name what it re-exports (`` export import m (…) ``). Nothing more is reported of it: it imports as `import m` does.
+    - **Clashes.** A module's name is one declaration: a name it both declares and re-exports is E0350, "`x` is defined twice in this module", at the declaration, with a label at the re-export; the declaration is never what the name refers to, as for any E0350. Two re-exports of one name that are different declarations (`export import a (x)` and `export import b (x)`) are E0299, "two re-exports are both called `x`", at the second, with a label at the first and a `help:` to drop one, or to import one of them qualified instead. The same declaration re-exported twice, from two modules or by two lines, is no clash.
+    - **`as`** renames the module's qualifier in the re-exporting module only (`export import shapes.circle (area) as c`): what importers get is named as declared.
+    - **Documentation.** A module's page lists what it re-exports (§15.6), and completion after `r.` offers it (§15.5), as the module's own exports.
+
 Background: Rossberg, Russo & Dreyer, *F-ing Modules* (JFP 2014) for sealing; Gratzer, Sterling et al., *Controlling Unfolding in Type Theory* for why sealing must live in conversion in a dependent setting.
 
 ---
@@ -856,7 +873,7 @@ A literal is on one line: the escapes are only those listed, and a `\` at the en
 
 ```
 file        ::= 'module' qname NL { import NL } { decl }
-import      ::= 'import' qname [ '(' name { ',' name } ')' ] [ 'as' lname ]
+import      ::= [ 'export' | 'internal' ] 'import' qname [ '(' name { ',' name } ')' ] [ 'as' lname ]   -- re-export: §6 rule 12
 qname       ::= lname { '.' lname }                          -- glued dots
 name        ::= lname | Uname
 
@@ -1883,15 +1900,16 @@ The keywords at each kind of place, from the grammar (§9.2):
 **From the compiler** (`ckc doc FILE`), one JSON object per line, from the syntax tree:
 
 - `{"kind":"module","name":…,"doc":…,"public":…}`: the module's name and description, the comment that opens the file (a first line `NAME.ck — Text` gives `Text`); `public` is whether it gives another package something, an `export` declaration or an instance whose class and types another package can name (§6 rule 11).
-- `{"kind":"import","module":…,"as":…,"names":[…]}` for each import: the module, the name it is used by (`as`'s, else its last part), and the names it brings in unqualified.
+- `{"kind":"import","module":…,"as":…,"names":[…],"reexport":…}` for each import: the module, the name it is used by (`as`'s, else its last part), the names it brings in unqualified, and `"export"` or `"internal"` for a re-export (§6 rule 12), else `null`.
 - `{"kind":"decl","what":…,"name":…,"line":…,"signature":…,"doc":…,"items":[…]}` for each exported declaration, in source order (not an `internal` one: it isn't public documentation, §6 rule 10). `what` is `fn`, `lemma`, `type`, `enum`, `record` or `let`; `signature` is the declaration as written up to its body (a lemma's up to `proof`; a long constant's value is left out); `doc` is its description (#617), or `null`; `items` are an enum's constructors or a record's fields (`{"name":…,"signature":…,"doc":…}`), none for an abstract type.
+- For each name an `export import` re-exports (§6 rule 12), after the module's own declarations: another module of the package's `internal` declaration is a `decl` line, since only this module exports it (its `signature` as if written `export`, its `line` the `export import`'s); anything else is `{"kind":"reexport","name":…,"module":…,"what":…,"line":…}`, with the module declaring it (followed through the package's re-exports) and what it is there (`fn`, `record`, …), or `null` where another package declares it.
 
 **`checkers doc DIR -o OUT [--name NAME] [--root PATH] [--label TEXT]`** documents the package in `DIR`: every `.ck` file under it, named by its `module` line. `NAME` defaults to the `name` in `DIR/checkers.json`, else to the directory's name, and must be a package name (lower-case letters, digits and `_`, starting with a letter; #669). If `DIR/checkers.json` declares dependencies, they are resolved as `checkers check` resolves them in `DIR` (§16.4; `DIR/checkers.lock` is updated), and the code blocks in its pages may import them; `PATH` is the way from its pages to the site's root, for the site's links (default `../..`); `TEXT` names the version, shown on each page. It writes, as `.md` and `.html`:
 
 | Page | Navigation, on the left | Content |
 |---|---|---|
 | `OUT/NAME/index` | its modules (those that give another package something: an `export` declaration or an instance whose class and types another package can name, §6 rule 11; there is no page for the others) | `DIR/README.md` if there is one (without its first heading), then the modules, each with the first sentence of its description |
-| `OUT/NAME/MODULE` | `NAME.MODULE`, whose `NAME` leads back to the package's page; then each declaration | the module's description (the comment that opens the file), then each exported declaration (not an `internal` one): its signature as a code block, its description. A record's or an enum's code block lists its fields or constructors, each with its description as a comment above it. |
+| `OUT/NAME/MODULE` | `NAME.MODULE`, whose `NAME` leads back to the package's page; then each declaration | the module's description (the comment that opens the file), then each exported declaration (not an `internal` one): its signature as a code block, its description. A record's or an enum's code block lists its fields or constructors, each with its description as a comment above it. Then what it re-exports (§6 rule 12): another module's `internal` declaration documented as its own, and under "Re-exports" each other name by its module's (`` `shape.Radius` ``), a link to its documentation where the package documents it. |
 
 `MODULE` is the module's name without the package's (`std.list` is `OUT/std/list`). The Markdown twins have the same content, without the navigation.
 
@@ -1933,6 +1951,7 @@ import std.files (Fs, IoError)      # files.read; Fs and IoError unqualified
 import json_schema.validate         # a dependency's module: validate.check
 import parser.lexer                 # this package's parser/lexer.ck: lexer.next
 import std.string as str            # str.concat
+export import parser.lexer (Token)  # importers of this module get `Token` too (§6 rule 12)
 ```
 
 The first component of an import decides where it comes from: `std`; a dependency declared in `checkers.json`; else this package's files. Go reserves the same way, by giving standard-library paths no dot in their first element ([Go modules reference](https://go.dev/ref/mod)).

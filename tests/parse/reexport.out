@@ -1,0 +1,15 @@
+(module m)
+(export-import a.b (x Y) as c)
+(internal-import d (z))
+(import e)
+(fn f () -> n
+  (: (n~Nat))
+  1)
+
+error[E0103]: imports must come before all declarations
+  --> reexport.ck:12:1
+   |
+12 | export import g (h)
+   | ^^^^^^
+
+reexport.ck: 1 error, 0 warnings

@@ -543,7 +543,7 @@ fn doc_std() -> ExitCode {
         let path = f.display().to_string();
         let c = checkers::parse_only(&path, &text);
         let stem = f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        for l in checkers::doc::lines(&text, &c.module, &format!("std.{stem}"), &checkers::elab::stdlib::std_sibling) {
+        for l in checkers::doc::lines(&text, &c.module, &format!("std.{stem}"), &checkers::elab::stdlib::std_sibling_text) {
             if writeln!(out, "{l}").is_err() {
                 return ExitCode::SUCCESS;
             }

@@ -234,14 +234,23 @@ record Import
     used~String
     names~List String
 
+# A name a module re-exports (`export import`) that its page doesn't
+# document itself: the module declaring it, and what it is there (`""` if
+# another package declares it).
+record Reexport
+    name~String
+    source~String
+    what~String
+
 record Module
     name~String
     doc~String
     imports~List Import
     decls~List Item
-    file~String             # where it is
-    privates~List String    # the names it doesn't export
-    public~Bool             # whether it gives another package something
+    file~String               # where it is
+    privates~List String      # the names it doesn't export
+    public~Bool               # whether it gives another package something
+    reexports~List Reexport   # what it re-exports, documented elsewhere
 
 partial fn str key j -> s : key~String, j~Json, s~String
     match rpc.str_at [key] j
@@ -285,7 +294,8 @@ fn publics ms -> r : ms~List Module, r~List Module
 # The modules `ckc doc` describes in `lines` (one, or with `--std` all of
 # the standard library's), last first onto `done`.
 partial fn modules_of lines m done -> r : lines~List Bytes, m~Module, done~List Module, r~List Module
-    let finished = Module m.name m.doc (list.reverse m.imports) (list.reverse m.decls) m.file m.privates m.public
+    let reexports = list.reverse m.reexports
+    let finished = Module m.name m.doc (list.reverse m.imports) (list.reverse m.decls) m.file m.privates m.public reexports
     match lines
         []        -> if m.name == "" then done else finished :: done
         l :: rest ->
@@ -295,22 +305,27 @@ partial fn modules_of lines m done -> r : lines~List Bytes, m~Module, done~List 
                     if kind == "module"
                         let others = if m.name == "" then done else finished :: done
                         let public = public_of j
-                        modules_of rest (Module (str "name" j) (str "doc" j) [] [] m.file [] public) others
+                        modules_of rest (Module (str "name" j) (str "doc" j) [] [] m.file [] public []) others
                     else if kind == "import"
-                        modules_of rest (Module m.name m.doc (import_of j :: m.imports) m.decls m.file m.privates m.public) done
+                        let more = import_of j :: m.imports
+                        modules_of rest (Module m.name m.doc more m.decls m.file m.privates m.public m.reexports) done
                     else if kind == "decl"
-                        modules_of rest (Module m.name m.doc m.imports (item_of j :: m.decls) m.file m.privates m.public) done
+                        let more = item_of j :: m.decls
+                        modules_of rest (Module m.name m.doc m.imports more m.file m.privates m.public m.reexports) done
                     else if kind == "private"
-                        let hidden = Module m.name m.doc m.imports m.decls m.file (str "name" j :: m.privates) m.public
+                        let hidden = Module m.name m.doc m.imports m.decls m.file (str "name" j :: m.privates) m.public m.reexports
                         modules_of rest hidden done
+                    else if kind == "reexport"
+                        let r = Reexport (str "name" j) (str "module" j) (str "what" j)
+                        modules_of rest (Module m.name m.doc m.imports m.decls m.file m.privates m.public (r :: m.reexports)) done
                     else
                         modules_of rest m done
                 Err _ -> modules_of rest m done
 
 partial fn module_of lines file -> r : lines~List Bytes, file~String, r~Module
-    match modules_of lines (Module "" "" [] [] file [] True) []
+    match modules_of lines (Module "" "" [] [] file [] True []) []
         m :: _ -> m
-        []     -> Module "" "" [] [] file [] True
+        []     -> Module "" "" [] [] file [] True []
 
 # The module in `file`, as `ckc doc` reads it.
 partial fn read_module ckc file p -> r : ckc~Bytes, file~String, p~Proc, r~Io (Result String Module)
@@ -393,8 +408,18 @@ partial fn module_md m -> r : m~Module, r~(String, List (Nat, Nat))
     let doc = if m.doc == "" then "" else m.doc ++ "\n\n"
     let head = string.concat ["# Module `", m.name, "`\n\n", doc]
     let parts = list.map (\d -> (decl_md d, d.line)) m.decls
-    let body = if m.decls == [] then "It exports nothing.\n" else string.concat (list.map (\(t, _) -> t) parts)
+    let written = string.concat (list.map (\(t, _) -> t) parts)
+    let body = if m.decls == [] and m.reexports == [] then "It exports nothing.\n" else written ++ reexports_md m.reexports
     (head ++ body, (0, 1) :: places parts (len (string.bytes head)))
+
+# What a module re-exports that its page doesn't document itself: each a
+# link to its documentation where its package documents it.
+partial fn reexports_md rs -> r : rs~List Reexport, r~String
+    if rs == [] then "" else string.concat ("## Re-exports\n\n" :: list.map reexport_line rs) ++ "\n"
+
+partial fn reexport_line x -> r : x~Reexport, r~String
+    let full = x.source ++ "." ++ x.name
+    if x.what == "" then "- `" ++ full ++ "`\n" else "- [`" ++ full ++ "`]\n"
 
 partial fn places parts at -> r : parts~List (String, Nat), at~Nat, r~List (Nat, Nat)
     match parts
@@ -610,7 +635,7 @@ partial fn std_modules ckc p -> r : ckc~Bytes, p~Proc, r~Io (List Module)
     do
         ran <- proc.run ckc [b"doc", b"--std"] b"" p
         match ran
-            Ok out -> pure (publics (list.reverse (modules_of (lit.lines_of out.stdout) (Module "" "" [] [] "" [] True) [])))
+            Ok out -> pure (publics (list.reverse (modules_of (lit.lines_of out.stdout) (Module "" "" [] [] "" [] True []) [])))
             Err _  -> pure []
 
 # A warning, as the compiler shows one, at `file:line:col`.
