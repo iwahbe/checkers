@@ -1,0 +1,10 @@
+; `NthLeft` where the elements are only compared.
+(set-logic ALL)
+(declare-const a (Seq Int))
+(declare-const b (Seq Int))
+(declare-const i Int)
+(assert (<= 0 i))
+(assert (< i (seq.len a)))
+(assert (< (seq.nth (seq.++ a b) i) (seq.nth a i)))
+(assert (not false))
+(check-sat)

@@ -498,6 +498,16 @@ check not_out LONGER 0 (worked LONGER 100000) == []
 check worked NESTED 100000 == 8827
 check worked LONGER 100000 == 1830
 
+# The element pass, at a `seq.nth` only inside a comparison (the length
+# pass's walk finds it): `(seq.++ a b)`'s element `i`, inside `a`, is
+# `a`'s, so it isn't less. Running out of work at any point is
+# `OutOfWork`; its work pinned, the element pass's charges with the rest.
+let NTH_BELOW = b"(set-logic ALL)(declare-const a (Seq Int))(declare-const b (Seq Int))(declare-const i Int)(assert (<= 0 i))(assert (< i (seq.len a)))(assert (< (seq.nth (seq.++ a b) i) (seq.nth a i)))(assert (not false))(check-sat)"
+
+check solved NTH_BELOW 100000 == Proved
+check not_out NTH_BELOW 0 (worked NTH_BELOW 100000) == []
+check worked NTH_BELOW 100000 == 2077
+
 # The gate after a round equality ruled out (`seq_len_class_after_conflict`):
 # the refutation's steps are in the order the rounds added them, and the
 # congruence of `f`, that round's, comes before the gate's `LenConcat`.

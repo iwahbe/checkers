@@ -1,0 +1,11 @@
+; The concatenation is in the sequence's class only through an equality.
+(set-logic ALL)
+(declare-const s (Seq Int))
+(declare-const a (Seq Int))
+(declare-const b (Seq Int))
+(declare-const i Int)
+(assert (= s (seq.++ a b)))
+(assert (<= 0 i))
+(assert (< i (seq.len a)))
+(assert (not (= (seq.nth s i) (seq.nth a i))))
+(check-sat)
