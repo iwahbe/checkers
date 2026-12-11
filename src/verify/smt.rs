@@ -8098,11 +8098,21 @@ impl<'a> Builder<'a> {
             text += "\n";
         }
         let sorts_end = text.len();
+        // Every declaration, then every definition: a declaration mentions
+        // only sorts, and a definition only sorts, declarations and the
+        // definitions before it. The membership predicates are declared
+        // here, in every variant of the query (their facts are axioms,
+        // below, which the lighter variants leave out), as a definition
+        // can mention one: a function value restricted to its domain.
         for f in self.funs.values() {
             if f.starts_with("(declare-fun") {
                 text += f;
                 text += "\n";
             }
+        }
+        for (decl, _) in self.doms.values() {
+            text += decl;
+            text += "\n";
         }
         for f in self.funs.values() {
             if f.starts_with("(define-fun-rec") || f.starts_with("(define-funs-rec") {
@@ -8116,13 +8126,6 @@ impl<'a> Builder<'a> {
             text += "\n";
         }
         let defs_end = text.len();
-        // Membership predicates, declared in every variant of the query;
-        // their facts are axioms (below), which the lighter variants leave
-        // out.
-        for (decl, _) in self.doms.values() {
-            text += decl;
-            text += "\n";
-        }
         // After the definitions they mention, each after those it uses: in
         // every variant of the query, as what they say is true of the
         // functions whether Z3 sees their bodies or not.
