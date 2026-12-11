@@ -30,7 +30,7 @@ A file without a `module` line is error E0101; an import after a declaration is 
 ## Imports
 
 ```text
-import ::= 'import' qname [ '(' name { ',' name } ')' ] [ 'as' lname ]
+import ::= [ 'export' | 'internal' ] 'import' qname [ '(' name { ',' name } ')' ] [ 'as' lname ]
 ```
 
 An import makes a module's exported names available through a **qualifier**, by default the last part of the module's name; `as` chooses another. A list in parentheses also brings those names in unqualified.
@@ -104,6 +104,50 @@ A program is a package too: its modules are one package, so `internal` shares a 
 Nothing outside the package uses an `internal` declaration, so the warning about unused code (W020) reports one that nothing in the package uses.
 
 A module whose declarations are all `internal` (or private) gives another package nothing: importing it from there is E0297, with a note that the module is internal to its package, and it is left out wherever modules are listed for other packages (the standard library's modules in E0220's message, import completion, the package's documentation). Its own package imports it as any other module. Importing a module that gives the importing module nothing at all, neither a declaration it can see nor an instance, is E0297 in a package's own modules too.
+
+### Re-exports
+
+`export import m (x, y)` imports as `import m (x, y)` does, and also exports `x` and `y` from the module: whoever imports it gets them as it gets the module's own exports, by name or through its qualifier. A module that gathers a package's interface from several modules re-exports from each:
+
+```checkers
+module circle
+
+export record Circle
+    r~Nat
+
+export fn area c -> n : c~Circle, n~Nat, n == 3 * c.r * c.r
+    3 * c.r * c.r
+```
+
+```checkers
+module square
+
+export fn side_area s -> n : s~Nat, n~Nat
+    s * s
+```
+
+```checkers
+module shapes
+
+export import circle (Circle, area)
+export import square (side_area)
+```
+
+```checkers
+module uses_shapes
+
+import shapes (Circle, area)
+import shapes
+
+check area (Circle 2) == 12
+check shapes.side_area 3 == 9
+```
+
+A re-export is the declaration itself, not a copy: it is sealed or `transparent` as declared, a type comes with its constructors, and importing it from both `circle` and `shapes` imports one declaration. `internal import` re-exports to the package's own modules only.
+
+A module re-exports only what it could import (E0221 otherwise). Re-exporting a declaration that is `internal` to the package exports it from the re-exporting module, and only from it: another package reaches it through that module, and its own module keeps it `internal`. Everything its signature names must then be exported too, by its own module or by a re-export of the same module (E0374).
+
+A re-export lists the names it re-exports: `export import m` alone is E0298. Two re-exports of one name that are different declarations are E0299, and a module that declares a name it re-exports is E0350.
 
 ### Sealing
 

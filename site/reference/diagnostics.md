@@ -103,6 +103,8 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0295` | a type equation that makes a type contain itself (`t == List t`) |
 | `E0296` | a type equation that mentions the result: it can only be assumed, not promised |
 | `E0297` | an import of a module that gives the importing module nothing: no declaration it can see, and no instance |
+| `E0298` | an `export import` or `internal import` without a list: it would re-export nothing |
+| `E0299` | two re-exports of one name that are different declarations |
 
 ## Termination
 
@@ -117,7 +119,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 
 | Code | Meaning |
 |---|---|
-| `E0350` | a name declared twice in a module or class |
+| `E0350` | a name declared twice in a module or class, or declared by a module that re-exports it |
 | `E0351` | a type alias constraint after the first that isn't a predicate |
 | `E0352` | a constructor field without a type |
 | `E0353` | a constructor's constraint gives a type to a name that isn't its field |
@@ -141,7 +143,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0371` | an instance function's own signature that doesn't refine the class's: a precondition the class's don't imply, or a postcondition of the class's it doesn't promise |
 | `E0372` | typings of one name that don't combine: their base types differ (`x~Int, x~Bool`), or one has a refinement inside it and they aren't the same type (`xs~List Int, xs~List Nat`) |
 | `E0373` | a class clause in a type's header whose types mention none of the type's parameters (`record Box a : Ord Int`) |
-| `E0374` | a declaration's interface names a declaration less visible than it: an `export fn` whose signature names a private type, a precondition calling a private function, an exported record's field of an `internal` type |
+| `E0374` | a declaration's interface names a declaration less visible than it: an `export fn` whose signature names a private type, a precondition calling a private function, an exported record's field of an `internal` type; an `internal` declaration re-exported to every importer whose signature names another that isn't exported |
 | `E0375` | a class that holds itself through the clauses on its parameters (`class Left a : Right a` with `class Right a : Left a`, or `class Selfish a : Selfish a`) |
 | `E0376` | a class's function or lemma taking the class's parameter at another kind than its own: as a `ghost Type` when the class applies it to types (`f` in `f a`), so it isn't a `Type`, or a `Type` as `ghost (Type -> Type)` |
 
