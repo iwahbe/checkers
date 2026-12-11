@@ -40,6 +40,9 @@ pub struct TyInfo {
     pub std_debug: bool,
     /// A constructor has a counted field of the type itself (§5.3).
     pub recursive: bool,
+    /// The order the type takes its arguments in, as positions among them,
+    /// where it isn't their order (§9.8): empty otherwise.
+    pub order: Vec<usize>,
 }
 
 /// Types shown otherwise than by their constructors.
@@ -215,8 +218,12 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
                     _ => TyKind::Other,
                 };
                 let unboxed = it.next().and_then(|x| x.split_once(':')).and_then(|(c, f)| Some((c.parse().ok()?, f.parse().ok()?)));
-                let recursive = p.tys.get(id as usize).is_some_and(|t| t.recursive);
-                *p.ty_mut(id) = TyInfo { kind, unboxed, debug: None, std_debug: false, recursive };
+                let (recursive, order) = p.tys.get(id as usize).map_or((false, Vec::new()), |t| (t.recursive, t.order.clone()));
+                *p.ty_mut(id) = TyInfo { kind, unboxed, debug: None, std_debug: false, recursive, order };
+            }
+            Some("order") => {
+                let Some(id) = it.next().and_then(|x| x.parse().ok()) else { continue };
+                p.ty_mut(id).order = it.filter_map(|x| x.parse().ok()).collect();
             }
             Some("debug") => {
                 let ty: Option<u32> = it.next().and_then(|x| x.parse().ok());
@@ -336,6 +343,17 @@ pub fn debug_fn(c: u32) -> Option<(W, usize, bool)> {
         return None;
     }
     Some((*p.debug.get()?.get(k)?, n, t.is_some_and(|t| t.std_debug)))
+}
+
+/// Where among the arguments a type constructor of type `ty` applied to
+/// `given` of them (the first it takes, kept in its arguments' order) gets
+/// the next: after those it keeps before it (§9.8).
+pub fn applied_at(ty: u32, given: usize) -> usize {
+    let order = prog_opt().and_then(|p| p.tys.get(ty as usize)).map(|t| t.order.as_slice()).unwrap_or(&[]);
+    match order.get(given) {
+        Some(next) => order[..given].iter().filter(|k| *k < next).count(),
+        None => given,
+    }
 }
 
 /// The hand-written `debug` of type `ty`, if it has one, how many arguments

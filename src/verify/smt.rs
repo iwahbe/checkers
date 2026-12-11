@@ -1972,22 +1972,36 @@ impl<'a> Builder<'a> {
         // `T p…` unapplied, or eta-expanded.
         let (h, ps) = z.spine_cloned();
         match h {
+            // Its arguments in the order the type takes them; its header's
+            // dictionaries are no sorts' arguments (`ty_sort`).
             Tm::TyCon(id) => {
+                let order = self.e.g.ty_order(*id);
                 let mut pre = Vec::new();
                 let mut descs = Vec::new();
-                for p in &ps {
+                for (j, p) in ps.iter().enumerate() {
+                    if order.get(j).is_some_and(|k| self.e.g.is_ty_dict(*id, *k)) {
+                        continue;
+                    }
                     pre.push(self.sort_of(env, p).ok()?);
                     descs.push(self.desc_key(env, p));
                 }
                 Some(Ent::TyFun(*id, pre, descs))
             }
+            // The argument left open is the one the type takes last, which
+            // its header's dictionaries may be kept after.
             Tm::Lam(_, _, _, body) if ps.is_empty() => match &**body {
-                Tm::TyConApp(id, ps) if matches!(ps.last(), Some(Tm::Var(0))) => {
+                Tm::TyConApp(id, ps)
+                    if self.e.g.ty_order(*id).last().is_some_and(|s| !self.e.g.is_ty_dict(*id, *s) && matches!(ps.get(*s), Some(Tm::Var(0)))) =>
+                {
+                    let open = *self.e.g.ty_order(*id).last().unwrap();
                     let mut inner = env.to_vec();
                     inner.push(Ent::Opaque("a type constructor's own argument".into()));
                     let mut pre = Vec::new();
                     let mut descs = Vec::new();
-                    for p in &ps[..ps.len() - 1] {
+                    for (k, p) in ps.iter().enumerate() {
+                        if k == open || self.e.g.is_ty_dict(*id, k) {
+                            continue;
+                        }
                         pre.push(self.sort_of(&inner, p).ok()?);
                         descs.push(self.desc_key(&inner, p));
                     }
@@ -2010,7 +2024,8 @@ impl<'a> Builder<'a> {
         if self.is_bag(id) {
             return Ok(Sort::Bag(Box::new(sorts.into_iter().next().ok_or_else(|| Outside("a bag without its element type".into()))?)));
         }
-        let params = self.e.g.tys[id.0 as usize].params.clone();
+        // Its header's dictionaries are no sorts' arguments (`ty_sort`).
+        let params: Vec<_> = self.e.g.tys[id.0 as usize].params.iter().enumerate().filter(|(k, _)| !self.e.g.is_ty_dict(id, *k)).map(|(_, p)| p.clone()).collect();
         if params.len() != sorts.len() || !params.iter().all(|(_, t)| self.is_type(t)) {
             return out("a type constructor with parameters that aren't types");
         }
