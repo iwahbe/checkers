@@ -786,8 +786,10 @@ lemma pieces_end bs rest : bs~List U8, list.length bs >= 2, list.length bs % 2 =
                     have element_hex g rest
                     have bs == [a, b]
                 else
-                    have element_hex g (':' :: groups_onto more rest)
+                    # Before `element_hex`, whose facts about `element`
+                    # and `hex_onto` would cost proving `more`'s length.
                     have groups_head more rest
+                    have element_hex g (':' :: groups_onto more rest)
                     have pieces_end more rest
             _              -> auto
 
