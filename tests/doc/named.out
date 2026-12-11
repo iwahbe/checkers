@@ -1,6 +1,6 @@
 $ ckc doc tests/doc/named/circle.ck
 -- stdout
-{"kind":"module","name":"circle","doc":"Circles."}
+{"kind":"module","name":"circle","doc":"Circles.","public":true}
 {"kind":"decl","what":"fn","name":"diameter","line":5,"signature":"export fn diameter r -> d : r~Nat, d~Nat","doc":"The width of a circle of radius `r`.","items":[]}
 -- stderr
 -- exit 0

@@ -464,6 +464,12 @@ pub struct TyInfo {
     /// header's class clauses (#385): implicit arguments, found where the
     /// type is written, never shown, and erased.
     pub dicts: usize,
+    /// The order in which the type takes its parameters, as positions in
+    /// `params` (empty: that order): each dictionary right after the last
+    /// parameter its clause mentions, so that `Box a`, for `Box a +v : Ord
+    /// a`, is a type constructor of one parameter, its dictionary found
+    /// already (§9.8). Its arguments are kept in `params`'s order.
+    pub order: Vec<usize>,
 }
 
 pub struct ConInfo {
@@ -864,6 +870,46 @@ impl Globals {
         self.tys[t.0 as usize].params.len()
     }
 
+    /// The positions in `params` of type `t`'s parameters, in the order
+    /// the type takes them (`TyInfo::order`).
+    pub fn ty_order(&self, t: TyId) -> Vec<usize> {
+        let ti = &self.tys[t.0 as usize];
+        if ti.order.is_empty() {
+            (0..ti.params.len()).collect()
+        } else {
+            ti.order.clone()
+        }
+    }
+
+    /// Whether parameter `k` (a position in `params`) of type `t` is one of
+    /// its header's dictionaries.
+    pub fn is_ty_dict(&self, t: TyId, k: usize) -> bool {
+        let ti = &self.tys[t.0 as usize];
+        k >= ti.params.len() - ti.dicts && k < ti.params.len()
+    }
+
+    /// Type `t`'s parameters in the order it takes them, each with its
+    /// type in the context of those before it in that order, and whether
+    /// it is implicit (a dictionary).
+    pub fn ty_binders(&self, t: TyId) -> Vec<(Name, Icit, Tm)> {
+        let ti = &self.tys[t.0 as usize];
+        let order = self.ty_order(t);
+        let mut pos = vec![0; order.len()];
+        for (j, k) in order.iter().enumerate() {
+            pos[*k] = j;
+        }
+        order
+            .iter()
+            .enumerate()
+            .map(|(j, &k)| {
+                let (n, ty) = &ti.params[k];
+                // Index `i` under `k` stored binders is parameter `k - 1 - i`.
+                let ty = rename_free(ty, 0, &|i| j - 1 - pos[k - 1 - i]);
+                (n.clone(), if self.is_ty_dict(t, k) { Icit::Impl } else { Icit::Expl }, ty)
+            })
+            .collect()
+    }
+
     pub fn arity_con(&self, c: ConId) -> usize {
         let ci = &self.cons[c.0 as usize];
         self.arity_ty(ci.ty) + ci.fields.len()
@@ -916,7 +962,17 @@ pub fn eval(g: &Globals, env: &Env, t: &Tm) -> Val {
                 Val::TyCon(*t, Rc::new([]))
             } else {
                 let tid = *t;
-                eval(g, &crate::core::Env::new(), &eta(n, &[], |args| Tm::TyConApp(tid, args)))
+                // Taken in the type's order, kept in `params`'s.
+                let order = g.ty_order(tid);
+                let icits: Vec<Icit> = order.iter().map(|k| if g.is_ty_dict(tid, *k) { Icit::Impl } else { Icit::Expl }).collect();
+                let lam = eta(n, &icits, |args| {
+                    let mut kept = vec![Tm::Error; n];
+                    for (j, k) in order.iter().enumerate() {
+                        kept[*k] = args[j].clone();
+                    }
+                    Tm::TyConApp(tid, kept)
+                });
+                eval(g, &crate::core::Env::new(), &lam)
             }
         }
         Tm::Con(c) => {
@@ -1210,13 +1266,20 @@ fn desc_at(g: &Globals, v: &Val) -> Desc {
         },
         // A type constructor written as a function (`\a -> Option a`, M25):
         // the type it applies to its argument, short of that argument.
+        // Where the type takes it last but keeps it before its header's
+        // dictionaries (§9.8), the runtime puts it there when applying.
         Val::Lam(_, _, _, c) => {
             const PROBE: usize = usize::MAX / 2;
+            let is_probe = |a: &Val| matches!(a, Val::Neutral(Head::Var(PROBE), sp) if sp.is_empty());
             match force(g, apply_closure(g, &c, Val::var(PROBE))) {
-                Val::TyCon(id, args) if matches!(args.last(), Some(Val::Neutral(Head::Var(PROBE), sp)) if sp.is_empty()) => {
-                    match desc_at(g, &Val::TyCon(id, args[..args.len() - 1].into())) {
-                        Desc::Known(tag, ds) => Desc::Known(tag, ds),
-                        d => d,
+                Val::TyCon(id, args) if g.ty_order(id).last().is_some_and(|s| args.get(*s).is_some_and(is_probe)) => {
+                    let s = *g.ty_order(id).last().unwrap();
+                    match desc_at(g, &Val::TyCon(id, args)) {
+                        Desc::Known(tag, mut ds) if s < ds.len() => {
+                            ds.remove(s);
+                            Desc::Known(tag, ds)
+                        }
+                        _ => Desc::unknown(layout),
                     }
                 }
                 _ => Desc::unknown(layout),
@@ -3770,10 +3833,15 @@ fn first_order(g: &Globals, l: usize, m: MetaId, sp: &[Elim], other: &Val) -> Op
             Some(unify(g, l, &head, &Val::Neutral(h.clone(), Rc::new(init2.to_vec()))).and_then(|_| unify(g, l, x, y)))
         }
         Val::TyCon(id, args) if !args.is_empty() => {
-            let (last, prefix) = args.split_last()?;
-            // `\y -> T prefix y`, at level `l`.
-            let mut ts: Vec<Tm> = prefix.iter().map(|a| quote(g, l + 1, a)).collect();
-            ts.push(Tm::Var(0));
+            // The parameter the type takes last; one of its header's
+            // dictionaries (`Box a +v : Ord v`) can't be left open.
+            let s = *g.ty_order(*id).last()?;
+            if g.is_ty_dict(*id, s) || s >= args.len() {
+                return Some(Err(UnifyError::NotApplied(m)));
+            }
+            let last = &args[s];
+            // `\y -> T … y …`, at level `l`.
+            let ts: Vec<Tm> = args.iter().enumerate().map(|(k, a)| if k == s { Tm::Var(0) } else { quote(g, l + 1, a) }).collect();
             let lam = Tm::Lam(Rc::from("y"), Mult::Many, Icit::Expl, Rc::new(Tm::TyConApp(*id, ts)));
             let env = (0..l).map(Val::var).collect::<crate::core::Env>();
             let f = eval(g, &env, &lam);

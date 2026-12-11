@@ -304,6 +304,22 @@ Rules:
     ```
     `import shapes.geometry (twice)` works in `shapes.area`, another module of the same package; in a program that depends on `shapes`, `geometry.twice` is an unknown name (E0206) with the note `` `twice` is internal to `shapes` ``.
 
+11. **A module that gives its importer nothing (#1323).** What a module gives a module importing it is the declarations it sees there (its `export` ones, and its `internal` ones from a module of its package, rule 10) and its instances, which are found wherever their module is loaded (§9.8). Importing a module that gives the importer none of them is E0297, at the module's name in the `import`: "module `m` exports nothing", labelled "nothing here this module can use". Nothing more is reported of that import: its import list is not checked, and uses of its qualifier are not reported again (as after E0220). Within one package a `help:` names the change that would give the importer something, as rule 7 does: `` mark what this module uses from `m` `internal` there``. For another package's module whose declarations include `internal` ones, a `note:` says the module is internal to its package (`` `std.treap` is internal to `std` ``), as rule 7's note does for one declaration; no diagnostic names those declarations (rule 9). A module of only `internal` declarations is still imported within its package, as rule 10 says.
+    - **Listed only where it gives something.** A module with neither an `export` declaration nor an instance gives every other package nothing, so what lists modules for another package leaves it out: E0220's list of the standard library's modules, in a module outside `std`; import completion (§15.5); and the package's documentation (§15.6). Within its package it is listed as any other module.
+
+    ```checkers
+    module m
+    import std.treap
+    ```
+    ```
+    error[E0297]: module `std.treap` exports nothing
+     --> m.ck:2:8
+      |
+    2 | import std.treap
+      |        ^^^^^^^^^ nothing here this module can use
+      = note: `std.treap` is internal to `std`
+    ```
+
 Background: Rossberg, Russo & Dreyer, *F-ing Modules* (JFP 2014) for sealing; Gratzer, Sterling et al., *Controlling Unfolding in Type Theory* for why sealing must live in conversion in a dependent setting.
 
 ---
@@ -1143,6 +1159,7 @@ fn larger x y -> r : Ord a, x~a, y~a, r~a, le x r and le y r
   - **Inside the type**, its fields and constructors are checked with the clause given: `items~s, Seq.len items > 0` is a field and its invariant.
   - **Values carry nothing of it**, so layout and run time are unchanged: the clause is an implicit argument of the type, which the type's written form never shows (`Packed s`), found where the type is written. By coherence (one instance per class and types) the instance found is fixed by the type's other arguments, so two types that differ only in where their clauses were found (a clause in scope, an instance) are the same type. The type's own `Debug` has the clauses wherever a value of it is shown (§9.11).
   - **An instance** whose head mentions the type (`instance Sized (Packed s)`) has its clauses implied in its context, after the written context: wherever the instance is used, they are found as its context is, at the types asked for. Its functions have them too, from the context, as its written clauses: before their parameters, whichever of them has the type (`fn scaled k x` with `k~Nat, x~Packed s` as `fn sized x`), whether they take the class's signature (a default too) or write their own.
+  - **Applied to some of its parameters.** A type applied to some of its parameters is a type constructor of the rest, with its header's clauses about the rest as constraints on its arguments; those about the parameters given are found where it is applied, or implied where they are at type variables (above). It is a plain type constructor, of kind `Type -> Type` (or another kind, for more parameters left), only when no clause mentions a parameter it leaves: for `export abstract enum Box a +v : Ord a`, `Box a` is one, wherever one is expected (an instance's head, a class's type constructor parameter, `f~ghost (Type -> Type)`, a type constructor parameter `m` matched against `Box a Int`), as `Result e` is. So `instance Functor (Box a)` has `Ord a` in its context, implied, and `fmap` maps a `Box a v`'s values whatever `v` is, in a proof too, in any module. For `Box a +v : Ord v`, `Box a` is a type constructor with a constrained argument (a `v` with `Ord v`), not a `Type -> Type`: `fmap` could make a `Box a (Int -> Int)`, which has no `Ord`. An instance of a class of type constructors at a constrained one is E0286, at the head, naming the clause and the parameter ("`Functor` is for a type constructor of one parameter, but `Box a` isn't one: its header's clause `Ord v` is about `v`, which `Box a` leaves open"), with a label at the clause where it is in the instance's module, and a `help:` that an instance can leave open only parameters its type's header clauses don't mention. Anywhere else a constrained type constructor is given where a plain one is expected, it is E0201.
   - **A class's function** whose signature mentions the type (`fn measure p -> n : p~Packed t, n~Nat` in `class Measure t`) has them as any function does: implied clauses, after its own type variables and clauses, found by each call where it is called, whichever instance it reaches. An instance's function has them too: where its types find the clause at its own types (`Packed (List a)`, at `instance Measure (List a)`), it is the one the call found (coherence); where they don't (`Packed u`, `u` a type variable of the function's own), as the class's function has it, before its parameters, whichever of them has the type.
   - A class clause whose types mention none of the type's parameters is E0373: it says nothing about the type. A type's class clause isn't E0287.
 - **At a refinement alias** (#226). A class used at a refinement alias `T` of a type `B` (`Make Nat`) runs `B`'s instance (`Make Int`'s), which is valid only where that instance gives `T`'s values: E0456 at the use otherwise, whose `help:` suggests using `B` instead. An instance for an alias itself is E0281, whose `help:` says this. Only a value of the class's type the instance *gives* needs it; a value it is given needs nothing, as a `T` is a `B`.
@@ -1855,7 +1872,7 @@ The keywords at each kind of place, from the grammar (§9.2):
 | A type, after `~` | `ghost`, `own`, `comptime` (a record's field: `ghost`); further in, none | type parameters, types, `Type`, modules |
 | After `x.` | none | `x` a record: its fields; a module: its exports, and its `internal` declarations in a module of its package; a class: its functions and lemmas |
 | A `match` arm's pattern | none | the matched type's constructors (else every constructor in scope) |
-| After `import` (and `a.`) | none | modules: the standard library's, and the program's files and directories |
+| After `import` (and `a.`) | none | modules: the standard library's (outside `std`, those that give another package something, §6 rule 11), and the program's files and directories |
 | A lemma's body, before `ensures` | `let`, `ensures` | none |
 | After a lemma's `ensures` line | `proof` | none |
 | After a multi-line `if`'s branch | `else` | none |
@@ -1865,7 +1882,7 @@ The keywords at each kind of place, from the grammar (§9.2):
 
 **From the compiler** (`ckc doc FILE`), one JSON object per line, from the syntax tree:
 
-- `{"kind":"module","name":…,"doc":…}`: the module's name and description, the comment that opens the file (a first line `NAME.ck — Text` gives `Text`).
+- `{"kind":"module","name":…,"doc":…,"public":…}`: the module's name and description, the comment that opens the file (a first line `NAME.ck — Text` gives `Text`); `public` is whether it gives another package something, an `export` declaration or an instance (§6 rule 11).
 - `{"kind":"import","module":…,"as":…,"names":[…]}` for each import: the module, the name it is used by (`as`'s, else its last part), and the names it brings in unqualified.
 - `{"kind":"decl","what":…,"name":…,"line":…,"signature":…,"doc":…,"items":[…]}` for each exported declaration, in source order (not an `internal` one: it isn't public documentation, §6 rule 10). `what` is `fn`, `lemma`, `type`, `enum`, `record` or `let`; `signature` is the declaration as written up to its body (a lemma's up to `proof`; a long constant's value is left out); `doc` is its description (#617), or `null`; `items` are an enum's constructors or a record's fields (`{"name":…,"signature":…,"doc":…}`), none for an abstract type.
 
@@ -1873,7 +1890,7 @@ The keywords at each kind of place, from the grammar (§9.2):
 
 | Page | Navigation, on the left | Content |
 |---|---|---|
-| `OUT/NAME/index` | its modules | `DIR/README.md` if there is one (without its first heading), then the modules, each with the first sentence of its description |
+| `OUT/NAME/index` | its modules (those that give another package something: an `export` declaration or an instance, §6 rule 11; there is no page for the others) | `DIR/README.md` if there is one (without its first heading), then the modules, each with the first sentence of its description |
 | `OUT/NAME/MODULE` | `NAME.MODULE`, whose `NAME` leads back to the package's page; then each declaration | the module's description (the comment that opens the file), then each exported declaration (not an `internal` one): its signature as a code block, its description. A record's or an enum's code block lists its fields or constructors, each with its description as a comment above it. |
 
 `MODULE` is the module's name without the package's (`std.list` is `OUT/std/list`). The Markdown twins have the same content, without the navigation.

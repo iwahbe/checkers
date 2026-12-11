@@ -1693,6 +1693,17 @@ impl Elab {
                 _ => None,
             })
             .collect();
+        self.local_ty_headers = m
+            .decls
+            .iter()
+            .filter_map(|d| match &d.kind {
+                DeclKind::Enum { name, params, constraints, .. } | DeclKind::Record { name, params, constraints, .. } => {
+                    let preds = constraints.iter().filter_map(|c| if let Constraint::Pred(e) = c { Some(e.clone()) } else { None }).collect();
+                    Some((name.name.clone(), (params.iter().map(|p| p.name.name.clone()).collect(), preds)))
+                }
+                _ => None,
+            })
+            .collect();
         // How many clauses on its parameters each class here has (#1272),
         // for its instances, wherever they are in the module.
         self.local_class_supers = m
@@ -2515,6 +2526,54 @@ impl Elab {
         }
     }
 
+    /// A clause of type `n`'s header that mentions one of its parameters
+    /// after the first `given` (§9.8): the clause, shown, that parameter,
+    /// and where the clause is written, if in this module.
+    fn open_clause(&self, n: &str, given: usize, local: &HashMap<String, (Vec<String>, Vec<ClassMember>, Span)>) -> Option<(String, String, Option<Span>)> {
+        if let Some((params, preds)) = self.local_ty_headers.get(n) {
+            let open = params.get(given..)?;
+            for e in preds {
+                let mut f: &Expr = e;
+                while let ExprKind::App(g, _) = &f.kind {
+                    f = g;
+                }
+                let is_clause = !std::ptr::eq(f, e) && (matches!(&f.kind, ExprKind::Con(c) if local.contains_key(c)) || self.class_clause(e).is_some());
+                if !is_clause {
+                    continue;
+                }
+                if let Some(p) = open.iter().find(|p| mentions_var(e, p)) {
+                    let shown = self.mark_written(&self.cur, self.src_text(e.span).trim(), true, &params.iter().map(|p| p.as_str()).collect::<Vec<_>>());
+                    return Some((shown, p.clone(), Some(e.span)));
+                }
+            }
+            return None;
+        }
+        let Some(Sym::Ty(t)) = self.resolve(n, true) else { return None };
+        let ti = &self.g.tys[t.0 as usize];
+        let explicit = ti.params.len() - ti.dicts;
+        if ti.dicts == 0 || given >= explicit {
+            return None;
+        }
+        // The type takes a dictionary after the parameters its clause
+        // mentions: one taken after an open parameter is about it.
+        let order = self.g.ty_order(t);
+        let mut last = None;
+        for k in order {
+            if k < explicit {
+                last = Some(k);
+            } else if let Some(p) = last.filter(|p| *p >= given) {
+                let mut cx = Cx::default();
+                for (x, ty) in &ti.params[..k] {
+                    let v = eval(&self.g, &cx.env(), ty);
+                    cx.bind(x, v, crate::core::Mult::Zero);
+                }
+                let shown = crate::core::show_marked(&self.g, &cx, &ti.params[k].1);
+                return Some((shown, ti.params[p].0.to_string(), None));
+            }
+        }
+        None
+    }
+
     /// One of an instance's types, checked: a type constructor applied to
     /// distinct type variables (pushed onto `vars`), or, except for the
     /// first type of a class of several parameters, a bare type variable
@@ -2617,7 +2676,8 @@ impl Elab {
             ExprKind::Con(n) => match self.local_ty_params.get(n) {
                 Some(k) => Some(*k),
                 None => match self.resolve(n, true) {
-                    Some(Sym::Ty(t)) => Some(self.g.tys[t.0 as usize].params.len()),
+                    // Its header's dictionaries (§9.8) aren't written.
+                    Some(Sym::Ty(t)) => Some(self.g.tys[t.0 as usize].params.len() - self.g.tys[t.0 as usize].dicts),
                     // An unknown type: nothing of the instance can be checked.
                     None if !self.local_names.contains_key(n) => {
                         let mut e = Diagnostic::error("E0204", format!("unknown name `{n}`"), h.span).with_label("not found");
@@ -2675,6 +2735,34 @@ impl Elab {
             let whose = if nparams > 1 { format!("`{cname}`'s parameter `{pname}`") } else { format!("`{cname}`") };
             self.err(Diagnostic::error("E0286", format!("{whose} is for {}, but `{shown_ty}` is {}", shown(want), plain(given)), ty.span).with_help(fix));
             return None;
+        }
+        // A header clause about a parameter the head leaves open (§9.8):
+        // the class's functions choose that parameter, so the clause can't
+        // be found where the type is applied.
+        if let (ExprKind::Con(n), true) = (&h.kind, want > 0) {
+            if let Some((clause, param, at)) = self.open_clause(n, args.len(), local) {
+                let written = self.src_text(head_ty.span);
+                let written = written.trim();
+                let written = written.strip_prefix('(').and_then(|w| w.strip_suffix(')')).unwrap_or(written);
+                let shown_ty = self.mark_written(&self.cur.clone(), written.trim(), true, &[]);
+                let cname = self.mark_written(&self.cur, &class.name, true, &[]);
+                let whose = if nparams > 1 { format!("`{cname}`'s parameter `{pname}`") } else { format!("`{cname}`") };
+                let kind = match want {
+                    1 => "a type constructor of one parameter".to_string(),
+                    n => format!("a type constructor of {n} parameters"),
+                };
+                let mut d = Diagnostic::error(
+                    "E0286",
+                    format!("{whose} is for {kind}, but `{shown_ty}` isn't one: its header's clause `{clause}` is about `{param}`, which `{shown_ty}` leaves open"),
+                    ty.span,
+                )
+                .with_help(format!("an instance can leave open only parameters that its type's header clauses don't mention; `{shown_ty}` needs `{clause}` for every `{param}` the class's functions choose"));
+                if let Some(at) = at {
+                    d = d.with_secondary(at, format!("this clause is about `{param}`"));
+                }
+                self.err(d);
+                return None;
+            }
         }
         let name = match &h.kind {
             ExprKind::Tuple(xs) => format!("tuple{}", xs.len()),
@@ -4207,8 +4295,18 @@ impl Elab {
             Val::Lam(_, _, _, c) => {
                 let y = Val::var(lvl + 1000);
                 match self.force(&apply_closure(&self.g, &c, y)) {
-                    Val::TyCon(t, args) if args.last().is_some_and(|a| matches!(a, Val::Neutral(Head::Var(v), sp) if *v == lvl + 1000 && sp.is_empty())) => {
-                        Shape::Known(HeadKey::Ty(t), args[..args.len() - 1].to_vec())
+                    // The parameter it takes last (§9.8: its header's
+                    // dictionaries come right after what their clauses
+                    // mention), without the dictionaries.
+                    Val::TyCon(t, args)
+                        if self.g.ty_order(t).last().is_some_and(|s| {
+                            !self.g.is_ty_dict(t, *s)
+                                && args.get(*s).is_some_and(|a| matches!(a, Val::Neutral(Head::Var(v), sp) if *v == lvl + 1000 && sp.is_empty()))
+                        }) =>
+                    {
+                        let s = *self.g.ty_order(t).last().unwrap();
+                        let kept = args.iter().enumerate().filter(|(k, _)| *k != s && !self.g.is_ty_dict(t, *k)).map(|(_, a)| a.clone()).collect();
+                        Shape::Known(HeadKey::Ty(t), kept)
                     }
                     // `\y -> ?m y`: not known yet (an unknown pruned of a
                     // `match` arm's locals).
