@@ -562,7 +562,13 @@ instance Seq String
                 auto
             else
                 have len (string_rest s) + 1 == len s
-    transparent fn split_at n s
+    # The class's promises, and that the pieces' bytes are the string's:
+    # proved here once, so a caller has it rather than proving it again
+    # from the slices `string_prefix` and `string_drop` promise.
+    transparent fn split_at n s -> r : n~Nat, s~String, n <= len s, r~(String, String),
+                                       match r
+                                           (piece, rest) -> size rest <= size s and len rest + n == len s and len piece == n
+                                                            and piece.bytes ++ rest.bytes == s.bytes
         let rest = string_drop n s
         let k = len s.bytes - len rest.bytes
         # Its bytes and the rest's are the string's, so their characters are.
