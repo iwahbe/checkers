@@ -194,13 +194,17 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str, sibling: &dyn Fn(
     out
 }
 
+/// Another module of a package by the path a module imports it by
+/// (`None` for another package's), for [`lines`].
+pub type Siblings = Box<dyn Fn(&str) -> Option<Module>>;
+
 /// The other modules of the package of the module `name` in the file
 /// `path`, for [`lines`]: the standard library's if it is `std`'s
 /// (`std.x`), else the files under its package's directory, the one
 /// `path` is in less the module's own directories (`a/b.ck` declares
 /// `module a.b`, §6 rule 5). An import of `std` or of a dependency is of
 /// another package.
-pub fn siblings(path: &std::path::Path, name: &str) -> Box<dyn Fn(&str) -> Option<Module>> {
+pub fn siblings(path: &std::path::Path, name: &str) -> Siblings {
     if name.starts_with("std.") {
         return Box::new(crate::elab::stdlib::std_sibling);
     }
