@@ -60,7 +60,7 @@ import model (Model, Domain, UpTo, Unsized)
 
 # A definition the model gives, checked, with its rank: it calls only
 # definitions of lower rank.
-record Printed
+export record Printed
     name~Name
     params~List Sort
     result~Sort
@@ -69,7 +69,7 @@ record Printed
 
 # What a `(get-model)` printed, read whole: its definitions, and how many
 # elements each uninterpreted sort with a universe has.
-export abstract record Full
+export record Full
     defs~List Printed
     universes~List (Sort, Nat)
 
