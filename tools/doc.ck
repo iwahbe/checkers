@@ -234,13 +234,11 @@ record Import
     used~String
     names~List String
 
-# A name a module re-exports (`export import`) that its page doesn't
-# document itself: the module declaring it, and what it is there (`""` if
-# another package declares it).
+# A name a module re-exports (`export import`) from a module `ckc doc`
+# can't read (another package's), so its page names it only.
 record Reexport
     name~String
     source~String
-    what~String
 
 record Module
     name~String
@@ -250,7 +248,7 @@ record Module
     file~String               # where it is
     privates~List String      # the names it doesn't export
     public~Bool               # whether it gives another package something
-    reexports~List Reexport   # what it re-exports, documented elsewhere
+    reexports~List Reexport   # what it re-exports from another package
 
 partial fn str key j -> s : key~String, j~Json, s~String
     match rpc.str_at [key] j
@@ -316,7 +314,7 @@ partial fn modules_of lines m done -> r : lines~List Bytes, m~Module, done~List 
                         let hidden = Module m.name m.doc m.imports m.decls m.file (str "name" j :: m.privates) m.public m.reexports
                         modules_of rest hidden done
                     else if kind == "reexport"
-                        let r = Reexport (str "name" j) (str "module" j) (str "what" j)
+                        let r = Reexport (str "name" j) (str "module" j)
                         modules_of rest (Module m.name m.doc m.imports m.decls m.file m.privates m.public (r :: m.reexports)) done
                     else
                         modules_of rest m done
@@ -412,14 +410,12 @@ partial fn module_md m -> r : m~Module, r~(String, List (Nat, Nat))
     let body = if m.decls == [] and m.reexports == [] then "It exports nothing.\n" else written ++ reexports_md m.reexports
     (head ++ body, (0, 1) :: places parts (len (string.bytes head)))
 
-# What a module re-exports that its page doesn't document itself: each a
-# link to its documentation where its package documents it.
+# What a module re-exports from modules `ckc doc` can't read: each named.
 partial fn reexports_md rs -> r : rs~List Reexport, r~String
     if rs == [] then "" else string.concat ("## Re-exports\n\n" :: list.map reexport_line rs) ++ "\n"
 
 partial fn reexport_line x -> r : x~Reexport, r~String
-    let full = x.source ++ "." ++ x.name
-    if x.what == "" then "- `" ++ full ++ "`\n" else "- [`" ++ full ++ "`]\n"
+    "- `" ++ x.source ++ "." ++ x.name ++ "`\n"
 
 partial fn places parts at -> r : parts~List (String, Nat), at~Nat, r~List (Nat, Nat)
     match parts

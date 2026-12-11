@@ -379,14 +379,22 @@ impl Elab {
                 continue;
             }
             self.modules.get_mut(name).unwrap().qualifiers.insert(qual, path.clone());
-            // A re-export names what it passes on (§6 rule 12).
+            // A re-export without a list passes on everything the module
+            // exports (§6 rule 12), as `import m` gives all of it through
+            // its qualifier; it brings no name in unqualified.
             if let (Some((how, _)), None) = (imp.reexport, &imp.items) {
-                let kw = if how == Reexport::Export { "export" } else { "internal" };
-                self.err(
-                    Diagnostic::error("E0298", format!("`{kw} import` without a list re-exports nothing"), imp.path.span)
-                        .with_label("no names listed")
-                        .with_help(format!("name what it re-exports: `{kw} import {} (…)`", imp.path.dotted())),
-                );
+                let vis = if how == Reexport::Export { Vis::Public } else { Vis::Package };
+                let src = &self.modules[&path];
+                let mut all: Vec<(String, bool, Sym)> = src
+                    .exported_types
+                    .iter()
+                    .filter_map(|n| Some((n.clone(), true, src.sym(n, true)?)))
+                    .chain(src.exported_values.iter().filter_map(|n| Some((n.clone(), false, src.sym(n, false)?))))
+                    .collect();
+                all.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+                for (n, ty_ns, s) in all {
+                    self.reexport(name, &n, ty_ns, s, vis, imp.path.span);
+                }
             }
             if let Some(items) = &imp.items {
                 for it in items {
