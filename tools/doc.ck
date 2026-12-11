@@ -227,6 +227,8 @@ record Item
     doc~String
     items~List Item
     line~Nat
+    home~String     # the module declaring it, if it is re-exported (else "")
+    owner~String    # its class, for a class's member re-exported by its name
 
 # An import: the module, the name it is used by, the names it brings in.
 record Import
@@ -262,7 +264,7 @@ partial fn item_of j -> i : j~Json, i~Item
     let line = match rpc.nat_at ["line"] j
         Some n -> n
         None   -> 1
-    Item (str "what" j) (str "name" j) (str "signature" j) (str "doc" j) items line
+    Item (str "what" j) (str "name" j) (str "signature" j) (str "doc" j) items line (str "from" j) (str "class" j)
 
 partial fn strings js -> r : js~List Json, r~List String
     match js
@@ -396,19 +398,70 @@ partial fn comment_line l -> r : l~Bytes, r~String
     if lit.blank l then "\n    #" else "\n    # " ++ as_string l
 
 partial fn decl_md d -> r : d~Item, r~String
-    let doc = if d.doc == "" then "" else d.doc ++ "\n\n"
+    let doc = of_class d ++ (if d.doc == "" then "" else d.doc ++ "\n\n")
     let code = shown d.signature ++ string.concat (list.map item_code d.items)
     string.concat ["## ", d.what, " `", d.name, "`\n\n```checkers,ignore\n", code, "\n```\n\n", doc]
 
-# A module's page, and where each part of it comes from: its start on the
-# page and the line of the module's file it describes.
+# For a class's member re-exported by its name: the class it is of, a
+# link to its documentation.
+partial fn of_class d -> r : d~Item, r~String
+    let kind = if d.what == "lemma" then "lemma" else if d.what == "type" then "type" else "function"
+    if d.owner == "" then "" else "A " ++ kind ++ " of the class [`" ++ d.owner ++ "`].\n\n"
+
+# A module's page, and where each part of its own comes from: its start on
+# the page and the line of the module's file it describes. Its own
+# declarations come first, then those it re-exports (§6 rule 12), then the
+# names it re-exports from modules `ckc doc` can't read.
 partial fn module_md m -> r : m~Module, r~(String, List (Nat, Nat))
+    let (first, places) = own_md m
+    (first ++ string.concat (list.map decl_md (reexported m.decls)) ++ reexports_md m.reexports, places)
+
+# The page's part that is the module's own: its description and the
+# declarations it declares.
+partial fn own_md m -> r : m~Module, r~(String, List (Nat, Nat))
     let doc = if m.doc == "" then "" else m.doc ++ "\n\n"
     let head = string.concat ["# Module `", m.name, "`\n\n", doc]
-    let parts = list.map (\d -> (decl_md d, d.line)) m.decls
+    let parts = list.map (\d -> (decl_md d, d.line)) (declared m.decls)
     let written = string.concat (list.map (\(t, _) -> t) parts)
-    let body = if m.decls == [] and m.reexports == [] then "It exports nothing.\n" else written ++ reexports_md m.reexports
+    let body = if m.decls == [] and m.reexports == [] then "It exports nothing.\n" else written
     (head ++ body, (0, 1) :: places parts (len (string.bytes head)))
+
+# The declarations of `ds` the module declares itself.
+partial fn declared ds -> r : ds~List Item, r~List Item
+    match ds
+        []        -> []
+        d :: rest -> if d.home == "" then d :: declared rest else declared rest
+
+# The declarations of `ds` the module re-exports.
+partial fn reexported ds -> r : ds~List Item, r~List Item
+    match ds
+        []        -> []
+        d :: rest -> if d.home == "" then reexported rest else d :: reexported rest
+
+partial fn module_named ms name -> r : ms~List Module, name~String, r~Option Module
+    match ms
+        []        -> None
+        m :: rest -> if m.name == name then Some m else module_named rest name
+
+# The re-exported declarations `ds`, each rendered as its own module's
+# description reads: its links resolve, and its code blocks compile, as in
+# the module declaring it (`ms` are the modules known), or else as in the
+# page's (`here`). Their warnings are their own module's.
+partial fn render_reexported ds ms here fs p -> r : ds~List Item, ms~List Module, here~Context, fs~Fs, p~Proc,
+                                                    r~Io Bytes
+    match ds
+        []        -> pure b""
+        d :: rest ->
+            let cx = match module_named ms d.home
+                Some h ->
+                    let scope = module_scope h (prelude_scope ms ++ here.scope)
+                    let compiler = Compiler here.compiler.ckc (module_root h) here.compiler.flags
+                    Context here.symbols scope here.base compiler here.links (Some (h.name, list.map item_name h.decls))
+                None   -> here
+            do
+                (body, _) <- lit.render (string.bytes (decl_md d)) cx fs p
+                more <- render_reexported rest ms here fs p
+                pure (bytes.concat [body, more])
 
 # What a module re-exports from modules `ckc doc` can't read: each named.
 partial fn reexports_md rs -> r : rs~List Reexport, r~String
@@ -703,16 +756,20 @@ partial fn dir_name path -> r : path~String, r~String
 partial fn last_slash b i best -> r : b~Bytes, i~Nat, best~Option Nat, r~Option Nat
     if i >= len b then best else last_slash b (i + 1) (if b[i] == '/' then Some i else best)
 
-partial fn write_modules out package ts ms root label cx fs p term -> r : out~String, package~PackageName,
-                                                                          ts~List Target, ms~List Module,
-                                                                          root~String, label~String, cx~Context,
-                                                                          fs~Fs, p~Proc, term~Term,
-                                                                          r~Io (Result String Unit)
+# Each module's page; `known` are every module read, the standard
+# library's too.
+partial fn write_modules out package ts ms known root label cx fs p term -> r : out~String, package~PackageName,
+                                                                                ts~List Target, ms~List Module,
+                                                                                known~List Module, root~String,
+                                                                                label~String, cx~Context, fs~Fs,
+                                                                                p~Proc, term~Term,
+                                                                                r~Io (Result String Unit)
     match ms
         []        -> pure (Ok ())
         m :: rest ->
             let (page, places) = module_md m
             let text = string.bytes page
+            let (first, _) = own_md m
             let links = \q n ty -> resolve package ts m q n ty
             let scope = module_scope m (prelude_scope ms ++ cx.scope)
             # A module's blocks are compiled as if beside it, in its program
@@ -720,12 +777,15 @@ partial fn write_modules out package ts ms root label cx fs p term -> r : out~St
             let compiler = Compiler cx.compiler.ckc (module_root m) cx.compiler.flags
             let here = Context cx.symbols scope cx.base compiler links (Some (m.name, list.map item_name m.decls))
             do
-                (body, ws) <- lit.render text here fs p
+                (mine, ws) <- lit.render (string.bytes first) here fs p
                 module_warnings ws m.file places term
+                theirs <- render_reexported (reexported m.decls) known here fs p
+                (unread, _) <- lit.render (string.bytes (reexports_md m.reexports)) here fs p
+                let body = bytes.concat [mine, theirs, unread]
                 written <- write_page out (page_name package m.name) text root label (module_side package m) body fs
                 match written
                     Err e -> pure (Err e)
-                    Ok _  -> write_modules out package ts rest root label cx fs p term
+                    Ok _  -> write_modules out package ts rest known root label cx fs p term
 
 record DocArgs
     dir~String
@@ -856,7 +916,7 @@ partial fn document a package flags ckc term fs p -> code : a~DocArgs, package~P
                                     Ok _  ->
                                         let ts = flatten (list.map targets_of ms)
                                         do
-                                            done <- write_modules out package ts ms root a.label cx fs p term
+                                            done <- write_modules out package ts ms (all ++ others) root a.label cx fs p term
                                             match done
                                                 Err e -> fail e term
                                                 Ok _  -> pure Success

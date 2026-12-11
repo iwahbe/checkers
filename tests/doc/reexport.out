@@ -1,15 +1,16 @@
 $ ckc doc tests/doc/reexport/api.ck
 -- stdout
 {"kind":"module","name":"api","doc":"The package's interface: what the other modules declare, re-exported.","public":true}
-{"kind":"import","module":"shape","as":"shape","names":["twice","Radius"],"reexport":"export"}
+{"kind":"import","module":"shape","as":"shape","names":["twice","Radius","size_of"],"reexport":"export"}
 {"kind":"import","module":"std.list","as":"list","names":["map"],"reexport":"export"}
 {"kind":"import","module":"extra","as":"extra","names":[],"reexport":"export"}
 {"kind":"import","module":"shape","as":"shape","names":["hidden"],"reexport":"internal"}
 {"kind":"decl","what":"fn","name":"more","line":10,"signature":"export fn more n -> m : n~Nat, m~Nat","doc":"One more than twice `n`.","items":[]}
-{"kind":"decl","what":"fn","name":"twice","line":4,"signature":"export fn twice n -> m : n~Nat, m~Nat,\n                         m == n + n","doc":"Twice `n`.","items":[]}
-{"kind":"decl","what":"record","name":"Radius","line":4,"signature":"export record Radius","doc":"A circle's radius.","items":[{"name":"r","signature":"r~Nat","doc":"Its length."}]}
-{"kind":"decl","what":"fn","name":"map","line":5,"signature":"export transparent fn map f xs -> ys : f~(x~a -> b, contains xs x), xs~List a, ys~List b","doc":"`f` applied to each element, in order. `f` is called only with elements\nof `xs`, so it may assume `contains xs x`.","items":[]}
-{"kind":"decl","what":"fn","name":"square_area","line":6,"signature":"export fn square_area s -> n : s~Nat, n~Nat","doc":"A square's area.","items":[]}
+{"kind":"decl","what":"fn","name":"twice","line":4,"from":"shape","signature":"export fn twice n -> m : n~Nat, m~Nat,\n                         m == n + n","doc":"Twice `n`; [half] undoes it. A link in a declaration's description\nresolves in its own module, wherever it is documented.","items":[]}
+{"kind":"decl","what":"record","name":"Radius","line":4,"from":"shape","signature":"export record Radius","doc":"A circle's radius.","items":[{"name":"r","signature":"r~Nat","doc":"Its length."}]}
+{"kind":"decl","what":"fn","name":"size_of","line":4,"from":"shape","class":"Sized","signature":"fn size_of x -> n : x~a, n~Nat","doc":"The size of `x`.","items":[]}
+{"kind":"decl","what":"fn","name":"map","line":5,"from":"std.list","signature":"export transparent fn map f xs -> ys : f~(x~a -> b, contains xs x), xs~List a, ys~List b","doc":"`f` applied to each element, in order. `f` is called only with elements\nof `xs`, so it may assume `contains xs x`.","items":[]}
+{"kind":"decl","what":"fn","name":"square_area","line":6,"from":"extra","signature":"export fn square_area s -> n : s~Nat, n~Nat","doc":"A square's area.","items":[]}
 -- stderr
 -- exit 0
 $ ckc doc tests/doc/reexport/extra.ck
@@ -21,7 +22,9 @@ $ ckc doc tests/doc/reexport/extra.ck
 $ ckc doc tests/doc/reexport/shape.ck
 -- stdout
 {"kind":"module","name":"shape","doc":"Shapes, and how to measure them.","public":true}
-{"kind":"decl","what":"record","name":"Radius","line":10,"signature":"export record Radius","doc":"A circle's radius.","items":[{"name":"r","signature":"r~Nat","doc":"Its length."}]}
+{"kind":"decl","what":"record","name":"Radius","line":11,"signature":"export record Radius","doc":"A circle's radius.","items":[{"name":"r","signature":"r~Nat","doc":"Its length."}]}
+{"kind":"decl","what":"fn","name":"half","line":19,"signature":"export fn half n -> m : n~Nat, m~Nat","doc":"Half of `n`, rounded down.","items":[]}
+{"kind":"decl","what":"class","name":"Sized","line":23,"signature":"export class Sized a","doc":"What has a size.","items":[{"name":"size_of","signature":"fn size_of x -> n : x~a, n~Nat","doc":"The size of `x`."}]}
 {"kind":"private","name":"twice"}
 {"kind":"private","name":"hidden"}
 -- stderr
@@ -50,6 +53,7 @@ $ checkers doc tests/doc/reexport -o OUT
 <li><a href="#fn-more"><span class="kind">fn</span> more</a></li>
 <li><a href="#fn-twice"><span class="kind">fn</span> twice</a></li>
 <li><a href="#record-radius"><span class="kind">record</span> Radius</a></li>
+<li><a href="#fn-size_of"><span class="kind">fn</span> size_of</a></li>
 <li><a href="#fn-map"><span class="kind">fn</span> map</a></li>
 <li><a href="#fn-square_area"><span class="kind">fn</span> square_area</a></li>
 </ul>
@@ -65,13 +69,19 @@ $ checkers doc tests/doc/reexport -o OUT
 <pre><code class="language-checkers"><span class="kw">fn</span> twice n -&gt; m : n~<span class="ty">Nat</span>, m~<span class="ty">Nat</span>,
                   m == n + n
 </code></pre>
-<p>Twice <code>n</code>.</p>
+<p>Twice <code>n</code>; <a href="shape.html#fn-half">half</a> undoes it. A link in a declaration's description
+resolves in its own module, wherever it is documented.</p>
 <h2 id="record-radius">record <code>Radius</code></h2>
 <pre><code class="language-checkers"><span class="kw">record</span> <a href="#record-radius"><span class="ty">Radius</span></a>
     <span class="co"># Its length.</span>
     r~<span class="ty">Nat</span>
 </code></pre>
 <p>A circle's radius.</p>
+<h2 id="fn-size_of">fn <code>size_of</code></h2>
+<pre><code class="language-checkers"><span class="kw">fn</span> size_of x -&gt; n : x~a, n~<span class="ty">Nat</span>
+</code></pre>
+<p>A function of the class <a href="shape.html#class-sized"><code>Sized</code></a>.</p>
+<p>The size of <code>x</code>.</p>
 <h2 id="fn-map">fn <code>map</code></h2>
 <pre><code class="language-checkers"><span class="kw">transparent</span> <span class="kw">fn</span> map f xs -&gt; ys : f~(x~a -&gt; b, contains xs x), xs~<span class="ty">List</span> a, ys~<span class="ty">List</span> b
 </code></pre>
@@ -106,7 +116,8 @@ fn twice n -> m : n~Nat, m~Nat,
                   m == n + n
 ```
 
-Twice `n`.
+Twice `n`; [half] undoes it. A link in a declaration's description
+resolves in its own module, wherever it is documented.
 
 ## record `Radius`
 
@@ -117,6 +128,16 @@ record Radius
 ```
 
 A circle's radius.
+
+## fn `size_of`
+
+```checkers,ignore
+fn size_of x -> n : x~a, n~Nat
+```
+
+A function of the class [`Sized`].
+
+The size of `x`.
 
 ## fn `map`
 
@@ -248,6 +269,8 @@ A square's area.
 <div class="crumb"><a href="index.html">reexport</a> · shape</div>
 <ul>
 <li><a href="#record-radius"><span class="kind">record</span> Radius</a></li>
+<li><a href="#fn-half"><span class="kind">fn</span> half</a></li>
+<li><a href="#class-sized"><span class="kind">class</span> Sized</a></li>
 </ul>
 </nav>
 <main>
@@ -259,6 +282,16 @@ A square's area.
     r~<span class="ty">Nat</span>
 </code></pre>
 <p>A circle's radius.</p>
+<h2 id="fn-half">fn <code>half</code></h2>
+<pre><code class="language-checkers"><span class="kw">fn</span> half n -&gt; m : n~<span class="ty">Nat</span>, m~<span class="ty">Nat</span>
+</code></pre>
+<p>Half of <code>n</code>, rounded down.</p>
+<h2 id="class-sized">class <code>Sized</code></h2>
+<pre><code class="language-checkers"><span class="kw">class</span> <a href="#class-sized"><span class="ty">Sized</span></a> a
+    <span class="co"># The size of `x`.</span>
+    <span class="kw">fn</span> size_of x -&gt; n : x~a, n~<span class="ty">Nat</span>
+</code></pre>
+<p>What has a size.</p>
 </main>
 </div>
 <script>(function(){var n=document.querySelector('header .stars .n');if(!n)return;function show(c){n.textContent=c>=1000?(c/1000).toFixed(1).replace(/\.0$/,'')+'k':String(c)}var k='checkers-stars';try{var s=JSON.parse(localStorage.getItem(k)||'null');if(s&&Date.now()-s.t<3600000){show(s.c);return}}catch(e){}fetch('https://api.github.com/repos/iwahbe/checkers').then(function(r){return r.ok?r.json():null}).then(function(j){if(!j||typeof j.stargazers_count!=='number')return;show(j.stargazers_count);try{localStorage.setItem(k,JSON.stringify({c:j.stargazers_count,t:Date.now()}))}catch(e){}}).catch(function(){})})();</script>
@@ -278,4 +311,22 @@ record Radius
 ```
 
 A circle's radius.
+
+## fn `half`
+
+```checkers,ignore
+fn half n -> m : n~Nat, m~Nat
+```
+
+Half of `n`, rounded down.
+
+## class `Sized`
+
+```checkers,ignore
+class Sized a
+    # The size of `x`.
+    fn size_of x -> n : x~a, n~Nat
+```
+
+What has a size.
 
