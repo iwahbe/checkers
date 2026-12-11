@@ -234,7 +234,7 @@ impl Elab {
             return;
         }
         let ExprKind::App(_, arg) = &scrut.kind else { return };
-        let Some(Sym::Def(uncons)) = self.modules.get("std.prelude").and_then(|m| m.values.get("uncons").copied()) else { return };
+        let Some(Sym::Def(uncons)) = self.modules.get("std.core").and_then(|m| m.values.get("uncons").copied()) else { return };
         if !matches!(st.head(), Tm::Def(d) if *d == uncons) {
             return;
         }

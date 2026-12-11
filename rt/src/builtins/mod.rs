@@ -37,7 +37,7 @@ pub mod env;
 pub mod proc;
 pub mod net;
 pub mod time;
-pub mod prelude;
+pub mod core;
 pub mod hint;
 
 /// A builtin: its standard-library name (`std.terminal.print_line`), its
@@ -62,7 +62,7 @@ pub const MODULES: &[&[Builtin]] = &[
     proc::TABLE,
     net::TABLE,
     time::TABLE,
-    prelude::TABLE,
+    core::TABLE,
     hint::TABLE,
 ];
 
@@ -70,7 +70,7 @@ pub const MODULES: &[&[Builtin]] = &[
 /// element layouts (#624); `debug` and `size`, as their type's descriptor
 /// (#170, §5.3).
 pub fn keeps_types(name: &str) -> bool {
-    name.starts_with("std.array.") || name == "std.string.debug" || name == "std.prelude.size"
+    name.starts_with("std.array.") || name == "std.string.debug" || name == "std.core.size"
 }
 
 /// Builtins called through their wrapper function, which owns its

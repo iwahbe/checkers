@@ -243,10 +243,11 @@ impl Elab {
     // ── imports ─────────────────────────────────────────────────────────────
 
     fn imports(&mut self, m: &ast::Module, name: &str) {
-        // The prelude: what these modules export, every module has. Each
-        // imports the ones before it. A name two of them export is the
-        // first's (`assoc` is `Monoid`'s; `Monad.assoc` names the other).
-        for prelude in super::stdlib::PRELUDE.iter().take_while(|p| **p != name) {
+        // The prelude: what these modules export, every module outside
+        // `std` has. A name two of them export is the first's (`assoc` is
+        // `Monoid`'s; `Monad.assoc` names the other).
+        let preludes: &[&str] = if self.package_of(name) == "std" { &[] } else { &super::stdlib::PRELUDE };
+        for prelude in preludes {
             self.load_stdlib(prelude);
             let p = &self.modules[*prelude];
             let ts: Vec<(String, Sym)> =
@@ -482,8 +483,11 @@ impl Elab {
         let mut imported: Vec<&String> = self.module().qualifiers.values().collect();
         imported.sort();
         imported.dedup();
-        let preludes: Vec<String> =
-            super::stdlib::PRELUDE.iter().take_while(|p| **p != self.cur).map(|p| p.to_string()).collect();
+        let preludes: Vec<String> = if self.package_of(&self.cur) == "std" {
+            Vec::new()
+        } else {
+            super::stdlib::PRELUDE.iter().map(|p| p.to_string()).collect()
+        };
         imported.into_iter().chain(&preludes).find(|m| self.declares_privately(m, name)).cloned()
     }
 
@@ -736,7 +740,7 @@ impl Elab {
                 // The prelude's `Type` is the universe itself (#620): its
                 // declaration gives it a place and a description.
                 DeclKind::Enum { name, ctors, .. }
-                    if self.cur == "std.prelude" && name.name == "Type" && ctors.is_empty() && d.export == Export::Abstract =>
+                    if self.cur == "std.core" && name.name == "Type" && ctors.is_empty() && d.export == Export::Abstract =>
                 {
                     self.declare(name, true, Sym::Univ, vis);
                     self.index_header(index::Target::Univ, name.span, d);
@@ -794,7 +798,7 @@ impl Elab {
                 DeclKind::Alias { name, .. } => {
                     let id = self.new_def(&name.name);
                     self.declare(name, true, Sym::Def(id), vis);
-                    if self.cur == "std.prelude" {
+                    if self.cur == "std.core" {
                         use checkers_rt::array::Layout;
                         let layout = match name.name.as_str() {
                             "Nat" => {
@@ -842,8 +846,8 @@ impl Elab {
             };
             ids.push(id);
         }
-        if self.cur == "std.prelude" {
-            let me = self.modules.get_mut("std.prelude").unwrap();
+        if self.cur == "std.core" {
+            let me = self.modules.get_mut("std.core").unwrap();
             me.values.insert("len".into(), Sym::Len);
             me.exported_values.insert("len".into());
         }
@@ -854,26 +858,26 @@ impl Elab {
         let wk = &mut self.g.well_known;
         let ctors = self.g.tys[tid.0 as usize].ctors.clone();
         match (self.cur.as_str(), name) {
-            ("std.prelude", "Bool") => {
+            ("std.core", "Bool") => {
                 wk.bool_ty = Some(tid);
                 wk.false_con = ctors.first().copied();
                 wk.true_con = ctors.get(1).copied();
             }
-            ("std.prelude", "Int") => wk.int = Some(tid),
-            ("std.prelude", "String") => wk.string = Some(tid),
-            ("std.prelude", "Array") => wk.array = Some(tid),
-            ("std.prelude", "Size") => wk.size = Some(tid),
-            ("std.prelude", "List") => {
+            ("std.core", "Int") => wk.int = Some(tid),
+            ("std.core", "String") => wk.string = Some(tid),
+            ("std.core", "Array") => wk.array = Some(tid),
+            ("std.core", "Size") => wk.size = Some(tid),
+            ("std.core", "List") => {
                 wk.list = Some(tid);
                 wk.nil = ctors.first().copied();
                 wk.cons = ctors.get(1).copied();
             }
-            ("std.prelude", "Option") => {
+            ("std.core", "Option") => {
                 wk.option = Some(tid);
                 wk.none = ctors.first().copied();
                 wk.some = ctors.get(1).copied();
             }
-            ("std.prelude", "Result") => {
+            ("std.core", "Result") => {
                 wk.result = Some(tid);
                 wk.ok = ctors.first().copied();
                 wk.err = ctors.get(1).copied();

@@ -4247,13 +4247,13 @@ impl Elab {
 
     /// The prelude's `size` (§5.3).
     pub fn size_fn(&self) -> Option<DefId> {
-        self.g.defs.iter().position(|d| &*d.name == "size" && &*d.module == "std.prelude").map(|i| DefId(i as u32))
+        self.g.defs.iter().position(|d| &*d.name == "size" && &*d.module == "std.core").map(|i| DefId(i as u32))
     }
 
     /// Whether `d` is the prelude's `size`.
     pub fn is_size_fn(&self, d: DefId) -> bool {
         let info = &self.g.defs[d.0 as usize];
-        &*info.name == "size" && &*info.module == "std.prelude"
+        &*info.name == "size" && &*info.module == "std.core"
     }
 
     /// Whether `ty` is a size, the prelude's `Size a`.
@@ -4277,7 +4277,7 @@ impl Elab {
         self.prelude_alias("U8")
     }
     fn prelude_alias(&self, name: &str) -> Val {
-        let d = self.g.defs.iter().position(|i| i.module.as_ref() == "std.prelude" && i.name.as_ref() == name);
+        let d = self.g.defs.iter().position(|i| i.module.as_ref() == "std.core" && i.name.as_ref() == name);
         match d {
             Some(d) => eval(&self.g, &crate::core::Env::new(), &Tm::Def(DefId(d as u32))),
             None => self.int(),
@@ -4835,7 +4835,7 @@ pub fn check_module_at(name_hint: &str, file: &SourceFile, m: &ast::Module, dir:
         e.index_of = Some(name.clone());
     }
     // Core stdlib modules are always loaded: they define well-known types.
-    for core in ["std.prelude", "std.cown", "std.future", "std.system"] {
+    for core in ["std.core", "std.cown", "std.future", "std.system"] {
         e.load_stdlib(core);
     }
     e.index_of = Some(name.clone());

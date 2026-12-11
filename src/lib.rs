@@ -246,7 +246,7 @@ pub fn index_json(name: &str, text: &str, out: &mut dyn FnMut(String)) {
     walk(&root, &root, &mut names);
     let mut e = elab::Elab::new();
     e.base_dir = Some(root.clone());
-    for core in ["std.prelude", "std.cown", "std.future", "std.system"] {
+    for core in ["std.core", "std.cown", "std.future", "std.system"] {
         e.load_stdlib(core);
     }
     e.index_all = Some(names.iter().cloned().collect());

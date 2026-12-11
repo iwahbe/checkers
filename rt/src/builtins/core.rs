@@ -1,18 +1,18 @@
-//! Builtins of the prelude (`std.prelude`).
+//! Builtins of `std.core`.
 
 #[allow(unused_imports)]
 use super::*;
 
 /// Each builtin: its standard-library name, symbol and function.
 pub const TABLE: &[Builtin] = &[
-    ("std.prelude.string_le", "ckb_string_le", ckb_string_le),
-    ("std.prelude.valid_utf8", "ckb_valid_utf8", ckb_valid_utf8),
-    ("std.prelude.array_rest", "ckb_array_rest", ckb_array_rest),
-    ("std.prelude.string_first", "ckb_string_first", ckb_string_first),
-    ("std.prelude.string_rest", "ckb_string_rest", ckb_string_rest),
-    ("std.prelude.size", "ckb_size", ckb_size),
-    ("std.prelude.array_slice", "ckb_array_slice_of", ckb_array_slice_of),
-    ("std.prelude.string_prefix", "ckb_string_prefix", ckb_string_prefix),
+    ("std.core.string_le", "ckb_string_le", ckb_string_le),
+    ("std.core.valid_utf8", "ckb_valid_utf8", ckb_valid_utf8),
+    ("std.core.array_rest", "ckb_array_rest", ckb_array_rest),
+    ("std.core.string_first", "ckb_string_first", ckb_string_first),
+    ("std.core.string_rest", "ckb_string_rest", ckb_string_rest),
+    ("std.core.size", "ckb_size", ckb_size),
+    ("std.core.array_slice", "ckb_array_slice_of", ckb_array_slice_of),
+    ("std.core.string_prefix", "ckb_string_prefix", ckb_string_prefix),
 ];
 
 // `size x`: how many elements `x` holds, by its type's descriptor (§5.3).

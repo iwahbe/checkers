@@ -3435,7 +3435,7 @@ impl Elab {
     /// instance of it (or a dictionary of it is in scope) and isn't a
     /// built-in number.
     pub(super) fn operator_method(&self, cx: &Cx, class: &str, method: &str, ty: &Val) -> Option<DefId> {
-        let prelude = self.modules.get("std.prelude")?;
+        let prelude = self.modules.get("std.core")?;
         let Some(Sym::Ty(ctid)) = prelude.types.get(class).copied() else { return None };
         if !self.class_defs.contains_key(&ctid) {
             return None;
