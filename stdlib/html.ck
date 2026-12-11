@@ -1,6 +1,7 @@
 # html.ck — HTML's escaping and its named character references.
 module std.html
 
+import std.core (Bool, Char, Nat, Option, String, le, len)
 import std.array
 import std.string
 

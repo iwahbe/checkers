@@ -5,6 +5,8 @@
 # run of one build.
 module std.hash
 
+import std.core (Array, Bool, Bytes, Int, List, Nat, Option, Result, Seq, String, U64)
+
 # A number computed from a value, the same every time for equal values.
 export class Hash a
     fn hash x -> h : x~a, h~U64

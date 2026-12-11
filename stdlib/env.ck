@@ -2,6 +2,7 @@
 # values and paths are bytes, as the operating system has them (§13.4).
 module std.env
 
+import std.core (Bytes, Option)
 import std.io (Io)
 import std.system (Env)
 

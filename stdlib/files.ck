@@ -6,6 +6,7 @@
 # file can be named, and a name given back names its file.
 module std.files
 
+import std.core (Bool, Bytes, List, Nat, Option, Result, String, Unit)
 import std.io (Io)
 
 # The authority to use the file system (copied on use); part of `System`.
