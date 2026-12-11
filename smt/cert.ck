@@ -148,6 +148,16 @@ export enum Step
     # `[(= (seq.len (seq.++ x_0 … x_{n-1}))
     #     (+ (seq.len x_0) (+ … (seq.len x_{n-1}))))]` (`model.lengths`).
     LenConcat xs         : xs~List Term
+    # The elements. Where its index is inside the sequence, `(seq.nth s i)`
+    # is `s`'s element there (`model.nth_left`); outside, the model says,
+    # so a clause about an index carries its bounds as literals.
+    #
+    # `[(= (seq.nth (seq.unit x) 0) x)]`.
+    NthUnit x            : x~Term
+    # `[not (<= 0 i), not (< i (seq.len x_0)),
+    #   (= (seq.nth (seq.++ x_0 … x_{n-1}) i) (seq.nth x_0 i))]`, at least two
+    # `xs`.
+    NthLeft xs i         : xs~List Term, i~Term
     # ── Division by a numeral ──
     # `k` is a nonzero integer, written in the clause as a numeral
     # (`model.numeral`: `(- n)` where it is negative); a step with `k` 0
@@ -395,6 +405,11 @@ export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, 
         LenNonneg s         -> Some [yes (App (Prim Ge) [model.len_of s, App (Num 0) []])]
         LenUnit x           -> Some [yes (eq (model.len_of (App (Prim SeqUnit) [x])) (App (Num 1) []))]
         LenConcat xs        -> Some [yes (eq (model.len_of (App (Prim SeqConcat) xs)) (model.lengths xs))]
+        NthUnit x           -> Some [yes (model.nth_unit_atom x)]
+        NthLeft xs i        ->
+            match xs
+                x :: _ :: _ -> Some [no (model.nth_from_atom i), no (model.nth_below_atom x i), yes (model.nth_left_atom xs x i)]
+                _           -> None
         DivMod x k          -> if k != 0 then Some [yes (model.div_mod_atom x k)] else None
         ModNonneg x k       -> if k != 0 then Some [yes (model.mod_nonneg_atom x k)] else None
         ModBelow x k        -> if k != 0 then Some [yes (model.mod_below_atom x k)] else None
@@ -1103,6 +1118,11 @@ lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List
             LenNonneg t          -> have model.len_nonneg c m t
             LenUnit x            -> have model.len_unit c m x
             LenConcat xs         -> have model.len_concat c m xs
+            NthUnit x            -> have model.nth_unit c m x
+            NthLeft xs i         ->
+                match xs
+                    x :: _ :: _ -> have nth_left_sound c m xs x i
+                    _           -> auto
             DivMod x k           -> have model.div_mod c m x k
             ModNonneg x k        -> have model.mod_nonneg c m x k
             ModBelow x k         -> have model.mod_below c m x k
@@ -1641,6 +1661,22 @@ lemma mod_nonneg_by_sound c m x k : c~Context, m~Model, x~Term, k~Term,
     proof
         if not (model.holds c m (eq k (App (Num 0) [])))
             have model.mod_by_nonneg c m x k
+        else
+            auto
+
+# `NthLeft`'s clause is true where its atoms have values: where both
+# bounds hold, `model.nth_left` gives the equality.
+lemma nth_left_sound c m xs x i : c~Context, m~Model, xs~List Term, x~Term, i~Term, list.head xs == Some x,
+                                  model.booleans c (atoms [no (model.nth_from_atom i), no (model.nth_below_atom x i),
+                                                           yes (model.nth_left_atom xs x i)]),
+                                  valued c m (atoms [no (model.nth_from_atom i), no (model.nth_below_atom x i),
+                                                     yes (model.nth_left_atom xs x i)])
+    ensures clause_holds c m [no (model.nth_from_atom i), no (model.nth_below_atom x i), yes (model.nth_left_atom xs x i)]
+    proof
+        have model.two_valued c m (model.nth_from_atom i)
+        have model.two_valued c m (model.nth_below_atom x i)
+        if model.holds c m (model.nth_from_atom i) and model.holds c m (model.nth_below_atom x i)
+            have model.nth_left c m xs x i
         else
             auto
 
