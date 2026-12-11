@@ -83,13 +83,13 @@ fn a_declaration_in_std_renames_nothing() {
     let (std_dir, prog) = scratch("std");
     let source = format!("module names\n\n{PROGRAM}");
     let before = queries(&std_dir, &prog, &source, "names.fm[");
-    let prelude = std_dir.join("prelude.ck");
-    let mut s = std::fs::read_to_string(&prelude).unwrap();
+    let core = std_dir.join("core.ck");
+    let mut s = std::fs::read_to_string(&core).unwrap();
     // Before every other declaration, so every definition, type and
     // constructor after them is numbered differently.
-    let at = s.find("\nexport ").expect("a declaration in the prelude");
+    let at = s.find("\nexport ").expect("a declaration in std.core");
     s.insert_str(at, "\nexport enum UnrelatedInStd a : a~Type\n    Unrelated x : x~a\n\nexport fn unrelated_in_std -> r : r~Int\n    0\n");
-    std::fs::write(&prelude, s).unwrap();
+    std::fs::write(&core, s).unwrap();
     let after = queries(&std_dir, &prog, &source, "names.fm[");
     assert!(before == after, "an unrelated declaration in std changed the queries:\n{before}\n── after ──\n{after}");
 }

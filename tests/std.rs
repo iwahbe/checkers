@@ -118,7 +118,7 @@ fn every_builtin_is_in_the_spec() {
 #[test]
 fn checking_a_standard_library_file() {
     let (std_dir, prog) = scratch("itself");
-    for m in ["decimal.ck", "prelude.ck", "json.ck"] {
+    for m in ["decimal.ck", "core.ck", "prelude.ck", "json.ck"] {
         let out = ckc(&std_dir, &prog, &["check", std_dir.join(m).to_str().unwrap()]);
         let err = text(&out.stderr);
         assert!(out.status.success(), "{m}:\n{err}");
@@ -148,8 +148,8 @@ fn a_standard_library_file_reports_once() {
 #[test]
 fn a_standard_library_partial_function() {
     let (std_dir, prog) = scratch("partial");
-    append(&std_dir.join("list.ck"), "\nexport partial fn down n -> r : n~Int, r~Int\n    if n <= 0 then 0 else down (n - 1)\n");
-    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.list\n\nfn total n -> r : n~Int, r~Int\n    list.down n\n").unwrap();
+    append(&std_dir.join("list.ck"), "\nexport partial fn down n -> r : n~Nat, r~Nat\n    if n == 0 then 0 else down (n - 1)\n");
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.list\n\nfn total n -> r : n~Nat, r~Nat\n    list.down n\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
@@ -307,10 +307,10 @@ fn only_builtins_with_effects_reach_the_world() {
 #[test]
 fn an_internal_module_is_not_listed_outside_std() {
     let (std_dir, prog) = scratch("internal-module");
-    std::fs::write(std_dir.join("hidden.ck"), "module std.hidden\n\ninternal fn shared -> n : n~Nat\n    1\n").unwrap();
+    std::fs::write(std_dir.join("hidden.ck"), "module std.hidden\n\nimport std.core (Nat)\n\ninternal fn shared -> n : n~Nat\n    1\n").unwrap();
     std::fs::write(
         std_dir.join("shows.ck"),
-        "module std.shows\n\nimport std.hidden\n\nexport fn one -> n : n~Nat\n    hidden.shared\n",
+        "module std.shows\n\nimport std.core (Nat)\nimport std.hidden\n\nexport fn one -> n : n~Nat\n    hidden.shared\n",
     )
     .unwrap();
     std::fs::write(prog.join("p.ck"), "module p\n\nimport std.hidden\nimport std.shows\nimport std.nothing\n\ncheck shows.one == 1\n").unwrap();
