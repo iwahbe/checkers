@@ -57,8 +57,8 @@ impl Elab {
         self.deps_changes += 1;
         self.cur = name.to_string();
         self.stdlib_mode = is_stdlib;
-        let has_instances = m.decls.iter().any(|d| matches!(d.kind, ast::DeclKind::Instance { .. }));
-        self.modules.insert(name.to_string(), ModuleInfo { name: name.to_string(), has_instances, ..Default::default() });
+        let instances = m.decls.iter().any(|d| matches!(d.kind, ast::DeclKind::Instance { .. })).then_some(Vis::Public);
+        self.modules.insert(name.to_string(), ModuleInfo { name: name.to_string(), instances, ..Default::default() });
 
         self.imports(m, name);
         self.g.meta_scope(name.into());

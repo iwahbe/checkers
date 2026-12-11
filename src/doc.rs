@@ -149,7 +149,9 @@ fn decl(text: &str, d: &Decl, line_of: &dyn Fn(usize) -> usize) -> Option<String
 }
 
 /// The documentation of `module` (parsed from `text`), as JSON lines.
-pub fn lines(text: &str, module: &Module, fallback_name: &str) -> Vec<String> {
+/// `sibling` gives another module of its package by the path `module`
+/// imports it by, and `None` for another package's ([`siblings`]).
+pub fn lines(text: &str, module: &Module, fallback_name: &str, sibling: &dyn Fn(&str) -> Option<Module>) -> Vec<String> {
     let name = module.name.as_ref().map(|q| q.dotted()).unwrap_or_else(|| fallback_name.to_string());
     let line_of = |at: usize| text[..at.min(text.len())].matches('\n').count() + 1;
     let mut out =
@@ -157,7 +159,7 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str) -> Vec<String> {
             r#"{{"kind":"module","name":{},"doc":{},"public":{}}}"#,
             json::string(&name),
             string_or_null(module_doc(text)),
-            crate::elab::stdlib::gives_others(module)
+            crate::elab::stdlib::gives_others(module, sibling)
         )];
     for i in &module.imports {
         let path = i.path.dotted();
@@ -190,4 +192,28 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str) -> Vec<String> {
         out.push(format!(r#"{{"kind":"private","name":{}}}"#, json::string(name)));
     }
     out
+}
+
+/// The other modules of the package of the module `name` in the file
+/// `path`, for [`lines`]: the standard library's if it is `std`'s
+/// (`std.x`), else the files under its package's directory, the one
+/// `path` is in less the module's own directories (`a/b.ck` declares
+/// `module a.b`, §6 rule 5). An import of `std` or of a dependency is of
+/// another package.
+pub fn siblings(path: &std::path::Path, name: &str) -> Box<dyn Fn(&str) -> Option<Module>> {
+    if name.starts_with("std.") {
+        return Box::new(crate::elab::stdlib::std_sibling);
+    }
+    let mut base = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    for _ in 1..name.split('.').count() {
+        base.pop();
+    }
+    Box::new(move |imported: &str| {
+        let first = imported.split('.').next().unwrap_or("");
+        if first == "std" || crate::elab::stdlib::packages().dirs.contains_key(first) {
+            return None;
+        }
+        let file = base.join(imported.split('.').collect::<std::path::PathBuf>().with_extension("ck"));
+        crate::overlay::read(&file).ok().map(|text| crate::syntax::parse_module(&text).0)
+    })
 }

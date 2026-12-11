@@ -504,7 +504,9 @@ fn doc(args: &[String]) -> ExitCode {
     // A reader that stops early (`| head`) is not an error.
     use std::io::Write;
     let mut out = std::io::stdout().lock();
-    for l in checkers::doc::lines(&text, &c.module, &stem) {
+    let name = c.module.name.as_ref().map(|q| q.dotted()).unwrap_or_else(|| stem.clone());
+    let sibling = checkers::doc::siblings(std::path::Path::new(path), &name);
+    for l in checkers::doc::lines(&text, &c.module, &stem, &sibling) {
         if writeln!(out, "{l}").is_err() {
             break;
         }
@@ -541,7 +543,7 @@ fn doc_std() -> ExitCode {
         let path = f.display().to_string();
         let c = checkers::parse_only(&path, &text);
         let stem = f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        for l in checkers::doc::lines(&text, &c.module, &format!("std.{stem}")) {
+        for l in checkers::doc::lines(&text, &c.module, &format!("std.{stem}"), &checkers::elab::stdlib::std_sibling) {
             if writeln!(out, "{l}").is_err() {
                 return ExitCode::SUCCESS;
             }

@@ -7,6 +7,7 @@
 //! `std.a.b` is the file `a/b.ck` there.
 
 use super::Elab;
+use crate::syntax::ast::{DeclKind, Export, Expr, ExprKind, Module};
 use crate::diag::Diagnostic;
 use crate::source::SourceFile;
 use std::collections::HashMap;
@@ -121,10 +122,63 @@ pub fn exporters(name: &str) -> Vec<String> {
 }
 
 /// Whether a module whose syntax tree is `m` gives another package
-/// something to import: an `export` declaration or an instance (§6 rule 11).
-pub fn gives_others(m: &crate::syntax::ast::Module) -> bool {
-    use crate::syntax::ast::{DeclKind, Export};
-    m.decls.iter().any(|d| (d.export != Export::No && !d.internal) || matches!(d.kind, DeclKind::Instance { .. }))
+/// something to import (§6 rule 11): an `export` declaration, or an
+/// instance whose class and types another package can name, each
+/// declared `export` (in this module, or in another of its package) or in
+/// another package. `sibling` gives another module of its package by the
+/// path `m` imports it by, and `None` for another package's.
+pub fn gives_others(m: &Module, sibling: &dyn Fn(&str) -> Option<Module>) -> bool {
+    m.decls.iter().any(|d| match &d.kind {
+        DeclKind::Instance { class, tys, .. } => {
+            std::iter::once(class).chain(tys).all(|e| named_by_others(m, e, sibling))
+        }
+        _ => d.export != Export::No && !d.internal,
+    })
+}
+
+/// Whether another package can name the class or the type constructor of
+/// `e`, written in `m`: `C`, `q.C` through an import's qualifier, or `C`
+/// applied to types. A name `m` doesn't declare or import by name is the
+/// prelude's. A variable or a tuple names nothing to hide.
+fn named_by_others(m: &Module, e: &Expr, sibling: &dyn Fn(&str) -> Option<Module>) -> bool {
+    let mut h = e;
+    while let ExprKind::App(f, _) = &h.kind {
+        h = f;
+    }
+    let exported_in = |path: &str, name: &str| sibling(path).is_none_or(|other| declared(&other, name).is_none_or(|d| d.export != Export::No && !d.internal));
+    match &h.kind {
+        ExprKind::Con(n) => match declared(m, n) {
+            Some(d) => d.export != Export::No && !d.internal,
+            None => m
+                .imports
+                .iter()
+                .find(|i| i.items.iter().flatten().any(|x| x.name == *n))
+                .map_or_else(|| exported_in("std.prelude", n), |i| exported_in(&i.path.dotted(), n)),
+        },
+        ExprKind::Field(q, n) => match &q.kind {
+            ExprKind::Var(q) => m
+                .imports
+                .iter()
+                .find(|i| i.alias.as_ref().or(i.path.parts.last()).is_some_and(|a| a.name == *q))
+                .is_none_or(|i| exported_in(&i.path.dotted(), &n.name)),
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
+/// The type or class `name` declares in `m`.
+fn declared<'a>(m: &'a Module, name: &str) -> Option<&'a crate::syntax::ast::Decl> {
+    m.decls.iter().find(|d| match &d.kind {
+        DeclKind::Enum { name: n, .. } | DeclKind::Record { name: n, .. } | DeclKind::Alias { name: n, .. } | DeclKind::Class { name: n, .. } => n.name == name,
+        _ => false,
+    })
+}
+
+/// Another standard-library module, as a module of `std` imports it
+/// (`std.list`), for [`gives_others`].
+pub fn std_sibling(path: &str) -> Option<Module> {
+    source(path).map(|text| crate::syntax::parse_module(&text).0)
 }
 
 /// The standard-library modules listed to a module of package `pkg`
@@ -135,9 +189,7 @@ pub fn modules_for(pkg: &str) -> Vec<String> {
     if pkg == "std" {
         return all;
     }
-    all.into_iter()
-        .filter(|m| source(m).is_some_and(|text| gives_others(&crate::syntax::parse_module(&text).0)))
-        .collect()
+    all.into_iter().filter(|m| std_sibling(m).is_some_and(|module| gives_others(&module, &std_sibling))).collect()
 }
 
 /// Every standard-library module, sorted by name.
