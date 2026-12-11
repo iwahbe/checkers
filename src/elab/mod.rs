@@ -70,6 +70,11 @@ pub struct ModuleInfo {
     pub qualifiers: HashMap<String, String>,
     /// Qualifiers of imports that failed: their uses are already reported.
     pub failed_imports: HashSet<String>,
+    /// Whether it declares an instance, which every importer is given
+    /// (§6 rule 11).
+    pub has_instances: bool,
+    /// It didn't parse: its errors are reported, and importers see it empty.
+    pub broken: bool,
 }
 
 impl ModuleInfo {
@@ -80,6 +85,17 @@ impl ModuleInfo {
         let (exported, internal) =
             if ty_ns { (&self.exported_types, &self.internal_types) } else { (&self.exported_values, &self.internal_values) };
         exported.contains(name) || same_package && internal.contains(name)
+    }
+
+    /// Whether it gives a module importing it anything (§6 rule 11): a
+    /// declaration that module sees (`same_package`: `internal` ones too),
+    /// or an instance.
+    pub fn gives(&self, same_package: bool) -> bool {
+        self.has_instances
+            || self.broken
+            || !self.exported_types.is_empty()
+            || !self.exported_values.is_empty()
+            || same_package && !(self.internal_types.is_empty() && self.internal_values.is_empty())
     }
 
     /// Whether `name` is `internal` here, as a type (`ty_ns`) or value.

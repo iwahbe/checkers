@@ -1,0 +1,8 @@
+error[E0297]: module `gives_nothing.private_only` exports nothing
+ --> gives_nothing.ck:4:8
+  |
+4 | import gives_nothing.private_only
+  |        ^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing here this module can use
+  = help: mark what this module uses from `gives_nothing.private_only` `internal` there
+
+gives_nothing.ck: 1 error, 0 warnings
