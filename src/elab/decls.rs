@@ -1,7 +1,7 @@
 //! Modules, imports, and declarations.
 
 use super::*;
-use crate::syntax::ast::{Constraint, DeclKind, Export, Expr, ExprKind, Ident};
+use crate::syntax::ast::{Constraint, DeclKind, Export, Expr, ExprKind, Ident, Reexport};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A type at its arguments, each reduced to whether it has a value (#666).
@@ -249,10 +249,8 @@ impl Elab {
         for prelude in super::stdlib::PRELUDE.iter().take_while(|p| **p != name) {
             self.load_stdlib(prelude);
             let p = &self.modules[*prelude];
-            let ts: Vec<(String, Sym)> =
-                p.exported_types.iter().map(|n| (n.clone(), p.types[n])).collect();
-            let vs: Vec<(String, Sym)> =
-                p.exported_values.iter().map(|n| (n.clone(), p.values[n])).collect();
+            let ts: Vec<(String, Sym)> = p.exported_types.iter().filter_map(|n| Some((n.clone(), p.sym(n, true)?))).collect();
+            let vs: Vec<(String, Sym)> = p.exported_values.iter().filter_map(|n| Some((n.clone(), p.sym(n, false)?))).collect();
             let me = self.modules.get_mut(name).unwrap();
             for (n, sym) in ts {
                 me.import_types.entry(n).or_insert(sym);
@@ -381,11 +379,28 @@ impl Elab {
                 continue;
             }
             self.modules.get_mut(name).unwrap().qualifiers.insert(qual, path.clone());
+            // A re-export without a list passes on everything the module
+            // exports (§6 rule 12), as `import m` gives all of it through
+            // its qualifier; it brings no name in unqualified.
+            if let (Some((how, _)), None) = (imp.reexport, &imp.items) {
+                let vis = if how == Reexport::Export { Vis::Public } else { Vis::Package };
+                let src = &self.modules[&path];
+                let mut all: Vec<(String, bool, Sym)> = src
+                    .exported_types
+                    .iter()
+                    .filter_map(|n| Some((n.clone(), true, src.sym(n, true)?)))
+                    .chain(src.exported_values.iter().filter_map(|n| Some((n.clone(), false, src.sym(n, false)?))))
+                    .collect();
+                all.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+                for (n, ty_ns, s) in all {
+                    self.reexport(name, &n, ty_ns, s, vis, imp.path.span);
+                }
+            }
             if let Some(items) = &imp.items {
                 for it in items {
                     let src = &self.modules[&path];
-                    let t = self.sees(name, &path, &it.name, true).then(|| src.types[&it.name]);
-                    let v = self.sees(name, &path, &it.name, false).then(|| src.values[&it.name]);
+                    let t = self.sees(name, &path, &it.name, true).then(|| src.sym(&it.name, true)).flatten();
+                    let v = self.sees(name, &path, &it.name, false).then(|| src.sym(&it.name, false)).flatten();
                     if t.is_none() && v.is_none() {
                         let mut d = Diagnostic::error(
                             "E0221",
@@ -411,19 +426,70 @@ impl Elab {
                     if let Some(s) = t.or(v) {
                         self.index_import(it.span, s);
                     }
-                    let me = self.modules.get_mut(name).unwrap();
-                    if let Some(t) = t {
-                        me.import_types.insert(it.name.clone(), t);
-                    }
-                    if let Some(v) = v {
-                        me.import_values.insert(it.name.clone(), v);
-                    }
-                    for (n, s) in ctor_imports {
-                        me.import_values.insert(n, s);
+                    let names = t.map(|s| (it.name.clone(), true, s)).into_iter().chain(v.map(|s| (it.name.clone(), false, s)));
+                    let names: Vec<(String, bool, Sym)> = names.chain(ctor_imports.into_iter().map(|(n, s)| (n, false, s))).collect();
+                    for (n, ty_ns, s) in names {
+                        // A re-export that clashes with another (E0299)
+                        // leaves the name to the first.
+                        if let Some((how, _)) = imp.reexport {
+                            let vis = if how == Reexport::Export { Vis::Public } else { Vis::Package };
+                            if !self.reexport(name, &n, ty_ns, s, vis, it.span) {
+                                continue;
+                            }
+                        }
+                        let me = self.modules.get_mut(name).unwrap();
+                        if ty_ns {
+                            me.import_types.insert(n, s);
+                        } else {
+                            me.import_values.insert(n, s);
+                        }
                     }
                 }
             }
         }
+        self.check_reexported(name);
+    }
+
+    /// Module `module` re-exports `sym` as `name` (a type when `ty_ns`) to
+    /// those `vis` says, written at `at` (§6 rule 12). Two different
+    /// declarations re-exported by one name are E0299: then `false`, and
+    /// the name stays the first's.
+    fn reexport(&mut self, module: &str, name: &str, ty_ns: bool, sym: Sym, vis: Vis, at: Span) -> bool {
+        let me = &self.modules[module];
+        if let Some(first) = me.sym(name, ty_ns).filter(|_| me.reexports(name, ty_ns)) {
+            if first != sym {
+                let first_at = me.reexported_at.get(&(name.to_string(), ty_ns)).copied();
+                let mut d = Diagnostic::error("E0299", format!("two re-exports are both called `{}`", self.named_sym(first)), at)
+                    .with_label(format!("`{}` is re-exported here too", self.named_sym(sym)));
+                if let Some(f) = first_at {
+                    d = d.with_secondary(f, format!("`{}` is re-exported here", self.named_sym(first)));
+                }
+                self.err(d.with_help("re-export one of them; import the other without `export`, and use it through its module's name"));
+                return false;
+            }
+        }
+        let me = self.modules.get_mut(module).unwrap();
+        let (map, exported, internal) = if ty_ns {
+            (&mut me.reexported_types, &mut me.exported_types, &mut me.internal_types)
+        } else {
+            (&mut me.reexported_values, &mut me.exported_values, &mut me.internal_values)
+        };
+        let new = map.insert(name.to_string(), sym).is_none();
+        match vis {
+            Vis::Public => {
+                internal.remove(name);
+                exported.insert(name.to_string());
+            }
+            _ if exported.contains(name) => {}
+            _ => {
+                internal.insert(name.to_string());
+            }
+        }
+        if new {
+            me.reexported_at.insert((name.to_string(), ty_ns), at);
+            self.reexporters.entry(sym).or_default().push(module.to_string());
+        }
+        true
     }
 
     /// Remember that `imp` failed, so its qualifier's uses aren't reported again.
@@ -613,8 +679,8 @@ impl Elab {
     /// `module.name` as module `from` writes it: what `from` sees.
     pub fn resolve_qualified_from(&self, from: &str, module: &str, name: &str, type_pos: bool) -> Option<Sym> {
         let m = self.modules.get(module)?;
-        let t = self.sees(from, module, name, true).then(|| m.types[name]);
-        let v = self.sees(from, module, name, false).then(|| m.values[name]);
+        let t = self.sees(from, module, name, true).then(|| m.sym(name, true)).flatten();
+        let v = self.sees(from, module, name, false).then(|| m.sym(name, false)).flatten();
         if type_pos {
             t.or(v)
         } else {
@@ -626,7 +692,22 @@ impl Elab {
 
     fn declare(&mut self, name: &Ident, ty_ns: bool, sym: Sym, vis: Vis) {
         let me = self.modules.get_mut(&self.cur).unwrap();
+        // A name the module re-exports (§6 rule 12) is that declaration.
+        let reexported = me.reexported_at.get(&(name.name.to_string(), ty_ns)).copied();
         let map = if ty_ns { &mut me.types } else { &mut me.values };
+        if let Some(at) = reexported {
+            let first = self.modules[&self.cur].sym(&name.name, ty_ns).unwrap_or(sym);
+            let d = Diagnostic::error("E0350", format!("`{}` is defined twice in this module", self.named_sym(first)), name.span)
+                .with_secondary(at, format!("`{}` is re-exported here", self.named_sym(first)));
+            self.err(d);
+            match sym {
+                Sym::Def(d) => self.redefined.insert(crate::core::Marked::Def(d)),
+                Sym::Ty(t) => self.redefined.insert(crate::core::Marked::Ty(t)),
+                Sym::Con(c) => self.redefined.insert(crate::core::Marked::Con(c)),
+                _ => false,
+            };
+            return;
+        }
         if let Some(&first) = map.get(&name.name) {
             // Named as the first, which the name refers to.
             let d = Diagnostic::error("E0350", format!("`{}` is defined twice in this module", self.named_sym(first)), name.span);

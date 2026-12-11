@@ -128,7 +128,9 @@ pub fn exporters(name: &str) -> Vec<String> {
 /// another package. `sibling` gives another module of its package by the
 /// path `m` imports it by, and `None` for another package's.
 pub fn gives_others(m: &Module, sibling: &dyn Fn(&str) -> Option<Module>) -> bool {
-    m.decls.iter().any(|d| match &d.kind {
+    // A re-export to every importer (§6 rule 12).
+    m.imports.iter().any(|i| matches!(i.reexport, Some((crate::syntax::ast::Reexport::Export, _))) && i.items.as_ref().is_some_and(|v| !v.is_empty()))
+        || m.decls.iter().any(|d| match &d.kind {
         DeclKind::Instance { class, tys, .. } => {
             std::iter::once(class).chain(tys).all(|e| named_by_others(m, e, sibling))
         }
@@ -178,7 +180,15 @@ fn declared<'a>(m: &'a Module, name: &str) -> Option<&'a crate::syntax::ast::Dec
 /// Another standard-library module, as a module of `std` imports it
 /// (`std.list`), for [`gives_others`].
 pub fn std_sibling(path: &str) -> Option<Module> {
-    source(path).map(|text| crate::syntax::parse_module(&text).0)
+    std_sibling_text(path).map(|s| s.1)
+}
+
+/// Another standard-library module and its text, for `ckc doc`.
+pub fn std_sibling_text(path: &str) -> Option<(String, Module)> {
+    source(path).map(|text| {
+        let m = crate::syntax::parse_module(&text).0;
+        (text.to_string(), m)
+    })
 }
 
 /// The standard-library modules listed to a module of package `pkg`

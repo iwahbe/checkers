@@ -51,11 +51,23 @@ impl Elab {
             }
         }
         // Declared by its module under its name (not an instance's
-        // function, nor one the compiler made), and not exported.
+        // function, nor one the compiler made), and not exported, nor
+        // re-exported to `module` by another module (§6 rule 12).
         self.modules.get(home).is_some_and(|mi| {
             let (all, exported) = if matches!(sym, Sym::Ty(_)) { (&mi.types, &mi.exported_types) } else { (&mi.values, &mi.exported_values) };
             all.get(&**name) == Some(&sym) && !exported.contains(&**name)
-        })
+        }) && self.reexported_to(module, sym, name).is_none()
+    }
+
+    /// The first module, in the order they were loaded, that re-exports
+    /// `sym` (declared as `name`) to `module` (§6 rule 12).
+    pub fn reexported_to(&self, module: &str, sym: Sym, name: &str) -> Option<&str> {
+        let ty_ns = matches!(sym, Sym::Ty(_));
+        self.reexporters
+            .get(&sym)?
+            .iter()
+            .find(|r| self.modules.get(*r).is_some_and(|mi| mi.sym(name, ty_ns) == Some(sym)) && self.sees(module, r, name, ty_ns))
+            .map(|r| r.as_str())
     }
 
     /// Record, for native code, the functions a runtime error in a program
@@ -157,10 +169,21 @@ impl Elab {
         if home == module {
             return (name.to_string(), true);
         }
-        // The shortest qualifier for its module, then the first.
-        let q = mi.qualifiers.iter().filter(|(_, to)| **to == home).map(|(q, _)| q).min_by_key(|q| (q.len(), (*q).clone()));
+        // The shortest qualifier for its module, or a module re-exporting
+        // it there (§6 rule 12), then the first.
+        let ty_ns = matches!(sym, Sym::Ty(_));
+        let through = |to: &str| {
+            to == home || self.modules.get(to).is_some_and(|r| r.reexports(name, ty_ns) && r.sym(name, ty_ns) == Some(sym) && self.sees(module, to, name, ty_ns))
+        };
+        let q = mi.qualifiers.iter().filter(|(_, to)| through(to)).map(|(q, _)| q).min_by_key(|q| (q.len(), (*q).clone()));
         match q {
             Some(q) => (format!("{q}.{name}"), false),
+            // By its module's full name, or, where its module doesn't show
+            // it to `module`, by one re-exporting it there.
+            None if !self.sees(module, &home, name, ty_ns) && home != module => match self.reexported_to(module, sym, name) {
+                Some(r) => (format!("{r}.{name}"), false),
+                None => (format!("{home}.{name}"), false),
+            },
             None => (format!("{home}.{name}"), false),
         }
     }

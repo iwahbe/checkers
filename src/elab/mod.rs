@@ -42,7 +42,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use crate::pvec::PVec;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Sym {
     Def(DefId),
     Ty(TyId),
@@ -63,6 +63,14 @@ pub struct ModuleInfo {
     /// package's other modules, private outside it.
     pub internal_types: HashSet<String>,
     pub internal_values: HashSet<String>,
+    /// Names it re-exports (`export import`, `internal import`, §6 rule
+    /// 12): other modules' declarations, under the names they are
+    /// declared by. Each is in `exported_*` or `internal_*` too.
+    pub reexported_types: HashMap<String, Sym>,
+    pub reexported_values: HashMap<String, Sym>,
+    /// Where each re-exported name is written in its `export import`, by
+    /// name and namespace (`true`: a type).
+    pub reexported_at: HashMap<(String, bool), Span>,
     /// Unqualified names brought in by imports.
     pub import_types: HashMap<String, Sym>,
     pub import_values: HashMap<String, Sym>,
@@ -81,6 +89,25 @@ pub struct ModuleInfo {
 }
 
 impl ModuleInfo {
+    /// What the type (`ty_ns`) or value `name` is to a module importing
+    /// this one: its own declaration, or one it re-exports (§6 rule 12).
+    /// Whether the importer sees it is `shows`'s to say.
+    pub fn sym(&self, name: &str, ty_ns: bool) -> Option<Sym> {
+        let (own, re) = if ty_ns { (&self.types, &self.reexported_types) } else { (&self.values, &self.reexported_values) };
+        own.get(name).or_else(|| re.get(name)).copied()
+    }
+
+    /// The name it re-exports `sym` by, if it does (a type when `ty_ns`).
+    pub fn reexports_sym(&self, sym: Sym, ty_ns: bool) -> Option<&String> {
+        let map = if ty_ns { &self.reexported_types } else { &self.reexported_values };
+        map.iter().find(|(_, s)| **s == sym).map(|(n, _)| n)
+    }
+
+    /// Whether `name` (a type when `ty_ns`) is a name it re-exports.
+    pub fn reexports(&self, name: &str, ty_ns: bool) -> bool {
+        if ty_ns { self.reexported_types.contains_key(name) } else { self.reexported_values.contains_key(name) }
+    }
+
     /// Whether another module sees the type (`ty_ns`) or value `name`
     /// this module declares: exported, or `internal` and seen from a
     /// module of the same package (§6 rule 10).
@@ -1117,6 +1144,9 @@ pub type ParamPolarity = (Vec<bool>, Vec<bool>);
 pub struct Elab {
     pub g: Globals,
     pub modules: HashMap<String, ModuleInfo>,
+    /// The modules re-exporting each declaration (§6 rule 12), in the
+    /// order they are loaded.
+    pub reexporters: HashMap<Sym, Vec<String>>,
     pub sources: HashMap<String, SourceFile>,
     /// Each loaded module's file, absolute (for tools, §15.5).
     pub paths: HashMap<String, std::path::PathBuf>,
@@ -1695,6 +1725,7 @@ impl Elab {
         Elab {
             g: Globals::new(),
             modules: HashMap::new(),
+            reexporters: HashMap::new(),
             sources: HashMap::new(),
             diags: Vec::new(),
             decl_spans: HashMap::new(),

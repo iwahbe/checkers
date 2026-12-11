@@ -370,6 +370,33 @@ fn export_signatures_name_no_internal_declarations() {
     );
 }
 
+/// A dependency's `internal` declarations re-exported with `export import`
+/// (SPEC §6 rule 12) are reachable from another package through the module
+/// re-exporting them, and only through it: by name, through its qualifier,
+/// with their postconditions; their own module keeps them `internal`. A
+/// diagnostic names them through the module re-exporting them (rules 8, 9).
+#[test]
+fn internal_declarations_reexported() {
+    let w = World::new("reexported");
+    w.write(
+        "lib/shape.ck",
+        "module shape\n\ninternal fn twice n -> m : n~Nat, m~Nat, m == n + n\n    n + n\n\ninternal record Radius\n    r~Nat\n\ninternal fn grow r -> s : r~Radius, s~Radius\n    Radius (r.r + 1)\n\nexport fn one -> n : n~Nat\n    1\n",
+    );
+    w.write("lib/api.ck", "module api\n\nexport import shape (twice, grow, Radius)\n");
+    w.write(
+        "prog/p.ck",
+        "module p\n\nimport lib.api (twice)\nimport lib.api\nimport lib.shape\n\ncheck twice 2 == api.twice 2\ncheck api.grow (api.Radius 1) == api.Radius 2\ncheck shape.twice 1 == 2\n\nlemma doubled n : n~Nat\n    ensures twice n == n + n\n\nfn wrong -> n : n~Nat\n    api.grow\n",
+    );
+    let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "error[E0206]: module `lib.shape` has no export named `twice`\n --> p.ck:9:13\n  |\n9 | check shape.twice 1 == 2\n  |             ^^^^^\n  = note: `twice` is internal to `lib`\n\n\
+         error[E0201]: type mismatch: expected `Nat`, found `(r~api.Radius) -> api.Radius`\n  --> p.ck:15:5\n   |\n15 |     api.grow\n   |     ^^^^^^^^ this expression has type `(r~api.Radius) -> api.Radius`\n\n\
+         p.ck: 2 errors, 0 warnings\n"
+    );
+}
+
 /// An instance of a class of several types goes in the package of the class
 /// or of one of its types, with no bare variable before that type (Rust's
 /// orphan rule, #145); an overlap with a dependency's instance is found here.
