@@ -440,7 +440,27 @@ impl Elab {
                     }
                     let names = t.map(|s| (it.name.clone(), true, s)).into_iter().chain(v.map(|s| (it.name.clone(), false, s)));
                     let names: Vec<(String, bool, Sym)> = names.chain(ctor_imports.into_iter().map(|(n, s)| (n, false, s))).collect();
+                    let mut reported = false;
                     for (n, ty_ns, s) in names {
+                        // Two imports of one name for different
+                        // declarations (§6 rule 14): the name stays the
+                        // first's. Two re-exports are E0299, below.
+                        let me = &self.modules[name];
+                        let key = (n.clone(), ty_ns);
+                        if let Some(&first_at) = me.imported_at.get(&key) {
+                            let imports = if ty_ns { &me.import_types } else { &me.import_values };
+                            let first = imports.get(&n).copied().unwrap_or(s);
+                            let reexported = if ty_ns { &me.reexported_types } else { &me.reexported_values };
+                            let both_reexported = imp.reexport.is_some() && reexported.get(&n) == Some(&first);
+                            if first != s && !both_reexported {
+                                if !reported {
+                                    reported = true;
+                                    self.import_clash(first, first_at, s, it.span);
+                                }
+                                continue;
+                            }
+                        }
+                        self.modules.get_mut(name).unwrap().imported_at.entry(key).or_insert(it.span);
                         // A re-export that clashes with another (E0299)
                         // leaves the name to the first.
                         if let Some((how, _)) = imp.reexport {
@@ -460,6 +480,25 @@ impl Elab {
             }
         }
         self.check_reexported(name);
+    }
+
+    /// Two imports bring in one name for different declarations, `first`
+    /// written at `first_at` and `second` at `at` (§6 rule 14).
+    fn import_clash(&mut self, first: Sym, first_at: Span, second: Sym, at: Span) {
+        let how = |e: &Self, s: Sym| match s {
+            Sym::Con(c) if *e.g.cons[c.0 as usize].name != *e.g.tys[e.g.cons[c.0 as usize].ty.0 as usize].name => {
+                format!(", a constructor of `{}`", e.named_ty(e.g.cons[c.0 as usize].ty))
+            }
+            _ => String::new(),
+        };
+        let d = Diagnostic::error("E0228", format!("two imported declarations are both called `{}`", self.named_sym(first)), at)
+            .with_label(format!("`{}` is imported here too{}", self.named_sym(second), how(self, second)))
+            .with_secondary(first_at, format!("`{}` is imported here{}", self.named_sym(first), how(self, first)))
+            .with_help(format!(
+                "import one of them by name, and use the other through its module's name (`{}`)",
+                self.named_sym(second)
+            ));
+        self.err(d);
     }
 
     /// Module `module` re-exports `sym` as `name` (a type when `ty_ns`) to

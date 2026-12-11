@@ -1,0 +1,45 @@
+error[E0228]: two imported declarations are both called `x`
+ --> import_clash.ck:9:24
+  |
+7 | import import_clash.a (x, y, z, Shape)
+  |                        - `x` is imported here
+8 | export import import_clash.a (w)
+9 | import import_clash.b (x)
+  |                        ^ `b.x` is imported here too
+  = note: `x` here is from module `import_clash.a`, imported unqualified; `b.x` is from module `import_clash.b`
+  = help: import one of them by name, and use the other through its module's name (`b.x`)
+
+error[E0228]: two imported declarations are both called `y`
+  --> import_clash.ck:10:31
+   |
+ 7 | import import_clash.a (x, y, z, Shape)
+   |                           - `y` is imported here
+...
+10 | export import import_clash.b (y)
+   |                               ^ `b.y` is imported here too
+   = note: `y` here is from module `import_clash.a`, imported unqualified; `b.y` is from module `import_clash.b`
+   = help: import one of them by name, and use the other through its module's name (`b.y`)
+
+error[E0228]: two imported declarations are both called `w`
+  --> import_clash.ck:11:24
+   |
+ 8 | export import import_clash.a (w)
+   |                               - `w` is imported here
+...
+11 | import import_clash.b (w, Round)
+   |                        ^ `b.w` is imported here too
+   = note: `w` here is from module `import_clash.a`, imported unqualified; `b.w` is from module `import_clash.b`
+   = help: import one of them by name, and use the other through its module's name (`b.w`)
+
+error[E0228]: two imported declarations are both called `Circle`
+  --> import_clash.ck:11:27
+   |
+ 7 | import import_clash.a (x, y, z, Shape)
+   |                                 ----- `Circle` is imported here, a constructor of `Shape`
+...
+11 | import import_clash.b (w, Round)
+   |                           ^^^^^ `b.Circle` is imported here too, a constructor of `Round`
+   = note: `Circle` here is from module `import_clash.a`, imported unqualified; `b.Circle` is from module `import_clash.b`
+   = help: import one of them by name, and use the other through its module's name (`b.Circle`)
+
+import_clash.ck: 4 errors, 0 warnings

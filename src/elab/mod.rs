@@ -71,6 +71,11 @@ pub struct ModuleInfo {
     /// Where each re-exported name is written in its `export import`, by
     /// name and namespace (`true`: a type).
     pub reexported_at: HashMap<(String, bool), Span>,
+    /// Where each name an import list brings in unqualified is written
+    /// (its type's name, for a constructor that comes with its type), by
+    /// name and namespace: the module's own imports, not the prelude's
+    /// (§6 rule 13), which give way to them.
+    pub imported_at: HashMap<(String, bool), Span>,
     /// Unqualified names brought in by imports.
     pub import_types: HashMap<String, Sym>,
     pub import_values: HashMap<String, Sym>,

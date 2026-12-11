@@ -338,7 +338,31 @@ Rules:
     - **Unused code.** What a program's module re-exports to every importer is a root, as its exports are (§9.7).
     - **Tools.** A module's page documents in full every declaration it re-exports to every importer, after its own (§15.6); completion after `r.` offers what `r` re-exports, as its own exports (§15.5).
 
-13. **The prelude.** Every module outside the standard library imports what the module `std.prelude` exports, each by name, as `import std.prelude (Int, List, pure, …)` would, but with no qualifier: a program has `Int`, `List` and `pure` without an import. The default import gives no qualifier: `prelude` is not a name in a module, and `prelude.Monad` works only where the module writes `import std.prelude` itself, as for any module. A module's own declarations and its own imports come first: a name it declares or imports means that, not the prelude's. `std.prelude` declares nothing: it re-exports (`export import`, rule 12), by name, `std.core`'s exports (the built-in types, `Ord`, `Seq`, `Functor` and the other classes the compiler knows by name, §9.5, §9.8) and `std.monad`'s (`Applicative`, `Monad`, …); where both export a name it re-exports `std.core`'s (`assoc`, `Monoid`'s; `Monad.assoc` names the other). So what every program has is written in Checkers, in one module. The split is needed because `std.monad` uses `std.core`'s types: a module declaring them couldn't also import `std.monad` (an import cycle, E0222). The standard library's own modules have no prelude: each imports what it uses (`import std.core (List, Option, Seq)`), as any module imports another's names. A template's use of `std.string`'s classes is a rule of its own (§9.10).
+13. **The prelude.** Every module outside the standard library imports what the module `std.prelude` exports, each by name, as `import std.prelude (Int, List, pure, …)` would, but with no qualifier: a program has `Int`, `List` and `pure` without an import. The default import gives no qualifier: `prelude` is not a name in a module, and `prelude.Monad` works only where the module writes `import std.prelude` itself, as for any module. A module's own declarations and its own imports come first: a name it declares or imports means that, not the prelude's (rule 14). `std.prelude` declares nothing: it re-exports (`export import`, rule 12), by name, `std.core`'s exports (the built-in types, `Ord`, `Seq`, `Functor` and the other classes the compiler knows by name, §9.5, §9.8) and `std.monad`'s (`Applicative`, `Monad`, …); where both export a name it re-exports `std.core`'s (`assoc`, `Monoid`'s; `Monad.assoc` names the other). So what every program has is written in Checkers, in one module. The split is needed because `std.monad` uses `std.core`'s types: a module declaring them couldn't also import `std.monad` (an import cycle, E0222). The standard library's own modules have no prelude: each imports what it uses (`import std.core (List, Option, Seq)`), as any module imports another's names. A template's use of `std.string`'s classes is a rule of its own (§9.10).
+
+14. **One name, one declaration (#1344).** An unqualified name a module uses is looked up in layers: its local scopes, then its own declarations, then its imports (the names their lists bring in, rule 12's "what it brings": a type with its constructors), then the prelude (rule 13). A name in an inner layer hides the same name in an outer one; within one layer a name means one declaration, whatever order the lines are in:
+    - **Two declarations** of one name are E0350, "`x` is defined twice in this module".
+    - **Two imports** that bring in one name for different declarations are E0228, "two imported declarations are both called `x`", at the second, labelled "`b.x` is imported here too", with a label at the first, "`x` is imported here" (", a constructor of `Shape`" where the name comes in with its type), and a `help:` to import one of them by name and use the other through its module's name (`` `b.x` ``). Every kind of import counts: `import`, `export import` and `internal import`, in any order; two re-exports are E0299 (rule 12), which says that the module's exports clash too. The name means the first's, and nothing more is reported of the second's name.
+    - **The same declaration** imported twice is no clash: by two lines, or by two routes (`import std.core (size)` and `import std.prelude (size)`, or a module and another that re-exports it, rule 12).
+    - **A module's own declaration hides an import** of its name, as an import hides the prelude: the name means the declaration. A name it both declares and re-exports is E0350 (rule 12), since the module would export two declarations by one name.
+    - **The prelude is the outermost layer**, not one of the module's imports: what the module imports or declares hides it (rule 13). So `import std.time (Unit)` makes `Unit` mean `std.time`'s unit of time, and a program's module may export its own `size`, `not` or `Unit` for others to import by name.
+    - Qualified names never clash: `import a` and `import b` bring in no name unqualified, and `a.x` and `b.x` name each.
+    ```checkers
+    module m
+    import m.a (x)
+    import m.b (x)
+    ```
+    ```
+    error[E0228]: two imported declarations are both called `x`
+     --> m.ck:3:13
+      |
+    2 | import m.a (x)
+      |             - `x` is imported here
+    3 | import m.b (x)
+      |             ^ `b.x` is imported here too
+      = note: `x` here is from module `m.a`, imported unqualified; `b.x` is from module `m.b`
+      = help: import one of them by name, and use the other through its module's name (`b.x`)
+    ```
 
 Background: Rossberg, Russo & Dreyer, *F-ing Modules* (JFP 2014) for sealing; Gratzer, Sterling et al., *Controlling Unfolding in Type Theory* for why sealing must live in conversion in a dependent setting.
 
