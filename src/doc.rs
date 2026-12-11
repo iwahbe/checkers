@@ -15,8 +15,8 @@
 //!   description (#617), and for an enum or record that isn't abstract, its
 //!   constructors or fields (`{"name":…,"signature":…,"doc":…}`);
 //! - for each declaration re-exported with `export import` (SPEC §6 rule
-//!   12), a `decl` line from its own module's text (an `internal` one shown
-//!   as `export`), or, where that module can't be read (another package's
+//!   12), a `decl` line from its own module's text, with `"from"`, that
+//!   module (an `internal` one shown as `export`), or, where that module can't be read (another package's
 //!   but `std`), `{"kind":"reexport","name":…,"module":…,"line":…}`;
 //! - `{"kind":"private","name":…}` for each declaration not exported (or
 //!   `internal`, which isn't public documentation), so a
@@ -92,7 +92,7 @@ fn decl(text: &str, d: &Decl, line_of: &dyn Fn(usize) -> usize) -> Option<String
     if d.export == Export::No || d.internal {
         return None;
     }
-    decl_line(text, d, line_of(d.span.start as usize), false)
+    decl_line(text, d, line_of(d.span.start as usize), None)
 }
 
 /// A signature as written, or, for an `internal` declaration exported by
@@ -106,9 +106,12 @@ fn signature(sig: String, as_export: bool) -> String {
 }
 
 /// The line of declaration `d`, written in `text`, said to be at `line`;
-/// `as_export`: an `internal` one shown as exported.
-fn decl_line(text: &str, d: &Decl, line: usize, as_export: bool) -> Option<String> {
+/// `from`: the module it is re-exported from (§6 rule 12), which declares
+/// it, where its description's links resolve; it is shown as exported.
+fn decl_line(text: &str, d: &Decl, line: usize, from: Option<&str>) -> Option<String> {
     let line_of = |_: usize| line;
+    let as_export = from.is_some();
+    let from = from.map(|f| format!(r#","from":{}"#, json::string(f))).unwrap_or_default();
     let start = d.span.start as usize;
     let end = d.span.end as usize;
     let (what, name, body, items): (&str, &str, Option<usize>, Vec<String>) = match &d.kind {
@@ -144,7 +147,7 @@ fn decl_line(text: &str, d: &Decl, line: usize, as_export: bool) -> Option<Strin
                 whole.to_string()
             };
             return Some(format!(
-                r#"{{"kind":"decl","what":"let","name":{},"line":{},"signature":{},"doc":{},"items":[]}}"#,
+                r#"{{"kind":"decl","what":"let","name":{},"line":{}{from},"signature":{},"doc":{},"items":[]}}"#,
                 json::string(&name.name),
                 line_of(start),
                 json::string(&signature(sig, as_export)),
@@ -162,7 +165,7 @@ fn decl_line(text: &str, d: &Decl, line: usize, as_export: bool) -> Option<Strin
         }
     };
     Some(format!(
-        r#"{{"kind":"decl","what":"{what}","name":{},"line":{},"signature":{},"doc":{},"items":[{}]}}"#,
+        r#"{{"kind":"decl","what":"{what}","name":{},"line":{}{from},"signature":{},"doc":{},"items":[{}]}}"#,
         json::string(name),
         line_of(start),
         json::string(&signature(header(text, start, end, body), as_export)),
@@ -224,8 +227,8 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str, sibling: &dyn Fn(
                     if done.contains(&(home.clone(), n.to_string())) {
                         continue;
                     }
+                    out.extend(decl_line(&text, &d, line, Some(&home)));
                     done.push((home, n.to_string()));
-                    out.extend(decl_line(&text, &d, line, true));
                 }
                 Err((home, n)) => {
                     if done.contains(&(home.clone(), n.clone())) {
