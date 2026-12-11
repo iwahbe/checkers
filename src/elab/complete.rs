@@ -278,7 +278,7 @@ impl Elab {
                     out.push(Candidate { label: name, class: "constructor", detail: Some(self.hover_of(&u)), doc: self.doc_of(&u), group, fits: false });
                 }
             }
-            PlaceKind::Import(prefix) => self.import_paths(prefix, &mut out),
+            PlaceKind::Import(prefix) => self.import_paths(module, prefix, &mut out),
             PlaceKind::ImportItem(path) => {
                 // The module's exports (lemmas too: `import std.list (perm_middle)`).
                 self.exports(module, &path.join("."), &info, &mut out);
@@ -419,11 +419,12 @@ impl Elab {
         crate::doc_comment(&f.text, span.start as usize)
     }
 
-    /// Module paths after `import` and the parts before the cursor.
-    fn import_paths(&self, prefix: &[String], out: &mut Vec<Candidate>) {
+    /// Module paths after `import` and the parts before the cursor, in
+    /// `module`: the standard library's it may import (§6 rule 11).
+    fn import_paths(&self, module: &str, prefix: &[String], out: &mut Vec<Candidate>) {
         let mut names: Vec<String> = Vec::new();
         if prefix.first().map(|s| s.as_str()) == Some("std") || prefix.is_empty() {
-            for m in stdlib::modules() {
+            for m in stdlib::modules_for(&self.package_of(module)) {
                 let parts: Vec<&str> = m.split('.').collect();
                 if parts.len() > prefix.len() && parts[..prefix.len()].iter().zip(prefix).all(|(a, b)| a == b) {
                     names.push(parts[prefix.len()].to_string());

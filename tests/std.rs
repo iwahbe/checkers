@@ -299,3 +299,41 @@ fn only_builtins_with_effects_reach_the_world() {
     wrong.dedup();
     assert!(wrong.is_empty(), "builtins without effects that reach the world: {wrong:#?}");
 }
+
+/// A standard-library module of only `internal` declarations gives a
+/// program nothing (SPEC §6 rule 11): importing it is E0297, with a note
+/// that it is internal to `std`; E0220's list and import completion leave it
+/// out; `std`'s own modules import it.
+#[test]
+fn an_internal_module_is_not_listed_outside_std() {
+    let (std_dir, prog) = scratch("internal-module");
+    std::fs::write(std_dir.join("hidden.ck"), "module std.hidden\n\ninternal fn shared -> n : n~Nat\n    1\n").unwrap();
+    std::fs::write(
+        std_dir.join("shows.ck"),
+        "module std.shows\n\nimport std.hidden\n\nexport fn one -> n : n~Nat\n    hidden.shared\n",
+    )
+    .unwrap();
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.hidden\nimport std.shows\nimport std.nothing\n\ncheck shows.one == 1\n").unwrap();
+    let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
+    let err = text(&out.stderr);
+    assert!(
+        err.contains(
+            "error[E0297]: module `std.hidden` exports nothing\n --> p.ck:3:8\n  |\n3 | import std.hidden\n  |        ^^^^^^^^^^ nothing here this module can use\n  = note: `std.hidden` is internal to `std`\n"
+        ),
+        "{err}"
+    );
+    assert!(err.contains("error[E0220]: unknown module `std.nothing`"), "{err}");
+    assert!(err.contains("std.set, std.shows,"), "{err}");
+    assert!(!err.contains("std.hidden,"), "{err}");
+    assert!(err.contains("p.ck: 2 errors, 0 warnings"), "{err}");
+
+    std::fs::write(prog.join("q.ck"), "module q\n\nimport std.\n").unwrap();
+    let out = ckc(&std_dir, &prog, &["complete", "q.ck", "2", "11"]);
+    let offered = text(&out.stdout);
+    assert!(offered.contains("\"shows\""), "{offered}");
+    assert!(!offered.contains("\"hidden\""), "{offered}");
+    // Within `std` it is offered.
+    std::fs::write(std_dir.join("more.ck"), "module std.more\n\nimport std.\n").unwrap();
+    let out = ckc(&std_dir, &std_dir, &["complete", "more.ck", "2", "11"]);
+    assert!(text(&out.stdout).contains("\"hidden\""), "{}", text(&out.stdout));
+}

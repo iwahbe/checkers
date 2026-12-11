@@ -103,6 +103,8 @@ A program is a package too: its modules are one package, so `internal` shares a 
 
 Nothing outside the package uses an `internal` declaration, so the warning about unused code (W020) reports one that nothing in the package uses.
 
+A module whose declarations are all `internal` (or private) gives another package nothing: importing it from there is E0297, with a note that the module is internal to its package, and it is left out wherever modules are listed for other packages (the standard library's modules in E0220's message, import completion, the package's documentation). Its own package imports it as any other module. Importing a module that gives the importing module nothing at all, neither a declaration it can see nor an instance, is E0297 in a package's own modules too.
+
 ### Sealing
 
 An exported function's body is **sealed**: outside its module, the function is known only by its signature. Type checking never looks inside it, and the prover treats it as an unknown function about which it knows only the postconditions ([Proofs](proofs.md#what-the-prover-knows)). So a library has to export, as postconditions and lemmas, every fact its users need: a sort exports that its result is sorted and a permutation, not its algorithm.
