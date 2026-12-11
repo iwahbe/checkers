@@ -3,6 +3,7 @@ module api
 
 export import shape (twice, Radius)
 export import std.list (map)
+export import extra
 internal import shape (hidden)
 
 # One more than twice `n`.

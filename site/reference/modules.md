@@ -147,7 +147,7 @@ A re-export is the declaration itself, not a copy: it is sealed or `transparent`
 
 A module re-exports only what it could import (E0221 otherwise). Re-exporting a declaration that is `internal` to the package exports it from the re-exporting module, and only from it: another package reaches it through that module, and its own module keeps it `internal`. Everything its signature names must then be exported too, by its own module or by a re-export of the same module (E0374).
 
-A re-export lists the names it re-exports: `export import m` alone is E0298. Two re-exports of one name that are different declarations are E0299, and a module that declares a name it re-exports is E0350.
+Without a list, `export import m` re-exports everything `m` exports; like `import m`, it brings no name in unqualified. Two re-exports of one name that are different declarations are E0299, and a module that declares a name it re-exports is E0350.
 
 ### Sealing
 

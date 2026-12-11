@@ -14,11 +14,10 @@
 //!   `type`, `enum`, `record`, `let`), its signature as written, its
 //!   description (#617), and for an enum or record that isn't abstract, its
 //!   constructors or fields (`{"name":…,"signature":…,"doc":…}`);
-//! - for each name re-exported with `export import`, another module of the
-//!   package's `internal` declaration as a `decl` line (this is the only
-//!   module exporting it), else `{"kind":"reexport","name":…,"module":…,
-//!   "what":…,"line":…}`: the module declaring it, and what it is where its
-//!   package documents it there (`null` for another package's);
+//! - for each declaration re-exported with `export import` (SPEC §6 rule
+//!   12), a `decl` line from its own module's text (an `internal` one shown
+//!   as `export`), or, where that module can't be read (another package's
+//!   but `std`), `{"kind":"reexport","name":…,"module":…,"line":…}`;
 //! - `{"kind":"private","name":…}` for each declaration not exported (or
 //!   `internal`, which isn't public documentation), so a
 //!   link to it is told apart from one to nothing (W031, #642 c).
@@ -205,28 +204,35 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str, sibling: &dyn Fn(
         ));
     }
     out.extend(module.decls.iter().filter_map(|d| decl(text, d, &line_of)));
-    // What it re-exports to every importer (§6 rule 12): another module of
-    // its package's `internal` declaration is documented here, the only
-    // place it is exported from; anything else is named, with what it is
-    // where the package documents it.
+    // What it re-exports to every importer (§6 rule 12), each documented
+    // here in full, from its own module's text, as the module's own are
+    // (an `internal` one shown as `export`, since it is exported here).
+    // Each once, however many times it is re-exported. One whose module
+    // can't be read (another package's) is only named.
+    let mut done: Vec<(String, String)> = Vec::new();
     for i in module.imports.iter().filter(|i| matches!(i.reexport, Some((Reexport::Export, _)))) {
         let line = line_of(i.span.start as usize);
-        for n in i.items.iter().flatten() {
-            let found = declared_through(&i.path.dotted(), &n.name, sibling, &mut Vec::new());
-            match found {
-                // Exported here: shown as `export`, as the module's own are.
-                Some((_, text, d)) if d.internal => out.extend(decl_line(&text, &d, line, true)),
-                found => {
-                    let (home, what) = match &found {
-                        Some((home, _, d)) if d.export != Export::No => (home.clone(), json::string(what_of(d))),
-                        Some((home, _, _)) => (home.clone(), "null".to_string()),
-                        None => (i.path.dotted(), "null".to_string()),
-                    };
-                    out.push(format!(
-                        r#"{{"kind":"reexport","name":{},"module":{},"what":{what},"line":{line}}}"#,
-                        json::string(&n.name),
-                        json::string(&home),
-                    ));
+        let path = i.path.dotted();
+        let found: Vec<Found> = match &i.items {
+            Some(items) => items.iter().map(|n| declared_through(&path, &n.name, sibling, &mut Vec::new()).ok_or((path.clone(), n.name.to_string()))).collect(),
+            None => exported_by(&path, sibling, &mut Vec::new()),
+        };
+        for f in found {
+            match f {
+                Ok((home, text, d)) => {
+                    let Some(n) = decl_name(&d) else { continue };
+                    if done.contains(&(home.clone(), n.to_string())) {
+                        continue;
+                    }
+                    done.push((home, n.to_string()));
+                    out.extend(decl_line(&text, &d, line, true));
+                }
+                Err((home, n)) => {
+                    if done.contains(&(home.clone(), n.clone())) {
+                        continue;
+                    }
+                    out.push(format!(r#"{{"kind":"reexport","name":{},"module":{},"line":{line}}}"#, json::string(&n), json::string(&home)));
+                    done.push((home, n));
                 }
             }
         }
@@ -249,44 +255,73 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str, sibling: &dyn Fn(
     out
 }
 
-/// What a declaration is, as `ckc doc` says (`fn`, `record`, …).
-fn what_of(d: &Decl) -> &'static str {
-    match &d.kind {
-        DeclKind::Fn { .. } => "fn",
-        DeclKind::Lemma { .. } => "lemma",
-        DeclKind::Alias { .. } => "type",
-        DeclKind::Enum { .. } => "enum",
-        DeclKind::Record { .. } => "record",
-        DeclKind::Const { .. } => "let",
-        DeclKind::Class { .. } => "class",
-        DeclKind::Check { .. } | DeclKind::Instance { .. } => "",
-    }
-}
+/// A declaration re-exported: its module, that module's text and the
+/// declaration; or, where its module can't be read, the module and the
+/// name.
+type Found = Result<(String, String, Decl), (String, String)>;
 
-/// The declaration `name` of module `path` of the package (`sibling`),
-/// through its re-exports (§6 rule 12): its module, that module's text,
-/// and the declaration. `seen` holds the modules looked in already.
-fn declared_through(path: &str, name: &str, sibling: &dyn Fn(&str) -> Option<(String, Module)>, seen: &mut Vec<String>) -> Option<(String, String, Decl)> {
-    if seen.iter().any(|s| s == path) {
-        return None;
-    }
-    seen.push(path.to_string());
-    let (text, m) = sibling(path)?;
-    let named = |d: &&Decl| match &d.kind {
+/// The name a declaration declares.
+fn decl_name(d: &Decl) -> Option<&str> {
+    match &d.kind {
         DeclKind::Fn { name: n, .. }
         | DeclKind::Lemma { name: n, .. }
         | DeclKind::Alias { name: n, .. }
         | DeclKind::Enum { name: n, .. }
         | DeclKind::Record { name: n, .. }
         | DeclKind::Const { name: n, .. }
-        | DeclKind::Class { name: n, .. } => n.name == name,
-        DeclKind::Check { .. } | DeclKind::Instance { .. } => false,
-    };
-    if let Some(d) = m.decls.iter().find(named) {
+        | DeclKind::Class { name: n, .. } => Some(&n.name),
+        DeclKind::Check { .. } | DeclKind::Instance { .. } => None,
+    }
+}
+
+/// Module `path` and its text: another module of the package
+/// (`sibling`), or the standard library's, which is read wherever it is
+/// re-exported.
+fn module_at(path: &str, sibling: &dyn Fn(&str) -> Option<(String, Module)>) -> Option<(String, Module)> {
+    sibling(path).or_else(|| path.starts_with("std.").then(|| crate::elab::stdlib::std_sibling_text(path)).flatten())
+}
+
+/// The declaration `name` of module `path`, through its re-exports (§6
+/// rule 12): its module, that module's text, and the declaration. `seen`
+/// holds the modules looked in already.
+fn declared_through(path: &str, name: &str, sibling: &dyn Fn(&str) -> Option<(String, Module)>, seen: &mut Vec<String>) -> Option<(String, String, Decl)> {
+    if seen.iter().any(|s| s == path) {
+        return None;
+    }
+    seen.push(path.to_string());
+    let (text, m) = module_at(path, sibling)?;
+    if let Some(d) = m.decls.iter().find(|d| decl_name(d) == Some(name)) {
         return Some((path.to_string(), text, d.clone()));
     }
-    let through = m.imports.iter().find(|i| i.reexport.is_some() && i.items.iter().flatten().any(|n| n.name == name))?;
-    declared_through(&through.path.dotted(), name, sibling, seen)
+    let through = m.imports.iter().filter(|i| match (i.reexport, &i.items) {
+        (Some(_), Some(items)) => items.iter().any(|n| n.name == name),
+        (Some((Reexport::Export, _)), None) => true,
+        _ => false,
+    });
+    through.into_iter().find_map(|i| declared_through(&i.path.dotted(), name, sibling, seen))
+}
+
+/// Everything module `path` exports to every importer, as `export import
+/// path` re-exports it: its `export` declarations, then what it
+/// re-exports so. `seen` holds the modules listed already.
+fn exported_by(path: &str, sibling: &dyn Fn(&str) -> Option<(String, Module)>, seen: &mut Vec<String>) -> Vec<Found> {
+    if seen.iter().any(|s| s == path) {
+        return Vec::new();
+    }
+    seen.push(path.to_string());
+    let Some((text, m)) = module_at(path, sibling) else { return Vec::new() };
+    let mut out: Vec<Found> =
+        m.decls.iter().filter(|d| d.export != Export::No && !d.internal && decl_name(d).is_some()).map(|d| Ok((path.to_string(), text.clone(), d.clone()))).collect();
+    for i in m.imports.iter().filter(|i| matches!(i.reexport, Some((Reexport::Export, _)))) {
+        let from = i.path.dotted();
+        match &i.items {
+            Some(items) => {
+                out.extend(items.iter().map(|n| declared_through(&from, &n.name, sibling, &mut Vec::new()).ok_or((from.clone(), n.name.to_string()))))
+            }
+            None => out.extend(exported_by(&from, sibling, seen)),
+        }
+    }
+    out
 }
 
 /// Another module of a package by the path a module imports it by, and

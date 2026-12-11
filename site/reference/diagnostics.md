@@ -103,7 +103,6 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0295` | a type equation that makes a type contain itself (`t == List t`) |
 | `E0296` | a type equation that mentions the result: it can only be assumed, not promised |
 | `E0297` | an import of a module that gives the importing module nothing: no declaration it can see, and no instance |
-| `E0298` | an `export import` or `internal import` without a list: it would re-export nothing |
 | `E0299` | two re-exports of one name that are different declarations |
 
 ## Termination
