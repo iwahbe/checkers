@@ -471,7 +471,7 @@ partial fn ctor_targets owner a cs -> r : owner~String, a~String, cs~List Item, 
 # The modules an unqualified name may come from in `m`, in order: `m`, the
 # imports that bring it in, the prelude.
 partial fn sources m name -> r : m~Module, name~String, r~List String
-    m.name :: (list.map (\i -> i.source) (bringing m.imports name) ++ ["std.prelude", "std.monad"])
+    m.name :: (list.map (\i -> i.source) (bringing m.imports name) ++ ["std.core", "std.monad"])
 
 partial fn bringing is name -> r : is~List Import, name~String, r~List Import
     match is
@@ -597,7 +597,7 @@ partial fn import_scope i -> r : i~Import, r~List (String, String)
 partial fn prelude_scope ms -> r : ms~List Module, r~List (String, String)
     match ms
         m :: rest ->
-            let here = if m.name == "std.prelude" or m.name == "std.monad" then flatten (list.map (decl_scope m.name) m.decls) else []
+            let here = if m.name == "std.core" or m.name == "std.monad" then flatten (list.map (decl_scope m.name) m.decls) else []
             here ++ prelude_scope rest
         []        -> []
 

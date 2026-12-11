@@ -3,6 +3,6 @@ error[E0204]: unknown name `string_le`
   |
 6 |     string_le x y
   |     ^^^^^^^^^ not found
-  = note: `string_le` is private to `std.prelude`
+  = note: `string_le` is private to `std.core`
 
 private_prelude.ck: 1 error, 0 warnings

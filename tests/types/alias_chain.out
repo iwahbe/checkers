@@ -107,9 +107,9 @@ error[E0450]: cannot prove `r >= 0`, the postcondition of `byte`
    |              ^ promised here
 47 |     x
    |     - the value returned
-  ::: <std>/prelude.ck:51:26
+  ::: <std>/core.ck:52:26
    |
-51 | export type Nat = n~Int, n >= 0
+52 | export type Nat = n~Int, n >= 0
    |                          ------ `r >= 0` comes from `Nat`, which `U8` refines
    = note: facts in scope: `x < 5`
    = note: counterexample: x = -1

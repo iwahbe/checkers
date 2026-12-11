@@ -5,6 +5,7 @@ replaces 4:12-4:12
   bag                module          
   bytes              module          
   char               module          
+  core               module          
   cown               module          
   decimal            module          
   env                module          
@@ -22,7 +23,6 @@ replaces 4:12-4:12
   monad              module          
   net                module          
   parse              module          
-  prelude            module          
   proc               module          
   set                module          
   string             module          

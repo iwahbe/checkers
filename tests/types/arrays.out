@@ -5,9 +5,9 @@ error[E0450]: cannot prove `b >= 0`, the postcondition of `first_byte`
    |                     ^ promised here
  7 |     xs[0]
    |     ----- the value returned
-  ::: <std>/prelude.ck:51:26
+  ::: <std>/core.ck:52:26
    |
-51 | export type Nat = n~Int, n >= 0
+52 | export type Nat = n~Int, n >= 0
    |                          ------ `b >= 0` comes from `Nat`, which `U8` refines
    = note: facts in scope: `(len xs) > 0`
    = note: counterexample: xs = std.array.from [-1]
