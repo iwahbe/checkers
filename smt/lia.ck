@@ -409,7 +409,7 @@ fn distinct rows budget -> r : rows~List Row, budget~Nat, r~Kept, r.left <= budg
         else
             let t = entered rows 0 (Table (array.repeat size [])) (budget - making)
             if t.done
-                let entries = list.sort_as (\(p, _) -> p) (gathered (array.to_list t.table.buckets))
+                let entries = list.sort_as (\(p, _) -> p) (gathered (list.from t.table.buckets))
                 Kept (list.map (\(_, x) -> x) entries) t.left True
             else
                 Kept [] 0 False

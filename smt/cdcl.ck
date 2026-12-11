@@ -140,7 +140,7 @@ fn put_bool xs i x -> r : xs~Array Bool, i~Nat, x~Bool, r~Array Bool
     if i < len xs then array.set xs i x else xs
 
 fn clause_at db c -> r : db~Db, c~Nat, r~Array Nat
-    if c < len db.clauses then db.clauses[c] else array.from_list []
+    if c < len db.clauses then db.clauses[c] else array.from []
 
 # The value of literal `l`: `UNSET`, `TRUE` or `FALSE`.
 fn value vs l -> r : vs~Vars, l~Nat, r~Nat
@@ -179,7 +179,7 @@ fn derive st lits hints -> r : st~State, lits~List Nat, hints~List Nat, r~State
     match st
         State vs tr db ss ->
             let d = Derived db.count lits hints
-            match add_clause db (array.from_list lits) True
+            match add_clause db (array.from lits) True
                 Db cs count ws ds -> State vs tr (Db cs count ws (d :: ds)) ss
 
 # Clause `c` of the clauses now `cl` (the same literals, in another order).
@@ -218,7 +218,7 @@ fn reasons_of vs lits -> r : vs~Vars, lits~List Nat, r~List Nat
 fn imply st l c -> r : st~State, l~Nat, c~Nat, r~State
     let cl = clause_at st.db c
     if st.trail.level == 0 and len cl >= 2
-        let hints = reasons_of st.vars (list.drop 1 (array.to_list cl)) ++ [c]
+        let hints = reasons_of st.vars (list.drop 1 (list.from cl)) ++ [c]
         let unit = st.db.count
         assign (derive st [l] hints) l unit
     else
@@ -387,8 +387,8 @@ fn analyze st conflict budget -> r : st~State, conflict~Nat, budget~Nat, r~Analy
         State vs tr db ss ->
             match vs
                 Vars vals levels reasons phases acts seen ->
-                    let bare = Vars vals levels reasons phases acts (array.from_list [])
-                    let cl = array.to_list (clause_at db conflict)
+                    let bare = Vars vals levels reasons phases acts (array.from [])
+                    let cl = list.from (clause_at db conflict)
                     let m = mark bare tr.level (Marks seen [] 0 [] []) cl (len vals)
                     let cost = list.length cl
                     let done = if cost >= budget
@@ -430,7 +430,7 @@ fn resolve vs db level m trail used conflict budget -> r : vs~Vars, db~Db, level
                     Resolved m (Learned (second_highest vs lits) hints (back_level vs m.others 0) m.vars) (budget - 1) False
                 else
                     let c = get vs.reasons v
-                    let reason = array.to_list (clause_at db c)
+                    let reason = list.from (clause_at db c)
                     let cost = 1 + list.length reason
                     if cost > budget
                         Resolved m NOTHING 0 False
@@ -530,7 +530,7 @@ fn search st budget -> r : st~State, budget~Nat, r~Searched, r.left <= budget
         match p.conflict
             Some c ->
                 if p.state.trail.level == 0
-                    let cl = array.to_list (clause_at p.state.db c)
+                    let cl = list.from (clause_at p.state.db c)
                     let empty = Derived p.state.db.count [] (reasons_of p.state.vars cl ++ [c])
                     Searched (Unsatisfiable (list.reverse (empty :: p.state.db.derived)) p.state.stats.learned) p.left
                 else
@@ -603,7 +603,7 @@ fn usable cl -> r : cl~List Nat, r~Bool
 fn add_given db given -> r : db~Db, given~List (List Nat), r~Db
     match given
         []         -> db
-        cl :: rest -> add_given (add_clause db (array.from_list cl) (usable cl)) rest
+        cl :: rest -> add_given (add_clause db (array.from cl) (usable cl)) rest
 
 fn add_once st given k -> r : st~State, given~List (List Nat), k~Nat, r~State
     match given
@@ -643,5 +643,5 @@ export fn search_clauses vars given budget -> r : vars~Nat, given~List (List Nat
                                                   r.left <= budget
     let vs = (Vars (array.repeat vars UNSET) (array.repeat vars 0) (array.repeat vars NONE) (array.repeat vars False)
               (array.repeat vars 0) (array.repeat vars False))
-    let db = add_given (Db (array.from_list []) 0 (array.repeat (2 * vars) []) []) given
+    let db = add_given (Db (array.from []) 0 (array.repeat (2 * vars) []) []) given
     start_units (add_once (State vs (Trail [] 0 [] 0 []) db (Stats 1 0 64 0)) given 0) 0 budget

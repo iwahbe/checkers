@@ -24,6 +24,12 @@ fn query src -> q : src~Bytes, q~Option Query
         Ok x  -> Some x
         Err _ -> None
 
+# Whether `src` reads as a query.
+fn parses src -> r : src~Bytes, r~Bool
+    match query src
+        Some _ -> True
+        None   -> False
+
 fn context src -> c : src~Bytes, c~Context
     match query src
         Some q -> q.context
@@ -462,7 +468,7 @@ let NIL_BOOL = App (Con 0 0 [term.Bool]) []
 let P_NIL = App (Con 0 1 [term.Bool]) [App (Fun 1) [], NIL_BOOL]
 let MK_Y = App (Con 1 0 []) [App (Fun 0) []]
 
-check query TWO_SORTS != None
+check parses TWO_SORTS
 check cert.step_clause (context TWO_SORTS) (goal TWO_SORTS) (Distinct NIL INT_NIL) == Some [Lit False (cert.eq NIL INT_NIL)]
 check cert.run (context TWO_SORTS) (goal TWO_SORTS) [] [Distinct NIL INT_NIL] != None
 check cert.step_clause (context TWO_SORTS) (goal TWO_SORTS) (Distinct NIL P_NIL) == Some [Lit False (cert.eq NIL P_NIL)]

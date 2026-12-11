@@ -69,7 +69,7 @@ record Printed
 
 # What a `(get-model)` printed, read whole: its definitions, and how many
 # elements each uninterpreted sort with a universe has.
-export record Full
+export abstract record Full
     defs~List Printed
     universes~List (Sort, Nat)
 

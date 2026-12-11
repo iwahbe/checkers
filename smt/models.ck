@@ -583,7 +583,7 @@ fn defs_how terminating -> r : terminating~Bool, r~Bytes
     if terminating then b"taken as terminating" else b"none called"
 
 # The report on `xs`: the queries listed, then the counts.
-export fn report terminating xs -> r : terminating~Bool, xs~List (Bytes, Outcome), r~Bytes
+fn report terminating xs -> r : terminating~Bool, xs~List (Bytes, Outcome), r~Bytes
     let n = \p -> count p xs
     listed xs ++ terms_line terminating ++ smtlib.numeral (list.length xs) ++ b" queries and other files\n"
         ++ line (n is_stray) b"neither a query nor an answer (listed above)"

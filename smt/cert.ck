@@ -1391,9 +1391,19 @@ lemma sum_meaning c m t v : c~Context, m~Model, t~Term, v~Int, model.eval c m t 
                         match (sum_of a, sum_of b)
                             (([], i), (ys, j)) ->
                                 have scale_value c m i ys
+                                have x == i
+                                have terms_value c m ys == Some (y - j)
+                                have i * (y - j) + i * j == x * y
+                                have terms_value c m (scale i ys) == Some (i * (y - j))
+                                have v == x * y
                                 have sum_of t == (scale i ys, i * j)
                             ((xs, i), ([], j)) ->
                                 have scale_value c m j xs
+                                have y == j
+                                have terms_value c m xs == Some (x - i)
+                                have j * (x - i) + i * j == x * y
+                                have terms_value c m (scale j xs) == Some (j * (x - i))
+                                have v == x * y
                                 have sum_of t == (scale j xs, i * j)
                             _                  -> auto
             _                     -> auto

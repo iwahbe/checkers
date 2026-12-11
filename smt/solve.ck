@@ -203,7 +203,7 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                 # The atoms by number: a walk of them, once, as the query
                 # ends here, no longer than the literals numbered, each
                 # charged a unit.
-                let atoms = array.from_list (list.reverse numbered.atoms.terms)
+                let atoms = array.from (list.reverse numbered.atoms.terms)
                 let refutation = refutation_of inputs atoms derived
                 if cert.checks c goal refutation
                     Outcome (Valid refutation) work learned round
@@ -218,11 +218,13 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                 # The atoms and their sorts by number: walks as long as
                 # the atoms, which `equality` charges four units each for
                 # (`equality_cost`) before it reads them.
-                let atoms = array.from_list (list.reverse numbered.atoms.terms)
-                let sorts = array.from_list (list.reverse numbered.atoms.sorts)
+                let atoms = array.from (list.reverse numbered.atoms.terms)
+                let sorts = array.from (list.reverse numbered.atoms.sorts)
                 have list.length_reverse numbered.atoms.terms
                 have list.length_reverse numbered.atoms.sorts
-                let vals = array.from_list values
+                have array.len_from (list.reverse numbered.atoms.terms)
+                have array.len_from (list.reverse numbered.atoms.sorts)
+                let vals = array.from values
                 if not (satisfies vals clauses)
                     # The search says every clause is satisfied, and
                     # one isn't: a bug. Never an answer.
@@ -242,8 +244,9 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                             # atoms, before `equality` tests its budget, like
                             # the walks for `atoms`, `sorts` and `vals`; its
                             # four units per atom cover them.
-                            let numbers = array.from_list (list.reverse based.base.sides)
+                            let numbers = array.from (list.reverse based.base.sides)
                             have list.length_reverse based.base.sides
+                            have array.len_from (list.reverse based.base.sides)
                             let checked = equality c atoms based.base.graph numbers vals cands.list (if round == 1 then measuring lengths cands.measures else lengths) based.left
                             match checked.found
                                 Consistent      ->
@@ -490,7 +493,7 @@ fn fresh_of steps known acc budget -> r : steps~List Step, known~Steps, acc~List
 # The table's steps in a table with twice the buckets: each step hashed
 # again (charged by `fresh_of`, at the table's weight).
 fn grown known -> r : known~Steps, r~Steps
-    insert_all (flatten (array.to_list known.buckets)) (Steps (array.repeat (2 * len known.buckets) []) 0 known.weight)
+    insert_all (flatten (list.from known.buckets)) (Steps (array.repeat (2 * len known.buckets) []) 0 known.weight)
 
 # The multipliers' sizes: each what an operation on it costs
 # (`term.number_cost`, as `term.size` of a numeral).
@@ -1042,7 +1045,7 @@ fn number_all c atoms inputs done budget -> r : c~Context, atoms~Atoms, inputs~L
 # number.
 fn rehash atoms size -> r : atoms~Atoms, size~Nat, size >= 1, r~Atoms, r.terms == atoms.terms,
                             r.sorts == atoms.sorts
-    Atoms (rehashed (flatten (array.to_list atoms.buckets)) (array.repeat size [])) atoms.terms atoms.count atoms.sorts
+    Atoms (rehashed (flatten (list.from atoms.buckets)) (array.repeat size [])) atoms.terms atoms.count atoms.sorts
 
 fn rehashed pairs bs -> r : pairs~List (Term, Nat), bs~Array (List (Term, Nat)), len bs >= 1,
                             r~Array (List (Term, Nat)), len r == len bs
@@ -2559,7 +2562,7 @@ record Walked
 # size, what is written, and keeps no table. Charged: a unit per atom, and
 # `walk`'s.
 fn applications atoms budget -> r : atoms~Array Term, budget~Nat, r~Walked, r.left <= budget
-    if len atoms > budget then Walked [] 0 False else walk (array.to_list atoms) [] (budget - len atoms)
+    if len atoms > budget then Walked [] 0 False else walk (list.from atoms) [] (budget - len atoms)
 
 # The applications among `todo` and their subterms, within `budget`: a unit
 # per term looked at.
@@ -2889,7 +2892,7 @@ fn sequences_of atoms lengths budget -> r : atoms~Array Term, lengths~Walk, budg
     else
         match lengths
             Walk active walked _ measured ->
-                let w = walk (array.to_list (array.slice atoms walked (len atoms))) [] (budget - first)
+                let w = walk (list.from (array.slice atoms walked (len atoms))) [] (budget - first)
                 if not w.done
                     Lengths [] lengths 0 False None
                 else
@@ -3454,7 +3457,7 @@ check ALL_LEVELS.left == 10000000 - 20607
 # The every-round pass makes no step at a part: its walk of
 # `(seq.len (nest 3))` makes `LenNonneg` and `LenConcat` there, and
 # measures the nest alone.
-let SHALLOW = sequences_of (array.from_list [App (Prim SeqLen) [nest 3]]) (Walk True 0 None []) 1000
+let SHALLOW = sequences_of (array.from [App (Prim SeqLen) [nest 3]]) (Walk True 0 None []) 1000
 
 check SHALLOW.steps == top_steps (nest 3)
 check SHALLOW.lengths.measured == [(nest 3, 10)]
@@ -3481,22 +3484,22 @@ let LEN_CONG = Input [Lit True (cert.eq LEN_X LEN_Y)] (Cong (Prim SeqLen) [CX] [
 let PLAIN = Input [Lit True (cert.eq CX CY)] (Cong (Fun 7) [CX] [CY])
 let ON = turned OFF [LEN_CONG] 1000
 
-check (sequences_of (array.from_list [DEEP]) OFF 100000).steps == []
+check (sequences_of (array.from [DEEP]) OFF 100000).steps == []
 check ON.done and ON.lengths.active and ON.left == 1000 - 5
 check (turned OFF [PLAIN] 1000).done and not (turned OFF [PLAIN] 1000).lengths.active and (turned OFF [PLAIN] 1000).left == 1000 - 3
 check (turned (Walk True 0 None []) [LEN_CONG] 1000).left == 1000
 check not (turned OFF [LEN_CONG] 4).done
-check (sequences_of (array.from_list [cert.eq LEN_X LEN_Y]) ON.lengths 1000).steps == [LenNonneg CX, LenNonneg CY]
+check (sequences_of (array.from [cert.eq LEN_X LEN_Y]) ON.lengths 1000).steps == [LenNonneg CX, LenNonneg CY]
 
 # The carried walk is checked: the atom at `walked - 1` must be the last
 # walked, else the round answers `Unsupported` (`Unexpected`).
 let WALKED = Walk True 2 (Some CY) []
 
-check still_first (array.from_list [CX, CY, CX]) WALKED
-check not (still_first (array.from_list [CY, CX]) WALKED)
-check not (still_first (array.from_list [CY]) WALKED)
-check (sequences_of (array.from_list [CY, CX]) WALKED 1000).unexpected != None
-check (sequences_of (array.from_list [CX, CY, CX]) WALKED 1000).unexpected == None
+check still_first (array.from [CX, CY, CX]) WALKED
+check not (still_first (array.from [CY, CX]) WALKED)
+check not (still_first (array.from [CY]) WALKED)
+check (sequences_of (array.from [CY, CX]) WALKED 1000).unexpected != None
+check (sequences_of (array.from [CX, CY, CX]) WALKED 1000).unexpected == None
 
 # Through `rounds`: a walk said to have walked an atom the first round
 # doesn't have answers `Unsupported` there, where the walk that has
@@ -3536,9 +3539,9 @@ let NOT_ABOVE = App (Prim term.Not) [ABOVE]
 let CLAMP = App (Prim Ite) [NOT_ABOVE, N, App (Num 10) []]
 let CLAMPED = App (Prim term.Le) [CLAMP, App (Num 10) []]
 
-check (term_steps WITH_N (array.from_list [CLAMPED]) 1000).steps
+check (term_steps WITH_N (array.from [CLAMPED]) 1000).steps
       == [IteThen CLAMP, IteElse CLAMP, cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1]
-let ONE = term_steps WITH_N (array.from_list [CLAMPED]) 1000
+let ONE = term_steps WITH_N (array.from [CLAMPED]) 1000
 
 # Charged 63: a unit for the atom and nine for the terms walked
 # (`applications`), 20 for the `ite`'s sort (`term.sorted`), 14 for its two
@@ -3550,33 +3553,33 @@ let ONE = term_steps WITH_N (array.from_list [CLAMPED]) 1000
 # making its clauses, a unit per `cert.structure_clause` asked
 # (`clause_work`); pinned, so that dropping any of them shows.
 check ONE.done and term.sort_cost (term.signature WITH_N) [] ABOVE == 8 and ONE.left == 937
-check not (term_steps WITH_N (array.from_list [CLAMPED]) 10).done
-let BOOL_ITE = term_steps WITH_N (array.from_list [App (Prim Ite) [ABOVE, ABOVE, NOT_ABOVE]]) 1000
+check not (term_steps WITH_N (array.from [CLAMPED]) 10).done
+let BOOL_ITE = term_steps WITH_N (array.from [App (Prim Ite) [ABOVE, ABOVE, NOT_ABOVE]]) 1000
 
 check BOOL_ITE.done and BOOL_ITE.steps == []
 # A condition that is an `and`: its structure clauses, three for two parts.
 let BOTH = App (Prim term.And) [ABOVE, App (Prim term.Gt) [N, App (Num 20) []]]
 let CLAMP_BOTH = App (Prim Ite) [BOTH, N, App (Num 10) []]
 
-check (term_steps WITH_N (array.from_list [App (Prim term.Le) [CLAMP_BOTH, App (Num 10) []]]) 1000).steps
+check (term_steps WITH_N (array.from [App (Prim term.Le) [CLAMP_BOTH, App (Num 10) []]]) 1000).steps
       == [IteThen CLAMP_BOTH, IteElse CLAMP_BOTH, cert.Structure BOTH 0, cert.Structure BOTH 1, cert.Structure BOTH 2]
 # An `ite` inside another's condition: the walk goes through the
 # condition, so both get their steps, the outer first.
 let INNER = App (Prim Ite) [ABOVE, N, App (Num 5) []]
 let OUTER = App (Prim Ite) [App (Prim term.Gt) [INNER, App (Num 10) []], N, App (Num 10) []]
 
-check (term_steps WITH_N (array.from_list [App (Prim term.Le) [OUTER, App (Num 10) []]]) 1000).steps
+check (term_steps WITH_N (array.from [App (Prim term.Le) [OUTER, App (Num 10) []]]) 1000).steps
       == [IteThen OUTER, IteElse OUTER, IteThen INNER, IteElse INNER]
 # The same `ite` in two atoms: its steps twice, as the walk meets it, and
 # its condition's structure clauses twice (`expand` keeps no record of the
 # connectives it has expanded); `fresh_of` keeps one of each.
-check (term_steps WITH_N (array.from_list [CLAMPED, App (Prim term.Ge) [CLAMP, App (Num 0) []]]) 1000).steps
+check (term_steps WITH_N (array.from [CLAMPED, App (Prim term.Ge) [CLAMP, App (Num 0) []]]) 1000).steps
       == [IteThen CLAMP, IteElse CLAMP, IteThen CLAMP, IteElse CLAMP, cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1,
           cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1]
 # Under a `lambda` the walk doesn't look: no step.
 let UNDER = App (Prim term.Select) [Lam b"y" term.Int (App (Prim Ite) [App (Prim term.Gt) [Var 0, App (Num 0) []], Var 0, App (Num 0) []]), N]
 
-check (term_steps WITH_N (array.from_list [App (Prim term.Ge) [UNDER, App (Num 0) []]]) 1000).steps == []
+check (term_steps WITH_N (array.from [App (Prim term.Ge) [UNDER, App (Num 0) []]]) 1000).steps == []
 # Through `solve`: with `n >= 0`, the clamp is at most 10, by a
 # refutation `cert.checks` accepts (`Proved` is given only then). Without
 # the condition's structure clauses it is `Incomplete`: `(not (> n 10))`
@@ -3602,7 +3605,7 @@ let N_CAPPED = match term.context [term.DeclareFun (term.FunDecl b"n" [] term.In
 let GATHERED = list.map (\i -> i.step) (gather N_CAPPED CLAMPED 1000).inputs
 
 check list.contains GATHERED (cert.Structure NOT_ABOVE 0) and list.contains GATHERED (cert.Structure NOT_ABOVE 1)
-check list.contains (term_steps N_CAPPED (array.from_list [CLAMPED]) 1000).steps (cert.Structure NOT_ABOVE 0)
+check list.contains (term_steps N_CAPPED (array.from [CLAMPED]) 1000).steps (cert.Structure NOT_ABOVE 0)
 check verdict (solve_from (prepare N_CAPPED) CLAMPED (Limits 100000) (Walk True 0 None [])).answer == Proved
 
 # A connective two facts share, `(or p q)`, the second fact's part: its
@@ -3816,14 +3819,14 @@ check (base_of WITH_D base_for [EQ_INT] [Some term.Int] (adding_cost euf.empty [
 check not (base_of WITH_D base_for [EQ_INT] [Some term.Int] (adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - 1)).done
 # A side that isn't a term of the e-graph ends the check (`Stray`), and
 # isn't merged.
-let STRAY_ATOMS = array.from_list [EQ_INT]
-let STRAY_SIDES = array.from_list [Pair 5 6]
+let STRAY_ATOMS = array.from [EQ_INT]
+let STRAY_SIDES = array.from [Pair 5 6]
 check len STRAY_SIDES == len STRAY_ATOMS
-      and (equality WITH_D STRAY_ATOMS euf.empty STRAY_SIDES (array.from_list [True]) [] (Walk True 0 None []) 1000).found == Stray
+      and (equality WITH_D STRAY_ATOMS euf.empty STRAY_SIDES (array.from [True]) [] (Walk True 0 None []) 1000).found == Stray
 # The same through an equality assigned false, whose sides aren't merged
 # but compared.
 check len STRAY_SIDES == len STRAY_ATOMS
-      and (equality WITH_D STRAY_ATOMS euf.empty STRAY_SIDES (array.from_list [False]) [] (Walk True 0 None []) 1000).found == Stray
+      and (equality WITH_D STRAY_ATOMS euf.empty STRAY_SIDES (array.from [False]) [] (Walk True 0 None []) 1000).found == Stray
 # A predicate (`p`, a `Bool` constant) is added as itself (`Single`).
 let WITH_P = match term.context [term.DeclareFun (term.FunDecl b"p" [] term.Bool term.Constant)]
     Ok c  -> c
@@ -3932,7 +3935,7 @@ check (root_first [R_LE] RN_THREE [] 3 0 2 (7 + spent [R_LE] 1 10000 - 1)).searc
 # The atoms of the unit clauses (`units_of`), in round 1 only
 # (`rooting`): charged the atoms and the clauses (4 and 3), and nothing in
 # another round.
-check array.to_list (units_of [[1], [2, 5], [4]] (array.repeat 4 False)) == [True, False, True, False]
+check list.from (units_of [[1], [2, 5], [4]] (array.repeat 4 False)) == [True, False, True, False]
 check rooting 1 [[1], [2, 5], [4]] 4 100 == Rooting (Some (units_of [[1], [2, 5], [4]] (array.repeat 4 False))) 93 True
 check rooting 1 [[1], [2, 5], [4]] 4 6 == Rooting None 0 False
 check rooting 2 [[1], [2, 5], [4]] 4 6 == Rooting None 6 True
@@ -4036,10 +4039,10 @@ check first_with CHAIN [True] (CHAIN_CHARGES - 1) == lia.Searched lia.NoWork 0
 # the new ones: `x <= 0` false is atom 0's `1`, `z <= 0` true atom 1's
 # `2`. With neither in `prev`, or both, there is no first pass, and `prev`
 # costs a unit each to mark; with `x`'s, `z <= 0` is searched first.
-let TWO_ATOMS = array.from_list [(le_n CX 0).atom, (le_n CZ 0).atom]
-let TWO_SORTS = array.from_list [None, None]
+let TWO_ATOMS = array.from [(le_n CX 0).atom, (le_n CZ 0).atom]
+let TWO_SORTS = array.from [None, None]
 fn arith_after prev budget -> r : prev~List Nat, budget~Nat, r~Arith
-    arithmetic prev 2 [] 0 euf.empty TWO_ATOMS TWO_SORTS (array.from_list [False, True]) budget
+    arithmetic prev 2 [] 0 euf.empty TWO_ATOMS TWO_SORTS (array.from [False, True]) budget
 check (arith_after [] 10000).codes == [2, 1] and (arith_after [1] 10000).codes == [2, 1]
 check (arith_after [1, 2] 10000).left + 2 == (arith_after [] 10000).left
 check (arith_after [1] 10000).left < (arith_after [1, 2] 10000).left
@@ -4132,11 +4135,11 @@ let MOD_XY = App (Prim term.Mod) [App (Fun 0) [], App (Fun 1) []]
 let BY_Y = [ModNonnegBy (App (Fun 0) []) (App (Fun 1) []), ModBelowPos (App (Fun 0) []) (App (Fun 1) []),
             ModBelowNeg (App (Fun 0) []) (App (Fun 1) [])]
 
-check (term_steps X_Y (array.from_list [cert.eq DIV_XY (App (Num 3) [])]) 1000).steps == []
-check (term_steps X_Y (array.from_list [cert.eq MOD_XY (App (Num 3) [])]) 1000).steps == BY_Y
-check (term_steps X_Y (array.from_list [cert.eq MOD_XY (App (Num 3) [])]) 1000).left == 1000 - 15
-check not (term_steps X_Y (array.from_list [cert.eq MOD_XY (App (Num 3) [])]) 14).done
-check (term_steps X_Y (array.from_list [cert.eq (App (Prim term.Mod) [App (Fun 0) [], App (Num 0) []]) (App (Num 3) [])]) 1000).steps
+check (term_steps X_Y (array.from [cert.eq DIV_XY (App (Num 3) [])]) 1000).steps == []
+check (term_steps X_Y (array.from [cert.eq MOD_XY (App (Num 3) [])]) 1000).steps == BY_Y
+check (term_steps X_Y (array.from [cert.eq MOD_XY (App (Num 3) [])]) 1000).left == 1000 - 15
+check not (term_steps X_Y (array.from [cert.eq MOD_XY (App (Num 3) [])]) 14).done
+check (term_steps X_Y (array.from [cert.eq (App (Prim term.Mod) [App (Fun 0) [], App (Num 0) []]) (App (Num 3) [])]) 1000).steps
       == []
 
 # A product of two terms gives the six product steps. Charged 27: the
@@ -4148,27 +4151,27 @@ let MUL_XY = App (Prim term.Mul) [App (Fun 0) [], App (Fun 1) []]
 let X0 = App (Fun 0) []
 let Y1 = App (Fun 1) []
 
-check (term_steps X_Y (array.from_list [cert.eq MUL_XY (App (Num 3) [])]) 1000).steps
+check (term_steps X_Y (array.from [cert.eq MUL_XY (App (Num 3) [])]) 1000).steps
       == [MulNonneg X0 Y1, MulNonpos X0 Y1, MulMixed X0 Y1, MulMixedRev X0 Y1, MulAtLeastRight X0 Y1, MulAtLeastLeft X0 Y1]
-check (term_steps X_Y (array.from_list [cert.eq MUL_XY (App (Num 3) [])]) 1000).left == 1000 - 27
-check not (term_steps X_Y (array.from_list [cert.eq MUL_XY (App (Num 3) [])]) 26).done
-check not (term_steps X_Y (array.from_list [cert.eq MUL_XY (App (Num 3) [])]) 8).done
+check (term_steps X_Y (array.from [cert.eq MUL_XY (App (Num 3) [])]) 1000).left == 1000 - 27
+check not (term_steps X_Y (array.from [cert.eq MUL_XY (App (Num 3) [])]) 26).done
+check not (term_steps X_Y (array.from [cert.eq MUL_XY (App (Num 3) [])]) 8).done
 
 let MUL_XX = App (Prim term.Mul) [X0, X0]
 
-check (term_steps X_Y (array.from_list [cert.eq MUL_XX (App (Num 3) [])]) 1000).steps
+check (term_steps X_Y (array.from [cert.eq MUL_XX (App (Num 3) [])]) 1000).steps
       == [MulNonneg X0 X0, MulNonpos X0 X0, MulMixed X0 X0, MulAtLeastRight X0 X0]
-check (term_steps X_Y (array.from_list [cert.eq MUL_XX (App (Num 3) [])]) 1000).left == 1000 - 21
-check not (term_steps X_Y (array.from_list [cert.eq MUL_XX (App (Num 3) [])]) 20).done
+check (term_steps X_Y (array.from [cert.eq MUL_XX (App (Num 3) [])]) 1000).left == 1000 - 21
+check not (term_steps X_Y (array.from [cert.eq MUL_XX (App (Num 3) [])]) 20).done
 
 let MUL_2X = App (Prim term.Mul) [App (Num 2) [], X0]
 
-check (term_steps X_Y (array.from_list [cert.eq MUL_2X (App (Num 3) [])]) 1000).steps == []
-check (term_steps X_Y (array.from_list [cert.eq MUL_2X (App (Num 3) [])]) 1000).left == 1000 - 9
-check (term_steps X_Y (array.from_list [cert.eq (App (Prim term.Mul) [App (Prim term.Add) [App (Num 1) [], App (Num 1) []], Y1])
+check (term_steps X_Y (array.from [cert.eq MUL_2X (App (Num 3) [])]) 1000).steps == []
+check (term_steps X_Y (array.from [cert.eq MUL_2X (App (Num 3) [])]) 1000).left == 1000 - 9
+check (term_steps X_Y (array.from [cert.eq (App (Prim term.Mul) [App (Prim term.Add) [App (Num 1) [], App (Num 1) []], Y1])
                                         (App (Num 3) [])]) 1000).steps
       == []
-check (term_steps X_Y (array.from_list [cert.eq (App (Prim term.Mul) [X0, App (Prim term.Mul) [App (Num 2) [], App (Num 3) []]])
+check (term_steps X_Y (array.from [cert.eq (App (Prim term.Mul) [X0, App (Prim term.Mul) [App (Num 2) [], App (Num 3) []]])
                                         (App (Num 3) [])]) 1000).steps
       == []
 
@@ -4254,15 +4257,15 @@ check changed_first ALL_NEW.all ALL_NEW.flags ALL_NEW.given ALL_NEW.new 10000
 let CU = C3
 let CW = C4
 let Y_1 = App (Prim term.Add) [CY, App (Num 1) []]
-let FIVE_ATOMS = array.from_list [cert.eq CX Y_1, App (Prim term.Le) [CX, CU], App (Prim term.Le) [CW, CY], App (Prim term.Le) [CZ, App (Num 0) []]]
-let FIVE_SORTS = array.from_list [Some term.Int, None, None, None]
+let FIVE_ATOMS = array.from [cert.eq CX Y_1, App (Prim term.Le) [CX, CU], App (Prim term.Le) [CW, CY], App (Prim term.Le) [CZ, App (Num 0) []]]
+let FIVE_SORTS = array.from [Some term.Int, None, None, None]
 let U_IS_W = match euf.add euf.empty CU
     (g1, ku) ->
         match euf.add g1 CW
             (g2, kw) -> euf.merge g2 ku kw (euf.Given (cert.eq CU CW))
 check len FIVE_SORTS == len FIVE_ATOMS
 fn through_classes prev -> r : prev~List Nat, r~Arith
-    arithmetic prev 2 [] 0 U_IS_W FIVE_ATOMS FIVE_SORTS (array.from_list [True, True, True, True]) 100000
+    arithmetic prev 2 [] 0 U_IS_W FIVE_ATOMS FIVE_SORTS (array.from [True, True, True, True]) 100000
 check (through_classes [6]).conflict and (through_classes [6]).stop == None
 check (through_classes [6]).steps == (through_classes []).steps
 check (through_classes [6]).steps

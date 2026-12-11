@@ -2377,6 +2377,8 @@ lemma structure_value low mode c m env senv t : low~Lower, mode~Mode, c~Context,
                     OrOf ps       ->
                         have parts_nonempty body ps
                         if binds_ok c senv binds
+                            have or_value low mode c m inner sorts ps
+                            have or_value low mode c m env senv (list.map (\p -> Let binds p) ps)
                             have disj_under low mode c m env senv binds ps
                         else
                             have disj_not_ok low mode c m env senv binds ps
@@ -2385,6 +2387,8 @@ lemma structure_value low mode c m env senv t : low~Lower, mode~Mode, c~Context,
                         have let_value low mode c m env senv binds a
                         have let_value low mode c m env senv binds b
                     IteOf p a b   ->
+                        have ite_value low mode c m inner sorts p a b
+                        have ite_value low mode c m env senv (Let binds p) (Let binds a) (Let binds b)
                         have let_value low mode c m env senv binds p
                         have let_value low mode c m env senv binds a
                         have let_value low mode c m env senv binds b
@@ -3154,7 +3158,7 @@ export lemma nth_unit c m x : c~Context, m~Model, x~Term, has_value c m (nth_uni
         have eval_is c m (nth_unit_atom x)
         have nth_unit_value (level AsGiven c m m.fuel) AsGiven c m [] [] x
 
-lemma nth_unit_value low mode c m env senv x : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma nth_unit_value low mode c m env senv x : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                senv~List Sort, x~Term
     ensures match value low mode c m env senv (nth_unit_atom x)
         Ok v  -> v == Truth True
@@ -3183,7 +3187,7 @@ export lemma nth_left c m xs x i : c~Context, m~Model, xs~List Term, x~Term, i~T
             Ok v  -> have eval c m t == Ok v
             Err _ -> auto
 
-lemma nth_left_value low mode c m env senv xs x i : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma nth_left_value low mode c m env senv xs x i : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                     senv~List Sort, xs~List Term, x~Term, i~Term, list.head xs == Some x
     ensures match (value low mode c m env senv (nth_from_atom i), value low mode c m env senv (nth_below_atom x i),
                    value low mode c m env senv (nth_left_atom xs x i))
@@ -3211,7 +3215,7 @@ lemma nth_left_value low mode c m env senv xs x i : low~Lower, mode~Mode, c~Cont
 
 # Where `(<= 0 i)` and `(< i (seq.len x))` are true, `i` and `x` have
 # values, the index inside `x`'s items.
-lemma bounds_value low mode c m env senv x i : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma bounds_value low mode c m env senv x i : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                senv~List Sort, x~Term, i~Term
     ensures match (value low mode c m env senv (nth_from_atom i), value low mode c m env senv (nth_below_atom x i))
         (Ok (Truth True), Ok (Truth True)) ->
@@ -3227,7 +3231,7 @@ lemma bounds_value low mode c m env senv x i : low~Lower, mode~Mode, c~Context, 
 
 # Where the first part or the rest has no items, or the index no integer,
 # the equality has no value or the bounds aren't both true.
-lemma nth_left_failed low mode c m env senv y rest i : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma nth_left_failed low mode c m env senv y rest i : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                        senv~List Sort, y~Term, rest~List Term, i~Term
     ensures match (items (value low mode c m env senv y), concat_all (values low mode c m env senv rest),
                    as_int (value low mode c m env senv i))
@@ -3245,7 +3249,7 @@ lemma nth_left_failed low mode c m env senv y rest i : low~Lower, mode~Mode, c~C
         have app_value low mode c m env senv (Prim Eq) [nth_of (App (Prim SeqConcat) (y :: rest)) i, nth_of y i]
 
 # A concatenation's items are its first part's, then the rest's.
-lemma concat_items low mode c m env senv y rest ys zs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma concat_items low mode c m env senv y rest ys zs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                         senv~List Sort, y~Term, rest~List Term, ys~List Value, zs~List Value,
                                                         items (value low mode c m env senv y) == Ok ys,
                                                         concat_all (values low mode c m env senv rest) == Ok zs
@@ -3254,7 +3258,7 @@ lemma concat_items low mode c m env senv y rest ys zs : low~Lower, mode~Mode, c~
         have app_value low mode c m env senv (Prim SeqConcat) (y :: rest)
 
 # Inside its items, `(seq.nth s i)` is the element there.
-lemma nth_in low mode c m env senv s i ys n : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma nth_in low mode c m env senv s i ys n : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                               senv~List Sort, s~Term, i~Term, ys~List Value, n~Int,
                                               items (value low mode c m env senv s) == Ok ys,
                                               as_int (value low mode c m env senv i) == Ok n, 0 <= n, n < list.length ys
