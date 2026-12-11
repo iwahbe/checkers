@@ -444,23 +444,19 @@ lemma list_from_has j m : j~k, m~Map k v
                 have has_lookup j rest
             None                -> have list.from m == []
 
-# The pairs of a map are in increasing order of their keys, each key once.
+# The keys of a map's pairs are in strictly increasing order.
 export lemma list_from_sorted m : m~Map k v
-    ensures list.sorted (list.keys (list.from m)) and list.unique (list.keys (list.from m))
+    ensures list.sorted_by (\a b -> a < b) (list.keys (list.from m))
     proof
         decreasing size m
         match Seq.uncons m
             Some ((x, d), rest) ->
                 have list.from m == (x, d) :: list.from rest
                 have list_from_sorted rest
-                have list_from_has x rest
-                have uncons_lookup x m
-                have refl x
                 match list.keys (list.from rest)
                     y :: _ ->
                         have list_from_has y rest
                         have uncons_lookup y m
-                        have total x y
                     []     -> auto
             None                -> auto
 

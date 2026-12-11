@@ -27,7 +27,7 @@ lemma grows key d m : key~k, d~v, m~Map k v, not (has key m)
         have map.len_insert key d m
 
 lemma in_order m : m~Map k v
-    ensures list.sorted (list.keys (list.from m))
+    ensures list.sorted_by (\a b -> a < b) (list.keys (list.from m))
     proof
         have map.list_from_sorted m
 
