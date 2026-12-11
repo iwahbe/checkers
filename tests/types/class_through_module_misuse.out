@@ -1,4 +1,4 @@
-error[E0287]: a dictionary of class `sized.Sized` is built only by an instance
+error[E0287]: class `sized.Sized` isn't a value: only an instance gives its functions
   --> class_through_module_misuse.ck:10:13
    |
 10 |     let d = sized.Sized
