@@ -66,6 +66,15 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
             d += &format!("ty {i} {kind} {}\n", unboxed.as_deref().unwrap_or("-"));
         }
     }
+    // The order a type takes its arguments in, where it isn't their order
+    // (§9.8: a header's dictionary right after what its clause mentions),
+    // so a type constructor applied at run time gets its argument where
+    // the type keeps it.
+    for (i, t) in g.tys.iter().enumerate() {
+        if !t.order.is_empty() {
+            d += &format!("order {i} {}\n", t.order.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(" "));
+        }
+    }
     for n in &p.names {
         d += &format!("def {n}\n");
     }

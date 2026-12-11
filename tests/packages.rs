@@ -254,8 +254,8 @@ fn ckc(w: &World, dir: &str, args: &[&str]) -> Output {
 #[test]
 fn ckc_package_flags_and_messages() {
     let w = World::new("ckc");
-    w.write("lib/a.ck", "module wrong\n");
-    w.write("lib/b.ck", "module b\n\nimport lib.c\nimport nothing\n");
+    w.write("lib/a.ck", "module wrong\n\nexport fn one -> n : n~Nat\n    1\n");
+    w.write("lib/b.ck", "module b\n\nimport lib.c\nimport nothing\n\nexport fn two -> n : n~Nat\n    2\n");
     w.write("prog/p.ck", "module p\n\nimport lib.a\nimport lib.b\n");
     let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
     assert_eq!(out.status.code(), Some(1));

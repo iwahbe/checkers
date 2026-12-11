@@ -1,0 +1,164 @@
+$ ckc doc tests/doc/hidden_module/instance_only.ck
+-- stdout
+{"kind":"module","name":"instance_only","doc":"An instance of `Pick` at `Int`.","public":true}
+{"kind":"import","module":"shown","as":"shown","names":["Pick"]}
+-- stderr
+-- exit 0
+$ ckc doc tests/doc/hidden_module/internal_only.ck
+-- stdout
+{"kind":"module","name":"internal_only","doc":"Only for this package's modules.","public":false}
+{"kind":"private","name":"two"}
+-- stderr
+-- exit 0
+$ ckc doc tests/doc/hidden_module/shown.ck
+-- stdout
+{"kind":"module","name":"shown","doc":"Exports a function and a class.","public":true}
+{"kind":"decl","what":"fn","name":"one","line":5,"signature":"export fn one -> n : n~Nat","doc":"One.","items":[]}
+{"kind":"decl","what":"class","name":"Pick","line":9,"signature":"export class Pick a","doc":"A value of a type.","items":[{"name":"pick","signature":"fn pick -> r : r~a","doc":null}]}
+-- stderr
+-- exit 0
+$ checkers doc tests/doc/hidden_module -o OUT
+-- stdout
+-- stderr
+-- exit 0
+== OUT/hidden_module/index.html
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Package hidden_module · Checkers</title>
+<link rel="alternate" type="text/markdown" href="index.md">
+<link rel="describedby" href="../../llms.txt">
+<style>:root{--fg:#1d1f21;--muted:#5c6166;--bg:#fdfdfc;--panel:#f3f2ee;--line:#dedcd5;--accent:#8a3324;--kw:#8a3324;--ty:#1f5f8b;--st:#3d6b2e;--nu:#7a4f9a;--co:#7c7f84}@media (prefers-color-scheme:dark){:root{--fg:#e6e4df;--muted:#a3a19b;--bg:#17181a;--panel:#212226;--line:#34363b;--accent:#e08a6f;--kw:#e08a6f;--ty:#7fb4dd;--st:#a3c98b;--nu:#c9a3e0;--co:#8b8e94}}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}header{border-bottom:1px solid var(--line);padding:12px 16px}header nav{max-width:820px;margin:0 auto;display:flex;gap:18px;align-items:baseline;flex-wrap:wrap}.wide header nav{max-width:1160px}header a{color:var(--fg);text-decoration:none}header .home{font-weight:700}header .end{margin-left:auto;display:flex;gap:12px;align-items:center}header .stars{display:inline-flex;align-items:center;gap:6px;font-size:14px;line-height:1.4;padding:2px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}header .stars:hover{border-color:var(--accent)}header .stars .n{font-variant-numeric:tabular-nums;color:var(--muted)}header .stars .n:empty{display:none}header select{font:inherit;font-size:14px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:1px 4px}main{max-width:820px;margin:0 auto;padding:16px 16px 64px}.layout{max-width:1160px;margin:0 auto;display:grid;grid-template-columns:240px minmax(0,1fr)}.layout main{max-width:none;margin:0;min-width:0;padding-left:32px}nav.side{position:sticky;top:0;align-self:start;max-height:100vh;overflow-y:auto;padding:24px 16px;font-size:14px;border-right:1px solid var(--line)}nav.side .crumb{font:600 15px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin-bottom:12px}nav.side ul{list-style:none;margin:0;padding:0}nav.side li{margin:3px 0}nav.side li a{color:var(--fg);text-decoration:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}nav.side li a:hover{color:var(--accent)}nav.side .kind{color:var(--muted)}nav.side ul.pages li a{font-family:inherit}nav.side ul.pages li.here a{font-weight:600}@media (max-width:760px){.layout{display:block}.layout main{padding-left:16px}nav.side{position:static;max-height:none;border-right:0;border-bottom:1px solid var(--line);padding:16px}nav.side ul{display:flex;flex-wrap:wrap;gap:2px 16px}nav.side li{margin:0}}h1,h2,h3{line-height:1.25;margin:1.6em 0 .5em}h1{font-size:2em;margin-top:.6em}h2{font-size:1.4em;border-bottom:1px solid var(--line);padding-bottom:.2em}h3{font-size:1.15em}a{color:var(--accent)}code{font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}:not(pre)>code{background:var(--panel);padding:.1em .3em;border-radius:4px}pre{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 14px;overflow-x:auto}pre code{white-space:pre}pre a{color:inherit;text-decoration:none}pre a:hover{text-decoration:underline}pre.output{background:var(--bg);border-style:dashed;margin-top:-.6em}pre.fails{border-left:3px solid var(--accent)}.kw{color:var(--kw);font-weight:600}.ty{color:var(--ty)}.st{color:var(--st)}.nu{color:var(--nu)}.co{color:var(--co);font-style:italic}table{border-collapse:collapse;display:block;overflow-x:auto}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}th{background:var(--panel)}blockquote{margin:1em 0;padding:0 1em;border-left:3px solid var(--line);color:var(--muted)}</style>
+</head>
+<body class="wide">
+<header><nav><a class="home" href="../../index.html">Checkers</a><a href="../../tour.html">Tour</a><a href="../../reference/index.html">Reference</a><a href="../../docs/latest/std/index.html">Packages</a><span class="end"><a class="stars" href="https://github.com/iwahbe/checkers" title="The repository on GitHub"><span aria-hidden="true">★</span><span>Star</span><span class="n"></span></a></span></nav></header>
+<div class="layout">
+<nav class="side">
+<div class="crumb"><a href="index.html">hidden_module</a></div>
+<ul>
+<li><a href="instance_only.html">instance_only</a></li>
+<li><a href="shown.html">shown</a></li>
+</ul>
+</nav>
+<main>
+<h1 id="package-hidden_module">Package <code>hidden_module</code></h1>
+<h2 id="modules">Modules</h2>
+<table>
+<thead>
+<tr><th>Module</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><a href="instance_only.html">instance_only</a></td><td>An instance of <code>Pick</code> at <code>Int</code>.</td></tr>
+<tr><td><a href="shown.html">shown</a></td><td>Exports a function and a class.</td></tr>
+</tbody>
+</table>
+</main>
+</div>
+<script>(function(){var n=document.querySelector('header .stars .n');if(!n)return;function show(c){n.textContent=c>=1000?(c/1000).toFixed(1).replace(/\.0$/,'')+'k':String(c)}var k='checkers-stars';try{var s=JSON.parse(localStorage.getItem(k)||'null');if(s&&Date.now()-s.t<3600000){show(s.c);return}}catch(e){}fetch('https://api.github.com/repos/iwahbe/checkers').then(function(r){return r.ok?r.json():null}).then(function(j){if(!j||typeof j.stargazers_count!=='number')return;show(j.stargazers_count);try{localStorage.setItem(k,JSON.stringify({c:j.stargazers_count,t:Date.now()}))}catch(e){}}).catch(function(){})})();</script>
+</body>
+</html>
+== OUT/hidden_module/index.md
+# Package `hidden_module`
+
+## Modules
+
+| Module | Description |
+|---|---|
+| [instance_only](instance_only.md) | An instance of `Pick` at `Int`. |
+| [shown](shown.md) | Exports a function and a class. |
+== OUT/hidden_module/instance_only.html
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Module instance_only · Checkers</title>
+<link rel="alternate" type="text/markdown" href="instance_only.md">
+<link rel="describedby" href="../../llms.txt">
+<style>:root{--fg:#1d1f21;--muted:#5c6166;--bg:#fdfdfc;--panel:#f3f2ee;--line:#dedcd5;--accent:#8a3324;--kw:#8a3324;--ty:#1f5f8b;--st:#3d6b2e;--nu:#7a4f9a;--co:#7c7f84}@media (prefers-color-scheme:dark){:root{--fg:#e6e4df;--muted:#a3a19b;--bg:#17181a;--panel:#212226;--line:#34363b;--accent:#e08a6f;--kw:#e08a6f;--ty:#7fb4dd;--st:#a3c98b;--nu:#c9a3e0;--co:#8b8e94}}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}header{border-bottom:1px solid var(--line);padding:12px 16px}header nav{max-width:820px;margin:0 auto;display:flex;gap:18px;align-items:baseline;flex-wrap:wrap}.wide header nav{max-width:1160px}header a{color:var(--fg);text-decoration:none}header .home{font-weight:700}header .end{margin-left:auto;display:flex;gap:12px;align-items:center}header .stars{display:inline-flex;align-items:center;gap:6px;font-size:14px;line-height:1.4;padding:2px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}header .stars:hover{border-color:var(--accent)}header .stars .n{font-variant-numeric:tabular-nums;color:var(--muted)}header .stars .n:empty{display:none}header select{font:inherit;font-size:14px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:1px 4px}main{max-width:820px;margin:0 auto;padding:16px 16px 64px}.layout{max-width:1160px;margin:0 auto;display:grid;grid-template-columns:240px minmax(0,1fr)}.layout main{max-width:none;margin:0;min-width:0;padding-left:32px}nav.side{position:sticky;top:0;align-self:start;max-height:100vh;overflow-y:auto;padding:24px 16px;font-size:14px;border-right:1px solid var(--line)}nav.side .crumb{font:600 15px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin-bottom:12px}nav.side ul{list-style:none;margin:0;padding:0}nav.side li{margin:3px 0}nav.side li a{color:var(--fg);text-decoration:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}nav.side li a:hover{color:var(--accent)}nav.side .kind{color:var(--muted)}nav.side ul.pages li a{font-family:inherit}nav.side ul.pages li.here a{font-weight:600}@media (max-width:760px){.layout{display:block}.layout main{padding-left:16px}nav.side{position:static;max-height:none;border-right:0;border-bottom:1px solid var(--line);padding:16px}nav.side ul{display:flex;flex-wrap:wrap;gap:2px 16px}nav.side li{margin:0}}h1,h2,h3{line-height:1.25;margin:1.6em 0 .5em}h1{font-size:2em;margin-top:.6em}h2{font-size:1.4em;border-bottom:1px solid var(--line);padding-bottom:.2em}h3{font-size:1.15em}a{color:var(--accent)}code{font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}:not(pre)>code{background:var(--panel);padding:.1em .3em;border-radius:4px}pre{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 14px;overflow-x:auto}pre code{white-space:pre}pre a{color:inherit;text-decoration:none}pre a:hover{text-decoration:underline}pre.output{background:var(--bg);border-style:dashed;margin-top:-.6em}pre.fails{border-left:3px solid var(--accent)}.kw{color:var(--kw);font-weight:600}.ty{color:var(--ty)}.st{color:var(--st)}.nu{color:var(--nu)}.co{color:var(--co);font-style:italic}table{border-collapse:collapse;display:block;overflow-x:auto}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}th{background:var(--panel)}blockquote{margin:1em 0;padding:0 1em;border-left:3px solid var(--line);color:var(--muted)}</style>
+</head>
+<body class="wide">
+<header><nav><a class="home" href="../../index.html">Checkers</a><a href="../../tour.html">Tour</a><a href="../../reference/index.html">Reference</a><a href="../../docs/latest/std/index.html">Packages</a><span class="end"><a class="stars" href="https://github.com/iwahbe/checkers" title="The repository on GitHub"><span aria-hidden="true">★</span><span>Star</span><span class="n"></span></a></span></nav></header>
+<div class="layout">
+<nav class="side">
+<div class="crumb"><a href="index.html">hidden_module</a> · instance_only</div>
+<ul>
+</ul>
+</nav>
+<main>
+<h1 id="module-instance_only">Module <code>instance_only</code></h1>
+<p>An instance of <code>Pick</code> at <code>Int</code>.</p>
+<p>It exports nothing.</p>
+</main>
+</div>
+<script>(function(){var n=document.querySelector('header .stars .n');if(!n)return;function show(c){n.textContent=c>=1000?(c/1000).toFixed(1).replace(/\.0$/,'')+'k':String(c)}var k='checkers-stars';try{var s=JSON.parse(localStorage.getItem(k)||'null');if(s&&Date.now()-s.t<3600000){show(s.c);return}}catch(e){}fetch('https://api.github.com/repos/iwahbe/checkers').then(function(r){return r.ok?r.json():null}).then(function(j){if(!j||typeof j.stargazers_count!=='number')return;show(j.stargazers_count);try{localStorage.setItem(k,JSON.stringify({c:j.stargazers_count,t:Date.now()}))}catch(e){}}).catch(function(){})})();</script>
+</body>
+</html>
+== OUT/hidden_module/instance_only.md
+# Module `instance_only`
+
+An instance of `Pick` at `Int`.
+
+It exports nothing.
+== OUT/hidden_module/shown.html
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Module shown · Checkers</title>
+<link rel="alternate" type="text/markdown" href="shown.md">
+<link rel="describedby" href="../../llms.txt">
+<style>:root{--fg:#1d1f21;--muted:#5c6166;--bg:#fdfdfc;--panel:#f3f2ee;--line:#dedcd5;--accent:#8a3324;--kw:#8a3324;--ty:#1f5f8b;--st:#3d6b2e;--nu:#7a4f9a;--co:#7c7f84}@media (prefers-color-scheme:dark){:root{--fg:#e6e4df;--muted:#a3a19b;--bg:#17181a;--panel:#212226;--line:#34363b;--accent:#e08a6f;--kw:#e08a6f;--ty:#7fb4dd;--st:#a3c98b;--nu:#c9a3e0;--co:#8b8e94}}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}header{border-bottom:1px solid var(--line);padding:12px 16px}header nav{max-width:820px;margin:0 auto;display:flex;gap:18px;align-items:baseline;flex-wrap:wrap}.wide header nav{max-width:1160px}header a{color:var(--fg);text-decoration:none}header .home{font-weight:700}header .end{margin-left:auto;display:flex;gap:12px;align-items:center}header .stars{display:inline-flex;align-items:center;gap:6px;font-size:14px;line-height:1.4;padding:2px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}header .stars:hover{border-color:var(--accent)}header .stars .n{font-variant-numeric:tabular-nums;color:var(--muted)}header .stars .n:empty{display:none}header select{font:inherit;font-size:14px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:1px 4px}main{max-width:820px;margin:0 auto;padding:16px 16px 64px}.layout{max-width:1160px;margin:0 auto;display:grid;grid-template-columns:240px minmax(0,1fr)}.layout main{max-width:none;margin:0;min-width:0;padding-left:32px}nav.side{position:sticky;top:0;align-self:start;max-height:100vh;overflow-y:auto;padding:24px 16px;font-size:14px;border-right:1px solid var(--line)}nav.side .crumb{font:600 15px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin-bottom:12px}nav.side ul{list-style:none;margin:0;padding:0}nav.side li{margin:3px 0}nav.side li a{color:var(--fg);text-decoration:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}nav.side li a:hover{color:var(--accent)}nav.side .kind{color:var(--muted)}nav.side ul.pages li a{font-family:inherit}nav.side ul.pages li.here a{font-weight:600}@media (max-width:760px){.layout{display:block}.layout main{padding-left:16px}nav.side{position:static;max-height:none;border-right:0;border-bottom:1px solid var(--line);padding:16px}nav.side ul{display:flex;flex-wrap:wrap;gap:2px 16px}nav.side li{margin:0}}h1,h2,h3{line-height:1.25;margin:1.6em 0 .5em}h1{font-size:2em;margin-top:.6em}h2{font-size:1.4em;border-bottom:1px solid var(--line);padding-bottom:.2em}h3{font-size:1.15em}a{color:var(--accent)}code{font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}:not(pre)>code{background:var(--panel);padding:.1em .3em;border-radius:4px}pre{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 14px;overflow-x:auto}pre code{white-space:pre}pre a{color:inherit;text-decoration:none}pre a:hover{text-decoration:underline}pre.output{background:var(--bg);border-style:dashed;margin-top:-.6em}pre.fails{border-left:3px solid var(--accent)}.kw{color:var(--kw);font-weight:600}.ty{color:var(--ty)}.st{color:var(--st)}.nu{color:var(--nu)}.co{color:var(--co);font-style:italic}table{border-collapse:collapse;display:block;overflow-x:auto}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}th{background:var(--panel)}blockquote{margin:1em 0;padding:0 1em;border-left:3px solid var(--line);color:var(--muted)}</style>
+</head>
+<body class="wide">
+<header><nav><a class="home" href="../../index.html">Checkers</a><a href="../../tour.html">Tour</a><a href="../../reference/index.html">Reference</a><a href="../../docs/latest/std/index.html">Packages</a><span class="end"><a class="stars" href="https://github.com/iwahbe/checkers" title="The repository on GitHub"><span aria-hidden="true">★</span><span>Star</span><span class="n"></span></a></span></nav></header>
+<div class="layout">
+<nav class="side">
+<div class="crumb"><a href="index.html">hidden_module</a> · shown</div>
+<ul>
+<li><a href="#fn-one"><span class="kind">fn</span> one</a></li>
+<li><a href="#class-pick"><span class="kind">class</span> Pick</a></li>
+</ul>
+</nav>
+<main>
+<h1 id="module-shown">Module <code>shown</code></h1>
+<p>Exports a function and a class.</p>
+<h2 id="fn-one">fn <code>one</code></h2>
+<pre><code class="language-checkers"><span class="kw">fn</span> one -&gt; n : n~<span class="ty">Nat</span>
+</code></pre>
+<p>One.</p>
+<h2 id="class-pick">class <code>Pick</code></h2>
+<pre><code class="language-checkers"><span class="kw">class</span> <a href="#class-pick"><span class="ty">Pick</span></a> a
+    <span class="kw">fn</span> pick -&gt; r : r~a
+</code></pre>
+<p>A value of a type.</p>
+</main>
+</div>
+<script>(function(){var n=document.querySelector('header .stars .n');if(!n)return;function show(c){n.textContent=c>=1000?(c/1000).toFixed(1).replace(/\.0$/,'')+'k':String(c)}var k='checkers-stars';try{var s=JSON.parse(localStorage.getItem(k)||'null');if(s&&Date.now()-s.t<3600000){show(s.c);return}}catch(e){}fetch('https://api.github.com/repos/iwahbe/checkers').then(function(r){return r.ok?r.json():null}).then(function(j){if(!j||typeof j.stargazers_count!=='number')return;show(j.stargazers_count);try{localStorage.setItem(k,JSON.stringify({c:j.stargazers_count,t:Date.now()}))}catch(e){}}).catch(function(){})})();</script>
+</body>
+</html>
+== OUT/hidden_module/shown.md
+# Module `shown`
+
+Exports a function and a class.
+
+## fn `one`
+
+```checkers,ignore
+fn one -> n : n~Nat
+```
+
+One.
+
+## class `Pick`
+
+```checkers,ignore
+class Pick a
+    fn pick -> r : r~a
+```
+
+A value of a type.
+

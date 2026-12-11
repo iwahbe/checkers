@@ -2,8 +2,9 @@
 //! `checkers doc`. From the syntax tree alone, so a module with type errors
 //! still has documentation:
 //!
-//! - `{"kind":"module","name":…,"doc":…}`: its name and description (the
-//!   comment that opens the file);
+//! - `{"kind":"module","name":…,"doc":…,"public":…}`: its name, description (the
+//!   comment that opens the file) and whether it gives another package
+//!   something (an `export` declaration or an instance, SPEC §6 rule 11);
 //! - `{"kind":"import","module":…,"as":…,"names":[…]}` for each import: the
 //!   name the module is used by, and the names it brings in unqualified;
 //! - `{"kind":"decl","what":…,"name":…,"line":…,"signature":…,"doc":…,"items":[…]}`
@@ -152,7 +153,12 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str) -> Vec<String> {
     let name = module.name.as_ref().map(|q| q.dotted()).unwrap_or_else(|| fallback_name.to_string());
     let line_of = |at: usize| text[..at.min(text.len())].matches('\n').count() + 1;
     let mut out =
-        vec![format!(r#"{{"kind":"module","name":{},"doc":{}}}"#, json::string(&name), string_or_null(module_doc(text)))];
+        vec![format!(
+            r#"{{"kind":"module","name":{},"doc":{},"public":{}}}"#,
+            json::string(&name),
+            string_or_null(module_doc(text)),
+            crate::elab::stdlib::gives_others(module)
+        )];
     for i in &module.imports {
         let path = i.path.dotted();
         let used_as = match &i.alias {
