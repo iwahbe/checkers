@@ -3627,7 +3627,7 @@ impl Elab {
                 self.err(
                     Diagnostic::error("E0375", format!("class `{me}` holds itself through the clauses on its parameters"), at)
                         .with_label(how)
-                        .with_help("a class's dictionary holds its clauses' dictionaries, so they can't lead back to it; remove one of the clauses"),
+                        .with_help("a class brings the classes its clauses name, so they can't lead back to it; remove one of the clauses"),
                 );
                 if let Some(d) = self.class_defs.get_mut(&tid) {
                     d.supers.clear();
@@ -5149,7 +5149,7 @@ impl Elab {
     fn dict_built_error(&mut self, tid: TyId, span: Span) {
         let name = self.named_ty(tid);
         self.err(
-            Diagnostic::error("E0287", format!("a dictionary of class `{name}` is built only by an instance"), span)
+            Diagnostic::error("E0287", format!("class `{name}` isn't a value: only an instance gives its functions"), span)
                 .with_help(format!("declare `instance {name} …`; its functions' bodies and lemmas' proofs are checked there")),
         );
     }
