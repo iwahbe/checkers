@@ -81,8 +81,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0260` | a `check` is false |
 | `E0261` | a `check` stopped with a run-time error |
 | `E0262` | a refinement gained through a type argument of an existing value (`List Int` as `List Nat`) |
-| `E0263` | `==` or `!=` on functions, or on values that may contain them |
-| `E0264` | a generic function that compares its type parameter's values given a function type |
+| `E0263` | `==` or `!=` on values that may not compare: functions, values that may contain them, a type without `Eq` |
 | `E0270` | a `comptime` argument that depends on a run-time value |
 | `E0271` | a function with `comptime` parameters not called with all its arguments |
 | `E0272` | `comptime` on a `partial` function or a lemma |
@@ -94,7 +93,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0284` | no instance of a class for a type |
 | `E0285` | which instance to use can't be decided: the type isn't known there |
 | `E0286` | an instance for a type of the wrong kind |
-| `E0287` | a class's dictionary built other than by an instance |
+| `E0287` | a class used as a value |
 | `E0289` | `forall` outside a named precondition or a lemma's `ensures`, or in a negative place |
 | `E0290` | `have` with the wrong number of values for a `forall`'s variables |
 | `E0291` | a class's type (`C.Name`) without the types it is for |
@@ -103,6 +102,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0294` | a type equation a use doesn't meet (`first_byte` needs `Seq.Elem s == U8`, but `s` is `String`), a constructor that builds another type than expected, or a type written with arguments its header's equation doesn't hold of |
 | `E0295` | a type equation that makes a type contain itself (`t == List t`) |
 | `E0296` | a type equation that mentions the result: it can only be assumed, not promised |
+| `E0297` | an import of a module that gives the importing module nothing: no declaration it can see, and no instance |
 
 ## Termination
 
@@ -135,12 +135,15 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0365` | an instance member with other parameters than the class's, or a signature of its own whose types aren't the class's, up to refinement |
 | `E0366` | `main`'s signature isn't `args~List Bytes, sys~System, code~Io ExitCode` |
 | `E0367` | a recursive type has no values: every constructor needs a value of the type |
-| `E0368` | a function or lemma of a class of several parameters whose parameters' types don't mention one of them, and which doesn't take it as a `ghost Type` parameter |
-| `E0369` | a class's function or lemma with a parameter, or a result, named like the class's parameter (except a parameter of type `ghost Type`, which is the class's parameter passed explicitly) |
+| `E0368` | a function or lemma of a class whose parameters' types don't mention one of the class's parameters, and which doesn't take it explicitly (`t~ghost Type`, `f~ghost (Type -> Type)` for a type constructor) |
+| `E0369` | a class's function or lemma with a parameter, or a result, named like the class's parameter (except a `ghost` parameter at a kind, `ghost Type` or `ghost (Type -> Type)`, which is the class's parameter passed explicitly) |
 | `E0370` | a constraint on a class's type that isn't a clause of the type itself (`Ord Item`) or a predicate on one named value of it (`u~Unit, …`) |
 | `E0371` | an instance function's own signature that doesn't refine the class's: a precondition the class's don't imply, or a postcondition of the class's it doesn't promise |
 | `E0372` | typings of one name that don't combine: their base types differ (`x~Int, x~Bool`), or one has a refinement inside it and they aren't the same type (`xs~List Int, xs~List Nat`) |
 | `E0373` | a class clause in a type's header whose types mention none of the type's parameters (`record Box a : Ord Int`) |
+| `E0374` | a declaration's interface names a declaration less visible than it: an `export fn` whose signature names a private type, a precondition calling a private function, an exported record's field of an `internal` type |
+| `E0375` | a class that holds itself through the clauses on its parameters (`class Left a : Right a` with `class Right a : Left a`, or `class Selfish a : Selfish a`) |
+| `E0376` | a class's function or lemma taking the class's parameter at another kind than its own: as a `ghost Type` when the class applies it to types (`f` in `f a`), so it isn't a `Type`, or a `Type` as `ghost (Type -> Type)` |
 
 ## Usage: resources and `ghost`
 
@@ -180,6 +183,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `W022` | an arm or branch no value reaches: the facts there contradict each other |
 | `W023` | a constructor nothing reachable builds |
 | `W024` | a field nothing reachable reads |
+| `W025` | an `instance Eq` for a type that isn't abstract: its fields already give it `Eq` |
 | `W030` | a documentation link that names nothing |
 | `W031` | a documentation link to something that isn't exported |
 | `W032` | a diagnostic in a documentation code block |

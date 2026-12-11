@@ -120,6 +120,26 @@ pub fn exporters(name: &str) -> Vec<String> {
     out
 }
 
+/// Whether a module whose syntax tree is `m` gives another package
+/// something to import: an `export` declaration or an instance (§6 rule 11).
+pub fn gives_others(m: &crate::syntax::ast::Module) -> bool {
+    use crate::syntax::ast::{DeclKind, Export};
+    m.decls.iter().any(|d| (d.export != Export::No && !d.internal) || matches!(d.kind, DeclKind::Instance { .. }))
+}
+
+/// The standard-library modules listed to a module of package `pkg`
+/// (§6 rule 11): every one within `std`; elsewhere those that give
+/// another package something.
+pub fn modules_for(pkg: &str) -> Vec<String> {
+    let all = modules();
+    if pkg == "std" {
+        return all;
+    }
+    all.into_iter()
+        .filter(|m| source(m).is_some_and(|text| gives_others(&crate::syntax::parse_module(&text).0)))
+        .collect()
+}
+
 /// Every standard-library module, sorted by name.
 pub fn modules() -> Vec<String> {
     fn walk(base: &std::path::Path, d: &std::path::Path, out: &mut Vec<String>) {
@@ -240,7 +260,7 @@ impl Elab {
         }
         if broken {
             // Its errors are reported; importers see an empty module.
-            self.modules.insert(key.to_string(), super::ModuleInfo { name: key.to_string(), ..Default::default() });
+            self.modules.insert(key.to_string(), super::ModuleInfo { name: key.to_string(), broken: true, ..Default::default() });
             return true;
         }
         self.require_declared(key, declared, &m);

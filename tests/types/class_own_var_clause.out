@@ -1,0 +1,8 @@
+error[E0284]: no instance of `Ord` for `u`
+  --> class_own_var_clause.ck:12:12
+   |
+12 |         if le x y then x else y
+   |            ^^ `u` is a type parameter
+   = help: add `Ord u` to `pick`'s signature in class `Pick`
+
+class_own_var_clause.ck: 1 error, 0 warnings

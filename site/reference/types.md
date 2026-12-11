@@ -124,7 +124,7 @@ fn checked b -> r : b~Bytes, r~Option String
 
 ### Arrays
 
-`Array a` is an immutable sequence with constant-time length and indexing. `len a` is its length; `a[i]` is its element `i` and needs `i < len a` proven (indices are `Nat`s, so `i >= 0` is given). `a ++ b` joins two arrays. `std.array` builds and transforms them (`from_list`, `init`, `map`, `set`, `slice`, …).
+`Array a` is an immutable sequence with constant-time length and indexing. `len a` is its length; `a[i]` is its element `i` and needs `i < len a` proven (indices are `Nat`s, so `i >= 0` is given). `a ++ b` joins two arrays. `std.array` builds and transforms them (`from`, `init`, `map`, `set`, `slice`, …).
 
 `Bytes` is `Array U8`, written `b"…"`. Arrays of fixed-width numbers (`U8`, `I32`, `U64`, …), of `Char`s and of `Bool`s are stored packed, one to eight bytes per element; any other element takes a machine word.
 
@@ -134,7 +134,7 @@ import std.array
 fn last xs -> x : xs~Array Int, len xs > 0, x~Int
     xs[len xs - 1]
 
-check last (array.from_list [1, 2, 3]) == 3
+check last (array.from [1, 2, 3]) == 3
 check b"hi"[0] == 'h'
 ```
 
@@ -300,6 +300,7 @@ A `comptime` parameter must be known when the program is compiled; calls with it
 The prelude is in scope in every module. Besides the types above, it has:
 
 - the function `not` on `Bool`;
+- the function `the t x`, which is `x` as a value of type `t`: it gives a value whose type nothing else tells its type, as `the (Option Int) None` does ([Classes](classes.md#classes-of-several-types));
 - `len e`, the length of a `String` (in characters), an `Array` or a `List`: a built-in operator written like a function, which must be applied (E0214) and can't be passed as a value (write `\x -> len x`);
 - the classes `Ord`, `Add`, `Sub`, `Mul`, `Neg`, `Monoid` and `Functor`, with their instances for its types ([Classes](classes.md#the-prelude-s-classes));
 - the operators, whose meanings are in [Expressions](expressions.md#operators).

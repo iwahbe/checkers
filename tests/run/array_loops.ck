@@ -24,7 +24,7 @@ fn total xs i acc -> r : xs~Array Int, i~Nat, i <= len xs, acc~Int, r~Int
     if i < len xs then total xs (i + 1) (acc + xs[i]) else acc
 
 # The first index from `i` holding `x`, or `len xs`: at a type parameter.
-fn find_from xs x i -> r : xs~Array a, x~a, i~Nat, i <= len xs, r~Nat
+fn find_from xs x i -> r : Eq a, xs~Array a, x~a, i~Nat, i <= len xs, r~Nat
     decreasing len xs - i
     if i < len xs and not (xs[i] == x) then find_from xs x (i + 1) else i
 
@@ -60,13 +60,13 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         line (differ xs xs 0) term
         line (differ (bytes.slice xs 2 8) (bytes.slice ys 2 8) 0) term
         line (differ b"" ys 0) term
-        line (total (blackbox (array.from_list [1, 2, 3, 40000000000000000000])) 0 0) term
-        line (total (blackbox (array.slice (array.from_list [5, 6, 7, 8]) 1 3)) 0 0) term
+        line (total (blackbox (array.from [1, 2, 3, 40000000000000000000])) 0 0) term
+        line (total (blackbox (array.slice (array.from [5, 6, 7, 8]) 1 3)) 0 0) term
         line (find_from xs 'e' 0) term
-        line (find_from (blackbox (array.from_list [10, 20, 30])) 30 0) term
-        line (find_from (blackbox (array.from_list [True, True, False])) False 0) term
-        line (find_from (blackbox (array.from_list ["a", "b"])) "c" 0) term
-        line (count_short (blackbox (array.from_list ["ab", "word", "three", "x"])) 0 0) term
+        line (find_from (blackbox (array.from [10, 20, 30])) 30 0) term
+        line (find_from (blackbox (array.from [True, True, False])) False 0) term
+        line (find_from (blackbox (array.from ["a", "b"])) "c" 0) term
+        line (count_short (blackbox (array.from ["ab", "word", "three", "x"])) 0 0) term
         line (small_tag (blackbox 0)) term
         line (small_tag (blackbox 1)) term
         line (small_tag (blackbox (-4))) term

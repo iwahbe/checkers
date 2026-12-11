@@ -1,0 +1,18 @@
+error[E0286]: `Functor` is for a type constructor of one parameter, but `Box a` isn't one: its header's clause `Ord v` is about `v`, which `Box a` leaves open
+  --> clause_open.ck:11:18
+   |
+ 8 | enum Box a v : Ord v
+   |                ----- this clause is about `v`
+...
+11 | instance Functor (Box a)
+   |                  ^^^^^^^
+   = help: an instance can leave open only parameters that its type's header clauses don't mention; `Box a` needs `Ord v` for every `v` the class's functions choose
+
+error[E0286]: `Functor` is for a type constructor of one parameter, but `Shared a` isn't one: its header's clause `Ord v` is about `v`, which `Shared a` leaves open
+  --> clause_open.ck:22:18
+   |
+22 | instance Functor (Shared a)
+   |                  ^^^^^^^^^^
+   = help: an instance can leave open only parameters that its type's header clauses don't mention; `Shared a` needs `Ord v` for every `v` the class's functions choose
+
+clause_open.ck: 2 errors, 0 warnings

@@ -25,6 +25,7 @@ replaces 10:33-10:33
   U64                type            export type U64 = n~Nat, n < 18446744073709551616  (documented)
   U8                 type            export type U8 = n~Nat, n < 256  (documented)
   Unit               type            export type Unit = u~()  (documented)
+  View               type            export record View s  (documented)
 == line 13, column 29
 replaces 13:29-13:29
   Point              type            record Point
@@ -48,6 +49,7 @@ replaces 13:29-13:29
   U64                type            export type U64 = n~Nat, n < 18446744073709551616  (documented)
   U8                 type            export type U8 = n~Nat, n < 256  (documented)
   Unit               type            export type Unit = u~()  (documented)
+  View               type            export record View s  (documented)
 == line 16, column 33
 replaces 16:33-16:33
   r                  variable        r : Int
@@ -60,34 +62,52 @@ replaces 16:33-16:33
   third              function        fn third x -> r : x~Int, r~Int,  (documented)
   False              constructor     False  (of `Bool`)
   True               constructor     True  (of `Bool`)
+  at_least           function        fn at_least n xs -> r : n~Nat, xs~s, r~Bool, r == (Seq.len xs >= n)  (documented)
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
   valid_utf8         function        export fn valid_utf8 b -> r : b~Bytes, r~Bool  (documented)
   Add                class           export class Add a  (documented)
+  Applicative        class           export class Applicative f : Functor f  (documented)
   Cons               constructor     Cons x xs : x~a, xs~List a  (of `List`)
+  Eq                 class           export class Eq a  (documented)
   Err                constructor     Err x : x~e  (of `Result`)
   Functor            class           export class Functor f  (documented)
-  Monad              class           export class Monad m  (documented)
+  Monad              class           export class Monad m : Applicative m  (documented)
   Monoid             class           export class Monoid a  (documented)
   Mul                class           export class Mul a  (documented)
   Neg                class           export class Neg a  (documented)
   Nil                constructor     Nil  (of `List`)
   None               constructor     None  (of `Option`)
   Ok                 constructor     Ok x : x~a  (of `Result`)
-  Ord                class           export class Ord a  (documented)
+  Ord                class           export class Ord a : Eq a  (documented)
   Seq                class           export class Seq s  (documented)
   Some               constructor     Some x : x~a  (of `Option`)
   String             constructor     export record String  (documented)
   Sub                class           export class Sub a  (documented)
+  View               constructor     export record View s  (documented)
   add                function        fn add x y -> r : x~a, y~a, r~a
   bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
+  drop               function        export fn drop n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~s, size r <= size xs, Seq.len r + n == Seq.len xs  (documented)
+  drop_until         function        export fn drop_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~s, size r <= size xs  (documented)
+  drop_while         function        export fn drop_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~s, size r <= size xs  (documented)
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
   len                function        
+  map2               function        fn map2 g fa fb -> r : g~(a -> b -> c), fa~f a, fb~f b, r~f c  (documented)
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
-  pure               function        fn pure x -> r : x~a, r~m a  (documented)
+  pure               function        fn pure x -> r : x~a, r~f a  (documented)
+  sequence           function        export fn sequence xs -> r : Applicative m, Seq s, xs~s, Seq.Elem s == m b, r~m (List b)  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
+  split_at           function        fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),  (documented)
+  split_until        function        export fn split_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),  (documented)
+  split_while        function        export fn split_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
+  take               function        export fn take n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~Seq.Piece s, Seq.len r == n  (documented)
+  take_until         function        export fn take_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Seq.Piece s  (documented)
+  take_while         function        export fn take_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Seq.Piece s  (documented)
+  the                function        export transparent fn the t x -> r : t~ghost Type, x~t, r~t, r == x  (documented)
+  traverse           function        transparent fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> f b), xs~s, r~f (List b)  (documented)
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   zero               function        fn zero -> r : r~a
 == line 20, column 10
@@ -115,3 +135,4 @@ replaces 20:10-20:10
   U64                type            export type U64 = n~Nat, n < 18446744073709551616  (documented)
   U8                 type            export type U8 = n~Nat, n < 256  (documented)
   Unit               type            export type Unit = u~()  (documented)
+  View               type            export record View s  (documented)

@@ -39,3 +39,29 @@ fn unknown b r -> s : b~Bool, r~ByParam b, s~String
 # Showing nothing of it is fine.
 fn counted b x -> n : b~Bool, x~(if b then U8 else Int), n~Nat
     len [x]
+
+# A class's function's own type variable: an instance's function may show
+# values of it.
+class Measure t
+    fn measure x y -> n : x~u, y~t, n~Nat
+
+instance Measure Int
+    fn measure x y
+        0
+
+fn measured b x -> n : b~Bool, x~(if b then U8 else Int), n~Nat
+    Measure.measure x 1                         # error E0293
+
+fn measured_through b x -> n : b~Bool, x~(if b then U8 else Int), n~Nat
+    generic_measure x                           # error E0293
+
+fn generic_measure x -> n : x~a, n~Nat
+    Measure.measure x 1
+
+# A type given only when the program runs.
+enum Any
+    AnyOf t v : t~Type, v~t
+
+fn any_shown a -> s : a~Any, s~String
+    match a
+        AnyOf t v -> debug v                    # error E0293

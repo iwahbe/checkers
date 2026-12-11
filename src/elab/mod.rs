@@ -14,6 +14,7 @@ mod decls;
 mod expr;
 mod descr;
 mod eq;
+pub mod exposed;
 mod interval;
 mod join;
 pub use join::shown_fact;
@@ -69,6 +70,11 @@ pub struct ModuleInfo {
     pub qualifiers: HashMap<String, String>,
     /// Qualifiers of imports that failed: their uses are already reported.
     pub failed_imports: HashSet<String>,
+    /// Whether it declares an instance, which every importer is given
+    /// (§6 rule 11).
+    pub has_instances: bool,
+    /// It didn't parse: its errors are reported, and importers see it empty.
+    pub broken: bool,
 }
 
 impl ModuleInfo {
@@ -79,6 +85,17 @@ impl ModuleInfo {
         let (exported, internal) =
             if ty_ns { (&self.exported_types, &self.internal_types) } else { (&self.exported_values, &self.internal_values) };
         exported.contains(name) || same_package && internal.contains(name)
+    }
+
+    /// Whether it gives a module importing it anything (§6 rule 11): a
+    /// declaration that module sees (`same_package`: `internal` ones too),
+    /// or an instance.
+    pub fn gives(&self, same_package: bool) -> bool {
+        self.has_instances
+            || self.broken
+            || !self.exported_types.is_empty()
+            || !self.exported_values.is_empty()
+            || same_package && !(self.internal_types.is_empty() && self.internal_values.is_empty())
     }
 
     /// Whether `name` is `internal` here, as a type (`ty_ns`) or value.
@@ -294,6 +311,11 @@ pub struct Cx {
     /// variables (#635): the goal's fresh values, at which a `forall` in
     /// scope is given (#912).
     pub goal_vars: Vec<usize>,
+    /// The levels of the type variables of polymorphic values being built
+    /// (a dictionary's field for a class's function with type variables of
+    /// its own, §9.8), in order: each call passes their descriptors (§9.11),
+    /// as it does a function's type parameters.
+    pub described: PVec<usize>,
 }
 
 impl Scope for Cx {
@@ -308,6 +330,9 @@ impl Scope for Cx {
     }
     fn count(&self, x: &str) -> usize {
         self.named.get(x).map_or(0, |ls| ls.len())
+    }
+    fn unnamed(&self, level: usize) -> Option<crate::core::Unnamed> {
+        if self.locals[level].name.starts_with('$') { self.names.unnamed(level) } else { None }
     }
 }
 
@@ -357,8 +382,30 @@ impl Cx {
     /// `define`, by term `def` (over the locals before it) whose value is `val`.
     pub fn define_by(&mut self, name: &str, ty: Val, val: Val, mult: Mult, def: Tm) -> usize {
         let l = self.define(name, ty, val, mult);
-        self.locals[l].def = Some(Rc::new(def));
+        let def = Rc::new(def);
+        // One the source doesn't name is shown as its definition.
+        if name.starts_with('$') {
+            self.say_of(l, crate::core::Of::Is(def.clone()));
+        }
+        self.locals[l].def = Some(def);
         l
+    }
+    /// A context of locals only named, `names` (a context's, kept for a
+    /// later message), of no known type or value.
+    pub fn of_names(names: &Names) -> Cx {
+        let mut cx = Cx::default();
+        for n in names.to_vec() {
+            cx.bind(&n, Val::Error, Mult::Zero);
+        }
+        cx.names = names.clone();
+        cx
+    }
+    /// The innermost local, at `l`, names another or is unnamed
+    /// (`crate::core::Of`): how a message shows one the source doesn't name.
+    pub fn say_of(&mut self, l: usize, of: crate::core::Of) {
+        debug_assert_eq!(l + 1, self.lvl());
+        self.names.pop();
+        self.names.push_of(self.locals[l].name.clone(), of);
     }
     pub fn pop(&mut self) {
         let n = self.lvl().saturating_sub(1);
@@ -404,6 +451,9 @@ impl Cx {
         self.locals.truncate(n);
         while self.bound.last().is_some_and(|l| *l >= n) {
             self.bound.pop();
+        }
+        while self.described.last().is_some_and(|l| *l >= n) {
+            self.described.pop();
         }
         // In order of the levels they were added at.
         while self.facts.last().is_some_and(|(l, _)| *l > n) {
@@ -471,6 +521,9 @@ pub struct Deferred {
     pub owner: Option<DefId>,
     /// The type equations that hold there (#209).
     pub givens: Vec<tyeq::Given>,
+    /// The context there, for `==`'s `Eq` (#1274): the dictionaries in
+    /// scope.
+    pub scope: Option<Cx>,
     /// A number literal's context and value: a type it is given later (by a
     /// use of a value holding it, `let xs = [0]` then `xs` as a `List Pos`)
     /// that is a refinement alias is one it must satisfy (§7.1).
@@ -520,7 +573,7 @@ pub enum OpClass {
 }
 
 /// A use of a generic function in compiled code: its type parameters'
-/// arguments, for #614 (b).
+/// arguments, for the descriptors it needs (#170).
 #[derive(Clone)]
 pub struct Inst {
     pub caller: Option<DefId>,
@@ -529,21 +582,10 @@ pub struct Inst {
     pub args: Vec<Val>,
     pub lvl: usize,
     pub names: Names,
+    /// The levels of type variables, other than the caller's parameters,
+    /// whose descriptors the caller is given (`Cx::described`).
+    pub described: Vec<usize>,
     pub span: Span,
-}
-
-/// A type a function compares values of with `==` that its callers
-/// decide (#614 b): a type parameter `a`, a type constructor parameter
-/// applied (`f Int`), a class's type at one (`C.Name a`). Each use must
-/// give it a type that compares.
-#[derive(Clone)]
-pub struct CmpReq {
-    /// The type, in the context of the function's first `n` binders.
-    pub ty: Tm,
-    pub n: usize,
-    /// The function that compares it, and the type as written there.
-    pub root: DefId,
-    pub shown: String,
 }
 
 /// Why a function's type parameter must be described (#170): the function
@@ -725,6 +767,8 @@ pub struct ObLocal {
     pub def: Option<Val>,
     /// Its type with refinements that mention later locals (#102).
     pub refined: Option<Val>,
+    /// Where its name is bound, if known.
+    pub at: Option<u32>,
 }
 
 /// `Γ ⊢ goal` (§7.1). Values are level-based over `ctx`.
@@ -753,7 +797,41 @@ pub struct Obligation {
     pub fresh: Vec<usize>,
 }
 
+/// The names an obligation's diagnostic shows its locals by (§6 rule 8):
+/// its context's, then the variables of the goal's `forall`s it is proved
+/// at fresh values of (`smt::goal_vars`), each hiding a local of its name.
+pub struct ObScope {
+    pub names: Vec<Name>,
+    at: Vec<Option<u32>>,
+}
+
+impl Scope for ObScope {
+    fn len(&self) -> usize {
+        self.names.len()
+    }
+    fn name(&self, level: usize) -> &Name {
+        &self.names[level]
+    }
+    fn at(&self, level: usize) -> Option<u32> {
+        self.at[level]
+    }
+}
+
 impl Obligation {
+    /// The names its diagnostic shows its locals by.
+    pub fn scope(&self, g: &Globals) -> ObScope {
+        let mut names: Vec<Name> = self.ctx.iter().map(|l| l.name.clone()).collect();
+        let mut at: Vec<Option<u32>> = self.ctx.iter().map(|l| l.at).collect();
+        let goal = quote_by(g, self.ctx.len(), &self.goal, &self.let_holds(g));
+        let mut vars = Vec::new();
+        crate::verify::smt::goal_vars(&g.well_known, &self.module, &goal, &mut vars);
+        for (n, a) in vars {
+            names.push(n);
+            at.push(a);
+        }
+        ObScope { names, at }
+    }
+
     /// The values this obligation's `let`s hold, for `quote_by`: each as
     /// its local, so that a chain of `let`s, each made of the ones before,
     /// is as big quoted as it is written (§7.3). Only a `let` of a value,
@@ -1101,6 +1179,14 @@ pub struct Elab {
     /// Elaborating a `check` (§5.3: it may not call `partial` code).
     pub in_check: bool,
     pub calls: Vec<CallRec>,
+    /// A use of an instance's dictionary of this module in a proof or a
+    /// type, by where it is (its caller and span): the definition used
+    /// with it (§9.8).
+    pub ghost_dict_uses: HashMap<(DefId, Span), DefId>,
+    /// Every definition's references, of every module checked so far, each
+    /// with where it is: whether a definition relies on a class's lemmas
+    /// (`relies_on_lemmas`).
+    pub def_refs: HashMap<DefId, Vec<(DefId, Span)>>,
     /// Definitions whose bodies are being elaborated in this module (termination groups).
     pub module_fns: Vec<DefId>,
     pub obligations: Vec<Obligation>,
@@ -1110,6 +1196,9 @@ pub struct Elab {
     /// The declaration the next `signature` is for, to ask whether its
     /// preconditions can hold (E0457).
     pub sig_vacuity: Option<(VacuityKind, String, Span)>,
+    /// The interface being elaborated, whose names are checked to be at
+    /// least as visible as its declaration (E0374).
+    pub iface: Option<exposed::Iface>,
     /// The module checked, whose exported `main` is the program's (#517).
     pub root: Option<String>,
     /// References between declarations, for unused code (#633).
@@ -1122,6 +1211,11 @@ pub struct Elab {
     /// The context an instance needed and didn't find, while a dictionary
     /// was looked for: the class, the types, and the instance as written.
     pub ctx_missing: Option<(TyId, Vec<Val>, String)>,
+    /// The type `Eq` was looked for and not found, innermost first, and
+    /// why (#1274).
+    pub(super) eq_missing: Option<(Val, eq::Bad)>,
+    /// The prelude's `Eq` (#1274), once declared.
+    pub eq_tid: Option<TyId>,
     /// Calls of a template's tag outside a template (#126), by module and
     /// span: the help a type error there gets.
     pub tag_calls: HashMap<(String, u32, u32), String>,
@@ -1137,6 +1231,14 @@ pub struct Elab {
     /// Constructors' type equations (#209), over the type's parameters then
     /// the fields.
     pub con_teqs: HashMap<ConId, Vec<tyeq::TyEq>>,
+    /// A class's type equations (§9.8), as its dictionary's constructor's
+    /// `con_teqs`: the type each is declared on, and each side's class's
+    /// type it starts from (its name and field) and, through clauses, the
+    /// side as written.
+    pub class_teqs: HashMap<ConId, Vec<tyeq::ClassTeq>>,
+    /// An instance's dictionary's definition, by name: its header, and
+    /// where it gives each of its class's types (§9.8).
+    pub inst_type_spans: HashMap<String, (Span, Vec<(String, Span)>)>,
     /// The type equations that hold where elaboration is (#209).
     pub givens: Vec<tyeq::Given>,
     /// Type equations uses must meet, waiting for their types (#209).
@@ -1180,8 +1282,6 @@ pub struct Elab {
     /// don't fit their places (§7.3): each is a type error reported, so a
     /// program without one has none.
     pub ill_sorted: std::cell::Cell<usize>,
-    /// The name a refinement alias binds (`n` in `type Big = n~Int, …`).
-    pub alias_subject: HashMap<DefId, Name>,
     /// Type equations an inline refinement's alias carries (a function
     /// type's parameter's, SPEC §9.3): wanted of each value checked against
     /// it, never the prover's.
@@ -1207,9 +1307,6 @@ pub struct Elab {
     /// specification, a proof or an erased argument, in order: the use a
     /// usage error (E0403) points at.
     pub ghost_uses: HashMap<(DefId, String), Vec<Span>>,
-    /// Types its callers decide that each function compares with `==` in
-    /// compiled code (#614 b).
-    pub eq_reqs: HashMap<DefId, Vec<CmpReq>>,
     /// The type parameters each function needs described (#170): the
     /// function its requirement comes from, and the parameter's name there.
     pub desc_reqs: HashMap<DefId, BTreeMap<usize, EqReq>>,
@@ -1218,6 +1315,11 @@ pub struct Elab {
     pub dicts_to_describe: Vec<DefId>,
     /// This module's uses of generic functions, resolved after its bodies.
     pub insts: Vec<Inst>,
+    /// This module's resolved uses, by the function each calls: looked at
+    /// again when that function's requirement grows (`resolve_descs`).
+    pub desc_uses: HashMap<DefId, Vec<Inst>>,
+    /// The uses (span, parameter) already reported as E0293.
+    pub desc_reported: HashSet<(u32, u32, usize)>,
     /// Each dictionary built from an instance in compiled code, as a use of
     /// the function building it with the instance's types (#170).
     pub dict_insts: Vec<Inst>,
@@ -1361,6 +1463,11 @@ pub struct Elab {
     /// Each instance member of the module being desugared, by its index:
     /// its class's name and its instance's types (#146, #145).
     pub member_heads: HashMap<usize, (String, Vec<ast::Expr>)>,
+    /// The module's class members that don't mention a parameter of their
+    /// class (E0368), by their spans (a default's body too): a use of the
+    /// class inside one can't tell its instance, and that follows from the
+    /// E0368, not reported again (E0285).
+    pub unmentioned: Vec<Span>,
     /// Instances' functions with signatures of their own, by declaration
     /// (as `member_heads`), with the class's signature to refine (#225).
     pub inst_refines: HashMap<usize, classes::InstRefine>,
@@ -1432,6 +1539,9 @@ pub struct Elab {
     /// In the signature of an instance's function or dictionary: it (for
     /// messages: a missing clause goes in the instance's context).
     pub instance_sig: Option<DefId>,
+    /// In the signature of an instance's function: its implied clauses
+    /// are bound before its parameters (§9.8).
+    pub inst_fn_sig: bool,
     /// Each instance's dictionary's implied clauses (#385), the types of
     /// its implicit parameters after its context's: found as its context is.
     pub inst_implied: HashMap<DefId, Vec<Tm>>,
@@ -1441,7 +1551,10 @@ pub struct Elab {
     /// Those waiting for an instance's dictionary to be elaborated (#146).
     pub waiting_late: Vec<(usize, Val, Val, Span, Names, Option<String>)>,
     /// This module's classes, until their types are registered.
-    pub pending_classes: Vec<(String, Vec<String>, Vec<ast::ClassMember>, Span)>,
+    pub pending_classes: Vec<classes::PendingClass>,
+    /// How many clauses on its parameters each class of this module has
+    /// (#1272): its instances' dictionaries hold one field for each.
+    pub local_class_supers: HashMap<String, usize>,
     /// A class function's parameters' multiplicities, by `module.Class.function`,
     /// when one is written `own` or `ghost`: its dictionary field takes an `own`
     /// one exactly once, so generic code can pass it a resource (#643 i), and a
@@ -1509,6 +1622,9 @@ pub struct Elab {
     pub pending_insts: Vec<classes::PendingInst>,
     /// This module's types and their numbers of parameters, for instances' kinds (M25).
     pub local_ty_params: HashMap<String, usize>,
+    /// This module's types' parameters and header constraints, for an
+    /// instance's head that leaves open a parameter a clause mentions (§9.8).
+    pub local_ty_headers: HashMap<String, (Vec<String>, Vec<ast::Expr>)>,
     /// This module's other names, and whether each is a type alias, for
     /// instances' heads: they are read before the module's declarations are
     /// registered.
@@ -1517,6 +1633,9 @@ pub struct Elab {
     pub decl_origin: Vec<classes::Origin>,
     /// Classes' functions: their postconditions are the instances' to prove.
     pub class_methods: HashSet<DefId>,
+    /// The class's functions whose own type variables are described (§9.11),
+    /// once their bodies are known (`resolve_descs`).
+    pub class_methods_described: HashSet<DefId>,
     /// Classes' lemmas: assumed, each instance proving them.
     pub class_lemmas: HashSet<DefId>,
     /// Functions building an instance's dictionary.
@@ -1524,6 +1643,10 @@ pub struct Elab {
     /// Instances' functions: the class's specification is theirs, so they
     /// go into their dictionary without it (#615).
     pub inst_fns: HashSet<DefId>,
+    /// Types a dependency cycle left unchecked (E0225): their constructors'
+    /// fields are unknown, so a use of one, or of a constructor of one, has
+    /// no type, quietly, rather than repeating the error.
+    pub cycle_tys: HashSet<TyId>,
     /// Each instance member's dictionary function.
     pub inst_member_of: HashMap<DefId, DefId>,
     /// Instances, by class and the head of their type.
@@ -1587,16 +1710,21 @@ impl Elab {
             cur_fn: None,
             in_check: false,
             calls: Vec::new(),
+            ghost_dict_uses: HashMap::new(),
+            def_refs: HashMap::new(),
             module_fns: Vec::new(),
             obligations: Vec::new(),
             probes: Vec::new(),
             vacuities: Vec::new(),
             sig_vacuity: None,
+            iface: None,
             root: None,
             refs: Vec::new(),
             observed: Vec::new(),
             in_tag: false,
             ctx_missing: None,
+            eq_missing: None,
+            eq_tid: None,
             tag_calls: HashMap::new(),
             decl_table: HashMap::new(),
             dead: Vec::new(),
@@ -1619,6 +1747,8 @@ impl Elab {
             transparent: HashSet::new(),
             con_invs: HashMap::new(),
             con_teqs: HashMap::new(),
+            class_teqs: HashMap::new(),
+            inst_type_spans: HashMap::new(),
             givens: Vec::new(),
             wanted: Vec::new(),
             ty_conds: HashMap::new(),
@@ -1635,7 +1765,6 @@ impl Elab {
             module_keys: std::cell::RefCell::new(None),
             ill_sorted: std::cell::Cell::new(0),
             proving: std::cell::RefCell::new(HashSet::new()),
-            alias_subject: HashMap::new(),
             alias_teqs: HashMap::new(),
             result_metas: HashMap::new(),
             arg_of: None,
@@ -1645,10 +1774,11 @@ impl Elab {
             in_erased: 0,
             in_have: 0,
             ghost_uses: HashMap::new(),
-            eq_reqs: HashMap::new(),
             desc_reqs: HashMap::new(),
             dicts_to_describe: Vec::new(),
             insts: Vec::new(),
+            desc_uses: HashMap::new(),
+            desc_reported: HashSet::new(),
             dict_insts: Vec::new(),
             pending_inst: None,
             in_app_head: false,
@@ -1690,6 +1820,7 @@ impl Elab {
             assoc_defs: HashMap::new(),
             assoc_edges: Vec::new(),
             member_heads: HashMap::new(),
+            unmentioned: Vec::new(),
             inst_refines: HashMap::new(),
             transparent_members: HashSet::new(),
             default_decls: HashMap::new(),
@@ -1714,10 +1845,12 @@ impl Elab {
             class_local_calls: Vec::new(),
             sig_inst: None,
             instance_sig: None,
+            inst_fn_sig: false,
             inst_implied: HashMap::new(),
             waiting: Vec::new(),
             waiting_late: Vec::new(),
             pending_classes: Vec::new(),
+            local_class_supers: HashMap::new(),
             class_type_preds: HashMap::new(),
             class_type_checks: HashMap::new(),
             lemma_stmts: HashMap::new(),
@@ -1744,10 +1877,13 @@ impl Elab {
             own_generic: HashSet::new(),
             pending_insts: Vec::new(),
             local_ty_params: HashMap::new(),
+            local_ty_headers: HashMap::new(),
             local_names: HashMap::new(),
             decl_origin: Vec::new(),
             class_methods: HashSet::new(),
+            class_methods_described: HashSet::new(),
             inst_fns: HashSet::new(),
+            cycle_tys: HashSet::new(),
             class_lemmas: HashSet::new(),
             dict_defs: HashSet::new(),
             inst_member_of: HashMap::new(),
@@ -1841,7 +1977,7 @@ impl Elab {
 
     /// A type headed by an alias (`type T = …`, a refinement or not).
     pub fn is_alias(&self, v: &Val) -> bool {
-        matches!(v, Val::Neutral(Head::Def(d), _) if self.alias_subject.contains_key(d))
+        matches!(v, Val::Neutral(Head::Def(d), _) if self.g.alias_subject.contains_key(d))
     }
 
     /// A type with type functions at its head computed (`values (Last ?a)`
@@ -1857,12 +1993,12 @@ impl Elab {
         let mut v = crate::core::force_meta(&self.g, v.clone());
         // However many: unfolding ends (see `core::unfold`).
         while let Val::Neutral(Head::Def(d), _) = &v {
-            if self.alias_preds.contains_key(d) || (every_alias && self.alias_subject.contains_key(d)) {
+            if self.alias_preds.contains_key(d) || (every_alias && self.g.alias_subject.contains_key(d)) {
                 break;
             }
             match crate::core::unfold(&self.g, &v) {
                 Some(u) => {
-                    let u = crate::core::force_meta(&self.g, u);
+                    let u = crate::core::force_cases(&self.g, u);
                     // Stuck on an unknown: keep the application, as written.
                     if matches!(&u, Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, Elim::Case(..)))) {
                         break;
@@ -2236,6 +2372,13 @@ impl Elab {
                     }
                 }
                 self.blamed.extend(unknowns.iter().copied());
+                // A value where a type or a type constructor is expected (a
+                // parameter `f~ghost (Type -> Type)` left out at a call):
+                // say what to pass.
+                if let Some(d) = self.value_for_kind(cx, expected, actual, &e, &a, span) {
+                    self.err(d);
+                    return false;
+                }
                 let mut d = Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{a}`"), span)
                     .with_label(format!("{what} has type `{a}`"));
                 if let Some((n, uses)) = self.unknowns_note(&unknowns, why, &e, &a) {
@@ -2270,6 +2413,47 @@ impl Elab {
 }
 
 impl Elab {
+    /// E0201 for a value of type `a` given where a type or a type
+    /// constructor of kind `e` is expected: at a call, naming the
+    /// parameter, with an example of what to pass.
+    fn value_for_kind(&self, cx: &Cx, expected: &Val, actual: &Val, e: &str, a: &str, span: Span) -> Option<Diagnostic> {
+        let kind = |v: &Val| match force(&self.g, v.clone()) {
+            Val::Univ(_) => Some(0),
+            v @ Val::Pi(..) => {
+                let t = quote(&self.g, cx.lvl(), &v);
+                let mut n = 0;
+                let mut b = &t;
+                while let Tm::Pi(_, _, _, _, c, _) = b {
+                    n += 1;
+                    b = c;
+                }
+                is_type_former(&t).then_some(n)
+            }
+            _ => None,
+        };
+        let n = kind(expected)?;
+        if kind(actual).is_some() || matches!(force(&self.g, actual.clone()), Val::Error | Val::Neutral(Head::Meta(_), _)) {
+            return None;
+        }
+        let what = if n == 0 { "a type".to_string() } else { format!("a type constructor (`{e}`)") };
+        let mut d = Diagnostic::error("E0201", format!("type mismatch: expected {what}, found a value of type `{a}`"), span)
+            .with_label(format!("this is a value of type `{a}`"));
+        let example = match n {
+            0 => Some(self.std_named("Int")),
+            1 => Some(self.std_named("Option")),
+            2 => Some(self.std_named("Result")),
+            _ => None,
+        };
+        let such = example.map(|x| format!(", such as `{x}`")).unwrap_or_default();
+        let one = if n == 0 { "a type" } else { "a type constructor" };
+        if let Some(ArgDest { callee, param: Some(p), .. }) = self.arg_dest.clone().filter(|d| d.span == span) {
+            d = d.with_help(format!("`{callee}`'s parameter `{p}` takes {one}{such}: pass one here"));
+        } else {
+            d = d.with_help(format!("pass {one} here{such}"));
+        }
+        Some(d)
+    }
+
     /// The unknowns in `v` the checker hasn't worked out, in order.
     /// An unknown that is unknown because of an error already reported: one
     /// in a reported mismatch, a dictionary not found (#627 c), or one
@@ -3648,6 +3832,7 @@ impl Elab {
                 ty: rep(l, &cx.locals[l].ty),
                 refined: cx.locals[l].refined.as_ref().map(|r| rep(cx.lvl(), r)),
                 def: if cx.locals[l].bound { None } else { Some(rep(l, &cx.env[l])) },
+                at: cx.at(l),
             })
             .collect();
         let facts = cx.facts.iter().map(|(_, v)| self.rep_deep_in_as(givens, cx.lvl(), v, true)).collect();
@@ -3945,7 +4130,7 @@ impl Elab {
     /// `alias_param_names`, with the alias's subject shown as `subject`.
     pub fn alias_names(&self, cx: &Cx, d: DefId, args: &[Val], subject: &str) -> Vec<(String, String)> {
         let mut names = self.alias_param_names(cx, d, args);
-        if let Some(x) = self.alias_subject.get(&d) {
+        if let Some(x) = self.g.alias_subject.get(&d) {
             names.push((x.to_string(), subject.to_string()));
         }
         names
@@ -4184,13 +4369,22 @@ impl Elab {
     /// it, an operator only numbers have (`/`), or arithmetic's result,
     /// makes it a number's.
     pub fn maybe_class_type(&self, ty: &Val) -> bool {
-        let Val::Neutral(Head::Meta(m), _) = self.force(ty) else { return false };
-        let is_m = |v: &Val| matches!(self.force(v), Val::Neutral(Head::Meta(m2), _) if m2 == m);
+        matches!(self.force(ty), Val::Neutral(Head::Meta(_), _)) && !self.unknown_number(ty)
+    }
+
+    /// Whether `ty` is unknown but a number's type, never a function's: a
+    /// literal's, one of an operator only numbers have (`/`), or
+    /// arithmetic's result.
+    pub fn unknown_number(&self, ty: &Val) -> bool {
+        let ty = self.force(ty);
+        if !matches!(ty, Val::Neutral(Head::Meta(_), _)) {
+            return false;
+        }
+        let is_ty = |v: &Val| self.same_type(&self.force(v), &ty);
         // The latest first: in a chain (`1 + 1 + …`) the left operand's type
         // is the last arithmetic's result.
-        let number = self.arith_results.iter().rev().any(|a| a.site.is_none() && is_m(&a.result))
-            || self.deferred.iter().rev().any(|d| matches!(d.kind, OpClass::Numeric | OpClass::Ordered) && d.site.is_none() && is_m(&d.ty));
-        !number
+        self.arith_results.iter().rev().any(|a| a.site.is_none() && is_ty(&a.result))
+            || self.deferred.iter().rev().any(|d| matches!(d.kind, OpClass::Numeric | OpClass::Ordered) && d.site.is_none() && is_ty(&d.ty))
     }
 
     /// Each operator's or literal's number type in `ds` still unknown, but
@@ -4505,12 +4699,12 @@ impl Elab {
                 // An alias by its name (`Small`, not `Nat`), as in E0201.
                 let declared = quote(&self.g, d.lvl, &d.ty);
                 let shown_tm = match crate::core::head_def(&declared) {
-                    Some(a) if self.alias_subject.contains_key(&a) => declared,
+                    Some(a) if self.g.alias_subject.contains_key(&a) => declared,
                     // A class's type as written (`Seq.Elem s`), not its dictionary's field.
                     _ if self.g.reads_type_field(&t) => declared,
                     _ => quote(&self.g, d.lvl, &t),
                 };
-                let shown = crate::core::show_marked(&self.g, &d.names.to_vec(), &shown_tm);
+                let shown = crate::core::show_marked(&self.g, &d.names.scope(), &shown_tm);
                 let s = |n: &str| self.std_named(n);
                 let need = match d.kind {
                     OpClass::Numeric => format!("numbers (`{}` or `{}`)", s("Nat"), s("Int")),
@@ -4521,7 +4715,7 @@ impl Elab {
                 // A number where a class's type with a base type is expected
                 // (#360): its values are numbers, but not every number.
                 if let (Some(base), true) = (crate::core::class_type_base(&self.g, &t), d.what == "a number literal") {
-                    let b = crate::core::show_marked(&self.g, &d.names.to_vec(), &quote(&self.g, d.lvl, &base));
+                    let b = crate::core::show_marked(&self.g, &d.names.scope(), &quote(&self.g, d.lvl, &base));
                     failed.push((
                         d.span,
                         shown.clone(),
@@ -4731,7 +4925,7 @@ fn touches(t: &Tm, g: &Globals, defs: &HashSet<DefId>, tys: &HashSet<TyId>) -> b
         Tm::Def(d) => defs.contains(d),
         Tm::TyCon(ty) => tys.contains(ty),
         Tm::Con(c) => con(c),
-        Tm::Var(_) | Tm::Meta(_) | Tm::Univ(_) | Tm::Lit(_) => false,
+        Tm::Var(_) | Tm::Meta(_) | Tm::Univ(_) | Tm::Lit(_) | Tm::Shown(_) => false,
         Tm::Known(k) => k.any_con(|c| con(&c)),
         Tm::Pi(_, _, _, a, b, _) | Tm::App(a, b, ..) => go(a) || go(b),
         Tm::Lam(_, _, _, b) | Tm::Proj(b, _, _) => go(b),
@@ -4871,41 +5065,6 @@ pub fn first_line(text: &str) -> String {
         Some((first, _)) => format!("{first} …"),
         None => text.to_string(),
     }
-}
-
-pub fn rename_words(text: &str, names: &[(String, String)]) -> String {
-    let mut out = String::new();
-    let mut word = String::new();
-    let mut in_str = false;
-    let flush = |word: &mut String, out: &mut String| {
-        if !word.is_empty() {
-            match names.iter().rev().find(|(n, _)| n == word) {
-                Some((_, r)) => out.push_str(r),
-                None => out.push_str(word),
-            }
-            word.clear();
-        }
-    };
-    let mut prev = ' ';
-    for c in text.chars() {
-        if in_str {
-            out.push(c);
-            if c == '"' && prev != '\\' {
-                in_str = false;
-            }
-        } else if c.is_alphanumeric() || c == '_' || (c == '.' && !word.is_empty()) {
-            word.push(c);
-        } else {
-            flush(&mut word, &mut out);
-            if c == '"' {
-                in_str = true;
-            }
-            out.push(c);
-        }
-        prev = c;
-    }
-    flush(&mut word, &mut out);
-    out
 }
 
 /// Does a term mention a metavariable?

@@ -67,11 +67,11 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (shown (Box (Meters 5))) t
         terminal.print_line (twice (Some (Meters 7))) t
         terminal.print_line (shown (Meters 1, Box "x")) t
-        terminal.print_line (shown (array.from_list [Meters 1, Meters 2])) t
+        terminal.print_line (shown (array.from [Meters 1, Meters 2])) t
         terminal.print_line (shown (Hidden (Box 4))) t
         terminal.print_line (shown ["text", "é"]) t
         terminal.print_line (shown (string.bytes "text")) t
-        terminal.print_line (shown (array.from_list [1, 2])) t
+        terminal.print_line (shown (array.from [1, 2])) t
         terminal.print_line (shown_label 3) t
         terminal.print_line (shown_in (Some "x")) t
         terminal.print_line (debug (ByField True "y", ByField False 2)) t

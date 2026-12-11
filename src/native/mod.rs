@@ -66,16 +66,26 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
             d += &format!("ty {i} {kind} {}\n", unboxed.as_deref().unwrap_or("-"));
         }
     }
+    // The order a type takes its arguments in, where it isn't their order
+    // (§9.8: a header's dictionary right after what its clause mentions),
+    // so a type constructor applied at run time gets its argument where
+    // the type keeps it.
+    for (i, t) in g.tys.iter().enumerate() {
+        if !t.order.is_empty() {
+            d += &format!("order {i} {}\n", t.order.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(" "));
+        }
+    }
     for n in &p.names {
         d += &format!("def {n}\n");
     }
     // Each type with a hand-written `Debug`: which of the instances'
-    // functions shows it (#126), how many type parameters it takes, and
-    // whether it is the standard library's (`std`), which the derived form
-    // uses too: it is how `String` is shown.
+    // functions shows it (#126), how many of its type's arguments it takes
+    // (its parameters, then its header's dictionaries), whether it is the
+    // standard library's (`std`), which the derived form uses too: it is
+    // how `String` is shown, and how many dictionaries it takes.
     for (k, (t, f)) in g.well_known.debug_insts.iter().enumerate() {
         let from = if g.defs[f.0 as usize].module.starts_with("std.") { "std" } else { "-" };
-        d += &format!("debug {} {k} {} {from}\n", t.0, lower::type_params(g, *f));
+        d += &format!("debug {} {k} {} {from} {}\n", t.0, lower::type_params(g, *f), g.tys[t.0 as usize].dicts);
     }
     let wk = &g.well_known;
     let find = |module: &str, name: &str| {
@@ -147,6 +157,8 @@ fn field_template(g: &Globals, c: crate::core::ConId, k: usize, fns: &[(crate::c
         match d {
             Desc::Known(tag, args) => Template::Con(*tag, args.iter().map(|a| go(a, np)).collect()),
             Desc::Var(l) if *l < np => Template::Param(*l),
+            // One of the type's own header dictionaries (§9.8).
+            Desc::Clause(crate::core::Val::Neutral(crate::core::Head::Var(l), sp)) if sp.is_empty() && *l < np => Template::Param(*l),
             _ => Template::Unknown,
         }
     }
@@ -193,22 +205,15 @@ pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
     for f in &mut p.funcs[from..] {
         f.body = rc::forward_aliases(std::mem::replace(&mut f.body, lower::E::Erased));
     }
-    rc::infer_borrowed(&p.funcs, from, &mut p.borrowed, &fields_of);
-    let rets: Vec<usize> = p.funcs.iter().map(|f| f.rets).collect();
-    let rets = |f: u32| rets[f as usize];
-    let to = p.funcs.len();
-    for (i, f) in p.funcs[from..].iter_mut().enumerate() {
-        rc::function((from + i) as u32, f, &fields_of, &p.borrowed, &rets);
-    }
-    // A closure's code takes its arguments owned: a function with borrowed
-    // parameters made a closure (as a value, or as `main`) is entered
-    // through one that drops them after the call.
+    // The functions made closures (as values, or as `main`): a closure's
+    // code takes its arguments owned, and a call of it in tail position
+    // stays one (§14), so each of these owns its parameters.
     let mut closures = Vec::new();
     if let Some(lower::DefShape::Fn { func, .. }) = p.defs.get(&p.main) {
         closures.push(*func);
     }
     let mut values = Vec::new();
-    for f in &p.funcs[from..to] {
+    for f in &p.funcs[from..] {
         rc::closures_in(&f.body, &mut values, &mut closures);
     }
     for d in values {
@@ -216,6 +221,14 @@ pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
             closures.push(*func);
         }
     }
+    rc::infer_borrowed(&p.funcs, from, &mut p.borrowed, &fields_of, &closures);
+    let rets: Vec<usize> = p.funcs.iter().map(|f| f.rets).collect();
+    let rets = |f: u32| rets[f as usize];
+    for (i, f) in p.funcs[from..].iter_mut().enumerate() {
+        rc::function((from + i) as u32, f, &fields_of, &p.borrowed, &rets);
+    }
+    // One compiled before, with borrowed parameters, made a closure only
+    // now, is entered through code that drops them after the call.
     for i in closures {
         if let (Some(b), false) = (p.borrowed.get(&i), p.entries.contains_key(&i)) {
             let e = rc::owned_entry(i, &p.funcs[i as usize], b);

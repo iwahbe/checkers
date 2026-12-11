@@ -3,7 +3,7 @@ error[E0450]: cannot prove lemma `all_equal`
    |
 40 |     ensures t == u                          # error: two grids can differ
    |             ^^^^^^ `t == u`
-   = note: counterexample: t = Cells …, u = Cells …
+   = note: counterexample: t = Cells (array.from […]), u = Cells (array.from [Cells (array.from [])])
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `all_differ`

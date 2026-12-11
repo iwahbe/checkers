@@ -465,7 +465,12 @@ impl Elab {
         if matches!(a, Val::Neutral(Head::Meta(_), _)) || matches!(b, Val::Neutral(Head::Meta(_), _)) {
             let (a, b) = (force_meta(&self.g, a.clone()), force_meta(&self.g, b.clone()));
             if matches!(a, Val::Neutral(Head::Meta(_), _)) || matches!(b, Val::Neutral(Head::Meta(_), _)) {
-                return matches!((&a, &b), (Val::Neutral(Head::Meta(x), s1), Val::Neutral(Head::Meta(y), s2)) if x == y && s1.is_empty() && s2.is_empty());
+                // An unknown is the same as itself with the same spine: a
+                // class's type at a dictionary not found yet (`Seq.Elem s`).
+                return match (&a, &b) {
+                    (Val::Neutral(h1 @ Head::Meta(_), s1), Val::Neutral(h2 @ Head::Meta(_), s2)) => self.same_neutral(h1, s1, h2, s2),
+                    _ => false,
+                };
             }
             return self.same_type(&a, &b);
         }
@@ -473,24 +478,27 @@ impl Elab {
             (Val::TyCon(t1, x1), Val::TyCon(t2, x2)) => t1 == t2 && x1.len() == x2.len() && x1.iter().zip(x2.iter()).all(|(x, y)| self.same_type(x, y)),
             (Val::TupleTy(x1), Val::TupleTy(x2)) => x1.len() == x2.len() && x1.iter().zip(x2.iter()).all(|(x, y)| self.same_type(x, y)),
             (Val::Univ(u1), Val::Univ(u2)) => u1 == u2,
-            (Val::Neutral(h1, s1), Val::Neutral(h2, s2)) => {
-                let heads = match (h1, h2) {
-                    (Head::Var(x), Head::Var(y)) => x == y,
-                    (Head::Meta(x), Head::Meta(y)) => x == y,
-                    (Head::Def(x), Head::Def(y)) => x == y,
-                    _ => false,
-                };
-                heads
-                    && s1.len() == s2.len()
-                    && s1.iter().zip(s2.iter()).all(|(e1, e2)| match (e1, e2) {
-                        (Elim::App(x, i), Elim::App(y, j)) => i == j && self.same_type(x, y),
-                        (Elim::Proj(i, a), Elim::Proj(j, b)) => i == j && a == b,
-                        (Elim::Field(c, i), Elim::Field(d, j)) => c == d && i == j,
-                        _ => false,
-                    })
-            }
+            (Val::Neutral(h1, s1), Val::Neutral(h2, s2)) => self.same_neutral(h1, s1, h2, s2),
             _ => false,
         }
+    }
+
+    /// The same head with the same spine, structurally.
+    fn same_neutral(&self, h1: &Head, s1: &[Elim], h2: &Head, s2: &[Elim]) -> bool {
+        let heads = match (h1, h2) {
+            (Head::Var(x), Head::Var(y)) => x == y,
+            (Head::Meta(x), Head::Meta(y)) => x == y,
+            (Head::Def(x), Head::Def(y)) => x == y,
+            _ => false,
+        };
+        heads
+            && s1.len() == s2.len()
+            && s1.iter().zip(s2.iter()).all(|(e1, e2)| match (e1, e2) {
+                (Elim::App(x, i), Elim::App(y, j)) => i == j && self.same_type(x, y),
+                (Elim::Proj(i, a), Elim::Proj(j, b)) => i == j && a == b,
+                (Elim::Field(c, i), Elim::Field(d, j)) => c == d && i == j,
+                _ => false,
+            })
     }
 
     /// Whether `gain` could find something in `v`: a refinement alias
@@ -683,7 +691,7 @@ impl Elab {
     /// For any value of `sub`, the predicates of `sup` (#575, #579).
     fn weaken_obligation(&mut self, cx: &mut Cx, sub: &Val, sup: &Val, role: WeakenRole, w: &Walk, exact: Option<Box<Exact>>) {
         let Some((alias, args)) = self.refined_alias(sup) else { return };
-        let name = self.alias_subject.get(&alias).cloned().unwrap_or_else(|| Rc::from("x"));
+        let name = self.g.alias_subject.get(&alias).cloned().unwrap_or_else(|| Rc::from("x"));
         let (sub_s, sup_s) = (self.show_refined(cx, sub), self.show_refined(cx, sup));
         let l = cx.lvl();
         cx.bind(&name, sub.clone(), Mult::Zero);
@@ -988,7 +996,7 @@ impl Elab {
             let teqs = teqs.into_iter().map(|q| super::tyeq::AliasTeq { lhs: r(&q.lhs), rhs: r(&q.rhs), params: q.params.iter().map(|(n, t)| (n.clone(), r(t))).collect(), ..q }).collect();
             self.alias_teqs.insert(did, teqs);
         }
-        self.alias_subject.insert(did, Rc::from(subject));
+        self.g.alias_subject.insert(did, Rc::from(subject));
         let mut t = Tm::Def(did);
         for lv in &levels {
             t = Tm::App(Rc::new(t), Rc::new(Tm::Var(l - 1 - lv)), Icit::Expl, Mult::Zero, crate::core::Pos::NONE);

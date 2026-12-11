@@ -7,8 +7,6 @@ use crate::array::{self, Layout};
 
 /// Each builtin: its standard-library name, symbol and function.
 pub const TABLE: &[Builtin] = &[
-    ("std.array.from_list", "ckb_array_from_list", ckb_array_from_list),
-    ("std.array.to_list", "ckb_array_to_list", ckb_array_to_list),
     ("std.array.repeat", "ckb_array_repeat", ckb_array_repeat),
     ("std.array.set", "ckb_array_set", ckb_array_set),
     ("std.array.slice", "ckb_array_slice", ckb_array_slice),
@@ -17,13 +15,6 @@ pub const TABLE: &[Builtin] = &[
     ("std.array.init", "ckb_array_init", ckb_array_init),
     ("std.array.map", "ckb_array_map", ckb_array_map),
 ];
-
-builtin!(ckb_array_from_list, |a| {
-    let items: Vec<W> = list_items(a[1]).into_iter().map(dup).collect();
-    array::from_items(Layout::of_word(a[0]), items)
-});
-
-builtin!(ckb_array_to_list, |a| list(array::items(a[1])));
 
 builtin!(ckb_array_repeat, |a| array::repeat(Layout::of_word(a[0]), count(a[1]), a[2]));
 

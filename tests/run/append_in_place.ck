@@ -8,6 +8,7 @@ import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.array
+import std.list
 import std.string (debug)
 
 fn line s term : s~String, term~Term
@@ -20,11 +21,11 @@ fn grow n -> s : n~Nat, s~String
 
 fn grow_array n -> a : n~Nat, a~Array String
     decreasing n
-    if n == 0 then array.from_list ["<"] else grow_array (n - 1) ++ array.from_list [debug n]
+    if n == 0 then array.from ["<"] else grow_array (n - 1) ++ array.from [debug n]
 
 fn grow_bytes n -> a : n~Nat, a~Array Int
     decreasing n
-    if n == 0 then array.from_list [0] else grow_bytes (n - 1) ++ array.from_list [n]
+    if n == 0 then array.from [0] else grow_bytes (n - 1) ++ array.from [n]
 
 fn twice s -> r : s~String, r~String
     s ++ s
@@ -44,8 +45,8 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         line (other ++ " " ++ v) term
         line (twice (grow 4)) term
         let a = grow_array 12
-        line (debug (array.to_list a)) term
+        line (debug (list.from a)) term
         let b = grow_bytes 9
-        let c = array.drop 7 b ++ array.from_list [300]
-        line (debug (array.to_list b) ++ " " ++ debug (array.to_list c)) term
+        let c = array.drop 7 b ++ array.from [300]
+        line (debug (list.from b) ++ " " ++ debug (list.from c)) term
         pure Success

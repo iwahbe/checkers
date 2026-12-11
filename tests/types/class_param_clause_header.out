@@ -1,0 +1,8 @@
+error[E0281]: a clause on class `Chain`'s parameters is a class of its parameters
+ --> class_param_clause_header.ck:9:17
+  |
+9 | class Chain m : Point (List m)
+  |                 ^^^^^^^^^^^^^^ not a class applied to the class's parameters
+  = help: write e.g. `class Chain m : Functor m`
+
+class_param_clause_header.ck: 1 error, 0 warnings

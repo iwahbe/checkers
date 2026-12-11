@@ -253,7 +253,7 @@ impl Elab {
             // The same type but for aliases without refinements.
             return known.iter().all(|s| !self.has_refined(cx, &s.ty)).then(|| first.ty.clone());
         }
-        let name = subject.map(str::to_string).or_else(|| known.iter().find_map(|s| self.refined_alias(&s.ty).and_then(|(d, _)| self.alias_subject.get(&d).map(|n| n.to_string())))).unwrap_or_else(|| "x".to_string());
+        let name = subject.map(str::to_string).or_else(|| known.iter().find_map(|s| self.refined_alias(&s.ty).and_then(|(d, _)| self.g.alias_subject.get(&d).map(|n| n.to_string())))).unwrap_or_else(|| "x".to_string());
         let l = cx.lvl();
         let subj = Val::var(l);
         let mut layers = Vec::new();
@@ -390,7 +390,7 @@ impl Elab {
         loop {
             if let Some((d, args)) = self.refined_alias(&v) {
                 let mut names = self.alias_param_names(cx, d, &args);
-                if let Some(x) = self.alias_subject.get(&d) {
+                if let Some(x) = self.g.alias_subject.get(&d) {
                     names.push((x.to_string(), name.to_string()));
                 }
                 let plain = args.is_empty();

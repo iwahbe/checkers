@@ -1,7 +1,7 @@
 module class_type_pred
 
 import std.list (map)
-import std.array
+import std.list
 
 # A class's type may have predicates (`type Unit : u~Unit, code s u < 256`),
 # about its values through the class's functions: each instance's type must
@@ -20,7 +20,7 @@ instance Encoding Ascii
     fn code s u
         u
     fn units a
-        array.to_list a.text.bytes
+        list.from a.text.bytes
 
 # A default is checked at each instance that takes it.
 class Small s

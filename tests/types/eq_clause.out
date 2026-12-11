@@ -1,0 +1,41 @@
+error[E0263]: `==` can't compare `a`: it could be a function type
+ --> eq_clause.ck:8:5
+  |
+8 |     x == y
+  |     ^^^^^^ has type `a`
+  = help: add `Eq a` to `without`'s signature
+
+error[E0263]: `==` can't compare `List a`: it contains `a`, which could be a function type
+  --> eq_clause.ck:18:5
+   |
+18 |     xs == []
+   |     ^^^^^^^^ has type `List a`
+   = help: add `Eq a` to `inside_without`'s signature
+
+error[E0263]: `==` can't compare `f Int`: it could be a function type
+  --> eq_clause.ck:26:5
+   |
+26 |     x == y
+   |     ^^^^^^ has type `f Int`
+   = help: add `Eq (f Int)` to `applied`'s signature
+
+error[E0263]: `==` can't compare `Holder.Item a`: it could be a function type
+  --> eq_clause.ck:36:5
+   |
+36 |     Holder.item x == Holder.item y
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ has type `Holder.Item a`
+   = help: add `Eq (Holder.Item a)` to `items`'s signature
+
+error[E0284]: no instance of `Eq` for `Int -> Int`: it is a function type
+  --> eq_clause.ck:58:5
+   |
+58 |     list.contains [f] f
+   |     ^^^^^^^^^^^^^ needs `Eq (Int -> Int)`
+
+error[E0284]: no instance of `Eq` for `Endo Int`: it contains a function, `Int -> Int`
+  --> eq_clause.ck:64:5
+   |
+64 |     with e e
+   |     ^^^^ needs `Eq (Endo Int)`
+
+eq_clause.ck: 6 errors, 0 warnings

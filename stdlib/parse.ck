@@ -14,7 +14,7 @@ instance Token Int Int
 
 # Whether `rest` is what is left of `xs` after taking some elements off its
 # front: `xs` itself, or what is left of its rest.
-export transparent fn suffix rest xs -> b : Seq s, rest~s, xs~s, b~Bool
+export transparent fn suffix rest xs -> b : Seq s, Eq s, rest~s, xs~s, b~Bool
     decreasing size xs
     match xs
         []        -> rest == xs
@@ -46,13 +46,13 @@ export lemma suffix_size rest xs : Seq s, rest~s, xs~s, suffix rest xs
 
 # Whether parsing `xs` gave `r` and read at least one element: what is left
 # is a suffix of `xs`, and shorter. A failure says nothing.
-export transparent fn consumed r xs -> b : Seq s, r~Result e (a, s), xs~s, b~Bool
+export transparent fn consumed r xs -> b : Seq s, Eq s, r~Result e (a, s), xs~s, b~Bool
     match r
         Ok (_, rest) -> suffix rest xs and size rest < size xs
         Err _        -> True
 
 # Whether what is left after `r` is a suffix of `xs`, maybe all of it.
-export transparent fn within r xs -> b : Seq s, r~Result e (a, s), xs~s, b~Bool
+export transparent fn within r xs -> b : Seq s, Eq s, r~Result e (a, s), xs~s, b~Bool
     match r
         Ok (_, rest) -> suffix rest xs
         Err _        -> True

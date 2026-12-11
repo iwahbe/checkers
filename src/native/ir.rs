@@ -116,7 +116,7 @@ impl Op {
             Prim::Index => Op::Index,
             Prim::Par => Op::Par,
             Prim::When => Op::When,
-            Prim::Builtin(_) | Prim::Forall => return None,
+            Prim::Builtin(_) | Prim::Forall(_) => return None,
         })
     }
 }
@@ -242,6 +242,12 @@ impl<'g> Compiler<'g> {
                 }
                 known.reverse();
                 let spine: Vec<(&Rc<Tm>, Mult)> = known.iter().map(|(a, m)| (a, *m)).collect();
+                // A dictionary's field called: its function's own type
+                // variables, as the class's function passes them (§9.8).
+                let field_params = match h {
+                    Tm::Field(_, c, i, _) => Some(self.field_type_params(*c, *i)),
+                    _ => None,
+                };
                 // A value stored as its one field, that field read: the value.
                 let h = stored(self.g, h);
                 let head = match h {
@@ -334,7 +340,7 @@ impl<'g> Compiler<'g> {
                 // type's descriptor (#170).
                 let described = match h {
                     Tm::Def(d) => self.g.well_known.desc_params.get(d),
-                    _ => None,
+                    _ => field_params.as_ref(),
                 };
                 let put = |k: usize| copy.as_ref().is_some_and(|c| c.put.get(k).copied().unwrap_or(false));
                 let gone = |k: usize| copy.as_ref().is_some_and(|c| c.gone.get(k).copied().unwrap_or(false));
@@ -481,7 +487,7 @@ impl<'g> Compiler<'g> {
                 }
                 _ => Ir::Case(self.compile(s), Arc::new(self.case(c))),
             },
-            Tm::Error => Ir::Fail(FAIL_MATCH),
+            Tm::Error | Tm::Shown(_) => Ir::Fail(FAIL_MATCH),
         }
     }
 
@@ -642,11 +648,30 @@ impl<'g> Compiler<'g> {
             };
             at.insert(x, id);
         }
-        Ir::Static(Arc::new(out), at[&k.id])
+        // A word (a constructor without fields, `()`) is code of its own,
+        // as static data read back is: what `match` and the inliner resolve.
+        Static::ir(&Arc::new(out), at[&k.id])
     }
 
     fn dict_type_field(&self, c: crate::core::ConId, k: usize) -> bool {
         self.g.is_dict_type_field(c, k)
+    }
+
+    /// The positions of the implicit type variables field `k` of
+    /// constructor `c` takes, a polymorphic function (a dictionary's field
+    /// for a class's function, §9.8): each is given its descriptor.
+    fn field_type_params(&self, c: crate::core::ConId, k: usize) -> std::collections::BTreeSet<usize> {
+        let mut out = std::collections::BTreeSet::new();
+        let mut t = &self.g.cons[c.0 as usize].fields[k].3;
+        let mut n = 0;
+        while let Tm::Pi(_, _, icit, dom, body, _) = t {
+            if *icit == Icit::Impl && crate::core::is_type_former(dom) {
+                out.insert(n);
+            }
+            t = body;
+            n += 1;
+        }
+        out
     }
 
     /// `f`, computing a type in this code as its module sees it: its own
@@ -765,8 +790,9 @@ impl<'g> Compiler<'g> {
             }
             Desc::Var(level) if *level < depth => self.var(depth - 1 - level),
             Desc::Dict(level, c, i) if *level < depth => self.dict_field(depth - 1 - level, *c, *i),
-            // A value: computed here, and marked as one.
-            Desc::Value(v) => {
+            // A value, or a header's dictionary: computed here, and marked
+            // as a value.
+            Desc::Value(v) | Desc::Clause(v) => {
                 let t = crate::core::quote(self.g, depth, v);
                 let tag = checkers_rt::desc::tag(Some(checkers_rt::desc::VALUE), 0);
                 Ir::Tuple(vec![Arc::new(self.go(&t)), Arc::new(Ir::Lit(Lit::Num(tag as i128)))])
@@ -857,6 +883,39 @@ pub fn shift(ir: &Ir, k: usize, cutoff: usize) -> Ir {
         }
     }
     go(ir, k, cutoff)
+}
+
+/// Field `field` of `dict`, a dictionary an instance's function builds
+/// from all its arguments (`d` of `instance C (T a) : C a`): the value the
+/// instance gives it, with the arguments put in.
+pub fn known_dict_field(g: &Globals, dict: &Tm, con: ConId, field: usize) -> Option<Tm> {
+    let (dh, dargs) = dict.spine();
+    let Tm::Def(b) = dh else { return None };
+    if !g.well_known.dict_fns.contains(b) {
+        return None;
+    }
+    let mut built = g.defs.get(b.0 as usize)?.body.as_ref()?;
+    let mut n = 0;
+    while let Tm::Lam(_, _, _, x) = built {
+        n += 1;
+        built = x;
+    }
+    if n != dargs.len() {
+        return None;
+    }
+    let (bh, fields) = built.spine_cloned();
+    let (c, all) = match (built, bh) {
+        (Tm::ConApp(c, v), _) => (*c, v.clone()),
+        (_, Tm::Con(c)) if fields.len() == g.arity_con(*c) => (*c, fields),
+        _ => return None,
+    };
+    if c != con {
+        return None;
+    }
+    let np = g.arity_ty(g.cons[c.0 as usize].ty);
+    let member = all.get(np + field)?;
+    let dargs: Vec<Tm> = dargs.iter().map(|a| (***a).clone()).collect();
+    Some(subst(member, &dargs, 0))
 }
 
 /// A class's function at a known instance's dictionary, as a direct
@@ -1158,7 +1217,7 @@ fn stored_as_action(g: &Globals, mut t: crate::core::Val, n: usize) -> bool {
 /// The builtins compiled from code the compiler writes, not called in the
 /// runtime: `Io`'s `pure` and `bind` (§8). An action is a function of the
 /// world, so that a chain of `bind`s is code run in order once inlined.
-pub const COMPILED: [&str; 2] = ["std.io.Monad Io.pure", "std.io.Monad Io.bind"];
+pub const COMPILED: [&str; 2] = ["std.io.Applicative Io.pure", "std.io.Monad Io.bind"];
 
 /// The code of one of `COMPILED`: `pure x` is `\w -> x`, and `bind act k`
 /// is `\w -> k (act w) w`, after the parameters its type gives it.
@@ -1168,7 +1227,7 @@ fn action_body(g: &Globals, d: DefId) -> Option<Tm> {
         return None;
     }
     let bind = match &*info.name {
-        "Monad Io.pure" => false,
+        "Applicative Io.pure" => false,
         "Monad Io.bind" => true,
         _ => return None,
     };

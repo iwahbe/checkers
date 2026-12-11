@@ -16,17 +16,33 @@ replaces 7:15-7:15
   Some               constructor     Some x : x~a  (of `Option`)
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
+  View               constructor     export record View s  (documented)
   add                function        fn add x y -> r : x~a, y~a, r~a
+  at_least           function        fn at_least n xs -> r : n~Nat, xs~s, r~Bool, r == (Seq.len xs >= n)  (documented)
   bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
+  drop               function        export fn drop n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~s, size r <= size xs, Seq.len r + n == Seq.len xs  (documented)
+  drop_until         function        export fn drop_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~s, size r <= size xs  (documented)
+  drop_while         function        export fn drop_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~s, size r <= size xs  (documented)
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
   len                function        
+  map2               function        fn map2 g fa fb -> r : g~(a -> b -> c), fa~f a, fb~f b, r~f c  (documented)
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
-  pure               function        fn pure x -> r : x~a, r~m a  (documented)
+  pure               function        fn pure x -> r : x~a, r~f a  (documented)
+  sequence           function        export fn sequence xs -> r : Applicative m, Seq s, xs~s, Seq.Elem s == m b, r~m (List b)  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
+  split_at           function        fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),  (documented)
+  split_until        function        export fn split_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),  (documented)
+  split_while        function        export fn split_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),  (documented)
   sub                function        fn sub x y -> r : x~a, y~a, r~a
+  take               function        export fn take n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~Seq.Piece s, Seq.len r == n  (documented)
+  take_until         function        export fn take_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Seq.Piece s  (documented)
+  take_while         function        export fn take_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Seq.Piece s  (documented)
+  the                function        export transparent fn the t x -> r : t~ghost Type, x~t, r~t, r == x  (documented)
+  traverse           function        transparent fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> f b), xs~s, r~f (List b)  (documented)
   uncons             function        fn uncons xs -> r : xs~s, r~Option (Elem, s),  (documented)
   valid_utf8         function        export fn valid_utf8 b -> r : b~Bytes, r~Bool  (documented)
   zero               function        fn zero -> r : r~a

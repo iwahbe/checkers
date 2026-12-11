@@ -625,6 +625,9 @@ impl Elab {
             let declared = if cx.locals[*occ].mult == Mult::Zero { Mult::Zero } else { Mult::Many };
             let mult = self.named_mult_from(cx, name, &ty, *at, declared, &t);
             let l = cx.define_by(name, ty, v, mult, t.clone());
+            if cx.locals[*occ].name.starts_with('$') {
+                cx.say_of(l, crate::core::Of::Names(*occ));
+            }
             cx.locals[l].sub = cx.locals[*occ].sub;
             cx.locals[l].sub_cond = cx.locals[*occ].sub_cond;
             cx.locals[l].param = cx.locals[*occ].param;
@@ -1038,7 +1041,7 @@ impl Elab {
                 return;
             }
             let mut d = Diagnostic::error("E0244", format!("unknown constructor `{}`", this.mark_written(&this.cur.clone(), &name.name, false, &[])), name.span);
-            if let Some(t) = hint {
+            if let Some(t) = hint.filter(|t| !this.g.tys[t.0 as usize].ctors.is_empty()) {
                 let ti = &this.g.tys[t.0 as usize];
                 let names: Vec<String> = ti.ctors.iter().map(|c| format!("`{}`", this.named_con(*c))).collect();
                 d = d.with_help(format!("the constructors of `{}` are {}", this.named_ty(t), names.join(", ")));
@@ -1089,6 +1092,11 @@ impl Elab {
         };
         let Some((c0, _)) = self.pat_ctor(pat, hint) else { return Tm::Error };
         let tid = self.g.cons[c0.0 as usize].ty;
+        // Its type was left unchecked by a cycle, which E0225 reports.
+        if self.cycle_tys.contains(&tid) {
+            self.pm.bad = true;
+            return Tm::Error;
+        }
         let params = match occ_ty {
             Val::TyCon(t, ps) if t == tid => ps,
             Val::Error => {
@@ -1139,12 +1147,14 @@ impl Elab {
             let mut lvls = Vec::new();
             let sub = cx.locals[occ].sub.or(cx.locals[occ].param);
             let sub_cond = if cx.locals[occ].sub.is_some() { cx.locals[occ].sub_cond } else { None };
-            for (n, m, _, fty) in &fields {
+            for (k, (n, m, _, fty)) in fields.iter().enumerate() {
                 let ty = eval(&self.g, &crate::core::Env::from(env.clone()), fty);
                 let mult = if *m == Mult::Zero { Mult::Zero } else { Mult::Many };
-                let whole = cx.var(occ);
+                let whole = Rc::new(cx.var(occ));
                 let l = cx.bind(&format!("${n}"), ty, mult);
-                cx.locals[l].part_of = Some(Rc::new(whole));
+                // Unless a pattern names it, the field of the value matched.
+                cx.say_of(l, crate::core::Of::Is(Rc::new(Tm::Field(whole.clone(), c, k, crate::core::Pos::NONE))));
+                cx.locals[l].part_of = Some(whole);
                 cx.locals[l].sub = sub;
                 cx.locals[l].sub_cond = sub_cond;
                 cx.locals[l].comptime = occ_static;

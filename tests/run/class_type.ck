@@ -7,6 +7,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 import std.array
+import std.list
 import std.string (debug)
 
 class Display a
@@ -58,8 +59,8 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (display (Money 1250) []) t
         terminal.print_line (display 7 []) t
         let bytes = row 1 3
-        terminal.print_line (debug (array.to_list bytes)) t
+        terminal.print_line (debug (list.from bytes)) t
         terminal.print_line (debug bytes[2]) t
         let strings = row True 2
-        terminal.print_line (debug (array.to_list strings)) t
+        terminal.print_line (debug (list.from strings)) t
         pure Success

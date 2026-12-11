@@ -114,6 +114,8 @@ pub struct KnownCache {
     whnfs: HashMap<String, (u64, Tm)>,
     /// Whether the last term `render` wrote holds a value no name can say.
     unnamed: bool,
+    /// Whether `write_tm` leaves binders' names out (`text`).
+    anonymous: bool,
 }
 
 /// Where known values are kept, if anywhere.
@@ -960,6 +962,25 @@ impl KnownCache {
         }
     }
 
+    /// Term `t` as text that names definitions, types and constructors by
+    /// module and name, never by their numbers, and leaves binders' names
+    /// out: the same text for the same term in every build, whatever else
+    /// is declared, and the same for `\x -> x` and `\y -> y`. `None` if it
+    /// holds an unknown. The prover names what it derives from terms by
+    /// this text.
+    pub fn text(&mut self, g: &Globals, t: &Tm) -> Option<String> {
+        let mut out = String::new();
+        self.anonymous = true;
+        let r = self.write_tm(g, t, &mut out);
+        self.anonymous = false;
+        r.map(|()| out)
+    }
+
+    /// A binder's name as `write_tm` writes it.
+    fn binder(&self, x: &str) -> String {
+        if self.anonymous { "_".into() } else { escape(x) }
+    }
+
     /// Term `t` written with names, as tokens each followed by a space
     /// (`read_tm` reads them back): `None` if it holds an unknown, which
     /// names nothing another build has.
@@ -993,14 +1014,14 @@ impl KnownCache {
             Tm::Univ(u) => tok(out, &format!("u{u}")),
             Tm::Pi(x, m, i, a, b, once) => {
                 // `O`: a function used exactly once (`own (a -> b)`).
-                for s in [if *once { "O" } else { "P" }, &escape(x), mult(*m), icit(*i)] {
+                for s in [if *once { "O" } else { "P" }, &self.binder(x), mult(*m), icit(*i)] {
                     tok(out, s);
                 }
                 self.write_tm(g, a, out)?;
                 self.write_tm(g, b, out)?;
             }
             Tm::Lam(x, m, i, b) => {
-                for s in ["L", &escape(x), mult(*m), icit(*i)] {
+                for s in ["L", &self.binder(x), mult(*m), icit(*i)] {
                     tok(out, s);
                 }
                 self.write_tm(g, b, out)?;
@@ -1013,7 +1034,7 @@ impl KnownCache {
                 self.write_tm(g, a, out)?;
             }
             Tm::Let(x, m, ty, v, b) => {
-                for s in ["E", &escape(x), mult(*m)] {
+                for s in ["E", &self.binder(x), mult(*m)] {
                     tok(out, s);
                 }
                 for t in [ty, v, b] {
@@ -1053,6 +1074,8 @@ impl KnownCache {
             Tm::PrimApp(op, ts) => {
                 let name = match op {
                     Prim::Builtin(n) => format!("B{}", escape(n)),
+                    // Where its variables are bound isn't part of the term.
+                    Prim::Forall(_) => "Forall".to_string(),
                     op => format!("{op:?}"),
                 };
                 tok(out, &format!("R{}", ts.len()));
@@ -1082,7 +1105,7 @@ impl KnownCache {
                 tok(out, "K");
                 tok(out, &escape(&text));
             }
-            Tm::Error => tok(out, "!"),
+            Tm::Error | Tm::Shown(_) => tok(out, "!"),
         }
         Some(())
     }
@@ -1386,7 +1409,7 @@ fn read_ir<'t>(g: &Globals, names: &ByName, toks: &mut dyn Iterator<Item = &'t s
                 "!" => Ir::Fail(crate::native::ir::FAILS.get(count(rest)?)?),
                 "K" => {
                     let (s, root) = read_static(g, names, &unhex(rest)?, items)?;
-                    Ir::Static(Arc::new(s), root)
+                    Static::ir(&Arc::new(s), root)
                 }
                 _ => return None,
             }
@@ -1445,10 +1468,13 @@ fn read_lit(t: &str) -> Option<Lit> {
 }
 
 /// The primitive written as its name (`Debug`), other than those that carry
-/// a value.
+/// a value; a `forall` without where its variables are bound.
 fn prim_named(s: &str) -> Option<Prim> {
     use Prim::*;
-    [Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When, Forall].into_iter().find(|p| format!("{p:?}") == s)
+    if s == "Forall" {
+        return Some(Forall(crate::core::Bound::default()));
+    }
+    [Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When].into_iter().find(|p| format!("{p:?}") == s)
 }
 
 /// How many unfoldings a value of the type checker's own evaluation takes

@@ -1,0 +1,31 @@
+error[E0374]: `Shown` is exported, but its definition names `Hidden`, which is private to `exposed_alias`
+  --> exposed_alias.ck:11:23
+   |
+ 5 | record Hidden
+   |        ------ declared here, without `export`
+...
+11 | export type Shown = h~Hidden
+   |                       ^^^^^^ private
+   = help: export `Hidden` (`export abstract record Hidden` keeps its fields private), or make `Shown` private
+
+error[E0374]: `Small` is exported, but its definition names `small`, which is private to `exposed_alias`
+  --> exposed_alias.ck:13:28
+   |
+ 8 | fn small x -> r : x~Int, r~Bool
+   |    ----- declared here, without `export`
+...
+13 | export type Small = n~Int, small n
+   |                            ^^^^^ private
+   = help: export `small` (its body stays sealed), or make `Small` private
+
+error[E0374]: `MADE` is exported, but its type names `Hidden`, which is private to `exposed_alias`
+  --> exposed_alias.ck:15:12
+   |
+ 5 | record Hidden
+   |        ------ declared here, without `export`
+...
+15 | export let MADE = Hidden 1
+   |            ^^^^ private
+   = help: export `Hidden` (`export abstract record Hidden` keeps its fields private), or make `MADE` private
+
+exposed_alias.ck: 3 errors, 0 warnings

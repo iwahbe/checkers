@@ -612,7 +612,7 @@ instance Hole Format a : Display a
 
 # Each character that case folding changes, and what it becomes (full
 # case folding: the C and F mappings of CaseFolding.txt), in order.
-let FOLDS = array.from_list [
+let FOLDS = array.from [
     (0x41, "a"), (0x42, "b"), (0x43, "c"), (0x44, "d"),
     (0x45, "e"), (0x46, "f"), (0x47, "g"), (0x48, "h"),
     (0x49, "i"), (0x4A, "j"), (0x4B, "k"), (0x4C, "l"),

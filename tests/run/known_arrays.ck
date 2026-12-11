@@ -13,23 +13,23 @@ fn wide n -> r : n~Nat, r~Int
     n * 10000000 - 70000
 
 fn small xs -> r : xs~List U16, r~Array U16
-    array.from_list xs
+    array.from xs
 
 fn signed xs -> r : xs~List I32, r~Array I32
-    array.from_list xs
+    array.from xs
 
 fn bytes xs -> r : xs~List U8, r~Array U8
-    array.from_list xs
+    array.from xs
 
 let SMALL = small [1, 2, 300]
 
-let FLAGS = array.from_list [True, False, True]
+let FLAGS = array.from [True, False, True]
 
 let SIGNED = signed [-5, 6, -7]
 
-let LARGE = array.from_list [wide 1, wide 9223372036854]
+let LARGE = array.from [wide 1, wide 9223372036854]
 
-let WORDS = array.from_list ["one", "two"]
+let WORDS = array.from ["one", "two"]
 
 let BYTES = bytes [1, 255]
 

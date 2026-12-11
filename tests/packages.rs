@@ -254,8 +254,8 @@ fn ckc(w: &World, dir: &str, args: &[&str]) -> Output {
 #[test]
 fn ckc_package_flags_and_messages() {
     let w = World::new("ckc");
-    w.write("lib/a.ck", "module wrong\n");
-    w.write("lib/b.ck", "module b\n\nimport lib.c\nimport nothing\n");
+    w.write("lib/a.ck", "module wrong\n\nexport fn one -> n : n~Nat\n    1\n");
+    w.write("lib/b.ck", "module b\n\nimport lib.c\nimport nothing\n\nexport fn two -> n : n~Nat\n    2\n");
     w.write("prog/p.ck", "module p\n\nimport lib.a\nimport lib.b\n");
     let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
     assert_eq!(out.status.code(), Some(1));
@@ -344,6 +344,29 @@ fn internal_declarations_stay_in_their_package() {
          error[E0206]: module `lib.shape` has no export named `Size`\n --> p.ck:8:29\n  |\n8 | check shape.Size 1 == shape.Size 1\n  |                             ^^^^\n  = note: `Size` is internal to `lib`\n\n\
          error[E0450]: cannot prove lemma `quadrupled`\n  --> p.ck:12:13\n   |\n12 |     ensures shape.quad n == 4 * n\n   |             ^^^^^^^^^^^^^^^^^^^^^ `shape.quad n == 4 * n`\n   = note: counterexample: n = 0\n   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs\n\n\
          p.ck: 5 errors, 0 warnings\n"
+    );
+}
+
+/// A dependency's `export` signature can't name its own `internal`
+/// declarations (E0374, SPEC §6 rule 2), reported in the dependency; this
+/// package's `internal` and `export` signatures may name its exports.
+#[test]
+fn export_signatures_name_no_internal_declarations() {
+    let w = World::new("exposed");
+    w.write(
+        "lib/shape.ck",
+        "module shape\n\ninternal record Size\n    n~Nat\n\nexport record Box\n    n~Nat\n\nexport fn size n -> s : n~Nat, s~Size\n    Size n\n\nexport fn boxed n -> b : n~Nat, b~Box\n    Box n\n",
+    );
+    w.write(
+        "prog/p.ck",
+        "module p\n\nimport lib.shape (Box, boxed)\n\ninternal fn inside n -> b : n~Nat, b~Box\n    boxed n\n\nexport fn outside n -> b : n~Nat, b~Box\n    inside n\n",
+    );
+    let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "error[E0374]: `size` is exported, but its signature names `Size`, which is `internal` to the package\n --> <lib>/shape.ck:9:34\n  |\n3 | internal record Size\n  |                 ---- declared `internal` here\n...\n9 | export fn size n -> s : n~Nat, s~Size\n  |                                  ^^^^ `internal`\n  = help: export `Size` instead of `internal` (`export abstract record Size` keeps its fields private), or make `size` `internal`\n\n\
+         p.ck: 1 error, 0 warnings\n"
     );
 }
 
@@ -439,7 +462,7 @@ fn a_runtime_error_names_the_function_the_program_called() {
         format!(
             "module p\n\nimport std.system (System, ExitCode)\nimport std.io (Io)\nimport std.terminal\nimport std.string (debug)\nimport std.array\nimport lib.pick\n\n\
              lemma assumed xs : xs~Array Int\n    ensures len xs > 5\n    proof\n        admit\n\n\
-             export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode\n    let xs = array.from_list {elems}\n    have assumed xs\n    do\n        terminal.print_line (debug ({call})) sys.term\n        pure Success\n"
+             export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode\n    let xs = array.from {elems}\n    have assumed xs\n    do\n        terminal.print_line (debug ({call})) sys.term\n        pure Success\n"
         )
     };
     for (elems, call, error) in [

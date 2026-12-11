@@ -1,0 +1,22 @@
+-- stdout
+Some [1, 2, 3]
+None
+Some []
+Err "odd: 3"
+[[9, 19], [9, 21], [11, 19], [11, 21]]
+Some [2, 0, 2, 6]
+None
+Some [4, 6]
+Some [1, 2]
+Err "x"
+Some 3
+[11, 12]
+[3, 6, 9]
+say 1
+say 2
+say 3
+[2, 4, 6]
+say 4
+Err "negative: -5"
+-- stderr
+-- exit 0

@@ -9,6 +9,7 @@ import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.array
+import std.list
 import std.string (debug, from_char)
 
 fn line s term : s~String, term~Term
@@ -21,7 +22,7 @@ fn grow s k -> r : s~String, k~Nat, r~String
 
 fn grow_array a k -> r : a~Array String, k~Nat, r~Array String
     decreasing k
-    if k == 0 then a else grow_array (a ++ array.from_list [debug k]) (k - 1)
+    if k == 0 then a else grow_array (a ++ array.from [debug k]) (k - 1)
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
@@ -42,8 +43,8 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         let y = from_char 'q' ++ "rs"
         line (y ++ " " ++ from_char 'q' ++ " " ++ from_char c'é' ++ "!") term
         line (debug (grow "" 2000 == grow "" 2000) ++ " " ++ debug (len (grow "x" 5000).bytes)) term
-        let a = grow_array (array.from_list ["<"]) 20
-        let b = a ++ array.from_list [">"]
-        line (debug (array.to_list a)) term
+        let a = grow_array (array.from ["<"]) 20
+        let b = a ++ array.from [">"]
+        line (debug (list.from a)) term
         line (debug (len b) ++ " " ++ debug (len a)) term
         pure Success

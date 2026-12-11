@@ -10,6 +10,7 @@ replaces 4:12-4:12
   env                module          
   files              module          
   future             module          
+  hash               module          
   hint               module          
   html               module          
   io                 module          
@@ -18,9 +19,11 @@ replaces 4:12-4:12
   markdown           module          
   math               module          
   monad              module          
+  net                module          
   parse              module          
   prelude            module          
   proc               module          
+  set                module          
   string             module          
   system             module          
   terminal           module          
@@ -39,3 +42,4 @@ replaces 14:9-14:9
   Some               constructor     Some x : x~a  (of `Option`)
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
+  View               constructor     export record View s  (documented)

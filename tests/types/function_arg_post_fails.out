@@ -5,6 +5,7 @@ error[E0450]: cannot prove `r == 5`, the postcondition of `only_promised`
   |                                                                                ^^^^^^ promised here
 7 |     body (\k -> 5)
   |     -------------- the value returned
+  = note: counterexample: body = \x -> if x == (\y -> 5) then 6 else if x == (\y -> if y == 8 then 2 else 0) then 4 else 7
   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0450]: cannot prove `r`, the postcondition of `distinct_calls`
@@ -14,6 +15,7 @@ error[E0450]: cannot prove `r`, the postcondition of `distinct_calls`
    |                                                                                  ^ promised here
 10 |     body (\k -> k) == body (\k -> k + 1)
    |     ------------------------------------ the value returned
+   = note: counterexample: body = \x -> if x == (\y -> if y == 20987 then 2 else 9) then 285 else if x == (\y -> 10) then 10 else if x == (\y -> if y == 20987 then 20988 else 11) then 9 else 4
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0450]: cannot prove `r > 3`, the postcondition of `obliged`
@@ -23,6 +25,7 @@ error[E0450]: cannot prove `r > 3`, the postcondition of `obliged`
    |                                                                                 ^^^^^ promised here
 13 |     body (\k -> k)
    |     -------------- the value returned
+   = note: counterexample: body = \x -> if x == (\y -> if y == 9 then 9 else 5) then 0 else if x == (\y -> if y == 10 then 3 else if y == 8951 then 7 else 11) then 1146 else if x == (\y -> if y == 10 then 2 else 6) then 8951 else 4
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0450]: cannot prove that `k` is a `(j~Nat, j > k)` (`k > k`)

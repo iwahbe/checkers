@@ -1,0 +1,21 @@
+error[E0374]: `Make` is exported, but the signature of its `make` names `Unit`, which is private to `exposed_class`
+  --> exposed_class.ck:12:24
+   |
+ 5 | enum Unit
+   |      ---- declared here, without `export`
+...
+12 |     fn make u -> r : u~Unit, r~a
+   |                        ^^^^ private
+   = help: export `Unit` (`export abstract enum Unit` keeps its constructors private), or make `Make` private
+
+error[E0374]: `Make` is exported, but the statement of its `made` names `trivial`, which is private to `exposed_class`
+  --> exposed_class.ck:14:17
+   |
+ 8 | fn trivial x -> r : x~Int, r~Bool
+   |    ------- declared here, without `export`
+...
+14 |         ensures trivial x
+   |                 ^^^^^^^ private
+   = help: export `trivial` (its body stays sealed), or make `Make` private
+
+exposed_class.ck: 2 errors, 0 warnings

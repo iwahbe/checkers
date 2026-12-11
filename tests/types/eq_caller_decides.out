@@ -1,13 +1,13 @@
-error[E0264]: `applied` compares values of type `f Int` with `==`, so `f Int` can't be `Endo Int`: it contains a function, `Int -> Int`
+error[E0284]: no instance of `Eq` for `Endo Int`: it contains a function, `Int -> Int`
   --> eq_caller_decides.ck:20:5
    |
 20 |     applied (endo n) (endo n)
-   |     ^^^^^^^ `f Int` is `Endo Int` here
+   |     ^^^^^^^ needs `Eq (Endo Int)`
 
-error[E0264]: `items` compares values of type `Holder.Item a` with `==`, so `Holder.Item a` can't be `Int -> Int`: it is a function type
+error[E0284]: no instance of `Eq` for `Holder.Item Fn`: it is a function type
   --> eq_caller_decides.ck:46:5
    |
 46 |     items x x
-   |     ^^^^^ `Holder.Item a` is `Int -> Int` here
+   |     ^^^^^ needs `Eq (Holder.Item Fn)`
 
 eq_caller_decides.ck: 2 errors, 0 warnings

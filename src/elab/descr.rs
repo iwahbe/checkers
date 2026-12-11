@@ -22,12 +22,17 @@ impl Elab {
     /// The positions of `d`'s leading binders that are types or type
     /// constructors.
     fn type_formers(&self, d: DefId) -> Vec<(usize, Name)> {
+        self.type_former_binders(d).into_iter().map(|(k, x, _)| (k, x)).collect()
+    }
+
+    /// The same, with whether each is implicit.
+    fn type_former_binders(&self, d: DefId) -> Vec<(usize, Name, bool)> {
         let mut out = Vec::new();
         let mut v = eval(&self.g, &crate::core::Env::new(), &self.g.defs[d.0 as usize].ty);
         let mut k = 0;
-        while let Val::Pi(x, _, _, dom, c, _) = self.force(&v) {
+        while let Val::Pi(x, _, icit, dom, c, _) = self.force(&v) {
             if crate::core::is_type_former(&quote(&self.g, k, &dom)) {
-                out.push((k, x.clone()));
+                out.push((k, x.clone(), icit == Icit::Impl));
             }
             v = apply_closure(&self.g, &c, Val::var(k));
             k += 1;
@@ -134,8 +139,9 @@ impl Elab {
     }
 
     /// The type parameters of `owner` that `ty` (at level `lvl`) needs
-    /// described, or why it can't be described.
-    fn check_described(&self, ty: &Val, lvl: usize, owner: Option<DefId>) -> Result<Vec<usize>, Why> {
+    /// described, or why it can't be described. The variables at
+    /// `described`'s levels are given their descriptors (`Cx::described`).
+    fn check_described(&self, ty: &Val, lvl: usize, owner: Option<DefId>, described: &[usize]) -> Result<Vec<usize>, Why> {
         let (mut vars, mut values) = (BTreeSet::new(), BTreeSet::new());
         self.desc_vars(ty, lvl, &mut vars, &mut values);
         let params = owner.map(|d| self.type_formers(d)).unwrap_or_default();
@@ -154,6 +160,9 @@ impl Elab {
         }
         let mut out = Vec::new();
         for l in vars {
+            if described.contains(&l) {
+                continue;
+            }
             if params.iter().any(|(k, _)| *k == l) {
                 out.push(l);
             } else {
@@ -192,6 +201,38 @@ impl Elab {
         t.each_sub(|x, n| self.dict_type_vars(x, depth + n, out));
     }
 
+    /// The type parameters of `i`'s caller that its callee's requirement
+    /// needs described, with why.
+    fn desc_found(&self, i: &Inst, found: &mut Vec<(DefId, Vec<usize>, EqReq)>) {
+        let (Some(caller), Some(reqs)) = (i.caller, self.desc_reqs.get(&i.callee)) else { return };
+        for (k, why) in reqs {
+            let Some(arg) = i.args.get(*k) else { continue };
+            if let Ok(params) = self.check_described(arg, i.lvl, Some(caller), &i.described) {
+                found.push((caller, params, why.clone()));
+            }
+        }
+    }
+
+    /// Add what `desc_found` found to the callers' requirements: the
+    /// callers whose requirement grew.
+    fn desc_grow(&mut self, found: Vec<(DefId, Vec<usize>, EqReq)>) -> Vec<DefId> {
+        let mut grew = Vec::new();
+        for (caller, params, why) in found {
+            let names = self.type_formers(caller);
+            let mine = self.desc_reqs.entry(caller).or_default();
+            for p in params {
+                if let std::collections::btree_map::Entry::Vacant(e) = mine.entry(p) {
+                    let name = names.iter().find(|(q, _)| *q == p).map(|(_, n)| n.clone()).unwrap_or_else(|| why.param.clone());
+                    e.insert(EqReq { root: why.root, param: name });
+                    grew.push(caller);
+                }
+            }
+        }
+        grew.sort_unstable();
+        grew.dedup();
+        grew
+    }
+
     /// Close the requirement over this module's uses of generic functions,
     /// record it for code generation, then check every use.
     pub(super) fn resolve_descs(&mut self, insts: &[Inst]) {
@@ -215,6 +256,23 @@ impl Elab {
                 }
             }
         }
+        // A class's function's own type variables (`u` in `fn measure xs :
+        // xs~List u` of `class Measure t`), each an implicit parameter of its
+        // field in the dictionary (§9.8): whichever instance's function the
+        // dictionary holds may show values of them, so every call gives
+        // their descriptors, and the dictionary's field passes them on.
+        let mut fresh: Vec<DefId> = self.class_methods.iter().filter(|f| !self.class_methods_described.contains(f)).copied().collect();
+        fresh.sort_unstable();
+        for f in fresh {
+            let Some(layout) = self.method_layout(f) else { continue };
+            self.class_methods_described.insert(f);
+            for (k, name, implicit) in self.type_former_binders(f) {
+                if implicit && k != layout.dict && layout.class_type(k).is_none() {
+                    self.desc_reqs.entry(f).or_default().entry(k).or_insert(EqReq { root: f, param: name });
+                    changed_reqs.push(f);
+                }
+            }
+        }
         // An instance whose class's types are built from its own types: its
         // dictionary keeps their descriptors. Each dictionary once, when its
         // body is known.
@@ -235,70 +293,94 @@ impl Elab {
             }
         }
         self.dicts_to_describe = waiting;
-        loop {
-            let mut changed = false;
-            for i in insts {
-                let Some(caller) = i.caller else { continue };
-                let reqs: Vec<(usize, EqReq)> = match self.desc_reqs.get(&i.callee) {
-                    Some(r) => r.iter().map(|(k, v)| (*k, v.clone())).collect(),
-                    None => continue,
-                };
-                for (k, why) in reqs {
-                    let Some(arg) = i.args.get(k) else { continue };
-                    if let Ok(params) = self.check_described(arg, i.lvl, Some(caller)) {
-                        let names = self.type_formers(caller);
-                        let mine = self.desc_reqs.entry(caller).or_default();
-                        for p in params {
-                            if let std::collections::btree_map::Entry::Vacant(e) = mine.entry(p) {
-                                let name = names.iter().find(|(q, _)| *q == p).map(|(_, n)| n.clone()).unwrap_or_else(|| why.param.clone());
-                                e.insert(EqReq { root: why.root, param: name });
-                                changed = true;
-                                changed_reqs.push(caller);
-                            }
-                        }
-                    }
+        // The module's uses, by the function each calls, kept until its
+        // end: a requirement found later (a dictionary's, once its
+        // instance's functions are checked) reaches the callers checked
+        // before it. Each use is looked at again only when its callee's
+        // requirement grows.
+        for i in insts {
+            self.desc_uses.entry(i.callee).or_default().push(i.clone());
+        }
+        // This call's uses first; then, whenever a function's requirement
+        // grows, every use of it the module has.
+        let mut found = Vec::new();
+        for i in insts {
+            self.desc_found(i, &mut found);
+        }
+        let mut work = changed_reqs.clone();
+        work.extend(self.desc_grow(found));
+        while let Some(callee) = work.pop() {
+            changed_reqs.push(callee);
+            let mut found = Vec::new();
+            if let Some(uses) = self.desc_uses.get(&callee) {
+                for i in uses {
+                    self.desc_found(i, &mut found);
                 }
             }
-            if !changed {
-                break;
-            }
+            work.extend(self.desc_grow(found));
         }
         changed_reqs.sort_unstable();
         changed_reqs.dedup();
-        for d in changed_reqs {
-            self.g.well_known.desc_params.insert(d, self.desc_reqs[&d].keys().copied().collect());
+        for d in &changed_reqs {
+            self.g.well_known.desc_params.insert(*d, self.desc_reqs[d].keys().copied().collect());
         }
-        let mut reported = BTreeSet::new();
-        for i in insts {
+        // Every use whose callee's requirement is new or grew: those of
+        // this call, and the module's earlier ones of a function whose
+        // requirement grew.
+        let mut to_check: Vec<Inst> = insts.to_vec();
+        for d in &changed_reqs {
+            to_check.extend(self.desc_uses.get(d).into_iter().flatten().cloned());
+        }
+        for i in &to_check {
             let reqs: Vec<(usize, EqReq)> = match self.desc_reqs.get(&i.callee) {
                 Some(r) => r.iter().map(|(k, v)| (*k, v.clone())).collect(),
                 None => continue,
             };
             for (k, why) in reqs {
                 let Some(arg) = i.args.get(k) else { continue };
-                let Err(why_not) = self.check_described(arg, i.lvl, i.caller) else { continue };
-                if !reported.insert((i.span.start, i.span.end, k)) {
+                let Err(why_not) = self.check_described(arg, i.lvl, i.caller, &i.described) else { continue };
+                if !self.desc_reported.insert((i.span.start, i.span.end, k)) {
                     continue;
                 }
                 let callee = self.named_def(i.callee);
                 let param = self.type_formers(i.callee).into_iter().find(|(p, _)| *p == k).map(|(_, n)| n.to_string()).unwrap_or_default();
                 let root = self.named_def(why.root);
                 let root_home = &self.g.defs[why.root.0 as usize].module;
+                // A class's function: whichever instance's function a
+                // dictionary holds may show or measure them.
+                let by_class = self.class_methods_described.contains(&why.root);
                 let through = if why.root == i.callee {
-                    String::new()
+                    if by_class { " (through its instances)".to_string() } else { String::new() }
                 } else if self.hidden_from(&self.cur, crate::core::Marked::Def(why.root)) {
                     // Another package's private function isn't named (§6 rule 9).
                     format!(" (through a private function of `{root_home}`)")
+                } else if by_class && why.param.as_ref() == param.as_str() {
+                    format!(" (through the instances of `{root}`)")
+                } else if by_class {
+                    format!(" (through the instances of `{root}`, as `{}`)", why.param)
                 } else if why.param.as_ref() == param.as_str() {
                     format!(" (through `{root}`)")
                 } else {
                     format!(" (through `{root}`, as `{}`)", why.param)
                 };
-                let shown = crate::core::show_marked(&self.g, &i.names.to_vec(), &quote(&self.g, i.lvl, arg));
-                let verb = if self.is_size_fn(why.root) { "measures" } else { "shows" };
+                let arg_tm = quote(&self.g, i.lvl, arg);
+                let names = i.names.scope();
+                let shown = crate::core::show_marked(&self.g, &names, &arg_tm);
+                let verb = if by_class {
+                    "may show or measure"
+                } else if self.is_size_fn(why.root) {
+                    "measures"
+                } else {
+                    "shows"
+                };
                 let label = match why_not {
+                    // The type is the variable itself: a type given only
+                    // when the program runs.
+                    Why::Var(l) if matches!(arg_tm, Tm::Var(v) if i.lvl - 1 - v == l) => {
+                        format!("`{param}` is `{shown}` here, a type known only when the program runs")
+                    }
                     Why::Var(l) => {
-                        let var = i.names.get(l).map(|n| n.to_string()).unwrap_or_else(|| "_".into());
+                        let var = i.lvl.checked_sub(1 + l).map_or_else(|| "_".into(), |v| crate::core::show_marked(&self.g, &names, &Tm::Var(v)));
                         format!("`{param}` is `{shown}` here, which depends on `{var}`")
                     }
                     Why::NotKept(t, c, k, l) => {

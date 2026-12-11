@@ -115,14 +115,14 @@ fn bytes_right() {
 
 #[test]
 fn arrays() {
-    let piece = "(array.from_list [300, 7])";
-    assert_linear(Case { name: "arrays", ty: "Array Int", base: "array.from_list []", base_len: 0, piece, each: 2, len: "len v", right: false }, 2000);
+    let piece = "(array.from [300, 7])";
+    assert_linear(Case { name: "arrays", ty: "Array Int", base: "array.from []", base_len: 0, piece, each: 2, len: "len v", right: false }, 2000);
 }
 
 #[test]
 fn arrays_right() {
-    let piece = "(array.from_list [300, 7])";
-    assert_linear(Case { name: "arrays_right", ty: "Array Int", base: "array.from_list []", base_len: 0, piece, each: 2, len: "len v", right: true }, 2000);
+    let piece = "(array.from [300, 7])";
+    assert_linear(Case { name: "arrays_right", ty: "Array Int", base: "array.from []", base_len: 0, piece, each: 2, len: "len v", right: true }, 2000);
 }
 
 #[test]

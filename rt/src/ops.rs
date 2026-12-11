@@ -261,6 +261,7 @@ fn equal_step(a: W, b: W) -> Result<Step, &'static str> {
             (Some(Obj::Fs(_)), _) => return Err("capabilities"),
             (Some(Obj::Cown(_) | Obj::Future(_)), _) => return Err("cowns and futures"),
             (Some(Obj::Child(_) | Obj::Killer(_)), _) => return Err("process handles"),
+            (Some(Obj::Listener(_) | Obj::Conn(_) | Obj::Stopper(_)), _) => return Err("sockets"),
             _ => false,
         },
         _ => false,
@@ -834,8 +835,12 @@ impl<'a> Shower<'a> {
         let other = crate::prog::TyInfo::default();
         let info = pg.tys.get(id as usize).unwrap_or(&other);
         if (self.hand || info.std_debug) && info.debug.is_some() {
-            if let Some((f, n)) = crate::prog::debug_fn_of_type(id) {
-                let targs = ty.with(|t| (0..n).map(|i| t.arg(i).to_word()).collect());
+            // Its type's arguments: types as their words, its header's
+            // dictionaries as themselves, which a descriptor built where the
+            // type was written holds (§9.8); without them, the derived form.
+            let given = |n: usize, dicts: usize| ty.with(|t| (n.saturating_sub(dicts)..n).all(|i| matches!(t.arg(i), Ty::Value(_))));
+            if let Some((f, n, _)) = crate::prog::debug_fn_of_type(id).filter(|(_, n, d)| given(*n, *d)) {
+                let targs = ty.with(|t| (0..n).map(|i| t.arg(i).to_arg()).collect());
                 let s = custom(f, targs, w, p);
                 self.out.push_str(&s);
                 return true;
@@ -996,6 +1001,9 @@ impl<'a> Shower<'a> {
                 Some(Obj::File(_)) => "<File>".into(),
                 Some(Obj::Child(_)) => "<Child>".into(),
                 Some(Obj::Killer(_)) => "<Killer>".into(),
+                Some(Obj::Listener(_)) => "<Listener>".into(),
+                Some(Obj::Conn(_)) => "<Conn>".into(),
+                Some(Obj::Stopper(_)) => "<Stopper>".into(),
                 Some(Obj::IoErr(m)) => format!("<IoError: {m}>"),
                 Some(Obj::Fs(_)) => "<Fs>".into(),
                 Some(Obj::Cown(_)) => "<Cown>".into(),
@@ -1016,7 +1024,7 @@ fn is_list(w: W) -> bool {
 
 /// What a hand-written `debug` gives, in argument position in parentheses
 /// if it has a space outside brackets and quotes. `targs` (owned) are its
-/// type parameters' words.
+/// type's arguments: its parameters' words, then its header's dictionaries.
 fn custom(f: W, targs: Vec<W>, w: W, p: u8) -> String {
     let mut args = targs;
     args.push(dup(w));

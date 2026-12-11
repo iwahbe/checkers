@@ -20,7 +20,7 @@ class Size a
         ensures size x >= 0
 ```
 
-A member is named `C.f` (`Size.size`), or `f` alone where the class is in scope or imported unqualified. A member's parameter written `own` (`x~own a`) may receive a resource ([Capabilities](effects.md#resources)). A member's parameter of type `ghost Type` named like the class's parameter is that parameter, passed explicitly (see [Classes of several types](#classes-of-several-types)). Any other parameter, and the result, can't have the name of the class's parameter, which its signature already uses (E0369).
+A member is named `C.f` (`Size.size`), or `f` alone where the class is in scope or imported unqualified. A member's parameter written `own` (`x~own a`) may receive a resource ([Capabilities](effects.md#resources)). A member's parameter of type `ghost Type` named like the class's parameter is that parameter, passed explicitly (see [Classes of several types](#classes-of-several-types)); a type constructor is taken so at its kind, `f~ghost (Type -> Type)`. Any other parameter, and the result, can't have the name of the class's parameter, which its signature already uses (E0369).
 
 ## Instances
 
@@ -125,7 +125,7 @@ fn known xs -> n : xs~List Int, n~Nat
     Count.count xs
 ```
 
-Its parameters are the class's, in order, each `own` or `ghost` as in the class, with the class's types at the instance's type, up to refinement: `n~Nat` for the class's `n~Int` is allowed, `n~Bool` is E0365. A parameter that is the class's parameter passed explicitly is written `t~ghost Type`. The instance's context isn't repeated.
+Its parameters are the class's, in order, each `own` or `ghost` as in the class, with the class's types at the instance's type, up to refinement: `n~Nat` for the class's `n~Int` is allowed, `n~Bool` is E0365. A parameter that is the class's parameter passed explicitly is written `t~ghost Type`, or at the class's kind for a type constructor (`f~ghost (Type -> Type)`). The instance's context isn't repeated.
 
 It must refine the class's signature, which the prover checks (E0371 otherwise, with the class's signature as a note):
 
@@ -177,7 +177,7 @@ check larger 3 7 == 7
 
 At each call, once the types are known, the instance is found: a constraint of the calling function for that type, or the instance for the type's constructor, whose own constraints are found the same way. E0284 if there is none; E0285 if the type isn't known there.
 
-At a refinement alias such as `Nat`, the instance is the one for the type the alias stands for (`Int`'s). Every value of the class's type that instance gives must then be of the alias (E0456 otherwise): at a call, from what is known there: the instance's own signature at the call's arguments, and its body where that is visible (in the instance's module, or if it is `transparent`); where the class's function is used as a value, where it is finally used: against the function type expected there (`list.map make [1, 2]` at `List Nat`), or at each call of a local defined as it (`let f = make`, then `f 5`); where the dictionary is passed on to generic code, for every argument. A function the class's function is given, taking the class's type, must only be given values of the alias, and one taking a function that returns the class's type must only be given functions returning values of the alias: the instance's signature says so for that parameter, with an alias (`f~(Nat -> Bool)`) or an inline refinement (`f~(x~Int -> Bool, x >= 0)`, `f~((x~Int -> y~Int, y >= 0) -> Bool)`). So `larger` of two `Nat`s is a `Nat` (`Ord`'s functions return `Bool`s), while a class's function returning its type at `Nat` needs `Int`'s instance to promise a non-negative result. Values of the class's type under a recursive type or in a function's result are promised by the type in the instance's signature (`r~Tree Nat` for `Tree t`, `r~(x~Int -> y~Int, y >= 0)` for `Int -> t`), or for a list by `list.all` (`list.all (\x -> x >= 0) r` for `List t`).
+At a refinement alias such as `Nat`, the instance is the one for the type the alias stands for (`Int`'s). Every value of the class's type that instance gives must then be of the alias (E0456 otherwise): at a call, from what is known there: the instance's own signature at the call's arguments, and its body where that is visible (in the instance's module, or if it is `transparent`); where the class's function is used as a value, where it is finally used: against the function type expected there (`list.map make [1, 2]` at `List Nat`), or at each call of a local defined as it (`let f = make`, then `f 5`); where the instance is found for generic code's clause, for every argument. A function the class's function is given, taking the class's type, must only be given values of the alias, and one taking a function that returns the class's type must only be given functions returning values of the alias: the instance's signature says so for that parameter, with an alias (`f~(Nat -> Bool)`) or an inline refinement (`f~(x~Int -> Bool, x >= 0)`, `f~((x~Int -> y~Int, y >= 0) -> Bool)`). So `larger` of two `Nat`s is a `Nat` (`Ord`'s functions return `Bool`s), while a class's function returning its type at `Nat` needs `Int`'s instance to promise a non-negative result. Values of the class's type under a recursive type or in a function's result are promised by the type in the instance's signature (`r~Tree Nat` for `Tree t`, `r~(x~Int -> y~Int, y >= 0)` for `Int -> t`), or for a list by `list.all` (`list.all (\x -> x >= 0) r` for `List t`).
 
 **At run time**, each class constraint is an argument: a record of the instance's functions. Lemmas are erased. **To the prover**, a class's function at a type parameter is an unknown function, about which it knows the class's lemmas, brought in with `have` (`have total x y`, or `have Ord.total x y`); at a known type it is the instance's function, known by its signature outside the instance's module, and by its body inside it or where it is marked `transparent` ([Sealed instance functions](#sealed-instance-functions)).
 
@@ -222,6 +222,43 @@ check doubled (Some 5) == Some 10
 ```
 
 `f a` is matched against a type such as `List Int` with `f` as `List` and `a` as `Int`. A recursive type can't be passed as the argument of a type constructor parameter (E0354): nothing says how `f` uses its argument, so it could use it negatively.
+
+## Clauses on a class's parameters
+
+A class's header may require other classes of its parameters, after a colon, as an instance's context does. Every type with an instance of the class then has those too, and wherever the class is a clause, so are they:
+
+```checkers
+class Point f
+    fn point x -> r : x~a, r~f a
+
+class Chain m : Point m
+    fn chain mx k -> r : mx~m a, k~(a -> m b), r~m b
+    lemma left_id x k : x~a, k~(a -> m b)
+        ensures chain (point x) k == k x
+
+instance Point Option
+    fn point x
+        Some x
+
+instance Chain Option
+    fn chain mx k
+        match mx
+            None   -> None
+            Some x -> k x
+
+fn pairs mx my -> r : Chain m, mx~m a, my~m b, r~m (a, b)
+    chain mx (\x -> chain my (\y -> point (x, y)))
+
+check pairs (Some 1) (Some 2) == Some (1, 2)
+```
+
+- `pairs` has only `Chain m`, yet uses `point`: `Chain m` brings `Point m`. Writing `Point m` as well is the same clause. The classes a clause names may have clauses of their own, at any depth.
+- Each instance of `Chain` needs its type's instance of `Point`, found at the instance's header (E0284 there without it), with the instance's context in scope.
+- The class's functions, defaults and lemmas may use the other classes' functions: `left_id` relates `chain` to `point`.
+- The other classes' functions keep their names: `point` and `Point.point`, not `Chain.point` (E0206, whose `help:` names `Point.point`).
+- A class can't require itself, directly or through others (E0375).
+
+The prelude's `Applicative` and `Monad` are declared so (`class Applicative f : Functor f`, `class Monad m : Applicative m`), so every monad is an applicative and a functor.
 
 ## A class's types
 
@@ -391,7 +428,7 @@ check hole (Page "p: ") "x" == "p: x"
 check fill (Plain ";") 4 == "4;"
 ```
 
-Each function and lemma of the class mentions every one of its parameters in its parameters' types (E0368): a use finds the instance from the types of its arguments. A parameter that no argument's type can mention, such as the type a conversion gives, is taken explicitly instead: a parameter of type `ghost Type` named like the class's parameter is that parameter, and a use passes the type.
+Each function and lemma of the class mentions every one of its parameters in its parameters' types (E0368): a use finds the instance from the types of its arguments. A parameter that no argument's type can mention, such as the type a conversion gives, is taken explicitly instead: a parameter of type `ghost Type` named like the class's parameter is that parameter, and a use passes the type. A parameter the class applies to types (`f` in `f a`) is a type constructor, taken at its kind: `f~ghost (Type -> Type)` (taking it as `f~ghost Type` is E0376), and a use passes the type constructor, `Option`. The member's own calls of the class's functions still need their types, which the prelude's `the` gives: `the (f a) (point x)` is `point x` as an `f a`.
 
 ```checkers
 class TryFrom s t
@@ -411,21 +448,83 @@ check convert "no" Bool == Some False
 
 The type passed is erased, and it isn't part of the instance's record of functions. As with any function taking a type, a partial application can leave it for later: `let f = try_from "yes"` has type `(t~ghost Type) -> {TryFrom String t} -> Option t`, and `f Bool` finds the instance. An instance writes the parameter like any other, and there it is the instance's type (`Bool` above). A clause can name a type passed explicitly, in any signature, so a function can pass the type on, as `convert` does above.
 
+A type constructor passed explicitly lets a law built only from the class's functions say which instance it is about:
+
+```checkers
+class Pointed f
+    fn point x -> r : x~a, r~f a
+    fn zip2 g fa fb -> r : g~(a -> b -> c), fa~f a, fb~f b, r~f c
+    lemma zip2_point f g x y : f~ghost (Type -> Type), g~(a -> b -> c), x~a, y~b
+        ensures zip2 g (the (f a) (point x)) (the (f b) (point y)) == point (g x y)
+
+instance Pointed Option
+    fn point x
+        Some x
+    fn zip2 g fa fb
+        match (fa, fb)
+            (Some a, Some b) -> Some (g a b)
+            _                -> None
+
+fn both g x y -> r : Pointed f, g~(a -> b -> c), x~a, y~b, r~f c, r == point (g x y)
+    let r = zip2 g (point x) (point y)
+    have zip2_point f g x y
+    r
+
+fn at_option x y -> r : x~Int, y~Int, r~Option Int, r == Some (x + y)
+    have zip2_point Option (\a b -> a + b) x y
+    zip2 (\a b -> a + b) (Some x) (Some y)
+```
+
+The prelude's `Applicative` states its law `map2_pure` so, and `have map2_pure Option g x y` uses it at `Option`.
+
 An instance gives a type for each parameter (E0292). Each is a type constructor applied to distinct type variables, as for one parameter, or a bare type variable, except the first (E0281). An instance may be declared in the package of the class, or in the package of one of its types, provided no type before it is a bare variable (E0282), as Rust's orphan rule asks: `instance Hole Format Mine` may be in `Mine`'s package even though `Hole` and `Format` are another package's, but `instance Rel Format a Mine` may not, since `a` comes first. Two instances of a class whose types could match the same types overlap (E0283): `Hole Format a` and `Hole Format String` would, `Hole Format a` and `Hole Page String` don't.
 
 At a use, an instance is chosen once the use's types are known wherever the instance names a type constructor; where it has a variable, the type needn't be known yet. A use at `Format` chooses `Hole Format a` at once. A use at `Page` waits until the value's type is known, even though `Hole Page String` is `Page`'s only instance: another module, loaded later, may give `Page` another, and a use shouldn't mean something different depending on what is loaded. If the type never becomes known, the use is E0285. With no instance that can match, as for `Plain` and `Bool`, it is E0284.
 
 A class's type takes a type for each parameter outside the class: `Hole.Options s h` for a `type Options` declared in `Hole`.
 
+## Equality
+
+`Eq a` says that values of `a` compare with `==` and `!=`. It is a class with no functions: `==` always compares values part by part. Generic code that compares values of a type it doesn't know needs the clause, as code that orders them needs `Ord`:
+
+```checkers
+module equality
+
+fn contains xs x -> r : Eq a, xs~List a, x~a, r~Bool
+    match xs
+        []        -> False
+        y :: rest -> y == x or contains rest x
+```
+
+Without `Eq a`, `y == x` is E0263, with a `help:` to add the clause. `Ord a` gives `Eq a` too.
+
+No instance is written for a type whose values compare: `Eq` is found from the type's parts. The built-in types that compare have it, and so does a tuple, record or enum whose fields' types all have it (`List a` where `a` has it). Functions, actions, capabilities, cowns, futures, files and process handles don't, nor does a value holding one, so `contains [f] f` for a function `f` is E0284.
+
+An abstract type's fields are private to its module, so outside it the type has `Eq` only where its module says so, with an instance that writes nothing:
+
+```checkers
+module tagged
+
+export abstract record Tagged a
+    tag~Int
+    item~a
+
+instance Eq (Tagged a) : Eq a
+```
+
+The module checks the instance against the fields: a field whose type doesn't compare, with the instance's context, is an error at the instance. In specifications and proofs `==` compares any values, so `Eq` holds of every type there.
+
 ## The prelude's classes
 
 | Class | Members | Instances in the prelude |
 |---|---|---|
+| `Eq a` | none: `==` and `!=` compare part by part ([Equality](#equality)) | none: found from each type's parts |
 | `Ord a` | `le`; lemmas `trans`, `total`, `antisym` | `Int` (and so `Nat`, `Char` and the fixed-width numbers), `Bool` (`False` first), `String` (by scalar values), `List a` (lexicographic), `Option a` (`None` first), `Size a` (by size) |
 | `Add a`, `Sub a`, `Mul a`, `Neg a` | `add`, `sub`, `mul`, `neg` | `Int` |
 | `Monoid a` | `zero`; lemmas `assoc`, `zero_add`, `add_zero` | `Int` |
-| `Functor f` | `fmap`; lemmas `fmap_id`, `fmap_comp` | `List`, `Option`, `Result e`; `Array` in `std.array` |
-| `Monad m` | `pure`, `bind`; lemmas `left_id`, `right_id`, `assoc` (as `Monad.assoc`); what a [`do` block](expressions.md#do-blocks) joins | `Io`, `Option`, `Result e`, `List` |
+| `Functor f` | `fmap`; lemmas `fmap_id`, `fmap_comp` | `List`, `Option`, `Result e`; `Array` in `std.array`; `Io` and `IoResult e` in `std.io` |
+| `Applicative f : Functor f` | `pure`, `map2`; lemmas `map2_pure`, `map2_pure_left`, `map2_pure_right`, `map2_assoc` | `Io`, `IoResult e`, `Option`, `Result e`, `List` |
+| `Monad m : Applicative m` | `bind`; lemmas `left_id`, `right_id`, `assoc` (as `Monad.assoc`), `map2_bind`; what a [`do` block](expressions.md#do-blocks) joins | `Io`, `IoResult e`, `Option`, `Result e`, `List` |
 | `Seq s` | the type `Elem`; `uncons`, `len`; lemma `len_uncons` | `List a`, `Array a` (and so `Bytes`), `String` (its characters); [sequence patterns](patterns.md#sequence-patterns) use it |
 
 The prelude also has the lemma `refl` (`le x x`), which follows from `total`.

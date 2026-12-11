@@ -15,7 +15,7 @@ fn summed a b -> c : a~Bag (Int -> Int), b~Bag (Int -> Int), c~Bag (Int -> Int)
     bag.sum a b
 
 # Through a generic function.
-fn twice x -> b : x~a, b~Bag a
+fn twice x -> b : Eq a, x~a, b~Bag a
     bag.of [x, x]
 
 fn passed f -> b : f~(Int -> Int), b~Bag (Int -> Int)

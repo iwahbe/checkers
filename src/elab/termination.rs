@@ -603,13 +603,112 @@ impl Elab {
         }
     }
 
+    /// `calls` with each use of an instance's dictionary in a proof or a
+    /// type (§9.8) as what it relies on: such a use builds no dictionary,
+    /// so it uses the instance's functions, as a call of them does (the
+    /// class's lemma is the instance's own), and
+    /// relies on its lemmas only where the definition used does
+    /// (`relies_on_lemmas`); then it is a use of the whole dictionary, as
+    /// in code. Those, by caller and span: the definition used, and the
+    /// references by which it relies on a class's lemma.
+    #[allow(clippy::type_complexity)]
+    fn ghost_dict_calls(&self, calls: Vec<CallRec>) -> (Vec<CallRec>, HashMap<(DefId, Span), (DefId, Vec<(DefId, DefId, Span)>)>) {
+        let mut relying = HashMap::new();
+        if self.ghost_dict_uses.is_empty() {
+            return (calls, relying);
+        }
+        // The module's own references, not yet among `def_refs`.
+        let mut local: HashMap<DefId, Vec<(DefId, Span)>> = HashMap::new();
+        for c in calls.iter().chain(&self.calls) {
+            local.entry(c.caller).or_default().push((c.callee, c.span));
+        }
+        let mut out = Vec::with_capacity(calls.len());
+        for c in calls {
+            let used = self.dict_defs.contains(&c.callee).then(|| self.ghost_dict_uses.get(&(c.caller, c.span))).flatten();
+            let Some(&used) = used else {
+                out.push(c);
+                continue;
+            };
+            // The class's lemma: the instance's own.
+            if self.class_lemmas.contains(&used) {
+                let short = |d: DefId| self.g.defs[d.0 as usize].name.rsplit('.').next().map(str::to_string);
+                let own = self.inst_member_of.iter().find(|(m, i)| **i == c.callee && self.is_lemma(**m) && short(**m) == short(used));
+                match own {
+                    Some((&callee, _)) => out.push(CallRec { callee, ..c }),
+                    None => out.push(c),
+                }
+                continue;
+            }
+            if let Some(path) = self.relies_on_lemmas(used, &local) {
+                relying.insert((c.caller, c.span), (used, path));
+                out.push(c);
+                continue;
+            }
+            // The dictionary's functions, and the dictionaries it holds.
+            let mut targets: Vec<DefId> = local.get(&c.callee).into_iter().flatten().map(|(d, _)| *d).filter(|d| !self.is_lemma(*d)).collect();
+            targets.extend(self.inst_member_of.iter().filter(|(m, i)| **i == c.callee && !self.is_lemma(**m)).map(|(m, _)| *m));
+            targets.sort_by_key(|d| d.0);
+            targets.dedup();
+            for callee in targets {
+                out.push(CallRec { caller: c.caller, callee, args: Vec::new(), same: Vec::new(), span: c.span, conds: Vec::new(), through: None });
+            }
+        }
+        (out, relying)
+    }
+
+    fn is_lemma(&self, d: DefId) -> bool {
+        self.class_lemmas.contains(&d) || self.def_class.get(&d) == Some(&"lemma")
+    }
+
+    /// How a use of `d` relies on a class's lemma (§9.8): through a
+    /// reference to one (`have l x`, an instance's or the class's) in `d`,
+    /// or in what it uses in turn, whose proofs may rest on it. A
+    /// dictionary used is its functions, never its lemmas, which only a
+    /// `have` brings in. Each reference on the way, from `d` to the lemma:
+    /// the definition making it, the one it refers to, and where it is.
+    /// `local`: the module's own references.
+    fn relies_on_lemmas(&self, d: DefId, local: &HashMap<DefId, Vec<(DefId, Span)>>) -> Option<Vec<(DefId, DefId, Span)>> {
+        let class_lemma = |x: DefId| self.class_lemmas.contains(&x) || (self.inst_member_of.contains_key(&x) && self.def_class.get(&x) == Some(&"lemma"));
+        // Each definition reached: the reference that reached it.
+        let mut from: HashMap<DefId, (DefId, Span)> = HashMap::new();
+        let mut todo = vec![d];
+        while let Some(x) = todo.pop() {
+            let refs = self.def_refs.get(&x).into_iter().flatten().chain(local.get(&x).into_iter().flatten());
+            for &(y, at) in refs {
+                if self.dict_defs.contains(&x) && self.is_lemma(y) {
+                    continue;
+                }
+                if class_lemma(y) {
+                    let mut path = vec![(x, y, at)];
+                    let mut z = x;
+                    while let Some(&(w, at)) = from.get(&z) {
+                        path.push((w, z, at));
+                        z = w;
+                    }
+                    path.reverse();
+                    return Some(path);
+                }
+                if y != d && !from.contains_key(&y) {
+                    from.insert(y, (x, at));
+                    todo.push(y);
+                }
+            }
+        }
+        None
+    }
+
     pub fn check_termination(&mut self) {
         self.decide_memberships();
         let held = self.body_promises();
         let fns: Vec<DefId> = std::mem::take(&mut self.module_fns);
         let calls: Vec<CallRec> = std::mem::take(&mut self.calls);
         let rec_calls: Vec<NotedCall> = std::mem::take(&mut self.rec_calls);
+        // What the module's definitions use, for those checked later (§9.8).
+        for c in &calls {
+            self.def_refs.entry(c.caller).or_default().push((c.callee, c.span));
+        }
         let v = self.termination_verdict(&fns, calls, &held, &rec_calls);
+        self.ghost_dict_uses.clear();
         self.elem_conds.clear();
         self.elem_cond_at.clear();
         self.spec_vias.clear();
@@ -639,8 +738,9 @@ impl Elab {
     /// and needs proved, without applying it, so it can also be asked of a
     /// module's functions before the module is checked (§8.9: they are
     /// proved on demand).
-    pub fn termination_verdict(&self, fns: &[DefId], mut calls: Vec<CallRec>, held: &HashSet<ElemAlt>, rec_calls: &[NotedCall]) -> Verdict {
+    pub fn termination_verdict(&self, fns: &[DefId], calls: Vec<CallRec>, held: &HashSet<ElemAlt>, rec_calls: &[NotedCall]) -> Verdict {
         let mut v = Verdict::default();
+        let (mut calls, relying) = self.ghost_dict_calls(calls);
         // Parts that hold only if a promise does (#102).
         let mut unkept: HashMap<Span, String> = HashMap::new();
         for c in &mut calls {
@@ -738,21 +838,19 @@ impl Elab {
             // the class's function at the instance's own type.
             if let Some(c) = inner.iter().find(|c| self.dict_defs.contains(&c.callee) && !self.dict_defs.contains(&c.caller)) {
                 let inst = self.named_def(c.callee);
-                // A default it takes (#338) passes the instance's
-                // dictionary on: reported at the instance.
-                if let Some(copy) = self.copy_defs.get(&c.caller) {
-                    let fname = self.default_named(c.caller, copy).name;
-                    v.errors.push(
-                        Diagnostic::error(
-                            "E0301",
-                            format!(
-                                "the default `{fname}` calls the class's function at a type whose dictionary needs `instance {inst}` itself, so it can't be shown to terminate there"
-                            ),
-                            copy.header,
-                        )
-                        .with_label(format!("its dictionary holds the default `{fname}`"))
-                        .with_help(format!("give `{fname}` in the instance")),
-                    );
+                // In a proof or a type, through what the use relies on.
+                if let Some((used, path)) = relying.get(&(c.caller, c.span)) {
+                    let caller = self.named_def(c.caller);
+                    let shown = self.named_def(*used);
+                    let mut d = Diagnostic::error("E0301", format!("`{caller}` relies on itself: `{shown}` relies on the lemmas of `instance {inst}`"), c.span)
+                        .with_label(format!("`{shown}` at this instance's own type"));
+                    for (k, &(owner, to, at)) in path.iter().enumerate() {
+                        let module = self.g.defs[owner.0 as usize].module.to_string();
+                        let (owner, to) = (self.named_def(owner), self.named_def(to));
+                        let text = if k + 1 == path.len() { format!("`{owner}` uses the class's lemma `{to}` here") } else { format!("`{owner}` uses `{to}` here") };
+                        d = d.with_secondary_in(module, at, text);
+                    }
+                    v.errors.push(d);
                     continue;
                 }
                 let plain = self.fn_meta.get(&c.caller).map(|m| m.name.clone()).unwrap_or_default();
@@ -1187,7 +1285,17 @@ fn reindex(t: &Tm, from: usize, to: usize, depth: usize) -> Option<Tm> {
         Tm::Field(b, c, k, at) => Tm::Field(Rc::new(go(b, depth)?), *c, *k, *at),
         Tm::Proj(b, k, r) => Tm::Proj(Rc::new(go(b, depth)?), *k, *r),
         Tm::Def(_) | Tm::Con(_) | Tm::TyCon(_) | Tm::Lit(_) => t.clone(),
-        _ => return None,
+        Tm::TyConApp(id, xs) => Tm::TyConApp(*id, xs.iter().map(|x| go(x, depth)).collect::<Option<_>>()?),
+        // Anything else without the caller's locals (a type: `size`'s
+        // at a known type, `List Int`) is the same over any binders.
+        _ => {
+            let mut fv = std::collections::BTreeSet::new();
+            crate::core::free_vars(t, depth, &mut fv);
+            if !fv.is_empty() {
+                return None;
+            }
+            t.clone()
+        }
     })
 }
 

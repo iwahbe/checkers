@@ -54,6 +54,11 @@ impl Elab {
                         Tm::Con(c) => Some(self.g.cons[c.0 as usize].ty),
                         _ => None,
                     };
+                    // Never compiled: what it is asked for (§9.8).
+                    let logic = self.in_spec > 0 || self.in_proof > 0 || self.in_erased > 0 || self.in_have > 0;
+                    if let (true, true, Tm::Def(d)) = (logic, self.inst_reqs.len() > asked, t.head()) {
+                        self.inst_reqs[asked].ghost_of = Some(*d);
+                    }
                     if let (true, Some(tid)) = (self.inst_reqs.len() > asked, of_type) {
                         if self.g.tys[tid.0 as usize].dicts > 0 {
                             self.inst_reqs[asked].of_type = Some(tid);
@@ -70,7 +75,7 @@ impl Elab {
                 _ => {
                     if let Some((callee, span)) = inst {
                         if !args.is_empty() {
-                            self.insts.push(Inst { caller: self.cur_fn, callee, args, lvl: cx.lvl(), names: cx.names(), span });
+                            self.insts.push(Inst { caller: self.cur_fn, callee, args, lvl: cx.lvl(), names: cx.names(), described: cx.described.to_vec(), span });
                         }
                     }
                     return (t, ty);
@@ -157,19 +162,27 @@ impl Elab {
         if matches!(&e.kind, ExprKind::Var(n) if n == super::classes::FIND_DICT) {
             let mt = self.fresh_meta(cx);
             let mv = self.eval(cx, &mt);
+            let before = self.inst_reqs.len();
             self.note_dict(cx, &mv, &exp, e.span);
+            if let Some(r) = self.inst_reqs.get_mut(before) {
+                r.delayed = true;
+            }
             return mt;
         }
         // A name where a type is expected is the type, not a record's
         // constructor of the same name (`String`, #170), applied too
-        // (`Box b`): no constructor builds a type.
-        if matches!(exp, Val::Univ(_)) && !cx.type_pos && {
-            let mut h = e;
-            while let ExprKind::App(f, _) = &h.kind {
-                h = f;
+        // (`Box b`): no constructor builds a type. So is one where a type
+        // constructor is (`Box` for `f~ghost (Type -> Type)`).
+        if !cx.type_pos
+            && {
+                let mut h = e;
+                while let ExprKind::App(f, _) = &h.kind {
+                    h = f;
+                }
+                matches!(h.kind, ExprKind::Con(_))
             }
-            matches!(h.kind, ExprKind::Con(_))
-        } {
+            && (matches!(exp, Val::Univ(_)) || matches!(exp, Val::Pi(..)) && crate::core::is_type_former(&quote(&self.g, cx.lvl(), &exp)))
+        {
             cx.type_pos = true;
             self.check_covered = covered;
             let t = self.check_inner(cx, e, expected, tail);
@@ -179,7 +192,13 @@ impl Elab {
         // An implicit Π expected and a non-lambda given: insert an implicit lambda.
         if let Val::Pi(x, m, Icit::Impl, a, c, _) = &exp {
             let v = Val::var(cx.lvl());
+            // A type variable of the value's own: each call passes its
+            // descriptor (§9.11).
+            let described = crate::core::is_type_former(&quote(&self.g, cx.lvl(), a));
             cx.bind(x, (**a).clone(), *m);
+            if described {
+                cx.described.push(cx.lvl() - 1);
+            }
             let body_ty = apply_closure(&self.g, c, v);
             self.poly_use = matches!(e.kind, ExprKind::Var(_) | ExprKind::Con(_) | ExprKind::Field(..));
             let t = self.check(cx, e, &body_ty, tail);
@@ -710,6 +729,7 @@ impl Elab {
                     let site = OpSite { op: SiteOp::Neg, meta, head: head.clone(), cx: cx.clone(), span: e.span, result: Some(result.clone()) };
                     self.deferred.push(Deferred {
                         givens: self.givens.clone(),
+                        scope: None,
                         ty: xty,
                         kind: OpClass::Numeric,
                         span: e.span,
@@ -1059,20 +1079,16 @@ impl Elab {
                 self.pending_inst = Some((d, span));
                 (Tm::Def(d), eval(&self.g, &empty, &ty))
             }
+            // Left unchecked by a cycle, which E0225 reports: what its
+            // values hold is unknown.
+            Sym::Ty(t) if self.cycle_tys.contains(&t) => (Tm::Error, Val::Error),
+            Sym::Con(c) if self.cycle_tys.contains(&self.g.cons[c.0 as usize].ty) => (Tm::Error, Val::Error),
             Sym::Ty(t) => {
-                let ti = &self.g.tys[t.0 as usize];
                 // Its header's dictionaries (#385) are implicit, found where
-                // it is written.
-                let first_dict = ti.params.len() - ti.dicts;
-                let params = ti.params.clone();
-                let ty = Elab::pi_of(
-                    &params
-                        .iter()
-                        .enumerate()
-                        .map(|(k, (n, ty))| (n.clone(), Mult::Many, if k < first_dict { Icit::Expl } else { Icit::Impl }, ty.clone()))
-                        .collect::<Vec<_>>(),
-                    Tm::Univ(0),
-                );
+                // it is written, each once the parameters its clause
+                // mentions are given.
+                let binders: Vec<_> = self.g.ty_binders(t).into_iter().map(|(n, i, ty)| (n, Mult::Many, i, ty)).collect();
+                let ty = Elab::pi_of(&binders, Tm::Univ(0));
                 (Tm::TyCon(t), eval(&self.g, &empty, &ty))
             }
             Sym::Con(c) => {
@@ -1112,6 +1128,7 @@ impl Elab {
                 let t = Tm::Lit(Lit::int(n));
                 self.deferred.push(Deferred {
                     givens: self.givens.clone(),
+                    scope: None,
                     ty: mv.clone(),
                     kind: OpClass::Numeric,
                     span,
@@ -1352,6 +1369,7 @@ impl Elab {
                     let ty_tm = quote(&self.g, cx.lvl(), &aty);
                     self.deferred.push(Deferred {
                         givens: self.givens.clone(),
+                        scope: None,
                         ty: aty,
                         kind: OpClass::HasLen,
                         span: args[0].span,
@@ -1843,7 +1861,14 @@ impl Elab {
                 if target.is_none() {
                     target = Some(self.eval(cx, &app));
                 }
+                // A class's type read from a dictionary not found yet
+                // (`Seq.Elem s` of a call on a literal): the dictionary the
+                // types known so far choose, and the instance's type, which
+                // is what the value gives the parameter (the literal's
+                // elements' unknown type, joined with the others').
+                self.find_type_dicts(&v);
                 let v = force_meta(&self.g, v);
+                let v = crate::core::class_type_at(&self.g, &v).unwrap_or(v);
                 if exact {
                     continue;
                 }
@@ -2417,7 +2442,7 @@ impl Elab {
             let text = if inside {
                 text
             } else {
-                let subject = self.alias_subject.get(&alias).map(|s| s.to_string()).unwrap_or_default();
+                let subject = self.g.alias_subject.get(&alias).map(|s| s.to_string()).unwrap_or_default();
                 rename_words(&text, &[(subject, if call_text.contains(' ') { format!("({call_text})") } else { call_text.clone() })])
             };
             let goal = self.if_tm(held.clone(), self.bool_lit(true), g);
@@ -2533,7 +2558,8 @@ impl Elab {
         for (n, ty) in tys.into_iter().rev() {
             body = Tm::Pi(n, Mult::Many, Icit::Expl, Rc::new(ty), Rc::new(body), false);
         }
-        (Tm::PrimApp(Prim::Forall, vec![body]), b)
+        let bound = crate::core::Bound::new(&self.cur, vs.iter().map(|v| v.span.start).collect());
+        (Tm::PrimApp(Prim::Forall(bound), vec![body]), b)
     }
 
     /// `have h a b …` for a named precondition `h` (#632), or a lemma `h`
@@ -2584,7 +2610,7 @@ impl Elab {
 
     fn fill_forall(&mut self, cx: &mut Cx, t: &Tm, args: &mut Vec<&Expr>, unfilled: &mut bool) -> Tm {
         match t {
-            Tm::PrimApp(Prim::Forall, xs) if xs.len() == 1 => {
+            Tm::PrimApp(Prim::Forall(_), xs) if xs.len() == 1 => {
                 let mut v = self.eval(cx, &xs[0]);
                 loop {
                     match self.force(&v) {
@@ -2632,7 +2658,7 @@ impl Elab {
     /// variables bound in `cx` and its premises assumed: what remains to
     /// prove (#635).
     pub fn intro_forall(&mut self, cx: &mut Cx, t: &Tm, v: Val) -> Val {
-        let Tm::PrimApp(Prim::Forall, xs) = t else { return v };
+        let Tm::PrimApp(Prim::Forall(_), xs) = t else { return v };
         let [pi] = xs.as_slice() else { return v };
         let mut body = pi.clone();
         while let Tm::Pi(name, _, _, dom, b, _) = &body {
@@ -2690,13 +2716,20 @@ impl Elab {
         // its conclusion's `forall`.
         let (inner, extra) = self.forall_lemma_args(cx, e);
         let e = inner;
+        let before = self.diags.len();
         let (t, ty) = self.infer(cx, e);
+        // An argument reported already (a value for a type constructor)
+        // explains an argument missing after it.
+        let argued = self.diags.len() > before;
         let h = t.head();
         if let Tm::Def(d) = h {
             if let Some(spec) = self.specs.get(d).cloned() {
                 if let Some(ens) = &spec.ensures {
                     let args = t.spine().1;
                     if args.len() < spec.n_binders {
+                        if argued {
+                            return;
+                        }
                         let name = self.g.defs[d.0 as usize].name.to_string();
                         self.err(
                             Diagnostic::error("E0454", format!("`have {name}` needs all of the lemma's arguments"), e.span)
@@ -2782,7 +2815,7 @@ impl Elab {
         // A `forall` anywhere in the conclusion (#912): `fill_forall` finds
         // those in its positive places.
         fn has_forall(t: &Tm) -> bool {
-            matches!(t, Tm::PrimApp(Prim::Forall, _)) || t.any_sub(|x, _| has_forall(x))
+            matches!(t, Tm::PrimApp(Prim::Forall(_), _)) || t.any_sub(|x, _| has_forall(x))
         }
         let n = spec.n_binders - spec.n_implicit - spec.inner.len();
         if spec.ensures.is_none() || spine.len() <= n {
@@ -3083,7 +3116,15 @@ impl Elab {
                 (Tm::App(Rc::new(t), Rc::new(at), Icit::Expl, m, crate::core::Pos::new(from.to(a.span))), apply_closure(&self.g, &c, av))
             }
             Val::Neutral(Head::Meta(_), _) if self.default_if_numeric(&ty) => self.apply_one(cx, t, ty, from, a),
-            Val::Neutral(Head::Meta(_), sp) => {
+            // A number's type not known yet (a literal's `Seq.Elem s`, its
+            // dictionary not found yet) is never a function: E0205, below,
+            // unless it follows from a dictionary that isn't there, which
+            // is reported.
+            Val::Neutral(Head::Meta(m), _) if self.unknown_number(&ty) && self.follows_error(&m) => {
+                let _ = self.infer(cx, a);
+                (Tm::Error, Val::Error)
+            }
+            Val::Neutral(Head::Meta(_), sp) if !self.unknown_number(&ty) => {
                 // Refine `?m sp` to `(x~?d sp) -> ?c sp x`. The new metas take the
                 // same spine as `?m`, so the solution stays in `?m`'s scope.
                 let args: Vec<Val> = sp
@@ -3519,6 +3560,7 @@ impl Elab {
                 if let Some(kind) = class {
                     self.deferred.push(Deferred {
                         givens: self.givens.clone(),
+                        scope: None,
                         ty: lty.clone(),
                         kind,
                         span: operands,
@@ -3540,6 +3582,7 @@ impl Elab {
                 if matches!(op, Op::EqEq | Op::Ne) && self.in_spec == 0 && self.in_proof == 0 {
                     self.deferred.push(Deferred {
                         givens: self.givens.clone(),
+                        scope: Some(cx.clone()),
                         ty: lty.clone(),
                         kind: OpClass::Comparable,
                         span: operands,
@@ -3667,9 +3710,34 @@ impl Elab {
                         .iter()
                         .map(|m| self.mark_written(&cur, &m.name().name, matches!(m, crate::syntax::ast::ClassMember::Type { .. }), &[]))
                         .collect();
+                    // A member of a class a clause on its parameters names
+                    // (#1272): that class's, named through it.
+                    let mut todo: Vec<TyId> = cd.supers.iter().map(|(s, _, _)| *s).collect();
+                    let mut seen = std::collections::HashSet::new();
+                    let mut owner = None;
+                    while let Some(s) = todo.pop() {
+                        if !seen.insert(s) {
+                            continue;
+                        }
+                        let Some(sd) = self.class_defs.get(&s) else { continue };
+                        if sd.members.iter().any(|m| m.name().name == name.name && !matches!(m, crate::syntax::ast::ClassMember::Type { .. })) {
+                            owner = Some(s);
+                            break;
+                        }
+                        todo.extend(sd.supers.iter().map(|(s, _, _)| *s));
+                    }
+                    let help = match owner {
+                        Some(s) => {
+                            let (holder, sname) = (self.named_ty(tid), self.named_ty(s));
+                            let member = self.mark_written(&cur, &name.name, false, &[]);
+                            format!("`{member}` is `{sname}`'s, which `{holder}` holds: write `{sname}.{member}`")
+                        }
+                        None => format!("its members are `{}`", names.join("`, `")),
+                    };
+                    let member = self.mark_written(&cur, &name.name, false, &[]);
                     self.err(
-                        Diagnostic::error("E0206", format!("class `{}` has no function or lemma `{}`", self.named_ty(tid), name.name), name.span)
-                            .with_help(format!("its members are `{}`", names.join("`, `"))),
+                        Diagnostic::error("E0206", format!("class `{}` has no function or lemma `{member}`", self.named_ty(tid)), name.span)
+                            .with_help(help),
                     );
                     (Tm::Error, Val::Error)
                 }
@@ -3739,10 +3807,11 @@ impl Elab {
                     let names: Vec<String> =
                         fields.iter().filter(|f| f.2 == Icit::Expl).map(|f| format!("`{}`", f.0)).collect();
                     let tname = self.named_ty(tid);
-                    self.err(
-                        Diagnostic::error("E0207", format!("record `{tname}` has no field `{}`", name.name), name.span)
-                            .with_help(format!("its fields are {}", names.join(", "))),
-                    );
+                    let mut d = Diagnostic::error("E0207", format!("record `{tname}` has no field `{}`", name.name), name.span);
+                    if !names.is_empty() {
+                        d = d.with_help(format!("its fields are {}", names.join(", ")));
+                    }
+                    self.err(d);
                     return (Tm::Error, Val::Error);
                 };
                 self.index_global(name.span, index::Target::Field(cid, idx));

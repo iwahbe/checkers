@@ -64,7 +64,7 @@ fn a_chain_of_concatenations_checks_in_linear_time() {
 
 /// A recursive function building a list of `n` in an accumulator: running
 /// it takes n steps, each with the list so far.
-const BUILD: &str = "fn build n acc -> r : n~Nat, acc~List Nat, r~List Nat
+const BUILD: &str = "export fn build n acc -> r : n~Nat, acc~List Nat, r~List Nat
     decreasing n
     if n == 0 then acc else build (n - 1) (0 :: acc)
 
@@ -91,7 +91,7 @@ fn assert_literal_costs(name: &str, small: usize, large: usize, factor: f64, sou
 fn running_a_call_while_checking_takes_linear_time() {
     assert_literal_costs("by_type", 2000, 8000, 8.0, |name, n| {
         format!(
-            "module {name}\n\n{BUILD}fn pick xs -> t : xs~List Nat, t~Type\n    match xs\n        []     -> Bool\n        _ :: _ -> Nat\n\n\
+            "module {name}\n\n{BUILD}export fn pick xs -> t : xs~List Nat, t~Type\n    match xs\n        []     -> Bool\n        _ :: _ -> Nat\n\n\
              export fn by_type -> v : v~pick (build {n} [])\n    0\n"
         )
     });
@@ -148,26 +148,14 @@ fn source_usage(dir: &Path, name: &str, source: &str) -> (f64, u64) {
 fn source_usage_with(dir: &Path, name: &str, source: &str, envs: &[(&str, &Path)]) -> (f64, u64) {
     let file = dir.join(format!("{name}.ck"));
     std::fs::write(&file, source).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ckc"))
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ckc"));
+    cmd
         .args(["check", "--no-cache", &format!("{name}.ck")])
         .current_dir(dir)
         .env("CHECKERS_PHASE_TIME", "1")
         .env("CHECKERS_PEAK_HEAP", "1")
-        .envs(envs.iter().copied())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("run ckc");
-    let started = std::time::Instant::now();
-    while child.try_wait().expect("wait for ckc").is_none() {
-        if started.elapsed() > DEADLINE {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("{name}: ckc took more than {} s", DEADLINE.as_secs());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let out = child.wait_with_output().expect("run ckc");
+        .envs(envs.iter().copied());
+    let out = output_within_deadline(&mut cmd, name);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{name}: ckc failed:\n{err}{}", String::from_utf8_lossy(&out.stdout));
     let prefix = format!("{name}.ck: ");
@@ -183,6 +171,38 @@ fn source_usage_with(dir: &Path, name: &str, source: &str, envs: &[(&str, &Path)
         .find_map(|l| l.strip_prefix("peak heap: ")?.strip_suffix(" bytes")?.parse().ok())
         .unwrap_or_else(|| panic!("{name}: no peak heap in\n{err}"));
     (times.iter().sum(), heap)
+}
+
+/// Runs `cmd` to its end and gives what it printed, or panics once it has
+/// run longer than `DEADLINE`. Its output is read while it runs: a program
+/// printing more than a pipe holds (64 KiB on Linux) waits for it to be
+/// read, and would never end.
+#[cfg(target_os = "linux")]
+fn output_within_deadline(cmd: &mut Command, name: &str) -> std::process::Output {
+    use std::io::Read;
+    let mut child = cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().expect("run ckc");
+    let drain = |mut r: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            r.read_to_end(&mut buf).expect("read ckc's output");
+            buf
+        })
+    };
+    let stdout = drain(Box::new(child.stdout.take().unwrap()));
+    let stderr = drain(Box::new(child.stderr.take().unwrap()));
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("wait for ckc") {
+            break status;
+        }
+        if started.elapsed() > DEADLINE {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{name}: ckc took more than {} s", DEADLINE.as_secs());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    std::process::Output { status, stdout: stdout.join().unwrap(), stderr: stderr.join().unwrap() }
 }
 
 /// The longest `source_usage` waits for one run of `ckc`: the largest
@@ -568,25 +588,13 @@ fn let_chain_usage(dir: &Path, n: usize) -> (u64, f64) {
     }
     s += &format!("    need r{}.left budget\n", n - 1);
     std::fs::write(dir.join(format!("{name}.ck")), s).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ckc"))
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ckc"));
+    cmd
         .args(["check", "--no-cache", &format!("{name}.ck")])
         .current_dir(dir)
         .env("CHECKERS_PHASE_TIME", "1")
-        .env("CHECKERS_SMT_TIME", "1")
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("run ckc");
-    let started = std::time::Instant::now();
-    while child.try_wait().expect("wait for ckc").is_none() {
-        if started.elapsed() > DEADLINE {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("{name}: ckc took more than {} s", DEADLINE.as_secs());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let out = child.wait_with_output().expect("run ckc");
+        .env("CHECKERS_SMT_TIME", "1");
+    let out = output_within_deadline(&mut cmd, &name);
     let err = String::from_utf8_lossy(&out.stderr);
     let said = format!("{}{err}", String::from_utf8_lossy(&out.stdout));
     assert!(out.status.success(), "{name}: ckc failed:\n{said}");
@@ -624,4 +632,66 @@ fn a_chain_of_lets_proves_with_a_query_linear_in_its_length() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(s64 - s32 <= 3 * (s32 - s16), "largest query: 16 lets {s16} bytes, 32 lets {s32}, 64 lets {s64}");
     assert!(t64 <= 4.0 * t16, "proofs phase: 16 lets took {t16:.0} ms, 64 took {t64:.0} ms");
+}
+
+/// A module whose record has `n` function fields, and a lemma about a
+/// value built of three copies of one: the work limit of the query that
+/// proves the lemma's goal, and the work it took (`CHECKERS_SMT_TIME`).
+#[cfg(target_os = "linux")]
+fn function_fields_proof(dir: &Path, n: usize) -> (u64, u64) {
+    let name = format!("fields{n}");
+    let mut s = format!("module {name}\n\nrecord Model\n");
+    for i in 0..n {
+        s += &format!("    f{i}~(Nat -> Nat -> Option Nat)\n");
+    }
+    s += "    fuel~Nat\n\n\
+          fn step m k j -> r : m~Model, k~Nat, j~Nat, r~Option Nat\n    match m.f0 k j\n        \
+          Some l -> if l > k then Some l else None\n        None -> None\n\n\
+          fn walk m k n -> r : m~Model, k~Nat, n~Nat, r~Nat\n    decreasing n\n    if n == 0\n        k\n    \
+          else\n        match step m k n\n            Some l -> walk m l (n - 1)\n            None -> walk m k (n - 1)\n\n\
+          fn twin m -> r : m~Model, r~Model\n    Model (\\k j -> if j < k then Some (k + j) else None)";
+    for i in 1..n {
+        s += &format!(" m.f{i}");
+    }
+    s += " m.fuel\n\nlemma grows m k : m~Model, k~Nat\n    ensures walk (twin (twin (twin m))) k 5 >= k\n";
+    std::fs::write(dir.join(format!("{name}.ck")), s).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
+        .args(["check", "--no-cache", &format!("{name}.ck")])
+        .current_dir(dir)
+        .env("CHECKERS_SMT_TIME", "1")
+        .env("CHECKERS_STD_CACHE", dir.join("std"))
+        .output()
+        .expect("run ckc");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let said = format!("{}{err}", String::from_utf8_lossy(&out.stdout));
+    assert!(said.contains(&format!("{name}.ck: 0 errors, 0 warnings")), "{name}: not every obligation proved:\n{said}");
+    // `smt <ms> ms <bytes> bytes unsat rlimit <limit> used <work> <goal>`.
+    err.lines()
+        .filter(|l| l.starts_with("smt ") && l.contains(&format!("#{name}.twin")))
+        .find_map(|l| {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            (w.get(5) == Some(&"unsat")).then(|| (w[7].parse().unwrap(), w[9].parse().unwrap()))
+        })
+        .unwrap_or_else(|| panic!("{name}: no query proved the lemma in\n{err}"))
+}
+
+/// A function held in a record's field is a member of its type: applied
+/// to values of its parameters' types, it gives a value of its result
+/// type. That is a quantified fact for each field of each record value in
+/// the query, and the weaker queries leave it out, as they leave out the
+/// other functions' quantified postconditions: with them, each function
+/// field made the lemma's proof search more, and a record of 10 or 40
+/// fields needed the full query (1,158,966 and 1,226,825 work; with one
+/// field, 998,676 in a weaker one). Without them, a weaker query proves it
+/// with 591,208 and 552,810.
+#[cfg(target_os = "linux")]
+#[test]
+fn function_fields_leave_a_weaker_query_proving() {
+    let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-function-fields", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let proofs = [10, 40].map(|n| (n, function_fields_proof(&dir, n)));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (n, (limit, work)) in proofs {
+        assert!(limit < 6_000_000, "{n} function fields: the lemma needed the full query ({work} work)");
+    }
 }

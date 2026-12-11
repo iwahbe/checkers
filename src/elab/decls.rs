@@ -48,11 +48,6 @@ pub struct Sig {
 /// in the module's order.
 type Sel = [(usize, Option<Sym>)];
 
-/// The declarations `sel` selects, with what each registered.
-fn decls_of<'a>(m: &'a ast::Module, sel: &'a Sel) -> impl Iterator<Item = (&'a ast::Decl, &'a Option<Sym>)> {
-    sel.iter().map(|(k, id)| (&m.decls[*k], id))
-}
-
 impl Elab {
     pub fn elab_module(&mut self, name: &str, m: &ast::Module, is_stdlib: bool) {
         if self.loading.iter().any(|n| n == name) {
@@ -62,9 +57,11 @@ impl Elab {
         self.deps_changes += 1;
         self.cur = name.to_string();
         self.stdlib_mode = is_stdlib;
-        self.modules.insert(name.to_string(), ModuleInfo { name: name.to_string(), ..Default::default() });
+        let has_instances = m.decls.iter().any(|d| matches!(d.kind, ast::DeclKind::Instance { .. }));
+        self.modules.insert(name.to_string(), ModuleInfo { name: name.to_string(), has_instances, ..Default::default() });
 
         self.imports(m, name);
+        self.g.meta_scope(name.into());
         // `CHECKERS_ELAB_TIME=1`: each module's elaboration time, its imports'
         // not included (to find what makes the types phase slow).
         let started = std::time::Instant::now();
@@ -72,6 +69,8 @@ impl Elab {
         self.stdlib_mode = is_stdlib;
         // Classes and instances become records, functions and lemmas (#615).
         self.pending_insts.clear();
+        self.desc_uses.clear();
+        self.desc_reported.clear();
         let (desugared, origins) = self.desugar_classes(m);
         self.decl_origin = origins;
         let m = &desugared;
@@ -139,6 +138,11 @@ impl Elab {
             };
             self.err(Diagnostic::error("E0225", msg, span).with_help(help));
         }
+        for k in &plan.unchecked {
+            if let Some(Sym::Ty(t)) = ids[*k] {
+                self.cycle_tys.insert(t);
+            }
+        }
         let mut sigs: HashMap<usize, Sig> = HashMap::new();
         for group in &plan.groups {
             // The group's declarations alone, in the module's order: each
@@ -147,6 +151,8 @@ impl Elab {
             keep.sort_unstable();
             keep.dedup();
             let mask: Vec<(usize, Option<Sym>)> = keep.into_iter().filter(|k| ids[*k].is_some()).map(|k| (k, ids[k])).collect();
+            let label = mask.iter().map(|(_, id)| self.scope_label(*id)).collect::<Vec<_>>().join(" ");
+            self.g.meta_scope(label.into());
             match group[0] {
                 super::order::Node::Head(k) => match &m.decls[k].kind {
                     DeclKind::Enum { .. } | DeclKind::Record { .. } | DeclKind::Alias { .. } => {
@@ -170,13 +176,14 @@ impl Elab {
                         self.settle_type_fn(d);
                     }
                 }
-                super::order::Node::Dicts(_) => unreachable!("a plan's groups don't hold the dictionaries' node"),
+                super::order::Node::Dicts(_) | super::order::Node::TypeDicts(_) => unreachable!("a plan's groups don't hold the dictionaries' node"),
             }
         }
         self.elab_class_type_preds();
         self.phase_positivity(m, &ids);
         let all: Vec<(usize, Option<Sym>)> = ids.iter().copied().enumerate().collect();
         self.phase_bodies(m, &all, HashMap::new(), true);
+        self.g.meta_scope(format!("{name}#end").into());
         self.retry_late();
         // Those that couldn't be proved before the module's end.
         for d in self.module_fns.clone() {
@@ -313,7 +320,7 @@ impl Elab {
             }
             if !found {
                 let d = if from_std {
-                    let all: Vec<String> = super::stdlib::modules();
+                    let all: Vec<String> = super::stdlib::modules_for(&here);
                     Diagnostic::error("E0220", format!("unknown module `{path}`"), imp.path.span)
                         .with_label("no such standard library module")
                         .with_help(format!("the standard library modules are: {}", all.join(", ")))
@@ -342,6 +349,23 @@ impl Elab {
             }
             if self.loading.contains(&path) && path != name {
                 self.err(Diagnostic::error("E0222", format!("module `{path}` imports itself (import cycle)"), imp.path.span));
+                continue;
+            }
+            // A module that gives this one nothing (§6 rule 11).
+            let theirs = self.package_of(&path);
+            let same_package = theirs == here;
+            let mi = &self.modules[&path];
+            if path != name && !mi.gives(same_package) {
+                let has_internal = !(mi.internal_types.is_empty() && mi.internal_values.is_empty());
+                let mut d = Diagnostic::error("E0297", format!("module `{path}` exports nothing"), imp.path.span)
+                    .with_label("nothing here this module can use");
+                if same_package {
+                    d = d.with_help(format!("mark what this module uses from `{path}` `internal` there"));
+                } else if has_internal {
+                    d = d.with_note(format!("`{path}` is internal to `{theirs}`"));
+                }
+                self.err(d);
+                self.import_failed(name, imp);
                 continue;
             }
             // Referred to by its last component, unless renamed (#613).
@@ -642,7 +666,9 @@ impl Elab {
             DeclKind::Fn { body, decreasing, .. } => Some(decreasing.as_ref().map(|e| e.span.start).unwrap_or(body.span.start)),
             DeclKind::Lemma { lets, ensures, .. } => Some(lets.first().map(|l| l.0.span.start).unwrap_or(ensures.span.start)),
             DeclKind::Enum { ctors, .. } => ctors.first().map(|c| c.span.start),
-            DeclKind::Record { fields, .. } => fields.first().map(|f| f.span.start),
+            // A class's clauses on its parameters are fields written in its
+            // header (#1272).
+            DeclKind::Record { fields, .. } => fields.iter().find(|f| !f.name.name.starts_with("$super#")).map(|f| f.span.start),
             _ => None,
         };
         // A body where the declaration ends isn't written: a header being
@@ -696,6 +722,7 @@ impl Elab {
             positive: params.iter().map(|p| p.polarity == Some(ast::Polarity::Pos)).collect(),
             negative: params.iter().map(|p| p.polarity == Some(ast::Polarity::Neg)).collect(),
             dicts: 0,
+            order: Vec::new(),
         });
         TyId(self.g.tys.len() as u32 - 1)
     }
@@ -1093,9 +1120,16 @@ impl Elab {
 
     /// Elaborate an expression that must be a type.
     pub fn elab_type(&mut self, cx: &mut Cx, e: &Expr) -> Tm {
+        self.elab_type_former(cx, e, false).0
+    }
+
+    /// Elaborate an expression that must be a type, or with `former` a
+    /// type constructor too (`Option`, a parameter `f~ghost (Type ->
+    /// Type)`): a side of a type equation (#209). With its kind.
+    pub fn elab_type_former(&mut self, cx: &mut Cx, e: &Expr, former: bool) -> (Tm, Val) {
         // A tuple after `~` is a tuple type: each component is a type.
         if let ExprKind::Tuple(items) = &e.kind {
-            return Tm::TupleTy(items.iter().map(|it| self.elab_type(cx, it)).collect());
+            return (Tm::TupleTy(items.iter().map(|it| self.elab_type(cx, it)).collect()), Val::Univ(0));
         }
         let saved = cx.type_pos;
         cx.type_pos = true;
@@ -1103,11 +1137,15 @@ impl Elab {
         let (t, ty) = self.infer(cx, e);
         self.in_spec -= 1;
         cx.type_pos = saved;
-        match self.force(&ty) {
-            Val::Univ(_) | Val::Error => t,
+        let forced = self.force(&ty);
+        if former && matches!(forced, Val::Pi(..)) && is_type_former(&quote(&self.g, cx.lvl(), &forced)) {
+            return (t, forced);
+        }
+        match forced {
+            Val::Univ(_) | Val::Error => (t, ty),
             Val::Neutral(Head::Meta(_), _) => {
                 self.unify_at(cx, &Val::Univ(0), &ty, e.span, "this");
-                t
+                (t, ty)
             }
             _ => {
                 let shown = self.show_written(cx, &ty);
@@ -1115,7 +1153,7 @@ impl Elab {
                     Diagnostic::error("E0202", format!("expected a type, found a value of type `{shown}`"), e.span)
                         .with_help(format!("after `~` write a type, such as `{}` or `{} {}`", self.std_named("Nat"), self.std_named("List"), self.std_named("String"))),
                 );
-                Tm::Error
+                (Tm::Error, Val::Error)
             }
         }
     }
@@ -1185,12 +1223,14 @@ impl Elab {
     /// The refinements of the parameters' types come first (`lo >= 0` from
     /// `lo~Nat`, every typing's): they are conditions as the predicates are.
     fn phase_type_conds(&mut self, m: &ast::Module, sel: &Sel) {
-        for (d, id) in decls_of(m, sel) {
+        for &(k, ref id) in sel {
+            let d = &m.decls[k];
             let (tname, params, cs) = match &d.kind {
                 DeclKind::Enum { name, params, constraints, .. } | DeclKind::Record { name, params, constraints, .. } => (name, params, constraints),
                 _ => continue,
             };
             let Some(Sym::Ty(tid)) = id else { continue };
+            self.iface = self.iface_of(k, d, *id, super::exposed::Part::Clause);
             self.g.fuel.set(DEFAULT_FUEL);
             let mut cx = self.bind_type_params(*tid);
             let mut preds = Vec::new();
@@ -1220,9 +1260,34 @@ impl Elab {
                 dicts.push((Rc::from(name.as_str()), ty));
             }
             if !dicts.is_empty() {
+                // The type takes each dictionary right after the last
+                // parameter its clause mentions, through the dictionaries
+                // it mentions (`Ord (Seq.Elem s)`), so that the parameters
+                // after it may be left open (`Box a` for `Functor`, §9.8).
+                let np = ptys.len();
+                let mut anchor: Vec<usize> = Vec::new();
+                for (j, (_, ty)) in dicts.iter().enumerate() {
+                    let mut free = BTreeSet::new();
+                    free_vars(ty, 0, &mut free);
+                    let at = free
+                        .iter()
+                        .map(|i| np + j - 1 - i)
+                        .map(|l| if l < np { l } else { anchor[l - np] })
+                        .max()
+                        .unwrap_or(0);
+                    anchor.push(at);
+                }
+                let mut order = Vec::new();
+                for p in 0..np {
+                    order.push(p);
+                    order.extend((0..dicts.len()).filter(|j| anchor[*j] == p).map(|j| np + j));
+                }
                 let ti = &mut self.g.tys[tid.0 as usize];
                 ti.dicts = dicts.len();
                 ti.params.extend(dicts);
+                if order.iter().enumerate().any(|(j, k)| j != *k) {
+                    ti.order = order;
+                }
             }
             let mut typings: Vec<(usize, Tm, usize, Span)> = Vec::new();
             for (k, (p, (_, t))) in params.iter().zip(&ptys).enumerate() {
@@ -1257,6 +1322,7 @@ impl Elab {
                     preds.push(p);
                 }
             }
+            self.iface = None;
             self.solve_deferred();
             let conds = preds.iter().map(|p| Some(p.text.clone())).collect();
             self.ask_vacuity(&cx, VacuityKind::TypeParams, &tname.name, tname.span, conds, None);
@@ -1277,7 +1343,8 @@ impl Elab {
     }
 
     fn phase_aliases(&mut self, m: &ast::Module, sel: &Sel) {
-        for (d, id) in decls_of(m, sel) {
+        for &(k, ref id) in sel {
+            let d = &m.decls[k];
             let DeclKind::Alias { name: alias_name, params, constraints } = &d.kind else { continue };
             let Some(Sym::Def(did)) = id else { continue };
             self.g.fuel.set(DEFAULT_FUEL);
@@ -1295,11 +1362,12 @@ impl Elab {
             let Some(Constraint::Typed { name, ty, .. }) = constraints.first() else {
                 continue; // reported by the parser
             };
+            self.iface = self.iface_of(k, d, *id, super::exposed::Part::Definition);
             let t = self.elab_type(&mut cx, ty);
             let tv = self.eval(&cx, &t);
             let l = cx.bind(&name.name, tv, Mult::Zero);
             self.bound_at(&mut cx, l, name.span);
-            self.alias_subject.insert(*did, Rc::from(name.name.as_str()));
+            self.g.alias_subject.insert(*did, Rc::from(name.name.as_str()));
             for c in &constraints[1..] {
                 match c {
                     Constraint::Pred(e) | Constraint::Named(_, e) => {
@@ -1315,6 +1383,7 @@ impl Elab {
                     }
                 }
             }
+            self.iface = None;
             self.solve_deferred();
             // Whether its predicates can all hold, with its type's (E0457).
             let mut all = cx.clone();
@@ -1355,8 +1424,10 @@ impl Elab {
     }
 
     fn phase_ctors(&mut self, m: &ast::Module, sel: &Sel) {
-        for (d, id) in decls_of(m, sel) {
+        for &(k, ref id) in sel {
+            let d = &m.decls[k];
             let Some(Sym::Ty(tid)) = id else { continue };
+            self.iface = self.iface_of(k, d, *id, super::exposed::Part::Fields);
             let ctors = self.g.tys[tid.0 as usize].ctors.clone();
             match &d.kind {
                 DeclKind::Enum { name: tname, ctors: cs, .. } => {
@@ -1380,6 +1451,7 @@ impl Elab {
                 }
                 _ => {}
             }
+            self.iface = None;
         }
     }
 
@@ -1474,7 +1546,14 @@ impl Elab {
                     // aren't asked of the field too.
                     let sig = methods.contains(&n.name);
                     let saved = if sig { Some((self.ty_cond_defer.replace(Vec::new()), std::mem::replace(&mut self.sig_types, true))) } else { None };
-                    let ty = self.member_type(&mut cx, e);
+                    // A clause on one of the class's types (`$Item#0`): part
+                    // of the class's interface. Its functions are checked
+                    // as their reading functions' signatures.
+                    let iface = match n.name.strip_prefix('$').and_then(|f| f.split_once('#')) {
+                        Some((member, _)) if !sig => self.class_type_iface(tid, member, super::exposed::Part::Clause),
+                        _ => None,
+                    };
+                    let ty = self.in_iface(iface, |el| el.member_type(&mut cx, e));
                     if let Some((defer, sig_types)) = saved {
                         (self.ty_cond_defer, self.sig_types) = (defer, sig_types);
                     }
@@ -1547,7 +1626,7 @@ impl Elab {
                         }
                         continue;
                     }
-                    let p = self.elab_pred(&mut cx, e, false);
+                    let p = self.in_part(super::exposed::Part::Invariant, |el| el.elab_pred(&mut cx, e, false));
                     let v = self.fact(&cx, &p.tm);
                     cx.assume(v);
                     invs.push((p.tm, p.text, p.span, cx.lvl(), None, p.via));
@@ -1566,7 +1645,7 @@ impl Elab {
                 }
                 continue;
             }
-            let p = self.elab_pred(&mut cx, e, false);
+            let p = self.in_part(super::exposed::Part::Invariant, |el| el.elab_pred(&mut cx, e, false));
             let v = self.fact(&cx, &p.tm);
             cx.assume(v);
             invs.push((p.tm, p.text, p.span, cx.lvl(), None, p.via));
@@ -1680,8 +1759,14 @@ impl Elab {
 
     /// E0367 (#666). A type already rejected by E0354 gets no second error.
     fn check_recursive_types_have_values(&mut self, m: &ast::Module, ids: &[Option<Sym>], rejected: &BTreeSet<TyId>, groups: &TypeGroups) {
-        for (d, id) in m.decls.iter().zip(ids) {
+        for (k, (d, id)) in m.decls.iter().zip(ids).enumerate() {
             let Some(Sym::Ty(tid)) = id else { continue };
+            // A class's dictionary is built only by its instances, never by
+            // recursion: one holding its own (a clause of the class on one
+            // of its types) is made when asked for.
+            if matches!(self.decl_origin.get(k), Some(super::classes::Origin::ClassRecord)) {
+                continue;
+            }
             if rejected.contains(tid) || self.has_values(*tid) || !groups.recursive.contains(tid) {
                 continue;
             }
@@ -1797,7 +1882,9 @@ impl Elab {
                 continue;
             }
             if has_ctors {
-                let np = params.len();
+                // The fields are over the parameters, then the dictionaries of
+                // the header's class clauses (#385), then the fields.
+                let np = self.g.arity_ty(*tid);
                 for (j, p) in params.iter().enumerate() {
                     let Some(pol) = p.polarity else { continue };
                     if let Some((c, q)) = self.param_equation(*tid, j) {
@@ -2478,7 +2565,8 @@ impl Elab {
     }
 
     fn phase_consts(&mut self, m: &ast::Module, sel: &Sel) {
-        for (d, id) in decls_of(m, sel) {
+        for &(k, ref id) in sel {
+            let d = &m.decls[k];
             let DeclKind::Const { name, value } = &d.kind else { continue };
             let Some(Sym::Def(did)) = id else { continue };
             self.g.fuel.set(DEFAULT_FUEL);
@@ -2489,6 +2577,10 @@ impl Elab {
                 t = self.check_main_const(t, &ty, name.span);
             }
             let tyt = quote(&self.g, 0, &ty);
+            let tyt = crate::core::zonk_metas(&self.g, 0, &tyt);
+            self.iface = self.iface_of(k, d, *id, super::exposed::Part::Type);
+            self.check_exposed_type(&tyt, name.span);
+            self.iface = None;
             let t = crate::core::zonk_metas(&self.g, 0, &t);
             let info = &mut self.g.defs[did.0 as usize];
             // A constant can't need its own value (#557): a type one
@@ -2504,8 +2596,9 @@ impl Elab {
         let ty = self.elab_type(cx, e);
         let v = self.eval(cx, &ty);
         let name = format!("$d{k}");
-        cx.bind(&name, v, Mult::Many);
-        binders.push((Rc::from(name.as_str()), Mult::Many, Icit::Impl, ty));
+        let m = self.dict_mult(&ty);
+        cx.bind(&name, v, m);
+        binders.push((Rc::from(name.as_str()), m, Icit::Impl, ty));
     }
 
     /// The class clauses of the types `e` writes (#385), a parameter's or
@@ -2517,7 +2610,7 @@ impl Elab {
     fn bind_implied(&mut self, cx: &mut Cx, binders: &mut Vec<(Name, Mult, Icit, Tm)>, inner: &mut Vec<usize>, e: &Expr) {
         for (name, ty) in self.implied_into(cx, e) {
             inner.push(binders.len());
-            binders.push((name, Mult::Many, Icit::Impl, ty));
+            binders.push((name, self.dict_mult(&ty), Icit::Impl, ty));
         }
     }
 
@@ -2531,7 +2624,7 @@ impl Elab {
                 if p.name.starts_with('\'') {
                     let a = self.elab_type(cx, &r.dom);
                     let av = self.eval(cx, &a);
-                    let m = if self.class_clause(&r.dom).is_some() { Mult::Many } else { Mult::Zero };
+                    let m = if self.class_clause(&r.dom).is_some() { self.dict_mult(&a) } else { Mult::Zero };
                     cx.bind(&p.name, av, m);
                     let b = self.member_type(cx, rest);
                     cx.pop();
@@ -2543,7 +2636,8 @@ impl Elab {
         let mut t = self.elab_type(cx, e);
         for (name, ty) in implied.into_iter().rev() {
             cx.pop();
-            t = Tm::Pi(name, Mult::Many, Icit::Impl, Rc::new(ty), Rc::new(t), false);
+            let m = self.dict_mult(&ty);
+            t = Tm::Pi(name, m, Icit::Impl, Rc::new(ty), Rc::new(t), false);
         }
         t
     }
@@ -2598,7 +2692,7 @@ impl Elab {
             }
             let v = self.eval(cx, &ty);
             let name: Name = Rc::from(format!("$i{}", cx.lvl()).as_str());
-            cx.bind(&name, v.clone(), Mult::Many);
+            cx.bind(&name, v.clone(), self.dict_mult(&ty));
             bound.push(v);
             out.push((name, ty));
         }
@@ -2679,6 +2773,18 @@ impl Elab {
         for (k, e) in class_clauses.iter().enumerate() {
             if after[k].is_none() {
                 self.bind_dict(&mut cx, &mut binders, k, e);
+            }
+        }
+        // An instance's function (§9.8): its implied clauses come before
+        // its parameters, whichever of them has the type: its head's are
+        // its context's, and the others the class's field takes after its
+        // own type variables and clauses. One whose type needs a parameter
+        // comes right before the first that needs it, below.
+        if self.inst_fn_sig {
+            for e in params.iter().chain(result).filter_map(|p| Self::typed_constraint(cs, &p.name)).map(|(e, _)| e) {
+                for (name, ty) in self.implied_into(&mut cx, e) {
+                    binders.push((name, self.dict_mult(&ty), Icit::Impl, ty));
+                }
             }
         }
         let n_implicit = binders.len();
@@ -2827,7 +2933,6 @@ impl Elab {
                 preds.push(Pred { tm, text, span, is_post: k == nb, alias: None, via });
             }
         }
-        let _ = rl;
         // While the signature is elaborated, each condition is known to the
         // ones after it, so a call in one may rely on those before (M17);
         // the body gets its facts its own way, so these are dropped after.
@@ -2878,7 +2983,8 @@ impl Elab {
                 if named {
                     self.forall_ok += 1;
                 }
-                let p = self.elab_pred(&mut cx, e, is_post);
+                let part = if is_post { super::exposed::Part::Post } else { super::exposed::Part::Pre };
+                let p = self.in_part(part, |el| el.elab_pred(&mut cx, e, is_post));
                 if named {
                     self.forall_ok -= 1;
                 }
@@ -2894,6 +3000,14 @@ impl Elab {
         let base = |n: &str, first: bool| cx.lookup(n).map(|l| if !first || late_at.contains(&l) { nb } else { l });
         let named = |k: usize| if k < nb { Some(binders[k].0.to_string()) } else { result.map(|r| r.name.clone()) };
         self.rely_on_typings(obligations_from, cs, &cx, &preds, &base, &named);
+        // A precondition never mentions the result, which the body doesn't
+        // bind; an unknown left open in one, elaborated with the result in
+        // scope, is made not to depend on it, as a function type's
+        // predicate's is (`forget_var`, #576).
+        for p in preds.iter_mut().filter(|p| !p.is_post) {
+            crate::core::forget_var(&self.g, cx.lvl(), &p.tm, rl);
+            p.tm = crate::core::zonk_metas(&self.g, cx.lvl(), &p.tm);
+        }
         // The types' conditions, from the preconditions only.
         cx.facts.truncate(facts_before);
         for p in preds.iter().filter(|p| !p.is_post) {
@@ -3012,6 +3126,7 @@ impl Elab {
             self.g.fuel.set(DEFAULT_FUEL);
             self.sig_inst = self.sig_inst_of(k);
             self.instance_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_) | super::classes::Origin::InstDict(_))).then_some(*did);
+            self.inst_fn_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_)));
             // An instance's function whose signature doesn't have the
             // class's shape (#225): the class's type.
             let mut class_ty = None;
@@ -3025,7 +3140,9 @@ impl Elab {
                         let explicit = params.iter().map(|p| p.name.clone()).collect();
                         self.sig_vacuity = Some((VacuityKind::Pre { params: explicit, lemma: false }, name.name.clone(), name.span));
                     }
+                    self.iface = self.iface_of(k, d, *id, super::exposed::Part::Signature);
                     let mut sig = self.signature(params, result.as_ref(), constraints);
+                    self.iface = None;
                     let sig_failed = self.diags.len() > diags_before;
                     if name.name == "main" && d.export != Export::No && !d.internal && self.root.as_deref() == Some(self.cur.as_str()) {
                         self.check_main(&sig, name.span);
@@ -3131,7 +3248,9 @@ impl Elab {
                         let explicit = params.iter().map(|p| p.name.clone()).collect();
                         self.sig_vacuity = Some((VacuityKind::Pre { params: explicit, lemma: true }, name.name.clone(), name.span));
                     }
+                    self.iface = self.iface_of(k, d, *id, super::exposed::Part::Statement);
                     let sig = self.signature(params, None, constraints);
+                    self.iface = None;
                     self.fn_meta.insert(
                         *did,
                         FnMeta {
@@ -3202,12 +3321,26 @@ impl Elab {
         }
         self.sig_inst = None;
         self.instance_sig = None;
+        self.inst_fn_sig = false;
         sigs
+    }
+
+    /// Declaration `id` of this module, by qualified name, as unknowns
+    /// made elaborating it are named (`Globals::meta_scope`).
+    fn scope_label(&self, id: Option<Sym>) -> String {
+        let name = match id {
+            Some(Sym::Def(d)) => &self.g.defs[d.0 as usize].name,
+            Some(Sym::Ty(t)) => &self.g.tys[t.0 as usize].name,
+            Some(Sym::Con(c)) => &self.g.cons[c.0 as usize].name,
+            _ => "",
+        };
+        format!("{}.{name}", self.cur)
     }
 
     fn phase_bodies(&mut self, m: &ast::Module, sel: &Sel, mut sigs: HashMap<usize, Sig>, checks: bool) {
         for &(k, ref id) in sel {
             let d = &m.decls[k];
+            self.g.meta_scope(self.scope_label(*id).into());
             self.g.fuel.set(DEFAULT_FUEL);
             // A body's type equations hold in it alone (#209).
             self.givens.clear();
@@ -3362,6 +3495,7 @@ impl Elab {
             for (cx, t, span) in std::mem::take(&mut self.pending_par) {
                 self.check_par_component(&cx, &t, span);
             }
+            self.check_eq_instances();
         }
         self.resolve_insts();
     }
@@ -3384,6 +3518,7 @@ impl Elab {
             self.g.fuel.set(DEFAULT_FUEL);
             self.sig_inst = self.sig_inst_of(k);
             self.instance_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_) | super::classes::Origin::InstDict(_))).then_some(*did);
+            self.inst_fn_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_)));
             let mut cx = sig.cx.clone();
             // The hypotheses are known while the conclusion is elaborated (M17).
             // They were elaborated with a (lemma-less) result in scope.
@@ -3393,7 +3528,9 @@ impl Elab {
             for v in hyps {
                 cx.assume(v);
             }
+            self.iface = self.iface_of(k, d, *id, super::exposed::Part::Statement);
             let lets_tm = self.lemma_lets(&mut cx, lets);
+            let iface = self.iface.take();
             // The induction's measure (#76), over the parameters and `let`s;
             // kept over the parameters alone, the `let`s replaced by their values.
             let measure = decreasing.as_ref().map(|e| {
@@ -3414,7 +3551,9 @@ impl Elab {
                 );
             }
             self.forall_ok += 1;
+            self.iface = iface;
             let ens = self.elab_pred(&mut cx, ensures, true);
+            self.iface = None;
             self.forall_ok -= 1;
             self.solve_deferred();
             self.lemma_stmts.insert(*did, (cx, ens.clone()));
@@ -3436,6 +3575,7 @@ impl Elab {
         }
         self.sig_inst = None;
         self.instance_sig = None;
+        self.inst_fn_sig = false;
     }
 
     /// Elaborate a lemma's header `let`s into `cx`, returning their terms.
@@ -3468,11 +3608,15 @@ impl Elab {
         // Its type equations hold in the body (#209).
         self.givens.clear();
         let mut eqs: Vec<(Val, Val, String)> = sig.teqs.iter().map(|q| (eval(&self.g, &env, &q.lhs), eval(&self.g, &env, &q.rhs), q.text.clone())).collect();
+        let written = eqs.clone();
         for t in &sig.ty_teqs {
             let at = crate::core::Env::from(t.args.iter().map(|a| eval(&self.g, &env, a)).collect::<Vec<_>>());
             eqs.push((eval(&self.g, &at, &t.q.lhs), eval(&self.g, &at, &t.q.rhs), t.q.text.clone()));
         }
         self.assume_teqs(eqs);
+        // The dictionaries its own equations make the same.
+        let dicts = self.clause_dict_teqs(&sig.cx, &written);
+        self.assume_dict_teqs(dicts);
         for (k, p) in sig.preds.iter().enumerate().filter(|(_, p)| !p.is_post) {
             let v = self.stated(|| eval(&self.g, &env, &p.tm));
             if let Some((n, _)) = sig.hyps.iter().find(|(_, i)| *i == k) {
@@ -3778,13 +3922,41 @@ fn pred_subject(p: &Tm) -> Vec<(DefId, usize, usize, usize)> {
     out
 }
 
-/// Is `name` given the type `ghost Type` among `cs` (#161)? A class's
-/// members seen from another module have their names resolved where the
-/// class is (`members_for_instance`), so there `Type` is the universe's
-/// symbol (#198).
-pub(crate) fn is_ghost_type(cs: &[Constraint], name: &str) -> bool {
-    cs.iter().any(|c| {
-        matches!(c, Constraint::Typed { name: n, mult: ast::Mult::Ghost, ty } if n.name == name && matches!(&ty.kind, ExprKind::Con(t) if t == "Type" || *t == Elab::sym_name(Sym::Univ)))
+/// Is `e` `Type`? A class's members seen from another module have their
+/// names resolved where the class is (`members_for_instance`), so there
+/// `Type` is the universe's symbol (#198).
+fn is_type_con(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Con(t) if t == "Type" || *t == Elab::sym_name(Sym::Univ))
+}
+
+/// The kind `name` is given among `cs` as a `ghost` parameter, if it is
+/// one (#161): `Type`, `Type -> Type`, and so on.
+pub(crate) fn ghost_kind<'c>(cs: &'c [Constraint], name: &str) -> Option<&'c Expr> {
+    cs.iter().find_map(|c| match c {
+        Constraint::Typed { name: n, mult: ast::Mult::Ghost, ty } if n.name == name && is_kind(ty) => Some(ty),
+        _ => None,
     })
+}
+
+/// Is `e` a kind: `Type`, `Type -> Type`, and so on?
+pub(crate) fn is_kind(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Arrow(a, b) => is_kind(a) && is_kind(b),
+        _ => is_type_con(e),
+    }
+}
+
+/// How many types a kind takes, if each is a `Type` (`Type -> Type` takes
+/// one); `None` for a kind taking a type constructor.
+pub(crate) fn kind_arity(e: &Expr) -> Option<usize> {
+    match &e.kind {
+        ExprKind::Arrow(a, b) if is_type_con(a) => kind_arity(b).map(|n| n + 1),
+        _ => is_type_con(e).then_some(0),
+    }
+}
+
+/// The kind of a type taking `n` types, as written: `Type -> Type` for one.
+pub(crate) fn kind_text(n: usize) -> String {
+    std::iter::repeat_n("Type", n + 1).collect::<Vec<_>>().join(" -> ")
 }
 

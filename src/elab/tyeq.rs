@@ -26,6 +26,16 @@ pub struct TyEq {
     pub span: Span,
 }
 
+/// A type equation between a class's types (§9.8): the type it is
+/// declared on, and each side's start, a class's type (its name and its
+/// field of the dictionary), with the side as written where it goes on
+/// through clauses (`Seq.Elem Piece`).
+#[derive(Clone, Debug)]
+pub struct ClassTeq {
+    pub on: String,
+    pub sides: [(String, usize, Option<String>); 2],
+}
+
 /// An equation of type `tid`'s header, where a signature's parameter's
 /// type has the type: its arguments over the signature's binders and
 /// result.
@@ -70,6 +80,10 @@ pub struct Wanted {
 pub enum WantedKind {
     /// `callee`'s equation; the parameters it names, at this call.
     Call { callee: String, params: Vec<(String, Val)> },
+    /// An instance's dictionary (`inst`, as its header names it), whose
+    /// class's types (each named, at this instance) don't meet the class's
+    /// equation; a side through clauses, as written, with its type here.
+    Instance { inst: String, types: Vec<(String, Val)>, through: Vec<(String, Val)>, label: String },
     /// Constructor `con` of type `tid`, at the type's arguments `args`; the
     /// parameter the equation fixes, if one side is one; the function it is
     /// an argument of, if any.
@@ -87,6 +101,10 @@ pub struct Given {
     pub a: Val,
     pub b: Val,
     pub text: String,
+    /// An equation between dictionaries the type equations make
+    /// (`clause_dict_teqs`): `a` the instance's, `b` a clause's read. Not
+    /// a type's: the prover sees `a` wherever `b` is written.
+    pub dict: bool,
 }
 
 /// The classes of equal types the givens make: each class's members, its
@@ -117,7 +135,7 @@ impl Elab {
     /// equation binds, and those it fixes), `e`'s sides if it may be a type
     /// equation: a side that is a type by how it is written (a type's name,
     /// a class's type `C.Name`, a name the constraints `cs` give the type
-    /// `Type`, a function type, a tuple of types). `teq_sides_at` decides.
+    /// `Type` or another kind, a function type, a tuple of types). `teq_sides_at` decides.
     pub fn teq_sides<'a>(&self, cs: &[Constraint], e: &'a Expr) -> Option<(&'a Expr, &'a Expr)> {
         let ExprKind::Binary(Op::EqEq, a, b) = &e.kind else { return None };
         (self.type_like(cs, a) || self.type_like(cs, b)).then_some((&**a, &**b))
@@ -137,7 +155,7 @@ impl Elab {
             // `C.Name`: a class's type.
             ExprKind::Field(q, name) => self.class_named(q, None).is_some_and(|t| self.class_defs[&t].types().contains(&name.name)),
             ExprKind::Var(n) => cs.iter().any(|c| match c {
-                Constraint::Typed { name, ty, .. } => name.name == *n && matches!(&ty.kind, ExprKind::Con(t) if t == "Type"),
+                Constraint::Typed { name, ty, .. } => name.name == *n && super::decls::is_kind(ty),
                 _ => false,
             }),
             ExprKind::Arrow(..) => true,
@@ -146,11 +164,15 @@ impl Elab {
         }
     }
 
-    /// Elaborate a type equation's sides in `cx`, as types: `None` (with
-    /// E0295) if one side is a type parameter the other contains.
+    /// Elaborate a type equation's sides in `cx`, as types, or as type
+    /// constructors of one kind (`f == Option`): `None` (with E0295) if one
+    /// side is a type parameter the other contains.
     pub fn elab_teq(&mut self, cx: &mut Cx, e: &Expr, a: &Expr, b: &Expr) -> Option<(Tm, Tm)> {
-        let l = self.elab_type(cx, a);
-        let r = self.elab_type(cx, b);
+        let (l, lk) = self.elab_type_former(cx, a, true);
+        let (r, rk) = self.elab_type_former(cx, b, true);
+        if !matches!(lk, Val::Error) && !matches!(rk, Val::Error) {
+            self.unify_at(cx, &lk, &rk, b.span, "this");
+        }
         let (lv, rv) = (self.eval(cx, &l), self.eval(cx, &r));
         for (x, y, xs) in [(&lv, &rv, a), (&rv, &lv, b)] {
             if let Val::Neutral(Head::Var(v), sp) = force_meta(&self.g, x.clone()) {
@@ -211,11 +233,20 @@ impl Elab {
         true
     }
 
+    /// How many locals `v` is over: one more than the last it mentions.
+    fn locals_end(&self, v: &Val) -> usize {
+        // Quoted at one level deeper than any here, as in `rep_tm`.
+        let at = 1 << 20;
+        let mut used = Vec::new();
+        super::free_levels_pub(&quote(&self.g, at, v), at, 0, &mut used);
+        used.iter().max().map_or(0, |l| l + 1)
+    }
+
     /// The classes the equations `givens` make.
     fn eq_classes(&self, givens: &[Given]) -> Classes {
         let mut members: Vec<Vec<(Val, String)>> = Vec::new();
         let find = |members: &Vec<Vec<(Val, String)>>, v: &Val| members.iter().position(|c| c.iter().any(|(m, _)| self.same_plain(m, v)));
-        for g in givens {
+        for g in givens.iter().filter(|g| !g.dict) {
             let (ia, ib) = (find(&members, &g.a), find(&members, &g.b));
             match (ia, ib) {
                 (Some(i), Some(j)) if i != j => {
@@ -229,7 +260,14 @@ impl Elab {
                 (None, None) => members.push(vec![(g.a.clone(), g.text.clone()), (g.b.clone(), g.text.clone())]),
             }
         }
-        let rep = members.iter().map(|c| c.iter().position(|(m, _)| self.ground(m)).unwrap_or(0)).collect();
+        // Without one, the member over the fewest locals (the first written
+        // of those): every local it mentions is bound before any other
+        // member's last, so it is in scope wherever a member is (a local's
+        // type is over the locals before it).
+        let rep = members
+            .iter()
+            .map(|c| c.iter().position(|(m, _)| self.ground(m)).unwrap_or_else(|| (0..c.len()).min_by_key(|&k| self.locals_end(&c[k].0)).unwrap_or(0)))
+            .collect();
         Classes { members, rep }
     }
 
@@ -429,8 +467,24 @@ impl Elab {
     fn rep_tm(&self, givens: &[Given], lvl: usize, t: &Tm) -> Tm {
         if !matches!(t, Tm::Lit(_) | Tm::Univ(_) | Tm::Error) {
             let env = (0..lvl).map(Val::var).collect::<crate::core::Env>();
-            if let Some(r) = self.rep_of_in(givens, &eval(&self.g, &env, t)) {
+            let v = eval(&self.g, &env, t);
+            if let Some(r) = self.rep_of_in(givens, &v) {
                 return quote(&self.g, lvl, &r);
+            }
+            // A clause's dictionary read where the instance is known: the
+            // same when written the same, as a dictionary in scope is
+            // matched (`find_dict_in`).
+            if matches!(v, Val::Neutral(..)) && givens.iter().any(|g| g.dict) {
+                // Compared at one level deeper than any here, so that each
+                // is written over the same variables.
+                let at = 1 << 20;
+                let shown = format!("{:?}", quote(&self.g, at, &v));
+                // Only an instance in scope here: the read is the same
+                // dictionary, and a local's type is over the locals before
+                // it.
+                if let Some(g) = givens.iter().find(|g| g.dict && format!("{:?}", quote(&self.g, at, &g.b)) == shown && self.locals_end(&g.a) <= lvl) {
+                    return quote(&self.g, lvl, &g.a);
+                }
             }
         }
         t.map_sub(|x, k| self.rep_tm(givens, lvl + k, x))
@@ -441,9 +495,17 @@ impl Elab {
     pub fn assume_teqs(&mut self, eqs: Vec<(Val, Val, String)>) -> usize {
         let n = self.givens.len();
         for (a, b, text) in eqs {
-            self.givens.push(Given { a, b, text });
+            self.givens.push(Given { a, b, text, dict: false });
         }
         n
+    }
+
+    /// Assume equations between dictionaries (`Given::dict`), each the
+    /// instance's, a clause's read and its text.
+    pub fn assume_dict_teqs(&mut self, eqs: Vec<(Val, Val, String)>) {
+        for (a, b, text) in eqs {
+            self.givens.push(Given { a, b, text, dict: true });
+        }
     }
 
     // ── wanted ──────────────────────────────────────────────────────────
@@ -647,6 +709,45 @@ impl Elab {
         let teqs: Vec<TyEq> = self.con_teqs.get(&c).into_iter().flatten().filter(|q| !about_missing(q, &later)).cloned().collect();
         let mut env: Vec<Val> = args[..given].iter().map(|a| self.eval(cx, a)).collect();
         env.extend((given..arity).map(missing));
+        // A class's dictionary, built by an instance: its types must meet
+        // the class's equations, reported where the instance gives them.
+        if let Some(infos) = self.class_teqs.get(&c).cloned() {
+            let owner = self.cur_fn;
+            let dname = owner.map(|d| self.g.defs[d.0 as usize].name.to_string()).unwrap_or_default();
+            let (header, spans) = self.inst_type_spans.get(&dname).cloned().unwrap_or((span, Vec::new()));
+            let inst = owner.map(|d| self.named_def(d)).unwrap_or_default();
+            let teqs = self.con_teqs.get(&c).cloned().unwrap_or_default();
+            for (q, info) in teqs.iter().zip(&infos) {
+                let (lhs, rhs) = (self.inst_tm(&q.lhs, &env), self.inst_tm(&q.rhs, &env));
+                let mut types = Vec::new();
+                let mut through = Vec::new();
+                for ((name, field, written), side) in info.sides.iter().zip([&lhs, &rhs]) {
+                    if !types.iter().any(|(n, _): &(String, Val)| n == name) {
+                        types.push((name.clone(), env[np + field].clone()));
+                    }
+                    if let Some(w) = written {
+                        through.push((w.clone(), side.clone()));
+                    }
+                }
+                let on = info.on.clone();
+                let (at, label) = match spans.iter().find(|(n, _)| *n == info.on) {
+                    Some((_, s)) => (*s, format!("`{on}` is given here")),
+                    None => (header, format!("`{on}` is the class's default here")),
+                };
+                self.wanted.push(Wanted {
+                    lvl: cx.lvl(),
+                    names: cx.names(),
+                    lhs,
+                    rhs,
+                    span: at,
+                    text: q.text.clone(),
+                    kind: WantedKind::Instance { inst: inst.clone(), types, through, label },
+                    owner,
+                    givens: self.givens.clone(),
+                });
+            }
+            return;
+        }
         let con = self.named_con(c);
         let taken_by = self.arg_of.clone();
         // The type's own equations on its parameters, at the value built.
@@ -774,7 +875,9 @@ impl Elab {
         for w in ws {
             self.givens = w.givens.clone();
             // A class's type at a dictionary not found yet: once it is.
-            if self.class_type_pending(&w.lhs) || self.class_type_pending(&w.rhs) {
+            // Or at an instance's dictionary not defined yet: its own, where
+            // a clause on its class's type is the instance itself.
+            if self.class_type_pending(&w.lhs) || self.class_type_pending(&w.rhs) || self.dict_unsettled(&w.lhs) || self.dict_unsettled(&w.rhs) {
                 if !last {
                     self.wanted.push(w);
                 }
@@ -832,13 +935,21 @@ impl Elab {
         }
     }
 
+    /// A class's type read from an instance's dictionary whose definition
+    /// isn't elaborated yet.
+    fn dict_unsettled(&self, v: &Val) -> bool {
+        let v = self.force(v);
+        let Val::Neutral(Head::Def(d), _) = &v else { return false };
+        self.dict_defs.contains(d) && self.g.defs[d.0 as usize].body.is_none() && self.g.reads_type_field(&v)
+    }
+
     fn has_unknown(&self, lvl: usize, a: &Val, b: &Val) -> bool {
         [a, b].iter().any(|v| has_meta(&crate::core::zonk_metas(&self.g, lvl, &quote(&self.g, lvl, &force(&self.g, (*v).clone())))))
     }
 
     fn show_at(&self, w: &Wanted, v: &Val) -> String {
         let t = crate::core::zonk_metas(&self.g, w.lvl, &quote(&self.g, w.lvl, v));
-        crate::core::show_marked(&self.g, &w.names.to_vec(), &t)
+        crate::core::show_marked(&self.g, &w.names.scope(), &t)
     }
 
     /// The error for wanted equation `w` that doesn't hold (E0294).
@@ -865,6 +976,27 @@ impl Elab {
                     parts.join(" and ")
                 };
                 Diagnostic::error("E0294", format!("`{callee}` needs `{}`, but here {here}", w.text), w.span)
+            }
+            WantedKind::Instance { inst, types, through, label } => {
+                let mut parts: Vec<String> = Vec::new();
+                for (n, v) in types {
+                    let mut part = format!("`{n}` is `{}`", self.show_at(w, v));
+                    for (written, at) in through {
+                        // `C.Item Part`: its type here, after `Part`'s.
+                        let rest = written.strip_suffix(&format!(" {n}")).filter(|r| !r.contains(' '));
+                        if let Some(r) = rest {
+                            part.push_str(&format!(", whose `{r}` is `{}`", self.show_at(w, at)));
+                        }
+                    }
+                    parts.push(part);
+                }
+                for (written, at) in through {
+                    if !types.iter().any(|(n, _)| written.strip_suffix(&format!(" {n}")).is_some_and(|r| !r.contains(' '))) {
+                        parts.push(format!("`{written}` is `{}`", self.show_at(w, at)));
+                    }
+                }
+                Diagnostic::error("E0294", format!("`{inst}` needs `{}`, but here {}", w.text, parts.join(" and ")), w.span)
+                    .with_label(label.clone())
             }
             WantedKind::Passed { value, taken_by, param, assumed } => {
                 let caller = match taken_by {

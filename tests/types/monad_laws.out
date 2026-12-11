@@ -1,22 +1,56 @@
-error[E0450]: cannot prove lemma `Monad Clumsy.left_id`
-  --> monad_laws.ck:23:1
+error[E0450]: cannot prove lemma `Applicative Clumsy.map2_pure`
+  --> monad_laws.ck:35:1
    |
-23 | instance Monad Clumsy
+35 | instance Applicative Clumsy
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `map2 g (the (f a) (pure x)) (the (f b) (pure y)) == pure (g x y)`
+   = note: counterexample: g = \x -> <function>
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `Applicative Clumsy.map2_pure_left`
+  --> monad_laws.ck:35:1
+   |
+35 | instance Applicative Clumsy
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `map2 g (pure x) fb == fmap (\y -> g x y) fb`
+   = note: counterexample: g = \x -> <function>
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `Applicative Clumsy.map2_pure_right`
+  --> monad_laws.ck:35:1
+   |
+35 | instance Applicative Clumsy
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `map2 g fa (pure y) == fmap (\x -> g x y) fa`
+   = note: counterexample: g = \x -> <function>
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `Monad Clumsy.left_id`
+  --> monad_laws.ck:41:1
+   |
+41 | instance Monad Clumsy
    | ^^^^^^^^^^^^^^^^^^^^^ `bind (pure x) k == k x`
+   = note: counterexample: k = <function>
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `Monad Clumsy.right_id`
-  --> monad_laws.ck:23:1
+  --> monad_laws.ck:41:1
    |
-23 | instance Monad Clumsy
+41 | instance Monad Clumsy
    | ^^^^^^^^^^^^^^^^^^^^^ `bind mx (\x -> pure x) == mx`
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
-error[E0450]: cannot prove lemma `no_law`
-  --> monad_laws.ck:38:13
+error[E0450]: cannot prove lemma `Monad Clumsy.map2_bind`
+  --> monad_laws.ck:41:1
    |
-38 |     ensures bind (bind (pure x) k) h == bind (k x) h
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `bind (bind (pure x) k) h == bind (k x) h`
+41 | instance Monad Clumsy
+   | ^^^^^^^^^^^^^^^^^^^^^ `map2 g ma mb == bind ma (\x -> bind mb (\y -> pure (g x y)))`
+   = note: counterexample: g = \x -> <function>
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
-monad_laws.ck: 3 errors, 0 warnings
+error[E0450]: cannot prove lemma `no_law`
+  --> monad_laws.ck:54:13
+   |
+54 |     ensures bind (bind (pure x) k) h == bind (k x) h
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `bind (bind (pure x) k) h == bind (k x) h`
+   = note: counterexample: k = <function>, h = <function>
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+monad_laws.ck: 7 errors, 0 warnings

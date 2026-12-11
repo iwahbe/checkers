@@ -17,7 +17,7 @@ use std::process::Command;
 /// A program running `walk` for `n` steps, each adding one to a count, by
 /// actions chained with `bind` (`monadic`) or written directly. The count
 /// of steps goes through `blackbox`, so the steps are taken when the
-/// program runs, not when it is compiled. `main` names `Monad.pure`: the
+/// program runs, not when it is compiled. `main` names `Applicative.pure`: the
 /// program's own `pure` is `Act`'s.
 fn program(kind: Kind, n: usize) -> String {
     let walk = if kind == Kind::Io {
@@ -98,7 +98,7 @@ fn run n -> r : n~Nat, r~Int
         format!(
             "    do
         terminal.print_line (debug (run (blackbox {n}))) sys.term
-        Monad.pure Success"
+        Applicative.pure Success"
         )
     };
     format!(
