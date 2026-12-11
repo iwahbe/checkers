@@ -1,0 +1,8 @@
+error[E0359]: `Sink` marks `+v`, but field `f` has `v` to the left of an `->`
+  --> mark_header_clause.ck:12:30
+   |
+12 | export abstract enum Sink a +v : Ord a
+   |                              ^ declared `+` here
+   = help: importers rely on the mark: change the field, or remove the mark
+
+mark_header_clause.ck: 1 error, 0 warnings
