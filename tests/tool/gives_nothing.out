@@ -14,5 +14,18 @@ error[E0297]: module `lib.private_only` exports nothing
 4 | import lib.private_only (hidden)
   |        ^^^^^^^^^^^^^^^^ nothing here this module can use
 
-tests/tool/gives_nothing/main.ck: 2 errors, 0 warnings
+error[E0297]: module `lib.hidden` exports nothing
+ --> tests/tool/gives_nothing/main.ck:5:8
+  |
+5 | import lib.hidden
+  |        ^^^^^^^^^^ nothing here this module can use
+  = note: `lib.hidden` is internal to `lib`
+
+error[E0297]: module `lib.picks` exports nothing
+ --> tests/tool/gives_nothing/main.ck:6:8
+  |
+6 | import lib.picks
+  |        ^^^^^^^^^ nothing here this module can use
+
+tests/tool/gives_nothing/main.ck: 4 errors, 0 warnings
 -- exit 1

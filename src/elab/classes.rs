@@ -3664,6 +3664,17 @@ impl Elab {
             });
             self.register_class_type_eqs(tid, nfields.unwrap_or(0));
         }
+        // What its instances give an importer (§6 rule 11).
+        let instances = self
+            .decl_origin
+            .iter()
+            .filter_map(|o| match o {
+                Origin::InstDict(ix) => Some(self.instance_vis(&self.pending_insts[*ix])),
+                _ => None,
+            })
+            .max();
+        let cur = self.cur.clone();
+        self.modules.get_mut(&cur).unwrap().instances = instances;
         for (k, (o, id)) in self.decl_origin.clone().iter().zip(ids).enumerate() {
             match (o, id) {
                 (Origin::ClassMethod, Some(Sym::Def(d))) => {
@@ -4084,6 +4095,43 @@ impl Elab {
             self.transparent.insert(d);
             self.assoc_defs.insert((c.tid, t.clone()), d);
         }
+    }
+
+    /// Who can name an instance's class and all its types (§6 rule 11): the
+    /// narrowest of their visibilities. What doesn't resolve counts as
+    /// seen by all, its error being reported where it is written.
+    fn instance_vis(&self, p: &PendingInst) -> Vis {
+        let ty_vis = |sym: Option<Sym>| match sym {
+            Some(Sym::Ty(t)) => {
+                let ti = &self.g.tys[t.0 as usize];
+                self.modules.get(&*ti.module).map_or(Vis::Public, |mi| {
+                    if mi.exported_types.contains(&*ti.name) {
+                        Vis::Public
+                    } else if mi.internal_types.contains(&*ti.name) {
+                        Vis::Package
+                    } else {
+                        Vis::Private
+                    }
+                })
+            }
+            _ => Vis::Public,
+        };
+        let class = ty_vis(p.class.map(Sym::Ty).or_else(|| self.resolve(&p.class_name, true)));
+        let tys = p.heads.iter().map(|head| {
+            let mut h = head;
+            while let ExprKind::App(f, _) = &h.kind {
+                h = f;
+            }
+            match &h.kind {
+                ExprKind::Con(n) => ty_vis(self.resolve(n, true)),
+                ExprKind::Field(q, n) => match &q.kind {
+                    ExprKind::Var(q) => ty_vis(self.qualifier(q).and_then(|m| self.resolve_qualified(&m, &n.name, true))),
+                    _ => Vis::Public,
+                },
+                _ => Vis::Public,
+            }
+        });
+        tys.fold(class, Vis::min)
     }
 
     fn register_instance(&mut self, ix: usize, def: DefId, ids: &[Option<Sym>]) {

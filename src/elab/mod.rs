@@ -70,9 +70,12 @@ pub struct ModuleInfo {
     pub qualifiers: HashMap<String, String>,
     /// Qualifiers of imports that failed: their uses are already reported.
     pub failed_imports: HashSet<String>,
-    /// Whether it declares an instance, which every importer is given
-    /// (§6 rule 11).
-    pub has_instances: bool,
+    /// The widest visibility of its instances (§6 rule 11), an
+    /// instance's being the narrowest of its class's and its types'
+    /// (`None`: it declares none). Until its instances are registered,
+    /// `Public` if it declares any, so that a module still loading counts
+    /// as giving something.
+    pub instances: Option<Vis>,
     /// It didn't parse: its errors are reported, and importers see it empty.
     pub broken: bool,
 }
@@ -89,9 +92,10 @@ impl ModuleInfo {
 
     /// Whether it gives a module importing it anything (§6 rule 11): a
     /// declaration that module sees (`same_package`: `internal` ones too),
-    /// or an instance.
+    /// or an instance whose class and types it can name.
     pub fn gives(&self, same_package: bool) -> bool {
-        self.has_instances
+        let named = if same_package { Vis::Package } else { Vis::Public };
+        self.instances.is_some_and(|v| v >= named)
             || self.broken
             || !self.exported_types.is_empty()
             || !self.exported_values.is_empty()
@@ -104,8 +108,9 @@ impl ModuleInfo {
     }
 }
 
-/// Who sees a declaration outside its module (§6).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Who sees a declaration outside its module (§6), from the fewest to
+/// the most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Vis {
     Private,
     /// `internal`: the package's other modules (§6 rule 10).
