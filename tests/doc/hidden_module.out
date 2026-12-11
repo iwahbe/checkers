@@ -13,13 +13,13 @@ $ ckc doc tests/doc/hidden_module/instance_hidden.ck
 $ ckc doc tests/doc/hidden_module/instance_hidden_class.ck
 -- stdout
 {"kind":"module","name":"instance_hidden_class","doc":"An instance of a class only this package can name.","public":false}
-{"kind":"import","module":"hidden_class","as":"hidden_class","names":["Choose"]}
+{"kind":"import","module":"hidden_class","as":"hidden_class","names":["Choose"],"reexport":null}
 -- stderr
 -- exit 0
 $ ckc doc tests/doc/hidden_module/instance_only.ck
 -- stdout
 {"kind":"module","name":"instance_only","doc":"An instance of `Pick` at `Int`.","public":true}
-{"kind":"import","module":"shown","as":"shown","names":["Pick"]}
+{"kind":"import","module":"shown","as":"shown","names":["Pick"],"reexport":null}
 -- stderr
 -- exit 0
 $ ckc doc tests/doc/hidden_module/internal_only.ck
