@@ -622,8 +622,12 @@ partial fn import_scope i -> r : i~Import, r~List (String, String)
 # The prelude's names: what `std.prelude`, among `ms`, re-exports, each by
 # the module declaring it, with an enum's constructors.
 partial fn prelude_scope ms -> r : ms~List Module, r~List (String, String)
-    match ms
-        m :: rest -> if m.name == "std.prelude" then flatten (list.map (reexport_scope ms) m.reexports) else prelude_scope rest
+    reexports_scope ms ms
+
+# What `std.prelude`, among `rest`, re-exports, each found among `ms`.
+partial fn reexports_scope ms rest -> r : ms~List Module, rest~List Module, r~List (String, String)
+    match rest
+        m :: more -> if m.name == "std.prelude" then flatten (list.map (reexport_scope ms) m.reexports) else reexports_scope ms more
         []        -> []
 
 partial fn reexport_scope ms x -> r : ms~List Module, x~Reexport, r~List (String, String)

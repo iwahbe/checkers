@@ -1,8 +1,8 @@
 $ ckc doc tests/doc/pkg/shapes.ck
 -- stdout
 {"kind":"module","name":"pkg.shapes","doc":"Shapes and their areas. This line and the next are the module's\ndescription; its first sentence is shown in the package's index.","public":true}
-{"kind":"import","module":"pkg.sub.broken","as":"broken","names":["Kind"]}
-{"kind":"import","module":"pkg.sub.broken","as":"b","names":[]}
+{"kind":"import","module":"pkg.sub.broken","as":"broken","names":["Kind"],"reexport":null}
+{"kind":"import","module":"pkg.sub.broken","as":"b","names":[],"reexport":null}
 {"kind":"decl","what":"record","name":"Point","line":9,"signature":"export record Point","doc":"A point. The fields are shown, each with its description.","items":[{"name":"x","signature":"x~Int","doc":"Across."},{"name":"y","signature":"y~Int","doc":null}]}
 {"kind":"decl","what":"enum","name":"Shape","line":18,"signature":"export enum Shape","doc":"A shape:\n\n- a circle, by its radius;\n- a rectangle, by its sides.","items":[{"name":"Circle","signature":"Circle r : r~Nat","doc":"A circle."},{"name":"Rect","signature":"Rect w h : w~Nat, h~Nat","doc":null}]}
 {"kind":"decl","what":"enum","name":"Handle","line":24,"signature":"export abstract enum Handle","doc":"Its constructors are hidden, so they aren't shown.","items":[]}
