@@ -2472,7 +2472,7 @@ impl Elab {
         let passed: Vec<&(String, String, Span)> = shown.iter().filter(|(_, _, s)| calls.iter().any(|(_, args, _)| args.iter().any(|a| a.span == *s))).collect();
         let chosen: Vec<&(String, String, Span)> = if passed.is_empty() { shown.iter().take(1).collect() } else { passed };
         if !chosen.is_empty() {
-            let the = self.std_named("the");
+            let the = self.std_named("std.core", "the");
             let calls: Vec<String> = chosen.iter().map(|(_, c, _)| c.clone()).collect();
             let typed: Vec<String> = chosen.iter().map(|(t, c, _)| format!("{the} ({t}) ({c})")).collect();
             let (values, types) = if chosen.len() == 1 { ("the value of", "its type") } else { ("the values of", "their types") };
@@ -2708,7 +2708,7 @@ impl Elab {
         // constructor short of `n` arguments.
         if let Some(k) = have.filter(|k| k.checked_sub(args.len()) != Some(want)) {
             let cname = self.mark_written(&self.cur, &class.name, true, &[]);
-            let std = |n: &str| self.std_named(n);
+            let std = |n: &str| self.std_named("std.core", n);
             let shown = |n: usize| match n {
                 0 => format!("a type, like `{}`", std("Int")),
                 1 => format!("a type constructor of one parameter, like `{}`", std("List")),

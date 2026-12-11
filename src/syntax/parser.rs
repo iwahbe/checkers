@@ -323,7 +323,7 @@ impl Parser {
             None
         };
         let mut imports = Vec::new();
-        while self.at_kw(Kw::Import) {
+        while self.at_import() {
             match self.import() {
                 Ok(i) => imports.push(i),
                 Err(_) => self.recover_top(),
@@ -341,7 +341,7 @@ impl Parser {
                 self.recover_top();
                 continue;
             }
-            if self.at_kw(Kw::Import) {
+            if self.at_import() {
                 let span = self.span();
                 self.diags.push(Diagnostic::error(
                     "E0103",
@@ -373,8 +373,20 @@ impl Parser {
         Ok(QName { parts, span })
     }
 
+    /// At an import: `import`, or `export import`/`internal import` (a
+    /// re-export, §6 rule 12).
+    fn at_import(&self) -> bool {
+        self.at_kw(Kw::Import) || matches!(self.peek(), Tok::Kw(Kw::Export | Kw::Internal)) && *self.peek_at(1) == Tok::Kw(Kw::Import)
+    }
+
     fn import(&mut self) -> PResult<Import> {
+        let reexport = match self.peek() {
+            Tok::Kw(Kw::Export) => Some((Reexport::Export, self.bump().span)),
+            Tok::Kw(Kw::Internal) => Some((Reexport::Internal, self.bump().span)),
+            _ => None,
+        };
         let start = self.bump().span; // import
+        let start = reexport.map_or(start, |(_, k)| k);
         // The path, noting the parts before the cursor (#626).
         self.mark(PlaceKind::Import(Vec::new()));
         let first = self.ident("a module name")?;
@@ -406,7 +418,7 @@ impl Parser {
         let alias = if self.eat_kw(Kw::As) { Some(self.ident("an alias")?) } else { None };
         let span = start.to(self.prev_span());
         self.end_line()?;
-        Ok(Import { path, items, alias, span })
+        Ok(Import { path, items, alias, span, reexport })
     }
 
     fn decl(&mut self) -> PResult<Decl> {

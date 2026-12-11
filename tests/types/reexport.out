@@ -1,0 +1,13 @@
+error[E0201]: type mismatch: expected `Nat`, found `Circle`
+  --> reexport.ck:30:5
+   |
+30 |     shapes.Circle 1
+   |     ^^^^^^^^^^^^^^^ this expression has type `Circle`
+
+error[E0201]: type mismatch: expected `Nat`, found `shapes.Corner`
+  --> reexport.ck:34:5
+   |
+34 |     shapes.Corner 1
+   |     ^^^^^^^^^^^^^^^ this expression has type `shapes.Corner`
+
+reexport.ck: 2 errors, 0 warnings

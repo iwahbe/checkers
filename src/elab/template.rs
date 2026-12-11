@@ -179,7 +179,7 @@ impl Elab {
             if !matches!(ty0, Val::Error) {
                 let shown = self.show_written(cx, &written);
                 let tag_text = self.src_marked(cx, ts, false);
-                let template = self.std_named("Template");
+                let template = self.std_named("std.string", "Template");
                 let param = matches!(self.force(&ty0), Val::Neutral(Head::Var(_), _));
                 let help = if param {
                     format!("add `{template} {shown}` to the function's signature (`{template}` is `std.string`'s)")

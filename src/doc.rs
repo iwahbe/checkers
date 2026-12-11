@@ -5,19 +5,26 @@
 //! - `{"kind":"module","name":…,"doc":…,"public":…}`: its name, description (the
 //!   comment that opens the file) and whether it gives another package
 //!   something (an `export` declaration or an instance, SPEC §6 rule 11);
-//! - `{"kind":"import","module":…,"as":…,"names":[…]}` for each import: the
-//!   name the module is used by, and the names it brings in unqualified;
+//! - `{"kind":"import","module":…,"as":…,"names":[…],"reexport":…}` for each
+//!   import: the name the module is used by, the names it brings in
+//!   unqualified, and `"export"` or `"internal"` for a re-export (SPEC §6
+//!   rule 12), else `null`;
 //! - `{"kind":"decl","what":…,"name":…,"line":…,"signature":…,"doc":…,"items":[…]}`
 //!   for each exported declaration, in order: what it is (`fn`, `lemma`,
 //!   `type`, `enum`, `record`, `let`), its signature as written, its
 //!   description (#617), and for an enum or record that isn't abstract, its
 //!   constructors or fields (`{"name":…,"signature":…,"doc":…}`);
+//! - for each name re-exported with `export import`, another module of the
+//!   package's `internal` declaration as a `decl` line (this is the only
+//!   module exporting it), else `{"kind":"reexport","name":…,"module":…,
+//!   "what":…,"line":…}`: the module declaring it, and what it is where its
+//!   package documents it there (`null` for another package's);
 //! - `{"kind":"private","name":…}` for each declaration not exported (or
 //!   `internal`, which isn't public documentation), so a
 //!   link to it is told apart from one to nothing (W031, #642 c).
 
 use crate::json;
-use crate::syntax::ast::{Decl, DeclKind, Export, Module};
+use crate::syntax::ast::{Decl, DeclKind, Export, Module, Reexport};
 
 /// The source from `start` up to the line where `body` starts (all of it
 /// without a body), without the comment lines that end it.
@@ -86,6 +93,23 @@ fn decl(text: &str, d: &Decl, line_of: &dyn Fn(usize) -> usize) -> Option<String
     if d.export == Export::No || d.internal {
         return None;
     }
+    decl_line(text, d, line_of(d.span.start as usize), false)
+}
+
+/// A signature as written, or, for an `internal` declaration exported by
+/// a re-export (`as_export`, §6 rule 12), as if written `export`: its
+/// other lines move left with its first, so what was aligned stays so.
+fn signature(sig: String, as_export: bool) -> String {
+    match sig.strip_prefix("internal ") {
+        Some(rest) if as_export => format!("export {}", rest.replace("\n  ", "\n")),
+        _ => sig,
+    }
+}
+
+/// The line of declaration `d`, written in `text`, said to be at `line`;
+/// `as_export`: an `internal` one shown as exported.
+fn decl_line(text: &str, d: &Decl, line: usize, as_export: bool) -> Option<String> {
+    let line_of = |_: usize| line;
     let start = d.span.start as usize;
     let end = d.span.end as usize;
     let (what, name, body, items): (&str, &str, Option<usize>, Vec<String>) = match &d.kind {
@@ -124,7 +148,7 @@ fn decl(text: &str, d: &Decl, line_of: &dyn Fn(usize) -> usize) -> Option<String
                 r#"{{"kind":"decl","what":"let","name":{},"line":{},"signature":{},"doc":{},"items":[]}}"#,
                 json::string(&name.name),
                 line_of(start),
-                json::string(&sig),
+                json::string(&signature(sig, as_export)),
                 string_or_null(crate::doc_comment(text, start)),
             ));
         }
@@ -142,7 +166,7 @@ fn decl(text: &str, d: &Decl, line_of: &dyn Fn(usize) -> usize) -> Option<String
         r#"{{"kind":"decl","what":"{what}","name":{},"line":{},"signature":{},"doc":{},"items":[{}]}}"#,
         json::string(name),
         line_of(start),
-        json::string(&header(text, start, end, body)),
+        json::string(&signature(header(text, start, end, body), as_export)),
         string_or_null(crate::doc_comment(text, start)),
         items.join(","),
     ))
@@ -151,7 +175,7 @@ fn decl(text: &str, d: &Decl, line_of: &dyn Fn(usize) -> usize) -> Option<String
 /// The documentation of `module` (parsed from `text`), as JSON lines.
 /// `sibling` gives another module of its package by the path `module`
 /// imports it by, and `None` for another package's ([`siblings`]).
-pub fn lines(text: &str, module: &Module, fallback_name: &str, sibling: &dyn Fn(&str) -> Option<Module>) -> Vec<String> {
+pub fn lines(text: &str, module: &Module, fallback_name: &str, sibling: &dyn Fn(&str) -> Option<(String, Module)>) -> Vec<String> {
     let name = module.name.as_ref().map(|q| q.dotted()).unwrap_or_else(|| fallback_name.to_string());
     let line_of = |at: usize| text[..at.min(text.len())].matches('\n').count() + 1;
     let mut out =
@@ -159,7 +183,7 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str, sibling: &dyn Fn(
             r#"{{"kind":"module","name":{},"doc":{},"public":{}}}"#,
             json::string(&name),
             string_or_null(module_doc(text)),
-            crate::elab::stdlib::gives_others(module, sibling)
+            crate::elab::stdlib::gives_others(module, &|p| sibling(p).map(|s| s.1))
         )];
     for i in &module.imports {
         let path = i.path.dotted();
@@ -168,14 +192,45 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str, sibling: &dyn Fn(
             None => i.path.parts.last().map(|p| p.name.to_string()).unwrap_or_default(),
         };
         let names: Vec<String> = i.items.iter().flatten().map(|n| json::string(&n.name)).collect();
+        let reexport = match i.reexport {
+            Some((Reexport::Export, _)) => "\"export\"",
+            Some((Reexport::Internal, _)) => "\"internal\"",
+            None => "null",
+        };
         out.push(format!(
-            r#"{{"kind":"import","module":{},"as":{},"names":[{}]}}"#,
+            r#"{{"kind":"import","module":{},"as":{},"names":[{}],"reexport":{reexport}}}"#,
             json::string(&path),
             json::string(&used_as),
             names.join(",")
         ));
     }
     out.extend(module.decls.iter().filter_map(|d| decl(text, d, &line_of)));
+    // What it re-exports to every importer (§6 rule 12): another module of
+    // its package's `internal` declaration is documented here, the only
+    // place it is exported from; anything else is named, with what it is
+    // where the package documents it.
+    for i in module.imports.iter().filter(|i| matches!(i.reexport, Some((Reexport::Export, _)))) {
+        let line = line_of(i.span.start as usize);
+        for n in i.items.iter().flatten() {
+            let found = declared_through(&i.path.dotted(), &n.name, sibling, &mut Vec::new());
+            match found {
+                // Exported here: shown as `export`, as the module's own are.
+                Some((_, text, d)) if d.internal => out.extend(decl_line(&text, &d, line, true)),
+                found => {
+                    let (home, what) = match &found {
+                        Some((home, _, d)) if d.export != Export::No => (home.clone(), json::string(what_of(d))),
+                        Some((home, _, _)) => (home.clone(), "null".to_string()),
+                        None => (i.path.dotted(), "null".to_string()),
+                    };
+                    out.push(format!(
+                        r#"{{"kind":"reexport","name":{},"module":{},"what":{what},"line":{line}}}"#,
+                        json::string(&n.name),
+                        json::string(&home),
+                    ));
+                }
+            }
+        }
+    }
     // The names not exported (`internal` ones too): a link to one is W031,
     // not W030 (#642 c).
     for d in module.decls.iter().filter(|d| d.export == Export::No || d.internal) {
@@ -194,9 +249,49 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str, sibling: &dyn Fn(
     out
 }
 
-/// Another module of a package by the path a module imports it by
-/// (`None` for another package's), for [`lines`].
-pub type Siblings = Box<dyn Fn(&str) -> Option<Module>>;
+/// What a declaration is, as `ckc doc` says (`fn`, `record`, …).
+fn what_of(d: &Decl) -> &'static str {
+    match &d.kind {
+        DeclKind::Fn { .. } => "fn",
+        DeclKind::Lemma { .. } => "lemma",
+        DeclKind::Alias { .. } => "type",
+        DeclKind::Enum { .. } => "enum",
+        DeclKind::Record { .. } => "record",
+        DeclKind::Const { .. } => "let",
+        DeclKind::Class { .. } => "class",
+        DeclKind::Check { .. } | DeclKind::Instance { .. } => "",
+    }
+}
+
+/// The declaration `name` of module `path` of the package (`sibling`),
+/// through its re-exports (§6 rule 12): its module, that module's text,
+/// and the declaration. `seen` holds the modules looked in already.
+fn declared_through(path: &str, name: &str, sibling: &dyn Fn(&str) -> Option<(String, Module)>, seen: &mut Vec<String>) -> Option<(String, String, Decl)> {
+    if seen.iter().any(|s| s == path) {
+        return None;
+    }
+    seen.push(path.to_string());
+    let (text, m) = sibling(path)?;
+    let named = |d: &&Decl| match &d.kind {
+        DeclKind::Fn { name: n, .. }
+        | DeclKind::Lemma { name: n, .. }
+        | DeclKind::Alias { name: n, .. }
+        | DeclKind::Enum { name: n, .. }
+        | DeclKind::Record { name: n, .. }
+        | DeclKind::Const { name: n, .. }
+        | DeclKind::Class { name: n, .. } => n.name == name,
+        DeclKind::Check { .. } | DeclKind::Instance { .. } => false,
+    };
+    if let Some(d) = m.decls.iter().find(named) {
+        return Some((path.to_string(), text, d.clone()));
+    }
+    let through = m.imports.iter().find(|i| i.reexport.is_some() && i.items.iter().flatten().any(|n| n.name == name))?;
+    declared_through(&through.path.dotted(), name, sibling, seen)
+}
+
+/// Another module of a package by the path a module imports it by, and
+/// its text (`None` for another package's), for [`lines`].
+pub type Siblings = Box<dyn Fn(&str) -> Option<(String, Module)>>;
 
 /// The other modules of the package of the module `name` in the file
 /// `path`, for [`lines`]: the standard library's if it is `std`'s
@@ -206,7 +301,7 @@ pub type Siblings = Box<dyn Fn(&str) -> Option<Module>>;
 /// another package.
 pub fn siblings(path: &std::path::Path, name: &str) -> Siblings {
     if name.starts_with("std.") {
-        return Box::new(crate::elab::stdlib::std_sibling);
+        return Box::new(crate::elab::stdlib::std_sibling_text);
     }
     let mut base = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
     for _ in 1..name.split('.').count() {
@@ -218,6 +313,9 @@ pub fn siblings(path: &std::path::Path, name: &str) -> Siblings {
             return None;
         }
         let file = base.join(imported.split('.').collect::<std::path::PathBuf>().with_extension("ck"));
-        crate::overlay::read(&file).ok().map(|text| crate::syntax::parse_module(&text).0)
+        crate::overlay::read(&file).ok().map(|text| {
+            let m = crate::syntax::parse_module(&text).0;
+            (text.to_string(), m)
+        })
     })
 }

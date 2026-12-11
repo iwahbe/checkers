@@ -459,9 +459,9 @@ fn resolve(e: &Elab, user: &str, parts: &[&str]) -> Option<bool> {
     }
     // `Type.member`: a constructor or a field.
     if parts.len() == 2 {
-        let ty = m.types.get(parts[0]).or_else(|| m.import_types.get(parts[0]));
+        let ty = m.types.get(parts[0]).or_else(|| m.import_types.get(parts[0])).copied();
         if let Some(Sym::Ty(t)) = ty {
-            if has_member(e, *t, parts[1]) {
+            if has_member(e, t, parts[1]) {
                 return Some(m.exported_types.contains(parts[0]) || !m.types.contains_key(parts[0]));
             }
         }
@@ -472,11 +472,12 @@ fn resolve(e: &Elab, user: &str, parts: &[&str]) -> Option<bool> {
 fn resolve_in(e: &Elab, module: &str, rest: &[&str]) -> Option<bool> {
     let x = e.modules.get(module)?;
     match rest {
-        [n] if x.values.contains_key(*n) || x.types.contains_key(*n) => {
+        // Its own declarations and its re-exports (§6 rule 12).
+        [n] if x.sym(n, false).is_some() || x.sym(n, true).is_some() => {
             Some(x.exported_values.contains(*n) || x.exported_types.contains(*n))
         }
-        [t, member] => match x.types.get(*t) {
-            Some(Sym::Ty(id)) if has_member(e, *id, member) => Some(x.exported_types.contains(*t)),
+        [t, member] => match x.sym(t, true) {
+            Some(Sym::Ty(id)) if has_member(e, id, member) => Some(x.exported_types.contains(*t)),
             _ => None,
         },
         _ => None,
@@ -548,7 +549,7 @@ pub fn link_targets(e: &Elab, user: &str, r: &Ref) -> Vec<(Span, Target)> {
     let (scope, k): (Scope, usize) = match from {
         Some((x, k)) => {
             let Some(xm) = e.modules.get(&x) else { return out };
-            (Box::new(move |n: &str| xm.types.get(n).or_else(|| xm.values.get(n)).copied()), k)
+            (Box::new(move |n: &str| xm.sym(n, true).or_else(|| xm.sym(n, false))), k)
         }
         None => (Box::new(in_scope), 0),
     };

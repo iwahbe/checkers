@@ -234,14 +234,23 @@ record Import
     used~String
     names~List String
 
+# A name a module re-exports (`export import`) that its page doesn't
+# document itself: the module declaring it, and what it is there (`""` if
+# another package declares it).
+record Reexport
+    name~String
+    source~String
+    what~String
+
 record Module
     name~String
     doc~String
     imports~List Import
     decls~List Item
-    file~String             # where it is
-    privates~List String    # the names it doesn't export
-    public~Bool             # whether it gives another package something
+    file~String               # where it is
+    privates~List String      # the names it doesn't export
+    public~Bool               # whether it gives another package something
+    reexports~List Reexport   # what it re-exports, documented elsewhere
 
 partial fn str key j -> s : key~String, j~Json, s~String
     match rpc.str_at [key] j
@@ -285,7 +294,8 @@ fn publics ms -> r : ms~List Module, r~List Module
 # The modules `ckc doc` describes in `lines` (one, or with `--std` all of
 # the standard library's), last first onto `done`.
 partial fn modules_of lines m done -> r : lines~List Bytes, m~Module, done~List Module, r~List Module
-    let finished = Module m.name m.doc (list.reverse m.imports) (list.reverse m.decls) m.file m.privates m.public
+    let reexports = list.reverse m.reexports
+    let finished = Module m.name m.doc (list.reverse m.imports) (list.reverse m.decls) m.file m.privates m.public reexports
     match lines
         []        -> if m.name == "" then done else finished :: done
         l :: rest ->
@@ -295,22 +305,27 @@ partial fn modules_of lines m done -> r : lines~List Bytes, m~Module, done~List 
                     if kind == "module"
                         let others = if m.name == "" then done else finished :: done
                         let public = public_of j
-                        modules_of rest (Module (str "name" j) (str "doc" j) [] [] m.file [] public) others
+                        modules_of rest (Module (str "name" j) (str "doc" j) [] [] m.file [] public []) others
                     else if kind == "import"
-                        modules_of rest (Module m.name m.doc (import_of j :: m.imports) m.decls m.file m.privates m.public) done
+                        let more = import_of j :: m.imports
+                        modules_of rest (Module m.name m.doc more m.decls m.file m.privates m.public m.reexports) done
                     else if kind == "decl"
-                        modules_of rest (Module m.name m.doc m.imports (item_of j :: m.decls) m.file m.privates m.public) done
+                        let more = item_of j :: m.decls
+                        modules_of rest (Module m.name m.doc m.imports more m.file m.privates m.public m.reexports) done
                     else if kind == "private"
-                        let hidden = Module m.name m.doc m.imports m.decls m.file (str "name" j :: m.privates) m.public
+                        let hidden = Module m.name m.doc m.imports m.decls m.file (str "name" j :: m.privates) m.public m.reexports
                         modules_of rest hidden done
+                    else if kind == "reexport"
+                        let r = Reexport (str "name" j) (str "module" j) (str "what" j)
+                        modules_of rest (Module m.name m.doc m.imports m.decls m.file m.privates m.public (r :: m.reexports)) done
                     else
                         modules_of rest m done
                 Err _ -> modules_of rest m done
 
 partial fn module_of lines file -> r : lines~List Bytes, file~String, r~Module
-    match modules_of lines (Module "" "" [] [] file [] True) []
+    match modules_of lines (Module "" "" [] [] file [] True []) []
         m :: _ -> m
-        []     -> Module "" "" [] [] file [] True
+        []     -> Module "" "" [] [] file [] True []
 
 # The module in `file`, as `ckc doc` reads it.
 partial fn read_module ckc file p -> r : ckc~Bytes, file~String, p~Proc, r~Io (Result String Module)
@@ -393,8 +408,18 @@ partial fn module_md m -> r : m~Module, r~(String, List (Nat, Nat))
     let doc = if m.doc == "" then "" else m.doc ++ "\n\n"
     let head = string.concat ["# Module `", m.name, "`\n\n", doc]
     let parts = list.map (\d -> (decl_md d, d.line)) m.decls
-    let body = if m.decls == [] then "It exports nothing.\n" else string.concat (list.map (\(t, _) -> t) parts)
+    let written = string.concat (list.map (\(t, _) -> t) parts)
+    let body = if m.decls == [] and m.reexports == [] then "It exports nothing.\n" else written ++ reexports_md m.reexports
     (head ++ body, (0, 1) :: places parts (len (string.bytes head)))
+
+# What a module re-exports that its page doesn't document itself: each a
+# link to its documentation where its package documents it.
+partial fn reexports_md rs -> r : rs~List Reexport, r~String
+    if rs == [] then "" else string.concat ("## Re-exports\n\n" :: list.map reexport_line rs) ++ "\n"
+
+partial fn reexport_line x -> r : x~Reexport, r~String
+    let full = x.source ++ "." ++ x.name
+    if x.what == "" then "- `" ++ full ++ "`\n" else "- [`" ++ full ++ "`]\n"
 
 partial fn places parts at -> r : parts~List (String, Nat), at~Nat, r~List (Nat, Nat)
     match parts
@@ -469,9 +494,9 @@ partial fn ctor_targets owner a cs -> r : owner~String, a~String, cs~List Item, 
         c :: rest -> Target owner c.name a False :: ctor_targets owner a rest
 
 # The modules an unqualified name may come from in `m`, in order: `m`, the
-# imports that bring it in, the prelude.
+# imports that bring it in.
 partial fn sources m name -> r : m~Module, name~String, r~List String
-    m.name :: (list.map (\i -> i.source) (bringing m.imports name) ++ ["std.core", "std.monad"])
+    m.name :: list.map (\i -> i.source) (bringing m.imports name)
 
 partial fn bringing is name -> r : is~List Import, name~String, r~List Import
     match is
@@ -579,10 +604,11 @@ partial fn item_symbols owner full url what i -> r : owner~String, full~String, 
     if what == "enum" then [mine, Symbol (owner ++ "." ++ i.name) url True] else [mine]
 
 # The names in scope in module `m`'s documentation: its own, its imports',
-# the prelude's.
+# the prelude's outside `std`.
 partial fn module_scope m prelude -> r : m~Module, prelude~List (String, String), r~List (String, String)
     let mine = list.map (named_in m.name) (list.map item_name m.decls ++ m.privates)
-    mine ++ flatten (list.map import_scope m.imports) ++ prelude
+    let theirs = if bytes.matches_at (string.bytes m.name) 0 b"std." then [] else prelude
+    mine ++ flatten (list.map import_scope m.imports) ++ theirs
 
 fn item_name d -> r : d~Item, r~String
     d.name
@@ -593,13 +619,28 @@ fn named_in owner n -> r : owner~String, n~String, r~(String, String)
 partial fn import_scope i -> r : i~Import, r~List (String, String)
     (i.used, i.source) :: list.map (named_in i.source) i.names
 
-# The prelude's names: those of its modules among `ms`.
+# The prelude's names: what `std.prelude`, among `ms`, re-exports, each by
+# the module declaring it, with an enum's constructors.
 partial fn prelude_scope ms -> r : ms~List Module, r~List (String, String)
     match ms
-        m :: rest ->
-            let here = if m.name == "std.core" or m.name == "std.monad" then flatten (list.map (decl_scope m.name) m.decls) else []
-            here ++ prelude_scope rest
+        m :: rest -> if m.name == "std.prelude" then flatten (list.map (reexport_scope ms) m.reexports) else prelude_scope rest
         []        -> []
+
+partial fn reexport_scope ms x -> r : ms~List Module, x~Reexport, r~List (String, String)
+    match declared_in ms x.source x.name
+        Some d -> decl_scope x.source d
+        None   -> [named_in x.source x.name]
+
+# Module `source`'s declaration `name`, among `ms`.
+partial fn declared_in ms source name -> r : ms~List Module, source~String, name~String, r~Option Item
+    match ms
+        m :: rest -> if m.name == source then item_named m.decls name else declared_in rest source name
+        []        -> None
+
+partial fn item_named ds name -> r : ds~List Item, name~String, r~Option Item
+    match ds
+        d :: rest -> if d.name == name then Some d else item_named rest name
+        []        -> None
 
 partial fn decl_scope owner d -> r : owner~String, d~Item, r~List (String, String)
     let ctors = if d.what == "enum" then list.map (named_in owner) (list.map item_name d.items) else []
@@ -610,7 +651,7 @@ partial fn std_modules ckc p -> r : ckc~Bytes, p~Proc, r~Io (List Module)
     do
         ran <- proc.run ckc [b"doc", b"--std"] b"" p
         match ran
-            Ok out -> pure (publics (list.reverse (modules_of (lit.lines_of out.stdout) (Module "" "" [] [] "" [] True) [])))
+            Ok out -> pure (publics (list.reverse (modules_of (lit.lines_of out.stdout) (Module "" "" [] [] "" [] True []) [])))
             Err _  -> pure []
 
 # A warning, as the compiler shows one, at `file:line:col`.

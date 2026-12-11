@@ -1123,7 +1123,7 @@ impl Elab {
                     if matches!(pat.kind, PatKind::List(_) | PatKind::Cons(..)) {
                         d = d.with_help(format!(
                             "`[]` and `x :: rest` take apart a list, or a value of a type with a `{}` instance; `{shown}` has none",
-                            self.std_named("Seq")
+                            self.std_named("std.core", "Seq")
                         ));
                     }
                     self.pat_err(d);

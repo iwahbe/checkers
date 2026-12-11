@@ -1,7 +1,8 @@
 //! Modules, imports, and declarations.
 
 use super::*;
-use crate::syntax::ast::{Constraint, DeclKind, Export, Expr, ExprKind, Ident};
+use super::stdlib::PRELUDE;
+use crate::syntax::ast::{Constraint, DeclKind, Export, Expr, ExprKind, Ident, Reexport};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A type at its arguments, each reduced to whether it has a value (#666).
@@ -243,23 +244,31 @@ impl Elab {
     // ── imports ─────────────────────────────────────────────────────────────
 
     fn imports(&mut self, m: &ast::Module, name: &str) {
-        // The prelude: what these modules export, every module outside
-        // `std` has. A name two of them export is the first's (`assoc` is
-        // `Monoid`'s; `Monad.assoc` names the other).
-        let preludes: &[&str] = if self.package_of(name) == "std" { &[] } else { &super::stdlib::PRELUDE };
-        for prelude in preludes {
-            self.load_stdlib(prelude);
-            let p = &self.modules[*prelude];
-            let ts: Vec<(String, Sym)> =
-                p.exported_types.iter().map(|n| (n.clone(), p.types[n])).collect();
-            let vs: Vec<(String, Sym)> =
-                p.exported_values.iter().map(|n| (n.clone(), p.values[n])).collect();
+        // The prelude (§6 rule 13): every module outside `std` imports what
+        // `std.prelude` exports, each by name, with no qualifier. Its own
+        // imports come after, so a name it imports is that.
+        if self.package_of(name) != "std" && self.load_stdlib(PRELUDE) {
+            self.cur = name.to_string();
+            self.add_import(name, PRELUDE);
+            let p = &self.modules[PRELUDE];
+            let ts: Vec<String> = p.exported_types.iter().cloned().collect();
+            let vs: Vec<String> = p.exported_values.iter().cloned().collect();
+            let syms: Vec<(String, bool, Sym)> = ts
+                .into_iter()
+                .map(|n| (n, true))
+                .chain(vs.into_iter().map(|n| (n, false)))
+                .filter_map(|(n, ty_ns)| {
+                    let s = self.sees(name, PRELUDE, &n, ty_ns).then(|| self.modules[PRELUDE].sym(&n, ty_ns)).flatten()?;
+                    Some((n, ty_ns, s))
+                })
+                .collect();
             let me = self.modules.get_mut(name).unwrap();
-            for (n, sym) in ts {
-                me.import_types.entry(n).or_insert(sym);
-            }
-            for (n, sym) in vs {
-                me.import_values.entry(n).or_insert(sym);
+            for (n, ty_ns, s) in syms {
+                if ty_ns {
+                    me.import_types.insert(n, s);
+                } else {
+                    me.import_values.insert(n, s);
+                }
             }
         }
         // A template's calls are of `std.string`'s classes (#132), which
@@ -382,11 +391,20 @@ impl Elab {
                 continue;
             }
             self.modules.get_mut(name).unwrap().qualifiers.insert(qual, path.clone());
+            // A re-export names what it passes on (§6 rule 12).
+            if let (Some((how, _)), None) = (imp.reexport, &imp.items) {
+                let kw = if how == Reexport::Export { "export" } else { "internal" };
+                self.err(
+                    Diagnostic::error("E0298", format!("`{kw} import` without a list re-exports nothing"), imp.path.span)
+                        .with_label("no names listed")
+                        .with_help(format!("name what it re-exports: `{kw} import {} (…)`", imp.path.dotted())),
+                );
+            }
             if let Some(items) = &imp.items {
                 for it in items {
                     let src = &self.modules[&path];
-                    let t = self.sees(name, &path, &it.name, true).then(|| src.types[&it.name]);
-                    let v = self.sees(name, &path, &it.name, false).then(|| src.values[&it.name]);
+                    let t = self.sees(name, &path, &it.name, true).then(|| src.sym(&it.name, true)).flatten();
+                    let v = self.sees(name, &path, &it.name, false).then(|| src.sym(&it.name, false)).flatten();
                     if t.is_none() && v.is_none() {
                         let mut d = Diagnostic::error(
                             "E0221",
@@ -412,19 +430,70 @@ impl Elab {
                     if let Some(s) = t.or(v) {
                         self.index_import(it.span, s);
                     }
-                    let me = self.modules.get_mut(name).unwrap();
-                    if let Some(t) = t {
-                        me.import_types.insert(it.name.clone(), t);
-                    }
-                    if let Some(v) = v {
-                        me.import_values.insert(it.name.clone(), v);
-                    }
-                    for (n, s) in ctor_imports {
-                        me.import_values.insert(n, s);
+                    let names = t.map(|s| (it.name.clone(), true, s)).into_iter().chain(v.map(|s| (it.name.clone(), false, s)));
+                    let names: Vec<(String, bool, Sym)> = names.chain(ctor_imports.into_iter().map(|(n, s)| (n, false, s))).collect();
+                    for (n, ty_ns, s) in names {
+                        // A re-export that clashes with another (E0299)
+                        // leaves the name to the first.
+                        if let Some((how, _)) = imp.reexport {
+                            let vis = if how == Reexport::Export { Vis::Public } else { Vis::Package };
+                            if !self.reexport(name, &n, ty_ns, s, vis, it.span) {
+                                continue;
+                            }
+                        }
+                        let me = self.modules.get_mut(name).unwrap();
+                        if ty_ns {
+                            me.import_types.insert(n, s);
+                        } else {
+                            me.import_values.insert(n, s);
+                        }
                     }
                 }
             }
         }
+        self.check_reexported(name);
+    }
+
+    /// Module `module` re-exports `sym` as `name` (a type when `ty_ns`) to
+    /// those `vis` says, written at `at` (§6 rule 12). Two different
+    /// declarations re-exported by one name are E0299: then `false`, and
+    /// the name stays the first's.
+    fn reexport(&mut self, module: &str, name: &str, ty_ns: bool, sym: Sym, vis: Vis, at: Span) -> bool {
+        let me = &self.modules[module];
+        if let Some(first) = me.sym(name, ty_ns).filter(|_| me.reexports(name, ty_ns)) {
+            if first != sym {
+                let first_at = me.reexported_at.get(&(name.to_string(), ty_ns)).copied();
+                let mut d = Diagnostic::error("E0299", format!("two re-exports are both called `{}`", self.named_sym(first)), at)
+                    .with_label(format!("`{}` is re-exported here too", self.named_sym(sym)));
+                if let Some(f) = first_at {
+                    d = d.with_secondary(f, format!("`{}` is re-exported here", self.named_sym(first)));
+                }
+                self.err(d.with_help("re-export one of them; import the other without `export`, and use it through its module's name"));
+                return false;
+            }
+        }
+        let me = self.modules.get_mut(module).unwrap();
+        let (map, exported, internal) = if ty_ns {
+            (&mut me.reexported_types, &mut me.exported_types, &mut me.internal_types)
+        } else {
+            (&mut me.reexported_values, &mut me.exported_values, &mut me.internal_values)
+        };
+        let new = map.insert(name.to_string(), sym).is_none();
+        match vis {
+            Vis::Public => {
+                internal.remove(name);
+                exported.insert(name.to_string());
+            }
+            _ if exported.contains(name) => {}
+            _ => {
+                internal.insert(name.to_string());
+            }
+        }
+        if new {
+            me.reexported_at.insert((name.to_string(), ty_ns), at);
+            self.reexporters.entry(sym).or_default().push(module.to_string());
+        }
+        true
     }
 
     /// Remember that `imp` failed, so its qualifier's uses aren't reported again.
@@ -477,18 +546,12 @@ impl Elab {
     }
 
     /// A module this one imports that declares `name` without exporting
-    /// it, for a `help:` on an unknown or unexported name: one it imports
-    /// by name, or else the prelude, which every module imports.
+    /// it, for a `help:` on an unknown or unexported name.
     pub fn private_in_imports(&self, name: &str) -> Option<String> {
         let mut imported: Vec<&String> = self.module().qualifiers.values().collect();
         imported.sort();
         imported.dedup();
-        let preludes: Vec<String> = if self.package_of(&self.cur) == "std" {
-            Vec::new()
-        } else {
-            super::stdlib::PRELUDE.iter().map(|p| p.to_string()).collect()
-        };
-        imported.into_iter().chain(&preludes).find(|m| self.declares_privately(m, name)).cloned()
+        imported.into_iter().find(|m| self.declares_privately(m, name)).cloned()
     }
 
     /// A `help:` for `name`, a function of a class in scope that isn't in
@@ -617,8 +680,8 @@ impl Elab {
     /// `module.name` as module `from` writes it: what `from` sees.
     pub fn resolve_qualified_from(&self, from: &str, module: &str, name: &str, type_pos: bool) -> Option<Sym> {
         let m = self.modules.get(module)?;
-        let t = self.sees(from, module, name, true).then(|| m.types[name]);
-        let v = self.sees(from, module, name, false).then(|| m.values[name]);
+        let t = self.sees(from, module, name, true).then(|| m.sym(name, true)).flatten();
+        let v = self.sees(from, module, name, false).then(|| m.sym(name, false)).flatten();
         if type_pos {
             t.or(v)
         } else {
@@ -630,7 +693,22 @@ impl Elab {
 
     fn declare(&mut self, name: &Ident, ty_ns: bool, sym: Sym, vis: Vis) {
         let me = self.modules.get_mut(&self.cur).unwrap();
+        // A name the module re-exports (§6 rule 12) is that declaration.
+        let reexported = me.reexported_at.get(&(name.name.to_string(), ty_ns)).copied();
         let map = if ty_ns { &mut me.types } else { &mut me.values };
+        if let Some(at) = reexported {
+            let first = self.modules[&self.cur].sym(&name.name, ty_ns).unwrap_or(sym);
+            let d = Diagnostic::error("E0350", format!("`{}` is defined twice in this module", self.named_sym(first)), name.span)
+                .with_secondary(at, format!("`{}` is re-exported here", self.named_sym(first)));
+            self.err(d);
+            match sym {
+                Sym::Def(d) => self.redefined.insert(crate::core::Marked::Def(d)),
+                Sym::Ty(t) => self.redefined.insert(crate::core::Marked::Ty(t)),
+                Sym::Con(c) => self.redefined.insert(crate::core::Marked::Con(c)),
+                _ => false,
+            };
+            return;
+        }
         if let Some(&first) = map.get(&name.name) {
             // Named as the first, which the name refers to.
             let d = Diagnostic::error("E0350", format!("`{}` is defined twice in this module", self.named_sym(first)), name.span);
@@ -982,8 +1060,8 @@ impl Elab {
             let plural = if params.len() == 1 { "" } else { "s" };
             wrong.push(format!("it takes {} parameter{plural}, not 2", params.len()));
         } else {
-            let shown_args = format!("{} {}", self.std_named("List"), self.std_named("Bytes"));
-            let shown_system = self.std_named("System");
+            let shown_args = format!("{} {}", self.std_named("std.core", "List"), self.std_named("std.core", "Bytes"));
+            let shown_system = self.std_named("std.system", "System");
             for ((name, have), (want, shown)) in params.iter().zip([(args, shown_args.as_str()), (system, shown_system.as_str())]) {
                 if unify(&self.g, lvl, &want, have).is_err() {
                     let is = self.show_written(cx, have);
@@ -1155,7 +1233,7 @@ impl Elab {
                 let shown = self.show_written(cx, &ty);
                 self.err(
                     Diagnostic::error("E0202", format!("expected a type, found a value of type `{shown}`"), e.span)
-                        .with_help(format!("after `~` write a type, such as `{}` or `{} {}`", self.std_named("Nat"), self.std_named("List"), self.std_named("String"))),
+                        .with_help(format!("after `~` write a type, such as `{}` or `{} {}`", self.std_named("std.core", "Nat"), self.std_named("std.core", "List"), self.std_named("std.core", "String"))),
                 );
                 (Tm::Error, Val::Error)
             }
@@ -2338,7 +2416,7 @@ impl Elab {
                             .with_help(format!("a recursive type can't hold a class's type at itself: the instance's type isn't known while `{name}` is checked; write that type in the field"))
                     } else if let Some(f) = self.param_holder(t, me, &self.g.tys[tid.0 as usize].params.clone(), n) {
                         Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, a parameter, which may use it in a negative position"), d.span)
-                            .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `{}`; `{f}` could be any type constructor, so nothing is known of how it uses its argument", self.std_named("List")))
+                            .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `{}`; `{f}` could be any type constructor, so nothing is known of how it uses its argument", self.std_named("std.core", "List")))
                     } else if let Some(f) = self.def_holder(t, me) {
                         let f = self.named_def(f);
                         Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, which may use it in a negative position"), d.span)
@@ -2978,7 +3056,7 @@ impl Elab {
                     if let Some(bad) = super::expr::negative_forall(e, true) {
                         self.err(
                             Diagnostic::error("E0289", "this `forall` would have to be assumed where the function is called", bad)
-                                .with_label(format!("a `forall` before `implies` or under `{}`", self.std_named("not")))
+                                .with_label(format!("a `forall` before `implies` or under `{}`", self.std_named("std.core", "not")))
                                 .with_help("make it a precondition of its own: `name: forall …`"),
                         );
                     }
@@ -3555,7 +3633,7 @@ impl Elab {
             if let Some(bad) = super::expr::negative_forall(ensures, true) {
                 self.err(
                     Diagnostic::error("E0289", "this lemma would have to show a `forall` false, which takes a value it fails for", bad)
-                        .with_label(format!("a `forall` before `implies` or under `{}`", self.std_named("not")))
+                        .with_label(format!("a `forall` before `implies` or under `{}`", self.std_named("std.core", "not")))
                         .with_help("conclude what holds of that value instead"),
                 );
             }

@@ -42,7 +42,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use crate::pvec::PVec;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Sym {
     Def(DefId),
     Ty(TyId),
@@ -63,6 +63,14 @@ pub struct ModuleInfo {
     /// package's other modules, private outside it.
     pub internal_types: HashSet<String>,
     pub internal_values: HashSet<String>,
+    /// Names it re-exports (`export import`, `internal import`, §6 rule
+    /// 12): other modules' declarations, under the names they are
+    /// declared by. Each is in `exported_*` or `internal_*` too.
+    pub reexported_types: HashMap<String, Sym>,
+    pub reexported_values: HashMap<String, Sym>,
+    /// Where each re-exported name is written in its `export import`, by
+    /// name and namespace (`true`: a type).
+    pub reexported_at: HashMap<(String, bool), Span>,
     /// Unqualified names brought in by imports.
     pub import_types: HashMap<String, Sym>,
     pub import_values: HashMap<String, Sym>,
@@ -81,6 +89,25 @@ pub struct ModuleInfo {
 }
 
 impl ModuleInfo {
+    /// What the type (`ty_ns`) or value `name` is to a module importing
+    /// this one: its own declaration, or one it re-exports (§6 rule 12).
+    /// Whether the importer sees it is `shows`'s to say.
+    pub fn sym(&self, name: &str, ty_ns: bool) -> Option<Sym> {
+        let (own, re) = if ty_ns { (&self.types, &self.reexported_types) } else { (&self.values, &self.reexported_values) };
+        own.get(name).or_else(|| re.get(name)).copied()
+    }
+
+    /// The name it re-exports `sym` by, if it does (a type when `ty_ns`).
+    pub fn reexports_sym(&self, sym: Sym, ty_ns: bool) -> Option<&String> {
+        let map = if ty_ns { &self.reexported_types } else { &self.reexported_values };
+        map.iter().find(|(_, s)| **s == sym).map(|(n, _)| n)
+    }
+
+    /// Whether `name` (a type when `ty_ns`) is a name it re-exports.
+    pub fn reexports(&self, name: &str, ty_ns: bool) -> bool {
+        if ty_ns { self.reexported_types.contains_key(name) } else { self.reexported_values.contains_key(name) }
+    }
+
     /// Whether another module sees the type (`ty_ns`) or value `name`
     /// this module declares: exported, or `internal` and seen from a
     /// module of the same package (§6 rule 10).
@@ -1117,6 +1144,9 @@ pub type ParamPolarity = (Vec<bool>, Vec<bool>);
 pub struct Elab {
     pub g: Globals,
     pub modules: HashMap<String, ModuleInfo>,
+    /// The modules re-exporting each declaration (§6 rule 12), in the
+    /// order they are loaded.
+    pub reexporters: HashMap<Sym, Vec<String>>,
     pub sources: HashMap<String, SourceFile>,
     /// Each loaded module's file, absolute (for tools, §15.5).
     pub paths: HashMap<String, std::path::PathBuf>,
@@ -1695,6 +1725,7 @@ impl Elab {
         Elab {
             g: Globals::new(),
             modules: HashMap::new(),
+            reexporters: HashMap::new(),
             sources: HashMap::new(),
             diags: Vec::new(),
             decl_spans: HashMap::new(),
@@ -2444,9 +2475,9 @@ impl Elab {
         let mut d = Diagnostic::error("E0201", format!("type mismatch: expected {what}, found a value of type `{a}`"), span)
             .with_label(format!("this is a value of type `{a}`"));
         let example = match n {
-            0 => Some(self.std_named("Int")),
-            1 => Some(self.std_named("Option")),
-            2 => Some(self.std_named("Result")),
+            0 => Some(self.std_named("std.core", "Int")),
+            1 => Some(self.std_named("std.core", "Option")),
+            2 => Some(self.std_named("std.core", "Result")),
             _ => None,
         };
         let such = example.map(|x| format!(", such as `{x}`")).unwrap_or_default();
@@ -2565,7 +2596,7 @@ impl Elab {
                 }
             }
             if os.len() == 1 && os[0].1.arity > 0 {
-                p += &format!(", a type constructor like `{}`", self.std_named("List"));
+                p += &format!(", a type constructor like `{}`", self.std_named("std.core", "List"));
             }
             parts.push(p);
         }
@@ -4270,13 +4301,13 @@ impl Elab {
     }
     /// The prelude's `Char` (a refinement of `Nat`), the type of `c'…'` (#509).
     pub fn char_ty(&self) -> Val {
-        self.prelude_alias("Char")
+        self.core_alias("Char")
     }
     /// The prelude's `U8`, the type of `'x'` (#509).
     pub fn u8_ty(&self) -> Val {
-        self.prelude_alias("U8")
+        self.core_alias("U8")
     }
-    fn prelude_alias(&self, name: &str) -> Val {
+    fn core_alias(&self, name: &str) -> Val {
         let d = self.g.defs.iter().position(|i| i.module.as_ref() == "std.core" && i.name.as_ref() == name);
         match d {
             Some(d) => eval(&self.g, &crate::core::Env::new(), &Tm::Def(DefId(d as u32))),
@@ -4710,7 +4741,7 @@ impl Elab {
                     _ => quote(&self.g, d.lvl, &t),
                 };
                 let shown = crate::core::show_marked(&self.g, &d.names.scope(), &shown_tm);
-                let s = |n: &str| self.std_named(n);
+                let s = |n: &str| self.std_named("std.core", n);
                 let need = match d.kind {
                     OpClass::Numeric => format!("numbers (`{}` or `{}`)", s("Nat"), s("Int")),
                     OpClass::Ordered => format!("numbers (`{}` or `{}`) to compare", s("Nat"), s("Int")),
@@ -4753,7 +4784,7 @@ impl Elab {
                         (Some(c), None) => format!(
                             "`{shown}` is a type of its own, not a number: {} on it needs the clause `{} {arg}`, in the signature or on the class's type",
                             d.what,
-                            self.std_named(c)
+                            self.std_named("std.core", c)
                         ),
                         (None, None) => format!("`{shown}` is a type of its own, not a number: reach a number through its class's functions"),
                     });
