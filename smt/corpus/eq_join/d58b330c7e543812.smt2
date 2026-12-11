@@ -1,0 +1,8 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-datatypes ((|Tuple2| 2)) ((par (T0 T1) ((|tuple2| (|tuple2.0| T0) (|tuple2.1| T1))))))
+(define-funs-rec ((|#eq_join.ident| ((p0 Int)) Int) (|#eq_join.clamp_int| ((p0 Int)) Int)) (p0 (ite (not (> p0 0)) 0 p0)))
+(assert (not (= ((as |tuple2| (|Tuple2| (Array Int Int) Int)) (lambda ((|lam0.0| Int)) (ite (>= |lam0.0| 0) (select (|tuple2.0| ((as |tuple2| (|Tuple2| (Array Int Int) Int)) (lambda ((|lam0.0| Int)) (|#eq_join.clamp_int| |lam0.0|)) 1)) |lam0.0|) 0)) (|tuple2.1| ((as |tuple2| (|Tuple2| (Array Int Int) Int)) (lambda ((|lam0.0| Int)) (|#eq_join.clamp_int| |lam0.0|)) 1))) ((as |tuple2| (|Tuple2| (Array Int Int) Int)) (lambda ((|lam0.0| Int)) (ite (>= |lam0.0| 0) (select (|tuple2.0| ((as |tuple2| (|Tuple2| (Array Int Int) Int)) (lambda ((|lam0.0| Int)) (|#eq_join.ident| |lam0.0|)) 1)) |lam0.0|) 0)) (|tuple2.1| ((as |tuple2| (|Tuple2| (Array Int Int) Int)) (lambda ((|lam0.0| Int)) (|#eq_join.ident| |lam0.0|)) 1))))))
+(check-sat)

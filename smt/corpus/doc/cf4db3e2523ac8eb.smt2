@@ -1,0 +1,12 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-datatypes ((|#std.prelude.List| 1)) ((par (|#T0|) ((|#std.prelude.Nil|) (|#std.prelude.Cons| (|#std.prelude.Cons.0| |#T0|) (|#std.prelude.Cons.1| (|#std.prelude.List| |#T0|)))))))
+(declare-const |#docs#3| (|#std.prelude.List| (Seq Int)))
+(assert true)
+(assert (= (= |#docs#3| (as |#std.prelude.Nil| (|#std.prelude.List| (Seq Int)))) false))
+(assert (not false))
+(check-sat)
+(get-value (|#docs#3|))
+;; reachable?

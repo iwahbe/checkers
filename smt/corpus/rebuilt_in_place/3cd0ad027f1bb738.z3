@@ -1,0 +1,4 @@
+;; work 811
+sat
+((|#i#1| 0)
+ (|#t#0| (|#rebuilt_in_place.Table| (as seq.empty (Seq Int)) |#std.prelude.Nil| 0)))

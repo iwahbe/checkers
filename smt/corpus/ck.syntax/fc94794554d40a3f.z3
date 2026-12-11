@@ -1,0 +1,3 @@
+;; work 341
+unsat
+(error "line 37 column 63: model is not available")

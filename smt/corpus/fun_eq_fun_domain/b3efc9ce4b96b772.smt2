@@ -1,0 +1,8 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 6000000)
+(set-logic ALL)
+(declare-fun |fun-in#6f678d14f7ce3f64| ((Array Int Int)) Bool)
+(define-funs-rec ((|#fun_eq_fun_domain.probe[*]| ((p0 (Array Int Int))) Int) (|#fun_eq_fun_domain.zero[*]| ((p0 (Array Int Int))) Int)) ((ite (not (>= (select p0 0) 0)) 1 0) 0))
+(assert (not (not (= (lambda ((|lam0.0| (Array Int Int))) (ite (|fun-in#6f678d14f7ce3f64| |lam0.0|) (select (lambda ((|lam0.0| (Array Int Int))) (|#fun_eq_fun_domain.probe[*]| |lam0.0|)) |lam0.0|) 0)) (lambda ((|lam0.0| (Array Int Int))) (ite (|fun-in#6f678d14f7ce3f64| |lam0.0|) (select (lambda ((|lam0.0| (Array Int Int))) (|#fun_eq_fun_domain.zero[*]| |lam0.0|)) |lam0.0|) 0))))))
+(check-sat)

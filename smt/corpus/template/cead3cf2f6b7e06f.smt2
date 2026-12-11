@@ -1,0 +1,13 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-datatypes ((|#std.prelude.List| 1)) ((par (|#T0|) ((|#std.prelude.Nil|) (|#std.prelude.Cons| (|#std.prelude.Cons.0| |#T0|) (|#std.prelude.Cons.1| (|#std.prelude.List| |#T0|)))))))
+(declare-datatypes ((|#template.Mode| 0)) (((|#template.Raw|))))
+(declare-fun |#std.list.contains<_#template.Mode_>| ((|#std.prelude.List| |#template.Mode|) |#template.Mode|) Bool)
+(declare-const |#os#2| (|#std.prelude.List| |#template.Mode|))
+(assert (= (|#std.list.contains<_#template.Mode_>| |#os#2| (as |#template.Raw| |#template.Mode|)) false))
+(assert (not false))
+(check-sat)
+(get-value (|#os#2|))
+;; reachable?

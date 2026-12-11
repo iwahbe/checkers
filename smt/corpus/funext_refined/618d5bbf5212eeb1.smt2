@@ -1,0 +1,7 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(define-funs-rec ((|#funext_refined.ident| ((p0 Int)) Int)) (p0))
+(assert (not (= (lambda ((|lam0.0| Int)) (ite (>= |lam0.0| 0) (select (lambda ((|lam0.0| Int)) (|#funext_refined.ident| |lam0.0|)) |lam0.0|) 0)) (lambda ((|lam0.0| Int)) (ite (>= |lam0.0| 0) (select (lambda ((|lam0.0| Int)) (ite (not (>= |lam0.0| 0)) 7 |lam0.0|)) |lam0.0|) 0)))))
+(check-sat)

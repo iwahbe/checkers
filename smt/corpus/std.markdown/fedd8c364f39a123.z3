@@ -1,0 +1,6 @@
+;; work 4622
+sat
+((|#ln#1| (|#std.markdown.Ln| 0 1 0 4568 false))
+ (|#count#2| 3)
+ (|#src#0| (seq.unit 9))
+ (|#columns#3| true))

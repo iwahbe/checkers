@@ -1,0 +1,6 @@
+;; work 1434
+sat
+(error "line 36 column 15: unsat core is not available")
+((|#k#1| 0)
+ (|#xs#2| |#std.prelude.Nil|)
+ (|#x#3| |#a#0!val!0|))

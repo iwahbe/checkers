@@ -1,0 +1,7 @@
+;; work 19786
+sat
+((|#lo#5| |#std.prelude.None|)
+ (|#hi#6| |#std.prelude.None|)
+ (|#top#7| |#std.prelude.None|)
+ (|#t1#3| (|#std.set.Branch| |#std.set.Leaf| |#a#0!val!2| |#std.set.Leaf| 1 0))
+ (|#t2#4| (|#std.set.Branch| |#std.set.Leaf| |#a#0!val!2| |#std.set.Leaf| 1 0)))

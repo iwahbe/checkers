@@ -1,0 +1,7 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(define-funs-rec ((|#std.prelude.not| ((p0 Bool)) Bool) (|#std.char.is_digit| ((p0 Int)) Bool)) ((ite (not p0) true false) (ite (not (<= 48 p0)) false (<= p0 57))))
+(assert (not (|#std.prelude.not| (ite (not (|#std.char.is_digit| 48)) false true))))
+(check-sat)

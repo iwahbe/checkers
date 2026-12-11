@@ -1,0 +1,13 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-datatypes ((|#promise_members.Span| 0)) (((|#promise_members.Span| (|#promise_members.Span.0| Int) (|#promise_members.Span.1| Int)))))
+(declare-const |#s#0| |#promise_members.Span|)
+(assert true)
+(assert (<= (|#promise_members.Span.0| |#s#0|) (|#promise_members.Span.1| |#s#0|)))
+(assert (= (<= (|#promise_members.Span.0| |#s#0|) (|#promise_members.Span.1| |#s#0|)) true))
+(assert (not false))
+(check-sat)
+(get-value (|#s#0|))
+;; reachable?

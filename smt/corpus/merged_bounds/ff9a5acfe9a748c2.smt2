@@ -1,0 +1,13 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-datatypes ((|#merged_bounds.Quad| 0)) (((|#merged_bounds.Quad| (|#merged_bounds.Quad.0| Bool) (|#merged_bounds.Quad.1| Int) (|#merged_bounds.Quad.2| Int) (|#merged_bounds.Quad.3| Int) (|#merged_bounds.Quad.4| Int)))))
+(declare-const |#q#0| |#merged_bounds.Quad|)
+(assert true)
+(assert (and (>= (|#merged_bounds.Quad.1| |#q#0|) 0) (< (|#merged_bounds.Quad.1| |#q#0|) 256) (>= (|#merged_bounds.Quad.2| |#q#0|) 0) (< (|#merged_bounds.Quad.2| |#q#0|) 256) (>= (|#merged_bounds.Quad.3| |#q#0|) 0) (< (|#merged_bounds.Quad.3| |#q#0|) 256) (>= (|#merged_bounds.Quad.4| |#q#0|) 0) (< (|#merged_bounds.Quad.4| |#q#0|) 256)))
+(assert (= (|#merged_bounds.Quad.0| |#q#0|) false))
+(assert (not false))
+(check-sat)
+(get-value (|#q#0|))
+;; reachable?

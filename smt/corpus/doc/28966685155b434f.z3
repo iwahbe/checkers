@@ -1,0 +1,6 @@
+;; work 2027
+sat
+((|#es#3| (|#std.prelude.Cons|
+  (|#std.files.Entry| (as seq.empty (Seq Int)) false)
+  |#std.prelude.Nil|))
+ (|#suffix#2| (seq.unit 5)))

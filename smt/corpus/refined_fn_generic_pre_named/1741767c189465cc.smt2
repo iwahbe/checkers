@@ -1,0 +1,8 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-datatypes ((|#std.prelude.List| 1)) ((par (|#T0|) ((|#std.prelude.Nil|) (|#std.prelude.Cons| (|#std.prelude.Cons.0| |#T0|) (|#std.prelude.Cons.1| (|#std.prelude.List| |#T0|)))))))
+(define-funs-rec ((|#std.list.contains<Int>| ((p2 (|#std.prelude.List| Int)) (p3 Int)) Bool)) ((ite (|is-#std.prelude.Nil| p2) false (ite (not (= (|#std.prelude.Cons.0| p2) p3)) (|#std.list.contains<Int>| (|#std.prelude.Cons.1| p2) p3) true))))
+(assert (not (|#std.list.contains<Int>| ((as |#std.prelude.Cons| (|#std.prelude.List| Int)) 2 (as |#std.prelude.Nil| (|#std.prelude.List| Int))) 1)))
+(check-sat)

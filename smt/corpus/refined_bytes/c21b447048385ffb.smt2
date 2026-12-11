@@ -1,8 +1,0 @@
-(set-option :produce-models true)
-(set-option :timeout 60000)
-(set-option :reproducible-resource-limit 200000)
-(set-logic ALL)
-(declare-fun |#std.array.repeat<Int>| (Int Int) (Seq Int))
-(define-funs-rec ((|#refined_bytes.halves| ((p0 Int) (p1 Int)) (Seq Int))) ((|#std.array.repeat<Int>| p0 p1)))
-(assert (not (<= 0 (seq.len (|#refined_bytes.halves| 3 200)))))
-(check-sat)

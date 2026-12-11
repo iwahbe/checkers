@@ -1,3 +1,0 @@
-;; work 227
-sat
-((|#xs#0| (as seq.empty (Seq Int))))
