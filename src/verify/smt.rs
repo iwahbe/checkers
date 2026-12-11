@@ -2205,7 +2205,7 @@ impl<'a> Builder<'a> {
                         let v = self.force_type(crate::core::eval(&self.e.g, &crate::core::Env::from(venv), t));
                         match &v {
                             Val::Neutral(crate::core::Head::Var(l), sp) if sp.len() == 1 && *l < n => {
-                                let crate::core::Elim::Field(c, i) = sp[0] else { return out("a class's type at a dictionary it can't name") };
+                                let crate::core::Elim::Field(c, i) = sp[0] else { return out("a class's type at an instance it can't name") };
                                 // The sort of the type the dictionary is for.
                                 match self.resolve(env, n - 1 - l)? {
                                     Ent::Term(_, Sort::Data(_, sargs)) if !sargs.is_empty() => Ok(self.dict_field_sort(c, i, &sargs)),
@@ -2221,7 +2221,7 @@ impl<'a> Builder<'a> {
                                         }
                                         Ok(self.assoc_sort(c, i, ss))
                                     }
-                                    _ => out("a class's type at a dictionary it can't name"),
+                                    _ => out("a class's type at an instance it can't name"),
                                 }
                             }
                             // Reduced to a variable: a type parameter, or a
@@ -2231,9 +2231,9 @@ impl<'a> Builder<'a> {
                             // dictionary itself (`Seq s` of `Seq (Wrap s)`).
                             Val::Neutral(crate::core::Head::Var(l), sp) if sp.len() == 1 && *l >= n && *l - n < extra.len() => match (&sp[0], &extra[*l - n]) {
                                 (crate::core::Elim::Field(c, i), Ent::Term(_, Sort::Data(_, sargs))) if !sargs.is_empty() => Ok(self.dict_field_sort(*c, *i, sargs)),
-                                _ => out("a class's type at a dictionary it can't name"),
+                                _ => out("a class's type at an instance it can't name"),
                             },
-                            Val::Neutral(..) => out("a class's type at a dictionary it can't name"),
+                            Val::Neutral(..) => out("a class's type at an instance it can't name"),
                             _ => self.sort_under(env, extra, &v),
                         }
                     }
@@ -2316,9 +2316,9 @@ impl<'a> Builder<'a> {
             Tm::Field(x, c, i, _) if self.e.g.is_type_field(*c, *i) => match &**x {
                 Tm::Var(l) => match self.resolve(env, *l)? {
                     Ent::Term(_, Sort::Data(_, sargs)) if !sargs.is_empty() => Ok(self.dict_field_sort(*c, *i, &sargs)),
-                    _ => out("a class's type at a dictionary it can't name"),
+                    _ => out("a class's type at an instance it can't name"),
                 },
-                _ => out("a class's type at a dictionary it can't name"),
+                _ => out("a class's type at an instance it can't name"),
             },
             _ => out("an unsupported type"),
         }
@@ -2333,7 +2333,7 @@ impl<'a> Builder<'a> {
         let key = match self.ty_fun(env, a) {
             Some(Ent::TyFun(t, ps, _)) => format!("tyfun#{}", self.tyfun_text(t, &ps)),
             Some(Ent::TyVar(n)) => format!("tyvar#{n}"),
-            _ => return out("a class's type at a dictionary it can't name"),
+            _ => return out("a class's type at an instance it can't name"),
         };
         self.sorts.insert(key.clone(), 0);
         Ok(Sort::Unin(key, Vec::new()))
@@ -4745,7 +4745,7 @@ impl<'a> Builder<'a> {
                     let Some((_, s)) = fs.iter().find(|(k, _)| k == i).cloned() else {
                         return out("a type-valued field");
                     };
-                    let Sort::Fun(_, r) = &s else { return out("a clause's dictionary that isn't made") };
+                    let Sort::Fun(_, r) = &s else { return out("a class's clause whose instance it can't name") };
                     let name = sym(&format!("{}@{}", sel_sym(self.e, *c, *i).trim_matches('|'), xs.render(self.e)));
                     self.funs.insert(name.clone(), format!("(declare-fun {name} ({}) {})", xs.render(self.e), r.render(self.e)));
                     return Ok((format!("((as const {}) ({name} {xt}))", s.render(self.e)), s));
@@ -4923,7 +4923,7 @@ impl<'a> Builder<'a> {
             if self.e.g.is_type_field(c, k) {
                 if let Sort::Unin(n, _) = self.type_field_sort(c, k, &self.sort_env(id, sargs)) {
                     if fs.iter().any(|(_, s)| s.mentions(&n)) {
-                        return out("a dictionary whose functions use its class's types");
+                        return out("an instance whose functions use its class's types");
                     }
                 }
             }
