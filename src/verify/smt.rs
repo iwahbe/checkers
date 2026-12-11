@@ -336,6 +336,11 @@ struct Inst {
     /// descriptors the function is given (`desc_params`, §9.11): the
     /// instance is a function of each.
     descs: Vec<String>,
+    /// The tables (`Indexed`) given as value arguments, by parameter: the
+    /// instance is the function at each, so a query has the table only
+    /// where the body uses it, through its length and elements, not as a
+    /// value Z3 would build a model of (`Builder::table_arg`).
+    tables: Vec<(usize, DefId)>,
 }
 
 /// An application whose postcondition should be assumed.
@@ -1400,6 +1405,9 @@ pub struct Builder<'a> {
     asserts: Vec<String>,
     /// Constant tables' elements (#638): only in the full query.
     table_facts: Vec<String>,
+    /// The tables whose elements are in `table_facts`: each once, though a
+    /// definition translated apart (`define_shared`) declares it again.
+    tables_given: HashSet<String>,
     /// `Nat` results of functions, as pattern-guarded axioms (emitted after the definitions).
     axioms: BTreeMap<String, String>,
     /// The keys of the `axioms` that are lemmas: they follow from the
@@ -1559,6 +1567,7 @@ impl<'a> Builder<'a> {
             slots: BTreeMap::new(),
             inst_queue: Vec::new(),
             table_facts: Vec::new(),
+            tables_given: HashSet::new(),
             consts: Vec::new(),
             asserts: Vec::new(),
             axioms: BTreeMap::new(),
@@ -5687,6 +5696,7 @@ impl<'a> Builder<'a> {
             None => {
                 // Translated once, in an empty builder, and replayed in each
                 // query's (as `define_shared` does for definitions).
+                let given = std::mem::take(&mut self.tables_given);
                 let mut saved_sizes = std::mem::take(&mut self.size_defs);
                 let saved = (
                     std::mem::take(&mut self.datatypes),
@@ -5719,6 +5729,7 @@ impl<'a> Builder<'a> {
                 self.dom_probe = saved.10;
                 self.dom_quiet = saved.11;
                 let facts = std::mem::replace(&mut self.table_facts, saved.5);
+                self.tables_given = given;
                 let Some(indexed) = r? else { return Ok(None) };
                 let table = (delta, facts, indexed);
                 TABLES.with(|t| t.borrow_mut().1.insert(name.clone(), table.clone()));
@@ -5738,7 +5749,9 @@ impl<'a> Builder<'a> {
         self.inst_sorts.extend(delta.inst_sorts);
         self.doms.extend(delta.doms);
         self.dom_guards.extend(delta.dom_guards);
-        self.table_facts.extend(facts);
+        if self.tables_given.insert(name.clone()) {
+            self.table_facts.extend(facts);
+        }
         Ok(Some((name, rs.clone())))
     }
 
@@ -5820,6 +5833,7 @@ impl<'a> Builder<'a> {
         let mut tys = Vec::new();
         let mut descs: Vec<String> = Vec::new();
         let mut funs: Vec<String> = Vec::new();
+        let mut tables: Vec<(usize, DefId)> = Vec::new();
         let mut vals = Vec::new();
         let mut post_env = Vec::new();
         let mut inner: Vec<Ent> = Vec::new();
@@ -6026,6 +6040,17 @@ impl<'a> Builder<'a> {
                     k += 1;
                     continue;
                 }
+                // A table given to a function whose body the prover sees
+                // picks the instance too, as a known function does.
+                if let Some(table) = self.table_arg(env, d, arg)? {
+                    let key = self.table_key(table);
+                    tables.push((k, table));
+                    inner.push(Ent::Known(key.clone()));
+                    post_env.push(Ent::Known(key));
+                    t = (*b).clone();
+                    k += 1;
+                    continue;
+                }
                 let ps = self.sort_of(&inner, &a)?;
                 let (at, s) = self.term(env, arg)?;
                 self.expect(&s, &ps)?;
@@ -6164,7 +6189,7 @@ impl<'a> Builder<'a> {
                 return Ok((app, rs));
             }
         }
-        let inst = Inst { def: d, tys: tys.clone(), funs: funs.clone(), descs };
+        let inst = Inst { def: d, tys: tys.clone(), funs: funs.clone(), descs, tables };
         let name = self.inst_name(&inst);
         if !self.insts.contains_key(&inst) && !self.funs.contains_key(&name) {
             if self.reflected(d) && !opaque_dict {
@@ -6898,6 +6923,10 @@ impl<'a> Builder<'a> {
         if !inst.descs.is_empty() {
             q += &format!("{{{}}}", inst.descs.join(","));
         }
+        for (k, t) in &inst.tables {
+            let info = &self.e.g.defs[t.0 as usize];
+            q += &format!("@{k}={}.{}", info.module, info.name);
+        }
         sym(&q)
     }
 
@@ -7049,6 +7078,50 @@ impl<'a> Builder<'a> {
         let key = self.known_fun(env, arg)?;
         self.known_values.insert(key.clone());
         Some(key)
+    }
+
+    /// The table (an array of literals, given by its length and elements,
+    /// `Indexed`) that `arg` (under `env`) is, where it is an argument of
+    /// `d`, a function whose body the prover sees: the call picks `d`'s
+    /// instance at it (`Inst::tables`), as a known function does. Passed as
+    /// a value, the table would be a sequence of its length in the query,
+    /// which Z3 builds a model of element by element; the instance's body
+    /// uses it only as written, by its length and elements where that is
+    /// all it does. The instance is the function's definition with the
+    /// table put in, so it gives the call's value.
+    fn table_arg(&mut self, env: &[Ent], d: DefId, arg: &Tm) -> Tx<Option<DefId>> {
+        if exact(self.e, d).is_some() || !self.reflected(d) || self.e.class_methods.contains(&d) || self.e.dict_defs.contains(&d) {
+            return Ok(None);
+        }
+        let t = match self.zonk(env.len(), arg) {
+            Tm::Def(t) => t,
+            Tm::Var(i) => match self.resolve(env, i)? {
+                Ent::Known(k) if self.known_values.contains(&k) => match self.known.get(&k) {
+                    Some(Tm::Def(t)) => *t,
+                    _ => return Ok(None),
+                },
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let ty = self.e.g.defs[t.0 as usize].ty.clone();
+        let Ok(rs) = self.sort_of(&[], &ty) else { return Ok(None) };
+        let Some((name, _)) = self.array_table(t, &rs)? else { return Ok(None) };
+        let indexed = TABLES.with(|tb| {
+            let tb = tb.borrow();
+            tb.0 == self.e.uid && tb.1.get(&name).is_some_and(|x| x.2.is_some())
+        });
+        Ok(indexed.then_some(t))
+    }
+
+    /// The key of table `t` as a known value (`table_arg`): its name, as
+    /// `known_fun` gives a definition's.
+    fn table_key(&mut self, t: DefId) -> String {
+        let info = &self.e.g.defs[t.0 as usize];
+        let key = format!("{}.{}", info.module, info.name);
+        self.known.insert(key.clone(), Tm::Def(t));
+        self.known_values.insert(key.clone());
+        key
     }
 
     /// Do the types in `d`'s signature have sorts only where its value
@@ -7389,6 +7462,10 @@ impl<'a> Builder<'a> {
                 // A value picking the instance (`def_app`).
                 let key = inst.funs.get(fk).cloned().ok_or_else(|| Outside(VALUE_TYPE.into()))?;
                 fk += 1;
+                env.push(Ent::Known(key));
+            } else if let Some(&(_, table)) = inst.tables.iter().find(|(p, _)| *p == k) {
+                // A table picking the instance (`def_app`).
+                let key = self.table_key(table);
                 env.push(Ent::Known(key));
             } else {
                 let s = self.sort_of(&env, &a)?;
