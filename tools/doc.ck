@@ -615,32 +615,17 @@ fn named_in owner n -> r : owner~String, n~String, r~(String, String)
 partial fn import_scope i -> r : i~Import, r~List (String, String)
     (i.used, i.source) :: list.map (named_in i.source) i.names
 
-# The prelude's names: what `std.prelude`, among `ms`, re-exports, each by
-# the module declaring it, with an enum's constructors.
+# The prelude's names: what `std.prelude`, among `ms`, re-exports. Its page
+# documents each declaration it re-exports, an enum with its constructors;
+# a class's function or lemma is named by the module declaring it.
 partial fn prelude_scope ms -> r : ms~List Module, r~List (String, String)
-    reexports_scope ms ms
-
-# What `std.prelude`, among `rest`, re-exports, each found among `ms`.
-partial fn reexports_scope ms rest -> r : ms~List Module, rest~List Module, r~List (String, String)
-    match rest
-        m :: more -> if m.name == "std.prelude" then flatten (list.map (reexport_scope ms) m.reexports) else reexports_scope ms more
-        []        -> []
-
-partial fn reexport_scope ms x -> r : ms~List Module, x~Reexport, r~List (String, String)
-    match declared_in ms x.source x.name
-        Some d -> decl_scope x.source d
-        None   -> [named_in x.source x.name]
-
-# Module `source`'s declaration `name`, among `ms`.
-partial fn declared_in ms source name -> r : ms~List Module, source~String, name~String, r~Option Item
     match ms
-        m :: rest -> if m.name == source then item_named m.decls name else declared_in rest source name
-        []        -> None
-
-partial fn item_named ds name -> r : ds~List Item, name~String, r~Option Item
-    match ds
-        d :: rest -> if d.name == name then Some d else item_named rest name
-        []        -> None
+        m :: rest ->
+            if m.name == "std.prelude"
+                flatten (list.map (decl_scope m.name) m.decls) ++ list.map (\x -> named_in x.source x.name) m.reexports
+            else
+                prelude_scope rest
+        []        -> []
 
 partial fn decl_scope owner d -> r : owner~String, d~Item, r~List (String, String)
     let ctors = if d.what == "enum" then list.map (named_in owner) (list.map item_name d.items) else []
