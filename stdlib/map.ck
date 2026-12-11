@@ -10,6 +10,7 @@
 # Reid-Miller, *Fast set operations using treaps*, 1998).
 module std.map
 
+import std.core (Bool, Eq, Functor, List, Option, Ord, Seq, String, Unit, fmap, size)
 import std.hash (Hash)
 import std.list
 import std.set (Set)

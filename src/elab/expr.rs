@@ -785,7 +785,7 @@ impl Elab {
                     self.err(
                         Diagnostic::error("E0407", format!("indexing would drop the array's other elements, and each is a resource (`{shown}`)"), e.span)
                             .with_label("indexing uses the whole array")
-                            .with_help(format!("keep the resources in a `{}` and take it apart with `match`, using each one", self.std_named("List"))),
+                            .with_help(format!("keep the resources in a `{}` and take it apart with `match`, using each one", self.std_named("std.core", "List"))),
                     );
                 }
                 let it = self.check(cx, i, &nat, false);
@@ -3435,12 +3435,12 @@ impl Elab {
     /// instance of it (or a dictionary of it is in scope) and isn't a
     /// built-in number.
     pub(super) fn operator_method(&self, cx: &Cx, class: &str, method: &str, ty: &Val) -> Option<DefId> {
-        let prelude = self.modules.get("std.prelude")?;
-        let Some(Sym::Ty(ctid)) = prelude.types.get(class).copied() else { return None };
+        let core = self.modules.get("std.core")?;
+        let Some(Sym::Ty(ctid)) = core.types.get(class).copied() else { return None };
         if !self.class_defs.contains_key(&ctid) {
             return None;
         }
-        let Some(Sym::Def(m)) = prelude.values.get(method).copied() else { return None };
+        let Some(Sym::Def(m)) = core.values.get(method).copied() else { return None };
         let t = self.force(ty);
         let found = match &t {
             // A number's or a size's comparisons are built in (§5.3).
@@ -3942,7 +3942,7 @@ impl Elab {
                     let help = if self.is_action(&ty) {
                         "an action runs only where a `do` block joins it to the others: write `do` before this block's lines".to_string()
                     } else {
-                        format!("only calls returning `{}` can stand alone; write `let _ = …` to discard a value, or make it the block's last line", self.std_named("Unit"))
+                        format!("only calls returning `{}` can stand alone; write `let _ = …` to discard a value, or make it the block's last line", self.std_named("std.core", "Unit"))
                     };
                     self.err(Diagnostic::error("E0215", format!("this line produces {} `{shown}`, which would be thrown away", super::tyeq::article(&shown)), e.span).with_help(help));
                 }
@@ -4140,7 +4140,7 @@ impl Elab {
                 self.err(
                     Diagnostic::error("E0401", format!("`{x}` is held across this line, but the `do` block's monad, `{monad}`, may not run the rest of the block exactly once"), span)
                         .with_label(format!("`{x}` is used after this line"))
-                        .with_help(format!("a resource may be held across a line only where the monad's `bind` takes its continuation `own`, as `{}`'s does; use `{x}` before this line, or after the block", self.std_named("Io"))),
+                        .with_help(format!("a resource may be held across a line only where the monad's `bind` takes its continuation `own`, as `{}`'s does; use `{x}` before this line, or after the block", self.std_named("std.io", "Io"))),
                 );
                 // Reported here, not again by the usage check.
                 if let Some(f) = self.cur_fn {

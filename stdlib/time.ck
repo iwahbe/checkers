@@ -1,6 +1,8 @@
 # time.ck — readings of a monotonic clock, and durations (SPEC §8.2).
 module std.time
 
+import std.core (Add, Bool, Eq, List, Nat, Ord, String)
+import std.monad (bind, pure)
 import std.io (Io)
 import std.math
 import std.system (Clock)

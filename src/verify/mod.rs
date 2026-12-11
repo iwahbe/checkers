@@ -3207,7 +3207,7 @@ fn is_hidden(x: &Sx, hide: &HashSet<String>) -> bool {
 fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> String {
     let (shown, strings, arrays) = (q.shown, q.strings, q.arrays);
     let from = e.g.defs.iter().position(|d| &*d.module == "std.array" && &*d.name == "from").map(|i| crate::core::DefId(i as u32));
-    let not = e.g.defs.iter().position(|d| &*d.module == "std.prelude" && &*d.name == "not").map(|i| crate::core::DefId(i as u32));
+    let not = e.g.defs.iter().position(|d| &*d.module == "std.core" && &*d.name == "not").map(|i| crate::core::DefId(i as u32));
     let decls = q.query.lines().filter(|l| l.starts_with("(declare-sort ") || l.starts_with("(declare-datatypes ")).map(|l| format!("{l}\n")).collect();
     let bag_of = e.g.defs.iter().position(|d| &*d.module == "std.bag" && &*d.name == "of").map(|i| crate::core::DefId(i as u32));
     let m = Shown { e, g: &e.g, hide, cons: q.cons, from, not, decls, bag_of, ev: Default::default() };

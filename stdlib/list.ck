@@ -1,6 +1,7 @@
 # list.ck — functions on immutable lists.
 module std.list
 
+import std.core (Bool, Eq, List, Nat, Option, Ord, Seq, String, fmap, le, not, total)
 import std.bag
 
 # The number of elements.

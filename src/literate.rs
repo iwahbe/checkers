@@ -5,7 +5,7 @@
 //! `std.markdown`, which `checkers doc` uses): it finds fenced code blocks
 //! (```` ``` ```` or `~~~` fences) and bracketed references outside code, which
 //! is what doc comments use. A link resolves in the module's scope: its
-//! declarations, its imports and the prelude; W030 if it names nothing, W031
+//! declarations and its imports; W030 if it names nothing, W031
 //! if what it names isn't exported. A block is checked as a module of its
 //! own, beside the file (W032 for what it reports, at its place in the
 //! comment; W033 for a `compile_fail` block that compiles, or fails with
@@ -433,7 +433,6 @@ fn resolve(e: &Elab, user: &str, parts: &[&str]) -> Option<bool> {
     if e.modules.contains_key(&parts.join(".")) {
         return Some(true);
     }
-    let prelude = e.modules.get("std.prelude");
     if parts.len() == 1 {
         let n = parts[0];
         if m.values.contains_key(n) || m.types.contains_key(n) {
@@ -441,11 +440,6 @@ fn resolve(e: &Elab, user: &str, parts: &[&str]) -> Option<bool> {
         }
         if m.import_values.contains_key(n) || m.import_types.contains_key(n) {
             return Some(true);
-        }
-        if let Some(p) = prelude {
-            if p.exported_values.contains(n) || p.exported_types.contains(n) {
-                return Some(true);
-            }
         }
         return None;
     }
@@ -465,7 +459,7 @@ fn resolve(e: &Elab, user: &str, parts: &[&str]) -> Option<bool> {
     }
     // `Type.member`: a constructor or a field.
     if parts.len() == 2 {
-        let ty = m.types.get(parts[0]).or_else(|| m.import_types.get(parts[0])).copied().or_else(|| prelude.and_then(|p| p.sym(parts[0], true)));
+        let ty = m.types.get(parts[0]).or_else(|| m.import_types.get(parts[0])).copied();
         if let Some(Sym::Ty(t)) = ty {
             if has_member(e, t, parts[1]) {
                 return Some(m.exported_types.contains(parts[0]) || !m.types.contains_key(parts[0]));
@@ -529,7 +523,6 @@ pub fn link_targets(e: &Elab, user: &str, r: &Ref) -> Vec<(Span, Target)> {
             .or_else(|| m.values.get(n))
             .or_else(|| m.import_values.get(n))
             .copied()
-            .or_else(|| e.modules.get("std.prelude").and_then(|p| p.sym(n, true).or_else(|| p.sym(n, false))))
     };
     let member = |t: crate::core::TyId, n: &str| -> Option<Target> {
         for c in &e.g.tys[t.0 as usize].ctors {
@@ -574,7 +567,7 @@ pub fn link_targets(e: &Elab, user: &str, r: &Ref) -> Vec<(Span, Target)> {
 }
 
 /// The names a reference may complete to after `[` in a doc comment: the
-/// module's own, its imports' and the prelude's, with what each is (#642 f).
+/// module's own and its imports', with what each is (#642 f).
 pub fn link_names(e: &Elab, user: &str) -> Vec<(String, &'static str)> {
     let mut out: Vec<(String, &'static str)> = Vec::new();
     let class = |s: &Sym| match s {

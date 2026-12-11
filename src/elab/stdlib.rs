@@ -14,9 +14,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
-/// The modules whose exports every module has without an import, in the
-/// order they are loaded: each has those before it.
-pub const PRELUDE: [&str; 2] = ["std.prelude", "std.monad"];
+/// The module whose exports every module outside `std` imports (§6 rule 13).
+pub const PRELUDE: &str = "std.prelude";
 
 /// The packages of this build (#594, #608): set once from `ckc`'s
 /// `--package` and `--uses` flags.
@@ -140,8 +139,9 @@ pub fn gives_others(m: &Module, sibling: &dyn Fn(&str) -> Option<Module>) -> boo
 
 /// Whether another package can name the class or the type constructor of
 /// `e`, written in `m`: `C`, `q.C` through an import's qualifier, or `C`
-/// applied to types. A name `m` doesn't declare or import by name is the
-/// prelude's. A variable or a tuple names nothing to hide.
+/// applied to types. A name `m` neither declares nor imports by name is
+/// another package's, which `m` imports by default (`std.prelude`'s, outside
+/// `std`). A variable or a tuple names nothing to hide.
 fn named_by_others(m: &Module, e: &Expr, sibling: &dyn Fn(&str) -> Option<Module>) -> bool {
     let mut h = e;
     while let ExprKind::App(f, _) = &h.kind {
@@ -155,7 +155,7 @@ fn named_by_others(m: &Module, e: &Expr, sibling: &dyn Fn(&str) -> Option<Module
                 .imports
                 .iter()
                 .find(|i| i.items.iter().flatten().any(|x| x.name == *n))
-                .map_or_else(|| exported_in("std.prelude", n), |i| exported_in(&i.path.dotted(), n)),
+                .is_none_or(|i| exported_in(&i.path.dotted(), n)),
         },
         ExprKind::Field(q, n) => match &q.kind {
             ExprKind::Var(q) => m

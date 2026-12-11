@@ -1,6 +1,7 @@
 //! Modules, imports, and declarations.
 
 use super::*;
+use super::stdlib::PRELUDE;
 use crate::syntax::ast::{Constraint, DeclKind, Export, Expr, ExprKind, Ident, Reexport};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -243,20 +244,31 @@ impl Elab {
     // ── imports ─────────────────────────────────────────────────────────────
 
     fn imports(&mut self, m: &ast::Module, name: &str) {
-        // The prelude: what these modules export, every module has. Each
-        // imports the ones before it. A name two of them export is the
-        // first's (`assoc` is `Monoid`'s; `Monad.assoc` names the other).
-        for prelude in super::stdlib::PRELUDE.iter().take_while(|p| **p != name) {
-            self.load_stdlib(prelude);
-            let p = &self.modules[*prelude];
-            let ts: Vec<(String, Sym)> = p.exported_types.iter().filter_map(|n| Some((n.clone(), p.sym(n, true)?))).collect();
-            let vs: Vec<(String, Sym)> = p.exported_values.iter().filter_map(|n| Some((n.clone(), p.sym(n, false)?))).collect();
+        // The prelude (§6 rule 13): every module outside `std` imports what
+        // `std.prelude` exports, each by name, with no qualifier. Its own
+        // imports come after, so a name it imports is that.
+        if self.package_of(name) != "std" && self.load_stdlib(PRELUDE) {
+            self.cur = name.to_string();
+            self.add_import(name, PRELUDE);
+            let p = &self.modules[PRELUDE];
+            let ts: Vec<String> = p.exported_types.iter().cloned().collect();
+            let vs: Vec<String> = p.exported_values.iter().cloned().collect();
+            let syms: Vec<(String, bool, Sym)> = ts
+                .into_iter()
+                .map(|n| (n, true))
+                .chain(vs.into_iter().map(|n| (n, false)))
+                .filter_map(|(n, ty_ns)| {
+                    let s = self.sees(name, PRELUDE, &n, ty_ns).then(|| self.modules[PRELUDE].sym(&n, ty_ns)).flatten()?;
+                    Some((n, ty_ns, s))
+                })
+                .collect();
             let me = self.modules.get_mut(name).unwrap();
-            for (n, sym) in ts {
-                me.import_types.entry(n).or_insert(sym);
-            }
-            for (n, sym) in vs {
-                me.import_values.entry(n).or_insert(sym);
+            for (n, ty_ns, s) in syms {
+                if ty_ns {
+                    me.import_types.insert(n, s);
+                } else {
+                    me.import_values.insert(n, s);
+                }
             }
         }
         // A template's calls are of `std.string`'s classes (#132), which
@@ -542,15 +554,12 @@ impl Elab {
     }
 
     /// A module this one imports that declares `name` without exporting
-    /// it, for a `help:` on an unknown or unexported name: one it imports
-    /// by name, or else the prelude, which every module imports.
+    /// it, for a `help:` on an unknown or unexported name.
     pub fn private_in_imports(&self, name: &str) -> Option<String> {
         let mut imported: Vec<&String> = self.module().qualifiers.values().collect();
         imported.sort();
         imported.dedup();
-        let preludes: Vec<String> =
-            super::stdlib::PRELUDE.iter().take_while(|p| **p != self.cur).map(|p| p.to_string()).collect();
-        imported.into_iter().chain(&preludes).find(|m| self.declares_privately(m, name)).cloned()
+        imported.into_iter().find(|m| self.declares_privately(m, name)).cloned()
     }
 
     /// A `help:` for `name`, a function of a class in scope that isn't in
@@ -817,7 +826,7 @@ impl Elab {
                 // The prelude's `Type` is the universe itself (#620): its
                 // declaration gives it a place and a description.
                 DeclKind::Enum { name, ctors, .. }
-                    if self.cur == "std.prelude" && name.name == "Type" && ctors.is_empty() && d.export == Export::Abstract =>
+                    if self.cur == "std.core" && name.name == "Type" && ctors.is_empty() && d.export == Export::Abstract =>
                 {
                     self.declare(name, true, Sym::Univ, vis);
                     self.index_header(index::Target::Univ, name.span, d);
@@ -875,7 +884,7 @@ impl Elab {
                 DeclKind::Alias { name, .. } => {
                     let id = self.new_def(&name.name);
                     self.declare(name, true, Sym::Def(id), vis);
-                    if self.cur == "std.prelude" {
+                    if self.cur == "std.core" {
                         use checkers_rt::array::Layout;
                         let layout = match name.name.as_str() {
                             "Nat" => {
@@ -923,8 +932,8 @@ impl Elab {
             };
             ids.push(id);
         }
-        if self.cur == "std.prelude" {
-            let me = self.modules.get_mut("std.prelude").unwrap();
+        if self.cur == "std.core" {
+            let me = self.modules.get_mut("std.core").unwrap();
             me.values.insert("len".into(), Sym::Len);
             me.exported_values.insert("len".into());
         }
@@ -935,26 +944,26 @@ impl Elab {
         let wk = &mut self.g.well_known;
         let ctors = self.g.tys[tid.0 as usize].ctors.clone();
         match (self.cur.as_str(), name) {
-            ("std.prelude", "Bool") => {
+            ("std.core", "Bool") => {
                 wk.bool_ty = Some(tid);
                 wk.false_con = ctors.first().copied();
                 wk.true_con = ctors.get(1).copied();
             }
-            ("std.prelude", "Int") => wk.int = Some(tid),
-            ("std.prelude", "String") => wk.string = Some(tid),
-            ("std.prelude", "Array") => wk.array = Some(tid),
-            ("std.prelude", "Size") => wk.size = Some(tid),
-            ("std.prelude", "List") => {
+            ("std.core", "Int") => wk.int = Some(tid),
+            ("std.core", "String") => wk.string = Some(tid),
+            ("std.core", "Array") => wk.array = Some(tid),
+            ("std.core", "Size") => wk.size = Some(tid),
+            ("std.core", "List") => {
                 wk.list = Some(tid);
                 wk.nil = ctors.first().copied();
                 wk.cons = ctors.get(1).copied();
             }
-            ("std.prelude", "Option") => {
+            ("std.core", "Option") => {
                 wk.option = Some(tid);
                 wk.none = ctors.first().copied();
                 wk.some = ctors.get(1).copied();
             }
-            ("std.prelude", "Result") => {
+            ("std.core", "Result") => {
                 wk.result = Some(tid);
                 wk.ok = ctors.first().copied();
                 wk.err = ctors.get(1).copied();
@@ -1059,8 +1068,8 @@ impl Elab {
             let plural = if params.len() == 1 { "" } else { "s" };
             wrong.push(format!("it takes {} parameter{plural}, not 2", params.len()));
         } else {
-            let shown_args = format!("{} {}", self.std_named("List"), self.std_named("Bytes"));
-            let shown_system = self.std_named("System");
+            let shown_args = format!("{} {}", self.std_named("std.core", "List"), self.std_named("std.core", "Bytes"));
+            let shown_system = self.std_named("std.system", "System");
             for ((name, have), (want, shown)) in params.iter().zip([(args, shown_args.as_str()), (system, shown_system.as_str())]) {
                 if unify(&self.g, lvl, &want, have).is_err() {
                     let is = self.show_written(cx, have);
@@ -1232,7 +1241,7 @@ impl Elab {
                 let shown = self.show_written(cx, &ty);
                 self.err(
                     Diagnostic::error("E0202", format!("expected a type, found a value of type `{shown}`"), e.span)
-                        .with_help(format!("after `~` write a type, such as `{}` or `{} {}`", self.std_named("Nat"), self.std_named("List"), self.std_named("String"))),
+                        .with_help(format!("after `~` write a type, such as `{}` or `{} {}`", self.std_named("std.core", "Nat"), self.std_named("std.core", "List"), self.std_named("std.core", "String"))),
                 );
                 (Tm::Error, Val::Error)
             }
@@ -2415,7 +2424,7 @@ impl Elab {
                             .with_help(format!("a recursive type can't hold a class's type at itself: the instance's type isn't known while `{name}` is checked; write that type in the field"))
                     } else if let Some(f) = self.param_holder(t, me, &self.g.tys[tid.0 as usize].params.clone(), n) {
                         Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, a parameter, which may use it in a negative position"), d.span)
-                            .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `{}`; `{f}` could be any type constructor, so nothing is known of how it uses its argument", self.std_named("List")))
+                            .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `{}`; `{f}` could be any type constructor, so nothing is known of how it uses its argument", self.std_named("std.core", "List")))
                     } else if let Some(f) = self.def_holder(t, me) {
                         let f = self.named_def(f);
                         Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, which may use it in a negative position"), d.span)
@@ -3055,7 +3064,7 @@ impl Elab {
                     if let Some(bad) = super::expr::negative_forall(e, true) {
                         self.err(
                             Diagnostic::error("E0289", "this `forall` would have to be assumed where the function is called", bad)
-                                .with_label(format!("a `forall` before `implies` or under `{}`", self.std_named("not")))
+                                .with_label(format!("a `forall` before `implies` or under `{}`", self.std_named("std.core", "not")))
                                 .with_help("make it a precondition of its own: `name: forall …`"),
                         );
                     }
@@ -3632,7 +3641,7 @@ impl Elab {
             if let Some(bad) = super::expr::negative_forall(ensures, true) {
                 self.err(
                     Diagnostic::error("E0289", "this lemma would have to show a `forall` false, which takes a value it fails for", bad)
-                        .with_label(format!("a `forall` before `implies` or under `{}`", self.std_named("not")))
+                        .with_label(format!("a `forall` before `implies` or under `{}`", self.std_named("std.core", "not")))
                         .with_help("conclude what holds of that value instead"),
                 );
             }

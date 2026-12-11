@@ -64,16 +64,16 @@ enum Exact {
     /// `std.utf8.encode`, `std.string.bytes`: a string is already its
     /// UTF-8 bytes.
     Bytes,
-    /// `std.prelude.array_rest`: the slice after the first element.
+    /// `std.core.array_rest`: the slice after the first element.
     ArrayRest,
-    /// `std.prelude.array_slice`: the elements from `i` to `j`, a slice.
+    /// `std.core.array_slice`: the elements from `i` to `j`, a slice.
     ArraySlice,
     /// `std.bytes.matches_at`: the Rust primitive, exactly.
     MatchesAt,
     /// `std.array.set`: the elements before the one set, it, and those
     /// after.
     ArraySet,
-    /// `std.prelude.size`: its definition, by its argument's sort (§5.3).
+    /// `std.core.size`: its definition, by its argument's sort (§5.3).
     Size,
 }
 
@@ -87,11 +87,11 @@ fn exact(e: &Elab, d: DefId) -> Option<Exact> {
         ("std.bag", "count") => Exact::BagCount,
         ("std.bag", "sum") => Exact::BagSum,
         ("std.utf8", "encode") | ("std.string", "bytes") => Exact::Bytes,
-        ("std.prelude", "array_rest") => Exact::ArrayRest,
-        ("std.prelude", "array_slice") => Exact::ArraySlice,
+        ("std.core", "array_rest") => Exact::ArrayRest,
+        ("std.core", "array_slice") => Exact::ArraySlice,
         ("std.bytes", "matches_at") => Exact::MatchesAt,
         ("std.array", "set") => Exact::ArraySet,
-        ("std.prelude", "size") => Exact::Size,
+        ("std.core", "size") => Exact::Size,
         _ => return None,
     })
 }
@@ -3066,7 +3066,7 @@ impl<'a> Builder<'a> {
     /// The prelude's `valid_utf8`, applied to `t` (bytes): its term.
     fn valid_utf8(&mut self, t: &str) -> Option<String> {
         let g = &self.e.g;
-        let d = g.defs.iter().position(|d| &*d.module == "std.prelude" && &*d.name == "valid_utf8")?;
+        let d = g.defs.iter().position(|d| &*d.module == "std.core" && &*d.name == "valid_utf8")?;
         let env = vec![Ent::Term(t.to_string(), Sort::Seq(Box::new(Sort::Int)))];
         let tm = Tm::App(Rc::new(Tm::Def(DefId(d as u32))), Rc::new(Tm::Var(0)), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
         match self.term(&env, &tm) {

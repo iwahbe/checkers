@@ -6,6 +6,8 @@
 # is a `NetError`, and the socket comes back, still usable.
 module std.net
 
+import std.core (Bool, Bytes, List, Nat, Option, Ord, Result, String, U16, U32, U8, Unit, len, not)
+import std.monad (pure)
 import std.io (Io)
 import std.system (Net)
 import std.time (Instant, Duration)

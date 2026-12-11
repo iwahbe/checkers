@@ -1,8 +1,10 @@
 # monad.ck — computations that pass their results on: the classes
 # `Applicative` and `Monad`, and `traverse` and `sequence`. Their exports
-# are in the prelude, so every module has `Applicative`, `Monad`, `pure`,
+# are in the prelude, so every program has `Applicative`, `Monad`, `pure`,
 # `map2`, `traverse`, `sequence` and `bind` without an import.
 module std.monad
+
+import std.core (Functor, List, Option, Result, Seq, fmap, size, the)
 
 # A type constructor whose values are computations giving a value, run one
 # after another: `pure x` gives `x` and does nothing else, and `map2 g fa

@@ -2,6 +2,7 @@
 # prelude), so these are ordinary functions the prover sees through.
 module std.char
 
+import std.core (Array, Bool, Char, Int, Nat, U8, len, not)
 import std.array
 
 # The character's Unicode code point.

@@ -3,6 +3,7 @@
 # are packed.
 module std.array
 
+import std.core (Array, Bool, Eq, Functor, List, Nat, Option, Ord, Seq, len, not, size)
 import std.list
 
 # The elements of any sequence (a list, an array, a string, a set), in

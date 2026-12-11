@@ -1,6 +1,7 @@
 # decimal.ck — exact decimal numbers.
 module std.decimal
 
+import std.core (Bool, Bytes, Int, List, Nat, Option, Result, Seq, String, len, not, size)
 import std.array
 import std.char
 import std.math

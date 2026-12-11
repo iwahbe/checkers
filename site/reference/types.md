@@ -297,7 +297,7 @@ A `comptime` parameter must be known when the program is compiled; calls with it
 
 ## The prelude
 
-The prelude is in scope in every module. Besides the types above, it has:
+The prelude is in scope in every module outside the standard library: the names `std.prelude` re-exports, from `std.core` and `std.monad` ([Modules](modules.md)). Besides the types above, it has:
 
 - the function `not` on `Bool`;
 - the function `the t x`, which is `x` as a value of type `t`: it gives a value whose type nothing else tells its type, as `the (Option Int) None` does ([Classes](classes.md#classes-of-several-types));

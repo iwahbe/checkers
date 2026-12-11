@@ -53,7 +53,7 @@ error[E0450]: `auto` cannot prove `valid_utf8 b`
    |
 52 |         auto
    |         ^^^^ the goal here
-   = note: `valid_utf8` is built into `std.prelude`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   = note: `valid_utf8` is built into `std.core`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: split into cases with `match`, or add facts with `have`
 
 prover_knows.ck: 7 errors, 0 warnings

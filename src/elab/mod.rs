@@ -2475,9 +2475,9 @@ impl Elab {
         let mut d = Diagnostic::error("E0201", format!("type mismatch: expected {what}, found a value of type `{a}`"), span)
             .with_label(format!("this is a value of type `{a}`"));
         let example = match n {
-            0 => Some(self.std_named("Int")),
-            1 => Some(self.std_named("Option")),
-            2 => Some(self.std_named("Result")),
+            0 => Some(self.std_named("std.core", "Int")),
+            1 => Some(self.std_named("std.core", "Option")),
+            2 => Some(self.std_named("std.core", "Result")),
             _ => None,
         };
         let such = example.map(|x| format!(", such as `{x}`")).unwrap_or_default();
@@ -2596,7 +2596,7 @@ impl Elab {
                 }
             }
             if os.len() == 1 && os[0].1.arity > 0 {
-                p += &format!(", a type constructor like `{}`", self.std_named("List"));
+                p += &format!(", a type constructor like `{}`", self.std_named("std.core", "List"));
             }
             parts.push(p);
         }
@@ -4278,13 +4278,13 @@ impl Elab {
 
     /// The prelude's `size` (§5.3).
     pub fn size_fn(&self) -> Option<DefId> {
-        self.g.defs.iter().position(|d| &*d.name == "size" && &*d.module == "std.prelude").map(|i| DefId(i as u32))
+        self.g.defs.iter().position(|d| &*d.name == "size" && &*d.module == "std.core").map(|i| DefId(i as u32))
     }
 
     /// Whether `d` is the prelude's `size`.
     pub fn is_size_fn(&self, d: DefId) -> bool {
         let info = &self.g.defs[d.0 as usize];
-        &*info.name == "size" && &*info.module == "std.prelude"
+        &*info.name == "size" && &*info.module == "std.core"
     }
 
     /// Whether `ty` is a size, the prelude's `Size a`.
@@ -4301,14 +4301,14 @@ impl Elab {
     }
     /// The prelude's `Char` (a refinement of `Nat`), the type of `c'…'` (#509).
     pub fn char_ty(&self) -> Val {
-        self.prelude_alias("Char")
+        self.core_alias("Char")
     }
     /// The prelude's `U8`, the type of `'x'` (#509).
     pub fn u8_ty(&self) -> Val {
-        self.prelude_alias("U8")
+        self.core_alias("U8")
     }
-    fn prelude_alias(&self, name: &str) -> Val {
-        let d = self.g.defs.iter().position(|i| i.module.as_ref() == "std.prelude" && i.name.as_ref() == name);
+    fn core_alias(&self, name: &str) -> Val {
+        let d = self.g.defs.iter().position(|i| i.module.as_ref() == "std.core" && i.name.as_ref() == name);
         match d {
             Some(d) => eval(&self.g, &crate::core::Env::new(), &Tm::Def(DefId(d as u32))),
             None => self.int(),
@@ -4741,7 +4741,7 @@ impl Elab {
                     _ => quote(&self.g, d.lvl, &t),
                 };
                 let shown = crate::core::show_marked(&self.g, &d.names.scope(), &shown_tm);
-                let s = |n: &str| self.std_named(n);
+                let s = |n: &str| self.std_named("std.core", n);
                 let need = match d.kind {
                     OpClass::Numeric => format!("numbers (`{}` or `{}`)", s("Nat"), s("Int")),
                     OpClass::Ordered => format!("numbers (`{}` or `{}`) to compare", s("Nat"), s("Int")),
@@ -4784,7 +4784,7 @@ impl Elab {
                         (Some(c), None) => format!(
                             "`{shown}` is a type of its own, not a number: {} on it needs the clause `{} {arg}`, in the signature or on the class's type",
                             d.what,
-                            self.std_named(c)
+                            self.std_named("std.core", c)
                         ),
                         (None, None) => format!("`{shown}` is a type of its own, not a number: reach a number through its class's functions"),
                     });
@@ -4866,7 +4866,7 @@ pub fn check_module_at(name_hint: &str, file: &SourceFile, m: &ast::Module, dir:
         e.index_of = Some(name.clone());
     }
     // Core stdlib modules are always loaded: they define well-known types.
-    for core in ["std.prelude", "std.cown", "std.future", "std.system"] {
+    for core in ["std.core", "std.cown", "std.future", "std.system"] {
         e.load_stdlib(core);
     }
     e.index_of = Some(name.clone());

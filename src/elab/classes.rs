@@ -1815,7 +1815,7 @@ impl Elab {
             let ty = Expr { kind: ExprKind::Arrow(Box::new(unit), Box::new(c.clone())), span: c.span };
             // `Eq`'s dictionary holds nothing: erased, as its clauses are.
             let is_eq = self.class_clause(c).is_some_and(|t| Some(t) == self.eq_tid)
-                || (self.cur == "std.prelude" && matches!(&f.kind, ExprKind::Con(n) if n == "Eq"));
+                || (self.cur == "std.core" && matches!(&f.kind, ExprKind::Con(n) if n == "Eq"));
             let mult = if is_eq { ast::Mult::Ghost } else { ast::Mult::Many };
             super_fields.push(ast::Field { name: ident(&format!("$super#{}", supers.len()), c.span), mult, ty, preds: Vec::new(), span: c.span });
             supers.push(c.clone());
@@ -2472,7 +2472,7 @@ impl Elab {
         let passed: Vec<&(String, String, Span)> = shown.iter().filter(|(_, _, s)| calls.iter().any(|(_, args, _)| args.iter().any(|a| a.span == *s))).collect();
         let chosen: Vec<&(String, String, Span)> = if passed.is_empty() { shown.iter().take(1).collect() } else { passed };
         if !chosen.is_empty() {
-            let the = self.std_named("the");
+            let the = self.std_named("std.core", "the");
             let calls: Vec<String> = chosen.iter().map(|(_, c, _)| c.clone()).collect();
             let typed: Vec<String> = chosen.iter().map(|(t, c, _)| format!("{the} ({t}) ({c})")).collect();
             let (values, types) = if chosen.len() == 1 { ("the value of", "its type") } else { ("the values of", "their types") };
@@ -2708,7 +2708,7 @@ impl Elab {
         // constructor short of `n` arguments.
         if let Some(k) = have.filter(|k| k.checked_sub(args.len()) != Some(want)) {
             let cname = self.mark_written(&self.cur, &class.name, true, &[]);
-            let std = |n: &str| self.std_named(n);
+            let std = |n: &str| self.std_named("std.core", n);
             let shown = |n: usize| match n {
                 0 => format!("a type, like `{}`", std("Int")),
                 1 => format!("a type constructor of one parameter, like `{}`", std("List")),
@@ -2978,7 +2978,7 @@ impl Elab {
         // A name the prelude gives a built-in (`len`, #1160) stays the
         // built-in inside the instance too: the class's function is `C.f`.
         let class_module = class_tid.map(|t| self.class_defs[&t].module.clone()).unwrap_or_else(|| self.cur.clone());
-        let builtin = |n: &str| class_module == "std.prelude" && n == "len";
+        let builtin = |n: &str| class_module == "std.core" && n == "len";
         let mut rename: HashMap<String, String> = HashMap::new();
         for m in members {
             if let InstMember::Fn { name, .. } | InstMember::Lemma { name, .. } = m {
@@ -3638,7 +3638,7 @@ impl Elab {
             let Some(tid) = tid_of(&name) else { continue };
             // Its types' clauses' dictionaries: fields after its types (#176).
             // Registered first, so a clause of the class itself is found.
-            if self.cur == "std.prelude" && name == "Eq" {
+            if self.cur == "std.core" && name == "Eq" {
                 self.eq_tid = Some(tid);
             }
             let supers = self.class_defs.get(&tid).map(|d| d.supers.clone()).unwrap_or_default();
@@ -4244,7 +4244,7 @@ impl Elab {
         if is_debug {
             let ty_module = match key {
                 HeadKey::Ty(t) => self.g.tys[t.0 as usize].module.to_string(),
-                HeadKey::Unit | HeadKey::Pair => "std.prelude".to_string(),
+                HeadKey::Unit | HeadKey::Pair => "std.core".to_string(),
             };
             let cur = self.cur.clone();
             let shown = self.mark_written(&cur, self.src_text(p.heads[0].span).trim(), true, &[]);

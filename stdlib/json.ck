@@ -14,6 +14,7 @@
 
 module std.json
 
+import std.core (Bool, Bytes, Char, Int, List, Nat, Option, Result, Seq, String, U8, len, not, size)
 import std.decimal (Decimal)          # sealed: exact decimal numbers, read and rendered
 import std.utf8                       # sealed: decode_at, encode, and their lemmas
 import std.array

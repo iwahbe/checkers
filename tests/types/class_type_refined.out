@@ -3,9 +3,9 @@ error[E0450]: cannot prove that `x` is a `U8` (`x >= 0`)
    |
 30 |         Some x -> Some x
    |                        ^ this must be a `U8`
-  ::: <std>/prelude.ck:51:26
+  ::: <std>/core.ck:52:26
    |
-51 | export type Nat = n~Int, n >= 0
+52 | export type Nat = n~Int, n >= 0
    |                          ------ `x >= 0` comes from `Nat`, which `U8` refines
    = note: counterexample: xs = std.array.from [-1]
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `U8`

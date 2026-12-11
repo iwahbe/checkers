@@ -543,9 +543,9 @@ partial fn ctor_targets owner a cs -> r : owner~String, a~String, cs~List Item, 
         c :: rest -> Target owner c.name a False :: ctor_targets owner a rest
 
 # The modules an unqualified name may come from in `m`, in order: `m`, the
-# imports that bring it in, the prelude.
+# imports that bring it in.
 partial fn sources m name -> r : m~Module, name~String, r~List String
-    m.name :: (list.map (\i -> i.source) (bringing m.imports name) ++ ["std.prelude", "std.monad"])
+    m.name :: list.map (\i -> i.source) (bringing m.imports name)
 
 partial fn bringing is name -> r : is~List Import, name~String, r~List Import
     match is
@@ -653,10 +653,11 @@ partial fn item_symbols owner full url what i -> r : owner~String, full~String, 
     if what == "enum" then [mine, Symbol (owner ++ "." ++ i.name) url True] else [mine]
 
 # The names in scope in module `m`'s documentation: its own, its imports',
-# the prelude's.
+# the prelude's outside `std`.
 partial fn module_scope m prelude -> r : m~Module, prelude~List (String, String), r~List (String, String)
     let mine = list.map (named_in m.name) (list.map item_name m.decls ++ m.privates)
-    mine ++ flatten (list.map import_scope m.imports) ++ prelude
+    let theirs = if bytes.matches_at (string.bytes m.name) 0 b"std." then [] else prelude
+    mine ++ flatten (list.map import_scope m.imports) ++ theirs
 
 fn item_name d -> r : d~Item, r~String
     d.name
@@ -667,12 +668,16 @@ fn named_in owner n -> r : owner~String, n~String, r~(String, String)
 partial fn import_scope i -> r : i~Import, r~List (String, String)
     (i.used, i.source) :: list.map (named_in i.source) i.names
 
-# The prelude's names: those of its modules among `ms`.
+# The prelude's names: what `std.prelude`, among `ms`, re-exports. Its page
+# documents each declaration it re-exports, an enum with its constructors;
+# a class's function or lemma is named by the module declaring it.
 partial fn prelude_scope ms -> r : ms~List Module, r~List (String, String)
     match ms
         m :: rest ->
-            let here = if m.name == "std.prelude" or m.name == "std.monad" then flatten (list.map (decl_scope m.name) m.decls) else []
-            here ++ prelude_scope rest
+            if m.name == "std.prelude"
+                flatten (list.map (decl_scope m.name) m.decls) ++ list.map (\x -> named_in x.source x.name) m.reexports
+            else
+                prelude_scope rest
         []        -> []
 
 partial fn decl_scope owner d -> r : owner~String, d~Item, r~List (String, String)

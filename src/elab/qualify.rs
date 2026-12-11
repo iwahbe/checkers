@@ -78,7 +78,7 @@ impl Elab {
         *self.g.hidden.borrow_mut() = hidden;
     }
 
-    /// The module of `full` (`std.prelude.string_le`), a declaration a
+    /// The module of `full` (`std.core.string_le`), a declaration a
     /// module of another package than `module`'s keeps private (§6 rule
     /// 9), if it is one.
     pub fn hidden_home(&self, module: &str, full: &str) -> Option<String> {
@@ -126,7 +126,7 @@ impl Elab {
         };
         let at: Vec<String> = implicit.iter().take(class.params.len()).map(|t| show_marked(&self.g, names, t)).collect();
         let at = at.join("`, `");
-        let ops: Vec<&str> = if *called.module == *"std.prelude" { crate::elab::Elab::spellings(&called.name) } else { Vec::new() };
+        let ops: Vec<&str> = if *called.module == *"std.core" { crate::elab::Elab::spellings(&called.name) } else { Vec::new() };
         match ops.as_slice() {
             [] => (format!("`{}.{}` at `{at}`", class.name, called.name), false, true),
             [one] => (format!("`{one}` on `{at}`"), false, true),
@@ -673,14 +673,12 @@ impl Elab {
         out
     }
 
-    /// The standard library's declaration `name` (a type first, then a
-    /// value), as a diagnostic's own wording names it (`Nat` in "numbers
-    /// (`Nat` or `Int`)"): marked, so that it is told apart from a program's
-    /// own of that name (§6 rule 8). `std.prelude`'s first.
-    pub fn std_named(&self, name: &str) -> String {
-        let mut mods: Vec<&ModuleInfo> = self.modules.values().filter(|m| m.name.starts_with("std.")).collect();
-        mods.sort_by_key(|m| (m.name != "std.prelude", m.name.clone()));
-        let sym = mods.iter().find_map(|m| m.types.get(name).or_else(|| m.values.get(name)).copied());
+    /// The declaration `name` of standard-library module `module` (a type
+    /// first, then a value), as a diagnostic's own wording names it (`Nat`
+    /// in "numbers (`Nat` or `Int`)"): marked, so that it is told apart from
+    /// a program's own of that name (§6 rule 8).
+    pub fn std_named(&self, module: &str, name: &str) -> String {
+        let sym = self.modules.get(module).and_then(|m| m.types.get(name).or_else(|| m.values.get(name)).copied());
         match sym {
             Some(Sym::Def(d)) => self.named_def(d),
             Some(Sym::Ty(t)) => self.named_ty(t),

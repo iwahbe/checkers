@@ -11,6 +11,7 @@
 # treaps*, 1998).
 module std.set
 
+import std.core (Bool, Eq, List, Option, Ord, Seq, String, Unit, not, size, total)
 import std.hash (Hash)
 import std.list
 import std.string (Debug, debug)

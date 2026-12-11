@@ -6,6 +6,8 @@
 # refinement on `s`, checked like any cown's (§8.5).
 module std.actor
 
+import std.core (Unit)
+import std.monad (bind, pure)
 import std.io (Io)
 import std.cown (Cown, Sched)
 
