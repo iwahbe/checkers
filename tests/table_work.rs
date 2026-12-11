@@ -69,9 +69,54 @@ fn work(dir: &Path, std_cache: &Path, source: &str) -> Work {
 /// Z3's answers to a check's queries, each with the work it used.
 type Work = Vec<(String, u64)>;
 
+/// The same search, with the table an argument: `find` is given it, and
+/// `has`'s precondition and a branch's condition call `find` on it.
+fn source_given(n: usize) -> String {
+    let elems: Vec<String> = (0..n).map(|i| (3 * i).to_string()).collect();
+    format!(
+        "module search
+
+import std.array
+
+let T = array.from [{}]
+
+fn find xs x lo hi -> r : xs~Array Int, x~Int, lo~Nat, hi~Nat, lo <= hi, hi <= len xs, r~Bool
+    if lo < hi
+        let mid = lo + (hi - lo) / 2
+        if xs[mid] == x
+            True
+        else if x < xs[mid]
+            find xs x lo mid
+        else
+            find xs x (mid + 1) hi
+    else
+        False
+
+fn has x -> r : x~Int, find T x 0 (len T), r~Int
+    x
+
+fn small x -> r : x~Int, r~Int
+    if find T x 0 (len T)
+        if x < 5
+            has x
+        else
+            has (x + 1 - 1)
+    else
+        0
+",
+        elems.join(", ")
+    )
+}
+
 /// What Z3 answered checking `source` at a table of 10 and one of 3000,
 /// in directory `name` of its own.
 fn small_and_large(name: &str) -> (Work, Work) {
+    small_and_large_of(name, source)
+}
+
+/// What Z3 answered checking the program `source` makes at a table of 10
+/// and one of 3000, in directory `name` of its own.
+fn small_and_large_of(name: &str, source: fn(usize) -> String) -> (Work, Work) {
     let dir = std::env::temp_dir().join(format!("checkers-{name}-{}", std::process::id()));
     let std_cache = dir.join("std-cache");
     let _ = std::fs::remove_dir_all(&dir);
@@ -107,6 +152,23 @@ fn bounds_on_a_table_cost_what_its_length_does() {
 #[test]
 fn models_with_a_table_cost_what_its_length_does() {
     let (small, large) = small_and_large("table-models");
+    let models = |w: &[(String, u64)]| -> (usize, u64) {
+        let m: Vec<u64> = w.iter().filter(|(a, _)| a != "unsat").map(|(_, u)| *u).collect();
+        (m.len(), m.iter().sum())
+    };
+    let ((ns, s), (nl, l)) = (models(&small), models(&large));
+    assert_eq!(ns, nl, "a table of 10 has {ns} queries for a model, one of 3000 {nl}: {small:?}, {large:?}");
+    assert!(large.iter().all(|(a, _)| a != "unknown"), "Z3 found no answer with a table of 3000: {large:?}");
+    assert!(l <= 2 * s.max(10_000), "the queries for a model with a table of 10 took {s} work, with one of 3000 {l}: {large:?}");
+}
+
+/// A table given to a function (`find T x 0 (len T)`) is the function at
+/// that table, so the queries for a model (whether `has`'s conditions can
+/// hold, whether each branch is reached) have its length and elements, not
+/// a sequence: their work doesn't grow with the table either.
+#[test]
+fn a_table_given_to_a_function_costs_what_its_length_does() {
+    let (small, large) = small_and_large_of("table-given", source_given);
     let models = |w: &[(String, u64)]| -> (usize, u64) {
         let m: Vec<u64> = w.iter().filter(|(a, _)| a != "unsat").map(|(_, u)| *u).collect();
         (m.len(), m.iter().sum())
