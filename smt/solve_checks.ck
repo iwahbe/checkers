@@ -216,9 +216,7 @@ let PARITY = ints b"" b"(or (= (mod x 2) 0) (= (mod x 2) 1))"
 
 check solved PARITY 100000 == Proved
 check not_out PARITY 0 (worked PARITY 100000) == []
-# Its work, pinned: the element pass's walk of the e-graph (`elements`)
-# included, 5 units here.
-check worked PARITY 100000 == 3904
+check worked PARITY 100000 == 3899
 # Without `x = y`, `f x` and `f y` are different terms to arithmetic.
 check solved (ints b"(assert (<= (f x) 0))" b"(< (f y) 1)") 10000 == GaveUp Incomplete
 # A rational solution, no integer one (`x` is 1/2): no integer reasoning
@@ -495,11 +493,10 @@ check solved LONGER 100000 == GaveUp Incomplete
 check not_out LONGER 0 (worked LONGER 100000) == []
 
 # Their work, pinned: dropping any charge of the length pass (those of
-# the class lookups made before giving up among them), the walk of the
-# division steps made then, or the element pass's walk of the e-graph
-# (`elements`, 7 units in each), changes it.
-check worked NESTED 100000 == 8834
-check worked LONGER 100000 == 1837
+# the class lookups made before giving up among them), or the walk of
+# the division steps made then, changes it.
+check worked NESTED 100000 == 8827
+check worked LONGER 100000 == 1830
 
 # The element pass, at a `seq.nth` only inside a comparison (the length
 # pass's walk finds it): `(seq.++ a b)`'s element `i`, inside `a`, is
@@ -509,7 +506,7 @@ let NTH_BELOW = b"(set-logic ALL)(declare-const a (Seq Int))(declare-const b (Se
 
 check solved NTH_BELOW 100000 == Proved
 check not_out NTH_BELOW 0 (worked NTH_BELOW 100000) == []
-check worked NTH_BELOW 100000 == 2098
+check worked NTH_BELOW 100000 == 2077
 
 # The gate after a round equality ruled out (`seq_len_class_after_conflict`):
 # the refutation's steps are in the order the rounds added them, and the
