@@ -55,12 +55,18 @@ enum SeqPart {
 /// A builtin with a meaning of its own in the solver, translated exactly.
 #[derive(Clone, Copy)]
 enum Exact {
-    /// `std.bag.of`: a list's counts, as a recursive definition.
+    /// `std.collection.bag.of` of a list: its counts, as a recursive
+    /// definition over the list datatype, which is what its body
+    /// (`uncons` at `Seq (List a)`) says. Of another sequence, its body.
     BagOf,
-    /// `std.bag.count`: a count read from the bag.
+    /// `std.collection.bag.count`: a count read from the bag.
     BagCount,
-    /// `std.bag.sum`: counts added.
+    /// `std.collection.bag.sum`: counts added.
     BagSum,
+    /// `std.collection.bag.empty`: no counts.
+    BagEmpty,
+    /// `std.collection.bag.add`: one value counted once more.
+    BagAdd,
     /// `std.utf8.encode`, `std.string.bytes`: a string is already its
     /// UTF-8 bytes.
     Bytes,
@@ -79,13 +85,18 @@ enum Exact {
 
 fn exact(e: &Elab, d: DefId) -> Option<Exact> {
     let info = &e.g.defs[d.0 as usize];
+    // `bag.of` has a body, which says what the list's definition does.
+    if (&*info.module, &*info.name) == ("std.collection.bag", "of") {
+        return Some(Exact::BagOf);
+    }
     if info.body.is_some() {
         return None;
     }
     Some(match (&*info.module, &*info.name) {
-        ("std.collection.list", "bag") => Exact::BagOf,
-        ("std.bag", "count") => Exact::BagCount,
-        ("std.bag", "sum") => Exact::BagSum,
+        ("std.collection.bag", "count") => Exact::BagCount,
+        ("std.collection.bag", "sum") => Exact::BagSum,
+        ("std.collection.bag", "empty") => Exact::BagEmpty,
+        ("std.collection.bag", "add") => Exact::BagAdd,
         ("std.utf8", "encode") | ("std.string", "bytes") => Exact::Bytes,
         ("std.collection.array", "array_rest") => Exact::ArrayRest,
         ("std.collection.array", "array_slice") => Exact::ArraySlice,
@@ -2082,7 +2093,7 @@ impl<'a> Builder<'a> {
 
     fn is_bag(&self, t: TyId) -> bool {
         let ti = &self.e.g.tys[t.0 as usize];
-        &*ti.module == "std.bag" && &*ti.name == "Bag"
+        &*ti.module == "std.collection.bag" && &*ti.name == "Bag"
     }
 
     /// The sort a type term denotes, in `env`.
@@ -6210,10 +6221,25 @@ impl<'a> Builder<'a> {
         let rs = self.sort_of(&inner, &t)?;
         // Builtins with a meaning in the solver.
         match exact(self.e, d) {
+            // Of a list, the recursive definition over its datatype; of
+            // any other sequence, its body, as any function's.
             Some(Exact::BagOf) => {
+                if let (Some(Sort::Data(id, ps)), Some(xs)) = (tys.first(), vals.last()) {
+                    if Some(*id) == self.e.g.well_known.list {
+                        let elem = ps.first().cloned().unwrap_or(Sort::Int);
+                        let f = self.ensure_bag_of(&elem)?;
+                        return Ok((format!("({f} {xs})"), Sort::Bag(Box::new(elem))));
+                    }
+                }
+            }
+            Some(Exact::BagEmpty) => {
                 let elem = tys.first().cloned().unwrap_or(Sort::Int);
-                let f = self.ensure_bag_of(&elem)?;
-                return Ok((format!("({f} {})", vals.join(" ")), Sort::Bag(Box::new(elem))));
+                return Ok((format!("((as const (Array {} Int)) 0)", elem.render(self.e)), Sort::Bag(Box::new(elem))));
+            }
+            Some(Exact::BagAdd) => {
+                let elem = tys.first().cloned().unwrap_or(Sort::Int);
+                let (x, b) = (&vals[0], &vals[1]);
+                return Ok((format!("(store {b} {x} (+ (select {b} {x}) 1))"), Sort::Bag(Box::new(elem))));
             }
             Some(Exact::BagCount) => {
                 // A count is a `Nat`, as at a call of any function giving

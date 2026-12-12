@@ -3,7 +3,8 @@ module std.collection.list
 
 import std.core (Bool, Eq, Functor, Nat, Option, Ord, antisym, fmap, fmap_comp, fmap_id, le, not, size, total, trans)
 import std.seq (Seq, contains, len)
-import std.bag (Bag, sum)
+import std.collection.bag (Bag, sum)
+import std.collection.bag
 
 # An immutable singly linked list: `[]` or `x :: xs`.
 export enum List a : a~Type
@@ -101,10 +102,6 @@ fn list_drop n xs -> r : n~Nat, xs~List a, n <= Seq.len xs, r~List a, size r <= 
     match xs
         []        -> xs
         _ :: rest -> if n == 0 then xs else list_drop (n - 1) rest
-
-# The multiset of a list's elements.
-export fn bag xs -> b : Eq a, xs~List a, b~Bag a
-    __builtin
 
 # `f` applied to each element, in order. `f` is called only with elements
 # of `xs`, so it may assume `contains xs x`.
@@ -276,7 +273,7 @@ export lemma drop_append_past n xs ys : n~Nat, xs~List a, ys~List a, n >= len xs
 
 # The elements of `xs ++ ys` are those of `xs` and those of `ys`.
 export lemma bag_append xs ys : xs~List a, ys~List a
-    ensures bag (xs ++ ys) == sum (bag xs) (bag ys)
+    ensures bag.of (xs ++ ys) == sum (bag.of xs) (bag.of ys)
     proof
         match xs
             []        -> auto
@@ -305,7 +302,7 @@ export transparent fn sorted_as key xs -> r : Ord k, key~(a -> k), xs~List a, r~
 
 # `ys` is a rearrangement of `xs`: the same elements, as often.
 export transparent fn perm xs ys -> r : Eq a, xs~List a, ys~List a, r~Bool
-    bag xs == bag ys
+    bag.of xs == bag.of ys
 
 # ── Sorting ──────────────────────────────────────────────────────────────────
 # One stable merge sort, `sort_by`, in O(n log n) comparisons, proved to give

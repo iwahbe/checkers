@@ -14,7 +14,6 @@ replaces 7:15-7:15
   None               constructor     None  (of `Option`)
   Ok                 constructor     Ok x : x~a  (of `Result`)
   Some               constructor     Some x : x~a  (of `Option`)
-  Split              constructor     export record Split s : Seq s  (documented)
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
   View               constructor     export record View s  (documented)

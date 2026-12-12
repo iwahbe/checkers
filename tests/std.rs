@@ -81,26 +81,26 @@ fn missing_standard_library() {
 #[test]
 fn misnamed_standard_library_module() {
     let (std_dir, prog) = scratch("misnamed");
-    let bag = std_dir.join("bag.ck");
-    let s = std::fs::read_to_string(&bag).unwrap().replace("module std.bag", "module bag");
+    let bag = std_dir.join("collection").join("bag.ck");
+    let s = std::fs::read_to_string(&bag).unwrap().replace("module std.collection.bag", "module bag");
     std::fs::write(&bag, s).unwrap();
-    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.bag\n").unwrap();
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.collection.bag\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
     assert_eq!(out.status.code(), Some(1));
     let err = text(&out.stderr);
-    assert!(err.contains("error[E0223]: this file must declare `module std.bag`, because it is imported as `std.bag`"), "{err}");
-    assert!(err.contains(" --> <std>/bag.ck:"), "{err}");
+    assert!(err.contains("error[E0223]: this file must declare `module std.collection.bag`, because it is imported as `std.collection.bag`"), "{err}");
+    assert!(err.contains(" --> <std>/collection/bag.ck:"), "{err}");
 }
 
 #[test]
 fn builtin_without_implementation() {
     let (std_dir, prog) = scratch("builtin");
-    append(&std_dir.join("bag.ck"), "\nexport fn twice b -> c : b~Bag, c~Bag\n    __builtin\n");
-    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.bag\n").unwrap();
+    append(&std_dir.join("collection").join("bag.ck"), "\nexport fn twice b -> c : b~Bag, c~Bag\n    __builtin\n");
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.collection.bag\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
     assert_eq!(out.status.code(), Some(1));
     let err = text(&out.stderr);
-    assert!(err.contains("error[E0361]: the runtime has no builtin `std.bag.twice`"), "{err}");
+    assert!(err.contains("error[E0361]: the runtime has no builtin `std.collection.bag.twice`"), "{err}");
     assert!(err.contains("help: add it to `rt/src/builtins/bag.rs`, or give `twice` a body in Checkers"), "{err}");
 }
 

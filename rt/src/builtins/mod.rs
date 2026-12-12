@@ -30,7 +30,6 @@ pub mod utf8;
 pub mod chars;
 pub mod decimal;
 pub mod bag;
-pub mod list;
 pub mod cown;
 pub mod future;
 pub mod array;
@@ -56,7 +55,6 @@ pub const MODULES: &[&[Builtin]] = &[
     chars::TABLE,
     decimal::TABLE,
     bag::TABLE,
-    list::TABLE,
     cown::TABLE,
     future::TABLE,
     array::TABLE,
@@ -77,8 +75,9 @@ pub fn keeps_types(name: &str) -> bool {
 
 /// Builtins called through their wrapper function, which owns its
 /// arguments, so they can update an unshared argument in place (#624):
-/// setting an element, and moving a slice forward (`Seq`'s `uncons`).
-pub const OWNING: &[&str] = &["ckb_array_set", "ckb_array_rest", "ckb_string_rest"];
+/// setting an element, moving a slice forward (`Seq`'s `uncons`), and
+/// adding a value to a bag (`bag.of`).
+pub const OWNING: &[&str] = &["ckb_array_set", "ckb_array_rest", "ckb_string_rest", "ckb_bag_add"];
 
 /// Builtins that compute a value and nothing else, and can't fail where
 /// they are called (their callers establish their preconditions first):

@@ -1,4 +1,4 @@
-//! Builtins of multisets (`std.bag`).
+//! Builtins of multisets (`std.collection.bag`).
 
 #[allow(unused_imports)]
 use super::*;
@@ -6,8 +6,10 @@ use std::cmp::Ordering;
 
 /// Each builtin: its standard-library name, symbol and function.
 pub const TABLE: &[Builtin] = &[
-    ("std.bag.count", "ckb_bag_count", ckb_bag_count),
-    ("std.bag.sum", "ckb_bag_sum", ckb_bag_sum),
+    ("std.collection.bag.count", "ckb_bag_count", ckb_bag_count),
+    ("std.collection.bag.sum", "ckb_bag_sum", ckb_bag_sum),
+    ("std.collection.bag.empty", "ckb_bag_empty", ckb_bag_empty),
+    ("std.collection.bag.add", "ckb_bag_add", ckb_bag_add),
 ];
 
 /// `a`'s place among `b`'s: the runtime error `==` would give if they
@@ -33,8 +35,31 @@ fn merged(mut es: Vec<crate::obj::BagEntry>) -> W {
     new_obj(Obj::Bag(out))
 }
 
-builtin!(ckb_bag_of, |a| {
-    merged(list_items(a[0]).into_iter().map(|v| crate::obj::BagEntry { value: dup(v), count: 1 }).collect())
+// The bag of no values.
+builtin!(ckb_bag_empty, |_a| new_obj(Obj::Bag(Vec::new())));
+
+// `add x b`: `b` with one more `x`, kept in order. Called through its
+// wrapper, which owns its arguments (`OWNING`): a bag nothing else refers
+// to is updated in place, so `of` builds a sequence's bag in one bag.
+builtin!(ckb_bag_add, |a| {
+    let (x, b) = (a[0], a[1]);
+    let Some(Obj::Bag(bag)) = obj(b) else { bug("`bag.add` needs a bag") };
+    let at = bag.binary_search_by(|e| order(e.value, x));
+    if unique(b) {
+        // Only this reference: no one sees the bag change.
+        let Some(Obj::Bag(bag)) = (unsafe { obj_mut(b) }) else { unreachable!() };
+        match at {
+            Ok(i) => bag[i].count += 1,
+            Err(i) => bag.insert(i, crate::obj::BagEntry { value: dup(x), count: 1 }),
+        }
+        return dup(b);
+    }
+    let mut out = bag.clone();
+    match at {
+        Ok(i) => out[i].count += 1,
+        Err(i) => out.insert(i, crate::obj::BagEntry { value: dup(x), count: 1 }),
+    }
+    new_obj(Obj::Bag(out))
 });
 
 builtin!(ckb_bag_count, |a| match obj(a[1]) {
