@@ -3,7 +3,7 @@ error[E0450]: `auto` cannot prove `lookup key (insert key d m) == Some d`
    |
 83 |         auto
    |         ^^^^ the goal here
-   = note: `lookup` is sealed in `std.map`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   = note: `lookup` is sealed in `std.collection.map`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: split into cases with `match`, or add facts with `have`
 
 error[E0450]: cannot prove `lo <= hi`, required to call `map.range`

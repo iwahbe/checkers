@@ -2,14 +2,14 @@ $ ckc doc tests/doc/reexport/api.ck
 -- stdout
 {"kind":"module","name":"api","doc":"The package's interface: what the other modules declare, re-exported.","public":true}
 {"kind":"import","module":"shape","as":"shape","names":["twice","Radius","size_of"],"reexport":"export"}
-{"kind":"import","module":"std.list","as":"list","names":["map"],"reexport":"export"}
+{"kind":"import","module":"std.collection.list","as":"list","names":["map"],"reexport":"export"}
 {"kind":"import","module":"extra","as":"extra","names":[],"reexport":"export"}
 {"kind":"import","module":"shape","as":"shape","names":["hidden"],"reexport":"internal"}
 {"kind":"decl","what":"fn","name":"more","line":10,"signature":"export fn more n -> m : n~Nat, m~Nat","doc":"One more than twice `n`.","items":[]}
 {"kind":"decl","what":"fn","name":"twice","line":4,"from":"shape","signature":"export fn twice n -> m : n~Nat, m~Nat,\n                         m == n + n","doc":"Twice `n`; [half] undoes it. A link in a declaration's description\nresolves in its own module, wherever it is documented.","items":[]}
 {"kind":"decl","what":"record","name":"Radius","line":4,"from":"shape","signature":"export record Radius","doc":"A circle's radius.","items":[{"name":"r","signature":"r~Nat","doc":"Its length."}]}
 {"kind":"decl","what":"fn","name":"size_of","line":4,"from":"shape","class":"Sized","signature":"fn size_of x -> n : x~a, n~Nat","doc":"The size of `x`.","items":[]}
-{"kind":"decl","what":"fn","name":"map","line":5,"from":"std.list","signature":"export transparent fn map f xs -> ys : f~(x~a -> b, contains xs x), xs~List a, ys~List b","doc":"`f` applied to each element, in order. `f` is called only with elements\nof `xs`, so it may assume `contains xs x`.","items":[]}
+{"kind":"decl","what":"fn","name":"map","line":5,"from":"std.collection.list","signature":"export transparent fn map f xs -> ys : f~(x~a -> b, contains xs x), xs~List a, ys~List b","doc":"`f` applied to each element, in order. `f` is called only with elements\nof `xs`, so it may assume `contains xs x`.","items":[]}
 {"kind":"decl","what":"fn","name":"square_area","line":6,"from":"extra","signature":"export fn square_area s -> n : s~Nat, n~Nat","doc":"A square's area.","items":[]}
 -- stderr
 -- exit 0

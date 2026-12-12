@@ -16,6 +16,7 @@ replaces 11:26-11:26
   None               constructor     None  (of `Option`)
   Ok                 constructor     Ok x : x~a  (of `Result`)
   Some               constructor     Some x : x~a  (of `Option`)
+  Split              constructor     export record Split s : Seq s  (documented)
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
   View               constructor     export record View s  (documented)
@@ -45,7 +46,7 @@ replaces 11:26-11:26
   left_id            lemma           lemma left_id x k : x~a, k~(a -> m b)  (documented)
   len                function        transparent fn len xs -> n : xs~s, n~Nat  (documented)
   len_uncons         lemma           lemma len_uncons xs : xs~s  (documented)
-  list               module          module std.list
+  list               module          module std.collection.list
   map2               function        fn map2 g fa fb -> r : g~(a -> b -> c), fa~f a, fb~f b, r~f c  (documented)
   map2_assoc         lemma           lemma map2_assoc g h fa fb fc : g~(a -> b -> d), h~(d -> c -> e), fa~f a, fb~f b, fc~f c  (documented)
   map2_bind          lemma           lemma map2_bind g ma mb : g~(a -> b -> c), ma~m a, mb~m b  (documented)
@@ -60,7 +61,7 @@ replaces 11:26-11:26
   right_id           lemma           lemma right_id mx : mx~m a  (documented)
   sequence           function        export fn sequence xs -> r : Applicative m, Seq s, xs~s, Seq.Elem s == m b, r~m (List b)  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
-  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Split s  (documented)
   split_at           function        fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),  (documented)
   split_until        function        export fn split_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),  (documented)
   split_while        function        export fn split_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),  (documented)
@@ -108,7 +109,7 @@ replaces 17:14-17:14
   funext             lemma           export lemma funext k1 k2 : k1~(a -> b), k2~(a -> b), same: forall x : x~a, k1 x == k2 x  (documented)
   left_id            lemma           lemma left_id x k : x~a, k~(a -> m b)  (documented)
   len_uncons         lemma           lemma len_uncons xs : xs~s  (documented)
-  list               module          module std.list
+  list               module          module std.collection.list
   map2_assoc         lemma           lemma map2_assoc g h fa fb fc : g~(a -> b -> d), h~(d -> c -> e), fa~f a, fb~f b, fc~f c  (documented)
   map2_bind          lemma           lemma map2_bind g ma mb : g~(a -> b -> c), ma~m a, mb~m b  (documented)
   map2_pure          lemma           lemma map2_pure f g x y : f~ghost (Type -> Type), g~(a -> b -> c), x~a, y~b  (documented)
@@ -142,6 +143,7 @@ replaces 23:9-23:9
   None               constructor     None  (of `Option`)
   Ok                 constructor     Ok x : x~a  (of `Result`)
   Some               constructor     Some x : x~a  (of `Option`)
+  Split              constructor     export record Split s : Seq s  (documented)
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
   View               constructor     export record View s  (documented)
@@ -171,7 +173,7 @@ replaces 23:9-23:9
   left_id            lemma           lemma left_id x k : x~a, k~(a -> m b)  (documented)
   len                function        transparent fn len xs -> n : xs~s, n~Nat  (documented)
   len_uncons         lemma           lemma len_uncons xs : xs~s  (documented)
-  list               module          module std.list
+  list               module          module std.collection.list
   map2               function        fn map2 g fa fb -> r : g~(a -> b -> c), fa~f a, fb~f b, r~f c  (documented)
   map2_assoc         lemma           lemma map2_assoc g h fa fb fc : g~(a -> b -> d), h~(d -> c -> e), fa~f a, fb~f b, fc~f c  (documented)
   map2_bind          lemma           lemma map2_bind g ma mb : g~(a -> b -> c), ma~m a, mb~m b  (documented)
@@ -186,7 +188,7 @@ replaces 23:9-23:9
   right_id           lemma           lemma right_id mx : mx~m a  (documented)
   sequence           function        export fn sequence xs -> r : Applicative m, Seq s, xs~s, Seq.Elem s == m b, r~m (List b)  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
-  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Split s  (documented)
   split_at           function        fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),  (documented)
   split_until        function        export fn split_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),  (documented)
   split_while        function        export fn split_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),  (documented)

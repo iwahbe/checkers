@@ -1,7 +1,9 @@
 # parse.ck — values read from the front of a sequence of tokens.
 module std.parse
 
-import std.core (Bool, Eq, Int, List, Option, Result, Seq, Unit, size)
+import std.core (Bool, Eq, Int, Option, Result, Unit, size)
+import std.seq (Seq)
+import std.collection.list (List)
 
 # An element of a sequence, read as a token of type `t`: `token x Int`.
 # A type of tokens has an instance that reads its own values as they are.

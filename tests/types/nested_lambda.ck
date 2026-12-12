@@ -1,6 +1,6 @@
 module nested_lambda
 
-import std.list
+import std.collection.list
 
 fn shift xs i -> r : xs~List Int, i~Int, r~Int
     match xs

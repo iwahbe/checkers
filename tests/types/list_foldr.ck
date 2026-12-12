@@ -4,7 +4,7 @@ module list_foldr
 # a string's characters come out in order. Proofs know its value on `[]`
 # and on `x :: rest`, and reason about it by induction.
 
-import std.list
+import std.collection.list
 
 check list.foldr (\c acc -> c :: acc) [] "abc" == [c'a', c'b', c'c']
 

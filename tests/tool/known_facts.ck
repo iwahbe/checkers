@@ -5,7 +5,7 @@ module known_facts
 # function is proved first, on demand, so that it can run while the module
 # is checked.
 
-import std.array
+import std.collection.array
 
 fn under_count a -> r : a~Nat, a < count 7 (array.repeat 256 7), r~Nat
     a

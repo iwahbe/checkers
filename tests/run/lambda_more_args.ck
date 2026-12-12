@@ -7,7 +7,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
-import std.list
+import std.collection.list
 
 fn apply3 f x y z -> r : f~(Int -> Int -> Int -> Int), x~Int, y~Int, z~Int, r~Int
     f x y z

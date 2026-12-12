@@ -6,7 +6,7 @@ module own_known_cycle
 # can't be computed then. That is no error, but `by_constant` must then prove
 # its result a `Nat`, and the prover doesn't see `count`'s value.
 
-import std.array
+import std.collection.array
 
 let LIMIT = outer 6
 

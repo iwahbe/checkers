@@ -15,7 +15,7 @@ import std.proc
 import std.string (debug)
 import std.string
 import std.bytes
-import std.list
+import std.collection.list
 import fmt
 import lsp
 import doc

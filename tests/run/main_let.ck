@@ -5,7 +5,7 @@ module main_let
 
 import std.system (System, ExitCode)
 import std.io (Io)
-import std.list
+import std.collection.list
 import std.terminal
 import std.string (debug)
 

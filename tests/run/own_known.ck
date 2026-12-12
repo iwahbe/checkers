@@ -11,7 +11,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.string (debug)
 import std.terminal (Term)
-import std.array
+import std.collection.array
 
 fn size k -> r : k~Nat, r~Nat
     count 7 (array.repeat k 7)

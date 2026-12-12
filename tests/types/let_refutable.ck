@@ -1,6 +1,6 @@
 module let_refutable
 
-import std.list
+import std.collection.list
 
 # A `let`'s pattern, like a `match`, covers the values that can occur
 # (#633): cases the facts in scope rule out needn't be handled. One that

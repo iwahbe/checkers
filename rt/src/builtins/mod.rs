@@ -30,6 +30,7 @@ pub mod utf8;
 pub mod chars;
 pub mod decimal;
 pub mod bag;
+pub mod list;
 pub mod cown;
 pub mod future;
 pub mod array;
@@ -55,6 +56,7 @@ pub const MODULES: &[&[Builtin]] = &[
     chars::TABLE,
     decimal::TABLE,
     bag::TABLE,
+    list::TABLE,
     cown::TABLE,
     future::TABLE,
     array::TABLE,
@@ -66,11 +68,11 @@ pub const MODULES: &[&[Builtin]] = &[
     hint::TABLE,
 ];
 
-/// Builtins that get their type parameters' words: `std.array`'s, as
+/// Builtins that get their type parameters' words: `std.collection.array`'s, as
 /// element layouts (#624); `debug` and `size`, as their type's descriptor
 /// (#170, §5.3).
 pub fn keeps_types(name: &str) -> bool {
-    name.starts_with("std.array.") || name == "std.string.debug" || name == "std.core.size"
+    name.starts_with("std.collection.array.") || name == "std.string.debug" || name == "std.core.size"
 }
 
 /// Builtins called through their wrapper function, which owns its

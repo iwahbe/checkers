@@ -4,7 +4,7 @@
 # proved, not given up on.
 module recursion_under_call
 
-import std.list
+import std.collection.list
 
 fn above k xs -> r : k~Nat, xs~List Int, r~List Int
     match xs

@@ -1,6 +1,6 @@
 module class_type_base_param
 
-import std.list
+import std.collection.list
 
 # A base type may name the class's parameter: at each instance it is the
 # instance's type.

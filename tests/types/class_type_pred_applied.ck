@@ -1,6 +1,6 @@
 module class_type_pred_applied
 
-import std.list
+import std.collection.list
 
 # A predicate on a class's type that passes the class's parameter is
 # checked at an instance for a type with parameters (`Box b`): the

@@ -4,7 +4,7 @@
 # body is a constant's.
 module post_in_field
 
-import std.array
+import std.collection.array
 
 record Box
     xs~Array Nat

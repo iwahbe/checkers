@@ -1,59 +1,59 @@
 error[E0450]: `auto` cannot prove `len (string.bytes s) == len s.bytes + 1`
-  --> prover_knows.ck:16:9
+  --> prover_knows.ck:17:9
    |
-16 |         auto
+17 |         auto
    |         ^^^^ the goal here
    = note: counterexample: s = "\u{2}"
    = help: split into cases with `match`, or add facts with `have`
 
 error[E0450]: `auto` cannot prove `len (utf8.encode s) == len s.bytes + 1`
-  --> prover_knows.ck:22:9
+  --> prover_knows.ck:23:9
    |
-22 |         auto
+23 |         auto
    |         ^^^^ the goal here
    = note: counterexample: s = "\u{2}"
    = help: split into cases with `match`, or add facts with `have`
 
 error[E0450]: `auto` cannot prove `bytes.matches_at src 0 w`
-  --> prover_knows.ck:28:9
+  --> prover_knows.ck:29:9
    |
-28 |         auto
+29 |         auto
    |         ^^^^ the goal here
    = note: counterexample: src = b"", w = b"\t"
    = help: split into cases with `match`, or add facts with `have`
 
-error[E0450]: `auto` cannot prove `bag.count 0 (bag.of xs) == 1`
-  --> prover_knows.ck:34:9
+error[E0450]: `auto` cannot prove `bag.count 0 (list.bag xs) == 1`
+  --> prover_knows.ck:35:9
    |
-34 |         auto
+35 |         auto
    |         ^^^^ the goal here
    = note: counterexample: xs = []
    = help: split into cases with `match`, or add facts with `have`
 
 error[E0450]: `auto` cannot prove `bytes.slice (string.bytes s) 0 1 == b"a"`
-  --> prover_knows.ck:40:9
+  --> prover_knows.ck:41:9
    |
-40 |         auto
+41 |         auto
    |         ^^^^ the goal here
    = note: facts in scope: `(len s.bytes) >= 2`
    = note: `bytes.slice` is built into `std.bytes`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: split into cases with `match`, or add facts with `have`
 
 error[E0450]: `auto` cannot prove `bytes.slice b 0 1 == b"a"`
-  --> prover_knows.ck:46:9
+  --> prover_knows.ck:47:9
    |
-46 |         auto
+47 |         auto
    |         ^^^^ the goal here
    = note: facts in scope: `(len b) >= 2`
    = note: `bytes.slice` is built into `std.bytes`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: split into cases with `match`, or add facts with `have`
 
 error[E0450]: `auto` cannot prove `valid_utf8 b`
-  --> prover_knows.ck:52:9
+  --> prover_knows.ck:53:9
    |
-52 |         auto
+53 |         auto
    |         ^^^^ the goal here
-   = note: `valid_utf8` is built into `std.core`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   = note: `valid_utf8` is built into `std.string`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: split into cases with `match`, or add facts with `have`
 
 prover_knows.ck: 7 errors, 0 warnings

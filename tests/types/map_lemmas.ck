@@ -1,14 +1,14 @@
-# `std.map`'s lemmas, used from outside the module, where its functions are
+# `std.collection.map`'s lemmas, used from outside the module, where its functions are
 # sealed: the value at a key after each function, counts through `Seq.len`,
 # the order of `list.from`, and `ext`, by which maps with the same values at
 # the same keys are equal, whatever order they were put in; and `range`,
 # whose bounds must be in order.
 module map_lemmas
 
-import std.list
-import std.map (Map, insert, remove, lookup, has)
-import std.map
-import std.set
+import std.collection.list
+import std.collection.map (Map, insert, remove, lookup, has)
+import std.collection.map
+import std.collection.set
 
 lemma found key d m : key~k, d~v, m~Map k v
     ensures lookup key (insert key d m) == Some d

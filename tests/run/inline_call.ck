@@ -12,7 +12,7 @@ import std.io (Io)
 import std.terminal
 import std.terminal (Term)
 import std.string (debug)
-import std.list
+import std.collection.list
 
 fn smaller x y -> r : Ord a, x~a, y~a, r~a
     if x <= y then x else y

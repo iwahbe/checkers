@@ -6,7 +6,6 @@ use std::cmp::Ordering;
 
 /// Each builtin: its standard-library name, symbol and function.
 pub const TABLE: &[Builtin] = &[
-    ("std.bag.of", "ckb_bag_of", ckb_bag_of),
     ("std.bag.count", "ckb_bag_count", ckb_bag_count),
     ("std.bag.sum", "ckb_bag_sum", ckb_bag_sum),
 ];

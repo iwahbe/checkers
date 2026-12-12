@@ -5,7 +5,7 @@ module class_alias_recursive
 # signature must promise they are of the alias, by its type (`Tree Nat`)
 # or, for a list, with `list.all`. `Bare`'s and `Loose`'s don't.
 
-import std.list
+import std.collection.list
 
 enum Tree a : a~Type
     Leaf

@@ -6,7 +6,7 @@ error[E0450]: cannot prove `r`, the postcondition of `by_operator`
 9 |     x <= y
   |     ------ the value returned
   = note: facts in scope: `(len x.bytes) < (len y.bytes)`
-  = note: `<=`, `<`, `>=` and `>` on `String` use a private function of `std.core`, built into it: that function's signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
+  = note: `<=`, `<`, `>=` and `>` on `String` use a private function of `std.string`, built into it: that function's signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0450]: cannot prove `r`, the postcondition of `apart`

@@ -6,7 +6,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal
-import std.list
+import std.collection.list
 import std.string (debug)
 
 fn build n -> r : n~Nat, r~List Nat

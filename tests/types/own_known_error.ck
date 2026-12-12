@@ -5,7 +5,7 @@ module own_known_error
 # `WRONG` isn't known (running `wrong 6` would give 4), and `by_constant`
 # can't use its value.
 
-import std.array
+import std.collection.array
 
 fn wrong k -> r : k~Nat, r~Int, r != 4
     count 7 (array.repeat k 7) - 2

@@ -4,7 +4,7 @@ module known_facts
 # function is sealed: a caller proves a bound written as such a call without
 # testing it.
 
-import std.array
+import std.collection.array
 import known.limits
 
 fn under_count a -> r : a~Nat, a < count 7 (array.repeat 256 7), r~Nat

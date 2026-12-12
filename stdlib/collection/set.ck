@@ -1,5 +1,5 @@
 # set.ck — sorted sets, uniquely represented.
-# A set is a treap (`std.treap`) of its elements, each with the value `()`:
+# A set is a treap (`std.collection.treap`) of its elements, each with the value `()`:
 # a search tree by `Ord` and a heap by priority, where an element `x`'s
 # priority is `(hash x, x)`. Different elements have different priorities,
 # so the elements alone decide the tree's shape, and `==`, which compares
@@ -9,15 +9,18 @@
 # that don't depend on the hash (Seidel and Aragon, *Randomized search
 # trees*, 1996; Blelloch and Reid-Miller, *Fast set operations using
 # treaps*, 1998).
-module std.set
+module std.collection.set
 
-import std.core (Bool, Eq, List, Option, Ord, Seq, String, Unit, contains, not, refl, size, total)
+import std.core (Bool, Eq, Option, Ord, Unit, not, refl, size, total)
+import std.seq (Seq, contains)
+import std.collection.list (List)
+import std.string (String)
 import std.hash (Hash)
-import std.list
+import std.collection.list
 import std.string (Debug, debug)
 import std.string as string
-import std.treap (Tree)
-import std.treap
+import std.collection.treap (Tree)
+import std.collection.treap
 
 # A set of values of type `a`, in their order. Built only by this module's
 # functions, from trees of its elements.

@@ -7,7 +7,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
-import std.array
+import std.collection.array
 
 fn wide n -> r : n~Nat, r~Int
     n * 10000000 - 70000

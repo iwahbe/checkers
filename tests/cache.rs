@@ -269,7 +269,7 @@ fn proved_on_demand_once() {
     let dir = scratch("early");
     std::fs::write(
         dir.join("early.ck"),
-        "module early\n\nimport std.array\n\nfn size k -> r : k~Nat, r~Int\n    let n = array.count 7 (array.repeat k 7)\n    if n >= 1 then array.count 7 (array.repeat (n - 1) 7) - 3 else 0\n\nlet SIZE = size 9\n\nfn by_constant k -> r : k~Int, r~Nat\n    if k < 0 then SIZE else 0\n",
+        "module early\n\nimport std.collection.array\n\nfn size k -> r : k~Nat, r~Int\n    let n = array.count 7 (array.repeat k 7)\n    if n >= 1 then array.count 7 (array.repeat (n - 1) 7) - 3 else 0\n\nlet SIZE = size 9\n\nfn by_constant k -> r : k~Int, r~Nat\n    if k < 0 then SIZE else 0\n",
     )
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ckc")).args(["check", "--no-cache", "early.ck"]).env("CHECKERS_SMT_DUMP", "1").current_dir(&dir).output().unwrap();

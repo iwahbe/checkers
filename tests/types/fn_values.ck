@@ -4,7 +4,7 @@ module fn_values
 # (a parameter, a lambda using local variables, a function in a record) is a
 # value it can pass, apply and reason about.
 
-import std.list (map)
+import std.collection.list (map)
 
 # A lemma about `map` for any function, proved by induction.
 lemma map_keeps_length f xs : f~(a -> b), xs~List a

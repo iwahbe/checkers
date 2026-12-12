@@ -13,7 +13,7 @@ import std.files (Fs)
 import std.json (Json, Str, Num, Arr, Obj)
 import std.decimal
 import std.markdown
-import std.list
+import std.collection.list
 import std.string
 import std.string (debug)
 

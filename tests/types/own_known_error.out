@@ -5,7 +5,7 @@ error[E0450]: cannot prove `r != 4`, the postcondition of `wrong`
    |                                 ^^^^^^ promised here
 11 |     count 7 (array.repeat k 7) - 2
    |     ------------------------------ the value returned
-   = note: `array.repeat` is built into `std.array`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   = note: `array.repeat` is built into `std.collection.array`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0450]: cannot prove `r >= 0`, the postcondition of `by_constant`

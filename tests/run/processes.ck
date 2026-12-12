@@ -11,7 +11,7 @@ import std.proc (Streams, Spawned, Inherit, Pipe, Discard)
 import std.bytes
 import std.string (debug)
 import std.string
-import std.list
+import std.collection.list
 
 partial fn show_run program args input p term -> r : program~String, args~List String, input~Bytes,
                                                      p~Proc, term~Term, r~Io Unit

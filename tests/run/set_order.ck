@@ -1,4 +1,4 @@
-# Sets from `std.set`: built in different orders they are `==`, `debug`
+# Sets from `std.collection.set`: built in different orders they are `==`, `debug`
 # shows them in increasing order, sequence patterns and `foldl` walk them
 # from the smallest element, `take` and `drop` cut them into sets, and
 # `set.from` takes any sequence.
@@ -8,10 +8,10 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal
-import std.array
-import std.list
-import std.set (Set)
-import std.set
+import std.collection.array
+import std.collection.list
+import std.collection.set (Set)
+import std.collection.set
 import std.string (debug)
 
 fn show x term -> r : x~a, term~Term, r~Io Unit

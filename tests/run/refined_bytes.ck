@@ -9,7 +9,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.string (debug)
 import std.terminal
-import std.array
+import std.collection.array
 
 type Half = n~Nat, n * 2 < 512
 

@@ -1,6 +1,6 @@
 module type_eq_wanted
 
-import std.list
+import std.collection.list
 
 # Each use must meet the type equation: an unknown is solved by it, and a
 # type that doesn't meet it is refused.

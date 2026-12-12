@@ -3,7 +3,7 @@
 module joins
 
 import std.bytes
-import std.array
+import std.collection.array
 
 lemma join src i j k : src~Bytes, i~Nat, j~Nat, k~Nat, i <= j, j <= k, k <= len src
     ensures bytes.slice src i j ++ bytes.slice src j k == bytes.slice src i k

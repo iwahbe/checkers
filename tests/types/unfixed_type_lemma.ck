@@ -4,7 +4,7 @@ module unfixed_type_lemma
 # `\v -> Ok v`) may be any type, and is one type: the statement its proof
 # proves is the one `have` gives, so the induction goes through.
 
-import std.list
+import std.collection.list
 
 lemma by_have vs : vs~List Int
     ensures len (list.map (\v -> Ok v) vs) == len vs

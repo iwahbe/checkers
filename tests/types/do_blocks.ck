@@ -3,7 +3,7 @@
 # refinements of what a line binds.
 module do_blocks
 
-import std.list
+import std.collection.list
 
 fn digit c -> r : c~Int, r~Result String (n~Int, n < 10)
     if c < 10 then Ok c else Err "big"

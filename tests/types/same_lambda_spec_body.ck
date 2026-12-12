@@ -2,7 +2,7 @@
 # fact about a call given one is a fact about a call given the other.
 module same_lambda_spec_body
 
-import std.list
+import std.collection.list
 
 enum Kind
     Flag

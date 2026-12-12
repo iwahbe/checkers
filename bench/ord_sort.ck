@@ -9,7 +9,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.string (format, debug)
-import std.list
+import std.collection.list
 import std.hint (blackbox)
 
 # `n` numbers, scrambled.

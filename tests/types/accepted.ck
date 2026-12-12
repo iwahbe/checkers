@@ -2,7 +2,7 @@ module accepted
 
 # Everything in this file must type-check with no diagnostics.
 
-import std.list (map, reverse)
+import std.collection.list (map, reverse)
 
 enum Shape
     Circle r : r~Nat

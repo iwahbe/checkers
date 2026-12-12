@@ -47,7 +47,7 @@ fn append(path: &Path, more: &str) {
 fn edits_take_effect_without_rebuilding() {
     let (std_dir, prog) = scratch("edit");
     append(&std_dir.join("list.ck"), "\nexport fn second xs -> n : xs~List Nat, n~Nat\n    match xs\n        _ :: y :: _ -> y\n        _           -> 0\n");
-    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.list\n\ncheck list.second [1, 2, 3] == 2\n").unwrap();
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.collection.list\n\ncheck list.second [1, 2, 3] == 2\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(text(&out.stderr), "p.ck: 0 errors, 0 warnings\n");
@@ -149,7 +149,7 @@ fn a_standard_library_file_reports_once() {
 fn a_standard_library_partial_function() {
     let (std_dir, prog) = scratch("partial");
     append(&std_dir.join("list.ck"), "\nexport partial fn down n -> r : n~Nat, r~Nat\n    if n == 0 then 0 else down (n - 1)\n");
-    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.list\n\nfn total n -> r : n~Nat, r~Nat\n    list.down n\n").unwrap();
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.collection.list\n\nfn total n -> r : n~Nat, r~Nat\n    list.down n\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
@@ -323,7 +323,7 @@ fn an_internal_module_is_not_listed_outside_std() {
         "{err}"
     );
     assert!(err.contains("error[E0220]: unknown module `std.nothing`"), "{err}");
-    assert!(err.contains("std.set, std.shows,"), "{err}");
+    assert!(err.contains("std.collection.set, std.shows,"), "{err}");
     assert!(!err.contains("std.hidden,"), "{err}");
     assert!(err.contains("p.ck: 2 errors, 0 warnings"), "{err}");
 

@@ -8,7 +8,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
-import std.list
+import std.collection.list
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do

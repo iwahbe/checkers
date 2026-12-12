@@ -3,14 +3,10 @@
 # Values are counted by `==`, so the element type must be one `==` compares.
 module std.bag
 
-import std.core (Eq, List, Nat)
+import std.core (Eq, Nat)
 
 # A finite multiset of values of type `a`.
 export abstract enum Bag a : a~Type
-
-# The multiset of a list's elements.
-export fn of xs -> b : Eq a, xs~List a, b~Bag a
-    __builtin
 
 # How many of `b`'s values equal `x`.
 export fn count x b -> n : Eq a, x~a, b~Bag a, n~Nat

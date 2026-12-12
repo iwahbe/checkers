@@ -6,7 +6,7 @@ module parse_digit_first
 # number, and doesn't start with a digit.
 
 import std.parse (Parsable)
-import std.array
+import std.collection.array
 import std.char
 import std.string
 

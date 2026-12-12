@@ -1734,6 +1734,12 @@ pub const SYNTHETIC: u32 = 0xC000_0000;
 /// `Seq` for lists, arrays and strings use it: everywhere else `len` is
 /// `Seq.len`.
 pub const BUILTIN_LEN: &str = "builtin_len";
+/// The modules declaring the built-in sequence types, whose `Seq`
+/// instances use `BUILTIN_LEN`.
+pub const BUILTIN_LEN_MODULES: &[&str] = &["std.collection.array", "std.string"];
+/// The standard library's modules always loaded: they declare the
+/// well-known types (literals, sequence patterns, `main`'s signature).
+pub const CORE_MODULES: &[&str] = &["std.core", "std.seq", "std.collection.list", "std.collection.array", "std.string", "std.cown", "std.future", "std.system"];
 
 pub struct Failed;
 
@@ -2494,9 +2500,9 @@ impl Elab {
         let mut d = Diagnostic::error("E0201", format!("type mismatch: expected {what}, found a value of type `{a}`"), span)
             .with_label(format!("this is a value of type `{a}`"));
         let example = match n {
-            0 => Some(self.std_named("std.core", "Int")),
-            1 => Some(self.std_named("std.core", "Option")),
-            2 => Some(self.std_named("std.core", "Result")),
+            0 => Some(self.prelude_named("Int")),
+            1 => Some(self.prelude_named("Option")),
+            2 => Some(self.prelude_named("Result")),
             _ => None,
         };
         let such = example.map(|x| format!(", such as `{x}`")).unwrap_or_default();
@@ -2615,7 +2621,7 @@ impl Elab {
                 }
             }
             if os.len() == 1 && os[0].1.arity > 0 {
-                p += &format!(", a type constructor like `{}`", self.std_named("std.core", "List"));
+                p += &format!(", a type constructor like `{}`", self.prelude_named("List"));
             }
             parts.push(p);
         }
@@ -4760,7 +4766,7 @@ impl Elab {
                     _ => quote(&self.g, d.lvl, &t),
                 };
                 let shown = crate::core::show_marked(&self.g, &d.names.scope(), &shown_tm);
-                let s = |n: &str| self.std_named("std.core", n);
+                let s = |n: &str| self.prelude_named(n);
                 let need = match d.kind {
                     OpClass::Numeric => format!("numbers (`{}` or `{}`)", s("Nat"), s("Int")),
                     OpClass::Ordered => format!("numbers (`{}` or `{}`) to compare", s("Nat"), s("Int")),
@@ -4803,7 +4809,7 @@ impl Elab {
                         (Some(c), None) => format!(
                             "`{shown}` is a type of its own, not a number: {} on it needs the clause `{} {arg}`, in the signature or on the class's type",
                             d.what,
-                            self.std_named("std.core", c)
+                            self.prelude_named(c)
                         ),
                         (None, None) => format!("`{shown}` is a type of its own, not a number: reach a number through its class's functions"),
                     });
@@ -4885,7 +4891,7 @@ pub fn check_module_at(name_hint: &str, file: &SourceFile, m: &ast::Module, dir:
         e.index_of = Some(name.clone());
     }
     // Core stdlib modules are always loaded: they define well-known types.
-    for core in ["std.core", "std.cown", "std.future", "std.system"] {
+    for core in CORE_MODULES {
         e.load_stdlib(core);
     }
     e.index_of = Some(name.clone());

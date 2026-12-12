@@ -4,7 +4,7 @@ module computed_type_known
 # computes, to the prover too: a call's known arguments are put into its
 # parameter and result types, wherever the computed type is in them.
 
-import std.array
+import std.collection.array
 
 fn pick b -> t : b~Bool, t~Type
     if b then U8 else Int

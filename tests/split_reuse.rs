@@ -23,7 +23,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
-import std.list
+import std.collection.list
 import std.hint (blackbox)
 
 fn ones n -> r : n~Nat, r~List Int

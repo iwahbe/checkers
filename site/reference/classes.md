@@ -522,7 +522,7 @@ The module checks the instance against the fields: a field whose type doesn't co
 | `Ord a` | `le`; lemmas `trans`, `total`, `antisym` | `Int` (and so `Nat`, `Char` and the fixed-width numbers), `Bool` (`False` first), `String` (by scalar values), `List a` (lexicographic), `Option a` (`None` first), `Size a` (by size) |
 | `Add a`, `Sub a`, `Mul a`, `Neg a` | `add`, `sub`, `mul`, `neg` | `Int` |
 | `Monoid a` | `zero`; lemmas `assoc`, `zero_add`, `add_zero` | `Int` |
-| `Functor f` | `fmap`; lemmas `fmap_id`, `fmap_comp` | `List`, `Option`, `Result e`; `Array` in `std.array`; `Io` and `IoResult e` in `std.io` |
+| `Functor f` | `fmap`; lemmas `fmap_id`, `fmap_comp` | `List`, `Option`, `Result e`; `Array` in `std.collection.array`; `Io` and `IoResult e` in `std.io` |
 | `Applicative f : Functor f` | `pure`, `map2`; lemmas `map2_pure`, `map2_pure_left`, `map2_pure_right`, `map2_assoc` | `Io`, `IoResult e`, `Option`, `Result e`, `List` |
 | `Monad m : Applicative m` | `bind`; lemmas `left_id`, `right_id`, `assoc` (as `Monad.assoc`), `map2_bind`; what a [`do` block](expressions.md#do-blocks) joins | `Io`, `IoResult e`, `Option`, `Result e`, `List` |
 | `Seq s` | the type `Elem`; `uncons`, `len`, `at_least`, `split_at`, `contains`, `count`; lemmas `len_uncons`, `contains_uncons`, `count_uncons` | `List a`, `Array a` (and so `Bytes`), `String` (its characters); [sequence patterns](patterns.md#sequence-patterns) use it |

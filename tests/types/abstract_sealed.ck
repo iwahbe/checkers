@@ -3,7 +3,7 @@
 # exports.
 module abstract_sealed
 
-import std.list
+import std.collection.list
 import sealed.tx (Tx, State, begin, commit)
 
 fn build -> t : t~Tx

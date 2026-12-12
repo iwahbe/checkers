@@ -19,7 +19,7 @@ import std.json (Json, Null, Bool, Num, Str, Arr, Obj)
 import std.string
 import std.string (Digits)
 import std.bytes
-import std.list
+import std.collection.list
 import ck.jsonrpc (Incoming, Message, Malformed, Closed)
 import ck.jsonrpc as rpc
 import ck.text (as_string)

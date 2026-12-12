@@ -353,10 +353,16 @@ impl Elab {
                         format!("no file `{file}` in package `{pkg}`")
                     };
                     let d = Diagnostic::error("E0220", format!("unknown module `{written}`"), imp.path.span).with_label(label);
-                    if super::stdlib::source(&format!("std.{written}")).is_some() {
-                        d.with_help(format!("the standard library's modules are under `std`: `import std.{written}`"))
+                    // The standard library's module of that name, or ending
+                    // with it (`list` is `std.collection.list`).
+                    let found = if super::stdlib::source(&format!("std.{written}")).is_some() {
+                        Some(format!("std.{written}"))
                     } else {
-                        d
+                        super::stdlib::modules().into_iter().find(|m| m.ends_with(&format!(".{written}")))
+                    };
+                    match found {
+                        Some(m) => d.with_help(format!("the standard library's modules are under `std`: `import {m}`")),
+                        None => d,
                     }
                 };
                 self.err(d);
@@ -929,15 +935,14 @@ impl Elab {
                 DeclKind::Alias { name, .. } => {
                     let id = self.new_def(&name.name);
                     self.declare(name, true, Sym::Def(id), vis);
+                    if self.cur == "std.collection.array" && name.name == "Bytes" {
+                        self.g.well_known.bytes = Some(id);
+                    }
                     if self.cur == "std.core" {
                         use checkers_rt::array::Layout;
                         let layout = match name.name.as_str() {
                             "Nat" => {
                                 self.g.well_known.nat = Some(id);
-                                None
-                            }
-                            "Bytes" => {
-                                self.g.well_known.bytes = Some(id);
                                 None
                             }
                             "Unit" => {
@@ -977,10 +982,10 @@ impl Elab {
             };
             ids.push(id);
         }
-        // The built-in length, which `std.core`'s instances of `Seq` give
-        // as their `len`; private to it.
-        if self.cur == "std.core" {
-            let me = self.modules.get_mut("std.core").unwrap();
+        // The built-in length, which the `Seq` instances of the built-in
+        // sequence types give as their `len`; private to their modules.
+        if super::BUILTIN_LEN_MODULES.contains(&self.cur.as_str()) {
+            let me = self.modules.get_mut(&self.cur).unwrap();
             me.values.insert(super::BUILTIN_LEN.into(), Sym::Len);
         }
         ids
@@ -996,10 +1001,10 @@ impl Elab {
                 wk.true_con = ctors.get(1).copied();
             }
             ("std.core", "Int") => wk.int = Some(tid),
-            ("std.core", "String") => wk.string = Some(tid),
-            ("std.core", "Array") => wk.array = Some(tid),
+            ("std.string", "String") => wk.string = Some(tid),
+            ("std.collection.array", "Array") => wk.array = Some(tid),
             ("std.core", "Size") => wk.size = Some(tid),
-            ("std.core", "List") => {
+            ("std.collection.list", "List") => {
                 wk.list = Some(tid);
                 wk.nil = ctors.first().copied();
                 wk.cons = ctors.get(1).copied();
@@ -1114,7 +1119,7 @@ impl Elab {
             let plural = if params.len() == 1 { "" } else { "s" };
             wrong.push(format!("it takes {} parameter{plural}, not 2", params.len()));
         } else {
-            let shown_args = format!("{} {}", self.std_named("std.core", "List"), self.std_named("std.core", "Bytes"));
+            let shown_args = format!("{} {}", self.prelude_named("List"), self.prelude_named("Bytes"));
             let shown_system = self.std_named("std.system", "System");
             for ((name, have), (want, shown)) in params.iter().zip([(args, shown_args.as_str()), (system, shown_system.as_str())]) {
                 if unify(&self.g, lvl, &want, have).is_err() {
@@ -1287,7 +1292,7 @@ impl Elab {
                 let shown = self.show_written(cx, &ty);
                 self.err(
                     Diagnostic::error("E0202", format!("expected a type, found a value of type `{shown}`"), e.span)
-                        .with_help(format!("after `~` write a type, such as `{}` or `{} {}`", self.std_named("std.core", "Nat"), self.std_named("std.core", "List"), self.std_named("std.core", "String"))),
+                        .with_help(format!("after `~` write a type, such as `{}` or `{} {}`", self.prelude_named("Nat"), self.prelude_named("List"), self.prelude_named("String"))),
                 );
                 (Tm::Error, Val::Error)
             }
@@ -2470,7 +2475,7 @@ impl Elab {
                             .with_help(format!("a recursive type can't hold a class's type at itself: the instance's type isn't known while `{name}` is checked; write that type in the field"))
                     } else if let Some(f) = self.param_holder(t, me, &self.g.tys[tid.0 as usize].params.clone(), n) {
                         Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, a parameter, which may use it in a negative position"), d.span)
-                            .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `{}`; `{f}` could be any type constructor, so nothing is known of how it uses its argument", self.std_named("std.core", "List")))
+                            .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `{}`; `{f}` could be any type constructor, so nothing is known of how it uses its argument", self.prelude_named("List")))
                     } else if let Some(f) = self.def_holder(t, me) {
                         let f = self.named_def(f);
                         Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, which may use it in a negative position"), d.span)
@@ -3110,7 +3115,7 @@ impl Elab {
                     if let Some(bad) = super::expr::negative_forall(e, true) {
                         self.err(
                             Diagnostic::error("E0289", "this `forall` would have to be assumed where the function is called", bad)
-                                .with_label(format!("a `forall` before `implies` or under `{}`", self.std_named("std.core", "not")))
+                                .with_label(format!("a `forall` before `implies` or under `{}`", self.prelude_named("not")))
                                 .with_help("make it a precondition of its own: `name: forall …`"),
                         );
                     }
@@ -3718,7 +3723,7 @@ impl Elab {
             if let Some(bad) = super::expr::negative_forall(ensures, true) {
                 self.err(
                     Diagnostic::error("E0289", "this lemma would have to show a `forall` false, which takes a value it fails for", bad)
-                        .with_label(format!("a `forall` before `implies` or under `{}`", self.std_named("std.core", "not")))
+                        .with_label(format!("a `forall` before `implies` or under `{}`", self.prelude_named("not")))
                         .with_help("conclude what holds of that value instead"),
                 );
             }

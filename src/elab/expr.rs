@@ -785,7 +785,7 @@ impl Elab {
                     self.err(
                         Diagnostic::error("E0407", format!("indexing would drop the array's other elements, and each is a resource (`{shown}`)"), e.span)
                             .with_label("indexing uses the whole array")
-                            .with_help(format!("keep the resources in a `{}` and take it apart with `match`, using each one", self.std_named("std.core", "List"))),
+                            .with_help(format!("keep the resources in a `{}` and take it apart with `match`, using each one", self.prelude_named("List"))),
                     );
                 }
                 let it = self.check(cx, i, &nat, false);
@@ -3435,7 +3435,7 @@ impl Elab {
     /// instance of it (or a dictionary of it is in scope) and isn't a
     /// built-in number.
     pub(super) fn operator_method(&self, cx: &Cx, class: &str, method: &str, ty: &Val) -> Option<DefId> {
-        let core = self.modules.get("std.core")?;
+        let core = self.modules.get(super::qualify::prelude_home(class))?;
         let Some(Sym::Ty(ctid)) = core.types.get(class).copied() else { return None };
         if !self.class_defs.contains_key(&ctid) {
             return None;
@@ -3942,7 +3942,7 @@ impl Elab {
                     let help = if self.is_action(&ty) {
                         "an action runs only where a `do` block joins it to the others: write `do` before this block's lines".to_string()
                     } else {
-                        format!("only calls returning `{}` can stand alone; write `let _ = …` to discard a value, or make it the block's last line", self.std_named("std.core", "Unit"))
+                        format!("only calls returning `{}` can stand alone; write `let _ = …` to discard a value, or make it the block's last line", self.prelude_named("Unit"))
                     };
                     self.err(Diagnostic::error("E0215", format!("this line produces {} `{shown}`, which would be thrown away", super::tyeq::article(&shown)), e.span).with_help(help));
                 }

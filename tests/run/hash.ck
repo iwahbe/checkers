@@ -6,9 +6,9 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal
-import std.array
-import std.list
-import std.set
+import std.collection.array
+import std.collection.list
+import std.collection.set
 import std.hash (Hash, hash)
 import std.string (debug)
 

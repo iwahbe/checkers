@@ -2,7 +2,7 @@ module prove
 
 # The prover's contract (SPEC §7): each kind of obligation, proved and not.
 
-import std.list
+import std.collection.list
 
 record Range
     lo~Nat

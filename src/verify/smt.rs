@@ -70,7 +70,7 @@ enum Exact {
     ArraySlice,
     /// `std.bytes.matches_at`: the Rust primitive, exactly.
     MatchesAt,
-    /// `std.array.set`: the elements before the one set, it, and those
+    /// `std.collection.array.set`: the elements before the one set, it, and those
     /// after.
     ArraySet,
     /// `std.core.size`: its definition, by its argument's sort (§5.3).
@@ -83,14 +83,14 @@ fn exact(e: &Elab, d: DefId) -> Option<Exact> {
         return None;
     }
     Some(match (&*info.module, &*info.name) {
-        ("std.bag", "of") => Exact::BagOf,
+        ("std.collection.list", "bag") => Exact::BagOf,
         ("std.bag", "count") => Exact::BagCount,
         ("std.bag", "sum") => Exact::BagSum,
         ("std.utf8", "encode") | ("std.string", "bytes") => Exact::Bytes,
-        ("std.core", "array_rest") => Exact::ArrayRest,
-        ("std.core", "array_slice") => Exact::ArraySlice,
+        ("std.collection.array", "array_rest") => Exact::ArrayRest,
+        ("std.collection.array", "array_slice") => Exact::ArraySlice,
         ("std.bytes", "matches_at") => Exact::MatchesAt,
-        ("std.array", "set") => Exact::ArraySet,
+        ("std.collection.array", "set") => Exact::ArraySet,
         ("std.core", "size") => Exact::Size,
         _ => return None,
     })
@@ -2032,6 +2032,9 @@ impl<'a> Builder<'a> {
     fn ty_sort_sorts(&mut self, id: TyId, sorts: Vec<Sort>) -> Tx<Sort> {
         let e = self.e;
         let wk = &e.g.well_known;
+        if (0..e.g.tys[id.0 as usize].params.len()).any(|k| self.header_dict(id, k).is_some()) {
+            return out("a type constructor whose header's clause has a class with types");
+        }
         if Some(id) == wk.array {
             return Ok(Sort::Seq(Box::new(sorts.into_iter().next().ok_or_else(|| Outside("an array without its element type".into()))?)));
         }
@@ -2474,13 +2477,33 @@ impl<'a> Builder<'a> {
             let a = args.first().ok_or_else(|| Outside("a bag without its element type".into()))?;
             return Ok(Sort::Bag(Box::new(self.sort_of(env, a)?)));
         }
-        // Only type parameters (of kind `Type`) become sort parameters.
+        // Only type parameters (of kind `Type`) become sort parameters,
+        // and the types of the classes of its header's clauses, at the
+        // dictionaries given (`header_dict`).
         let params = self.e.g.tys[id.0 as usize].params.clone();
         let mut sargs = Vec::new();
         for (k, (_, pty)) in params.iter().enumerate() {
             if self.is_type(pty) {
                 let a = args.get(k).ok_or_else(|| Outside("a partially applied type".into()))?;
                 sargs.push(self.sort_of(env, a)?);
+            }
+        }
+        for k in 0..params.len() {
+            let Some((dty, _, m)) = self.header_dict(id, k) else { continue };
+            let dict = args.get(k).ok_or_else(|| Outside("a type without its clause's dictionary".into()))?;
+            let (_, class_args) = params[k].1.spine_cloned();
+            let Some(&c) = self.e.g.tys[dty.0 as usize].ctors.first() else { continue };
+            for i in 0..m {
+                let d = self.assoc_def_of(c, i).ok_or_else(|| Outside("a class's type without its definition".into()))?;
+                // `C.T a… dict`, its arguments the type's at the class's.
+                let mut t = Tm::Def(d);
+                for a in &class_args {
+                    let Tm::Var(v) = a else { return out("a clause on a type that isn't a parameter") };
+                    let arg = args.get(k - 1 - v).cloned().ok_or_else(|| Outside("a partially applied type".into()))?;
+                    t = Tm::App(std::rc::Rc::new(t), std::rc::Rc::new(arg), crate::core::Icit::Expl, crate::core::Mult::Zero, crate::core::Pos::NONE);
+                }
+                t = Tm::App(std::rc::Rc::new(t), std::rc::Rc::new(dict.clone()), crate::core::Icit::Impl, crate::core::Mult::Zero, crate::core::Pos::NONE);
+                sargs.push(self.sort_of(env, &t)?);
             }
         }
         self.sort_at(id, sargs)
@@ -2539,6 +2562,12 @@ impl<'a> Builder<'a> {
 
     /// The sort of a class's type, field `i` of a dictionary of sort
     /// `Data(_, sargs)`: its parameter there.
+    /// The definition of a class's type: field `i` of its dictionary's
+    /// constructor `c` (`Seq.Elem` for `Seq`'s first).
+    fn assoc_def_of(&self, c: ConId, i: usize) -> Option<crate::core::DefId> {
+        (0..self.e.g.defs.len()).map(|d| crate::core::DefId(d as u32)).find(|d| self.e.g.assoc_def(*d).is_some_and(|(c2, i2, _)| c2 == c && i2 == i))
+    }
+
     fn dict_field_sort(&mut self, c: ConId, i: usize, sargs: &[Sort]) -> Sort {
         let ty = self.e.g.cons[c.0 as usize].ty;
         let n = self.e.g.tys[ty.0 as usize].params.iter().filter(|(_, t)| self.is_type(t)).count();
@@ -2585,19 +2614,43 @@ impl<'a> Builder<'a> {
     /// The parameter environment of a datatype declaration: type parameters
     /// are the sort variables `T0, T1, …`; value parameters are opaque.
     fn decl_env(&self, id: TyId) -> Vec<Ent> {
+        let n = self.e.g.tys[id.0 as usize].params.iter().filter(|(_, t)| self.is_type(t)).count();
+        let m: usize = (0..self.e.g.tys[id.0 as usize].params.len()).filter_map(|k| self.header_dict(id, k)).map(|(_, _, m)| m).sum();
+        let sargs: Vec<Sort> = (0..n + m).map(|k| Sort::Unin(format!("T{k}"), vec![])).collect();
+        self.sort_env(id, &sargs)
+    }
+
+    /// Parameter `k` of type `id`, when it is the dictionary of a class
+    /// clause in its header (`record Split s : Seq s`) whose class has
+    /// types (`Seq.Elem`): the dictionary's type, the sort index of each
+    /// of the class's arguments (each one of the type's parameters), and
+    /// how many types the class has. The type's sort takes their sorts as
+    /// parameters after its type parameters', so a field of the class's
+    /// type (`sep~(Seq.Elem s -> Bool)`) has a sort.
+    fn header_dict(&self, id: TyId, k: usize) -> Option<(TyId, Vec<usize>, usize)> {
+        if !self.e.g.is_ty_dict(id, k) {
+            return None;
+        }
         let params = &self.e.g.tys[id.0 as usize].params;
-        let mut k = 0;
-        params
-            .iter()
-            .map(|(_, t)| {
-                if self.is_type(t) {
-                    k += 1;
-                    Ent::Ty(Sort::Unin(format!("T{}", k - 1), vec![]), None)
-                } else {
-                    Ent::Opaque("value parameter".into())
-                }
-            })
-            .collect()
+        let (h, args) = params[k].1.spine_cloned();
+        let dty = match h {
+            Tm::TyCon(d) => *d,
+            _ => return None,
+        };
+        let m = self.e.g.tys[dty.0 as usize].ctors.first().map_or(0, |c| self.dict_types(*c));
+        if m == 0 {
+            return None;
+        }
+        let mut ords = Vec::new();
+        for a in &args {
+            let Tm::Var(i) = a else { return None };
+            let j = k.checked_sub(1 + i)?;
+            if !self.is_type(&params[j].1) {
+                return None;
+            }
+            ords.push(params[..j].iter().filter(|(_, t)| self.is_type(t)).count());
+        }
+        Some((dty, ords, m))
     }
 
     /// The SMT fields of a constructor at the sorts its datatype is used at
@@ -3071,7 +3124,7 @@ impl<'a> Builder<'a> {
     /// The prelude's `valid_utf8`, applied to `t` (bytes): its term.
     fn valid_utf8(&mut self, t: &str) -> Option<String> {
         let g = &self.e.g;
-        let d = g.defs.iter().position(|d| &*d.module == "std.core" && &*d.name == "valid_utf8")?;
+        let d = g.defs.iter().position(|d| &*d.module == "std.string" && &*d.name == "valid_utf8")?;
         let env = vec![Ent::Term(t.to_string(), Sort::Seq(Box::new(Sort::Int)))];
         let tm = Tm::App(Rc::new(Tm::Def(DefId(d as u32))), Rc::new(Tm::Var(0)), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
         match self.term(&env, &tm) {
@@ -4866,13 +4919,20 @@ impl<'a> Builder<'a> {
 
     fn sort_env(&self, id: TyId, sargs: &[Sort]) -> Vec<Ent> {
         let params = &self.e.g.tys[id.0 as usize].params;
+        let n = params.iter().filter(|(_, t)| self.is_type(t)).count();
         let mut k = 0;
-        params
-            .iter()
-            .map(|(_, t)| {
-                if self.is_type(t) {
+        // The sorts of the header's dictionaries' class types follow.
+        let mut next = n;
+        (0..params.len())
+            .map(|j| {
+                if self.is_type(&params[j].1) {
                     k += 1;
                     Ent::Ty(sargs.get(k - 1).cloned().unwrap_or(Sort::Int), None)
+                } else if let Some((dty, ords, m)) = self.header_dict(id, j) {
+                    let mut ds: Vec<Sort> = ords.iter().map(|o| sargs.get(*o).cloned().unwrap_or(Sort::Int)).collect();
+                    ds.extend((next..next + m).map(|i| sargs.get(i).cloned().unwrap_or(Sort::Int)));
+                    next += m;
+                    Ent::Term(String::new(), Sort::Data(dty, ds))
                 } else {
                     Ent::Opaque("value parameter".into())
                 }
@@ -8864,7 +8924,7 @@ fn array_literal(e: &Elab, t: &Tm) -> Option<Vec<Tm>> {
     let (head, args) = t.spine();
     let Tm::Def(d) = head else { return None };
     let info = &e.g.defs[d.0 as usize];
-    if &*info.module != "std.array" || &*info.name != "from" {
+    if &*info.module != "std.collection.array" || &*info.name != "from" {
         return None;
     }
     let mut list: &Tm = args.last()?;

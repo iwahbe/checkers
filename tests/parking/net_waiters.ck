@@ -14,7 +14,7 @@ import std.terminal
 import std.net (Accepted, Conn, Listener, SocketAddr, LISTEN_DEFAULTS, LOOPBACK_V4)
 import std.string (debug)
 import std.time
-import std.list
+import std.collection.list
 
 # Accept one connection and read what it sends first.
 fn serve l -> r : l~Listener, r~Io Bytes

@@ -1,7 +1,9 @@
 # terminal.ck — standard input, output and error.
 module std.terminal
 
-import std.core (Bytes, Option, Result, String, Unit)
+import std.core (Option, Result, Unit)
+import std.collection.array (Bytes)
+import std.string (String)
 import std.io (Io)
 import std.files (IoError, File)
 

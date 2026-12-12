@@ -1,25 +1,25 @@
 error[E0284]: no instance of `Eq` for `Int -> Int`: it is a function type
- --> bag_functions.ck:9:5
-  |
-9 |     bag.of [f]
-  |     ^^^^^^ needs `Eq (Int -> Int)`
+  --> bag_functions.ck:10:5
+   |
+10 |     list.bag [f]
+   |     ^^^^^^^^ needs `Eq (Int -> Int)`
 
 error[E0284]: no instance of `Eq` for `Int -> Int`: it is a function type
-  --> bag_functions.ck:12:5
+  --> bag_functions.ck:13:5
    |
-12 |     bag.count f b
+13 |     bag.count f b
    |     ^^^^^^^^^ needs `Eq (Int -> Int)`
 
 error[E0284]: no instance of `Eq` for `Int -> Int`: it is a function type
-  --> bag_functions.ck:15:5
+  --> bag_functions.ck:16:5
    |
-15 |     bag.sum a b
+16 |     bag.sum a b
    |     ^^^^^^^ needs `Eq (Int -> Int)`
 
 error[E0284]: no instance of `Eq` for `Int -> Int`: it is a function type
-  --> bag_functions.ck:22:5
+  --> bag_functions.ck:23:5
    |
-22 |     twice f
+23 |     twice f
    |     ^^^^^ needs `Eq (Int -> Int)`
 
 bag_functions.ck: 4 errors, 0 warnings

@@ -15,7 +15,7 @@ import std.json (Json, Null, Bool, Str, Arr)
 import std.string (debug)
 import std.string
 import std.bytes
-import std.list
+import std.collection.list
 import ck.jsonrpc as rpc
 import ck.literate (Symbol, Warning, Context, Compiler)
 import ck.literate as lit
@@ -340,7 +340,7 @@ partial fn read_module ckc file p -> r : ckc~Bytes, file~String, p~Proc, r~Io (R
                 else
                     pure (Ok m)
 
-# A module's page name: its name without the package's (`std.list` → `list`).
+# A module's page name: its name without the package's (`std.collection.list` → `collection.list`).
 partial fn page_name package name -> r : package~PackageName, name~String, r~String
     let b = string.bytes name
     let prefix = string.bytes (package ++ ".")
