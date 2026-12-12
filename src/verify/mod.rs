@@ -108,6 +108,13 @@ static REUSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::
 /// Queries Z3 rejected (a checkers bug, §7.3), in this process.
 static REJECTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// How many of the answers asked for in this process came from the cache
+/// (#591), and how many were asked for: in the proofs phase, and for
+/// modules proved while the program was loaded (§8.9).
+pub fn answers() -> (usize, usize) {
+    (REUSED.load(std::sync::atomic::Ordering::Relaxed), ASKED.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 /// How many queries Z3 has rejected in this process: always 0 unless
 /// checkers has a bug (§7.3).
 pub fn rejected() -> usize {
@@ -307,17 +314,27 @@ pub fn module_keys(e: &Elab) -> crate::elab::ModuleKeys {
     keys
 }
 
+/// The standard library's text, every module of it, loaded or not: a key
+/// formed while the program is still being loaded, for a module proved
+/// then (§8.9), is the one formed once it is, which the module was
+/// remembered under.
+fn std_text() -> &'static str {
+    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TEXT.get_or_init(|| {
+        let mut text = String::new();
+        for m in crate::elab::stdlib::modules() {
+            if let Some(t) = crate::elab::stdlib::source(&m) {
+                text += &format!("module {m} {}\n{t}\n", t.len());
+            }
+        }
+        text
+    })
+}
+
 fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, ModuleKey> {
     use std::collections::BTreeSet;
     use std::collections::HashMap;
-    let mut std_mods: Vec<&String> = e.modules.keys().filter(|m| is_std(m)).collect();
-    std_mods.sort();
-    let mut std_text = String::new();
-    for m in std_mods {
-        if let Some(f) = e.sources.get(m) {
-            std_text += &format!("module {m} {}\n{}\n", f.text.len(), f.text);
-        }
-    }
+    let std_text = std_text();
     let tool = format!("{} z3 {}", tool_identity(), z3_version().unwrap_or_default());
     // Where the texts of the standard library's keys are kept, and the others'.
     let dirs = [false, true].map(|std| modules_dir_for(std).map(|d| d.join("texts")));
@@ -328,7 +345,7 @@ fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, ModuleKey>
         let dir = dirs[std as usize].as_ref()?;
         names.entry((std, m.to_string())).or_insert_with(|| kept_name(dir, text.as_bytes())).clone()
     };
-    let std_number = text_number(&std_text);
+    let std_number = text_number(std_text);
     let edges = |m: &str| e.deps_of(m).filter(|d| !is_std(d)).cloned().collect::<Vec<String>>();
     let mut keys = HashMap::new();
     'modules: for m in e.modules.keys() {
@@ -347,7 +364,7 @@ fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, ModuleKey>
         }
         // Each text by its number here, and by its kept name on disk.
         let mut process = format!("{tool}\nstd {std_number}\nmodule {m} {}\n", text_number(&text.text));
-        let mut disk = (|| Some(format!("{MODULE_HEADER}\n{tool}\nstd {}\nmodule {m} {}\n", name(std, "", &std_text)?, name(std, m, &text.text)?)))();
+        let mut disk = (|| Some(format!("{MODULE_HEADER}\n{tool}\nstd {}\nmodule {m} {}\n", name(std, "", std_text)?, name(std, m, &text.text)?)))();
         for d in &seen {
             let Some(f) = e.sources.get(d) else { continue 'modules };
             if e.is_loading(d) {
