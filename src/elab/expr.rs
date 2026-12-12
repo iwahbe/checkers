@@ -2043,6 +2043,11 @@ impl Elab {
                 // refinement alias (#226).
                 if self.class_methods.contains(d) && self.in_spec == 0 && self.in_proof == 0 {
                     self.class_calls.push(PendingPre { cx: cx.clone(), call: t.clone(), span, owner: self.cur_fn, in_spec: 0, typed: false });
+                    // Which descriptors it needs: its instance's function's,
+                    // or its dictionary's (§9.11), once that is known.
+                    if let Some(Tm::Meta(m)) = self.method_layout(*d).and_then(|lay| args.get(lay.dict).map(|a| a.head())) {
+                        self.class_call_insts.push((*m, cx.lvl(), t.clone()));
+                    }
                 }
                 // Only what is needed: most calls have no measure to compare
                 // and no precondition, and evaluating their arguments for

@@ -36,10 +36,11 @@ fn known r -> s : r~ByParam True, s~String
 fn unknown b r -> s : b~Bool, r~ByParam b, s~String
     shown r                                     # error E0293
 
-# Showing nothing of it, through a class's function: the instance's
-# dictionary keeps the descriptor of its element type.
+# Showing nothing of it, through a class's function at a known instance:
+# the call is the instance's function's, which shows nothing, so the
+# descriptor its dictionary would keep isn't needed.
 fn counted b x -> n : b~Bool, x~(if b then U8 else Int), n~Nat
-    len [x]                                     # error E0293
+    len [x]
 
 # A class's function's own type variable: an instance's function may show
 # values of it.
