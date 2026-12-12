@@ -6,7 +6,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal
-import std.list (length)
+import std.list
 import std.string (debug)
 
 fn build n -> r : n~Nat, r~List Nat
@@ -64,7 +64,7 @@ fn before n term -> r : n~Nat, term~Term, r~Io (List Nat)
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let term = sys.term
-        terminal.print_line (debug (length (build 10000000))) term
+        terminal.print_line (debug (len (build 10000000))) term
         terminal.print_line (debug (walk (insert_all [5, 2, 8, 1, 9, 3, 7] Leaf))) term
         chain <- after 3 term
         terminal.print_line (debug chain) term

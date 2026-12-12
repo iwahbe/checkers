@@ -28,16 +28,16 @@ export record SocketAddr
     port~U16
 
 # The IPv4 address of four octets: `v4 [127, 0, 0, 1]`.
-export fn v4 octets -> r : octets~(o~List U8, list.length o == 4), r~Ip
+export fn v4 octets -> r : octets~(o~List U8, len o == 4), r~Ip
     V4 (from_octets octets)
 
 # The IPv6 address of eight 16-bit groups, with zone 0:
 # `v6 [0, 0, 0, 0, 0, 0, 0, 1]`.
-export fn v6 groups -> r : groups~(g~List U16, list.length g == 8), r~Ip
+export fn v6 groups -> r : groups~(g~List U16, len g == 8), r~Ip
     V6 (from_octets (group_bytes groups)) 0
 
 # Each group's two bytes, the high one first.
-fn group_bytes gs -> bs : gs~List U16, bs~List U8, list.length bs == 2 * list.length gs
+fn group_bytes gs -> bs : gs~List U16, bs~List U8, len bs == 2 * len gs
     match gs
         []        -> []
         g :: rest -> (g / 256) :: (g % 256) :: group_bytes rest
@@ -161,13 +161,13 @@ instance Ord SocketAddr
 
 # An address's bytes as a list, taken as `Bytes`: at the fields' types,
 # `Bytes` of one length, `Seq` would cut pieces of other lengths.
-fn octets b -> r : b~Bytes, r~List U8, list.length r == len b
+fn octets b -> r : b~Bytes, r~List U8, len r == len b
     list.from b
 
 # Octets as `Bytes`, as many as there are in the list. (Taken as a
 # `List U8`: at a refinement of it, a list of one length, `Seq` would cut
 # pieces of other lengths.)
-fn from_octets l -> r : l~List U8, r~Bytes, len r == list.length l
+fn from_octets l -> r : l~List U8, r~Bytes, len r == len l
     have array.len_from l
     array.from l
 
@@ -259,7 +259,7 @@ fn zeros_first k bs -> r : k~Nat, bs~List U8, r~Bool
             []        -> False
 
 # `k` zero bytes.
-fn zeros k -> r : k~Nat, r~List U8, list.length r == k
+fn zeros k -> r : k~Nat, r~List U8, len r == k
     if k == 0 then [] else 0 :: zeros (k - 1)
 
 # A hexadecimal digit's character, lowercase.
@@ -300,10 +300,10 @@ fn listed s i -> r : s~Bytes, i~Nat, i <= len s, r~List U8
 
 fn ip_of xs -> r : xs~List U8, r~Option Ip
     match element xs
-        Some (q, []) if list.length q == 4 -> Some (V4 (from_octets q))
+        Some (q, []) if len q == 4 -> Some (V4 (from_octets q))
         _ ->
             match v6_of xs
-                Some (bs, zone) -> if list.length bs == 16 then Some (V6 (from_octets bs) zone) else None
+                Some (bs, zone) -> if len bs == 16 then Some (V6 (from_octets bs) zone) else None
                 None            -> None
 
 fn socket_addr_of xs -> r : xs~List U8, r~Option SocketAddr
@@ -315,7 +315,7 @@ fn socket_addr_of xs -> r : xs~List U8, r~Option SocketAddr
                     match v6_of inside
                         Some (bs, zone) ->
                             match port_of p
-                                Some n -> if list.length bs == 16 then Some (SocketAddr (V6 (from_octets bs) zone) n) else None
+                                Some n -> if len bs == 16 then Some (SocketAddr (V6 (from_octets bs) zone) n) else None
                                 None   -> None
                         None            -> None
                 _               -> None
@@ -386,7 +386,7 @@ fn dec_from acc ds -> n : acc~Nat, ds~List U8, n~Nat
 # the rest.
 fn run hex xs -> r : hex~Bool, xs~List U8, r~(List U8, List U8),
                      match r
-                         (ys, rest) -> list.length ys + list.length rest == list.length xs
+                         (ys, rest) -> len ys + len rest == len xs
     match xs
         x :: rest ->
             if accepts hex x
@@ -400,7 +400,7 @@ fn run hex xs -> r : hex~Bool, xs~List U8, r~(List U8, List U8),
 # what follows it.
 fn octet xs -> r : xs~List U8, r~Option (U8, List U8),
                    match r
-                       Some (_, rest) -> list.length rest < list.length xs
+                       Some (_, rest) -> len rest < len xs
                        None           -> True
     let (ds, rest) = run False xs
     let n = dec_from 0 ds
@@ -411,7 +411,7 @@ fn octet xs -> r : xs~List U8, r~Option (U8, List U8),
 # An IPv4 address in dotted decimal at the front of `xs`, and what follows.
 fn quad xs -> r : xs~List U8, r~Option (List U8, List U8),
                   match r
-                      Some (q, rest) -> list.length q == 4 and list.length rest < list.length xs
+                      Some (q, rest) -> len q == 4 and len rest < len xs
                       None           -> True
     match octet xs
         Some (a, '.' :: r1) ->
@@ -430,14 +430,14 @@ fn quad xs -> r : xs~List U8, r~Option (List U8, List U8),
 # its bytes (two for a group, four for an IPv4 address) and what follows.
 fn element xs -> r : xs~List U8, r~Option (List U8, List U8),
                      match r
-                         Some (bs, rest) -> (list.length bs == 2 or list.length bs == 4) and list.length rest < list.length xs
+                         Some (bs, rest) -> (len bs == 2 or len bs == 4) and len rest < len xs
                          None            -> True
     let (ds, rest) = run True xs
     match rest
         '.' :: _ -> quad xs
         _        ->
             let n = hex_from 0 ds
-            if list.length ds >= 1 and list.length ds <= 4 and n < 65536 then Some ([n / 256, n % 256], rest) else None
+            if len ds >= 1 and len ds <= 4 and n < 65536 then Some ([n / 256, n % 256], rest) else None
 
 # What `pieces` reads: the bytes of the groups up to the end, with the
 # zone's digits if a `%` comes next; or up to a `::`, with what follows it.
@@ -447,16 +447,16 @@ enum Pieces
 
 # Groups separated by `:`, an IPv4 address in dotted decimal only last.
 fn pieces xs -> r : xs~List U8, r~Option Pieces
-    decreasing list.length xs
+    decreasing len xs
     match element xs
         None            -> None
         Some (bs, rest) ->
             match rest
                 []                  -> Some (End bs None)
                 '%' :: z            -> Some (End bs (Some z))
-                ':' :: ':' :: after -> if list.length bs == 2 then Some (Gap bs after) else None
+                ':' :: ':' :: after -> if len bs == 2 then Some (Gap bs after) else None
                 ':' :: after        ->
-                    if list.length bs == 2
+                    if len bs == 2
                         match pieces after
                             Some (End cs z)      -> Some (End (bs ++ cs) z)
                             Some (Gap cs after2) -> Some (Gap (bs ++ cs) after2)
@@ -471,7 +471,7 @@ fn v6_of xs -> r : xs~List U8, r~Option (List U8, U32)
         ':' :: ':' :: rest -> after_gap [] rest
         _                  ->
             match pieces xs
-                Some (End h z)    -> if list.length h == 16 then with_zone h z else None
+                Some (End h z)    -> if len h == 16 then with_zone h z else None
                 Some (Gap h rest) -> after_gap h rest
                 None              -> None
 
@@ -487,7 +487,7 @@ fn after_gap h rest -> r : h~List U8, rest~List U8, r~Option (List U8, U32)
 
 # The bytes `h`, zeros for the `::` between, and the bytes `t`.
 fn filled h t z -> r : h~List U8, t~List U8, z~Option (List U8), r~Option (List U8, U32)
-    let n = list.length h + list.length t
+    let n = len h + len t
     if n <= 14 then with_zone (h ++ (zeros (16 - n) ++ t)) z else None
 
 fn with_zone bs z -> r : bs~List U8, z~Option (List U8), r~Option (List U8, U32)
@@ -654,7 +654,7 @@ lemma run_dec n rest : n~Nat, n < 256, rest~List U8, stops True rest
             have n / 100 < 10 and n / 10 % 10 < 10
 
 # `quad` reads back the four octets `dotted_onto` writes.
-lemma quad_onto q rest : q~List U8, list.length q == 4, rest~List U8, stops False rest
+lemma quad_onto q rest : q~List U8, len q == 4, rest~List U8, stops False rest
     ensures quad (dotted_onto q rest) == Some (q, rest)
     proof
         match q
@@ -681,7 +681,7 @@ lemma hex_digit_value d : d~Nat, d < 16
 lemma run_hex g rest : g~Nat, g < 65536, rest~List U8, stops True rest
     ensures run True (hex_onto g rest) == (hex_onto g [], rest)
         and hex_from 0 (hex_onto g []) == g
-        and list.length (hex_onto g []) >= 1 and list.length (hex_onto g []) <= 4
+        and len (hex_onto g []) >= 1 and len (hex_onto g []) <= 4
     proof
         have run_stops True rest
         have hex_digit_value (g % 16)
@@ -716,7 +716,7 @@ lemma element_hex g rest : g~Nat, g < 65536, rest~List U8, after_group rest
         have run_hex g rest
 
 # `element` reads back an IPv4 address `dotted_onto` writes.
-lemma element_dotted q rest : q~List U8, list.length q == 4, rest~List U8, after_group rest
+lemma element_dotted q rest : q~List U8, len q == 4, rest~List U8, after_group rest
     ensures element (dotted_onto q rest) == Some (q, rest)
     proof
         have quad_onto q rest
@@ -753,7 +753,7 @@ lemma hex_head g rest : g~Nat, g < 65536, rest~List U8
             have hex_digit_value (g / 4096)
 
 # So does the text of groups.
-lemma groups_head bs rest : bs~List U8, list.length bs >= 2, rest~List U8
+lemma groups_head bs rest : bs~List U8, len bs >= 2, rest~List U8
     ensures match groups_onto bs rest
         x :: _ -> x != ':' and x != '%'
         []     -> False
@@ -765,7 +765,7 @@ lemma groups_head bs rest : bs~List U8, list.length bs >= 2, rest~List U8
             _              -> auto
 
 # `pieces` reads a group and a `:` before more groups.
-lemma pieces_group xs bs rest : xs~List U8, bs~List U8, rest~List U8, element xs == Some (bs, ':' :: rest), list.length bs == 2,
+lemma pieces_group xs bs rest : xs~List U8, bs~List U8, rest~List U8, element xs == Some (bs, ':' :: rest), len bs == 2,
                                 rest != [], list.head rest != Some ':'
     ensures pieces xs == match pieces rest
         Some (End cs z)      -> Some (End (bs ++ cs) z)
@@ -777,7 +777,7 @@ lemma pieces_group xs bs rest : xs~List U8, bs~List U8, rest~List U8, element xs
             []        -> auto
 
 # `pieces` reads back the groups `groups_onto` writes at the end of an address.
-lemma pieces_end bs rest : bs~List U8, list.length bs >= 2, list.length bs % 2 == 0, rest~List U8, ends rest
+lemma pieces_end bs rest : bs~List U8, len bs >= 2, len bs % 2 == 0, rest~List U8, ends rest
     ensures pieces (groups_onto bs rest) == Some (End bs (zone_of rest))
     proof
         match bs
@@ -796,7 +796,7 @@ lemma pieces_end bs rest : bs~List U8, list.length bs >= 2, list.length bs % 2 =
             _              -> auto
 
 # `pieces` reads back the groups `groups_onto` writes before `::`.
-lemma pieces_gap bs after : bs~List U8, list.length bs >= 2, list.length bs % 2 == 0, after~List U8
+lemma pieces_gap bs after : bs~List U8, len bs >= 2, len bs % 2 == 0, after~List U8
     ensures pieces (groups_onto bs (':' :: ':' :: after)) == Some (Gap bs after)
     proof
         match bs
@@ -913,16 +913,16 @@ lemma gap_back bs s l : bs~List U8, s~Nat, l~Nat, zero_run bs (Some (s, l))
         have list.take_drop (2 * s) bs
 
 # `pieces` reads back an IPv4 address `dotted_onto` writes at the end.
-lemma pieces_dotted q rest : q~List U8, list.length q == 4, rest~List U8, ends rest
+lemma pieces_dotted q rest : q~List U8, len q == 4, rest~List U8, ends rest
     ensures pieces (dotted_onto q rest) == Some (End q (zone_of rest))
     proof
         have element_dotted q rest
 
 # After `::`, `after_gap` reads back the groups `groups_onto` writes.
-lemma after_gap_back h tl z : h~List U8, tl~List U8, list.length tl % 2 == 0, z~List U8, ends z
+lemma after_gap_back h tl z : h~List U8, tl~List U8, len tl % 2 == 0, z~List U8, ends z
     ensures after_gap h (groups_onto tl z) == filled h tl (zone_of z)
     proof
-        if list.length tl >= 2
+        if len tl >= 2
             have pieces_end tl z
             have groups_head tl z
         else
@@ -935,12 +935,12 @@ lemma after_gap_back h tl z : h~List U8, tl~List U8, list.length tl % 2 == 0, z~
 # it doesn't read as an IPv4 address.
 fn v6_reads xs bs zone -> r : xs~List U8, bs~List U8, zone~U32, r~Bool
     let quad = match element xs
-        Some (q, []) -> list.length q == 4
+        Some (q, []) -> len q == 4
         _            -> False
     v6_of xs == Some (bs, zone) and not quad
 
 # An IPv4 address's text starts with a digit, not `:`.
-lemma dotted_head q rest : q~List U8, list.length q == 4, rest~List U8
+lemma dotted_head q rest : q~List U8, len q == 4, rest~List U8
     ensures match dotted_onto q rest
         x :: _ -> x != ':'
         []     -> False
@@ -951,7 +951,7 @@ lemma dotted_head q rest : q~List U8, list.length q == 4, rest~List U8
             _            -> auto
 
 # An IPv4-mapped address's text reads back.
-lemma mapped_back bs zone : bs~List U8, list.length bs == 16, list.take 12 bs == MAPPED, zone~U32
+lemma mapped_back bs zone : bs~List U8, len bs == 16, list.take 12 bs == MAPPED, zone~U32
     ensures v6_reads (v6_onto bs (zone_onto zone [])) bs zone
     proof
         let z = zone_onto zone []
@@ -978,13 +978,13 @@ lemma mapped_back bs zone : bs~List U8, list.length bs == 16, list.take 12 bs ==
 
 # `filled` puts back the zeros between the groups before and after `::`.
 lemma filled_gap h tl z bs l : h~List U8, tl~List U8, z~Option (List U8), bs~List U8, l~Nat, l >= 1,
-                               list.length h + list.length tl + 2 * l == 16, h ++ (zeros (2 * l) ++ tl) == bs
+                               len h + len tl + 2 * l == 16, h ++ (zeros (2 * l) ++ tl) == bs
     ensures filled h tl z == with_zone bs z
     proof
         auto
 
 # An IPv6 address's text reads back.
-lemma v6_back bs zone : bs~List U8, list.length bs == 16, zone~U32
+lemma v6_back bs zone : bs~List U8, len bs == 16, zone~U32
     ensures v6_reads (v6_onto bs (zone_onto zone [])) bs zone
     proof
         let z = zone_onto zone []
@@ -1009,7 +1009,7 @@ lemma v6_back bs zone : bs~List U8, list.length bs == 16, zone~U32
                     let tl = list.drop (2 * (s + l)) bs
                     let t = groups_onto tl z
                     have zero_run bs (Some (s, l))
-                    have list.length tl + 2 * (s + l) == 16 and list.length h == 2 * s
+                    have len tl + 2 * (s + l) == 16 and len h == 2 * s
                     have v6_onto bs z == gapped_onto bs s l z
                     have gapped_onto bs s l z == groups_onto h (':' :: ':' :: t)
                     have gap_back bs s l
@@ -1259,7 +1259,7 @@ fn is_v6 a -> r : a~SocketAddr, r~Bool
 
 # The first of `xs`, the first of `ys`, the second of `xs`, and so on.
 fn alternate xs ys -> r : xs~List SocketAddr, ys~List SocketAddr, r~List SocketAddr
-    decreasing list.length xs + list.length ys
+    decreasing len xs + len ys
     match xs
         []      -> ys
         x :: xr -> x :: alternate ys xr

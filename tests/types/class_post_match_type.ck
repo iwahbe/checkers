@@ -5,7 +5,7 @@ module class_post_match_type
 # recursive caller.
 
 import std.array
-import std.list (length)
+import std.list
 
 class Seq s
     type Elem
@@ -18,7 +18,7 @@ class Seq s
 instance Seq (List a)
     type Elem = a
     fn size xs
-        length xs
+        len xs
     fn uncons xs
         match xs
             []        -> None

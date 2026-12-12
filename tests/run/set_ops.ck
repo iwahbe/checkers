@@ -24,7 +24,7 @@ fn steps from step k -> r : from~Int, step~Int, k~Nat, r~List Int
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
-        let n = list.length args
+        let n = len args
         let evens = set.from (steps n 2 10)
         let threes = set.from (list.reverse (steps n 3 7))
         elements set.empty t

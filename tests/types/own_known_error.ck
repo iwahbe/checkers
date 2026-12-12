@@ -8,7 +8,7 @@ module own_known_error
 import std.array
 
 fn wrong k -> r : k~Nat, r~Int, r != 4
-    array.count 7 (array.repeat k 7) - 2
+    count 7 (array.repeat k 7) - 2
 
 let WRONG = wrong 6
 

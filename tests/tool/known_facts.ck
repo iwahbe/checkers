@@ -7,7 +7,7 @@ module known_facts
 
 import std.array
 
-fn under_count a -> r : a~Nat, a < array.count 7 (array.repeat 256 7), r~Nat
+fn under_count a -> r : a~Nat, a < count 7 (array.repeat 256 7), r~Nat
     a
 
 fn caller -> r : r~Nat

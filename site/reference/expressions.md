@@ -88,7 +88,7 @@ fn inc x -> y : x~Int, y~Int
 
 check (inc . inc) 0 == 2
 check list.map (* 2) [1, 2, 3] == [2, 4, 6]
-check (list.length $ list.reverse [1, 2]) == 2
+check (len $ list.reverse [1, 2]) == 2
 check (10 - 3) * 2 == 14
 ```
 
@@ -234,7 +234,7 @@ instance Template Page
 instance Hole Page String
     type Options = Mode
     fn hole p x os
-        Page ((if list.contains os Raw then x else html.escape x) :: p.parts)
+        Page ((if contains os Raw then x else html.escape x) :: p.parts)
 
 check page"<p>{"a<b"}</p>{"<br>" | Raw}" == "<p>a&lt;b</p><br>"
 check page"<li>{}</li>" "x" == "<li>x</li>"
@@ -273,7 +273,7 @@ fn item count -> s : count~Nat, s~String
 
 ## Other expressions
 
-- `len e` is the length of a `String` (in characters; `len s.bytes` in bytes), an `Array` or a `List`. It must be applied to its argument (E0214). To show a value as text, see [Showing values](execution.md#showing-values).
+- `len e` is the length of a `String` (in characters; `len s.bytes` in bytes), an `Array`, a `List`, or any other sequence: the class `Seq`'s function, a function like any other ([Classes](classes.md#the-prelude-s-classes)). To show a value as text, see [Showing values](execution.md#showing-values).
 - `par (e1, e2, …)` evaluates the components in parallel ([Concurrency](concurrency.md#par)).
 - `auto` and `admit` are allowed only in proofs (E0212, [Proofs](proofs.md)).
 - `()` is the unit value; `(a, b)` a tuple; `[a, b]` a list.

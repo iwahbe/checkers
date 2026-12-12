@@ -4,20 +4,20 @@ module fn_values
 # (a parameter, a lambda using local variables, a function in a record) is a
 # value it can pass, apply and reason about.
 
-import std.list (map, length)
+import std.list (map)
 
 # A lemma about `map` for any function, proved by induction.
 lemma map_keeps_length f xs : f~(a -> b), xs~List a
-    ensures length (map f xs) == length xs
+    ensures len (map f xs) == len xs
     proof
         match xs
             []        -> auto
             _ :: rest -> have map_keeps_length f rest
 
 # Using it at a function parameter.
-fn same_length f xs -> n : f~(Int -> Int), xs~List Int, n~Nat, n == length xs
+fn same_length f xs -> n : f~(Int -> Int), xs~List Int, n~Nat, n == len xs
     have map_keeps_length f xs
-    length (map f xs)
+    len (map f xs)
 
 # A lambda that uses a local variable.
 fn shifted k -> r : k~Int, r~List Int, r == [1 + k, 2 + k]
@@ -32,7 +32,7 @@ fn first_shifted xs k -> r : xs~List Int, k~Int, r~Bool, r
     first_or (map (\x -> x + k) xs) k == first_or xs 0 + k
 
 # A partial application of a parameter, passed on.
-fn adds f k xs -> r : f~(Int -> Int -> Int), k~Int, xs~List Int, r~List Int, length r == length xs
+fn adds f k xs -> r : f~(Int -> Int -> Int), k~Int, xs~List Int, r~List Int, len r == len xs
     have map_keeps_length (f k) xs
     map (f k) xs
 

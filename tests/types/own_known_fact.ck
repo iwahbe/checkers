@@ -8,7 +8,7 @@ module own_known_fact
 import std.array
 
 fn size k -> r : k~Nat, r~Nat
-    array.count 7 (array.repeat k 7)
+    count 7 (array.repeat k 7)
 
 fn by_call a -> r : a~Nat, a < size 256, r~U8
     a

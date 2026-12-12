@@ -37,5 +37,5 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
         terminal.print_line (Show.show_with (Meters 3) 1) t
-        terminal.print_line (nest (list.length args) (Meters 5) 2) t
+        terminal.print_line (nest (len args) (Meters 5) 2) t
         pure Success

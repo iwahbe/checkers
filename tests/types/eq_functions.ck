@@ -63,7 +63,7 @@ fn generic_option f : f~(Nat -> Nat)
     same_options (Some f) None
 
 fn from_std f : f~(Nat -> Nat)
-    list.contains [inc] f
+    contains [inc] f
 
 # An operator section is the same comparison.
 fn section f : f~(Nat -> Nat)

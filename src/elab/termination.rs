@@ -464,7 +464,7 @@ impl Elab {
                 "it uses `{pk}` other than by calling it with a part of `{pj}` or passing it on to a function that does"
             ),
             None => format!(
-                "its body is sealed; its signature can promise it with a precondition on `{pk}` such as `{pk}~(x~a -> b, list.contains {pj} x)`"
+                "its body is sealed; its signature can promise it with a precondition on `{pk}` such as `{pk}~(x~a -> b, contains {pj} x)`"
             ),
         };
         Some(format!("`{head}` isn't known to call `{rec}` only with parts of `{arg}`: {why}"))
@@ -578,6 +578,10 @@ impl Elab {
                     && ct.default.as_ref().is_none_or(|b| self.only_if_member(b, ctx, visiting))
             }
             Tm::App(..) => {
+                // A class's function at a known instance: the instance's.
+                if let Some(u) = self.member_at_instance(ctx.len(), t) {
+                    return self.only_if_member(&u, ctx, visiting);
+                }
                 let (head, args) = t.spine();
                 let Tm::Def(d) = head else { return false };
                 let d = *d;
@@ -639,6 +643,15 @@ impl Elab {
                 }
                 continue;
             }
+            // The class's function: the instance's own, as a call of it is.
+            if self.class_methods.contains(&used) {
+                let short = |d: DefId| self.g.defs[d.0 as usize].name.rsplit('.').next().map(str::to_string);
+                let own = self.inst_member_of.iter().find(|(m, i)| **i == c.callee && !self.is_lemma(**m) && short(**m) == short(used));
+                if let Some((&callee, _)) = own {
+                    out.push(CallRec { callee, ..c });
+                    continue;
+                }
+            }
             if let Some(path) = self.relies_on_lemmas(used, &local) {
                 relying.insert((c.caller, c.span), (used, path));
                 out.push(c);
@@ -698,6 +711,7 @@ impl Elab {
     }
 
     pub fn check_termination(&mut self) {
+        self.resolve_elem_preds();
         self.decide_memberships();
         let held = self.body_promises();
         let fns: Vec<DefId> = std::mem::take(&mut self.module_fns);

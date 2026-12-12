@@ -32,7 +32,7 @@ not shown:
 
 ```
 #! import std.list
-check list.length [1, 2, 3] == 3
+check len [1, 2, 3] == 3
 ```
 
 ```checkers,compile_fail,E0450

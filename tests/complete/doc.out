@@ -42,11 +42,19 @@ replaces 1:68-1:70
   View               constructor     
   add                function        
   add_zero           function        
+  all                function        
+  all_contains       function        
   antisym            function        
+  any                function        
+  any_contains       function        
   assoc              function        
   at_least           function        
   bind               function        
   bind_ext           function        
+  contains           function        
+  contains_uncons    function        
+  count              function        
+  count_uncons       function        
   drop               function        
   drop_until         function        
   drop_while         function        
@@ -101,18 +109,16 @@ replaces 5:14-5:14
   append_assoc       lemma           export lemma append_assoc xs ys zs : xs~List a, ys~List a, zs~List a  (documented)
   append_nil         lemma           export lemma append_nil xs : xs~List a  (documented)
   bag_append         lemma           export lemma bag_append xs ys : xs~List a, ys~List a  (documented)
-  contains           function        export transparent fn contains xs x -> r : Eq a, xs~List a, x~a, r~Bool  (documented)
   contains_append    lemma           export lemma contains_append xs ys y : xs~List a, ys~List a, y~a  (documented)
   contains_reverse   lemma           export lemma contains_reverse xs y : xs~List a, y~a  (documented)
-  count              function        export transparent fn count x xs -> n : Eq a, x~a, xs~List a, n~Nat  (documented)
   drop               function        export transparent fn drop n xs -> ys : n~Nat, xs~List a, ys~List a,  (documented)
   drop_append        lemma           export lemma drop_append xs ys : xs~List a, ys~List a  (documented)
-  drop_append_past   lemma           export lemma drop_append_past n xs ys : n~Nat, xs~List a, ys~List a, n >= length xs  (documented)
-  drop_append_within lemma           export lemma drop_append_within n xs ys : n~Nat, xs~List a, ys~List a, n <= length xs  (documented)
+  drop_append_past   lemma           export lemma drop_append_past n xs ys : n~Nat, xs~List a, ys~List a, n >= len xs  (documented)
+  drop_append_within lemma           export lemma drop_append_within n xs ys : n~Nat, xs~List a, ys~List a, n <= len xs  (documented)
   drop_cons_head     lemma           export lemma drop_cons_head i xs x : i~Nat, xs~List a, x~a, head (drop i xs) == Some x  (documented)
   foldl              function        export transparent fn foldl f init xs -> r : Seq s, f~(b -> Seq.Elem s -> b), init~b, xs~s, r~b  (documented)
   foldr              function        export transparent fn foldr f init xs -> r : Seq s, f~(Seq.Elem s -> b -> b), init~b, xs~s, r~b  (documented)
-  from               function        export transparent fn from xs -> r : Seq s, xs~s, r~List (Seq.Elem s), length r == Seq.len xs  (documented)
+  from               function        export transparent fn from xs -> r : Seq s, xs~s, r~List (Seq.Elem s), len r == Seq.len xs  (documented)
   head               function        export transparent fn head xs -> r : xs~List a, r~Option a  (documented)
   head_drop          lemma           export lemma head_drop i xs : i~Nat, xs~List a  (documented)
   head_drop_map      lemma           export lemma head_drop_map f i xs : f~(a -> b), i~Nat, xs~List a  (documented)
@@ -120,11 +126,10 @@ replaces 5:14-5:14
   keys               function        export transparent fn keys pairs -> ks : pairs~List (k, v), ks~List k  (documented)
   keys_append        lemma           export lemma keys_append xs ys : xs~List (k, v), ys~List (k, v)  (documented)
   keys_reverse       lemma           export lemma keys_reverse ps : ps~List (k, v)  (documented)
-  length             function        export transparent fn length xs -> n : xs~List a, n~Nat  (documented)
-  length_append      lemma           export lemma length_append xs ys : xs~List a, ys~List a  (documented)
-  length_keys        lemma           export lemma length_keys ps : ps~List (k, v)  (documented)
-  length_map         lemma           export lemma length_map f xs : f~(x~a -> b, contains xs x), xs~List a  (documented)
-  length_reverse     lemma           export lemma length_reverse xs : xs~List a  (documented)
+  len_append         lemma           export lemma len_append xs ys : xs~List a, ys~List a  (documented)
+  len_keys           lemma           export lemma len_keys ps : ps~List (k, v)  (documented)
+  len_map            lemma           export lemma len_map f xs : f~(x~a -> b, contains xs x), xs~List a  (documented)
+  len_reverse        lemma           export lemma len_reverse xs : xs~List a  (documented)
   lookup             function        export transparent fn lookup key pairs -> r : Eq k, key~k, pairs~List (k, v), r~Option v  (documented)
   map                function        export transparent fn map f xs -> ys : f~(x~a -> b, contains xs x), xs~List a, ys~List b  (documented)
   map_comp           lemma           export lemma map_comp g h xs : g~(b -> c), h~(a -> b), xs~List a  (documented)
@@ -135,8 +140,8 @@ replaces 5:14-5:14
   perm_middle        lemma           export lemma perm_middle xs y ys : xs~List a, y~a, ys~List a  (documented)
   reverse            function        export transparent fn reverse xs -> ys : xs~List a, ys~List a  (documented)
   reverse_cons_append lemma           export lemma reverse_cons_append acc x rest : acc~List a, x~a, rest~List a  (documented)
-  sort               function        export fn sort xs -> r : Ord a, xs~List a, r~List a, sorted r, perm xs r, length r == length xs  (documented)
-  sort_as            function        export fn sort_as key xs -> r : Ord k, key~(a -> k), xs~List a, r~List a, sorted_as key r, perm xs r, length r == length xs  (documented)
+  sort               function        export fn sort xs -> r : Ord a, xs~List a, r~List a, sorted r, perm xs r, len r == len xs  (documented)
+  sort_as            function        export fn sort_as key xs -> r : Ord k, key~(a -> k), xs~List a, r~List a, sorted_as key r, perm xs r, len r == len xs  (documented)
   sort_by            function        export fn sort_by le xs -> r : le~(a -> a -> Bool), xs~List a,  (documented)
   sorted             function        export transparent fn sorted xs -> r : Ord a, xs~List a, r~Bool  (documented)
   sorted_as          function        export transparent fn sorted_as key xs -> r : Ord k, key~(a -> k), xs~List a, r~Bool  (documented)

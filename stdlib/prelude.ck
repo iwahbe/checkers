@@ -13,7 +13,7 @@ export import std.core (Eq, Ord, le, trans, total, antisym, refl)
 # not `Monad`'s, which is `Monad.assoc`).
 export import std.core (Add, Sub, Mul, Neg, Monoid, add, sub, mul, neg, zero, assoc, zero_add, add_zero)
 # Sequences and the patterns `[]` and `x :: rest`.
-export import std.core (Seq, View, len, uncons, len_uncons, at_least, split_at, take, drop, split_while, take_while, drop_while, split_until, take_until, drop_until, split)
+export import std.core (Seq, View, len, uncons, len_uncons, at_least, split_at, contains, contains_uncons, count, count_uncons, take, drop, split_while, take_while, drop_while, split_until, take_until, drop_until, split, all, any, all_contains, any_contains)
 export import std.core (Functor, fmap, fmap_id, fmap_comp)
 export import std.monad (Applicative, pure, map2, map2_pure, map2_pure_left, map2_pure_right, map2_assoc, traverse, traverse_def)
 export import std.monad (Monad, bind, left_id, right_id, map2_bind, funext, bind_ext, sequence, traverse_option, traverse_result)

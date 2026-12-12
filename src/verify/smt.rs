@@ -1918,6 +1918,11 @@ impl<'a> Builder<'a> {
             },
             Desc::Dict(l, c, i) => match self.peek(env, at(*l)?)? {
                 Ent::Known(key) => format!("{key}.{}.{i}", self.tm_text(&Tm::Con(*c))?),
+                // A dictionary the solver can't see into (a clause's, in
+                // generic code): one instance per type (§9.8), so the type
+                // it holds is decided by the dictionary's type, which is
+                // the same in every query and axiom.
+                Ent::Term(_, sort) => format!("{}.{}.{i}", sort.render(self.e).replace('|', ""), self.tm_text(&Tm::Con(*c))?),
                 _ => return None,
             },
             // A type constructor applied: as the type it makes is
@@ -5413,8 +5418,9 @@ impl<'a> Builder<'a> {
 
     /// `f x …` for class function `f` (`d`) given a known instance's
     /// dictionary: the instance's own function, applied to the same
-    /// arguments, taken from the dictionary's definition.
-    fn member_app(&mut self, env: &[Ent], d: DefId, args: &[(Tm, Mult)], inner: &[Ent]) -> Tx<Option<(String, Sort)>> {
+    /// arguments, taken from the dictionary's definition; and whether that
+    /// function is a primitive under another name (`prim_alias`).
+    fn member_app(&mut self, env: &[Ent], d: DefId, args: &[(Tm, Mult)], inner: &[Ent]) -> Tx<Option<((String, Sort), bool)>> {
         let Some(pos) = self.dict_pos(d) else { return Ok(None) };
         let Some(Ent::Known(key)) = inner.get(pos) else { return Ok(None) };
         let Some(dict) = self.known.get(key).cloned() else { return Ok(None) };
@@ -5550,7 +5556,14 @@ impl<'a> Builder<'a> {
             app = Tm::App(Rc::new(app), Rc::new(Tm::Var(n - 1 - j)), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
         }
         let _ = args;
-        self.term(&ienv, &app).map(Some)
+        let alias = match app.spine() {
+            (Tm::Def(f), fargs) => {
+                let fargs: Vec<(Tm, Mult)> = fargs.iter().map(|a| ((***a).clone(), Mult::Many)).collect();
+                self.prim_alias(*f, &fargs).is_some()
+            }
+            _ => false,
+        };
+        Ok(Some((self.term(&ienv, &app)?, alias)))
     }
 
     /// A call of `d` given a lambda (a `do` block's line's `bind` and the
@@ -5667,6 +5680,45 @@ impl<'a> Builder<'a> {
     }
 
     /// Should `d`'s definition be visible to the solver (#506)?
+    /// `d` applied to `args` where its body is a primitive applied to its
+    /// parameters (`Seq`'s `len` for lists, arrays and strings, the
+    /// built-in length): that primitive applied to `args`. The function
+    /// names the primitive and adds nothing a proof needs, while a
+    /// definition of its own, which Z3 unfolds, cost it far more work than
+    /// the primitive.
+    fn prim_alias(&self, d: DefId, args: &[(Tm, Mult)]) -> Option<Tm> {
+        if !self.reflected(d) {
+            return None;
+        }
+        let mut body = self.e.g.defs[d.0 as usize].body.as_ref()?;
+        for _ in args {
+            match body {
+                Tm::Lam(_, _, _, b) => body = b,
+                _ => return None,
+            }
+        }
+        let Tm::PrimApp(_, operands) = body else { return None };
+        // Its operands are its parameters, and types made of them.
+        fn of_params(t: &Tm) -> bool {
+            match t {
+                Tm::Var(_) | Tm::TyCon(_) => true,
+                Tm::TyConApp(_, v) => v.iter().all(of_params),
+                _ => false,
+            }
+        }
+        if !operands.iter().all(of_params) {
+            return None;
+        }
+        let n = args.len();
+        fn put(t: &Tm, args: &[(Tm, Mult)], n: usize) -> Tm {
+            match t {
+                Tm::Var(i) if *i < n => args[n - 1 - i].0.clone(),
+                _ => t.map_sub(|x, _| put(x, args, n)),
+            }
+        }
+        Some(put(body, args, n))
+    }
+
     fn reflected(&self, d: DefId) -> bool {
         visible(self.e, &self.user, d) && !self.large_constant(d)
     }
@@ -5820,6 +5872,28 @@ impl<'a> Builder<'a> {
     }
 
     fn def_app(&mut self, env: &[Ent], d: DefId, args: &[(Tm, Mult)]) -> Tx<(String, Sort)> {
+        if let Some(t) = self.prim_alias(d, args) {
+            return self.term(env, &t);
+        }
+        // A class's function at a known instance whose function is a
+        // primitive (`len xs` on an array): that primitive, whatever the
+        // dictionary would need (its type's descriptor, unknown for
+        // `Array (Seq.Elem s)`).
+        if self.e.class_methods.contains(&d) {
+            let mut tm = Tm::Def(d);
+            for (a, m) in args {
+                let icit = if *m == Mult::Zero { crate::core::Icit::Impl } else { crate::core::Icit::Expl };
+                tm = Tm::App(Rc::new(tm), Rc::new(a.clone()), icit, *m, crate::core::Pos::NONE);
+            }
+            if let Some(u) = self.e.member_at_instance(env.len(), &tm) {
+                if let (Tm::Def(f), fargs) = u.spine() {
+                    let fargs: Vec<(Tm, Mult)> = fargs.iter().map(|a| ((***a).clone(), Mult::Many)).collect();
+                    if let Some(t) = self.prim_alias(*f, &fargs) {
+                        return self.term(env, &t);
+                    }
+                }
+            }
+        }
         if args.iter().any(|(a, m)| *m != Mult::Zero && matches!(a, Tm::Lam(..))) {
             if let Some(r) = self.unfolded_at_lambda(env, d, args)? {
                 return Ok(r);
@@ -6139,9 +6213,10 @@ impl<'a> Builder<'a> {
         // A class's function of a known instance's dictionary is that
         // instance's function (#615).
         if self.e.class_methods.contains(&d) {
-            if let Some(r) = self.member_app(env, d, args, &inner)? {
+            if let Some((r, alias)) = self.member_app(env, d, args, &inner)? {
                 let (app, _) = r;
-                if self.gathers_posts() {
+                // A primitive's translation says all its result's type does.
+                if self.gathers_posts() && !alias {
                     // A `Nat` result where the class's preconditions hold.
                     let spec = self.e.specs.get(&d);
                     let has_pre = spec.is_some_and(|s| s.preds.iter().any(|p| !p.is_post));

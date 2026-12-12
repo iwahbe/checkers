@@ -288,7 +288,7 @@ internal fn is_punct t s : t~Tok, s~Bytes
 
 internal fn is_keyword t : t~Tok
     match t.kind
-        Name -> list.contains KEYWORDS t.text
+        Name -> contains KEYWORDS t.text
         _    -> False
 
 internal let KEYWORDS = [b"module", b"import", b"as", b"export", b"internal", b"abstract", b"transparent", b"fn",
@@ -299,7 +299,7 @@ internal let KEYWORDS = [b"module", b"import", b"as", b"export", b"internal", b"
 # A binary operator (§9.4), including `|` between patterns.
 internal fn is_binop t : t~Tok
     match t.kind
-        Punct -> list.contains BINOPS t.text
+        Punct -> contains BINOPS t.text
         Name  -> t.text == b"and" or t.text == b"or" or t.text == b"implies"
         _     -> False
 
@@ -379,7 +379,7 @@ fn open_ended st : st~State
 
 # A keyword that only starts a line, never inside brackets (#626 e).
 fn starts_only t : t~Tok
-    is_keyword t and list.contains LINE_KEYWORDS t.text
+    is_keyword t and contains LINE_KEYWORDS t.text
 
 let LINE_KEYWORDS = [b"module", b"import", b"export", b"internal", b"fn", b"partial", b"enum", b"record", b"type",
                      b"lemma", b"class", b"instance", b"check", b"let", b"have", b"when", b"ensures",
@@ -409,7 +409,7 @@ internal fn is_sign t rest : t~Tok, rest~List Tok
 fn level_at stack col -> l : stack~List (Nat, Bool), col~Nat, l~Nat
     match stack
         []             -> 0
-        (c, _) :: rest -> if c <= col then list.length rest else level_at rest col
+        (c, _) :: rest -> if c <= col then len rest else level_at rest col
 
 # Close blocks down to `col`: the remaining stack, if `col` is one of its
 # columns, or, leaving a block a continuation line opened for a column
@@ -432,7 +432,7 @@ fn dedent stack col -> r : stack~List (Nat, Bool), col~Nat, r~Option (List (Nat,
 fn level_of stack -> l : stack~List (Nat, Bool), l~Nat
     match stack
         []        -> 0
-        _ :: rest -> list.length rest
+        _ :: rest -> len rest
 
 fn place lines st acc -> r : lines~List Line, st~State, acc~List Placed, r~Result SyntaxError (List Placed)
     match lines
@@ -466,7 +466,7 @@ fn place lines st acc -> r : lines~List Line, st~State, acc~List Placed, r~Resul
                                 # Indented past the continuation line before it: that line's block.
                                 let nested = st.cont and first.col > st.line
                                 let stack = (first.col, nested) :: st.stack
-                                let lvl = list.length st.stack
+                                let lvl = len st.stack
                                 let p = Placed (if nested then Nested lvl else Start lvl) l
                                 place rest (State stack depth (last_of l.toks) col open first.col False) (p :: acc)
                         else
@@ -563,10 +563,10 @@ fn opens_block toks -> b : toks~List Tok, b~Bool
     let decl = any_head (list.take 4 ws)
     if last == b"->" or last == b"<-" or last == b"=" or last == b"do"
         True
-    else if decl and not (list.contains ws b"=" and first == b"type")
+    else if decl and not (contains ws b"=" and first == b"type")
         True
-    else if first == b"if" or (first == b"else" and list.contains ws b"if")
-        not (list.contains ws b"then")
+    else if first == b"if" or (first == b"else" and contains ws b"if")
+        not (contains ws b"then")
     else if first == b"else"
         True
     else
@@ -577,7 +577,7 @@ let HEADS = [b"fn", b"enum", b"record", b"lemma", b"class", b"instance", b"proof
 fn any_head ws : ws~List Bytes
     match ws
         []        -> False
-        w :: rest -> list.contains HEADS w or any_head rest
+        w :: rest -> contains HEADS w or any_head rest
 
 # The code lines of the last logical line in `placed`, in order.
 fn last_logical placed acc -> r : placed~List Placed, acc~List Line, r~List Line

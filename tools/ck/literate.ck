@@ -455,7 +455,7 @@ internal partial fn is_checkers info : info~String
         []        -> True
 
 partial fn has_attr info a : info~String, a~Bytes
-    list.contains (list.drop 1 (info_parts info)) a
+    contains (list.drop 1 (info_parts info)) a
 
 # The error code `compile_fail` names, if any (`E0450`).
 partial fn expected_error info -> r : info~String, r~Bytes
@@ -495,11 +495,11 @@ partial fn with_own documented name start ls -> r : documented~Option (String, L
     match documented
         None            -> ls
         Some (m, names) ->
-            if m == name or list.contains (list.map (\x -> imports_module x m) ls) True
+            if m == name or contains (list.map (\x -> imports_module x m) ls) True
                 ls
             else
                 let line = (string.bytes (import_line m names), start)
-                if list.contains (list.map is_module_line ls) True then after_module line ls else line :: ls
+                if contains (list.map is_module_line ls) True then after_module line ls else line :: ls
 
 fn import_line m names -> r : m~String, names~List String, r~String
     match names
@@ -559,7 +559,7 @@ partial fn module_named ls -> r : ls~List (Bytes, Nat), r~Option String
         []             -> None
 
 partial fn has_main s : s~Sample
-    list.contains (list.map is_main s.lines) True
+    contains (list.map is_main s.lines) True
 
 partial fn is_main x : x~(Bytes, Nat)
     match x
@@ -965,7 +965,7 @@ partial fn hidden_ranges text bs -> r : text~Bytes, bs~List (List Span, Span), r
     match bs
         (ls, s) :: rest ->
             let hidden = hidden_lines text ls
-            let mine = if ls != [] and list.length hidden == list.length ls
+            let mine = if ls != [] and len hidden == len ls
                 [(line_start text s.start, line_end text (if s.stop > 0 then s.stop - 1 else 0))]
             else
                 list.map (\x -> (line_start text x.start, line_end text x.start)) hidden

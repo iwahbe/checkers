@@ -17,6 +17,6 @@ fn digits a b c -> r : a~Int, b~Int, c~Int, r~Int
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
-        let n = list.length args
+        let n = len args
         terminal.print_line (debug (apply3 (\a -> digits a) (n + 1) (n + 2) (n + 3))) sys.term
         pure Success

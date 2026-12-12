@@ -971,10 +971,11 @@ impl Elab {
             };
             ids.push(id);
         }
+        // The built-in length, which `std.core`'s instances of `Seq` give
+        // as their `len`; private to it.
         if self.cur == "std.core" {
             let me = self.modules.get_mut("std.core").unwrap();
-            me.values.insert("len".into(), Sym::Len);
-            me.exported_values.insert("len".into());
+            me.values.insert(super::BUILTIN_LEN.into(), Sym::Len);
         }
         ids
     }
@@ -3180,9 +3181,14 @@ impl Elab {
     /// their argument to another parameter: `k~(x~A -> B, pred … j … x …)`,
     /// explicit parameters counted. Termination reads one as a promise
     /// where `pred` is a membership (#102).
-    pub fn elem_promises(&self, sig: &Sig) -> Vec<ElemPromise> {
+    /// With them, the promises whose predicate is a class's function at an
+    /// instance not known yet (its dictionary is found later): their index,
+    /// and the predicate's term over its number of binders, to be resolved
+    /// to the instance's function then (`resolve_elem_preds`).
+    pub fn elem_promises(&self, sig: &Sig) -> (Vec<ElemPromise>, Vec<(usize, Tm, usize)>) {
         let nb = sig.binders.len();
         let mut out = Vec::new();
+        let mut pending = Vec::new();
         for b in (sig.n_implicit..nb).filter(|b| !sig.inner.contains(b)) {
             // The type and the number of binders it is over.
             let (ty, lvl) = match sig.late.iter().find(|l| l.binder == b) {
@@ -3193,19 +3199,44 @@ impl Elab {
             let (Tm::Def(alias), captured) = dom.spine() else { continue };
             let Some(preds) = self.alias_preds.get(alias) else { continue };
             for p in preds {
-                for (pred, q, c, s) in pred_subject(&p.tm) {
+                // A class's function at a known instance: the instance's.
+                let n = crate::core::max_var(&p.tm).map_or(0, |m| m + 1);
+                let resolved = self.member_at_instance(n, &p.tm);
+                let class_fn = resolved.is_none() && matches!(p.tm.head(), Tm::Def(d) if self.class_methods.contains(d));
+                let tm = resolved.unwrap_or_else(|| p.tm.clone());
+                for (pred, q, c, s) in pred_subject(&tm) {
                     // `Var(1 + q)` is the alias's captured local `captured.len() - 1 - q`.
                     let Some(cap) = captured.len().checked_sub(q + 1).and_then(|i| captured.get(i)) else { continue };
                     let Tm::Var(i) = &***cap else { continue };
                     let Some(level) = lvl.checked_sub(i + 1) else { continue };
                     let ix = |b| super::expl_index(sig.n_implicit, &sig.inner, b);
                     if let (Some(k), Some(j), true) = (ix(b), ix(level), level != b) {
+                        if class_fn {
+                            pending.push((out.len(), p.tm.clone(), n));
+                        }
                         out.push(ElemPromise { k, j, pred, c, s });
                     }
                 }
             }
         }
-        out
+        (out, pending)
+    }
+
+    /// The promises whose predicate is a class's function, at the instance
+    /// found since (`elem_promises`): that instance's function.
+    pub fn resolve_elem_preds(&mut self) {
+        let pending = std::mem::take(&mut self.elem_pending);
+        for (d, i, t, n) in pending {
+            match self.member_at_instance(n, &t).as_ref().map(|u| u.head()) {
+                Some(Tm::Def(f)) => {
+                    let f = *f;
+                    if let Some(e) = self.specs.get_mut(&d).and_then(|s| s.elems.get_mut(i)) {
+                        e.pred = f;
+                    }
+                }
+                _ => self.elem_pending.push((d, i, t, n)),
+            }
+        }
     }
 
     /// The type variables (by level) of a signature's `own` parameters
@@ -3350,6 +3381,8 @@ impl Elab {
                             result: result.as_ref().map(|r| r.name.clone()),
                         },
                     );
+                    let (elems, pending) = self.elem_promises(&sig);
+                    self.elem_pending.extend(pending.into_iter().map(|(i, t, n)| (*did, i, t, n)));
                     self.specs.insert(
                         *did,
                         Spec {
@@ -3357,7 +3390,7 @@ impl Elab {
                             n_binders: sig.binders.len(),
                             n_implicit: sig.n_implicit,
                             late: sig.late.clone(),
-                            elems: self.elem_promises(&sig),
+                            elems,
                             inner: sig.inner.clone(),
                             teqs: sig.teqs.clone(),
                             ty_teqs: sig.ty_teqs.clone(),

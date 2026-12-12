@@ -18,14 +18,18 @@ replaces 7:15-7:15
   True               constructor     True  (of `Bool`)
   View               constructor     export record View s  (documented)
   add                function        fn add x y -> r : x~a, y~a, r~a
+  all                function        export transparent fn all p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Bool  (documented)
+  any                function        export transparent fn any p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Bool  (documented)
   at_least           function        fn at_least n xs -> r : n~Nat, xs~s, r~Bool, r == (Seq.len xs >= n)  (documented)
   bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
+  contains           function        transparent fn contains xs x -> r : Eq Elem, xs~s, x~Elem, r~Bool  (documented)
+  count              function        transparent fn count x xs -> n : Eq Elem, x~Elem, xs~s, n~Nat, n <= Seq.len xs  (documented)
   drop               function        export fn drop n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~s, size r <= size xs, Seq.len r + n == Seq.len xs  (documented)
   drop_until         function        export fn drop_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~s, size r <= size xs  (documented)
   drop_while         function        export fn drop_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~s, size r <= size xs  (documented)
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
-  len                function        
+  len                function        transparent fn len xs -> n : xs~s, n~Nat  (documented)
   map2               function        fn map2 g fa fb -> r : g~(a -> b -> c), fa~f a, fb~f b, r~f c  (documented)
   mul                function        fn mul x y -> r : x~a, y~a, r~a
   neg                function        fn neg x -> r : x~a, r~a

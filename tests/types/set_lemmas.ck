@@ -35,7 +35,7 @@ lemma in_order s : s~Set a
         have set.list_from_sorted s
 
 lemma listed x s : x~a, s~Set a
-    ensures list.contains (list.from s) x == member x s
+    ensures contains (list.from s) x == member x s
     proof
         have set.list_from_member x s
 

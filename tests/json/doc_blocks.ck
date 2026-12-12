@@ -2,7 +2,7 @@
 #
 # ```
 # #! import std.list
-# check list.length [1] == 1
+# check len [1] == 1
 # ```
 module doc_blocks
 

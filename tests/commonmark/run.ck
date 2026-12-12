@@ -81,7 +81,7 @@ fn run path only term fs -> code : path~String, only~String, term~Term, fs~Fs, c
                     Ok (Arr items) ->
                         do
                             failed <- report (list.map example items) only term
-                            let total = list.length items
+                            let total = len items
                             let passed = if total >= failed then total - failed else 0
                             terminal.print_line (debug passed ++ " of " ++ debug total ++ " examples pass") term
                             pure (if failed == 0 then Success else Failure 1)

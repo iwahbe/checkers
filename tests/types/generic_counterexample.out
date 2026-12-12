@@ -6,7 +6,7 @@ error[E0450]: cannot prove `r`, the postcondition of `at_bytes`
 11 |     ordered_from xs 0
    |     ----------------- the value returned
    = note: facts in scope: `1 < (len xs)`
-   = note: counterexample: xs = b"\r\x0c"
+   = note: counterexample: xs = b"\xfb\xfa"
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0450]: cannot prove `r`, the postcondition of `at_digits`
@@ -17,7 +17,7 @@ error[E0450]: cannot prove `r`, the postcondition of `at_digits`
 14 |     ordered_from xs 0
    |     ----------------- the value returned
    = note: facts in scope: `1 < (len xs)`
-   = note: counterexample: xs = std.array.from [4, 3]
+   = note: counterexample: xs = std.array.from [2, 1]
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 generic_counterexample.ck: 2 errors, 0 warnings

@@ -120,6 +120,19 @@ impl Elab {
         true
     }
 
+    /// Whether a call of a class's function may still have obligations to
+    /// add at the module's end: its dictionary isn't known yet, or was
+    /// found through a refinement alias (#226). One known otherwise has
+    /// none.
+    fn class_call_waits(&self, p: &PendingPre) -> bool {
+        let (Tm::Def(f), spine) = p.call.spine() else { return false };
+        let Some(lay) = self.method_layout(*f) else { return false };
+        let Some(Tm::Meta(m)) = spine.get(lay.dict).map(|d| d.head()) else { return false };
+        let m = *m;
+        let unsolved = matches!(force_meta(&self.g, Val::Neutral(Head::Meta(m), Rc::new(Vec::new()))), Val::Neutral(Head::Meta(_), _));
+        unsolved || self.alias_dicts.iter().any(|a| a.meta == Some(m))
+    }
+
     /// Prove one recursive group of module `module`'s functions, whose
     /// callees in the module are proved: false if it can't be, now.
     fn settle_group(&self, module: &str, members: &[DefId]) -> bool {
@@ -151,7 +164,7 @@ impl Elab {
             // (dictionaries settled only once every body is checked), and
             // termination is checked as its end will check it.
             let waiting = self.pending_class_pres.iter().any(|p| owned(&p.owner, p.span))
-                || self.class_calls.iter().any(|p| owned(&p.owner, p.span))
+                || self.class_calls.iter().any(|p| owned(&p.owner, p.span) && self.class_call_waits(p))
                 || self.class_local_calls.iter().any(|(_, p)| owned(&p.owner, p.span))
                 || self.alias_dicts.iter().any(|a| owned(&a.owner, a.span))
                 || self.class_value_uses.iter().any(|u| inside(u.2))
