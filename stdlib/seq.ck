@@ -70,16 +70,16 @@ export class Seq s
             Some (y, rest) -> y == x or contains rest x
     # How many elements equal `x`: at most all of them. By default, counted
     # from the first, as `uncons` takes them off.
-    transparent fn count x xs -> n : Eq Elem, x~Elem, xs~s, n~Nat, n <= Seq.len xs
+    transparent fn count xs x -> n : Eq Elem, xs~s, x~Elem, n~Nat, n <= Seq.len xs
         have len_uncons xs
         match xs
             []        -> 0
-            y :: rest -> (if y == x then 1 else 0) + count x rest
+            y :: rest -> (if y == x then 1 else 0) + count rest x
     # `count` counts among what `uncons` takes off.
-    lemma count_uncons x xs : Eq Elem, x~Elem, xs~s
-        ensures count x xs == match uncons xs
+    lemma count_uncons xs x : Eq Elem, xs~s, x~Elem
+        ensures count xs x == match uncons xs
             None           -> 0
-            Some (y, rest) -> (if y == x then 1 else 0) + count x rest
+            Some (y, rest) -> (if y == x then 1 else 0) + count rest x
 
 # The first `count` elements of `from`, sharing its storage: the pieces
 # `split` cuts from a sequence whose instance cuts none of its own type.

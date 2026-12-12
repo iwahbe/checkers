@@ -641,7 +641,6 @@ fn remembered<'a>(c: &'a mut Checked, e: &elab::Elab, user: &str) -> &'a std::co
 fn prove(c: &mut Checked, e: &elab::Elab, user: &str) {
     let known = remembered(c, e, user).clone();
     let keys = verify::module_keys(e);
-    let (mut asked, mut reused) = (0, 0);
     let mut fresh: Vec<(String, verify::Verified)> = Vec::new();
     let all = program_modules(e, user);
     for m in &all {
@@ -660,14 +659,15 @@ fn prove(c: &mut Checked, e: &elab::Elab, user: &str) {
         if e.package_of(&m) == "." {
             c.proved += v.proved;
         }
-        asked += v.asked;
-        reused += v.reused;
         for d in v.diags {
             route(c, e, user, &m, d);
         }
     }
     // What the caches gave (#591, #628), on standard error.
     if std::env::var_os("CHECKERS_CACHE_STATS").is_some() {
+        // Every answer of the check, those for modules proved while it
+        // was loaded (§8.9) too.
+        let (reused, asked) = verify::answers();
         eprintln!("cache: {reused} of {asked} Z3 answers reused");
         if verify::remembers_modules() {
             eprintln!("cache: {} of {} modules verified before", known.len(), all.len());
