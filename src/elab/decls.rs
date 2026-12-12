@@ -186,6 +186,12 @@ impl Elab {
         self.phase_bodies(m, &all, HashMap::new(), true);
         self.g.meta_scope(format!("{name}#end").into());
         self.retry_late();
+        for (did, binders, result, preds) in std::mem::take(&mut self.pending_bounds) {
+            let b = self.signature_bounds(&binders, &result, &preds);
+            if b.iter().any(Option::is_some) {
+                self.bounds.insert(did, b);
+            }
+        }
         // Those that couldn't be proved before the module's end.
         for d in self.module_fns.clone() {
             self.settle_type_fn(d);
@@ -3440,12 +3446,11 @@ impl Elab {
                 }
                 _ => continue,
             };
-            // A function's bounds, where its type is its signature's.
+            // A function's bounds, where its type is its signature's: found
+            // at the module's end, once what its signature calls is known
+            // (a bound `count 7 xs`, whose dictionary is found later).
             if matches!(d.kind, DeclKind::Fn { .. }) && class_ty.is_none() {
-                let b = self.signature_bounds(&sig.binders, &sig.result, &sig.preds);
-                if b.iter().any(Option::is_some) {
-                    self.bounds.insert(*did, b);
-                }
+                self.pending_bounds.push((*did, sig.binders.clone(), sig.result.clone(), sig.preds.clone()));
             }
             let ty = class_ty.take().unwrap_or_else(|| Self::pi_of(&sig.binders, sig.result.clone()));
             self.g.defs[did.0 as usize].ty = ty;

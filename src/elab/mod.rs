@@ -1367,6 +1367,9 @@ pub struct Elab {
     /// instance found later (`Elab::elem_promises`): the function, the
     /// promise's index, and the predicate's term over its binders.
     pub elem_pending: Vec<(DefId, usize, Tm, usize)>,
+    /// The module's functions whose bounds (`bounds`) are to be found at
+    /// its end: each one's binders, result and conditions.
+    pub pending_bounds: Vec<(DefId, Vec<(Name, Mult, Icit, Tm)>, Tm, Vec<Pred>)>,
     /// The last definition `sym_term` gave, for `insert` to record its use.
     pub pending_inst: Option<(DefId, Span)>,
     /// Elaborating the head of an application: a bare function name gets its
@@ -1831,6 +1834,7 @@ impl Elab {
             desc_reported: HashSet::new(),
             dict_insts: Vec::new(),
             elem_pending: Vec::new(),
+            pending_bounds: Vec::new(),
             pending_inst: None,
             in_app_head: false,
             poly_use: false,
