@@ -1,7 +1,7 @@
 # A lemma may conclude a `forall` (#635).
 module forall_ensures
 
-import std.list (sorted_by, sort_by, perm, length)
+import std.list (sorted_by, sort_by, perm)
 
 # Proved at fresh `x` and `y`, which the proof names.
 lemma total_by key : Ord k, key~(a -> k)

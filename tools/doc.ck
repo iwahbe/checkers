@@ -550,7 +550,7 @@ partial fn sources m name -> r : m~Module, name~String, r~List String
 partial fn bringing is name -> r : is~List Import, name~String, r~List Import
     match is
         []        -> []
-        i :: rest -> if list.contains i.names name then i :: bringing rest name else bringing rest name
+        i :: rest -> if contains i.names name then i :: bringing rest name else bringing rest name
 
 partial fn named is used -> r : is~List Import, used~String, r~List String
     match is
@@ -737,7 +737,7 @@ partial fn work_dir key fs -> r : key~String, fs~Fs, r~Io String
 # The directory module `m`'s name is relative to (#548): its file's, less a
 # directory for each of its name's leading parts.
 partial fn module_root m -> r : m~Module, r~String
-    climb (dir_name m.file) (list.length (dotted (string.bytes m.name) 0 0 []))
+    climb (dir_name m.file) (len (dotted (string.bytes m.name) 0 0 []))
 
 partial fn climb dir n -> r : dir~String, n~Nat, r~String
     if n <= 1 then dir else climb (dir_name dir) (n - 1)
@@ -1027,7 +1027,7 @@ partial fn linked_pages b i acc -> r : b~Bytes, i~Nat, acc~List String, r~List S
         list.reverse acc
     else if bytes.matches_at b i b"]("
         match md_target b (i + 2) (i + 2)
-            Some name -> linked_pages b (i + 2) (if list.contains acc name then acc else name :: acc)
+            Some name -> linked_pages b (i + 2) (if contains acc name then acc else name :: acc)
             None      -> linked_pages b (i + 2) acc
     else
         linked_pages b (i + 1) acc

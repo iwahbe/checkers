@@ -16,10 +16,10 @@ fn by_empty f -> s : f~(i~List Int -> r~Int, nonempty i), s~Int
 fn by_nonempty f -> s : f~(i~List Int -> r~Int, nonempty i), s~Int
     f [1]
 
-fn by_std f -> s : f~(i~List Int -> r~Int, list.contains i 1), s~Int
+fn by_std f -> s : f~(i~List Int -> r~Int, contains i 1), s~Int
     f [2]
 
-fn by_std_met f -> s : f~(i~List Int -> r~Int, list.contains i 1), s~Int
+fn by_std_met f -> s : f~(i~List Int -> r~Int, contains i 1), s~Int
     f [2, 1]
 
 # A type argument nothing determines doesn't depend on the result either.

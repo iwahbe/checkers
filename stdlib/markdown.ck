@@ -648,11 +648,11 @@ fn where_of r -> w : r~Raw, w~Where
         RHtml _ w      -> w
 
 fn depth opens -> d : opens~List Open, d~Nat
-    sub (list.length opens) 1
+    sub (len opens) 1
 
 # The open block at depth `d`.
 fn open_at opens d -> r : opens~List Open, d~Nat, r~Option Open
-    list.head (list.drop (sub (list.length opens) (d + 1)) opens)
+    list.head (list.drop (sub (len opens) (d + 1)) opens)
 
 fn kind_at opens d -> r : opens~List Open, d~Nat, r~Kind
     match open_at opens d
@@ -810,7 +810,7 @@ fn finish o last stop -> r : o~Open, last~Nat, stop~Nat, r~Raw
                 []        -> RCode True b"" [] w
         KIndented      ->
             let kept = list.reverse (drop_blank o.segs)
-            let n = list.length kept
+            let n = len kept
             match list.head (drop_blank o.segs)
                 Some s -> RCode False b"" kept (Where o.first (o.first + sub n 1) o.start (s.at + sub (len s.text) (s.pad + 1)))
                 None   -> RCode False b"" kept w
@@ -936,7 +936,7 @@ enum Walk
 fn walk src path d tip ln -> r : src~Bytes, path~List Open, d~Nat, tip~Nat, ln~Ln, r~Walk
     match path
         o :: rest ->
-            let has_child = d < tip or not (list.length o.children == 0)
+            let has_child = d < tip or not (len o.children == 0)
             match continues src o.kind has_child ln
                 Matched l2 -> walk src rest (d + 1) tip l2
                 Failed     -> WAt (sub d 1) ln
@@ -1082,7 +1082,7 @@ fn setext_heading src s level -> r : src~Bytes, s~S, level~Level, r~Start s.ln
                 let segs = list.reverse o.segs
                 let heading_segs = drop_bytes segs refs
                 let ref_segs = take_bytes segs refs
-                let ref_lines = list.length ref_segs
+                let ref_lines = len ref_segs
                 let before = if refs > 0
                     close (Open KPara o.first o.start (list.reverse ref_segs) [] :: rest) (o.first + sub ref_lines 1) (seg_end ref_segs o.start)
                 else
@@ -1370,7 +1370,7 @@ fn strip_definitions bs acc -> r : bs~List Raw, acc~List (Def, Span), r~(List Ra
                 (found, used) ->
                     let acc2 = add_definitions segs found acc
                     let left = drop_bytes segs used
-                    let lines = sub (list.length segs) (list.length left)
+                    let lines = sub (len segs) (len left)
                     match strip_definitions rest acc2
                         (others, acc3) ->
                             if blank_bytes (bytes.concat (list.map (\g -> g.text) left))
@@ -1827,7 +1827,7 @@ fn delim_total toks -> r : toks~List Tok, r~Nat
 # Each step moves a token from `right` to `left`, or uses up some of a run
 # in `right`.
 fn match_runs cx left right -> r : cx~Cx, left~List Tok, right~List Tok, r~List Tok
-    decreasing list.length right + delim_total right
+    decreasing len right + delim_total right
     match right
         []        -> left
         t :: rest ->

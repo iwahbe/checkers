@@ -9,7 +9,7 @@ module own_known_nat
 import std.array
 
 fn shifted k -> r : k~Nat, r~Int
-    array.count 7 (array.repeat k 7) - 2
+    count 7 (array.repeat k 7) - 2
 
 let SHIFTED = shifted 6
 

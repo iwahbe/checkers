@@ -11,7 +11,7 @@
 # treaps*, 1998).
 module std.set
 
-import std.core (Bool, Eq, List, Option, Ord, Seq, String, Unit, not, size, total)
+import std.core (Bool, Eq, List, Option, Ord, Seq, String, Unit, contains, not, refl, size, total)
 import std.hash (Hash)
 import std.list
 import std.string (Debug, debug)
@@ -45,6 +45,29 @@ instance Seq (Set a)
     fn at_least n s
         match s
             Set t -> treap.len t >= n
+    # By its search.
+    fn contains s x
+        member x s
+    lemma contains_uncons s x
+        proof
+            have treap.pop_get x (tree s)
+            have treap.has_get x (tree s)
+            match treap.pop (tree s)
+                Some (_, _, rest) -> have treap.has_get x rest
+                None              -> auto
+    # By its search: an element is in a set once or not at all.
+    fn count x s
+        have treap.pop_get x (tree s)
+        have treap.has_get x (tree s)
+        if member x s then 1 else 0
+    lemma count_uncons x s
+        proof
+            have treap.pop_get x (tree s)
+            have treap.has_get x (tree s)
+            have refl x
+            match treap.pop (tree s)
+                Some (_, _, rest) -> have treap.has_get x rest
+                None              -> auto
     # The first `n` elements and the others, both sets: the tree cut by
     # rank, in expected O(log n).
     fn split_at n s
@@ -251,7 +274,7 @@ export lemma member_range x lo hi s : Ord a, Hash a, x~a, lo~a, hi~a, s~Set a, l
 
 # `from xs` has the elements of `xs`.
 export lemma member_from x xs : Seq t, Ord (Seq.Elem t), Hash (Seq.Elem t), x~Seq.Elem t, xs~t
-    ensures member x (from xs) == list.contains (list.from xs) x
+    ensures member x (from xs) == contains (list.from xs) x
     proof
         let ps = units (list.from xs)
         have treap.get_from x ps
@@ -263,7 +286,7 @@ export lemma member_from x xs : Seq t, Ord (Seq.Elem t), Hash (Seq.Elem t), x~Se
 
 # A key is in a list of pairs where looking it up finds a value.
 lemma lookup_some x ps : Eq a, x~a, ps~List (a, Unit)
-    ensures (list.lookup x ps != None) == list.contains (list.keys ps) x
+    ensures (list.lookup x ps != None) == contains (list.keys ps) x
     proof
         match ps
             _ :: rest -> have lookup_some x rest
@@ -317,7 +340,7 @@ lemma uncons_member w s : Ord a, Hash a, w~a, s~Set a
 
 # The list of a set's elements has the set's elements.
 export lemma list_from_member x s : x~a, s~Set a
-    ensures list.contains (list.from s) x == member x s
+    ensures contains (list.from s) x == member x s
     proof
         decreasing size s
         have uncons_member x s

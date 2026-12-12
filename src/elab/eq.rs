@@ -530,9 +530,15 @@ impl Elab {
 
     /// `==` or `!=` in compiled code: its operands' type must compare.
     pub(super) fn solve_comparable(&mut self, d: &Deferred) {
+        let given = d.scope.as_ref().map(|cx| self.given_clauses(cx)).unwrap_or_default();
+        // A clause in scope gives `Eq` at the type itself (`Eq (k, v)`).
+        let ty = quote(&self.g, d.lvl, &self.force(&d.ty));
+        if given.iter().any(|(_, c, ts)| Some(*c) == self.eq_class() && ts.len() == 1 && tm_eq(&quote(&self.g, d.lvl, &self.force(&ts[0])), &ty)) {
+            return;
+        }
         let bad = match self.eq_leaves(&d.ty, d.lvl) {
             Ok(leaves) if leaves.is_empty() => return,
-            Ok(leaves) => match self.eq_leaves_found(d, leaves, &d.scope.as_ref().map(|cx| self.given_clauses(cx)).unwrap_or_default()) {
+            Ok(leaves) => match self.eq_leaves_found(d, leaves, &given) {
                 Some(bad) => bad,
                 None => return,
             },

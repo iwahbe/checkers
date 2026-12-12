@@ -1304,7 +1304,7 @@ impl Elab {
             // is a `Future a` in the `One` arm of `match s`, as in Agda and
             // Idris. Only the type changes; the variable is the same.
             // A type that still mentions the fields (`p~(x~a -> Bool,
-            // list.contains xs x)` in the `x :: rest` arm) mentions locals
+            // contains xs x)` in the `x :: rest` arm) mentions locals
             // bound after the variable: it is the type its uses have
             // (`refined`), and `ty` stays over the locals before it.
             let mut retyped: Vec<(usize, Val, Option<Val>)> = Vec::new();

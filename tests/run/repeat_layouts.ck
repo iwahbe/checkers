@@ -45,7 +45,7 @@ fn by_word n x -> r : n~Nat, x~a, r~Array a
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
-        let n = list.length args
+        let n = len args
         show (by_u8 n 255) t
         show (by_i8 n (-128)) t
         show (by_bool n True) t

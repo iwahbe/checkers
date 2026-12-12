@@ -52,7 +52,7 @@ fn max_of xs -> m : xs~List Int, xs != [], m~Int
 
 **Functions of the same module** are known by their definitions: Z3 unfolds a function's body where a proof needs it, so a postcondition can be proved by computing. A recursive definition is unfolded only where its recursion is known to end.
 
-**Functions of other modules** are sealed ([Modules](modules.md#sealing)): Z3 knows only their postconditions. A library therefore exports, as postconditions and lemmas, the facts its users need. A function exported `transparent` is known by its definition everywhere. A call of another module's function whose value is known at compile time (`array.count 7 (array.repeat 256 7)`) is known by that value, as a fact: the call's value, never the function's body.
+**Functions of other modules** are sealed ([Modules](modules.md#sealing)): Z3 knows only their postconditions. A library therefore exports, as postconditions and lemmas, the facts its users need. A function exported `transparent` is known by its definition everywhere. A call of another module's function whose value is known at compile time (`count 7 (array.repeat 256 7)`) is known by that value, as a fact: the call's value, never the function's body.
 
 **Actions** are values the prover knows nothing about but their types ([Actions](effects.md#actions)). Every call is a function of its arguments, so the same call is the same action wherever it is written; what running it gives is the variable a `do` block's line binds, a value of its own, known only by the refinements of the action's type. Two lines read from the terminal, or two new cowns, are never known to be equal. `pure` and `bind` obey the monad laws, which the prover takes as axioms.
 

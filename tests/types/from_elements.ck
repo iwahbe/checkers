@@ -19,11 +19,11 @@ lemma second x y z : x~Nat, y~Nat, z~Nat
         have array.from_cons y [z] 0
 
 # Element `n` of a list's array, against a function on the list.
-fn at xs n -> r : xs~List Nat, n~Nat, n < list.length xs, r~Nat
+fn at xs n -> r : xs~List Nat, n~Nat, n < len xs, r~Nat
     match xs
         x :: rest -> if n == 0 then x else at rest (n - 1)
 
-lemma at_from xs n : xs~List Nat, n~Nat, n < list.length xs
+lemma at_from xs n : xs~List Nat, n~Nat, n < len xs
     ensures (array.from xs)[n] == at xs n
     proof
         match xs
@@ -32,7 +32,7 @@ lemma at_from xs n : xs~List Nat, n~Nat, n < list.length xs
                 if n > 0 then have at_from rest (n - 1) else auto
 
 # Element `n` past an array joined before a list's array.
-lemma after pre xs n : pre~Array Nat, xs~List Nat, n~Nat, len pre <= n, n < len pre + list.length xs
+lemma after pre xs n : pre~Array Nat, xs~List Nat, n~Nat, len pre <= n, n < len pre + len xs
     ensures (pre ++ array.from xs)[n] == at xs (n - len pre)
     proof
         have array.len_from xs

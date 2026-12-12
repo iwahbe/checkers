@@ -30,8 +30,8 @@ fn by_name a b -> r : a~Nat, a < LIMIT, b~Nat, b < LIMIT, r~Int
 fn by_number a b -> r : a~Nat, a < 1000, b~Nat, b < 1000, r~Int
     (a + b) * (a - b) + a * b * 7 - b
 
-fn by_std a b -> r : a~Nat, a < array.count 7 (array.repeat 256 7), b~Nat,
-                     b < array.count 7 (array.repeat 256 7), r~Int
+fn by_std a b -> r : a~Nat, a < count 7 (array.repeat 256 7), b~Nat,
+                     b < count 7 (array.repeat 256 7), r~Int
     (a + b) * (a - b) + a * b * 3 - b
 
 fn by_own a b -> r : a~Nat, a < limits.power_of_two 8, b~Nat, b < limits.power_of_two 8, r~Int
@@ -39,7 +39,7 @@ fn by_own a b -> r : a~Nat, a < limits.power_of_two 8, b~Nat, b < limits.power_o
 
 # A function of this module, proved on demand so that it can run.
 fn own_size k -> r : k~Nat, r~Nat
-    array.count 7 (array.repeat k 7)
+    count 7 (array.repeat k 7)
 
 fn by_module a b -> r : a~Nat, a < own_size 256, b~Nat, b < own_size 256, r~Int
     (a + b) * (a - b) + a * b * 3 - b
@@ -50,13 +50,13 @@ fn by_bytes a b -> r : a~Nat, a < 256, b~Nat, b < 256, r~Int
 # The prover sees a sealed function's postconditions only, not its value:
 # callers establish the bounds by testing them.
 fn call_std a b -> r : a~Nat, b~Nat, r~Int
-    if a < array.count 7 (array.repeat 256 7) and b < array.count 7 (array.repeat 256 7)
+    if a < count 7 (array.repeat 256 7) and b < count 7 (array.repeat 256 7)
         by_std a b
     else
         0
 
 fn call_std_swapped a b -> r : a~Nat, b~Nat, r~Int
-    if b < array.count 7 (array.repeat 256 7) and a < array.count 7 (array.repeat 256 7)
+    if b < count 7 (array.repeat 256 7) and a < count 7 (array.repeat 256 7)
         by_std b a
     else
         0

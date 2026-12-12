@@ -5,11 +5,11 @@ error[E0450]: cannot prove `nonempty i`, required to call `f`
    |       ^^ `f` requires `nonempty i`
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
-error[E0450]: cannot prove `list.contains i 1`, required to call `f`
+error[E0450]: cannot prove `contains i 1`, required to call `f`
   --> refined_fn_generic_pre_named.ck:20:7
    |
 20 |     f [2]
-   |       ^^^ `f` requires `list.contains i 1`
+   |       ^^^ `f` requires `contains i 1`
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
 error[E0450]: cannot prove `nonempty []`, required to call `f`

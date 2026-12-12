@@ -3,7 +3,7 @@
 # are packed.
 module std.array
 
-import std.core (Array, Bool, Eq, Functor, List, Nat, Option, Ord, Seq, len, not, size)
+import std.core (Array, Bool, Eq, Functor, List, Nat, Option, Ord, Seq, all, contains, count, len, not, size)
 import std.list
 
 # The elements of any sequence (a list, an array, a string, a set), in
@@ -58,30 +58,6 @@ export fn map f xs -> r : f~(a -> b), xs~Array a, r~Array b, len r == len xs
 # with `i < n`, so it may index arrays of length `n` unchecked.
 export fn init n f -> r : n~Nat, f~(i~Nat -> a, i < n), r~Array a, len r == n
     __builtin
-
-# Whether `p` holds for every element (`True` for an empty array).
-export fn all p xs -> r : p~(a -> Bool), xs~Array a, r~Bool
-    all_from p xs 0
-
-fn all_from p xs i -> r : p~(a -> Bool), xs~Array a, i~Nat, i <= len xs, r~Bool
-    decreasing len xs - i
-    if i < len xs then p xs[i] and all_from p xs (i + 1) else True
-
-# Whether `x` is an element of `xs`.
-export fn contains xs x -> r : Eq a, xs~Array a, x~a, r~Bool
-    contains_from xs x 0
-
-fn contains_from xs x i -> r : Eq a, xs~Array a, x~a, i~Nat, i <= len xs, r~Bool
-    decreasing len xs - i
-    if i < len xs then xs[i] == x or contains_from xs x (i + 1) else False
-
-# How many times `x` occurs in `xs`.
-export fn count x xs -> n : Eq a, x~a, xs~Array a, n~Nat
-    count_from x xs 0
-
-fn count_from x xs i -> n : Eq a, x~a, xs~Array a, i~Nat, i <= len xs, n~Nat
-    decreasing len xs - i
-    if i < len xs then (if xs[i] == x then 1 else 0) + count_from x xs (i + 1) else 0
 
 # The first `n` elements, or all of `xs` if it is shorter.
 export fn take n xs -> r : n~Nat, xs~Array a, r~Array a, len r <= len xs, n <= len xs implies len r == n
@@ -158,7 +134,7 @@ export lemma slice_join xs i j k : xs~Array a, i~Nat, j~Nat, k~Nat, i <= j, j <=
         have join_at xs i j k
 
 # Element `k` of a list, for the proofs below.
-fn at l k -> x : l~List a, k~Nat, k < list.length l, x~a
+fn at l k -> x : l~List a, k~Nat, k < len l, x~a
     match l
         y :: rest -> if k == 0 then y else at rest (k - 1)
 
@@ -183,7 +159,7 @@ lemma from_at xs k : Seq s, xs~s, k~Nat, k < Seq.len xs
 
 # Element `i` of an array made from `x :: xs`: first `x`, then the elements
 # of the array made from `xs`.
-export lemma from_cons x xs i : x~a, xs~List a, i~Nat, i <= list.length xs
+export lemma from_cons x xs i : x~a, xs~List a, i~Nat, i <= len xs
     ensures (from (x :: xs))[i] == (if i == 0 then x else (from xs)[i - 1])
     proof
         have list_from_list (x :: xs)
@@ -193,7 +169,7 @@ export lemma from_cons x xs i : x~a, xs~List a, i~Nat, i <= list.length xs
 
 # A list's array has as many elements as the list.
 export lemma len_from xs : xs~List a
-    ensures len (from xs) == list.length xs
+    ensures len (from xs) == len xs
     proof
         have list_from_list xs
 

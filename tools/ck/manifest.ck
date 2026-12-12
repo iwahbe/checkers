@@ -7,7 +7,7 @@ import std.json (Json, ErrorKind)
 import std.string
 import std.bytes
 import std.char
-import std.list (contains)
+import std.list
 import ck.text
 
 internal record Version

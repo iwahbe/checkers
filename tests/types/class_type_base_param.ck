@@ -1,6 +1,6 @@
 module class_type_base_param
 
-import std.list (length)
+import std.list
 
 # A base type may name the class's parameter: at each instance it is the
 # instance's type.
@@ -20,4 +20,4 @@ instance Wrap Bool
         []
 
 fn count x -> n : Wrap s, x~s, n~Nat
-    length (part x)
+    len (list.reverse (part x))

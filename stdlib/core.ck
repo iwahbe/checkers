@@ -520,6 +520,29 @@ export class Seq s
                 _ :: rest ->
                     let (_, back) = split_at (n - 1) rest
                     (View xs n, back)
+    # Whether `x` is one of the elements: by default, looked for from the
+    # first, as `uncons` takes them off.
+    transparent fn contains xs x -> r : Eq Elem, xs~s, x~Elem, r~Bool
+        match xs
+            []        -> False
+            y :: rest -> y == x or contains rest x
+    # `contains` looks among what `uncons` takes off.
+    lemma contains_uncons xs x : Eq Elem, xs~s, x~Elem
+        ensures contains xs x == match uncons xs
+            None           -> False
+            Some (y, rest) -> y == x or contains rest x
+    # How many elements equal `x`: at most all of them. By default, counted
+    # from the first, as `uncons` takes them off.
+    transparent fn count x xs -> n : Eq Elem, x~Elem, xs~s, n~Nat, n <= Seq.len xs
+        have len_uncons xs
+        match xs
+            []        -> 0
+            y :: rest -> (if y == x then 1 else 0) + count x rest
+    # `count` counts among what `uncons` takes off.
+    lemma count_uncons x xs : Eq Elem, x~Elem, xs~s
+        ensures count x xs == match uncons xs
+            None           -> 0
+            Some (y, rest) -> (if y == x then 1 else 0) + count x rest
 
 # A list's `match` is built in; this instance is for generic code.
 # Its pieces are lists: a prefix's cells are reused where the list isn't
@@ -541,37 +564,49 @@ instance Seq (Array a)
     type Elem = a
     type Piece = Array a
     transparent fn uncons xs
-        if len xs == 0 then None else Some (xs[0], array_rest xs)
+        if builtin_len xs == 0 then None else Some (xs[0], array_rest xs)
     transparent fn len xs
-        len xs
+        builtin_len xs
     transparent fn at_least n xs
-        len xs >= n
+        builtin_len xs >= n
     transparent fn split_at n xs
-        (array_slice xs 0 n, array_slice xs n (len xs))
+        (array_slice xs 0 n, array_slice xs n (builtin_len xs))
+    # By index, from the first element.
+    transparent fn contains xs x
+        array_contains_from xs x 0
+    lemma contains_uncons xs x
+        proof
+            if builtin_len xs == 0 then auto else have array_contains_rest xs x 0
+    # By index, from the first element.
+    transparent fn count x xs
+        array_count_from x xs 0
+    lemma count_uncons x xs
+        proof
+            if builtin_len xs == 0 then auto else have array_count_rest x xs 0
 
 # By characters. Its pieces are strings sharing its bytes.
 instance Seq String
     type Elem = Char
     type Piece = String
     transparent fn uncons s
-        if len s.bytes == 0 then None else Some (string_first s, string_rest s)
+        if builtin_len s.bytes == 0 then None else Some (string_first s, string_rest s)
     transparent fn len s
-        len s
+        builtin_len s
     lemma len_uncons s
         proof
-            if len s.bytes == 0
+            if builtin_len s.bytes == 0
                 auto
             else
-                have len (string_rest s) + 1 == len s
+                have len (string_rest s) + 1 == builtin_len s
     # The class's promises, and that the pieces' bytes are the string's:
     # proved here once, so a caller has it rather than proving it again
     # from the slices `string_prefix` and `string_drop` promise.
-    transparent fn split_at n s -> r : n~Nat, s~String, n <= len s, r~(String, String),
+    transparent fn split_at n s -> r : n~Nat, s~String, n <= builtin_len s, r~(String, String),
                                        match r
-                                           (piece, rest) -> size rest <= size s and len rest + n == len s and len piece == n
+                                           (piece, rest) -> size rest <= size s and builtin_len rest + n == builtin_len s and builtin_len piece == n
                                                             and piece.bytes ++ rest.bytes == s.bytes
         let rest = string_drop n s
-        let k = len s.bytes - len rest.bytes
+        let k = builtin_len s.bytes - builtin_len rest.bytes
         # Its bytes and the rest's are the string's, so their characters are.
         have (string_prefix s k).bytes ++ rest.bytes == s.bytes
         (string_prefix s k, rest)
@@ -663,6 +698,40 @@ export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Pie
         []        -> [piece]
         _ :: more -> piece :: split p more
 
+# Whether `p` holds for every element of `xs`: `True` when it has none.
+export transparent fn all p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Bool
+    match xs
+        []        -> True
+        x :: rest -> p x and all p rest
+
+# Whether `p` holds for some element of `xs`: `False` when it has none.
+export transparent fn any p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Bool
+    match xs
+        []        -> False
+        x :: rest -> p x or any p rest
+
+# What holds for every element holds for each one.
+export lemma all_contains p xs x : Seq s, Eq (Seq.Elem s), p~(Seq.Elem s -> Bool), xs~s, x~Seq.Elem s,
+                                   all p xs, contains xs x
+    ensures p x
+    proof
+        decreasing size xs
+        have contains_uncons xs x
+        match xs
+            y :: rest -> if y == x then auto else have all_contains p rest x
+            []        -> auto
+
+# What holds for one element holds for some.
+export lemma any_contains p xs x : Seq s, Eq (Seq.Elem s), p~(Seq.Elem s -> Bool), xs~s, x~Seq.Elem s,
+                                   contains xs x, p x
+    ensures any p xs
+    proof
+        decreasing size xs
+        have contains_uncons xs x
+        match xs
+            y :: rest -> if y == x then auto else have any_contains p rest x
+            []        -> auto
+
 # How many elements at the front of `xs` satisfy `p`, after `n`: at most
 # all of them.
 fn count_while p xs n -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, n~Nat, r~Nat, r <= n + Seq.len xs
@@ -709,11 +778,35 @@ fn seq_drop n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~s, size r <= size
             _ :: rest -> seq_drop (n - 1) rest
 
 # All but the first element: a slice sharing the array's storage.
-fn array_rest xs -> r : xs~Array a, len xs > 0, r~Array a, len r + 1 == len xs
+fn array_rest xs -> r : xs~Array a, len xs > 0, r~Array a, len r + 1 == len xs, r == array_slice xs 1 (len xs)
     __builtin
 
+# Whether `x` is among the elements of `xs` from index `i` on.
+fn array_contains_from xs x i -> r : Eq a, xs~Array a, x~a, i~Nat, i <= builtin_len xs, r~Bool
+    decreasing builtin_len xs - i
+    if i < builtin_len xs then xs[i] == x or array_contains_from xs x (i + 1) else False
+
+# How many elements of `xs` from index `i` on equal `x`: at most those.
+fn array_count_from x xs i -> n : Eq a, x~a, xs~Array a, i~Nat, i <= builtin_len xs, n~Nat, n + i <= builtin_len xs
+    decreasing builtin_len xs - i
+    if i < builtin_len xs then (if xs[i] == x then 1 else 0) + array_count_from x xs (i + 1) else 0
+
+# Looking in `xs` from `i + 1` on is looking in its rest from `i` on.
+lemma array_contains_rest xs x i : Eq a, xs~Array a, x~a, i~Nat, i < builtin_len xs
+    ensures array_contains_from xs x (i + 1) == array_contains_from (array_rest xs) x i
+    proof
+        decreasing builtin_len xs - i
+        if i + 1 < builtin_len xs then have array_contains_rest xs x (i + 1) else auto
+
+# Counting in `xs` from `i + 1` on is counting in its rest from `i` on.
+lemma array_count_rest x xs i : Eq a, x~a, xs~Array a, i~Nat, i < builtin_len xs
+    ensures array_count_from x xs (i + 1) == array_count_from x (array_rest xs) i
+    proof
+        decreasing builtin_len xs - i
+        if i + 1 < builtin_len xs then have array_count_rest x xs (i + 1) else auto
+
 # Elements `i` to `j` of `xs`, not `j`: a slice sharing its storage.
-fn array_slice xs i j -> r : xs~Array a, i~Nat, j~Nat, i <= j, j <= len xs, r~Array a, len r == j - i
+fn array_slice xs i j -> r : xs~Array a, i~Nat, j~Nat, i <= j, j <= builtin_len xs, r~Array a, builtin_len r == j - i
     __builtin
 
 # The first `k` bytes of `s`, sharing them: a run-time error unless a

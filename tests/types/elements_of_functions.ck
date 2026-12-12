@@ -1,4 +1,4 @@
-# `list.all` and `list.map` promise `list.contains xs x`, which compares with
+# `list.all` and `list.map` promise `contains xs x`, which compares with
 # `==`, also when the elements are functions: in a specification `==` is
 # logical equality on any type.
 module elements_of_functions

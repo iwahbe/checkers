@@ -301,6 +301,6 @@ The prelude is in scope in every module outside the standard library: the names 
 
 - the function `not` on `Bool`;
 - the function `the t x`, which is `x` as a value of type `t`: it gives a value whose type nothing else tells its type, as `the (Option Int) None` does ([Classes](classes.md#classes-of-several-types));
-- `len e`, the length of a `String` (in characters), an `Array` or a `List`: a built-in operator written like a function, which must be applied (E0214) and can't be passed as a value (write `\x -> len x`);
+- `len xs`, the number of elements of any sequence (the class `Seq`'s `len`): a `String`'s characters, an `Array`'s or a `List`'s elements, a set's; `contains xs x`, whether `x` is one of them, and `count x xs`, how many equal `x`; `all p xs` and `any p xs`, whether `p` holds for every element and for some ([Classes](classes.md#the-prelude-s-classes));
 - the classes `Ord`, `Add`, `Sub`, `Mul`, `Neg`, `Monoid` and `Functor`, with their instances for its types ([Classes](classes.md#the-prelude-s-classes));
 - the operators, whose meanings are in [Expressions](expressions.md#operators).

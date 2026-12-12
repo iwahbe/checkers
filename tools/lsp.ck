@@ -298,7 +298,7 @@ partial fn not_proof ds -> r : ds~List Diag, r~List Diag
 partial fn paths_of ds acc -> r : ds~List Diag, acc~List String, r~List String
     match ds
         []        -> acc
-        d :: rest -> paths_of rest (if list.contains acc d.at.path then acc else d.at.path :: acc)
+        d :: rest -> paths_of rest (if contains acc d.at.path then acc else d.at.path :: acc)
 
 partial fn of_path path ds -> r : path~String, ds~List Diag, r~List Diag
     match ds
@@ -751,7 +751,7 @@ partial fn uses_of d es acc -> r : d~Span, es~List Entry, acc~List Span, r~List 
     match es
         []        -> list.reverse acc
         e :: rest ->
-            let new = e.def == Some d and e.at != d and not (list.contains acc e.at)
+            let new = e.def == Some d and e.at != d and not (contains acc e.at)
             uses_of d rest (if new then e.at :: acc else acc)
 
 # Reply with a value that needs no index, in order with the other replies.
@@ -821,7 +821,7 @@ partial fn everywhere w es -> r : w~Where, es~List Entry, r~List Span
 partial fn paths_in ss acc -> r : ss~List Span, acc~List String, r~List String
     match ss
         []        -> list.reverse acc
-        s :: rest -> paths_in rest (if list.contains acc s.path then acc else s.path :: acc)
+        s :: rest -> paths_in rest (if contains acc s.path then acc else s.path :: acc)
 
 # Rename the name at `w` at each of its places in the package (#648): one
 # file's edits per path. The new name must be spelled as the old one is (a
@@ -841,7 +841,7 @@ partial fn rename w es new docs c -> r : w~Where, es~List Entry, new~String, doc
                 taken <- taken_in paths new es docs c
                 if not (same_case old new)
                     pure (Err ("`" ++ new ++ "` isn't a name like `" ++ old ++ "`: " ++ (if upper_first old then "start it with a capital letter" else "start it with a lower-case letter or `_`") ++ ", then letters, digits and `_`"))
-                else if list.contains syntax.KEYWORDS (string.bytes new)
+                else if contains syntax.KEYWORDS (string.bytes new)
                     pure (Err ("`" ++ new ++ "` is a keyword"))
                 else if new == old
                     pure (Ok (rpc.obj [("changes", rpc.obj [])]))
@@ -1174,7 +1174,7 @@ partial fn takes_related params -> r : params~Json, r~Bool
 # Whether the client offers UTF-8 positions.
 partial fn offers_utf8 params -> r : params~Json, r~Bool
     match rpc.at ["capabilities", "general", "positionEncodings"] params
-        Some (Arr es) -> list.contains es (Str "utf-8")
+        Some (Arr es) -> contains es (Str "utf-8")
         _             -> False
 
 partial fn opened params -> r : params~Json, r~Option Doc

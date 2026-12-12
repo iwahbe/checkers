@@ -56,13 +56,13 @@ error[E0450]: cannot prove lemma `false_lemma`
    = note: counterexample: x = 0
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
-error[E0451]: cannot prove `n == length (list.map (f Int) xs)`, the postcondition of `outside`
+error[E0451]: cannot prove `n == len (list.map (f Int) xs)`, the postcondition of `outside`
   --> prove.ck:83:66
    |
-83 | fn outside f xs -> n : f~(t~Type -> t -> t), xs~List Int, n~Nat, n == length (list.map (f Int) xs)
-   |                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ promised here
-84 |     length xs
-   |     --------- the value returned
+83 | fn outside f xs -> n : f~(t~Type -> t -> t), xs~List Int, n~Nat, n == len (list.map (f Int) xs)
+   |                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ promised here
+84 |     len xs
+   |     ------ the value returned
    = note: this obligation is outside what the prover handles: it involves a function of a type (a polymorphic function value)
    = help: state the fact you need as a lemma and bring it in with `have`
 

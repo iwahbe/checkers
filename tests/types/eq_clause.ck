@@ -50,12 +50,12 @@ fn same_key x y -> r : Keyed a, x~a, y~a, r~Bool
 fn same f -> r : f~(Int -> Int), r~Int, f == f
     f 0
 
-fn listed fs f -> r : fs~List (Int -> Int), f~(Int -> Int), list.contains fs f, r~Int
+fn listed fs f -> r : fs~List (Int -> Int), f~(Int -> Int), contains fs f, r~Int
     f 0
 
 # A call needs `Eq` at its types.
 fn calls f -> r : f~(Int -> Int), r~Bool
-    list.contains [f] f
+    contains [f] f
 
 record Endo a : a~Type
     run~a -> a

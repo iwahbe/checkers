@@ -130,7 +130,7 @@ fn inc n -> m : n~Int, m~Int
     n + 1
 
 check (inc . inc) 1 == 3
-check list.length [1, 2, 3] == 3
+check len [1, 2, 3] == 3
 check b"abc"[1] == 'b'
 check (Point 1 2).y == 2
 ```

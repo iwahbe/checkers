@@ -1,14 +1,8 @@
 # list.ck — functions on immutable lists.
 module std.list
 
-import std.core (Bool, Eq, List, Nat, Option, Ord, Seq, String, fmap, le, not, total)
+import std.core (Bool, Eq, List, Nat, Option, Ord, Seq, String, contains, fmap, le, len, not, total)
 import std.bag
-
-# The number of elements.
-export transparent fn length xs -> n : xs~List a, n~Nat
-    match xs
-        []        -> 0
-        _ :: rest -> 1 + length rest
 
 # `f` applied to each element, in order. `f` is called only with elements
 # of `xs`, so it may assume `contains xs x`.
@@ -68,7 +62,7 @@ export transparent fn foldl f init xs -> r : Seq s, f~(b -> Seq.Elem s -> b), in
 
 # The elements of any sequence (a list, an array, a string, a set), in
 # order, as a list: `from "ab"` is `[c'a', c'b']`.
-export transparent fn from xs -> r : Seq s, xs~s, r~List (Seq.Elem s), length r == Seq.len xs
+export transparent fn from xs -> r : Seq s, xs~s, r~List (Seq.Elem s), len r == Seq.len xs
     have Seq.len_uncons xs
     match xs
         x :: rest -> x :: from rest
@@ -120,23 +114,11 @@ export transparent fn lookup key pairs -> r : Eq k, key~k, pairs~List (k, v), r~
         []             -> None
         (y, d) :: rest -> if y == key then Some d else lookup key rest
 
-# Whether `x` is an element of `xs`.
-export transparent fn contains xs x -> r : Eq a, xs~List a, x~a, r~Bool
-    match xs
-        []        -> False
-        y :: rest -> y == x or contains rest x
-
 # Whether no element occurs twice.
 export transparent fn unique xs -> r : Eq a, xs~List a, r~Bool
     match xs
         []        -> True
         x :: rest -> not (contains rest x) and unique rest
-
-# How many times `x` occurs in `xs`.
-export transparent fn count x xs -> n : Eq a, x~a, xs~List a, n~Nat
-    match xs
-        []        -> 0
-        y :: rest -> (if y == x then 1 else 0) + count x rest
 
 # The largest element, or 0 for an empty list.
 export transparent fn max_of xs -> m : xs~List Nat, m~Nat
@@ -148,16 +130,16 @@ export transparent fn max_of xs -> m : xs~List Nat, m~Nat
 
 # The first `n` elements, or all of `xs` if it is shorter.
 export transparent fn take n xs -> ys : n~Nat, xs~List a, ys~List a,
-                                        length ys <= length xs, n <= length xs implies length ys == n,
-                                        length xs <= n implies ys == xs
+                                        len ys <= len xs, n <= len xs implies len ys == n,
+                                        len xs <= n implies ys == xs
     match xs
         []        -> []
         x :: rest -> if n == 0 then [] else x :: take (n - 1) rest
 
 # All but the first `n` elements; empty if `xs` is shorter.
 export transparent fn drop n xs -> ys : n~Nat, xs~List a, ys~List a,
-                                        length ys <= length xs, n <= length xs implies length ys + n == length xs,
-                                        length xs <= n implies ys == []
+                                        len ys <= len xs, n <= len xs implies len ys + n == len xs,
+                                        len xs <= n implies ys == []
     match xs
         []        -> []
         _ :: rest -> if n == 0 then xs else drop (n - 1) rest
@@ -173,8 +155,8 @@ export lemma take_drop n xs : n~Nat, xs~List a
                     0 -> auto
                     _ -> have take_drop (n - 1) rest
 
-# Dropping at most `length xs` elements from `xs ++ ys` drops them from `xs`.
-export lemma drop_append_within n xs ys : n~Nat, xs~List a, ys~List a, n <= length xs
+# Dropping at most `len xs` elements from `xs ++ ys` drops them from `xs`.
+export lemma drop_append_within n xs ys : n~Nat, xs~List a, ys~List a, n <= len xs
     ensures drop n (xs ++ ys) == drop n xs ++ ys
     proof
         match xs
@@ -186,13 +168,13 @@ export lemma drop_append_within n xs ys : n~Nat, xs~List a, ys~List a, n <= leng
 
 # Dropping all of `xs` from `xs ++ ys` leaves `ys`.
 export lemma drop_append xs ys : xs~List a, ys~List a
-    ensures drop (length xs) (xs ++ ys) == ys
+    ensures drop (len xs) (xs ++ ys) == ys
     proof
-        have drop_append_within (length xs) xs ys
+        have drop_append_within (len xs) xs ys
 
-# Dropping at least `length xs` elements from `xs ++ ys` drops the rest from `ys`.
-export lemma drop_append_past n xs ys : n~Nat, xs~List a, ys~List a, n >= length xs
-    ensures drop n (xs ++ ys) == drop (n - length xs) ys
+# Dropping at least `len xs` elements from `xs ++ ys` drops the rest from `ys`.
+export lemma drop_append_past n xs ys : n~Nat, xs~List a, ys~List a, n >= len xs
+    ensures drop n (xs ++ ys) == drop (n - len xs) ys
     proof
         match xs
             []        -> auto
@@ -208,21 +190,21 @@ export lemma bag_append xs ys : xs~List a, ys~List a
 
 # Whether each element comes before the next or with it (`Ord`).
 export transparent fn sorted xs -> r : Ord a, xs~List a, r~Bool
-    decreasing length xs
+    decreasing len xs
     match xs
         x :: y :: rest -> le x y and sorted (y :: rest)
         _              -> True
 
 # Whether each element comes before the next or with it, by `le`.
 export transparent fn sorted_by le xs -> r : le~(a -> a -> Bool), xs~List a, r~Bool
-    decreasing length xs
+    decreasing len xs
     match xs
         x :: y :: rest -> le x y and sorted_by le (y :: rest)
         _              -> True
 
 # Whether each element's key comes before the next one's or with it.
 export transparent fn sorted_as key xs -> r : Ord k, key~(a -> k), xs~List a, r~Bool
-    decreasing length xs
+    decreasing len xs
     match xs
         x :: y :: rest -> le (key x) (key y) and sorted_as key (y :: rest)
         _              -> True
@@ -236,13 +218,13 @@ export transparent fn perm xs ys -> r : Eq a, xs~List a, ys~List a, r~Bool
 # a sorted permutation of its input; `sort_as` and `sort` are through it.
 
 # `xs` in order (`Ord`).
-export fn sort xs -> r : Ord a, xs~List a, r~List a, sorted r, perm xs r, length r == length xs
+export fn sort xs -> r : Ord a, xs~List a, r~List a, sorted r, perm xs r, len r == len xs
     let r = sort_as (\x -> x) xs
     have sorted_as_id r
     r
 
 # `xs` in the order of `key` of each element (`Ord`): `sort_as (\p -> p.age)`.
-export fn sort_as key xs -> r : Ord k, key~(a -> k), xs~List a, r~List a, sorted_as key r, perm xs r, length r == length xs
+export fn sort_as key xs -> r : Ord k, key~(a -> k), xs~List a, r~List a, sorted_as key r, perm xs r, len r == len xs
     have total_key key
     let r = sort_by (\x y -> le (key x) (key y)) xs
     have sorted_by_key key r
@@ -274,12 +256,12 @@ lemma sorted_as_id xs : Ord a, xs~List a
 # one way or the other (`total`).
 export fn sort_by le xs -> r : le~(a -> a -> Bool), xs~List a,
                                total: forall x y : x~a, y~a, le x y or le y x,
-                               r~List a, sorted_by le r, perm xs r, length r == length xs
-    decreasing length xs
+                               r~List a, sorted_by le r, perm xs r, len r == len xs
+    decreasing len xs
     match xs
         _ :: _ :: rest ->
-            have length xs == 2 + length rest
-            let k = length xs / 2
+            have len xs == 2 + len rest
+            let k = len xs / 2
             let front = take k xs
             let back = drop k xs
             have take_drop k xs
@@ -293,8 +275,8 @@ export fn sort_by le xs -> r : le~(a -> a -> Bool), xs~List a,
 fn merge_by le xs ys -> r : le~(a -> a -> Bool), xs~List a, ys~List a, sorted_by le xs, sorted_by le ys,
                             total: forall x y : x~a, y~a, le x y or le y x,
                             r~List a, sorted_by le r, perm (xs ++ ys) r, head r == head xs or head r == head ys,
-                            length r == length xs + length ys
-    decreasing length xs + length ys
+                            len r == len xs + len ys
+    decreasing len xs + len ys
     match xs
         []      -> ys
         x :: xr ->
@@ -323,7 +305,7 @@ export transparent fn head xs -> r : xs~List a, r~Option a
 
 # `drop i xs` has a first element exactly when `i` is a position in `xs`.
 export lemma head_drop i xs : i~Nat, xs~List a
-    ensures (head (drop i xs) != None) == (i < length xs)
+    ensures (head (drop i xs) != None) == (i < len xs)
     proof
         match xs
             []        -> auto
@@ -403,12 +385,12 @@ export lemma append_nil xs : xs~List a
             _ :: rest -> have append_nil rest
 
 # `xs ++ ys` is as long as `xs` and `ys` together.
-export lemma length_append xs ys : xs~List a, ys~List a
-    ensures length (xs ++ ys) == length xs + length ys
+export lemma len_append xs ys : xs~List a, ys~List a
+    ensures len (xs ++ ys) == len xs + len ys
     proof
         match xs
             []        -> auto
-            _ :: rest -> have length_append rest ys
+            _ :: rest -> have len_append rest ys
 
 # `++` is associative.
 export lemma append_assoc xs ys zs : xs~List a, ys~List a, zs~List a
@@ -428,34 +410,34 @@ lemma rev_onto_app xs acc : xs~List a, acc~List a
                 have rev_onto_app rest [x]
                 have append_assoc (reverse_onto rest []) [x] acc
 
-lemma length_rev_onto xs acc : xs~List a, acc~List a
-    ensures length (reverse_onto xs acc) == length xs + length acc
+lemma len_rev_onto xs acc : xs~List a, acc~List a
+    ensures len (reverse_onto xs acc) == len xs + len acc
     proof
         match xs
             []        -> auto
-            x :: rest -> have length_rev_onto rest (x :: acc)
+            x :: rest -> have len_rev_onto rest (x :: acc)
 
 # Reversing keeps a list's length.
-export lemma length_reverse xs : xs~List a
-    ensures length (reverse xs) == length xs
+export lemma len_reverse xs : xs~List a
+    ensures len (reverse xs) == len xs
     proof
-        have length_rev_onto xs []
+        have len_rev_onto xs []
 
 # Mapping keeps a list's length.
-export lemma length_map f xs : f~(x~a -> b, contains xs x), xs~List a
-    ensures length (map f xs) == length xs
+export lemma len_map f xs : f~(x~a -> b, contains xs x), xs~List a
+    ensures len (map f xs) == len xs
     proof
         match xs
             []        -> auto
-            _ :: rest -> have length_map f rest
+            _ :: rest -> have len_map f rest
 
 # A list of pairs has as many keys as pairs.
-export lemma length_keys ps : ps~List (k, v)
-    ensures length (keys ps) == length ps
+export lemma len_keys ps : ps~List (k, v)
+    ensures len (keys ps) == len ps
     proof
         match ps
             []        -> auto
-            _ :: rest -> have length_keys rest
+            _ :: rest -> have len_keys rest
 
 lemma keys_rev_onto ps acc : ps~List (k, v), acc~List (k, v)
     ensures keys (reverse_onto ps acc) == reverse_onto (keys ps) (keys acc)

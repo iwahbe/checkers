@@ -11,7 +11,7 @@ import std.string (debug)
 
 fn greet args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
-        terminal.print_line ("arguments: " ++ debug (list.length args)) sys.term
+        terminal.print_line ("arguments: " ++ debug (len args)) sys.term
         pure (Failure 3)
 
 fn entry n -> f : n~Nat, f~(List Bytes -> System -> Io ExitCode)
