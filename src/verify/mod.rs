@@ -108,6 +108,13 @@ static REUSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::
 /// Queries Z3 rejected (a checkers bug, §7.3), in this process.
 static REJECTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// How many of the answers asked for in this process came from the cache
+/// (#591), and how many were asked for: in the proofs phase, and for
+/// modules proved while the program was loaded (§8.9).
+pub fn answers() -> (usize, usize) {
+    (REUSED.load(std::sync::atomic::Ordering::Relaxed), ASKED.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 /// How many queries Z3 has rejected in this process: always 0 unless
 /// checkers has a bug (§7.3).
 pub fn rejected() -> usize {
@@ -217,7 +224,7 @@ fn modules_dir_for(std: bool) -> Option<std::path::PathBuf> {
     cache_for(std).map(|d| d.join("modules"))
 }
 
-const MODULE_HEADER: &str = "checkers module 5";
+const MODULE_HEADER: &str = "checkers module 6";
 
 /// A module's key (`module_keys`), in two forms, each standing for
 /// exactly what the module's proofs and `check`s can depend on.
@@ -307,28 +314,41 @@ pub fn module_keys(e: &Elab) -> crate::elab::ModuleKeys {
     keys
 }
 
+/// The standard library's part of a key on disk: each of its modules,
+/// loaded or not, with the name of its text in `dir` (`kept_name`), as
+/// read once in this process (`stdlib::source`). Every module, so that a
+/// key formed while the program is still being loaded, for a module proved
+/// then (§8.9), is the one formed once it is, which the module was
+/// remembered under. Found once per directory; a key in this process
+/// needn't stand for it, as it is always the same here.
+fn std_part(dir: &std::path::Path) -> Option<String> {
+    static MODULES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    static PARTS: std::sync::Mutex<Option<std::collections::HashMap<std::path::PathBuf, Option<String>>>> = std::sync::Mutex::new(None);
+    let mut parts = PARTS.lock().unwrap_or_else(|p| p.into_inner());
+    let part = parts.get_or_insert_with(Default::default).entry(dir.to_path_buf()).or_insert_with(|| {
+        let mut part = String::new();
+        for m in MODULES.get_or_init(crate::elab::stdlib::modules) {
+            let text = crate::elab::stdlib::source(m)?;
+            part += &format!("std {m} {}\n", kept_name(dir, text.as_bytes())?);
+        }
+        Some(part)
+    });
+    part.clone()
+}
+
 fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, ModuleKey> {
     use std::collections::BTreeSet;
     use std::collections::HashMap;
-    let mut std_mods: Vec<&String> = e.modules.keys().filter(|m| is_std(m)).collect();
-    std_mods.sort();
-    let mut std_text = String::new();
-    for m in std_mods {
-        if let Some(f) = e.sources.get(m) {
-            std_text += &format!("module {m} {}\n{}\n", f.text.len(), f.text);
-        }
-    }
     let tool = format!("{} z3 {}", tool_identity(), z3_version().unwrap_or_default());
     // Where the texts of the standard library's keys are kept, and the others'.
     let dirs = [false, true].map(|std| modules_dir_for(std).map(|d| d.join("texts")));
-    // Each text's name in each, found once: by the module it is the text
-    // of, the standard library's by "".
+    // Each text's name in each, found once, by the module it is the text
+    // of.
     let mut names: HashMap<(bool, String), Option<String>> = HashMap::new();
     let mut name = |std: bool, m: &str, text: &str| -> Option<String> {
         let dir = dirs[std as usize].as_ref()?;
         names.entry((std, m.to_string())).or_insert_with(|| kept_name(dir, text.as_bytes())).clone()
     };
-    let std_number = text_number(&std_text);
     let edges = |m: &str| e.deps_of(m).filter(|d| !is_std(d)).cloned().collect::<Vec<String>>();
     let mut keys = HashMap::new();
     'modules: for m in e.modules.keys() {
@@ -346,8 +366,8 @@ fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, ModuleKey>
             }
         }
         // Each text by its number here, and by its kept name on disk.
-        let mut process = format!("{tool}\nstd {std_number}\nmodule {m} {}\n", text_number(&text.text));
-        let mut disk = (|| Some(format!("{MODULE_HEADER}\n{tool}\nstd {}\nmodule {m} {}\n", name(std, "", &std_text)?, name(std, m, &text.text)?)))();
+        let mut process = format!("{tool}\nmodule {m} {}\n", text_number(&text.text));
+        let mut disk = (|| Some(format!("{MODULE_HEADER}\n{tool}\n{}module {m} {}\n", std_part(dirs[std as usize].as_ref()?)?, name(std, m, &text.text)?)))();
         for d in &seen {
             let Some(f) = e.sources.get(d) else { continue 'modules };
             if e.is_loading(d) {
