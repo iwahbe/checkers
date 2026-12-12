@@ -1682,12 +1682,15 @@ fn fields_of c x k -> r : c~Context, x~Term, k~Nat, r~(Nat, Nat)
 # A conflict it finds is a `Linear` step, with the steps giving each
 # literal it uses that isn't an atom: the next round derives those
 # literals by unit propagation. Where `lia` finds none, each integer
-# equality assigned false whose sides' opaque terms are each in a class
-# with a term of the comparisons gives `Split` (trichotomy, for the search
-# to choose a side). An equality arithmetic implies (`x <= y` and
-# `y <= x`) isn't merged here: where nothing else is new, the pairs of
-# arguments that could make two applications congruent are probed later
-# (`implied`, on what `Arith.probe` keeps).
+# equality assigned false that arithmetic may refute gives `Split`
+# (trichotomy, for the search to choose a side): `may_equal`, its sides'
+# difference with its terms' coefficients summed by class has every class
+# whose sum isn't 0 marked (with a term of the comparisons), or, where
+# every sum is 0, the constant 0 (where it is another constant, the
+# e-graph already makes the equality false). An equality arithmetic
+# implies (`x <= y` and `y <= x`) isn't merged here: where nothing else
+# is new, the pairs of arguments that could make two applications
+# congruent are probed later (`implied`, on what `Arith.probe` keeps).
 
 record Arith
     steps~List Step
@@ -2479,11 +2482,14 @@ record Splits
     done~Bool
 
 # `Split a b` for each equality `(a, b)` assigned false that arithmetic
-# may refute: `a - b` collected (`cert.collect`) is a constant 0, or has
-# terms, each in the e-graph in a class marked (with a term of the
-# literals given to `lia`); within `budget`. Where `a - b` is another
-# constant the equality is false whatever the values; where a term is in
-# no marked class, nothing arithmetic has bounds it.
+# may refute (`may_equal`): `a - b` collected (`cert.collect`), its terms'
+# coefficients summed by e-graph class, has every class whose sum isn't 0
+# marked (with a term of the literals given to `lia`), or, where every sum
+# is 0, the constant 0; within `budget`. Where every sum is 0 and the
+# constant isn't, the equality is false whatever the values; where a class
+# whose sum isn't 0 isn't marked, nothing arithmetic has bounds it. Terms
+# whose sums cancel in a class no literal has are connected by the class
+# literals once the `Split`'s `<` is assigned (`classes`).
 fn splits g marked eqs acc budget -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), eqs~List (Term, Term),
                                          acc~List Step, budget~Nat, r~Splits, r.left <= budget
     match eqs
@@ -2492,27 +2498,31 @@ fn splits g marked eqs acc budget -> r : g~euf.Egraph, marked~Array (Option (Ter
             # `a - b` made (`lia.made_sum`), its terms collected (each
             # compared with those before it, at most their sizes), and its
             # opaque terms looked up (`lookup_cost`: no more than looking up
-            # `a` and `b`).
+            # `a` and `b`); then per term the classes before it (`by_class`).
             let d = App (Prim term.Sub) [a, b]
             let cost = 1 + lia.made_sum d + lia.terms_sum d * (1 + term.size d) + lookup_cost g [a, b]
             if cost > budget
                 Splits [] 0 False
             else
                 let k = cert.at_most a b 0
-                let ts = nonzero (cert.collect k.terms [])
-                let wanted = if ts == [] then k.bound == 0 else list.all (\t -> in_marked g marked t) ts
-                splits g marked rest (if wanted then Split a b :: acc else acc) (budget - cost)
+                let ts = nonzero_terms (cert.collect k.terms [])
+                let summing = list.length ts * list.length ts
+                if summing > budget - cost
+                    Splits [] 0 False
+                else
+                    let wanted = may_equal g marked k.bound ts
+                    splits g marked rest (if wanted then Split a b :: acc else acc) (budget - cost - summing)
 
-# The terms whose coefficient isn't 0.
-fn nonzero ts -> r : ts~List (Term, Int), r~List Term
-    list.map (\(t, _) -> t) (nonzero_terms ts)
-
-fn in_marked g marked t -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), t~Term, r~Bool
-    match euf.lookup g t
-        Some k ->
-            let root = euf.find g k
-            root < len marked and marked[root] != None
-        None   -> False
+# Whether arithmetic may make two terms equal whose difference is `ts`
+# (collected, no coefficient 0) plus `bound`: `ts`' coefficients summed by
+# class (`by_class`), every class whose sum isn't 0 is marked, or, where
+# every sum is 0, `bound` is 0. False if a term isn't in the e-graph.
+fn may_equal g marked bound ts -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), bound~Int, ts~List (Term, Int), r~Bool
+    match by_class g ts []
+        Some cs ->
+            let live = nonzero_classes cs
+            if live == [] then bound == 0 else list.all (\c -> c < len marked and marked[c] != None) live
+        None    -> False
 
 # ── Equalities arithmetic implies ───────────────────────────────────────────
 # Where `lia` finds no conflict and nothing else is new, the pairs of
@@ -2731,9 +2741,8 @@ record Positions
 # isn't given again: looking for it costs a unit and the classes kept with
 # its first. Else `a - b` collected (as `splits` charges it), then its
 # terms' coefficients summed by class (`by_class`: looking up each term,
-# and per term the classes before it); it is one if every class whose sum
-# isn't 0 is marked (has a term of the literals), or, where every sum is
-# 0, if `a - b`'s constant is 0.
+# and per term the classes before it); it is one if `may_equal`, as for
+# `splits`.
 fn positions g marked seen xs ys acc all budget -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), seen~Array (List Nat),
                                                        xs~List Nat, ys~List Nat, acc~List (Term, Term, Nat, Nat), all~Bool,
                                                        budget~Nat, r~Positions, r.left <= budget
@@ -2769,11 +2778,7 @@ fn positions g marked seen xs ys acc all budget -> r : g~euf.Egraph, marked~Arra
                         if summing > budget - looking - cost
                             Positions [] False 0 False
                         else
-                            let wanted = match by_class g ts []
-                                Some cs ->
-                                    let live = nonzero_classes cs
-                                    if live == [] then k.bound == 0 else list.all (\c -> c < len marked and marked[c] != None) live
-                                None    -> False
+                            let wanted = may_equal g marked k.bound ts
                             let acc1 = if wanted then (a, b, i, j) :: acc else acc
                             positions g marked seen xr yr acc1 (all and wanted) (budget - looking - cost - summing)
         _                  -> Positions acc all budget True
@@ -5239,6 +5244,36 @@ check (implied_given U_IS_W_UNDER_F [] []).steps
       == [Split U_PLUS_1 ONE_PLUS_W, EqGe CU CW,
           Linear [Lit True (App (Prim term.Ge) [CU, CW]), Lit True (App (Prim term.Lt) [U_PLUS_1, ONE_PLUS_W])] [1, 1], EqLe CU CW,
           Linear [Lit True (App (Prim term.Le) [CU, CW]), Lit True (App (Prim term.Lt) [ONE_PLUS_W, U_PLUS_1])] [1, 1]]
+# The same as an equality assigned false (`splits`): `(+ u 1)` against
+# `(+ 1 w)` cancels within the class, so it gets `Split`. Against `w`,
+# every class sums to 0 and the constant is 1, so it doesn't, even with
+# `u`'s class marked: the e-graph already makes the equality false.
+let NO_MARKS = array.repeat (euf.size U_IS_W_UNDER_F) None
+# `marks` with the class of each of `ts` marked with it.
+fn marked_at g ts marks -> r : g~euf.Egraph, ts~List Term, marks~Array (Option (Term, Nat)), r~Array (Option (Term, Nat))
+    match ts
+        []        -> marks
+        t :: rest ->
+            match euf.lookup g t
+                Some k ->
+                    let c = euf.find g k
+                    marked_at g rest (if c < len marks then array.set marks c (Some (t, k)) else marks)
+                None   -> marked_at g rest marks
+let U_MARKED = marked_at U_IS_W_UNDER_F [CU] NO_MARKS
+check (splits U_IS_W_UNDER_F NO_MARKS [(U_PLUS_1, ONE_PLUS_W)] [] 100000).steps == [Split U_PLUS_1 ONE_PLUS_W]
+check (splits U_IS_W_UNDER_F U_MARKED [(U_PLUS_1, CW)] [] 100000).steps == []
+# A class that cancels, unmarked (`u`, `w`), beside classes that don't,
+# marked (`x`, `y`): `(+ u x)` against `(+ w y)` gets `Split`.
+let U_X = App (Prim term.Add) [CU, CX]
+let W_Y = App (Prim term.Add) [CW, CY]
+let UX_WY = match euf.lookup (graph_of [U_X, W_Y]) CU
+    Some ku ->
+        let g0 = graph_of [U_X, W_Y]
+        match euf.lookup g0 CW
+            Some kw -> euf.merge g0 ku kw (euf.Given (cert.eq CU CW))
+            None    -> g0
+    None    -> euf.empty
+check (splits UX_WY (marked_at UX_WY [CX, CY] (array.repeat (euf.size UX_WY) None)) [(U_X, W_Y)] [] 100000).steps == [Split U_X W_Y]
 check (implied_on [App (Fun 5) [X_PLUS_1], App (Fun 5) [ONE_PLUS_X]] [] 100000).steps
       == [Split X_PLUS_1 ONE_PLUS_X, Linear [Lit True (App (Prim term.Lt) [X_PLUS_1, ONE_PLUS_X])] [1],
           Linear [Lit True (App (Prim term.Lt) [ONE_PLUS_X, X_PLUS_1])] [1]]
