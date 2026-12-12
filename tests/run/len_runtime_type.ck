@@ -6,6 +6,7 @@ module len_runtime_type
 
 import std.system (System, ExitCode)
 import std.io (Io)
+import std.terminal
 import std.string (debug)
 
 fn counted b x -> n : b~Bool, x~(if b then U8 else Int), n~Nat
