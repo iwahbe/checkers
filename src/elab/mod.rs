@@ -615,7 +615,9 @@ pub enum OpClass {
 pub struct Inst {
     pub caller: Option<DefId>,
     pub callee: DefId,
-    /// The arguments of the callee's leading implicit binders, by position.
+    /// The arguments of the callee's leading binders, by position: its
+    /// leading implicit ones, and, where it is applied, those up to its
+    /// last explicit type parameter given (`shown (pick b) x`).
     pub args: Vec<Val>,
     pub lvl: usize,
     pub names: Names,
@@ -1379,6 +1381,11 @@ pub struct Elab {
     pub pending_bounds: Vec<PendingBounds>,
     /// The last definition `sym_term` gave, for `insert` to record its use.
     pub pending_inst: Option<(DefId, Span)>,
+    /// The use `insert` recorded of an application's head: its definition,
+    /// where it is written, and its entry in `insts` if its implicit
+    /// arguments made one. The application adds its explicit type
+    /// arguments (`elab_app`).
+    pub app_use: Option<(DefId, Span, Option<usize>)>,
     /// Elaborating the head of an application: a bare function name gets its
     /// refined type only as a value (#579).
     pub in_app_head: bool,
@@ -1854,6 +1861,7 @@ impl Elab {
             elem_pending: Vec::new(),
             pending_bounds: Vec::new(),
             pending_inst: None,
+            app_use: None,
             in_app_head: false,
             poly_use: false,
             proof_goal: None,

@@ -74,9 +74,12 @@ impl Elab {
                 }
                 _ => {
                     if let Some((callee, span)) = inst {
+                        let mut at = None;
                         if !args.is_empty() {
+                            at = Some(self.insts.len());
                             self.insts.push(Inst { caller: self.cur_fn, callee, args, lvl: cx.lvl(), names: cx.names(), described: cx.described.to_vec(), span });
                         }
+                        self.app_use = Some((callee, span, at));
                     }
                     return (t, ty);
                 }
@@ -1211,7 +1214,11 @@ impl Elab {
         let checked = want.is_some();
         let saved_checks = std::mem::replace(&mut self.head_checks_aliases, false);
         let start = self.once_lifted.len();
+        let saved_use = self.app_use.take();
         let r = self.elab_app_inner(cx, e, want);
+        if let Some(head_use) = std::mem::replace(&mut self.app_use, saved_use) {
+            self.explicit_type_args(cx, &r.0, head_use);
+        }
         self.head_checks_aliases = saved_checks;
         let (t, ty) = self.action_holding(cx, r);
         // An argument given `own` under a type parameter of the callee
@@ -1226,6 +1233,23 @@ impl Elab {
             }
         }
         (t, ty)
+    }
+
+    /// A generic function's explicit type arguments in `t`, its
+    /// application (`shown (pick b) x`): added to the use of it `insert`
+    /// recorded, so they need descriptors as its implicit ones do (§9.11).
+    fn explicit_type_args(&mut self, cx: &Cx, t: &Tm, (callee, span, at): (DefId, Span, Option<usize>)) {
+        let (Tm::Def(d), spine) = t.spine() else { return };
+        if *d != callee {
+            return;
+        }
+        let given = self.type_former_binders(callee).into_iter().filter(|(k, _, implicit)| !implicit && *k < spine.len()).map(|(k, _, _)| k).max();
+        let Some(last) = given else { return };
+        let args: Vec<Val> = spine[..=last].iter().map(|a| self.eval(cx, a)).collect();
+        match at {
+            Some(i) => self.insts[i].args = args,
+            None => self.insts.push(Inst { caller: self.cur_fn, callee, args, lvl: cx.lvl(), names: cx.names(), described: cx.described.to_vec(), span }),
+        }
     }
 
     /// `ty`, the type of `t`, a use of class function `f` given its
