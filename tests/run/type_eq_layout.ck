@@ -3,8 +3,8 @@ module type_eq_layout
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
-import std.array
-import std.list
+import std.collection.array
+import std.collection.list
 import std.string (debug)
 
 fn first_two xs -> r : Seq s, Seq.Elem s == U8, xs~s, r~Array (Seq.Elem s)

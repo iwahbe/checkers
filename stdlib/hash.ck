@@ -5,7 +5,11 @@
 # run of one build.
 module std.hash
 
-import std.core (Array, Bool, Bytes, Int, List, Nat, Option, Result, Seq, String, U64)
+import std.core (Bool, Int, Nat, Option, Result, U64)
+import std.seq (Seq)
+import std.collection.list (List)
+import std.collection.array (Array, Bytes)
+import std.string (String)
 
 # A number computed from a value, the same every time for equal values.
 export class Hash a

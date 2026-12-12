@@ -7,7 +7,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.string (debug)
 import std.terminal (Term)
-import std.list
+import std.collection.list
 
 enum Tag
     Left

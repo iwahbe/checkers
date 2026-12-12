@@ -1,8 +1,8 @@
 # The element at a position of a mapped list, and a list split at the
-# element at a position, follow from lemmas in `std.list` for any types.
+# element at a position, follow from lemmas in `std.collection.list` for any types.
 module list_drop_head
 
-import std.list
+import std.collection.list
 
 lemma at_mapped f k xs : f~(a -> b), k~Nat, xs~List a
     ensures list.head (list.drop k (list.map f xs)) == fmap f (list.head (list.drop k xs))

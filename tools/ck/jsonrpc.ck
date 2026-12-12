@@ -9,9 +9,9 @@ import std.json (Json, Null, Bool, Num, Str, Arr, Obj)
 import std.decimal
 import std.string
 import std.bytes
-import std.list (keys, unique)
+import std.collection.list (keys, unique)
 import ck.text
-import std.list
+import std.collection.list
 
 # ── Numbers ──────────────────────────────────────────────────────────────────
 

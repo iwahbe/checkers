@@ -677,6 +677,12 @@ impl Elab {
     /// first, then a value), as a diagnostic's own wording names it (`Nat`
     /// in "numbers (`Nat` or `Int`)"): marked, so that it is told apart from
     /// a program's own of that name (§6 rule 8).
+    /// A name the prelude re-exports, named as `std_named` names it, from
+    /// the module declaring it.
+    pub fn prelude_named(&self, name: &str) -> String {
+        self.std_named(prelude_home(name), name)
+    }
+
     pub fn std_named(&self, module: &str, name: &str) -> String {
         let sym = self.modules.get(module).and_then(|m| m.types.get(name).or_else(|| m.values.get(name)).copied());
         match sym {
@@ -767,4 +773,16 @@ fn in_scope(mi: &ModuleInfo, name: &str, type_pos: bool) -> Option<Sym> {
     let firsts = if type_pos { [&mi.types, &mi.import_types] } else { [&mi.values, &mi.import_values] };
     let seconds = if type_pos { [&mi.values, &mi.import_values] } else { [&mi.types, &mi.import_types] };
     firsts.into_iter().chain(seconds).find_map(|map| map.get(name).copied())
+}
+
+/// The standard library module declaring `name`, a name the prelude
+/// re-exports from it.
+pub fn prelude_home(name: &str) -> &'static str {
+    match name {
+        "List" => "std.collection.list",
+        "Array" | "Bytes" => "std.collection.array",
+        "String" | "valid_utf8" => "std.string",
+        "Seq" | "View" | "Split" | "len" | "uncons" | "contains" | "count" | "all" | "any" | "take" | "drop" => "std.seq",
+        _ => "std.core",
+    }
 }

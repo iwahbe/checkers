@@ -6,7 +6,7 @@ module when_distinct_calls
 
 import std.io (Io)
 import std.cown (Cown, Sched)
-import std.list (unique)
+import std.collection.list (unique)
 
 fn exchange x y sched -> r : x~Cown Nat, y~Cown Nat, x != y, sched~Sched, r~Io Unit
     when a = x, b = y using sched

@@ -1,6 +1,6 @@
 module sealed.generic
 
-import std.list
+import std.collection.list
 
 export fn same x -> r : x~a, r~a
     x

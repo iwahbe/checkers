@@ -96,9 +96,9 @@ fn double p -> q : p~Nat, p <= 50, q~Percent
 `have` is how a proof points Z3 at what it needs: Z3 isn't given every lemma, only those a `have` names.
 
 ```checkers
-import std.list (perm, perm_middle)
+import std.collection.list (perm, perm_middle)
 
-# `perm_middle`, a lemma of `std.list`: moving an element to the front gives
+# `perm_middle`, a lemma of `std.collection.list`: moving an element to the front gives
 # a permutation.
 fn moved xs y ys -> b : xs~List Int, y~Int, ys~List Int, b~Bool, b
     have perm_middle xs y ys

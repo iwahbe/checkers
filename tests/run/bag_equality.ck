@@ -4,8 +4,8 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.string (debug)
 import std.terminal (Term)
-import std.bag
-import std.array
+import std.collection.bag
+import std.collection.array
 import std.hint (blackbox)
 
 # A bag counts its elements by `==`: equal arrays stored differently (an

@@ -12,7 +12,7 @@ qname  ::= lname { '.' lname }
 ```checkers
 module geometry.area
 
-import std.list
+import std.collection.list
 
 export fn total xs -> n : xs~List Nat, n~Nat
     sum xs
@@ -36,7 +36,7 @@ import ::= [ 'export' | 'internal' ] 'import' qname [ '(' name { ',' name } ')' 
 An import makes a module's exported names available through a **qualifier**, by default the last part of the module's name; `as` chooses another. A list in parentheses also brings those names in unqualified.
 
 ```checkers
-import std.list                 # list.map, len
+import std.collection.list                 # list.map, len
 import std.string as str        # str.concat
 import std.files (Fs, IoError)  # files.read; Fs and IoError unqualified
 
@@ -48,7 +48,7 @@ check str.concat ["a", "b"] == "ab"
 
 **Where a module comes from** is decided by the first part of its name:
 
-1. `std`: the standard library (`import std.list`);
+1. `std`: the standard library (`import std.collection.list`);
 2. the name of a dependency of the package ([Packages](#packages)): that package's module;
 3. otherwise a module of this program or package, from its file.
 

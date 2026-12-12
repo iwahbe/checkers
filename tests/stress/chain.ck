@@ -10,7 +10,7 @@ import std.io (Io)
 import std.actor (Actor)
 import std.terminal (Term)
 import std.cown (Sched)
-import std.list
+import std.collection.list
 import std.string (debug)
 
 fn step term k a sched -> r : term~Term, k~Nat, a~Actor (List Nat), sched~Sched, r~Io Unit

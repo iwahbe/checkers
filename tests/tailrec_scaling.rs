@@ -25,7 +25,7 @@ fn program(ty: &str, base: &str, piece: &str, len: &str, right: bool, n: usize) 
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
-import std.array
+import std.collection.array
 import std.string (debug)
 import std.hint (blackbox)
 

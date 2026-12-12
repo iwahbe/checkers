@@ -7,8 +7,8 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal
-import std.list (sort, sort_as, sort_by)
-import std.array
+import std.collection.list (sort, sort_as, sort_by)
+import std.collection.array
 import std.string (debug)
 
 record Person

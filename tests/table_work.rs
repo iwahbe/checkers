@@ -17,7 +17,7 @@ fn source(n: usize) -> String {
     format!(
         "module search
 
-import std.array
+import std.collection.array
 
 let T = array.from [{}]
 
@@ -76,7 +76,7 @@ fn source_given(n: usize) -> String {
     format!(
         "module search
 
-import std.array
+import std.collection.array
 
 let T = array.from [{}]
 

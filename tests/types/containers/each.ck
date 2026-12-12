@@ -2,7 +2,7 @@
 # for `termination_across_modules`.
 module containers.each
 
-import std.list
+import std.collection.list
 
 # Its body is sealed and its signature promises nothing.
 export fn hidden xs p -> r : xs~List a, p~(a -> Bool), r~Bool

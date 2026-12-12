@@ -9,7 +9,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
-import std.array
+import std.collection.array
 
 # A sequence of one's own, taking the defaults: its pieces are views.
 export record Ints

@@ -2663,7 +2663,7 @@ struct ShownVars<'a> {
 /// What a counterexample's values are made into terms by: the program's
 /// declarations, the constructors in `hide` (another package's private
 /// ones, §6 rule 9), each constructor's fields' sorts (`ShownVars::cons`),
-/// and `std.array`'s `from` where it is loaded, which an array is shown
+/// and `std.collection.array`'s `from` where it is loaded, which an array is shown
 /// built with, from a list.
 struct Shown<'a> {
     e: &'a Elab,
@@ -2676,9 +2676,9 @@ struct Shown<'a> {
     /// The query's sorts' declarations, which a term of the model is
     /// simplified under.
     decls: String,
-    /// `std.bag`'s `of`, which a bag held in a bag's value is made with to
-    /// order it (`in_value_order`).
-    bag_of: Option<crate::core::DefId>,
+    /// `std.collection.bag`'s `empty` and `add`, which a bag held in a
+    /// bag's value is made with to order it (`in_value_order`).
+    bag_of: Option<(crate::core::DefId, crate::core::DefId)>,
     /// What orders a bag's values, made when a bag has two.
     ev: std::cell::RefCell<Option<crate::native::eval::Evaluator<'a>>>,
 }
@@ -2694,18 +2694,24 @@ impl<'a> Shown<'a> {
         if entries.len() < 2 {
             return entries;
         }
-        // A bag held in a value is `bag.of` its values; a value no program
-        // builds can't be made.
-        fn made(t: &Tm, bag_of: Option<crate::core::DefId>, m: &Shown) -> Option<Tm> {
+        // A bag held in a value is its values added to the empty bag; a
+        // value no program builds can't be made.
+        fn made(t: &Tm, bag_of: Option<(crate::core::DefId, crate::core::DefId)>) -> Option<Tm> {
             match t {
                 Tm::Shown(S::Bag(xs)) => {
-                    let list = m.list(xs.iter().map(|x| made(x, bag_of, m)).collect::<Option<_>>()?)?;
-                    Some(Tm::App(Rc::new(Tm::Def(bag_of?)), Rc::new(list), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE))
+                    let (empty, add) = bag_of?;
+                    let mut b = Tm::Def(empty);
+                    for x in xs.iter().rev() {
+                        let x = made(x, bag_of)?;
+                        let app = |f: Tm, a: Tm| Tm::App(Rc::new(f), Rc::new(a), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE);
+                        b = app(app(Tm::Def(add), x), b);
+                    }
+                    Some(b)
                 }
                 Tm::Shown(_) | Tm::PrimApp(crate::core::Prim::Builtin(_), _) => None,
                 _ => {
                     let mut ok = true;
-                    let r = t.map_sub(|x, _| match made(x, bag_of, m) {
+                    let r = t.map_sub(|x, _| match made(x, bag_of) {
                         Some(y) => y,
                         None => {
                             ok = false;
@@ -2716,7 +2722,7 @@ impl<'a> Shown<'a> {
                 }
             }
         }
-        let Some(list) = entries.iter().map(|(t, _)| made(t, self.bag_of, self)).collect::<Option<Vec<_>>>().and_then(|xs| self.list(xs)) else {
+        let Some(list) = entries.iter().map(|(t, _)| made(t, self.bag_of)).collect::<Option<Vec<_>>>().and_then(|xs| self.list(xs)) else {
             return entries;
         };
         let mut ev = self.ev.borrow_mut();
@@ -2757,13 +2763,13 @@ impl<'a> Shown<'a> {
     }
 
     /// An array of `items`: `array.from [a, b]`, named as the module
-    /// refers to it; where `std.array` isn't loaded, by its full name,
-    /// `std.array.from [a, b]`.
+    /// refers to it; where `std.collection.array` isn't loaded, by its full name,
+    /// `std.collection.array.from [a, b]`.
     fn array(&self, items: Vec<Tm>) -> Option<Tm> {
         let list = self.list(items)?;
         Some(match self.from {
             Some(f) => Tm::App(Rc::new(Tm::Def(f)), Rc::new(list), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE),
-            None => Tm::PrimApp(crate::core::Prim::Builtin(Rc::from("std.array.from")), vec![list]),
+            None => Tm::PrimApp(crate::core::Prim::Builtin(Rc::from("std.collection.array.from")), vec![list]),
         })
     }
 
@@ -3226,10 +3232,11 @@ fn is_hidden(x: &Sx, hide: &HashSet<String>) -> bool {
 /// is one isn't listed: it would say nothing.
 fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> String {
     let (shown, strings, arrays) = (q.shown, q.strings, q.arrays);
-    let from = e.g.defs.iter().position(|d| &*d.module == "std.array" && &*d.name == "from").map(|i| crate::core::DefId(i as u32));
+    let from = e.g.defs.iter().position(|d| &*d.module == "std.collection.array" && &*d.name == "from").map(|i| crate::core::DefId(i as u32));
     let not = e.g.defs.iter().position(|d| &*d.module == "std.core" && &*d.name == "not").map(|i| crate::core::DefId(i as u32));
     let decls = q.query.lines().filter(|l| l.starts_with("(declare-sort ") || l.starts_with("(declare-datatypes ")).map(|l| format!("{l}\n")).collect();
-    let bag_of = e.g.defs.iter().position(|d| &*d.module == "std.bag" && &*d.name == "of").map(|i| crate::core::DefId(i as u32));
+    let bag_def = |n: &str| e.g.defs.iter().position(|d| &*d.module == "std.collection.bag" && &*d.name == n).map(|i| crate::core::DefId(i as u32));
+    let bag_of = bag_def("empty").zip(bag_def("add"));
     let m = Shown { e, g: &e.g, hide, cons: q.cons, from, not, decls, bag_of, ev: Default::default() };
     let sx = parse_sx(text);
     let Some(Sx::List(pairs)) = sx.first() else { return String::new() };

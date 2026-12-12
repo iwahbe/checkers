@@ -1,6 +1,6 @@
 module class_type_default_param_errors
 
-import std.list
+import std.collection.list
 
 # A default using the class's parameter is taken at each instance that
 # doesn't give the type, with the type's constraints checked there.

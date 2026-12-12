@@ -5,7 +5,7 @@ module deep
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
-import std.list (map)
+import std.collection.list (map)
 import std.string (debug)
 
 fn upto n -> xs : n~Nat, xs~List Nat

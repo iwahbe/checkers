@@ -10,9 +10,9 @@ import std.io
 import std.terminal (Term)
 import std.terminal
 import std.string (debug)
-import std.array
+import std.collection.array
 import std.char
-import std.list
+import std.collection.list
 
 fn half n -> r : n~Int, r~Option Int
     if n % 2 == 0 then Some (n / 2) else None

@@ -37,7 +37,7 @@ replaces 7:15-7:15
   pure               function        fn pure x -> r : x~a, r~f a  (documented)
   sequence           function        export fn sequence xs -> r : Applicative m, Seq s, xs~s, Seq.Elem s == m b, r~m (List b)  (documented)
   size               function        export fn size x -> r : x~a, r~Size a  (documented)
-  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~List (Seq.Piece s)  (documented)
+  split              function        export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Split s  (documented)
   split_at           function        fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),  (documented)
   split_until        function        export fn split_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),  (documented)
   split_while        function        export fn split_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~(Seq.Piece s, s),  (documented)

@@ -5,7 +5,7 @@ module datatype_refinements
 # recursive or not, with the type's arguments put in and nested inside other
 # types. `sealed.boxes`'s functions are known by their signatures only.
 
-import std.list
+import std.collection.list
 import sealed.boxes (Box, Counted, boxed, counted, below, find, pair)
 
 record Pair a b

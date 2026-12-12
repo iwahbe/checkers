@@ -113,10 +113,10 @@ impl Elab {
         }
     }
 
-    /// `std.bag`'s `Bag`.
+    /// `std.collection.bag`'s `Bag`.
     fn is_bag(&self, id: TyId) -> bool {
         let ti = &self.g.tys[id.0 as usize];
-        &*ti.module == "std.bag" && &*ti.name == "Bag"
+        &*ti.module == "std.collection.bag" && &*ti.name == "Bag"
     }
 
     /// Whether `id` is another module's abstract type, whose fields this

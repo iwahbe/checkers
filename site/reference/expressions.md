@@ -81,7 +81,7 @@ fn same f g -> b : f~(Int -> Int), g~(Int -> Int), b~Bool
 **Operators as functions.** In parentheses, an operator is a function of two arguments, `(+) 1 2 == 3`, and with one operand it is a section: `(+ 1)` adds one, `(10 -)` subtracts from ten.
 
 ```checkers
-import std.list
+import std.collection.list
 
 fn inc x -> y : x~Int, y~Int
     x + 1
@@ -131,7 +131,7 @@ expr ::= '\' apat { apat } '->' ( expr | NL INDENT block DEDENT )
 A lambda is a function value. Its parameters are patterns, so `\(k, v) -> v` takes a pair apart. Its parameters' types come from where it is used (as an argument of `list.map`, say) or from its body.
 
 ```checkers
-import std.list
+import std.collection.list
 
 check list.map (\x -> x * x) [1, 2, 3] == [1, 4, 9]
 check list.map (\(k, v) -> k + v) [(1, 2), (3, 4)] == [3, 7]
@@ -209,7 +209,7 @@ What a formatter accepts in its holes, and which options, is up to its instances
 module page
 
 import std.html
-import std.list
+import std.collection.list
 import std.string (Template, Hole)
 
 # HTML being built: its pieces, the last first.
@@ -243,7 +243,7 @@ check page"<li>{}</li>" "x" == "<li>x</li>"
 ```checkers,compile_fail,E0284
 module page_count
 
-import std.list
+import std.collection.list
 import std.string (Template, Hole)
 
 record Page

@@ -4,8 +4,8 @@
 # `list.from` an array's list.
 module from_elements
 
-import std.array
-import std.list
+import std.collection.array
+import std.collection.list
 
 lemma one x : x~Nat
     ensures (array.from [x])[0] == x

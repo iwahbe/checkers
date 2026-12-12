@@ -1,8 +1,8 @@
 warning[W030]: no symbol `nothing` to link to
- --> doc_links.ck:2:54
+ --> doc_links.ck:2:65
   |
-2 | # [Pt.x], [`std.list`], [Option] and [Some] resolve; [nothing] and
-  |                                                      ^^^^^^^^^ not found
+2 | # [Pt.x], [`std.collection.list`], [Option] and [Some] resolve; [nothing] and
+  |                                                                 ^^^^^^^^^ not found
   = help: a link names a declaration, a module, or a constructor or field (`Type.name`) in this module's scope; write `\[` for a bracket that isn't one
 
 warning[W030]: no symbol `list.nope` to link to

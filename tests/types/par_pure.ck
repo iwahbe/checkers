@@ -1,7 +1,7 @@
 module par_pure
 
 import std.io (Io)
-import std.list
+import std.collection.list
 import std.terminal (Term)
 
 # The components of `par` run in parallel: they call no `partial`

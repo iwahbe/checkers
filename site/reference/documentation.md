@@ -29,7 +29,7 @@ export fn area s -> a : s~Shape, a~Nat
 
 ## Links
 
-In a description, `[name]` and `` [`name`] `` (shown as code) link to the documentation of a declaration, a module, or a constructor or field (`Type.name`). The name is resolved as the compiler resolves names in the module: its own declarations, its imports (`[list.sort]`, `[std.list.sort]`), and the prelude, which a module imports as it imports any module's names. A link that names nothing is W030; a link to something that isn't exported, so has no documentation, is W031. A link reference definition of the same label (`[name]: https://…`) takes precedence, and bracketed text that isn't a name (`[0]`, `[x, y]`) is just text; write `\[` for a bracket that would otherwise be read as a link.
+In a description, `[name]` and `` [`name`] `` (shown as code) link to the documentation of a declaration, a module, or a constructor or field (`Type.name`). The name is resolved as the compiler resolves names in the module: its own declarations, its imports (`[list.sort]`, `[std.collection.list.sort]`), and the prelude, which a module imports as it imports any module's names. A link that names nothing is W030; a link to something that isn't exported, so has no documentation, is W031. A link reference definition of the same label (`[name]: https://…`) takes precedence, and bracketed text that isn't a name (`[0]`, `[x, y]`) is just text; write `\[` for a bracket that would otherwise be read as a link.
 
 ## Code in documentation
 
@@ -56,7 +56,7 @@ Each block is a module of its own, in the same program as the module it document
 **Hidden lines.** A line starting with `#!` is compiled but not shown: the documentation leaves it out. Hidden lines give an example the imports or definitions it needs without cluttering it.
 
 ```text
-#     #! import std.list
+#     #! import std.collection.list
 #     check len [1, 2] == 2
 ```
 

@@ -3,6 +3,7 @@
 [[1], [], [3]]
 [[], [1], [2]]
 [View "ab,,c€,0" 2, View ",c€,0" 0, View "c€,0" 0]
+ab
 -- stderr
 checkers runtime: 0 objects live at exit
 -- exit 0

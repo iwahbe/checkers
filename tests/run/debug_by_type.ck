@@ -6,8 +6,8 @@ module debug_by_type
 # the type comes from a dictionary, a type constructor parameter, an
 # earlier field or a value the type is applied to.
 
-import std.array
-import std.bag
+import std.collection.array
+import std.collection.bag
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal

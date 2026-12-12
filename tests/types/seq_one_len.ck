@@ -1,7 +1,7 @@
 module seq_one_len
 
-import std.list
-import std.set
+import std.collection.list
+import std.collection.set
 
 # `len`, `contains`, `count`, `all` and `any` are one each, for every
 # sequence.

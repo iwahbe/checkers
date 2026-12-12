@@ -280,7 +280,7 @@ impl Elab {
             }
             PlaceKind::Import(prefix) => self.import_paths(module, prefix, &mut out),
             PlaceKind::ImportItem(path) => {
-                // The module's exports (lemmas too: `import std.list (perm_middle)`).
+                // The module's exports (lemmas too: `import std.collection.list (perm_middle)`).
                 self.exports(module, &path.join("."), &info, &mut out);
             }
             _ => {}

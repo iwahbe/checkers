@@ -474,7 +474,7 @@ fn a_runtime_error_names_the_function_the_program_called() {
     let w = World::new("runtime");
     w.write(
         "lib/pick.ck",
-        "module pick\n\nimport std.list\n\n\
+        "module pick\n\nimport std.collection.list\n\n\
          export fn at xs i -> x : xs~Array Int, i~Nat, i < len xs, x~Int\n    element xs i\n\n\
          export fn first xs -> x : xs~Array Int, len xs > 0, x~Int\n    element xs 0\n\n\
          export fn every xs is -> ys : xs~Array Int, is~List Nat, ys~List Int\n    list.map (element xs) is\n\n\
@@ -487,7 +487,7 @@ fn a_runtime_error_names_the_function_the_program_called() {
     // the first also calls `first` on an array where it holds.
     let program = |elems: &str, call: &str| {
         format!(
-            "module p\n\nimport std.system (System, ExitCode)\nimport std.io (Io)\nimport std.terminal\nimport std.string (debug)\nimport std.array\nimport lib.pick\n\n\
+            "module p\n\nimport std.system (System, ExitCode)\nimport std.io (Io)\nimport std.terminal\nimport std.string (debug)\nimport std.collection.array\nimport lib.pick\n\n\
              lemma assumed xs : xs~Array Int\n    ensures len xs > 5\n    proof\n        admit\n\n\
              export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode\n    let xs = array.from {elems}\n    have assumed xs\n    do\n        terminal.print_line (debug ({call})) sys.term\n        pure Success\n"
         )

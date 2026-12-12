@@ -5,7 +5,7 @@ module deep_behaviour
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
-import std.list (map)
+import std.collection.list (map)
 import std.future (Future)
 import std.string (debug)
 

@@ -1,6 +1,6 @@
 module eq_clause
 
-import std.list
+import std.collection.list
 
 # `==` on a type the code doesn't know needs the clause `Eq` on that type.
 

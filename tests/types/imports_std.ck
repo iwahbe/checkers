@@ -4,6 +4,7 @@ module imports_std
 
 import list
 import std.nothing
+import std.list
 import std.string
 import string_utils.string
 

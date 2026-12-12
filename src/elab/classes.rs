@@ -2472,7 +2472,7 @@ impl Elab {
         let passed: Vec<&(String, String, Span)> = shown.iter().filter(|(_, _, s)| calls.iter().any(|(_, args, _)| args.iter().any(|a| a.span == *s))).collect();
         let chosen: Vec<&(String, String, Span)> = if passed.is_empty() { shown.iter().take(1).collect() } else { passed };
         if !chosen.is_empty() {
-            let the = self.std_named("std.core", "the");
+            let the = self.prelude_named("the");
             let calls: Vec<String> = chosen.iter().map(|(_, c, _)| c.clone()).collect();
             let typed: Vec<String> = chosen.iter().map(|(t, c, _)| format!("{the} ({t}) ({c})")).collect();
             let (values, types) = if chosen.len() == 1 { ("the value of", "its type") } else { ("the values of", "their types") };
@@ -2708,7 +2708,7 @@ impl Elab {
         // constructor short of `n` arguments.
         if let Some(k) = have.filter(|k| k.checked_sub(args.len()) != Some(want)) {
             let cname = self.mark_written(&self.cur, &class.name, true, &[]);
-            let std = |n: &str| self.std_named("std.core", n);
+            let std = |n: &str| self.prelude_named(n);
             let shown = |n: usize| match n {
                 0 => format!("a type, like `{}`", std("Int")),
                 1 => format!("a type constructor of one parameter, like `{}`", std("List")),
@@ -4908,6 +4908,9 @@ impl Elab {
                         None => (r.class, r.tys.clone(), None),
                     };
                     let cname = self.named_ty(class);
+                    // A class's type at a known instance as the type it is
+                    // (`Seq.Elem (List a)` is `a`), as a message shows one.
+                    let tys: Vec<Val> = tys.iter().map(|t| self.reduce_type_to(t, true)).collect();
                     let shown: Vec<String> = tys
                         .iter()
                         .map(|t| match self.force(t) {
@@ -6058,7 +6061,7 @@ impl Elab {
 
     /// For `v`, a list of type `t`: the goal `list.all (\x -> g) v`, with
     /// `g` what each element needs, and how it is written. None where
-    /// `t` isn't a list, `std.list` isn't loaded, or an element's goals
+    /// `t` isn't a list, `std.collection.list` isn't loaded, or an element's goals
     /// can't be written so.
     fn list_all_goal(&self, env: &[Val], outer: usize, v: &Tm, t: &Val, b: &Val, seen: &mut Vec<TyId>) -> Option<(Vec<Tm>, String)> {
         let list = self.g.well_known.list?;
@@ -6066,7 +6069,7 @@ impl Elab {
         if l1 != list || l2 != list || a1.len() != 1 || a2.len() != 1 {
             return None;
         }
-        let all = self.g.defs.iter().position(|d| &*d.module == "std.list" && &*d.name == "all").map(|i| DefId(i as u32))?;
+        let all = self.g.defs.iter().position(|d| &*d.module == "std.collection.list" && &*d.name == "all").map(|i| DefId(i as u32))?;
         let lvl = env.len();
         let mut inner = env.to_vec();
         inner.push(Val::var(lvl));

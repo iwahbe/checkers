@@ -1,13 +1,13 @@
-# `std.set`'s lemmas, used from outside the module, where its functions
+# `std.collection.set`'s lemmas, used from outside the module, where its functions
 # are sealed: membership after each function, counts through `Seq.len`, the
 # order of `list.from`, and `ext`, by which sets with the same members are
 # equal, whatever order their elements were put in; and `range`, whose
 # bounds must be in order.
 module set_lemmas
 
-import std.list
-import std.set (Set, insert, remove, member, union, intersection, difference)
-import std.set
+import std.collection.list
+import std.collection.set (Set, insert, remove, member, union, intersection, difference)
+import std.collection.set
 
 lemma has_inserted x s : x~a, s~Set a
     ensures member x (insert x s)

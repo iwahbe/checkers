@@ -1,8 +1,8 @@
-# `std.list` says how long `xs ++ ys`, `reverse xs`, `map f xs` and
+# `std.collection.list` says how long `xs ++ ys`, `reverse xs`, `map f xs` and
 # `keys ps` are, and what `take` and `drop` give past the end.
 module list_lengths
 
-import std.list
+import std.collection.list
 
 # The `i`-th element, which exists.
 fn at xs i -> r : xs~List a, i~Nat, i < len xs, r~a

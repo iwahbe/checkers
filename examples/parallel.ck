@@ -11,7 +11,7 @@ import std.terminal (Term)
 import std.files (Fs, IoError)
 import std.future (Future)
 import std.string
-import std.list (take, drop, sorted, perm)
+import std.collection.list (take, drop, sorted, perm)
 
 # ── Pure parallelism ─────────────────────────────────────────────────────────
 # `par` sorts both halves at once. To the prover `par t == t`, so `sort` is

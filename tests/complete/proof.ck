@@ -1,7 +1,7 @@
 module proof
 
 # In a proof (#626): `auto`, `admit` and lemmas.
-import std.list
+import std.collection.list
 
 lemma length_nonneg xs : xs~List Int
     ensures len xs >= 0

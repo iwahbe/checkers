@@ -12,7 +12,7 @@ import std.io (Io)
 import std.string (debug)
 import std.terminal (Term)
 import std.math
-import std.array
+import std.collection.array
 import known.limits
 import std.hint (blackbox)
 

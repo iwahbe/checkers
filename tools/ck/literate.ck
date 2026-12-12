@@ -22,7 +22,7 @@ import std.markdown
 import std.html
 import std.string
 import std.bytes
-import std.list
+import std.collection.list
 import ck.syntax (Tok, Line, Name, Upper, Number, Literal, Punct, Comment)
 import ck.syntax
 import ck.jsonrpc as rpc
@@ -244,7 +244,7 @@ partial fn highlight text links -> r : text~Bytes, links~(Bytes -> Bytes -> Bool
 
 # ── Links ────────────────────────────────────────────────────────────────────
 
-# Something a link can name: its full name (`std.list`, `std.list.sort`,
+# Something a link can name: its full name (`std.collection.list`, `std.collection.list.sort`,
 # `std.json.Json.Null`), where its documentation is (from the
 # documentation's directory), and whether it is exported.
 internal record Symbol

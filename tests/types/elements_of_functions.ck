@@ -3,7 +3,7 @@
 # logical equality on any type.
 module elements_of_functions
 
-import std.list
+import std.collection.list
 
 fn all_positive fs -> r : fs~List (Int -> Int), r~Bool
     list.all (\f -> f 0 > 0) fs

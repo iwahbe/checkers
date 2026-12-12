@@ -8,7 +8,7 @@ module template
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
-import std.list
+import std.collection.list
 import std.string (Template, Hole, debug)
 import std.html
 

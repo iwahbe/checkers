@@ -66,17 +66,18 @@ pub const MODULES: &[&[Builtin]] = &[
     hint::TABLE,
 ];
 
-/// Builtins that get their type parameters' words: `std.array`'s, as
+/// Builtins that get their type parameters' words: `std.collection.array`'s, as
 /// element layouts (#624); `debug` and `size`, as their type's descriptor
 /// (#170, §5.3).
 pub fn keeps_types(name: &str) -> bool {
-    name.starts_with("std.array.") || name == "std.string.debug" || name == "std.core.size"
+    name.starts_with("std.collection.array.") || name == "std.string.debug" || name == "std.core.size"
 }
 
 /// Builtins called through their wrapper function, which owns its
 /// arguments, so they can update an unshared argument in place (#624):
-/// setting an element, and moving a slice forward (`Seq`'s `uncons`).
-pub const OWNING: &[&str] = &["ckb_array_set", "ckb_array_rest", "ckb_string_rest"];
+/// setting an element, moving a slice forward (`Seq`'s `uncons`), and
+/// adding a value to a bag (`bag.of`).
+pub const OWNING: &[&str] = &["ckb_array_set", "ckb_array_rest", "ckb_string_rest", "ckb_bag_add"];
 
 /// Builtins that compute a value and nothing else, and can't fail where
 /// they are called (their callers establish their preconditions first):

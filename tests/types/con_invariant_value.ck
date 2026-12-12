@@ -1,6 +1,6 @@
 module con_invariant_value
 
-import std.list
+import std.collection.list
 
 # A constructor used as a function value, or applied to only some of its
 # fields, owes its invariant wherever it may be called, as a function with

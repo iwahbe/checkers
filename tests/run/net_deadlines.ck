@@ -10,7 +10,7 @@ import std.io (Io)
 import std.net (Accepted, Deadlines, SocketAddr, LISTEN_DEFAULTS, LOOPBACK_V4, NO_DEADLINES)
 import std.time (now, add, millis)
 import std.time
-import std.array
+import std.collection.array
 import std.terminal
 import std.string (debug)
 

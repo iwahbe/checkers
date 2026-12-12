@@ -1,7 +1,10 @@
 # utf8.ck — UTF-8 encoding and decoding.
 module std.utf8
 
-import std.core (Bytes, Char, Nat, Option, String, len)
+import std.core (Char, Nat, Option)
+import std.seq (len)
+import std.collection.array (Bytes)
+import std.string (String)
 import std.string
 
 # The character whose UTF-8 encoding starts at `k`, and where it ends:

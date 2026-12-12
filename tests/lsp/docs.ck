@@ -1,6 +1,6 @@
 module docs
 
-import std.list
+import std.collection.list
 
 # A point on the grid.
 #

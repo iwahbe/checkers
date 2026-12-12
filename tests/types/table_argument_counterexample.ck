@@ -3,7 +3,7 @@
 # element by element: Z3 finds `x = 0`.
 module table_argument_counterexample
 
-import std.array
+import std.collection.array
 
 let TABLE = array.from [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

@@ -1,5 +1,5 @@
 # map.ck — ordered maps, uniquely represented.
-# A map is a treap (`std.treap`) of its keys, each with its value: a search
+# A map is a treap (`std.collection.treap`) of its keys, each with its value: a search
 # tree by `Ord` and a heap by priority, where a key `x`'s priority is
 # `(hash x, x)`. Different keys have different priorities, so the keys
 # alone decide the tree's shape, and `==`, which compares structure, is map
@@ -8,17 +8,20 @@
 # constant time. Costs are expected, for keys that don't depend on the hash
 # (Seidel and Aragon, *Randomized search trees*, 1996; Blelloch and
 # Reid-Miller, *Fast set operations using treaps*, 1998).
-module std.map
+module std.collection.map
 
-import std.core (Bool, Eq, Functor, List, Option, Ord, Seq, String, Unit, contains, fmap, size)
+import std.core (Bool, Eq, Functor, Option, Ord, Unit, fmap, size)
+import std.seq (Seq, contains)
+import std.collection.list (List)
+import std.string (String)
 import std.hash (Hash)
-import std.list
-import std.set (Set)
-import std.set
+import std.collection.list
+import std.collection.set (Set)
+import std.collection.set
 import std.string (Debug, debug)
 import std.string as string
-import std.treap (Tree)
-import std.treap
+import std.collection.treap (Tree)
+import std.collection.treap
 
 # A map from keys of type `k` to values of type `v`, by increasing key.
 # Built only by this module's functions, from trees of its keys and

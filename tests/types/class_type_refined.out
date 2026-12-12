@@ -3,11 +3,11 @@ error[E0450]: cannot prove that `x` is a `U8` (`x >= 0`)
    |
 30 |         Some x -> Some x
    |                        ^ this must be a `U8`
-  ::: <std>/core.ck:52:26
+  ::: <std>/core.ck:34:26
    |
-52 | export type Nat = n~Int, n >= 0
+34 | export type Nat = n~Int, n >= 0
    |                          ------ `x >= 0` comes from `Nat`, which `U8` refines
-   = note: counterexample: xs = std.array.from [-1]
+   = note: counterexample: xs = std.collection.array.from [-1]
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `U8`
 
 error[E0450]: cannot prove that `x` is a `U8` (`x < 256`)
@@ -15,7 +15,7 @@ error[E0450]: cannot prove that `x` is a `U8` (`x < 256`)
    |
 30 |         Some x -> Some x
    |                        ^ this must be a `U8`
-   = note: counterexample: xs = std.array.from [256]
+   = note: counterexample: xs = std.collection.array.from [256]
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `U8`
 
 error[E0262]: type mismatch: expected `Option U8`, found `Option (Take.Item (Array Nat))`

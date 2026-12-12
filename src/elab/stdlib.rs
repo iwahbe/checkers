@@ -70,7 +70,7 @@ pub fn dir() -> Result<PathBuf, String> {
     .clone()
 }
 
-/// The text of standard-library module `name` (`std.list`), read once.
+/// The text of standard-library module `name` (`std.collection.list`), read once.
 pub fn source(name: &str) -> Option<String> {
     static TEXTS: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
     let rest = name.strip_prefix("std.")?;
@@ -178,7 +178,7 @@ fn declared<'a>(m: &'a Module, name: &str) -> Option<&'a crate::syntax::ast::Dec
 }
 
 /// Another standard-library module, as a module of `std` imports it
-/// (`std.list`), for [`gives_others`].
+/// (`std.collection.list`), for [`gives_others`].
 pub fn std_sibling(path: &str) -> Option<Module> {
     std_sibling_text(path).map(|s| s.1)
 }

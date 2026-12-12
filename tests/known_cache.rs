@@ -386,7 +386,10 @@ fn next x -> r : x~deep 2000, r~Int, r == x + 1
         assert!(out.status.success(), "{stderr}{}", String::from_utf8_lossy(&out.stdout));
         stderr.lines().filter_map(|l| l.strip_prefix("known value computed: ")).map(str::to_string).collect::<Vec<_>>()
     };
-    assert_eq!(check(), ["deep 2000"], "the first build computes the type once");
+    // The standard library's modules the prelude loads compute their own
+    // known values in the first build too (`len PUNCTUATION`).
+    let first = check();
+    assert_eq!(first.iter().filter(|v| *v == "deep 2000").count(), 1, "the first build computes the type once: {first:?}");
     assert!(check().is_empty(), "the next build reuses it");
     let _ = std::fs::remove_dir_all(&dir);
 }

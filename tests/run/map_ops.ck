@@ -1,4 +1,4 @@
-# Each function of `std.map`, on maps built from the arguments' count, so
+# Each function of `std.collection.map`, on maps built from the arguments' count, so
 # they run when the program does: `debug` shows a map by increasing key,
 # `from` keeps the last value given for a key, and `==` doesn't depend on
 # the order keys were put in.
@@ -8,9 +8,9 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal
-import std.list
-import std.map (Map)
-import std.map
+import std.collection.list
+import std.collection.map (Map)
+import std.collection.map
 import std.string (debug)
 
 fn show x term -> r : x~a, term~Term, r~Io Unit

@@ -1,14 +1,14 @@
 # Literate pages
 
-Links name symbols: [std.list.sort], [`list.sort`] through the hidden import
+Links name symbols: [std.collection.list.sort], [`list.sort`] through the hidden import
 below, [Option] and [Some] from the prelude, and [`Error.pos`], a field.
-[std.list.merge_by] isn't exported, [nothing.here] isn't anything, and
+[std.collection.list.merge_by] isn't exported, [nothing.here] isn't anything, and
 [x, y] and [0] are only text. A definition wins: [sort].
 
 [sort]: https://example.com/sort
 
 ```checkers
-#! import std.list
+#! import std.collection.list
 #! import std.json (Error)
 ```
 
@@ -31,7 +31,7 @@ A block without a `module` line gets a hidden one; `#!` lines are compiled but
 not shown:
 
 ```
-#! import std.list
+#! import std.collection.list
 check len [1, 2, 3] == 3
 ```
 

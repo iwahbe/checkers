@@ -1,6 +1,6 @@
 module a
 
-import std.list
+import std.collection.list
 
 # A lemma about a function with `do` lines at `Result e` is proved as it
 # is with each line written as the `match` that `bind` unfolds to.

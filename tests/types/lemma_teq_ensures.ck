@@ -3,7 +3,7 @@
 # which are pairs.
 module lemma_teq_ensures
 
-import std.list
+import std.collection.list
 
 fn keys_of xs -> r : Seq t, Seq.Elem t == (k, v), xs~t, r~List k
     list.keys (list.from xs)

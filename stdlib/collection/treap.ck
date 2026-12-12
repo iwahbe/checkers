@@ -1,5 +1,5 @@
-# treap.ck — ordered maps, uniquely represented: what `std.set` and
-# `std.map` are made of, internal to `std`.
+# treap.ck — ordered maps, uniquely represented: what `std.collection.set` and
+# `std.collection.map` are made of, internal to `std`.
 # A tree is a treap: a search tree by its keys' `Ord` and a heap by
 # priority, where a key `x`'s priority is `(hash x, x)`. Different keys have
 # different priorities, so the keys alone decide the tree's shape, and `==`,
@@ -9,11 +9,13 @@
 # Costs are expected, for keys that don't depend on the hash (Seidel and
 # Aragon, *Randomized search trees*, 1996; Blelloch and Reid-Miller, *Fast
 # set operations using treaps*, 1998).
-module std.treap
+module std.collection.treap
 
-import std.core (Bool, Eq, List, Nat, Option, Ord, Seq, antisym, le, not, refl, size, the, total, trans)
+import std.core (Bool, Eq, Nat, Option, Ord, antisym, le, not, refl, size, the, total, trans)
+import std.seq (Seq)
+import std.collection.list (List)
 import std.hash (Hash, hash)
-import std.list
+import std.collection.list
 
 # Keys of type `k` in their order, each with a value of type `v`. Built
 # only by this module's functions, so it is always the path from the

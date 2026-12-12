@@ -1,8 +1,8 @@
 # Dropping the front of an append, and the first element after a
-# drop, follow from lemmas in `std.list` for any element type.
+# drop, follow from lemmas in `std.collection.list` for any element type.
 module list_drop_append
 
-import std.list
+import std.collection.list
 
 lemma drop_after l r : l~List a, r~List a
     ensures list.drop (len l) (l ++ r) == r

@@ -3,7 +3,7 @@ module class_post_match
 # A class function's postcondition that is a `match` on its result: each
 # instance proves it, and a generic caller has it after the call.
 
-import std.list
+import std.collection.list
 
 class Peel s
     fn size xs -> n : xs~s, n~Nat

@@ -1,4 +1,4 @@
-# Each function of `std.set`, on sets built from the arguments' count, so
+# Each function of `std.collection.set`, on sets built from the arguments' count, so
 # they run when the program does.
 module set_ops
 
@@ -6,9 +6,9 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal
-import std.list
-import std.set (Set)
-import std.set
+import std.collection.list
+import std.collection.set (Set)
+import std.collection.set
 import std.string (debug)
 
 fn show x term -> r : x~a, term~Term, r~Io Unit

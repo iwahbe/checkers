@@ -356,7 +356,7 @@ impl Elab {
             self.held(&cx.env[k].clone(), &cx.ty_of(k), true, &mut scope);
         }
         // A list's `contains`: `Seq (List a)`'s.
-        let contains = self.g.defs.iter().position(|d| &*d.module == "std.core" && &*d.name == "Seq (List a).contains").map(|i| DefId(i as u32));
+        let contains = self.g.defs.iter().position(|d| &*d.module == "std.collection.list" && &*d.name == "Seq (List a).contains").map(|i| DefId(i as u32));
         let mut seen: Vec<Tm> = Vec::new();
         for (x, u, later) in &new {
             for s in &scope {

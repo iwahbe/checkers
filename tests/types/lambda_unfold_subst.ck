@@ -1,6 +1,6 @@
 module lambda_unfold_subst
 
-import std.list
+import std.collection.list
 
 enum Tree
     Leaf i  : i~Int

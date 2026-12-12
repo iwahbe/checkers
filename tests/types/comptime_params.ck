@@ -2,7 +2,7 @@ module comptime_params
 
 # Compile-time parameters (SPEC §8.9, #541, #549, #558): what is rejected.
 
-import std.list (map)
+import std.collection.list (map)
 import std.hint
 
 fn power n x -> y : n~comptime Nat, x~Int, y~Int

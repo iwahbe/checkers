@@ -6,7 +6,7 @@ module own_known_nat
 # calls a sealed function, so neither the type checker's evaluation nor the
 # prover sees its value; it is computed by running it.
 
-import std.array
+import std.collection.array
 
 fn shifted k -> r : k~Nat, r~Int
     count (array.repeat k 7) 7 - 2

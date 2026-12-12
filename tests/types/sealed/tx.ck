@@ -1,7 +1,7 @@
 # A transaction whose representation only this module sees.
 module sealed.tx
 
-import std.list
+import std.collection.list
 
 export abstract record Tx
     log~List String

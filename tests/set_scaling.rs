@@ -1,4 +1,4 @@
-//! `std.set` costs what SPEC §16.3 says, measured as the bytes of memory a
+//! `std.collection.set` costs what SPEC §16.3 says, measured as the bytes of memory a
 //! program's objects are given (`CHECKERS_ALLOCATED=1`), not as time: it is
 //! exact and the same in every run (#961).
 //!
@@ -27,9 +27,9 @@ const PROGRAM: &str = "module scale
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
-import std.list
-import std.set (Set)
-import std.set
+import std.collection.list
+import std.collection.set (Set)
+import std.collection.set
 import std.string (debug)
 
 # The even numbers below `2 * n`, in increasing order.

@@ -7,7 +7,7 @@ import std.json (Json, ErrorKind)
 import std.string
 import std.bytes
 import std.char
-import std.list
+import std.collection.list
 import ck.text
 
 internal record Version
@@ -365,4 +365,4 @@ fn pin_line l -> s : l~Locked, s~String
 internal fn render_lock ls -> s : ls~List Locked, s~String
     match ls
         [] -> "{}\n"
-        _  -> "{\n" ++ list.join ",\n" (list.map pin_line ls) ++ "\n}\n"
+        _  -> "{\n" ++ string.join ",\n" (list.map pin_line ls) ++ "\n}\n"
