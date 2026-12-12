@@ -2488,10 +2488,10 @@ impl<'a> Builder<'a> {
                 sargs.push(self.sort_of(env, a)?);
             }
         }
-        for k in 0..params.len() {
+        for (k, (_, pty)) in params.iter().enumerate() {
             let Some((dty, _, m)) = self.header_dict(id, k) else { continue };
             let dict = args.get(k).ok_or_else(|| Outside("a type without its clause's dictionary".into()))?;
-            let (_, class_args) = params[k].1.spine_cloned();
+            let (_, class_args) = pty.spine_cloned();
             let Some(&c) = self.e.g.tys[dty.0 as usize].ctors.first() else { continue };
             for i in 0..m {
                 let d = self.assoc_def_of(c, i).ok_or_else(|| Outside("a class's type without its definition".into()))?;
