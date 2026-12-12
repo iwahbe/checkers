@@ -31,7 +31,7 @@ fn down n -> r : n~Nat, r~List Int
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
-        let n = list.length args
+        let n = len args
         show (same (n + 5) 5, same (n + (-5)) (-5), same (n + 1) 2) t
         show (same (n == 0) True, same (n == 0) False) t
         show (same (debug (n + 12)) "12", same "ab" "ba", same "" "a") t

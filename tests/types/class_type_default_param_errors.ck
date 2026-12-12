@@ -1,6 +1,6 @@
 module class_type_default_param_errors
 
-import std.list (length)
+import std.list
 
 # A default using the class's parameter is taken at each instance that
 # doesn't give the type, with the type's constraints checked there.
@@ -40,11 +40,11 @@ record Wrapping
 
 instance Short Wrapping
     fn size s r
-        length r % 3
+        len r % 3
 
 record Raw
     n~Nat
 
 instance Short Raw
     fn size s r
-        length r
+        len r

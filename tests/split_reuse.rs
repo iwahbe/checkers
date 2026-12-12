@@ -34,7 +34,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let xs = ones (blackbox {n})
         let parts = {parts}
-        terminal.print_line (debug (list.length parts)) sys.term
+        terminal.print_line (debug (len parts)) sys.term
         pure Success
 "
     )

@@ -4,7 +4,7 @@ module list_any
 
 import std.list
 
-fn past xs n x -> r : xs~List Int, n~Int, x~Int, list.contains xs x, r~Bool
+fn past xs n x -> r : xs~List Int, n~Int, x~Int, contains xs x, r~Bool
     x > n
 
 fn some_past n xs -> r : n~Int, xs~List Int, r~Bool

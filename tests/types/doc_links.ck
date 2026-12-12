@@ -14,7 +14,7 @@ module doc_links
 
 import std.list
 
-# A point, with [list.length] in scope.
+# A point, with [len] in scope.
 export record Pt
     x~Nat
     y~Nat

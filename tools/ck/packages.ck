@@ -13,7 +13,7 @@ import std.proc
 import std.string (debug)
 import std.string
 import std.bytes
-import std.list (contains, reverse)
+import std.list (reverse)
 import std.list
 import ck.manifest (Version, Source, Git, Path, Dep, Manifest, Locked, Pinned, PinnedGit, PinnedPath, PackageName)
 

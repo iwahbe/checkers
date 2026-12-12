@@ -2,20 +2,20 @@
 # signatures say.
 module sealed.boxes
 
-import std.list (length)
+import std.list
 
 export record Box a
     item~a
 
 export record Counted a
     count~Nat
-    items~List a, length items == count
+    items~List a, len items == count
 
 export fn boxed -> b : b~Box Nat
     Box 3
 
 export fn counted xs -> c : xs~List a, c~Counted a
-    Counted (length xs) xs
+    Counted (len xs) xs
 
 export fn below i n -> r : i~Nat, n~Nat, i < n, r~Box (j~Nat, j < n)
     Box i

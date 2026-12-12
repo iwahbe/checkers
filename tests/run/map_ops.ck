@@ -65,7 +65,7 @@ fn first_values m -> r : m~Map Int Int, r~List Int
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
-        let z = the Int (list.length args)
+        let z = the Int (len args)
         let evens = map.from (squares z 2 6)
         let threes = map.map_with_key plus (map.from (list.reverse (squares z 3 4)))
         let names = map.from [(z, "zero"), (z + 3, "three"), (z + 4, "four")]

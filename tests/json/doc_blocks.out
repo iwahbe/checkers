@@ -11,12 +11,11 @@
 {"kind":"token","path":"$ROOT/tests/json/doc_blocks.ck","start":[8,7],"end":[8,10],"class":"keyword"}
 {"kind":"token","path":"$ROOT/tests/json/doc_blocks.ck","start":[8,17],"end":[8,18],"class":"number"}
 {"kind":"name","path":"$ROOT/tests/json/doc_blocks.ck","start":[3,12],"end":[3,20],"class":"module","def":{"path":"$ROOT/stdlib/list.ck","start":[0,0],"end":[0,0]},"type_def":null,"renamable":false,"hover":"module std.list","doc":null}
-{"kind":"name","path":"$ROOT/tests/json/doc_blocks.ck","start":[4,8],"end":[4,12],"class":"module","def":{"path":"$ROOT/stdlib/list.ck","start":[0,0],"end":[0,0]},"type_def":null,"renamable":false,"hover":"module std.list","doc":null}
-{"kind":"name","path":"$ROOT/tests/json/doc_blocks.ck","start":[4,13],"end":[4,19],"class":"function","def":{"path":"$ROOT/stdlib/list.ck","start":[7,22],"end":[7,28]},"type_def":null,"renamable":false,"hover":"export transparent fn length xs -> n : xs~List a, n~Nat","doc":"The number of elements."}
+{"kind":"name","path":"$ROOT/tests/json/doc_blocks.ck","start":[4,8],"end":[4,11],"class":"function","def":{"path":"$ROOT/stdlib/core.ck","start":[490,19],"end":[490,22]},"type_def":null,"renamable":false,"hover":"transparent fn len xs -> n : xs~s, n~Nat","doc":"How many elements: as many as `uncons` takes off."}
 {"kind":"token","path":"$ROOT/tests/json/doc_blocks.ck","start":[3,5],"end":[3,11],"class":"keyword"}
 {"kind":"token","path":"$ROOT/tests/json/doc_blocks.ck","start":[4,2],"end":[4,7],"class":"keyword"}
-{"kind":"token","path":"$ROOT/tests/json/doc_blocks.ck","start":[4,21],"end":[4,22],"class":"number"}
-{"kind":"token","path":"$ROOT/tests/json/doc_blocks.ck","start":[4,27],"end":[4,28],"class":"number"}
+{"kind":"token","path":"$ROOT/tests/json/doc_blocks.ck","start":[4,13],"end":[4,14],"class":"number"}
+{"kind":"token","path":"$ROOT/tests/json/doc_blocks.ck","start":[4,19],"end":[4,20],"class":"number"}
 {"kind":"done","phase":"index"}
 {"kind":"done","phase":"checks"}
 {"kind":"done","phase":"proofs"}

@@ -1099,7 +1099,7 @@ impl Elab {
             Sym::Len => {
                 self.err(Diagnostic::error(
                     "E0214",
-                    "`len` must be applied to an argument here, e.g. `len x`".to_string(),
+                    format!("`{BUILTIN_LEN}` must be applied to an argument here, e.g. `{BUILTIN_LEN} x`"),
                     span,
                 ));
                 (Tm::Error, Val::Error)
@@ -1373,7 +1373,7 @@ impl Elab {
                         ty: aty,
                         kind: OpClass::HasLen,
                         span: args[0].span,
-                        what: "`len`".into(),
+                        what: format!("`{BUILTIN_LEN}`"),
                         lvl: cx.lvl(),
                         names: cx.names(),
                         owner: self.cur_fn,
@@ -4327,6 +4327,26 @@ impl Elab {
     /// and an instance's dictionary to the instance's function, whose body
     /// it is then, with nothing else unfolded. The function whose body it
     /// is, and the body at the call's arguments.
+    /// `t`, a class's function applied to a known instance's dictionary
+    /// (`contains xs x` on a list), as that instance's own function applied
+    /// (`Seq (List a)`'s `contains`, its default's copy), under `lvl`
+    /// binders. `None` for anything else.
+    pub(crate) fn member_at_instance(&self, lvl: usize, t: &Tm) -> Option<Tm> {
+        let g = &self.g;
+        let Tm::Def(d) = t.head() else { return None };
+        if !self.class_methods.contains(d) {
+            return None;
+        }
+        let mut v = crate::core::eval(g, &g.id_env(lvl), t);
+        loop {
+            let Val::Neutral(Head::Def(d), _) = &v else { return None };
+            if !(self.class_methods.contains(d) || self.dict_defs.contains(d)) {
+                return Some(quote(g, lvl, &v));
+            }
+            v = crate::core::unfold_head(g, &v)?;
+        }
+    }
+
     pub(crate) fn unfold_member(&self, v: Val) -> Option<(DefId, Val)> {
         let g = &self.g;
         let mut v = crate::core::force_meta(g, v);

@@ -51,11 +51,11 @@ error[E0284]: no instance of `Eq` for `Nat -> Nat`: it is a function type
 63 |     same_options (Some f) None
    |     ^^^^^^^^^^^^ needs `Eq (Nat -> Nat)`
 
-error[E0284]: no instance of `Eq` for `Nat -> Nat`: it is a function type
+error[E0284]: no instance of `Eq` for `Seq.Elem (List ((x~Nat) -> Nat))`: it is a function type
   --> eq_functions.ck:66:5
    |
-66 |     list.contains [inc] f
-   |     ^^^^^^^^^^^^^ needs `Eq (Nat -> Nat)`
+66 |     contains [inc] f
+   |     ^^^^^^^^ needs `Eq (Seq.Elem (List ((x~Nat) -> Nat)))`
 
 error[E0263]: `==` can't compare `(x~Nat) -> Nat`: it is a function type
   --> eq_functions.ck:70:18

@@ -15,6 +15,6 @@ enum Tag
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
-        terminal.print_line (debug (list.contains [Right] Left)) sys.term
-        terminal.print_line (debug (list.contains [Right] Right)) sys.term
+        terminal.print_line (debug (contains [Right] Left)) sys.term
+        terminal.print_line (debug (contains [Right] Right)) sys.term
         pure Success

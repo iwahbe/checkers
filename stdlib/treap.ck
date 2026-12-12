@@ -11,7 +11,7 @@
 # set operations using treaps*, 1998).
 module std.treap
 
-import std.core (Bool, Eq, List, Nat, Option, Ord, antisym, le, not, refl, size, the, total, trans)
+import std.core (Bool, Eq, List, Nat, Option, Ord, Seq, antisym, le, not, refl, size, the, total, trans)
 import std.hash (Hash, hash)
 import std.list
 
@@ -127,7 +127,7 @@ internal fn from ps -> t : Ord k, Hash k, ps~List (k, v), t~Tree k v
     let ys = dedupe ps
     if chain None ys
         have build_all ys
-        make (build (list.length ys) ys).tree
+        make (build (Seq.len ys) ys).tree
     else
         insert_all ps empty
 
@@ -379,9 +379,9 @@ internal lemma get_from x ps : Ord k, Hash k, x~k, ps~List (k, v)
         let ys = dedupe ps
         have dedupe_last x ps
         if chain None ys
-            let b = build (list.length ys) ys
+            let b = build (Seq.len ys) ys
             have build_all ys
-            have build_get x (list.length ys) ys None
+            have build_get x (Seq.len ys) ys None
             have from ps == make b.tree
             have get_root x (make b.tree)
         else
@@ -2614,8 +2614,8 @@ record Built k v
 # halves built on either side of the middle one, joined, and the middle
 # one put in. Each step takes time proportional to the trees' depth, so the
 # whole takes time linear in `n`.
-fn build n ps -> b : Ord k, Hash k, n~Nat, ps~List (k, v), n <= list.length ps, b~Built k v,
-                     list.length b.rest + n == list.length ps
+fn build n ps -> b : Ord k, Hash k, n~Nat, ps~List (k, v), n <= Seq.len ps, b~Built k v,
+                     Seq.len b.rest + n == Seq.len ps
     decreasing n
     if n == 0
         Built Leaf ps
@@ -2630,7 +2630,7 @@ fn build n ps -> b : Ord k, Hash k, n~Nat, ps~List (k, v), n <= list.length ps, 
 
 # Built from a list in increasing order, a treap of its first pairs, below
 # the next one.
-lemma build_ok n ps lo : Ord k, Hash k, n~Nat, ps~List (k, v), lo~Option k, n <= list.length ps, chain lo ps
+lemma build_ok n ps lo : Ord k, Hash k, n~Nat, ps~List (k, v), lo~Option k, n <= Seq.len ps, chain lo ps
     ensures ok (build n ps).tree lo (head_key (build n ps).rest) None and chain lo (build n ps).rest
     proof
         decreasing n
@@ -2651,7 +2651,7 @@ lemma build_ok n ps lo : Ord k, Hash k, n~Nat, ps~List (k, v), lo~Option k, n <=
                 []             -> auto
 
 # The first pairs' values are in the tree, the others' in the rest.
-lemma build_get w n ps lo : Ord k, Hash k, w~k, n~Nat, ps~List (k, v), lo~Option k, n <= list.length ps, chain lo ps
+lemma build_get w n ps lo : Ord k, Hash k, w~k, n~Nat, ps~List (k, v), lo~Option k, n <= Seq.len ps, chain lo ps
     ensures last_value w ps == either (last_value w (build n ps).rest) (value w (build n ps).tree)
     proof
         decreasing n
@@ -2682,10 +2682,10 @@ lemma build_get w n ps lo : Ord k, Hash k, w~k, n~Nat, ps~List (k, v), lo~Option
 
 # Built from a whole list in increasing order, a treap, and nothing left.
 lemma build_all ps : Ord k, Hash k, ps~List (k, v), chain None ps
-    ensures ok (build (list.length ps) ps).tree None None None and (build (list.length ps) ps).rest == []
+    ensures ok (build (Seq.len ps) ps).tree None None None and (build (Seq.len ps) ps).rest == []
     proof
-        have build_ok (list.length ps) ps None
-        match (build (list.length ps) ps).rest
+        have build_ok (Seq.len ps) ps None
+        match (build (Seq.len ps) ps).rest
             []     -> auto
             _ :: _ -> auto
 

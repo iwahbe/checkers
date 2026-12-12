@@ -26,11 +26,11 @@ error[E0263]: `==` can't compare `Holder.Item a`: it could be a function type
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ has type `Holder.Item a`
    = help: add `Eq (Holder.Item a)` to `items`'s signature
 
-error[E0284]: no instance of `Eq` for `Int -> Int`: it is a function type
+error[E0284]: no instance of `Eq` for `Seq.Elem (List (Int -> Int))`: it is a function type
   --> eq_clause.ck:58:5
    |
-58 |     list.contains [f] f
-   |     ^^^^^^^^^^^^^ needs `Eq (Int -> Int)`
+58 |     contains [f] f
+   |     ^^^^^^^^ needs `Eq (Seq.Elem (List (Int -> Int)))`
 
 error[E0284]: no instance of `Eq` for `Endo Int`: it contains a function, `Int -> Int`
   --> eq_clause.ck:64:5

@@ -13,10 +13,10 @@ fn to_list xs -> r : Seq s, xs~s, r~List (Seq.Elem s)
         []        -> []
         x :: rest -> x :: to_list rest
 
-check list.contains (to_list [1, 2, 3]) 2
-check list.contains (to_list [1, 2, 3]) 5 == False
-check array.contains (array.from (to_list [1, 2, 3])) 2
-check list.contains (to_list "ab") 'b'
+check contains (to_list [1, 2, 3]) 2
+check contains (to_list [1, 2, 3]) 5 == False
+check contains (array.from (to_list [1, 2, 3])) 2
+check contains (to_list "ab") 'b'
 
 # A class of its own, with a type of its own.
 class Box b
@@ -32,8 +32,8 @@ instance Box (One a)
         match x
             One y -> [y]
 
-check list.contains (items (One 1)) 1
-check list.contains (items (One 1)) 2 == False
+check contains (items (One 1)) 1
+check contains (items (One 1)) 2 == False
 
 # Checked against a type: the literal's element type is the one expected.
 record Holder
@@ -48,6 +48,6 @@ fn expected -> r : r~List Nat
 # Through a `let`.
 fn by_let -> r : r~Bool
     let shared = to_list [1, 2, 3]
-    list.contains shared 9
+    contains shared 9
 
 check by_let == False

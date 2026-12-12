@@ -22,7 +22,7 @@ fn sum xs -> n : xs~List Nat, n~Nat
         []        -> 0
         x :: rest -> x + sum rest
 
-check total [1, 2, 3] == list.length [0, 0, 0, 0, 0, 0]
+check total [1, 2, 3] == len [0, 0, 0, 0, 0, 0]
 ```
 
 A file without a `module` line is error E0101; an import after a declaration is E0103. A module name is lowercase, its parts separated by `.`. Inside a program, the module `a.b` is the file `a/b.ck` below the program's root directory, and that file must declare `module a.b` (E0223). The root is the directory the module names are relative to: for the file `tools/ck/syntax.ck` declaring `module ck.syntax`, it is `tools/`.
@@ -36,12 +36,12 @@ import ::= [ 'export' | 'internal' ] 'import' qname [ '(' name { ',' name } ')' 
 An import makes a module's exported names available through a **qualifier**, by default the last part of the module's name; `as` chooses another. A list in parentheses also brings those names in unqualified.
 
 ```checkers
-import std.list                 # list.map, list.length
+import std.list                 # list.map, len
 import std.string as str        # str.concat
 import std.files (Fs, IoError)  # files.read; Fs and IoError unqualified
 
 fn count xs -> n : xs~List String, n~Nat
-    list.length xs
+    len xs
 
 check str.concat ["a", "b"] == "ab"
 ```

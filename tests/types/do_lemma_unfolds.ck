@@ -13,7 +13,7 @@ enum Tree
 fn depth env t -> r : env~List Int, t~Tree, r~Result String Int
     match t
         Var i      ->
-            if i < list.length env then Ok 0 else Err "unbound"
+            if i < len env then Ok 0 else Err "unbound"
         Under xs u ->
             if xs == []
                 Err "empty"
@@ -38,7 +38,7 @@ fn depths env ts -> r : env~List Int, ts~List Tree, r~Result String (List Int)
 fn scoped n t -> r : n~Nat, t~Tree, r~Bool
     match t
         Var i      -> i < n
-        Under xs u -> all_scoped n xs and scoped (list.length xs + n) u
+        Under xs u -> all_scoped n xs and scoped (len xs + n) u
         Bind _ u   -> scoped (n + 1) u
 
 fn all_scoped n ts -> r : n~Nat, ts~List Tree, r~Bool
@@ -47,7 +47,7 @@ fn all_scoped n ts -> r : n~Nat, ts~List Tree, r~Bool
         t :: rest -> scoped n t and all_scoped n rest
 
 lemma depths_length env ts ns : env~List Int, ts~List Tree, ns~List Int, depths env ts == Ok ns
-    ensures list.length ns == list.length ts
+    ensures len ns == len ts
     proof
         match ts
             []        -> auto
@@ -57,7 +57,7 @@ lemma depths_length env ts ns : env~List Int, ts~List Tree, ns~List Int, depths 
                     Err _   -> auto
 
 lemma depth_scoped env t s : env~List Int, t~Tree, s~Int, depth env t == Ok s
-    ensures scoped (list.length env) t
+    ensures scoped (len env) t
     proof
         match t
             Var _      -> auto
@@ -66,8 +66,8 @@ lemma depth_scoped env t s : env~List Int, t~Tree, s~Int, depth env t == Ok s
                     Ok ns ->
                         have depths_scoped env xs ns
                         have depths_length env xs ns
-                        have list.length_reverse ns
-                        have list.length_append (list.reverse ns) env
+                        have list.len_reverse ns
+                        have list.len_append (list.reverse ns) env
                         have depth_scoped (list.reverse ns ++ env) u s
                     Err _ -> auto
             Bind k u   ->
@@ -76,7 +76,7 @@ lemma depth_scoped env t s : env~List Int, t~Tree, s~Int, depth env t == Ok s
                     Err _ -> auto
 
 lemma depths_scoped env ts ns : env~List Int, ts~List Tree, ns~List Int, depths env ts == Ok ns
-    ensures all_scoped (list.length env) ts
+    ensures all_scoped (len env) ts
     proof
         match ts
             []        -> auto

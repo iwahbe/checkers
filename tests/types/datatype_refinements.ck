@@ -5,7 +5,7 @@ module datatype_refinements
 # recursive or not, with the type's arguments put in and nested inside other
 # types. `sealed.boxes`'s functions are known by their signatures only.
 
-import std.list (length)
+import std.list
 import sealed.boxes (Box, Counted, boxed, counted, below, find, pair)
 
 record Pair a b
@@ -30,7 +30,7 @@ fn by_field n i -> r : n~Nat, i~Nat, i <= n, r~Int, i <= r, r <= n
     (walk n i).snd
 
 # A field's own type, and the record's invariant, at a call's result.
-fn size xs -> r : xs~List Int, r~Int, r >= 0, r == length (counted xs).items
+fn size xs -> r : xs~List Int, r~Int, r >= 0, r == len (counted xs).items
     (counted xs).count
 
 # Where the callee's precondition holds.

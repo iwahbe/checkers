@@ -1363,6 +1363,13 @@ pub struct Elab {
     /// Each dictionary built from an instance in compiled code, as a use of
     /// the function building it with the instance's types (#170).
     pub dict_insts: Vec<Inst>,
+    /// Signature promises whose predicate is a class's function at an
+    /// instance found later (`Elab::elem_promises`): the function, the
+    /// promise's index, and the predicate's term over its binders.
+    pub elem_pending: Vec<(DefId, usize, Tm, usize)>,
+    /// The module's functions whose bounds (`bounds`) are to be found at
+    /// its end: each one's binders, result and conditions.
+    pub pending_bounds: Vec<PendingBounds>,
     /// The last definition `sym_term` gave, for `insert` to record its use.
     pub pending_inst: Option<(DefId, Span)>,
     /// Elaborating the head of an application: a bare function name gets its
@@ -1723,6 +1730,15 @@ pub struct Elab {
 /// Where synthetic spans start: past the end of any source file.
 pub const SYNTHETIC: u32 = 0xC000_0000;
 
+/// A function whose bounds are found at its module's end: its binders,
+/// result and conditions.
+pub type PendingBounds = (DefId, Vec<(Name, Mult, Icit, Tm)>, Tm, Vec<Pred>);
+
+/// The built-in length's name in `std.core`, where only the instances of
+/// `Seq` for lists, arrays and strings use it: everywhere else `len` is
+/// `Seq.len`.
+pub const BUILTIN_LEN: &str = "builtin_len";
+
 pub struct Failed;
 
 impl Elab {
@@ -1821,6 +1837,8 @@ impl Elab {
             desc_uses: HashMap::new(),
             desc_reported: HashSet::new(),
             dict_insts: Vec::new(),
+            elem_pending: Vec::new(),
+            pending_bounds: Vec::new(),
             pending_inst: None,
             in_app_head: false,
             poly_use: false,
@@ -2627,7 +2645,7 @@ impl Elab {
             Sym::Def(d) => self.named_def(d),
             Sym::Ty(t) => self.named_ty(t),
             Sym::Con(c) => self.named_con(c),
-            Sym::Len => "len".into(),
+            Sym::Len => BUILTIN_LEN.into(),
             Sym::Univ => "Type".into(),
         }
     }

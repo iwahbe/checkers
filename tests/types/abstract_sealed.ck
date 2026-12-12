@@ -11,10 +11,10 @@ fn build -> t : t~Tx
 
 fn take_apart -> n : n~Nat
     match begin
-        Tx log -> list.length log
+        Tx log -> len log
 
 fn read -> n : n~Nat
-    list.length begin.log
+    len begin.log
 
 fn state s -> n : s~State, n~Nat
     match s

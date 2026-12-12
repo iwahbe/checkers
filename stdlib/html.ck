@@ -1,7 +1,7 @@
 # html.ck — HTML's escaping and its named character references.
 module std.html
 
-import std.core (Bool, Char, Nat, Option, String, le, len)
+import std.core (Bool, Char, Nat, Option, String, all, le, len)
 import std.array
 import std.string
 
@@ -48,7 +48,7 @@ check entity "bogus" == None and entity "amp;" == None and entity "" == None
 
 # Every name in the table is found, with its characters: the table is in
 # the order `find` searches it by.
-check array.all found ENTITIES
+check all found ENTITIES
 
 fn found e -> r : e~(String, String), r~Bool
     match e

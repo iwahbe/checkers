@@ -48,7 +48,7 @@ fn first_three xs -> ys : xs~List Nat, ys~List Nat
 
 fn trail term xs -> ys : term~Term, xs~List Nat, ys~Io (List Nat)
     do
-        terminal.print_line ("trail " ++ debug (list.length xs) ++ " " ++ debug (first_three xs)) term
+        terminal.print_line ("trail " ++ debug (len xs) ++ " " ++ debug (first_three xs)) term
         pure xs
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode

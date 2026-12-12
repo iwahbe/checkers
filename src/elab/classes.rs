@@ -1472,7 +1472,7 @@ impl Elab {
 
     pub(super) fn sym_name(s: Sym) -> String {
         match s {
-            Sym::Len => "len".into(),
+            Sym::Len => super::BUILTIN_LEN.into(),
             s => format!("$sym#{}", Self::sym_code(s)),
         }
     }
@@ -2975,24 +2975,16 @@ impl Elab {
         method_vars(&tys.iter().collect::<Vec<_>>(), &[], &|n| self.names_value(n), &mut head_vars);
         let gen = |n: &str| format!("{text}.{n}");
         // Each member's name in this instance.
-        // A name the prelude gives a built-in (`len`, #1160) stays the
-        // built-in inside the instance too: the class's function is `C.f`.
-        let class_module = class_tid.map(|t| self.class_defs[&t].module.clone()).unwrap_or_else(|| self.cur.clone());
-        let builtin = |n: &str| class_module == "std.core" && n == "len";
         let mut rename: HashMap<String, String> = HashMap::new();
         for m in members {
             if let InstMember::Fn { name, .. } | InstMember::Lemma { name, .. } = m {
-                if !builtin(&name.name) {
-                    rename.insert(name.name.clone(), gen(&name.name));
-                }
+                rename.insert(name.name.clone(), gen(&name.name));
             }
         }
         // A default it takes (#338) is its own function too.
         for cm in &cmembers {
             if let ClassMember::Fn { name, default: Some(_), .. } = cm {
-                if !builtin(&name.name) {
-                    rename.entry(name.name.clone()).or_insert_with(|| gen(&name.name));
-                }
+                rename.entry(name.name.clone()).or_insert_with(|| gen(&name.name));
             }
         }
         let cur = self.cur.clone();
@@ -4426,7 +4418,12 @@ impl Elab {
                 return Ok(t.clone());
             }
         }
-        for (k, (l, c, ts)) in req.given.iter().enumerate().filter(|_| !concrete) {
+        // `Eq`'s dictionaries hold nothing, so one in scope is as good as
+        // one made from the type's parts, at a known type too: a class's
+        // function's clause `Eq Elem`, at an instance whose `Elem` is
+        // `(k, v)`, compares pairs.
+        let eq = Some(class) == self.eq_class();
+        for (k, (l, c, ts)) in req.given.iter().enumerate().filter(|_| !concrete || eq) {
             if *c == class && ts.len() == tys.len() && ts.iter().zip(&shown).all(|(t, s)| format!("{:?}", quote(&self.g, req.lvl, &self.force(t))) == *s) {
                 // The use's own dictionary, not one its instance's context needs.
                 if outer.len() == 1 && req.class == class {
@@ -6636,17 +6633,8 @@ fn embeds(s: &Tm, t: &Tm) -> bool {
 }
 
 impl Elab {
-    /// The value `name` names in module `module`, as a class's function
-    /// there: where a built-in has the name in the prelude (`len`, the
-    /// built-in, and `Seq.len`), the class's function.
+    /// The value `name` names in module `module`: a class's function there.
     pub fn class_fn_sym(&self, module: &str, name: &str) -> Option<Sym> {
-        let s = self.modules.get(module)?.values.get(name).copied()?;
-        if s != Sym::Len {
-            return Some(s);
-        }
-        self.class_methods.iter().copied().find(|d| {
-            let info = &self.g.defs[d.0 as usize];
-            &*info.module == module && &*info.name == name
-        }).map(Sym::Def).or(Some(s))
+        self.modules.get(module)?.values.get(name).copied()
     }
 }

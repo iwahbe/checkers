@@ -43,7 +43,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         pairs bs t
         show (list.sort bs) t
         show (array.sort (array.from bs)) t
-        let long = sevens (100 + list.length args)
+        let long = sevens (100 + len args)
         let wide = last_is long 70000
         terminal.print_line (compare long wide) t
         terminal.print_line (compare wide long) t

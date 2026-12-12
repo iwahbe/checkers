@@ -10,7 +10,7 @@
 # Reid-Miller, *Fast set operations using treaps*, 1998).
 module std.map
 
-import std.core (Bool, Eq, Functor, List, Option, Ord, Seq, String, Unit, fmap, size)
+import std.core (Bool, Eq, Functor, List, Option, Ord, Seq, String, Unit, contains, fmap, size)
 import std.hash (Hash)
 import std.list
 import std.set (Set)
@@ -433,7 +433,7 @@ export lemma list_from_lookup j m : j~k, m~Map k v
 
 # The keys of the pairs of a map are its keys.
 lemma list_from_has j m : j~k, m~Map k v
-    ensures list.contains (list.keys (list.from m)) j == has j m
+    ensures contains (list.keys (list.from m)) j == has j m
     proof
         decreasing size m
         have uncons_lookup j m

@@ -48,7 +48,7 @@ fn down n -> r : n~Nat, r~List Int
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
-        let k = 10 + list.length args
+        let k = 10 + len args
         let up = list.reverse (down k)
         let a = insert_all up set.empty
         let b = insert_all (down k) set.empty

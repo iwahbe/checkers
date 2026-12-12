@@ -31,7 +31,7 @@ fn by_lambda t -> r : t~Tree, r~Bool
         Many kids -> list.all (\k -> by_lambda k) kids
 
 # A program's own function with the same promise.
-fn each xs p -> r : xs~List a, p~(x~a -> Bool, list.contains xs x), r~Bool
+fn each xs p -> r : xs~List a, p~(x~a -> Bool, contains xs x), r~Bool
     match xs
         []        -> True
         x :: rest -> p x and each rest p

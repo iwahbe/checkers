@@ -14,13 +14,13 @@
 
 module std.json
 
-import std.core (Bool, Bytes, Char, Int, List, Nat, Option, Result, Seq, String, U8, len, not, size)
+import std.core (Bool, Bytes, Char, Int, List, Nat, Option, Result, Seq, String, U8, contains, len, not, size)
 import std.decimal (Decimal)          # sealed: exact decimal numbers, read and rendered
 import std.utf8                       # sealed: decode_at, encode, and their lemmas
 import std.array
 import std.string
 import std.char
-import std.list (keys, unique, contains, reverse, join, map, max_of)   # `keys` is exported transparent
+import std.list (keys, unique, reverse, join, map, max_of)   # `keys` is exported transparent
 import std.parse (Parsable, Token, token, consumed, suffix, suffix_refl, suffix_trans, suffix_size, fix, fix_unfold)
 
 # ── Data ─────────────────────────────────────────────────────────────────────
@@ -1087,7 +1087,7 @@ lemma build_fields k x rest acc at tail top : k~String, x~Json, rest~List (Strin
         have list.unique_split (keys (reverse acc)) k (keys rest)
         have list.keys_reverse acc
         have list.contains_reverse (keys acc) k
-        have not (list.contains (keys acc) k)
+        have not (contains (keys acc) k)
         have list.reverse_cons_append acc (k, x) rest
         let c = at + len (utf8.encode (quote k))
         let e = c + 1 + width x

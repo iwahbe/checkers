@@ -17,7 +17,7 @@ enum MoneyOption
 instance Display Money
     type Options = MoneyOption
     fn display m os
-        if list.contains os Cents then Display.display m.cents [] ++ "c" else "$" ++ Display.display (m.cents / 100) []
+        if contains os Cents then Display.display m.cents [] ++ "c" else "$" ++ Display.display (m.cents / 100) []
 
 fn good m -> s : m~Money, s~String
     display m [] ++ display m [Cents] ++ format"{m | Whole, Cents}"

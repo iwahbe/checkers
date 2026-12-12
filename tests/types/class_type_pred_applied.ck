@@ -1,6 +1,6 @@
 module class_type_pred_applied
 
-import std.list (length)
+import std.list
 
 # A predicate on a class's type that passes the class's parameter is
 # checked at an instance for a type with parameters (`Box b`): the
@@ -16,4 +16,4 @@ record Box b
 instance Short (Box b)
     type Run = List (Box b)
     fn size s r
-        length r % 3
+        len r % 3

@@ -19,9 +19,9 @@ export enum MoneyOption
 instance Display Money
     type Options = MoneyOption
     fn display m os
-        if list.contains os Cents
+        if contains os Cents
             Display.display m.cents [] ++ "¢"
-        else if list.contains os Whole
+        else if contains os Whole
             "$" ++ Display.display (m.cents / 100) []
         else
             let c = m.cents % 100

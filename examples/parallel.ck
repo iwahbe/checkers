@@ -11,7 +11,7 @@ import std.terminal (Term)
 import std.files (Fs, IoError)
 import std.future (Future)
 import std.string
-import std.list (length, take, drop, sorted, perm)
+import std.list (take, drop, sorted, perm)
 
 # ── Pure parallelism ─────────────────────────────────────────────────────────
 # `par` sorts both halves at once. To the prover `par t == t`, so `sort` is
@@ -21,12 +21,12 @@ import std.list (length, take, drop, sorted, perm)
 # lemmas the permutation proof needs.
 
 export fn sort xs -> out : xs~List Int, out~List Int, sorted out, perm xs out
-    decreasing length xs
+    decreasing len xs
     match xs
         []  -> []
         [x] -> [x]
         _   ->
-            let half = length xs / 2
+            let half = len xs / 2
             let (l, r) = par (sort (take half xs), sort (drop half xs))
             have list.take_drop half xs
             have list.bag_append (take half xs) (drop half xs)
@@ -35,7 +35,7 @@ export fn sort xs -> out : xs~List Int, out~List Int, sorted out, perm xs out
 
 fn merge l r -> out : l~List Int, r~List Int, sorted l, sorted r,
                       out~List Int, sorted out, perm (l ++ r) out
-    decreasing length l + length r
+    decreasing len l + len r
     have list.bag_append l r
     match (l, r)
         ([], _)            -> r

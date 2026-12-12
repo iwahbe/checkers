@@ -2,7 +2,7 @@ module prove
 
 # The prover's contract (SPEC §7): each kind of obligation, proved and not.
 
-import std.list (length)
+import std.list
 
 record Range
     lo~Nat
@@ -32,16 +32,16 @@ fn small n -> b : n~U8, b~Bool
     n < 300
 
 # Induction: the recursive `have` is the induction hypothesis (#547).
-lemma length_append xs ys : xs~List Int, ys~List Int
-    ensures length (xs ++ ys) == length xs + length ys
+lemma len_append xs ys : xs~List Int, ys~List Int
+    ensures len (xs ++ ys) == len xs + len ys
     proof
         match xs
             []        -> auto
-            _ :: rest -> have length_append rest ys
+            _ :: rest -> have len_append rest ys
 
-fn uses_lemma xs ys -> n : xs~List Int, ys~List Int, n~Nat, n >= length xs
-    have length_append xs ys
-    length (xs ++ ys)
+fn uses_lemma xs ys -> n : xs~List Int, ys~List Int, n~Nat, n >= len xs
+    have len_append xs ys
+    len (xs ++ ys)
 
 fn checked x -> y : x~Int, y~Int, y >= 0
     have x * x >= 0
@@ -80,5 +80,5 @@ lemma trusted_lemma x : x~Int
 
 # A function of a type, passed as a value, is outside the fragment (a
 # function of values is a function value, #630, see fn_values.ck).
-fn outside f xs -> n : f~(t~Type -> t -> t), xs~List Int, n~Nat, n == length (list.map (f Int) xs)
-    length xs
+fn outside f xs -> n : f~(t~Type -> t -> t), xs~List Int, n~Nat, n == len (list.map (f Int) xs)
+    len xs
