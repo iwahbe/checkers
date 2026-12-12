@@ -275,8 +275,8 @@ fn proved_on_demand_once() {
     let out = Command::new(env!("CARGO_BIN_EXE_ckc")).args(["check", "--no-cache", "early.ck"]).env("CHECKERS_SMT_DUMP", "1").current_dir(&dir).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
     let dump = String::from_utf8_lossy(&out.stderr);
-    // `(n - 1)`, at bytes 154 to 161.
-    assert_eq!(dump.lines().filter(|l| l.starts_with(";; ── NatSub at Span { start: 154,")).count(), 1, "asked once:\n{dump}");
+    // `(n - 1)`, at bytes 165 to 172.
+    assert_eq!(dump.lines().filter(|l| l.starts_with(";; ── NatSub at Span { start: 165,")).count(), 1, "asked once:\n{dump}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

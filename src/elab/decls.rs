@@ -337,9 +337,14 @@ impl Elab {
             if !found {
                 let d = if from_std {
                     let all: Vec<String> = super::stdlib::modules_for(&here);
-                    Diagnostic::error("E0220", format!("unknown module `{path}`"), imp.path.span)
-                        .with_label("no such standard library module")
-                        .with_help(format!("the standard library modules are: {}", all.join(", ")))
+                    let d = Diagnostic::error("E0220", format!("unknown module `{path}`"), imp.path.span).with_label("no such standard library module");
+                    // One whose name ends with its last part (`std.list` is
+                    // `std.collection.list`); else every module.
+                    let last = path.rsplit('.').next().unwrap_or_default();
+                    match all.iter().find(|m| m.ends_with(&format!(".{last}")) && **m != path) {
+                        Some(m) => d.with_help(format!("did you mean `import {m}`?")),
+                        None => d.with_help(format!("the standard library modules are: {}", all.join(", "))),
+                    }
                 } else {
                     let written = imp.path.dotted();
                     let (pkg, rel) = match &dep {
