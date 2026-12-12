@@ -35,14 +35,23 @@ fn scratch(name: &str) -> (PathBuf, PathBuf) {
     let (std_dir, prog) = (dir.join("std"), dir.join("prog"));
     std::fs::create_dir_all(&std_dir).unwrap();
     std::fs::create_dir_all(&prog).unwrap();
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib");
+    copy_std(&Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib"), &std_dir);
+    (std_dir, prog)
+}
+
+/// The standard library's files under `src`, its subdirectories too
+/// (`collection/`), copied to `to`; not `.checkers/`, the cache.
+fn copy_std(src: &Path, to: &Path) {
     for e in std::fs::read_dir(src).unwrap() {
         let e = e.unwrap();
-        if e.path().is_file() {
-            std::fs::copy(e.path(), std_dir.join(e.file_name())).unwrap();
+        let path = e.path();
+        if path.is_file() {
+            std::fs::copy(&path, to.join(e.file_name())).unwrap();
+        } else if path.is_dir() && !e.file_name().to_string_lossy().starts_with('.') {
+            std::fs::create_dir_all(to.join(e.file_name())).unwrap();
+            copy_std(&path, &to.join(e.file_name()));
         }
     }
-    (std_dir, prog)
 }
 
 /// The queries checking `source` asks (the standard library's too), in

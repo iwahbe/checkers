@@ -1,4 +1,5 @@
-//! `split` on a list no one else refers to reuses its cells for the pieces
+//! `split` on a list no one else refers to reuses its cells for the pieces,
+//! as they are taken off (here by `list.from`)
 //! (SPEC §16.3): the memory it takes beyond the list's own doesn't grow
 //! with the list. On a list that is shared, the pieces are copied.
 //!
@@ -13,8 +14,8 @@ use std::process::Command;
 fn program(n: usize, cut: bool, shared: bool) -> String {
     let parts = match (cut, shared) {
         (false, _) => "[xs]",
-        (true, false) => "split (\\x -> x == 0) xs",
-        (true, true) => "split (\\x -> x == 0) xs ++ [xs]",
+        (true, false) => "list.from (split (\\x -> x == 0) xs)",
+        (true, true) => "list.from (split (\\x -> x == 0) xs) ++ [xs]",
     };
     format!(
         "module reuse

@@ -12,11 +12,18 @@ error[E0220]: unknown module `std.nothing`
   |        ^^^^^^^^^^^ no such standard library module
   = help: the standard library modules are: std.actor, std.bag, std.bytes, std.char, std.collection.array, std.collection.list, std.collection.map, std.collection.set, std.core, std.cown, std.decimal, std.env, std.files, std.future, std.hash, std.hint, std.html, std.io, std.json, std.markdown, std.math, std.monad, std.net, std.parse, std.prelude, std.proc, std.seq, std.string, std.system, std.terminal, std.time, std.utf8
 
-error[E0226]: two imports are both called `string`
- --> imports_std.ck:8:8
+error[E0220]: unknown module `std.list`
+ --> imports_std.ck:7:8
   |
-8 | import string_utils.string
+7 | import std.list
+  |        ^^^^^^^^ no such standard library module
+  = help: did you mean `import std.collection.list`?
+
+error[E0226]: two imports are both called `string`
+ --> imports_std.ck:9:8
+  |
+9 | import string_utils.string
   |        ^^^^^^^^^^^^^^^^^^^ `string` already names `std.string`
   = help: rename one: `import string_utils.string as string_2`, with a name of your choice
 
-imports_std.ck: 3 errors, 0 warnings
+imports_std.ck: 4 errors, 0 warnings
