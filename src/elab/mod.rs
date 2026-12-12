@@ -1369,7 +1369,7 @@ pub struct Elab {
     pub elem_pending: Vec<(DefId, usize, Tm, usize)>,
     /// The module's functions whose bounds (`bounds`) are to be found at
     /// its end: each one's binders, result and conditions.
-    pub pending_bounds: Vec<(DefId, Vec<(Name, Mult, Icit, Tm)>, Tm, Vec<Pred>)>,
+    pub pending_bounds: Vec<PendingBounds>,
     /// The last definition `sym_term` gave, for `insert` to record its use.
     pub pending_inst: Option<(DefId, Span)>,
     /// Elaborating the head of an application: a bare function name gets its
@@ -1729,6 +1729,10 @@ pub struct Elab {
 
 /// Where synthetic spans start: past the end of any source file.
 pub const SYNTHETIC: u32 = 0xC000_0000;
+
+/// A function whose bounds are found at its module's end: its binders,
+/// result and conditions.
+pub type PendingBounds = (DefId, Vec<(Name, Mult, Icit, Tm)>, Tm, Vec<Pred>);
 
 /// The built-in length's name in `std.core`, where only the instances of
 /// `Seq` for lists, arrays and strings use it: everywhere else `len` is

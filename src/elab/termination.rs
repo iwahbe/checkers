@@ -775,6 +775,14 @@ impl Elab {
                 edges[a].push(b);
             }
         }
+        // In one order whatever order the calls were found in (an
+        // instance's functions are reached through its dictionary in no
+        // particular order), so the groups, and their measures'
+        // obligations, come in one order too.
+        for e in &mut edges {
+            e.sort_unstable();
+            e.dedup();
+        }
 
         // A total function may not call a partial one.
         for c in &calls {

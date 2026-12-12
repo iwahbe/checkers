@@ -41,7 +41,7 @@
 //! is put into a copy too, so the code using it is computed when compiling
 //! (`fold`). That is done where the call is folded (`specialize_folded`),
 //! so an argument that becomes static data only once the code around it
-//! is folded (`list.length [1, 2, 3]`) is put in as a literal is, into
+//! is folded (`len [1, 2, 3]`) is put in as a literal is, into
 //! the same copy. The copy is the callee's erased code with the static
 //! arguments put in (`Body::Folded`), inlined and folded in turn like any
 //! other definition's, so a call in it passing such a value on gets its
