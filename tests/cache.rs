@@ -351,3 +351,24 @@ fn editing_a_module_two_imports_down_forgets_its_importers() {
     assert!(!ok && again.contains("E0260"), "`top`'s check runs again, and fails:\n{again}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A module proved while the program is still being loaded, for a value
+/// known at compile time (§8.9), is found under the key it was remembered
+/// with: its key stands for the whole standard library's text, not only
+/// the part loaded so far. Here `mid`'s bound `N` runs `base`'s `less`
+/// before `top` imports `std.hint`; a second check asks Z3 nothing.
+#[test]
+fn a_module_proved_while_loading_is_found_remembered() {
+    let dir = scratch("loading");
+    std::fs::write(dir.join("base.ck"), "module base\n\nexport fn less a b -> r : a~Nat, b~Nat, b <= a, r~Nat\n    a - b\n").unwrap();
+    std::fs::write(dir.join("mid.ck"), "module mid\n\nimport base (less)\n\nlet N = less 9 4 - 2\n\nexport fn pick k -> r : k~Int, r~Nat\n    if k < 0 then N else 0\n").unwrap();
+    std::fs::write(dir.join("top.ck"), "module top\n\nimport mid (pick)\nimport std.hint\n\nexport fn two -> r : r~Nat\n    pick (hint.blackbox 2)\n").unwrap();
+    let first = ckc(&dir, &["check", "top.ck"]);
+    assert!(modules(&first).is_some_and(|(k, _)| k == 0), "nothing remembered yet:\n{first}");
+    let second = ckc(&dir, &["check", "top.ck"]);
+    let (k, n) = modules(&second).unwrap_or_else(|| panic!("a modules line:\n{second}"));
+    assert!(n > 0 && k == n, "every module remembered:\n{second}");
+    assert_eq!(counts(&second), (0, 0), "Z3 asked nothing:\n{second}");
+    assert_eq!(proofs(&first), proofs(&second));
+    let _ = std::fs::remove_dir_all(&dir);
+}
