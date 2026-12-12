@@ -173,9 +173,7 @@ check linear_steps TAUTOLOGY 10000 == 0
 check linear_steps (ints b"(assert (= x y))" b"(<= (f x) (f y))") 10000 == 1
 # An equality between opaque terms assigned false: `Split`.
 check solved (ints b"(assert (<= (f x) (f y)))(assert (<= (f y) (f x)))" b"(= (f x) (f y))") 10000 == Proved
-# Nothing goes from arithmetic to the e-graph: `x <= y` and `y <= x` don't
-# put `f x` and `f y` in one class.
-check solved (ints b"(assert (<= x y))(assert (<= y x))" b"(= (f x) (f y))") 10000 == GaveUp Incomplete
+# An equality arithmetic implies, given to the e-graph: `IMPLIED`, below.
 # Of a product of two terms, the steps before giving up give that it
 # isn't negative or isn't positive, by its factors' signs, and that it is
 # at least a factor where the other is at least 1 (a square isn't
@@ -494,9 +492,10 @@ check not_out LONGER 0 (worked LONGER 100000) == []
 
 # Their work, pinned: dropping any charge of the length pass (those of
 # the class lookups made before giving up among them), or the walk of
-# the division steps made then, changes it.
+# the division steps made then, changes it. `LONGER`'s last round also
+# looks for equalities arithmetic implies (`probed`), and finds no pair.
 check worked NESTED 100000 == 8827
-check worked LONGER 100000 == 1830
+check worked LONGER 100000 == 1951
 
 # The element pass, at a `seq.nth` only inside a comparison (the length
 # pass's walk finds it): `(seq.++ a b)`'s element `i`, inside `a`, is
@@ -507,6 +506,16 @@ let NTH_BELOW = b"(set-logic ALL)(declare-const a (Seq Int))(declare-const b (Se
 check solved NTH_BELOW 100000 == Proved
 check not_out NTH_BELOW 0 (worked NTH_BELOW 100000) == []
 check worked NTH_BELOW 100000 == 2077
+
+# The equalities arithmetic implies, last in a round (`probed`): `x <= y`
+# and `y <= x` make `x` and `y` equal, so `(f x)` and `(f y)` are. Running
+# out of work at any point is `OutOfWork`; its work pinned, the probing's
+# charges with the rest.
+let IMPLIED = ints b"(assert (<= x y))(assert (<= y x))" b"(= (f x) (f y))"
+
+check solved IMPLIED 100000 == Proved
+check not_out IMPLIED 0 (worked IMPLIED 100000) == []
+check worked IMPLIED 100000 == 1221
 
 # The gate after a round equality ruled out (`seq_len_class_after_conflict`):
 # the refutation's steps are in the order the rounds added them, and the
