@@ -1,0 +1,16 @@
+error[E0294]: `blank` needs `Build.Item t == String`, but here `t` is `List Name`, whose `Build.Item` is `Name`
+  --> seq_elem_refined_put.ck:21:5
+   |
+21 |     blank xs
+   |     ^^^^^^^^
+   = help: `Name` and `String` are different types: a `String` needn't satisfy `len s > 0`
+
+error[E0262]: type mismatch: expected `List Name`, found `List String`
+  --> seq_elem_refined_put.ck:25:5
+   |
+25 |     ys
+   |     ^^ this expression has type `List String`, so its `String` values aren't known to be `Name`
+   = note: a refinement inside a type is never gained from an existing value: that would need a proof about every element
+   = help: give the value the type `List Name` where it is built, so that each part is checked there
+
+seq_elem_refined_put.ck: 2 errors, 0 warnings
