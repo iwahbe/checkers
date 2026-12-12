@@ -754,18 +754,20 @@ impl Elab {
         if self.exact(lvl, sup, sub) {
             return true;
         }
+        // Part by part only where neither has a refinement at its top.
+        let plain = self.refined_alias(&self.peel(sup)).is_none();
         // `sub` through its aliases, each a refinement of the next.
         let mut v = self.peel(sub);
         loop {
             match (self.force(sup), self.force(&v)) {
-                (Val::TyCon(t1, x1), Val::TyCon(t2, x2)) if t1 == t2 && x1.len() == x2.len() && self.refined_alias(&v).is_none() => {
+                (Val::TyCon(t1, x1), Val::TyCon(t2, x2)) if plain && t1 == t2 && x1.len() == x2.len() && self.refined_alias(&v).is_none() => {
                     let vs = self.variance(t1);
                     return x1.iter().zip(x2.iter()).enumerate().all(|(k, (a, b))| match vs.get(k) {
                         Some(Variance::Co) => self.above(lvl, a, b),
                         _ => self.exact(lvl, a, b),
                     });
                 }
-                (Val::TupleTy(x1), Val::TupleTy(x2)) if x1.len() == x2.len() && self.refined_alias(&v).is_none() => {
+                (Val::TupleTy(x1), Val::TupleTy(x2)) if plain && x1.len() == x2.len() && self.refined_alias(&v).is_none() => {
                     return x1.iter().zip(x2.iter()).all(|(a, b)| self.above(lvl, a, b));
                 }
                 _ => {}
