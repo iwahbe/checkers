@@ -30,7 +30,10 @@
 # product steps at each product of two terms (`MulNonneg`, `MulNonpos`,
 # `MulMixed`, `MulMixedRev`, `MulAtLeastRight`, `MulAtLeastLeft`) and at
 # each non-`Bool` `ite` (`IteThen`, `IteElse`, `term_steps`); where none of
-# those is new either, it gives up
+# those is new either, and arithmetic found the literals consistent, the
+# pairs of arguments of two applications that arithmetic makes equal are
+# probed (`Split` and the two conflicts' steps, `implied`); where none is
+# new either, it gives up
 # (`Incomplete`): that is not a model of the query, so it never answers
 # `Invalid`; that needs the other theories (S6e). The search is not
 # proved; its answers are checked.
@@ -87,7 +90,8 @@ export enum GiveUp
     # say nothing past a concatenation's first part, `seq.extract`, equality
     # of sequences); integer reasoning beyond `<` becoming `<= -1`
     # (`2x = 1` has a rational solution); equalities arithmetic implies,
-    # which the e-graph isn't given; congruence through a `Bool` argument
+    # but for those between arguments of two applications of one head that
+    # could make them congruent (`implied`); congruence through a `Bool` argument
     # by an atom's value (that `p` is true doesn't put `p` in one class
     # with `true`); an equality under a `let` or a `lambda`, which the
     # e-graph isn't given; and what is under an opaque term
@@ -387,7 +391,7 @@ fn probed p goal lim inputs table base done known shapes lengths probe left budg
     match probe
         None    -> Outcome (Unknown Incomplete None) (lim.work - left) 0 round
         Some pr ->
-            let i = implied pr.graph pr.marked pr.lits left
+            let i = implied pr.graph pr.marked pr.lits pr.numbered left
             match i.stop
                 Some why -> Outcome (Unknown why None) (lim.work - i.left) 0 round
                 None     ->
@@ -1680,8 +1684,10 @@ fn fields_of c x k -> r : c~Context, x~Term, k~Nat, r~(Nat, Nat)
 # literals by unit propagation. Where `lia` finds none, each integer
 # equality assigned false whose sides' opaque terms are each in a class
 # with a term of the comparisons gives `Split` (trichotomy, for the search
-# to choose a side). Nothing goes from arithmetic to the e-graph: an
-# equality arithmetic implies (`x <= y` and `y <= x`) is not merged.
+# to choose a side). An equality arithmetic implies (`x <= y` and
+# `y <= x`) isn't merged here: where nothing else is new, the pairs of
+# arguments that could make two applications congruent are probed later
+# (`implied`, on what `Arith.probe` keeps).
 
 record Arith
     steps~List Step
@@ -1708,6 +1714,9 @@ record Probe
     graph~euf.Egraph
     marked~Array (Option (Term, Nat))
     lits~List (Lit, Origin)
+    # Their constraints (of those that have one), in order, their terms
+    # numbered by the e-graph.
+    numbered~List lia.Numbered
 
 # Where a literal given to `lia` comes from: an atom of the assignment, an
 # `EqLe` or `EqGe` of an equality assigned true, or one of two terms of a
@@ -1799,7 +1808,8 @@ fn arithmetic prev round clauses count g atoms sorts values budget -> r : prev~L
             Arith [] False True (Some OutOfWork) 0 [] None
         else
             let lits = given ++ class_lits cl.pairs
-            let numbered = renumbered (o.numbered ++ class_numbered cl.pairs) (array.repeat (euf.size o.graph) None) 0 [] 0 0
+            let all_numbered = o.numbered ++ class_numbered cl.pairs
+            let numbered = renumbered all_numbered (array.repeat (euf.size o.graph) None) 0 [] 0 0
             let tried = root_first o.rooted numbered o.flags o.given o.new (euf.size o.graph) (o.left - grouping - making)
             let found = tried.searched
             match found.found
@@ -1815,7 +1825,7 @@ fn arithmetic prev round clauses count g atoms sorts values budget -> r : prev~L
                 Feasible            ->
                     let sp = splits o.graph cl.marked s.unequal [] found.left
                     if sp.done
-                        Arith sp.steps False (euf.complete o.graph) None sp.left s.codes (Some (Probe o.graph cl.marked lits))
+                        Arith sp.steps False (euf.complete o.graph) None sp.left s.codes (Some (Probe o.graph cl.marked lits all_numbered))
                     else
                         Arith [] False True (Some OutOfWork) 0 [] None
                 NoWork              -> Arith [] False True (Some OutOfWork) 0 [] None
@@ -2511,40 +2521,59 @@ fn in_marked g marked t -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), 
 # arguments it may make equal, and whether it does. Two applications of one
 # head (a function, a constructor, a selector, a tester, or an operation
 # other than `+`, `-`, a comparison, `=`, a connective and `ite`, which
-# arithmetic and the other passes see through), not in one class, give
-# their arguments at each position where they are in different classes, if
-# every such position gives a pair `splits` would want (`a - b` collected
-# is the constant 0, or each of its terms is in a marked class): only then
-# can those equalities make the two applications congruent. Each pair
-# `(a, b)` is probed: `lia` on the literals connected to `a - b`'s terms
-# (`component`) and `a < b`, then on them and `b < a`. Where both conflict,
-# its steps are `Split a b` and both conflicts' (`conflict_steps`: the
-# `Linear` step and those giving the literals that aren't atoms), whose
-# clauses give `(= a b)` by unit propagation; nothing more is trusted.
+# arithmetic and the other passes see through; a product only where it is
+# one term to arithmetic), in different classes, give their arguments at
+# each position where they are in different classes, if every such
+# position gives a pair `splits` would want (`a - b` collected is the
+# constant 0, or each of its terms is in a marked class): only then can
+# those equalities make the two applications congruent. A pair is kept
+# once, by its sides' classes either way round. Each pair `(a, b)` is
+# probed: `lia` on `a < b` and the constraints connected to its terms
+# (`component`), then on them and `b < a`. A term of `a - b` that no
+# literal has is connected through its class: the literals `t <= u` and
+# `t >= u` of the class's first term `t` of the literals and it (their
+# origin `Class`, as `classes` makes). Where both conflict, each using the
+# probed literal, its steps are `Split a b` and both conflicts'
+# (`conflict_steps`: the `Linear` step, unless the conflict is a literal
+# and its negation, and those giving the literals that aren't atoms),
+# whose clauses give `(= a b)` by unit propagation; nothing more is
+# trusted.
 #
-# Charged before each: a unit per node of the e-graph and per head it is
-# compared with (`heads_of`); a unit per position compared, and per pair
-# wanted what `splits` charges for it (`positions`); per pair kept, its
-# sides' sizes times one more than the pairs kept before (`kept_new`);
-# per probe, `component`'s passes, the literals picked, looking for the
-# probed literal among a conflict's (`side`), and `lia` and
-# `conflict_steps` within the work left (both charge their own).
+# Charged before each: the table of `heads_of`, and per node of the
+# e-graph a unit, the groups and applications in its bucket and what
+# `worth_pairing` costs, then a unit per bucket and per group; per pair of
+# applications a unit, per position compared a unit, and per pair wanted
+# what `splits` charges for it (`positions`); per pair, a unit and the
+# classes kept with its first side's (`kept_new`). Once, if there is a
+# pair: matching the constraints to their literals (a unit per literal
+# and its size) and marking their terms (the table, a unit per term)
+# (`basis`). Per pair: making `a < b`'s constraint and looking up its
+# terms; the tables of `component`, its passes (each a unit, a unit per
+# constraint and per term), and picking; for each side, numbering the
+# constraints picked again (as `changed_first`), `lia` within the work
+# left (it charges its own), and for a conflict, looking for the probed
+# literal among its literals (a unit and the literal's size per literal),
+# matching them to their origins (a unit per literal given and its size)
+# and `conflict_steps` (it charges its own).
 record Probed
     steps~List Step
     stop~Option GiveUp
     left~Nat
 
-fn implied g marked lits budget -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), lits~List (Lit, Origin), budget~Nat,
-                                       r~Probed, r.left <= budget
-    let h = heads_of g 0 [] budget
+fn implied g marked lits ns budget -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), lits~List (Lit, Origin),
+                                          ns~List lia.Numbered, budget~Nat, r~Probed, r.left <= budget
+    let h = heads_of g budget
     if not h.done
         Probed [] (Some OutOfWork) 0
     else
-        let c = pairs_in g marked h.groups [] h.left
+        let c = pairs_in g marked h.groups (array.repeat (euf.size g) []) [] h.left
         if not c.done
             Probed [] (Some OutOfWork) 0
+        else if c.pairs == []
+            Probed [] None c.left
         else
-            probe_all g lits c.pairs [] c.left
+            let b = basis g ns lits c.left
+            if not b.done then Probed [] (Some OutOfWork) 0 else probe_all g marked b c.pairs [] b.left
 
 # Whether arguments under `h` are worth a pair: not under an operation
 # arithmetic or another pass sees through.
@@ -2558,6 +2587,17 @@ fn congruent_head h -> r : h~Head, r~Bool
         Boolean _ -> False
         _         -> True
 
+# Whether application `t` of head `h` is worth a pair: `congruent_head`,
+# and a product only where arithmetic doesn't see it as a constant times a
+# sum (`opaque_term`: `(* 2 x)` is `2x` to it).
+fn worth_pairing h t -> r : h~Head, t~Term, r~Bool
+    congruent_head h and (h != Prim term.Mul or opaque_term t)
+
+# What `worth_pairing` costs: a unit, and for a product, `cert.sum_of`'s
+# walk (`lia.made_sum`).
+fn pairing_cost h t -> r : h~Head, t~Term, r~Nat
+    if h == Prim term.Mul then 1 + lia.made_sum t else 1
+
 # The applications with arguments, by head: each node and its arguments'
 # nodes.
 record Heads
@@ -2565,76 +2605,122 @@ record Heads
     left~Nat
     done~Bool
 
-# The applications of the e-graph from node `k` on, put with those of
-# their head (`group_into`); a unit per node and per head it is compared
-# with.
-fn heads_of g k acc budget -> r : g~euf.Egraph, k~Nat, acc~List (Head, List (Nat, List Nat)), budget~Nat, r~Heads, r.left <= budget
-    decreasing if k < euf.size g then euf.size g - k else 0
-    if k < euf.size g
-        let cost = 1 + list.length acc
-        if cost > budget
+# The applications worth a pair (`worth_pairing`), put with those of their
+# head: in a table by `head_hash`, one bucket per node, then its buckets'
+# groups in order. Per node a unit, the groups in its bucket (each head
+# compared), and what `worth_pairing` costs; then a unit per bucket and per
+# group.
+fn heads_of g budget -> r : g~euf.Egraph, budget~Nat, r~Heads, r.left <= budget
+    let n = euf.size g
+    let table = n + 1
+    if table > budget
+        Heads [] 0 False
+    else
+        let b = bucketed g 0 (array.repeat table []) 0 (budget - table)
+        if not b.done or table + b.groups > b.left
             Heads [] 0 False
         else
-            match (euf.term_of g k, euf.args_of g k)
-                (App h _, Some args) ->
-                    if args != [] and congruent_head h
-                        heads_of g (k + 1) (group_into acc h (k, args)) (budget - cost)
-                    else
-                        heads_of g (k + 1) acc (budget - cost)
-                _                    -> heads_of g (k + 1) acc (budget - cost)
+            Heads (gathered_groups b.buckets 0 []) (b.left - table - b.groups) True
+
+record Bucketed
+    buckets~Array (List (Head, List (Nat, List Nat)))
+    groups~Nat
+    left~Nat
+    done~Bool
+
+fn bucketed g k buckets groups budget -> r : g~euf.Egraph, k~Nat, buckets~Array (List (Head, List (Nat, List Nat))), groups~Nat,
+                                             budget~Nat, r~Bucketed, r.left <= budget
+    decreasing if k < euf.size g then euf.size g - k else 0
+    if k < euf.size g
+        match (euf.term_of g k, euf.args_of g k)
+            (App h args_t, Some args) ->
+                let t = App h args_t
+                let i = if len buckets == 0 then 0 else head_hash h % len buckets
+                let here = if i < len buckets then buckets[i] else []
+                let cost = 1 + list.length here + pairing_cost h t
+                if cost > budget
+                    Bucketed buckets 0 0 False
+                else if args != [] and worth_pairing h t and i < len buckets
+                    let fresh = not (list.any (\(h2, _) -> h2 == h) here)
+                    let more = if fresh then groups + 1 else groups
+                    bucketed g (k + 1) (array.set buckets i (group_into here h (k, args))) more (budget - cost)
+                else
+                    bucketed g (k + 1) buckets groups (budget - cost)
+            _                         ->
+                if budget == 0 then Bucketed buckets 0 0 False else bucketed g (k + 1) buckets groups (budget - 1)
     else
-        Heads acc budget True
+        Bucketed buckets groups budget True
+
+# The groups of `buckets` from `i` on, after `acc`.
+fn gathered_groups buckets i acc -> r : buckets~Array (List (Head, List (Nat, List Nat))), i~Nat,
+                                        acc~List (Head, List (Nat, List Nat)), r~List (Head, List (Nat, List Nat))
+    decreasing if i < len buckets then len buckets - i else 0
+    if i < len buckets then gathered_groups buckets (i + 1) (onto buckets[i] acc) else list.reverse acc
 
 fn group_into acc h x -> r : acc~List (Head, List (Nat, List Nat)), h~Head, x~(Nat, List Nat), r~List (Head, List (Nat, List Nat))
     match acc
         []               -> [(h, [x])]
         (h2, xs) :: rest -> if h2 == h then (h2, x :: xs) :: rest else (h2, xs) :: group_into rest h x
 
+# The pairs kept, and for each class (by `euf.find`), the classes it was
+# kept with (`seen`).
 record Pairs
     pairs~List (Term, Term)
+    seen~Array (List Nat)
     left~Nat
     done~Bool
 
 # The pairs of each group's applications, two by two, each kept once.
-fn pairs_in g marked groups acc budget -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), groups~List (Head, List (Nat, List Nat)),
-                                              acc~List (Term, Term), budget~Nat, r~Pairs, r.left <= budget
+fn pairs_in g marked groups seen acc budget -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)),
+                                                   groups~List (Head, List (Nat, List Nat)), seen~Array (List Nat),
+                                                   acc~List (Term, Term), budget~Nat, r~Pairs, r.left <= budget
     match groups
-        []              -> Pairs (list.reverse acc) budget True
+        []              -> Pairs (list.reverse acc) seen budget True
         (_, xs) :: rest ->
-            let p = pairs_among g marked xs acc budget
-            if p.done then pairs_in g marked rest p.pairs p.left else Pairs [] 0 False
+            let p = pairs_among g marked xs seen acc budget
+            if p.done then pairs_in g marked rest p.seen p.pairs p.left else Pairs [] seen 0 False
 
-fn pairs_among g marked xs acc budget -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), xs~List (Nat, List Nat),
-                                             acc~List (Term, Term), budget~Nat, r~Pairs, r.left <= budget
+fn pairs_among g marked xs seen acc budget -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), xs~List (Nat, List Nat),
+                                                  seen~Array (List Nat), acc~List (Term, Term), budget~Nat, r~Pairs,
+                                                  r.left <= budget
     match xs
-        []             -> Pairs acc budget True
-        (_, a) :: rest ->
-            let p = pairs_with g marked a rest acc budget
-            if p.done then pairs_among g marked rest p.pairs p.left else Pairs [] 0 False
+        []             -> Pairs acc seen budget True
+        (k, a) :: rest ->
+            let p = pairs_with g marked k a rest seen acc budget
+            if p.done then pairs_among g marked rest p.seen p.pairs p.left else Pairs [] seen 0 False
 
-fn pairs_with g marked a ys acc budget -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), a~List Nat, ys~List (Nat, List Nat),
-                                              acc~List (Term, Term), budget~Nat, r~Pairs, r.left <= budget
+# Application `k`, its arguments `a`, with each of `ys` not in its class.
+fn pairs_with g marked k a ys seen acc budget -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), k~Nat, a~List Nat,
+                                                     ys~List (Nat, List Nat), seen~Array (List Nat), acc~List (Term, Term),
+                                                     budget~Nat, r~Pairs, r.left <= budget
     match ys
-        []             -> Pairs acc budget True
-        (_, b) :: rest ->
-            let p = positions g marked a b [] True budget
-            if not p.done
-                Pairs [] 0 False
+        []             -> Pairs acc seen budget True
+        (l, b) :: rest ->
+            if budget == 0
+                Pairs [] seen 0 False
+            else if euf.find g k == euf.find g l
+                pairs_with g marked k a rest seen acc (budget - 1)
             else
-                let k = if p.all then kept_new p.pairs acc p.left else Pairs acc p.left True
-                if k.done then pairs_with g marked a rest k.pairs k.left else Pairs [] 0 False
+                let p = positions g marked a b [] True (budget - 1)
+                if not p.done
+                    Pairs [] seen 0 False
+                else
+                    let kept = if p.all then kept_new p.pairs seen acc p.left else Pairs acc seen p.left True
+                    if kept.done then pairs_with g marked k a rest kept.seen kept.pairs kept.left else Pairs [] seen 0 False
 
 record Positions
-    pairs~List (Term, Term)
+    pairs~List (Term, Term, Nat, Nat)
     all~Bool
     left~Nat
     done~Bool
 
 # The pairs of arguments of `xs` and `ys` (one application's and
 # another's) at the positions where they are in different classes, each
-# that `splits` would want, and whether every such position gave one.
+# that `splits` would want, with their classes, and whether every such
+# position gave one.
 fn positions g marked xs ys acc all budget -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), xs~List Nat, ys~List Nat,
-                                                  acc~List (Term, Term), all~Bool, budget~Nat, r~Positions, r.left <= budget
+                                                  acc~List (Term, Term, Nat, Nat), all~Bool, budget~Nat, r~Positions,
+                                                  r.left <= budget
     match (xs, ys)
         (x :: xr, y :: yr) ->
             if budget == 0
@@ -2652,139 +2738,262 @@ fn positions g marked xs ys acc all budget -> r : g~euf.Egraph, marked~Array (Op
                     let k = cert.at_most a b 0
                     let ts = nonzero (cert.collect k.terms [])
                     let wanted = if ts == [] then k.bound == 0 else list.all (\t -> in_marked g marked t) ts
-                    positions g marked xr yr (if wanted then (a, b) :: acc else acc) (all and wanted) (budget - cost)
+                    let acc1 = if wanted then (a, b, euf.find g x, euf.find g y) :: acc else acc
+                    positions g marked xr yr acc1 (all and wanted) (budget - cost)
         _                  -> Positions acc all budget True
 
-# `ps` put before `acc`, each that `acc` hasn't either way round; per pair,
-# its sides' sizes times one more than the pairs in `acc`.
-fn kept_new ps acc budget -> r : ps~List (Term, Term), acc~List (Term, Term), budget~Nat, r~Pairs, r.left <= budget
+# `ps` put before `acc`, each whose classes `seen` hasn't either way round;
+# per pair, a unit and the classes kept with its first side's.
+fn kept_new ps seen acc budget -> r : ps~List (Term, Term, Nat, Nat), seen~Array (List Nat), acc~List (Term, Term), budget~Nat,
+                                      r~Pairs, r.left <= budget
     match ps
-        []             -> Pairs acc budget True
-        (a, b) :: rest ->
-            let cost = (term.size a + term.size b) * (1 + list.length acc)
-            if cost > budget
-                Pairs [] 0 False
+        []                   -> Pairs acc seen budget True
+        (a, b, i, j) :: rest ->
+            let lo = if i < j then i else j
+            let hi = if i < j then j else i
+            if lo >= len seen
+                kept_new rest seen acc budget
             else
-                kept_new rest (if list.contains acc (a, b) or list.contains acc (b, a) then acc else (a, b) :: acc) (budget - cost)
+                let with = seen[lo]
+                let cost = 1 + list.length with
+                if cost > budget
+                    Pairs [] seen 0 False
+                else if list.contains with hi
+                    kept_new rest seen acc (budget - cost)
+                else
+                    kept_new rest (array.set seen lo (hi :: with)) ((a, b) :: acc) (budget - cost)
+
+# The constraints given to `lia`, each with its literal's origin, how many
+# there are and how many terms they have, and the e-graph's nodes that
+# are their terms (`nodes`).
+record Basis
+    list~List (lia.Numbered, Origin)
+    numbered~List lia.Numbered
+    nodes~Array Bool
+    constraints~Nat
+    terms~Nat
+    left~Nat
+    done~Bool
+
+# `ns` matched to the literals `lits` they were made from (in order: a
+# literal without a constraint has none), their terms marked: a unit per
+# literal and its size, then the table and a unit per term.
+fn basis g ns lits budget -> r : g~euf.Egraph, ns~List lia.Numbered, lits~List (Lit, Origin), budget~Nat, r~Basis,
+                                 r.left <= budget
+    let matching = list.length lits + sizes_of lits
+    if matching > budget
+        Basis [] [] (array.repeat 0 False) 0 0 0 False
+    else
+        let paired = with_origins ns lits []
+        let terms = terms_count ns 0
+        let marking = euf.size g + terms
+        if marking > budget - matching
+            Basis [] [] (array.repeat 0 False) 0 0 0 False
+        else
+            let nodes = nodes_of ns (array.repeat (euf.size g) False)
+            Basis paired ns nodes (list.length ns) terms (budget - matching - marking) True
+
+fn with_origins ns lits acc -> r : ns~List lia.Numbered, lits~List (Lit, Origin), acc~List (lia.Numbered, Origin),
+                                   r~List (lia.Numbered, Origin)
+    match (ns, lits)
+        (x :: rest, (l, o) :: more) -> if l == x.lit then with_origins rest more ((x, o) :: acc) else with_origins ns more acc
+        _                           -> list.reverse acc
+
+fn terms_count ns acc -> r : ns~List lia.Numbered, acc~Nat, r~Nat
+    match ns
+        []        -> acc
+        x :: rest -> terms_count rest (acc + list.length x.terms)
+
+fn nodes_of ns table -> r : ns~List lia.Numbered, table~Array Bool, r~Array Bool
+    match ns
+        []        -> table
+        x :: rest ->
+            let (marked_now, _, _) = mark_terms x.terms table False 0
+            nodes_of rest marked_now
 
 # Each pair probed (`probe`), the steps of those arithmetic makes equal;
 # `acc` holds those found so far, the last first, each pair's put on it
 # in a walk of them (`onto`), so the steps are walked a bounded number of
 # times however many pairs there are.
-fn probe_all g lits ps acc budget -> r : g~euf.Egraph, lits~List (Lit, Origin), ps~List (Term, Term), acc~List Step,
-                                         budget~Nat, r~Probed, r.left <= budget
+fn probe_all g marked b ps acc budget -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), b~Basis, ps~List (Term, Term),
+                                             acc~List Step, budget~Nat, r~Probed, r.left <= budget
     match ps
-        []             -> Probed (list.reverse acc) None budget
-        (a, b) :: rest ->
-            let one = probe g lits a b budget
+        []              -> Probed (list.reverse acc) None budget
+        (a, b1) :: rest ->
+            let one = probe g marked b a b1 budget
             match one.stop
                 Some _ -> one
-                None   -> probe_all g lits rest (onto one.steps acc) one.left
+                None   -> probe_all g marked b rest (onto one.steps acc) one.left
 
-fn probe g lits a b budget -> r : g~euf.Egraph, lits~List (Lit, Origin), a~Term, b~Term, budget~Nat, r~Probed, r.left <= budget
-    let below = side g lits (Lit True (App (Prim term.Lt) [a, b])) budget
-    match below.stop
-        Some _ -> below
-        None   ->
-            if below.steps == []
-                below
-            else
-                let above = side g lits (Lit True (App (Prim term.Lt) [b, a])) below.left
-                match above.stop
-                    Some _ -> above
-                    None   ->
-                        if above.steps == []
-                            Probed [] None above.left
-                        else
-                            Probed ((Split a b :: below.steps) ++ above.steps) None above.left
+# What a side of a probe found: whether `lia` found a conflict using the
+# probed literal, and its steps.
+record Side
+    found~Bool
+    steps~List Step
+    stop~Option GiveUp
+    left~Nat
 
-# The steps of a conflict `lia` finds among the literals connected to `l`
-# and `l` itself, if it uses `l`; none if there is none. Looking for `l`
-# among the conflict's literals is charged a unit per literal and `l`'s
-# size per literal.
-fn side g lits l budget -> r : g~euf.Egraph, lits~List (Lit, Origin), l~Lit, budget~Nat, r~Probed, r.left <= budget
-    let c = component lits (lit_terms l) (list.length lits) budget
-    if not c.done
+fn probe g marked b x y budget -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), b~Basis, x~Term, y~Term, budget~Nat,
+                                      r~Probed, r.left <= budget
+    let d = App (Prim term.Sub) [x, y]
+    let k = cert.at_most x y (-1)
+    let ts = nonzero_terms (cert.collect k.terms [])
+    let making = 1 + lia.made_sum d + lia.terms_sum d * (1 + term.size d) + lookup_cost g (list.map (\(t, _) -> t) ts)
+    if making > budget
         Probed [] (Some OutOfWork) 0
     else
-        let given = c.lits ++ [(l, Assigned)]
-        let found = lia.refute (list.map (\(m, _) -> m) given) c.left
+        match numbered_by g marked b.nodes ts [] []
+            None              -> Probed [] None (budget - making)
+            Some (nts, extra) ->
+                let below = lia.Numbered (Lit True (App (Prim term.Lt) [x, y])) nts k.bound
+                # `y - x <= -1`: `x - y`'s terms negated, and its bound, as
+                # `cert.at_most y x (-1)` makes it, `-2` less `k`'s.
+                let above = lia.Numbered (Lit True (App (Prim term.Lt) [y, x])) (list.map (\(i, j) -> (i, 0 - j)) nts) (-2 - k.bound)
+                let c = component g b (class_numbered extra) nts (budget - making)
+                if not c.done
+                    Probed [] (Some OutOfWork) 0
+                else
+                    let others = c.list ++ with_class extra
+                    let first = side g others c.terms below c.left
+                    match first.stop
+                        Some why -> Probed [] (Some why) first.left
+                        None     ->
+                            if not first.found
+                                Probed [] None first.left
+                            else
+                                let second = side g others c.terms above first.left
+                                match second.stop
+                                    Some why -> Probed [] (Some why) second.left
+                                    None     ->
+                                        if not second.found
+                                            Probed [] None second.left
+                                        else
+                                            Probed ((Split x y :: first.steps) ++ second.steps) None second.left
+
+# The terms whose coefficient isn't 0, with it.
+fn nonzero_terms ts -> r : ts~List (Term, Int), r~List (Term, Int)
+    match ts
+        []             -> []
+        (t, j) :: rest -> if j == 0 then nonzero_terms rest else (t, j) :: nonzero_terms rest
+
+# `ts`' terms numbered by the e-graph, and for each that no constraint
+# has (`nodes`), the class literals' pair of it and its class's first term
+# of the literals (`marked`); none if a term isn't in a marked class.
+fn numbered_by g marked nodes ts acc extra -> r : g~euf.Egraph, marked~Array (Option (Term, Nat)), nodes~Array Bool,
+                                                  ts~List (Term, Int), acc~List (Nat, Int),
+                                                  extra~List (Term, Nat, Term, Nat),
+                                                  r~Option (List (Nat, Int), List (Term, Nat, Term, Nat))
+    match ts
+        []             -> Some (list.reverse acc, list.reverse extra)
+        (t, j) :: rest ->
+            match euf.lookup g t
+                Some n ->
+                    let root = euf.find g n
+                    if root < len marked
+                        match marked[root]
+                            Some (u, m) ->
+                                let known = n == m or (n < len nodes and nodes[n])
+                                numbered_by g marked nodes rest ((n, j) :: acc) (if known then extra else (u, m, t, n) :: extra)
+                            None        -> None
+                    else
+                        None
+                None   -> None
+
+# The class literals of `pairs` with their constraints, in order.
+fn with_class pairs -> r : pairs~List (Term, Nat, Term, Nat), r~List (lia.Numbered, Origin)
+    zip_origins (class_numbered pairs) (class_lits pairs)
+
+fn zip_origins ns lits -> r : ns~List lia.Numbered, lits~List (Lit, Origin), r~List (lia.Numbered, Origin)
+    match (ns, lits)
+        (x :: rest, (_, o) :: more) -> (x, o) :: zip_origins rest more
+        _                           -> []
+
+# The constraints of `b` connected to `seeds` (the probed literal's
+# terms) and to `extra`'s terms, through the terms they share,
+# transitively (`closure`, as `changed_first` finds them), in order, and
+# how many terms they and `extra` have (for numbering them again).
+# Charged before each: the table of the terms reached and the flags (a unit
+# per node and per constraint, and per term of the seeds), each pass (a
+# unit, a unit per constraint and per term), and picking (a unit per
+# constraint).
+record Component
+    list~List (lia.Numbered, Origin)
+    terms~Nat
+    left~Nat
+    done~Bool
+
+fn component g b extra seeds budget -> r : g~euf.Egraph, b~Basis, extra~List lia.Numbered, seeds~List (Nat, Int), budget~Nat,
+                                           r~Component, r.left <= budget
+    let n = euf.size g
+    let start_terms = terms_onto extra seeds
+    let marking = n + b.constraints + list.length start_terms
+    if marking > budget
+        Component [] 0 0 False
+    else
+        let (table, _, _) = mark_terms start_terms (array.repeat n False) False 0
+        let start = entered b.numbered [] table 0
+        let reached = closure b.numbered start (1 + b.constraints + b.terms) (budget - marking)
+        let picking = b.constraints
+        if not reached.done or picking > reached.left
+            Component [] 0 0 False
+        else
+            let p = picked_with b.list reached.marks.ins [] 0
+            Component p.list (p.terms + list.length start_terms) (reached.left - picking) True
+
+# `ns`' terms before `acc`.
+fn terms_onto ns acc -> r : ns~List lia.Numbered, acc~List (Nat, Int), r~List (Nat, Int)
+    match ns
+        []        -> acc
+        x :: rest -> x.terms ++ terms_onto rest acc
+
+record PickedWith
+    list~List (lia.Numbered, Origin)
+    terms~Nat
+
+# As `picked`, with each constraint's origin, and the terms counted.
+fn picked_with xs ins acc terms -> r : xs~List (lia.Numbered, Origin), ins~List Bool, acc~List (lia.Numbered, Origin), terms~Nat,
+                                       r~PickedWith
+    match (xs, ins)
+        ((x, o) :: rest, i :: more) ->
+            if i or x.terms == []
+                picked_with rest more ((x, o) :: acc) (terms + list.length x.terms)
+            else
+                picked_with rest more acc terms
+        _                           -> PickedWith (list.reverse acc) terms
+
+# One side: `lia` on `others` (with their origins; `terms` their terms,
+# with `l`'s) and `l`, numbered again (as `changed_first`: a unit per node
+# of the table, per constraint and per term); a conflict that uses `l`
+# gives its steps (`conflict_steps`), after looking for `l` among its
+# literals (a unit and `l`'s size per literal) and matching them to their
+# origins (a unit per literal given and its size).
+fn side g others terms l budget -> r : g~euf.Egraph, others~List (lia.Numbered, Origin), terms~Nat, l~lia.Numbered, budget~Nat,
+                                       r~Side, r.left <= budget
+    let all = others ++ [(l, Assigned)]
+    let numbering = euf.size g + list.length all + terms
+    if numbering > budget
+        Side False [] (Some OutOfWork) 0
+    else
+        let sub = renumbered (list.map (\(x, _) -> x) all) (array.repeat (euf.size g) None) 0 [] 0 0
+        let found = lia.refute_numbered sub.numbered sub.count (budget - numbering)
         match found.found
             Conflict first _ ->
-                let looking = list.length first.lits * (1 + term.size l.atom)
+                let looking = list.length first.lits * (1 + term.size l.lit.atom)
                 if looking > found.left
-                    Probed [] (Some OutOfWork) 0
-                else if list.contains first.lits l
-                    let st = conflict_steps g given first.lits first.ks (found.left - looking)
-                    Probed st.steps st.stop st.left
+                    Side False [] (Some OutOfWork) 0
+                else if not (list.contains first.lits l.lit)
+                    Side False [] None (found.left - looking)
                 else
-                    Probed [] None (found.left - looking)
-            Feasible         -> Probed [] None found.left
-            NoWork           -> Probed [] (Some OutOfWork) 0
-            Refused          ->
-                Probed [] (Some (Unsupported "a combination of comparisons `cert.farkas` refuses")) found.left
-
-# The opaque terms of `l`'s constraint.
-fn lit_terms l -> r : l~Lit, r~List Term
-    match cert.constraints l
-        Some [k] -> list.map (\(t, _) -> t) k.terms
-        _        -> []
-
-# The literals of `lits` connected to `seeds` through the terms they
-# share, transitively, in order, and the work left: passes over `lits`
-# until one adds no term, at most `fuel` more (each pass but the last adds
-# a literal, so `lits`' length suffices); per literal per pass a unit and
-# its size times one more than the terms reached, and the literals picked
-# (a pass's charge again).
-record Part
-    lits~List (Lit, Origin)
-    left~Nat
-    done~Bool
-
-fn component lits seeds fuel budget -> r : lits~List (Lit, Origin), seeds~List Term, fuel~Nat, budget~Nat, r~Part, r.left <= budget
-    decreasing fuel
-    let p = reach lits seeds False budget
-    if not p.done
-        Part [] 0 False
-    else if p.grew and fuel > 0
-        component lits p.seeds (fuel - 1) p.left
-    else
-        let q = reach lits p.seeds False p.left
-        if q.done then Part (connected lits p.seeds) q.left True else Part [] 0 False
-
-record Spread
-    seeds~List Term
-    grew~Bool
-    left~Nat
-    done~Bool
-
-# One pass: the terms of each literal sharing a term with `seeds`, added
-# to them, and whether any was new.
-fn reach lits seeds grew budget -> r : lits~List (Lit, Origin), seeds~List Term, grew~Bool, budget~Nat, r~Spread, r.left <= budget
-    match lits
-        []             -> Spread seeds grew budget True
-        (l, _) :: rest ->
-            let cost = 1 + term.size l.atom * (1 + list.length seeds)
-            if cost > budget
-                Spread [] False 0 False
-            else
-                let ts = lit_terms l
-                if list.any (\t -> list.contains seeds t) ts
-                    let new = not_in ts seeds
-                    reach rest (new ++ seeds) (grew or new != []) (budget - cost)
-                else
-                    reach rest seeds grew (budget - cost)
-
-fn connected lits seeds -> r : lits~List (Lit, Origin), seeds~List Term, r~List (Lit, Origin)
-    match lits
-        []             -> []
-        (l, o) :: rest ->
-            if list.any (\t -> list.contains seeds t) (lit_terms l) then (l, o) :: connected rest seeds else connected rest seeds
-
-fn not_in ts seeds -> r : ts~List Term, seeds~List Term, r~List Term
-    match ts
-        []        -> []
-        t :: rest -> if list.contains seeds t then not_in rest seeds else t :: not_in rest seeds
+                    let given = list.map (\(x, o) -> (x.lit, o)) all
+                    let matching = list.length given + sizes_of given
+                    if matching > found.left - looking
+                        Side False [] (Some OutOfWork) 0
+                    else
+                        let st = conflict_steps g given first.lits first.ks (found.left - looking - matching)
+                        Side (st.stop == None) st.steps st.stop st.left
+            Feasible         -> Side False [] None found.left
+            NoWork           -> Side False [] (Some OutOfWork) 0
+            Refused          -> Side False [] (Some (Unsupported "a combination of comparisons `cert.farkas` refuses")) found.left
 
 # ── Datatypes ────────────────────────────────────────────────────────────────
 # The datatype steps (#799) an assignment's e-graph calls for, on terms it
@@ -4832,7 +5041,7 @@ fn arith_on ts atoms -> r : ts~List Term, atoms~List Term, r~Arith
     arithmetic [] 2 [] 0 (graph_of ts) (array.from_list atoms) (array.repeat n None) (array.repeat n True) 100000
 fn implied_on ts atoms budget -> r : ts~List Term, atoms~List Term, budget~Nat, r~Probed
     match (arith_on ts atoms).probe
-        Some pr -> implied pr.graph pr.marked pr.lits budget
+        Some pr -> implied pr.graph pr.marked pr.lits pr.numbered budget
         None    -> Probed [] (Some (Unsupported "no probe")) 0
 let LT_XY = App (Prim term.Lt) [CX, CY]
 let LT_YX = App (Prim term.Lt) [CY, CX]
@@ -4857,12 +5066,70 @@ let H_YW = App (Fun 6) [CY, CW]
 check (implied_on [H_XU, H_YW] [LE_XY, LE_YX] 100000).steps == []
 check (implied_on [H_XU, H_YW] [LE_XY, LE_YX, App (Prim term.Le) [CU, CW]] 100000).steps
       == (implied_on [FX, FY] [LE_XY, LE_YX] 100000).steps
-# The charges of finding the applications (`heads_of`): a unit per node
-# and per group before it. `(f y)` and `(f x)` are added, `y` and `x`
-# with them: nodes `y`, `(f y)`, `x`, `(f x)`, after `(f y)` one group.
-check (heads_of (graph_of [FX, FY]) 0 [] 1000).left == 1000 - (1 + 1 + 2 + 2)
-check list.length (heads_of (graph_of [FX, FY]) 0 [] 1000).groups == 1
-check (heads_of (graph_of [FX, FY]) 0 [] 5).done == False
-# Keeping pairs (`kept_new`): per pair its sides' sizes times one more than
-# the pairs kept before; a pair kept the other way round isn't kept again.
-check kept_new [(CX, CY), (CY, CX)] [] 100 == Pairs [(CX, CY)] (100 - 2 * 1 - 2 * 2) True
+# The charges of finding the applications (`heads_of`): the table (a
+# unit per node and one more); per node a unit, the groups in its bucket
+# and `worth_pairing`'s unit; then a unit per bucket and per group.
+# `(f y)` and `(f x)` are added, `y` and `x` with them: nodes `y`,
+# `(f y)`, `x`, `(f x)`, five buckets; `x`'s is `f`'s (`head_hash`), so
+# both `x` and `(f x)` compare `f`'s group.
+check (heads_of (graph_of [FX, FY]) 1000).left == 1000 - (5 + (2 + 2 + 3 + 3) + (5 + 1))
+check list.length (heads_of (graph_of [FX, FY]) 1000).groups == 1
+check (heads_of (graph_of [FX, FY]) 5).done == False
+# Keeping pairs (`kept_new`): by their sides' classes, either way round;
+# per pair a unit and the classes kept with its first side's.
+check kept_new [(CX, CY, 0, 1), (CY, CX, 1, 0)] (array.repeat 2 []) [] 100 == Pairs [(CX, CY)] (array.from_list [[1], []]) (100 - 1 - 2) True
+# A product is worth a pair only where arithmetic doesn't see through it.
+check worth_pairing (Prim term.Mul) (App (Prim term.Mul) [CX, CY])
+check not (worth_pairing (Prim term.Mul) (App (Prim term.Mul) [App (Num 2) [], CX]))
+# Arithmetic on the e-graph `g` with `atoms` assigned `values`.
+fn implied_given g atoms values -> r : g~euf.Egraph, atoms~List Term, values~List Bool, r~Probed
+    let n = list.length atoms
+    let a = arithmetic [] 2 [] 0 g (array.from_list atoms) (array.repeat n None) (array.from_list values) 100000
+    match a.probe
+        Some pr -> implied pr.graph pr.marked pr.lits pr.numbered 100000
+        None    -> Probed [] (Some (Unsupported "no probe")) 0
+# Each `<` ruled out by its own negation, assigned: no `Linear` step,
+# `Split x y` alone.
+check (implied_given (graph_of [FX, FY]) [LT_XY, LT_YX] [False, False]).steps == [Split CX CY]
+# One by its negation, the other by arithmetic.
+check (implied_given (graph_of [FX, FY]) [LE_XY, LT_XY] [True, False]).steps
+      == [Split CX CY, Linear [Lit True LE_XY, Lit True LT_YX] [1, 1]]
+# Two applications in one class aren't paired: `(f x)` and `(f y)` merged.
+let F_MERGED = match euf.lookup (graph_of [FX, FY]) FX
+    Some kx ->
+        match euf.lookup (graph_of [FX, FY]) FY
+            Some ky -> euf.merge (graph_of [FX, FY]) kx ky (euf.Given (cert.eq FX FY))
+            None    -> graph_of [FX, FY]
+    None    -> graph_of [FX, FY]
+check (implied_given F_MERGED [LE_XY, LE_YX] [True, True]).steps == []
+# An argument arithmetic sees only through its class: `x` merged with `w`,
+# `w <= y` and `y <= w` given. The class literals `w <= x` and `w >= x`
+# connect `x` (their steps: the explanation of `(= w x)`, `EqLe`, `EqGe`).
+let LE_WY = App (Prim term.Le) [CW, CY]
+let LE_YW = App (Prim term.Le) [CY, CW]
+let X_IS_W = match euf.add (graph_of [FX, FY]) CW
+    (g1, kw) ->
+        match euf.lookup g1 CX
+            Some kx -> euf.merge g1 kx kw (euf.Given (cert.eq CX CW))
+            None    -> g1
+check (implied_given X_IS_W [LE_WY, LE_YW] [True, True]).steps
+      == [Split CX CY, Symm CX CW, EqLe CW CX,
+          Linear [Lit True LE_YW, Lit True (App (Prim term.Le) [CW, CX]), Lit True LT_XY] [1, 1, 1], Symm CX CW, EqGe CW CX,
+          Linear [Lit True LE_WY, Lit True (App (Prim term.Ge) [CW, CX]), Lit True LT_YX] [1, 1, 1]]
+# Under a product arithmetic sees through, `(* 2 x)` and `(* 2 y)`, no
+# pair: they are `2x` and `2y` to it.
+check (implied_on [App (Prim term.Mul) [App (Num 2) [], CX], App (Prim term.Mul) [App (Num 2) [], CY]] [LE_XY, LE_YX] 100000).steps == []
+# `a - b` collecting to the constant 0: `(+ x 1)` and `(+ 1 x)` under
+# `f`, with no literal: each `<` is ruled out by itself.
+let X_PLUS_1 = App (Prim term.Add) [CX, App (Num 1) []]
+let ONE_PLUS_X = App (Prim term.Add) [App (Num 1) [], CX]
+check (implied_on [App (Fun 5) [X_PLUS_1], App (Fun 5) [ONE_PLUS_X]] [] 100000).steps
+      == [Split X_PLUS_1 ONE_PLUS_X, Linear [Lit True (App (Prim term.Lt) [X_PLUS_1, ONE_PLUS_X])] [1],
+          Linear [Lit True (App (Prim term.Lt) [ONE_PLUS_X, X_PLUS_1])] [1]]
+# A side with a constant: `(+ x 1)` and `y`, from `y - 1 <= x <= y - 1`;
+# `y < x + 1` is `y - x <= 0` (its bound isn't `x + 1 < y`'s, `-2`).
+let SUM_LO = App (Prim term.Le) [App (Prim term.Sub) [CY, App (Num 1) []], CX]
+let SUM_HI = App (Prim term.Le) [CX, App (Prim term.Sub) [CY, App (Num 1) []]]
+check (implied_on [App (Fun 5) [X_PLUS_1], FY] [SUM_LO, SUM_HI] 100000).steps
+      == [Split X_PLUS_1 CY, Linear [Lit True SUM_LO, Lit True (App (Prim term.Lt) [X_PLUS_1, CY])] [1, 1],
+          Linear [Lit True SUM_HI, Lit True (App (Prim term.Lt) [CY, X_PLUS_1])] [1, 1]]

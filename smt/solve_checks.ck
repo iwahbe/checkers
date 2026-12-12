@@ -495,7 +495,7 @@ check not_out LONGER 0 (worked LONGER 100000) == []
 # the division steps made then, changes it. `LONGER`'s last round also
 # looks for equalities arithmetic implies (`probed`), and finds no pair.
 check worked NESTED 100000 == 8827
-check worked LONGER 100000 == 1904
+check worked LONGER 100000 == 1932
 
 # The element pass, at a `seq.nth` only inside a comparison (the length
 # pass's walk finds it): `(seq.++ a b)`'s element `i`, inside `a`, is
@@ -515,7 +515,7 @@ let IMPLIED = ints b"(assert (<= x y))(assert (<= y x))" b"(= (f x) (f y))"
 
 check solved IMPLIED 100000 == Proved
 check not_out IMPLIED 0 (worked IMPLIED 100000) == []
-check worked IMPLIED 100000 == 1316
+check worked IMPLIED 100000 == 1209
 
 # The gate after a round equality ruled out (`seq_len_class_after_conflict`):
 # the refutation's steps are in the order the rounds added them, and the
