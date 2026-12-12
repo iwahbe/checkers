@@ -543,7 +543,7 @@ partial fn package_flags ps -> r : ps~List Package, r~List String
 fn uses_flag name uses -> r : name~String, uses~List PackageName, r~List String
     match uses
         [] -> []
-        _  -> ["--uses", name ++ "=" ++ string.join "," uses]
+        _  -> ["--uses", name ++ "=" ++ string.join "," (the (List String) uses)]
 
 # The flags that tell `ckc` about the build's packages (#608).
 internal partial fn flags b -> r : b~Build, r~List String

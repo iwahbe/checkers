@@ -109,8 +109,9 @@ check string_prefix "€x" 3 == "€"
 fn string_le x y -> r : x~String, y~String, r~Bool
     __builtin
 
-# The strings with `sep` between each two.
-export transparent fn join sep parts -> s : sep~String, parts~List String, s~String
+# The strings of any sequence `parts` (a list, an array, a set, `split`'s
+# pieces), with `sep` between each two.
+export transparent fn join sep parts -> s : Seq t, Seq.Elem t == String, sep~String, parts~t, s~String
     match parts
         []        -> ""
         [p]       -> p
