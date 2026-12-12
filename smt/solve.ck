@@ -1682,13 +1682,15 @@ fn fields_of c x k -> r : c~Context, x~Term, k~Nat, r~(Nat, Nat)
 # A conflict it finds is a `Linear` step, with the steps giving each
 # literal it uses that isn't an atom: the next round derives those
 # literals by unit propagation. Where `lia` finds none, each integer
-# equality assigned false that arithmetic may refute (`may_equal`: its
-# sides' difference, summed by class, has every class whose sum isn't 0
-# with a term of the comparisons, or is the constant 0) gives `Split`
-# (trichotomy, for the search to choose a side). An equality arithmetic implies (`x <= y` and
-# `y <= x`) isn't merged here: where nothing else is new, the pairs of
-# arguments that could make two applications congruent are probed later
-# (`implied`, on what `Arith.probe` keeps).
+# equality assigned false that arithmetic may refute gives `Split`
+# (trichotomy, for the search to choose a side): `may_equal`, its sides'
+# difference with its terms' coefficients summed by class has every class
+# whose sum isn't 0 marked (with a term of the comparisons), or, where
+# every sum is 0, the constant 0 (where it is another constant, the
+# e-graph already makes the equality false). An equality arithmetic
+# implies (`x <= y` and `y <= x`) isn't merged here: where nothing else
+# is new, the pairs of arguments that could make two applications
+# congruent are probed later (`implied`, on what `Arith.probe` keeps).
 
 record Arith
     steps~List Step
@@ -5243,12 +5245,35 @@ check (implied_given U_IS_W_UNDER_F [] []).steps
           Linear [Lit True (App (Prim term.Ge) [CU, CW]), Lit True (App (Prim term.Lt) [U_PLUS_1, ONE_PLUS_W])] [1, 1], EqLe CU CW,
           Linear [Lit True (App (Prim term.Le) [CU, CW]), Lit True (App (Prim term.Lt) [ONE_PLUS_W, U_PLUS_1])] [1, 1]]
 # The same as an equality assigned false (`splits`): `(+ u 1)` against
-# `(+ 1 w)` cancels within the class, so it gets `Split`; against `w`, the
-# class sums to 0 and the constant is 1, so it doesn't (false whatever the
-# values).
+# `(+ 1 w)` cancels within the class, so it gets `Split`. Against `w`,
+# every class sums to 0 and the constant is 1, so it doesn't, even with
+# `u`'s class marked: the e-graph already makes the equality false.
 let NO_MARKS = array.repeat (euf.size U_IS_W_UNDER_F) None
+# `marks` with the class of each of `ts` marked with it.
+fn marked_at g ts marks -> r : g~euf.Egraph, ts~List Term, marks~Array (Option (Term, Nat)), r~Array (Option (Term, Nat))
+    match ts
+        []        -> marks
+        t :: rest ->
+            match euf.lookup g t
+                Some k ->
+                    let c = euf.find g k
+                    marked_at g rest (if c < len marks then array.set marks c (Some (t, k)) else marks)
+                None   -> marked_at g rest marks
+let U_MARKED = marked_at U_IS_W_UNDER_F [CU] NO_MARKS
 check (splits U_IS_W_UNDER_F NO_MARKS [(U_PLUS_1, ONE_PLUS_W)] [] 100000).steps == [Split U_PLUS_1 ONE_PLUS_W]
-check (splits U_IS_W_UNDER_F NO_MARKS [(U_PLUS_1, CW)] [] 100000).steps == []
+check (splits U_IS_W_UNDER_F U_MARKED [(U_PLUS_1, CW)] [] 100000).steps == []
+# A class that cancels, unmarked (`u`, `w`), beside classes that don't,
+# marked (`x`, `y`): `(+ u x)` against `(+ w y)` gets `Split`.
+let U_X = App (Prim term.Add) [CU, CX]
+let W_Y = App (Prim term.Add) [CW, CY]
+let UX_WY = match euf.lookup (graph_of [U_X, W_Y]) CU
+    Some ku ->
+        let g0 = graph_of [U_X, W_Y]
+        match euf.lookup g0 CW
+            Some kw -> euf.merge g0 ku kw (euf.Given (cert.eq CU CW))
+            None    -> g0
+    None    -> euf.empty
+check (splits UX_WY (marked_at UX_WY [CX, CY] (array.repeat (euf.size UX_WY) None)) [(U_X, W_Y)] [] 100000).steps == [Split U_X W_Y]
 check (implied_on [App (Fun 5) [X_PLUS_1], App (Fun 5) [ONE_PLUS_X]] [] 100000).steps
       == [Split X_PLUS_1 ONE_PLUS_X, Linear [Lit True (App (Prim term.Lt) [X_PLUS_1, ONE_PLUS_X])] [1],
           Linear [Lit True (App (Prim term.Lt) [ONE_PLUS_X, X_PLUS_1])] [1]]
