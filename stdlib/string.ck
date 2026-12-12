@@ -2,7 +2,7 @@
 module std.string
 
 import std.core (Bool, Char, Int, Nat, Option, Ord, Result, not, size)
-import std.seq (Seq, len, uncons)
+import std.seq (Seq, at_least, len, take, uncons)
 import std.collection.array (Bytes, slice)
 import std.collection.array
 import std.char
@@ -58,7 +58,7 @@ instance Seq String
     transparent fn split_at n s -> r : n~Nat, s~String, n <= builtin_len s, r~(String, String),
                                        match r
                                            (piece, rest) -> size rest <= size s and builtin_len rest + n == builtin_len s and builtin_len piece == n
-                                                            and piece.bytes ++ rest.bytes == s.bytes
+                                                            and piece.bytes ++ rest.bytes == s.bytes and (n == 0 implies rest == s)
         let rest = string_drop n s
         let k = builtin_len s.bytes - builtin_len rest.bytes
         # Its bytes and the rest's are the string's, so their characters are.
@@ -393,20 +393,20 @@ check debug "plain é" == "\"plain é\"" and debug "\u{85}" == "\"\\u{85}\""
 instance Display String
     type Options = StringOption
     fn display s os
-        let (quoted, take) = string_options os False None
-        let t = match take
+        let (quoted, limit) = string_options os False None
+        let t = match limit
             None   -> s
-            Some n -> from_chars (list.take n (chars s))
+            Some n -> if at_least n s then take n s else s
         if quoted then debug t else t
 
 # Whether to quote, and how many characters to take, as the options say.
-fn string_options os quoted take -> r : os~List StringOption, quoted~Bool, take~Option Nat,
-                                        r~(Bool, Option Nat)
+fn string_options os quoted limit -> r : os~List StringOption, quoted~Bool, limit~Option Nat,
+                                         r~(Bool, Option Nat)
     match os
-        []        -> (quoted, take)
+        []        -> (quoted, limit)
         o :: rest ->
             match o
-                Quoted -> string_options rest True take
+                Quoted -> string_options rest True limit
                 Take n -> string_options rest quoted (Some n)
 
 # `True` or `False`.

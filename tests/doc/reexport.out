@@ -9,7 +9,7 @@ $ ckc doc tests/doc/reexport/api.ck
 {"kind":"decl","what":"fn","name":"twice","line":4,"from":"shape","signature":"export fn twice n -> m : n~Nat, m~Nat,\n                         m == n + n","doc":"Twice `n`; [half] undoes it. A link in a declaration's description\nresolves in its own module, wherever it is documented.","items":[]}
 {"kind":"decl","what":"record","name":"Radius","line":4,"from":"shape","signature":"export record Radius","doc":"A circle's radius.","items":[{"name":"r","signature":"r~Nat","doc":"Its length."}]}
 {"kind":"decl","what":"fn","name":"size_of","line":4,"from":"shape","class":"Sized","signature":"fn size_of x -> n : x~a, n~Nat","doc":"The size of `x`.","items":[]}
-{"kind":"decl","what":"fn","name":"map","line":5,"from":"std.collection.list","signature":"export transparent fn map f xs -> ys : f~(x~a -> b, contains xs x), xs~List a, ys~List b","doc":"`f` applied to each element, in order. `f` is called only with elements\nof `xs`, so it may assume `contains xs x`.","items":[]}
+{"kind":"decl","what":"fn","name":"map","line":5,"from":"std.collection.list","signature":"export transparent fn map f xs -> ys : f~(x~a -> b, contains xs x), xs~List a, ys~List b","doc":"`f` applied to each element, in order. `f` is called only with elements\nof `xs`, so it may assume `contains xs x`. Its length is `xs`'s, which\nthe lemma `len_map` says rather than this signature: a promise here\nwould be a fact in every query about a `map`, wanted or not.","items":[]}
 {"kind":"decl","what":"fn","name":"square_area","line":6,"from":"extra","signature":"export fn square_area s -> n : s~Nat, n~Nat","doc":"A square's area.","items":[]}
 -- stderr
 -- exit 0
@@ -86,7 +86,9 @@ resolves in its own module, wherever it is documented.</p>
 <pre><code class="language-checkers"><span class="kw">transparent</span> <span class="kw">fn</span> map f xs -&gt; ys : f~(x~a -&gt; b, contains xs x), xs~<span class="ty">List</span> a, ys~<span class="ty">List</span> b
 </code></pre>
 <p><code>f</code> applied to each element, in order. <code>f</code> is called only with elements
-of <code>xs</code>, so it may assume <code>contains xs x</code>.</p>
+of <code>xs</code>, so it may assume <code>contains xs x</code>. Its length is <code>xs</code>'s, which
+the lemma <code>len_map</code> says rather than this signature: a promise here
+would be a fact in every query about a <code>map</code>, wanted or not.</p>
 <h2 id="fn-square_area">fn <code>square_area</code></h2>
 <pre><code class="language-checkers"><span class="kw">fn</span> square_area s -&gt; n : s~<span class="ty">Nat</span>, n~<span class="ty">Nat</span>
 </code></pre>
@@ -146,7 +148,9 @@ transparent fn map f xs -> ys : f~(x~a -> b, contains xs x), xs~List a, ys~List 
 ```
 
 `f` applied to each element, in order. `f` is called only with elements
-of `xs`, so it may assume `contains xs x`.
+of `xs`, so it may assume `contains xs x`. Its length is `xs`'s, which
+the lemma `len_map` says rather than this signature: a promise here
+would be a fact in every query about a `map`, wanted or not.
 
 ## fn `square_area`
 

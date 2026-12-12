@@ -131,10 +131,10 @@ export fn max s -> r : s~Set a, r~Option a
         Some (x, _) -> Some x
         None        -> None
 
-# The set of the elements of any sequence. One in increasing order
-# (repeats allowed) takes time linear in its length; any other,
-# O(n log n).
-export fn from xs -> s : Seq t, xs~t, s~Set (Seq.Elem t)
+# The set of the elements of any sequence: at most as many as it has. One
+# in increasing order (repeats allowed) takes time linear in its length;
+# any other, O(n log n).
+export fn from xs -> s : Seq t, xs~t, s~Set (Seq.Elem t), Seq.len s <= Seq.len xs
     Set (treap.from (units (list.from xs)))
 
 # The elements of `s` or `t`.
@@ -169,7 +169,7 @@ fn keep x d e -> r : x~a, d~Unit, e~Unit, r~Unit
     ()
 
 # Each element with the value `()`.
-fn units xs -> ps : xs~List a, ps~List (a, Unit)
+fn units xs -> ps : xs~List a, ps~List (a, Unit), Seq.len ps == Seq.len xs
     match xs
         x :: rest -> (x, ()) :: units rest
         []        -> []

@@ -2,7 +2,7 @@
 module std.collection.list
 
 import std.core (Bool, Eq, Functor, Nat, Option, Ord, antisym, fmap, fmap_comp, fmap_id, le, not, size, total, trans)
-import std.seq (Seq, contains, len)
+import std.seq (Seq, contains, drop, len, take)
 import std.bag (Bag, sum)
 
 # An immutable singly linked list: `[]` or `x :: xs`.
@@ -107,7 +107,9 @@ export fn bag xs -> b : Eq a, xs~List a, b~Bag a
     __builtin
 
 # `f` applied to each element, in order. `f` is called only with elements
-# of `xs`, so it may assume `contains xs x`.
+# of `xs`, so it may assume `contains xs x`. Its length is `xs`'s, which
+# the lemma `len_map` says rather than this signature: a promise here
+# would be a fact in every query about a `map`, wanted or not.
 export transparent fn map f xs -> ys : f~(x~a -> b, contains xs x), xs~List a, ys~List b
     match xs
         []        -> []
@@ -187,8 +189,9 @@ export transparent fn foldr f init xs -> r : Seq s, f~(Seq.Elem s -> b -> b), in
         []        -> init
         x :: rest -> f x (foldr f init rest)
 
-# The elements in reverse order.
-export transparent fn reverse xs -> ys : xs~List a, ys~List a
+# The elements in reverse order: as many as `xs` has.
+export transparent fn reverse xs -> ys : xs~List a, ys~List a, len ys == len xs
+    have len_rev_onto xs []
     reverse_onto xs []
 
 fn reverse_onto xs acc -> ys : xs~List a, acc~List a, ys~List a
@@ -222,24 +225,8 @@ export transparent fn max_of xs -> m : xs~List Nat, m~Nat
             let m = max_of rest
             if x > m then x else m
 
-# The first `n` elements, or all of `xs` if it is shorter.
-export transparent fn take n xs -> ys : n~Nat, xs~List a, ys~List a,
-                                        len ys <= len xs, n <= len xs implies len ys == n,
-                                        len xs <= n implies ys == xs
-    match xs
-        []        -> []
-        x :: rest -> if n == 0 then [] else x :: take (n - 1) rest
-
-# All but the first `n` elements; empty if `xs` is shorter.
-export transparent fn drop n xs -> ys : n~Nat, xs~List a, ys~List a,
-                                        len ys <= len xs, n <= len xs implies len ys + n == len xs,
-                                        len xs <= n implies ys == []
-    match xs
-        []        -> []
-        _ :: rest -> if n == 0 then xs else drop (n - 1) rest
-
 # Splitting a list and joining the halves gives it back.
-export lemma take_drop n xs : n~Nat, xs~List a
+export lemma take_drop n xs : n~Nat, xs~List a, n <= len xs
     ensures take n xs ++ drop n xs == xs
     proof
         match xs
@@ -249,10 +236,12 @@ export lemma take_drop n xs : n~Nat, xs~List a
                     0 -> auto
                     _ -> have take_drop (n - 1) rest
 
-# Dropping at most `len xs` elements from `xs ++ ys` drops them from `xs`.
+# Dropping at most `len xs` elements from `xs ++ ys` drops them from `xs`
+# (`xs ++ ys` has at least as many: `len_append`).
 export lemma drop_append_within n xs ys : n~Nat, xs~List a, ys~List a, n <= len xs
-    ensures drop n (xs ++ ys) == drop n xs ++ ys
+    ensures len (xs ++ ys) == len xs + len ys and drop n (xs ++ ys) == drop n xs ++ ys
     proof
+        have len_append xs ys
         match xs
             []        -> auto
             _ :: rest ->
@@ -262,14 +251,15 @@ export lemma drop_append_within n xs ys : n~Nat, xs~List a, ys~List a, n <= len 
 
 # Dropping all of `xs` from `xs ++ ys` leaves `ys`.
 export lemma drop_append xs ys : xs~List a, ys~List a
-    ensures drop (len xs) (xs ++ ys) == ys
+    ensures len (xs ++ ys) == len xs + len ys and drop (len xs) (xs ++ ys) == ys
     proof
         have drop_append_within (len xs) xs ys
 
 # Dropping at least `len xs` elements from `xs ++ ys` drops the rest from `ys`.
-export lemma drop_append_past n xs ys : n~Nat, xs~List a, ys~List a, n >= len xs
-    ensures drop n (xs ++ ys) == drop (n - len xs) ys
+export lemma drop_append_past n xs ys : n~Nat, xs~List a, ys~List a, n >= len xs, n <= len xs + len ys
+    ensures len (xs ++ ys) == len xs + len ys and drop n (xs ++ ys) == drop (n - len xs) ys
     proof
+        have len_append xs ys
         match xs
             []        -> auto
             _ :: rest -> have drop_append_past (n - 1) rest ys
@@ -398,7 +388,7 @@ export transparent fn head xs -> r : xs~List a, r~Option a
         x :: _ -> Some x
 
 # `drop i xs` has a first element exactly when `i` is a position in `xs`.
-export lemma head_drop i xs : i~Nat, xs~List a
+export lemma head_drop i xs : i~Nat, xs~List a, i <= len xs
     ensures (head (drop i xs) != None) == (i < len xs)
     proof
         match xs
@@ -409,10 +399,12 @@ export lemma head_drop i xs : i~Nat, xs~List a
                     _ -> have head_drop (i - 1) rest
 
 # The element at position `i` of `map f xs` is `f` of the element at `i`
-# in `xs`; neither has one when `i` is past the end.
-export lemma head_drop_map f i xs : f~(a -> b), i~Nat, xs~List a
-    ensures head (drop i (map f xs)) == fmap f (head (drop i xs))
+# in `xs`; neither has one when `i` is the end (`map f xs` is as long as
+# `xs`: `len_map`).
+export lemma head_drop_map f i xs : f~(a -> b), i~Nat, xs~List a, i <= len xs
+    ensures len (map f xs) == len xs and head (drop i (map f xs)) == fmap f (head (drop i xs))
     proof
+        have len_map f xs
         match xs
             []        -> auto
             _ :: rest ->
@@ -422,7 +414,7 @@ export lemma head_drop_map f i xs : f~(a -> b), i~Nat, xs~List a
 
 # When `x` is the element at position `i`, `drop i xs` is `x` followed by
 # `drop (i + 1) xs`.
-export lemma drop_cons_head i xs x : i~Nat, xs~List a, x~a, head (drop i xs) == Some x
+export lemma drop_cons_head i xs x : i~Nat, xs~List a, x~a, i < len xs, head (drop i xs) == Some x
     ensures drop i xs == x :: drop (i + 1) xs
     proof
         match xs
@@ -510,12 +502,6 @@ lemma len_rev_onto xs acc : xs~List a, acc~List a
         match xs
             []        -> auto
             x :: rest -> have len_rev_onto rest (x :: acc)
-
-# Reversing keeps a list's length.
-export lemma len_reverse xs : xs~List a
-    ensures len (reverse xs) == len xs
-    proof
-        have len_rev_onto xs []
 
 # Mapping keeps a list's length.
 export lemma len_map f xs : f~(x~a -> b, contains xs x), xs~List a

@@ -6,8 +6,8 @@
 # is a `NetError`, and the socket comes back, still usable.
 module std.net
 
-import std.core (Bool, Nat, Option, Ord, Result, U16, U32, U8, Unit, not)
-import std.seq (len)
+import std.core (Bool, Nat, Option, Ord, Result, U16, U32, U8, Unit, not, the)
+import std.seq (drop, len, take)
 import std.collection.list (List)
 import std.collection.array (Bytes)
 import std.string (String)
@@ -202,9 +202,9 @@ fn dotted_onto q rest -> t : q~List U8, rest~List U8, t~List U8
 let MAPPED = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255]
 
 # An IPv6 address's 16 bytes as RFC 5952 writes them, before `rest`.
-fn v6_onto bs rest -> t : bs~List U8, rest~List U8, t~List U8
-    if list.take 12 bs == MAPPED
-        ':' :: ':' :: 'f' :: 'f' :: 'f' :: 'f' :: ':' :: dotted_onto (list.drop 12 bs) rest
+fn v6_onto bs rest -> t : bs~List U8, len bs == 16, rest~List U8, t~List U8
+    if take 12 bs == MAPPED
+        ':' :: ':' :: 'f' :: 'f' :: 'f' :: 'f' :: ':' :: dotted_onto (drop 12 bs) rest
     else
         match gap bs 0 None
             None        -> groups_onto bs rest
@@ -212,8 +212,8 @@ fn v6_onto bs rest -> t : bs~List U8, rest~List U8, t~List U8
 
 # The groups of `bs` before group `s` and from group `s + l` on, with `::`
 # between them, before `rest`.
-fn gapped_onto bs s l rest -> t : bs~List U8, s~Nat, l~Nat, rest~List U8, t~List U8
-    groups_onto (list.take (2 * s) bs) (':' :: ':' :: groups_onto (list.drop (2 * (s + l)) bs) rest)
+fn gapped_onto bs s l rest -> t : bs~List U8, len bs == 16, s~Nat, l~Nat, s + l <= 8, rest~List U8, t~List U8
+    groups_onto (take (2 * s) bs) (':' :: ':' :: groups_onto (drop (2 * (s + l)) bs) rest)
 
 # Groups of two bytes each in hexadecimal, separated by `:`, before `rest`.
 fn groups_onto bs rest -> t : bs~List U8, rest~List U8, t~List U8
@@ -229,23 +229,23 @@ fn zone_onto zone rest -> t : zone~U32, rest~List U8, t~List U8
 # The longest run of two or more zero groups of the 16 bytes `bs`, the
 # first of the longest: the group it starts at and how many groups it has.
 # Groups from `i` on are looked at; `best` is the best before them.
-fn gap bs i best -> r : bs~List U8, i~Nat, i <= 8, best~Option (Nat, Nat), zero_run bs best,
+fn gap bs i best -> r : bs~List U8, len bs == 16, i~Nat, i <= 8, best~Option (Nat, Nat), zero_run bs best,
                         r~Option (Nat, Nat), zero_run bs r
     decreasing 8 - i
     if i >= 8
         best
     else
-        let k = zero_groups (list.drop (2 * i) bs)
+        let k = zero_groups (drop (2 * i) bs)
         let longer = match best
             None        -> k >= 2
             Some (_, l) -> k > l
         gap bs (i + 1) (if longer and i + k <= 8 then Some (i, k) else best)
 
 # Whether `r`, if it is a run, is two or more zero groups of `bs`.
-fn zero_run bs r -> ok : bs~List U8, r~Option (Nat, Nat), ok~Bool
+fn zero_run bs r -> ok : bs~List U8, len bs == 16, r~Option (Nat, Nat), ok~Bool
     match r
         None        -> True
-        Some (s, l) -> l >= 2 and s + l <= 8 and zeros_first (2 * l) (list.drop (2 * s) bs)
+        Some (s, l) -> l >= 2 and s + l <= 8 and zeros_first (2 * l) (drop (2 * s) bs)
 
 # How many zero groups `bs` starts with.
 fn zero_groups bs -> n : bs~List U8, n~Nat, zeros_first (2 * n) bs
@@ -578,20 +578,20 @@ lemma groups_ascii bs rest : bs~List U8, rest~List U8, ascii rest
                 have hex_ascii (a * 256 + b) (':' :: groups_onto more rest)
             _              -> auto
 
-lemma v6_ascii bs rest : bs~List U8, rest~List U8, ascii rest
+lemma v6_ascii bs rest : bs~List U8, len bs == 16, rest~List U8, ascii rest
     ensures ascii (v6_onto bs rest)
     proof
-        if list.take 12 bs == MAPPED
-            have dotted_ascii (list.drop 12 bs) rest
+        if take 12 bs == MAPPED
+            have dotted_ascii (drop 12 bs) rest
         else
             match gap bs 0 None
                 None        -> have groups_ascii bs rest
                 Some (s, l) ->
-                    let t = groups_onto (list.drop (2 * (s + l)) bs) rest
-                    have groups_ascii (list.drop (2 * (s + l)) bs) rest
-                    have groups_ascii (list.take (2 * s) bs) (':' :: ':' :: t)
+                    let t = groups_onto (drop (2 * (s + l)) bs) rest
+                    have groups_ascii (drop (2 * (s + l)) bs) rest
+                    have groups_ascii (take (2 * s) bs) (':' :: ':' :: t)
                     have v6_onto bs rest == gapped_onto bs s l rest
-                    have gapped_onto bs s l rest == groups_onto (list.take (2 * s) bs) (':' :: ':' :: t)
+                    have gapped_onto bs s l rest == groups_onto (take (2 * s) bs) (':' :: ':' :: t)
 
 # Whether every byte of `t` is ASCII.
 fn ascii t -> r : t~List U8, r~Bool
@@ -885,8 +885,8 @@ lemma zone_back bs zone : bs~List U8, zone~U32
             have decimal_value zone
 
 # `k` zero bytes that start `ys`, and the rest of `ys`, are `ys`.
-lemma zeros_back k ys : k~Nat, ys~List U8, zeros_first k ys
-    ensures zeros k ++ list.drop k ys == ys
+lemma zeros_back k ys : k~Nat, ys~List U8, k <= len ys, zeros_first k ys
+    ensures zeros k ++ drop k ys == ys
     proof
         if k == 0
             auto
@@ -896,8 +896,8 @@ lemma zeros_back k ys : k~Nat, ys~List U8, zeros_first k ys
                 []        -> auto
 
 # Dropping `a`, then `b`, drops `a + b`.
-lemma drop_drop a b xs : a~Nat, b~Nat, xs~List U8
-    ensures list.drop (a + b) xs == list.drop b (list.drop a xs)
+lemma drop_drop a b xs : a~Nat, b~Nat, xs~List U8, a + b <= len xs
+    ensures drop (a + b) xs == drop b (drop a xs)
     proof
         if a == 0
             auto
@@ -908,10 +908,10 @@ lemma drop_drop a b xs : a~Nat, b~Nat, xs~List U8
 
 # The bytes before a run of zero groups, the zeros, and the bytes after it
 # are the address.
-lemma gap_back bs s l : bs~List U8, s~Nat, l~Nat, zero_run bs (Some (s, l))
-    ensures list.take (2 * s) bs ++ (zeros (2 * l) ++ list.drop (2 * (s + l)) bs) == bs
+lemma gap_back bs s l : bs~List U8, len bs == 16, s~Nat, l~Nat, zero_run bs (Some (s, l))
+    ensures take (2 * s) bs ++ (zeros (2 * l) ++ drop (2 * (s + l)) bs) == bs
     proof
-        let after = list.drop (2 * s) bs
+        let after = drop (2 * s) bs
         have zeros_back (2 * l) after
         have drop_drop (2 * s) (2 * l) bs
         have list.take_drop (2 * s) bs
@@ -955,11 +955,11 @@ lemma dotted_head q rest : q~List U8, len q == 4, rest~List U8
             _            -> auto
 
 # An IPv4-mapped address's text reads back.
-lemma mapped_back bs zone : bs~List U8, len bs == 16, list.take 12 bs == MAPPED, zone~U32
+lemma mapped_back bs zone : bs~List U8, len bs == 16, take 12 bs == MAPPED, zone~U32
     ensures v6_reads (v6_onto bs (zone_onto zone [])) bs zone
     proof
         let z = zone_onto zone []
-        let q = list.drop 12 bs
+        let q = drop 12 bs
         let d = dotted_onto q z
         let f = 'f'
         let text = f :: f :: f :: f :: ':' :: d
@@ -993,7 +993,7 @@ lemma v6_back bs zone : bs~List U8, len bs == 16, zone~U32
     proof
         let z = zone_onto zone []
         have zone_back bs zone
-        if list.take 12 bs == MAPPED
+        if take 12 bs == MAPPED
             have mapped_back bs zone
         else
             match gap bs 0 None
@@ -1009,8 +1009,8 @@ lemma v6_back bs zone : bs~List U8, len bs == 16, zone~U32
                             have element_hex (a * 256 + b) (':' :: groups_onto more z)
                         _              -> auto
                 Some (s, l) ->
-                    let h = list.take (2 * s) bs
-                    let tl = list.drop (2 * (s + l)) bs
+                    let h = the (List U8) (take (2 * s) bs)
+                    let tl = drop (2 * (s + l)) bs
                     let t = groups_onto tl z
                     have zero_run bs (Some (s, l))
                     have len tl + 2 * (s + l) == 16 and len h == 2 * s

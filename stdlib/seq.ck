@@ -44,10 +44,12 @@ export class Seq s
                 []        -> False
                 _ :: rest -> at_least (n - 1) rest
     # The first `n` elements, a piece of `n`, and the rest after them, the
-    # other `Seq.len xs - n`, in time proportional to `n`.
+    # other `Seq.len xs - n`, in time proportional to `n`. Cutting none
+    # leaves `xs` itself.
     fn split_at n xs -> r : n~Nat, xs~s, n <= Seq.len xs, r~(Piece, s),
                             match r
                                 (piece, rest) -> size rest <= size xs and Seq.len rest + n == Seq.len xs and Seq.len piece == n
+                                                 and (n == 0 implies rest == xs)
         have len_uncons xs
         if n == 0
             (View xs 0, xs)
@@ -113,12 +115,12 @@ instance Seq (View s) : Seq s
 
 # The first `n` elements of `xs`, as a `Seq.Piece`: `split_at`'s piece,
 # of `n` elements.
-export fn take n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~Seq.Piece s, Seq.len r == n
+export transparent fn take n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~Seq.Piece s, Seq.len r == n
     let (front, _) = split_at n xs
     front
 
 # What is left of `xs` after its first `n` elements: `split_at`'s rest.
-export fn drop n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~s, size r <= size xs, Seq.len r + n == Seq.len xs
+export transparent fn drop n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~s, size r <= size xs, Seq.len r + n == Seq.len xs
     let (_, rest) = split_at n xs
     rest
 
