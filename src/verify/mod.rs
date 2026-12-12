@@ -2696,13 +2696,13 @@ impl<'a> Shown<'a> {
         }
         // A bag held in a value is its values added to the empty bag; a
         // value no program builds can't be made.
-        fn made(t: &Tm, bag_of: Option<(crate::core::DefId, crate::core::DefId)>, m: &Shown) -> Option<Tm> {
+        fn made(t: &Tm, bag_of: Option<(crate::core::DefId, crate::core::DefId)>) -> Option<Tm> {
             match t {
                 Tm::Shown(S::Bag(xs)) => {
                     let (empty, add) = bag_of?;
                     let mut b = Tm::Def(empty);
                     for x in xs.iter().rev() {
-                        let x = made(x, bag_of, m)?;
+                        let x = made(x, bag_of)?;
                         let app = |f: Tm, a: Tm| Tm::App(Rc::new(f), Rc::new(a), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE);
                         b = app(app(Tm::Def(add), x), b);
                     }
@@ -2711,7 +2711,7 @@ impl<'a> Shown<'a> {
                 Tm::Shown(_) | Tm::PrimApp(crate::core::Prim::Builtin(_), _) => None,
                 _ => {
                     let mut ok = true;
-                    let r = t.map_sub(|x, _| match made(x, bag_of, m) {
+                    let r = t.map_sub(|x, _| match made(x, bag_of) {
                         Some(y) => y,
                         None => {
                             ok = false;
@@ -2722,7 +2722,7 @@ impl<'a> Shown<'a> {
                 }
             }
         }
-        let Some(list) = entries.iter().map(|(t, _)| made(t, self.bag_of, self)).collect::<Option<Vec<_>>>().and_then(|xs| self.list(xs)) else {
+        let Some(list) = entries.iter().map(|(t, _)| made(t, self.bag_of)).collect::<Option<Vec<_>>>().and_then(|xs| self.list(xs)) else {
             return entries;
         };
         let mut ev = self.ev.borrow_mut();
