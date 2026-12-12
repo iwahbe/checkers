@@ -1139,6 +1139,11 @@ pub struct Query {
     pub string_vars: Vec<String>,
     /// Shown variables that are arrays of anything but `U8` (#624).
     pub array_vars: Vec<String>,
+    /// Where every text's datatypes end, and the instances of parametric
+    /// datatypes and tuples it may use: each instance's number, sort and
+    /// symbols (`with_inst_sorts`).
+    sorts_end: usize,
+    inst_syms: Vec<(usize, String, Vec<String>)>,
 }
 
 impl Query {
@@ -1179,7 +1184,7 @@ impl Query {
                 out += l;
             }
         }
-        changed.then_some(out)
+        changed.then_some(with_inst_sorts(&out, self.sorts_end, &self.inst_syms))
     }
 
     /// Let go of the texts once the query's answer is final: nothing asks
@@ -8181,44 +8186,31 @@ impl<'a> Builder<'a> {
         if !self.shown.is_empty() {
             text += &format!("(get-value ({}))\n", self.shown.iter().map(|s| s.0.clone()).collect::<Vec<_>>().join(" "));
         }
-        // Z3 instantiates a parametric datatype (a tuple too) at a sort only
-        // once the sort is written: its recognizers, fields and constructor
-        // at `(Option s)` reached only through another datatype's field (a
-        // dictionary's `s -> Option s`) are unknown without it, or
-        // ambiguous once two other instances could be meant (`(s, s)`
-        // beside `(Int, s)` and `(Bool, s)`, all with a second part of `s`).
-        // Qualifying the symbol (`as`) can't help: it names the result's
-        // sort, not the argument's, and Z3 has no instance to pick. So each
-        // such sort not written before its datatype's first use is
-        // declared, after the datatypes; the rest of the query is unchanged
-        // (and other queries' cached answers kept).
-        let mut written = String::new();
-        let uses = &text[sorts_end..];
-        for (k, s) in self.inst_sorts.iter().enumerate() {
-            let syms: Vec<String> = match s {
-                Sort::Data(id, args) if !args.is_empty() => self.e.g.tys[id.0 as usize]
-                    .ctors
-                    .iter()
-                    .flat_map(|&c| {
-                        let n = self.e.g.cons[c.0 as usize].fields.len();
-                        [tester(self.e, c), con_sym(self.e, c)].into_iter().chain((0..n).map(move |j| sel_sym(self.e, c, j)))
-                    })
-                    .collect(),
-                Sort::Tuple(xs) if !xs.is_empty() => {
-                    let n = xs.len();
-                    std::iter::once(tuple_con(n)).chain((0..n).map(|j| tuple_sel(n, j))).collect()
-                }
-                _ => continue,
-            };
-            let r = s.render(self.e);
-            let first_use = syms.iter().filter_map(|f| uses.find(&format!("({f} "))).min();
-            if first_use.is_some_and(|t| uses.find(&r).is_none_or(|w| w > t)) {
-                written += &format!("(declare-const |sort#{k}| {r})\n");
-            }
-        }
-        text.insert_str(sorts_end, &written);
-        let (defs_at, defs_end, split) = (defs_at + written.len(), defs_end + written.len(), split + written.len());
-        let (asserts_at, asserts_end) = (asserts_at + written.len(), asserts_end + written.len());
+        // The instances of parametric datatypes (tuples too) the query may
+        // use, for `with_inst_sorts`.
+        let inst_syms: Vec<(usize, String, Vec<String>)> = self
+            .inst_sorts
+            .iter()
+            .enumerate()
+            .filter_map(|(k, s)| {
+                let syms: Vec<String> = match s {
+                    Sort::Data(id, args) if !args.is_empty() => self.e.g.tys[id.0 as usize]
+                        .ctors
+                        .iter()
+                        .flat_map(|&c| {
+                            let n = self.e.g.cons[c.0 as usize].fields.len();
+                            [tester(self.e, c), con_sym(self.e, c)].into_iter().chain((0..n).map(move |j| sel_sym(self.e, c, j)))
+                        })
+                        .collect(),
+                    Sort::Tuple(xs) if !xs.is_empty() => {
+                        let n = xs.len();
+                        std::iter::once(tuple_con(n)).chain((0..n).map(|j| tuple_sel(n, j))).collect()
+                    }
+                    _ => return None,
+                };
+                Some((k, s.render(self.e), syms))
+            })
+            .collect();
         // What follows the axioms, without the memberships of functions.
         let lean_tail = if members {
             format!("{}{lean_asserts}{}", &text[split + axioms.len()..asserts_at], &text[asserts_end..])
@@ -8282,7 +8274,13 @@ impl<'a> Builder<'a> {
                 *t = r;
             }
         }
+        // Each text Z3 is given declares the instances it needs.
+        let sorted = |t: &mut String| *t = with_inst_sorts(t, sorts_end, &inst_syms);
+        sorted(&mut text);
+        [&mut no_tables, &mut lean, &mut without_axioms, &mut without_bodies, &mut facts_only, &mut facts_lean, &mut focused, &mut premised].into_iter().flatten().for_each(sorted);
         Ok(Query {
+            sorts_end,
+            inst_syms,
             text,
             lemmas,
             model_defs,
@@ -8359,6 +8357,34 @@ fn drop_members(x: Sx, changed: &mut bool) -> Sx {
         _ => return Sx::List(items),
     };
     Sx::List(items.into_iter().enumerate().map(|(k, y)| if positive(k) { drop_members(y, changed) } else { y }).collect())
+}
+
+/// `t` with a constant of each instance of a parametric datatype (a tuple
+/// too) among `inst` it needs, declared after its datatypes (which end at
+/// `sorts_end`). Z3 instantiates a parametric datatype at a sort only once
+/// the sort is written: its recognizers, fields and constructor at
+/// `(Option s)` reached only through another datatype's field (a
+/// dictionary's `s -> Option s`) are unknown without it, or ambiguous once
+/// two other instances could be meant (`(s, s)` beside `(Int, s)` and
+/// `(Bool, s)`, all with a second part of `s`). Qualifying the symbol
+/// (`as`) can't help: it names the result's sort, not the argument's, and
+/// Z3 has no instance to pick. So each such sort not written before its
+/// datatype's first use is declared; the rest of the text is unchanged.
+/// Decided on each text Z3 is given, as a lighter one can leave out the
+/// line that writes the sort in the full one.
+fn with_inst_sorts(t: &str, sorts_end: usize, inst: &[(usize, String, Vec<String>)]) -> String {
+    let uses = &t[sorts_end..];
+    let mut written = String::new();
+    for (k, r, syms) in inst {
+        let first_use = syms.iter().filter_map(|f| uses.find(&format!("({f} "))).min();
+        if first_use.is_some_and(|u| uses.find(r.as_str()).is_none_or(|w| w > u)) {
+            written += &format!("(declare-const |sort#{k}| {r})\n");
+        }
+    }
+    if written.is_empty() {
+        return t.to_string();
+    }
+    format!("{}{written}{uses}", &t[..sorts_end])
 }
 
 /// `t` without the membership predicates among `doms` that only ground
