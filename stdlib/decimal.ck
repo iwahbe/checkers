@@ -391,9 +391,8 @@ lemma digits_places r f m n post : r~Nat, f~Nat, r < math.pow 10 f, m~Int, n~Nat
             let w = (places (r % p) (f - 1)).bytes
             have (places r f).bytes ++ post == c ++ w ++ post
             have array.uncons_slice (c ++ w ++ post)
-            have array.slice_append c (w ++ post) b""
             have (c ++ w ++ post)[0] == '0' + r / p
-            have array.slice (c ++ w ++ post) 1 (len (c ++ w ++ post)) == w ++ post
+            have array.ext (array.slice (c ++ w ++ post) 1 (len (c ++ w ++ post))) (w ++ post)
             # One step at a time: the arithmetic apart, then equalities.
             let k = m * 10 + r / p
             have digits (c ++ w ++ post) m n == digits (w ++ post) k (n + 1)

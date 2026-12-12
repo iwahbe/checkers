@@ -3,7 +3,7 @@ module std.string
 
 import std.core (Bool, Char, Int, Nat, Option, Ord, Result, not, size)
 import std.seq (Seq, len, uncons)
-import std.collection.array (Bytes, array_slice)
+import std.collection.array (Bytes, slice)
 import std.collection.array
 import std.char
 import std.collection.list (List)
@@ -67,7 +67,7 @@ instance Seq String
 
 # What is left of `s` after its first `n` characters.
 fn string_drop n s -> r : n~Nat, s~String, n <= len s, r~String, len r.bytes <= len s.bytes, len r + n == len s,
-                          r.bytes == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
+                          r.bytes == slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
     decreasing len s.bytes
     if n == 0 or len s.bytes == 0
         s
@@ -75,13 +75,13 @@ fn string_drop n s -> r : n~Nat, s~String, n <= len s, r~String, len r.bytes <= 
         let t = string_rest s
         let r = string_drop (n - 1) t
         # What is left of what is left of `s` is what is left of `s`.
-        have array_slice t.bytes (len t.bytes - len r.bytes) (len t.bytes) == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
+        have slice t.bytes (len t.bytes - len r.bytes) (len t.bytes) == slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
         r
 
 # The first `k` bytes of `s`, sharing them: a run-time error unless a
 # character starts at `k` (or `k` is the end).
 fn string_prefix s k -> r : s~String, k~Nat, k <= len s.bytes, r~String, len r.bytes == k,
-                            r.bytes == array_slice s.bytes 0 k
+                            r.bytes == slice s.bytes 0 k
     __builtin
 
 # A non-empty string's first character.
@@ -91,7 +91,7 @@ fn string_first s -> c : s~String, len s.bytes > 0, c~Char
 # All but a non-empty string's first character: a slice sharing its bytes.
 fn string_rest s -> r : s~String, len s.bytes > 0, r~String,
                         len r.bytes < len s.bytes, len r + 1 == len s,
-                        r.bytes == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
+                        r.bytes == slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
     __builtin
 
 check list.from "ab" == [c'a', c'b']

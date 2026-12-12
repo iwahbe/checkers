@@ -15,7 +15,6 @@ pub const TABLE: &[Builtin] = &[
     ("std.collection.array.init", "ckb_array_init", ckb_array_init),
     ("std.collection.array.map", "ckb_array_map", ckb_array_map),
     ("std.collection.array.array_rest", "ckb_array_rest", ckb_array_rest),
-    ("std.collection.array.array_slice", "ckb_array_slice_of", ckb_array_slice_of),
 ];
 
 builtin!(ckb_array_repeat, |a| array::repeat(Layout::of_word(a[0]), count(a[1]), a[2]));
@@ -47,7 +46,3 @@ builtin!(ckb_array_map, |a| {
 // storage (`Seq`'s instance for arrays, #169); an unshared slice moved
 // forward in place (`OWNING`).
 builtin!(ckb_array_rest, |a| crate::array::advance(a[1], 1));
-
-// Elements `i` to `j` of an array: a slice sharing its storage (`Seq`'s
-// `span` for arrays).
-builtin!(ckb_array_slice_of, |a| crate::array::slice(a[1], n(a[2]), n(a[3])));

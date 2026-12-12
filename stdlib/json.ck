@@ -692,7 +692,6 @@ lemma uncons_one a rest : a~Bytes, len a == 1, rest~Bytes
     ensures Seq.uncons (a ++ rest) == Some (a[0], rest)
     proof
         have array.uncons_slice (a ++ rest)
-        have array.slice_append a rest b""
 
 # Taking `len a` bytes off `a ++ b` leaves `b`.
 lemma skip_append a b : a~Bytes, len a > 0, b~Bytes
