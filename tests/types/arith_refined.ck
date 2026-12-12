@@ -4,7 +4,7 @@
 # though `h [127]` is 1.
 module arith_refined
 
-import std.list
+import std.collection.list
 
 fn h xs -> r : xs~List I8, r~Nat, r == 0
     let ys = list.map (\x -> x + 1) xs

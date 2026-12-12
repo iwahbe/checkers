@@ -2,7 +2,7 @@
 # the operands' bounds give, so what flows through inferred types keeps it.
 module ranges
 
-import std.list
+import std.collection.list
 
 # `x + 1` is in `1 … 256`, so the mapped list's elements are too: proven.
 fn bounded xs -> r : xs~List U8, r~Bool, r == True

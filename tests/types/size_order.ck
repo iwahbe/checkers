@@ -4,7 +4,7 @@ module size_order
 # shorter one, a value of a recursive type more than its parts of that
 # type, a record the sum of its fields', a number its distance from zero.
 
-import std.array
+import std.collection.array
 
 export enum Tree
     Leaf

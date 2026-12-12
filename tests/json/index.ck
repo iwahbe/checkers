@@ -2,7 +2,7 @@ module index
 
 # Names in the index (§15.5): declarations, parameters, `let`, lambdas,
 # patterns, constructors, record fields, qualified names.
-import std.list
+import std.collection.list
 
 record Point
     x~Nat

@@ -5,7 +5,7 @@ module own_known_fact
 # is below `size 256`, which is 256, so it is a `U8`. The body of `size`
 # calls a sealed function, so the prover doesn't see its value otherwise.
 
-import std.array
+import std.collection.array
 
 fn size k -> r : k~Nat, r~Nat
     count 7 (array.repeat k 7)

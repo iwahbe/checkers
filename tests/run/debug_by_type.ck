@@ -6,8 +6,9 @@ module debug_by_type
 # the type comes from a dictionary, a type constructor parameter, an
 # earlier field or a value the type is applied to.
 
-import std.array
+import std.collection.array
 import std.bag
+import std.collection.list
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
@@ -76,7 +77,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (shown_in (Some "x")) t
         terminal.print_line (debug (ByField True "y", ByField False 2)) t
         terminal.print_line (debug [by_param]) t
-        terminal.print_line (shown (bag.of ["a", "b", "a"])) t
+        terminal.print_line (shown (list.bag ["a", "b", "a"])) t
         pure Success
 
 check shown (Box (Meters 2)) == "Box (Meters 2)" and twice "a" == "[\"a\", \"a\"]"

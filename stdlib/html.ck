@@ -1,8 +1,10 @@
 # html.ck — HTML's escaping and its named character references.
 module std.html
 
-import std.core (Bool, Char, Nat, Option, String, all, le, len)
-import std.array
+import std.core (Bool, Char, Nat, Option, le)
+import std.seq (all, len)
+import std.string (String)
+import std.collection.array
 import std.string
 
 # `s` with `&`, `<`, `>` and `"` written as character references, so it

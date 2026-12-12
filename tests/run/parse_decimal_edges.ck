@@ -6,7 +6,7 @@ module parse_decimal_edges
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
-import std.list
+import std.collection.list
 import std.decimal (Decimal, DecimalError)
 import std.parse (Parsable)
 import std.string (debug)

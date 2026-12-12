@@ -1,6 +1,6 @@
 module refined_fn_generic_pre_named
 
-import std.list
+import std.collection.list
 
 # A function type's precondition may call a generic function: its type
 # argument is not a use of the named result, so the predicate is still a

@@ -876,7 +876,7 @@ impl<'a, 'g> Lowerer<'a, 'g> {
             let full = format!("{}.{}", info.module, info.name);
             let shape = match checkers_rt::builtins::symbol(&full) {
                 Some(sym) => {
-                    // Kept: what isn't erased, and for `std.array`'s builtins,
+                    // Kept: what isn't erased, and for `std.collection.array`'s builtins,
                     // the type parameters, as layouts (#624).
                     let types = checkers_rt::builtins::keeps_types(&full);
                     let mut keep = Vec::new();

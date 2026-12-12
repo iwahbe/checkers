@@ -26,15 +26,24 @@ fn scratch(name: &str) -> (PathBuf, PathBuf) {
     let (std_dir, prog) = (dir.join("std"), dir.join("prog"));
     std::fs::create_dir_all(&std_dir).unwrap();
     std::fs::create_dir_all(&prog).unwrap();
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib");
+    copy_std(&Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib"), &std_dir);
+    (std_dir, prog)
+}
+
+/// The standard library's files under `src`, its subdirectories too
+/// (`collection/`), copied to `to`.
+fn copy_std(src: &Path, to: &Path) {
     for e in std::fs::read_dir(src).unwrap() {
         let e = e.unwrap();
-        // Not `.checkers/`, the cache a check of a file here leaves (#591).
-        if e.path().is_file() {
-            std::fs::copy(e.path(), std_dir.join(e.file_name())).unwrap();
+        let path = e.path();
+        if path.is_file() {
+            std::fs::copy(&path, to.join(e.file_name())).unwrap();
+        } else if path.is_dir() && !e.file_name().to_string_lossy().starts_with('.') {
+            // Not `.checkers/`, the cache a check of a file here leaves (#591).
+            std::fs::create_dir_all(to.join(e.file_name())).unwrap();
+            copy_std(&path, &to.join(e.file_name()));
         }
     }
-    (std_dir, prog)
 }
 
 fn append(path: &Path, more: &str) {
@@ -46,8 +55,8 @@ fn append(path: &Path, more: &str) {
 #[test]
 fn edits_take_effect_without_rebuilding() {
     let (std_dir, prog) = scratch("edit");
-    append(&std_dir.join("list.ck"), "\nexport fn second xs -> n : xs~List Nat, n~Nat\n    match xs\n        _ :: y :: _ -> y\n        _           -> 0\n");
-    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.list\n\ncheck list.second [1, 2, 3] == 2\n").unwrap();
+    append(&std_dir.join("collection").join("list.ck"), "\nexport fn second xs -> n : xs~List Nat, n~Nat\n    match xs\n        _ :: y :: _ -> y\n        _           -> 0\n");
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.collection.list\n\ncheck list.second [1, 2, 3] == 2\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(text(&out.stderr), "p.ck: 0 errors, 0 warnings\n");
@@ -134,8 +143,8 @@ fn checking_a_standard_library_file() {
 #[test]
 fn a_standard_library_file_reports_once() {
     let (std_dir, prog) = scratch("once");
-    append(&std_dir.join("list.ck"), "\ncheck sort [2, 1] == [2, 1]\n\nfn bigger n -> m : n~Nat, m~Nat, m > n\n    n\n");
-    let out = ckc(&std_dir, &prog, &["check", std_dir.join("list.ck").to_str().unwrap()]);
+    append(&std_dir.join("collection").join("list.ck"), "\ncheck sort [2, 1] == [2, 1]\n\nfn bigger n -> m : n~Nat, m~Nat, m > n\n    n\n");
+    let out = ckc(&std_dir, &prog, &["check", std_dir.join("collection").join("list.ck").to_str().unwrap()]);
     let err = text(&out.stderr);
     assert_eq!(err.matches("error[E0260]").count(), 1, "{err}");
     assert_eq!(err.matches("error[E0450]").count(), 1, "{err}");
@@ -148,8 +157,8 @@ fn a_standard_library_file_reports_once() {
 #[test]
 fn a_standard_library_partial_function() {
     let (std_dir, prog) = scratch("partial");
-    append(&std_dir.join("list.ck"), "\nexport partial fn down n -> r : n~Nat, r~Nat\n    if n == 0 then 0 else down (n - 1)\n");
-    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.list\n\nfn total n -> r : n~Nat, r~Nat\n    list.down n\n").unwrap();
+    append(&std_dir.join("collection").join("list.ck"), "\nexport partial fn down n -> r : n~Nat, r~Nat\n    if n == 0 then 0 else down (n - 1)\n");
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.collection.list\n\nfn total n -> r : n~Nat, r~Nat\n    list.down n\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
@@ -323,7 +332,7 @@ fn an_internal_module_is_not_listed_outside_std() {
         "{err}"
     );
     assert!(err.contains("error[E0220]: unknown module `std.nothing`"), "{err}");
-    assert!(err.contains("std.set, std.shows,"), "{err}");
+    assert!(err.contains("std.seq, std.shows,"), "{err}");
     assert!(!err.contains("std.hidden,"), "{err}");
     assert!(err.contains("p.ck: 2 errors, 0 warnings"), "{err}");
 

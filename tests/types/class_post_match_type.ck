@@ -4,8 +4,8 @@ module class_post_match_type
 # type, at instances for a list, an array and a record, and in a generic
 # recursive caller.
 
-import std.array
-import std.list
+import std.collection.array
+import std.collection.list
 
 class Seq s
     type Elem

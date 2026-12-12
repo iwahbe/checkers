@@ -7,7 +7,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 import std.string (Display, display, format)
-import std.list
+import std.collection.list
 
 record Money
     cents~Int

@@ -4,7 +4,7 @@ module class_alias_value
 # gives the alias's values is checked where the value is called, with that
 # call's facts, or against the function type it is passed as.
 
-import std.list
+import std.collection.list
 
 class Make t
     fn make u -> r : u~Int, r~t

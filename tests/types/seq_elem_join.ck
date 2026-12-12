@@ -1,7 +1,7 @@
 module seq_elem_join
 
-import std.array
-import std.list
+import std.collection.array
+import std.collection.list
 
 # A class's type is the instance's once the instance is known: a
 # sequence's element type, `Seq.Elem (List ?)`, is the list's. A call on a

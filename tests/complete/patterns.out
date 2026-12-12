@@ -1,10 +1,10 @@
 == line 4, column 12
 replaces 4:12-4:12
   actor              module          
-  array              module          
   bag                module          
   bytes              module          
   char               module          
+  collection         module          
   core               module          
   cown               module          
   decimal            module          
@@ -16,8 +16,6 @@ replaces 4:12-4:12
   html               module          
   io                 module          
   json               module          
-  list               module          
-  map                module          
   markdown           module          
   math               module          
   monad              module          
@@ -25,7 +23,7 @@ replaces 4:12-4:12
   parse              module          
   prelude            module          
   proc               module          
-  set                module          
+  seq                module          
   string             module          
   system             module          
   terminal           module          
@@ -42,6 +40,7 @@ replaces 14:9-14:9
   None               constructor     None  (of `Option`)
   Ok                 constructor     Ok x : x~a  (of `Result`)
   Some               constructor     Some x : x~a  (of `Option`)
+  Split              constructor     export record Split s : Seq s  (documented)
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
   View               constructor     export record View s  (documented)

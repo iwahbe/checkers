@@ -234,7 +234,7 @@ impl Elab {
             return;
         }
         let ExprKind::App(_, arg) = &scrut.kind else { return };
-        let Some(Sym::Def(uncons)) = self.modules.get("std.core").and_then(|m| m.values.get("uncons").copied()) else { return };
+        let Some(Sym::Def(uncons)) = self.modules.get("std.seq").and_then(|m| m.values.get("uncons").copied()) else { return };
         if !matches!(st.head(), Tm::Def(d) if *d == uncons) {
             return;
         }
@@ -1123,7 +1123,7 @@ impl Elab {
                     if matches!(pat.kind, PatKind::List(_) | PatKind::Cons(..)) {
                         d = d.with_help(format!(
                             "`[]` and `x :: rest` take apart a list, or a value of a type with a `{}` instance; `{shown}` has none",
-                            self.std_named("std.core", "Seq")
+                            self.prelude_named("Seq")
                         ));
                     }
                     self.pat_err(d);

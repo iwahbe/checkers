@@ -7,7 +7,7 @@ module string_seq
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
-import std.array
+import std.collection.array
 import std.string (debug, from_utf8)
 
 fn by_match s -> r : s~String, r~List (Char, String)

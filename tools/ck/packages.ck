@@ -13,8 +13,8 @@ import std.proc
 import std.string (debug)
 import std.string
 import std.bytes
-import std.list (reverse)
-import std.list
+import std.collection.list (reverse)
+import std.collection.list
 import ck.manifest (Version, Source, Git, Path, Dep, Manifest, Locked, Pinned, PinnedGit, PinnedPath, PackageName)
 
 # What resolving needs.
@@ -71,7 +71,7 @@ fn absolute s : s~String
 internal partial fn join base d -> r : base~String, d~String, r~String
     let whole = if absolute d then d else base ++ "/" ++ d
     let parts = tidy (split (string.bytes whole) 0 0 []) []
-    let body = list.join "/" parts
+    let body = string.join "/" parts
     if absolute whole then "/" ++ body else if body == "" then "." else body
 
 # ── Running programs ─────────────────────────────────────────────────────────
@@ -543,7 +543,7 @@ partial fn package_flags ps -> r : ps~List Package, r~List String
 fn uses_flag name uses -> r : name~String, uses~List PackageName, r~List String
     match uses
         [] -> []
-        _  -> ["--uses", name ++ "=" ++ list.join "," uses]
+        _  -> ["--uses", name ++ "=" ++ string.join "," uses]
 
 # The flags that tell `ckc` about the build's packages (#608).
 internal partial fn flags b -> r : b~Build, r~List String

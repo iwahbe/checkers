@@ -2,4 +2,4 @@
 module imports
 
 import std.system (Sy‸)
-import std.list (sort, ‸)
+import std.collection.list (sort, ‸)

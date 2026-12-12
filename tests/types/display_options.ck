@@ -4,7 +4,7 @@ module display_options
 # accepted for it, alone and combined, and an option of another type is
 # a type error at the option, in a call and in a template's hole.
 
-import std.list
+import std.collection.list
 import std.string (Display, display, format, Hex)
 
 record Money

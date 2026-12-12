@@ -56,7 +56,7 @@ pub enum PlaceKind {
     Pattern,
     /// A module path after `import`, with the parts before the cursor.
     Import(Vec<String>),
-    /// A name in an import's list: `import std.list (so‸`, the module's path.
+    /// A name in an import's list: `import std.collection.list (so‸`, the module's path.
     ImportItem(Vec<String>),
     /// A lemma's body before `ensures`.
     LemmaBody,

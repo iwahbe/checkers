@@ -511,7 +511,7 @@ pub fn concat_own(a: W, b: W) -> W {
 
 /// `a` (borrowed) with element `i` (in bounds) replaced by `x` (borrowed).
 /// In place if `a` has no other reference and can hold `x`: the caller must
-/// then own `a` (`std.array.set` is called through its wrapper, which does).
+/// then own `a` (`std.collection.array.set` is called through its wrapper, which does).
 pub fn set(a: W, i: usize, x: W) -> W {
     let l = layout(a);
     // A slice's elements are its array's, which others may see.

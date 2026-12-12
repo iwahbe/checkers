@@ -3,7 +3,7 @@ module refined_args
 # #554: refinements inside type arguments are checked.
 # Expected: an error on each line marked `error`, none elsewhere.
 
-import std.list
+import std.collection.list
 
 type Small = n~Nat, n < 10
 

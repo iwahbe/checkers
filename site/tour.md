@@ -71,7 +71,7 @@ A `match` covers the values that can reach it: here the precondition rules out `
 ```checkers
 module sort
 
-import std.list (sorted, perm)
+import std.collection.list (sorted, perm)
 
 # The first element, or `d` for an empty list.
 fn first_or d xs -> r : d~Int, xs~List Int, r~Int
@@ -106,7 +106,7 @@ An insertion sort whose result is proven sorted and a permutation of its input. 
 ```checkers
 module sorting
 
-import std.list (sorted)
+import std.collection.list (sorted)
 import sort (sort)
 
 export lemma sort_twice xs : xs~List Int
@@ -120,7 +120,7 @@ export lemma sort_twice xs : xs~List Int
 ```checkers
 module versions
 
-import std.list (sort, sort_by)
+import std.collection.list (sort, sort_by)
 
 record Version
     major~Nat
@@ -149,7 +149,7 @@ check larger "fig" "apple" == "fig"
 check sort_by (\x y -> x >= y) [2, 3, 1] == [3, 2, 1]
 ```
 
-A class lists functions and lemmas; an instance gives the functions for one type and proves the lemmas (or Z3 does). A function generic over the class (`Ord a`) gets them where it is called, for the caller's type. The prelude's `Ord` has instances for numbers, `Bool`, `String`, `List` and `Option`; `std.list` sorts by it (`sort`), by a key (`sort_as`), or by a comparison (`sort_by`), each proved to give a sorted permutation.
+A class lists functions and lemmas; an instance gives the functions for one type and proves the lemmas (or Z3 does). A function generic over the class (`Ord a`) gets them where it is called, for the caller's type. The prelude's `Ord` has instances for numbers, `Bool`, `String`, `List` and `Option`; `std.collection.list` sorts by it (`sort`), by a key (`sort_as`), or by a comparison (`sort_by`), each proved to give a sorted permutation.
 
 ## What a proof rests on
 
@@ -209,7 +209,7 @@ A behaviour can name several cowns and gets them all at once, so there are no lo
 
 ## Modules and packages
 
-A file is a module (`module name`); `import std.list (sorted)` brings names in. `export` makes a declaration visible, `internal` only to the other modules of its package; `export abstract` hides a type's constructors, so its invariants are the module's to keep. A package is a directory with a `checkers.json` naming its dependencies (git repositories, by tag); `checkers run` fetches them and records exact versions in `checkers.lock`.
+A file is a module (`module name`); `import std.collection.list (sorted)` brings names in. `export` makes a declaration visible, `internal` only to the other modules of its package; `export abstract` hides a type's constructors, so its invariants are the module's to keep. A package is a directory with a `checkers.json` naming its dependencies (git repositories, by tag); `checkers run` fetches them and records exact versions in `checkers.lock`.
 
 ## Tools
 

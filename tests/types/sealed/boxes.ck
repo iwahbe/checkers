@@ -2,7 +2,7 @@
 # signatures say.
 module sealed.boxes
 
-import std.list
+import std.collection.list
 
 export record Box a
     item~a

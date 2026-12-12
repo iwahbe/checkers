@@ -11,7 +11,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.string (debug)
 import std.terminal (Term)
-import std.array
+import std.collection.array
 import std.math
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode

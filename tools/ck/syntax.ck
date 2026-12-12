@@ -5,8 +5,8 @@
 module ck.syntax
 
 import std.bytes
-import std.list (reverse)
-import std.list
+import std.collection.list (reverse)
+import std.collection.list
 
 # ── Tokens ───────────────────────────────────────────────────────────────────
 

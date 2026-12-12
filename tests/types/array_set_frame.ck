@@ -1,6 +1,6 @@
 module array_set_frame
 
-import std.array
+import std.collection.array
 
 # `set` changes element `i` and no other.
 fn set_first xs -> r : xs~Array Nat, len xs >= 2, r~Array Nat, r[1] == xs[1]

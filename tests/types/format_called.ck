@@ -4,7 +4,7 @@ module format_called
 # whose result has a `Template` instance, `format` or a program's own. A
 # type error at the call, or at its first argument, says it is a tag.
 
-import std.list
+import std.collection.list
 import std.string (Template, Hole, format)
 
 record Page

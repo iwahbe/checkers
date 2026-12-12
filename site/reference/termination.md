@@ -24,7 +24,7 @@ Recursion through a container counts as structural when the function it goes thr
 Where that function's body is visible, as it is for proofs (in the same module, or exported `transparent`), its body shows it: every use of its function parameter is a call on a part of the list, or passes the parameter on to a function that keeps the same promise.
 
 ```checkers
-import std.list
+import std.collection.list
 
 enum Rose
     Rose label kids : label~String, kids~List Rose
@@ -47,7 +47,7 @@ fn labelled r -> b : r~Rose, b~Bool
 A sealed function of another module makes the promise in its signature instead, so that changing its body never breaks an importer: its function parameter's precondition says the argument is in the container, as `list.all`'s `p~(x~a -> Bool, contains xs x)` does (`list.all` is exported `transparent`, and makes the promise anyway). Any membership works, `contains` or a container's own, as long as its body is visible (in the same module, or exported `transparent`) and shows it is true only of something equal to a part of the container. The function's body must keep the promise, which is proved like any precondition.
 
 ```checkers
-import std.list
+import std.collection.list
 
 export fn each xs p -> r : xs~List a, p~(x~a -> Bool, contains xs x), r~Bool
     match xs

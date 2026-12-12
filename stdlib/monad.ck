@@ -4,7 +4,9 @@
 # `map2`, `traverse`, `sequence` and `bind` without an import.
 module std.monad
 
-import std.core (Functor, List, Option, Result, Seq, fmap, size, the)
+import std.core (Functor, Option, Result, fmap, size, the)
+import std.seq (Seq)
+import std.collection.list (List)
 
 # A type constructor whose values are computations giving a value, run one
 # after another: `pure x` gives `x` and does nothing else, and `map2 g fa

@@ -1,7 +1,9 @@
 # proc.ck — running other programs (SPEC §8.1, §8.4).
 module std.proc
 
-import std.core (Bytes, List, Nat, Result, Unit)
+import std.core (Nat, Result, Unit)
+import std.collection.list (List)
+import std.collection.array (Bytes)
 import std.io (Io)
 import std.system (Proc)
 import std.files (IoError, File)

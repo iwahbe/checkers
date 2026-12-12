@@ -1,6 +1,6 @@
 module eq_functions
 
-import std.list
+import std.collection.list
 import std.terminal (Term)
 import std.cown (Cown)
 import std.system (System)

@@ -3,7 +3,7 @@ module higher_order
 # The prover specializes a function that takes a function argument when the
 # argument is known: a top-level function or a lambda without free variables.
 
-import std.list (map)
+import std.collection.list (map)
 
 fn double x -> y : x~Int, y~Int
     2 * x

@@ -7,8 +7,8 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
-import std.array
-import std.list
+import std.collection.array
+import std.collection.list
 import std.hint (blackbox)
 
 fn line n term : n~Int, term~Term

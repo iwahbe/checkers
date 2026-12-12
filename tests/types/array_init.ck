@@ -2,7 +2,7 @@
 # callback may index arrays of length `n` without checking.
 module array_init
 
-import std.array
+import std.collection.array
 
 # Each index is below `len xs`.
 fn copy xs -> ys : xs~Array Nat, ys~Array Nat, len ys == len xs

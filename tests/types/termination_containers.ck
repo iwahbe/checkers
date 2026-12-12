@@ -2,7 +2,7 @@
 # elements of a list: promised in its signature, or shown by its body.
 module termination_containers
 
-import std.list
+import std.collection.list
 
 enum Tree
     Leaf

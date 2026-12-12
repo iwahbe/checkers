@@ -1,7 +1,7 @@
 module class_type_pred
 
-import std.list (map)
-import std.list
+import std.collection.list (map)
+import std.collection.list
 
 # A class's type may have predicates (`type Unit : u~Unit, code s u < 256`),
 # about its values through the class's functions: each instance's type must

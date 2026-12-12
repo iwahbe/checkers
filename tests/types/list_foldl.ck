@@ -5,8 +5,8 @@ module list_foldl
 # know its value on `[]` and on `x :: rest`, and reason about it by
 # induction.
 
-import std.array
-import std.list
+import std.collection.array
+import std.collection.list
 
 fn total xs -> r : xs~List Int, r~Int
     list.foldl (\acc x -> acc + x) 0 xs

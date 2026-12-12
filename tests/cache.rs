@@ -269,14 +269,14 @@ fn proved_on_demand_once() {
     let dir = scratch("early");
     std::fs::write(
         dir.join("early.ck"),
-        "module early\n\nimport std.array\n\nfn size k -> r : k~Nat, r~Int\n    let n = count 7 (array.repeat k 7)\n    if n >= 1 then count 7 (array.repeat (n - 1) 7) - 3 else 0\n\nlet SIZE = size 9\n\nfn by_constant k -> r : k~Int, r~Nat\n    if k < 0 then SIZE else 0\n",
+        "module early\n\nimport std.collection.array\n\nfn size k -> r : k~Nat, r~Int\n    let n = count 7 (array.repeat k 7)\n    if n >= 1 then count 7 (array.repeat (n - 1) 7) - 3 else 0\n\nlet SIZE = size 9\n\nfn by_constant k -> r : k~Int, r~Nat\n    if k < 0 then SIZE else 0\n",
     )
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ckc")).args(["check", "--no-cache", "early.ck"]).env("CHECKERS_SMT_DUMP", "1").current_dir(&dir).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
     let dump = String::from_utf8_lossy(&out.stderr);
-    // `(n - 1)`, at bytes 142 to 149.
-    assert_eq!(dump.lines().filter(|l| l.starts_with(";; ── NatSub at Span { start: 142,")).count(), 1, "asked once:\n{dump}");
+    // `(n - 1)`, at bytes 153 to 160.
+    assert_eq!(dump.lines().filter(|l| l.starts_with(";; ── NatSub at Span { start: 153,")).count(), 1, "asked once:\n{dump}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

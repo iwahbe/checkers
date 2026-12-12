@@ -1,6 +1,6 @@
 module smt_well_founded
 
-import std.array
+import std.collection.array
 
 # Types whose values reach the type again only through an array or a
 # function. Each has values (an empty array, a function from an empty type),

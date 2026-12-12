@@ -8,14 +8,18 @@ replaces 4:20-4:22
   Proc               type            export abstract enum Proc  (documented)
   Success            constructor     Success  (of `ExitCode`)
   System             constructor     export record System  (documented)
-== line 5, column 24
-replaces 5:24-5:24
+== line 5, column 35
+replaces 5:35-5:35
+  Cons               constructor     Cons x xs : x~a, xs~List a  (of `List`)
+  List               type            export enum List a : a~Type  (documented)
+  Nil                constructor     Nil  (of `List`)
   all                function        export transparent fn all p xs -> r : p~(x~a -> Bool, contains xs x), xs~List a, r~Bool  (documented)
   all_any            lemma           export lemma all_any p xs : p~(x~a -> Bool, contains xs x), xs~List a  (documented)
   any                function        export transparent fn any p xs -> r : p~(x~a -> Bool, contains xs x), xs~List a, r~Bool  (documented)
   any_all            lemma           export lemma any_all p xs : p~(x~a -> Bool, contains xs x), xs~List a  (documented)
   append_assoc       lemma           export lemma append_assoc xs ys zs : xs~List a, ys~List a, zs~List a  (documented)
   append_nil         lemma           export lemma append_nil xs : xs~List a  (documented)
+  bag                function        export fn bag xs -> b : Eq a, xs~List a, b~Bag a  (documented)
   bag_append         lemma           export lemma bag_append xs ys : xs~List a, ys~List a  (documented)
   contains_append    lemma           export lemma contains_append xs ys y : xs~List a, ys~List a, y~a  (documented)
   contains_reverse   lemma           export lemma contains_reverse xs y : xs~List a, y~a  (documented)
@@ -30,7 +34,6 @@ replaces 5:24-5:24
   head               function        export transparent fn head xs -> r : xs~List a, r~Option a  (documented)
   head_drop          lemma           export lemma head_drop i xs : i~Nat, xs~List a  (documented)
   head_drop_map      lemma           export lemma head_drop_map f i xs : f~(a -> b), i~Nat, xs~List a  (documented)
-  join               function        export transparent fn join sep parts -> s : sep~String, parts~List String, s~String  (documented)
   keys               function        export transparent fn keys pairs -> ks : pairs~List (k, v), ks~List k  (documented)
   keys_append        lemma           export lemma keys_append xs ys : xs~List (k, v), ys~List (k, v)  (documented)
   keys_reverse       lemma           export lemma keys_reverse ps : ps~List (k, v)  (documented)

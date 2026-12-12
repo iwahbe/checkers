@@ -4,7 +4,7 @@ module seq_patterns
 # instance: a clause `Seq s`, arrays, bytes and strings. No `decreasing`:
 # the guessed measure is the sequence's size.
 
-import std.array
+import std.collection.array
 
 fn count xs -> n : Seq s, xs~s, n~Nat
     match xs
@@ -62,7 +62,7 @@ fn len_list xs -> n : xs~List a, n~Nat
         _ :: rest -> 1 + len_list rest
 
 # At a known instance the prover sees its `uncons`: a non-empty array has
-# no `[]` case, and `std.array` says what the rest is.
+# no `[]` case, and `std.collection.array` says what the rest is.
 fn rest_slice xs -> r : xs~Array Int, len xs > 0, r~Bool, r
     match xs
         _ :: rest ->

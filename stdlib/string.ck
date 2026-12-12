@@ -1,11 +1,120 @@
 # string.ck — UTF-8 strings.
 module std.string
 
-import std.core (Bool, Bytes, Char, Int, List, Nat, Option, Result, Seq, String, len, not)
-import std.array
+import std.core (Bool, Char, Int, Nat, Option, Ord, Result, not, size)
+import std.seq (Seq, len, uncons)
+import std.collection.array (Bytes, array_slice)
+import std.collection.array
 import std.char
-import std.list
+import std.collection.list (List)
+import std.collection.list
 import std.parse (Parsable, Token, consumed, suffix, suffix_refl, suffix_size, token)
+
+# Text: immutable bytes that are valid UTF-8. A string is stored as its
+# bytes, so `s.bytes` costs nothing, and the prover sees it as them.
+export record String
+    bytes~Bytes, valid_utf8 bytes
+
+# Whether `b` is well-formed UTF-8 (RFC 3629): no overlong forms, no
+# surrogates, nothing above U+10FFFF.
+export fn valid_utf8 b -> r : b~Bytes, r~Bool
+    __builtin
+
+check valid_utf8 b"h\xE2\x82\xAC" and valid_utf8 b""
+check not (valid_utf8 b"\xC0\x80") and not (valid_utf8 b"\xED\xA0\x80") and not (valid_utf8 b"\x80")
+
+# Strings by their characters' scalar values, which is the order of their
+# UTF-8 bytes.
+instance Ord String
+    transparent fn le x y
+        string_le x y
+    lemma trans x y z
+        proof
+            __builtin
+    lemma total x y
+        proof
+            __builtin
+    lemma antisym x y
+        proof
+            __builtin
+
+# By characters. Its pieces are strings sharing its bytes.
+instance Seq String
+    type Elem = Char
+    type Piece = String
+    transparent fn uncons s
+        if builtin_len s.bytes == 0 then None else Some (string_first s, string_rest s)
+    transparent fn len s
+        builtin_len s
+    lemma len_uncons s
+        proof
+            if builtin_len s.bytes == 0
+                auto
+            else
+                have len (string_rest s) + 1 == builtin_len s
+    # The class's promises, and that the pieces' bytes are the string's:
+    # proved here once, so a caller has it rather than proving it again
+    # from the slices `string_prefix` and `string_drop` promise.
+    transparent fn split_at n s -> r : n~Nat, s~String, n <= builtin_len s, r~(String, String),
+                                       match r
+                                           (piece, rest) -> size rest <= size s and builtin_len rest + n == builtin_len s and builtin_len piece == n
+                                                            and piece.bytes ++ rest.bytes == s.bytes
+        let rest = string_drop n s
+        let k = builtin_len s.bytes - builtin_len rest.bytes
+        # Its bytes and the rest's are the string's, so their characters are.
+        have (string_prefix s k).bytes ++ rest.bytes == s.bytes
+        (string_prefix s k, rest)
+
+# What is left of `s` after its first `n` characters.
+fn string_drop n s -> r : n~Nat, s~String, n <= len s, r~String, len r.bytes <= len s.bytes, len r + n == len s,
+                          r.bytes == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
+    decreasing len s.bytes
+    if n == 0 or len s.bytes == 0
+        s
+    else
+        let t = string_rest s
+        let r = string_drop (n - 1) t
+        # What is left of what is left of `s` is what is left of `s`.
+        have array_slice t.bytes (len t.bytes - len r.bytes) (len t.bytes) == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
+        r
+
+# The first `k` bytes of `s`, sharing them: a run-time error unless a
+# character starts at `k` (or `k` is the end).
+fn string_prefix s k -> r : s~String, k~Nat, k <= len s.bytes, r~String, len r.bytes == k,
+                            r.bytes == array_slice s.bytes 0 k
+    __builtin
+
+# A non-empty string's first character.
+fn string_first s -> c : s~String, len s.bytes > 0, c~Char
+    __builtin
+
+# All but a non-empty string's first character: a slice sharing its bytes.
+fn string_rest s -> r : s~String, len s.bytes > 0, r~String,
+                        len r.bytes < len s.bytes, len r + 1 == len s,
+                        r.bytes == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
+    __builtin
+
+check list.from "ab" == [c'a', c'b']
+check list.sort ["pear", "apple", "fig"] == ["apple", "fig", "pear"]
+check (array.from ["a", "b", "c"])[0] == "a" and (array.from ["a", "b", "c"])[1] == (array.from ["b", "c"])[0]
+check string_first "€x" == c'€'
+check string_rest "€x" == "x"
+check string_first "a" == c'a'
+check string_rest "a" == ""
+check uncons "" == None
+check uncons "€x" == Some (c'€', "x")
+check string_prefix "€x" 3 == "€"
+
+# Whether `x` comes before `y` by their bytes (`Ord String`).
+fn string_le x y -> r : x~String, y~String, r~Bool
+    __builtin
+
+# The strings with `sep` between each two.
+export transparent fn join sep parts -> s : sep~String, parts~List String, s~String
+    match parts
+        []        -> ""
+        [p]       -> p
+        p :: rest -> p ++ sep ++ join sep rest
 
 # The characters, one after another.
 export fn from_chars cs -> s : cs~List Char, s~String
@@ -60,13 +169,13 @@ export lemma from_chars_chars s : s~String
 
 # `concat` joins the strings with nothing between them.
 export lemma concat_join parts : parts~List String
-    ensures concat parts == list.join "" parts
+    ensures concat parts == join "" parts
     proof
         __builtin
 
 # `concat_map` joins what `f` gives for each character.
 export lemma concat_map_chars f s : f~(Char -> String), s~String
-    ensures concat_map f s == list.join "" (list.map f (chars s))
+    ensures concat_map f s == join "" (list.map f (chars s))
     proof
         have concat_join (list.map f (chars s))
 
@@ -86,8 +195,8 @@ check from_chars [] == "" and from_chars [c'é', c'x'] == from_char c'é' ++ fro
 fn dotted c -> s : c~Char, s~String
     from_char c ++ "."
 
-check concat_map dotted "aé" == list.join "" (list.map dotted (chars "aé"))
-check concat ["ab", "", "c"] == list.join "" ["ab", "", "c"] and concat [] == list.join "" []
+check concat_map dotted "aé" == join "" (list.map dotted (chars "aé"))
+check concat ["ab", "", "c"] == join "" ["ab", "", "c"] and concat [] == join "" []
 check bytes (from_char c'A') == b"A" and bytes (from_char c'\u{80}') == b"\xC2\x80"
 check bytes (from_char c'😀') == b"\xF0\x9F\x98\x80"
 

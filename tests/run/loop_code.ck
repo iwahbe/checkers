@@ -11,7 +11,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
-import std.array
+import std.collection.array
 import std.hint (blackbox)
 
 fn walk xs ys i -> r : xs~Bytes, ys~Bytes, i~Nat, i <= len xs, r~Nat

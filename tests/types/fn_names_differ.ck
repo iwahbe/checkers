@@ -3,7 +3,7 @@ module fn_names_differ
 # Two different lambdas whose texts hash alike in 32 bits are two functions
 # to the prover, not one.
 
-import std.list (map)
+import std.collection.list (map)
 
 fn first xs -> r : xs~List Int, r~Int
     match xs

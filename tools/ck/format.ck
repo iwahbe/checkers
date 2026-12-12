@@ -5,8 +5,8 @@
 module ck.format
 
 import std.bytes
-import std.list (reverse)
-import std.list
+import std.collection.list (reverse)
+import std.collection.list
 import ck.syntax as syntax
 import ck.syntax (Tok, Line, Placed, Role, Kind, SyntaxError, Name, Upper, Number, Literal, Punct, Comment,
                   Blank, Start, Nested, Fresh, Cont, Note)

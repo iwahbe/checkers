@@ -3,7 +3,7 @@ module computed_elem
 # A type argument computed from a local variable (#665): its layout isn't
 # known where the call is compiled, so the value is stored as a word.
 
-import std.array
+import std.collection.array
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
