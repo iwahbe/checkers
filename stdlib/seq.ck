@@ -166,10 +166,12 @@ export fn drop_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~s, size 
 export fn split p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Split s
     Split p xs 1
 
-# The pieces of `rest` between the elements satisfying `sep`: what `split`
-# gives. `left` is 1 while there is a piece left to take off, and 0 once
-# the last one is taken off.
-export record Split s : Seq s
+# The pieces of a sequence between the elements satisfying a predicate:
+# what `split` gives. A program takes its pieces off, as of any sequence
+# (`[]`, `piece :: rest`, `list.from`). It holds the predicate (`sep`), what
+# is left to split (`rest`), and `left`: 1 while there is a piece left to
+# take off, and 0 once the last one is taken off.
+export abstract record Split s : Seq s
     sep~(Seq.Elem s -> Bool)
     rest~s
     left~Nat

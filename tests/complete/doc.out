@@ -30,7 +30,7 @@ replaces 1:68-1:70
   Seq                type            
   Size               type            
   Some               constructor     
-  Split              constructor     
+  Split              type            
   String             constructor     
   Sub                type            
   True               constructor     
