@@ -214,7 +214,7 @@ let PARITY = ints b"" b"(or (= (mod x 2) 0) (= (mod x 2) 1))"
 
 check solved PARITY 100000 == Proved
 check not_out PARITY 0 (worked PARITY 100000) == []
-check worked PARITY 100000 == 3899
+check worked PARITY 100000 == 3903
 # Without `x = y`, `f x` and `f y` are different terms to arithmetic.
 check solved (ints b"(assert (<= (f x) 0))" b"(< (f y) 1)") 10000 == GaveUp Incomplete
 # A rational solution, no integer one (`x` is 1/2): no integer reasoning
@@ -284,15 +284,15 @@ fn upto i n -> r : i~Nat, n~Nat, i <= n, r~List Nat
 # again each round and told from new ones by their hash (`fresh_of`), in 3
 # rounds whatever the size. The work grows with the square of the size, as
 # the search's does for as many clauses of two literals with no datatype
-# at all: 11137, 29648, 90642, 298770 and 1077612 at 25, 50, 100, 200 and
+# at all: 11141, 29652, 90646, 298774 and 1077616 at 25, 50, 100, 200 and
 # 400 (`check [worked (one_class 25) 10000000, …] == []` shows them). It is
 # charged, so a smaller budget runs out rather than running on: with one
 # unit less than it used, the same query runs out.
 let ONE_CLASS = one_class 200
 
 check solved ONE_CLASS 1000000 == Proved
-check worked ONE_CLASS 1000000 == 298770
-check solved ONE_CLASS 298769 == GaveUp OutOfWork
+check worked ONE_CLASS 1000000 == 298774
+check solved ONE_CLASS 298773 == GaveUp OutOfWork
 
 # Running out of work at any point is `OutOfWork`, never `Incomplete`: a
 # selector of a datatype of two constructors, with no tester, at every
@@ -336,11 +336,12 @@ check solved FIVE_LEAVES 100000 == Proved
 check worked FIVE_LEAVES 100000 == 2716
 
 # An equality assigned false between a `let` leaf's application and `y`:
-# `Split` looks its terms up (`lookup_cost`).
+# `Split` looks its terms up (`lookup_cost`), and per term the classes
+# before it (`by_class`).
 let SPLIT_LEAF = ints (b"(assert (<= " ++ let_leaf 1 ++ b" y))(assert (<= y " ++ let_leaf 1 ++ b"))") (b"(= " ++ let_leaf 1 ++ b" y)")
 
 check solved SPLIT_LEAF 100000 == Proved
-check worked SPLIT_LEAF 100000 == 1846
+check worked SPLIT_LEAF 100000 == 1850
 
 # A datatype of six constructors: `Shape x 0`, triggered by its tester,
 # counts them (`step_cost`).
@@ -515,7 +516,7 @@ let IMPLIED = ints b"(assert (<= x y))(assert (<= y x))" b"(= (f x) (f y))"
 
 check solved IMPLIED 100000 == Proved
 check not_out IMPLIED 0 (worked IMPLIED 100000) == []
-check worked IMPLIED 100000 == 1221
+check worked IMPLIED 100000 == 1225
 
 # The gate after a round equality ruled out (`seq_len_class_after_conflict`):
 # the refutation's steps are in the order the rounds added them, and the
