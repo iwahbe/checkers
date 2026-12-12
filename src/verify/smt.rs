@@ -55,12 +55,18 @@ enum SeqPart {
 /// A builtin with a meaning of its own in the solver, translated exactly.
 #[derive(Clone, Copy)]
 enum Exact {
-    /// `std.bag.of`: a list's counts, as a recursive definition.
+    /// `std.collection.bag.of` of a list: its counts, as a recursive
+    /// definition over the list datatype, which is what its body
+    /// (`uncons` at `Seq (List a)`) says. Of another sequence, its body.
     BagOf,
-    /// `std.bag.count`: a count read from the bag.
+    /// `std.collection.bag.count`: a count read from the bag.
     BagCount,
-    /// `std.bag.sum`: counts added.
+    /// `std.collection.bag.sum`: counts added.
     BagSum,
+    /// `std.collection.bag.empty`: no counts.
+    BagEmpty,
+    /// `std.collection.bag.add`: one value counted once more.
+    BagAdd,
     /// `std.utf8.encode`, `std.string.bytes`: a string is already its
     /// UTF-8 bytes.
     Bytes,
@@ -79,13 +85,18 @@ enum Exact {
 
 fn exact(e: &Elab, d: DefId) -> Option<Exact> {
     let info = &e.g.defs[d.0 as usize];
+    // `bag.of` has a body, which says what the list's definition does.
+    if (&*info.module, &*info.name) == ("std.collection.bag", "of") {
+        return Some(Exact::BagOf);
+    }
     if info.body.is_some() {
         return None;
     }
     Some(match (&*info.module, &*info.name) {
-        ("std.collection.list", "bag") => Exact::BagOf,
-        ("std.bag", "count") => Exact::BagCount,
-        ("std.bag", "sum") => Exact::BagSum,
+        ("std.collection.bag", "count") => Exact::BagCount,
+        ("std.collection.bag", "sum") => Exact::BagSum,
+        ("std.collection.bag", "empty") => Exact::BagEmpty,
+        ("std.collection.bag", "add") => Exact::BagAdd,
         ("std.utf8", "encode") | ("std.string", "bytes") => Exact::Bytes,
         ("std.collection.array", "array_rest") => Exact::ArrayRest,
         ("std.collection.array", "slice") => Exact::ArraySlice,
@@ -2082,7 +2093,7 @@ impl<'a> Builder<'a> {
 
     fn is_bag(&self, t: TyId) -> bool {
         let ti = &self.e.g.tys[t.0 as usize];
-        &*ti.module == "std.bag" && &*ti.name == "Bag"
+        &*ti.module == "std.collection.bag" && &*ti.name == "Bag"
     }
 
     /// The sort a type term denotes, in `env`.
@@ -6128,7 +6139,8 @@ impl<'a> Builder<'a> {
                     } else if dict {
                         match self.known_fun(env, arg) {
                             Some(k) => Some(k),
-                            None => self.known_dict(env, arg)?,
+                            // A class's function's own: only read (§14).
+                            None => self.known_dict_as(env, arg, dpos == Some(k))?,
                         }
                     } else {
                         self.known_fun(env, arg)
@@ -6210,10 +6222,25 @@ impl<'a> Builder<'a> {
         let rs = self.sort_of(&inner, &t)?;
         // Builtins with a meaning in the solver.
         match exact(self.e, d) {
+            // Of a list, the recursive definition over its datatype; of
+            // any other sequence, its body, as any function's.
             Some(Exact::BagOf) => {
+                if let (Some(Sort::Data(id, ps)), Some(xs)) = (tys.first(), vals.last()) {
+                    if Some(*id) == self.e.g.well_known.list {
+                        let elem = ps.first().cloned().unwrap_or(Sort::Int);
+                        let f = self.ensure_bag_of(&elem)?;
+                        return Ok((format!("({f} {xs})"), Sort::Bag(Box::new(elem))));
+                    }
+                }
+            }
+            Some(Exact::BagEmpty) => {
                 let elem = tys.first().cloned().unwrap_or(Sort::Int);
-                let f = self.ensure_bag_of(&elem)?;
-                return Ok((format!("({f} {})", vals.join(" ")), Sort::Bag(Box::new(elem))));
+                return Ok((format!("((as const (Array {} Int)) 0)", elem.render(self.e)), Sort::Bag(Box::new(elem))));
+            }
+            Some(Exact::BagAdd) => {
+                let elem = tys.first().cloned().unwrap_or(Sort::Int);
+                let (x, b) = (&vals[0], &vals[1]);
+                return Ok((format!("(store {b} {x} (+ (select {b} {x}) 1))"), Sort::Bag(Box::new(elem))));
             }
             Some(Exact::BagCount) => {
                 // A count is a `Nat`, as at a call of any function giving
@@ -7074,7 +7101,16 @@ impl<'a> Builder<'a> {
     /// A dictionary built by an instance from types of the obligation and
     /// known dictionaries (`Functor (Pair k)` with `k` a type parameter,
     /// M25): known, its arguments kept by its key.
+    /// `read`: the dictionary a class's function is called with, only
+    /// read: the call is its instance's function's, given the dictionary's
+    /// arguments (§14), and the descriptors only a dictionary built keeps
+    /// aren't needed (§9.11) where they aren't known. Where they are, its
+    /// key is the one the dictionary built has.
     fn known_dict(&mut self, env: &[Ent], arg: &Tm) -> Tx<Option<String>> {
+        self.known_dict_as(env, arg, false)
+    }
+
+    fn known_dict_as(&mut self, env: &[Ent], arg: &Tm, read: bool) -> Tx<Option<String>> {
         let arg = self.zonk(env.len(), arg);
         let (h, dargs) = arg.spine_cloned();
         let Tm::Def(dd) = h else { return Ok(None) };
@@ -7093,7 +7129,7 @@ impl<'a> Builder<'a> {
                 parts.push(match &mut e {
                     Ent::TyFun(t, ps, ds) => {
                         let mut part = self.tyfun_text(*t, ps);
-                        if !described {
+                        if !described || (read && ds.iter().any(|d| d.is_none())) {
                             ds.iter_mut().for_each(|d| *d = None);
                         } else if ds.iter().any(|d| d.is_none()) {
                             return Ok(None);
@@ -7110,10 +7146,12 @@ impl<'a> Builder<'a> {
                 let s = self.sort_of(env, a)?;
                 // A type whose descriptor the dictionary keeps (§9.11):
                 // the dictionary is one of each.
-                let desc = if self.e.g.well_known.desc_params.get(dd).is_some_and(|ps| ps.contains(&ents.len())) {
-                    let Some(key) = self.desc_key(env, a) else { return Ok(None) };
+                let described = self.e.g.well_known.desc_params.get(dd).is_some_and(|ps| ps.contains(&ents.len()));
+                let desc = if let Some(key) = described.then(|| self.desc_key(env, a)).flatten() {
                     parts.push(format!("{}{{{key}}}", s.render(self.e)));
                     Some(key)
+                } else if described && !read {
+                    return Ok(None);
                 } else {
                     parts.push(s.render(self.e));
                     None

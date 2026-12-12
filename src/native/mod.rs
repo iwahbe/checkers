@@ -53,7 +53,7 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
             "string"
         } else if id == wk.size {
             "size"
-        } else if &*t.module == "std.bag" && &*t.name == "Bag" {
+        } else if &*t.module == "std.collection.bag" && &*t.name == "Bag" {
             "bag"
         } else if id == wk.io || id == wk.io_once {
             // An action is shown as nothing but that (§9.11).

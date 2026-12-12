@@ -19,7 +19,6 @@ replaces 5:35-5:35
   any_all            lemma           export lemma any_all p xs : p~(x~a -> Bool, contains xs x), xs~List a  (documented)
   append_assoc       lemma           export lemma append_assoc xs ys zs : xs~List a, ys~List a, zs~List a  (documented)
   append_nil         lemma           export lemma append_nil xs : xs~List a  (documented)
-  bag                function        export fn bag xs -> b : Eq a, xs~List a, b~Bag a  (documented)
   bag_append         lemma           export lemma bag_append xs ys : xs~List a, ys~List a  (documented)
   contains_append    lemma           export lemma contains_append xs ys y : xs~List a, ys~List a, y~a  (documented)
   contains_reverse   lemma           export lemma contains_reverse xs y : xs~List a, y~a  (documented)

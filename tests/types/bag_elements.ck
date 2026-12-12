@@ -1,6 +1,6 @@
 module bag_elements
 
-import std.bag
+import std.collection.bag
 
 # A bag's values are values of its element type: a count of anything else
 # is 0, and a counterexample's bag holds values of the type only.

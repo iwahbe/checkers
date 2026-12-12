@@ -10,7 +10,7 @@ error[E0220]: unknown module `std.nothing`
   |
 6 | import std.nothing
   |        ^^^^^^^^^^^ no such standard library module
-  = help: the standard library modules are: std.actor, std.bag, std.bytes, std.char, std.collection.array, std.collection.list, std.collection.map, std.collection.set, std.core, std.cown, std.decimal, std.env, std.files, std.future, std.hash, std.hint, std.html, std.io, std.json, std.markdown, std.math, std.monad, std.net, std.parse, std.prelude, std.proc, std.seq, std.string, std.system, std.terminal, std.time, std.utf8
+  = help: the standard library modules are: std.actor, std.bytes, std.char, std.collection.array, std.collection.bag, std.collection.list, std.collection.map, std.collection.set, std.core, std.cown, std.decimal, std.env, std.files, std.future, std.hash, std.hint, std.html, std.io, std.json, std.markdown, std.math, std.monad, std.net, std.parse, std.prelude, std.proc, std.seq, std.string, std.system, std.terminal, std.time, std.utf8
 
 error[E0220]: unknown module `std.list`
  --> imports_std.ck:7:8

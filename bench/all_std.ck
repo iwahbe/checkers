@@ -1,7 +1,7 @@
 module all_std
 
 import std.actor
-import std.bag
+import std.collection.bag
 import std.bytes
 import std.char
 import std.cown
