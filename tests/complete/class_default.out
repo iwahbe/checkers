@@ -23,7 +23,7 @@ replaces 7:15-7:15
   at_least           function        fn at_least n xs -> r : n~Nat, xs~s, r~Bool, r == (Seq.len xs >= n)  (documented)
   bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
   contains           function        transparent fn contains xs x -> r : Eq Elem, xs~s, x~Elem, r~Bool  (documented)
-  count              function        transparent fn count x xs -> n : Eq Elem, x~Elem, xs~s, n~Nat, n <= Seq.len xs  (documented)
+  count              function        transparent fn count xs x -> n : Eq Elem, xs~s, x~Elem, n~Nat, n <= Seq.len xs  (documented)
   drop               function        export fn drop n xs -> r : Seq s, n~Nat, xs~s, n <= Seq.len xs, r~s, size r <= size xs, Seq.len r + n == Seq.len xs  (documented)
   drop_until         function        export fn drop_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~s, size r <= size xs  (documented)
   drop_while         function        export fn drop_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~s, size r <= size xs  (documented)

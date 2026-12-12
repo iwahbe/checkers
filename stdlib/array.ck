@@ -352,7 +352,7 @@ check list.from (init 4 (\i -> i * i)) == [0, 1, 4, 9]
 check len (init 0 (\i -> i)) == 0
 check all (\x -> x > 0) (from [1, 2, 3]) and not (all (\x -> x > 1) (from [1, 2, 3]))
 check contains (from [1, 2, 3]) 2 and not (contains (from [1, 2, 3]) 5)
-check count 1 (from [1, 2, 1]) == 2
+check count (from [1, 2, 1]) 1 == 2
 check list.from (take 2 (from [1, 2, 3])) == [1, 2] and list.from (take 5 (from [1])) == [1]
 check list.from (drop 2 (from [1, 2, 3])) == [3] and list.from (drop 5 (from [1])) == []
 check from [104, 105] == b"hi"

@@ -533,16 +533,16 @@ export class Seq s
             Some (y, rest) -> y == x or contains rest x
     # How many elements equal `x`: at most all of them. By default, counted
     # from the first, as `uncons` takes them off.
-    transparent fn count x xs -> n : Eq Elem, x~Elem, xs~s, n~Nat, n <= Seq.len xs
+    transparent fn count xs x -> n : Eq Elem, xs~s, x~Elem, n~Nat, n <= Seq.len xs
         have len_uncons xs
         match xs
             []        -> 0
-            y :: rest -> (if y == x then 1 else 0) + count x rest
+            y :: rest -> (if y == x then 1 else 0) + count rest x
     # `count` counts among what `uncons` takes off.
-    lemma count_uncons x xs : Eq Elem, x~Elem, xs~s
-        ensures count x xs == match uncons xs
+    lemma count_uncons xs x : Eq Elem, xs~s, x~Elem
+        ensures count xs x == match uncons xs
             None           -> 0
-            Some (y, rest) -> (if y == x then 1 else 0) + count x rest
+            Some (y, rest) -> (if y == x then 1 else 0) + count rest x
 
 # A list's `match` is built in; this instance is for generic code.
 # Its pieces are lists: a prefix's cells are reused where the list isn't
@@ -578,11 +578,11 @@ instance Seq (Array a)
         proof
             if builtin_len xs == 0 then auto else have array_contains_rest xs x 0
     # By index, from the first element.
-    transparent fn count x xs
-        array_count_from x xs 0
-    lemma count_uncons x xs
+    transparent fn count xs x
+        array_count_from xs x 0
+    lemma count_uncons xs x
         proof
-            if builtin_len xs == 0 then auto else have array_count_rest x xs 0
+            if builtin_len xs == 0 then auto else have array_count_rest xs x 0
 
 # By characters. Its pieces are strings sharing its bytes.
 instance Seq String
@@ -787,9 +787,9 @@ fn array_contains_from xs x i -> r : Eq a, xs~Array a, x~a, i~Nat, i <= builtin_
     if i < builtin_len xs then xs[i] == x or array_contains_from xs x (i + 1) else False
 
 # How many elements of `xs` from index `i` on equal `x`: at most those.
-fn array_count_from x xs i -> n : Eq a, x~a, xs~Array a, i~Nat, i <= builtin_len xs, n~Nat, n + i <= builtin_len xs
+fn array_count_from xs x i -> n : Eq a, xs~Array a, x~a, i~Nat, i <= builtin_len xs, n~Nat, n + i <= builtin_len xs
     decreasing builtin_len xs - i
-    if i < builtin_len xs then (if xs[i] == x then 1 else 0) + array_count_from x xs (i + 1) else 0
+    if i < builtin_len xs then (if xs[i] == x then 1 else 0) + array_count_from xs x (i + 1) else 0
 
 # Looking in `xs` from `i + 1` on is looking in its rest from `i` on.
 lemma array_contains_rest xs x i : Eq a, xs~Array a, x~a, i~Nat, i < builtin_len xs
@@ -799,11 +799,11 @@ lemma array_contains_rest xs x i : Eq a, xs~Array a, x~a, i~Nat, i < builtin_len
         if i + 1 < builtin_len xs then have array_contains_rest xs x (i + 1) else auto
 
 # Counting in `xs` from `i + 1` on is counting in its rest from `i` on.
-lemma array_count_rest x xs i : Eq a, x~a, xs~Array a, i~Nat, i < builtin_len xs
-    ensures array_count_from x xs (i + 1) == array_count_from x (array_rest xs) i
+lemma array_count_rest xs x i : Eq a, xs~Array a, x~a, i~Nat, i < builtin_len xs
+    ensures array_count_from xs x (i + 1) == array_count_from (array_rest xs) x i
     proof
         decreasing builtin_len xs - i
-        if i + 1 < builtin_len xs then have array_count_rest x xs (i + 1) else auto
+        if i + 1 < builtin_len xs then have array_count_rest xs x (i + 1) else auto
 
 # Elements `i` to `j` of `xs`, not `j`: a slice sharing its storage.
 fn array_slice xs i j -> r : xs~Array a, i~Nat, j~Nat, i <= j, j <= builtin_len xs, r~Array a, builtin_len r == j - i

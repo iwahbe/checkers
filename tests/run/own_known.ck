@@ -14,7 +14,7 @@ import std.terminal (Term)
 import std.array
 
 fn size k -> r : k~Nat, r~Nat
-    count 7 (array.repeat k 7)
+    count (array.repeat k 7) 7
 
 let SIZE = size 256
 

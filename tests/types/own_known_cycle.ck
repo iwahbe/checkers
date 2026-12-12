@@ -14,7 +14,7 @@ fn outer k -> r : k~Nat, r~Int
     inner k
 
 fn inner k -> r : k~Nat, r~Int
-    if k > 100 then LIMIT else count 7 (array.repeat k 7) - 2
+    if k > 100 then LIMIT else count (array.repeat k 7) 7 - 2
 
 fn by_constant k -> r : k~Int, r~Nat
     if k < 0 then LIMIT else 0

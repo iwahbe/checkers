@@ -56,11 +56,11 @@ instance Seq (Set a)
                 Some (_, _, rest) -> have treap.has_get x rest
                 None              -> auto
     # By its search: an element is in a set once or not at all.
-    fn count x s
+    fn count s x
         have treap.pop_get x (tree s)
         have treap.has_get x (tree s)
         if member x s then 1 else 0
-    lemma count_uncons x s
+    lemma count_uncons s x
         proof
             have treap.pop_get x (tree s)
             have treap.has_get x (tree s)
