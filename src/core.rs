@@ -2628,7 +2628,7 @@ fn class_dicts_differ(g: &Globals, d: DefId, s1: &[Elim], s2: &[Elim]) -> bool {
 }
 
 /// The unknowns in a term.
-fn metas_in(t: &Tm, out: &mut std::collections::HashSet<MetaId>) {
+pub fn metas_in(t: &Tm, out: &mut std::collections::HashSet<MetaId>) {
     if let Tm::Meta(m) = t {
         out.insert(*m);
     }

@@ -663,7 +663,7 @@ impl Elab {
                     joins.push(JoinArg { span: it.span, dom: elem.clone(), own, tm: t.clone(), metas });
                     ts.push(t);
                 }
-                self.join_args(cx, &joined, joins);
+                self.join_args(cx, &joined, joins, &[]);
                 let t = self.list_tm(cx, &elem, ts);
                 (t, self.ty_val(self.g.well_known.list, vec![elem]))
             }
@@ -1482,7 +1482,9 @@ impl Elab {
             }
         }
         // Type parameters several arguments decide together.
-        let joined = self.joined_params(cx, &fty, &args, &ready, meta_start);
+        // Its type equations about them decide them with the arguments (§9.3).
+        let teqs = self.call_teqs(cx, &ft);
+        let joined = self.joined_params(cx, &fty, &args, &ready, meta_start, &teqs);
         let mut joins = Vec::new();
         let applied = (ft.spine().1.len(), fty.clone());
         let mut t = ft.clone();
@@ -1499,7 +1501,7 @@ impl Elab {
             if !joins.is_empty() {
                 (t, ty) = self.insert(cx, t, ty);
                 if !matches!(self.force(&ty), Val::Pi(_, _, Icit::Expl, ..)) {
-                    self.join_args(cx, &joined, std::mem::take(&mut joins));
+                    self.join_args(cx, &joined, std::mem::take(&mut joins), &teqs);
                 }
             }
             let mut expected = None;
@@ -1590,7 +1592,7 @@ impl Elab {
             t = t2;
             ty = ty2;
         }
-        self.join_args(cx, &joined, joins);
+        self.join_args(cx, &joined, joins, &teqs);
         // Given `own` where the instance, known now, takes it so: one use.
         // Where it doesn't, the loss is reported now.
         let mut t = t;
@@ -1741,10 +1743,11 @@ impl Elab {
     }
 
     /// The type parameters of this call (unknowns made since `start`) that
-    /// two or more of its arguments decide: those whose parameters' types
-    /// mention them outside a function type. One that a function type
-    /// mentions is left to be decided in order, as before.
-    fn joined_params(&self, cx: &Cx, ty: &Val, args: &[&Expr], ready: &HashMap<usize, (Tm, Val)>, start: usize) -> Vec<MetaId> {
+    /// two or more of its arguments decide, or one and a type equation of
+    /// the call's (`teqs`, §9.3): those whose parameters' types mention
+    /// them outside a function type. One that a function type mentions is
+    /// left to be decided in order, as before.
+    fn joined_params(&self, cx: &Cx, ty: &Val, args: &[&Expr], ready: &HashMap<usize, (Tm, Val)>, start: usize, teqs: &[(Val, Val)]) -> Vec<MetaId> {
         let mut doms = Vec::new();
         let mut r = ty.clone();
         for k in 0..args.len() {
@@ -1752,16 +1755,22 @@ impl Elab {
             doms.push((quote(&self.g, cx.lvl() + k, &dom), !ready.contains_key(&k)));
             r = apply_closure(&self.g, &c, Val::var(cx.lvl() + k));
         }
-        self.shared_unknowns(&doms, start)
+        let mut once = Vec::new();
+        for (a, b) in teqs {
+            metas_in(&quote(&self.g, cx.lvl(), a), &mut once);
+            metas_in(&quote(&self.g, cx.lvl(), b), &mut once);
+        }
+        self.shared_unknowns(&doms, start, &once)
     }
 
     /// The type parameters (unknowns made since `start`, still unsolved)
     /// that two or more of the values given the types `doms` decide: those
-    /// they mention outside a function type. A value whose flag is false is
-    /// already checked, and decides nothing. One that a function type
-    /// mentions is left to be decided in order, since a join could ask a
-    /// function to accept more than it does.
-    fn shared_unknowns(&self, doms: &[(Tm, bool)], start: usize) -> Vec<MetaId> {
+    /// they mention outside a function type, or one, for those in `once`
+    /// (a type equation's, which decides them with it). A value whose flag
+    /// is false is already checked, and decides nothing. One that a
+    /// function type mentions is left to be decided in order, since a join
+    /// could ask a function to accept more than it does.
+    fn shared_unknowns(&self, doms: &[(Tm, bool)], start: usize, once: &[MetaId]) -> Vec<MetaId> {
         let mut count: Vec<(MetaId, usize)> = Vec::new();
         let mut in_fn: Vec<MetaId> = Vec::new();
         for (q, open) in doms {
@@ -1783,7 +1792,7 @@ impl Elab {
                 }
             }
         }
-        count.into_iter().filter(|(m, n)| *n >= 2 && !in_fn.contains(m)).map(|(m, _)| m).collect()
+        count.into_iter().filter(|(m, n)| (*n >= 2 || once.contains(m)) && !in_fn.contains(m)).map(|(m, _)| m).collect()
     }
 
     /// The parts of a literal (a list's elements, a tuple's items, `x ::
@@ -1794,7 +1803,7 @@ impl Elab {
     /// deciding a call's type parameter with others is.
     fn check_parts(&mut self, cx: &mut Cx, items: &[&Expr], tys: &[Val]) -> Vec<Tm> {
         let doms: Vec<(Tm, bool)> = tys.iter().map(|t| (quote(&self.g, cx.lvl(), t), true)).collect();
-        let joined = self.shared_unknowns(&doms, 0);
+        let joined = self.shared_unknowns(&doms, 0, &[]);
         let mut ts = Vec::new();
         let mut joins = Vec::new();
         for (it, ty) in items.iter().zip(tys) {
@@ -1805,7 +1814,7 @@ impl Elab {
             }
             ts.push(t);
         }
-        self.join_args(cx, &joined, joins);
+        self.join_args(cx, &joined, joins, &[]);
         ts
     }
 
@@ -1836,9 +1845,11 @@ impl Elab {
     /// Decide the type parameters `joined` from the values checked against
     /// their own unknowns for them (`own_unknowns`): each is the join of
     /// what the values gave it (numbers' ranges joined, #616), so no value
-    /// decides it before the others. Each value is then checked against its
-    /// parameter's type, as it would have been against it directly.
-    pub fn join_args(&mut self, cx: &Cx, joined: &[MetaId], args: Vec<JoinArg>) {
+    /// decides it before the others; with the call's type equations about
+    /// it (`teqs`), the least type above the join at which they hold
+    /// (§9.3). Each value is then checked against its parameter's type, as
+    /// it would have been against it directly.
+    pub fn join_args(&mut self, cx: &Cx, joined: &[MetaId], args: Vec<JoinArg>, teqs: &[(Val, Val)]) {
         if args.is_empty() {
             return;
         }
@@ -1859,7 +1870,7 @@ impl Elab {
                 let Some(app) = meta_app(&q, m) else { continue };
                 let v = self.eval(cx, &rename_meta(&app, m, own));
                 if target.is_none() {
-                    target = Some(self.eval(cx, &app));
+                    target = Some((self.eval(cx, &app), app.clone()));
                 }
                 // A class's type read from a dictionary not found yet
                 // (`Seq.Elem s` of a call on a literal): the dictionary the
@@ -1901,7 +1912,8 @@ impl Elab {
                     *j = self.join_types(cx, j, &c);
                 }
             }
-            if let (Some(t), Some(j)) = (target, found) {
+            if let (Some((t, app)), Some(j)) = (target, found) {
+                let j = if exact || teqs.is_empty() { j } else { self.decide_by_teqs(cx, m, &app, j, teqs) };
                 let _ = unify(&self.g, cx.lvl(), &t, &j);
             }
         }
