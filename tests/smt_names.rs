@@ -99,7 +99,7 @@ fn a_declaration_in_std_renames_nothing() {
 /// declaration's unknowns, before it, don't rename it.
 const UNFIXED: &str = "\
 lemma by_have vs : vs~List Int
-    ensures list.length (list.map (\\v -> Ok v) vs) == list.length vs
+    ensures len (list.map (\\v -> Ok v) vs) == len vs
     proof
         match vs
             []        -> auto
@@ -110,7 +110,7 @@ lemma by_have vs : vs~List Int
 fn unknowns_before_rename_no_unfixed_type() {
     let (std_dir, prog) = scratch("unfixed");
     let before = queries(&std_dir, &prog, &format!("module names\n\nimport std.list\n\n{UNFIXED}"), "|#?names.by_have.");
-    let unrelated = "fn unrelated vs -> r : vs~List Int, r~Int\n    list.length (list.map (\\v -> [v]) vs)\n\n";
+    let unrelated = "fn unrelated vs -> r : vs~List Int, r~Int\n    len (list.map (\\v -> [v]) vs)\n\n";
     let after = queries(&std_dir, &prog, &format!("module names\n\nimport std.list\n\n{unrelated}{UNFIXED}"), "|#?names.by_have.");
     assert!(before == after, "an unrelated declaration changed the queries:\n{before}\n── after ──\n{after}");
 }

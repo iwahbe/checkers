@@ -980,8 +980,8 @@ mod tests {
 
     /// A value known at compile time compiles as the same value written as
     /// a literal (tests/run/known_bounds.ck): as a bound, `a < math.pow 2
-    /// 32` as `a < 4294967296`, `a < LIMIT` as `a < 1000`, and a sealed
-    /// function's value (`std.array.count`, the program's own
+    /// 32` as `a < 4294967296`, `a < LIMIT` as `a < 1000`, and a std or
+    /// sealed function's value (`count` of an array, the program's own
     /// `limits.power_of_two`) as `256`, and so is a value computed by a
     /// function of the same module (`own_size`); in code, `LIMIT` as `1000`.
     #[test]
