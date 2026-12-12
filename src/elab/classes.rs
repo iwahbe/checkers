@@ -4542,7 +4542,14 @@ impl Elab {
         // Its class's types are kept in the dictionary as descriptors, built
         // from the instance's types (#170): a use of the function building it.
         if !req.in_spec && !args.is_empty() {
-            self.dict_insts.push(Inst { caller: req.owner, callee: inst.def, args: args.clone(), lvl: req.lvl, names: req.names.clone(), described: req.described.clone(), span: req.span });
+            // The request itself, not one in an instance's context: a call
+            // of a class's function reading it may not build it.
+            let meta = match (outer.len(), force_meta(&self.g, req.meta.clone())) {
+                (1, Val::Neutral(Head::Meta(m), _)) => Some(m),
+                _ => None,
+            };
+            let use_ = Inst { caller: req.owner, callee: inst.def, args: args.clone(), lvl: req.lvl, names: req.names.clone(), described: req.described.clone(), span: req.span };
+            self.dict_insts.push((use_, meta));
         }
         // Through a refinement alias, where the instance names the type
         // constructor (`Make Nat` is `Make Int`'s): checked once the

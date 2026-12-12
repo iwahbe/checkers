@@ -1082,7 +1082,7 @@ pub struct Admit {
 
 /// Where elaboration's records ended (`Elab::mark`).
 pub struct Mark {
-    lens: [usize; 21],
+    lens: [usize; 22],
 }
 
 impl Mark {
@@ -1361,8 +1361,15 @@ pub struct Elab {
     /// The uses (span, parameter) already reported as E0293.
     pub desc_reported: HashSet<(u32, u32, usize)>,
     /// Each dictionary built from an instance in compiled code, as a use of
-    /// the function building it with the instance's types (#170).
-    pub dict_insts: Vec<Inst>,
+    /// the function building it with the instance's types (#170), with the
+    /// unknown it solves where it is the one a use asked for (not one its
+    /// instance's context needs).
+    pub dict_insts: Vec<(Inst, Option<MetaId>)>,
+    /// Each call of a class's function in compiled code, by the unknown of
+    /// the dictionary it is given: where it is a call of a known instance's
+    /// function (`known_instance`), that dictionary isn't built (§14), so the
+    /// call is a use of the instance's function instead (§9.11).
+    pub class_call_insts: Vec<(MetaId, usize, Tm)>,
     /// Signature promises whose predicate is a class's function at an
     /// instance found later (`Elab::elem_promises`): the function, the
     /// promise's index, and the predicate's term over its binders.
@@ -1837,6 +1844,7 @@ impl Elab {
             desc_uses: HashMap::new(),
             desc_reported: HashSet::new(),
             dict_insts: Vec::new(),
+            class_call_insts: Vec::new(),
             elem_pending: Vec::new(),
             pending_bounds: Vec::new(),
             pending_inst: None,
@@ -2094,6 +2102,7 @@ impl Elab {
                 self.wanted.len(),
                 self.insts.len(),
                 self.dict_insts.len(),
+                self.class_call_insts.len(),
                 self.elem_conds.len(),
                 self.pending_class_pres.len(),
                 self.class_calls.len(),
@@ -2110,7 +2119,7 @@ impl Elab {
     /// diagnostics, obligations or requests behind. (The unknowns it solved
     /// stay solved: elaborating the same text again solves them the same way.)
     pub fn rollback(&mut self, m: &Mark) {
-        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed] = m.lens;
+        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed] = m.lens;
         self.index.truncate(index);
         self.diags.truncate(diags);
         self.deferred.truncate(deferred);
@@ -2124,6 +2133,7 @@ impl Elab {
         self.wanted.truncate(wanted);
         self.insts.truncate(insts);
         self.dict_insts.truncate(dict_insts);
+        self.class_call_insts.truncate(class_call_insts);
         self.elem_conds.truncate(elem_conds);
         self.pending_class_pres.truncate(class_pres);
         self.class_calls.truncate(class_calls);

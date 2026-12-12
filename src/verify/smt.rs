@@ -6068,7 +6068,8 @@ impl<'a> Builder<'a> {
                     } else if dict {
                         match self.known_fun(env, arg) {
                             Some(k) => Some(k),
-                            None => self.known_dict(env, arg)?,
+                            // A class's function's own: only read (§14).
+                            None => self.known_dict_as(env, arg, dpos == Some(k))?,
                         }
                     } else {
                         self.known_fun(env, arg)
@@ -7014,7 +7015,16 @@ impl<'a> Builder<'a> {
     /// A dictionary built by an instance from types of the obligation and
     /// known dictionaries (`Functor (Pair k)` with `k` a type parameter,
     /// M25): known, its arguments kept by its key.
+    /// `read`: the dictionary a class's function is called with, only
+    /// read: the call is its instance's function's, given the dictionary's
+    /// arguments (§14), and the descriptors only a dictionary built keeps
+    /// aren't needed (§9.11) where they aren't known. Where they are, its
+    /// key is the one the dictionary built has.
     fn known_dict(&mut self, env: &[Ent], arg: &Tm) -> Tx<Option<String>> {
+        self.known_dict_as(env, arg, false)
+    }
+
+    fn known_dict_as(&mut self, env: &[Ent], arg: &Tm, read: bool) -> Tx<Option<String>> {
         let arg = self.zonk(env.len(), arg);
         let (h, dargs) = arg.spine_cloned();
         let Tm::Def(dd) = h else { return Ok(None) };
@@ -7033,7 +7043,7 @@ impl<'a> Builder<'a> {
                 parts.push(match &mut e {
                     Ent::TyFun(t, ps, ds) => {
                         let mut part = self.tyfun_text(*t, ps);
-                        if !described {
+                        if !described || (read && ds.iter().any(|d| d.is_none())) {
                             ds.iter_mut().for_each(|d| *d = None);
                         } else if ds.iter().any(|d| d.is_none()) {
                             return Ok(None);
@@ -7050,10 +7060,12 @@ impl<'a> Builder<'a> {
                 let s = self.sort_of(env, a)?;
                 // A type whose descriptor the dictionary keeps (§9.11):
                 // the dictionary is one of each.
-                let desc = if self.e.g.well_known.desc_params.get(dd).is_some_and(|ps| ps.contains(&ents.len())) {
-                    let Some(key) = self.desc_key(env, a) else { return Ok(None) };
+                let described = self.e.g.well_known.desc_params.get(dd).is_some_and(|ps| ps.contains(&ents.len()));
+                let desc = if let Some(key) = described.then(|| self.desc_key(env, a)).flatten() {
                     parts.push(format!("{}{{{key}}}", s.render(self.e)));
                     Some(key)
+                } else if described && !read {
+                    return Ok(None);
                 } else {
                     parts.push(s.render(self.e));
                     None

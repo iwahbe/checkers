@@ -778,9 +778,44 @@ impl Elab {
 
     /// The uses of generic functions and dictionaries in this module's
     /// compiled code: the type parameters each needs described (#170).
+    /// A dictionary a call of a class's function is given, where the call
+    /// is its instance's function's (`known_instance`, §14), isn't built:
+    /// the call is a use of that function, with the arguments it is given.
     pub(super) fn resolve_insts(&mut self) {
         let mut uses = std::mem::take(&mut self.insts);
-        uses.extend(std::mem::take(&mut self.dict_insts));
+        let calls: HashMap<MetaId, (usize, Tm)> = std::mem::take(&mut self.class_call_insts).into_iter().map(|(m, l, t)| (m, (l, t))).collect();
+        for (dict, meta) in std::mem::take(&mut self.dict_insts) {
+            match meta.and_then(|m| calls.get(&m)).and_then(|(l, call)| self.direct_use(&dict, *l, call)) {
+                Some(direct) => uses.extend(direct),
+                None => uses.push(dict),
+            }
+        }
         self.resolve_descs(&uses);
+    }
+
+    /// The use of a known instance's function that `call` (of a class's
+    /// function, at level `lvl`) is, in the place of `dict`, the use of
+    /// the dictionary it is given (none, where the function takes no type
+    /// arguments); `None` where the call reads a dictionary built for it.
+    fn direct_use(&self, dict: &Inst, lvl: usize, call: &Tm) -> Option<Option<Inst>> {
+        if lvl != dict.lvl {
+            return None;
+        }
+        let call = crate::core::zonk_metas(&self.g, lvl, call);
+        let direct = crate::native::ir::known_instance(&self.g, &call)?;
+        let mut spine = Vec::new();
+        let mut h = &direct;
+        while let Tm::App(f, a, i, _, _) = h {
+            spine.push((a.clone(), *i));
+            h = f;
+        }
+        let Tm::Def(f) = h else { return None };
+        // Its leading implicit arguments, by position.
+        let env = self.g.id_env(lvl);
+        let args: Vec<Val> = spine.iter().rev().take_while(|(_, i)| *i == Icit::Impl).map(|(a, _)| eval(&self.g, &env, a)).collect();
+        if args.is_empty() {
+            return Some(None);
+        }
+        Some(Some(Inst { callee: *f, args, ..dict.clone() }))
     }
 }
