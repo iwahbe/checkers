@@ -3372,7 +3372,8 @@ impl Elab {
                             .with_label("no implementation in this `ckc`")
                             .with_help(format!(
                                 "add it to `rt/src/builtins/{}.rs`, or give `{}` a body in Checkers",
-                                self.cur.trim_start_matches("std.").replace('.', "/"),
+                                // One file per module, by its last part (`std.collection.bag`'s is `bag.rs`).
+                                self.cur.rsplit('.').next().unwrap_or_default(),
                                 name.name
                             )),
                         );

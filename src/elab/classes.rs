@@ -4901,6 +4901,9 @@ impl Elab {
                         None => (r.class, r.tys.clone(), None),
                     };
                     let cname = self.named_ty(class);
+                    // A class's type at a known instance as the type it is
+                    // (`Seq.Elem (List a)` is `a`), as a message shows one.
+                    let tys: Vec<Val> = tys.iter().map(|t| self.reduce_type_to(t, true)).collect();
                     let shown: Vec<String> = tys
                         .iter()
                         .map(|t| match self.force(t) {

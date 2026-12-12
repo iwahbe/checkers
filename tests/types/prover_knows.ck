@@ -4,8 +4,7 @@
 # them, and one without by its type alone.
 module prover_knows
 
-import std.bag
-import std.collection.list
+import std.collection.bag
 import std.bytes
 import std.string
 import std.utf8
@@ -28,9 +27,9 @@ lemma by_matches_at src w : src~Bytes, w~Bytes
     proof
         auto
 
-# And `bag.count` on `list.bag`.
+# And `bag.count` on `bag.of`.
 lemma by_bag xs : xs~List Int
-    ensures bag.count 0 (list.bag xs) == 1
+    ensures bag.count 0 (bag.of xs) == 1
     proof
         auto
 

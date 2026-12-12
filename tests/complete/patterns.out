@@ -1,7 +1,6 @@
 == line 4, column 12
 replaces 4:12-4:12
   actor              module          
-  bag                module          
   bytes              module          
   char               module          
   collection         module          
