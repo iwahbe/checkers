@@ -403,15 +403,20 @@ fn build(args: &[String]) -> u8 {
         return ran.code;
     };
     if let Some(hit) = cache.lookup() {
-        eprint!("{}", hit.report);
-        reused(&path, start);
-        return match cache.place(&hit.program, out) {
-            Ok(()) => 0,
-            Err(e) => {
-                eprintln!("error: {e}");
-                2
+        match cache.place(&hit.program, out) {
+            Ok(()) => {
+                eprint!("{}", hit.report);
+                reused(&path, start);
+                return 0;
             }
-        };
+            Err(e) if hit.program.is_file() => {
+                eprint!("{}", hit.report);
+                eprintln!("error: {e}");
+                return 2;
+            }
+            // Removed by another build meanwhile: built again below.
+            Err(_) => {}
+        }
     }
     let ready = match checkers::prepare(&path, &text, &checkers::dir_of(&path), release) {
         Ok(r) => r,
@@ -427,8 +432,10 @@ fn build(args: &[String]) -> u8 {
         eprintln!("error: {e}");
         return 2;
     }
+    // Copied before it is kept: once kept, another build may replace it.
+    let placed = cache.place(&exe, out);
     cache.store(&exe, &ready.report, &checkers::overlay::recorded());
-    match cache.place(&exe, out) {
+    match placed {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("error: {e}");
