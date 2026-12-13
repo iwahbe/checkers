@@ -580,6 +580,12 @@ impl Elab {
             return self.leaf(cx, rows, expected, tail);
         }
         let (occ, pat) = rows[0].pats[0].clone();
+        // A class's type at a dictionary not found yet (`Seq.Piece s` of
+        // `take n xs`): the instance's type is what is taken apart, so find
+        // the dictionaries the types known so far choose before the
+        // patterns ask anything of it. Otherwise the first pattern's use
+        // would decide it (`List Nat` for a `List U8`).
+        self.find_type_dicts(&cx.ty_of(occ));
         // A test of a `ghost` value (a `ghost` field's, §2): where the
         // usage check says it is used, if the test runs.
         if let (Mult::Zero, Some(f)) = (cx.locals[occ].mult, self.cur_fn) {
