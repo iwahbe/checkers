@@ -1,7 +1,7 @@
 module par_pure
 
 import std.io (Io)
-import std.list
+import std.collection.list
 import std.terminal (Term)
 
 # The components of `par` run in parallel: they call no `partial`
@@ -45,7 +45,7 @@ partial fn by_result n -> p : n~Nat, p~(Nat, Nat)
     par (r, r + 1)
 
 fn pure_parts xs -> p : xs~List Nat, p~(Nat, Nat)
-    par (list.length xs, list.length xs + 1)
+    par (len xs, len xs + 1)
 
 fn by_parameter f -> p : f~Nat -> Nat, p~(Nat, Nat)
     par (f 1, f 2)

@@ -8,7 +8,7 @@ import std.string (debug)
 import std.string
 import std.bytes
 import std.char
-import std.list
+import std.collection.list
 import std.parse (Parsable)
 import std.io (Io)
 import std.terminal (Term)

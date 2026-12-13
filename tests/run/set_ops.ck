@@ -1,4 +1,4 @@
-# Each function of `std.set`, on sets built from the arguments' count, so
+# Each function of `std.collection.set`, on sets built from the arguments' count, so
 # they run when the program does.
 module set_ops
 
@@ -6,9 +6,9 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal
-import std.list
-import std.set (Set)
-import std.set
+import std.collection.list
+import std.collection.set (Set)
+import std.collection.set
 import std.string (debug)
 
 fn show x term -> r : x~a, term~Term, r~Io Unit
@@ -24,7 +24,7 @@ fn steps from step k -> r : from~Int, step~Int, k~Nat, r~List Int
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
-        let n = list.length args
+        let n = len args
         let evens = set.from (steps n 2 10)
         let threes = set.from (list.reverse (steps n 3 7))
         elements set.empty t

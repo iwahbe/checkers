@@ -9,7 +9,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
-import std.array
+import std.collection.array
 
 fn sums src i s1 s2 -> r : src~Bytes, i~Nat, i <= len src, s1~Nat, s1 < 65521, s2~Nat,
                            s2 < 65521, r~Nat

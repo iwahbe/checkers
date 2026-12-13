@@ -1,6 +1,6 @@
 module bag_counterexample
 
-import std.bag
+import std.collection.bag
 
 # A bag in a counterexample is shown as `debug` shows it: its values in
 # order, each as many times as it is there.

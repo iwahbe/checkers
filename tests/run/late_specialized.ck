@@ -7,7 +7,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
-import std.list
+import std.collection.list
 import std.hint (blackbox)
 
 fn scale k x -> r : k~Int, x~Int, r~Int
@@ -16,5 +16,5 @@ fn scale k x -> r : k~Int, x~Int, r~Int
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line (debug (scale 3 (blackbox 10))) sys.term
-        terminal.print_line (debug (scale (list.length [1, 2, 3]) (blackbox 10))) sys.term
+        terminal.print_line (debug (scale (len [1, 2, 3]) (blackbox 10))) sys.term
         pure Success

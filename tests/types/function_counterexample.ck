@@ -1,6 +1,6 @@
 module function_counterexample
 
-import std.array
+import std.collection.array
 
 # A function in a counterexample is shown as a lambda wherever it is: a
 # variable, a field, a constructor's argument, a list, an option, a tuple,

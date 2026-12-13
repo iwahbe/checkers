@@ -1,7 +1,7 @@
 $ ckc doc tests/doc/path_dependency/main.ck
 -- stdout
 {"kind":"module","name":"main","doc":"Uses a path dependency.","public":true}
-{"kind":"import","module":"geometry.circle","as":"circle","names":["diameter"]}
+{"kind":"import","module":"geometry.circle","as":"circle","names":["diameter"],"reexport":null}
 {"kind":"decl","what":"fn","name":"four","line":12,"signature":"export fn four -> n : n~Nat","doc":"Twice two.\n\n```\n#! import geometry.circle (diameter)\ncheck main.four == diameter 2\n```","items":[]}
 -- stderr
 -- exit 0

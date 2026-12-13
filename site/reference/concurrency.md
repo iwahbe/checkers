@@ -73,7 +73,7 @@ fn swap_new sched -> u : sched~Sched, u~Io Unit
         exchange c d sched
 ```
 
-Cowns in a list are different where the list says so: `unique cs` (from `std.list`) in a precondition.
+Cowns in a list are different where the list says so: `unique cs` (from `std.collection.list`) in a precondition.
 
 ### Invariants
 

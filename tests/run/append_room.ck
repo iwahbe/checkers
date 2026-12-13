@@ -8,8 +8,8 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal
-import std.array
-import std.list
+import std.collection.array
+import std.collection.list
 import std.string (debug, from_char)
 
 fn line s term : s~String, term~Term

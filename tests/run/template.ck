@@ -8,7 +8,7 @@ module template
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
-import std.list
+import std.collection.list
 import std.string (Template, Hole, debug)
 import std.html
 
@@ -31,7 +31,7 @@ instance Template Page
 instance Hole Page String
     type Options = Mode
     fn hole p x os
-        Page ((if list.contains os Raw then x else html.escape x) :: p.parts)
+        Page ((if contains os Raw then x else html.escape x) :: p.parts)
 
 # A query: its text, with a placeholder for each value, and the values.
 record Query
@@ -60,7 +60,7 @@ instance Template Building
 instance Hole Building Int
     fn hole b x os
         let mark = match b.dialect
-            Numbered -> "$" ++ debug (list.length b.params + 1)
+            Numbered -> "$" ++ debug (len b.params + 1)
             Marks    -> "?"
         Building b.dialect (b.sql ++ mark) (x :: b.params)
 

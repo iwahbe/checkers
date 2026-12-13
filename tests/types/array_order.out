@@ -6,7 +6,7 @@ error[E0450]: cannot prove `r`, the postcondition of `wrong`
 28 |     xs <= ys
    |     -------- the value returned
    = note: facts in scope: `(len xs) < (len ys)`
-   = note: counterexample: xs = b"&", ys = b"%m"
+   = note: counterexample: xs = b"\x11", ys = b"\x10\x97"
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 array_order.ck: 1 error, 0 warnings

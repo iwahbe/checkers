@@ -8,8 +8,8 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal
-import std.array
-import std.list
+import std.collection.array
+import std.collection.list
 import std.string (debug)
 
 fn show x term -> r : x~a, term~Term, r~Io Unit
@@ -43,7 +43,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         pairs bs t
         show (list.sort bs) t
         show (array.sort (array.from bs)) t
-        let long = sevens (100 + list.length args)
+        let long = sevens (100 + len args)
         let wide = last_is long 70000
         terminal.print_line (compare long wide) t
         terminal.print_line (compare wide long) t

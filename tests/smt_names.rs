@@ -35,14 +35,23 @@ fn scratch(name: &str) -> (PathBuf, PathBuf) {
     let (std_dir, prog) = (dir.join("std"), dir.join("prog"));
     std::fs::create_dir_all(&std_dir).unwrap();
     std::fs::create_dir_all(&prog).unwrap();
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib");
+    copy_std(&Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib"), &std_dir);
+    (std_dir, prog)
+}
+
+/// The standard library's files under `src`, its subdirectories too
+/// (`collection/`), copied to `to`; not `.checkers/`, the cache.
+fn copy_std(src: &Path, to: &Path) {
     for e in std::fs::read_dir(src).unwrap() {
         let e = e.unwrap();
-        if e.path().is_file() {
-            std::fs::copy(e.path(), std_dir.join(e.file_name())).unwrap();
+        let path = e.path();
+        if path.is_file() {
+            std::fs::copy(&path, to.join(e.file_name())).unwrap();
+        } else if path.is_dir() && !e.file_name().to_string_lossy().starts_with('.') {
+            std::fs::create_dir_all(to.join(e.file_name())).unwrap();
+            copy_std(&path, &to.join(e.file_name()));
         }
     }
-    (std_dir, prog)
 }
 
 /// The queries checking `source` asks (the standard library's too), in
@@ -83,13 +92,13 @@ fn a_declaration_in_std_renames_nothing() {
     let (std_dir, prog) = scratch("std");
     let source = format!("module names\n\n{PROGRAM}");
     let before = queries(&std_dir, &prog, &source, "names.fm[");
-    let prelude = std_dir.join("prelude.ck");
-    let mut s = std::fs::read_to_string(&prelude).unwrap();
+    let core = std_dir.join("core.ck");
+    let mut s = std::fs::read_to_string(&core).unwrap();
     // Before every other declaration, so every definition, type and
     // constructor after them is numbered differently.
-    let at = s.find("\nexport ").expect("a declaration in the prelude");
+    let at = s.find("\nexport ").expect("a declaration in std.core");
     s.insert_str(at, "\nexport enum UnrelatedInStd a : a~Type\n    Unrelated x : x~a\n\nexport fn unrelated_in_std -> r : r~Int\n    0\n");
-    std::fs::write(&prelude, s).unwrap();
+    std::fs::write(&core, s).unwrap();
     let after = queries(&std_dir, &prog, &source, "names.fm[");
     assert!(before == after, "an unrelated declaration in std changed the queries:\n{before}\n── after ──\n{after}");
 }
@@ -99,7 +108,7 @@ fn a_declaration_in_std_renames_nothing() {
 /// declaration's unknowns, before it, don't rename it.
 const UNFIXED: &str = "\
 lemma by_have vs : vs~List Int
-    ensures list.length (list.map (\\v -> Ok v) vs) == list.length vs
+    ensures len (list.map (\\v -> Ok v) vs) == len vs
     proof
         match vs
             []        -> auto
@@ -109,8 +118,8 @@ lemma by_have vs : vs~List Int
 #[test]
 fn unknowns_before_rename_no_unfixed_type() {
     let (std_dir, prog) = scratch("unfixed");
-    let before = queries(&std_dir, &prog, &format!("module names\n\nimport std.list\n\n{UNFIXED}"), "|#?names.by_have.");
-    let unrelated = "fn unrelated vs -> r : vs~List Int, r~Int\n    list.length (list.map (\\v -> [v]) vs)\n\n";
-    let after = queries(&std_dir, &prog, &format!("module names\n\nimport std.list\n\n{unrelated}{UNFIXED}"), "|#?names.by_have.");
+    let before = queries(&std_dir, &prog, &format!("module names\n\nimport std.collection.list\n\n{UNFIXED}"), "|#?names.by_have.");
+    let unrelated = "fn unrelated vs -> r : vs~List Int, r~Int\n    len (list.map (\\v -> [v]) vs)\n\n";
+    let after = queries(&std_dir, &prog, &format!("module names\n\nimport std.collection.list\n\n{unrelated}{UNFIXED}"), "|#?names.by_have.");
     assert!(before == after, "an unrelated declaration changed the queries:\n{before}\n── after ──\n{after}");
 }

@@ -4,8 +4,8 @@ module class_post_match_type
 # type, at instances for a list, an array and a record, and in a generic
 # recursive caller.
 
-import std.array
-import std.list (length)
+import std.collection.array
+import std.collection.list
 
 class Seq s
     type Elem
@@ -18,7 +18,7 @@ class Seq s
 instance Seq (List a)
     type Elem = a
     fn size xs
-        length xs
+        len xs
     fn uncons xs
         match xs
             []        -> None

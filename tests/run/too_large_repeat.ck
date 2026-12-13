@@ -5,7 +5,7 @@ module too_large_repeat
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
-import std.array
+import std.collection.array
 import std.string (debug)
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode

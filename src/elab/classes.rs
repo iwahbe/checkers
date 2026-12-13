@@ -1472,7 +1472,7 @@ impl Elab {
 
     pub(super) fn sym_name(s: Sym) -> String {
         match s {
-            Sym::Len => "len".into(),
+            Sym::Len => super::BUILTIN_LEN.into(),
             s => format!("$sym#{}", Self::sym_code(s)),
         }
     }
@@ -1815,7 +1815,7 @@ impl Elab {
             let ty = Expr { kind: ExprKind::Arrow(Box::new(unit), Box::new(c.clone())), span: c.span };
             // `Eq`'s dictionary holds nothing: erased, as its clauses are.
             let is_eq = self.class_clause(c).is_some_and(|t| Some(t) == self.eq_tid)
-                || (self.cur == "std.prelude" && matches!(&f.kind, ExprKind::Con(n) if n == "Eq"));
+                || (self.cur == "std.core" && matches!(&f.kind, ExprKind::Con(n) if n == "Eq"));
             let mult = if is_eq { ast::Mult::Ghost } else { ast::Mult::Many };
             super_fields.push(ast::Field { name: ident(&format!("$super#{}", supers.len()), c.span), mult, ty, preds: Vec::new(), span: c.span });
             supers.push(c.clone());
@@ -2472,7 +2472,7 @@ impl Elab {
         let passed: Vec<&(String, String, Span)> = shown.iter().filter(|(_, _, s)| calls.iter().any(|(_, args, _)| args.iter().any(|a| a.span == *s))).collect();
         let chosen: Vec<&(String, String, Span)> = if passed.is_empty() { shown.iter().take(1).collect() } else { passed };
         if !chosen.is_empty() {
-            let the = self.std_named("the");
+            let the = self.prelude_named("the");
             let calls: Vec<String> = chosen.iter().map(|(_, c, _)| c.clone()).collect();
             let typed: Vec<String> = chosen.iter().map(|(t, c, _)| format!("{the} ({t}) ({c})")).collect();
             let (values, types) = if chosen.len() == 1 { ("the value of", "its type") } else { ("the values of", "their types") };
@@ -2708,7 +2708,7 @@ impl Elab {
         // constructor short of `n` arguments.
         if let Some(k) = have.filter(|k| k.checked_sub(args.len()) != Some(want)) {
             let cname = self.mark_written(&self.cur, &class.name, true, &[]);
-            let std = |n: &str| self.std_named(n);
+            let std = |n: &str| self.prelude_named(n);
             let shown = |n: usize| match n {
                 0 => format!("a type, like `{}`", std("Int")),
                 1 => format!("a type constructor of one parameter, like `{}`", std("List")),
@@ -2975,24 +2975,16 @@ impl Elab {
         method_vars(&tys.iter().collect::<Vec<_>>(), &[], &|n| self.names_value(n), &mut head_vars);
         let gen = |n: &str| format!("{text}.{n}");
         // Each member's name in this instance.
-        // A name the prelude gives a built-in (`len`, #1160) stays the
-        // built-in inside the instance too: the class's function is `C.f`.
-        let class_module = class_tid.map(|t| self.class_defs[&t].module.clone()).unwrap_or_else(|| self.cur.clone());
-        let builtin = |n: &str| class_module == "std.prelude" && n == "len";
         let mut rename: HashMap<String, String> = HashMap::new();
         for m in members {
             if let InstMember::Fn { name, .. } | InstMember::Lemma { name, .. } = m {
-                if !builtin(&name.name) {
-                    rename.insert(name.name.clone(), gen(&name.name));
-                }
+                rename.insert(name.name.clone(), gen(&name.name));
             }
         }
         // A default it takes (#338) is its own function too.
         for cm in &cmembers {
             if let ClassMember::Fn { name, default: Some(_), .. } = cm {
-                if !builtin(&name.name) {
-                    rename.entry(name.name.clone()).or_insert_with(|| gen(&name.name));
-                }
+                rename.entry(name.name.clone()).or_insert_with(|| gen(&name.name));
             }
         }
         let cur = self.cur.clone();
@@ -3638,7 +3630,7 @@ impl Elab {
             let Some(tid) = tid_of(&name) else { continue };
             // Its types' clauses' dictionaries: fields after its types (#176).
             // Registered first, so a clause of the class itself is found.
-            if self.cur == "std.prelude" && name == "Eq" {
+            if self.cur == "std.core" && name == "Eq" {
                 self.eq_tid = Some(tid);
             }
             let supers = self.class_defs.get(&tid).map(|d| d.supers.clone()).unwrap_or_default();
@@ -3664,6 +3656,17 @@ impl Elab {
             });
             self.register_class_type_eqs(tid, nfields.unwrap_or(0));
         }
+        // What its instances give an importer (§6 rule 11).
+        let instances = self
+            .decl_origin
+            .iter()
+            .filter_map(|o| match o {
+                Origin::InstDict(ix) => Some(self.instance_vis(&self.pending_insts[*ix])),
+                _ => None,
+            })
+            .max();
+        let cur = self.cur.clone();
+        self.modules.get_mut(&cur).unwrap().instances = instances;
         for (k, (o, id)) in self.decl_origin.clone().iter().zip(ids).enumerate() {
             match (o, id) {
                 (Origin::ClassMethod, Some(Sym::Def(d))) => {
@@ -4086,6 +4089,43 @@ impl Elab {
         }
     }
 
+    /// Who can name an instance's class and all its types (§6 rule 11): the
+    /// narrowest of their visibilities. What doesn't resolve counts as
+    /// seen by all, its error being reported where it is written.
+    fn instance_vis(&self, p: &PendingInst) -> Vis {
+        let ty_vis = |sym: Option<Sym>| match sym {
+            Some(Sym::Ty(t)) => {
+                let ti = &self.g.tys[t.0 as usize];
+                self.modules.get(&*ti.module).map_or(Vis::Public, |mi| {
+                    if mi.exported_types.contains(&*ti.name) {
+                        Vis::Public
+                    } else if mi.internal_types.contains(&*ti.name) {
+                        Vis::Package
+                    } else {
+                        Vis::Private
+                    }
+                })
+            }
+            _ => Vis::Public,
+        };
+        let class = ty_vis(p.class.map(Sym::Ty).or_else(|| self.resolve(&p.class_name, true)));
+        let tys = p.heads.iter().map(|head| {
+            let mut h = head;
+            while let ExprKind::App(f, _) = &h.kind {
+                h = f;
+            }
+            match &h.kind {
+                ExprKind::Con(n) => ty_vis(self.resolve(n, true)),
+                ExprKind::Field(q, n) => match &q.kind {
+                    ExprKind::Var(q) => ty_vis(self.qualifier(q).and_then(|m| self.resolve_qualified(&m, &n.name, true))),
+                    _ => Vis::Public,
+                },
+                _ => Vis::Public,
+            }
+        });
+        tys.fold(class, Vis::min)
+    }
+
     fn register_instance(&mut self, ix: usize, def: DefId, ids: &[Option<Sym>]) {
         let p = self.pending_insts[ix].clone();
         self.dict_defs.insert(def);
@@ -4196,7 +4236,7 @@ impl Elab {
         if is_debug {
             let ty_module = match key {
                 HeadKey::Ty(t) => self.g.tys[t.0 as usize].module.to_string(),
-                HeadKey::Unit | HeadKey::Pair => "std.prelude".to_string(),
+                HeadKey::Unit | HeadKey::Pair => "std.core".to_string(),
             };
             let cur = self.cur.clone();
             let shown = self.mark_written(&cur, self.src_text(p.heads[0].span).trim(), true, &[]);
@@ -4378,7 +4418,12 @@ impl Elab {
                 return Ok(t.clone());
             }
         }
-        for (k, (l, c, ts)) in req.given.iter().enumerate().filter(|_| !concrete) {
+        // `Eq`'s dictionaries hold nothing, so one in scope is as good as
+        // one made from the type's parts, at a known type too: a class's
+        // function's clause `Eq Elem`, at an instance whose `Elem` is
+        // `(k, v)`, compares pairs.
+        let eq = Some(class) == self.eq_class();
+        for (k, (l, c, ts)) in req.given.iter().enumerate().filter(|_| !concrete || eq) {
             if *c == class && ts.len() == tys.len() && ts.iter().zip(&shown).all(|(t, s)| format!("{:?}", quote(&self.g, req.lvl, &self.force(t))) == *s) {
                 // The use's own dictionary, not one its instance's context needs.
                 if outer.len() == 1 && req.class == class {
@@ -4497,7 +4542,14 @@ impl Elab {
         // Its class's types are kept in the dictionary as descriptors, built
         // from the instance's types (#170): a use of the function building it.
         if !req.in_spec && !args.is_empty() {
-            self.dict_insts.push(Inst { caller: req.owner, callee: inst.def, args: args.clone(), lvl: req.lvl, names: req.names.clone(), described: req.described.clone(), span: req.span });
+            // The request itself, not one in an instance's context: a call
+            // of a class's function reading it may not build it.
+            let meta = match (outer.len(), force_meta(&self.g, req.meta.clone())) {
+                (1, Val::Neutral(Head::Meta(m), _)) => Some(m),
+                _ => None,
+            };
+            let use_ = Inst { caller: req.owner, callee: inst.def, args: args.clone(), lvl: req.lvl, names: req.names.clone(), described: req.described.clone(), span: req.span };
+            self.dict_insts.push((use_, meta));
         }
         // Through a refinement alias, where the instance names the type
         // constructor (`Make Nat` is `Make Int`'s): checked once the
@@ -4856,6 +4908,9 @@ impl Elab {
                         None => (r.class, r.tys.clone(), None),
                     };
                     let cname = self.named_ty(class);
+                    // A class's type at a known instance as the type it is
+                    // (`Seq.Elem (List a)` is `a`), as a message shows one.
+                    let tys: Vec<Val> = tys.iter().map(|t| self.reduce_type_to(t, true)).collect();
                     let shown: Vec<String> = tys
                         .iter()
                         .map(|t| match self.force(t) {
@@ -6006,7 +6061,7 @@ impl Elab {
 
     /// For `v`, a list of type `t`: the goal `list.all (\x -> g) v`, with
     /// `g` what each element needs, and how it is written. None where
-    /// `t` isn't a list, `std.list` isn't loaded, or an element's goals
+    /// `t` isn't a list, `std.collection.list` isn't loaded, or an element's goals
     /// can't be written so.
     fn list_all_goal(&self, env: &[Val], outer: usize, v: &Tm, t: &Val, b: &Val, seen: &mut Vec<TyId>) -> Option<(Vec<Tm>, String)> {
         let list = self.g.well_known.list?;
@@ -6014,7 +6069,7 @@ impl Elab {
         if l1 != list || l2 != list || a1.len() != 1 || a2.len() != 1 {
             return None;
         }
-        let all = self.g.defs.iter().position(|d| &*d.module == "std.list" && &*d.name == "all").map(|i| DefId(i as u32))?;
+        let all = self.g.defs.iter().position(|d| &*d.module == "std.collection.list" && &*d.name == "all").map(|i| DefId(i as u32))?;
         let lvl = env.len();
         let mut inner = env.to_vec();
         inner.push(Val::var(lvl));
@@ -6588,17 +6643,8 @@ fn embeds(s: &Tm, t: &Tm) -> bool {
 }
 
 impl Elab {
-    /// The value `name` names in module `module`, as a class's function
-    /// there: where a built-in has the name in the prelude (`len`, the
-    /// built-in, and `Seq.len`), the class's function.
+    /// The value `name` names in module `module`: a class's function there.
     pub fn class_fn_sym(&self, module: &str, name: &str) -> Option<Sym> {
-        let s = self.modules.get(module)?.values.get(name).copied()?;
-        if s != Sym::Len {
-            return Some(s);
-        }
-        self.class_methods.iter().copied().find(|d| {
-            let info = &self.g.defs[d.0 as usize];
-            &*info.module == module && &*info.name == name
-        }).map(Sym::Def).or(Some(s))
+        self.modules.get(module)?.values.get(name).copied()
     }
 }

@@ -1,7 +1,7 @@
 module bag_functions
 
-import std.bag
-import std.bag (Bag)
+import std.collection.bag
+import std.collection.bag (Bag)
 
 # A bag counts its elements with `==`, which can't compare functions.
 

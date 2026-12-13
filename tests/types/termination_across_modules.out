@@ -3,7 +3,7 @@ error[E0301]: cannot show that `by_hidden` terminates: no argument gets structur
    |
 24 |         Many kids -> each.hidden kids by_hidden
    |                                       ^^^^^^^^^ recursive call
-   = help: `each.hidden` isn't known to call `by_hidden` only with parts of `kids`: its body is sealed; its signature can promise it with a precondition on `p` such as `p~(x~a -> b, list.contains xs x)`
+   = help: `each.hidden` isn't known to call `by_hidden` only with parts of `kids`: its body is sealed; its signature can promise it with a precondition on `p` such as `p~(x~a -> b, contains xs x)`
 
 error[E0301]: cannot show that `by_filled` terminates: no argument gets structurally smaller in this recursive call
   --> termination_across_modules.ck:37:44

@@ -12,7 +12,7 @@ module format
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
-import std.list (reverse)
+import std.collection.list (reverse)
 import std.char
 import std.string
 

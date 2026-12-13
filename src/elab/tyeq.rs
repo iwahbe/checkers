@@ -14,6 +14,7 @@
 use super::*;
 use crate::syntax::ast::{Constraint, Expr, ExprKind};
 use crate::syntax::token::Op;
+use super::refine::Variance;
 
 /// An equation as written in a signature or a constructor: its sides over
 /// the binders then the result (a constructor's: its type's parameters,
@@ -600,6 +601,190 @@ impl Elab {
         }
     }
 
+    /// The equations of the function `ft` uses (its name, with the implicit
+    /// arguments the call gives it) that mention only those: each side at
+    /// this call, over its unknowns. A type parameter they are about is
+    /// decided with the arguments (`decide_by_teqs`, SPEC §9.3).
+    pub fn call_teqs(&self, cx: &Cx, ft: &Tm) -> Vec<(Val, Val)> {
+        let (h, args) = ft.spine();
+        let Tm::Def(d) = h else { return Vec::new() };
+        let Some(spec) = self.specs.get(d) else { return Vec::new() };
+        if spec.teqs.is_empty() {
+            return Vec::new();
+        }
+        let n = spec.n_binders;
+        let given = args.len().min(n);
+        let names = &spec.binder_names;
+        let teqs: Vec<&TyEq> = spec.teqs.iter().filter(|q| !about_missing(q, &names[given.min(names.len())..])).collect();
+        let mut env: Vec<Val> = args[..given].iter().map(|a| self.eval(cx, a)).collect();
+        env.extend((given..=n).map(missing));
+        teqs.into_iter().map(|q| (self.inst_tm(&q.lhs, &env), self.inst_tm(&q.rhs, &env))).collect()
+    }
+
+    /// The type a call's type parameter `m` (`app`: the unknown as the
+    /// call's types have it) is decided as, which its arguments give as
+    /// `j`, with the call's equations `teqs` (SPEC §9.3): the least type
+    /// above `j` at which those about `m` hold. That is `j` where they hold
+    /// of it, or where they need more than refinements of it changed (E0294
+    /// reports them there); else `j` with the types they decide in place of
+    /// its refinements, at its top and where a type constructor is
+    /// covariant (a `List String` for a `List Name`, under `Seq.Elem t ==
+    /// String`). The equations are tried on copies of `m` and of the
+    /// dictionaries they read, so nothing is decided but the type returned.
+    pub fn decide_by_teqs(&mut self, cx: &Cx, m: MetaId, app: &Tm, j: Val, teqs: &[(Val, Val)]) -> Val {
+        let lvl = cx.lvl();
+        let mine: Vec<(Tm, Tm)> = teqs
+            .iter()
+            .map(|(a, b)| (quote(&self.g, lvl, a), quote(&self.g, lvl, b)))
+            .filter(|(a, b)| mentions_meta(a, m) || mentions_meta(b, m))
+            .collect();
+        if mine.is_empty() {
+            return j;
+        }
+        let Some((s, base)) = self.widenable(cx, &j) else { return j };
+        let mark = self.mark();
+        let r = self.teqs_at(cx, m, app, &s, &mine);
+        self.rollback(&mark);
+        self.ctx_missing = None;
+        self.eq_missing = None;
+        if !r || unify(&self.g, lvl, &s, &j).is_err() || self.exact(lvl, &s, &base) || !self.above(lvl, &s, &j) {
+            return j;
+        }
+        s
+    }
+
+    /// Do the equations `eqs` about `m` hold, by unification, with `m`
+    /// (applied as `app`) as `s`? Tried on copies of `m` and of the
+    /// dictionaries the equations read, found for `s`.
+    fn teqs_at(&mut self, cx: &Cx, m: MetaId, app: &Tm, s: &Val, eqs: &[(Tm, Tm)]) -> bool {
+        let lvl = cx.lvl();
+        let m2 = self.g.fresh_meta();
+        let at = self.eval(cx, &rename_metas(app, &[(m, m2)]));
+        if unify(&self.g, lvl, &at, s).is_err() {
+            return false;
+        }
+        let mut renames = vec![(m, m2)];
+        for (a, b) in eqs {
+            let mut ms = HashSet::new();
+            crate::core::metas_in(a, &mut ms);
+            crate::core::metas_in(b, &mut ms);
+            let mut ms: Vec<MetaId> = ms.into_iter().filter(|d| self.g.meta(*d).is_none()).collect();
+            ms.sort_by_key(|d| d.0);
+            for d in ms {
+                if renames.iter().any(|(x, _)| *x == d) {
+                    continue;
+                }
+                let req = self.inst_reqs.iter().find(|r| matches!(force_meta(&self.g, r.meta.clone()), Val::Neutral(Head::Meta(x), _) if x == d)).cloned();
+                let Some(r) = req else { continue };
+                let tys: Vec<Val> = r
+                    .tys
+                    .iter()
+                    .map(|t| eval(&self.g, &self.g.id_env(r.lvl), &rename_metas(&quote(&self.g, r.lvl, t), &renames)))
+                    .collect();
+                let Ok(dict) = self.find_dict(&r, r.class, &tys, &mut Vec::new()) else { return false };
+                let d2 = self.g.fresh_meta();
+                let at = eval(&self.g, &self.g.id_env(r.lvl), &rename_metas(&quote(&self.g, r.lvl, &r.meta), &[(d, d2)]));
+                if unify(&self.g, r.lvl, &at, &eval(&self.g, &self.g.id_env(r.lvl), &dict)).is_err() {
+                    return false;
+                }
+                renames.push((d, d2));
+            }
+        }
+        let env = (0..lvl).map(Val::var).collect::<crate::core::Env>();
+        for (a, b) in eqs {
+            let (a, b) = (rename_metas(a, &renames), rename_metas(b, &renames));
+            let (l, r) = (eval(&self.g, &env, &self.reduce_assoc(lvl, &a)), eval(&self.g, &env, &self.reduce_assoc(lvl, &b)));
+            if self.class_type_pending(&l) || self.class_type_pending(&r) || unify(&self.g, lvl, &l, &r).is_err() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// `ty` with what a type equation may decide in place of its
+    /// refinements made unknown: the refinements at its top dropped, and
+    /// each argument where a type constructor is covariant, and each
+    /// tuple's item, a fresh unknown. With it, `ty` without the refinements
+    /// at its top. `None` where there is nothing to replace.
+    fn widenable(&mut self, cx: &Cx, ty: &Val) -> Option<(Val, Val)> {
+        let mut base = self.peel(ty);
+        let mut stripped = false;
+        while self.refined_alias(&base).is_some() {
+            match crate::core::unfold(&self.g, &base) {
+                Some(u) => {
+                    base = self.peel(&u);
+                    stripped = true;
+                }
+                None => break,
+            }
+        }
+        let open = match self.force(&base) {
+            Val::TyCon(t, args) => {
+                let vs = self.variance(t);
+                let mut any = false;
+                let args: Vec<Val> = args
+                    .iter()
+                    .enumerate()
+                    .map(|(k, a)| {
+                        if vs.get(k) == Some(&Variance::Co) {
+                            any = true;
+                            self.fresh_meta_val(cx)
+                        } else {
+                            a.clone()
+                        }
+                    })
+                    .collect();
+                any.then(|| Val::TyCon(t, args.into()))
+            }
+            Val::TupleTy(xs) => (!xs.is_empty()).then(|| Val::TupleTy(xs.iter().map(|_| self.fresh_meta_val(cx)).collect())),
+            _ => None,
+        };
+        match open {
+            Some(v) => Some((v, base)),
+            None if stripped => Some((base.clone(), base)),
+            None => None,
+        }
+    }
+
+    /// Is `sup` above `sub`: the same type, or `sub` with refinements
+    /// dropped where `sup` has a type that `sub`'s refines (through its
+    /// aliases: `Name`, `String`), at its top and where a type constructor
+    /// is covariant, at any depth?
+    fn above(&self, lvl: usize, sup: &Val, sub: &Val) -> bool {
+        if self.exact(lvl, sup, sub) {
+            return true;
+        }
+        // Part by part only where neither has a refinement at its top.
+        let plain = self.refined_alias(&self.peel(sup)).is_none();
+        // `sub` through its aliases, each a refinement of the next.
+        let mut v = self.peel(sub);
+        loop {
+            match (self.force(sup), self.force(&v)) {
+                (Val::TyCon(t1, x1), Val::TyCon(t2, x2)) if plain && t1 == t2 && x1.len() == x2.len() && self.refined_alias(&v).is_none() => {
+                    let vs = self.variance(t1);
+                    return x1.iter().zip(x2.iter()).enumerate().all(|(k, (a, b))| match vs.get(k) {
+                        Some(Variance::Co) => self.above(lvl, a, b),
+                        _ => self.exact(lvl, a, b),
+                    });
+                }
+                (Val::TupleTy(x1), Val::TupleTy(x2)) if plain && x1.len() == x2.len() && self.refined_alias(&v).is_none() => {
+                    return x1.iter().zip(x2.iter()).all(|(a, b)| self.above(lvl, a, b));
+                }
+                _ => {}
+            }
+            if self.exact(lvl, sup, &v) {
+                return true;
+            }
+            if self.refined_alias(&v).is_none() {
+                return false;
+            }
+            match crate::core::unfold(&self.g, &v) {
+                Some(u) => v = self.peel(&u),
+                None => return false,
+            }
+        }
+    }
+
     /// The equations alias `alias` at `args` carries (a function type's
     /// parameter's), for a value `v` checked against it at `span`: wanted,
     /// as a call of `callee` asks its own.
@@ -1102,6 +1287,21 @@ fn has_meta(t: &Tm) -> bool {
 /// may apply a dictionary to every binder, those it doesn't depend on too.
 fn about_missing(q: &TyEq, later: &[Name]) -> bool {
     later.iter().any(|n| super::rename_words(&q.text, &[(n.to_string(), "\u{0}".into())]).contains('\u{0}'))
+}
+
+/// Does `t` mention the unknown `m`?
+fn mentions_meta(t: &Tm, m: MetaId) -> bool {
+    let mut ms = HashSet::new();
+    crate::core::metas_in(t, &mut ms);
+    ms.contains(&m)
+}
+
+/// `t` with each unknown renamed as `pairs` say.
+fn rename_metas(t: &Tm, pairs: &[(MetaId, MetaId)]) -> Tm {
+    match t {
+        Tm::Meta(x) => Tm::Meta(pairs.iter().find(|(a, _)| a == x).map_or(*x, |(_, b)| *b)),
+        _ => t.map_sub(|s, _| rename_metas(s, pairs)),
+    }
 }
 
 /// A stand-in for an argument not given: no wanted equation mentions it.

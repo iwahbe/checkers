@@ -5,4 +5,11 @@ error[E0297]: module `gives_nothing.private_only` exports nothing
   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing here this module can use
   = help: mark what this module uses from `gives_nothing.private_only` `internal` there
 
-gives_nothing.ck: 1 error, 0 warnings
+error[E0297]: module `gives_nothing.private_instance` exports nothing
+  --> gives_nothing.ck:10:8
+   |
+10 | import gives_nothing.private_instance
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing here this module can use
+   = help: mark what this module uses from `gives_nothing.private_instance` `internal` there
+
+gives_nothing.ck: 2 errors, 0 warnings

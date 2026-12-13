@@ -10,7 +10,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 import std.terminal (Term)
-import std.array
+import std.collection.array
 import std.string (debug)
 
 fn walk xs acc -> n : xs~Array Int, acc~Int, n~Int

@@ -9,9 +9,9 @@ import std.json (Json, Null, Bool, Num, Str, Arr, Obj)
 import std.decimal
 import std.string
 import std.bytes
-import std.list (keys, unique)
+import std.collection.list (keys, unique)
 import ck.text
-import std.list
+import std.collection.list
 
 # ── Numbers ──────────────────────────────────────────────────────────────────
 
@@ -72,7 +72,7 @@ partial fn dedup pairs seen -> r : pairs~List (String, Json), seen~List (String,
     match pairs
         []             -> unique_of (list.reverse seen)
         (k, v) :: rest ->
-            if list.contains (keys seen) k then dedup rest seen else dedup rest ((k, v) :: seen)
+            if contains (keys seen) k then dedup rest seen else dedup rest ((k, v) :: seen)
 
 # Checked at run time: the pairs, if their keys differ, else none of them.
 fn unique_of ps -> r : ps~List (String, Json), r~(fs~List (String, Json), unique (keys fs))

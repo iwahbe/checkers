@@ -48,11 +48,12 @@ error[E0210]: `+` needs numbers (`Nat` or `Int`), but this is `String`
    |     ^^^^^^^^^ has type `String`
    = help: to join strings, lists or arrays, use `++`
 
-error[E0210]: `len` needs a `String`, `List` or `Array`, but this is `Nat`
-  --> mismatch.ck:33:9
+error[E0284]: no instance of `Seq` for `Nat`
+  --> mismatch.ck:33:5
    |
 33 |     len 5
-   |         ^ has type `Nat`
+   |     ^^^ needs `Seq Nat`
+   = help: declare `instance Seq …` for this type, beside the type
 
 error[E0215]: this line produces a `(n~Nat, n == 2)`, which would be thrown away
   --> mismatch.ck:36:5

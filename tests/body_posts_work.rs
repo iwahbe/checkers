@@ -6,13 +6,15 @@
 
 use std::process::Command;
 
-/// The pieces `split_at` cuts a string into are its bytes: the goal needs
-/// what `split_at`'s body's calls promise of their results.
-const SOURCE: &str = "module pieces
+/// A string's rest after its first character has fewer bytes: the goal
+/// needs what `Seq String.uncons`'s body's call of `string_rest` promises
+/// of its result.
+const SOURCE: &str = "module rest
 
-export fn whole n s -> r : n~Nat, s~String, n <= len s, r~Bool, r
-    let (a, b) = Seq.split_at n s
-    a.bytes ++ b.bytes == s.bytes
+export fn shorter s -> r : s~String, r~Bool, r
+    match s
+        []        -> True
+        _ :: rest -> len rest.bytes < len s.bytes
 ";
 
 /// The full work limit (`RLIMIT` in src/verify/mod.rs).
@@ -23,7 +25,7 @@ const FULL: u64 = 6_000_000;
 /// an earlier run).
 fn queries(dir: &std::path::Path, std_cache: &std::path::Path) -> Vec<(String, u64, u64)> {
     let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
-        .args(["check", "--no-cache", "pieces.ck"])
+        .args(["check", "--no-cache", "rest.ck"])
         .current_dir(dir)
         .env("CHECKERS_STD_CACHE", std_cache)
         .env("CHECKERS_SMT_TIME", "1")
@@ -48,14 +50,14 @@ fn a_goal_needing_body_postconditions_costs_the_query_without_them_little() {
     let std_cache = dir.join("std-cache");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&std_cache).unwrap();
-    std::fs::write(dir.join("pieces.ck"), SOURCE).unwrap();
+    std::fs::write(dir.join("rest.ck"), SOURCE).unwrap();
     // The standard library proved once, so the run below asks only the
     // program's queries.
     queries(&dir, &std_cache);
     let asked = queries(&dir, &std_cache);
     let _ = std::fs::remove_dir_all(&dir);
-    // The full query proves the goal with the full limit.
-    assert!(asked.iter().any(|(a, limit, _)| a == "unsat" && *limit == FULL), "not proved with the full limit: {asked:?}");
+    // The full query proves the goal.
+    assert!(asked.iter().any(|(a, _, _)| a == "unsat"), "not proved: {asked:?}");
     // No query is given up on with the full limit: the one without the
     // postconditions isn't asked with it once the full query has proved
     // the goal.

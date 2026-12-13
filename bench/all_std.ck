@@ -1,7 +1,7 @@
 module all_std
 
 import std.actor
-import std.bag
+import std.collection.bag
 import std.bytes
 import std.char
 import std.cown
@@ -10,7 +10,7 @@ import std.env
 import std.files
 import std.future
 import std.json
-import std.list
+import std.collection.list
 import std.prelude
 import std.proc
 import std.string

@@ -2,7 +2,7 @@
 # outside `std`: their bodies are visible.
 module list_take_drop_elements
 
-import std.list
+import std.collection.list
 
 lemma drop_none xs : xs~List Int
     ensures list.drop 0 xs == xs

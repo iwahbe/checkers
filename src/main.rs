@@ -504,7 +504,9 @@ fn doc(args: &[String]) -> ExitCode {
     // A reader that stops early (`| head`) is not an error.
     use std::io::Write;
     let mut out = std::io::stdout().lock();
-    for l in checkers::doc::lines(&text, &c.module, &stem) {
+    let name = c.module.name.as_ref().map(|q| q.dotted()).unwrap_or_else(|| stem.clone());
+    let sibling = checkers::doc::siblings(std::path::Path::new(path), &name);
+    for l in checkers::doc::lines(&text, &c.module, &stem, &sibling) {
         if writeln!(out, "{l}").is_err() {
             break;
         }
@@ -527,21 +529,15 @@ fn doc_std() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mut files: Vec<_> = std::fs::read_dir(&dir)
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "ck"))
-        .collect();
-    files.sort();
+    // Every module, those in subdirectories too (`std.collection.list`).
     use std::io::Write;
     let mut out = std::io::stdout().lock();
-    for f in files {
+    for name in checkers::elab::stdlib::modules() {
+        let f = dir.join(name.trim_start_matches("std.").replace('.', "/")).with_extension("ck");
         let Ok(text) = std::fs::read_to_string(&f) else { continue };
         let path = f.display().to_string();
         let c = checkers::parse_only(&path, &text);
-        let stem = f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        for l in checkers::doc::lines(&text, &c.module, &format!("std.{stem}")) {
+        for l in checkers::doc::lines(&text, &c.module, &name, &checkers::elab::stdlib::std_sibling_text) {
             if writeln!(out, "{l}").is_err() {
                 return ExitCode::SUCCESS;
             }

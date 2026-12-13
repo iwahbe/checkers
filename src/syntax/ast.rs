@@ -38,6 +38,18 @@ pub struct Import {
     pub items: Option<Vec<Ident>>,
     pub alias: Option<Ident>,
     pub span: Span,
+    /// `export import` or `internal import` (§6 rule 12): the module
+    /// passes the names on, and the keyword's span.
+    pub reexport: Option<(Reexport, Span)>,
+}
+
+/// Who a re-export passes its names on to (§6 rule 12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reexport {
+    /// `export import`: every importer.
+    Export,
+    /// `internal import`: the package's other modules (§6 rule 10).
+    Internal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

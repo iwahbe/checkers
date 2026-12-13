@@ -2,7 +2,7 @@
 # holds it: a builtin's (`array.from`), and a function's of the program.
 module post_in_body
 
-import std.array
+import std.collection.array
 
 fn one x -> r : x~Nat, r~Array Nat
     array.from [x]

@@ -1,4 +1,4 @@
-//! Builtins of arrays (`std.array`, #624). Each gets its element type's
+//! Builtins of arrays (`std.collection.array`, #624). Each gets its element type's
 //! layout first (a type argument's word, `array::Layout::of_word`).
 
 #[allow(unused_imports)]
@@ -7,13 +7,15 @@ use crate::array::{self, Layout};
 
 /// Each builtin: its standard-library name, symbol and function.
 pub const TABLE: &[Builtin] = &[
-    ("std.array.repeat", "ckb_array_repeat", ckb_array_repeat),
-    ("std.array.set", "ckb_array_set", ckb_array_set),
-    ("std.array.slice", "ckb_array_slice", ckb_array_slice),
-    ("std.array.concat", "ckb_array_concat", ckb_array_concat),
-    ("std.array.reverse", "ckb_array_reverse", ckb_array_reverse),
-    ("std.array.init", "ckb_array_init", ckb_array_init),
-    ("std.array.map", "ckb_array_map", ckb_array_map),
+    ("std.collection.array.repeat", "ckb_array_repeat", ckb_array_repeat),
+    ("std.collection.array.set", "ckb_array_set", ckb_array_set),
+    ("std.collection.array.slice", "ckb_array_slice", ckb_array_slice),
+    ("std.collection.array.concat", "ckb_array_concat", ckb_array_concat),
+    ("std.collection.array.reverse", "ckb_array_reverse", ckb_array_reverse),
+    ("std.collection.array.init", "ckb_array_init", ckb_array_init),
+    ("std.collection.array.map", "ckb_array_map", ckb_array_map),
+    ("std.collection.array.array_rest", "ckb_array_rest", ckb_array_rest),
+    ("std.collection.array.array_slice", "ckb_array_slice_of", ckb_array_slice_of),
 ];
 
 builtin!(ckb_array_repeat, |a| array::repeat(Layout::of_word(a[0]), count(a[1]), a[2]));
@@ -40,3 +42,12 @@ builtin!(ckb_array_map, |a| {
     let (f, xs) = (a[2], a[3]);
     array::build(Layout::of_word(a[1]), array::len(xs), |i| crate::apply::apply(dup(f), vec![array::get(xs, i)]))
 });
+
+// All but the first element of a non-empty array: a slice sharing its
+// storage (`Seq`'s instance for arrays, #169); an unshared slice moved
+// forward in place (`OWNING`).
+builtin!(ckb_array_rest, |a| crate::array::advance(a[1], 1));
+
+// Elements `i` to `j` of an array: a slice sharing its storage (`Seq`'s
+// `span` for arrays).
+builtin!(ckb_array_slice_of, |a| crate::array::slice(a[1], n(a[2]), n(a[3])));

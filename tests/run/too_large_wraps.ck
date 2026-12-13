@@ -5,7 +5,7 @@ module too_large_wraps
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
-import std.array
+import std.collection.array
 import std.string (debug)
 
 fn low i -> r : i~Nat, r~U32

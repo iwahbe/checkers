@@ -4,7 +4,7 @@
 # them, and one without by its type alone.
 module prover_knows
 
-import std.bag
+import std.collection.bag
 import std.bytes
 import std.string
 import std.utf8

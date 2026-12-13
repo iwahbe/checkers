@@ -51,11 +51,23 @@ impl Elab {
             }
         }
         // Declared by its module under its name (not an instance's
-        // function, nor one the compiler made), and not exported.
+        // function, nor one the compiler made), and not exported, nor
+        // re-exported to `module` by another module (§6 rule 12).
         self.modules.get(home).is_some_and(|mi| {
             let (all, exported) = if matches!(sym, Sym::Ty(_)) { (&mi.types, &mi.exported_types) } else { (&mi.values, &mi.exported_values) };
             all.get(&**name) == Some(&sym) && !exported.contains(&**name)
-        })
+        }) && self.reexported_to(module, sym, name).is_none()
+    }
+
+    /// The first module, in the order they were loaded, that re-exports
+    /// `sym` (declared as `name`) to `module` (§6 rule 12).
+    pub fn reexported_to(&self, module: &str, sym: Sym, name: &str) -> Option<&str> {
+        let ty_ns = matches!(sym, Sym::Ty(_));
+        self.reexporters
+            .get(&sym)?
+            .iter()
+            .find(|r| self.modules.get(*r).is_some_and(|mi| mi.sym(name, ty_ns) == Some(sym)) && self.sees(module, r, name, ty_ns))
+            .map(|r| r.as_str())
     }
 
     /// Record, for native code, the functions a runtime error in a program
@@ -66,7 +78,7 @@ impl Elab {
         *self.g.hidden.borrow_mut() = hidden;
     }
 
-    /// The module of `full` (`std.prelude.string_le`), a declaration a
+    /// The module of `full` (`std.core.string_le`), a declaration a
     /// module of another package than `module`'s keeps private (§6 rule
     /// 9), if it is one.
     pub fn hidden_home(&self, module: &str, full: &str) -> Option<String> {
@@ -114,7 +126,7 @@ impl Elab {
         };
         let at: Vec<String> = implicit.iter().take(class.params.len()).map(|t| show_marked(&self.g, names, t)).collect();
         let at = at.join("`, `");
-        let ops: Vec<&str> = if *called.module == *"std.prelude" { crate::elab::Elab::spellings(&called.name) } else { Vec::new() };
+        let ops: Vec<&str> = if *called.module == *"std.core" { crate::elab::Elab::spellings(&called.name) } else { Vec::new() };
         match ops.as_slice() {
             [] => (format!("`{}.{}` at `{at}`", class.name, called.name), false, true),
             [one] => (format!("`{one}` on `{at}`"), false, true),
@@ -157,10 +169,21 @@ impl Elab {
         if home == module {
             return (name.to_string(), true);
         }
-        // The shortest qualifier for its module, then the first.
-        let q = mi.qualifiers.iter().filter(|(_, to)| **to == home).map(|(q, _)| q).min_by_key(|q| (q.len(), (*q).clone()));
+        // The shortest qualifier for its module, or a module re-exporting
+        // it there (§6 rule 12), then the first.
+        let ty_ns = matches!(sym, Sym::Ty(_));
+        let through = |to: &str| {
+            to == home || self.modules.get(to).is_some_and(|r| r.reexports(name, ty_ns) && r.sym(name, ty_ns) == Some(sym) && self.sees(module, to, name, ty_ns))
+        };
+        let q = mi.qualifiers.iter().filter(|(_, to)| through(to)).map(|(q, _)| q).min_by_key(|q| (q.len(), (*q).clone()));
         match q {
             Some(q) => (format!("{q}.{name}"), false),
+            // By its module's full name, or, where its module doesn't show
+            // it to `module`, by one re-exporting it there.
+            None if !self.sees(module, &home, name, ty_ns) && home != module => match self.reexported_to(module, sym, name) {
+                Some(r) => (format!("{r}.{name}"), false),
+                None => (format!("{home}.{name}"), false),
+            },
             None => (format!("{home}.{name}"), false),
         }
     }
@@ -650,14 +673,18 @@ impl Elab {
         out
     }
 
-    /// The standard library's declaration `name` (a type first, then a
-    /// value), as a diagnostic's own wording names it (`Nat` in "numbers
-    /// (`Nat` or `Int`)"): marked, so that it is told apart from a program's
-    /// own of that name (§6 rule 8). `std.prelude`'s first.
-    pub fn std_named(&self, name: &str) -> String {
-        let mut mods: Vec<&ModuleInfo> = self.modules.values().filter(|m| m.name.starts_with("std.")).collect();
-        mods.sort_by_key(|m| (m.name != "std.prelude", m.name.clone()));
-        let sym = mods.iter().find_map(|m| m.types.get(name).or_else(|| m.values.get(name)).copied());
+    /// The declaration `name` of standard-library module `module` (a type
+    /// first, then a value), as a diagnostic's own wording names it (`Nat`
+    /// in "numbers (`Nat` or `Int`)"): marked, so that it is told apart from
+    /// a program's own of that name (§6 rule 8).
+    /// A name the prelude re-exports, named as `std_named` names it, from
+    /// the module declaring it.
+    pub fn prelude_named(&self, name: &str) -> String {
+        self.std_named(prelude_home(name), name)
+    }
+
+    pub fn std_named(&self, module: &str, name: &str) -> String {
+        let sym = self.modules.get(module).and_then(|m| m.types.get(name).or_else(|| m.values.get(name)).copied());
         match sym {
             Some(Sym::Def(d)) => self.named_def(d),
             Some(Sym::Ty(t)) => self.named_ty(t),
@@ -746,4 +773,16 @@ fn in_scope(mi: &ModuleInfo, name: &str, type_pos: bool) -> Option<Sym> {
     let firsts = if type_pos { [&mi.types, &mi.import_types] } else { [&mi.values, &mi.import_values] };
     let seconds = if type_pos { [&mi.values, &mi.import_values] } else { [&mi.types, &mi.import_types] };
     firsts.into_iter().chain(seconds).find_map(|map| map.get(name).copied())
+}
+
+/// The standard library module declaring `name`, a name the prelude
+/// re-exports from it.
+pub fn prelude_home(name: &str) -> &'static str {
+    match name {
+        "List" => "std.collection.list",
+        "Array" | "Bytes" => "std.collection.array",
+        "String" | "valid_utf8" => "std.string",
+        "Seq" | "View" | "Split" | "len" | "uncons" | "contains" | "count" | "all" | "any" | "take" | "drop" => "std.seq",
+        _ => "std.core",
+    }
 }

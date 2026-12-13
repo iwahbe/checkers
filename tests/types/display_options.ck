@@ -4,7 +4,7 @@ module display_options
 # accepted for it, alone and combined, and an option of another type is
 # a type error at the option, in a call and in a template's hole.
 
-import std.list
+import std.collection.list
 import std.string (Display, display, format, Hex)
 
 record Money
@@ -17,7 +17,7 @@ enum MoneyOption
 instance Display Money
     type Options = MoneyOption
     fn display m os
-        if list.contains os Cents then Display.display m.cents [] ++ "c" else "$" ++ Display.display (m.cents / 100) []
+        if contains os Cents then Display.display m.cents [] ++ "c" else "$" ++ Display.display (m.cents / 100) []
 
 fn good m -> s : m~Money, s~String
     display m [] ++ display m [Cents] ++ format"{m | Whole, Cents}"

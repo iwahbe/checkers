@@ -42,7 +42,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use crate::pvec::PVec;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Sym {
     Def(DefId),
     Ty(TyId),
@@ -63,6 +63,19 @@ pub struct ModuleInfo {
     /// package's other modules, private outside it.
     pub internal_types: HashSet<String>,
     pub internal_values: HashSet<String>,
+    /// Names it re-exports (`export import`, `internal import`, §6 rule
+    /// 12): other modules' declarations, under the names they are
+    /// declared by. Each is in `exported_*` or `internal_*` too.
+    pub reexported_types: HashMap<String, Sym>,
+    pub reexported_values: HashMap<String, Sym>,
+    /// Where each re-exported name is written in its `export import`, by
+    /// name and namespace (`true`: a type).
+    pub reexported_at: HashMap<(String, bool), Span>,
+    /// Where each name an import list brings in unqualified is written
+    /// (its type's name, for a constructor that comes with its type), by
+    /// name and namespace: the module's own imports, not the prelude's
+    /// (§6 rule 13), which give way to them.
+    pub imported_at: HashMap<(String, bool), Span>,
     /// Unqualified names brought in by imports.
     pub import_types: HashMap<String, Sym>,
     pub import_values: HashMap<String, Sym>,
@@ -70,14 +83,36 @@ pub struct ModuleInfo {
     pub qualifiers: HashMap<String, String>,
     /// Qualifiers of imports that failed: their uses are already reported.
     pub failed_imports: HashSet<String>,
-    /// Whether it declares an instance, which every importer is given
-    /// (§6 rule 11).
-    pub has_instances: bool,
+    /// The widest visibility of its instances (§6 rule 11), an
+    /// instance's being the narrowest of its class's and its types'
+    /// (`None`: it declares none). Until its instances are registered,
+    /// `Public` if it declares any, so that a module still loading counts
+    /// as giving something.
+    pub instances: Option<Vis>,
     /// It didn't parse: its errors are reported, and importers see it empty.
     pub broken: bool,
 }
 
 impl ModuleInfo {
+    /// What the type (`ty_ns`) or value `name` is to a module importing
+    /// this one: its own declaration, or one it re-exports (§6 rule 12).
+    /// Whether the importer sees it is `shows`'s to say.
+    pub fn sym(&self, name: &str, ty_ns: bool) -> Option<Sym> {
+        let (own, re) = if ty_ns { (&self.types, &self.reexported_types) } else { (&self.values, &self.reexported_values) };
+        own.get(name).or_else(|| re.get(name)).copied()
+    }
+
+    /// The name it re-exports `sym` by, if it does (a type when `ty_ns`).
+    pub fn reexports_sym(&self, sym: Sym, ty_ns: bool) -> Option<&String> {
+        let map = if ty_ns { &self.reexported_types } else { &self.reexported_values };
+        map.iter().find(|(_, s)| **s == sym).map(|(n, _)| n)
+    }
+
+    /// Whether `name` (a type when `ty_ns`) is a name it re-exports.
+    pub fn reexports(&self, name: &str, ty_ns: bool) -> bool {
+        if ty_ns { self.reexported_types.contains_key(name) } else { self.reexported_values.contains_key(name) }
+    }
+
     /// Whether another module sees the type (`ty_ns`) or value `name`
     /// this module declares: exported, or `internal` and seen from a
     /// module of the same package (§6 rule 10).
@@ -89,9 +124,10 @@ impl ModuleInfo {
 
     /// Whether it gives a module importing it anything (§6 rule 11): a
     /// declaration that module sees (`same_package`: `internal` ones too),
-    /// or an instance.
+    /// or an instance whose class and types it can name.
     pub fn gives(&self, same_package: bool) -> bool {
-        self.has_instances
+        let named = if same_package { Vis::Package } else { Vis::Public };
+        self.instances.is_some_and(|v| v >= named)
             || self.broken
             || !self.exported_types.is_empty()
             || !self.exported_values.is_empty()
@@ -104,8 +140,9 @@ impl ModuleInfo {
     }
 }
 
-/// Who sees a declaration outside its module (§6).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Who sees a declaration outside its module (§6), from the fewest to
+/// the most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Vis {
     Private,
     /// `internal`: the package's other modules (§6 rule 10).
@@ -1045,7 +1082,7 @@ pub struct Admit {
 
 /// Where elaboration's records ended (`Elab::mark`).
 pub struct Mark {
-    lens: [usize; 21],
+    lens: [usize; 22],
 }
 
 impl Mark {
@@ -1112,6 +1149,9 @@ pub type ParamPolarity = (Vec<bool>, Vec<bool>);
 pub struct Elab {
     pub g: Globals,
     pub modules: HashMap<String, ModuleInfo>,
+    /// The modules re-exporting each declaration (§6 rule 12), in the
+    /// order they are loaded.
+    pub reexporters: HashMap<Sym, Vec<String>>,
     pub sources: HashMap<String, SourceFile>,
     /// Each loaded module's file, absolute (for tools, §15.5).
     pub paths: HashMap<String, std::path::PathBuf>,
@@ -1321,8 +1361,22 @@ pub struct Elab {
     /// The uses (span, parameter) already reported as E0293.
     pub desc_reported: HashSet<(u32, u32, usize)>,
     /// Each dictionary built from an instance in compiled code, as a use of
-    /// the function building it with the instance's types (#170).
-    pub dict_insts: Vec<Inst>,
+    /// the function building it with the instance's types (#170), with the
+    /// unknown it solves where it is the one a use asked for (not one its
+    /// instance's context needs).
+    pub dict_insts: Vec<(Inst, Option<MetaId>)>,
+    /// Each call of a class's function in compiled code, by the unknown of
+    /// the dictionary it is given: where it is a call of a known instance's
+    /// function (`known_instance`), that dictionary isn't built (§14), so the
+    /// call is a use of the instance's function instead (§9.11).
+    pub class_call_insts: Vec<(MetaId, usize, Tm)>,
+    /// Signature promises whose predicate is a class's function at an
+    /// instance found later (`Elab::elem_promises`): the function, the
+    /// promise's index, and the predicate's term over its binders.
+    pub elem_pending: Vec<(DefId, usize, Tm, usize)>,
+    /// The module's functions whose bounds (`bounds`) are to be found at
+    /// its end: each one's binders, result and conditions.
+    pub pending_bounds: Vec<PendingBounds>,
     /// The last definition `sym_term` gave, for `insert` to record its use.
     pub pending_inst: Option<(DefId, Span)>,
     /// Elaborating the head of an application: a bare function name gets its
@@ -1683,6 +1737,21 @@ pub struct Elab {
 /// Where synthetic spans start: past the end of any source file.
 pub const SYNTHETIC: u32 = 0xC000_0000;
 
+/// A function whose bounds are found at its module's end: its binders,
+/// result and conditions.
+pub type PendingBounds = (DefId, Vec<(Name, Mult, Icit, Tm)>, Tm, Vec<Pred>);
+
+/// The built-in length's name in `std.core`, where only the instances of
+/// `Seq` for lists, arrays and strings use it: everywhere else `len` is
+/// `Seq.len`.
+pub const BUILTIN_LEN: &str = "builtin_len";
+/// The modules declaring the built-in sequence types, whose `Seq`
+/// instances use `BUILTIN_LEN`.
+pub const BUILTIN_LEN_MODULES: &[&str] = &["std.collection.array", "std.string"];
+/// The standard library's modules always loaded: they declare the
+/// well-known types (literals, sequence patterns, `main`'s signature).
+pub const CORE_MODULES: &[&str] = &["std.core", "std.seq", "std.collection.list", "std.collection.array", "std.string", "std.cown", "std.future", "std.system"];
+
 pub struct Failed;
 
 impl Elab {
@@ -1690,6 +1759,7 @@ impl Elab {
         Elab {
             g: Globals::new(),
             modules: HashMap::new(),
+            reexporters: HashMap::new(),
             sources: HashMap::new(),
             diags: Vec::new(),
             decl_spans: HashMap::new(),
@@ -1780,6 +1850,9 @@ impl Elab {
             desc_uses: HashMap::new(),
             desc_reported: HashSet::new(),
             dict_insts: Vec::new(),
+            class_call_insts: Vec::new(),
+            elem_pending: Vec::new(),
+            pending_bounds: Vec::new(),
             pending_inst: None,
             in_app_head: false,
             poly_use: false,
@@ -2035,6 +2108,7 @@ impl Elab {
                 self.wanted.len(),
                 self.insts.len(),
                 self.dict_insts.len(),
+                self.class_call_insts.len(),
                 self.elem_conds.len(),
                 self.pending_class_pres.len(),
                 self.class_calls.len(),
@@ -2051,7 +2125,7 @@ impl Elab {
     /// diagnostics, obligations or requests behind. (The unknowns it solved
     /// stay solved: elaborating the same text again solves them the same way.)
     pub fn rollback(&mut self, m: &Mark) {
-        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed] = m.lens;
+        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed] = m.lens;
         self.index.truncate(index);
         self.diags.truncate(diags);
         self.deferred.truncate(deferred);
@@ -2065,6 +2139,7 @@ impl Elab {
         self.wanted.truncate(wanted);
         self.insts.truncate(insts);
         self.dict_insts.truncate(dict_insts);
+        self.class_call_insts.truncate(class_call_insts);
         self.elem_conds.truncate(elem_conds);
         self.pending_class_pres.truncate(class_pres);
         self.class_calls.truncate(class_calls);
@@ -2439,9 +2514,9 @@ impl Elab {
         let mut d = Diagnostic::error("E0201", format!("type mismatch: expected {what}, found a value of type `{a}`"), span)
             .with_label(format!("this is a value of type `{a}`"));
         let example = match n {
-            0 => Some(self.std_named("Int")),
-            1 => Some(self.std_named("Option")),
-            2 => Some(self.std_named("Result")),
+            0 => Some(self.prelude_named("Int")),
+            1 => Some(self.prelude_named("Option")),
+            2 => Some(self.prelude_named("Result")),
             _ => None,
         };
         let such = example.map(|x| format!(", such as `{x}`")).unwrap_or_default();
@@ -2560,7 +2635,7 @@ impl Elab {
                 }
             }
             if os.len() == 1 && os[0].1.arity > 0 {
-                p += &format!(", a type constructor like `{}`", self.std_named("List"));
+                p += &format!(", a type constructor like `{}`", self.prelude_named("List"));
             }
             parts.push(p);
         }
@@ -2586,7 +2661,7 @@ impl Elab {
             Sym::Def(d) => self.named_def(d),
             Sym::Ty(t) => self.named_ty(t),
             Sym::Con(c) => self.named_con(c),
-            Sym::Len => "len".into(),
+            Sym::Len => BUILTIN_LEN.into(),
             Sym::Univ => "Type".into(),
         }
     }
@@ -4242,13 +4317,13 @@ impl Elab {
 
     /// The prelude's `size` (§5.3).
     pub fn size_fn(&self) -> Option<DefId> {
-        self.g.defs.iter().position(|d| &*d.name == "size" && &*d.module == "std.prelude").map(|i| DefId(i as u32))
+        self.g.defs.iter().position(|d| &*d.name == "size" && &*d.module == "std.core").map(|i| DefId(i as u32))
     }
 
     /// Whether `d` is the prelude's `size`.
     pub fn is_size_fn(&self, d: DefId) -> bool {
         let info = &self.g.defs[d.0 as usize];
-        &*info.name == "size" && &*info.module == "std.prelude"
+        &*info.name == "size" && &*info.module == "std.core"
     }
 
     /// Whether `ty` is a size, the prelude's `Size a`.
@@ -4265,14 +4340,14 @@ impl Elab {
     }
     /// The prelude's `Char` (a refinement of `Nat`), the type of `c'…'` (#509).
     pub fn char_ty(&self) -> Val {
-        self.prelude_alias("Char")
+        self.core_alias("Char")
     }
     /// The prelude's `U8`, the type of `'x'` (#509).
     pub fn u8_ty(&self) -> Val {
-        self.prelude_alias("U8")
+        self.core_alias("U8")
     }
-    fn prelude_alias(&self, name: &str) -> Val {
-        let d = self.g.defs.iter().position(|i| i.module.as_ref() == "std.prelude" && i.name.as_ref() == name);
+    fn core_alias(&self, name: &str) -> Val {
+        let d = self.g.defs.iter().position(|i| i.module.as_ref() == "std.core" && i.name.as_ref() == name);
         match d {
             Some(d) => eval(&self.g, &crate::core::Env::new(), &Tm::Def(DefId(d as u32))),
             None => self.int(),
@@ -4705,7 +4780,7 @@ impl Elab {
                     _ => quote(&self.g, d.lvl, &t),
                 };
                 let shown = crate::core::show_marked(&self.g, &d.names.scope(), &shown_tm);
-                let s = |n: &str| self.std_named(n);
+                let s = |n: &str| self.prelude_named(n);
                 let need = match d.kind {
                     OpClass::Numeric => format!("numbers (`{}` or `{}`)", s("Nat"), s("Int")),
                     OpClass::Ordered => format!("numbers (`{}` or `{}`) to compare", s("Nat"), s("Int")),
@@ -4748,7 +4823,7 @@ impl Elab {
                         (Some(c), None) => format!(
                             "`{shown}` is a type of its own, not a number: {} on it needs the clause `{} {arg}`, in the signature or on the class's type",
                             d.what,
-                            self.std_named(c)
+                            self.prelude_named(c)
                         ),
                         (None, None) => format!("`{shown}` is a type of its own, not a number: reach a number through its class's functions"),
                     });
@@ -4830,7 +4905,7 @@ pub fn check_module_at(name_hint: &str, file: &SourceFile, m: &ast::Module, dir:
         e.index_of = Some(name.clone());
     }
     // Core stdlib modules are always loaded: they define well-known types.
-    for core in ["std.prelude", "std.cown", "std.future", "std.system"] {
+    for core in CORE_MODULES {
         e.load_stdlib(core);
     }
     e.index_of = Some(name.clone());

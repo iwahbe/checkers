@@ -355,6 +355,154 @@ impl Elab {
         format!("`{n}`")
     }
 
+    /// Module `module`'s re-exports to every importer of declarations
+    /// `internal` to its package (§6 rule 12): what each one's interface
+    /// names (rule 2) must be exported, by its own module or by an `export
+    /// import` of `module`. Otherwise E0374, at the name in the `export
+    /// import`.
+    pub fn check_reexported(&mut self, module: &str) {
+        let Some(mi) = self.modules.get(module) else { return };
+        let mut names: Vec<(String, bool, Sym, Span)> = mi
+            .reexported_types
+            .iter()
+            .map(|(n, s)| (n, true, s))
+            .chain(mi.reexported_values.iter().map(|(n, s)| (n, false, s)))
+            .filter(|(n, ty_ns, _)| if *ty_ns { mi.exported_types.contains(*n) } else { mi.exported_values.contains(*n) })
+            .filter_map(|(n, ty_ns, s)| Some((n.clone(), ty_ns, *s, *mi.reexported_at.get(&(n.clone(), ty_ns))?)))
+            .collect();
+        names.sort_by_key(|x| (x.3.start, x.1));
+        let shown_by_module = |e: &Self, t: Target| {
+            let sym = match t {
+                Target::Def(d) => Sym::Def(d),
+                Target::Ty(t) => Sym::Ty(t),
+                Target::Con(c) | Target::Field(c, _) => Sym::Con(c),
+                Target::Univ => return true,
+            };
+            let mi = &e.modules[module];
+            [true, false].into_iter().any(|ty_ns| {
+                let set = if ty_ns { &mi.exported_types } else { &mi.exported_values };
+                mi.reexports_sym(sym, ty_ns).is_some_and(|n| set.contains(n))
+            })
+        };
+        for (_, _, sym, at) in names {
+            let who = match sym {
+                Sym::Def(d) => Target::Def(d),
+                Sym::Ty(t) => Target::Ty(t),
+                // A constructor comes with its type, which is checked.
+                _ => continue,
+            };
+            let Some((home, Vis::Package)) = self.visibility(who) else { continue };
+            if self.package_of(&home) != self.package_of(module) {
+                continue;
+            }
+            for (part, member, t) in self.interface_names(who) {
+                if t == who || matches!(t, Target::Con(c) if Target::Ty(self.g.cons[c.0 as usize].ty) == who) {
+                    continue;
+                }
+                // Named through its type: the type is what is reported.
+                let t = match t {
+                    Target::Con(c) if !self.g.tys[self.g.cons[c.0 as usize].ty.0 as usize].is_abstract => Target::Ty(self.g.cons[c.0 as usize].ty),
+                    t => t,
+                };
+                let Some((named_home, Vis::Package)) = self.visibility(t) else { continue };
+                if self.package_of(&named_home) != self.package_of(module) || shown_by_module(self, t) {
+                    continue;
+                }
+                let subject = self.named_target(who);
+                let whose = match &member {
+                    Some(m) => format!("the {} of its `{}`", part.text(), self.mark_written(&home, m, false, &[])),
+                    None => format!("its {}", part.text()),
+                };
+                let verb = if part == Part::Fields { "name" } else { "names" };
+                let named = match t {
+                    Target::Con(c) => format!("the constructor `{}`", self.named_con(c)),
+                    _ => self.named_target(t),
+                };
+                let msg = format!("{subject} is re-exported, but {whose} {verb} {named}, which is `internal` to the package");
+                let mut d = Diagnostic::error("E0374", msg, at).with_label("re-exported to every importer");
+                if let Some((m, sp)) = self.decl_at.get(&t).cloned() {
+                    let sp = self.real_span(&m, sp);
+                    if sp.end > sp.start {
+                        d = d.with_secondary_in(m, sp, "declared `internal` here");
+                    }
+                }
+                let raw = match t {
+                    Target::Def(d) => self.g.defs[d.0 as usize].name.to_string(),
+                    Target::Ty(t) => self.g.tys[t.0 as usize].name.to_string(),
+                    Target::Con(c) | Target::Field(c, _) => self.g.cons[c.0 as usize].name.to_string(),
+                    Target::Univ => continue,
+                };
+                let pkg = self.package_of(&named_home);
+                let path = match pkg.as_str() {
+                    "." | "std" => named_home.to_string(),
+                    p => named_home.strip_prefix(&format!("{p}.")).unwrap_or(&named_home).to_string(),
+                };
+                d = d.with_help(format!("re-export {named} too (`export import {path} ({raw})`), or export it"));
+                self.err(d);
+                break;
+            }
+        }
+    }
+
+    /// What importers see of declaration `who` (§6 rule 2), as the parts
+    /// it is in and the declarations each names: a function's signature,
+    /// preconditions and postconditions, a lemma's statement, a type's
+    /// parameters' types and, unless it is abstract, its constructors'
+    /// fields and invariants; a class's functions' signatures.
+    fn interface_names(&self, who: Target) -> Vec<(Part, Option<String>, Target)> {
+        let mut out = Vec::new();
+        let mut add = |part: Part, member: Option<String>, tm: &Tm| {
+            let mut found = Vec::new();
+            globals_of(tm, &mut found);
+            for t in found {
+                if !out.iter().any(|(_, _, x)| *x == t) {
+                    out.push((part, member.clone(), t));
+                }
+            }
+        };
+        match who {
+            Target::Def(d) => {
+                let lemma = self.lemma_stmts.contains_key(&d);
+                add(if lemma { Part::Statement } else { Part::Signature }, None, &self.g.defs[d.0 as usize].ty);
+                if let Some(spec) = self.specs.get(&d) {
+                    for p in &spec.preds {
+                        let part = if lemma { Part::Statement } else if p.is_post { Part::Post } else { Part::Pre };
+                        add(part, None, &p.tm);
+                    }
+                    for l in &spec.lets {
+                        add(Part::Statement, None, l);
+                    }
+                    if let Some(e) = &spec.ensures {
+                        add(Part::Statement, None, &e.tm);
+                    }
+                }
+            }
+            Target::Ty(t) => {
+                let info = &self.g.tys[t.0 as usize];
+                let class = self.class_defs.contains_key(&t);
+                for (_, p) in &info.params {
+                    add(Part::Clause, None, p);
+                }
+                if !info.is_abstract {
+                    for c in &info.ctors {
+                        for (f, _, _, ty) in &self.g.cons[c.0 as usize].fields {
+                            if class {
+                                add(Part::Signature, Some(f.to_string()), ty);
+                            } else {
+                                add(Part::Fields, None, ty);
+                            }
+                        }
+                        for p in self.con_invs.get(c).into_iter().flatten() {
+                            add(Part::Invariant, None, &p.tm);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
     /// A constant's type, which no source writes: each declaration it
     /// names, at the constant's name.
     pub fn check_exposed_type(&mut self, ty: &Tm, at: Span) {

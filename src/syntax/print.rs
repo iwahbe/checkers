@@ -9,7 +9,12 @@ pub fn module(m: &Module) -> String {
         None => out += "(module ?)\n",
     }
     for i in &m.imports {
-        out += &format!("(import {}", i.path.dotted());
+        let kw = match i.reexport {
+            Some((Reexport::Export, _)) => "export-import",
+            Some((Reexport::Internal, _)) => "internal-import",
+            None => "import",
+        };
+        out += &format!("({kw} {}", i.path.dotted());
         if let Some(items) = &i.items {
             out += &format!(" ({})", names(items));
         }

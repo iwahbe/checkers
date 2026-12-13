@@ -124,12 +124,12 @@ fn checked b -> r : b~Bytes, r~Option String
 
 ### Arrays
 
-`Array a` is an immutable sequence with constant-time length and indexing. `len a` is its length; `a[i]` is its element `i` and needs `i < len a` proven (indices are `Nat`s, so `i >= 0` is given). `a ++ b` joins two arrays. `std.array` builds and transforms them (`from`, `init`, `map`, `set`, `slice`, …).
+`Array a` is an immutable sequence with constant-time length and indexing. `len a` is its length; `a[i]` is its element `i` and needs `i < len a` proven (indices are `Nat`s, so `i >= 0` is given). `a ++ b` joins two arrays. `std.collection.array` builds and transforms them (`from`, `init`, `map`, `set`, `slice`, …).
 
 `Bytes` is `Array U8`, written `b"…"`. Arrays of fixed-width numbers (`U8`, `I32`, `U64`, …), of `Char`s and of `Bool`s are stored packed, one to eight bytes per element; any other element takes a machine word.
 
 ```checkers
-import std.array
+import std.collection.array
 
 fn last xs -> x : xs~Array Int, len xs > 0, x~Int
     xs[len xs - 1]
@@ -140,7 +140,7 @@ check b"hi"[0] == 'h'
 
 ### Lists
 
-`List a` is a linked list: `[]` is the empty list, `x :: rest` a list starting with `x`, and `[1, 2, 3]` is `1 :: 2 :: 3 :: []`. `len xs` and `xs ++ ys` work on lists too. Lists are taken apart with `match`; `std.list` has the usual functions with their proofs.
+`List a` is a linked list: `[]` is the empty list, `x :: rest` a list starting with `x`, and `[1, 2, 3]` is `1 :: 2 :: 3 :: []`. `len xs` and `xs ++ ys` work on lists too. Lists are taken apart with `match`; `std.collection.list` has the usual functions with their proofs.
 
 ### `Option` and `Result`
 
@@ -297,10 +297,10 @@ A `comptime` parameter must be known when the program is compiled; calls with it
 
 ## The prelude
 
-The prelude is in scope in every module. Besides the types above, it has:
+The prelude is in scope in every module outside the standard library: the names `std.prelude` re-exports, from `std.core`, `std.seq`, `std.collection.list`, `std.collection.array`, `std.string` and `std.monad` ([Modules](modules.md)). Besides the types above, it has:
 
 - the function `not` on `Bool`;
 - the function `the t x`, which is `x` as a value of type `t`: it gives a value whose type nothing else tells its type, as `the (Option Int) None` does ([Classes](classes.md#classes-of-several-types));
-- `len e`, the length of a `String` (in characters), an `Array` or a `List`: a built-in operator written like a function, which must be applied (E0214) and can't be passed as a value (write `\x -> len x`);
+- `len xs`, the number of elements of any sequence (the class `Seq`'s `len`): a `String`'s characters, an `Array`'s or a `List`'s elements, a set's; `contains xs x`, whether `x` is one of them, and `count xs x`, how many equal `x`; `all p xs` and `any p xs`, whether `p` holds for every element and for some ([Classes](classes.md#the-prelude-s-classes));
 - the classes `Ord`, `Add`, `Sub`, `Mul`, `Neg`, `Monoid` and `Functor`, with their instances for its types ([Classes](classes.md#the-prelude-s-classes));
 - the operators, whose meanings are in [Expressions](expressions.md#operators).

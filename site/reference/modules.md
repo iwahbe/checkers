@@ -12,7 +12,7 @@ qname  ::= lname { '.' lname }
 ```checkers
 module geometry.area
 
-import std.list
+import std.collection.list
 
 export fn total xs -> n : xs~List Nat, n~Nat
     sum xs
@@ -22,7 +22,7 @@ fn sum xs -> n : xs~List Nat, n~Nat
         []        -> 0
         x :: rest -> x + sum rest
 
-check total [1, 2, 3] == list.length [0, 0, 0, 0, 0, 0]
+check total [1, 2, 3] == len [0, 0, 0, 0, 0, 0]
 ```
 
 A file without a `module` line is error E0101; an import after a declaration is E0103. A module name is lowercase, its parts separated by `.`. Inside a program, the module `a.b` is the file `a/b.ck` below the program's root directory, and that file must declare `module a.b` (E0223). The root is the directory the module names are relative to: for the file `tools/ck/syntax.ck` declaring `module ck.syntax`, it is `tools/`.
@@ -30,35 +30,35 @@ A file without a `module` line is error E0101; an import after a declaration is 
 ## Imports
 
 ```text
-import ::= 'import' qname [ '(' name { ',' name } ')' ] [ 'as' lname ]
+import ::= [ 'export' | 'internal' ] 'import' qname [ '(' name { ',' name } ')' ] [ 'as' lname ]
 ```
 
 An import makes a module's exported names available through a **qualifier**, by default the last part of the module's name; `as` chooses another. A list in parentheses also brings those names in unqualified.
 
 ```checkers
-import std.list                 # list.map, list.length
+import std.collection.list                 # list.map, len
 import std.string as str        # str.concat
 import std.files (Fs, IoError)  # files.read; Fs and IoError unqualified
 
 fn count xs -> n : xs~List String, n~Nat
-    list.length xs
+    len xs
 
 check str.concat ["a", "b"] == "ab"
 ```
 
 **Where a module comes from** is decided by the first part of its name:
 
-1. `std`: the standard library (`import std.list`);
+1. `std`: the standard library (`import std.collection.list`);
 2. the name of a dependency of the package ([Packages](#packages)): that package's module;
 3. otherwise a module of this program or package, from its file.
 
-An unknown standard-library module is E0220; a package that isn't a declared dependency is E0227; a module that imports itself, directly or through others, is E0222. Two imports with the same qualifier are E0226; give one of them `as`.
+An unknown standard-library module is E0220; a package that isn't a declared dependency is E0227; a module that imports itself, directly or through others, is E0222. Two imports with the same qualifier are E0226; give one of them `as`. Two imports that bring in one name for different declarations are E0228, whichever comes first: import one of them by name and use the other through its module's name. One declaration imported twice, by two lines or through a module that re-exports it, is no clash.
 
 **Importing a type imports its constructors**: `import std.system (ExitCode)` makes `Success` and `Failure` available unqualified. A record's fields are always reached with `.field`, so they are never imported.
 
-**The prelude** is imported into every module without being named: `Int`, `Nat`, `Bool`, `String`, `List`, `Option`, `Result`, the classes `Ord` and `Functor`, and the rest listed in [Types](types.md#the-prelude) and [Classes](classes.md#the-prelude-s-classes).
+**The prelude** is imported into every module without being named: `Int`, `Nat`, `Bool`, `String`, `List`, `Option`, `Result`, the classes `Ord` and `Functor`, and the rest listed in [Types](types.md#the-prelude) and [Classes](classes.md#the-prelude-s-classes). It is what the module `std.prelude` re-exports (`export import`), each name imported as `import std.prelude (Int, …)` would import it, but with no `prelude.` qualifier. The standard library's own modules have no prelude: each imports what it uses, such as `import std.core (List, Option)`.
 
-**Resolving a name.** An unqualified name is looked up in the enclosing scopes (parameters, `let`s, pattern variables), then among the module's own declarations, then among the names its imports bring in unqualified, then in the prelude. A module's own declaration may have the same name as an imported one, and then hides it. A qualified name `q.n` names the export `n` of the module imported as `q`; asking for one it doesn't export is E0206, and naming in an import list one it doesn't export is E0221. Both say so when the module declares the name without exporting it, and within one package suggest marking it `internal` ([Package-internal declarations](#package-internal-declarations)).
+**Resolving a name.** An unqualified name is looked up in the enclosing scopes (parameters, `let`s, pattern variables), then among the module's own declarations, then among the names its imports bring in unqualified, then in the prelude (a name a module imports itself is that, not the prelude's, so `import std.time (Unit)` makes `Unit` mean a unit of time). A module's own declaration may have the same name as an imported one, and then hides it. A qualified name `q.n` names the export `n` of the module imported as `q`; asking for one it doesn't export is E0206, and naming in an import list one it doesn't export is E0221. Both say so when the module declares the name without exporting it, and within one package suggest marking it `internal` ([Package-internal declarations](#package-internal-declarations)).
 
 ## Exports
 
@@ -104,6 +104,50 @@ A program is a package too: its modules are one package, so `internal` shares a 
 Nothing outside the package uses an `internal` declaration, so the warning about unused code (W020) reports one that nothing in the package uses.
 
 A module whose declarations are all `internal` (or private) gives another package nothing: importing it from there is E0297, with a note that the module is internal to its package, and it is left out wherever modules are listed for other packages (the standard library's modules in E0220's message, import completion, the package's documentation). Its own package imports it as any other module. Importing a module that gives the importing module nothing at all, neither a declaration it can see nor an instance, is E0297 in a package's own modules too.
+
+### Re-exports
+
+`export import m (x, y)` imports as `import m (x, y)` does, and also exports `x` and `y` from the module: whoever imports it gets them as it gets the module's own exports, by name or through its qualifier. A module that gathers a package's interface from several modules re-exports from each:
+
+```checkers
+module circle
+
+export record Circle
+    r~Nat
+
+export fn area c -> n : c~Circle, n~Nat, n == 3 * c.r * c.r
+    3 * c.r * c.r
+```
+
+```checkers
+module square
+
+export fn side_area s -> n : s~Nat, n~Nat
+    s * s
+```
+
+```checkers
+module shapes
+
+export import circle (Circle, area)
+export import square (side_area)
+```
+
+```checkers
+module uses_shapes
+
+import shapes (Circle, area)
+import shapes
+
+check area (Circle 2) == 12
+check shapes.side_area 3 == 9
+```
+
+A re-export is the declaration itself, not a copy: it is sealed or `transparent` as declared, a type comes with its constructors, and importing it from both `circle` and `shapes` imports one declaration. `internal import` re-exports to the package's own modules only.
+
+A module re-exports only what it could import (E0221 otherwise). Re-exporting a declaration that is `internal` to the package exports it from the re-exporting module, and only from it: another package reaches it through that module, and its own module keeps it `internal`. Everything its signature names must then be exported too, by its own module or by a re-export of the same module (E0374).
+
+Without a list, `export import m` re-exports everything `m` exports; like `import m`, it brings no name in unqualified. Two re-exports of one name that are different declarations are E0299, and a module that declares a name it re-exports is E0350.
 
 ### Sealing
 

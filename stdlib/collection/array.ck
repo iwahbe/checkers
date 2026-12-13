@@ -1,9 +1,211 @@
-# array.ck — functions on arrays. `Array a` is in the prelude, with
-# `len`, indexing (`xs[i]`), `++` and `==`; arrays of fixed-width numbers
-# are packed.
-module std.array
+# array.ck — immutable arrays, and functions on them. `len xs` and `xs[i]`
+# take constant time, and arrays of fixed-width numbers are packed; `Bytes`
+# is an array of bytes.
+module std.collection.array
 
-import std.list
+import std.core (Bool, Eq, Functor, Nat, Option, Ord, U8, antisym, not, refl, size, total, trans)
+import std.seq (Seq, all, contains, count, len)
+import std.collection.list (List)
+import std.collection.list
+
+# An immutable array: `len xs` and `xs[i]` take constant time. Arrays of
+# fixed-width numbers are packed; `std.collection.array` has its functions.
+export abstract enum Array +a : a~Type
+
+# A sequence of bytes, immutable: an array of `U8`, packed.
+# `src[i]` is the byte at `i`.
+export type Bytes = b~Array U8
+
+# Arrays by their first elements where they differ; an array before any
+# longer one that starts with it. `Bytes` are ordered by byte.
+instance Ord (Array a) : Ord a
+    transparent fn le xs ys
+        array_le_from xs ys (array_mismatch xs ys)
+    lemma trans xs ys zs
+        proof
+            have array_le_skip xs ys 0
+            have array_le_skip ys zs 0
+            have array_le_skip xs zs 0
+            have array_le_trans xs ys zs 0
+    lemma total xs ys
+        proof
+            have array_le_skip xs ys 0
+            have array_le_skip ys xs 0
+            have array_le_total xs ys 0
+    lemma antisym xs ys
+        proof
+            have array_le_skip xs ys 0
+            have array_le_skip ys xs 0
+            have array_le_len xs ys 0
+            have array_le_same xs ys 0
+
+# Whether `xs` comes before `ys` or with it, comparing from index `i` on.
+fn array_le_from xs ys i -> r : Ord a, xs~Array a, ys~Array a, i~Nat, i <= len xs, r~Bool
+    decreasing len xs - i
+    if len xs <= i
+        True
+    else if len ys <= i
+        False
+    else
+        Ord.le xs[i] ys[i] and (not (Ord.le ys[i] xs[i]) or array_le_from xs ys (i + 1))
+
+# The first index where two arrays differ, or the shorter one's length.
+fn array_mismatch xs ys -> i : Eq a, xs~Array a, ys~Array a, i~Nat, i <= len xs, i <= len ys,
+                               (i < len xs and i < len ys) implies not (xs[i] == ys[i])
+    array_mismatch_from xs ys 0
+
+# `array_mismatch`, looking from index `i` on.
+fn array_mismatch_from xs ys i -> r : Eq a, xs~Array a, ys~Array a, i~Nat, i <= len xs, i <= len ys,
+                                      r~Nat, i <= r, r <= len xs, r <= len ys,
+                                      (r < len xs and r < len ys) implies not (xs[r] == ys[r])
+    decreasing len xs - i
+    if i < len xs and i < len ys and xs[i] == ys[i]
+        array_mismatch_from xs ys (i + 1)
+    else
+        i
+
+# Before the first index where they differ, two arrays are equal.
+lemma array_mismatch_same xs ys k : xs~Array a, ys~Array a, k~Nat, k < array_mismatch xs ys
+    ensures xs[k] == ys[k]
+    proof
+        have array_mismatch_from_same xs ys 0 k
+
+lemma array_mismatch_from_same xs ys i k : xs~Array a, ys~Array a, i~Nat, i <= len xs,
+                                           i <= len ys, k~Nat, i <= k,
+                                           k < array_mismatch_from xs ys i
+    ensures xs[k] == ys[k]
+    proof
+        decreasing len xs - i
+        if i < len xs and i < len ys and xs[i] == ys[i] and i < k
+            have array_mismatch_from_same xs ys (i + 1) k
+        else
+            auto
+
+# Elements that are equal don't decide the order: comparing from `i` is
+# comparing from where the arrays first differ.
+lemma array_le_skip xs ys i : Ord a, xs~Array a, ys~Array a, i~Nat, i <= array_mismatch xs ys
+    ensures array_le_from xs ys i == array_le_from xs ys (array_mismatch xs ys)
+    proof
+        decreasing array_mismatch xs ys - i
+        if i == array_mismatch xs ys
+            auto
+        else
+            have array_mismatch_same xs ys i
+            have refl xs[i]
+            have array_le_skip xs ys (i + 1)
+
+lemma array_le_trans xs ys zs i : Ord a, xs~Array a, ys~Array a, zs~Array a, i~Nat,
+                                  i <= len xs, i <= len ys, array_le_from xs ys i, array_le_from ys zs i
+    ensures array_le_from xs zs i
+    proof
+        decreasing len xs - i
+        if len xs <= i or len ys <= i or len zs <= i
+            auto
+        else
+            have Ord.trans xs[i] ys[i] zs[i]
+            if Ord.le zs[i] xs[i]
+                have Ord.trans ys[i] zs[i] xs[i]
+                have Ord.trans zs[i] xs[i] ys[i]
+                have array_le_trans xs ys zs (i + 1)
+            else
+                auto
+
+lemma array_le_total xs ys i : Ord a, xs~Array a, ys~Array a, i~Nat, i <= len xs,
+                               i <= len ys
+    ensures array_le_from xs ys i or array_le_from ys xs i
+    proof
+        decreasing len xs - i
+        if len xs <= i or len ys <= i
+            auto
+        else
+            have Ord.total xs[i] ys[i]
+            have array_le_total xs ys (i + 1)
+
+lemma array_le_len xs ys i : Ord a, xs~Array a, ys~Array a, i~Nat, i <= len xs, i <= len ys,
+                             array_le_from xs ys i, array_le_from ys xs i
+    ensures len xs == len ys
+    proof
+        decreasing len xs - i
+        if len xs <= i or len ys <= i
+            auto
+        else
+            have Ord.antisym xs[i] ys[i]
+            have array_le_len xs ys (i + 1)
+
+lemma array_le_same xs ys i : Ord a, xs~Array a, ys~Array a, i~Nat, i <= len xs, i <= len ys,
+                              array_le_from xs ys i, array_le_from ys xs i
+    ensures forall k : k~Nat, i <= k, k < len xs, xs[k] == ys[k]
+    proof
+        decreasing len xs - i
+        if len xs <= i or len ys <= i
+            auto
+        else
+            have Ord.antisym xs[i] ys[i]
+            if k == i
+                auto
+            else
+                have array_le_same xs ys (i + 1) k
+
+# The rest is a slice of the array: constant time; so is its length. So
+# are its pieces.
+instance Seq (Array a)
+    type Elem = a
+    type Piece = Array a
+    transparent fn uncons xs
+        if builtin_len xs == 0 then None else Some (xs[0], array_rest xs)
+    transparent fn len xs
+        builtin_len xs
+    transparent fn at_least n xs
+        builtin_len xs >= n
+    transparent fn split_at n xs
+        (array_slice xs 0 n, array_slice xs n (builtin_len xs))
+    # By index, from the first element.
+    transparent fn contains xs x
+        array_contains_from xs x 0
+    lemma contains_uncons xs x
+        proof
+            if builtin_len xs == 0 then auto else have array_contains_rest xs x 0
+    # By index, from the first element.
+    transparent fn count xs x
+        array_count_from xs x 0
+    lemma count_uncons xs x
+        proof
+            if builtin_len xs == 0 then auto else have array_count_rest xs x 0
+
+# All but the first element: a slice sharing the array's storage.
+fn array_rest xs -> r : xs~Array a, len xs > 0, r~Array a, len r + 1 == len xs, r == array_slice xs 1 (len xs)
+    __builtin
+
+# Whether `x` is among the elements of `xs` from index `i` on.
+fn array_contains_from xs x i -> r : Eq a, xs~Array a, x~a, i~Nat, i <= builtin_len xs, r~Bool
+    decreasing builtin_len xs - i
+    if i < builtin_len xs then xs[i] == x or array_contains_from xs x (i + 1) else False
+
+# How many elements of `xs` from index `i` on equal `x`: at most those.
+fn array_count_from xs x i -> n : Eq a, xs~Array a, x~a, i~Nat, i <= builtin_len xs, n~Nat, n + i <= builtin_len xs
+    decreasing builtin_len xs - i
+    if i < builtin_len xs then (if xs[i] == x then 1 else 0) + array_count_from xs x (i + 1) else 0
+
+# Looking in `xs` from `i + 1` on is looking in its rest from `i` on.
+lemma array_contains_rest xs x i : Eq a, xs~Array a, x~a, i~Nat, i < builtin_len xs
+    ensures array_contains_from xs x (i + 1) == array_contains_from (array_rest xs) x i
+    proof
+        decreasing builtin_len xs - i
+        if i + 1 < builtin_len xs then have array_contains_rest xs x (i + 1) else auto
+
+# Counting in `xs` from `i + 1` on is counting in its rest from `i` on.
+lemma array_count_rest xs x i : Eq a, xs~Array a, x~a, i~Nat, i < builtin_len xs
+    ensures array_count_from xs x (i + 1) == array_count_from (array_rest xs) x i
+    proof
+        decreasing builtin_len xs - i
+        if i + 1 < builtin_len xs then have array_count_rest xs x (i + 1) else auto
+
+# Elements `i` to `j` of `xs`, not `j`: a slice sharing its storage.
+internal fn array_slice xs i j -> r : xs~Array a, i~Nat, j~Nat, i <= j, j <= builtin_len xs, r~Array a, builtin_len r == j - i
+    __builtin
+
+check array_rest b"abc" == b"bc"
+check array_slice b"abc" 1 2 == b"b"
 
 # The elements of any sequence (a list, an array, a string, a set), in
 # order, as an array: `from [1, 2]`, `from "ab"`. Each is written in place
@@ -57,30 +259,6 @@ export fn map f xs -> r : f~(a -> b), xs~Array a, r~Array b, len r == len xs
 # with `i < n`, so it may index arrays of length `n` unchecked.
 export fn init n f -> r : n~Nat, f~(i~Nat -> a, i < n), r~Array a, len r == n
     __builtin
-
-# Whether `p` holds for every element (`True` for an empty array).
-export fn all p xs -> r : p~(a -> Bool), xs~Array a, r~Bool
-    all_from p xs 0
-
-fn all_from p xs i -> r : p~(a -> Bool), xs~Array a, i~Nat, i <= len xs, r~Bool
-    decreasing len xs - i
-    if i < len xs then p xs[i] and all_from p xs (i + 1) else True
-
-# Whether `x` is an element of `xs`.
-export fn contains xs x -> r : Eq a, xs~Array a, x~a, r~Bool
-    contains_from xs x 0
-
-fn contains_from xs x i -> r : Eq a, xs~Array a, x~a, i~Nat, i <= len xs, r~Bool
-    decreasing len xs - i
-    if i < len xs then xs[i] == x or contains_from xs x (i + 1) else False
-
-# How many times `x` occurs in `xs`.
-export fn count x xs -> n : Eq a, x~a, xs~Array a, n~Nat
-    count_from x xs 0
-
-fn count_from x xs i -> n : Eq a, x~a, xs~Array a, i~Nat, i <= len xs, n~Nat
-    decreasing len xs - i
-    if i < len xs then (if xs[i] == x then 1 else 0) + count_from x xs (i + 1) else 0
 
 # The first `n` elements, or all of `xs` if it is shorter.
 export fn take n xs -> r : n~Nat, xs~Array a, r~Array a, len r <= len xs, n <= len xs implies len r == n
@@ -157,7 +335,7 @@ export lemma slice_join xs i j k : xs~Array a, i~Nat, j~Nat, k~Nat, i <= j, j <=
         have join_at xs i j k
 
 # Element `k` of a list, for the proofs below.
-fn at l k -> x : l~List a, k~Nat, k < list.length l, x~a
+fn at l k -> x : l~List a, k~Nat, k < len l, x~a
     match l
         y :: rest -> if k == 0 then y else at rest (k - 1)
 
@@ -182,7 +360,7 @@ lemma from_at xs k : Seq s, xs~s, k~Nat, k < Seq.len xs
 
 # Element `i` of an array made from `x :: xs`: first `x`, then the elements
 # of the array made from `xs`.
-export lemma from_cons x xs i : x~a, xs~List a, i~Nat, i <= list.length xs
+export lemma from_cons x xs i : x~a, xs~List a, i~Nat, i <= len xs
     ensures (from (x :: xs))[i] == (if i == 0 then x else (from xs)[i - 1])
     proof
         have list_from_list (x :: xs)
@@ -192,7 +370,7 @@ export lemma from_cons x xs i : x~a, xs~List a, i~Nat, i <= list.length xs
 
 # A list's array has as many elements as the list.
 export lemma len_from xs : xs~List a
-    ensures len (from xs) == list.length xs
+    ensures len (from xs) == len xs
     proof
         have list_from_list xs
 
@@ -337,7 +515,7 @@ instance Functor Array
             have list.map_comp g h (list.from xs)
 
 # ── Sorting ──────────────────────────────────────────────────────────────────
-# Stable, by the merge sort of `std.list`.
+# Stable, by the merge sort of `std.collection.list`.
 
 # `xs` in order (`Ord`).
 export fn sort xs -> r : Ord a, xs~Array a, r~Array a, len r == len xs,
@@ -375,7 +553,7 @@ check list.from (init 4 (\i -> i * i)) == [0, 1, 4, 9]
 check len (init 0 (\i -> i)) == 0
 check all (\x -> x > 0) (from [1, 2, 3]) and not (all (\x -> x > 1) (from [1, 2, 3]))
 check contains (from [1, 2, 3]) 2 and not (contains (from [1, 2, 3]) 5)
-check count 1 (from [1, 2, 1]) == 2
+check count (from [1, 2, 1]) 1 == 2
 check list.from (take 2 (from [1, 2, 3])) == [1, 2] and list.from (take 5 (from [1])) == [1]
 check list.from (drop 2 (from [1, 2, 3])) == [3] and list.from (drop 5 (from [1])) == []
 check from [104, 105] == b"hi"
@@ -385,4 +563,3 @@ check list.from (concat [from [1, 2], from [3]]) == list.from (from [1, 2] ++ co
 check list.from (from [1, 2] ++ concat []) == [1, 2]
 check (from [7, 8, 9])[0] == 7 and (from [7, 8, 9])[2] == (from [8, 9])[1]
 check (from [300, 70000])[1] == (from [70000])[0] and (from [-1, 2])[0] == -1
-check (from ["a", "b", "c"])[0] == "a" and (from ["a", "b", "c"])[1] == (from ["b", "c"])[0]

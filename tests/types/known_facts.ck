@@ -4,10 +4,10 @@ module known_facts
 # function is sealed: a caller proves a bound written as such a call without
 # testing it.
 
-import std.array
+import std.collection.array
 import known.limits
 
-fn under_count a -> r : a~Nat, a < array.count 7 (array.repeat 256 7), r~Nat
+fn under_count a -> r : a~Nat, a < count (array.repeat 256 7) 7, r~Nat
     a
 
 fn under_power a -> r : a~Nat, a < limits.power_of_two 8, r~Nat

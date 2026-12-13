@@ -11,7 +11,7 @@ import std.markdown (Block, Inline, Span, Item, Paragraph, Heading, ThematicBrea
 import std.markdown
 import std.string
 import std.bytes
-import std.list
+import std.collection.list
 import std.string (debug)
 
 let SRC = "# Title *x*\n\n> quote\n> - a [b] `c` [nope]\n>   more\n\n```checkers\nfn f\n  x\n```\n\n    indented\n\n[b]: /url\n\t- tab item  \n  next\n"

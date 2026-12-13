@@ -14,12 +14,17 @@
 
 module std.json
 
+import std.core (Bool, Char, Int, Nat, Option, Result, U8, not, size)
+import std.seq (Seq, contains, len)
+import std.collection.list (List)
+import std.collection.array (Bytes)
+import std.string (String, join)
 import std.decimal (Decimal)          # sealed: exact decimal numbers, read and rendered
 import std.utf8                       # sealed: decode_at, encode, and their lemmas
-import std.array
+import std.collection.array
 import std.string
 import std.char
-import std.list (keys, unique, contains, reverse, join, map, max_of)   # `keys` is exported transparent
+import std.collection.list (keys, unique, reverse, map, max_of)   # `keys` is exported transparent
 import std.parse (Parsable, Token, token, consumed, suffix, suffix_refl, suffix_trans, suffix_size, fix, fix_unfold)
 
 # ── Data ─────────────────────────────────────────────────────────────────────
@@ -825,7 +830,7 @@ lemma lex_member k x after ys total d : k~String, x~Json, after~Bytes, delimits 
 # The escaped text of characters, one after another: what `quote` writes
 # between its quotes (string.concat_map_chars).
 fn escaped cs -> s : cs~List Char, s~String
-    list.join "" (map escape_char cs)
+    string.join "" (map escape_char cs)
 
 # A hex digit's character reads back as that digit.
 lemma hex_char_round d : d~Nat, d < 16
@@ -1086,7 +1091,7 @@ lemma build_fields k x rest acc at tail top : k~String, x~Json, rest~List (Strin
         have list.unique_split (keys (reverse acc)) k (keys rest)
         have list.keys_reverse acc
         have list.contains_reverse (keys acc) k
-        have not (list.contains (keys acc) k)
+        have not (contains (keys acc) k)
         have list.reverse_cons_append acc (k, x) rest
         let c = at + len (utf8.encode (quote k))
         let e = c + 1 + width x

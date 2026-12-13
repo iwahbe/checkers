@@ -81,14 +81,14 @@ fn same f g -> b : f~(Int -> Int), g~(Int -> Int), b~Bool
 **Operators as functions.** In parentheses, an operator is a function of two arguments, `(+) 1 2 == 3`, and with one operand it is a section: `(+ 1)` adds one, `(10 -)` subtracts from ten.
 
 ```checkers
-import std.list
+import std.collection.list
 
 fn inc x -> y : x~Int, y~Int
     x + 1
 
 check (inc . inc) 0 == 2
 check list.map (* 2) [1, 2, 3] == [2, 4, 6]
-check (list.length $ list.reverse [1, 2]) == 2
+check (len $ list.reverse [1, 2]) == 2
 check (10 - 3) * 2 == 14
 ```
 
@@ -131,7 +131,7 @@ expr ::= '\' apat { apat } '->' ( expr | NL INDENT block DEDENT )
 A lambda is a function value. Its parameters are patterns, so `\(k, v) -> v` takes a pair apart. Its parameters' types come from where it is used (as an argument of `list.map`, say) or from its body.
 
 ```checkers
-import std.list
+import std.collection.list
 
 check list.map (\x -> x * x) [1, 2, 3] == [1, 4, 9]
 check list.map (\(k, v) -> k + v) [(1, 2), (3, 4)] == [3, 7]
@@ -209,7 +209,7 @@ What a formatter accepts in its holes, and which options, is up to its instances
 module page
 
 import std.html
-import std.list
+import std.collection.list
 import std.string (Template, Hole)
 
 # HTML being built: its pieces, the last first.
@@ -234,7 +234,7 @@ instance Template Page
 instance Hole Page String
     type Options = Mode
     fn hole p x os
-        Page ((if list.contains os Raw then x else html.escape x) :: p.parts)
+        Page ((if contains os Raw then x else html.escape x) :: p.parts)
 
 check page"<p>{"a<b"}</p>{"<br>" | Raw}" == "<p>a&lt;b</p><br>"
 check page"<li>{}</li>" "x" == "<li>x</li>"
@@ -243,7 +243,7 @@ check page"<li>{}</li>" "x" == "<li>x</li>"
 ```checkers,compile_fail,E0284
 module page_count
 
-import std.list
+import std.collection.list
 import std.string (Template, Hole)
 
 record Page
@@ -273,7 +273,7 @@ fn item count -> s : count~Nat, s~String
 
 ## Other expressions
 
-- `len e` is the length of a `String` (in characters; `len s.bytes` in bytes), an `Array` or a `List`. It must be applied to its argument (E0214). To show a value as text, see [Showing values](execution.md#showing-values).
+- `len e` is the length of a `String` (in characters; `len s.bytes` in bytes), an `Array`, a `List`, or any other sequence: the class `Seq`'s function, a function like any other ([Classes](classes.md#the-prelude-s-classes)). To show a value as text, see [Showing values](execution.md#showing-values).
 - `par (e1, e2, …)` evaluates the components in parallel ([Concurrency](concurrency.md#par)).
 - `auto` and `admit` are allowed only in proofs (E0212, [Proofs](proofs.md)).
 - `()` is the unit value; `(a, b)` a tuple; `[a, b]` a list.

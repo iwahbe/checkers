@@ -5,14 +5,15 @@
 
 use std::process::Command;
 
-/// The pieces `split_at` cuts a string into are its bytes: the goal needs
-/// `split_at`'s body, and the query has what a string's length in
-/// characters is (a quantified fact of `String`'s membership).
-const SOURCE: &str = "module pieces
+/// A string's rest after its first character has fewer bytes: the goal
+/// needs `Seq String.uncons`'s body, and the query has what a string's
+/// length in characters is (a quantified fact of `String`'s membership).
+const SOURCE: &str = "module rest
 
-export fn whole n s -> r : n~Nat, s~String, n <= len s, r~Bool, r
-    let (a, b) = Seq.split_at n s
-    a.bytes ++ b.bytes == s.bytes
+export fn shorter s -> r : s~String, r~Bool, r
+    match s
+        []        -> True
+        _ :: rest -> len rest.bytes < len s.bytes
 ";
 
 /// Each query checking `SOURCE` asked: Z3's answer, the work limit and the
@@ -20,7 +21,7 @@ export fn whole n s -> r : n~Nat, s~String, n <= len s, r~Bool, r
 /// an earlier run).
 fn queries(dir: &std::path::Path, std_cache: &std::path::Path) -> Vec<(String, u64, u64)> {
     let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
-        .args(["check", "--no-cache", "pieces.ck"])
+        .args(["check", "--no-cache", "rest.ck"])
         .current_dir(dir)
         .env("CHECKERS_STD_CACHE", std_cache)
         .env("CHECKERS_SMT_TIME", "1")
@@ -45,7 +46,7 @@ fn a_goal_needing_a_body_costs_the_uninterpreted_query_little() {
     let std_cache = dir.join("std-cache");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&std_cache).unwrap();
-    std::fs::write(dir.join("pieces.ck"), SOURCE).unwrap();
+    std::fs::write(dir.join("rest.ck"), SOURCE).unwrap();
     // The standard library proved once, so the run below asks only the
     // program's queries.
     queries(&dir, &std_cache);

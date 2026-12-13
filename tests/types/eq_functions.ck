@@ -1,11 +1,11 @@
 module eq_functions
 
-import std.list
+import std.collection.list
 import std.terminal (Term)
 import std.cown (Cown)
 import std.system (System)
 import std.decimal (Decimal)
-import std.bag (Bag)
+import std.collection.bag (Bag)
 
 # `==` never compares functions, nor capabilities, cowns, futures, files or
 # process handles (#614).
@@ -63,7 +63,7 @@ fn generic_option f : f~(Nat -> Nat)
     same_options (Some f) None
 
 fn from_std f : f~(Nat -> Nat)
-    list.contains [inc] f
+    contains [inc] f
 
 # An operator section is the same comparison.
 fn section f : f~(Nat -> Nat)

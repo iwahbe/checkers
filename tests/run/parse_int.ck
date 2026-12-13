@@ -7,7 +7,7 @@ module parse_int
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
-import std.list
+import std.collection.list
 import std.parse (Parsable)
 import std.string (NumberError, debug, display)
 

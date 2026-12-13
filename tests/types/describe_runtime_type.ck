@@ -36,7 +36,9 @@ fn known r -> s : r~ByParam True, s~String
 fn unknown b r -> s : b~Bool, r~ByParam b, s~String
     shown r                                     # error E0293
 
-# Showing nothing of it is fine.
+# Showing nothing of it, through a class's function at a known instance:
+# the call is the instance's function's, which shows nothing, so the
+# descriptor its dictionary would keep isn't needed.
 fn counted b x -> n : b~Bool, x~(if b then U8 else Int), n~Nat
     len [x]
 

@@ -1,7 +1,8 @@
 //! Modules, imports, and declarations.
 
 use super::*;
-use crate::syntax::ast::{Constraint, DeclKind, Export, Expr, ExprKind, Ident};
+use super::stdlib::PRELUDE;
+use crate::syntax::ast::{Constraint, DeclKind, Export, Expr, ExprKind, Ident, Reexport};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A type at its arguments, each reduced to whether it has a value (#666).
@@ -57,8 +58,8 @@ impl Elab {
         self.deps_changes += 1;
         self.cur = name.to_string();
         self.stdlib_mode = is_stdlib;
-        let has_instances = m.decls.iter().any(|d| matches!(d.kind, ast::DeclKind::Instance { .. }));
-        self.modules.insert(name.to_string(), ModuleInfo { name: name.to_string(), has_instances, ..Default::default() });
+        let instances = m.decls.iter().any(|d| matches!(d.kind, ast::DeclKind::Instance { .. })).then_some(Vis::Public);
+        self.modules.insert(name.to_string(), ModuleInfo { name: name.to_string(), instances, ..Default::default() });
 
         self.imports(m, name);
         self.g.meta_scope(name.into());
@@ -185,6 +186,12 @@ impl Elab {
         self.phase_bodies(m, &all, HashMap::new(), true);
         self.g.meta_scope(format!("{name}#end").into());
         self.retry_late();
+        for (did, binders, result, preds) in std::mem::take(&mut self.pending_bounds) {
+            let b = self.signature_bounds(&binders, &result, &preds);
+            if b.iter().any(Option::is_some) {
+                self.bounds.insert(did, b);
+            }
+        }
         // Those that couldn't be proved before the module's end.
         for d in self.module_fns.clone() {
             self.settle_type_fn(d);
@@ -243,22 +250,31 @@ impl Elab {
     // ── imports ─────────────────────────────────────────────────────────────
 
     fn imports(&mut self, m: &ast::Module, name: &str) {
-        // The prelude: what these modules export, every module has. Each
-        // imports the ones before it. A name two of them export is the
-        // first's (`assoc` is `Monoid`'s; `Monad.assoc` names the other).
-        for prelude in super::stdlib::PRELUDE.iter().take_while(|p| **p != name) {
-            self.load_stdlib(prelude);
-            let p = &self.modules[*prelude];
-            let ts: Vec<(String, Sym)> =
-                p.exported_types.iter().map(|n| (n.clone(), p.types[n])).collect();
-            let vs: Vec<(String, Sym)> =
-                p.exported_values.iter().map(|n| (n.clone(), p.values[n])).collect();
+        // The prelude (§6 rule 13): every module outside `std` imports what
+        // `std.prelude` exports, each by name, with no qualifier. Its own
+        // imports come after, so a name it imports is that.
+        if self.package_of(name) != "std" && self.load_stdlib(PRELUDE) {
+            self.cur = name.to_string();
+            self.add_import(name, PRELUDE);
+            let p = &self.modules[PRELUDE];
+            let ts: Vec<String> = p.exported_types.iter().cloned().collect();
+            let vs: Vec<String> = p.exported_values.iter().cloned().collect();
+            let syms: Vec<(String, bool, Sym)> = ts
+                .into_iter()
+                .map(|n| (n, true))
+                .chain(vs.into_iter().map(|n| (n, false)))
+                .filter_map(|(n, ty_ns)| {
+                    let s = self.sees(name, PRELUDE, &n, ty_ns).then(|| self.modules[PRELUDE].sym(&n, ty_ns)).flatten()?;
+                    Some((n, ty_ns, s))
+                })
+                .collect();
             let me = self.modules.get_mut(name).unwrap();
-            for (n, sym) in ts {
-                me.import_types.entry(n).or_insert(sym);
-            }
-            for (n, sym) in vs {
-                me.import_values.entry(n).or_insert(sym);
+            for (n, ty_ns, s) in syms {
+                if ty_ns {
+                    me.import_types.insert(n, s);
+                } else {
+                    me.import_values.insert(n, s);
+                }
             }
         }
         // A template's calls are of `std.string`'s classes (#132), which
@@ -321,9 +337,14 @@ impl Elab {
             if !found {
                 let d = if from_std {
                     let all: Vec<String> = super::stdlib::modules_for(&here);
-                    Diagnostic::error("E0220", format!("unknown module `{path}`"), imp.path.span)
-                        .with_label("no such standard library module")
-                        .with_help(format!("the standard library modules are: {}", all.join(", ")))
+                    let d = Diagnostic::error("E0220", format!("unknown module `{path}`"), imp.path.span).with_label("no such standard library module");
+                    // One whose name ends with its last part (`std.list` is
+                    // `std.collection.list`); else every module.
+                    let last = path.rsplit('.').next().unwrap_or_default();
+                    match all.iter().find(|m| m.ends_with(&format!(".{last}")) && **m != path) {
+                        Some(m) => d.with_help(format!("did you mean `import {m}`?")),
+                        None => d.with_help(format!("the standard library modules are: {}", all.join(", "))),
+                    }
                 } else {
                     let written = imp.path.dotted();
                     let (pkg, rel) = match &dep {
@@ -337,10 +358,16 @@ impl Elab {
                         format!("no file `{file}` in package `{pkg}`")
                     };
                     let d = Diagnostic::error("E0220", format!("unknown module `{written}`"), imp.path.span).with_label(label);
-                    if super::stdlib::source(&format!("std.{written}")).is_some() {
-                        d.with_help(format!("the standard library's modules are under `std`: `import std.{written}`"))
+                    // The standard library's module of that name, or ending
+                    // with it (`list` is `std.collection.list`).
+                    let found = if super::stdlib::source(&format!("std.{written}")).is_some() {
+                        Some(format!("std.{written}"))
                     } else {
-                        d
+                        super::stdlib::modules().into_iter().find(|m| m.ends_with(&format!(".{written}")))
+                    };
+                    match found {
+                        Some(m) => d.with_help(format!("the standard library's modules are under `std`: `import {m}`")),
+                        None => d,
                     }
                 };
                 self.err(d);
@@ -381,11 +408,28 @@ impl Elab {
                 continue;
             }
             self.modules.get_mut(name).unwrap().qualifiers.insert(qual, path.clone());
+            // A re-export without a list passes on everything the module
+            // exports (§6 rule 12), as `import m` gives all of it through
+            // its qualifier; it brings no name in unqualified.
+            if let (Some((how, _)), None) = (imp.reexport, &imp.items) {
+                let vis = if how == Reexport::Export { Vis::Public } else { Vis::Package };
+                let src = &self.modules[&path];
+                let mut all: Vec<(String, bool, Sym)> = src
+                    .exported_types
+                    .iter()
+                    .filter_map(|n| Some((n.clone(), true, src.sym(n, true)?)))
+                    .chain(src.exported_values.iter().filter_map(|n| Some((n.clone(), false, src.sym(n, false)?))))
+                    .collect();
+                all.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+                for (n, ty_ns, s) in all {
+                    self.reexport(name, &n, ty_ns, s, vis, imp.path.span);
+                }
+            }
             if let Some(items) = &imp.items {
                 for it in items {
                     let src = &self.modules[&path];
-                    let t = self.sees(name, &path, &it.name, true).then(|| src.types[&it.name]);
-                    let v = self.sees(name, &path, &it.name, false).then(|| src.values[&it.name]);
+                    let t = self.sees(name, &path, &it.name, true).then(|| src.sym(&it.name, true)).flatten();
+                    let v = self.sees(name, &path, &it.name, false).then(|| src.sym(&it.name, false)).flatten();
                     if t.is_none() && v.is_none() {
                         let mut d = Diagnostic::error(
                             "E0221",
@@ -411,19 +455,109 @@ impl Elab {
                     if let Some(s) = t.or(v) {
                         self.index_import(it.span, s);
                     }
-                    let me = self.modules.get_mut(name).unwrap();
-                    if let Some(t) = t {
-                        me.import_types.insert(it.name.clone(), t);
-                    }
-                    if let Some(v) = v {
-                        me.import_values.insert(it.name.clone(), v);
-                    }
-                    for (n, s) in ctor_imports {
-                        me.import_values.insert(n, s);
+                    let names = t.map(|s| (it.name.clone(), true, s)).into_iter().chain(v.map(|s| (it.name.clone(), false, s)));
+                    let names: Vec<(String, bool, Sym)> = names.chain(ctor_imports.into_iter().map(|(n, s)| (n, false, s))).collect();
+                    let mut reported = false;
+                    for (n, ty_ns, s) in names {
+                        // Two imports of one name for different
+                        // declarations (§6 rule 14): the name stays the
+                        // first's. Two re-exports are E0299, below.
+                        let me = &self.modules[name];
+                        let key = (n.clone(), ty_ns);
+                        if let Some(&first_at) = me.imported_at.get(&key) {
+                            let imports = if ty_ns { &me.import_types } else { &me.import_values };
+                            let first = imports.get(&n).copied().unwrap_or(s);
+                            let reexported = if ty_ns { &me.reexported_types } else { &me.reexported_values };
+                            let both_reexported = imp.reexport.is_some() && reexported.get(&n) == Some(&first);
+                            if first != s && !both_reexported {
+                                if !reported {
+                                    reported = true;
+                                    self.import_clash(first, first_at, s, it.span);
+                                }
+                                continue;
+                            }
+                        }
+                        self.modules.get_mut(name).unwrap().imported_at.entry(key).or_insert(it.span);
+                        // A re-export that clashes with another (E0299)
+                        // leaves the name to the first.
+                        if let Some((how, _)) = imp.reexport {
+                            let vis = if how == Reexport::Export { Vis::Public } else { Vis::Package };
+                            if !self.reexport(name, &n, ty_ns, s, vis, it.span) {
+                                continue;
+                            }
+                        }
+                        let me = self.modules.get_mut(name).unwrap();
+                        if ty_ns {
+                            me.import_types.insert(n, s);
+                        } else {
+                            me.import_values.insert(n, s);
+                        }
                     }
                 }
             }
         }
+        self.check_reexported(name);
+    }
+
+    /// Two imports bring in one name for different declarations, `first`
+    /// written at `first_at` and `second` at `at` (§6 rule 14).
+    fn import_clash(&mut self, first: Sym, first_at: Span, second: Sym, at: Span) {
+        let how = |e: &Self, s: Sym| match s {
+            Sym::Con(c) if *e.g.cons[c.0 as usize].name != *e.g.tys[e.g.cons[c.0 as usize].ty.0 as usize].name => {
+                format!(", a constructor of `{}`", e.named_ty(e.g.cons[c.0 as usize].ty))
+            }
+            _ => String::new(),
+        };
+        let d = Diagnostic::error("E0228", format!("two imported declarations are both called `{}`", self.named_sym(first)), at)
+            .with_label(format!("`{}` is imported here too{}", self.named_sym(second), how(self, second)))
+            .with_secondary(first_at, format!("`{}` is imported here{}", self.named_sym(first), how(self, first)))
+            .with_help(format!(
+                "import one of them by name, and use the other through its module's name (`{}`)",
+                self.named_sym(second)
+            ));
+        self.err(d);
+    }
+
+    /// Module `module` re-exports `sym` as `name` (a type when `ty_ns`) to
+    /// those `vis` says, written at `at` (§6 rule 12). Two different
+    /// declarations re-exported by one name are E0299: then `false`, and
+    /// the name stays the first's.
+    fn reexport(&mut self, module: &str, name: &str, ty_ns: bool, sym: Sym, vis: Vis, at: Span) -> bool {
+        let me = &self.modules[module];
+        if let Some(first) = me.sym(name, ty_ns).filter(|_| me.reexports(name, ty_ns)) {
+            if first != sym {
+                let first_at = me.reexported_at.get(&(name.to_string(), ty_ns)).copied();
+                let mut d = Diagnostic::error("E0299", format!("two re-exports are both called `{}`", self.named_sym(first)), at)
+                    .with_label(format!("`{}` is re-exported here too", self.named_sym(sym)));
+                if let Some(f) = first_at {
+                    d = d.with_secondary(f, format!("`{}` is re-exported here", self.named_sym(first)));
+                }
+                self.err(d.with_help("re-export one of them; import the other without `export`, and use it through its module's name"));
+                return false;
+            }
+        }
+        let me = self.modules.get_mut(module).unwrap();
+        let (map, exported, internal) = if ty_ns {
+            (&mut me.reexported_types, &mut me.exported_types, &mut me.internal_types)
+        } else {
+            (&mut me.reexported_values, &mut me.exported_values, &mut me.internal_values)
+        };
+        let new = map.insert(name.to_string(), sym).is_none();
+        match vis {
+            Vis::Public => {
+                internal.remove(name);
+                exported.insert(name.to_string());
+            }
+            _ if exported.contains(name) => {}
+            _ => {
+                internal.insert(name.to_string());
+            }
+        }
+        if new {
+            me.reexported_at.insert((name.to_string(), ty_ns), at);
+            self.reexporters.entry(sym).or_default().push(module.to_string());
+        }
+        true
     }
 
     /// Remember that `imp` failed, so its qualifier's uses aren't reported again.
@@ -476,15 +610,12 @@ impl Elab {
     }
 
     /// A module this one imports that declares `name` without exporting
-    /// it, for a `help:` on an unknown or unexported name: one it imports
-    /// by name, or else the prelude, which every module imports.
+    /// it, for a `help:` on an unknown or unexported name.
     pub fn private_in_imports(&self, name: &str) -> Option<String> {
         let mut imported: Vec<&String> = self.module().qualifiers.values().collect();
         imported.sort();
         imported.dedup();
-        let preludes: Vec<String> =
-            super::stdlib::PRELUDE.iter().take_while(|p| **p != self.cur).map(|p| p.to_string()).collect();
-        imported.into_iter().chain(&preludes).find(|m| self.declares_privately(m, name)).cloned()
+        imported.into_iter().find(|m| self.declares_privately(m, name)).cloned()
     }
 
     /// A `help:` for `name`, a function of a class in scope that isn't in
@@ -613,8 +744,8 @@ impl Elab {
     /// `module.name` as module `from` writes it: what `from` sees.
     pub fn resolve_qualified_from(&self, from: &str, module: &str, name: &str, type_pos: bool) -> Option<Sym> {
         let m = self.modules.get(module)?;
-        let t = self.sees(from, module, name, true).then(|| m.types[name]);
-        let v = self.sees(from, module, name, false).then(|| m.values[name]);
+        let t = self.sees(from, module, name, true).then(|| m.sym(name, true)).flatten();
+        let v = self.sees(from, module, name, false).then(|| m.sym(name, false)).flatten();
         if type_pos {
             t.or(v)
         } else {
@@ -626,7 +757,22 @@ impl Elab {
 
     fn declare(&mut self, name: &Ident, ty_ns: bool, sym: Sym, vis: Vis) {
         let me = self.modules.get_mut(&self.cur).unwrap();
+        // A name the module re-exports (§6 rule 12) is that declaration.
+        let reexported = me.reexported_at.get(&(name.name.to_string(), ty_ns)).copied();
         let map = if ty_ns { &mut me.types } else { &mut me.values };
+        if let Some(at) = reexported {
+            let first = self.modules[&self.cur].sym(&name.name, ty_ns).unwrap_or(sym);
+            let d = Diagnostic::error("E0350", format!("`{}` is defined twice in this module", self.named_sym(first)), name.span)
+                .with_secondary(at, format!("`{}` is re-exported here", self.named_sym(first)));
+            self.err(d);
+            match sym {
+                Sym::Def(d) => self.redefined.insert(crate::core::Marked::Def(d)),
+                Sym::Ty(t) => self.redefined.insert(crate::core::Marked::Ty(t)),
+                Sym::Con(c) => self.redefined.insert(crate::core::Marked::Con(c)),
+                _ => false,
+            };
+            return;
+        }
         if let Some(&first) = map.get(&name.name) {
             // Named as the first, which the name refers to.
             let d = Diagnostic::error("E0350", format!("`{}` is defined twice in this module", self.named_sym(first)), name.span);
@@ -736,7 +882,7 @@ impl Elab {
                 // The prelude's `Type` is the universe itself (#620): its
                 // declaration gives it a place and a description.
                 DeclKind::Enum { name, ctors, .. }
-                    if self.cur == "std.prelude" && name.name == "Type" && ctors.is_empty() && d.export == Export::Abstract =>
+                    if self.cur == "std.core" && name.name == "Type" && ctors.is_empty() && d.export == Export::Abstract =>
                 {
                     self.declare(name, true, Sym::Univ, vis);
                     self.index_header(index::Target::Univ, name.span, d);
@@ -794,15 +940,14 @@ impl Elab {
                 DeclKind::Alias { name, .. } => {
                     let id = self.new_def(&name.name);
                     self.declare(name, true, Sym::Def(id), vis);
-                    if self.cur == "std.prelude" {
+                    if self.cur == "std.collection.array" && name.name == "Bytes" {
+                        self.g.well_known.bytes = Some(id);
+                    }
+                    if self.cur == "std.core" {
                         use checkers_rt::array::Layout;
                         let layout = match name.name.as_str() {
                             "Nat" => {
                                 self.g.well_known.nat = Some(id);
-                                None
-                            }
-                            "Bytes" => {
-                                self.g.well_known.bytes = Some(id);
                                 None
                             }
                             "Unit" => {
@@ -842,10 +987,11 @@ impl Elab {
             };
             ids.push(id);
         }
-        if self.cur == "std.prelude" {
-            let me = self.modules.get_mut("std.prelude").unwrap();
-            me.values.insert("len".into(), Sym::Len);
-            me.exported_values.insert("len".into());
+        // The built-in length, which the `Seq` instances of the built-in
+        // sequence types give as their `len`; private to their modules.
+        if super::BUILTIN_LEN_MODULES.contains(&self.cur.as_str()) {
+            let me = self.modules.get_mut(&self.cur).unwrap();
+            me.values.insert(super::BUILTIN_LEN.into(), Sym::Len);
         }
         ids
     }
@@ -854,26 +1000,26 @@ impl Elab {
         let wk = &mut self.g.well_known;
         let ctors = self.g.tys[tid.0 as usize].ctors.clone();
         match (self.cur.as_str(), name) {
-            ("std.prelude", "Bool") => {
+            ("std.core", "Bool") => {
                 wk.bool_ty = Some(tid);
                 wk.false_con = ctors.first().copied();
                 wk.true_con = ctors.get(1).copied();
             }
-            ("std.prelude", "Int") => wk.int = Some(tid),
-            ("std.prelude", "String") => wk.string = Some(tid),
-            ("std.prelude", "Array") => wk.array = Some(tid),
-            ("std.prelude", "Size") => wk.size = Some(tid),
-            ("std.prelude", "List") => {
+            ("std.core", "Int") => wk.int = Some(tid),
+            ("std.string", "String") => wk.string = Some(tid),
+            ("std.collection.array", "Array") => wk.array = Some(tid),
+            ("std.core", "Size") => wk.size = Some(tid),
+            ("std.collection.list", "List") => {
                 wk.list = Some(tid);
                 wk.nil = ctors.first().copied();
                 wk.cons = ctors.get(1).copied();
             }
-            ("std.prelude", "Option") => {
+            ("std.core", "Option") => {
                 wk.option = Some(tid);
                 wk.none = ctors.first().copied();
                 wk.some = ctors.get(1).copied();
             }
-            ("std.prelude", "Result") => {
+            ("std.core", "Result") => {
                 wk.result = Some(tid);
                 wk.ok = ctors.first().copied();
                 wk.err = ctors.get(1).copied();
@@ -978,8 +1124,8 @@ impl Elab {
             let plural = if params.len() == 1 { "" } else { "s" };
             wrong.push(format!("it takes {} parameter{plural}, not 2", params.len()));
         } else {
-            let shown_args = format!("{} {}", self.std_named("List"), self.std_named("Bytes"));
-            let shown_system = self.std_named("System");
+            let shown_args = format!("{} {}", self.prelude_named("List"), self.prelude_named("Bytes"));
+            let shown_system = self.std_named("std.system", "System");
             for ((name, have), (want, shown)) in params.iter().zip([(args, shown_args.as_str()), (system, shown_system.as_str())]) {
                 if unify(&self.g, lvl, &want, have).is_err() {
                     let is = self.show_written(cx, have);
@@ -1151,7 +1297,7 @@ impl Elab {
                 let shown = self.show_written(cx, &ty);
                 self.err(
                     Diagnostic::error("E0202", format!("expected a type, found a value of type `{shown}`"), e.span)
-                        .with_help(format!("after `~` write a type, such as `{}` or `{} {}`", self.std_named("Nat"), self.std_named("List"), self.std_named("String"))),
+                        .with_help(format!("after `~` write a type, such as `{}` or `{} {}`", self.prelude_named("Nat"), self.prelude_named("List"), self.prelude_named("String"))),
                 );
                 (Tm::Error, Val::Error)
             }
@@ -2334,7 +2480,7 @@ impl Elab {
                             .with_help(format!("a recursive type can't hold a class's type at itself: the instance's type isn't known while `{name}` is checked; write that type in the field"))
                     } else if let Some(f) = self.param_holder(t, me, &self.g.tys[tid.0 as usize].params.clone(), n) {
                         Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, a parameter, which may use it in a negative position"), d.span)
-                            .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `{}`; `{f}` could be any type constructor, so nothing is known of how it uses its argument", self.std_named("List")))
+                            .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `{}`; `{f}` could be any type constructor, so nothing is known of how it uses its argument", self.prelude_named("List")))
                     } else if let Some(f) = self.def_holder(t, me) {
                         let f = self.named_def(f);
                         Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, which may use it in a negative position"), d.span)
@@ -2974,7 +3120,7 @@ impl Elab {
                     if let Some(bad) = super::expr::negative_forall(e, true) {
                         self.err(
                             Diagnostic::error("E0289", "this `forall` would have to be assumed where the function is called", bad)
-                                .with_label(format!("a `forall` before `implies` or under `{}`", self.std_named("not")))
+                                .with_label(format!("a `forall` before `implies` or under `{}`", self.prelude_named("not")))
                                 .with_help("make it a precondition of its own: `name: forall …`"),
                         );
                     }
@@ -3051,9 +3197,14 @@ impl Elab {
     /// their argument to another parameter: `k~(x~A -> B, pred … j … x …)`,
     /// explicit parameters counted. Termination reads one as a promise
     /// where `pred` is a membership (#102).
-    pub fn elem_promises(&self, sig: &Sig) -> Vec<ElemPromise> {
+    /// With them, the promises whose predicate is a class's function at an
+    /// instance not known yet (its dictionary is found later): their index,
+    /// and the predicate's term over its number of binders, to be resolved
+    /// to the instance's function then (`resolve_elem_preds`).
+    pub fn elem_promises(&self, sig: &Sig) -> (Vec<ElemPromise>, Vec<(usize, Tm, usize)>) {
         let nb = sig.binders.len();
         let mut out = Vec::new();
+        let mut pending = Vec::new();
         for b in (sig.n_implicit..nb).filter(|b| !sig.inner.contains(b)) {
             // The type and the number of binders it is over.
             let (ty, lvl) = match sig.late.iter().find(|l| l.binder == b) {
@@ -3064,19 +3215,44 @@ impl Elab {
             let (Tm::Def(alias), captured) = dom.spine() else { continue };
             let Some(preds) = self.alias_preds.get(alias) else { continue };
             for p in preds {
-                for (pred, q, c, s) in pred_subject(&p.tm) {
+                // A class's function at a known instance: the instance's.
+                let n = crate::core::max_var(&p.tm).map_or(0, |m| m + 1);
+                let resolved = self.member_at_instance(n, &p.tm);
+                let class_fn = resolved.is_none() && matches!(p.tm.head(), Tm::Def(d) if self.class_methods.contains(d));
+                let tm = resolved.unwrap_or_else(|| p.tm.clone());
+                for (pred, q, c, s) in pred_subject(&tm) {
                     // `Var(1 + q)` is the alias's captured local `captured.len() - 1 - q`.
                     let Some(cap) = captured.len().checked_sub(q + 1).and_then(|i| captured.get(i)) else { continue };
                     let Tm::Var(i) = &***cap else { continue };
                     let Some(level) = lvl.checked_sub(i + 1) else { continue };
                     let ix = |b| super::expl_index(sig.n_implicit, &sig.inner, b);
                     if let (Some(k), Some(j), true) = (ix(b), ix(level), level != b) {
+                        if class_fn {
+                            pending.push((out.len(), p.tm.clone(), n));
+                        }
                         out.push(ElemPromise { k, j, pred, c, s });
                     }
                 }
             }
         }
-        out
+        (out, pending)
+    }
+
+    /// The promises whose predicate is a class's function, at the instance
+    /// found since (`elem_promises`): that instance's function.
+    pub fn resolve_elem_preds(&mut self) {
+        let pending = std::mem::take(&mut self.elem_pending);
+        for (d, i, t, n) in pending {
+            match self.member_at_instance(n, &t).as_ref().map(|u| u.head()) {
+                Some(Tm::Def(f)) => {
+                    let f = *f;
+                    if let Some(e) = self.specs.get_mut(&d).and_then(|s| s.elems.get_mut(i)) {
+                        e.pred = f;
+                    }
+                }
+                _ => self.elem_pending.push((d, i, t, n)),
+            }
+        }
     }
 
     /// The type variables (by level) of a signature's `own` parameters
@@ -3196,7 +3372,8 @@ impl Elab {
                             .with_label("no implementation in this `ckc`")
                             .with_help(format!(
                                 "add it to `rt/src/builtins/{}.rs`, or give `{}` a body in Checkers",
-                                self.cur.trim_start_matches("std.").replace('.', "/"),
+                                // One file per module, by its last part (`std.collection.bag`'s is `bag.rs`).
+                                self.cur.rsplit('.').next().unwrap_or_default(),
                                 name.name
                             )),
                         );
@@ -3221,6 +3398,8 @@ impl Elab {
                             result: result.as_ref().map(|r| r.name.clone()),
                         },
                     );
+                    let (elems, pending) = self.elem_promises(&sig);
+                    self.elem_pending.extend(pending.into_iter().map(|(i, t, n)| (*did, i, t, n)));
                     self.specs.insert(
                         *did,
                         Spec {
@@ -3228,7 +3407,7 @@ impl Elab {
                             n_binders: sig.binders.len(),
                             n_implicit: sig.n_implicit,
                             late: sig.late.clone(),
-                            elems: self.elem_promises(&sig),
+                            elems,
                             inner: sig.inner.clone(),
                             teqs: sig.teqs.clone(),
                             ty_teqs: sig.ty_teqs.clone(),
@@ -3278,12 +3457,11 @@ impl Elab {
                 }
                 _ => continue,
             };
-            // A function's bounds, where its type is its signature's.
+            // A function's bounds, where its type is its signature's: found
+            // at the module's end, once what its signature calls is known
+            // (a bound `count 7 xs`, whose dictionary is found later).
             if matches!(d.kind, DeclKind::Fn { .. }) && class_ty.is_none() {
-                let b = self.signature_bounds(&sig.binders, &sig.result, &sig.preds);
-                if b.iter().any(Option::is_some) {
-                    self.bounds.insert(*did, b);
-                }
+                self.pending_bounds.push((*did, sig.binders.clone(), sig.result.clone(), sig.preds.clone()));
             }
             let ty = class_ty.take().unwrap_or_else(|| Self::pi_of(&sig.binders, sig.result.clone()));
             self.g.defs[did.0 as usize].ty = ty;
@@ -3520,6 +3698,11 @@ impl Elab {
             self.instance_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_) | super::classes::Origin::InstDict(_))).then_some(*did);
             self.inst_fn_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_)));
             let mut cx = sig.cx.clone();
+            // Its type equations hold in its statement, as in its proof (#209).
+            let saved_givens = std::mem::take(&mut self.givens);
+            let mut env = cx.env.to_vec();
+            env.push(Val::var(cx.lvl()));
+            self.assume_sig_teqs(sig, &crate::core::Env::from(env));
             // The hypotheses are known while the conclusion is elaborated (M17).
             // They were elaborated with a (lemma-less) result in scope.
             let mut with_result = cx.clone();
@@ -3546,7 +3729,7 @@ impl Elab {
             if let Some(bad) = super::expr::negative_forall(ensures, true) {
                 self.err(
                     Diagnostic::error("E0289", "this lemma would have to show a `forall` false, which takes a value it fails for", bad)
-                        .with_label(format!("a `forall` before `implies` or under `{}`", self.std_named("not")))
+                        .with_label(format!("a `forall` before `implies` or under `{}`", self.prelude_named("not")))
                         .with_help("conclude what holds of that value instead"),
                 );
             }
@@ -3556,6 +3739,7 @@ impl Elab {
             self.iface = None;
             self.forall_ok -= 1;
             self.solve_deferred();
+            self.givens = saved_givens;
             self.lemma_stmts.insert(*did, (cx, ens.clone()));
             let spec = Spec {
                 preds: sig.preds.clone(),
@@ -3607,16 +3791,7 @@ impl Elab {
         self.cur_hyps.clear();
         // Its type equations hold in the body (#209).
         self.givens.clear();
-        let mut eqs: Vec<(Val, Val, String)> = sig.teqs.iter().map(|q| (eval(&self.g, &env, &q.lhs), eval(&self.g, &env, &q.rhs), q.text.clone())).collect();
-        let written = eqs.clone();
-        for t in &sig.ty_teqs {
-            let at = crate::core::Env::from(t.args.iter().map(|a| eval(&self.g, &env, a)).collect::<Vec<_>>());
-            eqs.push((eval(&self.g, &at, &t.q.lhs), eval(&self.g, &at, &t.q.rhs), t.q.text.clone()));
-        }
-        self.assume_teqs(eqs);
-        // The dictionaries its own equations make the same.
-        let dicts = self.clause_dict_teqs(&sig.cx, &written);
-        self.assume_dict_teqs(dicts);
+        self.assume_sig_teqs(sig, &env);
         for (k, p) in sig.preds.iter().enumerate().filter(|(_, p)| !p.is_post) {
             let v = self.stated(|| eval(&self.g, &env, &p.tm));
             if let Some((n, _)) = sig.hyps.iter().find(|(_, i)| *i == k) {
@@ -3624,6 +3799,20 @@ impl Elab {
             }
             sig.cx.assume(v);
         }
+    }
+
+    /// A signature's type equations, its own and its types' headers', as
+    /// givens, with the dictionaries its own equations make the same (#209).
+    fn assume_sig_teqs(&mut self, sig: &Sig, env: &crate::core::Env) {
+        let mut eqs: Vec<(Val, Val, String)> = sig.teqs.iter().map(|q| (eval(&self.g, env, &q.lhs), eval(&self.g, env, &q.rhs), q.text.clone())).collect();
+        let written = eqs.clone();
+        for t in &sig.ty_teqs {
+            let at = crate::core::Env::from(t.args.iter().map(|a| eval(&self.g, env, a)).collect::<Vec<_>>());
+            eqs.push((eval(&self.g, &at, &t.q.lhs), eval(&self.g, &at, &t.q.rhs), t.q.text.clone()));
+        }
+        self.assume_teqs(eqs);
+        let dicts = self.clause_dict_teqs(&sig.cx, &written);
+        self.assume_dict_teqs(dicts);
     }
 
     /// Every function's `decreasing` measure, before any body, so calls to

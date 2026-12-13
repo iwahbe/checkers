@@ -1,11 +1,11 @@
 module sealed.generic
 
-import std.list
+import std.collection.list
 
 export fn same x -> r : x~a, r~a
     x
 
-export fn first xs -> r : xs~List a, xs != [], r~(y~a, list.contains xs y)
+export fn first xs -> r : xs~List a, xs != [], r~(y~a, contains xs y)
     match xs
         x :: _ -> x
 

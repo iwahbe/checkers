@@ -162,6 +162,20 @@ pub fn obj<'a>(w: W) -> Option<&'a Obj> {
     }
 }
 
+/// `obj`, to change: only for an object nothing else refers to (`unique`),
+/// so no one sees it change.
+///
+/// # Safety
+/// `w` must be the only reference to its object, and the result must not
+/// outlive it or be held with another reference to the object.
+pub unsafe fn obj_mut<'a>(w: W) -> Option<&'a mut Obj> {
+    if is_kind(w, K_RUST) {
+        Some(unsafe { &mut *(slot(w, 0) as *mut Obj) })
+    } else {
+        None
+    }
+}
+
 pub fn new_cell(v: W) -> Arc<Cell> {
     Arc::new(Cell { res: crate::sched::Resource { last: AtomicPtr::new(std::ptr::null_mut()) }, v: Mutex::new(v) })
 }

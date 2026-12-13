@@ -186,7 +186,7 @@ impl<'g> Evaluator<'g> {
         match ty {
             Tm::Def(d) => {
                 let info = &g.defs[d.0 as usize];
-                if info.module.as_ref() == "std.prelude" && info.name.as_ref() == "Char" && checkers_rt::obj::is_num(v) {
+                if info.module.as_ref() == "std.core" && info.name.as_ref() == "Char" && checkers_rt::obj::is_num(v) {
                     let n = checkers_rt::obj::num_of(v);
                     match n.to_string().parse::<u32>().ok().and_then(char::from_u32) {
                         Some(c) => out.push_str(&char_literal(c)),

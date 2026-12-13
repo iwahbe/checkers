@@ -9,7 +9,7 @@ import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
-import std.array
+import std.collection.array
 import std.bytes
 import std.hint (blackbox)
 

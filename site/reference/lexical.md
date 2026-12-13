@@ -120,7 +120,7 @@ Whether `.` and `[` have a space before them changes what they mean:
 A glued `.` or `[` follows a name, a `)` or a `]`. It binds tighter than function application, so `Some p.x` is `Some (p.x)` and `f xs[0]` is `f (xs[0])`.
 
 ```checkers
-import std.list
+import std.collection.list
 
 record Point
     x~Int
@@ -130,7 +130,7 @@ fn inc n -> m : n~Int, m~Int
     n + 1
 
 check (inc . inc) 1 == 3
-check list.length [1, 2, 3] == 3
+check len [1, 2, 3] == 3
 check b"abc"[1] == 'b'
 check (Point 1 2).y == 2
 ```

@@ -4,7 +4,7 @@ module debug_instance_own_type
 # their type says: called at its instance, and through a dictionary built
 # when the program runs (`nest`'s recursion at a new type each time).
 
-import std.list
+import std.collection.list
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
@@ -37,5 +37,5 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         let t = sys.term
         terminal.print_line (Show.show_with (Meters 3) 1) t
-        terminal.print_line (nest (list.length args) (Meters 5) 2) t
+        terminal.print_line (nest (len args) (Meters 5) 2) t
         pure Success

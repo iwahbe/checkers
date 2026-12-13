@@ -108,6 +108,13 @@ static REUSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::
 /// Queries Z3 rejected (a checkers bug, §7.3), in this process.
 static REJECTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// How many of the answers asked for in this process came from the cache
+/// (#591), and how many were asked for: in the proofs phase, and for
+/// modules proved while the program was loaded (§8.9).
+pub fn answers() -> (usize, usize) {
+    (REUSED.load(std::sync::atomic::Ordering::Relaxed), ASKED.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 /// How many queries Z3 has rejected in this process: always 0 unless
 /// checkers has a bug (§7.3).
 pub fn rejected() -> usize {
@@ -217,7 +224,7 @@ fn modules_dir_for(std: bool) -> Option<std::path::PathBuf> {
     cache_for(std).map(|d| d.join("modules"))
 }
 
-const MODULE_HEADER: &str = "checkers module 5";
+const MODULE_HEADER: &str = "checkers module 6";
 
 /// A module's key (`module_keys`), in two forms, each standing for
 /// exactly what the module's proofs and `check`s can depend on.
@@ -307,28 +314,41 @@ pub fn module_keys(e: &Elab) -> crate::elab::ModuleKeys {
     keys
 }
 
+/// The standard library's part of a key on disk: each of its modules,
+/// loaded or not, with the name of its text in `dir` (`kept_name`), as
+/// read once in this process (`stdlib::source`). Every module, so that a
+/// key formed while the program is still being loaded, for a module proved
+/// then (§8.9), is the one formed once it is, which the module was
+/// remembered under. Found once per directory; a key in this process
+/// needn't stand for it, as it is always the same here.
+fn std_part(dir: &std::path::Path) -> Option<String> {
+    static MODULES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    static PARTS: std::sync::Mutex<Option<std::collections::HashMap<std::path::PathBuf, Option<String>>>> = std::sync::Mutex::new(None);
+    let mut parts = PARTS.lock().unwrap_or_else(|p| p.into_inner());
+    let part = parts.get_or_insert_with(Default::default).entry(dir.to_path_buf()).or_insert_with(|| {
+        let mut part = String::new();
+        for m in MODULES.get_or_init(crate::elab::stdlib::modules) {
+            let text = crate::elab::stdlib::source(m)?;
+            part += &format!("std {m} {}\n", kept_name(dir, text.as_bytes())?);
+        }
+        Some(part)
+    });
+    part.clone()
+}
+
 fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, ModuleKey> {
     use std::collections::BTreeSet;
     use std::collections::HashMap;
-    let mut std_mods: Vec<&String> = e.modules.keys().filter(|m| is_std(m)).collect();
-    std_mods.sort();
-    let mut std_text = String::new();
-    for m in std_mods {
-        if let Some(f) = e.sources.get(m) {
-            std_text += &format!("module {m} {}\n{}\n", f.text.len(), f.text);
-        }
-    }
     let tool = format!("{} z3 {}", tool_identity(), z3_version().unwrap_or_default());
     // Where the texts of the standard library's keys are kept, and the others'.
     let dirs = [false, true].map(|std| modules_dir_for(std).map(|d| d.join("texts")));
-    // Each text's name in each, found once: by the module it is the text
-    // of, the standard library's by "".
+    // Each text's name in each, found once, by the module it is the text
+    // of.
     let mut names: HashMap<(bool, String), Option<String>> = HashMap::new();
     let mut name = |std: bool, m: &str, text: &str| -> Option<String> {
         let dir = dirs[std as usize].as_ref()?;
         names.entry((std, m.to_string())).or_insert_with(|| kept_name(dir, text.as_bytes())).clone()
     };
-    let std_number = text_number(&std_text);
     let edges = |m: &str| e.deps_of(m).filter(|d| !is_std(d)).cloned().collect::<Vec<String>>();
     let mut keys = HashMap::new();
     'modules: for m in e.modules.keys() {
@@ -346,8 +366,8 @@ fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, ModuleKey>
             }
         }
         // Each text by its number here, and by its kept name on disk.
-        let mut process = format!("{tool}\nstd {std_number}\nmodule {m} {}\n", text_number(&text.text));
-        let mut disk = (|| Some(format!("{MODULE_HEADER}\n{tool}\nstd {}\nmodule {m} {}\n", name(std, "", &std_text)?, name(std, m, &text.text)?)))();
+        let mut process = format!("{tool}\nmodule {m} {}\n", text_number(&text.text));
+        let mut disk = (|| Some(format!("{MODULE_HEADER}\n{tool}\n{}module {m} {}\n", std_part(dirs[std as usize].as_ref()?)?, name(std, m, &text.text)?)))();
         for d in &seen {
             let Some(f) = e.sources.get(d) else { continue 'modules };
             if e.is_loading(d) {
@@ -2696,7 +2716,7 @@ struct ShownVars<'a> {
 /// What a counterexample's values are made into terms by: the program's
 /// declarations, the constructors in `hide` (another package's private
 /// ones, §6 rule 9), each constructor's fields' sorts (`ShownVars::cons`),
-/// and `std.array`'s `from` where it is loaded, which an array is shown
+/// and `std.collection.array`'s `from` where it is loaded, which an array is shown
 /// built with, from a list.
 struct Shown<'a> {
     e: &'a Elab,
@@ -2709,9 +2729,9 @@ struct Shown<'a> {
     /// The query's sorts' declarations, which a term of the model is
     /// simplified under.
     decls: String,
-    /// `std.bag`'s `of`, which a bag held in a bag's value is made with to
-    /// order it (`in_value_order`).
-    bag_of: Option<crate::core::DefId>,
+    /// `std.collection.bag`'s `empty` and `add`, which a bag held in a
+    /// bag's value is made with to order it (`in_value_order`).
+    bag_of: Option<(crate::core::DefId, crate::core::DefId)>,
     /// What orders a bag's values, made when a bag has two.
     ev: std::cell::RefCell<Option<crate::native::eval::Evaluator<'a>>>,
 }
@@ -2727,18 +2747,24 @@ impl<'a> Shown<'a> {
         if entries.len() < 2 {
             return entries;
         }
-        // A bag held in a value is `bag.of` its values; a value no program
-        // builds can't be made.
-        fn made(t: &Tm, bag_of: Option<crate::core::DefId>, m: &Shown) -> Option<Tm> {
+        // A bag held in a value is its values added to the empty bag; a
+        // value no program builds can't be made.
+        fn made(t: &Tm, bag_of: Option<(crate::core::DefId, crate::core::DefId)>) -> Option<Tm> {
             match t {
                 Tm::Shown(S::Bag(xs)) => {
-                    let list = m.list(xs.iter().map(|x| made(x, bag_of, m)).collect::<Option<_>>()?)?;
-                    Some(Tm::App(Rc::new(Tm::Def(bag_of?)), Rc::new(list), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE))
+                    let (empty, add) = bag_of?;
+                    let mut b = Tm::Def(empty);
+                    for x in xs.iter().rev() {
+                        let x = made(x, bag_of)?;
+                        let app = |f: Tm, a: Tm| Tm::App(Rc::new(f), Rc::new(a), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE);
+                        b = app(app(Tm::Def(add), x), b);
+                    }
+                    Some(b)
                 }
                 Tm::Shown(_) | Tm::PrimApp(crate::core::Prim::Builtin(_), _) => None,
                 _ => {
                     let mut ok = true;
-                    let r = t.map_sub(|x, _| match made(x, bag_of, m) {
+                    let r = t.map_sub(|x, _| match made(x, bag_of) {
                         Some(y) => y,
                         None => {
                             ok = false;
@@ -2749,7 +2775,7 @@ impl<'a> Shown<'a> {
                 }
             }
         }
-        let Some(list) = entries.iter().map(|(t, _)| made(t, self.bag_of, self)).collect::<Option<Vec<_>>>().and_then(|xs| self.list(xs)) else {
+        let Some(list) = entries.iter().map(|(t, _)| made(t, self.bag_of)).collect::<Option<Vec<_>>>().and_then(|xs| self.list(xs)) else {
             return entries;
         };
         let mut ev = self.ev.borrow_mut();
@@ -2790,13 +2816,13 @@ impl<'a> Shown<'a> {
     }
 
     /// An array of `items`: `array.from [a, b]`, named as the module
-    /// refers to it; where `std.array` isn't loaded, by its full name,
-    /// `std.array.from [a, b]`.
+    /// refers to it; where `std.collection.array` isn't loaded, by its full name,
+    /// `std.collection.array.from [a, b]`.
     fn array(&self, items: Vec<Tm>) -> Option<Tm> {
         let list = self.list(items)?;
         Some(match self.from {
             Some(f) => Tm::App(Rc::new(Tm::Def(f)), Rc::new(list), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE),
-            None => Tm::PrimApp(crate::core::Prim::Builtin(Rc::from("std.array.from")), vec![list]),
+            None => Tm::PrimApp(crate::core::Prim::Builtin(Rc::from("std.collection.array.from")), vec![list]),
         })
     }
 
@@ -3259,10 +3285,11 @@ fn is_hidden(x: &Sx, hide: &HashSet<String>) -> bool {
 /// is one isn't listed: it would say nothing.
 fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> String {
     let (shown, strings, arrays) = (q.shown, q.strings, q.arrays);
-    let from = e.g.defs.iter().position(|d| &*d.module == "std.array" && &*d.name == "from").map(|i| crate::core::DefId(i as u32));
-    let not = e.g.defs.iter().position(|d| &*d.module == "std.prelude" && &*d.name == "not").map(|i| crate::core::DefId(i as u32));
+    let from = e.g.defs.iter().position(|d| &*d.module == "std.collection.array" && &*d.name == "from").map(|i| crate::core::DefId(i as u32));
+    let not = e.g.defs.iter().position(|d| &*d.module == "std.core" && &*d.name == "not").map(|i| crate::core::DefId(i as u32));
     let decls = q.query.lines().filter(|l| l.starts_with("(declare-sort ") || l.starts_with("(declare-datatypes ")).map(|l| format!("{l}\n")).collect();
-    let bag_of = e.g.defs.iter().position(|d| &*d.module == "std.bag" && &*d.name == "of").map(|i| crate::core::DefId(i as u32));
+    let bag_def = |n: &str| e.g.defs.iter().position(|d| &*d.module == "std.collection.bag" && &*d.name == n).map(|i| crate::core::DefId(i as u32));
+    let bag_of = bag_def("empty").zip(bag_def("add"));
     let m = Shown { e, g: &e.g, hide, cons: q.cons, from, not, decls, bag_of, ev: Default::default() };
     let sx = parse_sx(text);
     let Some(Sx::List(pairs)) = sx.first() else { return String::new() };
