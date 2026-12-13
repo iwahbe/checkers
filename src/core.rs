@@ -907,14 +907,15 @@ impl Globals {
     }
 
     /// Whether constructor `c`'s fields are exactly its type's distinct
-    /// type parameters, none or two or more (one is the field itself, §14), explicit and kept, in a type with no
+    /// type parameters, none or two or more (one is the field itself, §14),
+    /// a record's, explicit and kept, in a type with no
     /// other constructor, dictionary or abstraction (`TyInfo::plain` adds
     /// that nothing is said of them).
     pub fn plain_shape(&self, c: ConId) -> bool {
         let ci = &self.cons[c.0 as usize];
         let ti = &self.tys[ci.ty.0 as usize];
         let np = ti.params.len();
-        if ti.ctors.len() != 1 || ti.is_abstract || ti.dicts != 0 || ci.fields.len() != np || np == 1 || !ti.params.iter().all(|p| is_type_former(&p.1)) {
+        if !ti.is_record || ti.ctors.len() != 1 || ti.is_abstract || ti.dicts != 0 || ci.fields.len() != np || np == 1 || !ti.params.iter().all(|p| is_type_former(&p.1)) {
             return false;
         }
         let mut seen = vec![false; np];
