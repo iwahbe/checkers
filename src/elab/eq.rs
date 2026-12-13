@@ -810,9 +810,13 @@ impl Elab {
             h = f;
         }
         let Tm::Def(f) = h else { return None };
-        // Its leading implicit arguments, by position.
+        // Its arguments by position: the implicit ones, and the explicit
+        // type arguments it is given (§9.11).
         let env = self.g.id_env(lvl);
-        let args: Vec<Val> = spine.iter().rev().take_while(|(_, i)| *i == Icit::Impl).map(|(a, _)| eval(&self.g, &env, a)).collect();
+        let implicit = spine.iter().rev().take_while(|(_, i)| *i == Icit::Impl).count();
+        let explicit = self.type_former_binders(*f).into_iter().filter(|(k, _, imp)| !imp && *k < spine.len()).map(|(k, _, _)| k + 1).max();
+        let n = explicit.unwrap_or(0).max(implicit);
+        let args: Vec<Val> = spine.iter().rev().take(n).map(|(a, _)| eval(&self.g, &env, a)).collect();
         if args.is_empty() {
             return Some(None);
         }

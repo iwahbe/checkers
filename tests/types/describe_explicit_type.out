@@ -1,0 +1,25 @@
+error[E0293]: `shown` shows values of type `t` (through `debug`), so `t` must be known when the program is compiled
+  --> describe_explicit_type.ck:18:5
+   |
+18 |     shown (pick b) x                            # error E0293
+   |     ^^^^^ `t` is `pick b` here, which depends on `b`
+
+error[E0293]: `shown_ghost` shows values of type `t` (through `debug`), so `t` must be known when the program is compiled
+  --> describe_explicit_type.ck:21:5
+   |
+21 |     shown_ghost (pick b) x                      # error E0293
+   |     ^^^^^^^^^^^ `t` is `pick b` here, which depends on `b`
+
+error[E0293]: `shown` shows values of type `t` (through `debug`), so `t` must be known when the program is compiled
+  --> describe_explicit_type.ck:24:5
+   |
+24 |     shown (pick b)                              # error E0293
+   |     ^^^^^ `t` is `pick b` here, which depends on `b`
+
+error[E0293]: `relay` shows values of type `t` (through `debug`), so `t` must be known when the program is compiled
+  --> describe_explicit_type.ck:31:5
+   |
+31 |     relay (pick b) x                            # error E0293
+   |     ^^^^^ `t` is `pick b` here, which depends on `b`
+
+describe_explicit_type.ck: 4 errors, 0 warnings

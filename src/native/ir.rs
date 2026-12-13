@@ -282,11 +282,15 @@ impl<'g> Compiler<'g> {
                     // bound in order, then the call compiled as code of
                     // `o`, so it is `o`'s copy (`spec::report`) and its
                     // erased arguments are what the call needs (#170).
-                    if let Tm::Def(_) = inner {
-                        let r = spine.iter().filter(|(_, m)| *m != Mult::Zero).count();
+                    if let Tm::Def(d) = inner {
+                        // A type is put in as written, as a ghost argument
+                        // is: bound, it would be only its layout (§9.11).
+                        let types = type_params(self.g, *d);
+                        let bound = |k: usize, m: Mult| m != Mult::Zero && !types.contains(&k);
+                        let r = spine.iter().enumerate().filter(|(k, (_, m))| bound(*k, *m)).count();
                         let mut j = 0;
-                        let call = spine.iter().fold(inner.clone(), |c, (a, m)| {
-                            let a = if *m == Mult::Zero {
+                        let call = spine.iter().enumerate().fold(inner.clone(), |c, (k, (a, m))| {
+                            let a = if !bound(k, *m) {
                                 crate::core::rename_free(a, 0, &|v| v + r)
                             } else {
                                 j += 1;
@@ -295,7 +299,7 @@ impl<'g> Compiler<'g> {
                             Tm::App(Rc::new(c), Rc::new(a), Icit::Expl, *m, crate::core::Pos::NONE)
                         });
                         let body = Ir::At(o, self.at(o).under(r).compile(&call));
-                        return bind_in_order(spine.iter().filter(|(_, m)| *m != Mult::Zero).map(|(a, _)| self.go(a)).collect(), body);
+                        return bind_in_order(spine.iter().enumerate().filter(|(k, (_, m))| bound(*k, *m)).map(|(_, (a, _))| self.go(a)).collect(), body);
                     }
                     let n = spine.len();
                     let inner = self.at(o).go(&crate::core::rename_free(inner, 0, &|v| v - 1));
@@ -350,7 +354,9 @@ impl<'g> Compiler<'g> {
                     .filter(|(k, _)| !gone(*k))
                     .map(|(k, (a, m))| match m {
                         _ if put(k) => Arc::new(Ir::Erased),
-                        Mult::Zero if described.is_some_and(|ps| ps.contains(&k)) => Arc::new(self.descriptor(a)),
+                        // Ghost or not (`t~Type`): a type as a value is
+                        // otherwise only its layout.
+                        _ if described.is_some_and(|ps| ps.contains(&k)) => Arc::new(self.descriptor(a)),
                         Mult::Zero => Arc::new(self.erased(a)),
                         _ => self.compile(a),
                     })
@@ -533,8 +539,15 @@ impl<'g> Compiler<'g> {
         let direct: Vec<Rc<Tm>> = spine.iter().map(|(a, m)| if *m == Mult::Zero { (*a).clone() } else { known_instance(g, a).map_or_else(|| (*a).clone(), Rc::new) }).collect();
         let spine: Vec<(&Rc<Tm>, Mult)> = direct.iter().zip(spine).map(|(a, (_, m))| (a, *m)).collect();
         let last = spine.iter().rposition(|(a, m)| *m != Mult::Zero && pap(a))?;
+        // A type is kept as written, as a ghost argument is: bound, it
+        // would be only its layout (§9.11).
+        let types = |f: &Tm| match f {
+            Tm::Def(d) => type_params(g, *d),
+            _ => Default::default(),
+        };
+        let own_types = types(h);
         for (k, (a, m)) in spine.iter().enumerate() {
-            if *m == Mult::Zero || k > last || simple(a) {
+            if *m == Mult::Zero || k > last || simple(a) || own_types.contains(&k) {
                 args.push((vec![(Part::Kept((***a).clone()), Icit::Expl, *m)], None, *m));
             } else if pap(a) {
                 let mut sub = Vec::new();
@@ -544,9 +557,11 @@ impl<'g> Compiler<'g> {
                     x = f;
                 }
                 sub.reverse();
+                let sub_types = types(x);
                 let parts = sub
                     .into_iter()
-                    .map(|(y, i, ym)| if ym == Mult::Zero || simple(&y) { (Part::Kept((*y).clone()), i, ym) } else { (bind(&mut lets, &y), i, ym) })
+                    .enumerate()
+                    .map(|(j, (y, i, ym))| if ym == Mult::Zero || simple(&y) || sub_types.contains(&j) { (Part::Kept((*y).clone()), i, ym) } else { (bind(&mut lets, &y), i, ym) })
                     .collect();
                 args.push((parts, Some(x.clone()), *m));
             } else {
@@ -1036,6 +1051,24 @@ pub fn known_instance(g: &Globals, t: &Tm) -> Option<Tm> {
 
 /// A term that computes nothing: a variable, a literal, or a constant whose
 /// value is known at compile time (which is compiled as that value, §8.9).
+/// The positions of `d`'s leading binders that are types or type
+/// constructors: an argument there is nothing when the program runs but
+/// its layout or descriptor, given where it is passed.
+fn type_params(g: &Globals, d: DefId) -> std::collections::BTreeSet<usize> {
+    let mut out = std::collections::BTreeSet::new();
+    let Some(info) = g.defs.get(d.0 as usize) else { return out };
+    let mut t = &info.ty;
+    let mut n = 0;
+    while let Tm::Pi(_, _, _, dom, body, _) = t {
+        if crate::core::is_type_former(dom) {
+            out.insert(n);
+        }
+        t = body;
+        n += 1;
+    }
+    out
+}
+
 pub fn inert(g: &Globals, t: &Tm) -> bool {
     match t {
         Tm::Var(_) | Tm::Lit(_) => true,
