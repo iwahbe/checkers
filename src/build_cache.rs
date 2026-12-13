@@ -38,6 +38,7 @@ const SHOW_WORK: &[&str] = &[
     "CHECKERS_KNOWN_DUMP",
     "CHECKERS_ELAB_TIME",
     "CHECKERS_RC_STEPS",
+    "CHECKERS_CODE_SIZE",
 ];
 
 /// Where one build of one program is kept.

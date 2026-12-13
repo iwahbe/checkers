@@ -838,6 +838,9 @@ impl<'p, M: Module> Gen<'p, M> {
                     b.seal_all_blocks();
                     b.finalize(self.m.isa().frontend_config());
                 }
+                if code_size() {
+                    eprintln!("code size: {} {}", ctx.func.dfg.num_insts(), self.p.funcs[i].name);
+                }
                 ctx.set_disasm(true);
                 if let Err(e) = self.m.define_function(self.funcs[i], &mut ctx) {
                     panic!("native code for `{}`: {e:?}", self.p.funcs[i].name);
@@ -936,6 +939,9 @@ impl<'p, M: Module> Gen<'p, M> {
                     b.seal_all_blocks();
                     b.finalize(self.m.isa().frontend_config());
                 });
+                if code_size() {
+                    eprintln!("code size: {} {}", func.dfg.num_insts(), self.p.funcs[i].name);
+                }
                 if job_tx.send((i, func)).is_err() {
                     break;
                 }
@@ -3456,3 +3462,10 @@ impl Mode<'_> {
 
 /// The integers a word holds inline: 63 bits.
 const SMALL: Range = Range { lo: Some(-(1 << 62)), hi: Some((1 << 62) - 1) };
+
+/// `CHECKERS_CODE_SIZE=1`: each function's size as Cranelift gets it, in
+/// instructions (`code size: N name`), to find what makes code large.
+fn code_size() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("CHECKERS_CODE_SIZE").is_some())
+}
