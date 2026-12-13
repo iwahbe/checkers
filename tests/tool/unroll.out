@@ -140,7 +140,7 @@ ckf_7 power (2 params):
   | con0  ->
     drop v2
     let v4 =
-      call ckf_20(Prim(Sub, true)(v0, 1), v1, dup v1
+      call ckf_22(Prim(Sub, true)(v0, 1), v1, dup v1
 v1)
     drop v1
     v4
