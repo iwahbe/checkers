@@ -271,7 +271,7 @@ fn index_of ts t n -> r : ts~List Term, t~Term, n~Nat, r~Option Nat
         u :: rest -> if n == 0 then None else if u == t then Some (n - 1) else index_of rest t (n - 1)
 
 # What making the rows costs: per literal a unit, its `k` terms times the
-# bits of `k` (sorting them: `std.list.sort_as` is a merge sort, `k log k`
+# bits of `k` (sorting them: `std.collection.list.sort_as` is a merge sort, `k log k`
 # comparisons), and twice its numbers' costs (`term.number_cost`:
 # adding them, and dividing by their greatest common divisor).
 fn rows_cost ns -> r : ns~List Numbered, r~Nat
@@ -763,7 +763,7 @@ fn gcd a b -> r : a~Nat, b~Nat, r~Nat
     if b == 0 then a else gcd b (a % b)
 
 # The elements of `xs` `p` holds for, in order: written here until
-# `std.list` has a filter (#805).
+# `std.collection.list` has a filter (#805).
 fn keep p xs -> r : p~(a -> Bool), xs~List a, r~List a
     match xs
         []        -> []

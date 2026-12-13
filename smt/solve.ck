@@ -1147,6 +1147,8 @@ fn atom_number c atoms t budget -> r : c~Context, atoms~Atoms, t~Term, budget~Na
                 let buckets = array.set atoms.buckets b ((t, v) :: bucket)
                 Numbering (Atoms buckets (t :: atoms.terms) (v + 1) (sort_of_sides c t :: atoms.sorts)) v (budget - cost) True
 
+# The number `bucket` gives `t`, if it gives one:
+# `std.collection.list.lookup`, written out (to be replaced, #1412).
 fn find bucket t -> r : bucket~List (Term, Nat), t~Term, r~Option Nat
     match bucket
         []             -> None
@@ -2169,7 +2171,7 @@ fn units_of cs us -> r : cs~List (List Nat), us~Array Bool, r~Array Bool, len r 
                 [l] -> units_of rest (if cdcl.var_of l < len us then array.set us (cdcl.var_of l) True else us)
                 _   -> units_of rest us
 
-# `xs` reversed onto `ys`: a walk of `xs`. `std.list`'s `reverse_onto`,
+# `xs` reversed onto `ys`: a walk of `xs`. `std.collection.list`'s `reverse_onto`,
 # which `std` doesn't export (#1033).
 fn onto xs ys -> r : xs~List a, ys~List a, r~List a
     match xs
@@ -2796,8 +2798,8 @@ fn positions g marked seen xs ys acc all budget -> r : g~euf.Egraph, marked~Arra
         _                  -> Positions acc all budget True
 
 # `ts`' coefficients summed by class (`euf.find` of each term), after
-# `acc`; none if a term isn't in the e-graph. A fold, which `std.list`
-# doesn't have on `smt` yet (#803).
+# `acc`; none if a term isn't in the e-graph. A fold that stops at the
+# first `None`, which `std.collection.list` doesn't have.
 fn by_class g ts acc -> r : g~euf.Egraph, ts~List (Term, Int), acc~List (Nat, Int), r~Option (List (Nat, Int))
     match ts
         []             -> Some acc
@@ -3097,7 +3099,7 @@ fn both_signs ts signs -> r : ts~List (Nat, Int), signs~(Array Bool, Array Bool)
     list.all (\(i, _) -> i < len pos and pos[i] and i < len neg and neg[i]) ts
 
 # The terms whose coefficient isn't 0, with it: a filter, which
-# `std.list` doesn't have (#805).
+# `std.collection.list` doesn't have (#805).
 fn nonzero_terms ts -> r : ts~List (Term, Int), r~List (Term, Int)
     match ts
         []             -> []
@@ -3131,8 +3133,8 @@ fn numbered_by g marked nodes ts reps acc extra -> r : g~euf.Egraph, marked~Arra
                                 None        -> numbered_by g marked nodes rest ((root, t, n) :: reps) ((n, j) :: acc) extra
                 None   -> None
 
-# The first term of class `c` in `reps`, if it has one: a lookup in a list
-# of pairs, which `std.list` doesn't have (#787).
+# The first term of class `c` in `reps`, if it has one: a lookup by the
+# first of three, which `std.collection.list.lookup` (of pairs) isn't.
 fn rep_of reps c -> r : reps~List (Nat, Term, Nat), c~Nat, r~Option (Term, Nat)
     match reps
         []                -> None
@@ -3142,8 +3144,8 @@ fn rep_of reps c -> r : reps~List (Nat, Term, Nat), c~Nat, r~Option (Term, Nat)
 fn with_class pairs -> r : pairs~List (Term, Nat, Term, Nat), r~List (lia.Numbered, Origin)
     zip_origins (class_numbered pairs) (class_lits pairs)
 
-# `ns` paired with `lits`' origins, in order: a zip, which `std.list`
-# doesn't have (#861).
+# `ns` paired with `lits`' origins, in order: a zip, which
+# `std.collection.list` doesn't have (#861).
 fn zip_origins ns lits -> r : ns~List lia.Numbered, lits~List (Lit, Origin), r~List (lia.Numbered, Origin)
     match (ns, lits)
         (x :: rest, (_, o) :: more) -> (x, o) :: zip_origins rest more
@@ -3214,8 +3216,8 @@ fn group_terms xs -> r : xs~List (lia.Numbered, Origin), r~Nat
         []             -> 0
         (x, _) :: rest -> len x.terms + group_terms rest
 
-# `ns`' terms before `acc`: a `concat_map`, which `std.list` doesn't have
-# (#1363).
+# `ns`' terms before `acc`: a `concat_map`, which `std.collection.list`
+# doesn't have (#1363).
 fn terms_onto ns acc -> r : ns~List lia.Numbered, acc~List (Nat, Int), r~List (Nat, Int)
     match ns
         []        -> acc
@@ -5286,8 +5288,8 @@ check (through_classes [6]).steps
 # each conflict's `Linear` step.
 let FX = App (Fun 5) [CX]
 let FY = App (Fun 5) [CY]
-# The e-graph with `ts` added, the last first: a fold, which `std.list`
-# doesn't have on `smt` yet (#803).
+# The e-graph with `ts` added, the last first: `std.collection.list.foldr`
+# with `euf.add`, written out (to be replaced, #1412).
 fn graph_of ts -> g : ts~List Term, g~euf.Egraph
     match ts
         []        -> euf.empty

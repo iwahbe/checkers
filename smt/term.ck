@@ -2461,8 +2461,8 @@ lemma checked_index_free sig cmds : sig~Sig, cmds~List Command, check_all sig cm
 # Every group of datatypes a context declares is in no array's index in
 # its own fields: what makes a `lambda` over such an index satisfiable
 # with extensionality (`T = mk (Array T Bool)` has no model).
-lemma index_rule_holds c : c~Context
-    ensures index_free empty_sig c.commands
+export lemma index_rule_holds c : c~Context
+    ensures index_free empty_sig (commands c)
     proof
         have checked_index_free empty_sig c.commands
 
@@ -3112,12 +3112,12 @@ lemma agrees_append pre xs i : pre~Array FunDecl, xs~Array FunDecl, i~Nat, i <= 
             auto
 
 lemma agrees_tail funs base x xs i : funs~Array FunDecl, base~Nat, x~FunDecl, xs~List FunDecl, i~Nat,
-                                     i <= Seq.len xs, agrees funs base (array.from (x :: xs)) (i + 1)
+                                     i <= len xs, agrees funs base (array.from (x :: xs)) (i + 1)
     ensures agrees funs (base + 1) (array.from xs) i
     proof
-        decreasing Seq.len xs - i
+        decreasing len xs - i
         have array.len_from xs
-        if i < Seq.len xs
+        if i < len xs
             have array.from_cons x xs (i + 1)
             have agrees funs base (array.from (x :: xs)) (i + 2)
             have agrees_tail funs base x xs (i + 1)

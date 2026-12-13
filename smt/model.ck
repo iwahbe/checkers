@@ -1426,7 +1426,8 @@ fn apply low mode c m env senv t h args -> r : low~Lower, mode~Mode, c~Context, 
                 _          -> Err IllSorted
         Fun f      -> call low mode c m senv t f (values low mode c m env senv args)
 
-# The definition of the `f`-th function, if it has one.
+# The definition of the `f`-th function, if it has one:
+# `std.collection.list.lookup`, written out (to be replaced, #1412).
 fn definition ds f -> r : ds~List (Nat, Def), f~Nat, r~Option Def
     match ds
         []             -> None
