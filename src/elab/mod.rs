@@ -297,6 +297,10 @@ pub struct Local {
     /// What it is known to be at compile time, once asked
     /// (`Elab::known_local`).
     pub known: std::cell::OnceCell<Option<Rc<Tm>>>,
+    /// An `if`'s condition, which the `match` it is takes apart: its
+    /// value is used where it is, never named by this local (to the
+    /// prover, or in a type).
+    pub in_place: bool,
 }
 
 /// A type application whose conditions on its parameters are asked later
@@ -400,17 +404,22 @@ impl Cx {
         self.bound.push(l);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default() });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default(), in_place: false });
         l
     }
     pub fn define(&mut self, name: &str, ty: Val, val: Val, mult: Mult) -> usize {
+        self.define_holding(name, ty, val, mult, true)
+    }
+    /// `define`; where not `holds`, the value isn't quoted as this local
+    /// (`held`): an `if`'s condition, which no name holds.
+    pub fn define_holding(&mut self, name: &str, ty: Val, val: Val, mult: Mult, holds: bool) -> usize {
         let l = self.lvl();
-        if let Some(k) = crate::core::shared_node(&val) {
+        if let Some(k) = crate::core::shared_node(&val).filter(|_| holds) {
             let mut ls = self.holding.get(&k).cloned().unwrap_or_default();
             ls.push(l);
             self.holding.insert(k, ls);
         }
-        if let Some(k) = crate::core::app_key(&val) {
+        if let Some(k) = crate::core::app_key(&val).filter(|_| holds) {
             let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
             ls.push(l);
             self.holding_apps.insert(k, ls);
@@ -418,7 +427,7 @@ impl Cx {
         self.env.push(val);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default() });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default(), in_place: false });
         l
     }
     /// `define`, by term `def` (over the locals before it) whose value is `val`.
@@ -471,7 +480,9 @@ impl Cx {
             }
             if let Some(k) = crate::core::shared_node(&self.env[l]) {
                 let mut ls = self.holding.get(&k).cloned().unwrap_or_default();
-                ls.pop();
+                if ls.last() == Some(&l) {
+                    ls.pop();
+                }
                 if ls.is_empty() {
                     self.holding.remove(&k);
                 } else {
@@ -480,7 +491,9 @@ impl Cx {
             }
             if let Some(k) = crate::core::app_key(&self.env[l]) {
                 let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
-                ls.pop();
+                if ls.last() == Some(&l) {
+                    ls.pop();
+                }
                 if ls.is_empty() {
                     self.holding_apps.remove(&k);
                 } else {
@@ -3921,7 +3934,7 @@ impl Elab {
                 name: cx.locals[l].name.clone(),
                 ty: rep(l, &cx.locals[l].ty),
                 refined: cx.locals[l].refined.as_ref().map(|r| rep(cx.lvl(), r)),
-                def: if cx.locals[l].bound { None } else { Some(rep(l, &cx.env[l])) },
+                def: if cx.locals[l].bound || cx.locals[l].in_place { None } else { Some(rep(l, &cx.env[l])) },
                 at: cx.at(l),
             })
             .collect();

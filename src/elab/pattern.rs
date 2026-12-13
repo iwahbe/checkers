@@ -390,7 +390,16 @@ impl Elab {
                 };
                 let v = self.eval(cx, &st);
                 let tyt = quote(&self.g, cx.lvl(), &sty);
-                let l = cx.define_by("$s", sty, v, Mult::Many, st.clone());
+                // An `if`'s condition: no local stands for it, to the
+                // prover or in a type (it is tested where it is written).
+                let l = if self.pm.as_if.is_some() {
+                    let l = cx.define_holding("$s", sty, v, Mult::Many, false);
+                    cx.say_of(l, crate::core::Of::Is(Rc::new(st.clone())));
+                    cx.locals[l].in_place = true;
+                    l
+                } else {
+                    cx.define_by("$s", sty, v, Mult::Many, st.clone())
+                };
                 (l, Some((st, tyt)))
             }
         };
@@ -409,6 +418,8 @@ impl Elab {
         self.check_unreached(cx, arms, &expected, tail);
         cx.truncate(start);
         let t = match wrap {
+            // An `if` tests its condition itself: no local holds it.
+            Some((st, _)) if self.pm.as_if.is_some() => unbind(&t, occ, &st),
             Some((st, tyt)) => Tm::Let(Rc::from("$s"), Mult::Many, Rc::new(tyt), Rc::new(st), Rc::new(t)),
             None => t,
         };
@@ -1169,7 +1180,10 @@ impl Elab {
         };
         let scrut = cx.var(occ);
         let occ_static = self.local_static(cx, occ);
-        let ctors = self.g.tys[tid.0 as usize].ctors.clone();
+        let declared = self.g.tys[tid.0 as usize].ctors.clone();
+        // An `if`'s branches are checked in the order they are written:
+        // `then` first.
+        let ctors: Vec<ConId> = if self.pm.as_if.is_some() { declared.iter().rev().copied().collect() } else { declared.clone() };
         let mut branches = Vec::new();
         // Per arm, the variables that hold no resource there (#664).
         let mut moot = Vec::new();
@@ -1398,6 +1412,11 @@ impl Elab {
             cx.truncate(start);
             branches.push((c, fields.len(), body));
         }
+        // The case tree's branches in the type's order.
+        if self.pm.as_if.is_some() {
+            branches.reverse();
+            arms.reverse();
+        }
         Tm::Case(Rc::new(scrut), Rc::new(CaseTm { branches, lits: vec![], default: None, moot, arms }))
     }
 }
@@ -1624,5 +1643,37 @@ fn same_at(t: &Tm, w: &Tm, k: usize, cut: usize) -> bool {
         (Tm::TyConApp(c, a), Tm::TyConApp(d, b)) => c == d && all(a, b),
         (Tm::PrimApp(p, a), Tm::PrimApp(q, b)) => p == q && all(a, b),
         _ => false,
+    }
+}
+
+/// `t`, over the locals to `at` inclusive, with local `at` (the last) put
+/// in as `v` (a term over the ones before it). Its `match`es keep what the
+/// usage check reads of them (`CaseTm::moot`, `arms`).
+fn unbind(t: &Tm, at: usize, v: &Tm) -> Tm {
+    let lvl = |l: usize| if l > at { l - 1 } else { l };
+    let var = |i: usize, d: usize| match i {
+        0 => rebuild(v, 0, &|j, d2| Tm::Var(j + d + d2), &|l| l),
+        _ => Tm::Var(i - 1 + d),
+    };
+    rebuild(t, 0, &var, &lvl)
+}
+
+/// `t` under `depth` binders, with each free local (its index from the
+/// outside) made `var` of it and the depth, and each level a `match`
+/// keeps for the usage check made `lvl` of it.
+fn rebuild(t: &Tm, depth: usize, var: &dyn Fn(usize, usize) -> Tm, lvl: &dyn Fn(usize) -> usize) -> Tm {
+    match t {
+        Tm::Var(i) if *i >= depth => var(i - depth, depth),
+        Tm::Case(sc, c) => Tm::Case(
+            Rc::new(rebuild(sc, depth, var, lvl)),
+            Rc::new(crate::core::CaseTm {
+                branches: c.branches.iter().map(|(k, n, b)| (*k, *n, rebuild(b, depth + n, var, lvl))).collect(),
+                lits: c.lits.iter().map(|(l, b)| (l.clone(), rebuild(b, depth, var, lvl))).collect(),
+                default: c.default.as_ref().map(|b| rebuild(b, depth, var, lvl)),
+                moot: c.moot.iter().map(|(k, l)| (*k, lvl(*l))).collect(),
+                arms: c.arms.clone(),
+            }),
+        ),
+        _ => t.map_sub(|x, n| rebuild(x, depth + n, var, lvl)),
     }
 }
