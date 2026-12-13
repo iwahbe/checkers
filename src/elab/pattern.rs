@@ -1247,7 +1247,7 @@ impl Elab {
             let fvals: Vec<Val> = lvls.iter().map(|l| Val::var(*l)).collect();
             let all: Rc<[Val]> = params.iter().cloned().chain(fvals).collect();
             let occ_val = cx.env[occ].clone();
-            cx.assume(Self::prim_val(Prim::Eq, vec![occ_val, Val::Con(c, all.clone())]));
+            cx.assume(Self::prim_val(Prim::Eq, vec![occ_val.clone(), Val::Con(c, all.clone())]));
             for inv in self.con_invs.get(&c).cloned().unwrap_or_default() {
                 let f = self.fact_pred(&inv, all.to_vec());
                 cx.assume(f);
@@ -1288,6 +1288,12 @@ impl Elab {
             // becomes `f~format_type []` in the `[]` arm).
             // Only a type that mentions the variable, and has no unknowns
             // left (an unknown abstracts over the variable itself).
+            // Where it is another value (a field, a call), each type
+            // computed from that value sees it as this constructor.
+            let known = cx.known_as.len();
+            if !cx.locals[occ].bound && matches!(occ_val, Val::Neutral(..)) {
+                cx.known_as.push((occ_val.clone(), Val::Con(c, all.clone())));
+            }
             let refined = if cx.locals[occ].bound {
                 let tm = quote(&self.g, cx.lvl(), expected);
                 if !super::has_meta(&tm) && mentions_var(&tm, cx.lvl() - 1 - occ) {
@@ -1298,7 +1304,7 @@ impl Elab {
                     expected.clone()
                 }
             } else {
-                expected.clone()
+                self.known_type(cx, expected).unwrap_or_else(|| expected.clone())
             };
             // So do the types of the variables in scope (#664): `x~futures s a`
             // is a `Future a` in the `One` arm of `match s`, as in Agda and
@@ -1346,6 +1352,7 @@ impl Elab {
                 self.compile(cx, rs, &refined, tail)
             };
             arms.push(self.leaves_from(leaves));
+            cx.known_as.truncate(known);
             self.givens.truncate(givens_before);
             for (l, ty, refined) in retyped {
                 cx.locals[l].ty = ty;
@@ -1357,6 +1364,45 @@ impl Elab {
             branches.push((c, fields.len(), body));
         }
         Tm::Case(Rc::new(scrut), Rc::new(CaseTm { branches, lits: vec![], default: None, moot, arms }))
+    }
+}
+
+impl Elab {
+    /// Type `ty` as computed where the values `cx.known_as` holds are what
+    /// it says (§5.2): `pick b` is `Int` in the `then` branch of `if b`.
+    /// `None` where none of them is in it.
+    pub fn known_type(&self, cx: &Cx, ty: &Val) -> Option<Val> {
+        if cx.known_as.is_empty() {
+            return None;
+        }
+        let lvl = cx.lvl();
+        let mut tm = quote(&self.g, lvl, ty);
+        // A type with an unknown left isn't (the unknown may stand for
+        // the value itself), as in a `match` on a variable.
+        if super::has_meta(&tm) {
+            return None;
+        }
+        let mut changed = false;
+        for (v, c) in cx.known_as.iter() {
+            let (w, by) = (quote(&self.g, lvl, v), quote(&self.g, lvl, c));
+            if let Some(t) = replace_value(&tm, &w, &by) {
+                tm = t;
+                changed = true;
+            }
+        }
+        changed.then(|| eval(&self.g, &cx.env(), &tm))
+    }
+
+    /// In a branch where `v`, a `Bool`, is `b` (an `if`'s, §5.2): `v` is
+    /// that constructor for computing types. How many values were known
+    /// before, to restore.
+    pub fn know_bool(&self, cx: &mut Cx, v: &Val, b: bool) -> usize {
+        let n = cx.known_as.len();
+        // Not computed: a type that needs its value computes it (§8.9).
+        if matches!(v, Val::Neutral(..)) {
+            cx.known_as.push((v.clone(), self.bool_val(b)));
+        }
+        n
     }
 }
 
@@ -1501,5 +1547,53 @@ fn mentions_var(t: &Tm, i: usize) -> bool {
     match t {
         Tm::Var(j) => *j == i,
         _ => t.any_sub(|x, n| mentions_var(x, i + n)),
+    }
+}
+
+/// `t` with each part that is `what` replaced by `by`: terms over the same
+/// locals, `t` at depth `k` below them (§5.2, a value known to be a
+/// constructor). `None` where `t` has no such part.
+pub(super) fn replace_value(t: &Tm, what: &Tm, by: &Tm) -> Option<Tm> {
+    fn go(t: &Tm, what: &Tm, by: &Tm, k: usize, changed: &mut bool) -> Tm {
+        if same_at(t, what, k, 0) {
+            *changed = true;
+            return shift(by, k, 0);
+        }
+        t.map_sub(|x, n| go(x, what, by, k + n, changed))
+    }
+    let mut changed = false;
+    let r = go(t, what, by, 0, &mut changed);
+    changed.then_some(r)
+}
+
+/// `t` with its locals from `cut` on `k` further out.
+fn shift(t: &Tm, k: usize, cut: usize) -> Tm {
+    match t {
+        Tm::Var(i) if *i >= cut => Tm::Var(i + k),
+        _ if k == 0 => t.clone(),
+        _ => t.map_sub(|x, n| shift(x, k, cut + n)),
+    }
+}
+
+/// Is `t` the term `w`, `k` binders further in (`w`'s locals from `cut` on
+/// are the outer ones)? Only the forms a value a type is computed from
+/// takes (a local, a field, a call); any other is never the same.
+fn same_at(t: &Tm, w: &Tm, k: usize, cut: usize) -> bool {
+    let same = |a: &Tm, b: &Tm| same_at(a, b, k, cut);
+    let all = |a: &[Tm], b: &[Tm]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same(x, y));
+    match (t, w) {
+        (Tm::Var(i), Tm::Var(j)) => *i == if *j >= cut { j + k } else { *j },
+        (Tm::Def(a), Tm::Def(b)) => a == b,
+        (Tm::TyCon(a), Tm::TyCon(b)) => a == b,
+        (Tm::Con(a), Tm::Con(b)) => a == b,
+        (Tm::Lit(a), Tm::Lit(b)) => a == b,
+        (Tm::App(f, a, i, _, _), Tm::App(g, b, j, _, _)) => i == j && same(f, g) && same(a, b),
+        (Tm::Field(x, c, i, _), Tm::Field(y, d, j, _)) => c == d && i == j && same(x, y),
+        (Tm::Proj(x, i, r), Tm::Proj(y, j, s)) => i == j && r == s && same(x, y),
+        (Tm::Tuple(a), Tm::Tuple(b)) | (Tm::TupleTy(a), Tm::TupleTy(b)) => all(a, b),
+        (Tm::ConApp(c, a), Tm::ConApp(d, b)) => c == d && all(a, b),
+        (Tm::TyConApp(c, a), Tm::TyConApp(d, b)) => c == d && all(a, b),
+        (Tm::PrimApp(p, a), Tm::PrimApp(q, b)) => p == q && all(a, b),
+        _ => false,
     }
 }

@@ -1,0 +1,7 @@
+error[E0201]: type mismatch: expected `Int`, found `pick a`
+  --> if_known_call.ck:23:21
+   |
+23 |     if a and b then x else 0
+   |                     ^ this expression has type `pick a`
+
+if_known_call.ck: 1 error, 0 warnings

@@ -353,6 +353,11 @@ pub struct Cx {
     /// its own, §9.8), in order: each call passes their descriptors (§9.11),
     /// as it does a function's type parameters.
     pub described: PVec<usize>,
+    /// Values known to be a constructor here, for computing types (§5.2):
+    /// an `if`'s condition is `True` in its `then` branch and `False` in
+    /// its `else` branch, as a `match`'s arm sees the value matched as its
+    /// constructor. Each value, then what it is.
+    pub known_as: PVec<(Val, Val)>,
 }
 
 impl Scope for Cx {
@@ -2372,6 +2377,16 @@ impl Elab {
         if r.is_err() && !self.givens.is_empty() {
             let (e, a) = (self.rep_deep(cx.lvl(), expected), self.rep_deep(cx.lvl(), actual));
             r = unify(&self.g, cx.lvl(), &e, &a);
+        }
+        // With the values known here as what they are (§5.2): `x~pick b` is
+        // an `Int` in the `then` branch of `if b`.
+        if r.is_err() && !cx.known_as.is_empty() {
+            let (e, a) = (self.known_type(cx, expected), self.known_type(cx, actual));
+            if e.is_some() || a.is_some() {
+                let e = e.unwrap_or_else(|| expected.clone());
+                let a = a.unwrap_or_else(|| actual.clone());
+                r = unify(&self.g, cx.lvl(), &e, &a);
+            }
         }
         if r.is_err() {
             if let Some((e, a)) = self.moot_own(cx, expected, actual) {

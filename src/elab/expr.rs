@@ -222,11 +222,20 @@ impl Elab {
                 self.probe(cx, c.span, ProbeKind::Then, t.span, saved);
                 let through = self.once_through.len();
                 self.once_through.extend([(t.span, e.span), (f.span, e.span)]);
-                let tt = self.check(cx, t, expected, tail);
+                // In each branch the condition is that constructor for
+                // computing types, as in a `match` on it (§5.2).
+                let val = self.eval(cx, &ct);
+                let known = self.know_bool(cx, &val, true);
+                let exp_t = self.known_type(cx, expected).unwrap_or_else(|| expected.clone());
+                let tt = self.check(cx, t, &exp_t, tail);
+                cx.known_as.truncate(known);
                 cx.facts.truncate(saved);
                 cx.assume(self.is_bool(cv, false));
                 self.probe(cx, c.span, ProbeKind::Else, f.span, saved);
-                let ft = self.check(cx, f, expected, tail);
+                self.know_bool(cx, &val, false);
+                let exp_f = self.known_type(cx, expected).unwrap_or_else(|| expected.clone());
+                let ft = self.check(cx, f, &exp_f, tail);
+                cx.known_as.truncate(known);
                 self.once_through.truncate(through);
                 cx.facts.truncate(saved);
                 // Where each branch is, for the usage check (§8.4).
@@ -552,8 +561,13 @@ impl Elab {
         let poly = std::mem::take(&mut self.poly_use);
         let head = std::mem::take(&mut self.in_app_head);
         self.in_app_head = head && named;
-        let (t, ty) = self.infer_expr(cx, e);
+        let (t, mut ty) = self.infer_expr(cx, e);
         self.in_app_head = head;
+        // Its type as computed with the values known here (§5.2): `x` of
+        // type `pick b` is an `Int` in the `then` branch of `if b`.
+        if let Some(k) = self.known_type(cx, &ty) {
+            ty = k;
+        }
         // A function's or constructor's type equations at a use of its name
         // as a value, whatever its arity (§9.3); an application's head is
         // asked them at the application, a polymorphic value at its calls.
