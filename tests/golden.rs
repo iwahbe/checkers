@@ -117,8 +117,9 @@ fn ck_files(dir: &Path) -> Vec<PathBuf> {
 /// in the case's directory: the executable, unless the build failed, and
 /// what the build printed.
 struct Built {
-    exe: Option<Removed>,
+    exe: Option<PathBuf>,
     output: std::process::Output,
+    _dir: RemovedDir,
 }
 
 fn build_case(args_path: &Path) -> Built {
@@ -128,7 +129,11 @@ fn build_case(args_path: &Path) -> Built {
     let dir = args_path.parent().unwrap();
     let kind = dir.file_name().unwrap().to_string_lossy();
     let name = args_path.file_stem().unwrap().to_string_lossy();
-    let exe = Removed(std::env::temp_dir().join(format!("checkers-{kind}-{}-{name}", std::process::id())));
+    // Named as its file is, in a directory of the case's own: a program
+    // may show its own path's last part (`env.executable`).
+    let dir_built = RemovedDir(std::env::temp_dir().join(format!("checkers-{kind}-{}-{name}", std::process::id())));
+    fs::create_dir_all(&dir_built.0).unwrap();
+    let exe = dir_built.0.join(Path::new(program).file_stem().unwrap());
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
         .env("CHECKERS_NO_CACHE", "1")
         .env("CHECKERS_NAME_CHECK", "1")
@@ -137,11 +142,11 @@ fn build_case(args_path: &Path) -> Built {
         .env("CHECKERS_RESIDUAL_CHECK", "1")
         .envs(vars.lines().filter_map(|l| l.split_once('=')))
         .args(["build", program, "-o"])
-        .arg(&exe.0)
+        .arg(&exe)
         .current_dir(dir)
         .output()
         .expect("run ckc build");
-    Built { exe: output.status.success().then_some(exe), output }
+    Built { exe: output.status.success().then_some(exe), output, _dir: dir_built }
 }
 
 /// Run a case's built program with `threads` threads, in a fresh process:
@@ -153,7 +158,7 @@ fn run_case(args_path: &Path, threads: usize, built: &Built) -> String {
     let stdin = fs::read(args_path.with_extension("in")).unwrap_or_default();
     // `NAME.env`: a variable to set on each line, `NAME=VALUE`.
     let vars = fs::read_to_string(args_path.with_extension("env")).unwrap_or_default();
-    let mut child = std::process::Command::new(&exe.0)
+    let mut child = std::process::Command::new(exe)
         .envs(vars.lines().filter_map(|l| l.split_once('=')))
         // Override any thread count inherited from the environment.
         .env("CHECKERS_THREADS", threads.to_string())
