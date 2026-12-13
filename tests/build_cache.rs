@@ -49,7 +49,6 @@ fn std_cache() -> PathBuf {
 
 struct Out {
     code: i32,
-    stdout: String,
     stderr: String,
 }
 
@@ -80,7 +79,7 @@ fn ckc(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Out {
         .current_dir(dir)
         .output()
         .expect("run ckc");
-    Out { code: out.status.code().unwrap_or(-1), stdout: String::from_utf8_lossy(&out.stdout).into(), stderr: String::from_utf8_lossy(&out.stderr).into() }
+    Out { code: out.status.code().unwrap_or(-1), stderr: String::from_utf8_lossy(&out.stderr).into() }
 }
 
 fn program(dir: &Path, args: &[&str]) -> (i32, String) {
