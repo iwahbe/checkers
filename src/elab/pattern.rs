@@ -946,8 +946,8 @@ impl Elab {
             }
             PatKind::Lit(ast::Lit::Byte(b)) => (Lit::Num(*b as i128), self.nat()),
             PatKind::Lit(ast::Lit::Char(c)) => (Lit::Num(*c as i128), self.nat()),
-            PatKind::Lit(ast::Lit::Str(s)) => (Lit::Str(Rc::from(s.as_str())), self.string()),
-            PatKind::Lit(ast::Lit::Bytes(b)) => (Lit::Bytes(Rc::from(b.as_slice())), self.bytes()),
+            PatKind::Lit(ast::Lit::Str(s)) => (Lit::Str(Rc::from(s.as_str())), self.lit_ty(LitKind::Str, p.span)),
+            PatKind::Lit(ast::Lit::Bytes(b)) => (Lit::Bytes(Rc::from(b.as_slice())), self.lit_ty(LitKind::Bytes, p.span)),
             _ => return None,
         })
     }

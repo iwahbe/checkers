@@ -694,7 +694,9 @@ fn elaborate(name: &str, text: &str, dir: &std::path::Path) -> (Checked, Option<
         route(&mut c, &e, &user, m, d.clone());
     }
     let syntax: Vec<(String, source::Span)> = c.diags.iter().filter(|d| d.is_error()).map(|d| (user.clone(), d.span)).collect();
-    e.set_aside_broken(&syntax);
+    for (m, d) in e.set_aside_broken(&syntax) {
+        route(&mut c, &e, &user, &m, d);
+    }
     // Unused code (#633): only when everything resolved, or a name that
     // failed to would look unused.
     if c.errors() == 0 {
