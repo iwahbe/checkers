@@ -176,9 +176,7 @@ impl<'g> Folder<'g> {
             }
             Ir::Let(v, b) => {
                 let v = self.fold(v, specs);
-                // Static data, or a variable (code put in place of a call
-                // binds its parameters so: `spec::runs_in_place`).
-                if is_static(g, &v) || matches!(*v, Ir::Var(_)) {
+                if is_static(g, &v) {
                     return self.fold(&Arc::new(subst0(b, &v)), specs);
                 }
                 Arc::new(Ir::Let(v, self.fold(b, specs)))
@@ -278,7 +276,7 @@ impl<'g> Folder<'g> {
                     match (specs.copy)(d.0, args, &self.in_place) {
                         Some(Copied::Copy(c, rest)) => return Arc::new(Ir::Call(Arc::new(Ir::Global(c)), rest)),
                         Some(Copied::InPlace(code, owner)) => {
-                            if let Some(open) = in_place(&code, args) {
+                            if let Some(open) = in_place(&code, args, true) {
                                 self.in_place.push(d.0);
                                 let out = self.fold(&Arc::new(Ir::At(owner, Arc::new(open))), specs);
                                 self.in_place.pop();
@@ -464,7 +462,7 @@ fn foldable_op(op: Op) -> bool {
 /// closures a call's code calls ends.
 fn opened(v: &Arc<Static>, id: u32, args: &[Arc<Ir>]) -> Option<Ir> {
     use crate::native::lower::SNode;
-    let lam = |code: &crate::native::lower::LamCode, caps: &[Arc<Ir>]| in_place(&crate::native::ir::apply_closed(&code.ir, caps), args);
+    let lam = |code: &crate::native::lower::LamCode, caps: &[Arc<Ir>]| in_place(&crate::native::ir::apply_closed(&code.ir, caps), args, false);
     match v.node(id) {
         SNode::Lam(code) if code.captured == 0 => lam(code, &[]),
         SNode::Global(d) => Some(Ir::Call(Arc::new(Ir::Global(DefId(*d))), args.to_vec())),
@@ -483,9 +481,9 @@ fn opened(v: &Arc<Static>, id: u32, args: &[Arc<Ir>]) -> Option<Ir> {
 /// The call of `code`, a function's closed code, with `args` (folded), as
 /// the code it runs: its body with its parameters bound to the arguments by
 /// `let`s, in order (each computed once, before the body, as for the
-/// call), the rest applied to its result. `None` if it is given fewer
-/// arguments than it takes.
-fn in_place(code: &Ir, args: &[Arc<Ir>]) -> Option<Ir> {
+/// call), or with `vars`, those that are variables put in; the rest applied
+/// to its result. `None` if it is given fewer arguments than it takes.
+fn in_place(code: &Ir, args: &[Arc<Ir>], vars: bool) -> Option<Ir> {
     let (n, _) = crate::native::lower::lams(code);
     if n == 0 || args.len() < n {
         return None;
@@ -495,6 +493,19 @@ fn in_place(code: &Ir, args: &[Arc<Ir>]) -> Option<Ir> {
     let mut out = body;
     for (k, a) in now.iter().enumerate().rev() {
         out = Ir::Let(Arc::new(shift(a, k, 0)), Arc::new(out));
+    }
+    // Each `let` of a variable, outermost first: the variable put in.
+    fn put_vars(ir: Ir, n: usize) -> Ir {
+        match ir {
+            Ir::Let(v, b) if n > 0 => match &*v {
+                Ir::Var(_) => put_vars(subst0(&b, &v), n - 1),
+                _ => Ir::Let(v, Arc::new(put_vars(shift(&b, 0, 0), n - 1))),
+            },
+            ir => ir,
+        }
+    }
+    if vars {
+        out = put_vars(out, now.len());
     }
     Some(applied(out, rest.to_vec()))
 }
