@@ -4364,9 +4364,11 @@ impl Elab {
     }
 
     /// Is the type of a literal of kind `kind` at `span` in scope (§6 rule
-    /// 13)? Only where the module being checked declares it or imports its
-    /// module, directly or through the modules it imports. Else E0208 at the
-    /// literal, and the literal's type is an error.
+    /// 13)? Outside the standard library, always: the literal is of `std`'s
+    /// type, whatever the module declares or imports, and one not loaded is
+    /// a bug in checkers. Within it, only where the module declares the type
+    /// or imports its module, directly or through the modules it imports.
+    /// Else E0208 at the literal, and the literal's type is an error.
     pub fn literal_in_scope(&mut self, kind: LitKind, span: Span) -> bool {
         let (what, ty, home) = kind.parts();
         let declared = match kind {
@@ -4376,6 +4378,15 @@ impl Elab {
             LitKind::Char | LitKind::Byte => self.g.defs.iter().any(|i| &*i.module == home && &*i.name == ty),
         };
         let cur = self.cur.clone();
+        if self.package_of(&cur) != "std" {
+            if !declared {
+                self.err(
+                    Diagnostic::error("internal", format!("the type of {what}, `{ty}` of module `{home}`, isn't loaded"), span)
+                        .with_note("this is a bug in checkers: every module outside the standard library has it"),
+                );
+            }
+            return declared;
+        }
         if declared && self.imports_reach(&cur, home) {
             return true;
         }

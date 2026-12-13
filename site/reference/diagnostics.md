@@ -57,7 +57,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0205` | too many arguments: applying something that isn't a function |
 | `E0206` | a module or class has no export or member of that name |
 | `E0207` | a record has no field of that name, or the value isn't a record |
-| `E0208` | a literal whose type's module this module doesn't import (only in the standard library: every other module has the prelude) |
+| `E0208` | a literal in a standard-library module whose type's module that module doesn't import (never reported outside the standard library) |
 | `E0210` | an operator applied to a type it doesn't work on |
 | `E0212` | `auto` or `admit` outside a proof |
 | `E0213` | a module used as a value |
