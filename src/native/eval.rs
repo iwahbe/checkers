@@ -198,9 +198,9 @@ impl<'g> Evaluator<'g> {
                     None => rt(out),
                 }
             }
-            Tm::TupleTy(ts) if w::is_ptr(v) && w::kind(v) == w::K_TUPLE => {
-                // The type's components, flat as the value is: a last one of
-                // a tuple type is its components, as `(a, (b, c))` is
+            Tm::TyConApp(id, ts) if Some(*id) == g.well_known.pair && ts.len() == 2 && w::is_ptr(v) && w::kind(v) == w::K_TUPLE => {
+                // The type's components, flat as the value is: a last one
+                // that is a pair is its components, as `(a, (b, c))` is
                 // `(a, b, c)`. With fewer than the value has words, the last
                 // is the rest of them: a last component whose value is a
                 // tuple is laid out in place, whatever its type (§14).
@@ -209,7 +209,7 @@ impl<'g> Evaluator<'g> {
                 while parts.len() < n {
                     let last = parts.last().cloned().map(|t| unfolded(g, &t).unwrap_or(t));
                     match last {
-                        Some(Tm::TupleTy(us)) if us.len() >= 2 => {
+                        Some(Tm::TyConApp(id, us)) if Some(id) == g.well_known.pair && us.len() == 2 => {
                             parts.pop();
                             parts.extend(us.iter().cloned());
                         }
@@ -451,7 +451,7 @@ impl<'g> Evaluator<'g> {
         let root = root?;
         let k = Arc::new(r.b.finish());
         Some(match k.node(root) {
-            Node::Unit | Node::Erased => Tm::Tuple(vec![]),
+            Node::Unit | Node::Erased => Tm::Unit,
             Node::Con(..) | Node::Tuple(_) | Node::Array(..) | Node::Closure(_) | Node::Pap(_) => Tm::Known(crate::known::Value::new(k, root)),
             _ => Tm::Lit(k.lit(root)?),
         })
@@ -609,9 +609,26 @@ impl Reifier<'_, '_> {
                         None => Step::Parts(Make::Same, vec![(v, None)]),
                     });
                 }
-                Tm::TupleTy(ts) if w::is_ptr(v) && w::kind(v) == w::K_TUPLE && w::nfields(v) == ts.len() => {
-                    let parts = ts.into_iter().enumerate().map(|(i, ft)| (w::slot(v, i), Some(self.intern(ft)))).collect();
-                    return Some(Step::Parts(Make::Tuple, parts));
+                // A tuple, flat as the value is (§14): its type's parts
+                // taken apart to as many as the value has.
+                Tm::TyConApp(id, ts) if Some(id) == g.well_known.pair && ts.len() == 2 && w::is_ptr(v) && w::kind(v) == w::K_TUPLE => {
+                    let n = w::nfields(v);
+                    let mut tys = vec![ts[0].clone()];
+                    let mut rest = ts[1].clone();
+                    while tys.len() + 1 < n {
+                        match unfolded(g, &rest).unwrap_or(rest.clone()) {
+                            Tm::TyConApp(id, us) if Some(id) == g.well_known.pair && us.len() == 2 => {
+                                tys.push(us[0].clone());
+                                rest = us[1].clone();
+                            }
+                            _ => break,
+                        }
+                    }
+                    if tys.len() + 1 == n {
+                        tys.push(rest);
+                        let parts = tys.into_iter().enumerate().map(|(i, ft)| (w::slot(v, i), Some(self.intern(ft)))).collect();
+                        return Some(Step::Parts(Make::Tuple, parts));
+                    }
                 }
                 // A string is stored as its bytes (#170).
                 Tm::TyConApp(id, _) if Some(id) == g.well_known.string && w::is_ptr(v) && w::kind(v) == w::K_BYTES => {

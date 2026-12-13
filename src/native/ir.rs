@@ -220,6 +220,11 @@ impl<'g> Compiler<'g> {
             // stored as its one kept field (#170), used as a function,
             // returns that argument.
             Tm::Con(c) if self.g.arity_con(*c) == 0 => Ir::Con(*c, Vec::new()),
+            // `Pair` as a function: the tuple of its two values (§14).
+            Tm::Con(c) if Some(*c) == self.g.well_known.pair_con => {
+                let body = Ir::Tuple(vec![Arc::new(Ir::Var(1)), Arc::new(Ir::Var(0))]);
+                (0..self.g.arity_con(*c)).fold(body, |b, _| Ir::Lam(self.owner, Arc::new(b)))
+            }
             Tm::Con(c) => match self.g.unboxed_field(*c) {
                 Some(k) => {
                     let np = self.g.arity_ty(self.g.cons[c.0 as usize].ty);
@@ -229,7 +234,7 @@ impl<'g> Compiler<'g> {
                 }
                 None => Ir::ConFn(*c),
             },
-            Tm::TyCon(_) | Tm::Univ(_) | Tm::Pi(..) | Tm::TupleTy(_) | Tm::TyConApp(..) | Tm::Meta(_) => Ir::Erased,
+            Tm::TyCon(_) | Tm::Univ(_) | Tm::Pi(..) | Tm::UnitTy | Tm::TyConApp(..) | Tm::Meta(_) => Ir::Erased,
             Tm::Lam(_, _, _, b) => Ir::Lam(self.owner, self.under(1).compile(b)),
             Tm::App(..) => {
                 if let Some(direct) = known_instance(self.g, t) {
@@ -371,6 +376,9 @@ impl<'g> Compiler<'g> {
                         if let Some(k) = self.g.unboxed_field(*c) {
                             return if self.g.is_dict_type_field(*c, k) { self.descriptor(targs[np + k]) } else { self.go(targs[np + k]) };
                         }
+                        if Some(*c) == self.g.well_known.pair_con && targs.len() == 4 {
+                            return self.pair(self.compile(targs[2]), self.go(targs[3]));
+                        }
                         let fields = args
                             .into_iter()
                             .skip(np)
@@ -423,8 +431,11 @@ impl<'g> Compiler<'g> {
             Tm::Let(_, _, _, _, b) => Ir::Let(Arc::new(Ir::Erased), self.under(1).compile(b)),
             Tm::Lit(l) => Ir::Lit(lit_value(l)),
             Tm::Known(k) => self.known(k),
-            Tm::Tuple(xs) => Ir::Tuple(xs.iter().map(|x| self.compile(x)).collect()),
-            Tm::Proj(x, i, rest) => Ir::Proj(self.compile(x), *i, *rest),
+            Tm::Unit => Ir::Tuple(Vec::new()),
+            // A tuple is a flat object at run time (§14): `Pair x (Pair y
+            // z)` is `(x, y, z)`, its `second` the parts after the first.
+            Tm::ConApp(c, args) if Some(*c) == self.g.well_known.pair_con && args.len() == 4 => self.pair(self.compile(&args[2]), self.go(&args[3])),
+            Tm::Field(x, c, i, _) if Some(*c) == self.g.well_known.pair_con => Ir::Proj(self.compile(x), *i, *i == 1),
             Tm::Field(x, c, i, _) => match self.g.unboxed_field(*c) {
                 Some(k) if k == *i => self.go(x),
                 Some(_) => Ir::Erased,
@@ -449,8 +460,10 @@ impl<'g> Compiler<'g> {
                 Ir::Con(*c, fields)
             }
             Tm::PrimApp(p, args, pos) => {
-                if let (Prim::Par, [Tm::Tuple(xs)]) = (p, &args[..]) {
-                    return Ir::Par(xs.iter().map(|x| self.compile(x)).collect());
+                if let Prim::Par = p {
+                    if let Some(xs) = args.first().and_then(|t| crate::core::tuple_tm_parts(self.g, t)) {
+                        return Ir::Par(xs.into_iter().map(|x| self.compile(x)).collect());
+                    }
                 }
                 // `when` is an action (§8.5): run on the world, it schedules
                 // its body.
@@ -479,6 +492,13 @@ impl<'g> Compiler<'g> {
                 }
             }
             Tm::Case(s, c) => match c.branches.first() {
+                // A tuple (§9.5), a flat object: its first part, and the rest.
+                Some((con, 2, body)) if Some(*con) == self.g.well_known.pair_con => {
+                    let ir = shift(&self.under(2).go(body), 1, 2);
+                    let ir = Ir::Let(Arc::new(Ir::Proj(Arc::new(Ir::Var(1)), 1, true)), Arc::new(ir));
+                    let ir = Ir::Let(Arc::new(Ir::Proj(Arc::new(Ir::Var(0)), 0, false)), Arc::new(ir));
+                    Ir::Let(self.compile(s), Arc::new(ir))
+                }
                 // A value stored as its one kept field (#170): the arm's
                 // fields are that value and erased ones.
                 Some((con, n, body)) if self.g.unboxed_field(*con).is_some() => {
@@ -495,6 +515,15 @@ impl<'g> Compiler<'g> {
                 _ => Ir::Case(self.compile(s), Arc::new(self.case(c))),
             },
             Tm::Error | Tm::Shown(_) => Ir::Fail(FAIL_MATCH),
+        }
+    }
+
+    /// A pair of these parts, one flat tuple (§14): a second part that is
+    /// a tuple built here is laid out in place.
+    fn pair(&self, first: Arc<Ir>, rest: Ir) -> Ir {
+        match rest {
+            Ir::Tuple(rest) if rest.len() >= 2 => Ir::Tuple(std::iter::once(first).chain(rest).collect()),
+            rest => Ir::Tuple(vec![first, Arc::new(rest)]),
         }
     }
 
@@ -642,6 +671,7 @@ impl<'g> Compiler<'g> {
                 Node::Tuple(xs) if xs.is_empty() => out.add(SNode::Word(w::UNIT)),
                 Node::Tuple(xs) => out.tuple(xs.iter().map(|p| at[p]).collect()),
                 Node::Array(l, xs) => out.add(SNode::Array { layout: *l, elems: xs.iter().map(|p| at[p]).collect() }),
+                Node::Con(c, xs) if Some(*c) == self.g.well_known.pair_con && xs.len() == 2 => out.tuple(xs.iter().map(|p| at[p]).collect()),
                 Node::Con(c, xs) => {
                     let ci = &self.g.cons[c.0 as usize];
                     match self.g.unboxed_field(*c) {
@@ -750,6 +780,12 @@ impl<'g> Compiler<'g> {
     fn type_code(&self, t: &Tm) -> Ir {
         match t {
             Tm::Case(s, c) => match c.branches.first() {
+                Some((con, 2, body)) if Some(*con) == self.g.well_known.pair_con => {
+                    let ir = shift(&self.under(2).type_code(body), 1, 2);
+                    let ir = Ir::Let(Arc::new(Ir::Proj(Arc::new(Ir::Var(1)), 1, true)), Arc::new(ir));
+                    let ir = Ir::Let(Arc::new(Ir::Proj(Arc::new(Ir::Var(0)), 0, false)), Arc::new(ir));
+                    Ir::Let(self.compile(s), Arc::new(ir))
+                }
                 Some((con, n, body)) if self.g.unboxed_field(*con).is_some() => {
                     let k = self.g.unboxed_field(*con).unwrap_or(0);
                     let mut ir = shift(&self.under(*n).type_code(body), 1, *n);

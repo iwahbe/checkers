@@ -569,10 +569,8 @@ pub type PendingClass = (String, Vec<String>, Vec<ClassMember>, Span, Vec<Expr>)
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum HeadKey {
     Ty(TyId),
-    /// `()`, the tuple type of no parts.
+    /// `()`, the unit type.
     Unit,
-    /// The pair: every tuple type is pairs, `(a, b, c)` being `(a, (b, c))`.
-    Pair,
 }
 
 /// An instance's function with a signature of its own (#225): the class's
@@ -2647,7 +2645,7 @@ impl Elab {
             ExprKind::Unit => true,
             ExprKind::Tuple(xs) => xs.is_empty(),
             ExprKind::Con(n) if !self.local_ty_params.contains_key(n) && !self.local_names.contains_key(n) => match self.resolve(n, true) {
-                Some(Sym::Def(d)) => matches!(&self.g.defs[d.0 as usize].body, Some(Tm::TupleTy(xs)) if xs.is_empty()),
+                Some(Sym::Def(d)) => matches!(&self.g.defs[d.0 as usize].body, Some(Tm::UnitTy)),
                 _ => false,
             },
             _ => false,
@@ -3880,7 +3878,7 @@ impl Elab {
                     for (k, &(next, t)) in path.iter().enumerate().skip(1) {
                         let field = self.class_defs[&class].clauses.iter().find(|(u, ck, _)| *u == ty && *ck == next).map(|x| x.2).unwrap();
                         let dict = if k == 1 { Tm::Var(arity - 1 - (np + field)) } else { Tm::Field(Rc::new(at.clone()), con, field, crate::core::Pos::NONE) };
-                        let dict = Tm::App(Rc::new(dict), Rc::new(Tm::Tuple(Vec::new())), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
+                        let dict = Tm::App(Rc::new(dict), Rc::new(Tm::Unit), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
                         con = self.g.tys[next.0 as usize].ctors[0];
                         at = Tm::Field(Rc::new(dict), con, t, crate::core::Pos::NONE);
                         class = next;
@@ -4304,7 +4302,8 @@ impl Elab {
                 ExprKind::Tuple(xs) => {
                     let vs: Option<Vec<usize>> = xs.iter().map(pos).collect();
                     let Some(vs) = vs else { return };
-                    pats.push(InstPat::Head(HeadKey::Pair, vs));
+                    let Some(pair) = self.g.well_known.pair else { return };
+                    pats.push(InstPat::Head(HeadKey::Ty(pair), vs));
                     continue;
                 }
                 ExprKind::Con(n) => match self.resolve(n, true) {
@@ -4332,7 +4331,7 @@ impl Elab {
         let class_pkg = self.package_of(&self.class_defs[&class].module);
         let pkg_of = |e: &Self, k: &HeadKey| match k {
             HeadKey::Ty(t) => e.package_of(&e.g.tys[t.0 as usize].module),
-            HeadKey::Unit | HeadKey::Pair => "std".to_string(),
+            HeadKey::Unit => "std".to_string(),
         };
         if pkg != class_pkg {
             let cname = self.named_ty(class);
@@ -4379,7 +4378,7 @@ impl Elab {
         if is_debug {
             let ty_module = match key {
                 HeadKey::Ty(t) => self.g.tys[t.0 as usize].module.to_string(),
-                HeadKey::Unit | HeadKey::Pair => "std.core".to_string(),
+                HeadKey::Unit => "std.core".to_string(),
             };
             let cur = self.cur.clone();
             let shown = self.mark_written(&cur, self.src_text(p.heads[0].span).trim(), true, &[]);
@@ -4497,16 +4496,7 @@ impl Elab {
                     _ => Shape::Other,
                 }
             }
-            // `()`, or a tuple: a pair of its first part and the rest.
-            Val::TupleTy(xs) => {
-                let xs = crate::core::flat_parts(&self.g, &xs, true);
-                match xs.len() {
-                    0 => Shape::Known(HeadKey::Unit, Vec::new()),
-                    1 => Shape::Other,
-                    2 => Shape::Known(HeadKey::Pair, xs.to_vec()),
-                    _ => Shape::Known(HeadKey::Pair, vec![xs[0].clone(), Val::TupleTy(xs[1..].into())]),
-                }
-            }
+            Val::UnitTy => Shape::Known(HeadKey::Unit, Vec::new()),
             Val::Neutral(Head::Meta(_), _) => Shape::Unknown,
             _ => Shape::Other,
         }
@@ -4750,7 +4740,7 @@ impl Elab {
                     continue;
                 }
                 let made = Tm::Field(Rc::new(t.clone()), con, *field, crate::core::Pos::NONE);
-                let held = Tm::App(Rc::new(made), Rc::new(Tm::Tuple(Vec::new())), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
+                let held = Tm::App(Rc::new(made), Rc::new(Tm::Unit), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
                 out.push((*s, sts.clone(), held.clone()));
                 todo.push((*s, sts, held));
             }
@@ -4772,7 +4762,7 @@ impl Elab {
         let base = Val::Neutral(h.clone(), Rc::new(sp[..sp.len() - 1].to_vec()));
         // The field makes it when asked (`() -> D Name`).
         let made = Tm::Field(Rc::new(quote(&self.g, lvl, &base)), *c, *field, crate::core::Pos::NONE);
-        Some(Tm::App(Rc::new(made), Rc::new(Tm::Tuple(Vec::new())), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE))
+        Some(Tm::App(Rc::new(made), Rc::new(Tm::Unit), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE))
     }
 
     /// The instances a request still waiting could mean, as written
@@ -4862,7 +4852,7 @@ impl Elab {
                 ExprKind::Tuple(xs) if xs.is_empty() => HeadKey::Unit,
                 ExprKind::Tuple(xs) => {
                     vars = xs.iter().filter_map(|x| if let ExprKind::Var(v) = &x.kind { Some(v.clone()) } else { None }).collect();
-                    HeadKey::Pair
+                    HeadKey::Ty(self.g.well_known.pair?)
                 }
                 ExprKind::Con(n) => match self.resolve(n, true) {
                     Some(Sym::Ty(t)) => HeadKey::Ty(t),
@@ -4891,8 +4881,7 @@ impl Elab {
             let head = match key {
                 None => args.remove(0),
                 Some(HeadKey::Ty(t)) if self.g.arity_ty(*t) == args.len() => Val::TyCon(*t, args.into()),
-                Some(HeadKey::Unit) => Val::TupleTy(Rc::new([])),
-                Some(HeadKey::Pair) if args.len() == 2 => Val::TupleTy(args.into()),
+                Some(HeadKey::Unit) => Val::UnitTy,
                 _ => return false,
             };
             if unify(&self.g, r.lvl, ty, &head).is_err() {
@@ -6016,7 +6005,6 @@ impl Elab {
                         }
                     }
                 }
-                (Val::TupleTy(x), Val::TupleTy(y)) if x.len() == y.len() => work.extend(x.iter().zip(y.iter()).map(|(x, y)| (lvl, x.clone(), y.clone(), co))),
                 (Val::Pi(_, _, _, a1, c1, _), Val::Pi(_, _, _, a2, c2, _)) => {
                     work.push((lvl + 1, apply_closure(&self.g, &c1, Val::var(lvl)), apply_closure(&self.g, &c2, Val::var(lvl)), co));
                     work.push((lvl, (*a1).clone(), (*a2).clone(), !co));
@@ -6073,18 +6061,18 @@ impl Elab {
         let ti = ti.map(|x| self.force(&self.peel(x)));
         let tru = quote(&self.g, lvl, &self.g.bool_val(true));
         match (self.force(&pt), self.force(&pb)) {
-            (Val::TupleTy(x), Val::TupleTy(y)) => {
-                let (x, y) = (crate::core::flat_parts(&self.g, &x, true), crate::core::flat_parts(&self.g, &y, true));
-                if x.len() != y.len() {
-                    return Ok(vec![part(seen)]);
-                }
+            // A tuple's parts (§9.5), however deeply they nest: a pair is
+            // no type of its own to walk into once.
+            (Val::TyCon(t1, a1), Val::TyCon(t2, a2)) if t1 == t2 && Some(t1) == self.g.well_known.pair && a1.len() == 2 && a2.len() == 2 => {
+                let Some(pair) = self.g.well_known.pair_con else { return Ok(vec![part(seen)]) };
                 let z = match &ti {
-                    Some(Val::TupleTy(z)) => Some(crate::core::flat_parts(&self.g, z, true)).filter(|z| z.len() == x.len()),
+                    Some(Val::TyCon(t3, z)) if *t3 == t1 && z.len() == 2 => Some(z.clone()),
                     _ => None,
                 };
                 let mut out = Vec::new();
-                for (i, (a, c)) in x.iter().zip(&y).enumerate() {
-                    out.extend(self.alias_goals(env, outer, &Tm::Proj(Rc::new(v.clone()), i, false), a, c, z.as_ref().map(|z| &z[i]), seen)?);
+                for i in 0..2 {
+                    let at = Tm::Field(Rc::new(v.clone()), pair, i, crate::core::Pos::NONE);
+                    out.extend(self.alias_goals(env, outer, &at, &a1[i], &a2[i], z.as_ref().map(|z| &z[i]), seen)?);
                 }
                 Ok(out)
             }
@@ -6188,6 +6176,11 @@ impl Elab {
         self.refined_alias(&pt).is_some() && !self.same_refinement(lvl, &pt, &pb)
     }
 
+    /// Whether `t` reads a part of a tuple (§9.5): a `Pair`'s field.
+    fn is_tuple_part(&self, t: &Tm) -> bool {
+        matches!(t, Tm::Field(_, c, ..) if Some(*c) == self.g.well_known.pair_con)
+    }
+
     /// `v` of type `t` (`b` at the alias's base) as a part `alias_goals`
     /// doesn't walk into: the instance's own type `ti` for it, if it and
     /// `t` say nothing of the values the walk bound; for a list, the goal
@@ -6199,7 +6192,7 @@ impl Elab {
         let closed = |x: &Val| !mentions_from(&quote(&self.g, lvl, x), lvl - outer);
         let (t, b) = if closed(t) && closed(b) { (Some(t.clone()), Some(b.clone())) } else { (None, None) };
         let inst = ti.filter(|x| t.is_some() && closed(x)).cloned();
-        AliasGoal::Part { each: self.list_all_goal(env, outer, v, t_full, b_full, seen), t, b, inst, inside: lvl > outer || matches!(v, Tm::Proj(..)) }
+        AliasGoal::Part { each: self.list_all_goal(env, outer, v, t_full, b_full, seen), t, b, inst, inside: lvl > outer || self.is_tuple_part(v) }
     }
 
     /// For `v`, a list of type `t`: the goal `list.all (\x -> g) v`, with
@@ -6225,7 +6218,7 @@ impl Elab {
             let (gs, text) = match g {
                 AliasGoal::Value(g, text, d, _) => {
                     let s = self.g.alias_subject.get(&d).cloned();
-                    direct &= !matches!(g, Tm::Case(..) | Tm::Proj(..)) && s.is_some() && (subject.is_none() || subject == s);
+                    direct &= !matches!(g, Tm::Case(..)) && !self.is_tuple_part(&g) && s.is_some() && (subject.is_none() || subject == s);
                     subject = subject.or(s);
                     (vec![g], text)
                 }
@@ -6486,11 +6479,6 @@ impl Elab {
                                 next.push(at(Step::Other, x, y, !co, lvl));
                             }
                         }
-                    }
-                }
-                (Val::TupleTy(x), Val::TupleTy(y)) if x.len() == y.len() => {
-                    for (x, y) in x.iter().zip(y.iter()) {
-                        next.push(at(Step::Part, x, y, co, lvl));
                     }
                 }
                 (Val::Pi(_, _, _, a1, c1, _), Val::Pi(_, _, _, a2, c2, _)) => {
@@ -6775,7 +6763,6 @@ fn embeds(s: &Tm, t: &Tm) -> bool {
         let r = tm_eq(s, t)
             || match (s, t) {
                 (Tm::TyConApp(a, xs), Tm::TyConApp(b, ys)) => a == b && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| go(x, y, memo)),
-                (Tm::TupleTy(xs), Tm::TupleTy(ys)) => xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| go(x, y, memo)),
                 _ => false,
             }
             || t.any_sub(|c, k| k == 0 && go(s, c, memo));

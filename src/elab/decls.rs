@@ -1068,6 +1068,10 @@ impl Elab {
                 wk.true_con = ctors.get(1).copied();
             }
             ("std.core", "Int") => wk.int = Some(tid),
+            ("std.core", "Pair") => {
+                wk.pair = Some(tid);
+                wk.pair_con = ctors.first().copied();
+            }
             ("std.string", "String") => wk.string = Some(tid),
             ("std.collection.array", "Array") => wk.array = Some(tid),
             ("std.core", "Size") => wk.size = Some(tid),
@@ -1363,7 +1367,8 @@ impl Elab {
     pub fn elab_type_former(&mut self, cx: &mut Cx, e: &Expr, former: bool) -> (Tm, Val) {
         // A tuple after `~` is a tuple type: each component is a type.
         if let ExprKind::Tuple(items) = &e.kind {
-            return (Tm::TupleTy(items.iter().map(|it| self.elab_type(cx, it)).collect()), Val::Univ(0));
+            let parts = items.iter().map(|it| self.elab_type(cx, it)).collect();
+            return (crate::core::tuple_ty_tm(&self.g, parts), Val::Univ(0));
         }
         let saved = cx.type_pos;
         cx.type_pos = true;
@@ -2080,7 +2085,7 @@ impl Elab {
     fn type_has_values(&self, t: &Tm, env: &[bool], known: &mut BTreeSet<TypeInstance>, seen: &mut BTreeSet<TypeInstance>) -> bool {
         match t.spine().0 {
             Tm::Var(i) if matches!(t, Tm::Var(_)) => env.len().checked_sub(1 + i).and_then(|l| env.get(l)).copied().unwrap_or(true),
-            Tm::TupleTy(ts) => ts.iter().all(|a| self.type_has_values(a, env, known, seen)),
+            Tm::UnitTy => true,
             Tm::Pi(_, _, _, a, b, _) => {
                 let mut inner = env.to_vec();
                 inner.push(true);
@@ -2306,7 +2311,7 @@ impl Elab {
             .enumerate()
             .map(|(i, f)| {
                 let t = self.unfold_types(&crate::core::rename_free(&f.3, 0, &|j| j + (n - i)), depth, &mut Vec::new());
-                if classes.is_empty() { t } else { put_classes(&t, 0, &classes, &mut Vec::new()) }
+                if classes.is_empty() { t } else { put_classes(&self.g, &t, 0, &classes, &mut Vec::new()) }
             })
             .collect()
     }
@@ -2456,7 +2461,6 @@ impl Elab {
                     let positive = el.g.tys[t2.0 as usize].positive.clone();
                     args.iter().enumerate().find_map(|(k, a)| if positive.get(k).copied().unwrap_or(false) { go(el, a, me) } else { occurs_ty(a, me).then_some(None) })
                 }
-                Tm::TupleTy(ts) => ts.iter().find_map(|a| go(el, a, me)),
                 Tm::Case(s, c) if !occurs_ty(s, me) => case_arms(c).find_map(|(_, b)| go(el, b, me)),
                 Tm::App(..) => match t.spine().0 {
                     Tm::Def(d) => el.def_args(*d, t).into_iter().find_map(|(a, p, _)| if p { go(el, a, me) } else { occurs_ty(a, me).then_some(Some(*d)) }),
@@ -2652,7 +2656,6 @@ impl Elab {
                     }
                 })
             }
-            Tm::TupleTy(ts) => ts.iter().all(|a| self.var_positive(a, idx, pos)),
             // A function giving a type, left stuck, holds each argument
             // where its parameter puts it.
             Tm::App(..) if matches!(t.spine().0, Tm::Def(_)) => {
@@ -2691,7 +2694,6 @@ impl Elab {
                     }
                 })
             }
-            Tm::TupleTy(ts) => ts.iter().all(|a| self.var_negative(a, idx, pos)),
             Tm::App(..) if matches!(t.spine().0, Tm::Def(_)) => {
                 let Tm::Def(d) = t.spine().0 else { unreachable!() };
                 self.def_args(*d, t).into_iter().all(|(a, p, n)| {
@@ -2732,7 +2734,6 @@ impl Elab {
                 }
                 Tm::Pi(_, _, _, a, b, _) => go(a, me, depth, params, extra).or_else(|| go(b, me, depth + 1, params, extra)),
                 Tm::TyConApp(_, args) => args.iter().find_map(|a| go(a, me, depth, params, extra)),
-                Tm::TupleTy(ts) => ts.iter().find_map(|a| go(a, me, depth, params, extra)),
                 _ => None,
             }
         }
@@ -2772,7 +2773,6 @@ impl Elab {
                 })
             }
             Tm::Pi(_, _, _, a, b, _) if !occurs_ty(a, me) => self.unmarked_holder(b, me),
-            Tm::TupleTy(ts) => ts.iter().find_map(|a| self.unmarked_holder(a, me)),
             _ => None,
         }
     }
@@ -2794,7 +2794,6 @@ impl Elab {
                     }
                 })
             }
-            Tm::TupleTy(ts) => ts.iter().all(|a| self.ty_positive(a, me)),
             Tm::App(..) if matches!(t.spine().0, Tm::Def(_)) => {
                 let Tm::Def(d) = t.spine().0 else { unreachable!() };
                 self.def_args(*d, t).into_iter().all(|(a, p, _)| if p { self.ty_positive(a, me) } else { !occurs_ty(a, me) })
@@ -3552,7 +3551,7 @@ impl Elab {
                         },
                     );
                     // A lemma returns `Unit`; its content is the `ensures` clause.
-                    let u = Tm::TupleTy(vec![]);
+                    let u = Tm::UnitTy;
                     let rv = self.eval(&sig.cx, &sig.result);
                     let uv = self.unit();
                     let _ = unify(&self.g, sig.cx.lvl(), &rv, &uv);
@@ -4079,7 +4078,6 @@ fn split_teq(a: &Tm, b: &Tm, out: &mut Vec<(Tm, Tm)>) {
         }
     }
     match (a, b) {
-        (Tm::TupleTy(xs), Tm::TupleTy(ys)) if xs.len() == ys.len() => xs.iter().zip(ys).for_each(|(p, q)| split_teq(p, q, out)),
         (Tm::Pi(_, _, _, a1, b1, _), Tm::Pi(_, _, _, a2, b2, _)) => {
             split_teq(a1, a2, out);
             let mut free = BTreeSet::new();
@@ -4097,17 +4095,17 @@ fn split_teq(a: &Tm, b: &Tm, out: &mut Vec<(Tm, Tm)>) {
 /// `t`, under `k` binders inside the scope of `classes`, with each
 /// variable of a class replaced by the tuple of the class's members, theirs
 /// replaced in turn (except those of `open`, being replaced).
-fn put_classes(t: &Tm, k: usize, classes: &[Vec<Tm>], open: &mut Vec<usize>) -> Tm {
+fn put_classes(g: &crate::core::Globals, t: &Tm, k: usize, classes: &[Vec<Tm>], open: &mut Vec<usize>) -> Tm {
     match t {
         Tm::Var(i) if *i >= k && !open.contains(&(i - k)) => {
             let x = Tm::Var(i - k);
             let Some(class) = classes.iter().find(|c| c.iter().any(|m| crate::core::tm_eq(m, &x))) else { return t.clone() };
             open.push(i - k);
-            let parts = class.iter().map(|m| put_classes(m, 0, classes, open)).collect();
+            let parts = class.iter().map(|m| put_classes(g, m, 0, classes, open)).collect();
             open.pop();
-            crate::core::rename_free(&Tm::TupleTy(parts), 0, &|j| j + k)
+            crate::core::rename_free(&crate::core::tuple_ty_tm(g, parts), 0, &|j| j + k)
         }
-        _ => t.map_sub(|x, n| put_classes(x, k + n, classes, open)),
+        _ => t.map_sub(|x, n| put_classes(g, x, k + n, classes, open)),
     }
 }
 

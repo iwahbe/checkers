@@ -133,10 +133,6 @@ impl Elab {
                 let parts: Vec<Option<Val>> = args.iter().enumerate().map(|(k, a)| (vs.get(k) == Some(&Variance::Co)).then(|| self.fresh_literals(a)).flatten()).collect();
                 parts.iter().any(Option::is_some).then(|| Val::TyCon(t, args.iter().zip(parts).map(|(a, p)| p.unwrap_or_else(|| a.clone())).collect()))
             }
-            Val::TupleTy(xs) => {
-                let parts: Vec<Option<Val>> = xs.iter().map(|a| self.fresh_literals(a)).collect();
-                parts.iter().any(Option::is_some).then(|| Val::TupleTy(xs.iter().zip(parts).map(|(a, p)| p.unwrap_or_else(|| a.clone())).collect()))
-            }
             _ => None,
         }
     }
@@ -439,17 +435,6 @@ impl Elab {
                     out.push(self.join_at(cx, &parts, pol.then(vs.get(k).copied().unwrap_or(Variance::Inv)), None)?);
                 }
                 Some(Val::TyCon(*t, out.into()))
-            }
-            Val::TupleTy(xs) if forced.iter().all(|f| matches!(f, Val::TupleTy(ys) if ys.len() == xs.len())) => {
-                let mut out = Vec::new();
-                for k in 0..xs.len() {
-                    let parts: Vec<Side> = forced.iter().enumerate().map(|(j, f)| match f {
-                        Val::TupleTy(ys) => with(j, &ys[k]),
-                        _ => unreachable!(),
-                    }).collect();
-                    out.push(self.join_at(cx, &parts, pol, None)?);
-                }
-                Some(Val::TupleTy(out.into()))
             }
             Val::Pi(_, m, i, ..) if forced.iter().all(|f| matches!(f, Val::Pi(_, n, j, ..) if n == m && j == i)) => {
                 let (m, i) = (*m, *i);

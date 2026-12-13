@@ -26,6 +26,7 @@ replaces 1:68-1:70
   Ok                 constructor     
   Option             type            
   Ord                type            
+  Pair               constructor     
   Result             type            
   Seq                type            
   Size               type            

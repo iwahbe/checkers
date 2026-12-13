@@ -2095,7 +2095,7 @@ impl Elab {
 
     /// `reduce_type`, stopping at any alias with `every_alias`, one
     /// without a refinement too (`Bytes`): how a message shows a type.
-    fn reduce_type_to(&self, v: &Val, every_alias: bool) -> Val {
+    pub(super) fn reduce_type_to(&self, v: &Val, every_alias: bool) -> Val {
         let mut v = crate::core::force_meta(&self.g, v.clone());
         // However many: unfolding ends (see `core::unfold`).
         while let Val::Neutral(Head::Def(d), _) = &v {
@@ -2592,7 +2592,7 @@ impl Elab {
     fn variable_subject(&self, cx: &Cx, a: &Tm, depth: usize) -> Option<(Tm, usize)> {
         let level = match a {
             Tm::Var(i) if *i >= depth => cx.lvl().checked_sub(1 + i - depth)?,
-            Tm::Field(x, ..) | Tm::Proj(x, ..) => return self.variable_subject(cx, x, depth).map(|(_, l)| (crate::core::rename_free(a, 0, &|v| v - depth), l)),
+            Tm::Field(x, ..) => return self.variable_subject(cx, x, depth).map(|(_, l)| (crate::core::rename_free(a, 0, &|v| v - depth), l)),
             _ => return None,
         };
         let is_type = matches!(self.force(&cx.locals[level].ty), Val::Univ(_) | Val::Pi(..));
@@ -2691,7 +2691,7 @@ impl Elab {
                     go(g, b, lvl + 1, out);
                 }
                 Tm::Lam(_, _, _, b) => go(g, b, lvl + 1, out),
-                Tm::TyConApp(_, v) | Tm::TupleTy(v) | Tm::ConApp(_, v) | Tm::Tuple(v) => v.iter().for_each(|x| go(g, x, lvl, out)),
+                Tm::TyConApp(_, v) | Tm::ConApp(_, v) => v.iter().for_each(|x| go(g, x, lvl, out)),
                 _ => {}
             }
         }
@@ -2945,7 +2945,6 @@ impl Elab {
                 }
                 args.iter().fold(self.ty_lin(*id, visiting), |r, a| r.or(self.field_lin(a, visiting)))
             }
-            Tm::TupleTy(ts) => ts.iter().fold(Lin::No, |r, a| r.or(self.field_lin(a, visiting))),
             Tm::Meta(m) => match self.g.meta(*m) {
                 Some(v) => Lin::of(self.val_linear(&v)),
                 None => Lin::No,
@@ -2980,7 +2979,6 @@ impl Elab {
                 }
                 args.iter().fold(self.ty_lin(id, visiting), |r, a| r.or(self.val_lin(a, visiting)))
             }
-            Val::TupleTy(ts) => ts.iter().fold(Lin::No, |r, a| r.or(self.val_lin(a, visiting))),
             other => Lin::of(self.val_linear(&other)),
         }
     }
@@ -3010,7 +3008,6 @@ impl Elab {
                     Lin::Depends => self.closed_linear(t),
                 }
             }
-            Tm::TupleTy(ts) => ts.iter().any(|a| self.tm_linear(a, visiting)),
             Tm::Meta(m) => match self.g.meta(*m) {
                 Some(v) => self.val_linear(&v),
                 None => false,
@@ -3085,7 +3082,6 @@ impl Elab {
                         }
                     }
                 }
-                Val::TupleTy(ts) => work.extend(ts.iter().map(|a| (a.clone(), path.clone()))),
                 // A function used exactly once (§8.4).
                 Val::Pi(.., true) => return true,
                 // A type variable of an `own` parameter, in its function's
@@ -3158,7 +3154,7 @@ impl Elab {
         let h = t.head();
         match h {
             Tm::Def(d) => self.def_gives_type(*d),
-            Tm::Field(..) | Tm::Proj(..) | Tm::Case(..) | Tm::Let(..) => true,
+            Tm::Field(..) | Tm::Case(..) | Tm::Let(..) => true,
             _ => false,
         }
     }
@@ -3230,7 +3226,6 @@ impl Elab {
                         work.extend(args.iter().enumerate().filter(|(k, _)| self.type_param(id, *k)).map(|(_, a)| a.clone()));
                     }
                 }
-                Val::TupleTy(ts) => work.extend(ts.iter().cloned()),
                 Val::Neutral(Head::Var(_) | Head::Meta(_), _) => return true,
                 Val::Neutral(Head::Def(d), _) if self.def_gives_type(d) => return true,
                 Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, Elim::Case(..))) => return true,
@@ -3331,7 +3326,7 @@ impl Elab {
         match force_meta(&self.g, ty.clone()) {
             Val::Neutral(Head::Def(_), _) | Val::Neutral(Head::Prim(..), _) => {
                 let f = self.force(ty);
-                if matches!(f, Val::TyCon(..) | Val::TupleTy(_)) {
+                if matches!(f, Val::TyCon(..) | Val::UnitTy) {
                     return self.show_val(cx, &f);
                 }
                 self.show_val(cx, ty)
@@ -3492,7 +3487,7 @@ impl Elab {
                 }
             }
             Tm::App(f, a, ..) => self.mentions_type_var(cx, f, under) || self.mentions_type_var(cx, a, under),
-            Tm::TyConApp(_, v) | Tm::TupleTy(v) => v.iter().any(|a| self.mentions_type_var(cx, a, under)),
+            Tm::TyConApp(_, v) => v.iter().any(|a| self.mentions_type_var(cx, a, under)),
             Tm::Pi(_, _, _, a, b, _) => self.mentions_type_var(cx, a, under) || self.mentions_type_var(cx, b, under + 1),
             Tm::Meta(m) => self.g.meta(*m).is_none(),
             _ => false,
@@ -3730,11 +3725,6 @@ impl Elab {
                     self.bind_params(cx, x, y, lvl, base, binds);
                 }
             }
-            (Val::TupleTy(x1), Val::TupleTy(x2)) if x1.len() == x2.len() => {
-                for (x, y) in x1.iter().zip(x2.iter()) {
-                    self.bind_params(cx, x, y, lvl, base, binds);
-                }
-            }
             _ => {}
         }
     }
@@ -3785,7 +3775,6 @@ impl Elab {
                 let id = if id != id2 { self.g.well_known.io_once.unwrap_or(*id) } else { *id };
                 Tm::TyConApp(id, x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once_tm(x, y)).collect())
             }
-            (Tm::TupleTy(x1), Tm::TupleTy(x2)) if x1.len() == x2.len() => Tm::TupleTy(x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once_tm(x, y)).collect()),
             // A type constructor applied as written (`Option (Unit -> Int)`).
             (Tm::App(..), Tm::TyConApp(id2, x2)) if a.spine().1.len() == x2.len() => self.or_once_app(a, *id2, x2).unwrap_or_else(|| a.clone()),
             _ => a.clone(),
@@ -3842,9 +3831,6 @@ impl Elab {
                     }
                     work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (x.clone(), y.clone(), l)));
                 }
-                (Val::TupleTy(x1), Val::TupleTy(x2)) if x1.len() == x2.len() => {
-                    work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (x.clone(), y.clone(), l)));
-                }
                 _ => {}
             }
         }
@@ -3884,9 +3870,6 @@ impl Elab {
             (Val::TyCon(id, x1), Val::TyCon(id2, x2)) if (id == id2 || self.g.same_action(id, id2)) && x1.len() == x2.len() => {
                 let id = if id != id2 { self.g.well_known.io_once.unwrap_or(id) } else { id };
                 Tm::TyConApp(id, x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once(lvl, x, y)).collect())
-            }
-            (Val::TupleTy(x1), Val::TupleTy(x2)) if x1.len() == x2.len() => {
-                Tm::TupleTy(x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once(lvl, x, y)).collect())
             }
             _ => quote(&self.g, lvl, a),
         }
@@ -4143,7 +4126,6 @@ impl Elab {
                 self.g.tys[id.0 as usize].ctors.iter().any(|c| self.con_invs.get(c).is_some_and(|v| !v.is_empty()))
                     || args.iter().any(|a| self.refined_ty(a))
             }
-            Val::TupleTy(ts) => ts.iter().any(|t| self.refined_ty(t)),
             Val::Neutral(Head::Var(_), _) | Val::Pi(..) | Val::Univ(_) => false,
             _ => true,
         }
@@ -4274,7 +4256,7 @@ impl Elab {
         for inv in &pt.invariants {
             let subject = match (inv.proj, &v) {
                 (None, _) => v.clone(),
-                (Some((k, last)), _) => eval(&self.g, &crate::core::Env::from(vec![v.clone()]), &Tm::Proj(Rc::new(Tm::Var(0)), k, last)),
+                (Some((k, last)), _) => eval(&self.g, &crate::core::Env::from(vec![v.clone()]), &crate::core::tuple_proj(&self.g, Tm::Var(0), k, last)),
             };
             for (p, args) in &inv.preds {
                 let mut env = args.clone();
@@ -4573,7 +4555,7 @@ impl Elab {
         self.ty_val(self.g.well_known.array, vec![elem])
     }
     pub fn unit(&self) -> Val {
-        Val::TupleTy(vec![].into())
+        Val::UnitTy
     }
 
     /// The module of an abstract type declared in another module: its
@@ -5253,18 +5235,19 @@ fn touches(t: &Tm, g: &Globals, defs: &HashSet<DefId>, tys: &HashSet<TyId>) -> b
     let con = |c: &ConId| tys.contains(&g.cons[c.0 as usize].ty);
     match t {
         Tm::Error => true,
+        Tm::UnitTy | Tm::Unit => false,
         Tm::Def(d) => defs.contains(d),
         Tm::TyCon(ty) => tys.contains(ty),
         Tm::Con(c) => con(c),
         Tm::Var(_) | Tm::Meta(_) | Tm::Univ(_) | Tm::Lit(_) | Tm::Shown(_) => false,
         Tm::Known(k) => k.any_con(|c| con(&c)),
         Tm::Pi(_, _, _, a, b, _) | Tm::App(a, b, ..) => go(a) || go(b),
-        Tm::Lam(_, _, _, b) | Tm::Proj(b, _, _) => go(b),
+        Tm::Lam(_, _, _, b) => go(b),
         Tm::Field(b, c, _, _) => con(c) || go(b),
         Tm::Let(_, _, a, b, c) => go(a) || go(b) || go(c),
         Tm::TyConApp(ty, v) => tys.contains(ty) || v.iter().any(go),
         Tm::ConApp(c, v) => con(c) || v.iter().any(go),
-        Tm::TupleTy(v) | Tm::Tuple(v) | Tm::PrimApp(_, v, _) => v.iter().any(go),
+        Tm::PrimApp(_, v, _) => v.iter().any(go),
         // A branch that is only `Error` is a case the `match` leaves out
         // (#633 e), not a type error: those are reported where they are.
         Tm::Case(s, c) => {
@@ -5430,7 +5413,7 @@ fn part_of_plain_param(cx: &Cx, t: &Tm, at: usize) -> bool {
                 (None, None) => false,
             }
         }
-        Tm::Field(x, ..) | Tm::Proj(x, ..) => part_of_plain_param(cx, x, at),
+        Tm::Field(x, ..) => part_of_plain_param(cx, x, at),
         _ => false,
     }
 }

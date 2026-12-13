@@ -2805,19 +2805,18 @@ fn subst(s: &Sort, args: &[Sort]) -> Sort {
             None => s.clone(),
         },
         Sort::Unin(n, xs) => Sort::Unin(n.clone(), all(xs)),
-        Sort::Int | Sort::Bool | Sort::Str => s.clone(),
+        Sort::Int | Sort::Bool | Sort::Str | Sort::Unit => s.clone(),
         Sort::Seq(x) => Sort::Seq(Box::new(subst(x, args))),
         Sort::Bag(x) => Sort::Bag(Box::new(subst(x, args))),
         Sort::Data(t, xs) => Sort::Data(*t, all(xs)),
-        Sort::Tuple(xs) => Sort::Tuple(all(xs)),
         Sort::Fun(p, r) => Sort::Fun(Box::new(subst(p, args)), Box::new(subst(r, args))),
     }
 }
 
-/// Whether `con`, an SMT symbol, is a tuple's constructor
-/// (`smt::tuple_con`), which Z3 writes without its quotes (`tuple2`).
-fn is_tuple(con: &str) -> bool {
-    con.trim_matches('|').strip_prefix("tuple").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+/// Whether `con`, an SMT symbol, is `()` (`smt::tuple_con`), which Z3
+/// writes without its quotes (`tuple0`).
+fn is_unit(con: &str) -> bool {
+    con.trim_matches('|') == "tuple0"
 }
 
 /// Whether `con`, an SMT symbol, is a datatype's stand-in base constructor
@@ -3095,12 +3094,8 @@ fn model_con(con: &str, args: &[Sx], s: Option<&Sort>, m: &Shown) -> Option<Tm> 
     if is_base(con) {
         return Some(Tm::Shown(S::Elided));
     }
-    if is_tuple(con) {
-        let sorts = match s {
-            Some(Sort::Tuple(xs)) => xs.as_slice(),
-            _ => &[],
-        };
-        return Some(Tm::Tuple(args.iter().enumerate().map(|(k, x)| model_value(x, sorts.get(k), m)).collect::<Option<_>>()?));
+    if is_unit(con) {
+        return Some(Tm::Unit);
     }
     let key = con.trim_matches('|');
     if m.hide.contains(key) {

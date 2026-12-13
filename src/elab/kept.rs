@@ -786,7 +786,7 @@ persist_struct!(classes::AliasDict { meta, cx, span, owner, class, tys, pos, dic
 persist_struct!(classes::SigInst { class, heads });
 persist_struct!(classes::PendingInst { class, class_name, heads, head_names, vars, context, span, text, members });
 persist_enum!(classes::Origin { Written, ClassRecord, ClassMethod, ClassLemma, ClassDefault, InstDict(a), InstMember(a), ClassLeftOut });
-persist_enum!(classes::HeadKey { Ty(a), Unit, Pair });
+persist_enum!(classes::HeadKey { Ty(a), Unit });
 persist_struct!(classes::InstInfo { class, def, module, span, n_vars, pats, context, members, text });
 persist_enum!(classes::InstPat { Head(a, b), Var(a) });
 persist_struct!(classes::InstReq {

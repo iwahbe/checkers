@@ -462,7 +462,6 @@ fn ty_cons(t: &Tm, out: &mut Vec<TyId>) {
             ty_cons(a, out);
             ty_cons(b, out);
         }
-        Tm::TupleTy(v) => v.iter().for_each(|x| ty_cons(x, out)),
         _ => {}
     }
 }

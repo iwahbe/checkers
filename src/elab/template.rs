@@ -250,8 +250,7 @@ impl Elab {
         match self.force(ty) {
             Val::Neutral(Head::Meta(_), _) => true,
             Val::TyCon(id, _) => has(HeadKey::Ty(id)),
-            Val::TupleTy(xs) if xs.is_empty() => has(HeadKey::Unit),
-            Val::TupleTy(_) => has(HeadKey::Pair),
+            Val::UnitTy => has(HeadKey::Unit),
             t @ Val::Neutral(..) => {
                 // A type parameter: a dictionary of `Template` for it.
                 let tq = format!("{:?}", quote(&self.g, cx.lvl(), &t));

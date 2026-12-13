@@ -34,7 +34,6 @@ impl super::reach::Holds for CanHold<'_> {
         }
         match t {
             Val::Pi(..) | Val::Error => maybe,
-            Val::TupleTy(ts) => Look::Parts(ts.to_vec()),
             // A built-in type: what its type arguments can hold.
             Val::TyCon(id, args) if e.g.tys[id.0 as usize].ctors.is_empty() => Look::Parts(args.to_vec()),
             Val::TyCon(id, args) => Look::Fields(*id, args.to_vec()),
@@ -95,17 +94,17 @@ impl Elab {
     pub(super) fn types_apart(&self, a: &Val, b: &Val) -> bool {
         match (self.force(a), self.force(b)) {
             (Val::TyCon(i, xs), Val::TyCon(j, ys)) => i != j || xs.iter().zip(ys.iter()).any(|(x, y)| self.types_apart(x, y)),
-            (Val::TupleTy(xs), Val::TupleTy(ys)) => xs.len() != ys.len() || xs.iter().zip(ys.iter()).any(|(x, y)| self.types_apart(x, y)),
+            (Val::UnitTy, Val::UnitTy) => false,
             (Val::Con(c, xs), Val::Con(d, ys)) => c != d || xs.iter().zip(ys.iter()).any(|(x, y)| self.types_apart(x, y)),
             (Val::Lit(x), Val::Lit(y)) => x != y,
             (Val::Pi(..), Val::Pi(..)) => false,
             // A number literal's type, not known yet, is a number's.
             (Val::Neutral(Head::Meta(m), _), t) | (t, Val::Neutral(Head::Meta(m), _)) if self.numeric_meta(m) => match t {
                 Val::TyCon(id, _) => Some(id) != self.g.well_known.int,
-                Val::TupleTy(_) | Val::Pi(..) => true,
+                Val::UnitTy | Val::Pi(..) => true,
                 _ => false,
             },
-            (Val::TyCon(..) | Val::TupleTy(_) | Val::Pi(..), Val::TyCon(..) | Val::TupleTy(_) | Val::Pi(..)) => true,
+            (Val::TyCon(..) | Val::UnitTy | Val::Pi(..), Val::TyCon(..) | Val::UnitTy | Val::Pi(..)) => true,
             _ => false,
         }
     }
@@ -190,10 +189,13 @@ impl Elab {
                         out.push(Held::List(v, u));
                     }
                 }
-                Val::TupleTy(ts) => {
-                    for (i, t) in ts.iter().enumerate().rev() {
-                        let p = crate::core::elim(&self.g, v.clone(), Elim::Proj(i, false));
-                        work.push((p, t.clone(), inside.clone()));
+                // A tuple's parts, however deeply it nests (§9.5).
+                Val::TyCon(id, args) if Some(id) == self.g.well_known.pair && args.len() == 2 => {
+                    if let Some(c) = self.g.well_known.pair_con {
+                        for (i, t) in args.iter().enumerate().rev() {
+                            let p = crate::core::elim(&self.g, v.clone(), Elim::Field(c, i));
+                            work.push((p, t.clone(), inside.clone()));
+                        }
                     }
                 }
                 Val::TyCon(id, args) => {

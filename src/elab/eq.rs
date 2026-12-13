@@ -60,7 +60,6 @@ impl reach::Holds for Comparable {
                 None => Look::Hit,
             },
             Val::TyCon(id, _) if e.ghost_field(*id).is_some() => Look::Hit,
-            Val::TupleTy(ts) => Look::Parts(ts.to_vec()),
             Val::TyCon(id, args) => Look::Fields(*id, args.to_vec()),
             // A type parameter, one applied, or a class's type at one: what
             // it is, the caller decides.

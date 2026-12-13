@@ -49,7 +49,7 @@ ckf_3 main (3 params):
     let v12 =
       Builtin("ckb_print_line")(v10, v11, v2) drop [2, 10, 11]
     drop v12
-    con42()
+    con43()
 ckf_4 power: put into ckf_3, its one caller
 ckf_5 walk: put into ckf_3, its one caller
 ckf_6 walk (3 params):
@@ -117,7 +117,7 @@ v3)
     let v12 =
       Builtin("ckb_print_line")(v10, v11, v2) drop [2, 10, 11]
     drop v12
-    con42()
+    con43()
 ckf_4 power: put into ckf_3, its one caller
 ckf_5 walk: put into ckf_3, its one caller
 ckf_6 walk (3 params):
