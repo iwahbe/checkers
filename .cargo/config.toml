@@ -1,0 +1,5 @@
+# `z3-sys` links the C++ standard library as a shared library unless
+# `CXXSTDLIB` says otherwise; empty, it leaves the choice to `build.rs`
+# (static on Linux: a faster start-up).
+[env]
+CXXSTDLIB = ""
