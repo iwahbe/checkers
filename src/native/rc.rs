@@ -5,8 +5,11 @@
 //! variable, the last one to run owns it and the earlier ones borrow it
 //! (the owner keeps it alive); a borrowed variable is duplicated only where
 //! it is kept (returned, stored, passed to a call). Where a branch doesn't
-//! use an owned variable, the branch drops it first. Operations that borrow (`Borrow`) drop what they were
-//! the last use of right after. A `match` duplicates the fields its arm uses
+//! use an owned variable, the branch drops it first. Operations that borrow
+//! (`Borrow`) drop what they were the last use of right after, but for the
+//! value `SetField` stores, whose reference the field takes; the variable
+//! bound to that cell is borrowed, the field holding it (`f.dps` fills it,
+//! its count staying one). A `match` duplicates the fields its arm uses
 //! and drops the value matched on if the arm doesn't use it; when the arm
 //! also builds a constructor of the same size, the drop becomes `DropReuse`:
 //! if that was the only reference, its memory is built into directly.
@@ -319,7 +322,10 @@ impl Rc<'_> {
                 let in_b = |v: &V| *v != x && fb.vars.contains(v);
                 let oa: Set = own.iter().filter(|v| fa.vars.contains(v) && !in_b(v)).copied().collect();
                 let mut ob: Set = own.iter().filter(|v| in_b(v)).copied().collect();
-                ob.insert(x);
+                // A cell `SetField` stored is held by its field: borrowed.
+                if !matches!(*a, E::Borrow { op: BOp::SetField, .. }) {
+                    ob.insert(x);
+                }
                 let a2 = self.rc(*a, fa, oa);
                 let b2 = self.rc(*b, fb, ob);
                 E::Let(x, Box::new(a2), Box::new(b2))
@@ -404,6 +410,16 @@ impl Rc<'_> {
             E::Par(xs) => {
                 let (dups, xs) = self.children(xs, parts.collect(), &own);
                 Self::with_dups(dups, E::Par(xs))
+            }
+            // The value stored takes its reference to the field: consumed
+            // if owned here, else one more reference.
+            E::Borrow { op: BOp::SetField, args, .. } => {
+                let mut own = own;
+                let dup = match args.get(2) {
+                    Some(E::Var(x)) if !own.remove(x) => vec![*x],
+                    _ => Vec::new(),
+                };
+                Self::with_dups(dup, E::Borrow { op: BOp::SetField, args, drops: own.into_iter().collect() })
             }
             E::Borrow { op, args, .. } => E::Borrow { op, args, drops: own.into_iter().collect() },
             E::Case { scrut, arms, lits, default } => {
@@ -597,7 +613,7 @@ pub fn infer_borrowed(funcs: &[Func], from: usize, known: &mut HashMap<u32, Vec<
         let borrowed: Set = f.params.iter().zip(&mine).filter(|(_, b)| **b).map(|(v, _)| *v).collect();
         let mut owned = Set::new();
         let mut theirs = Vec::new();
-        let mut cx = Uses { known, borrowed: &borrowed, owned: &mut owned, theirs: &mut theirs, group: group[k], group_of: &group_of, parts: HashMap::new(), reusing: &reusing[k] };
+        let mut cx = Uses { known, borrowed: &borrowed, owned: &mut owned, theirs: &mut theirs, group: group[k], group_of: &group_of, parts: HashMap::new(), held: Set::new(), reusing: &reusing[k] };
         cx.walk_body(&f.body);
         let mut changed = Vec::new();
         let mut set = |g: u32, j: usize| {
@@ -682,6 +698,9 @@ struct Uses<'a> {
     /// Variables bound to parts of a borrowed parameter (its fields, by
     /// `match` or by name, and theirs): the parameter each is part of.
     parts: HashMap<V, V>,
+    /// Variables bound to a cell `SetField` stored, which its field holds:
+    /// never counted, as a borrowed parameter isn't.
+    held: Set,
     /// The `match`es that may build in the memory of the value matched on
     /// (`reusing_cases`).
     reusing: &'a HashSet<*const E>,
@@ -732,6 +751,18 @@ impl Uses<'_> {
                 self.owned.insert(w);
             }
             E::MkClo { captured, .. } => self.owned.extend(captured.iter().copied()),
+            // A cell stored in a field: the value stored is consumed, and
+            // the variable bound to it is held by the field.
+            E::Let(v, a, b) if matches!(**a, E::Borrow { op: BOp::SetField, .. }) => {
+                self.walk(a);
+                self.held.insert(*v);
+                self.walk(b);
+            }
+            E::Borrow { op: BOp::SetField, args, .. } => {
+                if let Some(E::Var(x)) = args.get(2) {
+                    self.owned.insert(*x);
+                }
+            }
             E::Call { f, args, tail } => {
                 let b = self.known.get(f);
                 for (j, a) in args.iter().enumerate() {
@@ -739,7 +770,7 @@ impl Uses<'_> {
                     // Anything but a parameter this function borrows (or a
                     // word that isn't counted) is the caller's to drop.
                     if to_borrowed && *tail && (self.group_of)(*f) == Some(self.group) {
-                        let passed_on = matches!(a, E::Var(x) if self.borrowed.contains(x));
+                        let passed_on = matches!(a, E::Var(x) if self.borrowed.contains(x) || self.held.contains(x));
                         if !passed_on && !matches!(a, E::Int(_) | E::Erased | E::Unit) {
                             self.theirs.push((*f, j));
                         }

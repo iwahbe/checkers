@@ -12,10 +12,13 @@
 //!   `i` of the cell `dest`. At such a path `f` builds the cell with the field
 //!   empty and calls `f.dps` to fill it; `f.dps` does the same, storing each
 //!   new cell into the previous one, and calls itself in tail position. The
-//!   cell with the empty field is new, held only by the code that fills it
-//!   (its count is at least two until then, so nothing reuses it), and
-//!   reaches no other code before it is complete. Fields after the call must
-//!   be atoms (they run after the call today, and atoms do nothing).
+//!   cell with the empty field is new and reaches no other code before it is
+//!   complete. Its one reference is the field it is stored in (`SetField`
+//!   takes it), and `f.dps` borrows `dest`, which that field holds: the
+//!   cell's count stays one, never counted up and down at each step. It is
+//!   never matched on, so nothing reuses its memory while it is filled.
+//!   Fields after the call must be atoms (they run after the call today, and
+//!   atoms do nothing).
 //! - **An associative operator on the call and an atom** (`n + f (n - 1)`).
 //!   Only built-in operators that are associative for every value, and only
 //!   where accumulating costs no more than the recursion it replaces. The
@@ -342,7 +345,9 @@ fn dps(funcs: &mut Vec<Func>, i: usize, helper: u32) {
                 let c = fresh.var();
                 let u = fresh.var();
                 let mut args = args;
-                args.extend([E::Var(c), E::Int(k as i64)]);
+                // The cell is stored, its one reference the field's; the
+                // call fills it through `u`, which the field holds.
+                args.extend([E::Var(u), E::Int(k as i64)]);
                 let call = E::Call { f: helper, args, tail: true };
                 return E::Let(c, Box::new(E::Con { con, fields: hole, reuse: None }), Box::new(E::Let(u, Box::new(set(E::Var(c))), Box::new(call))));
             }
@@ -354,7 +359,8 @@ fn dps(funcs: &mut Vec<Func>, i: usize, helper: u32) {
                 e @ E::Fail(_) => e,
                 e => {
                     let r = fresh.var();
-                    E::Let(r, Box::new(untail(e)), Box::new(set(E::Var(r))))
+                    let u = fresh.var();
+                    E::Let(r, Box::new(untail(e)), Box::new(E::Let(u, Box::new(set(E::Var(r))), Box::new(E::Unit))))
                 }
             }
         };

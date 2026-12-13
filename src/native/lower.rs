@@ -575,9 +575,11 @@ pub enum BOp {
     Proj(usize),
     /// A tuple's component `i` and the rest after it (#673).
     ProjRest(usize),
-    /// `[cell, i, x]`: store `x` (one more reference) in field `i` (an
-    /// integer word) of a new constructor cell whose field `i` is empty;
-    /// `()`. Only the code `tailrec` writes fills a cell this way.
+    /// `[cell, i, x]`: store `x` in field `i` (an integer word) of a new
+    /// constructor cell whose field `i` is empty, taking `x`'s reference;
+    /// `x`, held by the field: the variable bound to it is borrowed, never
+    /// duplicated or dropped (`f.dps` fills it in turn). Only the code
+    /// `tailrec` writes fills a cell this way.
     SetField,
     /// `[s, acc]`: the accumulator of `f.acc` for `f xs ++ s` (§14) with
     /// the piece `s` in front (`ck_concat_push`): for a list, `s ++ acc`;
