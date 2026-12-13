@@ -2797,7 +2797,11 @@ impl Elab {
             if let ExprKind::Var(q) = &x.kind {
                 match self.qualifier(q) {
                     None => {
-                        self.err(Diagnostic::error("E0204", format!("unknown name `{q}`"), x.span).with_label("not found"));
+                        let mut d = Diagnostic::error("E0204", format!("unknown name `{q}`"), x.span).with_label("not found");
+                        if let Some(h) = self.std_module_help(q) {
+                            d = d.with_help(h);
+                        }
+                        self.err(d);
                         return;
                     }
                     Some(m) if self.resolve_qualified(&m, &n.name, true).is_none() => {

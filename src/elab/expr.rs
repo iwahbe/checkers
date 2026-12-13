@@ -1014,16 +1014,13 @@ impl Elab {
                     self.err(Diagnostic::error("E0213", format!("`{n}` is a module, not a value"), span).with_help(help));
                 } else if let Some(h) = class_help {
                     self.err(Diagnostic::error("E0204", format!("unknown name `{n}`"), span).with_label("not found").with_help(h));
-                } else if crate::elab::stdlib::source(&format!("std.{n}")).is_some() {
-                    self.err(
-                        Diagnostic::error("E0204", format!("unknown name `{n}`"), span)
-                            .with_help(format!("`{n}` is a standard library module; add `import std.{n}`")),
-                    );
                 } else {
+                    // A value is wanted: a declaration of that name before
+                    // a module.
                     let mut d = Diagnostic::error("E0204", format!("unknown name `{n}`"), span).with_label("not found");
                     if let Some(m) = self.private_in_imports(n) {
                         d = self.private_help(d, &self.cur, &m, n);
-                    } else if let Some(h) = self.std_export_help(n) {
+                    } else if let Some(h) = self.std_export_help(n).or_else(|| self.std_module_help(n)) {
                         d = d.with_help(h);
                     }
                     self.err(d);
@@ -3823,12 +3820,12 @@ impl Elab {
                 if self.resolve(q, false).is_none() && self.module().failed_imports.contains(q.as_str()) {
                     return (Tm::Error, Val::Error);
                 }
-                if self.resolve(q, false).is_none() && crate::elab::stdlib::source(&format!("std.{q}")).is_some() {
-                    self.err(
-                        Diagnostic::error("E0204", format!("unknown name `{q}`"), x.span)
-                            .with_help(format!("`{q}` is a standard library module; add `import std.{q}`")),
-                    );
-                    return (Tm::Error, Val::Error);
+                // A qualifier: a module of that name before a declaration.
+                if self.resolve(q, false).is_none() {
+                    if let Some(h) = self.std_module_help(q) {
+                        self.err(Diagnostic::error("E0204", format!("unknown name `{q}`"), x.span).with_label("not found").with_help(h));
+                        return (Tm::Error, Val::Error);
+                    }
                 }
             }
         }
