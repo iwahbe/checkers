@@ -5054,13 +5054,13 @@ impl Elab {
     pub fn reduce_assoc(&self, lvl: usize, t: &Tm) -> Tm {
         if let (Tm::Def(d), args) = t.spine() {
             if self.g.assoc_def(*d).is_some_and(|(_, _, n)| args.len() == n + 1) {
+                // The instance's type as it gives it: an alias kept (`Char`,
+                // not its base), so its name and refinement are.
                 let env = (0..lvl).map(Val::var).collect::<crate::core::Env>();
-                let v = force(&self.g, eval(&self.g, &env, t));
-                let stuck = matches!(&v, Val::Neutral(_, sp) if matches!(sp.last(), Some(Elim::Field(..))));
-                if !stuck {
-                    return quote(&self.g, lvl, &v);
-                }
-                return t.clone();
+                return match crate::core::class_type_at(&self.g, &eval(&self.g, &env, t)) {
+                    Some(v) => quote(&self.g, lvl, &v),
+                    None => t.clone(),
+                };
             }
         }
         t.map_sub(|x, n| self.reduce_assoc(lvl + n, x))
