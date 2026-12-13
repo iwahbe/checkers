@@ -2523,7 +2523,7 @@ impl Elab {
         // primitive's or a function's arguments.
         let waits: Vec<&Tm> = match t {
             Tm::Case(s, _) => vec![&**s],
-            Tm::PrimApp(_, args) => args.iter().collect(),
+            Tm::PrimApp(_, args, _) => args.iter().collect(),
             _ => match t.spine() {
                 (Tm::Def(_), args) => args.into_iter().map(|a| &**a).collect(),
                 _ => Vec::new(),
@@ -4696,7 +4696,7 @@ impl Elab {
                     let rty = self.neg_type(&ty);
                     let _ = unify(&self.g, cx.lvl(), r, &rty);
                 }
-                Tm::PrimApp(Prim::Neg, vec![x])
+                Tm::PrimApp(Prim::Neg, vec![x], crate::core::Pos::NONE)
             }
             (false, SiteOp::Binary(op)) => self.binary_prim(op, x, y, &ty, cx.lvl()),
         };
@@ -4727,7 +4727,7 @@ impl Elab {
             if prim == Prim::Sub {
                 args.push(quote(&self.g, lvl, ty));
             }
-            Tm::PrimApp(prim, args)
+            Tm::PrimApp(prim, args, crate::core::Pos::NONE)
         }
     }
 
@@ -5047,7 +5047,7 @@ fn touches(t: &Tm, g: &Globals, defs: &HashSet<DefId>, tys: &HashSet<TyId>) -> b
         Tm::Let(_, _, a, b, c) => go(a) || go(b) || go(c),
         Tm::TyConApp(ty, v) => tys.contains(ty) || v.iter().any(go),
         Tm::ConApp(c, v) => con(c) || v.iter().any(go),
-        Tm::TupleTy(v) | Tm::Tuple(v) | Tm::PrimApp(_, v) => v.iter().any(go),
+        Tm::TupleTy(v) | Tm::Tuple(v) | Tm::PrimApp(_, v, _) => v.iter().any(go),
         // A branch that is only `Error` is a case the `match` leaves out
         // (#633 e), not a type error: those are reported where they are.
         Tm::Case(s, c) => {

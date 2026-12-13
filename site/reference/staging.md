@@ -19,7 +19,7 @@ check cube 2 == 8
 
 A function called with some arguments known gets a copy of its code with those values put in, and the code using them is computed. One copy serves every call with the same values. Each argument known only at run time is evaluated once, in order, as for any call.
 
-Recursion on known values **unrolls** when the values show that it ends: where the function has a `decreasing` measure that the known values compute, when the measure is smaller at the next step; otherwise when the known values get smaller (a number's distance from zero, a string's length, a list's parts), and none gets larger. `power 3 x` above unrolls to three multiplications. A recursion that ends on values known only at run time doesn't unroll: a known value that changes at each step stays a value the function computes, and the function loops as written.
+Recursion on known values **unrolls** when the values show that it ends: where the function has a `decreasing` measure that the known values compute, when the measure is smaller at the next step; otherwise when the known values get smaller by `size` ([Termination](termination.md)), and none gets larger. `power 3 x` above unrolls to three multiplications. A release build (`ckc build --release`) unrolls as far as the values allow; a development build stops copies 16 deep, and at a few thousand in a program, so it compiles fast. A recursion that ends on values known only at run time doesn't unroll: a known value that changes at each step stays a value the function computes, and the function loops as written.
 
 ```checkers
 fn walk k src i -> n : k~Nat, src~Bytes, i~Nat, i <= len src, n~Nat
@@ -32,7 +32,7 @@ fn count src -> n : src~Bytes, n~Nat
 
 ## Failures
 
-A computation that fails while compiling (a division by zero, say) isn't an error: its value isn't known, so it runs when the program runs, and fails there as written. In a program whose proofs use no `admit` this can't happen, since every operation that could fail is proved not to ([Execution](execution.md)).
+An operation found to fail while compiling (a division by zero, say, its values known) is an error, E0273, at the operation, with the error it would give when the program runs. `ckc check`, `ckc run` and `ckc build` all report it. Only a program whose proofs use an `admit` can have one, since every operation that could fail is otherwise proved not to ([Execution](execution.md)).
 
 ## Proofs
 

@@ -1,14 +1,11 @@
-fn quot a b =
-    a / b
+error[E0273]: compile-time evaluation failed: `/` by zero (7 / 0)
+  --> failing_let.ck:12:5
+   |
+ 9 |         admit
+   |         ----- assumed here, without a proof
+...
+12 |     a / b
+   |     ^^^^^ this fails with the values it has when compiling
+   = note: an operation that can fail is proved not to, so this happens only where the program relies on an `admit`
 
-fn scale n x =
-    x * n
-
-fn used x =
-    let x1 = 7 / 0
-    \y -> (x * 2) + x1
-
-fn unused x =
-    let x1 = 7 / 0
-    x * 2
-
+failing_let.ck: 1 error, 0 warnings

@@ -4626,9 +4626,9 @@ impl<'a> Builder<'a> {
     fn nonneg(&self, t: &Tm, stack: &mut Vec<DefId>) -> bool {
         match t {
             Tm::Lit(l @ (Lit::Num(_) | Lit::Big(_))) => l.is_nonneg_int(),
-            Tm::PrimApp(Prim::Add | Prim::Mul, xs) => xs.iter().all(|x| self.nonneg(x, stack)),
-            Tm::PrimApp(Prim::Len, _) => true,
-            Tm::PrimApp(Prim::Par, xs) => xs.iter().all(|x| self.nonneg(x, stack)),
+            Tm::PrimApp(Prim::Add | Prim::Mul, xs, _) => xs.iter().all(|x| self.nonneg(x, stack)),
+            Tm::PrimApp(Prim::Len, _, _) => true,
+            Tm::PrimApp(Prim::Par, xs, _) => xs.iter().all(|x| self.nonneg(x, stack)),
             Tm::Let(_, _, _, _, b) => self.nonneg(b, stack),
             Tm::Case(_, c) => {
                 c.branches.iter().all(|(_, _, b)| matches!(b, Tm::Error) || self.nonneg(b, stack))
@@ -4898,8 +4898,8 @@ impl<'a> Builder<'a> {
                 let args: Vec<Tm> = args.clone();
                 self.con_app(env, *c, &args)
             }
-            Tm::PrimApp(Prim::Forall(_), args) if args.len() == 1 => self.forall(env, &args[0]),
-            Tm::PrimApp(p, args) => self.prim(env, p, args),
+            Tm::PrimApp(Prim::Forall(_), args, _) if args.len() == 1 => self.forall(env, &args[0]),
+            Tm::PrimApp(p, args, _) => self.prim(env, p, args),
             Tm::Case(s, c) => self.case(env, s, c),
             Tm::Lam(..) => out("a lambda"),
             Tm::Error => Err(Outside::type_error()),
@@ -5145,7 +5145,7 @@ impl<'a> Builder<'a> {
     /// `forall` inside, true of every value outside them, holds where they
     /// are.
     fn goal_at_fresh(&mut self, lvl: usize, t: &Tm, whole: bool, sets: &mut Vec<(Vec<String>, Vec<Sort>)>, facts: &mut Vec<String>) -> Tx<String> {
-        if let Tm::PrimApp(Prim::Forall(_), a) = t {
+        if let Tm::PrimApp(Prim::Forall(_), a, _) = t {
             if let [pi] = a.as_slice() {
                 let sorts = self.forall_sorts(lvl, pi)?;
                 let first = sets.iter().map(|s| s.0.len()).sum::<usize>();
@@ -5195,7 +5195,7 @@ impl<'a> Builder<'a> {
     /// quantified formula (#632, #912); one given at none is `true`. `None`
     /// for a `forall` in any other place.
     fn fact_at_fresh(&mut self, lvl: usize, t: &Tm, sets: &[(Vec<String>, Vec<Sort>)]) -> Option<String> {
-        if let Tm::PrimApp(Prim::Forall(_), a) = t {
+        if let Tm::PrimApp(Prim::Forall(_), a, _) = t {
             let [pi] = a.as_slice() else { return None };
             let at: Vec<String> = sets.iter().filter_map(|(n, s)| self.premise_at(lvl, pi, n, s)).collect();
             return Some(match at.len() {
@@ -5231,7 +5231,7 @@ impl<'a> Builder<'a> {
     /// `Nat` or `Int` given at `w` when `w` is an index. Z3 alone doesn't
     /// conclude that two sequences are equal from their elements.
     fn extensional(&mut self, lvl: usize, goal: &Tm, facts: &[Val]) -> Tx<Option<(String, Vec<String>)>> {
-        let Tm::PrimApp(Prim::Eq, sides) = goal else { return Ok(None) };
+        let Tm::PrimApp(Prim::Eq, sides, _) = goal else { return Ok(None) };
         if sides.len() < 2 {
             return Ok(None);
         }
@@ -5248,7 +5248,7 @@ impl<'a> Builder<'a> {
         let (nat, int) = (self.wk().nat, self.wk().int);
         let mut at = Vec::new();
         for f in facts {
-            let Tm::PrimApp(Prim::Forall(_), fa) = self.quote_ctx(lvl, f) else { continue };
+            let Tm::PrimApp(Prim::Forall(_), fa, _) = self.quote_ctx(lvl, f) else { continue };
             let [pi] = fa.as_slice() else { continue };
             let Tm::Pi(_, _, _, dom, body, _) = pi else { continue };
             // One variable, whose every value in range is an index: a
@@ -5773,7 +5773,7 @@ impl<'a> Builder<'a> {
                 _ => return None,
             }
         }
-        let Tm::PrimApp(_, operands) = body else { return None };
+        let Tm::PrimApp(_, operands, _) = body else { return None };
         // Its operands are its parameters, and types made of them.
         fn of_params(t: &Tm) -> bool {
             match t {
@@ -7437,13 +7437,13 @@ impl<'a> Builder<'a> {
     /// so a lambda in a body and the same lambda in a specification are one
     /// function (§7.3).
     fn plain_eqs(&mut self, t: &Tm) -> Tm {
-        if let Tm::PrimApp(p @ (Prim::Eq | Prim::Ne), args) = t {
+        if let Tm::PrimApp(p @ (Prim::Eq | Prim::Ne), args, _) = t {
             if args.len() == 3 && closed(&args[2], 0) {
                 let saved = (self.sorts.clone(), self.datatypes.clone(), self.tuples.clone());
                 let plain = self.sort_of(&[], &args[2]).is_ok_and(|s| !self.holds_fun(&s));
                 (self.sorts, self.datatypes, self.tuples) = saved;
                 if plain {
-                    return Tm::PrimApp(p.clone(), vec![self.plain_eqs(&args[0]), self.plain_eqs(&args[1])]);
+                    return Tm::PrimApp(p.clone(), vec![self.plain_eqs(&args[0]), self.plain_eqs(&args[1])], crate::core::Pos::NONE);
                 }
             }
         }
@@ -8935,7 +8935,7 @@ enum Conn {
 }
 
 fn has_forall(t: &Tm) -> bool {
-    matches!(t, Tm::PrimApp(Prim::Forall(_), _)) || t.any_sub(|x, _| has_forall(x))
+    matches!(t, Tm::PrimApp(Prim::Forall(_), _, _)) || t.any_sub(|x, _| has_forall(x))
 }
 
 /// `a and b`, `a or b` and `a implies b` (a `Case` on a `Bool` with a
@@ -8964,7 +8964,7 @@ fn connective<'t>(wk: &crate::core::WellKnown, t: &'t Tm) -> Option<(Conn, &'t T
 /// fresh values of (`goal_at_fresh`, in its order): each name, and where it
 /// is bound if in `module`'s source.
 pub fn goal_vars(wk: &crate::core::WellKnown, module: &str, t: &Tm, out: &mut Vec<(crate::core::Name, Option<u32>)>) {
-    if let Tm::PrimApp(Prim::Forall(bound), a) = t {
+    if let Tm::PrimApp(Prim::Forall(bound), a, _) = t {
         if let [pi] = a.as_slice() {
             let mut pt = pi;
             let mut k = 0;
@@ -9040,7 +9040,7 @@ fn tm_size(t: &Tm, cap: usize) -> usize {
                 stack.push(b);
                 stack.push(c);
             }
-            Tm::ConApp(_, v) | Tm::TyConApp(_, v) | Tm::Tuple(v) | Tm::TupleTy(v) | Tm::PrimApp(_, v) => stack.extend(v.iter()),
+            Tm::ConApp(_, v) | Tm::TyConApp(_, v) | Tm::Tuple(v) | Tm::TupleTy(v) | Tm::PrimApp(_, v, _) => stack.extend(v.iter()),
             Tm::Case(s, c) => {
                 stack.push(s);
                 stack.extend(c.branches.iter().map(|b| &b.2));

@@ -34,8 +34,9 @@ pub enum Ir {
     /// A constructor used as a function.
     ConFn(ConId),
     /// A primitive; the flag marks `Nat` subtraction (checked, #536), or
-    /// indexing an `Array U8` (a bytes object, #624).
-    Prim(Op, Vec<Arc<Ir>>, bool),
+    /// indexing an `Array U8` (a bytes object, #624); and where it is written
+    /// (a guarded one that fails when compiling is reported there, §8.9).
+    Prim(Op, Vec<Arc<Ir>>, bool, crate::core::Pos),
     /// `par (e1, …, en)`: the components, evaluated in parallel (#562).
     Par(Vec<Arc<Ir>>),
     Case(Arc<Ir>, Arc<IrCase>),
@@ -441,7 +442,7 @@ impl<'g> Compiler<'g> {
                     .collect();
                 Ir::Con(*c, fields)
             }
-            Tm::PrimApp(p, args) => {
+            Tm::PrimApp(p, args, pos) => {
                 if let (Prim::Par, [Tm::Tuple(xs)]) = (p, &args[..]) {
                     return Ir::Par(xs.iter().map(|x| self.compile(x)).collect());
                 }
@@ -450,7 +451,7 @@ impl<'g> Compiler<'g> {
                 if let Prim::When = p {
                     let mut xs: Vec<Arc<Ir>> = args.iter().map(|a| Arc::new(shift(&self.compile(a), 1, 0))).collect();
                     xs.push(Arc::new(Ir::Var(0)));
-                    return Ir::Lam(self.owner, Arc::new(Ir::Prim(Op::When, xs, false)));
+                    return Ir::Lam(self.owner, Arc::new(Ir::Prim(Op::When, xs, false, crate::core::Pos::NONE)));
                 }
                 // The flag: `Nat` subtraction (checked), indexing an
                 // `Array U8`, whose element is a byte (#624), or a string's
@@ -467,7 +468,7 @@ impl<'g> Compiler<'g> {
                     _ => args.len(),
                 };
                 match Op::of(p) {
-                    Some(op) => Ir::Prim(op, args.iter().take(n).map(|a| self.compile(a)).collect(), nat),
+                    Some(op) => Ir::Prim(op, args.iter().take(n).map(|a| self.compile(a)).collect(), nat, *pos),
                     None => Ir::Fail(FAIL_PRIMITIVE),
                 }
             }
@@ -798,7 +799,7 @@ impl<'g> Compiler<'g> {
                 Ir::Tuple(vec![Arc::new(self.go(&t)), Arc::new(Ir::Lit(Lit::Num(tag as i128)))])
             }
             Desc::Apply(level, args) if *level < depth => args.iter().fold(self.var(depth - 1 - level), |f, a| {
-                Ir::Prim(Op::TypeApply, vec![Arc::new(f), Arc::new(self.desc_ir(a, depth))], false)
+                Ir::Prim(Op::TypeApply, vec![Arc::new(f), Arc::new(self.desc_ir(a, depth))], false, crate::core::Pos::NONE)
             }),
             _ => Ir::Erased,
         }
@@ -867,7 +868,7 @@ pub fn shift(ir: &Ir, k: usize, cutoff: usize) -> Ir {
             Ir::Field(x, i) => Ir::Field(a(x, depth), *i),
             Ir::Con(c, xs) => Ir::Con(*c, all(xs, depth)),
             Ir::ConFn(c) => Ir::ConFn(*c),
-            Ir::Prim(op, xs, n) => Ir::Prim(*op, all(xs, depth), *n),
+            Ir::Prim(op, xs, n, pos) => Ir::Prim(*op, all(xs, depth), *n, *pos),
             Ir::Par(xs) => Ir::Par(all(xs, depth)),
             Ir::Case(s, c) => Ir::Case(
                 a(s, depth),
@@ -1074,7 +1075,7 @@ impl Ir {
             Ir::Lam(_, b) => vec![(&**b, 1)],
             Ir::Call(h, xs) => std::iter::once(&**h).chain(xs.iter().map(|x| &**x)).map(|x| (x, 0)).collect(),
             Ir::Let(v, b) => vec![(&**v, 0), (&**b, 1)],
-            Ir::Tuple(xs) | Ir::Con(_, xs) | Ir::Prim(_, xs, _) | Ir::Par(xs) => xs.iter().map(|x| (&**x, 0)).collect(),
+            Ir::Tuple(xs) | Ir::Con(_, xs) | Ir::Prim(_, xs, _, _) | Ir::Par(xs) => xs.iter().map(|x| (&**x, 0)).collect(),
             Ir::Proj(x, _, _) | Ir::Field(x, _) | Ir::At(_, x) => vec![(&**x, 0)],
             Ir::Case(s, c) => {
                 let mut out = vec![(&**s, 0)];
@@ -1109,7 +1110,7 @@ impl Ir {
             }
             Ir::Tuple(xs) => Ir::Tuple(xs.iter().map(|x| a(x, 0)).collect()),
             Ir::Con(c, xs) => Ir::Con(*c, xs.iter().map(|x| a(x, 0)).collect()),
-            Ir::Prim(op, xs, n) => Ir::Prim(*op, xs.iter().map(|x| a(x, 0)).collect(), *n),
+            Ir::Prim(op, xs, n, pos) => Ir::Prim(*op, xs.iter().map(|x| a(x, 0)).collect(), *n, *pos),
             Ir::Par(xs) => Ir::Par(xs.iter().map(|x| a(x, 0)).collect()),
             Ir::Proj(x, i, r) => Ir::Proj(a(x, 0), *i, *r),
             Ir::Field(x, i) => Ir::Field(a(x, 0), *i),
@@ -1249,7 +1250,7 @@ pub fn globals_in(ir: &Ir, out: &mut Vec<DefId>) {
             globals_in(a, out);
             globals_in(b, out);
         }
-        Ir::Tuple(xs) | Ir::Con(_, xs) | Ir::Prim(_, xs, _) | Ir::Par(xs) => xs.iter().for_each(|x| globals_in(x, out)),
+        Ir::Tuple(xs) | Ir::Con(_, xs) | Ir::Prim(_, xs, _, _) | Ir::Par(xs) => xs.iter().for_each(|x| globals_in(x, out)),
         Ir::Proj(x, _, _) | Ir::Field(x, _) | Ir::At(_, x) => globals_in(x, out),
         // The functions static data holds.
         Ir::Static(v, id) => {
@@ -1342,7 +1343,7 @@ pub fn write_text(ir: &Ir, name: &mut dyn FnMut(Named, &mut String) -> Option<()
             out.push('f');
             name(Named::Con(*c), out)?;
         }
-        Ir::Prim(op, xs, nat) => {
+        Ir::Prim(op, xs, nat, _) => {
             write!(out, "{op:?}{nat}").unwrap();
             list(xs, name, out)?;
         }
@@ -1511,7 +1512,7 @@ pub fn show_code_with(g: &Globals, ir: &Ir, names: &mut Vec<String>, p: u8, glob
             let args: Vec<String> = xs.iter().map(|x| show_code(g, x, names, 2)).collect();
             paren(p > 1, format!("{} {}", con_name(*c), args.join(" ")))
         }
-        Ir::Prim(op, xs, _) => {
+        Ir::Prim(op, xs, _, _) => {
             let sym = match op {
                 Op::Add => "+",
                 Op::Sub => "-",

@@ -1,8 +1,8 @@
 module failing_known_arg
 
 # A known argument whose computation fails when compiling, possible only
-# in a program that relies on an `admit` (SPEC §8.9): it isn't known, so it
-# is left to run, where it fails as written.
+# in a program that relies on an `admit` (SPEC §8.9): an error at the
+# operation that fails, with its runtime error.
 
 lemma positive n : n~Int
     ensures 1 <= n

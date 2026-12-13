@@ -1,8 +1,8 @@
 module known_fails_admit
 
 # A known value whose computation fails when compiling, in a program that
-# relies on an `admit` (SPEC §8.9): it isn't known, so it runs as written,
-# and fails there.
+# relies on an `admit` (SPEC §8.9): `ckc run` reports the error at the
+# operation, as `ckc check` does, and doesn't run the program.
 
 import std.system (System, ExitCode)
 import std.io (Io)

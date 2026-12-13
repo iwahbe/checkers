@@ -47,8 +47,8 @@ pub enum PlaceKind {
     Expr,
     /// A signature's clause, or `ensures`.
     Cond,
-    /// A type: `start`, directly after `~` (where `ghost`, `own` and
-    /// `comptime` go; a record's field: `ghost` only).
+    /// A type: `start`, directly after `~` (where `ghost` and `own` go; a
+    /// record's field: `ghost` only).
     Type { start: bool, field: bool },
     /// After `x.`.
     Member,
@@ -546,30 +546,9 @@ impl Parser {
             Mult::Ghost
         } else if self.eat_kw(Kw::Own) {
             Mult::Own
-        } else if self.retired_comptime() {
-            self.mult()
         } else {
             Mult::Many
         }
-    }
-
-    /// E0130: `comptime` before a type, as it was written when it marked a
-    /// parameter known at compile time. Every value known when compiling
-    /// is computed then (§8.9), so the word goes; the type after it is
-    /// parsed as written.
-    fn retired_comptime(&mut self) -> bool {
-        let starts_type = matches!(self.peek_at(1), Tok::LName(_) | Tok::UName(_) | Tok::LParen | Tok::LBracket | Tok::Kw(Kw::Ghost | Kw::Own));
-        if !(matches!(self.peek(), Tok::LName(n) if n == "comptime") && starts_type) {
-            return false;
-        }
-        let span = self.span();
-        self.bump();
-        self.diags.push(
-            Diagnostic::error("E0130", "`comptime` is not a keyword: a value known when compiling is computed then without it", span)
-                .with_label("not a keyword")
-                .with_help("remove `comptime`"),
-        );
-        true
     }
 
     fn constraint(&mut self) -> PResult<Constraint> {

@@ -1,8 +1,7 @@
 module failing_let
 
-# A `let` whose value is a call that fails when compiling stays a `let`,
-# computed where it is written: not put in at its uses, and kept when it has
-# none.
+# A `let` whose value is a call that fails when compiling, used or not: an
+# error at the operation that fails (SPEC §8.9), reported once.
 
 lemma positive n : n~Int
     ensures 1 <= n

@@ -125,10 +125,36 @@ pub fn check_in(name: &str, text: &str, dir: &std::path::Path) -> Checked {
         phase_time(name, "checks", t);
         let t = std::time::Instant::now();
         prove(&mut c, e, user);
+        known_failures(&mut c, e, user);
         phase_time(name, "proofs", t);
         c.ill_sorted = e.ill_sorted.get();
     }
     c
+}
+
+/// `ckc check`'s E0273s (§8.9 *Failures*): each operation that native code
+/// finds to fail when it runs, its values known when compiling, in the
+/// module's functions and what they reach. Only a program that relies on
+/// an `admit` can have one, so only such a program is compiled for them.
+fn known_failures(c: &mut Checked, e: &elab::Elab, user: &str) {
+    if e.admits.is_empty() || c.errors() > 0 || !c.internal.is_empty() {
+        return;
+    }
+    let roots = module_functions(e, user);
+    let failed = native::failures(&e.g, &roots);
+    file_failed(c, e, user, failed);
+}
+
+/// The definitions of module `user` with code: `ckc stage`'s and `ckc
+/// check`'s roots.
+fn module_functions(e: &elab::Elab, user: &str) -> Vec<core::DefId> {
+    (0..e.g.defs.len())
+        .map(|d| core::DefId(d as u32))
+        .filter(|d| {
+            let info = &e.g.defs[d.0 as usize];
+            *info.module == *user && info.body.is_some() && !core::is_type_former(&info.ty)
+        })
+        .collect()
 }
 
 /// `CHECKERS_PHASE_TIME=1`: each phase's time, for each file checked (a doc
@@ -196,6 +222,7 @@ pub fn check_json(name: &str, text: &str, dir: &std::path::Path, out: &mut dyn F
     out(r#"{"kind":"done","phase":"checks"}"#.to_string());
     if let Some((e, user)) = &e {
         prove(&mut c, e, user);
+        known_failures(&mut c, e, user);
     }
     emit_new(&c, e.as_ref().map(|x| &x.0), &main, "proofs", &mut seen, out);
     out(r#"{"kind":"done","phase":"proofs"}"#.to_string());
@@ -814,7 +841,7 @@ fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
         match ev.eval(t) {
             Ok(v) if ev.is_false(v) => {
                 let mut d = diag::Diagnostic::error("E0260", "this `check` is false", *span).with_label(format!("evaluates to `{}`", e.g.well_known.false_con.map_or("False".to_string(), |c| e.named_con(c))));
-                if let core::Tm::PrimApp(core::Prim::Eq, sides) = t {
+                if let core::Tm::PrimApp(core::Prim::Eq, sides, _) = t {
                     if let [l, r] = sides.as_slice() {
                         if let (Ok(lv), Ok(rv)) = (ev.eval(l), ev.eval(r)) {
                             let ty = e.check_eq_tys.get(span);
@@ -857,21 +884,29 @@ pub struct Ran {
 /// `dir`; `threads`: threads for behaviours and `par` (1: the deterministic
 /// FIFO scheduler, #566).
 pub fn run(name: &str, text: &str, dir: &std::path::Path, args: &[Vec<u8>], threads: usize) -> Ran {
-    let (e, main, report) = match ready_to_run(name, text, dir, false) {
+    let (e, main, user, mut c) = match ready_main(name, text, dir, false) {
         Ok(r) => r,
         Err(ran) => return ran,
     };
-    eprint!("{report}");
-    let code = native::run(&e.g, main, args, threads);
-    Ran { report: String::new(), code: code as u8 }
+    match native::run(&e.g, main, args, threads) {
+        Ok(code) => {
+            eprint!("{}", shown_report(&c));
+            Ran { report: String::new(), code: code as u8 }
+        }
+        Err(failed) => {
+            file_failed(&mut c, &e, &user, failed);
+            Ran { report: c.report(), code: 2 }
+        }
+    }
 }
 
 /// `checkers build`: check and prove, then write an executable.
 pub fn build(name: &str, text: &str, dir: &std::path::Path, out: &std::path::Path, release: bool) -> Ran {
-    let (e, main, mut report) = match ready_to_run(name, text, dir, release) {
+    let (e, main, user, mut c) = match ready_main(name, text, dir, release) {
         Ok(r) => r,
         Err(ran) => return ran,
     };
+    let mut report = shown_report(&c);
     // A release build relies on no `admit` anywhere in the program, its
     // dependencies or the standard library (§7.4, #604); axioms stay allowed.
     if release && !e.admits.is_empty() {
@@ -892,7 +927,11 @@ pub fn build(name: &str, text: &str, dir: &std::path::Path, out: &std::path::Pat
     }
     match native::build(&e.g, main, out) {
         Ok(()) => Ran { report, code: 0 },
-        Err(msg) => {
+        Err(native::Stopped::Failed(failed)) => {
+            file_failed(&mut c, &e, &user, failed);
+            Ran { report: c.report(), code: 2 }
+        }
+        Err(native::Stopped::Error(msg)) => {
             report += &format!("error: {msg}\n");
             Ran { report, code: 2 }
         }
@@ -902,14 +941,57 @@ pub fn build(name: &str, text: &str, dir: &std::path::Path, out: &std::path::Pat
 /// Check and prove a program for running: the elaborated program, `main`,
 /// and the report so far (warnings). A program with any error doesn't run
 /// (§7.4).
+#[cfg(test)]
 fn ready_to_run(name: &str, text: &str, dir: &std::path::Path, release: bool) -> Result<(elab::Elab, core::DefId, String), Ran> {
+    let (e, main, _, c) = ready_main(name, text, dir, release)?;
+    Ok((e, main, shown_report(&c)))
+}
+
+/// `ready_to_run`, with the program module's name and its report so far.
+fn ready_main(name: &str, text: &str, dir: &std::path::Path, release: bool) -> Result<(elab::Elab, core::DefId, String, Checked), Ran> {
     let main_of = |e: &elab::Elab, user: &str| e.g.defs.iter().position(|d| *d.module == *user && &*d.name == "main").map(|m| core::DefId(m as u32));
-    let (e, user, report) = ready(name, text, dir, release, &|e, user| main_of(e, user).into_iter().collect())?;
+    let (e, user, c) = ready(name, text, dir, release, &|e, user| main_of(e, user).into_iter().collect())?;
     let exported = e.modules.get(&user).is_some_and(|m| m.exported_values.contains("main"));
     let (Some(main), true) = (main_of(&e, &user), exported) else {
-        return Err(Ran { report: format!("{report}error: `{name}` has no exported `main` function\n"), code: 2 });
+        return Err(Ran { report: format!("{}error: `{name}` has no exported `main` function\n", shown_report(&c)), code: 2 });
     };
-    Ok((e, main, report))
+    Ok((e, main, user, c))
+}
+
+/// The report of a program checked so far: empty when it has nothing to say.
+fn shown_report(c: &Checked) -> String {
+    if c.all_diags().next().is_none() && c.internal.is_empty() {
+        String::new()
+    } else {
+        c.report()
+    }
+}
+
+/// E0273 for each operation found to fail when it runs, its values known
+/// when compiling (§8.9 *Failures*): at the operation, with the runtime
+/// error, and a label at each `admit` the program relies on, as only an
+/// assumption made without a proof lets a guarded operation fail. In a
+/// program that relies on none, such an operation is in code that never
+/// runs (a branch whose condition folding can't decide), and isn't one.
+fn file_failed(c: &mut Checked, e: &elab::Elab, user: &str, failed: Vec<native::fold::Failed>) {
+    if e.admits.is_empty() {
+        return;
+    }
+    let mut admits: Vec<&elab::Admit> = e.admits.iter().collect();
+    admits.sort_by(|a, b| (a.module.as_str(), a.span.start).cmp(&(b.module.as_str(), b.span.start)));
+    for f in failed {
+        let module = f.owner.map_or_else(|| user.to_string(), |d| e.g.defs[d.0 as usize].module.to_string());
+        let span = f.at.or_else(|| f.owner.and_then(|d| e.fn_meta.get(&d)).map(|m| m.span)).unwrap_or_default();
+        let why = runtime_error_named(e, &module, f.why);
+        let why = why.strip_prefix("runtime error: ").unwrap_or(&why).replace("`Nat`", &format!("`{}`", e.std_named("std.core", "Nat")));
+        let mut d = Diagnostic::error("E0273", format!("compile-time evaluation failed: {why}"), span)
+            .with_label("this fails with the values it has when compiling")
+            .with_note("an operation that can fail is proved not to, so this happens only where the program relies on an `admit`");
+        for a in &admits {
+            d = d.with_secondary_in(a.module.clone(), a.span, "assumed here, without a proof");
+        }
+        route(c, e, user, &module, d);
+    }
 }
 
 /// `ready_to_run` for the code reached from `roots` (of the program's
@@ -921,14 +1003,13 @@ fn ready(
     dir: &std::path::Path,
     release: bool,
     roots: &dyn Fn(&elab::Elab, &str) -> Vec<core::DefId>,
-) -> Result<(elab::Elab, String, String), Ran> {
+) -> Result<(elab::Elab, String, Checked), Ran> {
     let (mut c, e) = elaborate(name, text, dir);
     let Some((mut e, user)) = e else { return Err(Ran { report: c.report(), code: 2 }) };
     run_checks(&mut c, &e, &user);
     prove(&mut c, &e, &user);
-    let report = if c.all_diags().next().is_none() && c.internal.is_empty() { String::new() } else { c.report() };
     if c.errors() > 0 || !c.internal.is_empty() {
-        return Err(Ran { report, code: 2 });
+        return Err(Ran { report: shown_report(&c), code: 2 });
     }
     // Constants known at compile time, of every type, are compiled as their
     // values, static data (§8.9): those the program reaches from its roots,
@@ -958,6 +1039,7 @@ fn ready(
         .collect();
     consts.sort();
     let work = if release { u64::MAX } else { elab::CODEGEN_WORK };
+    e.g.release.set(release);
     let mut ev = None;
     for d in consts {
         let ty = e.g.defs[d.0 as usize].ty.clone();
@@ -976,7 +1058,7 @@ fn ready(
         // compiling too (§8.9), with the limit constants have.
         e.g.fold_work.set(Some(work));
     }
-    Ok((e, user, report))
+    Ok((e, user, c))
 }
 
 /// `ckc stage` (§8.9): check and prove `text`, then show each function of
@@ -988,17 +1070,15 @@ fn ready(
 /// `Err` holds the report of a program with errors; `Ok`, the report
 /// (warnings) and the code.
 pub fn stage(name: &str, text: &str, dir: &std::path::Path) -> Result<(String, String), String> {
-    let roots = |e: &elab::Elab, user: &str| -> Vec<core::DefId> {
-        (0..e.g.defs.len())
-            .map(|d| core::DefId(d as u32))
-            .filter(|d| {
-                let info = &e.g.defs[d.0 as usize];
-                *info.module == *user && info.body.is_some() && !core::is_type_former(&info.ty)
-            })
-            .collect()
-    };
-    let (e, user, report) = ready(name, text, dir, true, &roots).map_err(|r| r.report)?;
-    Ok((report, native::stage(&e.g, &roots(&e, &user))))
+    let roots = |e: &elab::Elab, user: &str| module_functions(e, user);
+    let (e, user, mut c) = ready(name, text, dir, true, &roots).map_err(|r| r.report)?;
+    match native::stage(&e.g, &roots(&e, &user)) {
+        Ok(shown) => Ok((shown_report(&c), shown)),
+        Err(failed) => {
+            file_failed(&mut c, &e, &user, failed);
+            Err(c.report())
+        }
+    }
 }
 
 /// Run `f` on a thread with a large stack: checking recurses deeply (long

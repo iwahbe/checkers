@@ -78,6 +78,17 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+/// In a development build (§8.9 *Code size*), the largest argument put
+/// into a copy: nodes of its term. A dictionary growing at each call
+/// (polymorphic recursion) stops being specialized.
+pub const MAX_ARG: usize = 64;
+
+/// In a development build, how many copies deep copies are made.
+pub const MAX_DEPTH: usize = 16;
+
+/// In a development build, the most copies in a program.
+pub const MAX_COPIES: usize = 4096;
+
 /// A function's copy: the function, its body with the arguments put in,
 /// and the definition or copy whose code made it.
 #[derive(Clone)]
@@ -122,6 +133,9 @@ pub struct Specs {
     pub for_values: bool,
     /// Whether copies get their labels (`Copy::label`): for `ckc stage`.
     pub labels: bool,
+    /// Whether copies are limited (`MAX_ARG`, `MAX_DEPTH`, `MAX_COPIES`): in
+    /// a development build, so it stays fast; a release build has none.
+    pub limited: bool,
     /// A mirror of another program's copies (`mirror`): it makes none of
     /// its own, so their numbers stay the other program's.
     pub frozen: bool,
@@ -140,6 +154,7 @@ impl Specs {
             arities: HashMap::new(),
             for_values: false,
             labels: false,
+            limited: true,
             frozen: false,
             hidden,
         }
@@ -570,6 +585,10 @@ pub fn specialize(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId, args:
             if cx.here.is_some_and(|h| t.chain(h).into_iter().any(|c| t.copy(c).is_some() && t.origin(c) == f.0)) {
                 return None;
             }
+            let largest = pick.iter().flatten().map(|p| size(p, MAX_ARG)).max().unwrap_or(0);
+            if t.past_limits(cx.here, largest) {
+                return None;
+            }
             let id = t.base + t.copies.len() as u32;
             let picked: Vec<Option<&Tm>> = pick.iter().map(Option::as_ref).collect();
             let label = if !t.labels {
@@ -873,6 +892,10 @@ pub fn specialize_folded(
     let rest = rest(&put);
     let put: Vec<Option<Arc<Ir>>> = put.into_iter().map(|p| p.map(|(a, _)| a)).collect();
     let mut t = table.borrow_mut();
+    let largest = put.iter().flatten().map(|a| ir_size(a, MAX_ARG)).max().unwrap_or(0);
+    if t.past_limits(Some(here), largest) {
+        return None;
+    }
     let id = t.base + t.copies.len() as u32;
     let binders = (0..n).filter(|j| put[*j].is_none()).map(|j| from.get(j).copied().flatten()).collect();
     let label = if !t.labels {
@@ -893,9 +916,22 @@ pub fn specialize_folded(
     Some((DefId(id), rest))
 }
 
-/// Computes a function's `decreasing` measure at the values known for its
-/// binders (`measure_code`, folded), if they compute it.
-pub type MeasureFn<'m> = dyn FnMut(u32, &[(usize, Arc<Ir>)]) -> Option<Vec<num_bigint::BigInt>> + 'm;
+/// Folds closed code that computes numbers (`measure_code`, `size_code`):
+/// the numbers, if folding computes them.
+pub type MeasureFn<'m> = dyn FnMut(Arc<Ir>) -> Option<Vec<num_bigint::BigInt>> + 'm;
+
+/// Nodes of erased code, counting up to `limit + 1`; static data counts as
+/// one (a known value, §14).
+fn ir_size(ir: &Ir, limit: usize) -> usize {
+    let mut n = 1;
+    for (x, _) in ir.subterms() {
+        if n > limit {
+            break;
+        }
+        n += ir_size(x, limit - n.min(limit));
+    }
+    n
+}
 
 /// The names of `f`'s binders, implicit ones too, as its type gives them.
 pub fn param_names(g: &Globals, f: DefId) -> Vec<String> {
@@ -909,6 +945,12 @@ pub fn param_names(g: &Globals, f: DefId) -> Vec<String> {
 }
 
 impl Specs {
+    /// Whether a copy made in the code of `here`, with an argument of
+    /// `arg_size` nodes put in, is past the limits of a development build.
+    fn past_limits(&self, here: Option<u32>, arg_size: usize) -> bool {
+        self.limited && (arg_size > MAX_ARG || self.copies.len() >= MAX_COPIES || here.map_or(0, |h| self.chain(h).len()) > MAX_DEPTH)
+    }
+
     /// `d`, then the copy or definition whose code made it, and so on.
     pub fn chain(&self, d: u32) -> Vec<u32> {
         let mut out = vec![d];
@@ -958,7 +1000,8 @@ fn ends(g: &Globals, of: u32, before: &[(usize, Arc<Ir>)], after: &[(usize, Arc<
         }
         let needs: Vec<usize> = needs.into_iter().filter(|v| *v < nb).map(|v| nb - 1 - v).collect();
         if needs.iter().all(|b| has(before, *b) && has(after, *b)) {
-            return match (measure(of, before), measure(of, after)) {
+            let mut at = |known: &[(usize, Arc<Ir>)]| measure_code(g, of, known).and_then(&mut *measure);
+            return match (at(before), at(after)) {
                 (Some(m0), Some(m1)) => m1 < m0,
                 _ => false,
             };
@@ -972,13 +1015,45 @@ fn ends(g: &Globals, of: u32, before: &[(usize, Arc<Ir>)], after: &[(usize, Arc<
         let Some((_, w)) = before.iter().find(|(x, _)| x == b) else {
             return false;
         };
-        let (m1, m0) = (magnitude(v), magnitude(w));
+        // The size §5.3 gives a value of the binder's type, where the type
+        // has no variables; else how large the value is laid out.
+        let (m1, m0) = match (size_code(g, of, *b, v), size_code(g, of, *b, w)) {
+            (Some(c1), Some(c0)) => match (measure(c1).and_then(|n| n.into_iter().next()), measure(c0).and_then(|n| n.into_iter().next())) {
+                (Some(m1), Some(m0)) => (m1, m0),
+                _ => return false,
+            },
+            _ => (magnitude(v), magnitude(w)),
+        };
         if m1 > m0 {
             return false;
         }
         smaller |= m1 < m0;
     }
     smaller
+}
+
+/// `size` (§5.3, the prelude's) of `v`, a value of binder `b` of `of`, as
+/// closed code to fold: where the binder's type has no variables, so its
+/// size is the language's.
+pub fn size_code(g: &Globals, of: u32, b: usize, v: &Arc<Ir>) -> Option<Arc<Ir>> {
+    let size = g.defs.iter().position(|d| &*d.name == "size" && &*d.module == "std.core")?;
+    let mut ty = &g.defs.get(of as usize)?.ty;
+    for _ in 0..b {
+        let Tm::Pi(_, _, _, _, rest, _) = ty else { return None };
+        ty = rest;
+    }
+    let Tm::Pi(_, _, _, dom, _, _) = ty else { return None };
+    if max_var(dom).is_some() {
+        return None;
+    }
+    let app = |f: Tm, a: Tm, i: crate::core::Icit, m: Mult| Tm::App(Rc::new(f), Rc::new(a), i, m, crate::core::Pos::NONE);
+    let call = app(app(Tm::Def(DefId(size as u32)), (**dom).clone(), crate::core::Icit::Impl, Mult::Zero), Tm::Var(0), crate::core::Icit::Expl, Mult::Many);
+    let lam = Tm::Lam("x".into(), Mult::Many, crate::core::Icit::Expl, Rc::new(call));
+    let ir = crate::native::ir::Compiler::new(g, None).compile(&lam);
+    if crate::native::lower::lams(&ir).0 != 1 {
+        return None;
+    }
+    Some(Arc::new(crate::native::ir::apply_closed(&ir, std::slice::from_ref(v))))
 }
 
 /// How large static data is, for `ends`: a number's distance from zero, a

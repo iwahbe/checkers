@@ -3620,7 +3620,7 @@ impl Elab {
                     let t = self.check(&mut cx, expr, &b, false);
                     self.in_check = false;
                     self.solve_deferred();
-                    if let (Tm::PrimApp(Prim::Eq, _), Some(ty)) = (&t, self.last_eq_ty.take()) {
+                    if let (Tm::PrimApp(Prim::Eq, _, _), Some(ty)) = (&t, self.last_eq_ty.take()) {
                         let ty = quote(&self.g, 0, &ty);
                         self.check_eq_tys.insert(expr.span, ty);
                     }

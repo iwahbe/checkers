@@ -701,6 +701,9 @@ pub struct Program {
     /// Whether each lambda's function keeps its source (`lambdas`): for
     /// code whose values are read back (compile-time evaluation, §8.9).
     pub keep_lambdas: bool,
+    /// The operations folding found to fail when they run (§8.9
+    /// *Failures*), each once: errors of the program.
+    pub failed: Vec<crate::native::fold::Failed>,
     /// Each definition's and copy's code as lowered, inlined and folded, in
     /// the order lowered: for `ckc stage`, when asked for.
     pub shown: Option<Vec<(u32, Arc<Ir>)>>,
@@ -776,7 +779,11 @@ impl Program {
         let names: Vec<String> = g.defs.iter().map(|d| d.name.to_string()).collect();
         let base = names.len() as u32;
         Program {
-            specs: std::cell::RefCell::new(crate::native::spec::Specs::new(base, g.hidden.borrow().iter().map(|d| d.0).collect())),
+            specs: std::cell::RefCell::new({
+                let mut s = crate::native::spec::Specs::new(base, g.hidden.borrow().iter().map(|d| d.0).collect());
+                s.limited = !g.release.get();
+                s
+            }),
             funcs: Vec::new(),
             rc_done: 0,
             code: HashMap::new(),
@@ -797,6 +804,7 @@ impl Program {
             keep_lambdas: false,
             lambdas: HashMap::new(),
             shown: None,
+            failed: Vec::new(),
             lam_fns: HashMap::new(),
             closed_fns: HashMap::new(),
         }
@@ -1134,6 +1142,7 @@ impl Lowerer<'_, '_> {
             return ir;
         }
         let g = self.g;
+        let owner = self.p.specs.borrow().owner(d);
         let folder = self.folder.get_or_insert_with(|| crate::native::fold::Folder::new(g));
         // A measure is folded by a folder of its own: this one is folding.
         let measures = self.measures.get_or_insert_with(|| crate::native::fold::Folder::new(g));
@@ -1144,8 +1153,7 @@ impl Lowerer<'_, '_> {
         let out = {
             let (code, specs, defs) = (&self.p.code, &self.p.specs, &self.p.defs);
             let arity = |d: u32| code_arity(code, defs, d);
-            let mut measure = |of: u32, known: &[(usize, Arc<Ir>)]| {
-                let ir = crate::native::spec::measure_code(g, of, known)?;
+            let mut measure = |ir: Arc<Ir>| {
                 let out = measures.fold_def(&ir, specs, &mut |_, _| None, &arity);
                 crate::native::spec::nats(&out)
             };
@@ -1154,13 +1162,18 @@ impl Lowerer<'_, '_> {
                 made.extend(r.as_ref().map(|(c, _)| c.0));
                 r
             };
-            folder.fold_def(&ir, specs, &mut copy, &arity)
+            folder.fold_def_of(owner, &ir, specs, &mut copy, &arity)
         };
         if !made.is_empty() {
             self.erase(&made);
         }
         let folder = self.folder.as_mut().expect("made above");
         let kept = std::mem::take(&mut folder.kept);
+        for f in std::mem::take(&mut folder.failed) {
+            if !self.p.failed.contains(&f) {
+                self.p.failed.push(f);
+            }
+        }
         let name = self.p.names[self.p.specs.borrow().origin(d) as usize].clone();
         if crate::native::dumps(&name) {
             for (node, why) in &kept {
@@ -1361,7 +1374,7 @@ impl Lowerer<'_, '_> {
                 let e = E::Con { con: c.0, fields: xs.iter().map(|x| self.expr(x, ctx, false)).collect(), reuse: None };
                 Static::fold(e, &|d| self.is_function(d))
             }
-            Ir::Prim(op, args, nat) => {
+            Ir::Prim(op, args, nat, _) => {
                 let es: Vec<E> = args.iter().map(|a| self.expr(a, ctx, false)).collect();
                 match op {
                     Op::Par => {

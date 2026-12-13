@@ -168,8 +168,9 @@ fn field_template(g: &Globals, c: crate::core::ConId, k: usize, fns: &[(crate::c
 /// Closure-convert and reference-count the program, for a machine whose
 /// functions return at most `max_parts` words (`codegen::return_words`).
 /// `ckc stage` (§8.9): the functions `roots` (of one module), and the
-/// copies made of them, as native code compiles them (`crate::stage`).
-pub fn stage(g: &Globals, roots: &[DefId]) -> String {
+/// copies made of them, as native code compiles them (`crate::stage`); or
+/// the operations found to fail when they run.
+pub fn stage(g: &Globals, roots: &[DefId]) -> Result<String, Vec<fold::Failed>> {
     let mut p = lower::Program::new(g);
     p.fold = !fold::off();
     p.specs.borrow_mut().for_values = true;
@@ -177,7 +178,22 @@ pub fn stage(g: &Globals, roots: &[DefId]) -> String {
     p.shown = Some(Vec::new());
     let rs: Vec<u32> = roots.iter().map(|d| d.0).collect();
     lower::Lowerer::new(g, &mut p).add_defs(&rs);
-    crate::stage::show(g, &p, roots)
+    if !p.failed.is_empty() && !g.proved {
+        return Err(p.failed);
+    }
+    Ok(crate::stage::show(g, &p, roots))
+}
+
+/// The operations found to fail when they run (§8.9 *Failures*) in the
+/// code of `roots` and what it reaches, as native code compiles it: for
+/// `ckc check`.
+pub fn failures(g: &Globals, roots: &[DefId]) -> Vec<fold::Failed> {
+    let mut p = lower::Program::new(g);
+    p.fold = !fold::off();
+    p.specs.borrow_mut().for_values = true;
+    let rs: Vec<u32> = roots.iter().map(|d| d.0).collect();
+    lower::Lowerer::new(g, &mut p).add_defs(&rs);
+    p.failed
 }
 
 fn prepare(g: &Globals, main: DefId, max_parts: usize) -> lower::Program {
@@ -396,18 +412,24 @@ fn dump(e: &lower::E, d: usize) -> String {
 }
 
 /// Compile in memory and run `main` (`checkers run`): the exit code.
-pub fn run(g: &Globals, main: DefId, args: &[Vec<u8>], threads: usize) -> i32 {
+pub fn run(g: &Globals, main: DefId, args: &[Vec<u8>], threads: usize) -> Result<i32, Vec<fold::Failed>> {
     run_in(jit_module(), g, main, args, threads)
 }
 
-fn run_in(module: cranelift_jit::JITModule, g: &Globals, main: DefId, args: &[Vec<u8>], threads: usize) -> i32 {
+fn run_in(module: cranelift_jit::JITModule, g: &Globals, main: DefId, args: &[Vec<u8>], threads: usize) -> Result<i32, Vec<fold::Failed>> {
     let p = prepare(g, main, host_return_words());
+    // An operation found to fail when it runs is an error (§8.9), in a
+    // program that relies on an `admit`: the program doesn't run. In one
+    // that relies on none, it is in code that never runs.
+    if !p.failed.is_empty() && !g.proved {
+        return Err(p.failed);
+    }
     // The check (§8.9): a compiler bug, and the program doesn't run.
     if !p.residual.is_empty() {
         for r in &p.residual {
             eprintln!("{r}");
         }
-        return 101;
+        return Ok(101);
     }
     let desc = descriptor(g, &p);
     let mut gen = codegen::Gen::importing_invoke(module, p, g);
@@ -435,14 +457,39 @@ fn run_in(module: cranelift_jit::JITModule, g: &Globals, main: DefId, args: &[Ve
         .unwrap_or(70);
     // The code must outlive every thread that runs it.
     std::mem::forget(module);
-    code
+    Ok(code)
+}
+
+/// Why a program isn't built: operations found to fail when they run
+/// (§8.9), or another error.
+pub enum Stopped {
+    Failed(Vec<fold::Failed>),
+    Error(String),
+}
+
+impl From<String> for Stopped {
+    fn from(e: String) -> Stopped {
+        Stopped::Error(e)
+    }
+}
+
+impl std::fmt::Display for Stopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Stopped::Failed(fs) => write!(f, "operations that fail when they run: {fs:?}"),
+            Stopped::Error(e) => f.write_str(e),
+        }
+    }
 }
 
 /// The program as an object file for `isa`, with a C `main`.
-pub fn object(g: &Globals, main: DefId, isa: std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>) -> Result<Vec<u8>, String> {
+pub fn object(g: &Globals, main: DefId, isa: std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>) -> Result<Vec<u8>, Stopped> {
     let p = prepare(g, main, codegen::return_words(&*isa));
+    if !p.failed.is_empty() && !g.proved {
+        return Err(Stopped::Failed(p.failed));
+    }
     if !p.residual.is_empty() {
-        return Err(p.residual.join("\n"));
+        return Err(Stopped::Error(p.residual.join("\n")));
     }
     let desc = descriptor(g, &p);
     let ob = cranelift_object::ObjectBuilder::new(isa, "checkers_program", cranelift_module::default_libcall_names())
@@ -451,11 +498,11 @@ pub fn object(g: &Globals, main: DefId, isa: std::sync::Arc<dyn cranelift_codege
     let mut gen = codegen::Gen::new(module, p, g);
     gen.define_new();
     gen.define_c_main(&desc);
-    gen.m.finish().emit().map_err(|e| e.to_string())
+    Ok(gen.m.finish().emit().map_err(|e| e.to_string())?)
 }
 
 /// Write an executable (`checkers build`).
-pub fn build(g: &Globals, main: DefId, out: &std::path::Path) -> Result<(), String> {
+pub fn build(g: &Globals, main: DefId, out: &std::path::Path) -> Result<(), Stopped> {
     let bytes = object(g, main, host_isa()?)?;
     let dir = std::env::temp_dir().join(format!("checkers-build-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -474,7 +521,7 @@ pub fn build(g: &Globals, main: DefId, out: &std::path::Path) -> Result<(), Stri
         .map_err(|e| format!("running the C compiler to link: {e}"))?;
     let _ = std::fs::remove_dir_all(&dir);
     if !status.success() {
-        return Err(format!("linking failed ({status})"));
+        return Err(format!("linking failed ({status})").into());
     }
     Ok(())
 }
@@ -1183,7 +1230,7 @@ mod tests {
                 ("ck_ne", ne as *const u8),
             ];
             let code = run_in(jit_module_with(&counting), &e.g, main, &[], 1);
-            assert_eq!(code, 0);
+            assert_eq!(code.ok(), Some(0));
             assert_eq!(ARITHMETIC.load(std::sync::atomic::Ordering::Relaxed), 0, "calls of the runtime's arithmetic");
         })
     }

@@ -582,7 +582,7 @@ impl Elab {
                 let unit = self.unit();
                 // A body that uses a resource moves it into the behaviour:
                 // the action holds it (§8.5).
-                let holds = matches!(&t, Tm::PrimApp(_, xs) if xs.iter().any(|x| self.holds_once(cx, x, 0).is_some()));
+                let holds = matches!(&t, Tm::PrimApp(_, xs, _) if xs.iter().any(|x| self.holds_once(cx, x, 0).is_some()));
                 let io = if holds { self.g.well_known.io_once } else { self.g.well_known.io };
                 (t, self.ty_val(io, vec![unit]))
             }
@@ -745,7 +745,7 @@ impl Elab {
                 if !self.unify_at(cx, &int, &xty, x.span, "this expression") {
                     return (Tm::Error, int);
                 }
-                (Tm::PrimApp(Prim::Neg, vec![t]), self.neg_type(&xty))
+                (Tm::PrimApp(Prim::Neg, vec![t], crate::core::Pos::NONE), self.neg_type(&xty))
             }
             ExprKind::OpRef(op) => {
                 let a = format!("$a{}", cx.lvl());
@@ -794,7 +794,7 @@ impl Elab {
                 let text = format!("{} < len {}", self.src_text(i.span), self.src_text(a.span));
                 self.oblige(cx, e.span, ObKind::Index, text, goal, None);
                 let et = quote(&self.g, cx.lvl(), &elem);
-                (Tm::PrimApp(Prim::Index, vec![at, it, et]), elem)
+                (Tm::PrimApp(Prim::Index, vec![at, it, et], crate::core::Pos::new(e.span)), elem)
             }
             ExprKind::Lambda(pats, body) => {
                 // Infer a lambda: parameter types are unknowns.
@@ -910,7 +910,7 @@ impl Elab {
                         self.pending_par.push((cx.clone(), c.clone(), it.span));
                     }
                 }
-                (Tm::PrimApp(Prim::Par, vec![t]), ty)
+                (Tm::PrimApp(Prim::Par, vec![t], crate::core::Pos::NONE), ty)
             }
             ExprKind::Auto | ExprKind::Admit => match self.proof_goal.clone() {
                 // In a proof: `auto` proves the goal from the facts in scope; `admit` assumes it (#547).
@@ -1374,7 +1374,7 @@ impl Elab {
                         lit: None,
                         site: None,
                     });
-                    let r = (Tm::PrimApp(Prim::Len, vec![at, ty_tm]), self.nat());
+                    let r = (Tm::PrimApp(Prim::Len, vec![at, ty_tm], crate::core::Pos::NONE), self.nat());
                     return self.apply_rest(cx, r, &args[1..], e.span);
                 }
             }
@@ -2446,10 +2446,10 @@ impl Elab {
         let a: Vec<Tm> = theirs.iter().map(|t| quote(&self.g, lvl, &eval(&self.g, &there_env, t))).collect();
         let b: Vec<Tm> = mine.iter().map(|t| quote(&self.g, lvl, &eval(&self.g, &here_env, t))).collect();
         // (a1, …) < (b1, …): a1 < b1, or a1 == b1 and the rest is smaller.
-        let mut goal = Tm::PrimApp(Prim::Lt, vec![a[a.len() - 1].clone(), b[b.len() - 1].clone()]);
+        let mut goal = Tm::PrimApp(Prim::Lt, vec![a[a.len() - 1].clone(), b[b.len() - 1].clone()], crate::core::Pos::NONE);
         for k in (0..a.len() - 1).rev() {
-            let lt = Tm::PrimApp(Prim::Lt, vec![a[k].clone(), b[k].clone()]);
-            let eq = Tm::PrimApp(Prim::Eq, vec![a[k].clone(), b[k].clone()]);
+            let lt = Tm::PrimApp(Prim::Lt, vec![a[k].clone(), b[k].clone()], crate::core::Pos::NONE);
+            let eq = Tm::PrimApp(Prim::Eq, vec![a[k].clone(), b[k].clone()], crate::core::Pos::NONE);
             let rest = self.if_tm(eq, goal, self.bool_lit(false));
             goal = self.if_tm(lt, self.bool_lit(true), rest);
         }
@@ -2524,7 +2524,7 @@ impl Elab {
             body = Tm::Pi(n, Mult::Many, Icit::Expl, Rc::new(ty), Rc::new(body), false);
         }
         let bound = crate::core::Bound::new(&self.cur, vs.iter().map(|v| v.span.start).collect());
-        (Tm::PrimApp(Prim::Forall(bound), vec![body]), b)
+        (Tm::PrimApp(Prim::Forall(bound), vec![body], crate::core::Pos::NONE), b)
     }
 
     /// `have h a b …` for a named precondition `h` (#632), or a lemma `h`
@@ -2575,7 +2575,7 @@ impl Elab {
 
     fn fill_forall(&mut self, cx: &mut Cx, t: &Tm, args: &mut Vec<&Expr>, unfilled: &mut bool) -> Tm {
         match t {
-            Tm::PrimApp(Prim::Forall(_), xs) if xs.len() == 1 => {
+            Tm::PrimApp(Prim::Forall(_), xs, _) if xs.len() == 1 => {
                 let mut v = self.eval(cx, &xs[0]);
                 loop {
                     match self.force(&v) {
@@ -2623,7 +2623,7 @@ impl Elab {
     /// variables bound in `cx` and its premises assumed: what remains to
     /// prove (#635).
     pub fn intro_forall(&mut self, cx: &mut Cx, t: &Tm, v: Val) -> Val {
-        let Tm::PrimApp(Prim::Forall(_), xs) = t else { return v };
+        let Tm::PrimApp(Prim::Forall(_), xs, _) = t else { return v };
         let [pi] = xs.as_slice() else { return v };
         let mut body = pi.clone();
         while let Tm::Pi(name, _, _, dom, b, _) = &body {
@@ -2780,7 +2780,7 @@ impl Elab {
         // A `forall` anywhere in the conclusion (#912): `fill_forall` finds
         // those in its positive places.
         fn has_forall(t: &Tm) -> bool {
-            matches!(t, Tm::PrimApp(Prim::Forall(_), _)) || t.any_sub(|x, _| has_forall(x))
+            matches!(t, Tm::PrimApp(Prim::Forall(_), _, _)) || t.any_sub(|x, _| has_forall(x))
         }
         let n = spec.n_binders - spec.n_implicit - spec.inner.len();
         if spec.ensures.is_none() || spine.len() <= n {
@@ -3617,7 +3617,7 @@ impl Elab {
                     let f = Tm::App(Rc::new(site.head), Rc::new(lt), Icit::Expl, Mult::Many, pos);
                     return (Tm::App(Rc::new(f), Rc::new(rt), Icit::Expl, Mult::Many, pos), result);
                 }
-                (Tm::PrimApp(prim, args), result)
+                (Tm::PrimApp(prim, args, crate::core::Pos::new(span)), result)
             }
         }
     }
@@ -4366,7 +4366,7 @@ impl Elab {
                     if args.iter().any(|a| uses(a)) {
                         return None;
                     }
-                    return Some(Tm::PrimApp(Prim::Eq, vec![Tm::Var(d), (***a).clone()]));
+                    return Some(Tm::PrimApp(Prim::Eq, vec![Tm::Var(d), (***a).clone()], crate::core::Pos::NONE));
                 }
                 if uses(t) { None } else { Some(self.bool_lit(false)) }
             }
@@ -4384,7 +4384,7 @@ impl Elab {
             let falsy = |b: &Tm| matches!(b, Tm::ConApp(c, v) if Some(*c) == self.g.well_known.false_con && v.is_empty());
             let live: Vec<&(ConId, usize, Tm)> = ct.branches.iter().filter(|b| !falsy(&b.2)).collect();
             let only = ct.lits.iter().all(|b| falsy(&b.1)) && ct.default.as_ref().is_none_or(falsy);
-            if let ([(c, 1, Tm::PrimApp(Prim::Eq, xs))], true, Tm::Var(1)) = (&live[..], only, &**s) {
+            if let ([(c, 1, Tm::PrimApp(Prim::Eq, xs, _))], true, Tm::Var(1)) = (&live[..], only, &**s) {
                 if matches!(&xs[..], [Tm::Var(1), Tm::Var(0)]) {
                     if let Val::TyCon(id, params) = self.force(lty) {
                         if id == self.g.cons[c.0 as usize].ty && params.len() == self.g.arity_ty(id) {
@@ -4597,7 +4597,7 @@ impl Elab {
         for (n, _) in w.binds.iter().rev() {
             lam = Tm::Lam(Rc::from(n.name.as_str()), Mult::Many, Icit::Expl, Rc::new(lam));
         }
-        Tm::PrimApp(Prim::When, vec![st, Tm::Tuple(cowns), lam])
+        Tm::PrimApp(Prim::When, vec![st, Tm::Tuple(cowns), lam], crate::core::Pos::NONE)
     }
 }
 

@@ -1,9 +1,8 @@
 module failing_let_staged
 
-# A `let` whose value is a call that fails when compiling stays a `let` in a
-# function a known argument is put into: it is computed when the function
-# is called, before its action runs, so the runtime error comes first and
-# `after` is never printed.
+# A `let` whose value is a call that fails when compiling, in a function a
+# known argument is put into: an error when the program is compiled (SPEC
+# §8.9), so nothing runs.
 
 import std.system (System, ExitCode)
 import std.io (Io)

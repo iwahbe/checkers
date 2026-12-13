@@ -519,7 +519,7 @@ impl KnownCache {
                 tok(out, "f");
                 con(self, *c, out, items)?;
             }
-            Ir::Prim(op, xs, flag) => {
+            Ir::Prim(op, xs, flag, _) => {
                 tok(out, &format!("R{}", xs.len()));
                 tok(out, &format!("{op:?}"));
                 tok(out, if *flag { "1" } else { "0" });
@@ -600,7 +600,7 @@ impl KnownCache {
             }
             Ir::Tuple(xs) => list(self, xs, out, items)?,
             Ir::At(_, x) => self.ir_text(p, x, out, items)?,
-            Ir::Prim(op, xs, nat) => {
+            Ir::Prim(op, xs, nat, _) => {
                 write!(out, "{op:?}{nat}").unwrap();
                 list(self, xs, out, items)?;
             }
@@ -1057,7 +1057,7 @@ impl KnownCache {
                     self.write_tm(g, t, out)?;
                 }
             }
-            Tm::PrimApp(op, ts) => {
+            Tm::PrimApp(op, ts, _) => {
                 let name = match op {
                     Prim::Builtin(n) => format!("B{}", escape(n)),
                     // Where its variables are bound isn't part of the term.
@@ -1176,7 +1176,7 @@ impl KnownCache {
                         } else {
                             prim_named(name)?
                         };
-                        Tm::PrimApp(op, many(self, count(rest)?, toks)?)
+                        Tm::PrimApp(op, many(self, count(rest)?, toks)?, crate::core::Pos::NONE)
                     }
                     "S" => {
                         let (nb, nl, nd) = (count(rest)?, count(toks.next()?)?, toks.next()? == "1");
@@ -1371,7 +1371,7 @@ fn read_ir<'t>(g: &Globals, names: &ByName, toks: &mut dyn Iterator<Item = &'t s
                         "1" => true,
                         _ => return None,
                     };
-                    Ir::Prim(op, many(count(rest)?, toks, items)?, flag)
+                    Ir::Prim(op, many(count(rest)?, toks, items)?, flag, crate::core::Pos::NONE)
                 }
                 "P" => Ir::Par(many(count(rest)?, toks, items)?),
                 "S" => {

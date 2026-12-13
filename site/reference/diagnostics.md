@@ -45,7 +45,6 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0127` | `<-` outside a `do` block |
 | `E0128` | a `do` block that ends with a bind |
 | `E0129` | a declaration both `export` and `internal` |
-| `E0130` | `comptime` before a type: it isn't a keyword, as what is known when compiling is computed then without it ([Staging](staging.md)) |
 
 ## Names and types
 
@@ -84,6 +83,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0261` | a `check` stopped with a run-time error |
 | `E0262` | a refinement gained through a type argument of an existing value (`List Int` as `List Nat`) |
 | `E0263` | `==` or `!=` on values that may not compare: functions, values that may contain them, a type without `Eq` |
+| `E0273` | an operation that fails when it runs, its values known when compiling (possible only in a program that relies on an `admit`) |
 | `E0280` | an instance of something that isn't a class |
 | `E0281` | an instance for a type that isn't a type constructor applied to distinct variables |
 | `E0282` | an instance outside the package of its class and of its types (or with a type variable before its package's type) |

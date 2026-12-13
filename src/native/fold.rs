@@ -99,11 +99,29 @@ pub struct Folder<'g> {
     pure: HashMap<DefId, Result<(), Kept>>,
     /// The operations kept in the code folded last: each node, and why.
     pub kept: Vec<(Arc<Ir>, Kept)>,
+    /// The definition whose code is being folded (`here`), then those whose
+    /// code was put into it (`Ir::At`), innermost last.
+    owners: Vec<Option<DefId>>,
+    /// The operations found to fail when they run (§8.9 *Failures*): the
+    /// definition whose code each is, where it is written, and the runtime
+    /// error.
+    pub failed: Vec<Failed>,
+}
+
+/// An operation found to fail when it runs, its values known when compiling
+/// (§8.9 *Failures*): the definition whose code it is, where it is written
+/// (an operation the type checker wrote has no place), and the runtime
+/// error.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Failed {
+    pub owner: Option<DefId>,
+    pub at: Option<crate::source::Span>,
+    pub why: String,
 }
 
 impl<'g> Folder<'g> {
     pub fn new(g: &'g Globals) -> Folder<'g> {
-        Folder { g, ev: None, memo: HashMap::new(), disk: Default::default(), pure: HashMap::new(), kept: Vec::new() }
+        Folder { g, ev: None, memo: HashMap::new(), disk: Default::default(), pure: HashMap::new(), kept: Vec::new(), owners: Vec::new(), failed: Vec::new() }
     }
 
     /// `ir` folded, for a program whose copies are `specs`. A call of a
@@ -113,7 +131,14 @@ impl<'g> Folder<'g> {
     /// each definition's function takes, so that a call with more is that
     /// call, then its value applied to the rest.
     pub fn fold_def(&mut self, ir: &Arc<Ir>, specs: &RefCell<Specs>, copy: &mut CopyFn, arity: &ArityFn) -> Arc<Ir> {
+        self.fold_def_of(None, ir, specs, copy, arity)
+    }
+
+    /// `fold_def`, of code of definition `here`: a failing operation in it
+    /// (`failed`) is that definition's, unless code of another was put there.
+    pub fn fold_def_of(&mut self, here: Option<DefId>, ir: &Arc<Ir>, specs: &RefCell<Specs>, copy: &mut CopyFn, arity: &ArityFn) -> Arc<Ir> {
         self.kept.clear();
+        self.owners = vec![here];
         if let Some(ev) = &mut self.ev {
             ev.mirror(&specs.borrow());
         }
@@ -126,7 +151,9 @@ impl<'g> Folder<'g> {
             Ir::Var(_) | Ir::Global(_) | Ir::Erased | Ir::Lit(_) | Ir::ConFn(_) | Ir::Fail(_) | Ir::Static(..) => ir.clone(),
             Ir::Lam(o, b) => Arc::new(Ir::Lam(*o, self.fold(b, specs))),
             Ir::At(o, x) => {
+                self.owners.push(*o);
                 let x = self.fold(x, specs);
+                self.owners.pop();
                 // Static data can't fail: it has no error to name.
                 if is_static(g, &x) {
                     return x;
@@ -167,10 +194,10 @@ impl<'g> Folder<'g> {
                 let default = c.default.as_ref().map(|d| self.fold(d, specs));
                 Arc::new(Ir::Case(s, Arc::new(IrCase { branches, lits, default })))
             }
-            Ir::Prim(op, args, nat) => {
+            Ir::Prim(op, args, nat, pos) => {
                 let args: Vec<Arc<Ir>> = args.iter().map(|a| self.fold(a, specs)).collect();
-                let node = Arc::new(Ir::Prim(*op, args, *nat));
-                let Ir::Prim(_, args, _) = &*node else { unreachable!() };
+                let node = Arc::new(Ir::Prim(*op, args, *nat, *pos));
+                let Ir::Prim(_, args, _, _) = &*node else { unreachable!() };
                 if !foldable_op(*op) || !args.iter().all(|a| is_static(g, a)) {
                     return node;
                 }
@@ -178,6 +205,9 @@ impl<'g> Folder<'g> {
                     Some(r) => r,
                     None => self.run(&node, &specs.specs.borrow()),
                 };
+                if let Err(Kept::Fails(why)) = &r {
+                    self.failing(pos.span(), why);
+                }
                 self.settle(node, r)
             }
             Ir::Call(h, args) => {
@@ -243,7 +273,24 @@ impl<'g> Folder<'g> {
                 Ok(()) => self.run(&node, &specs.specs.borrow()),
             },
         };
+        if let Err(Kept::Fails(why)) = &r {
+            self.failing(None, why);
+        }
         self.settle(node, r)
+    }
+
+    /// A failure found where an operation runs (`failed`), unless it is only
+    /// the work limit a development build gives a value (§8.9), which isn't
+    /// the program's.
+    fn failing(&mut self, at: Option<crate::source::Span>, why: &str) {
+        if why.contains(checkers_rt::prog::WORK_LIMIT) {
+            return;
+        }
+        let owner = self.owners.iter().rev().flatten().next().copied();
+        let f = Failed { owner, at, why: why.to_string() };
+        if !self.failed.contains(&f) {
+            self.failed.push(f);
+        }
     }
 
     /// `node`'s value where it has one, else `node`, kept.
@@ -369,7 +416,7 @@ fn over_applied(h: &Ir, n: usize, arity: &ArityFn) -> Option<usize> {
 
 /// Does `t` wait on a cown (`when`)?
 fn waits(t: &Tm) -> bool {
-    matches!(t, Tm::PrimApp(crate::core::Prim::When, _)) || t.any_sub(|x, _| waits(x))
+    matches!(t, Tm::PrimApp(crate::core::Prim::When, _, _)) || t.any_sub(|x, _| waits(x))
 }
 
 /// Primitives computed when compiling: all but running in parallel,
@@ -564,7 +611,7 @@ fn arith(g: &Globals, op: Op, args: &[Arc<Ir>], nat: bool) -> Option<Result<Arc<
             let (a, b) = (num(a)?, num(b)?);
             match op {
                 Op::Add => n(a.checked_add(b)),
-                Op::Sub if nat && a < b => Some(Err(Kept::Fails("`Nat` subtraction below zero".into()))),
+                Op::Sub if nat && a < b => Some(Err(Kept::Fails(format!("`-` on `Nat` would go below zero ({a} - {b})")))),
                 Op::Sub => n(a.checked_sub(b)),
                 Op::Mul => n(a.checked_mul(b)),
                 Op::Eq => boolean(a == b),
@@ -631,7 +678,7 @@ fn write_key(ir: &Ir, out: &mut String) -> bool {
             out.push(')');
         }
         Ir::At(_, x) => return write_key(x, out),
-        Ir::Prim(op, xs, nat) => {
+        Ir::Prim(op, xs, nat, _) => {
             write!(out, "{op:?}{nat}(").unwrap();
             for x in xs {
                 if !write_key(x, out) {
@@ -776,7 +823,7 @@ pub fn residuals<'i>(g: &Globals, ir: &'i Ir, kept: &[(Arc<Ir>, Kept)], arity: &
     let mut stack = vec![ir];
     while let Some(x) = stack.pop() {
         let operation = match x {
-            Ir::Prim(op, args, _) => foldable_op(*op) && args.iter().all(|a| is_static(g, a)),
+            Ir::Prim(op, args, _, _) => foldable_op(*op) && args.iter().all(|a| is_static(g, a)),
             // A builtin that runs only when the program does is never computed.
             Ir::Call(h, args) => {
                 let computed = match &**h {
@@ -816,7 +863,7 @@ pub fn describe(g: &Globals, specs: Option<&crate::native::spec::Specs>, ir: &Ir
         _ => "…".to_string(),
     };
     match ir {
-        Ir::Prim(op, args, _) => {
+        Ir::Prim(op, args, _, _) => {
             let sym = match op {
                 Op::Add => "+",
                 Op::Sub => "-",
