@@ -171,8 +171,8 @@ fn kept_program file release -> r : file~Bytes, release~Bool, r~(Bytes, Bytes)
     (kept, kept ++ b"/" ++ stem)
 
 partial fn build_and_run file args threads release flags c -> code : file~Bytes, args~List Bytes,
-                                                                      threads~Option Bytes, release~Bool,
-                                                                      flags~List Bytes, c~Caps, code~Io ExitCode
+                                                                     threads~Option Bytes, release~Bool,
+                                                                     flags~List Bytes, c~Caps, code~Io ExitCode
     let (dir, exe) = kept_program file release
     let options = if release then [b"--release"] else []
     do
