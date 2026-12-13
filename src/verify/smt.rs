@@ -392,11 +392,12 @@ pub struct Focus {
 }
 
 impl Focus {
-    /// Reflect the definitions `terms` mention, and with `reach` the ones
-    /// their bodies reach that can't recurse (a function given a closed
-    /// lambda, copied for it), which Z3 unfolds only finitely; leave the rest
-    /// uninterpreted. `None` if that is all or none of them.
-    fn mentioned_in(&self, terms: &str, reach: bool) -> Option<String> {
+    /// Reflect the definitions `terms` mention but those of the functions
+    /// `except` names, and with `reach` the ones their bodies reach that
+    /// can't recurse (a function given a closed lambda, copied for it),
+    /// which Z3 unfolds only finitely; leave the rest uninterpreted. `None`
+    /// if that is all or none of them.
+    fn mentioned_in(&self, terms: &str, reach: bool, except: &BTreeSet<String>) -> Option<String> {
         let index: HashMap<&str, usize> = self.group.iter().enumerate().map(|(k, g)| (g.0.trim_matches('|'), k)).collect();
         let calls: Vec<BTreeSet<usize>> =
             self.group.iter().map(|g| symbols(&g.2).filter_map(|n| index.get(n).copied()).collect()).collect();
@@ -414,7 +415,7 @@ impl Focus {
             }
             false
         };
-        let mut on_set: BTreeSet<usize> = symbols(terms).filter_map(|n| index.get(n).copied()).collect();
+        let mut on_set: BTreeSet<usize> = symbols(terms).filter(|n| !except.contains(*n)).filter_map(|n| index.get(n).copied()).collect();
         let mut stack: Vec<usize> = if reach { on_set.iter().copied().collect() } else { Vec::new() };
         while let Some(k) = stack.pop() {
             for &j in &calls[k] {
@@ -1116,6 +1117,14 @@ pub struct Query {
     /// a definition's body, and searches until its limit; without them it
     /// mostly answers either way.
     pub facts_lean: Option<String>,
+    /// `focused` without the definitions of the functions whose results
+    /// the facts in scope give (`given_by`): weaker again. Z3 unfolds a
+    /// function the goal applies even where a fact gives its result there,
+    /// as the goal's argument is the fact's only through an equation
+    /// between sequences, and each unfolding splits on its sequence
+    /// argument without end: whether it finds the proof first depends on
+    /// its random seed. Without the definition, the facts are all it has.
+    pub given: Option<String>,
     /// Only the definitions the goal mentions reflected, without the
     /// quantified axioms: weaker again, and Z3 doesn't unfold functions
     /// whose results the facts in scope already give (M12).
@@ -1208,6 +1217,7 @@ impl Query {
         self.without_bodies = None;
         self.facts_only = None;
         self.facts_lean = None;
+        self.given = None;
         self.focused = None;
         self.premised = None;
     }
@@ -1224,7 +1234,7 @@ impl Query {
     /// Give back the room the texts were built with beyond their length.
     pub fn fit_texts(&mut self) {
         self.text.shrink_to_fit();
-        for t in [&mut self.no_tables, &mut self.lean, &mut self.without_axioms, &mut self.without_bodies, &mut self.facts_only, &mut self.facts_lean, &mut self.focused, &mut self.premised].into_iter().flatten() {
+        for t in [&mut self.no_tables, &mut self.lean, &mut self.without_axioms, &mut self.without_bodies, &mut self.facts_only, &mut self.facts_lean, &mut self.given, &mut self.focused, &mut self.premised].into_iter().flatten() {
             t.shrink_to_fit();
         }
     }
@@ -8411,8 +8421,10 @@ impl<'a> Builder<'a> {
         let facts_lean = reflected.then(|| format!("{}{decls}{}{lean_tail}", &text[..defs_at], &text[defs_end..split]));
         let with_defs = |d: String| format!("{}{d}{}{lean_tail}", &text[..defs_at], &text[defs_end..split]);
         // A `let`'s name mentions what its value does.
-        let focused = focus.mentioned_in(&self.with_let_values(&goal), false).map(with_defs);
-        let premised = focus.mentioned_in(&self.with_let_values(&facts.join("\n")), true).map(with_defs);
+        let goal_terms = self.with_let_values(&goal);
+        let focused = focus.mentioned_in(&goal_terms, false, &BTreeSet::new()).map(with_defs);
+        let given = focus.mentioned_in(&goal_terms, false, &given_by(&facts)).map(with_defs);
+        let premised = focus.mentioned_in(&self.with_let_values(&facts.join("\n")), true, &BTreeSet::new()).map(with_defs);
         // Tables' elements go only in the full query: the weaker ones first
         // try without them, and most proofs about a table need only its
         // length (#638), the first one too (`lean`).
@@ -8434,12 +8446,12 @@ impl<'a> Builder<'a> {
         let doms: Vec<&str> = self.doms.keys().map(String::as_str).collect();
         let lone = |t: String| unguarded_doms(&t, &doms).unwrap_or(t);
         let (text, no_tables, lean, without_axioms, without_bodies) = (lone(text), no_tables.map(lone), lean.map(lone), without_axioms.map(lone), without_bodies.map(lone));
-        let (facts_only, facts_lean, focused, premised) = (facts_only.map(lone), facts_lean.map(lone), focused.map(lone), premised.map(lone));
+        let (facts_only, facts_lean, given, focused, premised) = (facts_only.map(lone), facts_lean.map(lone), given.map(lone), focused.map(lone), premised.map(lone));
         let lemmas: Vec<String> = self.lemmas.iter().filter_map(|k| self.axioms.get(k)).map(|a| format!("(assert {a})\n")).collect();
         let mut model_defs: Vec<(String, String)> =
             self.model_defs.iter().filter_map(|(f, d)| Some((format!("{}\n", self.funs.get(f)?), format!("{d}\n")))).collect();
         let (mut text, mut no_tables, mut lean, mut without_axioms, mut without_bodies) = (text, no_tables, lean, without_axioms, without_bodies);
-        let (mut facts_only, mut facts_lean, mut focused, mut premised, mut lemmas) = (facts_only, facts_lean, focused, premised, lemmas);
+        let (mut facts_only, mut facts_lean, mut given, mut focused, mut premised, mut lemmas) = (facts_only, facts_lean, given, focused, premised, lemmas);
         // A table every text uses only through its length and elements is
         // given as those (`Indexed`): the same facts, without a sequence for
         // Z3 to build a model of.
@@ -8452,7 +8464,7 @@ impl<'a> Builder<'a> {
         });
         for ix in &indexed {
             let mut texts: Vec<&mut String> = vec![&mut text];
-            texts.extend([&mut no_tables, &mut lean, &mut without_axioms, &mut without_bodies, &mut facts_only, &mut facts_lean, &mut focused, &mut premised].into_iter().flatten());
+            texts.extend([&mut no_tables, &mut lean, &mut without_axioms, &mut without_bodies, &mut facts_only, &mut facts_lean, &mut given, &mut focused, &mut premised].into_iter().flatten());
             texts.extend(lemmas.iter_mut());
             texts.extend(model_defs.iter_mut().flat_map(|(l, d)| [l, d]));
             let Some(rewritten) = texts.iter().map(|t| ix.rewrite(t)).collect::<Option<Vec<String>>>() else { continue };
@@ -8463,7 +8475,7 @@ impl<'a> Builder<'a> {
         // Each text Z3 is given declares the instances it needs.
         let sorted = |t: &mut String| *t = with_inst_sorts(t, sorts_end, &inst_syms);
         sorted(&mut text);
-        [&mut no_tables, &mut lean, &mut without_axioms, &mut without_bodies, &mut facts_only, &mut facts_lean, &mut focused, &mut premised].into_iter().flatten().for_each(sorted);
+        [&mut no_tables, &mut lean, &mut without_axioms, &mut without_bodies, &mut facts_only, &mut facts_lean, &mut given, &mut focused, &mut premised].into_iter().flatten().for_each(sorted);
         Ok(Query {
             sorts_end,
             inst_syms,
@@ -8476,6 +8488,7 @@ impl<'a> Builder<'a> {
             without_bodies,
             facts_only,
             facts_lean,
+            given,
             focused,
             premised,
             dropped,
@@ -8488,6 +8501,38 @@ impl<'a> Builder<'a> {
             array_vars: self.array_vars,
         })
     }
+}
+
+/// The functions whose results the facts give: those one side of an
+/// equation among them applies, the fact itself or one of its conjuncts.
+/// Their names, without the bars.
+fn given_by(facts: &[String]) -> BTreeSet<String> {
+    fn walk(x: &Sx, out: &mut BTreeSet<String>) {
+        let Sx::List(items) = x else { return };
+        match items.first() {
+            Some(Sx::Atom(a)) if a == "!" && items.len() > 1 => walk(&items[1], out),
+            Some(Sx::Atom(a)) if a == "and" => items[1..].iter().for_each(|y| walk(y, out)),
+            Some(Sx::Atom(a)) if a == "=" && items.len() == 3 => {
+                for side in &items[1..] {
+                    if let Sx::List(app) = side {
+                        if let Some(Sx::Atom(f)) = app.first() {
+                            if f.starts_with('|') {
+                                out.insert(f.trim_matches('|').to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = BTreeSet::new();
+    for f in facts {
+        for x in super::parse_sx(f) {
+            walk(&x, &mut out);
+        }
+    }
+    out
 }
 
 /// The fact `a` without the memberships of functions it assumes (§7.2):
@@ -9112,7 +9157,7 @@ fn push_app(h: &Tm, args: &[(Tm, Mult)]) -> Tm {
 
 #[cfg(test)]
 mod tests {
-    use super::unguarded_doms;
+    use super::{given_by, unguarded_doms};
 
     const P: &str = "|in-#Array.0123456789abcdef|";
 
@@ -9140,5 +9185,31 @@ mod tests {
         }
         let goal = format!("(declare-fun {P} ((Seq Int)) Bool)\n(assert ({P} ys))\n(assert (not ({P} ys)))\n(check-sat)\n");
         assert!(unguarded_doms(&goal, &[P]).is_none());
+    }
+
+    #[test]
+    fn functions_given_by_equations() {
+        let facts = [
+            "(= (|#m.lex| (seq.++ (seq.unit 44) |#zs#8|) |#total#2|) (|#m.More| |#e#5| (|#m.lex| |#zs#8| |#total#2|)))".to_string(),
+            "(! (= |#d#3| (|#m.nested| |#d#3| |#m.Comma|)) :named |fact.1|)".to_string(),
+            "(and (>= |#d#3| 0) (= (|#m.width| |#x#1|) 3))".to_string(),
+        ];
+        let given: Vec<String> = given_by(&facts).into_iter().collect();
+        assert_eq!(given, ["#m.More", "#m.lex", "#m.nested", "#m.width"]);
+    }
+
+    #[test]
+    fn functions_not_given() {
+        // Under an implication, a negation or a quantifier, an equation
+        // doesn't give a result; nor does a call that isn't an equation's
+        // side.
+        let facts = [
+            "(=> (>= |#d#3| 0) (= (|#m.lex| |#xs#1| 0) |#m.End|))".to_string(),
+            "(not (= (|#m.lex| |#xs#1| 0) |#m.End|))".to_string(),
+            "(forall ((x Int)) (= (|#m.depth| x) 0))".to_string(),
+            "(= (+ (|#m.width| |#x#1|) 1) 3)".to_string(),
+            "(|#m.delimits| |#post#1|)".to_string(),
+        ];
+        assert!(given_by(&facts).is_empty());
     }
 }
