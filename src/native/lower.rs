@@ -675,6 +675,12 @@ pub struct Program {
     pub reach: HashMap<u32, Arc<std::collections::HashSet<u32>>>,
     /// Each definition's code after `inline`, as far as computed.
     pub inlined: HashMap<u32, Arc<Ir>>,
+    /// The code of each copy put in place of a call (`spec::runs_in_place`)
+    /// so far: its small functions inlined, as in another definition's code,
+    /// so the functions of its recursion stay calls, which get copies.
+    pub in_place: HashMap<u32, Arc<Ir>>,
+    /// Each definition's code as `in_place`'s inlining rewrites it.
+    pub in_place_inlined: HashMap<u32, Arc<Ir>>,
     /// Definitions given a function and not lowered yet.
     pub wanted: Vec<u32>,
     /// Functions' copies specialized to known instances' dictionaries
@@ -794,6 +800,8 @@ impl Program {
             debug: None,
             reach: HashMap::new(),
             inlined: HashMap::new(),
+            in_place: HashMap::new(),
+            in_place_inlined: HashMap::new(),
             wanted: Vec::new(),
             workers: HashMap::new(),
             borrowed: HashMap::new(),
@@ -1149,18 +1157,39 @@ impl Lowerer<'_, '_> {
         // A call passing static data that folding found gets its copy
         // (`spec::specialize_folded`), whose code is added here and folded
         // when it is lowered in turn.
+        // A call that gets no copy may run the code of the copy it calls in
+        // its place (`spec::runs_in_place`): that code with small functions
+        // inlined, as it is lowered.
         let mut made = Vec::new();
         let out = {
-            let (code, specs, defs) = (&self.p.code, &self.p.specs, &self.p.defs);
+            let p = &mut *self.p;
+            let (code, specs, defs) = (&p.code, &p.specs, &p.defs);
+            let (reach, done, in_place) = (&mut p.reach, &mut p.in_place_inlined, &mut p.in_place);
             let arity = |d: u32| code_arity(code, defs, d);
             let mut measure = |ir: Arc<Ir>| {
-                let out = measures.fold_def(&ir, specs, &mut |_, _| None, &arity);
+                let out = measures.fold_def(&ir, specs, &mut |_, _, _| None, &arity);
                 crate::native::spec::nats(&out)
             };
-            let mut copy = |h: u32, args: &[Arc<Ir>]| {
-                let r = crate::native::spec::specialize_folded(g, specs, code, d, h, args, &|a| crate::native::fold::is_static(g, a), &crate::native::fold::key, &mut measure);
-                made.extend(r.as_ref().map(|(c, _)| c.0));
-                r
+            let mut copy = |h: u32, args: &[Arc<Ir>], active: &[u32]| {
+                use crate::native::fold::Copied;
+                if let Some((c, rest)) = crate::native::spec::specialize_folded(g, specs, code, d, h, args, &|a| crate::native::fold::is_static(g, a), &crate::native::fold::key, &mut measure) {
+                    made.push(c.0);
+                    return Some(Copied::Copy(c, rest));
+                }
+                let data = args.iter().any(|a| !matches!(**a, Ir::Erased) && crate::native::fold::is_static(g, a));
+                if !data || !crate::native::spec::runs_in_place(specs, d, h, active) {
+                    return None;
+                }
+                let t = specs.borrow();
+                if let Some(body) = in_place.get(&h) {
+                    return Some(Copied::InPlace(body.clone(), t.owner(h)));
+                }
+                let (owner, origin) = (|d: u32| t.owner(d), |d: u32| t.origin(d));
+                let arity = |d: u32| builtin_arity(defs, d);
+                let mut i = crate::native::inline::Inliner { code, reach: &mut *reach, done: &mut *done, owner: &owner, arity: &arity, origin: &origin, active: Vec::new(), cycles: false };
+                let body = Arc::new(i.program(code.get(&h)?, t.owner(h)));
+                in_place.insert(h, body.clone());
+                Some(Copied::InPlace(body, t.owner(h)))
             };
             folder.fold_def_of(owner, &ir, specs, &mut copy, &arity)
         };
@@ -1204,7 +1233,7 @@ impl Lowerer<'_, '_> {
         let origin = |d: u32| specs.origin(d);
         let defs = &p.defs;
         let arity = |d: u32| builtin_arity(defs, d);
-        f(&mut crate::native::inline::Inliner { code: &p.code, reach: &mut p.reach, done: &mut p.inlined, owner: &owner, arity: &arity, origin: &origin, active: Vec::new() })
+        f(&mut crate::native::inline::Inliner { code: &p.code, reach: &mut p.reach, done: &mut p.inlined, owner: &owner, arity: &arity, origin: &origin, active: Vec::new(), cycles: true })
     }
 
     fn float_in(&self, ir: &Ir) -> Ir {

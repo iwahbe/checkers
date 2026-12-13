@@ -82,6 +82,11 @@ pub struct Inliner<'a> {
     /// call and rewritten again, outermost first: none is inlined inside
     /// its own code, so inlining ends.
     pub active: Vec<u32>,
+    /// Whether a function of a cycle may be inlined at all (into a function
+    /// of its cycle). Not in code put in place of a call of a copy
+    /// (`spec::runs_in_place`), where the functions of the recursion stay
+    /// calls, so that the values known there reach their copies.
+    pub cycles: bool,
 }
 
 impl Inliner<'_> {
@@ -188,6 +193,9 @@ impl Inliner<'_> {
         }
         let reach = self.reach(f.0);
         let cycle = reach.contains(&f.0);
+        if cycle && !self.cycles {
+            return None;
+        }
         // A function that calls itself is put into its own code only once;
         // one that doesn't may be, where its argument's code calls it again
         // (a chain of `bind`s, each in the continuation of the one before).
@@ -1057,13 +1065,13 @@ mod tests {
         let code = HashMap::new();
         let mut rec = HashMap::new();
         let mut done = HashMap::new();
-        Inliner { code: &code, reach: &mut rec, done: &mut done, owner: &|d| Some(DefId(d)), arity: &|_| None, origin: &|d| d, active: Vec::new() }.program(ir, None)
+        Inliner { code: &code, reach: &mut rec, done: &mut done, owner: &|d| Some(DefId(d)), arity: &|_| None, origin: &|d| d, active: Vec::new(), cycles: true }.program(ir, None)
     }
 
     fn run_with(code: &HashMap<u32, Arc<Ir>>, ir: &Ir) -> Ir {
         let mut rec = HashMap::new();
         let mut done = HashMap::new();
-        Inliner { code, reach: &mut rec, done: &mut done, owner: &|d| Some(DefId(d)), arity: &|_| None, origin: &|d| d, active: Vec::new() }.program(ir, None)
+        Inliner { code, reach: &mut rec, done: &mut done, owner: &|d| Some(DefId(d)), arity: &|_| None, origin: &|d| d, active: Vec::new(), cycles: true }.program(ir, None)
     }
 
     fn calls(ir: &Ir) -> usize {

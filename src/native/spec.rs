@@ -70,6 +70,13 @@
 //! the general function, a loop. A copy for a known instance's dictionary
 //! or a known function (`Body::Term`) is made at a step of recursion only
 //! if it is the same copy (memoized): those values don't end recursion.
+//! A copy made for a known function, called with static data that gets
+//! no copy of its own, runs its code in place of the call in a release
+//! build (`runs_in_place`), so the data reaches the calls in it of the
+//! function it was made for, whose copies decide the recursion: the copy of
+//! `bind` made for `act = sum lo h sched` is a step of `bind`'s recursion
+//! whose values (`sum`'s, put into the variables `act` captured) don't show
+//! it ends; in place, it calls `sum 1 2 sched`, a step of `sum`'s.
 //! `CHECKERS_NO_SPEC=1` turns specialization off, to measure it.
 
 use crate::core::{max_var, DefId, Globals, Mult, Tm};
@@ -104,6 +111,10 @@ pub struct Copy {
     /// The definition a runtime error in its code names: `of`, unless that
     /// is private to another package than the program's (`report`).
     pub owner: Option<DefId>,
+    /// Whether it is made for a known function (`Body::Term`): a call of it
+    /// passing static data that gets no copy of its own runs its code in
+    /// place (`runs_in_place`).
+    pub for_fn: bool,
 }
 
 /// A copy's code.
@@ -226,7 +237,7 @@ pub fn report(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId) -> DefId 
         return f;
     }
     let id = t.base + t.copies.len() as u32;
-    t.copies.push(Copy { of: f, body: Body::Term(body), parent: cx.here, label: String::new(), binders: (0..n).map(Some).collect(), owner });
+    t.copies.push(Copy { of: f, body: Body::Term(body), parent: cx.here, label: String::new(), binders: (0..n).map(Some).collect(), owner, for_fn: false });
     t.memo.insert(key, id);
     DefId(id)
 }
@@ -611,7 +622,8 @@ pub fn specialize(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId, args:
             // The parameters not put in, the variables' (`caps`), then those
             // after the first `k`.
             let binders = (0..k).filter(|j| !gone[*j]).map(Some).chain((0..m).map(|_| None)).chain((k..n).map(Some)).collect();
-            t.copies.push(Copy { of: f, body: Body::Term(put_in(&body, &picked, &kept, &gone, m)), parent: cx.here, label, binders, owner: named });
+            let for_fn = pick.iter().zip(args).any(|(p, (a, m))| p.is_some() && *m != Mult::Zero && !closed_dict(g, a));
+            t.copies.push(Copy { of: f, body: Body::Term(put_in(&body, &picked, &kept, &gone, m)), parent: cx.here, label, binders, owner: named, for_fn });
             t.memo.insert(key, id);
             id
         }
@@ -918,9 +930,34 @@ pub fn specialize_folded(
     };
     let code = Arc::new(put_in_code(body, &put));
     let owner = t.owner(h);
-    t.copies.push(Copy { of: DefId(of), body: Body::Folded { from: h, put, code }, parent: Some(here), label, binders, owner });
+    t.copies.push(Copy { of: DefId(of), body: Body::Folded { from: h, put, code }, parent: Some(here), label, binders, owner, for_fn: false });
     t.memo.insert(memo_key, id);
     Some((DefId(id), rest))
+}
+
+/// Whether a call of `h` passing static data, in the code of `here`, that
+/// gets no copy of its own (`specialize_folded`) runs `h`'s code in its
+/// place, in a release build: where `h` is a copy made for a known function
+/// (`bind` for `act = sum _ _ _`), so the static data reaches the calls in
+/// it of the function put in (`sum 1 2 sched`), whose own copies then
+/// decide how far the recursion unrolls. Never inside `h`'s own code: not
+/// where `here` is `h` or a copy of it, nor inside code of `h` put in place
+/// already (`active`), so this ends.
+pub fn runs_in_place(table: &std::cell::RefCell<Specs>, here: u32, h: u32, active: &[u32]) -> bool {
+    let t = table.borrow();
+    if off() || t.frozen || !t.for_values || t.limited || active.contains(&h) || !t.copy(h).is_some_and(|c| c.for_fn) {
+        return false;
+    }
+    let mut at = here;
+    loop {
+        if at == h {
+            return false;
+        }
+        match t.copy(at) {
+            Some(Copy { body: Body::Folded { from, .. }, .. }) => at = *from,
+            _ => return true,
+        }
+    }
 }
 
 /// Folds closed code that computes numbers (`measure_code`, `size_code`):
