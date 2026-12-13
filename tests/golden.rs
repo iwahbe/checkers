@@ -577,6 +577,9 @@ fn main() -> std::process::ExitCode {
     // process, proves it from scratch.
     let std_cache = RemovedDir(std::env::temp_dir().join(format!("checkers-golden-std-{}", std::process::id())));
     std::env::set_var("CHECKERS_STD_CACHE", &std_cache.0);
+    // Cranelift checks the code `ckc` gives it in every case (its IR
+    // verifier, off in users' builds).
+    std::env::set_var("CHECKERS_VERIFY_NATIVE", "1");
 
     let conclusion = libtest_mimic::run(&args, cases());
     if let Some(Ok(exe)) = TOOL.get() {

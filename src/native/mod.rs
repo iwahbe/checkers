@@ -198,7 +198,7 @@ pub fn failures(g: &Globals, roots: &[DefId]) -> Vec<fold::Failed> {
 
 fn prepare(g: &Globals, main: DefId, max_parts: usize) -> lower::Program {
     let mut p = lower::lower(g, main);
-    once::program(&mut p);
+    crate::phase::time("once", || once::program(&mut p));
     p.max_parts = max_parts;
     rc_new(g, &mut p);
     p
@@ -216,7 +216,20 @@ fn flags() -> Result<settings::Flags, String> {
     fb.set("is_pic", "true").map_err(|e| e.to_string())?;
     // Cranelift's tail calls rely on frame pointers.
     fb.set("preserve_frame_pointers", "true").map_err(|e| e.to_string())?;
+    fb.set("enable_verifier", verifier()).map_err(|e| e.to_string())?;
     Ok(settings::Flags::new(fb))
+}
+
+/// Whether Cranelift checks the code it is given (its IR verifier): in
+/// this crate's own tests (`CHECKERS_VERIFY_NATIVE=1`, which the golden
+/// tests set), not in users' builds, where it took a third of code
+/// generation's time.
+fn verifier() -> &'static str {
+    if cfg!(test) || std::env::var_os("CHECKERS_VERIFY_NATIVE").is_some() {
+        "true"
+    } else {
+        "false"
+    }
 }
 
 /// The most words a function returns in registers on this machine.
@@ -227,11 +240,15 @@ pub fn host_return_words() -> usize {
 
 /// Reference counting for the functions added since the last call.
 pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
-    let fields_of = |c: u32| g.cons[c as usize].fields.len();
     let from = p.rc_done;
+    crate::phase::time("tail recursion", || tailrec::program(&mut p.funcs, from, g.well_known.nil.map(|c| c.0)));
+    crate::phase::time("unboxing", || unbox::program(p, from));
+    crate::phase::time("reference counting", || rc_rest(g, p, from));
+}
+
+fn rc_rest(g: &Globals, p: &mut lower::Program, from: usize) {
+    let fields_of = |c: u32| g.cons[c as usize].fields.len();
     let steps = rc::steps();
-    tailrec::program(&mut p.funcs, from, g.well_known.nil.map(|c| c.0));
-    unbox::program(p, from);
     for f in &mut p.funcs[from..] {
         f.body = rc::forward_aliases(std::mem::replace(&mut f.body, lower::E::Erased));
     }
@@ -321,7 +338,7 @@ fn jit_module_with(instead: &[(&'static str, *const u8)]) -> cranelift_jit::JITM
 fn jit_builder() -> cranelift_jit::JITBuilder {
     // Cranelift's tail calls rely on frame pointers.
     cranelift_jit::JITBuilder::with_flags(
-        &[("opt_level", "speed"), ("preserve_frame_pointers", "true")],
+        &[("opt_level", "speed"), ("preserve_frame_pointers", "true"), ("enable_verifier", verifier())],
         cranelift_module::default_libcall_names(),
     )
     .expect("a JIT for this machine")
@@ -416,11 +433,12 @@ fn dump(e: &lower::E, d: usize) -> String {
 }
 
 /// Compile in memory and run `main` (`checkers run`): the exit code.
-pub fn run(g: &Globals, main: DefId, args: &[Vec<u8>], threads: usize) -> Result<i32, Vec<fold::Failed>> {
-    run_in(jit_module(), g, main, args, threads)
+/// `name`: the program's file, for `CHECKERS_PHASE_TIME`.
+pub fn run(g: &Globals, main: DefId, args: &[Vec<u8>], threads: usize, name: &str) -> Result<i32, Vec<fold::Failed>> {
+    run_in(jit_module(), g, main, args, threads, name)
 }
 
-fn run_in(module: cranelift_jit::JITModule, g: &Globals, main: DefId, args: &[Vec<u8>], threads: usize) -> Result<i32, Vec<fold::Failed>> {
+fn run_in(module: cranelift_jit::JITModule, g: &Globals, main: DefId, args: &[Vec<u8>], threads: usize, name: &str) -> Result<i32, Vec<fold::Failed>> {
     let p = prepare(g, main, host_return_words());
     // An operation found to fail when it runs is an error (§8.9), in a
     // program that relies on an `admit`: the program doesn't run. In one
@@ -437,17 +455,18 @@ fn run_in(module: cranelift_jit::JITModule, g: &Globals, main: DefId, args: &[Ve
     }
     let desc = descriptor(g, &p);
     let mut gen = codegen::Gen::importing_invoke(module, p, g);
-    gen.define_new();
+    crate::phase::time("code generation", || gen.define_new());
     let main_clo = gen.main_closure();
     let debug = gen.debug_table();
     let mut module = gen.m;
-    module.finalize_definitions().expect("finish native code");
+    crate::phase::time("code generation", || module.finalize_definitions().expect("finish native code"));
     let debug = match debug {
         Some(codegen::Placed::Word(x)) => x,
         Some(codegen::Placed::Data(d, o)) => module.get_finalized_data(d).0 as u64 + o as u64,
         None => 0,
     };
     let (clo, _) = module.get_finalized_data(main_clo);
+    crate::phase::report(name);
     let invoke = shared_invoke();
     let main_w = clo as u64;
     let owner = main.0;
@@ -500,9 +519,11 @@ pub fn object(g: &Globals, main: DefId, isa: std::sync::Arc<dyn cranelift_codege
         .map_err(|e| e.to_string())?;
     let module = cranelift_object::ObjectModule::new(ob);
     let mut gen = codegen::Gen::new(module, p, g);
-    gen.define_new();
-    gen.define_c_main(&desc);
-    Ok(gen.m.finish().emit().map_err(|e| e.to_string())?)
+    crate::phase::time("code generation", || {
+        gen.define_new();
+        gen.define_c_main(&desc);
+    });
+    Ok(crate::phase::time("object file", || gen.m.finish().emit().map_err(|e| e.to_string()))?)
 }
 
 /// Write an executable (`checkers build`).
@@ -515,14 +536,16 @@ pub fn build(g: &Globals, main: DefId, out: &std::path::Path) -> Result<(), Stop
     let lib = runtime_library().ok_or_else(|| {
         "the runtime library (libcheckers_rt.a) was not found next to `ckc`; set CHECKERS_RT_LIB to its path".to_string()
     })?;
-    let status = std::process::Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()))
-        .arg("-o")
-        .arg(out)
-        .arg(&obj)
-        .arg(&lib)
-        .args(SYSTEM_LIBS)
-        .status()
-        .map_err(|e| format!("running the C compiler to link: {e}"))?;
+    let status = crate::phase::time("linking", || {
+        std::process::Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()))
+            .arg("-o")
+            .arg(out)
+            .arg(&obj)
+            .arg(&lib)
+            .args(SYSTEM_LIBS)
+            .status()
+    })
+    .map_err(|e| format!("running the C compiler to link: {e}"))?;
     let _ = std::fs::remove_dir_all(&dir);
     if !status.success() {
         return Err(format!("linking failed ({status})").into());
@@ -540,7 +563,7 @@ const SYSTEM_LIBS: &[&str] = &[];
 /// The runtime library to link executables with: `CHECKERS_RT_LIB`, or the
 /// newest `libcheckers_rt*.a` next to the running `checkers` (an installed
 /// copy) or in `deps/` beside it (built by Cargo, during development).
-fn runtime_library() -> Option<std::path::PathBuf> {
+pub(crate) fn runtime_library() -> Option<std::path::PathBuf> {
     if let Some(p) = std::env::var_os("CHECKERS_RT_LIB") {
         return Some(p.into());
     }
@@ -1233,7 +1256,7 @@ mod tests {
                 ("ck_eq", eq as *const u8),
                 ("ck_ne", ne as *const u8),
             ];
-            let code = run_in(jit_module_with(&counting), &e.g, main, &[], 1);
+            let code = run_in(jit_module_with(&counting), &e.g, main, &[], 1, "");
             assert_eq!(code.ok(), Some(0));
             assert_eq!(ARITHMETIC.load(std::sync::atomic::Ordering::Relaxed), 0, "calls of the runtime's arithmetic");
         })
