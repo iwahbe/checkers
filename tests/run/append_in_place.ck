@@ -23,7 +23,7 @@ fn grow_array n -> a : n~Nat, a~Array String
     decreasing n
     if n == 0 then array.from ["<"] else grow_array (n - 1) ++ array.from [debug n]
 
-fn grow_bytes n -> a : n~Nat, a~Array Int
+fn grow_bytes n -> a : n~Nat, a~Array Int, len a == n + 1
     decreasing n
     if n == 0 then array.from [0] else grow_bytes (n - 1) ++ array.from [n]
 
@@ -47,6 +47,6 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         let a = grow_array 12
         line (debug (list.from a)) term
         let b = grow_bytes 9
-        let c = array.drop 7 b ++ array.from [300]
+        let c = drop 7 b ++ array.from [300]
         line (debug (list.from b) ++ " " ++ debug (list.from c)) term
         pure Success

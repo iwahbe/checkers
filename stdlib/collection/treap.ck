@@ -101,6 +101,16 @@ internal fn pop t -> r : t~Tree k v, r~Option (k, v, Tree k v),
 internal fn split_at n t -> r : n~Nat, t~Tree k v, n <= len t, r~(Tree k v, Tree k v),
                                 match r
                                     (piece, rest) -> size rest <= size t and len rest + n == len t and len piece == n
+                                                     and (n == 0 implies rest == t)
+    if n == 0
+        (make Leaf, t)
+    else
+        split_rank n t
+
+# `split_at`, cutting one or more keys off.
+fn split_rank n t -> r : n~Nat, t~Tree k v, n <= len t, r~(Tree k v, Tree k v),
+                         match r
+                             (piece, rest) -> size rest <= size t and len rest + n == len t and len piece == n
     match t
         Tree m z ->
             have root_ok t
@@ -125,12 +135,14 @@ internal fn split_at n t -> r : n~Nat, t~Tree k v, n <= len t, r~(Tree k v, Tree
 # The tree of the pairs of `ps`, the last value given for a key kept. A
 # list whose keys never decrease takes time linear in its length; any
 # other, O(n log n).
-internal fn from ps -> t : Ord k, Hash k, ps~List (k, v), t~Tree k v
+internal fn from ps -> t : Ord k, Hash k, ps~List (k, v), t~Tree k v, len t <= Seq.len ps
     let ys = dedupe ps
     if chain None ys
         have build_all ys
+        have build_count (Seq.len ys) ys None
         make (build (Seq.len ys) ys).tree
     else
+        have len_insert_all ps empty
         insert_all ps empty
 
 # The keys of `s` or `t`, with `f x a b` at a key `x` of both, where `s`
@@ -2682,6 +2694,33 @@ lemma build_get w n ps lo : Ord k, Hash k, w~k, n~Nat, ps~List (k, v), lo~Option
                     have lt_asym w x
                 []             -> auto
 
+# Built from a list in increasing order, a treap of as many keys as pairs
+# taken.
+lemma build_count n ps lo : Ord k, Hash k, n~Nat, ps~List (k, v), lo~Option k, n <= Seq.len ps, chain lo ps
+    ensures count (build n ps).tree <= n
+    proof
+        decreasing n
+        if n == 0
+            auto
+        else
+            let k = n / 2
+            let l = build k ps
+            have build_ok k ps lo
+            have build_count k ps lo
+            match l.rest
+                (x, d) :: more ->
+                    let r = build (n - k - 1) more
+                    have build n ps == Built (ins x d (hash x) (join l.tree r.tree)) r.rest
+                    have build_ok (n - k - 1) more (Some x)
+                    have build_count (n - k - 1) more (Some x)
+                    have join_ok l.tree r.tree x lo (head_key r.rest) None
+                    have ok_bare l.tree lo (Some x) None
+                    have ok_bare r.tree (Some x) (head_key r.rest) None
+                    have join_has x l.tree r.tree
+                    have ins_count x d (join l.tree r.tree) lo (head_key r.rest) None
+                    have count (build n ps).tree <= count (join l.tree r.tree) + 1
+                []             -> auto
+
 # Built from a whole list in increasing order, a treap, and nothing left.
 lemma build_all ps : Ord k, Hash k, ps~List (k, v), chain None ps
     ensures ok (build (Seq.len ps) ps).tree None None None and (build (Seq.len ps) ps).rest == []
@@ -2692,7 +2731,7 @@ lemma build_all ps : Ord k, Hash k, ps~List (k, v), chain None ps
             _ :: _ -> auto
 
 # `ps` without a pair whose key is that of the pair after it.
-fn dedupe ps -> qs : Ord k, ps~List (k, v), qs~List (k, v)
+fn dedupe ps -> qs : Ord k, ps~List (k, v), qs~List (k, v), Seq.len qs <= Seq.len ps
     match ps
         (x, d) :: rest ->
             match rest
@@ -2725,6 +2764,16 @@ fn insert_all ps t -> r : Ord k, Hash k, ps~List (k, v), t~Tree k v, r~Tree k v
     match ps
         (x, d) :: rest -> insert_all rest (insert x d t)
         []             -> t
+
+# `insert_all ps t` has at most `len ps` keys more than `t`.
+lemma len_insert_all ps t : Ord k, Hash k, ps~List (k, v), t~Tree k v
+    ensures len (insert_all ps t) <= len t + Seq.len ps
+    proof
+        match ps
+            (x, d) :: rest ->
+                have len_insert_all rest (insert x d t)
+                have len_insert x d t
+            []             -> auto
 
 # `insert_all ps t` has the last value `ps` gives each key, and `t`'s at
 # the others.

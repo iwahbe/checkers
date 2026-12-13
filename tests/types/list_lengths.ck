@@ -1,12 +1,12 @@
 # `std.collection.list` says how long `xs ++ ys`, `reverse xs`, `map f xs` and
-# `keys ps` are, and what `take` and `drop` give past the end.
+# `keys ps` are, and how long `drop` leaves a list.
 module list_lengths
 
 import std.collection.list
 
 # The `i`-th element, which exists.
 fn at xs i -> r : xs~List a, i~Nat, i < len xs, r~a
-    match list.head (list.drop i xs)
+    match list.head (drop i xs)
         Some x -> x
 
 fn by_append xs ys i -> r : xs~List a, ys~List a, i~Nat, i < len xs, r~a
@@ -14,7 +14,6 @@ fn by_append xs ys i -> r : xs~List a, ys~List a, i~Nat, i < len xs, r~a
     at (xs ++ ys) i
 
 fn by_reverse xs i -> r : xs~List a, i~Nat, i < len xs, r~a
-    have list.len_reverse xs
     at (list.reverse xs) i
 
 fn by_map f xs i -> r : f~(a -> b), xs~List a, i~Nat, i < len xs, r~b
@@ -33,8 +32,5 @@ fn by_keys ps i -> r : ps~List (k, v), i~Nat, i < len ps, r~k
     have list.len_keys ps
     at (list.keys ps) i
 
-fn drop_past_end n xs -> r : n~Nat, xs~List a, len xs <= n, r~List a, r == []
-    list.drop n xs
-
-fn take_past_end n xs -> r : n~Nat, xs~List a, len xs <= n, r~List a, r == xs
-    list.take n xs
+fn drop_all xs -> r : xs~List a, r~List a, len r == 0
+    drop (len xs) xs

@@ -1,8 +1,8 @@
 # string.ck — UTF-8 strings.
 module std.string
 
-import std.core (Bool, Char, Int, Nat, Option, Ord, Result, not, size)
-import std.seq (Seq, len, uncons)
+import std.core (Bool, Char, Int, Nat, Option, Ord, Result, not, size, the)
+import std.seq (Seq, at_least, len, take, uncons)
 import std.collection.array (Bytes, array_slice)
 import std.collection.array
 import std.char
@@ -58,7 +58,7 @@ instance Seq String
     transparent fn split_at n s -> r : n~Nat, s~String, n <= builtin_len s, r~(String, String),
                                        match r
                                            (piece, rest) -> size rest <= size s and builtin_len rest + n == builtin_len s and builtin_len piece == n
-                                                            and piece.bytes ++ rest.bytes == s.bytes
+                                                            and piece.bytes ++ rest.bytes == s.bytes and (n == 0 implies rest == s)
         let rest = string_drop n s
         let k = builtin_len s.bytes - builtin_len rest.bytes
         # Its bytes and the rest's are the string's, so their characters are.
@@ -127,7 +127,7 @@ export fn from_char c -> s : c~Char, s~String
 
 # `f` applied to each character, the results one after another.
 export fn concat_map f s -> r : f~(Char -> String), s~String, r~String
-    concat (list.map f (chars s))
+    concat (list.map f (the (List Char) (list.from s)))
 
 # The string's UTF-8 bytes.
 export fn bytes s -> b : s~String, b~Bytes
@@ -139,10 +139,6 @@ export fn concat parts -> s : parts~List String, s~String
 
 # The bytes as a string, if they are UTF-8.
 export fn from_utf8 b -> r : b~Bytes, r~Option String
-    __builtin
-
-# The characters of a string, in order.
-export fn chars s -> cs : s~String, cs~List Char
     __builtin
 
 # ── Axioms about these builtins ─────────────────────────────────────────────
@@ -162,11 +158,26 @@ export lemma from_chars_cons c cs : c~Char, cs~List Char
     proof
         __builtin
 
-# A string is made of its characters.
-export lemma from_chars_chars s : s~String
-    ensures from_chars (chars s) == s
+# A string is its first character, then the rest.
+export lemma from_char_uncons s c rest : s~String, c~Char, rest~String, uncons s == Some (c, rest)
+    ensures from_char c ++ rest == s
     proof
         __builtin
+
+# A string is made of its characters: `list.from s`, one after another.
+export lemma from_chars_from s : s~String
+    ensures from_chars (list.from s) == s
+    proof
+        decreasing size s
+        match uncons s
+            Some (c, rest) ->
+                have list.from s == c :: list.from rest
+                have from_chars_from rest
+                have from_chars_cons c (list.from rest)
+                have from_char_uncons s c rest
+            None           ->
+                have list.from s == []
+                have from_chars_nil
 
 # `concat` joins the strings with nothing between them.
 export lemma concat_join parts : parts~List String
@@ -176,9 +187,9 @@ export lemma concat_join parts : parts~List String
 
 # `concat_map` joins what `f` gives for each character.
 export lemma concat_map_chars f s : f~(Char -> String), s~String
-    ensures concat_map f s == join "" (list.map f (chars s))
+    ensures concat_map f s == join "" (list.map f (the (List Char) (list.from s)))
     proof
-        have concat_join (list.map f (chars s))
+        have concat_join (list.map f (the (List Char) (list.from s)))
 
 # One character's UTF-8 bytes: its code if it is ASCII, otherwise two to four
 # bytes starting at 0xC2 or above.
@@ -190,13 +201,13 @@ export lemma from_char_bytes c : c~Char
         __builtin
 
 # The axioms on a few strings, against the builtins themselves.
-check chars "aé€😀" == [c'a', c'é', c'€', c'😀']
-check from_chars (chars "aé€😀") == "aé€😀"
+check from_char c'a' ++ "é€😀" == "aé€😀" and from_char c'😀' ++ "" == "😀"
+check from_chars (list.from "aé€😀") == "aé€😀"
 check from_chars [] == "" and from_chars [c'é', c'x'] == from_char c'é' ++ from_chars [c'x']
 fn dotted c -> s : c~Char, s~String
     from_char c ++ "."
 
-check concat_map dotted "aé" == join "" (list.map dotted (chars "aé"))
+check concat_map dotted "aé" == join "" (list.map dotted (list.from "aé"))
 check concat ["ab", "", "c"] == join "" ["ab", "", "c"] and concat [] == join "" []
 check bytes (from_char c'A') == b"A" and bytes (from_char c'\u{80}') == b"\xC2\x80"
 check bytes (from_char c'😀') == b"\xF0\x9F\x98\x80"
@@ -393,20 +404,20 @@ check debug "plain é" == "\"plain é\"" and debug "\u{85}" == "\"\\u{85}\""
 instance Display String
     type Options = StringOption
     fn display s os
-        let (quoted, take) = string_options os False None
-        let t = match take
+        let (quoted, limit) = string_options os False None
+        let t = match limit
             None   -> s
-            Some n -> from_chars (list.take n (chars s))
+            Some n -> if at_least n s then take n s else s
         if quoted then debug t else t
 
 # Whether to quote, and how many characters to take, as the options say.
-fn string_options os quoted take -> r : os~List StringOption, quoted~Bool, take~Option Nat,
-                                        r~(Bool, Option Nat)
+fn string_options os quoted limit -> r : os~List StringOption, quoted~Bool, limit~Option Nat,
+                                         r~(Bool, Option Nat)
     match os
-        []        -> (quoted, take)
+        []        -> (quoted, limit)
         o :: rest ->
             match o
-                Quoted -> string_options rest True take
+                Quoted -> string_options rest True limit
                 Take n -> string_options rest quoted (Some n)
 
 # `True` or `False`.
