@@ -41,6 +41,22 @@ pub struct Rc<'p> {
 
 type Set = BTreeSet<V>;
 
+thread_local! {
+    static STEPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// One step of this pass's work: a node of code visited, by any of its
+/// walks (`CHECKERS_RC_STEPS`, so a test can see work grow faster than the
+/// code without timing it).
+fn step() {
+    STEPS.with(|s| s.set(s.get() + 1));
+}
+
+/// The steps taken on this thread so far.
+pub fn steps() -> u64 {
+    STEPS.with(|s| s.get())
+}
+
 /// The free variables of an expression and of each part `Rc::node` visits,
 /// computed once, bottom-up: asking each node for its subtree's free
 /// variables would walk a deeply nested expression once per level.
@@ -56,11 +72,14 @@ struct Fv {
     /// arms' bodies (their fields still free), the literal arms' bodies,
     /// the default. Other nodes have none.
     parts: Vec<Fv>,
+    /// How many constructors a matched value's memory could still be reused
+    /// for (`Rc::place_reuse`) are in the parts, by their number of fields.
+    cells: Vec<(usize, u32)>,
 }
 
 impl Fv {
     fn leaf(vars: Set) -> Fv {
-        Fv { whole: vars.clone(), vars, parts: Vec::new() }
+        Fv { whole: vars.clone(), vars, parts: Vec::new(), cells: Vec::new() }
     }
 
     /// Parts whose free variables are all free in the whole.
@@ -70,7 +89,8 @@ impl Fv {
             vars.extend(p.vars.iter().copied());
             whole.extend(p.whole.iter().copied());
         }
-        Fv { vars, whole, parts }
+        let cells = Fv::cells_of(&parts);
+        Fv { vars, whole, parts, cells }
     }
 
     /// Two parts, the second binding `bound`.
@@ -79,43 +99,71 @@ impl Fv {
         vars.extend(b.vars.iter().filter(|v| !bound.contains(v)).copied());
         let mut whole = a.whole.clone();
         whole.extend(b.whole.iter().filter(|v| !bound.contains(v)).copied());
-        Fv { vars, whole, parts: vec![a, b] }
+        let parts = vec![a, b];
+        let cells = Fv::cells_of(&parts);
+        Fv { vars, whole, parts, cells }
     }
 
-    fn of(e: &E) -> Fv {
+    fn cells_of(parts: &[Fv]) -> Vec<(usize, u32)> {
+        let mut cells = Vec::new();
+        for (n, k) in parts.iter().flat_map(|p| &p.cells) {
+            Fv::add_cells(&mut cells, *n, *k);
+        }
+        cells
+    }
+
+    fn add_cells(cells: &mut Vec<(usize, u32)>, n: usize, k: u32) {
+        match cells.iter_mut().find(|(m, _)| *m == n) {
+            Some((_, c)) => *c += k,
+            None => cells.push((n, k)),
+        }
+    }
+
+    fn cells(&self, n: usize) -> u32 {
+        self.cells.iter().find(|(m, _)| *m == n).map_or(0, |(_, k)| *k)
+    }
+
+    fn of(e: &E, fields_of: &dyn Fn(u32) -> usize) -> Fv {
+        step();
+        let of = |e: &E| Fv::of(e, fields_of);
         match e {
             E::Var(v) => Fv::leaf(Set::from([*v])),
-            E::Let(x, a, b) => Fv::binding(Fv::of(a), Fv::of(b), &[*x]),
-            E::Call { args, .. } | E::Tuple(args) | E::Par(args) | E::Multi(args) => Fv::of_parts(args.iter().map(Fv::of).collect()),
-            E::LetMulti(xs, a, b) => Fv::binding(Fv::of(a), Fv::of(b), xs),
-            E::Apply { f, args, .. } => Fv::of_parts(std::iter::once(&**f).chain(args).map(Fv::of).collect()),
-            E::Con { fields, reuse, .. } => {
-                let mut parts: Vec<Fv> = fields.iter().map(Fv::of).collect();
+            E::Let(x, a, b) => Fv::binding(of(a), of(b), &[*x]),
+            E::Call { args, .. } | E::Tuple(args) | E::Par(args) | E::Multi(args) => Fv::of_parts(args.iter().map(of).collect()),
+            E::LetMulti(xs, a, b) => Fv::binding(of(a), of(b), xs),
+            E::Apply { f, args, .. } => Fv::of_parts(std::iter::once(&**f).chain(args).map(of).collect()),
+            E::Con { con, fields, reuse } => {
+                let mut parts: Vec<Fv> = fields.iter().map(of).collect();
                 if let Some(r) = reuse {
                     parts.push(Fv::leaf(Set::from([*r])));
                 }
-                Fv::of_parts(parts)
+                let mut f = Fv::of_parts(parts);
+                if reuse.is_none() && fields_of(*con) == fields.len() {
+                    Fv::add_cells(&mut f.cells, fields.len(), 1);
+                }
+                f
             }
             E::Case { scrut, arms, lits, default } => {
                 let mut vars = Set::from([*scrut]);
                 let mut whole = Set::from([*scrut]);
                 let mut parts = Vec::new();
                 for a in arms {
-                    let p = Fv::of(&a.body);
+                    let p = of(&a.body);
                     let bound: Set = a.fields.iter().flatten().copied().collect();
                     vars.extend(p.vars.difference(&bound).copied());
                     whole.extend(p.whole.difference(&bound).copied());
                     parts.push(p);
                 }
                 for b in lits.iter().map(|(_, b)| b).chain(default.as_deref()) {
-                    let p = Fv::of(b);
+                    let p = of(b);
                     vars.extend(p.vars.iter().copied());
                     whole.extend(p.whole.iter().copied());
                     parts.push(p);
                 }
-                Fv { vars, whole, parts }
+                let cells = Fv::cells_of(&parts);
+                Fv { vars, whole, parts, cells }
             }
-            E::At(_, b) => Fv::of_parts(vec![Fv::of(b)]),
+            E::At(_, b) => Fv::of_parts(vec![of(b)]),
             E::Borrow { op: BOp::Field(_) | BOp::Proj(_), args, .. } if matches!(args.as_slice(), [E::Var(_)]) => {
                 let mut f = Fv::leaf(free_vars(e));
                 f.whole.clear();
@@ -135,6 +183,7 @@ impl Rc<'_> {
     /// Code for `e` that consumes exactly the variables in `own`; `fv` is
     /// `Fv::of(&e)`.
     fn rc(&mut self, e: E, fv: Fv, own: Set) -> E {
+        step();
         let dead: Vec<V> = own.difference(&fv.vars).copied().collect();
         let own: Set = own.intersection(&fv.vars).copied().collect();
         let body = self.unpack(e, fv, own);
@@ -178,6 +227,7 @@ impl Rc<'_> {
     /// `e` (whose free variables are `fv`) with each field of `x` it takes
     /// a variable of `got`, new for each field.
     fn take_apart(&mut self, e: &mut E, fv: &mut Fv, x: V, got: &mut Vec<(Part, V)>) {
+        step();
         if !fv.vars.contains(&x) {
             return;
         }
@@ -373,12 +423,11 @@ impl Rc<'_> {
                         own_arm.remove(&scrut);
                         // Reuse the matched value's memory for a constructor of
                         // the same size built in this arm.
-                        let tok = if n > 0 && self.place_reuse(&mut a.body, n) { Some(self.next - 1) } else { None };
+                        let mut fv = fv;
+                        let tok = if n > 0 { self.place_reuse(&mut a.body, &mut fv, n) } else { None };
                         match tok {
                             Some(t) => {
                                 own_arm.insert(t);
-                                // The cell is a new free variable on the way to the constructor.
-                                let fv = Fv::of(&a.body);
                                 let b = self.rc(a.body, fv, own_arm);
                                 E::DropReuse(scrut, t, n, Box::new(b))
                             }
@@ -404,48 +453,62 @@ impl Rc<'_> {
         }
     }
 
-    /// Mark one constructor of `n` fields in `e` to be built in a reused
-    /// cell; true if there was one (its token is the newest variable).
-    fn place_reuse(&mut self, e: &mut E, n: usize) -> bool {
-        fn find<'a>(e: &'a mut E, n: usize, fields_of: &dyn Fn(u32) -> usize) -> Option<&'a mut Option<V>> {
-            match e {
+    /// Mark one constructor of `n` fields in `e` (whose free variables are
+    /// `fv`) to be built in a reused cell, a new variable: the cell, if
+    /// there was one. It is a new free variable of each part on the way to
+    /// the constructor; only parts that still hold such a constructor are
+    /// searched (`Fv::cells`).
+    fn place_reuse(&mut self, e: &mut E, fv: &mut Fv, n: usize) -> Option<V> {
+        fn find(e: &mut E, fv: &mut Fv, n: usize, t: V, fields_of: &dyn Fn(u32) -> usize) -> bool {
+            step();
+            if fv.cells(n) == 0 {
+                return false;
+            }
+            let sub = |e: &mut E, fv: &mut Fv| find(e, fv, n, t, fields_of);
+            let found = match e {
                 E::Con { con, fields, reuse } => {
-                    if reuse.is_none() && fields.len() == n && fields_of(*con) == n {
-                        // Prefer an inner one: the fields are built first.
-                        let inner = fields.iter_mut().find_map(|f| find(f, n, fields_of));
-                        return match inner {
-                            Some(r) => Some(r),
-                            None => Some(reuse),
-                        };
+                    // Prefer an inner one: the fields are built first.
+                    let inner = fields.iter_mut().zip(fv.parts.iter_mut()).any(|(f, p)| sub(f, p));
+                    let here = !inner && reuse.is_none() && fields.len() == n && fields_of(*con) == n;
+                    if here {
+                        *reuse = Some(t);
+                        fv.parts.push(Fv::leaf(Set::from([t])));
                     }
-                    fields.iter_mut().find_map(|f| find(f, n, fields_of))
+                    inner || here
                 }
-                E::Let(_, a, b) | E::LetMulti(_, a, b) => find(b, n, fields_of).or_else(|| find(a, n, fields_of)),
-                E::At(_, b) => find(b, n, fields_of),
-                E::Call { args, .. } | E::Tuple(args) | E::Par(args) | E::Multi(args) => args.iter_mut().find_map(|a| find(a, n, fields_of)),
-                E::Apply { f, args, .. } => args.iter_mut().find_map(|a| find(a, n, fields_of)).or_else(|| find(f, n, fields_of)),
+                E::Let(_, a, b) | E::LetMulti(_, a, b) => {
+                    let [pa, pb] = fv.parts.as_mut_slice() else { unreachable!() };
+                    sub(b, pb) || sub(a, pa)
+                }
+                E::At(_, b) => sub(b, &mut fv.parts[0]),
+                E::Call { args, .. } | E::Tuple(args) | E::Par(args) | E::Multi(args) => args.iter_mut().zip(fv.parts.iter_mut()).any(|(a, p)| sub(a, p)),
+                E::Apply { f, args, .. } => {
+                    let (pf, pargs) = fv.parts.split_first_mut().unwrap();
+                    args.iter_mut().zip(pargs).any(|(a, p)| sub(a, p)) || sub(f, pf)
+                }
+                // Only in one place: a cell can be reused once.
                 E::Case { arms, lits, default, .. } => {
-                    // Only in one place: a cell can be reused once.
-                    if let Some(r) = arms.iter_mut().find_map(|a| find(&mut a.body, n, fields_of)) {
-                        return Some(r);
-                    }
-                    if let Some(r) = lits.iter_mut().find_map(|(_, b)| find(b, n, fields_of)) {
-                        return Some(r);
-                    }
-                    default.as_mut().and_then(|d| find(d, n, fields_of))
+                    let bodies = arms.iter_mut().map(|a| &mut a.body).chain(lits.iter_mut().map(|(_, b)| b)).chain(default.as_deref_mut());
+                    bodies.zip(fv.parts.iter_mut()).any(|(b, p)| sub(b, p))
                 }
-                _ => None,
+                _ => unreachable!("no constructor to reuse a cell for"),
+            };
+            debug_assert!(found, "a constructor counted is found");
+            if found {
+                fv.vars.insert(t);
+                fv.whole.insert(t);
+                if let Some((_, k)) = fv.cells.iter_mut().find(|(m, _)| *m == n) {
+                    *k -= 1;
+                }
             }
+            found
         }
-        let fields_of = self.fields_of;
-        let tok = self.next;
-        match find(e, n, fields_of) {
-            Some(slot) => {
-                *slot = Some(tok);
-                self.next += 1;
-                true
-            }
-            None => false,
+        let t = self.next;
+        if find(e, fv, n, t, self.fields_of) {
+            self.next += 1;
+            Some(t)
+        } else {
+            None
         }
     }
 }
@@ -462,7 +525,7 @@ pub fn function(i: u32, f: &mut Func, fields_of: &dyn Fn(u32) -> usize, borrowed
     let mut next = f.nvars;
     let body = name_borrowed_args(std::mem::replace(&mut f.body, E::Erased), borrowed, &mut next);
     let mut r = Rc { next, fields_of, borrowed, rets };
-    let fv = Fv::of(&body);
+    let fv = Fv::of(&body, fields_of);
     f.body = r.rc(body, fv, own);
     f.nvars = r.next;
 }
@@ -513,36 +576,53 @@ pub fn infer_borrowed(funcs: &[Func], from: usize, known: &mut HashMap<u32, Vec<
         }
     }
     let group_of = |f: u32| index.get(&(f as usize)).map(|k| group[*k]);
-    // Parameters only become owned, so this ends.
-    loop {
-        let mut changed = false;
-        for (k, i) in new.iter().enumerate() {
-            let f = &funcs[*i];
-            let mine = known[&(*i as u32)].clone();
-            let borrowed: Set = f.params.iter().zip(&mine).filter(|(_, b)| **b).map(|(v, _)| *v).collect();
-            let mut owned = Set::new();
-            let mut theirs = Vec::new();
-            let mut cx = Uses { known, fields_of, borrowed: &borrowed, owned: &mut owned, theirs: &mut theirs, group: group[k], group_of: &group_of, parts: HashMap::new() };
-            cx.walk_body(&f.body);
-            let mut set = |f: u32, j: usize| {
-                if let Some(b) = known.get_mut(&f) {
-                    if b[j] {
-                        b[j] = false;
-                        changed = true;
-                    }
-                }
-            };
-            for (j, v) in f.params.iter().enumerate() {
-                if mine[j] && owned.contains(v) {
-                    set(*i as u32, j);
+    let reusing: Vec<HashSet<*const E>> = new.iter().map(|i| reusing_cases(&funcs[*i].body, fields_of)).collect();
+    // What a function's walk finds depends on what is known of itself and
+    // of the functions it calls: when that changes, it is walked again.
+    // Parameters only become owned, so this ends, and it ends where walking
+    // every function until nothing changes would.
+    let mut callers: Vec<Vec<usize>> = vec![Vec::new(); new.len()];
+    for (k, out) in edges.iter().enumerate() {
+        for g in out {
+            callers[*g].push(k);
+        }
+    }
+    let mut queued = vec![true; new.len()];
+    let mut queue: std::collections::VecDeque<usize> = (0..new.len()).collect();
+    while let Some(k) = queue.pop_front() {
+        queued[k] = false;
+        let i = new[k];
+        let f = &funcs[i];
+        let mine = known[&(i as u32)].clone();
+        let borrowed: Set = f.params.iter().zip(&mine).filter(|(_, b)| **b).map(|(v, _)| *v).collect();
+        let mut owned = Set::new();
+        let mut theirs = Vec::new();
+        let mut cx = Uses { known, borrowed: &borrowed, owned: &mut owned, theirs: &mut theirs, group: group[k], group_of: &group_of, parts: HashMap::new(), reusing: &reusing[k] };
+        cx.walk_body(&f.body);
+        let mut changed = Vec::new();
+        let mut set = |g: u32, j: usize| {
+            if let Some(b) = known.get_mut(&g) {
+                if b[j] {
+                    b[j] = false;
+                    changed.push(index[&(g as usize)]);
                 }
             }
-            for (g, j) in theirs {
-                set(g, j);
+        };
+        for (j, v) in f.params.iter().enumerate() {
+            if mine[j] && owned.contains(v) {
+                set(i as u32, j);
             }
         }
-        if !changed {
-            break;
+        for (g, j) in theirs {
+            set(g, j);
+        }
+        for g in changed {
+            for h in std::iter::once(g).chain(callers[g].iter().copied()) {
+                if !queued[h] {
+                    queued[h] = true;
+                    queue.push_back(h);
+                }
+            }
         }
     }
     for i in &new {
@@ -554,6 +634,7 @@ pub fn infer_borrowed(funcs: &[Func], from: usize, known: &mut HashMap<u32, Vec<
 
 /// The functions `e` calls directly.
 fn calls(e: &E, out: &mut dyn FnMut(u32)) {
+    step();
     if let E::Call { f, .. } = e {
         out(*f);
     }
@@ -591,7 +672,6 @@ pub(crate) fn each_sub(e: &E, f: &mut dyn FnMut(&E)) {
 /// How a function's body uses its borrowed parameters (`infer_borrowed`).
 struct Uses<'a> {
     known: &'a HashMap<u32, Vec<bool>>,
-    fields_of: &'a dyn Fn(u32) -> usize,
     borrowed: &'a Set,
     /// Parameters the body may consume.
     owned: &'a mut Set,
@@ -602,6 +682,9 @@ struct Uses<'a> {
     /// Variables bound to parts of a borrowed parameter (its fields, by
     /// `match` or by name, and theirs): the parameter each is part of.
     parts: HashMap<V, V>,
+    /// The `match`es that may build in the memory of the value matched on
+    /// (`reusing_cases`).
+    reusing: &'a HashSet<*const E>,
 }
 
 /// The value a projection (`Field`, `Proj`, `ProjRest`) takes apart.
@@ -632,6 +715,7 @@ impl Uses<'_> {
     }
 
     fn walk(&mut self, e: &E) {
+        step();
         match e {
             E::Var(x) => {
                 self.owned.insert(*x);
@@ -676,10 +760,7 @@ impl Uses<'_> {
             E::Borrow { .. } => {}
             E::Case { scrut, arms, .. } => {
                 // An arm not using the value may build in its memory.
-                if arms.iter().any(|a| {
-                    let n = a.fields.len();
-                    n > 0 && !free_vars(&a.body).contains(scrut) && builds(&a.body, n, self.fields_of)
-                }) {
+                if self.reusing.contains(&(e as *const E)) {
                     self.owned.insert(*scrut);
                 }
                 if let Some(w) = self.whole(*scrut) {
@@ -694,17 +775,76 @@ impl Uses<'_> {
     }
 }
 
-/// Whether `e` builds a constructor of `n` fields (one a matched value's
-/// memory could be reused for, `place_reuse`).
-fn builds(e: &E, n: usize, fields_of: &dyn Fn(u32) -> usize) -> bool {
-    if let E::Con { con, fields, .. } = e {
-        if fields.len() == n && fields_of(*con) == n {
-            return true;
+/// The `match`es in `e` with an arm that doesn't use the value matched on
+/// and builds a constructor of as many fields as the arm binds (one the
+/// value's memory could be reused for, `place_reuse`), found in one walk:
+/// each node is numbered in the order visited, so a subtree's nodes are a
+/// range of numbers, and whether a variable is used or such a constructor
+/// built in it is a search of the numbers where they are.
+fn reusing_cases(e: &E, fields_of: &dyn Fn(u32) -> usize) -> HashSet<*const E> {
+    struct Scan<'a> {
+        at: usize,
+        fields_of: &'a dyn Fn(u32) -> usize,
+        /// Where each variable is used, in order.
+        uses: HashMap<V, Vec<usize>>,
+        /// Where a constructor of each number of fields is built, in order.
+        cons: HashMap<usize, Vec<usize>>,
+        out: HashSet<*const E>,
+    }
+    fn within(at: Option<&Vec<usize>>, from: usize, to: usize) -> bool {
+        at.is_some_and(|at| at.get(at.partition_point(|p| *p < from)).is_some_and(|p| *p < to))
+    }
+    impl Scan<'_> {
+        fn used(&mut self, v: V, here: usize) {
+            self.uses.entry(v).or_default().push(here);
+        }
+
+        fn scan(&mut self, e: &E) {
+            step();
+            let here = self.at;
+            self.at += 1;
+            match e {
+                E::Var(v) | E::Dup(v, _) | E::Drop(v, _) | E::DropReuse(v, _, _, _) => self.used(*v, here),
+                E::MkClo { captured, .. } => captured.iter().for_each(|v| self.used(*v, here)),
+                E::Con { con, fields, reuse } => {
+                    if fields.len() == (self.fields_of)(*con) {
+                        self.cons.entry(fields.len()).or_default().push(here);
+                    }
+                    if let Some(r) = reuse {
+                        self.used(*r, here);
+                    }
+                }
+                E::Borrow { drops, .. } => drops.iter().for_each(|v| self.used(*v, here)),
+                E::Case { scrut, arms, .. } => {
+                    self.used(*scrut, here);
+                    let mut reuses = false;
+                    for a in arms {
+                        let from = self.at;
+                        self.scan(&a.body);
+                        let n = a.fields.len();
+                        reuses = reuses || (n > 0 && !within(self.uses.get(scrut), from, self.at) && within(self.cons.get(&n), from, self.at));
+                    }
+                    if reuses {
+                        self.out.insert(e as *const E);
+                    }
+                    let E::Case { lits, default, .. } = e else { unreachable!() };
+                    for (l, b) in lits {
+                        self.scan(l);
+                        self.scan(b);
+                    }
+                    if let Some(d) = default {
+                        self.scan(d);
+                    }
+                    return;
+                }
+                _ => {}
+            }
+            each_sub(e, &mut |x| self.scan(x));
         }
     }
-    let mut found = false;
-    each_sub(e, &mut |x| found = found || builds(x, n, fields_of));
-    found
+    let mut s = Scan { at: 0, fields_of, uses: HashMap::new(), cons: HashMap::new(), out: HashSet::new() };
+    s.scan(e);
+    s.out
 }
 
 /// `e` with each argument a call passes to a borrowed parameter a variable:
@@ -712,6 +852,7 @@ fn builds(e: &E, n: usize, fields_of: &dyn Fn(u32) -> usize) -> bool {
 /// to variables first, in order, so that the caller can drop the value
 /// after the call (`Rc::node`).
 pub fn name_borrowed_args(e: E, known: &HashMap<u32, Vec<bool>>, next: &mut u32) -> E {
+    step();
     let e = map_sub(e, &mut |x| name_borrowed_args(x, known, next));
     match e {
         E::Call { f, args, tail } if known.get(&f).is_some_and(|b| args.iter().zip(b).any(|(a, b)| *b && !held(a))) => {
@@ -787,32 +928,35 @@ pub fn owned_entry(i: u32, f: &Func, b: &[bool]) -> Func {
 /// `tailrec` writes for a loop's next values) replaced by that variable:
 /// so that a parameter passed on unchanged is seen to be.
 pub fn forward_aliases(e: E) -> E {
+    forward(e, &mut HashMap::new())
+}
+
+/// `forward_aliases`, in one walk: `to` maps each alias met so far to the
+/// variable it stands for (variables are bound once in a function, so an
+/// alias means one variable wherever it is used).
+fn forward(e: E, to: &mut HashMap<V, V>) -> E {
+    step();
+    let r = |v: V, to: &HashMap<V, V>| to.get(&v).copied().unwrap_or(v);
     match e {
         E::Let(x, a, b) if matches!(*a, E::Var(_)) => {
             let E::Var(y) = *a else { unreachable!() };
-            forward_aliases(rename(*b, x, y))
+            let y = r(y, to);
+            to.insert(x, y);
+            forward(*b, to)
         }
-        e => map_sub(e, &mut forward_aliases),
-    }
-}
-
-/// `e` with variable `x` renamed `y` (variables are bound once in a
-/// function, so nothing in `e` binds `y`).
-fn rename(e: E, x: V, y: V) -> E {
-    let r = |v: V| if v == x { y } else { v };
-    match e {
-        E::Var(v) => E::Var(r(v)),
-        E::MkClo { f, captured } => E::MkClo { f, captured: captured.into_iter().map(r).collect() },
-        E::Case { scrut, arms, lits, default } => map_sub(E::Case { scrut: r(scrut), arms, lits, default }, &mut |e| rename(e, x, y)),
-        E::Con { con, fields, reuse } => map_sub(E::Con { con, fields, reuse: reuse.map(r) }, &mut |e| rename(e, x, y)),
-        E::Borrow { op, args, drops } => map_sub(E::Borrow { op, args, drops: drops.into_iter().map(r).collect() }, &mut |e| rename(e, x, y)),
-        e => map_sub(e, &mut |e| rename(e, x, y)),
+        E::Var(v) => E::Var(r(v, to)),
+        E::MkClo { f, captured } => E::MkClo { f, captured: captured.into_iter().map(|v| r(v, to)).collect() },
+        E::Case { scrut, arms, lits, default } => map_sub(E::Case { scrut: r(scrut, to), arms, lits, default }, &mut |e| forward(e, to)),
+        E::Con { con, fields, reuse } => map_sub(E::Con { con, fields, reuse: reuse.map(|v| r(v, to)) }, &mut |e| forward(e, to)),
+        E::Borrow { op, args, drops } => map_sub(E::Borrow { op, args, drops: drops.into_iter().map(|v| r(v, to)).collect() }, &mut |e| forward(e, to)),
+        e => map_sub(e, &mut |e| forward(e, to)),
     }
 }
 
 /// The definitions `e` uses as values (`E::Global`) and the functions it
 /// makes closures of (`E::MkClo`).
 pub fn closures_in(e: &E, values: &mut Vec<u32>, closures: &mut Vec<u32>) {
+    step();
     match e {
         E::Global(d) => values.push(*d),
         E::MkClo { f, .. } => closures.push(*f),
