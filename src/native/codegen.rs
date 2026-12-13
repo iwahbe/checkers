@@ -186,6 +186,17 @@ struct St {
     joined: HashMap<ir::Block, Range>,
     /// The fields a `match` arm read: each one's object and position.
     fields: HashMap<Value, (Value, usize)>,
+    /// The variables whose every use is an operand of an integer operation
+    /// (`int_only`): bound to one, past a word but within 128 bits by its
+    /// bounds, such a variable is that 128-bit value (`wide`), never a word.
+    int_only: HashSet<V>,
+    /// Integers held as 128-bit values rather than words (`I128`): only
+    /// integer operations use them (`int_only`), and their bounds are in
+    /// `bounds`.
+    wide: HashSet<Value>,
+    /// Whether the integer operation emitted next is the value of a
+    /// variable of `int_only` (`bind`): its result may stay 128 bits.
+    keep_wide: bool,
 }
 
 /// An array's header (or any value's, when it isn't one), read once.
@@ -222,6 +233,9 @@ impl St {
             joined: HashMap::new(),
             fields: HashMap::new(),
             arrays: HashMap::new(),
+            int_only: HashSet::new(),
+            wide: HashSet::new(),
+            keep_wide: false,
         }
     }
 }
@@ -343,6 +357,55 @@ fn div_pairs(e: &E) -> HashSet<Pair> {
     });
     divs.retain(|p| rems.contains(p));
     divs
+}
+
+/// Is `p` an operation on integers that can take 128-bit operands
+/// (`Gen::prim_wide`)?
+fn wide_op(p: Op) -> bool {
+    matches!(p, Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem | Op::Neg | Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge)
+}
+
+/// The code `e`'s value is the value of, past `let`s, `dup`s, `drop`s and
+/// `at`.
+fn last_of(mut e: &E) -> &E {
+    while let E::Let(_, _, x) | E::At(_, x) | E::Dup(_, x) | E::Drop(_, x) | E::DropReuse(_, _, _, x) = e {
+        e = x;
+    }
+    e
+}
+
+/// The variables of `e` bound to an arithmetic operation's result whose
+/// every use is an operand of an integer operation (`wide_op`), or its
+/// `dup` or `drop`: such a value may stay 128 bits (`St::wide`).
+fn int_only(e: &E) -> HashSet<V> {
+    let mut bound = HashSet::new();
+    // Each variable's uses, and those as an integer operation's operand.
+    let mut uses: HashMap<V, (usize, usize)> = HashMap::new();
+    let other = |v: V, uses: &mut HashMap<V, (usize, usize)>| uses.entry(v).or_default().0 += 1;
+    each_e(e, &mut |e| match e {
+        E::Var(v) => other(*v, &mut uses),
+        E::Let(x, a, _) => {
+            if let E::Borrow { op: BOp::Prim(p, _), .. } = last_of(a) {
+                if wide_op(*p) && !matches!(p, Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge) {
+                    bound.insert(*x);
+                }
+            }
+        }
+        E::Borrow { op: BOp::Prim(p, _), args, .. } if wide_op(*p) => {
+            for a in args {
+                if let E::Var(v) = a {
+                    uses.entry(*v).or_default().1 += 1;
+                }
+            }
+        }
+        E::Case { scrut, .. } => other(*scrut, &mut uses),
+        E::MkClo { captured, .. } => captured.iter().for_each(|v| other(*v, &mut uses)),
+        E::Con { reuse: Some(t), .. } => other(*t, &mut uses),
+        E::DropReuse(v, ..) => other(*v, &mut uses),
+        _ => {}
+    });
+    bound.retain(|x| uses.get(x).is_none_or(|(all, int)| all == int));
+    bound
 }
 
 /// The parameters of function `me` (`params`) that a loop over its body
@@ -990,6 +1053,7 @@ impl<'p, M: Module> Gen<'p, M> {
         let vars = vec![None; f.nvars.max(f.params.len() as u32) as usize];
         let mut st = St::new(vars, f.owner, div_pairs(&f.body));
         st.declared = f.bounds.clone();
+        st.int_only = int_only(&f.body);
         let env = params[0];
         match &f.kind {
             FnKind::Global | FnKind::Caf | FnKind::Merged { .. } => {
@@ -1691,14 +1755,21 @@ impl<'p, M: Module> Gen<'p, M> {
                 let d = self.lit(w::K_BYTES, x);
                 self.addr(b, st, d)
             }
-            E::Static(v, id) => match self.statik(v, *id) {
-                Placed::Word(x) => b.ins().iconst(I64, x as i64),
-                Placed::Data(d, 0) => self.addr(b, st, d),
-                Placed::Data(d, o) => {
-                    let p = self.addr(b, st, d);
-                    b.ins().iadd_imm_s(p, o as i64)
+            E::Static(v, id) => {
+                let x = match self.statik(v, *id) {
+                    Placed::Word(x) => b.ins().iconst(I64, x as i64),
+                    Placed::Data(d, 0) => self.addr(b, st, d),
+                    Placed::Data(d, o) => {
+                        let p = self.addr(b, st, d);
+                        b.ins().iadd_imm_s(p, o as i64)
+                    }
+                };
+                // A number past a word within 128 bits is its own bounds.
+                if let Some(n) = v.int(*id).and_then(|n| i128::try_from(n).ok()) {
+                    st.bounds.insert(x, Range::exact(n));
                 }
-            },
+                x
+            }
             // In the current block: a comparison's `Bool` is then the value
             // a `match` on it finds in `St::conds`, and a value known to be
             // a small integer is known to be one where it is used. So is
@@ -1752,7 +1823,12 @@ impl<'p, M: Module> Gen<'p, M> {
 
     /// `x` bound to the value of `a`.
     fn bind(&mut self, b: &mut FunctionBuilder, st: &mut St, x: V, a: &E) {
+        // The operation `a` ends in, if it is one (a `let`'s own values set
+        // their own).
+        let keep = st.int_only.contains(&x) && matches!(last_of(a), E::Borrow { .. });
+        let outer = std::mem::replace(&mut st.keep_wide, keep);
         let v = self.val(b, st, a);
+        st.keep_wide = outer;
         if Self::immediate(a) {
             st.imm.insert(v);
         }
@@ -3056,6 +3132,24 @@ impl<'p, M: Module> Gen<'p, M> {
     /// A primitive on `a`; `drops`, among `a`, are dropped after it.
     #[allow(clippy::too_many_arguments)]
     fn prim(&mut self, b: &mut FunctionBuilder, st: &mut St, p: Op, nat: bool, a: &[Value], drops: &[Value], key: Option<Pair>) -> Value {
+        let keep = std::mem::take(&mut st.keep_wide);
+        if wide_op(p) && (keep || a.iter().any(|x| st.wide.contains(x))) {
+            if let Some(v) = self.prim_wide(b, st, p, nat, a, drops, keep) {
+                return v;
+            }
+        }
+        if a.iter().any(|x| st.wide.contains(x)) {
+            // An operand of 128 bits where this operation can't take it: as
+            // a word, an object if past one, dropped after.
+            let words: Vec<Value> = a.iter().map(|x| if st.wide.contains(x) { self.box_wide(b, st, *x) } else { *x }).collect();
+            let v = self.prim(b, st, p, nat, &words, drops, key);
+            for (x, w) in a.iter().zip(&words) {
+                if st.wide.contains(x) {
+                    self.drop_v(b, st, *w);
+                }
+            }
+            return v;
+        }
         let range = Self::op_range(b, st, p, nat, a);
         let fits = range.is_some_and(|r| SMALL.holds(r)) && a.iter().all(|x| Self::small(b, st, *x));
         let v = self.prim_on(b, st, p, nat, a, drops, fits, key);
@@ -3063,6 +3157,127 @@ impl<'p, M: Module> Gen<'p, M> {
             st.bounds.insert(v, r);
         }
         v
+    }
+
+    /// Integer operation `p` on 128 bits, where its operands and its result
+    /// are within them by their bounds, and one of its operands is a 128-bit
+    /// value (`St::wide`) or its result is to be one (`keep`): no word is
+    /// made of a value past one, so nothing is allocated. Its result is a
+    /// 128-bit value if `keep` and it is past a word; else a word, a small
+    /// integer where its bounds show it is one. `None` where the bounds
+    /// don't allow it.
+    #[allow(clippy::too_many_arguments)]
+    fn prim_wide(&mut self, b: &mut FunctionBuilder, st: &mut St, p: Op, nat: bool, a: &[Value], drops: &[Value], keep: bool) -> Option<Value> {
+        // Each operand as 128 bits: a small integer, a 128-bit value, or a
+        // word whose bounds hold it within 128 bits (a small integer or a
+        // two-word object).
+        let within = |r: Range| r.lo.is_some() && r.hi.is_some();
+        if !a.iter().all(|x| st.wide.contains(x) || Self::small(b, st, *x) || within(Self::range(b, st, *x))) {
+            return None;
+        }
+        let cmp = match p {
+            Op::Eq => Some(IntCC::Equal),
+            Op::Ne => Some(IntCC::NotEqual),
+            Op::Lt => Some(IntCC::SignedLessThan),
+            Op::Le => Some(IntCC::SignedLessThanOrEqual),
+            Op::Gt => Some(IntCC::SignedGreaterThan),
+            Op::Ge => Some(IntCC::SignedGreaterThanOrEqual),
+            _ => None,
+        };
+        let range = Self::op_range(b, st, p, nat, a);
+        if cmp.is_none() {
+            let r = range?;
+            if !within(r) || !keep && !a.iter().any(|x| st.wide.contains(x)) {
+                return None;
+            }
+            // A result within a word, of small integers alone, is the word
+            // operation's (`prim`).
+            if SMALL.holds(r) && a.iter().all(|x| !st.wide.contains(x) && Self::small(b, st, *x)) {
+                return None;
+            }
+            match p {
+                // The divisor isn't zero: proved (§13.3), or by its bounds.
+                Op::Div | Op::Rem => {
+                    let ry = Self::range(b, st, a[1]);
+                    if !(self.g.proved || ry.lo.is_some_and(|l| l > 0) || ry.hi.is_some_and(|h| h < 0)) {
+                        return None;
+                    }
+                }
+                // `x >= y`: proved, or by their bounds.
+                Op::Sub if nat => {
+                    let ok = Self::range(b, st, a[0]).lo.zip(Self::range(b, st, a[1]).hi).is_some_and(|(x, y)| x >= y);
+                    if !(self.g.proved || ok) {
+                        return None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let ns: Vec<Value> = a.iter().map(|x| self.as_wide(b, st, *x)).collect();
+        for d in drops {
+            self.drop_v(b, st, *d);
+        }
+        if let Some(cc) = cmp {
+            let c = b.ins().icmp(cc, ns[0], ns[1]);
+            return Some(self.bool_cond(b, st, c, [Vec::new(), Vec::new()], (p, a[0], a[1])));
+        }
+        // Within 128 bits by the bounds: no operation overflows.
+        let v = match p {
+            Op::Add => b.ins().iadd(ns[0], ns[1]),
+            Op::Sub => b.ins().isub(ns[0], ns[1]),
+            Op::Mul => b.ins().imul(ns[0], ns[1]),
+            Op::Neg => b.ins().ineg(ns[0]),
+            Op::Div | Op::Rem => {
+                let (q, m, _) = wide::div_rem(b, ns[0], ns[1]);
+                if p == Op::Div { q } else { m }
+            }
+            _ => unreachable!("not an arithmetic operation"),
+        };
+        let r = range.expect("an arithmetic operation's bounds");
+        let x = if SMALL.holds(r) {
+            let (_, word) = wide::small_word(b, v);
+            st.ints.insert(word);
+            word
+        } else if keep {
+            st.wide.insert(v);
+            st.imm.insert(v);
+            v
+        } else {
+            self.box_wide(b, st, v)
+        };
+        if r != Range::ANY {
+            st.bounds.insert(x, r);
+        }
+        Some(x)
+    }
+
+    /// Integer `x` as 128 bits: a 128-bit value already (`St::wide`), a
+    /// small integer, or (by its bounds) a two-word object.
+    fn as_wide(&mut self, b: &mut FunctionBuilder, st: &mut St, x: Value) -> Value {
+        if st.wide.contains(&x) {
+            return x;
+        }
+        // A constant: static data past a word too.
+        if let Range { lo: Some(n), hi: Some(m) } = Self::range(b, st, x) {
+            if n == m {
+                let lo = b.ins().iconst(I64, n as i64);
+                let hi = b.ins().iconst(I64, (n >> 64) as i64);
+                return b.ins().iconcat(lo, hi);
+            }
+        }
+        if Self::small(b, st, x) {
+            let n = b.ins().sshr_imm_s(x, 1);
+            return wide::of_i64(b, n);
+        }
+        // Its bounds hold it within 128 bits: never another value.
+        let no = b.create_block();
+        b.set_cold_block(no);
+        let n = Self::wide_of(b, st, x, false, no);
+        let here = b.current_block().expect("a block");
+        b.switch_to_block(no);
+        b.ins().trap(ir::TrapCode::user(1).unwrap());
+        b.switch_to_block(here);
+        n
     }
 
     /// `prim`, `fits` if the operands and the result are known to be small
