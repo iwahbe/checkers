@@ -58,6 +58,23 @@ impl<K: Ord + Hash + Clone, V: Clone> PMap<K, V> {
         self.len == 0
     }
 
+    /// Every entry, in key order.
+    pub fn entries(&self) -> Vec<(&K, &V)> {
+        let mut out = Vec::with_capacity(self.len);
+        let mut todo: Vec<&Node<K, V>> = Vec::new();
+        let mut at = self.root.as_deref();
+        loop {
+            while let Some(n) = at {
+                todo.push(n);
+                at = n.left.as_deref();
+            }
+            let Some(n) = todo.pop() else { break };
+            out.push((&n.key, &n.val));
+            at = n.right.as_deref();
+        }
+        out
+    }
+
     pub fn get<Q: Ord + ?Sized>(&self, k: &Q) -> Option<&V>
     where
         K: Borrow<Q>,
@@ -172,5 +189,34 @@ mod tests {
                 assert_eq!(m.get(&k), b.get(&k));
             }
         }
+    }
+}
+
+/// Written and read back with its nodes shared as they are
+/// (`crate::persist`).
+impl<K: crate::persist::Persist + 'static, V: crate::persist::Persist + 'static> crate::persist::Persist for Node<K, V> {
+    fn put(&self, w: &mut crate::persist::W) {
+        let Node { key, val, pri, left, right } = self;
+        key.put(w);
+        val.put(w);
+        pri.put(w);
+        left.put(w);
+        right.put(w);
+    }
+    fn get(r: &mut crate::persist::R) -> Option<Node<K, V>> {
+        use crate::persist::Persist;
+        Some(Node { key: Persist::get(r)?, val: Persist::get(r)?, pri: Persist::get(r)?, left: Persist::get(r)?, right: Persist::get(r)? })
+    }
+}
+
+impl<K: crate::persist::Persist + 'static, V: crate::persist::Persist + 'static> crate::persist::Persist for PMap<K, V> {
+    fn put(&self, w: &mut crate::persist::W) {
+        let PMap { root, len } = self;
+        root.put(w);
+        len.put(w);
+    }
+    fn get(r: &mut crate::persist::R) -> Option<PMap<K, V>> {
+        use crate::persist::Persist;
+        Some(PMap { root: Persist::get(r)?, len: Persist::get(r)? })
     }
 }

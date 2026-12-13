@@ -17,6 +17,7 @@ mod eq;
 pub mod exposed;
 mod interval;
 mod join;
+pub mod kept;
 pub use join::shown_fact;
 pub use interval::CODEGEN_WORK;
 pub mod index;
@@ -5087,26 +5088,52 @@ pub fn check_module(name_hint: &str, file: &SourceFile, m: &ast::Module, dir: Op
 /// `check_module`; completing at byte `at` (#626), only the body there is
 /// checked, and other modules' signatures.
 pub fn check_module_at(name_hint: &str, file: &SourceFile, m: &ast::Module, dir: Option<&std::path::Path>, at: Option<u32>) -> Elab {
-    let mut e = Elab::new();
-    if let Some(at) = at {
-        let name = m.name.as_ref().map(|q| q.dotted()).unwrap_or_else(|| name_hint.to_string());
-        e.completing = Some((name, at));
-    }
     let name = m.name.as_ref().map(|q| q.dotted()).unwrap_or_else(|| name_hint.to_string());
-    e.base_dir = dir.map(|d| program_root(d, &name));
+    let base = dir.map(|d| program_root(d, &name));
     // A standard-library file, checked by itself, is the standard library
     // (#629); it may be one of the core modules loaded next, so it is
     // indexed from the start.
     let is_std = stdlib::is_std_file(&name, std::path::Path::new(&file.name));
-    e.root = Some(name.clone());
-    if is_std {
+    let fresh = || {
+        let mut e = Elab::new();
+        if let Some(at) = at {
+            e.completing = Some((name.clone(), at));
+        }
+        e.base_dir = base.clone();
+        e.root = Some(name.clone());
+        if is_std {
+            e.index_of = Some(name.clone());
+        }
+        // Core stdlib modules are always loaded: they define well-known types.
+        for core in CORE_MODULES {
+            e.load_stdlib(core);
+        }
         e.index_of = Some(name.clone());
-    }
-    // Core stdlib modules are always loaded: they define well-known types.
-    for core in CORE_MODULES {
-        e.load_stdlib(core);
-    }
-    e.index_of = Some(name.clone());
+        e
+    };
+    // A program's imports are loaded first, as its checking would load them
+    // (`preload`): the state after each step is kept for the next build, and
+    // reused by it, from the last step whose state is kept and made from
+    // the texts there now (#1401). Not while completing, which loads other
+    // modules' signatures only.
+    let mut e = if is_std || at.is_some() {
+        fresh()
+    } else {
+        let (mut e, from) = kept::restore(&name, m, base.as_deref()).unwrap_or_else(|| (fresh(), 0));
+        let mut keep = |e: &Elab, steps: usize| kept::keep(e, &name, m, base.as_deref(), steps);
+        match e.preload(&name, m, from, &mut keep) {
+            Some(_) => {
+                if std::env::var_os("CHECKERS_ELAB_ROUNDTRIP").is_some() {
+                    if let Some(back) = kept::round_trip(&e) {
+                        e = back;
+                    }
+                }
+                e
+            }
+            // An import cycle through the module: checked as before.
+            None => fresh(),
+        }
+    };
     if is_std && e.modules.contains_key(&name) {
         return e;
     }

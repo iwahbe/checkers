@@ -211,3 +211,11 @@ pub fn render_all(file: &SourceFile, diags: &[Diagnostic]) -> String {
     sorted.sort_by_key(|d| (d.span.start, d.span.end));
     sorted.iter().map(|d| d.render(file)).collect::<Vec<_>>().join("\n")
 }
+
+mod kept {
+    use super::*;
+    use crate::{persist_enum, persist_struct};
+    persist_enum!(Severity { Error, Warning });
+    persist_struct!(Label { module, span, text, file });
+    persist_struct!(Diagnostic { severity, code, message, span, label, help, notes, secondary });
+}

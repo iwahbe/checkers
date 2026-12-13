@@ -53,6 +53,7 @@ impl Elab {
             return;
         }
         self.loading.push(name.to_string());
+        super::kept::elaborating();
         self.deps_changes += 1;
         self.cur = name.to_string();
         self.stdlib_mode = is_stdlib;
@@ -284,15 +285,10 @@ impl Elab {
         for imp in &m.imports {
             let path = imp.path.dotted();
             self.cur = name.to_string();
-            // The first component says where a module comes from (#613): `std`,
-            // a dependency (#608), or else this package's own files.
             let from_std = path.starts_with("std.");
             let here = self.package_of(name);
-            let first = path.split('.').next().unwrap_or("").to_string();
-            let pkgs = super::stdlib::packages();
-            let dep = (!from_std && path.contains('.') && pkgs.dirs.contains_key(&first)).then(|| first.clone());
+            let (dep, allowed, key) = self.import_source(name, &path);
             if let Some(d) = &dep {
-                let allowed = here != "std" && pkgs.uses.get(&here).is_some_and(|u| u.contains(d));
                 if !allowed {
                     let who = if here == "." { "this program".to_string() } else { format!("package `{here}`") };
                     let mut diag = Diagnostic::error("E0227", format!("`{d}` is not a dependency of {who}"), imp.path.span)
@@ -308,24 +304,7 @@ impl Elab {
                     continue;
                 }
             }
-            // The module's name in this build.
-            let key = match (&dep, here.as_str()) {
-                (Some(_), _) => path.clone(),
-                (None, _) if from_std => path.clone(),
-                (None, ".") | (None, "std") => path.clone(),
-                (None, p) => format!("{p}.{path}"),
-            };
-            let found = self.modules.contains_key(&key)
-                || match (&dep, here.as_str()) {
-                    _ if from_std => self.load_stdlib(&path),
-                    (Some(d), _) => self.load_package(d, &path[d.len() + 1..]),
-                    (None, ".") => self.load_user(&path, imp.path.span),
-                    (None, "std") => false,
-                    (None, p) => {
-                        let p = p.to_string();
-                        self.load_package(&p, &path)
-                    }
-                };
+            let found = self.load_import(name, &path, &key, dep.as_deref());
             self.cur = name.to_string();
             let path = key;
             if found {
@@ -559,6 +538,91 @@ impl Elab {
     }
 
     /// Remember that `imp` failed, so its qualifier's uses aren't reported again.
+    /// Where module `name`'s import of `path` comes from (#613): the first
+    /// component says whether `std`, a dependency (#608), or else this
+    /// package's own files. The dependency, if one; whether `name` may
+    /// import from it; and the module's name in this build.
+    fn import_source(&self, name: &str, path: &str) -> (Option<String>, bool, String) {
+        let from_std = path.starts_with("std.");
+        let here = self.package_of(name);
+        let first = path.split('.').next().unwrap_or("").to_string();
+        let pkgs = super::stdlib::packages();
+        let dep = (!from_std && path.contains('.') && pkgs.dirs.contains_key(&first)).then(|| first.clone());
+        let allowed = dep.as_ref().is_none_or(|d| here != "std" && pkgs.uses.get(&here).is_some_and(|u| u.contains(d)));
+        let key = match (&dep, here.as_str()) {
+            (Some(_), _) => path.to_string(),
+            (None, _) if from_std => path.to_string(),
+            (None, ".") | (None, "std") => path.to_string(),
+            (None, p) => format!("{p}.{path}"),
+        };
+        (dep, allowed, key)
+    }
+
+    /// Load the module `name` imports as `path`, known as `key` in this
+    /// build (`import_source`): whether it is found.
+    fn load_import(&mut self, name: &str, path: &str, key: &str, dep: Option<&str>) -> bool {
+        let here = self.package_of(name);
+        self.modules.contains_key(key)
+            || match (dep, here.as_str()) {
+                _ if path.starts_with("std.") => self.load_stdlib(path),
+                (Some(d), _) => self.load_package(d, &path[d.len() + 1..]),
+                (None, ".") => self.load_user(path, crate::source::Span::default()),
+                (None, "std") => false,
+                (None, p) => {
+                    let p = p.to_string();
+                    self.load_package(&p, path)
+                }
+            }
+    }
+
+    /// Load, in the order its checking would (`imports`), every module the
+    /// module `m`, named `name`, imports, and everything they import: the
+    /// state its checking starts from once its imports are loaded, which the
+    /// next build can reuse (`kept`). In steps: the prelude (and
+    /// `std.string`, for a module with templates), then each import in turn;
+    /// those before step `from` are taken already. `at` is given the state
+    /// and the number of steps taken where a later build may start from it:
+    /// before a step that may load a module that isn't the standard
+    /// library's (one that can change while the standard library doesn't),
+    /// and after the last; each time some module was loaded since, every one
+    /// so far found. Whether every one was found, and loaded without the
+    /// module itself (a cycle through it loads it as one of its imports'
+    /// imports: `None`, and the state is not that of its checking).
+    pub fn preload(&mut self, name: &str, m: &ast::Module, from: usize, at: &mut dyn FnMut(&Elab, usize)) -> Option<bool> {
+        let mut found = true;
+        let mut given = self.modules.len();
+        for step in from..=m.imports.len() {
+            self.loading.push(name.to_string());
+            let saved = std::mem::take(&mut self.cur);
+            if step == 0 {
+                if self.package_of(name) != "std" {
+                    found &= self.load_stdlib(PRELUDE);
+                }
+                if m.templates && name != "std.string" {
+                    self.load_stdlib("std.string");
+                }
+            } else {
+                let path = m.imports[step - 1].path.dotted();
+                let (dep, allowed, key) = self.import_source(name, &path);
+                found &= allowed && self.load_import(name, &path, &key, dep.as_deref());
+            }
+            self.cur = saved;
+            self.loading.pop();
+            let touched = self.sources.contains_key(name) || self.modules.contains_key(name) || self.module_deps.values().any(|ds| ds.iter().any(|d| d == name));
+            if touched {
+                return None;
+            }
+            // A state after a module not found isn't kept: the file may
+            // be made.
+            let before_own = m.imports.get(step).is_none_or(|next| !next.path.dotted().starts_with("std."));
+            if found && before_own && self.modules.len() > given {
+                given = self.modules.len();
+                at(self, step + 1);
+            }
+        }
+        Some(found)
+    }
+
     fn import_failed(&mut self, module: &str, imp: &ast::Import) {
         let written = imp.path.dotted();
         let qual = imp.alias.as_ref().map(|a| a.name.clone()).unwrap_or_else(|| written.rsplit('.').next().unwrap_or("").to_string());
