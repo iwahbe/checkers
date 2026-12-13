@@ -4,6 +4,7 @@
 //! type-check (with the embedded standard library) → termination and usage →
 //! run `check`s (#532). `run` then erases and interprets the program (§13).
 
+pub mod build_cache;
 pub mod core;
 pub mod diag;
 pub mod doc;
@@ -15,6 +16,7 @@ pub mod lint;
 pub mod literate;
 pub mod native;
 pub mod overlay;
+pub mod phase;
 pub mod pmap;
 pub mod pvec;
 pub mod range;
@@ -881,37 +883,89 @@ pub struct Ran {
 
 /// Check and prove `text`, then call its exported `main` with `args` (#535,
 /// §13.4), as native code (§14). The program writes to this process's
-/// standard streams, so the report is printed to standard error before it
-/// runs; the returned report is empty. Imported modules are looked up in
-/// `dir`; `threads`: threads for behaviours and `par` (1: the deterministic
-/// FIFO scheduler, #566).
+/// standard streams; the returned report is empty unless the program
+/// didn't run. Imported modules are looked up in `dir`; `threads`: threads
+/// for behaviours and `par` (1: the deterministic FIFO scheduler, #566).
 pub fn run(name: &str, text: &str, dir: &std::path::Path, args: &[Vec<u8>], threads: usize) -> Ran {
-    let (e, main, user, mut c) = match ready_main(name, text, dir, false) {
-        Ok(r) => r,
-        Err(ran) => return ran,
-    };
-    match native::run(&e.g, main, args, threads) {
-        Ok(code) => {
-            eprint!("{}", shown_report(&c));
-            Ran { report: String::new(), code: code as u8 }
-        }
-        Err(failed) => {
-            file_failed(&mut c, &e, &user, failed);
-            Ran { report: c.report(), code: 2 }
-        }
+    match prepare(name, text, dir, false) {
+        Ok(ready) => ready.run(args, threads),
+        Err(ran) => ran,
     }
 }
 
 /// `checkers build`: check and prove, then write an executable.
 pub fn build(name: &str, text: &str, dir: &std::path::Path, out: &std::path::Path, release: bool) -> Ran {
-    let (e, main, user, mut c) = match ready_main(name, text, dir, release) {
+    let mut ready = match prepare(name, text, dir, release) {
         Ok(r) => r,
         Err(ran) => return ran,
     };
-    let mut report = shown_report(&c);
+    match ready.write(out) {
+        Ok(report) => Ran { report, code: 0 },
+        Err(NotWritten::Program(ran)) => ran,
+        Err(NotWritten::Tool(msg)) => Ran { report: format!("{}error: {msg}\n", ready.report()), code: 2 },
+    }
+}
+
+/// A program checked and proved, ready for code generation.
+pub struct Ready {
+    e: elab::Elab,
+    main: core::DefId,
+    user: String,
+    c: Checked,
+    name: String,
+}
+
+/// Why `Ready::write` wrote no program.
+pub enum NotWritten {
+    /// The program's errors, found generating code (§8.9 *Failures*).
+    Program(Ran),
+    /// Another failure: linking, or writing the file.
+    Tool(String),
+}
+
+impl Ready {
+    /// The report so far (warnings).
+    pub fn report(&self) -> String {
+        shown_report(&self.c)
+    }
+
+    /// Compile in memory and run `main` with `args`.
+    pub fn run(mut self, args: &[Vec<u8>], threads: usize) -> Ran {
+        match native::run(&self.e.g, self.main, args, threads, &self.name) {
+            Ok(code) => {
+                eprint!("{}", shown_report(&self.c));
+                Ran { report: String::new(), code: code as u8 }
+            }
+            Err(failed) => {
+                file_failed(&mut self.c, &self.e, &self.user, failed);
+                Ran { report: self.c.report(), code: 2 }
+            }
+        }
+    }
+
+    /// Write the program as an executable at `out`: the report (warnings).
+    pub fn write(&mut self, out: &std::path::Path) -> Result<String, NotWritten> {
+        let built = native::build(&self.e.g, self.main, out);
+        phase::report(&self.name);
+        match built {
+            Ok(()) => Ok(shown_report(&self.c)),
+            Err(native::Stopped::Failed(failed)) => {
+                file_failed(&mut self.c, &self.e, &self.user, failed);
+                Err(NotWritten::Program(Ran { report: self.c.report(), code: 2 }))
+            }
+            Err(native::Stopped::Error(msg)) => Err(NotWritten::Tool(msg)),
+        }
+    }
+}
+
+/// Check and prove a program, for running it or writing it out; a release
+/// build (`release`) also refuses any `admit` (§7.4, #604).
+pub fn prepare(name: &str, text: &str, dir: &std::path::Path, release: bool) -> Result<Ready, Ran> {
+    let (e, main, user, c) = ready_main(name, text, dir, release)?;
     // A release build relies on no `admit` anywhere in the program, its
     // dependencies or the standard library (§7.4, #604); axioms stay allowed.
     if release && !e.admits.is_empty() {
+        let mut report = shown_report(&c);
         let mut admits: Vec<&elab::Admit> = e.admits.iter().collect();
         admits.sort_by(|a, b| (a.module.as_str(), a.span.start).cmp(&(b.module.as_str(), b.span.start)));
         for a in &admits {
@@ -925,19 +979,9 @@ pub fn build(name: &str, text: &str, dir: &std::path::Path, out: &std::path::Pat
             report.push('\n');
         }
         report += &format!("error: `--release` refuses this program: it relies on {} `admit`{}\n", admits.len(), if admits.len() == 1 { "" } else { "s" });
-        return Ran { report, code: 1 };
+        return Err(Ran { report, code: 1 });
     }
-    match native::build(&e.g, main, out) {
-        Ok(()) => Ran { report, code: 0 },
-        Err(native::Stopped::Failed(failed)) => {
-            file_failed(&mut c, &e, &user, failed);
-            Ran { report: c.report(), code: 2 }
-        }
-        Err(native::Stopped::Error(msg)) => {
-            report += &format!("error: {msg}\n");
-            Ran { report, code: 2 }
-        }
-    }
+    Ok(Ready { e, main, user, c, name: name.to_string() })
 }
 
 /// Check and prove a program for running: the elaborated program, `main`,
@@ -1006,10 +1050,10 @@ fn ready(
     release: bool,
     roots: &dyn Fn(&elab::Elab, &str) -> Vec<core::DefId>,
 ) -> Result<(elab::Elab, String, Checked), Ran> {
-    let (mut c, e) = elaborate(name, text, dir);
+    let (mut c, e) = phase::time("types", || elaborate(name, text, dir));
     let Some((mut e, user)) = e else { return Err(Ran { report: c.report(), code: 2 }) };
-    run_checks(&mut c, &e, &user);
-    prove(&mut c, &e, &user);
+    phase::time("checks", || run_checks(&mut c, &e, &user));
+    phase::time("proofs", || prove(&mut c, &e, &user));
     if c.errors() > 0 || !c.internal.is_empty() {
         return Err(Ran { report: shown_report(&c), code: 2 });
     }
@@ -1042,14 +1086,15 @@ fn ready(
     consts.sort();
     let work = if release { u64::MAX } else { elab::CODEGEN_WORK };
     e.g.release.set(release);
-    let mut ev = None;
-    for d in consts {
-        let ty = e.g.defs[d.0 as usize].ty.clone();
-        if let Some(v) = e.known_term_in(&core::Tm::Def(d), Some(&ty), work, &mut ev) {
-            e.g.known.borrow_mut().insert(d, v);
+    phase::time("constants", || {
+        let mut ev = None;
+        for d in consts {
+            let ty = e.g.defs[d.0 as usize].ty.clone();
+            if let Some(v) = e.known_term_in(&core::Tm::Def(d), Some(&ty), work, &mut ev) {
+                e.g.known.borrow_mut().insert(d, v);
+            }
         }
-    }
-    drop(ev);
+    });
     // Every obligation is proved. Unless a fact the proofs use may be an
     // `admit`'s, assumed (§13.3), native code relies on them: the bounds
     // signatures give, and no checks of guarded operations.
