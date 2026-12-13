@@ -5,8 +5,10 @@ module debug_explicit_type
 
 import std.system (System, ExitCode)
 import std.io (Io)
+import std.collection.list
 import std.terminal
 import std.string (debug)
+import std.string
 
 fn shown t x -> s : t~Type, x~t, s~String
     debug x
@@ -23,4 +25,5 @@ export fn main args sys -> r : args~List Bytes, sys~System, r~Io ExitCode
         terminal.print_line (shown Bytes b"hi") sys.term
         terminal.print_line (shown_ghost String "hi") sys.term
         terminal.print_line (relay (List String) ["hi"]) sys.term
+        terminal.print_line (string.join ", " (list.map (shown String) ["a", "b"])) sys.term
         pure Success
