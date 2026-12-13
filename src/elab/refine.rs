@@ -265,7 +265,7 @@ impl Elab {
         let anon = is_anon_alias(&self.g, d);
         let Some(cx) = cx.filter(|_| !args.is_empty()) else { return if anon { name } else { self.named_def(d) } };
         if anon {
-            return rename_words(&name, &self.alias_param_names(cx, d, args));
+            return self.show_anon(cx, d, args);
         }
         std::iter::once(self.named_def(d)).chain(args.iter().map(|a| self.shown_operand(cx, a))).collect::<Vec<_>>().join(" ")
     }
@@ -682,10 +682,18 @@ impl Elab {
     fn show_refined(&self, cx: &Cx, v: &Val) -> String {
         match self.refined_alias(v) {
             Some((d, args)) if is_anon_alias(&self.g, d) && !args.is_empty() => {
-                rename_words(&self.g.defs[d.0 as usize].name, &self.alias_param_names(cx, d, &args))
+                self.show_anon(cx, d, &args)
             }
             _ => self.show_val(cx, v),
         }
+    }
+
+    /// An inline refinement's alias `d` at arguments `args`, as written,
+    /// with its parameters shown as the arguments: what it binds is named
+    /// apart from the locals of `cx`, as the term printer names a binder.
+    fn show_anon(&self, cx: &Cx, d: DefId, args: &[Val]) -> String {
+        let avoid: Vec<&str> = cx.locals.iter().map(|l| &*l.name).collect();
+        crate::elab::subst_text(&self.g.defs[d.0 as usize].name, &self.alias_param_names(cx, d, args), &[], &avoid)
     }
 
     /// For any value of `sub`, the predicates of `sup` (#575, #579).

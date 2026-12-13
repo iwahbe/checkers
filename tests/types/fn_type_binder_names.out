@@ -1,0 +1,7 @@
+error[E0201]: type mismatch: expected `(x1~Int, x1 < x) -> Int`, found a number
+  --> fn_type_binder_names.ck:11:10
+   |
+11 |     call 5 x
+   |          ^ this is a number, not a `(x1~Int, x1 < x) -> Int`
+
+fn_type_binder_names.ck: 1 error, 0 warnings

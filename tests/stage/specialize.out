@@ -9,7 +9,7 @@ fn count[10] src i =
         0
     else
         if src[i] == 10
-            1 + (let i = i + 1; count[10] src i)
+            1 + (let i1 = i + 1; count[10] src i1)
         else
             let i1 = i + 1
             count[10] src i1
@@ -19,7 +19,7 @@ fn count[32] src i =
         0
     else
         if src[i] == 32
-            1 + (let i = i + 1; count[32] src i)
+            1 + (let i1 = i + 1; count[32] src i1)
         else
             let i1 = i + 1
             count[32] src i1
