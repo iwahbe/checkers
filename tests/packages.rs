@@ -544,8 +544,8 @@ fn another_packages_unmarked_holder_gets_no_help() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         text(&out.stderr),
-        "error[E0354]: `Tree` occurs in field `b` as an argument of `Box`, which may use it in a negative position\n --> <lib>/boxes.ck:6:1\n  |\n6 | export enum Tree\n  | ^^^^^^^^^^^^^^^^\n  = note: a recursive type may appear only directly or in a parameter marked `+`, and `Box`'s parameter has no mark\n  = help: `Box`'s module can mark it `+` if `Box` only holds values of it\n\n\
-         error[E0354]: `Tree` occurs in field `b` as an argument of `Box`, which may use it in a negative position\n --> p.ck:5:1\n  |\n5 | export enum Tree\n  | ^^^^^^^^^^^^^^^^\n  = note: a recursive type may appear only directly or in a parameter marked `+`, and `Box`'s parameter has no mark\n\n\
+        "error[E0354]: `Tree` occurs in field `b` as an argument of `Box`, which may use it in a negative position\n --> <lib>/boxes.ck:8:20\n  |\n8 |     Node b : b~Box Tree\n  |                    ^^^^\n  = note: a recursive type may appear only directly or in a parameter marked `+`, and `Box`'s parameter has no mark\n  = help: `Box`'s module can mark it `+` if `Box` only holds values of it\n\n\
+         error[E0354]: `Tree` occurs in field `b` as an argument of `Box`, which may use it in a negative position\n --> p.ck:7:20\n  |\n7 |     Node b : b~Box Tree\n  |                    ^^^^\n  = note: a recursive type may appear only directly or in a parameter marked `+`, and `Box`'s parameter has no mark\n\n\
          p.ck: 2 errors, 0 warnings\n"
     );
 }
