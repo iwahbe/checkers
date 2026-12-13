@@ -1341,7 +1341,7 @@ impl Elab {
             // computed from that value sees it as this constructor.
             let known = cx.known_as.len();
             if !cx.locals[occ].bound && matches!(occ_val, Val::Neutral(..)) {
-                cx.known_as.push((occ_val.clone(), Val::Con(c, all.clone())));
+                self.know_as(cx, occ_val.clone(), Val::Con(c, all.clone()));
             }
             let refined = if cx.locals[occ].bound {
                 let tm = quote(&self.g, cx.lvl(), expected);
@@ -1428,6 +1428,54 @@ pub fn bool_pattern(b: bool, span: Span) -> Pattern {
 }
 
 impl Elab {
+    /// In an arm where value `v` is constructor value `c`: `v` is known as
+    /// `c` (`known_as`), and so is what follows from it (§5.2). Where `v`
+    /// is a `match` (`case s of …`, unevaluated as `s` is unknown) and only
+    /// one arm, of a constructor with no fields of a type with no
+    /// parameters, can give `c` (each other
+    /// gives another constructor), `s` is that constructor and that arm's
+    /// value is `c`: `a and b` is `True` only where `a` is `True` and `b`
+    /// is, `a or b` `False` only where both are, `not a` `True` where `a`
+    /// is `False`, however nested. A call is seen through once, as its
+    /// body. Nothing is computed to find out.
+    pub fn know_as(&self, cx: &mut Cx, v: Val, c: Val) {
+        let mut work = vec![(v, c)];
+        while let Some((v, c)) = work.pop() {
+            let Val::Neutral(h, sp) = &v else { continue };
+            let Val::Con(want, _) = &c else { continue };
+            cx.known_as.push((v.clone(), c.clone()));
+            // A call: its body, once, nothing else computed (`not a` is a
+            // `match` on `a`); not a sealed or `partial` one's (§6).
+            if let Head::Def(d) = h {
+                let info = &self.g.defs[d.0 as usize];
+                if !info.opaque && !crate::core::sealed_here(&self.g, info) {
+                    if let Some(u) = crate::core::unfold_head(&self.g, &v) {
+                        if matches!(&u, Val::Neutral(_, sp) if matches!(sp.last(), Some(crate::core::Elim::Case(..)))) {
+                            work.push((u, c.clone()));
+                        }
+                    }
+                }
+                continue;
+            }
+            let Some(crate::core::Elim::Case(case, env)) = sp.last() else { continue };
+            if !case.lits.is_empty() || case.default.is_some() {
+                continue;
+            }
+            // An arm with fields may give anything (its value isn't looked at).
+            let mut can = case.branches.iter().filter(|(_, n, body)| {
+                *n > 0 || !matches!(eval(&self.g, env, body), Val::Con(k, _) if k != *want)
+            });
+            let (Some((k, 0, body)), None) = (can.next(), can.next()) else { continue };
+            // A whole value only of a type with no parameters (`Bool`).
+            if self.g.arity_ty(self.g.cons[k.0 as usize].ty) != 0 {
+                continue;
+            }
+            let scrut = Val::Neutral(h.clone(), Rc::new(sp[..sp.len() - 1].to_vec()));
+            work.push((eval(&self.g, env, body), c.clone()));
+            work.push((scrut, Val::Con(*k, Rc::new([]))));
+        }
+    }
+
     /// Type `ty` as computed where the values `cx.known_as` holds are what
     /// it says (§5.2): `pick b` is `Int` in the `then` branch of `if b`.
     /// `None` where none of them is in it.
