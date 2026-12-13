@@ -144,7 +144,7 @@ fn folded_values_are_kept_across_builds() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A type the type checker's own evaluation computes from a `comptime`
+/// A type the type checker's own evaluation computes from a known
 /// argument, long enough to be kept (more than a thousand unfoldings),
 /// and a function it never runs.
 fn computed_type(base: &str, other: &str) -> String {
@@ -166,7 +166,7 @@ fn walk src i -> t : src~Bytes, i~Nat, i <= len src, t~Type
     else
         walk src (i + 1)
 
-fn pick s x -> y : s~comptime String, x~walk (string.bytes s) 0, y~walk (string.bytes s) 0
+fn pick s x -> y : s~String, x~walk (string.bytes s) 0, y~walk (string.bytes s) 0
     x
 
 fn other x -> r : x~Nat, r~Nat

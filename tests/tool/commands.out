@@ -97,7 +97,8 @@ USAGE:
     ckc index [--overlay MAP] <FILE.ck>        the names of every module of FILE's package
                                                (the files under the directory its module
                                                name is relative to), as JSON lines
-    ckc stage <FILE.ck>                        print the code staging generates (§8.9)
+    ckc stage <FILE.ck>                        print each function's code as compiled, with
+                                               what is known when compiling computed (§8.9)
     ckc parse <FILE.ck>                        print the syntax tree
     ckc --version
 
@@ -147,7 +148,8 @@ USAGE:
     ckc index [--overlay MAP] <FILE.ck>        the names of every module of FILE's package
                                                (the files under the directory its module
                                                name is relative to), as JSON lines
-    ckc stage <FILE.ck>                        print the code staging generates (§8.9)
+    ckc stage <FILE.ck>                        print each function's code as compiled, with
+                                               what is known when compiling computed (§8.9)
     ckc parse <FILE.ck>                        print the syntax tree
     ckc --version
 

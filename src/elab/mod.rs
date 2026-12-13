@@ -278,8 +278,6 @@ pub struct Local {
     /// ... if this condition holds (an element of a list passed to a
     /// function whose promise is read from its body, #102).
     pub sub_cond: Option<u32>,
-    /// Known at compile time (§8.9): a `comptime` parameter, or a field of one.
-    pub comptime: bool,
     /// Where its name is bound, if known (for the index, §15.5).
     pub span: Option<Span>,
     /// A parameter whose refinements mention later parameters (#102): its
@@ -404,7 +402,7 @@ impl Cx {
         self.bound.push(l);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default(), in_place: false });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, span: None, refined: None, def: None, part_of: None, known: Default::default(), in_place: false });
         l
     }
     pub fn define(&mut self, name: &str, ty: Val, val: Val, mult: Mult) -> usize {
@@ -427,7 +425,7 @@ impl Cx {
         self.env.push(val);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default(), in_place: false });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, span: None, refined: None, def: None, part_of: None, known: Default::default(), in_place: false });
         l
     }
     /// `define`, by term `def` (over the locals before it) whose value is `val`.
@@ -2505,12 +2503,38 @@ impl Elab {
                         d = d.with_secondary_in(&*m, at, text);
                     }
                 }
+                // A type computed from a variable can't be computed (§8.9):
+                // say which, and how to make it known. Sealing isn't the
+                // cause then.
+                let on_var = [expected, actual].into_iter().find_map(|v| self.type_on_variable(cx, &quote(&self.g, cx.lvl(), v), 0));
+                if let Some((subject, level)) = &on_var {
+                    let shown = show_marked(&self.g, cx, subject);
+                    let root = show_marked(&self.g, cx, &Tm::Var(cx.lvl() - 1 - level));
+                    d = d.with_note(format!(
+                        "the type can't be computed when compiling: it depends on `{shown}`, whose value is known only when the program runs"
+                    ));
+                    if let Some(at) = cx.locals[*level].span {
+                        d = d.with_secondary(at, format!("the type depends on `{root}`, bound here"));
+                    }
+                    let few = self.subject_type(cx, subject).is_some_and(|t| match self.force(&t) {
+                        Val::TyCon(id, _) => {
+                            let ti = &self.g.tys[id.0 as usize];
+                            !ti.is_record && !ti.is_abstract && !ti.ctors.is_empty()
+                        }
+                        _ => false,
+                    });
+                    d = d.with_help(if few {
+                        format!("`match` on `{shown}`: in each arm its value is known, and so is the type")
+                    } else {
+                        format!("pass a literal or a constant instead of `{shown}`, so that its value is known when compiling")
+                    });
+                }
                 // A sealed function in a type never unfolds outside its module (#537).
                 let mut sealed = Vec::new();
                 for v in [expected, actual] {
                     collect_sealed(&quote(&self.g, cx.lvl(), v), &self.g, &self.cur, &mut sealed);
                 }
-                if let Some(s) = sealed.first() {
+                if let (Some(s), None) = (sealed.first(), &on_var) {
                     let module = &self.g.defs[s.def.0 as usize].module;
                     d = d.with_help(match self.sealed_subject(&self.cur, s, cx) {
                         (subject, plural, true) => format!(
@@ -2531,6 +2555,66 @@ impl Elab {
 }
 
 impl Elab {
+    /// The variable a type computed from a value can't be computed for
+    /// (§8.9): in `t` (under `depth` binders of its own), what computing it
+    /// waits for (a `match`'s scrutinee, a primitive's or a function's
+    /// argument) that is a local of `cx` holding a value (not a type), or
+    /// a field read from one: that subject, over
+    /// `cx`, and the local's level.
+    pub(crate) fn type_on_variable(&self, cx: &Cx, t: &Tm, depth: usize) -> Option<(Tm, usize)> {
+        // What computing `t` waits for: a `match`'s scrutinee, a
+        // primitive's or a function's arguments.
+        let waits: Vec<&Tm> = match t {
+            Tm::Case(s, _) => vec![&**s],
+            Tm::PrimApp(_, args, _) => args.iter().collect(),
+            _ => match t.spine() {
+                (Tm::Def(_), args) => args.into_iter().map(|a| &**a).collect(),
+                _ => Vec::new(),
+            },
+        };
+        for a in waits {
+            if let Some(found) = self.variable_subject(cx, a, depth) {
+                return Some(found);
+            }
+        }
+        let mut found = None;
+        t.any_sub(|x, n| {
+            found = self.type_on_variable(cx, x, depth + n);
+            found.is_some()
+        });
+        found
+    }
+
+    /// `a` (under `depth` binders), if it is a local of `cx` holding a
+    /// value, or a field read from one: over `cx`, with the local's level.
+    fn variable_subject(&self, cx: &Cx, a: &Tm, depth: usize) -> Option<(Tm, usize)> {
+        let level = match a {
+            Tm::Var(i) if *i >= depth => cx.lvl().checked_sub(1 + i - depth)?,
+            Tm::Field(x, ..) | Tm::Proj(x, ..) => return self.variable_subject(cx, x, depth).map(|(_, l)| (crate::core::rename_free(a, 0, &|v| v - depth), l)),
+            _ => return None,
+        };
+        let is_type = matches!(self.force(&cx.locals[level].ty), Val::Univ(_) | Val::Pi(..));
+        (!is_type).then(|| (Tm::Var(cx.lvl() - 1 - level), level))
+    }
+
+    /// The type of `t`, a local of `cx` or a field read from one, as far as
+    /// known (an earlier field's value isn't).
+    fn subject_type(&self, cx: &Cx, t: &Tm) -> Option<Val> {
+        match t {
+            Tm::Var(i) => Some(cx.locals[cx.lvl().checked_sub(1 + i)?].ty.clone()),
+            Tm::Field(x, c, k, _) => {
+                let Val::TyCon(_, args) = self.force(&self.subject_type(cx, x)?) else {
+                    return None;
+                };
+                let f = self.g.cons.get(c.0 as usize)?.fields.get(*k)?;
+                let mut env = args.to_vec();
+                env.extend(std::iter::repeat_n(Val::Error, *k));
+                Some(eval(&self.g, &crate::core::Env::from(env), &f.3))
+            }
+            _ => None,
+        }
+    }
+
     /// E0201 for a value of type `a` given where a type or a type
     /// constructor of kind `e` is expected: at a call, naming the
     /// parameter, with an example of what to pass.
@@ -3291,8 +3375,7 @@ impl Elab {
         let word = match mult {
             ast::Mult::Ghost => "ghost",
             ast::Mult::Own => "own",
-            // `comptime` is another matter (§8.9).
-            ast::Mult::Many | ast::Mult::Comptime => return,
+            ast::Mult::Many => return,
         };
         if kw.start >= SYNTHETIC || kw.start == kw.end {
             return;
@@ -4341,51 +4424,6 @@ impl Elab {
         self.stated(|| self.inst_pred(p, env))
     }
 
-    /// Is local `l` known at compile time (§8.9)? A `comptime` parameter or
-    /// a field of one, or a `let` whose value is.
-    pub fn local_static(&self, cx: &Cx, l: usize) -> bool {
-        let loc = &cx.locals[l];
-        if loc.comptime {
-            return true;
-        }
-        if loc.bound {
-            return false;
-        }
-        let t = quote(&self.g, l, &cx.env[l]);
-        self.tm_static(cx, &t, 0, l)
-    }
-
-    /// Does `t` (over the first `at` locals of `cx`, under `depth` more
-    /// binders) use only compile-time values, reaching nothing never
-    /// computed when compiling (`Globals::computable`: a `partial`
-    /// function, `blackbox`, a `when`), so that staging can compute it?
-    pub fn tm_static(&self, cx: &Cx, t: &Tm, depth: usize, at: usize) -> bool {
-        let go = |x: &Tm, d: usize| self.tm_static(cx, x, d, at);
-        match t {
-            Tm::Var(i) if *i < depth => true,
-            Tm::Var(i) => match (at + depth).checked_sub(i + 1) {
-                Some(l) if l < at => self.local_static(cx, l),
-                _ => false,
-            },
-            Tm::Def(_) | Tm::PrimApp(Prim::When, _) => self.g.computable(t, &mut Default::default()),
-            Tm::Pi(_, _, _, a, b, _) => go(a, depth) && go(b, depth + 1),
-            Tm::Lam(_, _, _, b) => go(b, depth + 1),
-            Tm::App(f, a, _, m, _) => go(f, depth) && (*m == Mult::Zero || go(a, depth)),
-            Tm::Let(_, _, _, v, b) => go(v, depth) && go(b, depth + 1),
-            Tm::TyConApp(_, v) | Tm::TupleTy(v) => v.iter().all(|x| go(x, depth)),
-            Tm::ConApp(_, v) | Tm::Tuple(v) | Tm::PrimApp(_, v) => v.iter().all(|x| go(x, depth)),
-            Tm::Proj(x, _, _) | Tm::Field(x, _, _, _) => go(x, depth),
-            Tm::Case(s, c) => {
-                go(s, depth)
-                    && c.branches.iter().all(|(_, n, b)| go(b, depth + n))
-                    && c.lits.iter().all(|(_, b)| go(b, depth))
-                    && c.default.as_ref().is_none_or(|b| go(b, depth))
-            }
-            Tm::Error => false,
-            _ => true,
-        }
-    }
-
     pub fn is_ty(&self, v: &Val, t: Option<TyId>) -> bool {
         matches!((self.force(v), t), (Val::TyCon(a, _), Some(b)) if a == b)
     }
@@ -4817,7 +4855,7 @@ impl Elab {
                     let rty = self.neg_type(&ty);
                     let _ = unify(&self.g, cx.lvl(), r, &rty);
                 }
-                Tm::PrimApp(Prim::Neg, vec![x])
+                Tm::PrimApp(Prim::Neg, vec![x], crate::core::Pos::NONE)
             }
             (false, SiteOp::Binary(op)) => self.binary_prim(op, x, y, &ty, cx.lvl()),
         };
@@ -4848,7 +4886,7 @@ impl Elab {
             if prim == Prim::Sub {
                 args.push(quote(&self.g, lvl, ty));
             }
-            Tm::PrimApp(prim, args)
+            Tm::PrimApp(prim, args, crate::core::Pos::NONE)
         }
     }
 
@@ -5198,7 +5236,7 @@ fn touches(t: &Tm, g: &Globals, defs: &HashSet<DefId>, tys: &HashSet<TyId>) -> b
         Tm::Let(_, _, a, b, c) => go(a) || go(b) || go(c),
         Tm::TyConApp(ty, v) => tys.contains(ty) || v.iter().any(go),
         Tm::ConApp(c, v) => con(c) || v.iter().any(go),
-        Tm::TupleTy(v) | Tm::Tuple(v) | Tm::PrimApp(_, v) => v.iter().any(go),
+        Tm::TupleTy(v) | Tm::Tuple(v) | Tm::PrimApp(_, v, _) => v.iter().any(go),
         // A branch that is only `Error` is a case the `match` leaves out
         // (#633 e), not a type error: those are reported where they are.
         Tm::Case(s, c) => {

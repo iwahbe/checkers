@@ -1,0 +1,8 @@
+error[E0450]: cannot prove `1 <= b`, required to call `quot`
+  --> known_fails_unproved.ck:15:11
+   |
+15 |     scale (quot 7 0) x
+   |           ^^^^^^^^^^ `quot` requires `1 <= b`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+known_fails_unproved.ck: 1 error, 0 warnings
