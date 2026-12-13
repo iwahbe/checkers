@@ -87,6 +87,8 @@ pub struct Gen<'p, M: Module> {
     closures: HashMap<u32, DataId>,
     /// Constants' slots, by definition.
     slots: HashMap<u32, DataId>,
+    /// Each runtime error owner's number, as data (`owner`).
+    owners: HashMap<u32, DataId>,
     /// String and bytes literals, by kind and content.
     lits: HashMap<(u64, Vec<u8>), DataId>,
     /// Static data objects laid out so far, for naming the next.
@@ -116,6 +118,12 @@ pub struct Gen<'p, M: Module> {
     /// running out of stack happens in compiled code, where evaluation can
     /// stop safely, and not inside a runtime call.
     pub probe: bool,
+    /// The program's machine code kept from its last build, and this
+    /// build's (`code_cache`): functions found there aren't compiled.
+    pub code: Option<crate::code_cache::Pack>,
+    /// How many functions Cranelift compiled, of how many defined in
+    /// parallel (`CHECKERS_COMPILED`).
+    pub compiled: (usize, usize),
 }
 
 /// A code generator of its own for `isa`'s machine and settings, for
@@ -629,6 +637,7 @@ impl<'p, M: Module> Gen<'p, M> {
             ascii,
             closures: HashMap::new(),
             slots: HashMap::new(),
+            owners: HashMap::new(),
             lits: HashMap::new(),
             statics: 0,
             placed: HashMap::new(),
@@ -643,6 +652,8 @@ impl<'p, M: Module> Gen<'p, M> {
             max_arity,
             disasm: None,
             probe: false,
+            code: None,
+            compiled: (0, 0),
         }
     }
 
@@ -948,25 +959,32 @@ impl<'p, M: Module> Gen<'p, M> {
     /// the code is then defined in order, so the output is the same
     /// whatever the threads did first.
     fn compile_parallel(&mut self, fctx: &mut FunctionBuilderContext) {
+        use crate::code_cache::{normalize, Code};
         use std::sync::{mpsc, Mutex};
         let (from, to) = (self.defined, self.p.funcs.len());
         if from == to {
             return;
         }
+        /// A function's code, and the key it is kept under (with a pack):
+        /// compiled now, or found in the pack.
         struct Done {
-            bytes: Vec<u8>,
-            align: u64,
-            relocs: Vec<cranelift_module::ModuleReloc>,
+            code: Code,
+            key: Option<String>,
+            compiled: bool,
         }
         let isa = owned_isa(self.m.isa());
-        let ids: Vec<FuncId> = self.funcs.clone();
+        // Out of `self` while the functions are built, which borrows it.
+        let kept = self.code.take();
+        let pack = kept.as_ref();
         let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(to - from).max(1);
         let (job_tx, job_rx) = mpsc::sync_channel::<(usize, ir::Function)>(2 * workers);
         let job_rx = Mutex::new(job_rx);
         let (done_tx, done_rx) = mpsc::channel::<(usize, Result<Done, String>)>();
+        // Each function's names, as `normalize` numbered them.
+        let mut names: Vec<Vec<ir::UserExternalName>> = Vec::with_capacity(to - from);
         std::thread::scope(|s| {
             for _ in 0..workers {
-                let (job_rx, done_tx, isa, ids) = (&job_rx, done_tx.clone(), &isa, &ids);
+                let (job_rx, done_tx, isa) = (&job_rx, done_tx.clone(), &isa);
                 std::thread::Builder::new()
                     .stack_size(64 << 20)
                     .spawn_scoped(s, move || {
@@ -974,6 +992,13 @@ impl<'p, M: Module> Gen<'p, M> {
                         loop {
                             let job = job_rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
                             let Ok((i, func)) = job else { break };
+                            let key = pack.map(|_| func.display().to_string());
+                            if let Some(code) = key.as_deref().and_then(|k| pack?.get(k)) {
+                                if done_tx.send((i, Ok(Done { code, key, compiled: false }))).is_err() {
+                                    break;
+                                }
+                                continue;
+                            }
                             ctx.clear();
                             ctx.func = func;
                             // A panic is reported as this function's
@@ -983,11 +1008,8 @@ impl<'p, M: Module> Gen<'p, M> {
                                 match ctx.compile(&**isa, &mut cp) {
                                     Ok(_) => {
                                         let c = ctx.compiled_code().expect("compiled above");
-                                        Ok(Done {
-                                            bytes: c.code_buffer().to_vec(),
-                                            align: c.buffer.min_alignment as u64,
-                                            relocs: c.buffer.relocs().iter().map(|r| cranelift_module::ModuleReloc::from_mach_reloc(r, &ctx.func, ids[i])).collect(),
-                                        })
+                                        let code = Code::compiled(c.code_buffer().to_vec(), c.buffer.min_alignment as u64, c.buffer.relocs());
+                                        Ok(Done { code, key, compiled: true })
                                     }
                                     Err(e) => Err(format!("{:?}", e.inner)),
                                 }
@@ -1013,24 +1035,35 @@ impl<'p, M: Module> Gen<'p, M> {
                 if code_size() {
                     eprintln!("code size: {} {}", func.dfg.num_insts(), self.p.funcs[i].name);
                 }
+                names.push(normalize(&mut func));
                 if job_tx.send((i, func)).is_err() {
                     break;
                 }
             }
             drop(job_tx);
         });
+        self.code = kept;
         let mut done: Vec<Option<Result<Done, String>>> = (from..to).map(|_| None).collect();
         for (i, r) in done_rx {
             done[i - from] = Some(r);
         }
+        let mut compiled = 0;
         for (k, r) in done.into_iter().enumerate() {
             let i = from + k;
-            let r = r.unwrap_or_else(|| Err("not compiled".into()));
-            let r = r.and_then(|d| self.m.define_function_bytes(self.funcs[i], d.align, &d.bytes, &d.relocs).map_err(|e| format!("{e:?}")));
+            let r = r.unwrap_or_else(|| Err("not compiled".into())).and_then(|d| {
+                compiled += d.compiled as usize;
+                if let (Some(pack), Some(key)) = (&mut self.code, &d.key) {
+                    pack.put(key, &d.code);
+                }
+                let relocs = d.code.relocs(self.funcs[i], &names[k]);
+                self.m.define_function_bytes(self.funcs[i], d.code.align, &d.code.bytes, &relocs).map_err(|e| format!("{e:?}"))
+            });
             if let Err(e) = r {
                 panic!("native code for `{}`: {e}", self.p.funcs[i].name);
             }
         }
+        self.compiled.0 += compiled;
+        self.compiled.1 += to - from;
     }
 
     /// The finished function of index `f` (after `define_new`).
@@ -1388,9 +1421,29 @@ impl<'p, M: Module> Gen<'p, M> {
         self.call1(b, st, sym, &[p, n])
     }
 
-    fn owner(&self, b: &mut FunctionBuilder, st: &St) -> Value {
-        let o = if self.disasm.is_some() { 0 } else { st.owner };
-        b.ins().iconst(I64, o as i64)
+    /// The owner of runtime errors here, its definition's number: read
+    /// from a data object of its own, not written into the code, so a
+    /// function's code is the same however definitions are numbered, and
+    /// a build that numbers them anew finds it kept (`code_cache`).
+    fn owner(&mut self, b: &mut FunctionBuilder, st: &mut St) -> Value {
+        if self.disasm.is_some() {
+            return b.ins().iconst(I64, 0);
+        }
+        let o = st.owner;
+        let d = match self.owners.get(&o) {
+            Some(d) => *d,
+            None => {
+                let d = self.m.declare_data(&format!("cko_{o}"), Linkage::Local, false, false).expect("declare an owner");
+                let mut dd = DataDescription::new();
+                dd.define((o as u64).to_le_bytes().to_vec().into_boxed_slice());
+                dd.set_align(8);
+                self.m.define_data(d, &dd).expect("define an owner");
+                self.owners.insert(o, d);
+                d
+            }
+        };
+        let p = self.addr(b, st, d);
+        b.ins().load(I64, MemFlagsData::trusted().with_readonly().with_can_move(), p, 0)
     }
 
     fn message(&mut self, b: &mut FunctionBuilder, st: &mut St, m: &str) -> (Value, Value) {
