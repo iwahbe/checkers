@@ -192,6 +192,38 @@ impl std::fmt::Debug for Bound {
     }
 }
 
+/// The names a `match`'s arms give the fields they bind, as written in the
+/// source: per branch of `CaseTm::branches`, in order, one per field it
+/// binds (`_` for a field no pattern names by a variable). Empty where
+/// unknown (a test the compiler made). For diagnostics only: like `Bound`,
+/// it never takes part in comparing, hashing or caching terms.
+#[derive(Clone, Default)]
+pub struct ArmNames(pub Rc<[Name]>);
+
+impl ArmNames {
+    /// The names of branch `b`'s fields, if known.
+    pub fn of(&self, branches: &[(ConId, usize, Tm)], b: usize) -> Option<&[Name]> {
+        let at: usize = branches[..b].iter().map(|x| x.1).sum();
+        self.0.get(at..at + branches.get(b)?.1)
+    }
+}
+
+impl PartialEq for ArmNames {
+    fn eq(&self, _: &ArmNames) -> bool {
+        true
+    }
+}
+
+impl std::hash::Hash for ArmNames {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
+impl std::fmt::Debug for ArmNames {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("_")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Tm {
     Var(usize),
@@ -271,6 +303,9 @@ pub struct CaseTm {
     /// the arms of the `match` (or the branch of the `if`) whose bodies
     /// values reach through it. Empty where unknown. Kept as `moot` is.
     pub arms: Vec<Vec<crate::source::Span>>,
+    /// The names the arms give their fields (`ArmNames`): kept by every
+    /// rebuild that keeps the branches.
+    pub names: ArmNames,
 }
 
 impl Tm {
@@ -332,6 +367,7 @@ impl Tm {
                     default: c.default.as_ref().map(|b| f(b, 0)),
                     moot: Vec::new(),
                     arms: Vec::new(),
+                    names: c.names.clone(),
                 }),
             ),
         }
@@ -2204,6 +2240,7 @@ fn quote_case<H: Holds>(g: &Globals, l: usize, c: &Rc<CaseTm>, env: &Env, held: 
         default: c.default.as_ref().map(|b| qb(0, b)),
         moot: Vec::new(),
         arms: Vec::new(),
+        names: c.names.clone(),
     })
 }
 
@@ -2439,6 +2476,7 @@ fn rename_case(g: &Globals, m: MetaId, p: &PartialRenaming, c: &Rc<CaseTm>, env:
         default: c.default.as_ref().map(|b| rb(0, b)).transpose()?,
         moot: Vec::new(),
         arms: Vec::new(),
+        names: c.names.clone(),
     }))
 }
 
@@ -3773,6 +3811,7 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
                             // Metas filled in: the same variables.
                             moot: c.moot.clone(),
                             arms: c.arms.clone(),
+                            names: c.names.clone(),
                         }),
                     )
                 })
@@ -3985,7 +4024,8 @@ mod kept {
         Shown(a)
     });
     persist_enum!(Shown { Function, Elided, Bag(a) });
-    persist_struct!(CaseTm { branches, lits, default, moot, arms });
+    persist_struct!(CaseTm { branches, lits, default, moot, arms, names });
+    persist_newtype!(ArmNames(a));
     persist_struct!(Closure { env, body });
     persist_enum!(Head { Var(a), Meta(a), Def(a), Prim(a, b) });
     persist_enum!(Elim { App(a, b), Proj(a, b), Field(a, b), Case(a, b) });

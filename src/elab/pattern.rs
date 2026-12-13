@@ -1056,7 +1056,7 @@ impl Elab {
         };
         arms.push(self.leaves_from(leaves));
         cx.facts.truncate(saved);
-        Tm::Case(Rc::new(cx.var(occ)), Rc::new(CaseTm { branches: vec![], lits: branches, default: Some(default), moot: Vec::new(), arms }))
+        Tm::Case(Rc::new(cx.var(occ)), Rc::new(CaseTm { branches: vec![], lits: branches, default: Some(default), moot: Vec::new(), arms, names: Default::default() }))
     }
 
     /// The constructor a pattern's name means: one of the type of the value
@@ -1194,11 +1194,14 @@ impl Elab {
         let mut moot = Vec::new();
         // Per branch, the arms it leads to.
         let mut arms = Vec::new();
+        // Per branch, the names of its fields (`ArmNames`).
+        let mut names: Vec<Vec<crate::core::Name>> = Vec::new();
         for c in ctors {
             let start = cx.lvl();
             let fields = self.g.cons[c.0 as usize].fields.clone();
             let mut env: Vec<Val> = params.to_vec();
             let mut lvls = Vec::new();
+            names.push(Vec::new());
             let sub = cx.locals[occ].sub.or(cx.locals[occ].param);
             let sub_cond = if cx.locals[occ].sub.is_some() { cx.locals[occ].sub_cond } else { None };
             for (k, (n, m, _, fty)) in fields.iter().enumerate() {
@@ -1293,6 +1296,20 @@ impl Elab {
                 sub_pats.append(&mut r.pats);
                 r.pats = sub_pats;
                 rs.push(r);
+            }
+            // The names the arm gives the fields, as written: by the first
+            // row that names each by a variable (for diagnostics).
+            for l in &lvls {
+                let named = rs.iter().find_map(|r| {
+                    r.pats.iter().find_map(|(o, p)| match &p.kind {
+                        PatKind::Var(n) if o == l => Some((n.clone(), p.span)),
+                        _ => None,
+                    })
+                });
+                names.last_mut().unwrap().push(match named {
+                    Some((n, at)) => self.binder_name(&n, at),
+                    None => Rc::from("_"),
+                });
             }
             self.pm.frames.push((occ, Frame::Ctor(c, explicit.clone())));
             // In this arm the value is this constructor, and its invariants hold (§7.1).
@@ -1420,8 +1437,10 @@ impl Elab {
         if self.pm.as_if.is_some() {
             branches.reverse();
             arms.reverse();
+            names.reverse();
         }
-        Tm::Case(Rc::new(scrut), Rc::new(CaseTm { branches, lits: vec![], default: None, moot, arms }))
+        let names = crate::core::ArmNames(names.into_iter().flatten().collect());
+        Tm::Case(Rc::new(scrut), Rc::new(CaseTm { branches, lits: vec![], default: None, moot, arms, names }))
     }
 }
 
@@ -1724,6 +1743,7 @@ fn rebuild(t: &Tm, depth: usize, var: &dyn Fn(usize, usize) -> Tm, lvl: &dyn Fn(
                 default: c.default.as_ref().map(|b| rebuild(b, depth, var, lvl)),
                 moot: c.moot.iter().map(|(k, l)| (*k, lvl(*l))).collect(),
                 arms: c.arms.clone(),
+                names: c.names.clone(),
             }),
         ),
         _ => t.map_sub(|x, n| rebuild(x, depth + n, var, lvl)),

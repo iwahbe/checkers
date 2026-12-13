@@ -1546,13 +1546,13 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
     let and = |a: Tm, b: Tm| {
         Tm::Case(
             std::rc::Rc::new(a),
-            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, Tm::ConApp(fc, vec![])), (tc, 0, b)], lits: vec![], default: None, moot: Vec::new(), arms: Vec::new() }),
+            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, Tm::ConApp(fc, vec![])), (tc, 0, b)], lits: vec![], default: None, moot: Vec::new(), arms: Vec::new(), names: Default::default() }),
         )
     };
     let or = |a: Tm, b: Tm| {
         Tm::Case(
             std::rc::Rc::new(a),
-            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, b), (tc, 0, Tm::ConApp(tc, vec![]))], lits: vec![], default: None, moot: Vec::new(), arms: Vec::new() }),
+            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, b), (tc, 0, Tm::ConApp(tc, vec![]))], lits: vec![], default: None, moot: Vec::new(), arms: Vec::new(), names: Default::default() }),
         )
     };
     // The obligation at each call, for each combination.
@@ -1964,15 +1964,23 @@ fn known_calls(e: &Elab, o: &Obligation) -> Vec<crate::core::Val> {
 
 /// A fact that is a test of which constructor a value is (what a `do`
 /// block's rest knows of its line, §9.2: `match` arms giving `True`, or
-/// that a local is one of the arm's fields, every other arm `False`), as
-/// the equations it says, joined by `or`: `(som x) == (Som y _)`, each
-/// field the local is or `_`. `None` for any other fact.
-fn pattern_test<S: Scope + ?Sized>(e: &Elab, names: &S, t: &Tm) -> Option<String> {
+/// that a local is one of the arm's fields, every other arm `False`; the
+/// arm of a condition's `match` a call is in, `spec_calls`), as the
+/// equations it says, joined by `or`: `(som x) == (Som y _)`, each field
+/// the local is (`held`: the local holding it, of the arm's that names
+/// it) or `_`. `None` for any other fact.
+fn pattern_test<S: Scope + ?Sized>(e: &Elab, names: &S, t: &Tm, held: &dyn Fn(&Tm, crate::core::ConId, usize) -> Option<usize>) -> Option<String> {
     use crate::core::{CaseTm, Prim};
     let wk = &e.g.well_known;
     let is_con = |t: &Tm, c: Option<crate::core::ConId>| matches!(t, Tm::ConApp(k, v) if Some(*k) == c && v.is_empty());
-    let Tm::PrimApp(Prim::Eq, xs, _) = t else { return None };
-    let [Tm::Case(s, ct), tru] = &xs[..] else { return None };
+    let (s, ct, tru) = match t {
+        Tm::PrimApp(Prim::Eq, xs, _) => match &xs[..] {
+            [Tm::Case(s, ct), tru] => (s, ct, tru),
+            _ => return None,
+        },
+        Tm::Case(s, ct) => (s, ct, &Tm::ConApp(wk.true_con?, vec![])),
+        _ => return None,
+    };
     let ct: &CaseTm = ct;
     if !is_con(tru, wk.true_con) || !ct.lits.iter().all(|(_, b)| is_con(b, wk.false_con)) || ct.default.as_ref().is_some_and(|b| !is_con(b, wk.false_con)) {
         return None;
@@ -1987,7 +1995,7 @@ fn pattern_test<S: Scope + ?Sized>(e: &Elab, names: &S, t: &Tm) -> Option<String
             continue;
         }
         // The fields, by position: the local each is, else `_` (level `lvl - 1`).
-        let mut fields: Vec<usize> = vec![lvl - 1; *n];
+        let mut fields: Vec<usize> = (0..*n).map(|i| held(s, *c, i).unwrap_or(lvl - 1)).collect();
         match b {
             _ if is_con(b, wk.true_con) => {}
             Tm::PrimApp(Prim::Eq, ys, _) => match &ys[..] {
@@ -1998,10 +2006,11 @@ fn pattern_test<S: Scope + ?Sized>(e: &Elab, names: &S, t: &Tm) -> Option<String
         }
         // Over the context with `_` in it: one more variable.
         let scrut = crate::core::shift(s, 1, 0);
-        let mut con = Tm::Con(*c);
-        for l in fields {
-            con = Tm::App(Rc::new(con), Rc::new(Tm::Var(lvl - 1 - l)), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE);
-        }
+        // As written: `y :: rest`, its type's parameters not shown.
+        let np = e.g.arity_ty(e.g.cons[c.0 as usize].ty);
+        let mut args = vec![Tm::Error; np];
+        args.extend(fields.into_iter().map(|l| Tm::Var(lvl - 1 - l)));
+        let con = Tm::ConApp(*c, args);
         arms.push(crate::core::show_marked(&e.g, &names, &Tm::PrimApp(Prim::Eq, vec![scrut, con], crate::core::Pos::NONE)));
     }
     (!arms.is_empty()).then(|| arms.join(" or "))
@@ -2023,7 +2032,15 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
     let holds = o.let_holds_where(&e.g, |l| !l.name.starts_with('$'));
     for f in &o.facts {
         let t = crate::core::quote_held_in(&e.g, lvl, f, &holds);
-        let s = pattern_test(e, &names, &t).unwrap_or_else(|| crate::elab::shown_fact(crate::core::show_marked(&e.g, &names, &t)));
+        // A field a local of the program holds (an arm's that names it).
+        let held = |s: &Tm, c: crate::core::ConId, i: usize| {
+            let field = Tm::Field(Rc::new(s.clone()), c, i, crate::core::Pos::NONE);
+            (0..o.ctx.len()).rev().find(|l| {
+                let x = &o.ctx[*l];
+                !x.name.starts_with('$') && x.def.as_ref().is_some_and(|v| crate::core::tm_eq(&crate::core::quote(&e.g, lvl, v), &field))
+            })
+        };
+        let s = pattern_test(e, &names, &t, &held).unwrap_or_else(|| crate::elab::shown_fact(crate::core::show_marked(&e.g, &names, &t)));
         // `True` says nothing (a fact about new cowns of different types).
         if !shown.contains(&s) && !s.contains('$') && crate::core::plain(&s) != "True" {
             shown.push(s);
@@ -2988,7 +3005,7 @@ fn model_body(x: &Sx, r: Option<&Sort>, p: &Sort, depth: usize, m: &Shown) -> Op
     let bool_sort = Some(&Sort::Bool);
     // `if c then a else b`, as `and` and `or` are too.
     let ite = |c: Tm, a: Tm, b: Tm| {
-        let arms = CaseTm { branches: vec![(no, 0, b), (yes, 0, a)], lits: Vec::new(), default: None, moot: Vec::new(), arms: Vec::new() };
+        let arms = CaseTm { branches: vec![(no, 0, b), (yes, 0, a)], lits: Vec::new(), default: None, moot: Vec::new(), arms: Vec::new(), names: Default::default() };
         Tm::Case(Rc::new(c), Rc::new(arms))
     };
     let lit = |c| Tm::ConApp(c, vec![]);
