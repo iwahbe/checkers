@@ -3589,16 +3589,16 @@ impl<'a> Builder<'a> {
             }
         }
         match (&shape, xs) {
-            // A tuple's parts (§9.5), however deeply they nest: a pair is
-            // no datatype `DATA_DEPTH` counts.
-            (Tm::TyConApp(id, ts), Sort::Data(sid, ss)) if Some(*id) == self.e.g.well_known.pair && sid == id && ts.len() == 2 && ss.len() == 2 => {
+            // A plain product's fields (§14), however deeply they nest: it
+            // says nothing of its own, so it is no datatype `DATA_DEPTH`
+            // counts (a tuple's parts, §9.5).
+            (Tm::TyConApp(id, ts), Sort::Data(sid, ss)) if sid == id && self.e.g.plain_con(*id).is_some() && ts.len() == ss.len() => {
                 let mut inside = inside;
-                if let Some(c) = self.e.g.well_known.pair_con {
-                    for k in 0..2 {
-                        let part = format!("({} {x})", sel_sym(self.e, c, k));
-                        let terms = self.type_terms(env, &ts[k], &part, &ss[k], inside.as_deref_mut(), true);
-                        add(&mut out, terms);
-                    }
+                let c = self.e.g.plain_con(*id).expect("a plain product");
+                for (k, p) in self.e.g.plain_params(c).into_iter().enumerate() {
+                    let part = format!("({} {x})", sel_sym(self.e, c, k));
+                    let terms = self.type_terms(env, &ts[p], &part, &ss[p], inside.as_deref_mut(), true);
+                    add(&mut out, terms);
                 }
             }
             (_, Sort::Data(id, sargs)) => {

@@ -931,6 +931,7 @@ impl Elab {
             negative: params.iter().map(|p| p.polarity == Some(ast::Polarity::Neg)).collect(),
             dicts: 0,
             order: Vec::new(),
+            plain: false,
         });
         TyId(self.g.tys.len() as u32 - 1)
     }
@@ -1953,6 +1954,11 @@ impl Elab {
             out.push((n.clone(), *m, *ic, quote(&self.g, np + i, &v)));
         }
         self.g.cons[cid.0 as usize].fields = out;
+        // A plain product (§14): its fields its type parameters, and
+        // nothing said of them.
+        let ti = &self.g.tys[tid.0 as usize];
+        let plain = ti.ctors.len() == 1 && !self.con_invs.contains_key(&cid) && !self.con_teqs.get(&cid).is_some_and(|q| !q.is_empty()) && self.g.plain_shape(cid);
+        self.g.tys[tid.0 as usize].plain = plain;
         self.givens.clear();
     }
 

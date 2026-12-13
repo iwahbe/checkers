@@ -503,6 +503,11 @@ pub struct TyInfo {
     /// a`, is a type constructor of one parameter, its dictionary found
     /// already (§9.8). Its arguments are kept in `params`'s order.
     pub order: Vec<usize>,
+    /// A plain product (§14): a record of two or more fields that are
+    /// exactly its distinct type parameters, explicit and kept, with no
+    /// invariants or type equations, as `std.core`'s `Pair` is. It is laid
+    /// out flat, its last field in place, and adds no facts of its own.
+    pub plain: bool,
 }
 
 pub struct ConInfo {
@@ -904,6 +909,54 @@ impl Globals {
         let mut kept = (0..ci.fields.len()).filter(|&k| self.is_runtime_field(c, k));
         let k = kept.next()?;
         kept.next().is_none().then_some(k)
+    }
+
+    /// Whether constructor `c`'s fields are exactly its type's distinct
+    /// type parameters, two or more, explicit and kept, in a type with no
+    /// other constructor, dictionary or abstraction (`TyInfo::plain` adds
+    /// that nothing is said of them).
+    pub fn plain_shape(&self, c: ConId) -> bool {
+        let ci = &self.cons[c.0 as usize];
+        let ti = &self.tys[ci.ty.0 as usize];
+        let np = ti.params.len();
+        if ti.ctors.len() != 1 || ti.is_abstract || ti.dicts != 0 || ci.fields.len() != np || np < 2 || !ti.params.iter().all(|p| is_type_former(&p.1)) {
+            return false;
+        }
+        let mut seen = vec![false; np];
+        ci.fields.iter().enumerate().all(|(k, (_, m, i, t))| {
+            // Field `k` is over the parameters and the `k` fields before it.
+            let param = match t {
+                Tm::Var(v) if *v >= k && *v < k + np => np - 1 - (v - k),
+                _ => return false,
+            };
+            *m != Mult::Zero && *i == Icit::Expl && !std::mem::replace(&mut seen[param], true)
+        })
+    }
+
+    /// The type parameter each field of plain product constructor `c` is
+    /// (`plain_shape`), by position.
+    pub fn plain_params(&self, c: ConId) -> Vec<usize> {
+        let ci = &self.cons[c.0 as usize];
+        let np = self.arity_ty(ci.ty);
+        ci.fields
+            .iter()
+            .enumerate()
+            .map(|(k, f)| match f.3 {
+                Tm::Var(v) if v >= k && v < k + np => np - 1 - (v - k),
+                _ => k,
+            })
+            .collect()
+    }
+
+    /// The constructor of a plain product type (`TyInfo::plain`).
+    pub fn plain_con(&self, t: TyId) -> Option<ConId> {
+        let ti = self.tys.get(t.0 as usize)?;
+        ti.plain.then(|| ti.ctors[0])
+    }
+
+    /// Whether `c` builds a plain product (`TyInfo::plain`).
+    pub fn is_plain_con(&self, c: ConId) -> bool {
+        self.cons.get(c.0 as usize).is_some_and(|ci| self.tys[ci.ty.0 as usize].plain)
     }
 
     pub fn arity_ty(&self, t: TyId) -> usize {
@@ -4075,7 +4128,7 @@ mod kept {
     persist_enum!(Elim { App(a, b), Field(a, b), Case(a, b) });
     persist_enum!(Val { Neutral(a, b), Lam(a, b, c, d), Pi(a, b, c, d, e, f), Univ(a), TyCon(a, b), Con(a, b), Lit(a), UnitTy, Unit, Known(a), Error });
     persist_struct!(DefInfo { name, module, ty, body, opaque, sealed, free, measure });
-    persist_struct!(TyInfo { name, module, params, ctors, is_record, is_abstract, positive, negative, dicts, order });
+    persist_struct!(TyInfo { name, module, params, ctors, is_record, is_abstract, positive, negative, dicts, order, plain });
     persist_struct!(ConInfo { name, ty, tag, fields });
     persist_enum!(MetaEntry { Unsolved, Solved(a) });
     persist_struct!(MetaOrigin { name, owner, at, spine, is_type, arity });

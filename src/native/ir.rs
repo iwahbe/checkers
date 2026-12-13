@@ -220,9 +220,11 @@ impl<'g> Compiler<'g> {
             // stored as its one kept field (#170), used as a function,
             // returns that argument.
             Tm::Con(c) if self.g.arity_con(*c) == 0 => Ir::Con(*c, Vec::new()),
-            // `Pair` as a function: the tuple of its two values (§14).
-            Tm::Con(c) if Some(*c) == self.g.well_known.pair_con => {
-                let body = Ir::Tuple(vec![Arc::new(Ir::Var(1)), Arc::new(Ir::Var(0))]);
+            // A plain product's constructor as a function: the flat
+            // object of its fields (§14).
+            Tm::Con(c) if self.g.is_plain_con(*c) => {
+                let nf = self.g.cons[c.0 as usize].fields.len();
+                let body = self.flat((0..nf).map(|i| Arc::new(Ir::Var(nf - 1 - i))).collect());
                 (0..self.g.arity_con(*c)).fold(body, |b, _| Ir::Lam(self.owner, Arc::new(b)))
             }
             Tm::Con(c) => match self.g.unboxed_field(*c) {
@@ -376,8 +378,8 @@ impl<'g> Compiler<'g> {
                         if let Some(k) = self.g.unboxed_field(*c) {
                             return if self.g.is_dict_type_field(*c, k) { self.descriptor(targs[np + k]) } else { self.go(targs[np + k]) };
                         }
-                        if Some(*c) == self.g.well_known.pair_con && targs.len() == 4 {
-                            return self.pair(self.compile(targs[2]), self.go(targs[3]));
+                        if self.g.is_plain_con(*c) {
+                            return self.flat(targs[np..].iter().map(|a| self.compile(a)).collect());
                         }
                         let fields = args
                             .into_iter()
@@ -434,8 +436,27 @@ impl<'g> Compiler<'g> {
             Tm::Unit => Ir::Tuple(Vec::new()),
             // A tuple is a flat object at run time (§14): `Pair x (Pair y
             // z)` is `(x, y, z)`, its `second` the parts after the first.
-            Tm::ConApp(c, args) if Some(*c) == self.g.well_known.pair_con && args.len() == 4 => self.pair(self.compile(&args[2]), self.go(&args[3])),
-            Tm::Field(x, c, i, _) if Some(*c) == self.g.well_known.pair_con => Ir::Proj(self.compile(x), *i, *i == 1),
+            Tm::ConApp(c, args) if self.g.is_plain_con(*c) => {
+                let np = self.g.arity_ty(self.g.cons[c.0 as usize].ty);
+                self.flat(args[np..].iter().map(|a| self.compile(a)).collect())
+            }
+            // A field of a plain product: a word of its flat object, the
+            // last the rest of them.
+            // Of a last field that is one too, laid out in place: a word
+            // further on in the same object (`t.y.x` reads `t`'s second
+            // word, not a new object of `t.y`'s).
+            Tm::Field(x, c, i, _) if self.g.is_plain_con(*c) => {
+                let mut base: &Tm = x;
+                let mut offset = 0;
+                while let Tm::Field(y, d, k, _) = base {
+                    if !self.g.is_plain_con(*d) || *k + 1 != self.g.cons[d.0 as usize].fields.len() {
+                        break;
+                    }
+                    offset += k;
+                    base = y;
+                }
+                Ir::Proj(self.compile(base), offset + *i, *i + 1 == self.g.cons[c.0 as usize].fields.len())
+            }
             Tm::Field(x, c, i, _) => match self.g.unboxed_field(*c) {
                 Some(k) if k == *i => self.go(x),
                 Some(_) => Ir::Erased,
@@ -492,8 +513,8 @@ impl<'g> Compiler<'g> {
                 }
             }
             Tm::Case(s, c) => match c.branches.first() {
-                // A tuple (§9.5), a flat object: its first part, and the rest.
-                Some((con, 2, body)) if Some(*con) == self.g.well_known.pair_con => self.tuple_case(s, body),
+                // A plain product (§14), a flat object: its fields.
+                Some((con, n, body)) if self.g.is_plain_con(*con) => self.flat_case(s, *n, body, &|me: &Self, t: &Tm| me.go(t)),
                 // A value stored as its one kept field (#170): the arm's
                 // fields are that value and erased ones.
                 Some((con, n, body)) if self.g.unboxed_field(*con).is_some() => {
@@ -513,52 +534,67 @@ impl<'g> Compiler<'g> {
         }
     }
 
-    /// `match s` on a tuple, `body` under its first part and the rest; a
-    /// `match` on the rest that `body` is, in turn, and so on: each part
-    /// read from the one flat object (§14), `(a, b, c)` taking `s` apart
-    /// into `a`, `b` and `c`, not into `a` and a tuple of `b` and `c`. A
-    /// rest is taken out of `s` only where something else uses it.
-    fn tuple_case(&self, s: &Tm, body: &Tm) -> Ir {
-        let pair = self.g.well_known.pair_con;
-        // The bodies of the `match`es on the rests, and whether each rest
-        // is used besides being matched.
-        let mut levels: Vec<bool> = Vec::new();
+    /// `match s` on a plain product of `n` fields (§14), `body` under
+    /// them; a `match` on its last field that `body` is, of a plain product
+    /// in turn, and so on: each field read from the one flat object,
+    /// `(a, b, c)` taking `s` apart into `a`, `b` and `c`, not into `a` and
+    /// a tuple of `b` and `c`. A last field taken apart so is taken out of
+    /// `s` only where something else uses it. `go` compiles the innermost
+    /// body.
+    fn flat_case(&self, s: &Tm, n: usize, body: &Tm, go: &dyn Fn(&Self, &Tm) -> Ir) -> Ir {
+        // Each level's number of fields, and whether its last is used
+        // besides being matched by the next.
+        let mut levels: Vec<(usize, bool)> = vec![(n, true)];
         let mut inner = body;
         while let Tm::Case(x, c) = inner {
-            let ([(con, 2, b)], true, None) = (&c.branches[..], c.lits.is_empty(), &c.default) else { break };
-            if Some(*con) != pair || !matches!(**x, Tm::Var(0)) {
+            let ([(con, m, b)], true, None) = (&c.branches[..], c.lits.is_empty(), &c.default) else { break };
+            if !self.g.is_plain_con(*con) || !matches!(**x, Tm::Var(0)) {
                 break;
             }
             let mut free = std::collections::BTreeSet::new();
-            crate::core::free_vars(b, 2, &mut free);
-            levels.push(free.contains(&0));
+            crate::core::free_vars(b, *m, &mut free);
+            if let Some(last) = levels.last_mut() {
+                last.1 = free.contains(&0);
+            }
+            levels.push((*m, true));
             inner = b;
         }
-        let k = levels.len() + 1;
-        // `s` is bound first, then each level's first part and rest:
-        // binding `m` sees `s` at index `m`.
-        let mut ir = shift(&self.under(2 * k).go(inner), 1, 2 * k);
-        for m in (0..2 * k).rev() {
-            let (j, first) = (m / 2, m % 2 == 0);
-            let part = if first {
-                Ir::Proj(Arc::new(Ir::Var(m)), j, false)
-            } else if j + 1 == k || levels[j] {
-                Ir::Proj(Arc::new(Ir::Var(m)), j + 1, true)
-            } else {
-                Ir::Erased
-            };
+        let total: usize = levels.iter().map(|l| l.0).sum();
+        // `s` is bound first, then each level's fields: binding `m` sees
+        // `s` at index `m`.
+        let mut parts = Vec::new();
+        let mut offset = 0;
+        for (j, (k, used)) in levels.iter().enumerate() {
+            for i in 0..*k {
+                let m = parts.len();
+                let last = i + 1 == *k;
+                parts.push(if !last {
+                    Ir::Proj(Arc::new(Ir::Var(m)), offset + i, false)
+                } else if j + 1 == levels.len() || *used {
+                    Ir::Proj(Arc::new(Ir::Var(m)), offset + i, true)
+                } else {
+                    Ir::Erased
+                });
+            }
+            offset += k - 1;
+        }
+        let mut ir = shift(&go(&self.under(total), inner), 1, total);
+        for part in parts.into_iter().rev() {
             ir = Ir::Let(Arc::new(part), Arc::new(ir));
         }
         Ir::Let(self.compile(s), Arc::new(ir))
     }
 
-    /// A pair of these parts, one flat tuple (§14): a second part that is
-    /// a tuple built here is laid out in place.
-    fn pair(&self, first: Arc<Ir>, rest: Ir) -> Ir {
-        match rest {
-            Ir::Tuple(rest) if rest.len() >= 2 => Ir::Tuple(std::iter::once(first).chain(rest).collect()),
-            rest => Ir::Tuple(vec![first, Arc::new(rest)]),
+    /// A plain product's flat object of these fields (§14): a last field
+    /// that is one built here is laid out in place.
+    fn flat(&self, mut fields: Vec<Arc<Ir>>) -> Ir {
+        if let Some(last) = fields.pop() {
+            match &*last {
+                Ir::Tuple(rest) if rest.len() >= 2 => fields.extend(rest.iter().cloned()),
+                _ => fields.push(last),
+            }
         }
+        Ir::Tuple(fields)
     }
 
     /// The function to call for definition `d` here: its copy whose
@@ -705,7 +741,7 @@ impl<'g> Compiler<'g> {
                 Node::Tuple(xs) if xs.is_empty() => out.add(SNode::Word(w::UNIT)),
                 Node::Tuple(xs) => out.tuple(xs.iter().map(|p| at[p]).collect()),
                 Node::Array(l, xs) => out.add(SNode::Array { layout: *l, elems: xs.iter().map(|p| at[p]).collect() }),
-                Node::Con(c, xs) if Some(*c) == self.g.well_known.pair_con && xs.len() == 2 => out.tuple(xs.iter().map(|p| at[p]).collect()),
+                Node::Con(c, xs) if self.g.is_plain_con(*c) => out.tuple(xs.iter().map(|p| at[p]).collect()),
                 Node::Con(c, xs) => {
                     let ci = &self.g.cons[c.0 as usize];
                     match self.g.unboxed_field(*c) {
@@ -814,12 +850,7 @@ impl<'g> Compiler<'g> {
     fn type_code(&self, t: &Tm) -> Ir {
         match t {
             Tm::Case(s, c) => match c.branches.first() {
-                Some((con, 2, body)) if Some(*con) == self.g.well_known.pair_con => {
-                    let ir = shift(&self.under(2).type_code(body), 1, 2);
-                    let ir = Ir::Let(Arc::new(Ir::Proj(Arc::new(Ir::Var(1)), 1, true)), Arc::new(ir));
-                    let ir = Ir::Let(Arc::new(Ir::Proj(Arc::new(Ir::Var(0)), 0, false)), Arc::new(ir));
-                    Ir::Let(self.compile(s), Arc::new(ir))
-                }
+                Some((con, n, body)) if self.g.is_plain_con(*con) => self.flat_case(s, *n, body, &|me: &Self, t: &Tm| me.type_code(t)),
                 Some((con, n, body)) if self.g.unboxed_field(*con).is_some() => {
                     let k = self.g.unboxed_field(*con).unwrap_or(0);
                     let mut ir = shift(&self.under(*n).type_code(body), 1, *n);

@@ -262,6 +262,34 @@ impl<'g> Evaluator<'g> {
                     }
                     return;
                 }
+                // A plain product, flat (§14): by its constructor, its last
+                // field the rest of the words where that is laid out in place.
+                if let Some(c) = g.plain_con(*id).filter(|_| w::is_ptr(v) && w::kind(v) == w::K_TUPLE) {
+                    let ci = &g.cons[c.0 as usize];
+                    let (nf, n) = (ci.fields.len(), w::nfields(v));
+                    if n < nf {
+                        return rt(out);
+                    }
+                    let mut parts = Vec::new();
+                    for (i, (_, _, _, fty)) in ci.fields.iter().enumerate() {
+                        let rest = (i + 1 == nf && n > nf).then(|| checkers_rt::ops::ck_tuple_rest(v, i as W));
+                        let fv = rest.unwrap_or_else(|| w::slot(v, i));
+                        parts.push(Shown::Text(" "));
+                        parts.push(match subst_params(g, fty, args, i) {
+                            Some(t) => Shown::Val(fv, 1, Rc::new(t)),
+                            None => Shown::Derived(fv),
+                        });
+                        // Released once shown.
+                        parts.extend(rest.map(Shown::Release));
+                    }
+                    if p > 0 {
+                        out.push('(');
+                        todo.push(Shown::Text(")"));
+                    }
+                    out.push_str(&ci.name);
+                    todo.extend(parts.into_iter().rev());
+                    return;
+                }
                 let Some(c) = w::con_of(v) else { return rt(out) };
                 let wk = &g.well_known;
                 if Some(*id) == wk.list && (Some(ConId(c)) == wk.nil || Some(ConId(c)) == wk.cons) {
@@ -609,25 +637,24 @@ impl Reifier<'_, '_> {
                         None => Step::Parts(Make::Same, vec![(v, None)]),
                     });
                 }
-                // A tuple, flat as the value is (§14): its type's parts
-                // taken apart to as many as the value has.
-                Tm::TyConApp(id, ts) if Some(id) == g.well_known.pair && ts.len() == 2 && w::is_ptr(v) && w::kind(v) == w::K_TUPLE => {
+                // A plain product, flat (§14): its fields, the last the rest
+                // of its words where that is laid out in place (a new
+                // reference, held until the end).
+                Tm::TyConApp(id, _) if w::is_ptr(v) && w::kind(v) == w::K_TUPLE && g.plain_con(id).is_some() => {
+                    let c = g.plain_con(id).expect("a plain product");
+                    let nf = g.cons[c.0 as usize].fields.len();
                     let n = w::nfields(v);
-                    let mut tys = vec![ts[0].clone()];
-                    let mut rest = ts[1].clone();
-                    while tys.len() + 1 < n {
-                        match unfolded(g, &rest).unwrap_or(rest.clone()) {
-                            Tm::TyConApp(id, us) if Some(id) == g.well_known.pair && us.len() == 2 => {
-                                tys.push(us[0].clone());
-                                rest = us[1].clone();
-                            }
-                            _ => break,
-                        }
-                    }
-                    if tys.len() + 1 == n {
-                        tys.push(rest);
-                        let parts = tys.into_iter().enumerate().map(|(i, ft)| (w::slot(v, i), Some(self.intern(ft)))).collect();
-                        return Some(Step::Parts(Make::Tuple, parts));
+                    if n >= nf {
+                        let mut parts: Vec<Key> = (0..nf - 1).map(|i| (w::slot(v, i), self.field_type(c, t, i))).collect();
+                        let last = if n == nf {
+                            w::slot(v, nf - 1)
+                        } else {
+                            let rest = checkers_rt::ops::ck_tuple_rest(v, (nf - 1) as W);
+                            self.held.push(rest);
+                            rest
+                        };
+                        parts.push((last, self.field_type(c, t, nf - 1)));
+                        return Some(Step::Parts(Make::Con(c), parts));
                     }
                 }
                 // A string is stored as its bytes (#170).

@@ -189,13 +189,14 @@ impl Elab {
                         out.push(Held::List(v, u));
                     }
                 }
-                // A tuple's parts, however deeply it nests (§9.5).
-                Val::TyCon(id, args) if Some(id) == self.g.well_known.pair && args.len() == 2 => {
-                    if let Some(c) = self.g.well_known.pair_con {
-                        for (i, t) in args.iter().enumerate().rev() {
-                            let p = crate::core::elim(&self.g, v.clone(), Elim::Field(c, i));
-                            work.push((p, t.clone(), inside.clone()));
-                        }
+                // A plain product's fields (§14), however deeply it nests:
+                // it holds nothing of its own type, so it isn't one to enter
+                // once (a tuple's parts, §9.5).
+                Val::TyCon(id, args) if self.g.plain_con(id).is_some() => {
+                    let c = self.g.plain_con(id).expect("a plain product");
+                    for (i, p) in self.g.plain_params(c).into_iter().enumerate().rev() {
+                        let f = crate::core::elim(&self.g, v.clone(), Elim::Field(c, i));
+                        work.push((f, args[p].clone(), inside.clone()));
                     }
                 }
                 Val::TyCon(id, args) => {

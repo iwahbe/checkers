@@ -6061,18 +6061,19 @@ impl Elab {
         let ti = ti.map(|x| self.force(&self.peel(x)));
         let tru = quote(&self.g, lvl, &self.g.bool_val(true));
         match (self.force(&pt), self.force(&pb)) {
-            // A tuple's parts (§9.5), however deeply they nest: a pair is
-            // no type of its own to walk into once.
-            (Val::TyCon(t1, a1), Val::TyCon(t2, a2)) if t1 == t2 && Some(t1) == self.g.well_known.pair && a1.len() == 2 && a2.len() == 2 => {
-                let Some(pair) = self.g.well_known.pair_con else { return Ok(vec![part(seen)]) };
+            // A plain product's fields (§14), however deeply they nest: it
+            // says nothing of its own, so walking into it isn't counted (a
+            // tuple's parts, §9.5).
+            (Val::TyCon(t1, a1), Val::TyCon(t2, a2)) if t1 == t2 && self.g.plain_con(t1).is_some() && a1.len() == a2.len() => {
+                let c = self.g.plain_con(t1).expect("a plain product");
                 let z = match &ti {
-                    Some(Val::TyCon(t3, z)) if *t3 == t1 && z.len() == 2 => Some(z.clone()),
+                    Some(Val::TyCon(t3, z)) if *t3 == t1 && z.len() == a1.len() => Some(z.clone()),
                     _ => None,
                 };
                 let mut out = Vec::new();
-                for i in 0..2 {
-                    let at = Tm::Field(Rc::new(v.clone()), pair, i, crate::core::Pos::NONE);
-                    out.extend(self.alias_goals(env, outer, &at, &a1[i], &a2[i], z.as_ref().map(|z| &z[i]), seen)?);
+                for (i, p) in self.g.plain_params(c).into_iter().enumerate() {
+                    let at = Tm::Field(Rc::new(v.clone()), c, i, crate::core::Pos::NONE);
+                    out.extend(self.alias_goals(env, outer, &at, &a1[p], &a2[p], z.as_ref().map(|z| &z[p]), seen)?);
                 }
                 Ok(out)
             }
@@ -6176,9 +6177,9 @@ impl Elab {
         self.refined_alias(&pt).is_some() && !self.same_refinement(lvl, &pt, &pb)
     }
 
-    /// Whether `t` reads a part of a tuple (§9.5): a `Pair`'s field.
+    /// Whether `t` reads a field of a plain product (§14), a tuple's part.
     fn is_tuple_part(&self, t: &Tm) -> bool {
-        matches!(t, Tm::Field(_, c, ..) if Some(*c) == self.g.well_known.pair_con)
+        matches!(t, Tm::Field(_, c, ..) if self.g.is_plain_con(*c))
     }
 
     /// `v` of type `t` (`b` at the alias's base) as a part `alias_goals`
