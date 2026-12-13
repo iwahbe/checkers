@@ -16,7 +16,10 @@ checkers: unknown command `frobnicate`
 checkers — the Checkers build tool
 
 USAGE:
-    checkers check|run|build|stage|parse ...         run the compiler, `ckc` (see `ckc --help`)
+    checkers check|build|stage|parse ...             run the compiler, `ckc` (see `ckc --help`)
+    checkers run [--threads N] [--release] FILE.ck [ARG]...
+                                                     build the program (kept in .checkers/),
+                                                     then run it with ARGs on N threads
     checkers fmt [--check] [PATH]...                 format .ck files (see `checkers fmt --help`)
     checkers fmt -                                   format standard input
     checkers lsp                                     the language server, on standard input and output
@@ -52,7 +55,10 @@ checkers: unknown command `trust`
 checkers — the Checkers build tool
 
 USAGE:
-    checkers check|run|build|stage|parse ...         run the compiler, `ckc` (see `ckc --help`)
+    checkers check|build|stage|parse ...             run the compiler, `ckc` (see `ckc --help`)
+    checkers run [--threads N] [--release] FILE.ck [ARG]...
+                                                     build the program (kept in .checkers/),
+                                                     then run it with ARGs on N threads
     checkers fmt [--check] [PATH]...                 format .ck files (see `checkers fmt --help`)
     checkers fmt -                                   format standard input
     checkers lsp                                     the language server, on standard input and output
@@ -72,10 +78,7 @@ error: unknown command `trust`
 ckc — the Checkers compiler (usually run through `checkers`, the build tool)
 
 USAGE:
-    ckc run [--threads N] [--overlay MAP] <FILE.ck> [ARG]...
-                                               check and prove, then run `main` with ARGs
-                                               (N worker threads, default: cores; 1 is deterministic)
-    ckc build [--release] <FILE.ck> -o <PROGRAM>
+    ckc build [--release] [--overlay MAP] <FILE.ck> -o <PROGRAM>
                                                check and prove, then write an executable
                                                (its threads: CHECKERS_THREADS, default: cores);
                                                --release refuses any `admit` the program relies on
@@ -84,10 +87,13 @@ USAGE:
                                                MAP is a JSON object from paths to unsaved text
                                                (`-`: read it from standard input)
 
-    check, run, build and stage reuse Z3's answers, and the elaborated imports,
-    from `.checkers/` beside the file; --no-cache (before the file) or
-    CHECKERS_NO_CACHE=1 turns that off, and CHECKERS_CACHE_STATS=1 prints how
-    many were reused, on standard error.
+    check, build and stage reuse Z3's answers, and the elaborated imports,
+    from `.checkers/` beside the file, and build reuses a program built before
+    from unchanged sources; --no-cache (before the file) or CHECKERS_NO_CACHE=1
+    turns that off, and CHECKERS_CACHE_STATS=1 prints how many were reused, on
+    standard error.
+
+    To run a program, use `checkers run` (see `checkers --help`).
 
     Before the file, packages (`checkers` passes these from checkers.json):
       --package NAME=DIR    a dependency, importable as `NAME.module`
@@ -124,10 +130,7 @@ error: `build` has no option `--unverified`
 ckc — the Checkers compiler (usually run through `checkers`, the build tool)
 
 USAGE:
-    ckc run [--threads N] [--overlay MAP] <FILE.ck> [ARG]...
-                                               check and prove, then run `main` with ARGs
-                                               (N worker threads, default: cores; 1 is deterministic)
-    ckc build [--release] <FILE.ck> -o <PROGRAM>
+    ckc build [--release] [--overlay MAP] <FILE.ck> -o <PROGRAM>
                                                check and prove, then write an executable
                                                (its threads: CHECKERS_THREADS, default: cores);
                                                --release refuses any `admit` the program relies on
@@ -136,10 +139,13 @@ USAGE:
                                                MAP is a JSON object from paths to unsaved text
                                                (`-`: read it from standard input)
 
-    check, run, build and stage reuse Z3's answers, and the elaborated imports,
-    from `.checkers/` beside the file; --no-cache (before the file) or
-    CHECKERS_NO_CACHE=1 turns that off, and CHECKERS_CACHE_STATS=1 prints how
-    many were reused, on standard error.
+    check, build and stage reuse Z3's answers, and the elaborated imports,
+    from `.checkers/` beside the file, and build reuses a program built before
+    from unchanged sources; --no-cache (before the file) or CHECKERS_NO_CACHE=1
+    turns that off, and CHECKERS_CACHE_STATS=1 prints how many were reused, on
+    standard error.
+
+    To run a program, use `checkers run` (see `checkers --help`).
 
     Before the file, packages (`checkers` passes these from checkers.json):
       --package NAME=DIR    a dependency, importable as `NAME.module`

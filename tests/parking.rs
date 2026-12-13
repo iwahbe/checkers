@@ -6,10 +6,36 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-fn ckc() -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ckc"));
-    c.current_dir(Path::new(env!("CARGO_MANIFEST_DIR"))).env("CHECKERS_NO_CACHE", "1");
-    c
+/// `program` built with `ckc build`: the executable, removed when dropped.
+struct Built(std::path::PathBuf);
+
+impl Drop for Built {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn build(program: &str) -> Built {
+    let name = Path::new(program).file_stem().unwrap().to_string_lossy();
+    let exe = Built(std::env::temp_dir().join(format!("checkers-parking-{name}-{}", std::process::id())));
+    let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")))
+        .env("CHECKERS_NO_CACHE", "1")
+        .args(["build", program, "-o"])
+        .arg(&exe.0)
+        .output()
+        .expect("run ckc");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    exe
+}
+
+impl Built {
+    /// The program, to run on `threads` threads.
+    fn on(&self, threads: &str) -> Command {
+        let mut c = Command::new(&self.0);
+        c.env("CHECKERS_THREADS", threads);
+        c
+    }
 }
 
 /// Kill `child` if it is still running after `limit`: a thread held by a
@@ -23,14 +49,15 @@ fn watchdog(pid: u32, limit: Duration) {
 
 #[test]
 fn a_reader_of_standard_input_holds_no_thread() {
+    let built = build("tests/parking/stdin_reader.ck");
     for threads in ["1", "2"] {
-        let mut child = ckc()
-            .args(["run", "--threads", threads, "tests/parking/stdin_reader.ck"])
+        let mut child = built
+            .on(threads)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .expect("run ckc");
+            .expect("run the program");
         watchdog(child.id(), Duration::from_secs(60));
         let start = Instant::now();
         let mut out = BufReader::new(child.stdout.take().unwrap());
@@ -51,13 +78,14 @@ fn a_reader_of_standard_input_holds_no_thread() {
 fn readers_of_pipes_hold_no_thread() {
     // More waiting readers than threads (tests/run/waits.ck): the writer they
     // wait for still runs.
+    let built = build("tests/run/waits.ck");
     for threads in ["1", "2", "3"] {
-        let child = ckc()
-            .args(["run", "--threads", threads, "tests/run/waits.ck"])
+        let child = built
+            .on(threads)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .expect("run ckc");
+            .expect("run the program");
         watchdog(child.id(), Duration::from_secs(60));
         let out = child.wait_with_output().unwrap();
         assert_eq!(
@@ -73,12 +101,13 @@ fn readers_of_pipes_hold_no_thread() {
 fn sleepers_hold_no_thread() {
     // Four behaviours sleep for a second each on one thread; the program
     // says how long they took together (tests/parking/sleepers.ck).
-    let child = ckc()
-        .args(["run", "--threads", "1", "tests/parking/sleepers.ck"])
+    let built = build("tests/parking/sleepers.ck");
+    let child = built
+        .on("1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("run ckc");
+        .expect("run the program");
     watchdog(child.id(), Duration::from_secs(60));
     let out = child.wait_with_output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "awake\n", "{}", String::from_utf8_lossy(&out.stderr));
@@ -88,17 +117,15 @@ fn sleepers_hold_no_thread() {
 fn sockets_hold_no_thread() {
     // Four behaviours wait in `accept`, then in `read_some`, for a client
     // the main behaviour connects and writes only once they wait
-    // (tests/parking/net_waiters.ck). `std.net`'s proofs are done once, by
-    // the first run, and kept for the others.
-    let std_cache = std::env::temp_dir().join(format!("checkers-parking-std-{}", std::process::id()));
+    // (tests/parking/net_waiters.ck).
+    let built = build("tests/parking/net_waiters.ck");
     for threads in ["1", "2", "3"] {
-        let child = ckc()
-            .env("CHECKERS_STD_CACHE", &std_cache)
-            .args(["run", "--threads", threads, "tests/parking/net_waiters.ck"])
+        let child = built
+            .on(threads)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .expect("run ckc");
+            .expect("run the program");
         watchdog(child.id(), Duration::from_secs(120));
         let out = child.wait_with_output().unwrap();
         assert_eq!(
@@ -108,5 +135,4 @@ fn sockets_hold_no_thread() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
-    let _ = std::fs::remove_dir_all(&std_cache);
 }

@@ -35,10 +35,25 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// `ckc run` a case of `tests/run/` with these arguments.
+/// A case of `tests/run/` built with `ckc build` (once), to run with these
+/// arguments.
 fn run(case: &str, args: &[&[u8]]) -> Command {
-    let mut c = ckc();
-    c.args(["run", "--threads", "1"]).arg(format!("tests/run/{case}.ck"));
+    static BUILT: std::sync::Mutex<Vec<(String, PathBuf)>> = std::sync::Mutex::new(Vec::new());
+    let exe = {
+        let mut built = BUILT.lock().unwrap();
+        match built.iter().find(|(c, _)| c == case) {
+            Some((_, exe)) => exe.clone(),
+            None => {
+                let exe = scratch(&format!("built-{case}")).join(case);
+                let out = ckc().args(["build", &format!("tests/run/{case}.ck"), "-o"]).arg(&exe).output().expect("run ckc");
+                assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+                built.push((case.to_string(), exe.clone()));
+                exe
+            }
+        }
+    };
+    let mut c = Command::new(exe);
+    c.current_dir(env!("CARGO_MANIFEST_DIR")).env("CHECKERS_THREADS", "1");
     for a in args {
         c.arg(os(a));
     }
@@ -56,7 +71,7 @@ fn a_file_is_written_at_the_path_it_is_given() {
     let dir = scratch("write");
     let mut path = dir.as_os_str().as_bytes().to_vec();
     path.extend_from_slice(b"/a\xff");
-    let out = run("os_write", &[&path]).output().expect("run ckc");
+    let out = run("os_write", &[&path]).output().expect("run the program");
     let written: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
     let contents = std::fs::read(os(&path));
     std::fs::remove_dir_all(&dir).ok();
@@ -78,7 +93,7 @@ fn a_name_files_list_gives_names_its_file() {
     let dir = scratch("names");
     std::fs::write(dir.join(os(b"a\xff")), "one").unwrap();
     std::fs::write(dir.join(os(b"a\xfe")), "two").unwrap();
-    let out = run("os_names", &[dir.as_os_str().as_bytes()]).output().expect("run ckc");
+    let out = run("os_names", &[dir.as_os_str().as_bytes()]).output().expect("run the program");
     std::fs::remove_dir_all(&dir).ok();
     assert_eq!(
         String::from_utf8_lossy(&succeeded(&out)),
@@ -94,17 +109,17 @@ fn a_path_given_as_an_argument_is_read() {
     sub.extend_from_slice(b"/d\xff");
     std::fs::create_dir(os(&sub)).unwrap();
     std::fs::write(Path::new(os(&sub)).join("f"), "x").unwrap();
-    let out = run("os_names", &[&sub]).output().expect("run ckc");
+    let out = run("os_names", &[&sub]).output().expect("run the program");
     std::fs::remove_dir_all(&dir).ok();
     assert_eq!(String::from_utf8_lossy(&succeeded(&out)), "b\"f\": Ok b\"x\"\n");
 }
 
 #[test]
 fn an_environment_variable_is_its_bytes() {
-    let out = run("os_env", &[b"CHECKERS_TEST_VALUE"]).env("CHECKERS_TEST_VALUE", os(b"a\xffb")).output().expect("run ckc");
+    let out = run("os_env", &[b"CHECKERS_TEST_VALUE"]).env("CHECKERS_TEST_VALUE", os(b"a\xffb")).output().expect("run the program");
     assert_eq!(String::from_utf8_lossy(&succeeded(&out)), "Some b\"a\\xffb\"\n");
     // A name that isn't UTF-8 too.
-    let out = run("os_env", &[b"N\xff"]).env(os(b"N\xff"), "v").output().expect("run ckc");
+    let out = run("os_env", &[b"N\xff"]).env(os(b"N\xff"), "v").output().expect("run the program");
     assert_eq!(String::from_utf8_lossy(&succeeded(&out)), "Some b\"v\"\n");
     // One that can't be set is not set.
     let out = run("os_env", &[b"A=B"]).env("A=B", "v").output();
@@ -115,7 +130,7 @@ fn an_environment_variable_is_its_bytes() {
 
 #[test]
 fn a_program_and_its_arguments_are_passed_on_as_they_are() {
-    let out = run("os_exec", &[b"printf", b"%s", b"a\xffb"]).output().expect("run ckc");
+    let out = run("os_exec", &[b"printf", b"%s", b"a\xffb"]).output().expect("run the program");
     assert_eq!(succeeded(&out), b"b\"a\\xffb\"\n");
 }
 
@@ -127,7 +142,7 @@ fn a_program_whose_path_isnt_utf8_is_run() {
     program.extend_from_slice(b"/p\xff");
     std::fs::write(os(&program), "#!/bin/sh\nprintf %s \"$1\"\n").unwrap();
     std::fs::set_permissions(os(&program), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let out = run("os_exec", &[&program, b"x\xfe"]).output().expect("run ckc");
+    let out = run("os_exec", &[&program, b"x\xfe"]).output().expect("run the program");
     std::fs::remove_dir_all(&dir).ok();
     assert_eq!(succeeded(&out), b"b\"x\\xfe\"\n");
 }
