@@ -90,6 +90,17 @@ impl Elab {
         Some(format!("`{n}` is in `{first}`: add `import {first} ({n})`{rest}"))
     }
 
+    /// Help for an unknown qualifier `q` (or name) that is a standard
+    /// library module: the import that brings it in, the shortest one
+    /// first.
+    pub(super) fn std_module_help(&self, q: &str) -> Option<String> {
+        let ms = crate::elab::stdlib::modules_named(q, &self.package_of(&self.cur));
+        let first = ms.first()?;
+        let others = ms[1..].iter().map(|m| format!("`import {m}`")).collect::<Vec<_>>();
+        let rest = if others.is_empty() { String::new() } else { format!(" (or {})", others.join(", ")) };
+        Some(format!("`{q}` is a standard library module; add `import {first}`{rest}"))
+    }
+
     /// A call of a template's tag, `tag x` (#126): a function whose result
     /// has a `Template` instance, called outside a template. A type error
     /// at the call or at its first argument gets a help line saying so.

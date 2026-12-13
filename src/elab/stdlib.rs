@@ -202,6 +202,19 @@ pub fn modules_for(pkg: &str) -> Vec<String> {
     all.into_iter().filter(|m| std_sibling(m).is_some_and(|module| gives_others(&module, &std_sibling))).collect()
 }
 
+/// The standard-library modules named `last` wherever they sit
+/// (`list` is `std.collection.list`, `string` is `std.string`) that
+/// package `pkg` can import (§6 rule 11), the shortest path first.
+pub fn modules_named(last: &str, pkg: &str) -> Vec<String> {
+    let mut ms: Vec<String> = modules()
+        .into_iter()
+        .filter(|m| m.rsplit('.').next() == Some(last))
+        .filter(|m| pkg == "std" || std_sibling(m).is_some_and(|module| gives_others(&module, &std_sibling)))
+        .collect();
+    ms.sort_by_key(|m| m.matches('.').count());
+    ms
+}
+
 /// Every standard-library module, sorted by name.
 pub fn modules() -> Vec<String> {
     fn walk(base: &std::path::Path, d: &std::path::Path, out: &mut Vec<String>) {
