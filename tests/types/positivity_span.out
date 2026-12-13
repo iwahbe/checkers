@@ -1,0 +1,23 @@
+error[E0354]: `Later` occurs in a negative position in field `f`
+ --> positivity_span.ck:7:28
+  |
+7 |     MkLater f : f~(Nat -> (Later -> Nat))
+  |                            ^^^^^
+  = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
+
+error[E0354]: `Held` occurs in field `h` as an argument of `Neg`, which may use it in a negative position
+  --> positivity_span.ck:15:23
+   |
+15 |     h~(Nat, Neg (List Held))
+   |                       ^^^^
+   = help: a recursive type may appear only where it is strictly positive; `Neg` uses that parameter to the left of an `->`
+
+error[E0354]: `Eq` occurs in a negative position in field `f`
+  --> positivity_span.ck:19:26
+   |
+19 |     MkEq t f : t~Type, f~(t -> Nat), t == Eq
+   |                          ^^^^^^^^^^
+   = note: in a `match` arm for `MkEq`, `t == Eq` holds, so `Eq` is in field `f`'s type
+   = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
+
+positivity_span.ck: 3 errors, 0 warnings
