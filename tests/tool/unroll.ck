@@ -1,10 +1,12 @@
 module unroll
 
-# Recursion on a known value unrolls where the values show that it ends
-# (SPEC §8.9): `power`'s `decreasing n` is computed from `n = 3`, then 2,
-# 1 and 0, so `power 3 x` is three multiplications in `main`. `walk`'s
-# known `k` grows at each step, and the recursion ends on `i`, which `src`
-# decides at run time: it stays a loop.
+# Recursion on a known value unrolls in a release build where the values
+# show that it ends (SPEC §8.9): `power`'s `decreasing n` is computed from
+# `n = 3`, then 2, 1 and 0, so `power 3 x` is three multiplications in
+# `main`. `walk`'s known `k` grows at each step, and the recursion ends on
+# `i`, which `src` decides at run time: it stays a loop. A development
+# build doesn't unroll: `power 3 x` calls a copy for `n = 3`, which calls
+# `power` itself.
 
 import std.system (System, ExitCode)
 import std.io (Io)

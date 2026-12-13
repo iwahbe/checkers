@@ -19,7 +19,7 @@ check cube 2 == 8
 
 A function called with some arguments known gets a copy of its code with those values put in, and the code using them is computed. One copy serves every call with the same values. Each argument known only at run time is evaluated once, in order, as for any call.
 
-Recursion on known values **unrolls** when the values show that it ends: where the function has a `decreasing` measure that the known values compute, when the measure is smaller at the next step; otherwise when the known values get smaller by `size` ([Termination](termination.md)), and none gets larger. `power 3 x` above unrolls to three multiplications. A release build (`ckc build --release`) unrolls as far as the values allow; a development build stops copies 16 deep, and at a few thousand in a program, so it compiles fast. A recursion that ends on values known only at run time doesn't unroll: a known value that changes at each step stays a value the function computes, and the function loops as written.
+Recursion on known values **unrolls** when the values show that it ends: where the function has a `decreasing` measure that the known values compute, when the measure is smaller at the next step; otherwise when the known values get smaller by `size` ([Termination](termination.md)), and none gets larger. `power 3 x` above unrolls to three multiplications. Unrolling is done by a release build (`ckc build --release`, and `ckc stage`); a development build doesn't unroll, so it compiles fast. A recursion that ends on values known only at run time doesn't unroll: a known value that changes at each step stays a value the function computes, and the function loops as written.
 
 ```checkers
 fn walk k src i -> n : k~Nat, src~Bytes, i~Nat, i <= len src, n~Nat

@@ -737,15 +737,15 @@ mod tests {
         })
     }
 
-    /// Recursion on a known value unrolls where its measure gets smaller
-    /// (§8.9 *Unrolling*, tests/run/known_recursion.ck): `down 3 x` makes a
-    /// copy for each of `n` = 3, 2, 1 and 0, each taking `x` alone.
+    /// In a development build, recursion on a known value makes one copy,
+    /// not one per step (§8.9 *Unrolling*, tests/run/known_recursion.ck):
+    /// `down 3 x`'s copy calls the general `down` with `2`.
     #[test]
-    fn recursion_on_a_known_value_unrolls() {
+    fn recursion_on_a_known_value_makes_one_copy_in_development() {
         funcs_of("known_recursion.ck", |p| {
             let specs = p.specs.borrow();
             let down: Vec<usize> = specs.copies.iter().filter(|c| p.names[c.of.0 as usize] == "down").map(copy_params).collect();
-            assert_eq!(down, [1, 1, 1, 1]);
+            assert_eq!(down, [1]);
         })
     }
 

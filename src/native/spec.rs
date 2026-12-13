@@ -582,7 +582,8 @@ pub fn specialize(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId, args:
         Some(id) => *id,
         None => {
             // A step of recursion passing other values: they don't end it.
-            if cx.here.is_some_and(|h| t.chain(h).into_iter().any(|c| t.copy(c).is_some() && t.origin(c) == f.0)) {
+            // A development build has its limits instead (§8.9 *Code size*).
+            if !t.limited && cx.here.is_some_and(|h| t.chain(h).into_iter().any(|c| t.copy(c).is_some() && t.origin(c) == f.0)) {
                 return None;
             }
             let largest = pick.iter().flatten().map(|p| size(p, MAX_ARG)).max().unwrap_or(0);
@@ -864,7 +865,13 @@ pub fn specialize_folded(
     // A step of recursion: the values must show that it ends. Where they
     // don't, the copy is made for those values unchanged from the copy
     // before, if that is fewer values than it has (`ends`).
-    let before = t.chain(here).into_iter().find(|c| t.copy(*c).is_some() && t.origin(*c) == of);
+    // A development build doesn't unroll (§8.9 *Unrolling*): a copy's call
+    // of the function it copies calls the function, unless a copy for
+    // those values exists already.
+    if t.limited && t.copy(here).is_some() && t.origin(here) == of {
+        return None;
+    }
+    let before = if t.limited { None } else { t.chain(here).into_iter().find(|c| t.copy(*c).is_some() && t.origin(*c) == of) };
     let before = before.map(|c| t.known_binders(c));
     drop(t);
     if let Some(before) = before {
