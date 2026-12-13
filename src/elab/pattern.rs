@@ -1185,7 +1185,6 @@ impl Elab {
             }
         };
         let scrut = cx.var(occ);
-        let occ_static = self.local_static(cx, occ);
         let declared = self.g.tys[tid.0 as usize].ctors.clone();
         // An `if`'s branches are checked in the order they are written:
         // `then` first.
@@ -1212,7 +1211,6 @@ impl Elab {
                 cx.locals[l].part_of = Some(whole);
                 cx.locals[l].sub = sub;
                 cx.locals[l].sub_cond = sub_cond;
-                cx.locals[l].comptime = occ_static;
                 env.push(Val::var(l));
                 lvls.push(l);
             }
@@ -1695,7 +1693,7 @@ fn same_at(t: &Tm, w: &Tm, k: usize, cut: usize) -> bool {
         (Tm::Tuple(a), Tm::Tuple(b)) | (Tm::TupleTy(a), Tm::TupleTy(b)) => all(a, b),
         (Tm::ConApp(c, a), Tm::ConApp(d, b)) => c == d && all(a, b),
         (Tm::TyConApp(c, a), Tm::TyConApp(d, b)) => c == d && all(a, b),
-        (Tm::PrimApp(p, a), Tm::PrimApp(q, b)) => p == q && all(a, b),
+        (Tm::PrimApp(p, a, _), Tm::PrimApp(q, b, _)) => p == q && all(a, b),
         _ => false,
     }
 }

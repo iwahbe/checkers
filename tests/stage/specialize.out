@@ -1,26 +1,47 @@
-fn newlines src =
-    count[10] src 0
-
-fn lines_and_spaces src =
-    (count[10] src 0) + (count[32] src 0)
-
-fn count[10] src i =
+fn count c src i =
     if i == (len src)
         0
     else
-        if src[i] == 10
-            1 + (let i1 = i + 1; count[10] src i1)
+        if src[i] == c
+            1 + (count c src (i + 1))
         else
-            let i1 = i + 1
-            count[10] src i1
+            count c src (i + 1)
 
-fn count[32] src i =
+fn newlines src =
+    count[c = 10, i = 0] src
+
+fn lines_and_spaces src =
+    (count[c = 10, i = 0] src) + (if 0 == (len src) then 0 else if src[0] == 32 then 1 + (count[c = 32] src 1) else count[c = 32] src 1)
+
+fn main args sys x =
+    let x1 = sys.0
+    let x2 = print_line "2 3" x1 x
+    Success
+
+fn count[c = 32] src i =
     if i == (len src)
         0
     else
         if src[i] == 32
-            1 + (let i1 = i + 1; count[32] src i1)
+            1 + (count[c = 32] src (i + 1))
         else
-            let i1 = i + 1
-            count[32] src i1
+            count[c = 32] src (i + 1)
+
+fn count[c = 10, i = 0] src =
+    if 0 == (len src)
+        0
+    else
+        if src[0] == 10
+            1 + (count[c = 10] src 1)
+        else
+            count[c = 10] src 1
+
+fn count[c = 10] src i =
+    if i == (len src)
+        0
+    else
+        if src[i] == 10
+            1 + (count[c = 10] src (i + 1))
+        else
+            count[c = 10] src (i + 1)
 

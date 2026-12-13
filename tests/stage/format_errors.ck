@@ -1,4 +1,4 @@
-module comptime_format
+module format_errors
 
 # A bad format string is an error where `fmt` is called (examples/format.ck).
 

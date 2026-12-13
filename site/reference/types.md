@@ -6,7 +6,7 @@ Checkers is dependently typed: a type can mention values (`Vec a n`, a list of l
 
 ```text
 constraints ::= constraint { ',' constraint }
-constraint  ::= lname '~' [ 'ghost' | 'own' | 'comptime' ] type
+constraint  ::= lname '~' [ 'ghost' | 'own' ] type
               | lname ':' expr
               | expr
 ```
@@ -18,7 +18,6 @@ A constraint list follows `:` in a function's or lemma's signature, a constructo
 | `x~T` | `x` has type `T` |
 | `x~ghost T` | `x` exists only in specifications, and is erased ([ghost](#ghost)) |
 | `x~own T` | `x` is used exactly once ([own](#own)) |
-| `x~comptime T` | `x` is known when compiling ([Staging](staging.md)) |
 | a `Bool` expression | a predicate: a precondition, postcondition or invariant |
 | `name: e` | a named predicate, used by name ([Proofs](proofs.md#forall)) |
 | `C t` | a class constraint ([Classes](classes.md)) |
@@ -287,15 +286,11 @@ Proofs are always ghost: a lemma, a `have`, and every predicate are erased.
 
 ### `own`
 
-An `own` variable has multiplicity 1: it is used exactly once on every path. Values that hold resources (open files, child processes) are always used so, whether written `own` or not ([Actions and capabilities](effects.md#resources)). `own` is written on a parameter whose type is a type parameter, `v~own a`, so that a generic function may be given a resource: without it, the function might copy or drop its argument, so passing it a resource is an error. On a type that is a resource already it is redundant (W010); on one that can never be a resource it is an error (E0358). On a function type, `f~own (Unit -> a)`, it is the type `own (Unit -> a)` of a function called exactly once, so it may be given a closure that uses a resource ([One-shot closures and actions](effects.md#one-shot-closures-and-actions)); `own (…)` may be written on a function type anywhere a type is, as in `Option (own (Unit -> a))`. On an action's type it is the same: `act~own (Io a)` is an action run exactly once, so it may be given one that holds a resource, and `own (…)` may be written on an action type anywhere a type is too. On a function type's parameter, `(v~own a -> b)`, it says the function takes its argument once, so it may be given a function that takes a resource; a parameter whose type is a resource is taken once anyway. `ghost` and `comptime` can't be written inside a type, nor `own` there but on a function type, an action type or a function type's parameter (E0123).
+An `own` variable has multiplicity 1: it is used exactly once on every path. Values that hold resources (open files, child processes) are always used so, whether written `own` or not ([Actions and capabilities](effects.md#resources)). `own` is written on a parameter whose type is a type parameter, `v~own a`, so that a generic function may be given a resource: without it, the function might copy or drop its argument, so passing it a resource is an error. On a type that is a resource already it is redundant (W010); on one that can never be a resource it is an error (E0358). On a function type, `f~own (Unit -> a)`, it is the type `own (Unit -> a)` of a function called exactly once, so it may be given a closure that uses a resource ([One-shot closures and actions](effects.md#one-shot-closures-and-actions)); `own (…)` may be written on a function type anywhere a type is, as in `Option (own (Unit -> a))`. On an action's type it is the same: `act~own (Io a)` is an action run exactly once, so it may be given one that holds a resource, and `own (…)` may be written on an action type anywhere a type is too. On a function type's parameter, `(v~own a -> b)`, it says the function takes its argument once, so it may be given a function that takes a resource; a parameter whose type is a resource is taken once anyway. `ghost` can't be written inside a type, nor `own` there but on a function type, an action type or a function type's parameter (E0123).
 
 `ghost` and `own` say how a function's parameter or a field is used, so they do nothing where nothing is used at run time, and are an error there (E0410): on a type's parameter (`record Error src : src~Bytes`, never `src~ghost Bytes`), which exists only in types; on a function's result, except `own` on a function or action type; on a lemma's parameter, except `ghost` on one that takes a type (`t~ghost Type`) and `own` on a function or action type; and on an alias's binder.
 
 Every other variable has the default multiplicity: any number of times, including none.
-
-### `comptime`
-
-A `comptime` parameter must be known when the program is compiled; calls with it are expanded while compiling ([Staging](staging.md)).
 
 ## The prelude
 

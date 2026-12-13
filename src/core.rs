@@ -222,7 +222,9 @@ pub enum Tm {
     TyConApp(TyId, Vec<Tm>),
     /// Saturated constructor: type parameters, then fields.
     ConApp(ConId, Vec<Tm>),
-    PrimApp(Prim, Vec<Tm>),
+    /// A primitive applied, and where it is written (a guarded one can fail,
+    /// §13.3; folding reports where, §8.9).
+    PrimApp(Prim, Vec<Tm>, Pos),
     Case(Rc<Tm>, Rc<CaseTm>),
     /// A value known at compile time (§8.9), of any size, as a node of a
     /// graph (`known`): closed, and with no subterms of its own, so walks
@@ -282,7 +284,7 @@ impl Tm {
             Tm::Lam(_, _, _, b) => f(b, 1),
             Tm::App(a, b, _, _, _) => f(a, 0) || f(b, 0),
             Tm::Let(_, _, a, b, c) => f(a, 0) || f(b, 0) || f(c, 1),
-            Tm::TupleTy(v) | Tm::Tuple(v) | Tm::TyConApp(_, v) | Tm::ConApp(_, v) | Tm::PrimApp(_, v) => v.iter().any(|x| f(x, 0)),
+            Tm::TupleTy(v) | Tm::Tuple(v) | Tm::TyConApp(_, v) | Tm::ConApp(_, v) | Tm::PrimApp(_, v, _) => v.iter().any(|x| f(x, 0)),
             Tm::Proj(a, _, _) | Tm::Field(a, _, _, _) => f(a, 0),
             Tm::Case(s, c) => {
                 f(s, 0)
@@ -319,7 +321,7 @@ impl Tm {
             Tm::Tuple(v) => Tm::Tuple(v.iter().map(|x| f(x, 0)).collect()),
             Tm::TyConApp(c, v) => Tm::TyConApp(*c, v.iter().map(|x| f(x, 0)).collect()),
             Tm::ConApp(c, v) => Tm::ConApp(*c, v.iter().map(|x| f(x, 0)).collect()),
-            Tm::PrimApp(p, v) => Tm::PrimApp(p.clone(), v.iter().map(|x| f(x, 0)).collect()),
+            Tm::PrimApp(p, v, pos) => Tm::PrimApp(p.clone(), v.iter().map(|x| f(x, 0)).collect(), *pos),
             Tm::Proj(x, i, r) => Tm::Proj(Rc::new(f(x, 0)), *i, *r),
             Tm::Field(x, c, i, s) => Tm::Field(Rc::new(f(x, 0)), *c, *i, *s),
             Tm::Case(s, c) => Tm::Case(
@@ -440,9 +442,9 @@ pub struct DefInfo {
     /// (#711), so it takes fuel, as the type checker's evaluation of a
     /// function not proved does.
     pub free: bool,
-    /// Binder positions (over the whole Π-type) that are `comptime` (#541).
-    /// A function with any is a compile-time function: staging inlines it.
-    pub comptime: Vec<usize>,
+    /// Its `decreasing` measure's components (§5.3), over its binders:
+    /// for unrolling its recursion on values known when compiling (§8.9).
+    pub measure: Option<Vec<Tm>>,
 }
 
 pub struct TyInfo {
@@ -549,6 +551,9 @@ pub struct Globals {
     /// compiling (§8.9), and within how much work: set where `proved` is,
     /// since then its calls meet their preconditions.
     pub fold_work: std::cell::Cell<Option<u64>>,
+    /// Whether this is a release build: specialization's copies have no
+    /// limits then (§8.9 *Code size*).
+    pub release: std::cell::Cell<bool>,
     /// The base types of classes' types that have one (#360), by their
     /// field of the dictionary: closed types.
     pub type_bases: HashMap<(ConId, usize), Vec<Tm>>,
@@ -665,7 +670,7 @@ impl Globals {
     /// none of these; on success, every definition reached joins it.
     pub fn computable(&self, t: &Tm, fine: &mut std::collections::HashSet<DefId>) -> bool {
         fn waits(t: &Tm) -> bool {
-            matches!(t, Tm::PrimApp(Prim::When, _)) || t.any_sub(|x, _| waits(x))
+            matches!(t, Tm::PrimApp(Prim::When, _, _)) || t.any_sub(|x, _| waits(x))
         }
         if waits(t) {
             return false;
@@ -744,6 +749,7 @@ impl Globals {
             ids: RefCell::new(Env::new()),
             proved: false,
             fold_work: std::cell::Cell::new(None),
+            release: std::cell::Cell::new(false),
             type_bases: HashMap::new(),
             alias_subject: HashMap::new(),
             class_type_eqs: HashMap::new(),
@@ -1010,7 +1016,7 @@ pub fn eval(g: &Globals, env: &Env, t: &Tm) -> Val {
         Tm::Field(t, c, i, _) => field(g, eval(g, env, t), *c, *i),
         Tm::TyConApp(t, args) => Val::TyCon(*t, args.iter().map(|a| eval(g, env, a)).collect()),
         Tm::ConApp(c, args) => Val::Con(*c, args.iter().map(|a| eval(g, env, a)).collect()),
-        Tm::PrimApp(p, args) => prim(g, p, args.iter().map(|a| eval(g, env, a)).collect()),
+        Tm::PrimApp(p, args, _) => prim(g, p, args.iter().map(|a| eval(g, env, a)).collect()),
         Tm::Case(s, c) => case(g, eval(g, env, s), c.clone(), env.clone()),
         Tm::Known(k) => known_val(k),
         Tm::Error | Tm::Shown(_) => Val::Error,
@@ -2151,7 +2157,7 @@ pub fn quote_by<H: Holds>(g: &Globals, l: usize, v: &Val, held: &H) -> Tm {
                     Head::Var(x) => (Tm::Var(l - x - 1), 0),
                     Head::Meta(m) => (Tm::Meta(m), 0),
                     Head::Def(d) => (Tm::Def(d), 0),
-                    Head::Prim(p, args) => (Tm::PrimApp(p, args.iter().map(|a| quote_by(g, l, a, held)).collect()), 0),
+                    Head::Prim(p, args) => (Tm::PrimApp(p, args.iter().map(|a| quote_by(g, l, a, held)).collect(), crate::core::Pos::NONE), 0),
                 },
             };
             for e in sp[from..].iter() {
@@ -2300,7 +2306,7 @@ fn rename(g: &Globals, m: MetaId, p: &PartialRenaming, v: &Val) -> Result<Tm, Un
         Val::Neutral(Head::Def(d), sp) => go_sp(Tm::Def(d), &sp),
         Val::Neutral(Head::Prim(pr, args), sp) => {
             let args = args.iter().map(|a| rename(g, m, p, a)).collect::<Result<Vec<_>, _>>()?;
-            go_sp(Tm::PrimApp(pr, args), &sp)
+            go_sp(Tm::PrimApp(pr, args, Pos::NONE), &sp)
         }
         Val::Lam(x, mu, i, c) => Ok(Tm::Lam(
             x,
@@ -3549,7 +3555,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             );
             paren(p > 1, s)
         }
-        Tm::PrimApp(pr, args) => {
+        Tm::PrimApp(pr, args, _) => {
             let op = match pr {
                 Prim::Add => Some("+"),
                 Prim::Sub => Some("-"),
@@ -3662,6 +3668,17 @@ pub fn max_var(t: &Tm) -> Option<usize> {
     vars.last().copied()
 }
 
+/// Add `by` to the free variables of `t` (those `>= cut`).
+pub fn shift(t: &Tm, by: usize, cut: usize) -> Tm {
+    if by == 0 {
+        return t.clone();
+    }
+    match t {
+        Tm::Var(i) if *i >= cut => Tm::Var(i + by),
+        _ => t.map_sub(|x, n| shift(x, by, cut + n)),
+    }
+}
+
 /// `t` with each free variable `i` (an index from outside `depth` binders)
 /// replaced by `f(i)`.
 pub fn rename_free(t: &Tm, depth: usize, f: &dyn Fn(usize) -> usize) -> Tm {
@@ -3737,7 +3754,7 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
             Tm::ConApp(c, v) => many(v).map(|v| Tm::ConApp(*c, v)),
             Tm::TupleTy(v) => many(v).map(Tm::TupleTy),
             Tm::Tuple(v) => many(v).map(Tm::Tuple),
-            Tm::PrimApp(p, v) => many(v).map(|v| Tm::PrimApp(p.clone(), v)),
+            Tm::PrimApp(p, v, pos) => many(v).map(|v| Tm::PrimApp(p.clone(), v, *pos)),
             Tm::Proj(x, i, r) => rc(x, 0).map(|nx| Tm::Proj(nx, *i, *r)),
             Tm::Field(x, c, i, s) => rc(x, 0).map(|nx| Tm::Field(nx, *c, *i, *s)),
             Tm::Case(sc, c) => {

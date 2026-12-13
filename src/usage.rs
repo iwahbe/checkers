@@ -434,7 +434,7 @@ impl U<'_> {
                 }
                 c
             }
-            Tm::PrimApp(p, v) => {
+            Tm::PrimApp(p, v, _) => {
                 let mut c = self.zero();
                 // The type `Nat` subtraction and indexing carry is erased.
                 let n = if matches!(p, Prim::Sub | Prim::Index | Prim::Eq | Prim::Ne) { 2 } else { v.len() };
@@ -558,6 +558,7 @@ impl U<'_> {
                 | Prim::Ge
                 | Prim::Concat
                 | Prim::Len,
+                _,
                 _,
             ) => {}
             // A closure, a match, an element, a builtin: everything they mention.

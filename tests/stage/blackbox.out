@@ -1,9 +1,18 @@
+fn scale n x =
+    x * n
+
+fn twice n =
+    n + n
+
+fn hidden n =
+    blackbox n
+
 fn direct x =
     (x * 2) + (blackbox 5)
 
 fn on_result x =
-    (x * 2) + (twice (blackbox 7))
+    (x * 2) + (let y = blackbox 7; y + y)
 
 fn by_callee x =
-    (x * 2) + (hidden 9)
+    (x * 2) + (blackbox 9)
 

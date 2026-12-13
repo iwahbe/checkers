@@ -1,7 +1,6 @@
 == line 10, column 33
 replaces 10:33-10:33
   a                  type parameter  a : Type
-  comptime           keyword         
   ghost              keyword         
   own                keyword         
   Point              type            record Point

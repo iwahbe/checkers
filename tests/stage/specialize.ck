@@ -1,7 +1,9 @@
 module specialize
 
-# A compile-time function that recurses on runtime values becomes one
-# runtime function per set of compile-time arguments (SPEC §8.9, #570).
+# A known argument that recursion passes on unchanged gets one copy of the
+# function, which loops (SPEC §8.9): `count[c = 10]`. A known argument
+# that changes where the recursion isn't shown to end (`i`) is left out of
+# the copy for the step.
 
 import std.system (System, ExitCode)
 import std.io (Io)
@@ -9,7 +11,7 @@ import std.terminal (Term)
 import std.string
 import std.string (debug)
 
-fn count c src i -> n : c~comptime Nat, src~Bytes, i~Nat, i <= len src, n~Nat
+fn count c src i -> n : c~Nat, src~Bytes, i~Nat, i <= len src, n~Nat
     decreasing len src - i
     if i == len src
         0

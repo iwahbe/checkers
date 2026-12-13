@@ -11,7 +11,7 @@
 //! tests/parse/NAME.ck  → NAME.out is the syntax tree, followed by any diagnostics.
 //! tests/check/NAME.ck  → NAME.out is the parse + lint report.
 //! tests/types/NAME.ck  → NAME.out is the full report (type checking included).
-//! tests/stage/NAME.ck  → NAME.out is the staged code (`ckc stage`), or the
+//! tests/stage/NAME.ck  → NAME.out is each function as compiled (`ckc stage`), or the
 //!                         report if checking fails (SPEC §8.9).
 //! tests/run/NAME.args  → run the program named on its first line (SPEC §13.6);
 //!                         NAME.out is its stdout, stderr and exit code, from
@@ -37,7 +37,8 @@
 //!                         (`checkers` is built from tools/checkers.ck with `ckc build`).
 //! tests/tool/NAME.args → each line runs `checkers` with those arguments (`ckc` is
 //!                         this build's), or, if it starts with `ckc `, this build's
-//!                         `ckc` with the rest; NAME.out is their output.
+//!                         `ckc` with the rest, after any `VAR=value` words, which set
+//!                         those variables for it; NAME.out is their output.
 //! tests/doc/NAME/     → a package (`.ck` files): NAME.out is `ckc doc` on each
 //!                         file, then every page `checkers doc` writes for it
 //!                         (with a checkers.json, `checkers doc .` run in NAME/);
@@ -201,8 +202,14 @@ fn shown(out: &std::process::Output) -> String {
 
 /// Run `exe` with `args` and `stdin`.
 fn run_with(exe: &Path, args: &[&str], stdin: &[u8], dir: &Path) -> std::process::Output {
+    run_with_vars(exe, args, stdin, dir, &[])
+}
+
+/// `run_with`, with environment variables `vars` set too.
+fn run_with_vars(exe: &Path, args: &[&str], stdin: &[u8], dir: &Path, vars: &[(&str, &str)]) -> std::process::Output {
     let mut child = std::process::Command::new(exe)
         .args(args)
+        .envs(vars.iter().copied())
         .env("CKC", env!("CARGO_BIN_EXE_ckc"))
         .env("CHECKERS_NO_CACHE", "1")
         .env("CHECKERS_NAME_CHECK", "1")
@@ -511,8 +518,11 @@ fn run(path: &Path, mode: &str) -> String {
             }
             out
         }
-        // Staged code, or the errors that prevented it.
-        "stage" if c.errors() == 0 => c.staged.clone(),
+        // Each function as compiled, or the errors that prevented it.
+        "stage" if c.errors() == 0 => match checkers::stage(&name, &text, &dir) {
+            Ok((_, shown)) => shown,
+            Err(report) => report,
+        },
         _ => c.report(),
     }
 }
@@ -687,13 +697,27 @@ fn cases() -> Vec<Trial> {
                     let mut failures = Vec::new();
                     let mut actual = String::new();
                     for line in fs::read_to_string(&path).unwrap().lines() {
-                        let (tool, rest) = match line.strip_prefix("ckc ") {
+                        // Leading `VAR=value` words set variables for the command.
+                        let mut vars = Vec::new();
+                        let mut cmd = line;
+                        while let Some((word, rest)) = cmd.split_once(' ') {
+                            match word.split_once('=') {
+                                Some((k, v)) if !k.is_empty() && k.chars().all(|c| c.is_ascii_uppercase() || c == '_') => {
+                                    vars.push((k, v));
+                                    cmd = rest;
+                                }
+                                _ => break,
+                            }
+                        }
+                        let (tool, rest) = match cmd.strip_prefix("ckc ") {
                             Some(rest) => ("ckc", rest),
-                            None => ("checkers", line),
+                            None => ("checkers", cmd),
                         };
                         let program = if tool == "ckc" { Path::new(env!("CARGO_BIN_EXE_ckc")) } else { exe };
                         let args: Vec<&str> = rest.split_whitespace().collect();
-                        actual += &format!("$ {tool} {rest}\n{}", shown(&run_with(program, &args, b"", root)));
+                        let set = line[..line.len() - cmd.len()].trim_end();
+                        let echo = if set.is_empty() { format!("{tool} {rest}") } else { format!("{set} {tool} {rest}") };
+                        actual += &format!("$ {echo}\n{}", shown(&run_with_vars(program, &args, b"", root, &vars)));
                     }
                     compare(root, &path.with_extension("out"), &actual, update, &mut failures);
                     failures

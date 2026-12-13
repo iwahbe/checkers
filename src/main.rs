@@ -86,7 +86,8 @@ USAGE:
     ckc index [--overlay MAP] <FILE.ck>        the names of every module of FILE's package
                                                (the files under the directory its module
                                                name is relative to), as JSON lines
-    ckc stage <FILE.ck>                        print the code staging generates (§8.9)
+    ckc stage <FILE.ck>                        print each function's code as compiled, with
+                                               what is known when compiling computed (§8.9)
     ckc parse <FILE.ck>                        print the syntax tree
     ckc --version
 ";
@@ -243,24 +244,23 @@ fn cli(os_args: &[std::ffi::OsString]) -> u8 {
 }
 
 fn stage(args: &[String]) -> u8 {
-    checked("stage", args, |c| &c.staged)
-}
-
-/// `ckc COMMAND FILE`: what `shown` gives of the file, if it checks.
-fn checked(command: &str, args: &[String], shown: impl Fn(&checkers::Checked) -> &String) -> u8 {
     let [path] = args else {
-        eprintln!("error: `{command}` takes exactly one file\n\n{USAGE}");
+        eprintln!("error: `stage` takes exactly one file\n\n{USAGE}");
         return 2;
     };
     let Ok(text) = read(path) else { return 2 };
     use_cache(path);
-    let c = checkers::check(path, &text);
-    if c.errors() > 0 {
-        eprint!("{}", c.report());
-        return 1;
+    match checkers::stage(path, &text, &checkers::dir_of(path)) {
+        Ok((report, shown)) => {
+            eprint!("{report}");
+            print!("{shown}");
+            0
+        }
+        Err(report) => {
+            eprint!("{report}");
+            1
+        }
     }
-    print!("{}", shown(&c));
-    0
 }
 
 /// `ckc run`: `args` after the command, and the bytes of each, which the
