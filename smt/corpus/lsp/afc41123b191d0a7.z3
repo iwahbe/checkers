@@ -1,0 +1,11 @@
+;; work 666
+sat
+((|#roots#0| (|#std.collection.list.Cons|
+  (|#lsp.Root| (as seq.empty (Seq Int))
+               0
+               false
+               (as |#std.collection.list.Nil|
+                   (|#std.collection.list.List| |#lsp.Diag|))
+               (as |#std.collection.list.Nil|
+                   (|#std.collection.list.List| |#lsp.Diag|)))
+  (as |#std.collection.list.Nil| (|#std.collection.list.List| |#lsp.Root|)))))

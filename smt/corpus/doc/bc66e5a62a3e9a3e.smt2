@@ -1,0 +1,12 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-datatypes ((|#std.collection.list.List| 1)) ((par (|#T0|) ((|#std.collection.list.Nil|) (|#std.collection.list.Cons| (|#std.collection.list.Cons.0| |#T0|) (|#std.collection.list.Cons.1| (|#std.collection.list.List| |#T0|)))))))
+(declare-const |#docs#3| (|#std.collection.list.List| (Seq Int)))
+(assert true)
+(assert (= (= |#docs#3| (as |#std.collection.list.Nil| (|#std.collection.list.List| (Seq Int)))) false))
+(assert (not false))
+(check-sat)
+(get-value (|#docs#3|))
+;; reachable?

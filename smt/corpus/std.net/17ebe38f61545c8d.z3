@@ -1,4 +1,0 @@
-;; work 6006
-sat
-((|#zone#1| 30612)
- (|#bs#0| |#std.prelude.Nil|))

@@ -1,0 +1,5 @@
+;; work 1502
+sat
+((|#outs#0| (|#std.collection.list.Cons|
+  (|#ck.format.Code| (as seq.empty (Seq Int)) 0 |#std.core.None| 0)
+  |#std.collection.list.Nil|)))
