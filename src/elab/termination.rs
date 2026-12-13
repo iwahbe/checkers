@@ -127,9 +127,9 @@ impl Elab {
                             // values here: a use whose measure can't be
                             // compared, shown by the function's name only.
                             let args: Option<Vec<Val>> = known.then(|| args.iter().map(|a| self.eval(&cx, a)).collect());
-                            // On an arm's fields, which have no names here:
-                            // the function's name and the arm.
-                            let on_fields = arm.filter(|_| known && has_field(&app));
+                            // On an arm's fields it doesn't name: the
+                            // function's name and the arm.
+                            let on_fields = arm.con.filter(|_| known && has_field(&app));
                             let call = crate::core::show_marked(&self.g, &cx, &by_names(&cx, if known && on_fields.is_none() { &app } else { h }));
                             let (through, mut via) = match &who {
                                 Who::Signature(f) => (format!("the signature of {f}"), format!("the signature of {f} calls `{call}` here")),
@@ -140,6 +140,12 @@ impl Elab {
                                 // A list's `::`, as it is written.
                                 let con = if Some(c) == self.g.well_known.cons { "::".to_string() } else { crate::core::show_marked(&self.g, &cx, &Tm::Con(c)) };
                                 via.push_str(&format!(", in its arm for `{con}`"));
+                            } else if known {
+                                // The arms whose names it uses, as they are written.
+                                let wheres: Vec<String> = self.nest_wheres(&cx, &arm.wheres).iter().filter(|(_, ls)| uses_levels(&cx, &app, ls)).map(|(s, _)| s.clone()).collect();
+                                if !wheres.is_empty() {
+                                    via.push_str(&format!(", where {}", wheres.join(" and ")));
+                                }
                             }
                             self.spec_call(&cx, caller, *g, args, span, through, via);
                         }
@@ -160,18 +166,18 @@ impl Elab {
     /// the same name). On a lambda's parameter an application isn't
     /// `known`.
     fn condition_apps(&self, cx: &Cx, path: u64, t: &Tm, out: &mut Vec<App>) {
-        self.condition_apps_in(cx, path, None, t, 0, out);
+        self.condition_apps_in(cx, path, &Arms::default(), t, 0, out);
     }
 
     /// `condition_apps` under `lam` binders of `t`'s own, whose variables
     /// aren't values in `cx`.
-    fn condition_apps_in(&self, cx: &Cx, path: u64, arm: Option<ConId>, t: &Tm, lam: usize, out: &mut Vec<App>) {
+    fn condition_apps_in(&self, cx: &Cx, path: u64, arm: &Arms, t: &Tm, lam: usize, out: &mut Vec<App>) {
         let mut push = |app: Tm| {
             let mut fv = BTreeSet::new();
             crate::core::free_vars(&app, 0, &mut fv);
             let known = fv.iter().all(|i| *i >= lam);
             let tm = if known && lam > 0 { crate::core::rename_free(&app, 0, &|i| i - lam) } else { app };
-            out.push(App { cx: cx.clone(), path, tm, known, arm });
+            out.push(App { cx: cx.clone(), path, tm, known, arm: arm.clone() });
         };
         match t {
             Tm::App(..) | Tm::Def(_) | Tm::TyCon(_) | Tm::Con(_) => {
@@ -203,38 +209,59 @@ impl Elab {
                 let sv = self.fact(cx, s);
                 let is = |k: ConId| {
                     let (tt, ff) = (self.bool_lit(true), self.bool_lit(false));
-                    let test = crate::core::CaseTm { branches: vec![(k, self.g.cons[k.0 as usize].fields.len(), tt)], lits: vec![], default: Some(ff), moot: Vec::new(), arms: Vec::new() };
+                    let n = self.g.cons[k.0 as usize].fields.len();
+                    let test = crate::core::CaseTm { branches: vec![(k, n, tt)], lits: vec![], default: Some(ff), moot: Vec::new(), arms: Vec::new(), names: Default::default() };
                     self.fact(cx, &Tm::Case(s.clone(), Rc::new(test)))
                 };
-                let arm = |which: String, con: Option<ConId>, facts: Vec<Val>, fields: Vec<Val>, body: &Tm, out: &mut Vec<App>| {
+                // Each field the arm names is a local of its own here,
+                // holding the field: a call on it is shown by its name.
+                let visit = |which: String, con: Option<(ConId, &[Name])>, facts: Vec<Val>, fields: Vec<Val>, body: &Tm, out: &mut Vec<App>| {
                     let mut acx = cx.clone();
                     for f in facts {
                         acx.assume(f);
                     }
                     let mut env = cx.env();
+                    let mut arms = arm.clone();
+                    if let Some((k, names)) = con {
+                        let mut levels = Vec::new();
+                        for (i, (f, x)) in fields.iter().zip(names).enumerate() {
+                            let ty = (&**x != "_").then(|| self.subject_type(cx, &Tm::Field(s.clone(), k, i, Default::default()))).flatten();
+                            levels.push(ty.map(|ty| {
+                                let l = acx.define(x, ty, f.clone(), Mult::Zero);
+                                if let Some(at) = self.binder_span(x) {
+                                    acx.locals[l].span = Some(at);
+                                }
+                                l
+                            }));
+                        }
+                        arms.con = Some(k);
+                        arms.wheres.push(Where { scrut: sv.clone(), con: k, fields: levels });
+                    }
                     for f in fields {
                         env.push(f);
                     }
-                    let b = cx.quote_held(&self.g, &eval(&self.g, &env, body));
+                    let b = acx.quote_held(&self.g, &eval(&self.g, &env, body));
                     use std::hash::{Hash, Hasher};
                     let mut h = std::collections::hash_map::DefaultHasher::new();
                     (path, format!("{s:?}"), which).hash(&mut h);
-                    self.condition_apps_in(&acx, h.finish(), con.or(arm), &b, 0, out);
+                    self.condition_apps_in(&acx, h.finish(), &arms, &b, 0, out);
                 };
-                for (k, n, body) in &c.branches {
+                for (j, (k, n, body)) in c.branches.iter().enumerate() {
                     let fields = (0..*n).map(|i| self.eval(cx, &Tm::Field(s.clone(), *k, i, Default::default()))).collect();
-                    arm(format!("{k:?}"), (*n > 0).then_some(*k), vec![is(*k)], fields, body, out);
+                    let blank: Vec<Name> = vec![Rc::from("_"); *n];
+                    let names = c.names.of(&c.branches, j).unwrap_or(&blank);
+                    visit(format!("{k:?}"), (*n > 0).then_some((*k, names)), vec![is(*k)], fields, body, out);
                 }
                 for (l, body) in &c.lits {
                     let eq = Self::prim_val(Prim::Eq, vec![sv.clone(), Val::Lit(l.clone())]);
-                    arm(format!("{l:?}"), None, vec![eq], Vec::new(), body, out);
+                    visit(format!("{l:?}"), None, vec![eq], Vec::new(), body, out);
                 }
                 if let Some(d) = &c.default {
                     let mut facts: Vec<Val> = c.branches.iter().map(|(k, _, _)| self.is_bool(is(*k), false)).collect();
                     for (l, _) in &c.lits {
                         facts.push(self.is_bool(Self::prim_val(Prim::Eq, vec![sv.clone(), Val::Lit(l.clone())]), false));
                     }
-                    arm("_".into(), None, facts, Vec::new(), d, out);
+                    visit("_".into(), None, facts, Vec::new(), d, out);
                 }
             }
             _ => {
@@ -244,6 +271,56 @@ impl Elab {
                 });
             }
         }
+    }
+
+    /// The arms a call is in, as their patterns are written: `` `xs` is
+    /// `y :: rest` ``, each field by the local it is (`_` where the arm
+    /// names none). A field no local is that a later arm takes apart is
+    /// shown as that arm's pattern, so a tuple is one: `` `p` is `(y, _,
+    /// rest)` ``, not `p` and then `p.second`. With each, the locals it shows.
+    fn nest_wheres(&self, cx: &Cx, wheres: &[Where]) -> Vec<(String, Vec<usize>)> {
+        // Over the context with `_` in it: one more variable.
+        let blank = [Name::from("_")];
+        let names = crate::core::Under(cx, &blank);
+        let lvl = cx.lvl();
+        let scrut = |w: &Where| crate::core::shift(&cx.quote_held(&self.g, &w.scrut), 1, 0);
+        let mut taken = vec![false; wheres.len()];
+        // The pattern of arm `k`, the arms after it it takes in marked.
+        fn pattern(e: &super::Elab, wheres: &[Where], k: usize, scrut: &dyn Fn(&Where) -> Tm, lvl: usize, taken: &mut [bool], levels: &mut Vec<usize>) -> Tm {
+            let w = &wheres[k];
+            let np = e.g.arity_ty(e.g.cons[w.con.0 as usize].ty);
+            let mut args = vec![Tm::Error; np];
+            for (i, f) in w.fields.iter().enumerate() {
+                args.push(match f {
+                    Some(l) => {
+                        levels.push(*l);
+                        Tm::Var(lvl - l)
+                    }
+                    None => {
+                        let field = Tm::Field(Rc::new(scrut(w)), w.con, i, Default::default());
+                        match (k + 1..wheres.len()).find(|j| !taken[*j] && crate::core::tm_eq(&scrut(&wheres[*j]), &field)) {
+                            Some(j) => {
+                                taken[j] = true;
+                                pattern(e, wheres, j, scrut, lvl, taken, levels)
+                            }
+                            None => Tm::Var(0),
+                        }
+                    }
+                });
+            }
+            Tm::ConApp(w.con, args)
+        }
+        let mut out = Vec::new();
+        for k in 0..wheres.len() {
+            if taken[k] {
+                continue;
+            }
+            let mut levels = Vec::new();
+            let pat = pattern(self, wheres, k, &scrut, lvl, &mut taken, &mut levels);
+            let pat = crate::core::show_marked(&self.g, &names, &pat);
+            out.push((format!("`{}` is `{pat}`", crate::core::show_marked(&self.g, &names, &scrut(&wheres[k]))), levels));
+        }
+        out
     }
 
     /// What a use of `h` brings conditions from, as a note names it.
@@ -1479,8 +1556,33 @@ struct App {
     path: u64,
     tm: Tm,
     known: bool,
-    /// The innermost arm it is in that binds fields: its constructor.
-    arm: Option<ConId>,
+    /// The arms it is in.
+    arm: Arms,
+}
+
+/// The arms of a condition's `match`es a call is in (`condition_apps`).
+#[derive(Clone, Default)]
+struct Arms {
+    /// The innermost that binds fields: its constructor.
+    con: Option<ConId>,
+    /// Each that binds fields, outermost first.
+    wheres: Vec<Where>,
+}
+
+/// An arm that binds fields: the value matched, its constructor, and the
+/// local each field is, where the arm names it.
+#[derive(Clone)]
+struct Where {
+    scrut: Val,
+    con: ConId,
+    fields: Vec<Option<usize>>,
+}
+
+/// Whether `t`, over the locals of `cx`, uses one of the locals `ls`.
+fn uses_levels(cx: &Cx, t: &Tm, ls: &[usize]) -> bool {
+    let mut fv = BTreeSet::new();
+    crate::core::free_vars(t, 0, &mut fv);
+    fv.iter().any(|i| cx.lvl().checked_sub(1 + i).is_some_and(|l| ls.contains(&l)))
 }
 
 /// Whether `t` reads a field (an arm's, in `condition_apps`).

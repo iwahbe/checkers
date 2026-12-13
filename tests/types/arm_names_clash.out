@@ -1,0 +1,17 @@
+error[E0450]: cannot prove that `walk` terminates: `y` may not get smaller in this call
+  --> arm_names_clash.ck:11:12
+   |
+ 6 |     y :: rest -> walk y rest == k
+   |     - this `y` hides `y1`
+ 7 | 
+ 8 | fn walk y xs -> r : y~Nat, xs~List Nat, r~Nat, r == 0
+   |         - `y1` is this `y`
+...
+11 |     have z~Same xs
+   |            ^^^^^^^ `decreasing y` must be smaller here than on entry to `walk`
+   = note: the type `Same` calls `walk y rest` here, where `xs` is `y :: rest`
+   = note: facts in scope: `xs == (y :: rest)`
+   = note: counterexample: y1 = 0, xs = [0]
+   = help: make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first
+
+arm_names_clash.ck: 1 error, 0 warnings
