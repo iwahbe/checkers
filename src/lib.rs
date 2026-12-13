@@ -4,6 +4,7 @@
 //! type-check (with the embedded standard library) → termination and usage →
 //! run `check`s (#532). `run` then erases and interprets the program (§13).
 
+pub mod build_cache;
 pub mod core;
 pub mod diag;
 pub mod doc;
@@ -15,6 +16,7 @@ pub mod lint;
 pub mod literate;
 pub mod native;
 pub mod overlay;
+pub mod phase;
 pub mod pmap;
 pub mod pvec;
 pub mod range;
@@ -894,21 +896,58 @@ pub struct Ran {
 /// `dir`; `threads`: threads for behaviours and `par` (1: the deterministic
 /// FIFO scheduler, #566).
 pub fn run(name: &str, text: &str, dir: &std::path::Path, args: &[Vec<u8>], threads: usize) -> Ran {
-    let (e, main, staged, report) = match ready_to_run(name, text, dir, false) {
+    let ready = match prepare(name, text, dir, false) {
         Ok(r) => r,
         Err(ran) => return ran,
     };
-    eprint!("{report}");
-    let code = native::run(&e.g, Some(&staged), main, args, threads);
-    Ran { report: String::new(), code: code as u8 }
+    eprint!("{}", ready.report);
+    Ran { report: String::new(), code: ready.run(args, threads) }
 }
 
 /// `checkers build`: check and prove, then write an executable.
 pub fn build(name: &str, text: &str, dir: &std::path::Path, out: &std::path::Path, release: bool) -> Ran {
-    let (e, main, staged, mut report) = match ready_to_run(name, text, dir, release) {
+    let ready = match prepare(name, text, dir, release) {
         Ok(r) => r,
         Err(ran) => return ran,
     };
+    let mut report = ready.report.clone();
+    match ready.write(out) {
+        Ok(()) => Ran { report, code: 0 },
+        Err(msg) => {
+            report += &format!("error: {msg}\n");
+            Ran { report, code: 2 }
+        }
+    }
+}
+
+/// A program checked, proved and staged, ready for code generation.
+pub struct Ready {
+    e: elab::Elab,
+    main: core::DefId,
+    staged: stage::Staged,
+    name: String,
+    /// The report so far (warnings).
+    pub report: String,
+}
+
+impl Ready {
+    /// Compile in memory and run `main` with `args`: the exit code.
+    pub fn run(&self, args: &[Vec<u8>], threads: usize) -> u8 {
+        native::run(&self.e.g, Some(&self.staged), self.main, args, threads, &self.name) as u8
+    }
+
+    /// Write the program as an executable at `out`.
+    pub fn write(&self, out: &std::path::Path) -> Result<(), String> {
+        let built = native::build(&self.e.g, Some(&self.staged), self.main, out);
+        phase::report(&self.name);
+        built
+    }
+}
+
+/// Check, prove and stage a program, for running it or writing it out; a
+/// release build (`release`) also refuses any `admit` (§7.4, #604).
+pub fn prepare(name: &str, text: &str, dir: &std::path::Path, release: bool) -> Result<Ready, Ran> {
+    let (e, main, staged, mut report) = ready_to_run(name, text, dir, release)?;
     // A release build relies on no `admit` anywhere in the program, its
     // dependencies or the standard library (§7.4, #604); axioms stay allowed.
     if release && !e.admits.is_empty() {
@@ -925,25 +964,19 @@ pub fn build(name: &str, text: &str, dir: &std::path::Path, out: &std::path::Pat
             report.push('\n');
         }
         report += &format!("error: `--release` refuses this program: it relies on {} `admit`{}\n", admits.len(), if admits.len() == 1 { "" } else { "s" });
-        return Ran { report, code: 1 };
+        return Err(Ran { report, code: 1 });
     }
-    match native::build(&e.g, Some(&staged), main, out) {
-        Ok(()) => Ran { report, code: 0 },
-        Err(msg) => {
-            report += &format!("error: {msg}\n");
-            Ran { report, code: 2 }
-        }
-    }
+    Ok(Ready { e, main, staged, name: name.to_string(), report })
 }
 
 /// Check, prove and stage a program for running: the elaborated program,
 /// `main`, the staged code, and the report so far (warnings). A program
 /// with any error doesn't run (§7.4).
 fn ready_to_run(name: &str, text: &str, dir: &std::path::Path, release: bool) -> Result<(elab::Elab, core::DefId, stage::Staged, String), Ran> {
-    let (mut c, e) = elaborate(name, text, dir);
+    let (mut c, e) = phase::time("types", || elaborate(name, text, dir));
     let Some((mut e, user)) = e else { return Err(Ran { report: c.report(), code: 2 }) };
-    run_checks(&mut c, &e, &user);
-    prove(&mut c, &e, &user);
+    phase::time("checks", || run_checks(&mut c, &e, &user));
+    phase::time("proofs", || prove(&mut c, &e, &user));
     let report = if c.all_diags().next().is_none() && c.internal.is_empty() { String::new() } else { c.report() };
     if c.errors() > 0 || !c.internal.is_empty() {
         return Err(Ran { report, code: 2 });
@@ -977,21 +1010,22 @@ fn ready_to_run(name: &str, text: &str, dir: &std::path::Path, release: bool) ->
         .collect();
     consts.sort();
     let work = if release { u64::MAX } else { elab::CODEGEN_WORK };
-    let mut ev = None;
-    for d in consts {
-        let ty = e.g.defs[d.0 as usize].ty.clone();
-        if let Some(v) = e.known_term_in(&core::Tm::Def(d), Some(&ty), work, &mut ev) {
-            e.g.known.borrow_mut().insert(d, v);
+    phase::time("constants", || {
+        let mut ev = None;
+        for d in consts {
+            let ty = e.g.defs[d.0 as usize].ty.clone();
+            if let Some(v) = e.known_term_in(&core::Tm::Def(d), Some(&ty), work, &mut ev) {
+                e.g.known.borrow_mut().insert(d, v);
+            }
         }
-    }
-    drop(ev);
+    });
     let exported = e.modules.get(&user).is_some_and(|m| m.exported_values.contains("main"));
     let (Some(main), true) = (main, exported) else {
         return Err(Ran { report: format!("{report}error: `{}` has no exported `main` function\n", c.file.name), code: 2 });
     };
     // Computing constants and staging are compile-time evaluation: they
     // keep their checks (§13.3).
-    let (staged, _) = stage::stage_program(&e.g);
+    let (staged, _) = phase::time("staging", || stage::stage_program(&e.g));
     // Every obligation is proved. Unless a fact the proofs use may be an
     // `admit`'s, assumed (§13.3), native code relies on them: the bounds
     // signatures give, and no checks of guarded operations.

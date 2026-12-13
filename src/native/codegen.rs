@@ -117,6 +117,16 @@ pub struct Gen<'p, M: Module> {
     pub probe: bool,
 }
 
+/// A code generator of its own for `isa`'s machine and settings, for
+/// threads compiling functions beside the module's.
+fn owned_isa(isa: &dyn cranelift_codegen::isa::TargetIsa) -> cranelift_codegen::isa::OwnedTargetIsa {
+    let mut b = cranelift_codegen::isa::lookup(isa.triple().clone()).expect("the module's own machine");
+    for v in isa.isa_flags() {
+        cranelift_codegen::settings::Configurable::set(&mut b, v.name, &v.value_string()).expect("the module's own setting");
+    }
+    b.finish(isa.flags().clone()).expect("the module's own settings")
+}
+
 /// Where a node of static data is.
 #[derive(Clone, Copy)]
 pub enum Placed {
@@ -818,24 +828,28 @@ impl<'p, M: Module> Gen<'p, M> {
             let id = self.m.declare_function(&format!("ckf_{i}"), Linkage::Local, &sig).expect("declare a function");
             self.funcs.push(id);
         }
-        for i in self.defined..self.p.funcs.len() {
-            ctx.func.signature = tail_sig_rets(arity_of(&self.p.funcs[i]), self.p.funcs[i].rets);
-            ctx.func.name = ir::UserFuncName::user(0, i as u32);
-            {
-                let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
-                self.function(&mut b, i);
-                b.seal_all_blocks();
-                b.finalize(self.m.isa().frontend_config());
+        if self.disasm.is_some() {
+            for i in self.defined..self.p.funcs.len() {
+                ctx.func.signature = tail_sig_rets(arity_of(&self.p.funcs[i]), self.p.funcs[i].rets);
+                ctx.func.name = ir::UserFuncName::user(0, i as u32);
+                {
+                    let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+                    self.function(&mut b, i);
+                    b.seal_all_blocks();
+                    b.finalize(self.m.isa().frontend_config());
+                }
+                ctx.set_disasm(true);
+                if let Err(e) = self.m.define_function(self.funcs[i], &mut ctx) {
+                    panic!("native code for `{}`: {e:?}", self.p.funcs[i].name);
+                }
+                // A function put into its one caller (`once`) is never called.
+                if let (Some(d), false) = (&mut self.disasm, matches!(self.p.funcs[i].kind, FnKind::Merged { .. })) {
+                    d.push((self.p.funcs[i].name.clone(), named_code(&self.m, &ctx)));
+                }
+                self.m.clear_context(&mut ctx);
             }
-            ctx.set_disasm(self.disasm.is_some());
-            if let Err(e) = self.m.define_function(self.funcs[i], &mut ctx) {
-                panic!("native code for `{}`: {e:?}", self.p.funcs[i].name);
-            }
-            // A function put into its one caller (`once`) is never called.
-            if let (Some(d), false) = (&mut self.disasm, matches!(self.p.funcs[i].kind, FnKind::Merged { .. })) {
-                d.push((self.p.funcs[i].name.clone(), named_code(&self.m, &ctx)));
-            }
-            self.m.clear_context(&mut ctx);
+        } else {
+            self.compile_parallel(&mut fctx);
         }
         self.defined = self.p.funcs.len();
         let mut wides: Vec<Wide> = self.wides.keys().filter(|w| !self.wides_defined.contains(w)).copied().collect();
@@ -851,6 +865,94 @@ impl<'p, M: Module> Gen<'p, M> {
         if let (Some(id), false) = (self.tail_invoke, self.tail_invoke_defined) {
             self.define_tail_invoke(&mut fctx, &mut ctx, id);
             self.tail_invoke_defined = true;
+        }
+    }
+
+    /// Define the functions not defined yet: each one's Cranelift IR is
+    /// built here, in order, and compiled to machine code on as many
+    /// threads as the machine has cores, while the next ones are built;
+    /// the code is then defined in order, so the output is the same
+    /// whatever the threads did first.
+    fn compile_parallel(&mut self, fctx: &mut FunctionBuilderContext) {
+        use std::sync::{mpsc, Mutex};
+        let (from, to) = (self.defined, self.p.funcs.len());
+        if from == to {
+            return;
+        }
+        struct Done {
+            bytes: Vec<u8>,
+            align: u64,
+            relocs: Vec<cranelift_module::ModuleReloc>,
+        }
+        let isa = owned_isa(self.m.isa());
+        let ids: Vec<FuncId> = self.funcs.clone();
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(to - from).max(1);
+        let (job_tx, job_rx) = mpsc::sync_channel::<(usize, ir::Function)>(2 * workers);
+        let job_rx = Mutex::new(job_rx);
+        let (done_tx, done_rx) = mpsc::channel::<(usize, Result<Done, String>)>();
+        std::thread::scope(|s| {
+            for _ in 0..workers {
+                let (job_rx, done_tx, isa, ids) = (&job_rx, done_tx.clone(), &isa, &ids);
+                std::thread::Builder::new()
+                    .stack_size(64 << 20)
+                    .spawn_scoped(s, move || {
+                        let mut ctx = cranelift_codegen::Context::new();
+                        loop {
+                            let job = job_rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                            let Ok((i, func)) = job else { break };
+                            ctx.clear();
+                            ctx.func = func;
+                            // A panic is reported as this function's
+                            // failure, so the others still finish.
+                            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                let mut cp = cranelift_codegen::control::ControlPlane::default();
+                                match ctx.compile(&**isa, &mut cp) {
+                                    Ok(_) => {
+                                        let c = ctx.compiled_code().expect("compiled above");
+                                        Ok(Done {
+                                            bytes: c.code_buffer().to_vec(),
+                                            align: c.buffer.min_alignment as u64,
+                                            relocs: c.buffer.relocs().iter().map(|r| cranelift_module::ModuleReloc::from_mach_reloc(r, &ctx.func, ids[i])).collect(),
+                                        })
+                                    }
+                                    Err(e) => Err(format!("{:?}", e.inner)),
+                                }
+                            }))
+                            .unwrap_or_else(|_| Err("the code generator panicked".into()));
+                            if done_tx.send((i, r)).is_err() {
+                                break;
+                            }
+                        }
+                    })
+                    .expect("spawn a code generation thread");
+            }
+            drop(done_tx);
+            for i in from..to {
+                let sig = tail_sig_rets(arity_of(&self.p.funcs[i]), self.p.funcs[i].rets);
+                let mut func = ir::Function::with_name_signature(ir::UserFuncName::user(0, i as u32), sig);
+                crate::phase::time("cranelift IR", || {
+                    let mut b = FunctionBuilder::new(&mut func, fctx);
+                    self.function(&mut b, i);
+                    b.seal_all_blocks();
+                    b.finalize(self.m.isa().frontend_config());
+                });
+                if job_tx.send((i, func)).is_err() {
+                    break;
+                }
+            }
+            drop(job_tx);
+        });
+        let mut done: Vec<Option<Result<Done, String>>> = (from..to).map(|_| None).collect();
+        for (i, r) in done_rx {
+            done[i - from] = Some(r);
+        }
+        for (k, r) in done.into_iter().enumerate() {
+            let i = from + k;
+            let r = r.unwrap_or_else(|| Err("not compiled".into()));
+            let r = r.and_then(|d| self.m.define_function_bytes(self.funcs[i], d.align, &d.bytes, &d.relocs).map_err(|e| format!("{e:?}")));
+            if let Err(e) = r {
+                panic!("native code for `{}`: {e}", self.p.funcs[i].name);
+            }
         }
     }
 
