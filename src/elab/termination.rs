@@ -544,7 +544,7 @@ impl Elab {
         match t {
             Tm::ConApp(con, args) => args.is_empty() && Some(*con) == fc,
             Tm::Con(con) => Some(*con) == fc,
-            Tm::PrimApp(Prim::Eq, xs) if xs.len() == 2 => {
+            Tm::PrimApp(Prim::Eq, xs, _) if xs.len() == 2 => {
                 let (a, b) = (kind_of(&xs[0], ctx), kind_of(&xs[1], ctx));
                 matches!((a, b), (Kind::Part, Kind::Subject) | (Kind::Subject, Kind::Part))
             }
@@ -1168,7 +1168,7 @@ impl Elab {
                 match dv {
                     Val::TyCon(id, _) if Some(id) == wk.int => sizes.push((vec![var], x.to_string())),
                     Val::TyCon(id, _) if [wk.list, wk.string, wk.array].contains(&Some(id)) => {
-                        sizes.push((vec![Tm::PrimApp(Prim::Len, vec![var])], format!("len {x}")))
+                        sizes.push((vec![Tm::PrimApp(Prim::Len, vec![var], crate::core::Pos::NONE)], format!("len {x}")))
                     }
                     // Any other value: its size (§5.3), which the rest
                     // `uncons` leaves of a sequence, or a record holding
@@ -1212,11 +1212,11 @@ impl Elab {
                     let zero = |t: &Tm| matches!(t, Tm::Lit(Lit::Num(0)));
                     let mut dist = match (zero(&a), zero(&b)) {
                         (true, _) => b,
-                        (_, true) => Tm::PrimApp(Prim::Neg, vec![a]),
-                        _ => Tm::PrimApp(Prim::Sub, vec![b, a]),
+                        (_, true) => Tm::PrimApp(Prim::Neg, vec![a], crate::core::Pos::NONE),
+                        _ => Tm::PrimApp(Prim::Sub, vec![b, a], crate::core::Pos::NONE),
                     };
                     if !strict && !matches!(&dist, Tm::Var(_)) {
-                        dist = Tm::PrimApp(Prim::Add, vec![dist, Tm::Lit(Lit::Num(1))]);
+                        dist = Tm::PrimApp(Prim::Add, vec![dist, Tm::Lit(Lit::Num(1))], crate::core::Pos::NONE);
                     }
                     // Not a constant: it must mention a parameter.
                     let mut lv = Vec::new();
@@ -1232,7 +1232,7 @@ impl Elab {
         // Sums of two sizes (a merge's `length xs + length ys`).
         for i in 0..sizes.len() {
             for j in i + 1..sizes.len() {
-                let t = Tm::PrimApp(Prim::Add, vec![sizes[i].0[0].clone(), sizes[j].0[0].clone()]);
+                let t = Tm::PrimApp(Prim::Add, vec![sizes[i].0[0].clone(), sizes[j].0[0].clone()], crate::core::Pos::NONE);
                 push((vec![t], format!("{} + {}", sizes[i].1, sizes[j].1)), &mut out);
             }
         }
@@ -1250,10 +1250,10 @@ fn comparisons(g: &Globals, t: &Tm, pol: bool, out: &mut Vec<(Tm, Tm, bool)>) {
     let wk = &g.well_known;
     let is_con = |t: &Tm, c: Option<ConId>| matches!(t, Tm::ConApp(k, a) if Some(*k) == c && a.is_empty());
     match t {
-        Tm::PrimApp(Prim::Eq, xs) if xs.len() == 2 && (is_con(&xs[1], wk.true_con) || is_con(&xs[1], wk.false_con)) => {
+        Tm::PrimApp(Prim::Eq, xs, _) if xs.len() == 2 && (is_con(&xs[1], wk.true_con) || is_con(&xs[1], wk.false_con)) => {
             comparisons(g, &xs[0], pol == is_con(&xs[1], wk.true_con), out);
         }
-        Tm::PrimApp(p @ (Prim::Lt | Prim::Le | Prim::Gt | Prim::Ge), xs) if xs.len() == 2 => {
+        Tm::PrimApp(p @ (Prim::Lt | Prim::Le | Prim::Gt | Prim::Ge), xs, _) if xs.len() == 2 => {
             let (a, b) = (xs[0].clone(), xs[1].clone());
             // As `lo < hi` or `lo <= hi`.
             let (lo, hi, strict) = match (p, pol) {
@@ -1302,7 +1302,7 @@ fn reindex(t: &Tm, from: usize, to: usize, depth: usize) -> Option<Tm> {
             Tm::Var(to - 1 - lvl + depth)
         }
         Tm::App(a, b, i, m, at) => Tm::App(Rc::new(go(a, depth)?), Rc::new(go(b, depth)?), *i, *m, *at),
-        Tm::PrimApp(p, xs) => Tm::PrimApp(p.clone(), xs.iter().map(|x| go(x, depth)).collect::<Option<_>>()?),
+        Tm::PrimApp(p, xs, pos) => Tm::PrimApp(p.clone(), xs.iter().map(|x| go(x, depth)).collect::<Option<_>>()?, *pos),
         Tm::ConApp(c, xs) => Tm::ConApp(*c, xs.iter().map(|x| go(x, depth)).collect::<Option<_>>()?),
         Tm::Field(b, c, k, at) => Tm::Field(Rc::new(go(b, depth)?), *c, *k, *at),
         Tm::Proj(b, k, r) => Tm::Proj(Rc::new(go(b, depth)?), *k, *r),

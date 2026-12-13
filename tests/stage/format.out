@@ -1,7 +1,121 @@
+fn valid src i =
+    if i == (len src)
+        True
+    else
+        if if src[i] == 123 then if (i + 1) < (len src) then src[i + 1] == 125 else False else False
+            valid src (i + 2)
+        else
+            if if src[i] == 123 then if (i + 2) < (len src) then if src[i + 1] == 110 then src[i + 2] == 125 else False else False else False
+                valid src (i + 3)
+            else
+                if if src[i] == 123 then True else src[i] == 125
+                    False
+                else
+                    valid src (i + 1)
+
+fn pieces src i text =
+    if i == (len src)
+        match text
+            [] ->
+                []
+            x :: xs ->
+                (Text (from_chars (reverse_onto[acc = []] text))) :: []
+    else
+        if if src[i] == 123 then if (i + 1) < (len src) then src[i + 1] == 125 else False else False
+            let x = Str :: pieces[text = []] src (i + 2)
+            match text
+                [] ->
+                    x
+                x1 :: xs ->
+                    (Text (from_chars (reverse_onto[acc = []] text))) :: x
+        else
+            if if src[i] == 123 then if (i + 2) < (len src) then if src[i + 1] == 110 then src[i + 2] == 125 else False else False else False
+                let x = Num :: pieces[text = []] src (i + 3)
+                match text
+                    [] ->
+                        x
+                    x1 :: xs ->
+                        (Text (from_chars (reverse_onto[acc = []] text))) :: x
+            else
+                if if src[i] == 123 then True else src[i] == 125
+                    match text
+                        [] ->
+                            Bad :: []
+                        x :: xs ->
+                            (Text (from_chars (reverse_onto[acc = []] text))) :: (Bad :: [])
+                else
+                    if src[i] < 128
+                        pieces src (i + 1) (src[i] :: text)
+                    else
+                        pieces src (i + 1) text
+
+fn flush text rest =
+    match text
+        [] ->
+            rest
+        x :: xs ->
+            (Text (from_chars (reverse_onto[acc = []] text))) :: rest
+
+fn go ps acc =
+    match ps
+        [] ->
+            acc
+        x :: xs ->
+            match x
+                Text s ->
+                    go xs (acc ++ s)
+                Str ->
+                    \y -> go xs (acc ++ y)
+                Num ->
+                    \y -> go xs (acc ++ (Display Int.display[os = []] y))
+                Bad ->
+                    Rejected
+
+fn fmt s =
+    let x = let x = bytes s; if 0 == (len x) then [] else if if x[0] == 123 then if 1 < (len x) then x[1] == 125 else False else False then Str :: pieces[text = []] x 2 else if if x[0] == 123 then if 2 < (len x) then if x[1] == 110 then x[2] == 125 else False else False else False then Num :: pieces[text = []] x 3 else if if x[0] == 123 then True else x[0] == 125 then Bad :: [] else if x[0] < 128 then pieces x 1 (x[0] :: []) else pieces[text = []] x 1
+    match x
+        [] ->
+            ""
+        x1 :: xs ->
+            match x1
+                Text s1 ->
+                    go xs ("" ++ s1)
+                Str ->
+                    \y -> go xs ("" ++ y)
+                Num ->
+                    \y -> go xs ("" ++ (Display Int.display[os = []] y))
+                Bad ->
+                    Rejected
+
 fn greet name age =
-    let acc = "" ++ name
-    let acc1 = acc ++ " is "
-    let acc2 = acc1 ++ (display age [])
-    let acc3 = acc2 ++ " years old"
-    acc3
+    let x = name
+    (let y = "" ++ x; go[ps = Num :: ((Text " years old") :: [])] (y ++ " is ")) age
+
+fn main args sys x =
+    let x1 = sys.0
+    let x2 = print_line "Ada is 36 years old" x1 x
+    Success
+
+fn go[ps = Num :: ((Text " years old") :: [])] acc x =
+    let x1 = acc ++ (Display Int.display[os = []] x)
+    let x2 = x1 ++ " years old"
+    x2
+
+fn pieces[text = []] src i =
+    if i == (len src)
+        []
+    else
+        if if src[i] == 123 then if (i + 1) < (len src) then src[i + 1] == 125 else False else False
+            Str :: pieces[text = []] src (i + 2)
+        else
+            if if src[i] == 123 then if (i + 2) < (len src) then if src[i + 1] == 110 then src[i + 2] == 125 else False else False else False
+                Num :: pieces[text = []] src (i + 3)
+            else
+                if if src[i] == 123 then True else src[i] == 125
+                    Bad :: []
+                else
+                    if src[i] < 128
+                        pieces src (i + 1) (src[i] :: [])
+                    else
+                        pieces[text = []] src (i + 1)
 

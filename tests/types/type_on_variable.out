@@ -1,0 +1,41 @@
+error[E0201]: type mismatch: expected `Int`, found `pick b`
+  --> type_on_variable.ck:23:5
+   |
+22 | fn by_param b x -> r : b~Bool, x~pick b, r~Int
+   |             - the type depends on `b`, bound here
+23 |     x
+   |     ^ this expression has type `pick b`
+   = note: the type can't be computed when compiling: it depends on `b`, whose value is known only when the program runs
+   = help: `match` on `b`: in each arm its value is known, and so is the type
+
+error[E0201]: type mismatch: expected `Int`, found `width s`
+  --> type_on_variable.ck:26:5
+   |
+25 | fn by_enum s x -> r : s~Shape, x~width s, r~Int
+   |            - the type depends on `s`, bound here
+26 |     x
+   |     ^ this expression has type `width s`
+   = note: the type can't be computed when compiling: it depends on `s`, whose value is known only when the program runs
+   = help: `match` on `s`: in each arm its value is known, and so is the type
+
+error[E0201]: type mismatch: expected `Int`, found `pick t.is_num`
+  --> type_on_variable.ck:34:5
+   |
+33 | fn by_field t -> r : t~Tagged, r~Int
+   |             - the type depends on `t`, bound here
+34 |     t.v
+   |     ^^^ this expression has type `pick t.is_num`
+   = note: the type can't be computed when compiling: it depends on `t.is_num`, whose value is known only when the program runs
+   = help: `match` on `t.is_num`: in each arm its value is known, and so is the type
+
+error[E0201]: type mismatch: expected `Int`, found `pick b`
+  --> type_on_variable.ck:43:5
+   |
+42 | fn by_result b -> r : b~Bool, r~Int
+   |              - the type depends on `b`, bound here
+43 |     zero b
+   |     ^^^^^^ this expression has type `pick b`
+   = note: the type can't be computed when compiling: it depends on `b`, whose value is known only when the program runs
+   = help: `match` on `b`: in each arm its value is known, and so is the type
+
+type_on_variable.ck: 4 errors, 0 warnings

@@ -2,12 +2,14 @@ module fn_copies_error
 
 # A runtime error in a lambda that a copy of a function specialized to it
 # (§14) runs names the function the lambda is written in. The subtraction
-# rests on an `admit`, so it is checked (§13.3).
+# rests on an `admit`, so it is checked (§13.3); `blackbox` keeps its
+# value from being known when compiling, where its failure is an error.
 
 import std.system (System, ExitCode)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
+import std.hint (blackbox)
 
 fn apply f x -> r : f~(Nat -> Nat), x~Nat, r~Nat
     f x
@@ -24,5 +26,5 @@ fn less n -> r : n~Nat, r~Nat
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         terminal.print_line "before" sys.term
-        terminal.print_line (debug (less 12)) sys.term
+        terminal.print_line (debug (less (blackbox 12))) sys.term
         pure Success

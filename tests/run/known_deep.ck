@@ -16,7 +16,7 @@ fn grow c n -> r : c~Chain, n~Nat, r~Chain
     decreasing n
     if n == 0 then c else grow (Link c n) (n - 1)
 
-fn known c -> r : c~comptime Chain, r~Chain
+fn known c -> r : c~Chain, r~Chain
     c
 
 fn sum c acc -> n : c~Chain, acc~Nat, n~Nat

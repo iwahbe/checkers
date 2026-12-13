@@ -77,14 +77,12 @@ pub enum Mult {
     Many,
     Ghost,
     Own,
-    /// `x~comptime T`: known at compile time (§8.9, #541).
-    Comptime,
 }
 
 #[derive(Clone, Debug)]
 pub enum Constraint {
-    /// `x~T`, `x~ghost T`, `x~own T`; `kw` is where `ghost`, `own` or
-    /// `comptime` is written (empty for `Many`).
+    /// `x~T`, `x~ghost T`, `x~own T`; `kw` is where `ghost` or `own` is
+    /// written (empty for `Many`).
     Typed { name: Ident, mult: Mult, kw: Span, ty: Expr },
     /// A Bool/Prop predicate.
     Pred(Expr),

@@ -1583,15 +1583,15 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             }
             // Each part a natural number here, and the callee's below.
             let k = a.len();
-            let mut lt = Tm::PrimApp(Prim::Lt, vec![a[k - 1].clone(), b[k - 1].clone()]);
+            let mut lt = Tm::PrimApp(Prim::Lt, vec![a[k - 1].clone(), b[k - 1].clone()], crate::core::Pos::NONE);
             for j in (0..k - 1).rev() {
-                let less = Tm::PrimApp(Prim::Lt, vec![a[j].clone(), b[j].clone()]);
-                let same = Tm::PrimApp(Prim::Eq, vec![a[j].clone(), b[j].clone()]);
+                let less = Tm::PrimApp(Prim::Lt, vec![a[j].clone(), b[j].clone()], crate::core::Pos::NONE);
+                let same = Tm::PrimApp(Prim::Eq, vec![a[j].clone(), b[j].clone()], crate::core::Pos::NONE);
                 lt = or(less, and(same, lt));
             }
             let mut goal = lt;
             for bj in b.iter().rev() {
-                goal = and(Tm::PrimApp(Prim::Le, vec![Tm::Lit(Lit::Num(0)), bj.clone()]), goal);
+                goal = and(Tm::PrimApp(Prim::Le, vec![Tm::Lit(Lit::Num(0)), bj.clone()], crate::core::Pos::NONE), goal);
             }
             let env: crate::core::Env = c.ob.ctx.iter().enumerate().map(|(l, x)| x.def.clone().unwrap_or_else(|| Val::var(l))).collect();
             let mut o = c.ob.clone();
@@ -1956,7 +1956,7 @@ fn known_calls(e: &Elab, o: &Obligation) -> Vec<crate::core::Val> {
         // computed, it would be `True` wherever the type checker's
         // evaluation computes the call (another module's constant), and
         // tell the prover nothing of a call it can't see into (§7.1).
-        let fact = |t: Tm, n: i128| e.stated(|| crate::core::eval(&e.g, &env, &Tm::PrimApp(Prim::Eq, vec![t, Tm::Lit(Lit::Num(n))])));
+        let fact = |t: Tm, n: i128| e.stated(|| crate::core::eval(&e.g, &env, &Tm::PrimApp(Prim::Eq, vec![t, Tm::Lit(Lit::Num(n))], crate::core::Pos::NONE)));
         out.extend(found.into_iter().map(|(t, n)| fact(t, n)));
     }
     out
@@ -1971,7 +1971,7 @@ fn pattern_test<S: Scope + ?Sized>(e: &Elab, names: &S, t: &Tm) -> Option<String
     use crate::core::{CaseTm, Prim};
     let wk = &e.g.well_known;
     let is_con = |t: &Tm, c: Option<crate::core::ConId>| matches!(t, Tm::ConApp(k, v) if Some(*k) == c && v.is_empty());
-    let Tm::PrimApp(Prim::Eq, xs) = t else { return None };
+    let Tm::PrimApp(Prim::Eq, xs, _) = t else { return None };
     let [Tm::Case(s, ct), tru] = &xs[..] else { return None };
     let ct: &CaseTm = ct;
     if !is_con(tru, wk.true_con) || !ct.lits.iter().all(|(_, b)| is_con(b, wk.false_con)) || ct.default.as_ref().is_some_and(|b| !is_con(b, wk.false_con)) {
@@ -1990,19 +1990,19 @@ fn pattern_test<S: Scope + ?Sized>(e: &Elab, names: &S, t: &Tm) -> Option<String
         let mut fields: Vec<usize> = vec![lvl - 1; *n];
         match b {
             _ if is_con(b, wk.true_con) => {}
-            Tm::PrimApp(Prim::Eq, ys) => match &ys[..] {
+            Tm::PrimApp(Prim::Eq, ys, _) => match &ys[..] {
                 [Tm::Var(x), Tm::Var(j)] if *x >= *n && *j < *n => fields[*n - 1 - *j] = lvl - 2 - (*x - *n),
                 _ => return None,
             },
             _ => return None,
         }
         // Over the context with `_` in it: one more variable.
-        let scrut = crate::stage::shift(s, 1, 0);
+        let scrut = crate::core::shift(s, 1, 0);
         let mut con = Tm::Con(*c);
         for l in fields {
             con = Tm::App(Rc::new(con), Rc::new(Tm::Var(lvl - 1 - l)), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE);
         }
-        arms.push(crate::core::show_marked(&e.g, &names, &Tm::PrimApp(Prim::Eq, vec![scrut, con])));
+        arms.push(crate::core::show_marked(&e.g, &names, &Tm::PrimApp(Prim::Eq, vec![scrut, con], crate::core::Pos::NONE)));
     }
     (!arms.is_empty()).then(|| arms.join(" or "))
 }
@@ -2708,7 +2708,7 @@ impl<'a> Shown<'a> {
                     }
                     Some(b)
                 }
-                Tm::Shown(_) | Tm::PrimApp(crate::core::Prim::Builtin(_), _) => None,
+                Tm::Shown(_) | Tm::PrimApp(crate::core::Prim::Builtin(_), _, _) => None,
                 _ => {
                     let mut ok = true;
                     let r = t.map_sub(|x, _| match made(x, bag_of) {
@@ -2769,7 +2769,7 @@ impl<'a> Shown<'a> {
         let list = self.list(items)?;
         Some(match self.from {
             Some(f) => Tm::App(Rc::new(Tm::Def(f)), Rc::new(list), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE),
-            None => Tm::PrimApp(crate::core::Prim::Builtin(Rc::from("std.collection.array.from")), vec![list]),
+            None => Tm::PrimApp(crate::core::Prim::Builtin(Rc::from("std.collection.array.from")), vec![list], crate::core::Pos::NONE),
         })
     }
 
@@ -3014,7 +3014,7 @@ fn model_body(x: &Sx, r: Option<&Sort>, p: &Sort, depth: usize, m: &Shown) -> Op
                         // `a != b` where Z3 says `(not (= a b))`.
                         if let Sx::List(e) = &args[0] {
                             if matches!(e.first(), Some(Sx::Atom(q)) if q == "=") && e.len() == 3 {
-                                return Some(Tm::PrimApp(Prim::Ne, operands(&e[1..])?));
+                                return Some(Tm::PrimApp(Prim::Ne, operands(&e[1..])?, crate::core::Pos::NONE));
                             }
                         }
                         let a = model_body(&args[0], bool_sort, p, depth, m)?;
@@ -3035,14 +3035,14 @@ fn model_body(x: &Sx, r: Option<&Sort>, p: &Sort, depth: usize, m: &Shown) -> Op
                         let mut pairs = Vec::new();
                         for i in 0..n {
                             for j in i + 1..n {
-                                pairs.push(Tm::PrimApp(Prim::Ne, operands(&[args[i].clone(), args[j].clone()])?));
+                                pairs.push(Tm::PrimApp(Prim::Ne, operands(&[args[i].clone(), args[j].clone()])?, crate::core::Pos::NONE));
                             }
                         }
                         return fold(pairs, &|a, b| ite(a, b, lit(no)));
                     }
                     ("=", n) if n > 1 => {
                         let xs = operands(args)?;
-                        let eqs = xs.windows(2).map(|w| Tm::PrimApp(Prim::Eq, w.to_vec())).collect();
+                        let eqs = xs.windows(2).map(|w| Tm::PrimApp(Prim::Eq, w.to_vec(), crate::core::Pos::NONE)).collect();
                         return fold(eqs, &|a, b| ite(a, b, lit(no)));
                     }
                     ("<" | "<=" | ">" | ">=", 2) => {
@@ -3052,12 +3052,12 @@ fn model_body(x: &Sx, r: Option<&Sort>, p: &Sort, depth: usize, m: &Shown) -> Op
                             ">" => Prim::Gt,
                             _ => Prim::Ge,
                         };
-                        return Some(Tm::PrimApp(op, operands(args)?));
+                        return Some(Tm::PrimApp(op, operands(args)?, crate::core::Pos::NONE));
                     }
                     // A negative literal is a value; anything else negated
                     // is `-`.
                     ("-", 1) if !matches!(&args[0], Sx::Atom(a) if a.starts_with(|c: char| c.is_ascii_digit())) => {
-                        return Some(Tm::PrimApp(Prim::Neg, vec![model_body(&args[0], Some(&Sort::Int), p, depth, m)?]));
+                        return Some(Tm::PrimApp(Prim::Neg, vec![model_body(&args[0], Some(&Sort::Int), p, depth, m)?], crate::core::Pos::NONE));
                     }
                     ("+" | "-" | "*", n) if n > 1 => {
                         let op = match h.as_str() {
@@ -3065,7 +3065,7 @@ fn model_body(x: &Sx, r: Option<&Sort>, p: &Sort, depth: usize, m: &Shown) -> Op
                             "-" => Prim::Sub,
                             _ => Prim::Mul,
                         };
-                        return all(Some(&Sort::Int))?.into_iter().reduce(|a, b| Tm::PrimApp(op.clone(), vec![a, b]));
+                        return all(Some(&Sort::Int))?.into_iter().reduce(|a, b| Tm::PrimApp(op.clone(), vec![a, b], crate::core::Pos::NONE));
                     }
                     _ => {}
                 }

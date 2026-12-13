@@ -1,8 +1,12 @@
-error[E0273]: compile-time evaluation failed in `use`
-  --> specialize_unbounded.ck:11:5
-   |
-11 |     walk 0 src 0
-   |     ^^^^^^^^^^^^
-   = note: expanding `walk` nests too deeply: its compile-time arguments keep changing
+fn walk k src i =
+    if i == (len src)
+        k
+    else
+        walk (k + 1) src (i + 1)
 
-specialize_unbounded.ck: 1 error, 0 warnings
+fn use src =
+    if 0 == (len src)
+        0
+    else
+        walk 1 src 1
+
