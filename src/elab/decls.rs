@@ -3745,7 +3745,7 @@ impl Elab {
                     // A class's function: each instance proves its postconditions (#615).
                     let checked = !posts.is_empty() && !self.class_methods.contains(did);
                     self.post_target =
-                        checked.then(|| PostTarget { posts, func: fname, binders: sig.cx.env.to_vec(), invariants: Vec::new() });
+                        checked.then(|| PostTarget { posts, func: fname, binders: sig.cx.env.to_vec(), result: sig.result_name.clone(), invariants: Vec::new() });
                     let _ = decreasing;
                     self.own_tyvars = self.own_tyvars(&sig);
                     self.fn_result = true;
@@ -3813,7 +3813,8 @@ impl Elab {
                                 }
                                 None => ObKind::Lemma { name: self.named_def(*did) },
                             };
-                            self.oblige(&sig.cx, ensures.span, kind, ens.text.clone(), goal, None);
+                            let text = self.text_marked(&sig.cx, sig.cx.lvl(), &ens.text, false, &[]);
+                            self.oblige(&sig.cx, ensures.span, kind, text, goal, None);
                         }
                         Some(block) => {
                             // Concluding a `forall` (#635): its variables are

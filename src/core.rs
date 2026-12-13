@@ -3146,6 +3146,16 @@ fn global(m: Marked, name: &str) -> String {
     format!("{MARK}{id}{MARK_NAME}{name}{MARK_END}")
 }
 
+/// The local at `level` of `ls`, named `name`, marked for a diagnostic
+/// whatever is being shown (`local`): a text quoted in it names the local
+/// as the rest of the diagnostic does.
+pub fn marked_local<S: Scope + ?Sized>(ls: &S, level: usize, name: &Name) -> String {
+    let was = MARKING.with(|c| c.replace(true));
+    let s = local(ls, level, name);
+    MARKING.with(|c| c.set(was));
+    s
+}
+
 /// The local at `level` of the context, named `name`, as a message names
 /// it: marked when another local of the context has its name.
 fn local<S: Scope + ?Sized>(ls: &S, level: usize, name: &Name) -> String {
