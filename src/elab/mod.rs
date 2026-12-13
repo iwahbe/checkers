@@ -7,6 +7,7 @@
 
 mod classes;
 pub use classes::shown_fn;
+pub(crate) use classes::subst_text;
 mod cowns;
 mod effects;
 pub mod complete;

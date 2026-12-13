@@ -1,0 +1,10 @@
+error[E0450]: cannot prove that `small` can be called here
+  --> lambda_binder_names.ck:17:10
+   |
+17 |     call small x
+   |          ^^^^^ `call` may call this with any `(v~Int, holds (\x1 -> v < x1 + x))`
+   = note: it needs `n < 5`
+   = note: counterexample: x = 6, n = 5
+   = help: pass a function that accepts every `(v~Int, holds (\x1 -> v < x1 + x))`
+
+lambda_binder_names.ck: 1 error, 0 warnings
