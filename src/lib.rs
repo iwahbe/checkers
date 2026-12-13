@@ -6,6 +6,7 @@
 //! native code (§13, §14).
 
 pub mod build_cache;
+pub mod code_cache;
 pub mod core;
 pub mod diag;
 pub mod doc;
@@ -891,7 +892,7 @@ pub fn build(name: &str, text: &str, dir: &std::path::Path, out: &std::path::Pat
         Ok(r) => r,
         Err(ran) => return ran,
     };
-    match ready.write(out) {
+    match ready.write(out, None) {
         Ok(report) => Ran { report, code: 0 },
         Err(NotWritten::Program(ran)) => ran,
         Err(NotWritten::Tool(msg)) => Ran { report: format!("{}error: {msg}\n", ready.report()), code: 2 },
@@ -922,8 +923,8 @@ impl Ready {
     }
 
     /// Write the program as an executable at `out`: the report (warnings).
-    pub fn write(&mut self, out: &std::path::Path) -> Result<String, NotWritten> {
-        let built = native::build(&self.e.g, self.main, out);
+    pub fn write(&mut self, out: &std::path::Path, code: Option<code_cache::Place>) -> Result<String, NotWritten> {
+        let built = native::build(&self.e.g, self.main, out, code);
         phase::report(&self.name);
         match built {
             Ok(()) => Ok(shown_report(&self.c)),

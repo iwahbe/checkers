@@ -504,7 +504,14 @@ impl std::fmt::Display for Stopped {
 }
 
 /// The program as an object file for `isa`, with a C `main`.
-pub fn object(g: &Globals, main: DefId, isa: std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>) -> Result<Vec<u8>, Stopped> {
+/// With `code`, the functions whose code the program's last build kept
+/// there aren't compiled again (`code_cache`), and this build's is kept.
+pub fn object(
+    g: &Globals,
+    main: DefId,
+    isa: std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>,
+    code: Option<crate::code_cache::Place>,
+) -> Result<Vec<u8>, Stopped> {
     let p = prepare(g, main, codegen::return_words(&*isa));
     if !p.failed.is_empty() && !g.proved {
         return Err(Stopped::Failed(p.failed));
@@ -513,20 +520,36 @@ pub fn object(g: &Globals, main: DefId, isa: std::sync::Arc<dyn cranelift_codege
         return Err(Stopped::Error(p.residual.join("\n")));
     }
     let desc = descriptor(g, &p);
+    // What code depends on besides its own text: the machine and
+    // Cranelift's settings.
+    let code = code.map(|mut c| {
+        c.header += &format!("machine {}\n{}", isa.triple(), isa.flags());
+        for f in isa.isa_flags() {
+            c.header += &format!("{f}\n");
+        }
+        crate::code_cache::Pack::open(c)
+    });
     let ob = cranelift_object::ObjectBuilder::new(isa, "checkers_program", cranelift_module::default_libcall_names())
         .map_err(|e| e.to_string())?;
     let module = cranelift_object::ObjectModule::new(ob);
     let mut gen = codegen::Gen::new(module, p, g);
+    gen.code = code;
     crate::phase::time("code generation", || {
         gen.define_new();
         gen.define_c_main(&desc);
     });
+    if std::env::var_os("CHECKERS_COMPILED").is_some() {
+        eprintln!("functions compiled: {} of {}", gen.compiled.0, gen.compiled.1);
+    }
+    if let Some(pack) = gen.code.take() {
+        crate::phase::time("keeping code", || pack.save());
+    }
     Ok(crate::phase::time("object file", || gen.m.finish().emit().map_err(|e| e.to_string()))?)
 }
 
 /// Write an executable (`checkers build`).
-pub fn build(g: &Globals, main: DefId, out: &std::path::Path) -> Result<(), Stopped> {
-    let bytes = object(g, main, host_isa()?)?;
+pub fn build(g: &Globals, main: DefId, out: &std::path::Path, code: Option<crate::code_cache::Place>) -> Result<(), Stopped> {
+    let bytes = object(g, main, host_isa()?, code)?;
     let dir = std::env::temp_dir().join(format!("checkers-build-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let obj = dir.join("program.o");
@@ -844,7 +867,7 @@ mod tests {
                 let p = prepare(&e.g, main, n);
                 let widest = p.funcs.iter().map(|f| f.rets).max().unwrap();
                 assert_eq!(widest, n, "{triple}: the widest result");
-                object(&e.g, main, isa(triple)).unwrap_or_else(|m| panic!("{triple}: {m}"));
+                object(&e.g, main, isa(triple), None).unwrap_or_else(|m| panic!("{triple}: {m}"));
             }
         })
     }
@@ -1185,7 +1208,7 @@ mod tests {
                 let (e, main, report) = crate::ready_to_run(name, &text, dir, false).map_err(|r| r.report).unwrap();
                 assert_eq!(report, "");
                 for (triple, _) in MACHINES {
-                    object(&e.g, main, isa(triple)).unwrap_or_else(|m| panic!("{name}, {triple}: {m}"));
+                    object(&e.g, main, isa(triple), None).unwrap_or_else(|m| panic!("{name}, {triple}: {m}"));
                 }
             }
         })

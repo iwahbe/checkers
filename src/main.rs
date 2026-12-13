@@ -337,7 +337,7 @@ fn build(args: &[String]) -> u8 {
         }
     };
     let exe = cache.new_program();
-    let report = match ready.write(&exe) {
+    let report = match ready.write(&exe, Some(cache.code())) {
         Ok(report) => report,
         Err(e) => {
             let _ = std::fs::remove_file(&exe);
