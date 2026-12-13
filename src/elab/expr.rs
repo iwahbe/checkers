@@ -213,39 +213,28 @@ impl Elab {
                 let (m, a, c, once) = (*m, (**a).clone(), c.clone(), *once);
                 self.lambda_against(cx, e.span, pats, ArmBody::Expr(body), (m, &a, &c, once), &exp, tail)
             }
+            // `if c then a else b` is `match c` with `True -> a` and
+            // `False -> b` (§9.2), its condition checked to be a `Bool`
+            // first, so that an error says so.
             (ExprKind::If(c, t, f), _) => {
                 let b = self.bool_ty();
                 let ct = self.check(cx, c, &b, false);
-                let cv = self.fact(cx, &ct);
-                let saved = cx.facts.len();
-                cx.assume(self.is_bool(cv.clone(), true));
-                self.probe(cx, c.span, ProbeKind::Then, t.span, saved);
+                let arms = vec![
+                    (pattern::bool_pattern(true, t.span), None, ArmBody::Expr(t)),
+                    (pattern::bool_pattern(false, f.span), None, ArmBody::Expr(f)),
+                ];
                 let through = self.once_through.len();
                 self.once_through.extend([(t.span, e.span), (f.span, e.span)]);
-                // In each branch the condition is that constructor for
-                // computing types, as in a `match` on it (§5.2).
-                let val = self.eval(cx, &ct);
-                let known = self.know_bool(cx, &val, true);
-                let exp_t = self.known_type(cx, expected).unwrap_or_else(|| expected.clone());
-                let tt = self.check(cx, t, &exp_t, tail);
-                cx.known_as.truncate(known);
-                cx.facts.truncate(saved);
-                cx.assume(self.is_bool(cv, false));
-                self.probe(cx, c.span, ProbeKind::Else, f.span, saved);
-                self.know_bool(cx, &val, false);
-                let exp_f = self.known_type(cx, expected).unwrap_or_else(|| expected.clone());
-                let ft = self.check(cx, f, &exp_f, tail);
-                cx.known_as.truncate(known);
+                let scrut = pattern::Scrut::If { cond: ct, span: c.span, then: t.span };
+                let tm = self.elab_match(cx, scrut, arms, Some(expected), tail, e.span).0;
                 self.once_through.truncate(through);
-                cx.facts.truncate(saved);
-                // Where each branch is, for the usage check (§8.4).
-                self.if_tm_at(ct, tt, ft, vec![vec![f.span], vec![t.span]])
+                tm
             }
             (ExprKind::Match(s, arms), _) => {
                 let arms_in = arms.iter().map(|a| (a.pat.clone(), a.guard.as_ref(), ArmBody::Expr(&a.body))).collect();
                 let through = self.once_through.len();
                 self.once_through.extend(arms.iter().map(|a| (a.body.span, e.span)));
-                let t = self.elab_match(cx, s, arms_in, Some(expected), tail, e.span).0;
+                let t = self.elab_match(cx, pattern::Scrut::Expr(s), arms_in, Some(expected), tail, e.span).0;
                 self.once_through.truncate(through);
                 t
             }
@@ -3933,7 +3922,7 @@ impl Elab {
                     }
                     _ => {
                         let arms = vec![(pat.clone(), None, ArmBody::Rest(rest, result))];
-                        self.elab_match(cx, rhs, arms, Some(expected), tail, pat.span).0
+                        self.elab_match(cx, pattern::Scrut::Expr(rhs), arms, Some(expected), tail, pat.span).0
                     }
                 }
             }
@@ -4134,7 +4123,7 @@ impl Elab {
         } else {
             let scrut = mk(ExprKind::Var(name.clone()), p.span);
             let arm = vec![(p.clone(), None, rest)];
-            self.elab_match(cx, &scrut, arm, Some(&body_ty), true, p.span).0
+            self.elab_match(cx, pattern::Scrut::Expr(&scrut), arm, Some(&body_ty), true, p.span).0
         };
         self.lam_body = saved_lam;
         // Its result's type with `own` wherever a result has it, in the

@@ -36,6 +36,18 @@ enum Column {
 /// becomes: no program can write them, so no declaration shadows them.
 const SEQ_NONE: &str = "$None";
 const SEQ_SOME: &str = "$Some";
+/// `Bool`'s constructors, as an `if`'s branches match them: names no
+/// module can shadow.
+const BOOL_TRUE: &str = "$True";
+const BOOL_FALSE: &str = "$False";
+
+/// The value a `match` takes apart: an expression, or an `if`'s
+/// condition, already checked to be a `Bool` (its term), with the
+/// branches' probes asked at the condition (`ProbeKind::Then`, `Else`).
+pub enum Scrut<'e> {
+    Expr(&'e Expr),
+    If { cond: Tm, span: Span, then: Span },
+}
 
 /// How a value on the current decision path was taken apart.
 #[derive(Clone, Debug)]
@@ -77,6 +89,9 @@ pub struct PatState {
     bodies: Vec<Span>,
     /// The facts in scope before the `match`.
     facts_before: usize,
+    /// For an `if`, its condition and its `then` branch: the branches'
+    /// probes are at the condition (§7.1).
+    as_if: Option<(Span, Span)>,
 }
 
 /// What to do about a case a binding's pattern (`let y :: _ = l`) leaves
@@ -205,7 +220,7 @@ impl Elab {
     pub fn elab_match<'a>(
         &mut self,
         cx: &mut Cx,
-        scrut: &Expr,
+        scrut: Scrut<'_>,
         arms: Vec<(Pattern, Option<&'a Expr>, ArmBody<'a>)>,
         expected: Option<&Val>,
         tail: bool,
@@ -214,6 +229,9 @@ impl Elab {
         let saved_span = std::mem::replace(&mut self.match_span, span);
         let saved_pm = std::mem::take(&mut self.pm);
         self.pm.facts_before = cx.facts.len();
+        if let Scrut::If { span, then, .. } = &scrut {
+            self.pm.as_if = Some((*span, *then));
+        }
         let arm_spans: Vec<Span> = arms.iter().map(|(p, _, _)| p.span).collect();
         let binding = arm_spans.len() == 1 && arm_spans[0] == span;
         let saved_binding = std::mem::replace(&mut self.match_binding, binding);
@@ -313,7 +331,7 @@ impl Elab {
     fn elab_match_inner<'a>(
         &mut self,
         cx: &mut Cx,
-        scrut: &Expr,
+        scrut: Scrut<'_>,
         arms: Vec<(Pattern, Option<&'a Expr>, ArmBody<'a>)>,
         expected: Option<&Val>,
         tail: bool,
@@ -325,7 +343,7 @@ impl Elab {
         let start = cx.lvl();
         // `match (a, b)` on local variables matches the variables directly, so
         // structural recursion on either of them is still recognised.
-        if let ExprKind::Tuple(items) = &scrut.kind {
+        if let Scrut::Expr(Expr { kind: ExprKind::Tuple(items), .. }) = &scrut {
             let locals: Option<Vec<usize>> = items
                 .iter()
                 .map(|it| match &it.kind {
@@ -357,11 +375,19 @@ impl Elab {
                 return (t, expected);
             }
         }
-        let (occ, wrap) = match &scrut.kind {
-            ExprKind::Var(n) if cx.lookup(n).is_some() => (cx.lookup(n).unwrap(), None),
-            _ => {
-                let (st, sty) = self.infer(cx, scrut);
-                self.lint_uncons_match(scrut, &st, &sty, &arms);
+        let (occ, wrap) = match scrut {
+            Scrut::Expr(Expr { kind: ExprKind::Var(n), .. }) if cx.lookup(n).is_some() => (cx.lookup(n).unwrap(), None),
+            // An `if` on a local matches the local itself.
+            Scrut::If { cond: Tm::Var(i), .. } => (cx.lvl() - 1 - i, None),
+            scrut => {
+                let (st, sty) = match scrut {
+                    Scrut::Expr(e) => {
+                        let (st, sty) = self.infer(cx, e);
+                        self.lint_uncons_match(e, &st, &sty, &arms);
+                        (st, sty)
+                    }
+                    Scrut::If { cond, .. } => (cond, self.bool_ty()),
+                };
                 let v = self.eval(cx, &st);
                 let tyt = quote(&self.g, cx.lvl(), &sty);
                 let l = cx.define_by("$s", sty, v, Mult::Many, st.clone());
@@ -608,7 +634,14 @@ impl Elab {
             };
             let before = self.pm.facts_before;
             self.pm.leaves.push(row.span.to(region));
-            self.probe(cx, row.span, ProbeKind::Arm, row.span.to(region), before);
+            match self.pm.as_if {
+                // An `if`'s branch, at its condition (`then` before `else`).
+                Some((cond, then)) => {
+                    let kind = if row.span == then { ProbeKind::Then } else { ProbeKind::Else };
+                    self.probe(cx, cond, kind, region, before);
+                }
+                None => self.probe(cx, row.span, ProbeKind::Arm, row.span.to(region), before),
+            }
             self.check_dropped(cx, &row);
         }
         if !self.pm.bodies.contains(&row.span) {
@@ -1051,6 +1084,8 @@ impl Elab {
         match &p.kind {
             PatKind::Con(name, args) if name.name == SEQ_NONE => Some((wk.none?, Some(args.clone()))),
             PatKind::Con(name, args) if name.name == SEQ_SOME => Some((wk.some?, Some(args.clone()))),
+            PatKind::Con(name, args) if name.name == BOOL_TRUE => Some((wk.true_con?, Some(args.clone()))),
+            PatKind::Con(name, args) if name.name == BOOL_FALSE => Some((wk.false_con?, Some(args.clone()))),
             PatKind::Con(name, args) => match self.pattern_con(&name.name, hint) {
                 Some(c) => {
                     self.index_pattern(name.span, index::Target::Con(c));
@@ -1367,6 +1402,12 @@ impl Elab {
     }
 }
 
+/// The pattern of an `if`'s branch at `span`: `True` or `False`.
+pub fn bool_pattern(b: bool, span: Span) -> Pattern {
+    let name = if b { BOOL_TRUE } else { BOOL_FALSE };
+    Pattern { kind: PatKind::Con(crate::syntax::ast::Ident { name: name.into(), span }, vec![]), span }
+}
+
 impl Elab {
     /// Type `ty` as computed where the values `cx.known_as` holds are what
     /// it says (§5.2): `pick b` is `Int` in the `then` branch of `if b`.
@@ -1391,18 +1432,6 @@ impl Elab {
             }
         }
         changed.then(|| eval(&self.g, &cx.env(), &tm))
-    }
-
-    /// In a branch where `v`, a `Bool`, is `b` (an `if`'s, §5.2): `v` is
-    /// that constructor for computing types. How many values were known
-    /// before, to restore.
-    pub fn know_bool(&self, cx: &mut Cx, v: &Val, b: bool) -> usize {
-        let n = cx.known_as.len();
-        // Not computed: a type that needs its value computes it (§8.9).
-        if matches!(v, Val::Neutral(..)) {
-            cx.known_as.push((v.clone(), self.bool_val(b)));
-        }
-        n
     }
 }
 
