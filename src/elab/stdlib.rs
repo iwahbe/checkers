@@ -59,7 +59,7 @@ pub fn dir() -> Result<PathBuf, String> {
     static DIR: OnceLock<Result<PathBuf, String>> = OnceLock::new();
     DIR.get_or_init(|| {
         let cs = candidates();
-        cs.iter().find(|d| d.join("prelude.ck").is_file()).cloned().ok_or_else(|| {
+        cs.iter().find(|d| crate::overlay::is_file(&d.join("prelude.ck"))).cloned().ok_or_else(|| {
             let looked: Vec<String> = cs.iter().map(|d| format!("  {}", d.display())).collect();
             format!(
                 "error: the standard library was not found; looked in:\n{}\nhelp: set CHECKERS_STD to the directory holding prelude.ck",
@@ -218,10 +218,9 @@ pub fn modules_named(last: &str, pkg: &str) -> Vec<String> {
 /// Every standard-library module, sorted by name.
 pub fn modules() -> Vec<String> {
     fn walk(base: &std::path::Path, d: &std::path::Path, out: &mut Vec<String>) {
-        let Ok(rd) = std::fs::read_dir(d) else { return };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
+        for (name, is_dir) in crate::overlay::list_dir(d) {
+            let p = d.join(name);
+            if is_dir {
                 walk(base, &p, out);
             } else if p.extension().is_some_and(|x| x == "ck") {
                 if let Ok(rel) = p.strip_prefix(base) {

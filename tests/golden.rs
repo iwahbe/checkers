@@ -579,6 +579,9 @@ fn main() -> std::process::ExitCode {
     // process, proves it from scratch.
     let std_cache = RemovedDir(std::env::temp_dir().join(format!("checkers-golden-std-{}", std::process::id())));
     std::env::set_var("CHECKERS_STD_CACHE", &std_cache.0);
+    // Cranelift checks the code `ckc` gives it in every case (its IR
+    // verifier, off in users' builds).
+    std::env::set_var("CHECKERS_VERIFY_NATIVE", "1");
     // Every `ckc` checks its file from the state of its loaded imports
     // written and read back, as a later build that reuses it would
     // (`CHECKERS_ELAB_ROUNDTRIP`, for the tests only): so each case's

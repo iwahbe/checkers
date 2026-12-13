@@ -902,6 +902,8 @@ const IGNORED: &[&str] = &[
     "CHECKERS_RC_CHECK",
     "CHECKERS_STD_CACHE",
     "CHECKERS_NO_CACHE",
+    "CHECKERS_VERIFY_NATIVE",
+    "CHECKERS_ELAB_ROUNDTRIP",
 ];
 
 /// Where kept elaborations are, if anywhere: beside Z3's answers (#591).
