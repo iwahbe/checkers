@@ -2037,8 +2037,10 @@ impl Elab {
 
     /// A value for a diagnostic: its globals marked, to be shown as the
     /// module refers to them when the diagnostic is filed (`qualify`).
+    /// A class's type at a known instance is shown as the instance's
+    /// (`Char` for `Seq.Elem String`).
     pub fn show_val(&self, cx: &Cx, v: &Val) -> String {
-        let t = quote(&self.g, cx.lvl(), v);
+        let t = self.reduce_assoc(cx.lvl(), &quote(&self.g, cx.lvl(), v));
         show_marked(&self.g, cx, &t)
     }
 

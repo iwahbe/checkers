@@ -127,7 +127,7 @@ export fn from_char c -> s : c~Char, s~String
 
 # `f` applied to each character, the results one after another.
 export fn concat_map f s -> r : f~(Char -> String), s~String, r~String
-    concat (list.map f (the (List Char) (list.from s)))
+    concat (list.map f (list.from s))
 
 # The string's UTF-8 bytes.
 export fn bytes s -> b : s~String, b~Bytes
@@ -187,9 +187,9 @@ export lemma concat_join parts : parts~List String
 
 # `concat_map` joins what `f` gives for each character.
 export lemma concat_map_chars f s : f~(Char -> String), s~String
-    ensures concat_map f s == join "" (list.map f (the (List Char) (list.from s)))
+    ensures concat_map f s == join "" (list.map f (list.from s))
     proof
-        have concat_join (list.map f (the (List Char) (list.from s)))
+        have concat_join (list.map f (list.from s))
 
 # One character's UTF-8 bytes: its code if it is ASCII, otherwise two to four
 # bytes starting at 0xC2 or above.

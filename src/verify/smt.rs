@@ -4474,7 +4474,20 @@ impl<'a> Builder<'a> {
     fn alias_terms(&mut self, env: &[Ent], ty: &Tm, x: &str, xs: &Sort) -> Vec<String> {
         let (h, args) = ty.spine_cloned();
         let Tm::Def(d) = h else { return Vec::new() };
-        let Some(preds) = self.e.alias_preds.get(d).cloned() else { return Vec::new() };
+        let Some(preds) = self.e.alias_preds.get(d).cloned() else {
+            // A class's type at a known instance is the instance's, its
+            // refinement too: `Seq.Elem String` is `Char`, wherever it is
+            // (an alias's base, `(x~a, contains xs x)` at `a` = it).
+            if self.e.g.assoc_def(*d).is_none() {
+                return Vec::new();
+            }
+            let n = env.len();
+            let vars = (0..n).map(Val::var).collect::<crate::core::Env>();
+            return match crate::core::class_type_at(&self.e.g, &eval(&self.e.g, &vars, ty)) {
+                Some(v) => self.alias_terms(env, &quote(&self.e.g, n, &v), x, xs),
+                None => Vec::new(),
+            };
+        };
         let mut inner = Vec::new();
         for a in &args {
             // A type the alias captured (`a` of `(x~a, contains xs x)`, at
