@@ -229,6 +229,7 @@ pub fn host_return_words() -> usize {
 pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
     let fields_of = |c: u32| g.cons[c as usize].fields.len();
     let from = p.rc_done;
+    let steps = rc::steps();
     tailrec::program(&mut p.funcs, from, g.well_known.nil.map(|c| c.0));
     unbox::program(p, from);
     for f in &mut p.funcs[from..] {
@@ -264,6 +265,9 @@ pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
             p.entries.insert(i, p.funcs.len() as u32);
             p.funcs.push(e);
         }
+    }
+    if std::env::var_os("CHECKERS_RC_STEPS").is_some() {
+        eprintln!("reference counting: {} steps", rc::steps() - steps);
     }
     if dumps_any() {
         for (i, f) in p.funcs.iter().enumerate().skip(from).filter(|(_, f)| dumps(&f.name)) {
