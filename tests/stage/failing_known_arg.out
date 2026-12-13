@@ -1,0 +1,10 @@
+fn quot a b =
+    a / b
+
+fn scale n x =
+    x * n
+
+fn by_arg x =
+    let x1 = 7 / 0
+    x * x1
+

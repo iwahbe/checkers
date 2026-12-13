@@ -11,7 +11,7 @@
 //! tests/parse/NAME.ck  → NAME.out is the syntax tree, followed by any diagnostics.
 //! tests/check/NAME.ck  → NAME.out is the parse + lint report.
 //! tests/types/NAME.ck  → NAME.out is the full report (type checking included).
-//! tests/stage/NAME.ck  → NAME.out is the staged code (`ckc stage`), or the
+//! tests/stage/NAME.ck  → NAME.out is each function as compiled (`ckc stage`), or the
 //!                         report if checking fails (SPEC §8.9).
 //! tests/run/NAME.args  → run the program named on its first line (SPEC §13.6);
 //!                         NAME.out is its stdout, stderr and exit code, from
@@ -511,8 +511,11 @@ fn run(path: &Path, mode: &str) -> String {
             }
             out
         }
-        // Staged code, or the errors that prevented it.
-        "stage" if c.errors() == 0 => c.staged.clone(),
+        // Each function as compiled, or the errors that prevented it.
+        "stage" if c.errors() == 0 => match checkers::stage(&name, &text, &dir) {
+            Ok((_, shown)) => shown,
+            Err(report) => report,
+        },
         _ => c.report(),
     }
 }

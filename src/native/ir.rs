@@ -1137,23 +1137,10 @@ pub fn stored<'t>(g: &Globals, mut t: &'t Tm) -> &'t Tm {
     t
 }
 
-/// The body to run for `d`: staged, generated (numbered after `g.defs`), or
-/// elaborated.
-pub fn body_of(g: &Globals, staged: Option<&crate::stage::Staged>, d: DefId) -> Option<Tm> {
+/// The body to run for `d`: generated, or elaborated.
+pub fn body_of(g: &Globals, d: DefId) -> Option<Tm> {
     if let Some(b) = action_body(g, d) {
         return Some(b);
-    }
-    let n = g.defs.len();
-    if let Some(s) = staged {
-        if (d.0 as usize) >= n {
-            return s.extra.get(d.0 as usize - n).map(|e| e.1.clone());
-        }
-        if let Some(b) = s.bodies.get(&d) {
-            return Some(match g.defs.get(d.0 as usize) {
-                Some(info) => world_taken(g, &info.ty, b.clone()),
-                None => b.clone(),
-            });
-        }
     }
     let info = g.defs.get(d.0 as usize)?;
     let body = info.body.clone()?;
@@ -1462,6 +1449,13 @@ pub fn apply_closed(ir: &Ir, args: &[Arc<Ir>]) -> Ir {
 /// shown; a variable is named as it is bound, the first of `x`, `y`, `z`,
 /// `w`, `x1`, … not in scope.
 pub fn show_code(g: &Globals, ir: &Ir, names: &mut Vec<String>, p: u8) -> String {
+    show_code_with(g, ir, names, p, &|d| g.defs.get(d.0 as usize).map(|i| i.name.to_string()))
+}
+
+/// `show_code`, with each definition's function named by `global` (`_`
+/// where it gives none): a copy of one too (`ckc stage`).
+pub fn show_code_with(g: &Globals, ir: &Ir, names: &mut Vec<String>, p: u8, global: &dyn Fn(DefId) -> Option<String>) -> String {
+    let show_code = |g: &Globals, ir: &Ir, names: &mut Vec<String>, p: u8| show_code_with(g, ir, names, p, global);
     let paren = |c: bool, s: String| if c { format!("({s})") } else { s };
     let fresh = |names: &Vec<String>| {
         (0..).map(|k| if k < 4 { ["x", "y", "z", "w"][k].to_string() } else { format!("{}{}", ["x", "y", "z", "w"][k % 4], k / 4) }).find(|x| !names.contains(x)).expect("a name")
@@ -1469,7 +1463,7 @@ pub fn show_code(g: &Globals, ir: &Ir, names: &mut Vec<String>, p: u8) -> String
     let con_name = |c: ConId| g.cons[c.0 as usize].name.to_string();
     match ir {
         Ir::Var(i) => names.get(names.len().wrapping_sub(1 + i)).cloned().unwrap_or_else(|| "_".into()),
-        Ir::Global(d) => g.defs.get(d.0 as usize).map_or_else(|| "_".into(), |i| i.name.to_string()),
+        Ir::Global(d) => global(*d).unwrap_or_else(|| "_".into()),
         Ir::Erased | Ir::Fail(_) => "_".into(),
         Ir::Lit(Lit::Num(n)) => n.to_string(),
         Ir::Lit(Lit::Big(s)) => s.to_string(),
@@ -1552,7 +1546,37 @@ pub fn show_code(g: &Globals, ir: &Ir, names: &mut Vec<String>, p: u8) -> String
                 let s = format!("if {} then {} else {}", show_code(g, s, names, 0), show_code(g, t, names, 0), show_code(g, f, names, 0));
                 return paren(p > 0, s);
             }
-            paren(p > 0, format!("match {} …", show_code(g, s, names, 0)))
+            // One line: `match s (P -> e; Q -> f)`.
+            let mut arms = Vec::new();
+            for (con, n, b) in &c.branches {
+                let ci = &g.cons[con.0 as usize];
+                let mut xs = Vec::new();
+                for k in 0..*n {
+                    let x = fresh(names);
+                    names.push(x.clone());
+                    if ci.fields.get(k).is_none_or(|f| f.1 != crate::core::Mult::Zero) {
+                        xs.push(x);
+                    }
+                }
+                let pat = if Some(*con) == wk.cons && xs.len() == 2 {
+                    format!("{} :: {}", xs[0], xs[1])
+                } else if Some(*con) == wk.nil {
+                    "[]".to_string()
+                } else if xs.is_empty() {
+                    con_name(*con)
+                } else {
+                    format!("{} {}", con_name(*con), xs.join(" "))
+                };
+                arms.push(format!("{pat} -> {}", show_code(g, b, names, 0)));
+                names.truncate(names.len() - n);
+            }
+            for (l, b) in &c.lits {
+                arms.push(format!("{} -> {}", show_code(g, &Ir::Lit(l.clone()), names, 0), show_code(g, b, names, 0)));
+            }
+            if let Some(d) = &c.default {
+                arms.push(format!("_ -> {}", show_code(g, d, names, 0)));
+            }
+            paren(p > 0, format!("match {} ({})", show_code(g, s, names, 0), arms.join("; ")))
         }
         Ir::Static(v, id) => show_static(g, v, *id, p),
     }
@@ -1560,7 +1584,7 @@ pub fn show_code(g: &Globals, ir: &Ir, names: &mut Vec<String>, p: u8) -> String
 
 /// Static data shown as `show_code` shows code. Recursive over the value's
 /// depth: code holds small values.
-fn show_static(g: &Globals, v: &Arc<super::lower::Static>, id: u32, p: u8) -> String {
+pub fn show_static(g: &Globals, v: &Arc<super::lower::Static>, id: u32, p: u8) -> String {
     use super::lower::SNode;
     use checkers_rt::word as w;
     let paren = |c: bool, s: String| if c { format!("({s})") } else { s };

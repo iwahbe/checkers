@@ -16,7 +16,7 @@
 //! another build's numbering, and isn't reused if a name it holds is gone.
 //!
 //! A cache reads one program's code (`Program`): the type checker's
-//! definitions, or native code's, with staged bodies and specialized
+//! definitions, or native code's, with specialized
 //! copies. A copy has no definition of its own: it is named by the
 //! definition it copies and its body, which holds the known arguments put
 //! into it.
@@ -61,14 +61,13 @@ struct ByName {
 #[derive(Clone, Copy)]
 pub struct Program<'a> {
     pub g: &'a Globals,
-    pub staged: Option<&'a crate::stage::Staged>,
     pub specs: Option<&'a crate::native::spec::Specs>,
 }
 
 impl<'a> Program<'a> {
     /// The type checker's definitions, as declared.
     pub fn of(g: &'a Globals) -> Program<'a> {
-        Program { g, staged: None, specs: None }
+        Program { g, specs: None }
     }
 
     /// The copy `d` is, if it is one.
@@ -76,15 +75,9 @@ impl<'a> Program<'a> {
         self.specs.and_then(|s| s.copy(d))
     }
 
-    /// The staged definition `d` is, if it is one: its index and name.
-    fn extra(&self, d: u32) -> Option<(usize, &'a (String, Tm))> {
-        let i = (d as usize).checked_sub(self.g.defs.len())?;
-        self.staged.and_then(|s| s.extra.get(i)).map(|e| (i, e))
-    }
-
     /// Whether `d` names a definition of this program.
     fn has_def(&self, d: u32) -> bool {
-        (d as usize) < self.g.defs.len() || self.extra(d).is_some() || self.copy(d).is_some()
+        (d as usize) < self.g.defs.len() || self.copy(d).is_some()
     }
 }
 
@@ -171,8 +164,7 @@ fn term_of(k: Arc<Known>, root: u32) -> Option<Tm> {
 impl KnownCache {
     /// A definition's name, as every build of the same text gives it: its
     /// module and name, and how many before it have both.
-    /// A staged definition is named by its name and how many before it
-    /// have it; a copy, by its digest, of the definition it copies and its
+    /// A copy is named by its digest, of the definition it copies and its
     /// body.
     fn def_name(&mut self, p: &Program, d: u32) -> String {
         if let Some(n) = self.def_names.get(&d) {
@@ -182,9 +174,6 @@ impl KnownCache {
         let n = if let Some(info) = g.defs.get(d as usize) {
             let k = g.defs[..d as usize].iter().filter(|i| i.module == info.module && i.name == info.name).count();
             escape(&format!("{}.{}#{k}", info.module, info.name))
-        } else if let Some((i, (name, _))) = p.extra(d) {
-            let k = p.staged.map_or(0, |s| s.extra[..i].iter().filter(|e| e.0 == *name).count());
-            escape(&format!("staged {name}#{k}"))
         } else {
             let (digest, _) = self.item(p, Item::Def(d));
             format!("copy%20{digest}")
@@ -636,11 +625,10 @@ impl KnownCache {
             Item::Def(d) if (d as usize) < g.defs.len() => {
                 let info = &g.defs[d as usize];
                 let ty = info.ty.clone();
-                // Native code runs the body staging gave it, if any.
-                let body = p.staged.and_then(|s| s.bodies.get(&crate::core::DefId(d))).cloned().or_else(|| info.body.clone());
+                let body = info.body.clone();
                 // Whether it is sealed changes once its module is checked:
                 // `closure` adds it.
-                let (opaque, comptime) = (info.opaque, format!("{:?}", info.comptime));
+                let opaque = info.opaque;
                 let ty = self.render(p, &ty, &mut deps);
                 let body = match &body {
                     Some(b) => self.render(p, b, &mut deps),
@@ -663,12 +651,10 @@ impl KnownCache {
                         text
                     }
                 };
-                format!("def {}\nty {ty}\nbody {body}\nopaque {opaque} comptime {comptime}", self.def_name(p, d))
+                format!("def {}\nty {ty}\nbody {body}\nopaque {opaque}", self.def_name(p, d))
             }
             Item::Def(d) => {
-                if let Some((_, (_, body))) = p.extra(d) {
-                    format!("def {}\nbody {}", self.def_name(p, d), self.render(p, body, &mut deps))
-                } else if let Some(c) = p.copy(d) {
+                if let Some(c) = p.copy(d) {
                     // Its name is this text's digest: the definition it
                     // copies, and its body, which holds the arguments put in.
                     deps.push(Item::Def(c.of.0));
@@ -695,7 +681,7 @@ impl KnownCache {
                             text
                         }
                     };
-                    format!("copy of {}\ndepth {} binders {:?}\nbody {body}", self.def_name(p, c.of.0), c.depth, c.binders)
+                    format!("copy of {}\nbinders {:?}\nbody {body}", self.def_name(p, c.of.0), c.binders)
                 } else {
                     format!("unknown {d}")
                 }

@@ -12,7 +12,7 @@ lemma positive n : n~Int
 fn quot a b -> r : a~Int, b~Int, 1 <= b, r~Int
     a / b
 
-fn scale n x -> y : n~comptime Nat, x~Int, y~Int
+fn scale n x -> y : n~Nat, x~Int, y~Int
     x * n
 
 fn used x -> r : x~Int, r~(Unit -> Int)

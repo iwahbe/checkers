@@ -1,8 +1,14 @@
+fn quot a b =
+    a / b
+
+fn scale n x =
+    x * n
+
 fn used x =
-    let q = quot 7 0
-    \_ -> (x * 2) + q
+    let x1 = 7 / 0
+    \y -> (x * 2) + x1
 
 fn unused x =
-    let q = quot 7 0
+    let x1 = 7 / 0
     x * 2
 

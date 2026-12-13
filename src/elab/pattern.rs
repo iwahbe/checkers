@@ -1133,7 +1133,6 @@ impl Elab {
             }
         };
         let scrut = cx.var(occ);
-        let occ_static = self.local_static(cx, occ);
         let ctors = self.g.tys[tid.0 as usize].ctors.clone();
         let mut branches = Vec::new();
         // Per arm, the variables that hold no resource there (#664).
@@ -1157,7 +1156,6 @@ impl Elab {
                 cx.locals[l].part_of = Some(whole);
                 cx.locals[l].sub = sub;
                 cx.locals[l].sub_cond = sub_cond;
-                cx.locals[l].comptime = occ_static;
                 env.push(Val::var(l));
                 lvls.push(l);
             }

@@ -26,8 +26,6 @@ pub struct Sig {
     /// Header predicates, over the binders then the result (§7.1).
     pub preds: Vec<Pred>,
     pub result_name: String,
-    /// Binder positions marked `comptime` (#541).
-    pub comptime: Vec<usize>,
     /// Named preconditions (#632): name and index in `preds`.
     pub hyps: Vec<(String, usize)>,
     /// Parameters whose refinements mention later parameters (#102): the
@@ -851,7 +849,7 @@ impl Elab {
             opaque: false,
             sealed: false,
             free: false,
-            comptime: Vec::new(),
+            measure: None,
         });
         DefId(self.g.defs.len() as u32 - 1)
     }
@@ -1260,7 +1258,6 @@ impl Elab {
             ast::Mult::Many => Mult::Many,
             ast::Mult::Ghost => Mult::Zero,
             ast::Mult::Own => Mult::One,
-            ast::Mult::Comptime => Mult::Many,
         }
     }
 
@@ -2935,7 +2932,6 @@ impl Elab {
         }
         let n_implicit = binders.len();
         let mut inner = Vec::new();
-        let mut comptime = Vec::new();
         // A refinement may mention a later parameter (#102): the parameter's
         // type is elaborated without its refinements here, and with them once
         // every parameter is in scope.
@@ -2944,7 +2940,7 @@ impl Elab {
             if let Some((e, _)) = Self::typed_constraint(cs, &p.name) {
                 self.bind_implied(&mut cx, &mut binders, &mut inner, e);
             }
-            let (ty, mult, ct) = match Self::typed_constraint(cs, &p.name) {
+            let (ty, mult) = match Self::typed_constraint(cs, &p.name) {
                 Some((e, m)) if params[k + 1..].iter().any(|q| q.name != p.name && mentions_free(e, &q.name)) => {
                     late_exprs.push((binders.len(), e));
                     // Its names are indexed when it is elaborated in full.
@@ -2953,24 +2949,20 @@ impl Elab {
                     (self.index_of, self.index_all) = saved;
                     let mult = Self::mult_of(m);
                     let ty = if mult == Mult::One { self.own_type(&cx, ty, e.span) } else { ty };
-                    (ty, mult, m == ast::Mult::Comptime)
+                    (ty, mult)
                 }
                 Some((e, m)) => {
                     let ty = self.elab_type(&mut cx, e);
                     let mult = Self::mult_of(m);
                     let ty = if mult == Mult::One { self.own_type(&cx, ty, e.span) } else { ty };
-                    (ty, mult, m == ast::Mult::Comptime)
+                    (ty, mult)
                 }
-                None => (self.fresh_meta(&cx), Mult::Many, false),
+                None => (self.fresh_meta(&cx), Mult::Many),
             };
             let v = self.eval(&cx, &ty);
             let l = cx.bind(&p.name, v, mult);
             cx.locals[l].param = Some(k);
             self.bound_at(&mut cx, l, p.span);
-            if ct {
-                cx.locals[l].comptime = true;
-                comptime.push(binders.len());
-            }
             binders.push((Rc::from(p.name.as_str()), mult, Icit::Expl, ty));
             for (j, e) in class_clauses.iter().enumerate() {
                 if after[j] == Some(k) {
@@ -3190,7 +3182,7 @@ impl Elab {
             self.want_type_teq(&cx, tid, &args, &q, at);
         }
         self.givens = saved_givens;
-        Sig { cx, binders, result: result_ty, n_implicit, preds, result_name: rname, comptime, hyps, late, inner, teqs, ty_teqs }
+        Sig { cx, binders, result: result_ty, n_implicit, preds, result_name: rname, hyps, late, inner, teqs, ty_teqs }
     }
 
     /// The preconditions of a signature's function parameters that relate
@@ -3465,27 +3457,6 @@ impl Elab {
             }
             let ty = class_ty.take().unwrap_or_else(|| Self::pi_of(&sig.binders, sig.result.clone()));
             self.g.defs[did.0 as usize].ty = ty;
-            if !sig.comptime.is_empty() {
-                let (what, bad) = match &d.kind {
-                    DeclKind::Fn { partial: true, .. } => ("a `partial` function", true),
-                    DeclKind::Lemma { .. } => ("a lemma", true),
-                    _ => ("", false),
-                };
-                if bad {
-                    let span = match &d.kind {
-                        DeclKind::Fn { name, .. } | DeclKind::Lemma { name, .. } => name.span,
-                        _ => d.span,
-                    };
-                    let help = if what == "a lemma" {
-                        "a lemma is never run, so its parameters need no stage; remove `comptime`"
-                    } else {
-                        "compile-time code must end: only total functions take `comptime` parameters"
-                    };
-                    self.err(Diagnostic::error("E0272", format!("{what} can't have `comptime` parameters"), span).with_help(help));
-                } else {
-                    self.g.defs[did.0 as usize].comptime = sig.comptime.clone();
-                }
-            }
             if let DeclKind::Fn { partial: true, .. } = &d.kind {
                 self.g.defs[did.0 as usize].opaque = true;
             }
@@ -3831,7 +3802,6 @@ impl Elab {
                 n_implicit: sig.n_implicit,
                 preds: sig.preds.clone(),
                 result_name: sig.result_name.clone(),
-                comptime: sig.comptime.clone(),
                 hyps: sig.hyps.clone(),
                 late: sig.late.clone(),
                 inner: sig.inner.clone(),
@@ -3843,6 +3813,10 @@ impl Elab {
             let comps = self.check_measure(&mut sig.cx, e);
             self.solve_deferred();
             let text = self.src_text(e.span);
+            // Over the binders alone, for native code (§8.9).
+            if sig.cx.lvl() == sig.binders.len() {
+                self.g.defs[did.0 as usize].measure = Some(comps.clone());
+            }
             if let Some(spec) = self.specs.get_mut(did) {
                 spec.measure = Some((comps, text, e.span));
             }

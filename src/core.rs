@@ -440,9 +440,9 @@ pub struct DefInfo {
     /// (#711), so it takes fuel, as the type checker's evaluation of a
     /// function not proved does.
     pub free: bool,
-    /// Binder positions (over the whole Π-type) that are `comptime` (#541).
-    /// A function with any is a compile-time function: staging inlines it.
-    pub comptime: Vec<usize>,
+    /// Its `decreasing` measure's components (§5.3), over its binders:
+    /// for unrolling its recursion on values known when compiling (§8.9).
+    pub measure: Option<Vec<Tm>>,
 }
 
 pub struct TyInfo {
@@ -3587,6 +3587,17 @@ pub fn max_var(t: &Tm) -> Option<usize> {
     let mut vars = std::collections::BTreeSet::new();
     free_vars(t, 0, &mut vars);
     vars.last().copied()
+}
+
+/// Add `by` to the free variables of `t` (those `>= cut`).
+pub fn shift(t: &Tm, by: usize, cut: usize) -> Tm {
+    if by == 0 {
+        return t.clone();
+    }
+    match t {
+        Tm::Var(i) if *i >= cut => Tm::Var(i + by),
+        _ => t.map_sub(|x, n| shift(x, by, cut + n)),
+    }
 }
 
 /// `t` with each free variable `i` (an index from outside `depth` binders)

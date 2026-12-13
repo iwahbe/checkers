@@ -1,8 +1,8 @@
 module failing_let_staged
 
 # A `let` whose value is a call that fails when compiling stays a `let` in a
-# function staging expands a call in: it is computed when the function is
-# called, before its action runs, so the runtime error comes first and
+# function a known argument is put into: it is computed when the function
+# is called, before its action runs, so the runtime error comes first and
 # `after` is never printed.
 
 import std.system (System, ExitCode)
@@ -18,7 +18,7 @@ lemma positive n : n~Int
 fn quot a b -> r : a~Int, b~Int, 1 <= b, r~Int
     a / b
 
-fn scale n x -> y : n~comptime Nat, x~Int, y~Int
+fn scale n x -> y : n~Nat, x~Int, y~Int
     x * n
 
 fn by_let x t -> r : x~Int, t~Term, r~Io Int

@@ -1,0 +1,29 @@
+error[E0130]: `comptime` is not a keyword: a value known when compiling is computed then without it
+ --> comptime_removed.ck:7:23
+  |
+7 | fn power n x -> y : n~comptime Nat, x~Int, y~Int
+  |                       ^^^^^^^^ not a keyword
+  = help: remove `comptime`
+
+error[E0130]: `comptime` is not a keyword: a value known when compiling is computed then without it
+  --> comptime_removed.ck:12:7
+   |
+12 |     n~comptime Nat
+   |       ^^^^^^^^ not a keyword
+   = help: remove `comptime`
+
+error[E0130]: `comptime` is not a keyword: a value known when compiling is computed then without it
+  --> comptime_removed.ck:14:24
+   |
+14 | fn apply f -> r : f~(v~comptime Int -> Int), r~Int
+   |                        ^^^^^^^^ not a keyword
+   = help: remove `comptime`
+
+error[E0130]: `comptime` is not a keyword: a value known when compiling is computed then without it
+  --> comptime_removed.ck:18:27
+   |
+18 |     fn scale n x -> y : n~comptime Nat, x~a, y~a
+   |                           ^^^^^^^^ not a keyword
+   = help: remove `comptime`
+
+comptime_removed.ck: 4 errors, 0 warnings

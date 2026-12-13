@@ -1997,7 +1997,7 @@ fn pattern_test<S: Scope + ?Sized>(e: &Elab, names: &S, t: &Tm) -> Option<String
             _ => return None,
         }
         // Over the context with `_` in it: one more variable.
-        let scrut = crate::stage::shift(s, 1, 0);
+        let scrut = crate::core::shift(s, 1, 0);
         let mut con = Tm::Con(*c);
         for l in fields {
             con = Tm::App(Rc::new(con), Rc::new(Tm::Var(lvl - 1 - l)), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE);

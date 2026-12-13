@@ -167,8 +167,21 @@ fn field_template(g: &Globals, c: crate::core::ConId, k: usize, fns: &[(crate::c
 
 /// Closure-convert and reference-count the program, for a machine whose
 /// functions return at most `max_parts` words (`codegen::return_words`).
-fn prepare(g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, max_parts: usize) -> lower::Program {
-    let mut p = lower::lower(g, staged, main);
+/// `ckc stage` (§8.9): the functions `roots` (of one module), and the
+/// copies made of them, as native code compiles them (`crate::stage`).
+pub fn stage(g: &Globals, roots: &[DefId]) -> String {
+    let mut p = lower::Program::new(g);
+    p.fold = !fold::off();
+    p.specs.borrow_mut().for_values = true;
+    p.specs.borrow_mut().labels = true;
+    p.shown = Some(Vec::new());
+    let rs: Vec<u32> = roots.iter().map(|d| d.0).collect();
+    lower::Lowerer::new(g, &mut p).add_defs(&rs);
+    crate::stage::show(g, &p, roots)
+}
+
+fn prepare(g: &Globals, main: DefId, max_parts: usize) -> lower::Program {
+    let mut p = lower::lower(g, main);
     once::program(&mut p);
     p.max_parts = max_parts;
     rc_new(g, &mut p);
@@ -236,8 +249,8 @@ pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
             p.funcs.push(e);
         }
     }
-    if std::env::var_os("CHECKERS_NATIVE_DUMP").is_some() {
-        for (i, f) in p.funcs.iter().enumerate().skip(from) {
+    if dumps_any() {
+        for (i, f) in p.funcs.iter().enumerate().skip(from).filter(|(_, f)| dumps(&f.name)) {
             if let lower::FnKind::Merged { into } = f.kind {
                 eprintln!("ckf_{i} {}: put into ckf_{into}, its one caller", f.name);
                 continue;
@@ -247,6 +260,26 @@ pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
         }
     }
     p.rc_done = p.funcs.len();
+}
+
+/// `CHECKERS_NATIVE_DUMP`: `1` dumps every function; a list of names
+/// separated by commas, the functions of those names (and copies of them).
+fn dump_names() -> &'static Option<Vec<String>> {
+    static NAMES: std::sync::OnceLock<Option<Vec<String>>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        let v = std::env::var("CHECKERS_NATIVE_DUMP").ok()?;
+        Some(if v == "1" { Vec::new() } else { v.split(',').map(|s| s.trim().to_string()).collect() })
+    })
+}
+
+/// Whether `CHECKERS_NATIVE_DUMP` asks for any dump.
+pub(crate) fn dumps_any() -> bool {
+    dump_names().is_some()
+}
+
+/// Whether `CHECKERS_NATIVE_DUMP` asks for the function named `name`.
+pub(crate) fn dumps(name: &str) -> bool {
+    dump_names().as_ref().is_some_and(|ns| ns.is_empty() || ns.iter().any(|n| n == name))
 }
 
 /// An in-memory module for this machine, with the runtime's symbols.
@@ -282,7 +315,7 @@ fn shared_invoke() -> checkers_rt::prog::Invoke {
     *INVOKE.get_or_init(|| {
         let g = Globals::default();
         let module = cranelift_jit::JITModule::new(jit_builder());
-        let mut gen = codegen::Gen::new(module, lower::Program::new(&g, None), &g);
+        let mut gen = codegen::Gen::new(module, lower::Program::new(&g), &g);
         gen.define_new();
         gen.m.finalize_definitions().expect("finish the native dispatcher");
         let code = gen.m.get_finalized_function(gen.invoke);
@@ -363,12 +396,12 @@ fn dump(e: &lower::E, d: usize) -> String {
 }
 
 /// Compile in memory and run `main` (`checkers run`): the exit code.
-pub fn run(g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, args: &[Vec<u8>], threads: usize) -> i32 {
-    run_in(jit_module(), g, staged, main, args, threads)
+pub fn run(g: &Globals, main: DefId, args: &[Vec<u8>], threads: usize) -> i32 {
+    run_in(jit_module(), g, main, args, threads)
 }
 
-fn run_in(module: cranelift_jit::JITModule, g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, args: &[Vec<u8>], threads: usize) -> i32 {
-    let p = prepare(g, staged, main, host_return_words());
+fn run_in(module: cranelift_jit::JITModule, g: &Globals, main: DefId, args: &[Vec<u8>], threads: usize) -> i32 {
+    let p = prepare(g, main, host_return_words());
     // The check (§8.9): a compiler bug, and the program doesn't run.
     if !p.residual.is_empty() {
         for r in &p.residual {
@@ -406,13 +439,8 @@ fn run_in(module: cranelift_jit::JITModule, g: &Globals, staged: Option<&crate::
 }
 
 /// The program as an object file for `isa`, with a C `main`.
-pub fn object(
-    g: &Globals,
-    staged: Option<&crate::stage::Staged>,
-    main: DefId,
-    isa: std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>,
-) -> Result<Vec<u8>, String> {
-    let p = prepare(g, staged, main, codegen::return_words(&*isa));
+pub fn object(g: &Globals, main: DefId, isa: std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>) -> Result<Vec<u8>, String> {
+    let p = prepare(g, main, codegen::return_words(&*isa));
     if !p.residual.is_empty() {
         return Err(p.residual.join("\n"));
     }
@@ -427,8 +455,8 @@ pub fn object(
 }
 
 /// Write an executable (`checkers build`).
-pub fn build(g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, out: &std::path::Path) -> Result<(), String> {
-    let bytes = object(g, staged, main, host_isa()?)?;
+pub fn build(g: &Globals, main: DefId, out: &std::path::Path) -> Result<(), String> {
+    let bytes = object(g, main, host_isa()?)?;
     let dir = std::env::temp_dir().join(format!("checkers-build-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let obj = dir.join("program.o");
@@ -510,7 +538,7 @@ mod tests {
         use checkers_rt::word as w;
         for offset in [10, 100] {
             let g = Globals::default();
-            let mut p = lower::Program::new(&g, None);
+            let mut p = lower::Program::new(&g);
             for n in 0..=lower::MAX_ARITY {
                 p.funcs.push(lower::Func {
                     name: format!("arity_{n}"),
@@ -544,9 +572,9 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         let dir = std::path::Path::new(&path).parent().unwrap().to_path_buf();
         crate::with_big_stack(move || {
-            let (e, main, staged, report) = crate::ready_to_run(name, &text, &dir, false).map_err(|r| r.report).unwrap();
+            let (e, main, report) = crate::ready_to_run(name, &text, &dir, false).map_err(|r| r.report).unwrap();
             assert_eq!(report, "");
-            f(&prepare(&e.g, Some(&staged), main, host_return_words()));
+            f(&prepare(&e.g, main, host_return_words()));
         })
     }
 
@@ -729,13 +757,13 @@ mod tests {
             let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/run/unboxed_wide.ck");
             let text = std::fs::read_to_string(path).unwrap();
             let dir = std::path::Path::new(path).parent().unwrap();
-            let (e, main, staged, report) = crate::ready_to_run("unboxed_wide.ck", &text, dir, false).map_err(|r| r.report).unwrap();
+            let (e, main, report) = crate::ready_to_run("unboxed_wide.ck", &text, dir, false).map_err(|r| r.report).unwrap();
             assert_eq!(report, "");
             for (triple, n) in MACHINES {
-                let p = prepare(&e.g, Some(&staged), main, n);
+                let p = prepare(&e.g, main, n);
                 let widest = p.funcs.iter().map(|f| f.rets).max().unwrap();
                 assert_eq!(widest, n, "{triple}: the widest result");
-                object(&e.g, Some(&staged), main, isa(triple)).unwrap_or_else(|m| panic!("{triple}: {m}"));
+                object(&e.g, main, isa(triple)).unwrap_or_else(|m| panic!("{triple}: {m}"));
             }
         })
     }
@@ -752,12 +780,12 @@ mod tests {
         let path = format!("{}/tests/run/{name}.ck", env!("CARGO_MANIFEST_DIR"));
         let text = std::fs::read_to_string(&path).unwrap();
         let dir = std::path::Path::new(&path).parent().unwrap();
-        let (mut e, main, staged, report) = crate::ready_to_run(&format!("{name}.ck"), &text, dir, false).map_err(|r| r.report).unwrap();
+        let (mut e, main, report) = crate::ready_to_run(&format!("{name}.ck"), &text, dir, false).map_err(|r| r.report).unwrap();
         assert_eq!(report, "");
         assert!(e.g.proved, "`{name}` relies on an `admit`");
         e.g.proved = proved;
         let isa = isa(triple);
-        let p = prepare(&e.g, Some(&staged), main, codegen::return_words(&*isa));
+        let p = prepare(&e.g, main, codegen::return_words(&*isa));
         let ob = cranelift_object::ObjectBuilder::new(isa, "test", cranelift_module::default_libcall_names()).unwrap();
         let mut gen = codegen::Gen::new(cranelift_object::ObjectModule::new(ob), p, &e.g);
         gen.disasm = Some(Vec::new());
@@ -1027,8 +1055,8 @@ mod tests {
                 let path = format!("{}/tests/run/{name}.ck", env!("CARGO_MANIFEST_DIR"));
                 let text = std::fs::read_to_string(&path).unwrap();
                 let dir = std::path::Path::new(&path).parent().unwrap().to_path_buf();
-                let (e, main, staged, _) = crate::ready_to_run(&format!("{name}.ck"), &text, &dir, false).map_err(|r| r.report).unwrap();
-                let p = super::prepare(&e.g, Some(&staged), main, super::host_return_words());
+                let (e, main, _) = crate::ready_to_run(&format!("{name}.ck"), &text, &dir, false).map_err(|r| r.report).unwrap();
+                let p = super::prepare(&e.g, main, super::host_return_words());
                 // A definition's constant (not the closed code a program
                 // runs once at start, its `Debug` instances' table).
                 let cafs: Vec<&str> = p
@@ -1073,10 +1101,10 @@ mod tests {
                 let path = format!("{}/tests/run/{name}", env!("CARGO_MANIFEST_DIR"));
                 let text = std::fs::read_to_string(&path).unwrap();
                 let dir = std::path::Path::new(&path).parent().unwrap();
-                let (e, main, staged, report) = crate::ready_to_run(name, &text, dir, false).map_err(|r| r.report).unwrap();
+                let (e, main, report) = crate::ready_to_run(name, &text, dir, false).map_err(|r| r.report).unwrap();
                 assert_eq!(report, "");
                 for (triple, _) in MACHINES {
-                    object(&e.g, Some(&staged), main, isa(triple)).unwrap_or_else(|m| panic!("{name}, {triple}: {m}"));
+                    object(&e.g, main, isa(triple)).unwrap_or_else(|m| panic!("{name}, {triple}: {m}"));
                 }
             }
         })
@@ -1140,7 +1168,7 @@ mod tests {
             let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/run/wide_int_inline.ck");
             let text = std::fs::read_to_string(path).unwrap();
             let dir = std::path::Path::new(path).parent().unwrap();
-            let (e, main, staged, report) = crate::ready_to_run("wide_int_inline.ck", &text, dir, false).map_err(|r| r.report).unwrap();
+            let (e, main, report) = crate::ready_to_run("wide_int_inline.ck", &text, dir, false).map_err(|r| r.report).unwrap();
             assert_eq!(report, "");
             let counting: [(&'static str, *const u8); 10] = [
                 ("ck_add", add as *const u8),
@@ -1154,7 +1182,7 @@ mod tests {
                 ("ck_eq", eq as *const u8),
                 ("ck_ne", ne as *const u8),
             ];
-            let code = run_in(jit_module_with(&counting), &e.g, Some(&staged), main, &[], 1);
+            let code = run_in(jit_module_with(&counting), &e.g, main, &[], 1);
             assert_eq!(code, 0);
             assert_eq!(ARITHMETIC.load(std::sync::atomic::Ordering::Relaxed), 0, "calls of the runtime's arithmetic");
         })

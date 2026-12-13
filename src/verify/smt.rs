@@ -5394,7 +5394,7 @@ impl<'a> Builder<'a> {
         let rest = ps.len() - used;
         if rest > 0 {
             // Apply what is left to the remaining parameters.
-            let mut app = crate::stage::shift(&body, rest, 0);
+            let mut app = crate::core::shift(&body, rest, 0);
             for k in 0..rest {
                 inner.push(Ent::Term(names[used + k].clone(), ps[used + k].clone()));
                 app = Tm::App(Rc::new(app), Rc::new(Tm::Var(rest - 1 - k)), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
@@ -5627,7 +5627,7 @@ impl<'a> Builder<'a> {
         let rest: Vec<Ent> = rest.collect();
         let n = rest.len();
         ienv.extend(rest);
-        let mut app = crate::stage::shift(&field, n, 0);
+        let mut app = crate::core::shift(&field, n, 0);
         for j in 0..n {
             app = Tm::App(Rc::new(app), Rc::new(Tm::Var(n - 1 - j)), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
         }
@@ -5670,7 +5670,7 @@ impl<'a> Builder<'a> {
                 j += 1;
                 Tm::Var(f - j)
             } else {
-                crate::stage::shift(a, f, 0)
+                crate::core::shift(a, f, 0)
             };
             let icit = if *m == Mult::Zero { crate::core::Icit::Impl } else { crate::core::Icit::Expl };
             call = Tm::App(Rc::new(call), Rc::new(a), icit, *m, crate::core::Pos::NONE);
@@ -7542,7 +7542,7 @@ impl<'a> Builder<'a> {
                 // A lambda returning a function (a dictionary's polymorphic
                 // field, M25): apply what it returns to the other arguments.
                 let n = args.len();
-                let mut body = crate::stage::shift(body, n - taken, 0);
+                let mut body = crate::core::shift(body, n - taken, 0);
                 for (j, (_, m)) in args.iter().enumerate().skip(taken) {
                     let i = if *m == Mult::Zero { crate::core::Icit::Impl } else { crate::core::Icit::Expl };
                     body = Tm::App(Rc::new(body), Rc::new(Tm::Var(n - 1 - j)), i, *m, crate::core::Pos::NONE);
@@ -9075,7 +9075,7 @@ fn push_app(h: &Tm, args: &[(Tm, Mult)]) -> Tm {
         let mut app = body.clone();
         for (a, m) in args {
             let icit = if *m == Mult::Zero { crate::core::Icit::Impl } else { crate::core::Icit::Expl };
-            app = Tm::App(Rc::new(app), Rc::new(crate::stage::shift(a, by, 0)), icit, *m, crate::core::Pos::NONE);
+            app = Tm::App(Rc::new(app), Rc::new(crate::core::shift(a, by, 0)), icit, *m, crate::core::Pos::NONE);
         }
         app
     };

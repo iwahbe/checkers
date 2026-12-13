@@ -988,12 +988,6 @@ impl Elab {
                 }
                 if let Sym::Def(d) = s {
                     self.note_reference(d, span);
-                    if !self.in_app_head && !self.g.defs[d.0 as usize].comptime.is_empty() {
-                        self.err(
-                            Diagnostic::error("E0271", format!("`{}` is a compile-time function, so it must be called with all its arguments", self.named_def(d)), span)
-                                .with_help("it is expanded where it is called; wrap the call in a lambda to pass it as a value, e.g. `\\x -> f 2 x`"),
-                        );
-                    }
                 }
                 let (t, ty) = self.sym_term(cx, s, span);
                 self.insert(cx, t, ty)
@@ -1616,11 +1610,6 @@ impl Elab {
         self.call_obligations(cx, &t, e.span, head.span, typed);
         // A partial application (#578).
         let ty = self.refined_fn_type(cx, &t, ty);
-        // A compile-time argument that isn't known: its type may not compute
-        // either, so don't also report a mismatch.
-        if !self.check_comptime_call(cx, &t, &args, e.span) {
-            return (Tm::Error, Val::Error);
-        }
         let ty = self.partial_once(cx, &t, applied, ty);
         (t, ty)
     }
@@ -1948,47 +1937,6 @@ impl Elab {
                 }
             }
         }
-    }
-
-    /// A call of a function with `comptime` parameters (#541): it must be
-    /// complete, and each such argument known at compile time.
-    fn check_comptime_call(&mut self, cx: &Cx, t: &Tm, args: &[&Expr], span: Span) -> bool {
-        let (h, spine) = t.spine();
-        let Tm::Def(d) = h else { return true };
-        let ct = self.g.defs[d.0 as usize].comptime.clone();
-        if ct.is_empty() {
-            return true;
-        }
-        let mut ok = true;
-        let name = self.named_def(*d);
-        let (n_implicit, inner) = self.fn_meta.get(d).map(|m| (m.n_implicit, m.inner.clone())).unwrap_or_default();
-        let mut arity = 0;
-        let mut ty = self.g.defs[d.0 as usize].ty.clone();
-        while let Tm::Pi(_, _, _, _, b, _) = ty {
-            arity += 1;
-            ty = (*b).clone();
-        }
-        for b in ct {
-            let Some(arg) = spine.get(b).filter(|_| spine.len() >= arity) else {
-                self.err(
-                    Diagnostic::error("E0271", format!("`{name}` is a compile-time function, so it must be called with all its arguments"), span)
-                        .with_help("it is expanded where it is called; wrap the call in a lambda to pass it as a value, e.g. `\\x -> f 2 x`"),
-                );
-                return false;
-            };
-            if !self.tm_static(cx, arg, 0, cx.lvl()) {
-                let k = super::expl_index(n_implicit, &inner, b).unwrap_or(0);
-                let pname = self.fn_meta.get(d).and_then(|m| m.params.get(k)).map(|p| p.0.clone()).unwrap_or_default();
-                let at = args.get(k).map(|a| a.span).unwrap_or(span);
-                self.err(
-                    Diagnostic::error("E0270", format!("`{pname}` of `{name}` must be known at compile time"), at)
-                        .with_label("this depends on a value only known when the program runs")
-                        .with_help("pass a literal, a constant, or a `comptime` parameter of the calling function"),
-                );
-                ok = false;
-            }
-        }
-        ok
     }
 
     /// The conditions on a type's parameters, for its application to `env`

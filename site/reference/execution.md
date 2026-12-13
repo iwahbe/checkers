@@ -4,7 +4,7 @@
 
 ## Erasure
 
-Before a program runs, it is staged ([Staging](staging.md)) and then **erased**: types, type arguments, `ghost` parameters and fields, predicates, lemmas, `have`s and proofs are removed. What remains is a functional program over numbers, strings, arrays, constructors, tuples, closures, actions and capabilities. Proofs therefore cost nothing at run time, and a refinement such as `U8` is not checked when the program runs: it was proved. A type with one constructor whose fields keep one value when the program runs, such as `record Meters` with `m~Int`, is stored as that value, so wrapping a value in it costs nothing; `String` is stored as its bytes.
+Before a program runs, what is known when compiling is computed ([Staging](staging.md)), and the program is **erased**: types, type arguments, `ghost` parameters and fields, predicates, lemmas, `have`s and proofs are removed. What remains is a functional program over numbers, strings, arrays, constructors, tuples, closures, actions and capabilities. Proofs therefore cost nothing at run time, and a refinement such as `U8` is not checked when the program runs: it was proved. A type with one constructor whose fields keep one value when the program runs, such as `record Meters` with `m~Int`, is stored as that value, so wrapping a value in it costs nothing; `String` is stored as its bytes.
 
 ## Evaluation
 

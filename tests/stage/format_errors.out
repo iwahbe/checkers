@@ -1,0 +1,23 @@
+error[E0205]: too many arguments: this has type `format.BadPlaceholder`, which is not a function
+ --> format_errors.ck:8:36
+  |
+8 |     fmt "{x} is not a placeholder" name
+  |                                    ^^^^ extra argument
+
+error[E0201]: type mismatch: expected `String`, found `format.format_type (format.pieces (std.string.bytes s) 0 [])`
+  --> format_errors.ck:11:5
+   |
+10 | fn unknown s -> t : s~String, t~String
+   |            - the type depends on `s`, bound here
+11 |     fmt s
+   |     ^^^^^ this expression has type `format.format_type (format.pieces (std.string.bytes s) 0 [])`
+   = note: the type can't be computed when compiling: it depends on `s`, whose value is known only when the program runs
+   = help: pass a literal or a constant instead of `s`, so that its value is known when compiling
+
+error[E0201]: type mismatch: expected `String`, found `format.BadPlaceholder`
+  --> format_errors.ck:14:5
+   |
+14 |     fmt "a stray } brace"
+   |     ^^^^^^^^^^^^^^^^^^^^^ this expression has type `format.BadPlaceholder`
+
+format_errors.ck: 3 errors, 0 warnings

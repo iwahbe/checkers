@@ -77,8 +77,6 @@ pub enum Mult {
     Many,
     Ghost,
     Own,
-    /// `x~comptime T`: known at compile time (§8.9, #541).
-    Comptime,
 }
 
 #[derive(Clone, Debug)]

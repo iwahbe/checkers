@@ -1,0 +1,37 @@
+fn wrap n =
+    if n < 0
+        None
+    else
+        Some n
+
+fn total c xs =
+    match xs
+        [] ->
+            0
+        x :: xs1 ->
+            match c
+                None ->
+                    total c xs1
+                Some x1 ->
+                    x1 + (total c xs1)
+
+fn zeros xs =
+    total[c = Some 0] xs
+
+fn bigs xs =
+    total[c = Some 304371277216207601664] xs
+
+fn total[c = Some 304371277216207601664] xs =
+    match xs
+        [] ->
+            0
+        x :: xs1 ->
+            304371277216207601664 + (total[c = Some 304371277216207601664] xs1)
+
+fn total[c = Some 0] xs =
+    match xs
+        [] ->
+            0
+        x :: xs1 ->
+            0 + (total[c = Some 0] xs1)
+

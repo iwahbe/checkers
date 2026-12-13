@@ -546,11 +546,30 @@ impl Parser {
             Mult::Ghost
         } else if self.eat_kw(Kw::Own) {
             Mult::Own
-        } else if self.eat_kw(Kw::Comptime) {
-            Mult::Comptime
+        } else if self.retired_comptime() {
+            self.mult()
         } else {
             Mult::Many
         }
+    }
+
+    /// E0130: `comptime` before a type, as it was written when it marked a
+    /// parameter known at compile time. Every value known when compiling
+    /// is computed then (§8.9), so the word goes; the type after it is
+    /// parsed as written.
+    fn retired_comptime(&mut self) -> bool {
+        let starts_type = matches!(self.peek_at(1), Tok::LName(_) | Tok::UName(_) | Tok::LParen | Tok::LBracket | Tok::Kw(Kw::Ghost | Kw::Own));
+        if !(matches!(self.peek(), Tok::LName(n) if n == "comptime") && starts_type) {
+            return false;
+        }
+        let span = self.span();
+        self.bump();
+        self.diags.push(
+            Diagnostic::error("E0130", "`comptime` is not a keyword: a value known when compiling is computed then without it", span)
+                .with_label("not a keyword")
+                .with_help("remove `comptime`"),
+        );
+        true
     }
 
     fn constraint(&mut self) -> PResult<Constraint> {
@@ -1911,14 +1930,12 @@ impl Parser {
         }
     }
 
-    /// E0123: `ghost`, `own` or `comptime` where a type can't carry it: on
-    /// a refinement, a function type's result, or (`ghost`, `comptime`) its
-    /// parameter. They were ignored before (#672 b).
+    /// E0123: `ghost` or `own` where a type can't carry it: on a
+    /// refinement, a function type's result, or (`ghost`) its parameter. They were ignored before (#672 b).
     fn refine_mult_error(&mut self, mult: Mult, span: Span, is_param: bool) {
         let word = match mult {
             Mult::Ghost => "ghost",
             Mult::Own => "own",
-            Mult::Comptime => "comptime",
             Mult::Many => return,
         };
         let d = Diagnostic::error("E0123", format!("`{word}` can't be written here, inside a type"), span);

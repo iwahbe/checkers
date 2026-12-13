@@ -46,16 +46,30 @@
 //! arguments put in (`Body::Folded`), inlined and folded in turn like any
 //! other definition's, so a call in it passing such a value on gets its
 //! copy as well: specialization and folding reach a fixed point, within
-//! the bounds below. A copy's call of the function it copies passing a
-//! value computed from the one put in (`n - 1`) calls the general function
-//! (or a copy made already for that value), so recursion on a known value
-//! makes one copy, not one per step.
+//! the recursion rule below.
 //!
-//! Code growth is bounded: one copy per function and arguments put into
-//! it (memoized, so recursion and mutual recursion reuse the copy), each
-//! such argument at most `MAX_ARG` nodes, copies made inside copies at
-//! most `MAX_DEPTH` deep, and at most `MAX_COPIES` copies in a program.
-//! Past a bound the call is compiled as it was, reading the dictionary.
+//! **Recursion (`ends`).** One copy is made per function and arguments
+//! put into it (memoized, so recursion passing the same values on reuses
+//! the copy), with no limit on their size or number. A copy is made in
+//! the code of a definition or copy (its `parent`), so each has a chain
+//! of copies that led to it. A call whose function has a copy in that
+//! chain is a step of recursion, however it is reached (directly, through
+//! other functions, or through a function passed along). It gets a copy
+//! of its own only if the values put in show that the recursion ends
+//! (`ends`): where the function has a `decreasing` measure (§5.3) that
+//! the values known in both copies compute, that measure is smaller than
+//! at the nearest such copy; otherwise each value known in the new copy
+//! was known there too, none is larger (`magnitude`: a number's distance
+//! from zero, any other value's parts), and one is smaller. Both orders
+//! have no infinite descending chain, and a chain of copies of one
+//! function can only change from the first to the second once, so every
+//! chain of copies is finite, and so is their tree: unrolling ends.
+//! `power 3 x` (`decreasing n`) unrolls to three multiplications; a call
+//! whose known value grows at each step (`walk (k + 1) src (i + 1)`,
+//! where the recursion ends on `i`, a value known only at run time) calls
+//! the general function, a loop. A copy for a known instance's dictionary
+//! or a known function (`Body::Term`) is made at a step of recursion only
+//! if it is the same copy (memoized): those values don't end recursion.
 //! `CHECKERS_NO_SPEC=1` turns specialization off, to measure it.
 
 use crate::core::{max_var, DefId, Globals, Mult, Tm};
@@ -64,23 +78,15 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// The largest argument put into a copy: nodes of its term. A dictionary
-/// growing at each call (polymorphic recursion) stops being specialized.
-pub const MAX_ARG: usize = 64;
-
-/// How deep copies are made inside copies.
-pub const MAX_DEPTH: usize = 16;
-
-/// The most copies in a program.
-pub const MAX_COPIES: usize = 4096;
-
 /// A function's copy: the function, its body with the arguments put in,
-/// and how deep in copies it was made.
+/// and the definition or copy whose code made it.
 #[derive(Clone)]
 pub struct Copy {
     pub of: DefId,
     pub body: Body,
-    pub depth: usize,
+    pub parent: Option<u32>,
+    /// The arguments put in, as `ckc stage` shows them (`power[n = 2]`).
+    pub label: String,
     /// For each parameter of the copy, the binder of `of` it is (`None`:
     /// one for a variable of a function put in).
     pub binders: Vec<Option<usize>>,
@@ -114,6 +120,8 @@ pub struct Specs {
     /// Whether copies are made for literals and known values (§8.9): for a
     /// program's code, not for code compiled to run when compiling.
     pub for_values: bool,
+    /// Whether copies get their labels (`Copy::label`): for `ckc stage`.
+    pub labels: bool,
     /// A mirror of another program's copies (`mirror`): it makes none of
     /// its own, so their numbers stay the other program's.
     pub frozen: bool,
@@ -124,7 +132,17 @@ pub struct Specs {
 
 impl Specs {
     pub fn new(base: u32, hidden: std::collections::HashSet<u32>) -> Specs {
-        Specs { base, memo: HashMap::new(), copies: Vec::new(), kept: HashMap::new(), arities: HashMap::new(), for_values: false, frozen: false, hidden }
+        Specs {
+            base,
+            memo: HashMap::new(),
+            copies: Vec::new(),
+            kept: HashMap::new(),
+            arities: HashMap::new(),
+            for_values: false,
+            labels: false,
+            frozen: false,
+            hidden,
+        }
     }
 
     /// The copy definition `d` is, if it is one.
@@ -180,7 +198,7 @@ pub fn report(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId) -> DefId 
         return DefId(*id);
     }
     // A builtin has no code of its own: its errors name its caller already.
-    let Some(body) = crate::native::ir::body_of(g, cx.staged, f) else { return f };
+    let Some(body) = crate::native::ir::body_of(g, f) else { return f };
     let mut n = 0;
     let mut b = &body;
     while let Tm::Lam(_, _, _, x) = b {
@@ -193,32 +211,17 @@ pub fn report(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId) -> DefId 
         return f;
     }
     let id = t.base + t.copies.len() as u32;
-    t.copies.push(Copy { of: f, body: Body::Term(body), depth: cx.depth, binders: (0..n).map(Some).collect(), owner });
+    t.copies.push(Copy { of: f, body: Body::Term(body), parent: cx.here, label: String::new(), binders: (0..n).map(Some).collect(), owner });
     t.memo.insert(key, id);
     DefId(id)
 }
 
-/// Where a `Compiler` makes copies: the table, staged bodies, and how deep
-/// in copies the code being compiled is.
+/// Where a `Compiler` makes copies: the table, and the definition or
+/// copy whose code is being compiled (none: code of no definition).
 #[derive(Clone, Copy)]
 pub struct SpecCx<'a> {
     pub table: &'a std::cell::RefCell<Specs>,
-    pub staged: Option<&'a crate::stage::Staged>,
-    pub depth: usize,
-}
-
-/// Nodes of `t`, counting up to `limit + 1`. A variable bound to a known
-/// function counts as the function, which its calls are.
-fn size(t: &Tm, limit: usize) -> usize {
-    if let Some((_, f)) = known_var(t) {
-        return size(f, limit);
-    }
-    let mut n = 1;
-    t.any_sub(|x, _| {
-        n += size(x, limit - n.min(limit));
-        n > limit
-    });
-    n
+    pub here: Option<u32>,
 }
 
 /// A closed type whose arrays are packed (`Bytes`'s `U8`): code indexing
@@ -246,7 +249,7 @@ fn closed_dict(g: &Globals, t: &Tm) -> bool {
             _ => false,
         }
     }
-    max_var(t).is_none() && size(t, MAX_ARG) <= MAX_ARG && known(g, t)
+    max_var(t).is_none() && known(g, t)
 }
 
 /// A call's copy: the copy, which arguments it has put in (passed as
@@ -322,12 +325,6 @@ pub fn know(t: &Tm, fns: &Fns, depth: usize) -> Tm {
     }
 }
 
-/// Whether `t` is small enough to be put into a copy or a `let`'s body,
-/// whatever its variables are bound to (`know` only makes it larger).
-pub fn small(t: &Tm) -> bool {
-    size(t, MAX_ARG) <= MAX_ARG
-}
-
 /// A known function with each lambda's body (under all its parameters)
 /// marked as code of `owner`, unless it is marked already; and each
 /// definition's function no runtime error names (`hidden`), so that the
@@ -367,7 +364,7 @@ pub fn arity(g: &Globals, cx: SpecCx, d: DefId) -> Option<usize> {
     if let Some(n) = cx.table.borrow().arities.get(&d.0) {
         return *n;
     }
-    let Some(body) = crate::native::ir::body_of(g, cx.staged, d) else {
+    let Some(body) = crate::native::ir::body_of(g, d) else {
         let n = builtin_arity(g, d);
         cx.table.borrow_mut().arities.insert(d.0, n);
         return n;
@@ -438,10 +435,32 @@ pub fn known_fn(g: &Globals, cx: SpecCx, t: &Tm) -> bool {
     }
 }
 
-/// A known function small enough to put into a copy or a `let`'s body.
+/// Nodes of `t`, counting up to `limit + 1`. A variable bound to a known
+/// function counts as the function, which its calls are.
+fn size(t: &Tm, limit: usize) -> usize {
+    if let Some((_, f)) = known_var(t) {
+        return size(f, limit);
+    }
+    let mut n = 1;
+    t.any_sub(|x, _| {
+        n += size(x, limit - n.min(limit));
+        n > limit
+    });
+    n
+}
+
+/// Whether `t` is marked for the known functions bound to its variables
+/// all at once (`ir`'s `know`), rather than as its parts are compiled: the
+/// same marks, at once only for a small term, so a large one isn't walked
+/// again for each part.
+pub fn small(t: &Tm) -> bool {
+    const AT_ONCE: usize = 64;
+    size(t, AT_ONCE) <= AT_ONCE
+}
+
+/// A known function, which may be put into a copy or a `let`'s body.
 pub fn small_fn(g: &Globals, cx: SpecCx, t: &Tm) -> bool {
-    let t = known_var(t).map_or(t, |(_, f)| f);
-    size(t, MAX_ARG) <= MAX_ARG && known_fn(g, cx, t)
+    known_fn(g, cx, known_var(t).map_or(t, |(_, f)| f))
 }
 
 fn off() -> bool {
@@ -491,11 +510,11 @@ pub fn specialize(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId, args:
         types.push(matches!(crate::core::force_meta(g, crate::core::eval(g, &env, dom)), crate::core::Val::Univ(_)));
         ty = Some(cod);
     }
-    let packed = |j: usize, a: &Tm| types.get(j) == Some(&true) && max_var(a).is_none() && size(a, MAX_ARG) <= MAX_ARG && packed_type(g, a);
+    let packed = |j: usize, a: &Tm| types.get(j) == Some(&true) && max_var(a).is_none() && packed_type(g, a);
     if !args.iter().enumerate().any(|(j, (a, m))| if *m == Mult::Zero { packed(j, a) } else { closed_dict(g, a) || fun(a) }) {
         return None;
     }
-    let body = crate::native::ir::body_of(g, cx.staged, f)?;
+    let body = crate::native::ir::body_of(g, f)?;
     let mut n = 0;
     let mut b = &body;
     while let Tm::Lam(_, _, _, x) = b {
@@ -512,7 +531,7 @@ pub fn specialize(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId, args:
         .iter()
         .enumerate()
         .map(|(j, (a, m))| match m {
-            Mult::Zero => (max_var(a).is_none() && size(a, MAX_ARG) <= MAX_ARG).then(|| (***a).clone()),
+            Mult::Zero => max_var(a).is_none().then(|| (***a).clone()),
             _ if closed_dict(g, a) => Some((***a).clone()),
             _ if fun(a) => {
                 let a = settle(g, cx, known_var(a).map_or(&***a, |(_, f)| f));
@@ -547,15 +566,32 @@ pub fn specialize(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId, args:
     let id = match t.memo.get(&key) {
         Some(id) => *id,
         None => {
-            if t.copies.len() >= MAX_COPIES || cx.depth >= MAX_DEPTH {
+            // A step of recursion passing other values: they don't end it.
+            if cx.here.is_some_and(|h| t.chain(h).into_iter().any(|c| t.copy(c).is_some() && t.origin(c) == f.0)) {
                 return None;
             }
             let id = t.base + t.copies.len() as u32;
             let picked: Vec<Option<&Tm>> = pick.iter().map(Option::as_ref).collect();
+            let label = if !t.labels {
+                String::new()
+            } else {
+                let names = param_names(g, f);
+                let shown: Vec<String> = pick
+                    .iter()
+                    .zip(args)
+                    .enumerate()
+                    .filter(|(_, (p, (_, m)))| p.is_some() && *m != Mult::Zero)
+                    .map(|(j, (p, _))| {
+                        let caps: Vec<crate::core::Name> = (0..m).map(|_| "_".into()).collect();
+                        format!("{} = {}", names.get(j).map_or("_", |n| n.as_str()), crate::core::show(g, &caps[..], &unmarked(p.as_ref().expect("picked"))))
+                    })
+                    .collect();
+                shown.join(", ")
+            };
             // The parameters not put in, the variables' (`caps`), then those
             // after the first `k`.
             let binders = (0..k).filter(|j| !gone[*j]).map(Some).chain((0..m).map(|_| None)).chain((k..n).map(Some)).collect();
-            t.copies.push(Copy { of: f, body: Body::Term(put_in(&body, &picked, &kept, &gone, m)), depth: cx.depth + 1, binders, owner: named });
+            t.copies.push(Copy { of: f, body: Body::Term(put_in(&body, &picked, &kept, &gone, m)), parent: cx.here, label, binders, owner: named });
             t.memo.insert(key, id);
             id
         }
@@ -581,7 +617,7 @@ fn keeps(g: &Globals, cx: SpecCx, f: DefId, j: usize) -> bool {
         if !seen.insert((h, i)) {
             continue;
         }
-        let Some(body) = crate::native::ir::body_of(g, cx.staged, h) else {
+        let Some(body) = crate::native::ir::body_of(g, h) else {
             kept = true;
             break;
         };
@@ -705,6 +741,18 @@ fn put_in(t: &Tm, pick: &[Option<&Tm>], kept: &[bool], put: &[bool], m: usize) -
     lams.into_iter().zip(put).rev().fold(body, |b, ((x, mu, ic), p)| if *p { b } else { Tm::Lam(x, mu, ic, Rc::new(b)) })
 }
 
+/// `t` without the marks of whose code it is (`AT`) and of variables bound
+/// to known functions (`KNOWN`), as `ckc stage` shows it.
+fn unmarked(t: &Tm) -> Tm {
+    if let Some((_, f)) = known_var(t) {
+        return unmarked(f);
+    }
+    if let Some((_, b)) = marked(t) {
+        return crate::core::rename_free(&unmarked(b), 0, &|v| v - 1);
+    }
+    t.map_sub(|x, _| unmarked(x))
+}
+
 /// A kept parameter stays, marked as bound to its function (`known`).
 /// Parameter `j` the copy takes is its `at[j]`th of `r`, before the `m`
 /// parameters for the variables.
@@ -725,40 +773,27 @@ fn replace(t: &Tm, pick: &[Option<&Tm>], kept: &[bool], at: &[Option<usize>], r:
     }
 }
 
-/// Nodes of erased code, counting up to `limit + 1`; static data counts as
-/// one (a known value, §14).
-fn ir_size(ir: &Ir, limit: usize) -> usize {
-    let mut n = 1;
-    for (x, _) in ir.subterms() {
-        if n > limit {
-            break;
-        }
-        n += ir_size(x, limit - n.min(limit));
-    }
-    n
-}
-
 /// A call folded (§8.9): of definition `h`, whose erased code is
 /// `code[h]`, with `args`, some of them static data (`static_data`) and
-/// some not, in code of definition `here` (`depth` deep in copies of
-/// functions, 0 for its own code). The copy of `h` with that data put in,
-/// and the arguments the call then passes; `None` where none is made (as
-/// for `specialize`, and for a copy's call of the function it copies,
-/// which passes values computed from those put in: it calls the general
-/// function unless a copy for those values exists already).
+/// some not, in code of definition or copy `here`. The copy of `h` with
+/// that data put in, and the arguments the call then passes; `None` where
+/// none is made (as for `specialize`, and for a step of recursion whose
+/// values don't show that it ends, `ends`: it calls the general function
+/// unless a copy for those values exists already). `measure` computes a
+/// function's `decreasing` measure at the values known for its binders.
 #[allow(clippy::too_many_arguments)]
 pub fn specialize_folded(
     g: &Globals,
     table: &std::cell::RefCell<Specs>,
     code: &HashMap<u32, Arc<Ir>>,
     here: u32,
-    depth: usize,
     h: u32,
     args: &[Arc<Ir>],
     static_data: &dyn Fn(&Ir) -> bool,
     key: &dyn Fn(&Ir) -> Option<String>,
+    measure: &mut MeasureFn,
 ) -> Option<(DefId, Vec<Arc<Ir>>)> {
-    let mut t = table.borrow_mut();
+    let t = table.borrow();
     if off() || t.frozen || !t.for_values {
         return None;
     }
@@ -775,12 +810,9 @@ pub fn specialize_folded(
         b = x;
     }
     let k = n.min(args.len());
-    // What is put in: static data small enough, which a key names.
-    let mut put: Vec<Option<(Arc<Ir>, String)>> = args[..k]
-        .iter()
-        .map(|a| (static_data(a) && ir_size(a, MAX_ARG) <= MAX_ARG).then(|| key(a).map(|s| (a.clone(), s))).flatten())
-        .chain((k..n).map(|_| None))
-        .collect();
+    // What is put in: static data, which a key names.
+    let mut put: Vec<Option<(Arc<Ir>, String)>> =
+        args[..k].iter().map(|a| static_data(a).then(|| key(a).map(|s| (a.clone(), s))).flatten()).chain((k..n).map(|_| None)).collect();
     if !put.iter().flatten().any(|(a, _)| !matches!(**a, Ir::Erased)) {
         return None;
     }
@@ -789,31 +821,229 @@ pub fn specialize_folded(
     if put.iter().all(Option::is_some) {
         put[n - 1] = None;
     }
-    let key = format!("folded|{h}|{}", put.iter().map(|p| p.as_ref().map_or("-", |(_, s)| s)).collect::<Vec<_>>().join("|"));
-    let id = match t.memo.get(&key) {
-        Some(id) => *id,
-        None => {
-            // In a copy of `h`'s function (`depth > 0`), a value put in is
-            // one computed from those put into it (`n - 1`).
-            if (of == here && depth > 0) || t.copies.len() >= MAX_COPIES || depth >= MAX_DEPTH {
+    let from: Vec<Option<usize>> = match t.copy(h) {
+        Some(c) => c.binders.clone(),
+        None => (0..n).map(Some).collect(),
+    };
+    let memo_key = |put: &[Option<(Arc<Ir>, String)>]| {
+        format!("folded|{h}|{}", put.iter().map(|p| p.as_ref().map_or("-", |(_, s)| s.as_str())).collect::<Vec<_>>().join("|"))
+    };
+    let rest =
+        |put: &[Option<(Arc<Ir>, String)>]| args.iter().enumerate().filter(|(j, _)| *j >= k || put[*j].is_none()).map(|(_, a)| a.clone()).collect::<Vec<_>>();
+    if let Some(id) = t.memo.get(&memo_key(&put)) {
+        return Some((DefId(*id), rest(&put)));
+    }
+    // The values known for `of`'s binders in the copy: those of `h`, and
+    // those put in now.
+    let inherited = t.known_binders(h);
+    let known_with = |put: &[Option<(Arc<Ir>, String)>]| {
+        let mut known = inherited.clone();
+        known.extend(put.iter().enumerate().filter_map(|(j, p)| Some((from.get(j).copied().flatten()?, p.as_ref()?.0.clone()))));
+        known
+    };
+    let mut known = known_with(&put);
+    // A step of recursion: the values must show that it ends. Where they
+    // don't, the copy is made for those values unchanged from the copy
+    // before, if that is fewer values than it has (`ends`).
+    let before = t.chain(here).into_iter().find(|c| t.copy(*c).is_some() && t.origin(*c) == of);
+    let before = before.map(|c| t.known_binders(c));
+    drop(t);
+    if let Some(before) = before {
+        if !ends(g, of, &before, &known, measure) {
+            let same = |b: usize, v: &Ir| before.iter().any(|(x, w)| *x == b && key(w).is_some_and(|w| key(v).is_some_and(|v| v == w)));
+            if !inherited.iter().all(|(b, v)| same(*b, v)) {
                 return None;
             }
-            let id = t.base + t.copies.len() as u32;
-            let put: Vec<Option<Arc<Ir>>> = put.iter().map(|p| p.as_ref().map(|(a, _)| a.clone())).collect();
-            let from: Vec<Option<usize>> = match t.copy(h) {
-                Some(c) => c.binders.clone(),
-                None => (0..n).map(Some).collect(),
+            for (j, p) in put.iter_mut().enumerate() {
+                if p.as_ref().is_some_and(|(v, _)| !from.get(j).copied().flatten().is_some_and(|b| same(b, v))) {
+                    *p = None;
+                }
+            }
+            known = known_with(&put);
+            let fewer = known.len() < before.len();
+            if !fewer || !put.iter().flatten().any(|(a, _)| !matches!(**a, Ir::Erased)) {
+                return None;
+            }
+            if let Some(id) = table.borrow().memo.get(&memo_key(&put)) {
+                return Some((DefId(*id), rest(&put)));
+            }
+        }
+    }
+    let memo_key = memo_key(&put);
+    let rest = rest(&put);
+    let put: Vec<Option<Arc<Ir>>> = put.into_iter().map(|p| p.map(|(a, _)| a)).collect();
+    let mut t = table.borrow_mut();
+    let id = t.base + t.copies.len() as u32;
+    let binders = (0..n).filter(|j| put[*j].is_none()).map(|j| from.get(j).copied().flatten()).collect();
+    let label = if !t.labels {
+        String::new()
+    } else {
+        let names = param_names(g, DefId(of));
+        let mut shown: Vec<String> = t.copy(h).map(|c| c.label.clone()).into_iter().filter(|l| !l.is_empty()).collect();
+        shown.extend(put.iter().enumerate().filter(|(_, p)| p.as_ref().is_some_and(|v| !matches!(**v, Ir::Erased))).map(|(j, p)| {
+            let name = from.get(j).copied().flatten().and_then(|b| names.get(b)).map_or("_", |n| n.as_str());
+            format!("{name} = {}", crate::native::ir::show_code(g, p.as_ref().expect("put in"), &mut Vec::new(), 0))
+        }));
+        shown.join(", ")
+    };
+    let code = Arc::new(put_in_code(body, &put));
+    let owner = t.owner(h);
+    t.copies.push(Copy { of: DefId(of), body: Body::Folded { from: h, put, code }, parent: Some(here), label, binders, owner });
+    t.memo.insert(memo_key, id);
+    Some((DefId(id), rest))
+}
+
+/// Computes a function's `decreasing` measure at the values known for its
+/// binders (`measure_code`, folded), if they compute it.
+pub type MeasureFn<'m> = dyn FnMut(u32, &[(usize, Arc<Ir>)]) -> Option<Vec<num_bigint::BigInt>> + 'm;
+
+/// The names of `f`'s binders, implicit ones too, as its type gives them.
+pub fn param_names(g: &Globals, f: DefId) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut ty = g.defs.get(f.0 as usize).map(|i| &i.ty);
+    while let Some(Tm::Pi(x, _, _, _, b, _)) = ty {
+        out.push(x.to_string());
+        ty = Some(b);
+    }
+    out
+}
+
+impl Specs {
+    /// `d`, then the copy or definition whose code made it, and so on.
+    pub fn chain(&self, d: u32) -> Vec<u32> {
+        let mut out = vec![d];
+        let mut at = d;
+        while let Some(p) = self.copy(at).and_then(|c| c.parent) {
+            // A copy's parent was made before it, so the chain ends.
+            out.push(p);
+            at = p;
+        }
+        out
+    }
+
+    /// The static data known for the binders of the function definition
+    /// or copy `d` is code of: put into it, or into the copies it copies.
+    pub fn known_binders(&self, d: u32) -> Vec<(usize, Arc<Ir>)> {
+        match self.copy(d) {
+            Some(Copy { body: Body::Folded { from, put, .. }, .. }) => {
+                let mut out = self.known_binders(*from);
+                let from_binders = self.copy(*from).map(|c| c.binders.clone());
+                for (j, p) in put.iter().enumerate() {
+                    let b = match &from_binders {
+                        Some(bs) => bs.get(j).copied().flatten(),
+                        None => Some(j),
+                    };
+                    if let (Some(b), Some(v)) = (b, p) {
+                        out.push((b, v.clone()));
+                    }
+                }
+                out
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// Whether a step of recursion of `of`, from a copy whose binders' known
+/// values are `before` to one whose are `after`, shows that the recursion
+/// ends (module documentation): by `of`'s `decreasing` measure where both
+/// compute it, else by the values themselves.
+fn ends(g: &Globals, of: u32, before: &[(usize, Arc<Ir>)], after: &[(usize, Arc<Ir>)], measure: &mut MeasureFn) -> bool {
+    let has = |known: &[(usize, Arc<Ir>)], b: usize| known.iter().any(|(x, _)| *x == b);
+    if let Some(comps) = &g.defs[of as usize].measure {
+        let nb = param_names(g, DefId(of)).len();
+        let mut needs = std::collections::BTreeSet::new();
+        for c in comps {
+            crate::core::free_vars(c, 0, &mut needs);
+        }
+        let needs: Vec<usize> = needs.into_iter().filter(|v| *v < nb).map(|v| nb - 1 - v).collect();
+        if needs.iter().all(|b| has(before, *b) && has(after, *b)) {
+            return match (measure(of, before), measure(of, after)) {
+                (Some(m0), Some(m1)) => m1 < m0,
+                _ => false,
             };
-            let binders = (0..n).filter(|j| put[*j].is_none()).map(|j| from.get(j).copied().flatten()).collect();
-            let code = Arc::new(put_in_code(body, &put));
-            let owner = t.owner(h);
-            t.copies.push(Copy { of: DefId(of), body: Body::Folded { from: h, put, code }, depth: depth + 1, binders, owner });
-            t.memo.insert(key, id);
-            id
+        }
+    }
+    let mut smaller = false;
+    for (b, v) in after {
+        if matches!(**v, Ir::Erased) {
+            continue;
+        }
+        let Some((_, w)) = before.iter().find(|(x, _)| x == b) else {
+            return false;
+        };
+        let (m1, m0) = (magnitude(v), magnitude(w));
+        if m1 > m0 {
+            return false;
+        }
+        smaller |= m1 < m0;
+    }
+    smaller
+}
+
+/// How large static data is, for `ends`: a number's distance from zero, a
+/// string's or bytes' length, and any other value's parts, each once.
+pub fn magnitude(ir: &Ir) -> num_bigint::BigInt {
+    use num_bigint::BigInt;
+    use num_traits::Signed;
+    match ir {
+        Ir::Lit(crate::native::ir::Lit::Num(n)) => BigInt::from(*n).abs(),
+        Ir::Lit(crate::native::ir::Lit::Big(s)) => s.parse::<BigInt>().map(|n| n.abs()).unwrap_or_default(),
+        Ir::Lit(crate::native::ir::Lit::Str(s)) => BigInt::from(s.len()),
+        Ir::Lit(crate::native::ir::Lit::Bytes(b)) => BigInt::from(b.len()),
+        Ir::Static(v, id) => v.magnitude(*id),
+        Ir::At(_, x) => magnitude(x),
+        _ => {
+            let mut n = BigInt::from(1);
+            for (x, _) in ir.subterms() {
+                n += magnitude(x);
+            }
+            n
+        }
+    }
+}
+
+/// `of`'s `decreasing` measure as closed code to fold, at `known`, the
+/// values known for its binders (any other binder the measure doesn't
+/// use): its components, a tuple of more than one.
+pub fn measure_code(g: &Globals, of: u32, known: &[(usize, Arc<Ir>)]) -> Option<Arc<Ir>> {
+    let info = g.defs.get(of as usize)?;
+    let comps = info.measure.as_ref()?;
+    let mut binders = Vec::new();
+    let mut ty = &info.ty;
+    while let Tm::Pi(x, m, i, _, b, _) = ty {
+        binders.push((x.clone(), *m, *i));
+        ty = b;
+    }
+    let comps: Vec<Tm> = comps.iter().map(|c| crate::core::zonk_metas(g, binders.len(), c)).collect();
+    let body = if comps.len() == 1 { comps[0].clone() } else { Tm::Tuple(comps) };
+    let t = binders.iter().rev().fold(body, |b, (x, m, i)| Tm::Lam(x.clone(), *m, *i, Rc::new(b)));
+    let ir = crate::native::ir::Compiler::new(g, Some(DefId(of))).compile(&t);
+    let put: Vec<Option<Arc<Ir>>> =
+        (0..binders.len()).map(|b| Some(known.iter().find(|(x, _)| *x == b).map_or_else(|| Arc::new(Ir::Erased), |(_, v)| v.clone()))).collect();
+    if crate::native::lower::lams(&ir).0 < binders.len() {
+        return None;
+    }
+    Some(Arc::new(put_in_code(&ir, &put)))
+}
+
+/// A measure's components, folded to static data: each a `Nat` or a size.
+pub fn nats(ir: &Ir) -> Option<Vec<num_bigint::BigInt>> {
+    use num_bigint::BigInt;
+    let one = |x: &Ir| -> Option<BigInt> {
+        match x {
+            Ir::Lit(crate::native::ir::Lit::Num(n)) => Some(BigInt::from(*n)),
+            Ir::Lit(crate::native::ir::Lit::Big(s)) => s.parse().ok(),
+            Ir::Static(v, id) => v.int(*id),
+            Ir::At(_, x) => nats(x).and_then(|v| v.into_iter().next()),
+            _ => None,
         }
     };
-    let rest = args.iter().enumerate().filter(|(j, _)| *j >= k || put[*j].is_none()).map(|(_, a)| a.clone()).collect();
-    Some((DefId(id), rest))
+    match ir {
+        Ir::Tuple(xs) => xs.iter().map(|x| one(x)).collect(),
+        Ir::Static(v, id) if v.int(*id).is_none() => v.ints(*id),
+        _ => Some(vec![one(ir)?]),
+    }
 }
 
 /// `ir` with each call of a copy made where a call was folded
