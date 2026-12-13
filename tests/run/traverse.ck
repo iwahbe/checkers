@@ -62,7 +62,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         let System { term } = sys
         terminal.print_line (debug (traverse half [2, 4, 6])) term
         terminal.print_line (debug (traverse half [2, 3, 6])) term
-        terminal.print_line (debug (traverse half (list.drop 3 [2, 4, 6]))) term
+        terminal.print_line (debug (traverse half (drop 3 [2, 4, 6]))) term
         terminal.print_line (debug (traverse even [2, 3, 5])) term
         terminal.print_line (debug (traverse around [10, 20])) term
         terminal.print_line (debug (traverse digit "2026")) term

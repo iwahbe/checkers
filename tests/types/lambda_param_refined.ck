@@ -10,5 +10,5 @@ fn dotted_all cs -> s : cs~List Char, s~String
     string.join "" (list.map (\c -> string.from_char c ++ ".") cs)
 
 check dotted_all [c'a', c'é'] == "a.é."
-check string.join "" (list.map (\c -> string.from_char c ++ ".") (string.chars "aé")) == "a.é."
+check string.join "" (list.map (\c -> string.from_char c ++ ".") (list.from "aé")) == "a.é."
 check string.concat_map (\c -> string.from_char c ++ ".") "aé" == "a.é."

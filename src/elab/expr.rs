@@ -2977,7 +2977,7 @@ impl Elab {
 
     /// The type of `a`, if it can be read without elaborating `a`: a local,
     /// or a call of a global function whose result type doesn't depend on
-    /// its arguments (`string.chars s` is a `List Char`). `look_ahead` uses
+    /// its arguments (`string.from_utf8 b` is an `Option String`). `look_ahead` uses
     /// it so a lambda before `a` sees `a`'s type, refinement included.
     fn shallow_type(&self, cx: &Cx, a: &Expr) -> Option<Val> {
         let mut head = a;
@@ -3800,13 +3800,14 @@ impl Elab {
                             self.insert(cx, t, ty)
                         }
                         None => {
-                            let mut d = Diagnostic::error(
-                                "E0206",
-                                format!("module `{m}` has no export named `{}`", name.name),
-                                name.span,
-                            );
+                            let written = self.mark_written(&self.cur, &name.name, cx.type_pos, &[]);
+                            let mut d = Diagnostic::error("E0206", format!("module `{m}` has no export named `{written}`"), name.span);
                             if self.declares_privately(&m, &name.name) {
                                 d = self.private_help(d, &self.cur, &m, &name.name);
+                            } else if let Some(s) = self.resolve(&name.name, cx.type_pos) {
+                                // In scope without the module's name: the
+                                // prelude's, or imported.
+                                d = d.with_help(format!("`{}` is in scope here without a module's name", self.named_sym(s)));
                             }
                             self.err(d);
                             (Tm::Error, Val::Error)

@@ -51,7 +51,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         # A slice on the left, no one else holding the slice: its array's
         # bytes after it stay.
         let q = by_bytes b"" b"xyz" 5
-        let p = array.take 3 q
+        let p = if at_least 3 q then take 3 q else q
         let p2 = p ++ b"!"
         line (debug q ++ " " ++ debug p2) term
         # A literal on the left stays as it is, and so does its copy's room

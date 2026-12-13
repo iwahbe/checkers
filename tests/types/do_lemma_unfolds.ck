@@ -66,7 +66,6 @@ lemma depth_scoped env t s : env~List Int, t~Tree, s~Int, depth env t == Ok s
                     Ok ns ->
                         have depths_scoped env xs ns
                         have depths_length env xs ns
-                        have list.len_reverse ns
                         have list.len_append (list.reverse ns) env
                         have depth_scoped (list.reverse ns ++ env) u s
                     Err _ -> auto

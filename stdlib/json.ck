@@ -933,12 +933,12 @@ lemma string_token_render s post : s~String, post~Bytes
     let xs = utf8.encode (quote s) ++ post
     ensures read_token xs == Ok (StringToken s, post)
     proof
-        let body = utf8.encode (escaped (string.chars s) ++ "\"") ++ post
+        let body = utf8.encode (escaped (list.from s) ++ "\"") ++ post
         have string.concat_map_chars escape_char s
-        have string.from_chars_chars s
+        have string.from_chars_from s
         have xs == b"\"" ++ body
         have uncons_one b"\"" body
-        have chars_render (string.chars s) [] post
+        have chars_render (list.from s) [] post
 
 # ── Objects' text ────────────────────────────────────────────────────────────
 

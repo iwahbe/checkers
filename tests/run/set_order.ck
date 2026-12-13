@@ -60,7 +60,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         show (a == set.remove k b) t
         show a t
         show (set.from ["pear", "fig", "apple", "fig"]) t
-        show (set.empty == set.from (list.take 0 up)) t
+        show (set.empty == set.from (take 0 up)) t
         show (insert_all [] set.empty) t
         show (walk a) t
         show (first_two a) t

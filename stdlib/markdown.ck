@@ -43,7 +43,7 @@
 module std.markdown
 
 import std.core (Bool, Char, Nat, Option, fmap, not)
-import std.seq (len)
+import std.seq (at_least, drop, len, take)
 import std.collection.list (List)
 import std.collection.array (Bytes)
 import std.string (String)
@@ -656,7 +656,7 @@ fn depth opens -> d : opens~List Open, d~Nat
 
 # The open block at depth `d`.
 fn open_at opens d -> r : opens~List Open, d~Nat, r~Option Open
-    list.head (list.drop (sub (len opens) (d + 1)) opens)
+    list.head (drop (sub (len opens) (d + 1)) opens)
 
 fn kind_at opens d -> r : opens~List Open, d~Nat, r~Kind
     match open_at opens d
@@ -1260,7 +1260,11 @@ fn has_close_tag line i : line~Bytes, i~Nat
 # Read one line into the open blocks.
 fn incorporate src s -> r : src~Bytes, s~S, r~S
     let tip = depth s.opens
-    match walk src (list.drop 1 (list.reverse s.opens)) 1 tip s.ln
+    # The open blocks inside the document, outermost first.
+    let nested = match list.reverse s.opens
+        _ :: rest -> rest
+        []        -> []
+    match walk src nested 1 tip s.ln
         WDone ln -> with_opens (with_ln s ln) (close s.opens s.line ln.stop)
         WAt m ln ->
             let s2 = starts src (S s.opens s.line s.prev ln m m (m == tip))
@@ -1736,8 +1740,10 @@ fn inline_link b j -> r : b~Bytes, j~Nat, r~Option (Target, Nat)
 # The link or image the bracket `br` starts: its text is the tokens after
 # the bracket's; earlier brackets can't start links in a link.
 fn make_link cx ip br t ref e -> r : cx~Cx, ip~IP, br~Bracket, t~Target, ref~Option String, e~Nat, r~IP
-    let inner = list.take (sub ip.n (br.tok + 1)) ip.toks
-    let before = list.drop (sub ip.n br.tok) ip.toks
+    let k = sub ip.n (br.tok + 1)
+    let inner = if at_least k ip.toks then take k ip.toks else ip.toks
+    let j = sub ip.n br.tok
+    let before = if at_least j ip.toks then drop j ip.toks else []
     let content = emphasis cx (list.reverse inner)
     let s = span cx br.start e
     let x = if br.image then Image t content ref s else Link t content ref s
@@ -1840,8 +1846,8 @@ fn match_runs cx left right -> r : cx~Cx, left~List Tok, right~List Tok, r~List 
                     match opener left d 0
                         Some (k, o) ->
                             let use = if d.count >= 2 and o.count >= 2 then 2 else 1
-                            let inner = list.reverse (list.take k left)
-                            let before = list.drop (k + 1) left
+                            let inner = list.reverse (take k left)
+                            let before = drop (k + 1) left
                             let s = span cx (o.start + sub o.count use) (d.start + use)
                             let content = as_inlines cx inner
                             let x = if use == 1 then Emph content s else Strong content s
@@ -1861,7 +1867,10 @@ fn match_runs cx left right -> r : cx~Cx, left~List Tok, right~List Tok, r~List 
 
 # The nearest run in `left` (last first) that can open emphasis closed by
 # `d`: how many tokens come after it, and the run.
-fn opener left d k -> r : left~List Tok, d~Delim, k~Nat, r~Option (Nat, Delim)
+fn opener left d k -> r : left~List Tok, d~Delim, k~Nat, r~Option (Nat, Delim),
+                          match r
+                              Some (j, _) -> j < k + len left
+                              None        -> True
     match left
         TDelim o :: rest ->
             let odd = (d.can_open or o.can_close) and d.orig % 3 != 0 and (o.orig + d.orig) % 3 == 0

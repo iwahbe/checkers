@@ -74,6 +74,8 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let (a, b) = match args
         [b"mono"] -> (isort_int xs, isort_list ls)
         _         -> (isort xs, isort ls)
+    let a3 = if at_least 3 a then take 3 a else a
+    let b2 = if at_least 2 b then take 2 b else b
     do
-        terminal.print_line (debug (list.take 3 a) ++ " " ++ debug (list.take 2 b)) term
+        terminal.print_line (debug a3 ++ " " ++ debug b2) term
         pure Success

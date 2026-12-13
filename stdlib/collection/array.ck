@@ -251,8 +251,9 @@ export fn reverse xs -> r : xs~Array a, r~Array a, len r == len xs
     __builtin
 
 # `f` applied to each element, in order, written straight into the new
-# array.
-export fn map f xs -> r : f~(a -> b), xs~Array a, r~Array b, len r == len xs
+# array. `f` is called only with elements of `xs`, so it may assume
+# `contains xs x`.
+export fn map f xs -> r : f~(x~a -> b, contains xs x), xs~Array a, r~Array b, len r == len xs
     __builtin
 
 # An array of `n` elements, element `i` being `f i`. `f` is called only
@@ -260,18 +261,8 @@ export fn map f xs -> r : f~(a -> b), xs~Array a, r~Array b, len r == len xs
 export fn init n f -> r : n~Nat, f~(i~Nat -> a, i < n), r~Array a, len r == n
     __builtin
 
-# The first `n` elements, or all of `xs` if it is shorter.
-export fn take n xs -> r : n~Nat, xs~Array a, r~Array a, len r <= len xs, n <= len xs implies len r == n
-    slice xs 0 (if n <= len xs then n else len xs)
-
-# All but the first `n` elements; empty if `xs` is shorter.
-export fn drop n xs -> r : n~Nat, xs~Array a, r~Array a, len r <= len xs,
-                           n <= len xs implies len r + n == len xs
-    let k = if n <= len xs then n else len xs
-    slice xs k (len xs)
-
 # The signatures above give only lengths; these axioms say which elements
-# `slice`, `concat` and `map` give.
+# `slice`, `concat`, `map`, `repeat`, `init` and `reverse` give.
 
 # Element `k` of a slice is element `i + k` of the source.
 export lemma slice_at xs i j k : xs~Array a, i~Nat, j~Nat, i <= j, j <= len xs, k~Nat, k < j - i
@@ -282,6 +273,24 @@ export lemma slice_at xs i j k : xs~Array a, i~Nat, j~Nat, i <= j, j <= len xs, 
 # Element `k` of `map f xs` is `f` of element `k` of `xs`.
 export lemma map_at f xs k : f~(a -> b), xs~Array a, k~Nat, k < len xs
     ensures (map f xs)[k] == f xs[k]
+    proof
+        __builtin
+
+# Element `k` of `repeat n x` is `x`.
+export lemma repeat_at n x k : n~Nat, x~a, k~Nat, k < n
+    ensures (repeat n x)[k] == x
+    proof
+        __builtin
+
+# Element `k` of `init n f` is `f k`.
+export lemma init_at n f k : n~Nat, f~(i~Nat -> a, i < n), k~Nat, k < n
+    ensures (init n f)[k] == f k
+    proof
+        __builtin
+
+# Element `k` of `reverse xs` is element `k` from the end of `xs`.
+export lemma reverse_at xs k : xs~Array a, k~Nat, k < len xs
+    ensures (reverse xs)[k] == xs[len xs - 1 - k]
     proof
         __builtin
 
@@ -554,12 +563,13 @@ check len (init 0 (\i -> i)) == 0
 check all (\x -> x > 0) (from [1, 2, 3]) and not (all (\x -> x > 1) (from [1, 2, 3]))
 check contains (from [1, 2, 3]) 2 and not (contains (from [1, 2, 3]) 5)
 check count (from [1, 2, 1]) 1 == 2
-check list.from (take 2 (from [1, 2, 3])) == [1, 2] and list.from (take 5 (from [1])) == [1]
-check list.from (drop 2 (from [1, 2, 3])) == [3] and list.from (drop 5 (from [1])) == []
 check from [104, 105] == b"hi"
 check list.from (slice (from [1, 2, 3] ++ from [4, 5] ++ from [6]) 3 5) == [4, 5]
 check (slice (from [1, 2, 3, 4]) 1 3)[1] == (from [1, 2, 3, 4])[2]
 check list.from (concat [from [1, 2], from [3]]) == list.from (from [1, 2] ++ concat [from [3]])
 check list.from (from [1, 2] ++ concat []) == [1, 2]
+check (repeat 3 7)[0] == 7 and (repeat 3 7)[2] == 7
+check (init 4 (\i -> i * i))[0] == 0 and (init 4 (\i -> i * i))[3] == 9
+check (reverse (from [1, 2, 3]))[0] == 3 and (reverse (from [1, 2, 3]))[2] == 1
 check (from [7, 8, 9])[0] == 7 and (from [7, 8, 9])[2] == (from [8, 9])[1]
 check (from [300, 70000])[1] == (from [70000])[0] and (from [-1, 2])[0] == -1
