@@ -70,6 +70,24 @@
 //! the general function, a loop. A copy for a known instance's dictionary
 //! or a known function (`Body::Term`) is made at a step of recursion only
 //! if it is the same copy (memoized): those values don't end recursion.
+//! The values known in a copy include those put into the variables of a
+//! function put into a copy (`captured`), compared only with the same
+//! variable's in the same copy. A copy made for a known function, called
+//! with static data that gets no copy of its own, runs its code in place
+//! of the call in a release build (`runs_in_place`), so the data reaches
+//! the calls in it of the function it was made for, whose copies decide
+//! the recursion: a call of the copy of `bind` made in `count` for
+//! `act = print_line "step" term` and a continuation calling `count (n -
+//! 1) term`, in the copy of `bind` made for `main`'s continuation, is a
+//! step of `bind`'s recursion; in place, it calls `count 2 term`, a step
+//! of `count`'s.
+//!
+//! A release build also unrolls only a linear recursion, and only where
+//! it pays (§8.9 *Unrolling*): `linear_only` writes the steps of a
+//! recursion that some path through a function's folded code steps twice
+//! as calls of the general function, and a copy made at a step whose
+//! folded code is the general function's, folded and given the values, is
+//! that function's call (`lower::Lowerer::pays`).
 //! `CHECKERS_NO_SPEC=1` turns specialization off, to measure it.
 
 use crate::core::{max_var, DefId, Globals, Mult, Tm};
@@ -98,12 +116,16 @@ pub struct Copy {
     pub parent: Option<u32>,
     /// The arguments put in, as `ckc stage` shows them (`power[n = 2]`).
     pub label: String,
-    /// For each parameter of the copy, the binder of `of` it is (`None`:
-    /// one for a variable of a function put in).
+    /// For each parameter of the copy, the binder of `of` it is, or for a
+    /// variable of a function put in, `captured`'s (`None`: unknown).
     pub binders: Vec<Option<usize>>,
     /// The definition a runtime error in its code names: `of`, unless that
     /// is private to another package than the program's (`report`).
     pub owner: Option<DefId>,
+    /// Whether it is made for a known function (`Body::Term`): a call of it
+    /// passing static data that gets no copy of its own runs its code in
+    /// place (`runs_in_place`).
+    pub for_fn: bool,
 }
 
 /// A copy's code.
@@ -116,6 +138,14 @@ pub enum Body {
     /// the static data `put` (one per parameter, `None` for those the copy
     /// takes) in place of its parameters, made where a call is folded.
     Folded { from: u32, put: Vec<Option<Arc<Ir>>>, code: Arc<Ir> },
+}
+
+/// The binder (`Copy::binders`) of variable `j` of the functions put into
+/// copy `copy` (`Body::Term`): past every binder of a function, so that a
+/// value known for it is compared (`ends`) only with the values known for
+/// the same variable of the same copy.
+pub fn captured(copy: u32, j: usize) -> usize {
+    (1 << 40) + ((copy as usize) << 16) + j
 }
 
 /// The copies made so far; copy `i` is definition `base + i`.
@@ -226,7 +256,7 @@ pub fn report(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId) -> DefId 
         return f;
     }
     let id = t.base + t.copies.len() as u32;
-    t.copies.push(Copy { of: f, body: Body::Term(body), parent: cx.here, label: String::new(), binders: (0..n).map(Some).collect(), owner });
+    t.copies.push(Copy { of: f, body: Body::Term(body), parent: cx.here, label: String::new(), binders: (0..n).map(Some).collect(), owner, for_fn: false });
     t.memo.insert(key, id);
     DefId(id)
 }
@@ -610,8 +640,9 @@ pub fn specialize(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId, args:
             };
             // The parameters not put in, the variables' (`caps`), then those
             // after the first `k`.
-            let binders = (0..k).filter(|j| !gone[*j]).map(Some).chain((0..m).map(|_| None)).chain((k..n).map(Some)).collect();
-            t.copies.push(Copy { of: f, body: Body::Term(put_in(&body, &picked, &kept, &gone, m)), parent: cx.here, label, binders, owner: named });
+            let binders = (0..k).filter(|j| !gone[*j]).map(Some).chain((0..m).map(|j| Some(captured(id, j)))).chain((k..n).map(Some)).collect();
+            let for_fn = pick.iter().zip(args).any(|(p, (a, m))| p.is_some() && *m != Mult::Zero && !closed_dict(g, a));
+            t.copies.push(Copy { of: f, body: Body::Term(put_in(&body, &picked, &kept, &gone, m)), parent: cx.here, label, binders, owner: named, for_fn });
             t.memo.insert(key, id);
             id
         }
@@ -918,9 +949,135 @@ pub fn specialize_folded(
     };
     let code = Arc::new(put_in_code(body, &put));
     let owner = t.owner(h);
-    t.copies.push(Copy { of: DefId(of), body: Body::Folded { from: h, put, code }, parent: Some(here), label, binders, owner });
+    t.copies.push(Copy { of: DefId(of), body: Body::Folded { from: h, put, code }, parent: Some(here), label, binders, owner, for_fn: false });
     t.memo.insert(memo_key, id);
     Some((DefId(id), rest))
+}
+
+/// Whether a call of `h` passing static data, in the code of `here`, that
+/// gets no copy of its own (`specialize_folded`) runs `h`'s code in its
+/// place, in a release build: where `h` is a copy made for a known function
+/// (`bind` for `act = sum _ _ _`), so the static data reaches the calls in
+/// it of the function put in (`sum 1 2 sched`), whose own copies then
+/// decide how far the recursion unrolls. Never inside `h`'s own code: not
+/// where `here` is `h` or a copy of it, nor inside code of `h` put in place
+/// already (`active`), so this ends.
+pub fn runs_in_place(table: &std::cell::RefCell<Specs>, here: u32, h: u32, active: &[u32]) -> bool {
+    let t = table.borrow();
+    if off() || t.frozen || !t.for_values || t.limited || active.contains(&h) || !t.copy(h).is_some_and(|c| c.for_fn) {
+        return false;
+    }
+    let mut at = here;
+    loop {
+        if at == h {
+            return false;
+        }
+        match t.copy(at) {
+            Some(Copy { body: Body::Folded { from, .. }, .. }) => at = *from,
+            _ => return true,
+        }
+    }
+}
+
+impl Specs {
+    /// Whether a call of copy `c` (made where calls were folded) in the
+    /// code of `here` is a step of recursion: `here`'s chain holds a copy
+    /// of the function `c` copies (`specialize_folded`).
+    pub fn step(&self, here: u32, c: u32) -> bool {
+        matches!(self.copy(c), Some(Copy { body: Body::Folded { .. }, .. })) && {
+            let of = self.origin(c);
+            self.chain(here).into_iter().any(|x| self.copy(x).is_some() && self.origin(x) == of)
+        }
+    }
+
+    /// Whether copy `d` was made at a step of recursion (`step`).
+    pub fn made_at_step(&self, d: u32) -> bool {
+        self.copy(d).and_then(|c| c.parent).is_some_and(|p| self.step(p, d))
+    }
+}
+
+/// `code`, the folded code of `here`, with each call of a copy that is a
+/// step of a branching recursion written as the call of the general
+/// function it replaces, the values put in passed again: a recursion of
+/// which some path through `code` makes two or more steps (§8.9
+/// *Unrolling*: only a linear recursion unrolls). `None` if there is none.
+pub fn linear_only(code: &Ir, here: u32, specs: &Specs) -> Option<Ir> {
+    let step = |c: u32| specs.step(here, c).then(|| specs.origin(c));
+    let mut most = HashMap::new();
+    steps_on_a_path(code, &step, &mut most);
+    let branching: std::collections::HashSet<u32> = most.into_iter().filter(|(_, n)| *n >= 2).map(|(of, _)| of).collect();
+    if branching.is_empty() {
+        return None;
+    }
+    Some(general_calls(code, &|c| step(c).is_some_and(|of| branching.contains(&of)), specs))
+}
+
+/// The most steps of each recursion (`step` gives a call's) that one path
+/// through `ir` makes, added to `out`: a `match`'s arms are paths of their
+/// own, everything else (a lambda's body too) is on the path.
+fn steps_on_a_path(ir: &Ir, step: &dyn Fn(u32) -> Option<u32>, out: &mut HashMap<u32, usize>) {
+    match ir {
+        Ir::Call(h, args) => {
+            if let Ir::Global(c) = &**h {
+                if let Some(of) = step(c.0) {
+                    *out.entry(of).or_insert(0) += 1;
+                }
+            }
+            steps_on_a_path(h, step, out);
+            for a in args {
+                steps_on_a_path(a, step, out);
+            }
+        }
+        Ir::Case(s, c) => {
+            steps_on_a_path(s, step, out);
+            let mut most: HashMap<u32, usize> = HashMap::new();
+            let arms = c.branches.iter().map(|(_, _, b)| b).chain(c.lits.iter().map(|(_, b)| b)).chain(c.default.iter());
+            for arm in arms {
+                let mut here = HashMap::new();
+                steps_on_a_path(arm, step, &mut here);
+                for (of, n) in here {
+                    let m = most.entry(of).or_insert(0);
+                    *m = (*m).max(n);
+                }
+            }
+            for (of, n) in most {
+                *out.entry(of).or_insert(0) += n;
+            }
+        }
+        _ => {
+            for (x, _) in ir.subterms() {
+                steps_on_a_path(x, step, out);
+            }
+        }
+    }
+}
+
+/// `ir` with each call of a copy `chosen` picks, given at least the
+/// arguments it takes, written as the call of the general function it
+/// replaces: past every copy made where calls were folded, the values put
+/// in passed again.
+fn general_calls(ir: &Ir, chosen: &dyn Fn(u32) -> bool, specs: &Specs) -> Ir {
+    if let Ir::Call(h, args) = ir {
+        if let Ir::Global(c) = &**h {
+            if chosen(c.0) {
+                let mut args: Vec<Arc<Ir>> = args.iter().map(|a| Arc::new(general_calls(a, chosen, specs))).collect();
+                let mut at = c.0;
+                while let Some(Copy { body: Body::Folded { from, put, .. }, .. }) = specs.copy(at) {
+                    let takes = put.iter().filter(|p| p.is_none()).count();
+                    if args.len() < takes {
+                        break;
+                    }
+                    let mut given = args[..takes].iter();
+                    let mut all: Vec<Arc<Ir>> = put.iter().map(|p| p.clone().unwrap_or_else(|| given.next().expect("an argument the copy takes").clone())).collect();
+                    all.extend(args[takes..].iter().cloned());
+                    args = all;
+                    at = *from;
+                }
+                return Ir::Call(Arc::new(Ir::Global(DefId(at))), args);
+            }
+        }
+    }
+    ir.map_subterms(|x, _| general_calls(x, chosen, specs))
 }
 
 /// Folds closed code that computes numbers (`measure_code`, `size_code`):
@@ -1178,7 +1335,7 @@ pub fn unfolded(ir: &Ir, specs: &Specs) -> Ir {
 /// Erased code of a function of `put.len()` parameters, with the static
 /// data `put` (closed) in place of the parameters it gives, and lambdas
 /// for the others, in order.
-fn put_in_code(code: &Ir, put: &[Option<Arc<Ir>>]) -> Ir {
+pub fn put_in_code(code: &Ir, put: &[Option<Arc<Ir>>]) -> Ir {
     let n = put.len();
     let mut lams = Vec::new();
     let mut b = code;

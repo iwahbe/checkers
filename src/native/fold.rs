@@ -69,9 +69,20 @@ pub fn checking() -> bool {
     std::env::var_os("CHECKERS_RESIDUAL_CHECK").is_some()
 }
 
-/// Gives the copy of a definition for a call's static arguments, and the
-/// arguments the call then passes (`Folder::fold_def`).
-pub type CopyFn<'a> = dyn FnMut(u32, &[Arc<Ir>]) -> Option<(DefId, Vec<Arc<Ir>>)> + 'a;
+/// What a call of a definition passing static arguments becomes
+/// (`Folder::fold_def`), given the definitions whose code is put in place
+/// of a call where it is (outermost first).
+pub type CopyFn<'a> = dyn FnMut(u32, &[Arc<Ir>], &[u32]) -> Option<Copied> + 'a;
+
+/// A call of a definition passing static arguments, made anew.
+pub enum Copied {
+    /// A call of the copy for them, passing these arguments.
+    Copy(DefId, Vec<Arc<Ir>>),
+    /// The definition's code (a function of its parameters), put in place
+    /// of the call: a runtime error in it names the definition given
+    /// (`spec::runs_in_place`).
+    InPlace(Arc<Ir>, Option<DefId>),
+}
 
 /// How many arguments a definition's native function takes, if it is a
 /// function (a builtin: its parameters).
@@ -102,6 +113,9 @@ pub struct Folder<'g> {
     /// The definition whose code is being folded (`here`), then those whose
     /// code was put into it (`Ir::At`), innermost last.
     owners: Vec<Option<DefId>>,
+    /// The definitions whose code is put in place of a call where folding
+    /// is (`Copied::InPlace`), outermost first.
+    in_place: Vec<u32>,
     /// The operations found to fail when they run (§8.9 *Failures*): the
     /// definition whose code each is, where it is written, and the runtime
     /// error.
@@ -121,7 +135,7 @@ pub struct Failed {
 
 impl<'g> Folder<'g> {
     pub fn new(g: &'g Globals) -> Folder<'g> {
-        Folder { g, ev: None, memo: HashMap::new(), disk: Default::default(), pure: HashMap::new(), kept: Vec::new(), owners: Vec::new(), failed: Vec::new() }
+        Folder { g, ev: None, memo: HashMap::new(), disk: Default::default(), pure: HashMap::new(), kept: Vec::new(), owners: Vec::new(), in_place: Vec::new(), failed: Vec::new() }
     }
 
     /// `ir` folded, for a program whose copies are `specs`. A call of a
@@ -259,8 +273,17 @@ impl<'g> Folder<'g> {
             // Some arguments are static data: the copy for them.
             if let Ir::Global(d) = &**h {
                 if args.iter().any(|a| is_static(g, a)) {
-                    if let Some((c, rest)) = (specs.copy)(d.0, args) {
-                        return Arc::new(Ir::Call(Arc::new(Ir::Global(c)), rest));
+                    match (specs.copy)(d.0, args, &self.in_place) {
+                        Some(Copied::Copy(c, rest)) => return Arc::new(Ir::Call(Arc::new(Ir::Global(c)), rest)),
+                        Some(Copied::InPlace(code, owner)) => {
+                            if let Some(open) = in_place(&code, args, true) {
+                                self.in_place.push(d.0);
+                                let out = self.fold(&Arc::new(Ir::At(owner, Arc::new(open))), specs);
+                                self.in_place.pop();
+                                return out;
+                            }
+                        }
+                        None => {}
                     }
                 }
             }
@@ -439,20 +462,7 @@ fn foldable_op(op: Op) -> bool {
 /// closures a call's code calls ends.
 fn opened(v: &Arc<Static>, id: u32, args: &[Arc<Ir>]) -> Option<Ir> {
     use crate::native::lower::SNode;
-    let lam = |code: &crate::native::lower::LamCode, caps: &[Arc<Ir>]| -> Option<Ir> {
-        let f = crate::native::ir::apply_closed(&code.ir, caps);
-        let (n, _) = crate::native::lower::lams(&f);
-        if n == 0 || args.len() < n {
-            return None;
-        }
-        let body = shift(crate::native::lower::under_lams(&f, n), 0, 0);
-        let (now, rest) = args.split_at(n);
-        let mut out = body;
-        for (k, a) in now.iter().enumerate().rev() {
-            out = Ir::Let(Arc::new(shift(a, k, 0)), Arc::new(out));
-        }
-        Some(applied(out, rest.to_vec()))
-    };
+    let lam = |code: &crate::native::lower::LamCode, caps: &[Arc<Ir>]| in_place(&crate::native::ir::apply_closed(&code.ir, caps), args, false);
     match v.node(id) {
         SNode::Lam(code) if code.captured == 0 => lam(code, &[]),
         SNode::Global(d) => Some(Ir::Call(Arc::new(Ir::Global(DefId(*d))), args.to_vec())),
@@ -466,6 +476,38 @@ fn opened(v: &Arc<Static>, id: u32, args: &[Arc<Ir>]) -> Option<Ir> {
         }
         _ => None,
     }
+}
+
+/// The call of `code`, a function's closed code, with `args` (folded), as
+/// the code it runs: its body with its parameters bound to the arguments by
+/// `let`s, in order (each computed once, before the body, as for the
+/// call), or with `vars`, those that are variables put in; the rest applied
+/// to its result. `None` if it is given fewer arguments than it takes.
+fn in_place(code: &Ir, args: &[Arc<Ir>], vars: bool) -> Option<Ir> {
+    let (n, _) = crate::native::lower::lams(code);
+    if n == 0 || args.len() < n {
+        return None;
+    }
+    let body = shift(crate::native::lower::under_lams(code, n), 0, 0);
+    let (now, rest) = args.split_at(n);
+    let mut out = body;
+    for (k, a) in now.iter().enumerate().rev() {
+        out = Ir::Let(Arc::new(shift(a, k, 0)), Arc::new(out));
+    }
+    // Each `let` of a variable, outermost first: the variable put in.
+    fn put_vars(ir: Ir, n: usize) -> Ir {
+        match ir {
+            Ir::Let(v, b) if n > 0 => match &*v {
+                Ir::Var(_) => put_vars(subst0(&b, &v), n - 1),
+                _ => Ir::Let(v, Arc::new(put_vars(shift(&b, 0, 0), n - 1))),
+            },
+            ir => ir,
+        }
+    }
+    if vars {
+        out = put_vars(out, now.len());
+    }
+    Some(applied(out, rest.to_vec()))
 }
 
 /// `ir` applied to `args`, the application taken past its `let`s and
@@ -627,11 +669,11 @@ fn arith(g: &Globals, op: Op, args: &[Arc<Ir>], nat: bool) -> Option<Result<Arc<
     }
 }
 
-/// `b` with variable 0 replaced by closed `v`.
+/// `b` with variable 0 replaced by `v`, static data or a variable.
 fn subst0(b: &Ir, v: &Arc<Ir>) -> Ir {
     fn go(b: &Ir, v: &Arc<Ir>, depth: usize) -> Ir {
         match b {
-            Ir::Var(i) if *i == depth => shift(v, 0, 0),
+            Ir::Var(i) if *i == depth => shift(v, depth, 0),
             Ir::Var(i) if *i > depth => Ir::Var(i - 1),
             Ir::Var(i) => Ir::Var(*i),
             _ => b.map_subterms(|s, k| go(s, v, depth + k)),
