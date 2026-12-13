@@ -1,4 +1,4 @@
-error[E0450]: cannot prove that `walk` terminates: `y` may not get smaller in this call
+error[E0450]: cannot prove that `walk` terminates: `y1` may not get smaller in this call
   --> arm_names_clash.ck:11:12
    |
  6 |     y :: rest -> walk y rest == k
@@ -8,7 +8,7 @@ error[E0450]: cannot prove that `walk` terminates: `y` may not get smaller in th
    |         - `y1` is this `y`
 ...
 11 |     have z~Same xs
-   |            ^^^^^^^ `decreasing y` must be smaller here than on entry to `walk`
+   |            ^^^^^^^ `decreasing y1` must be smaller here than on entry to `walk`
    = note: the type `Same` calls `walk y rest` here, where `xs` is `y :: rest`
    = note: facts in scope: `xs == (y :: rest)`
    = note: counterexample: y1 = 0, xs = [0]
